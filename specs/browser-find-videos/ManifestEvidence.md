@@ -16,6 +16,9 @@ remain in force. `explicit` records whether that path reported in this generatio
   binding. CSS, XML and scripts or images each have a two-place limit, HTML one.
   XML is admitted because newer WebViews report a DASH list as `application/xml`, the type of any feed or advert. Only the body tells them apart.
   The shared probe count remains per frame across rebindings. The blob URL itself is never a candidate.
+* The same eight places also serve two other kinds of address. A film or song with no ending that a script loads for a
+  player takes at most three, and none once the page has a playlist or a look found a piece of a stream. An address the
+  app offers because only a worker asked for it takes at most four ([HiddenRequests](HiddenRequests.tla)).
 * Reserve a place when observed. A repeated URL consumes no second place in
   the generation. `VideoBlob(g)` latches a video blob signal. It enables
   `Start` for earlier observations and stays set for late arrivals. An admitted
@@ -26,6 +29,8 @@ remain in force. `explicit` records whether that path reported in this generatio
   embedded marker text, ambiguous or incomplete evidence and read failures
   produce no report. These are classifier obligations for implementation tests.
   TLC takes body classes as inputs and checks the decision for each class.
+  For a file the first bytes must name a film or song, unprotected, and not the short start of a stream. `FileAlone`:
+  it is never reported beside a playlist already known, since it is then most likely a part of it (`ManifestFilePiece.cfg`).
 * A reply, failure or timeout releases the slot once. `Leave(2)` replaces the
   owner on SPA navigation. `Leave(0)` models pagehide. Both clear the queue,
   blob latch, active reads and reports. Never replay the old timing buffer on
@@ -56,7 +61,8 @@ the body as well as waiting for headers.
 
 Pinned TLC 1.7.4, one worker per sequential run. `ManifestEvidence.cfg`
 passed all six invariants and all six generation/URL branches of `Settles`.
-TLC found 5,409 distinct states with none pending.
+TLC found 5,409 distinct states with none pending. That was before URL c became a possible whole file. The edited model has not
+been run with TLC by hand: CI runs it, and a small search written apart from it found 4,937 states and the same verdicts.
 
 | Rejected configuration | Shortest observed sequence | Violation |
 | --- | --- | --- |

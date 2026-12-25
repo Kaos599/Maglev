@@ -891,6 +891,37 @@ class FoundClassifierTest {
         assertNull(StreamSniff.parse("""{"n":"A","t":"v","u":"https://cdn.test/${"x".repeat(2050)}"}""", "A"))
     }
 
+    @Test fun aWholeFileAScriptLoadedIsNamedByItsBytes() {
+        val film = FoundClassifier.classifyWhole("https://cdn.test/rawn/9v", "video/mp4")!!
+        assertEquals(Classified("video", "mp4", null, false), film)
+        assertEquals(Classified("audio", "m4a", null, false), FoundClassifier.classifyWhole("https://cdn.test/get.php?id=9", "audio/mp4"))
+        assertNull("its request already listed it", FoundClassifier.classifyWhole("https://cdn.test/a.mp4", "video/mp4"))
+        assertNull(FoundClassifier.classifyWhole("https://cdn.test/a", "video/mp2t"))
+        assertNull(FoundClassifier.classifyWhole("blob:https://cdn.test/1", "video/mp4"))
+    }
+
+    @Test fun wholeFileMessagesAreValidated() {
+        fun parse(fields: String) = StreamSniff.parse("""{"n":"A","t":"f",$fields}""", "A")
+        val m = parse(""""u":"https://cdn.test/file/551","m":"video/mp4","z":900000""")!!
+        assertEquals(900000L, m.whole)
+        assertEquals("video/mp4", m.mime)
+        assertNull(m.media)
+        assertEquals(0L, parse(""""u":"https://cdn.test/file/551","m":"video/mp4","z":0""")!!.whole)
+        assertNull("no size said", parse(""""u":"https://cdn.test/file/551","m":"video/mp4""""))
+        assertNull(parse(""""u":"https://cdn.test/file/551","m":"text/html","z":9"""))
+        assertNull(parse(""""u":"https://cdn.test/file/551.mp4","m":"video/mp4","z":9"""))
+        assertNull(StreamSniff.parse("""{"n":"B","t":"f","u":"https://cdn.test/1","m":"video/mp4","z":9}""", "A"))
+    }
+
+    @Test fun aRequestForEverythingIsRemembered() {
+        val h = RecentRequestHeaders()
+        h.put("https://cdn.test/9v", null, "UA", hasRange = true, whole = FoundClassifier.asksForAll("bytes=0-"))
+        h.put("https://cdn.test/9v", null, "UA", hasRange = true, whole = FoundClassifier.asksForAll("bytes=500-900"))
+        assertTrue(h.get("https://cdn.test/9v")!!.whole)
+        h.put("https://cdn.test/9a", null, "UA", hasRange = true, whole = FoundClassifier.asksForAll("bytes=0-900"))
+        assertFalse(h.get("https://cdn.test/9a")!!.whole)
+    }
+
     @Test fun aPlaylistTypeInPageSettingsMakesAStream() {
         val page = "https://site.test/w"
         fun rows(item: String) = PageScan.parse("""{"n":"A","documentUrl":"$page","items":[$item]}""", "A", page)!!

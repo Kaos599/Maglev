@@ -25,6 +25,7 @@ import android.net.NetworkCapabilities
 import android.view.ContextThemeWrapper
 import android.view.KeyEvent
 import android.view.MotionEvent
+import org.json.JSONArray
 import org.json.JSONObject
 import org.json.JSONTokener
 import android.view.View
@@ -126,6 +127,17 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     @Volatile private var sniffBlobNoted = false
     // Per page load: a playlist (HLS or DASH) became an item, by address or by type.
     @Volatile private var streamFound = false
+    // Per page load: a whole file a script loaded for a player became an item.
+    private var wholeFound = false
+    // Per page load: requests the page's own lists may not show (a worker's), for a player frame to look at.
+    private val hidden = HiddenRequests()
+    // True while a frame of this page may look at them.
+    @Volatile private var offering = false
+    private val offerQueued = AtomicBoolean(false)
+    private val offerRunnable = Runnable {
+        offerQueued.set(false)
+        offerHidden()
+    }
     // Per page load: the items StreamSniff added. A frame reports a playlist once, so Scan again puts these back.
     private val sniffed = ArrayList<FoundItem>()
     private val playing = PlayingFrames<JavaScriptReplyProxy>()
@@ -342,6 +354,9 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     // A WebView without profiles can retain its private document when the setting changes.
     private var privateDocument = false
     private val sniffers = mutableMapOf<JavaScriptReplyProxy, Boolean>()
+    // The site of each frame above, and every site this document ever held a frame of. "null" for a frame with none.
+    private val frameSites = mutableMapOf<JavaScriptReplyProxy, String>()
+    private val sitesSeen = mutableSetOf<String>()
     // Retain issued slots until the document changes. Replacing iframes cannot replenish this budget.
     private val inspections = mutableSetOf<JavaScriptReplyProxy>()
     private var historyChanged = false
@@ -1672,6 +1687,8 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         requestView = null
         frameScanners.clear()
         sniffers.clear()
+        frameSites.clear()
+        sitesSeen.clear()
         declarations.clear()
         playing.clear()
         legacySniff = false
@@ -1832,6 +1849,8 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
 
     private fun newNonce(): String {
         inspections.clear()
+        offering = false
+        hidden.clear()
         declarations.clear()
         playing.clear()
         documentId = java.util.UUID.randomUUID().toString()
@@ -1872,6 +1891,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             tracker.clear()
             recentHeaders.clear()
             streamFound = false
+            wholeFound = false
             hlsSeen = false
             if (freshLoad) loadFailed = false
             val early = mainRequests.start(startingUrl)
@@ -2146,6 +2166,41 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
                 runCatching { reply.postMessage("suspend:$documentId") }
             }
         }
+        offering = mayOffer()
+        if (offering) queueOffer()
+    }
+
+    private fun mayOffer() = !legacySniff && active && mediaInspection && !privateMode && !privateDocument && inspections.isNotEmpty()
+
+    /** Waits for the page's own list to name what the page asked for itself: the frame leaves those out. */
+    private fun queueOffer() {
+        if (offerQueued.compareAndSet(false, true)) mainHandler.postDelayed(offerRunnable, OFFER_WAIT_MS)
+    }
+
+    /**
+     * Hands the requests that may be a worker's to the player frames of the site that made them. The frame's script
+     * runs in Maglev's own world, where the page can't read them, and reads the start of a few with its own limits.
+     */
+    private fun offerHidden() {
+        if (!mayOffer() || !canScan(webView)) return
+        for (reply in inspections) {
+            val site = frameSites[reply]?.takeIf { it != "null" } ?: continue
+            // Past the limit a frame of another site could be missing from the list.
+            val urls = hidden.take(site, alone = sitesSeen.size == 1 && sniffers.size < 128)
+            if (urls.isNotEmpty()) runCatching { reply.postMessage("offer:$documentId:" + JSONArray(urls)) }
+        }
+    }
+
+    /**
+     * A request of a service worker that can only belong to this tab. It makes no row: a frame has to prove it, or name
+     * it as its own, and this is where the headers it carried are then found.
+     */
+    private fun noteWorker(url: String, headers: Map<String, String>?) {
+        if (!canScan(webView)) return
+        val referer = headerValue(headers, "Referer")
+        val range = headerValue(headers, "Range")
+        recentHeaders.put(url, referer, headerValue(headers, "User-Agent"), range != null, requestsSeen.incrementAndGet(), FoundClassifier.asksForAll(range))
+        if (range == null && hidden.put(url, referer, headerValue(headers, "Accept")) && offering) queueOffer()
     }
 
     /** A playlist a frame fetched, found by its response type, a player frame's blob: video, or active playback. Main thread. */
@@ -2154,6 +2209,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         if (data == """{"gone":true}""") {
             withdrawDeclarations(reply)
             sniffers.remove(reply)
+            frameSites.remove(reply)
             playing.gone(reply)
             schedulePlaying()
             return
@@ -2161,6 +2217,10 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         if (data == """{"ready":true}""") {
             if (sniffers.size < 128 && reply !in sniffers) {
                 sniffers[reply] = isMainFrame
+                (HiddenRequests.siteOf(origin?.toString()) ?: "null").let {
+                    frameSites[reply] = it
+                    sitesSeen.add(it)
+                }
                 if (canScan(sender)) bindSniffer(reply, isMainFrame)
             }
             return
@@ -2200,7 +2260,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
                 // playlist usually arrives before the video has metadata, but its message may trail; wait a moment.
                 val page = nonce
                 mainHandler.postDelayed({
-                    if (!destroyed && page == nonce && !streamFound) onPageNote(mapOf("note" to "blob"))
+                    if (!destroyed && page == nonce && !streamFound && !wholeFound) onPageNote(mapOf("note" to "blob"))
                 }, BLOB_NOTE_WAIT_MS)
             }
             return
@@ -2213,6 +2273,10 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         }
         if (m.media != null) {
             onMediaLoaded(url, m.media)
+            return
+        }
+        if (m.whole != null) {
+            onWholeFile(url, m.mime ?: return, m.whole)
             return
         }
         val c = FoundClassifier.classifyByMime(url, m.mime) ?: return
@@ -2245,6 +2309,25 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         synchronized(sniffed) { if (sniffed.size < MAX_SNIFFED) sniffed.add(item) }
         val added = tracker.add(item)
         if (tracker.loadedAlone(url) || added) scheduleFlush()
+    }
+
+    /**
+     * A whole film or song a script loaded for a player, from an address with no ending, told by its first bytes. The
+     * request Maglev saw is what makes it a row. The start of a stream looks the same but is very short, so one whose
+     * [size] nobody told (0) counts only when the player asked for everything. With a playlist on the page it is a piece.
+     */
+    private fun onWholeFile(url: String, mime: String, size: Long) {
+        if (streamFound) return
+        val seen = recentHeaders.get(url) ?: return
+        if (size == 0L && !seen.whole) return
+        val c = FoundClassifier.classifyWhole(url, mime) ?: return
+        val ua = seen.userAgent ?: currentUserAgent.takeIf { it.isNotEmpty() }
+        val item = FoundClassifier.item(url, c, "network", curUrl, curTitle, mime = mime, referer = seen.referer, userAgent = ua, noReferer = seen.referer == null, asked = seen.asked) ?: return
+        wholeFound = true
+        tracker.setPageUserAgents(null, currentUserAgent)
+        // The frame looks once, so Scan again needs its own copy.
+        synchronized(sniffed) { if (sniffed.size < MAX_SNIFFED) sniffed.add(item) }
+        if (tracker.add(item)) scheduleFlush()
     }
 
     private fun onScanReport(json: String) {
@@ -3128,6 +3211,8 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             privateDocument = privateMode
             frameScanners.clear()
             sniffers.clear()
+            frameSites.clear()
+            sitesSeen.clear()
             historyChanged = false
             // Start the lookups for this site's remembered names now, so the first request finds them answered.
             CnameUncloak.prefetch(pageHost)
@@ -3447,7 +3532,8 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             // Images, styles and documents are never playlists, so they don't push the player's requests out.
             val a = accept?.trim()?.lowercase().orEmpty()
             if (!a.startsWith("image/") && !a.startsWith("text/css") && !a.startsWith("text/html")) {
-                recentHeaders.put(url, referer, ua, hasRange, asked)
+                recentHeaders.put(url, referer, ua, hasRange, asked, FoundClassifier.asksForAll(range))
+                if (!mainFrame && !hasRange && hidden.put(url, referer, accept) && offering) queueOffer()
             }
             return
         }
@@ -3527,6 +3613,8 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         const val FLUSH_MS = 250L
         /** How long a player frame's blob: video waits for its playlist before the "can't save" note shows. */
         const val BLOB_NOTE_WAIT_MS = 2000L
+        /** How long a request waits before a player frame is asked about it: by then the page's own list names its own. */
+        const val OFFER_WAIT_MS = 1500L
         /** Items StreamSniff keeps per page for Scan again. */
         const val MAX_SNIFFED = 100
 
@@ -3593,7 +3681,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             return v.curUrl to v.tracker.snapshot()
         }
 
-        /** Profiles whose service workers already go through [serviceWorkerClient]. Main thread only. */
+        /** Profiles whose service workers already go through a [workerClient]. Main thread only. */
         private val watchedProfiles = HashSet<String>()
 
         /**
@@ -3601,15 +3689,42 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
          * what the lists block. This client answers those requests the way [blockedAnswer] answers a page's. Never
          * throws: an exception here would crash the app.
          */
-        private val serviceWorkerClient = object : ServiceWorkerClient() {
-            override fun shouldInterceptRequest(request: WebResourceRequest): WebResourceResponse? = try {
-                serviceWorkerAnswer(request)
-            } catch (_: Throwable) {
-                null
+        private fun workerClient(profile: String) = object : ServiceWorkerClient() {
+            override fun shouldInterceptRequest(request: WebResourceRequest): WebResourceResponse? {
+                val answer = try {
+                    serviceWorkerAnswer(request)
+                } catch (_: Throwable) {
+                    null
+                }
+                if (answer == null) noteWorkerRequest(profile, request)
+                return answer
             }
         }
 
-        /** Sends the service workers of [w]'s profile through [serviceWorkerClient], once per profile. Main thread. */
+        private val mainThread = Handler(Looper.getMainLooper())
+
+        /**
+         * A service worker's request that was let through, for the one tab it can belong to: the only one in its
+         * [profile] with a frame of that site. Two such tabs make it a guess, and a private tab among them ends it (a
+         * WebView without profiles shares one worker between them), so then nothing is noted. Never throws.
+         */
+        private fun noteWorkerRequest(profile: String, request: WebResourceRequest) {
+            try {
+                if (!request.method.equals("GET", ignoreCase = true)) return
+                val url = request.url?.toString() ?: return
+                val headers = request.requestHeaders?.toMap()
+                val site = HiddenRequests.siteOf(headerValue(headers, "Referer") ?: headerValue(headers, "Origin")) ?: return
+                if (!HiddenRequests.mayBePlaylist(url, headerValue(headers, "Accept"))) return
+                mainThread.post {
+                    val open = liveViews.filter { !it.destroyed && (it.profileName ?: DEFAULT_PROFILE) == profile }
+                    if (open.any { it.privateMode || it.privateDocument }) return@post
+                    open.filter { site in it.frameSites.values }.singleOrNull()?.noteWorker(url, headers)
+                }
+            } catch (_: Throwable) {
+            }
+        }
+
+        /** Sends the service workers of [w]'s profile through a [workerClient], once per profile. Main thread. */
         private fun watchServiceWorkers(w: WebView) {
             var name = DEFAULT_PROFILE
             try {
@@ -3617,6 +3732,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
                 name = profile?.name ?: DEFAULT_PROFILE
                 if (!watchedProfiles.add(name)) return
                 val controller = profile?.serviceWorkerController ?: ServiceWorkerController.getInstance()
+                val serviceWorkerClient = workerClient(name)
                 controller.setServiceWorkerClient(serviceWorkerClient)
             } catch (t: Throwable) {
                 watchedProfiles.remove(name)

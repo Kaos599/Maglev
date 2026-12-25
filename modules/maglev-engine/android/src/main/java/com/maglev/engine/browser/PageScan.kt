@@ -530,7 +530,8 @@ $after
 /**
  * One message from [StreamSniff.SCRIPT]: a playlist the frame fetched ([url], [mime]), a `blob:` video ([blob]), an
  * address the page lists as loaded by a video or audio element ([url], [media] says which), what the
- * frame's players play now ([playing]), or the playlists that the one at [url] names ([names]).
+ * frame's players play now ([playing]), the playlists that the one at [url] names ([names]), or a whole file a script
+ * loaded for a player ([url], [mime], and in [whole] its size, 0 when nobody said).
  */
 data class SniffMessage(
     val url: String?,
@@ -539,6 +540,7 @@ data class SniffMessage(
     val media: String? = null,
     val playing: Playing? = null,
     val names: Set<String>? = null,
+    val whole: Long? = null,
 )
 
 /**
@@ -546,7 +548,8 @@ data class SniffMessage(
  * Maglev the request, never the response, and players on streaming sites hide playlists behind addresses like
  * `/s/deeznuts.txt` or `/uwu/v1.<opaque>`. The page's own Resource Timing entries carry the response type, so this
  * reads them with a `PerformanceObserver` (`buffered`, so a playlist fetched before the script ran still counts).
- * If the type is misleading, a blob player can trigger bounded prefix checks after native approval.
+ * If the type is misleading, a blob player can trigger bounded prefix checks after native approval. The same checks tell
+ * a whole film or song a script fed to the player, and an address the app offers because only a worker asked for it.
  * The same entries name what a video or audio element loaded, wherever the element is. An entry appears only once its
  * load ends: a long file can play for minutes before it is listed, or until the player moves on.
  * The script leaves the player's fetch and XMLHttpRequest functions intact.
@@ -939,7 +942,7 @@ object StreamSniff {
       try { urls = J.parse(text); } catch (e) { return; }
       if (!Array.isArray(urls)) return;
       if (observer && observer.takeRecords) check(observer.takeRecords(), owner);
-      urls.slice(0, 24).forEach(function(u){
+      urls.slice(0, 64).forEach(function(u){
         if (typeof u !== 'string' || u.length > 2048 || reported[u] || !publicUrl(u)) return;
         if (asked.has(u)) {
           if (asked.get(u)) report(u, listType(u), owner);
@@ -1515,6 +1518,13 @@ object StreamSniff {
                 if (url.isEmpty() || url.length > PageScan.MAX_URL_CHARS || mime.isEmpty() || mime.length > 100) return null
                 if (FoundClassifier.classifyByMime(url, mime) == null) return null
                 SniffMessage(url, mime, false)
+            }
+            "f" -> {
+                val url = o.optString("u", "")
+                val mime = o.optString("m", "")
+                val size = o.optLong("z", -1L)
+                if (url.length > PageScan.MAX_URL_CHARS || size < 0 || FoundClassifier.classifyWhole(url, mime) == null) return null
+                SniffMessage(url, mime, false, whole = size)
             }
             else -> null
         }

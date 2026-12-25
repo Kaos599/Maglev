@@ -1416,6 +1416,18 @@ async function main() {
     check('frame reports reject private and blocked origins and blocked embeds',
       /privateMode/.test(viewKt.split('private fun onFrameScanMessage')[1]?.split('private fun onSniffMessage')[0] ?? '') &&
       /FilterStore.check\(referer, curUrl, "subdocument"/.test(viewKt) && /e.embedUrl/.test(viewKt));
+    {
+      const body = (name) => new RegExp('private fun ' + name + '\\([\\s\\S]*?\\n( {4}| {8})\\}\\n').exec(viewKt)?.[0] ?? '';
+      check('a worker\'s request is offered only by a visible ordinary tab, to a player frame of its own site',
+        /mayOffer\(\) = !legacySniff && active && mediaInspection && !privateMode && !privateDocument && inspections\.isNotEmpty\(\)/.test(viewKt) &&
+        /if \(!mayOffer\(\) \|\| !canScan\(webView\)\) return/.test(body('offerHidden')) && /for \(reply in inspections\)/.test(body('offerHidden')) &&
+        /hidden\.take\(site, alone = sitesSeen\.size == 1 && sniffers\.size < 128\)/.test(body('offerHidden')));
+      check('what one page asked for is never offered to the next', /offering = false\s+hidden\.clear\(\)/.test(body('newNonce')));
+      check('a service worker\'s request is noted for one ordinary tab of its profile, and makes no row',
+        /open\.any \{ it\.privateMode \|\| it\.privateDocument \}\) return@post/.test(viewKt) && /site in it\.frameSites\.values \}\.singleOrNull\(\)/.test(viewKt) &&
+        body('noteWorker').length > 0 && !/tracker/.test(body('noteWorker')));
+      check('a whole file needs a request of this page and no playlist', /if \(streamFound\) return\s+val seen = recentHeaders\.get\(url\) \?: return\s+if \(size == 0L && !seen\.whole\) return/.test(body('onWholeFile')));
+    }
     check('a frame\'s items carry that frame\'s origin as Referer',
       /val referer = origin\?\.toString\(\)/.test(viewKt) && /PageScan\.toItem\(e, curUrl, curTitle, referer\)/.test(viewKt));
   }
