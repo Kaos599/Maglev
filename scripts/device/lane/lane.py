@@ -5554,6 +5554,7 @@ def five_minutes(run, site):
 
 def private_tab(run, site):
     p = run.phone
+    awake(p)
     p.action('set_setting', {'key': 'browser.privateBrowsing', 'value': True})
     try:
         run.check(sign_in_by_hand(run, site, CY, WORD['private']), 'signing in works in a private tab')
@@ -5702,6 +5703,10 @@ def search_rows(run, site):
     picture(run, 'y-search', 'the search in Saved passwords')
     p.type_into(re.compile('^Search passwords$|ntry-bo'), 'qq', clear=len('ntry-bo'))
     run.check(p.offered('No matches', 15), 'a search without a hit says so')
+    # The list keeps its search while Maglev runs, as it should, and the next parts look for their rows in it.
+    p.type_into(re.compile('^Search passwords$|^qq$'), '', clear=len('qq'))
+    hide_keyboard(p)
+    run.check(all(p.offered(re.compile('^' + re.escape(row_of(site, name))), 15) for name in (ADA, BO)), 'with the search empty again every row is back')
 
 
 def show_and_hide(run, site):
@@ -5886,6 +5891,16 @@ def pick_own_folder(p, name):
     try:
         p.wait(lambda: p.find(lane, package=picker), 8, 'the folder')
     except Failed:
+        if p.api < 30:
+            # Before Android 11 the picker leaves the phone's own storage out of its list until its menu is told to show it.
+            p.tap(re.compile('^More options$'), package=picker)
+            time.sleep(1)
+            show = re.compile('^Show internal storage$')
+            if p.find(show, package=picker):
+                p.tap(show, package=picker)
+            else:
+                p.sh('input keyevent KEYCODE_BACK')
+            time.sleep(1)
         p.tap(re.compile('^Show roots$'), package=picker)
         own = [p.sh('getprop ro.product.model').strip(), p.sh('settings get global device_name').strip(), 'Internal storage']
         p.tap(re.compile('^(%s)$' % '|'.join(map(re.escape, filter(None, own)))), package=picker)
@@ -6326,6 +6341,7 @@ def after_a_restart(run, site):
 
 
 def clear_browsing_data(p, passwords):
+    awake(p)
     p.action('open', {'route': '/settings/browser-privacy'}, must=False)
     row = re.compile('^Clear browsing data')
     p.scroll_to(row, PKG)
