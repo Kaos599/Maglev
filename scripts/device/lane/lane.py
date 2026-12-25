@@ -4116,13 +4116,13 @@ def ads_at_a_refusal(run):
 
 # ---- the page menu, links to apps and media a page hides, since 1.8
 
-def tap_middle(p, done, what):
+def tap_middle(p, done, what, seconds=5):
     """Taps the middle of the screen until done() is true: a page of the test is one link from edge to edge."""
     width, height = (int(n) for n in re.search(r'(\d+)x(\d+)', p.sh('wm size')).groups())
     for _ in range(6):
         p.sh('input tap %d %d' % (width // 2, height // 2))
         try:
-            return p.wait(done, 5, what, every=0.3)
+            return p.wait(done, seconds, what, every=0.3)
         except Failed:
             pass
     raise Failed('no %s after six taps on the page' % what)
@@ -4251,15 +4251,19 @@ def private_page_as_pdf(run):
 
 
 def app_card(run, name, target):
-    """A page with a link that the server sends on to an app. Taps it and gives the card that asks."""
+    """A page with a link to an app. Taps it and gives the card that asks. The link names the app itself: a tap does not
+    count for where a server sends it on to, and an app nobody tapped for is stopped without a question
+    (PopupRules.decide)."""
     p, s = run.phone, run.server
-    page, go = '/lane-t/%s.html' % name, '/lane-t/%s/go' % name
-    s.pages[page] = ('text/html', one_link('Lane ' + name, go, 'Open the app'))
-    s.routes[go] = lambda h, query: (302, [('Location', target), ('Cache-Control', 'no-store')], b'')
+    page = '/lane-t/%s.html' % name
+    s.pages[page] = ('text/html', one_link('Lane ' + name, target, 'Open the app'))
     clean_start(p)
     p.open_page(s.base + page, 0)
-    tap_middle(p, lambda: any(path == go for path, _ in s.hits), 'request for the link')
-    run.check(p.offered('This link wants to open another app', 30), name + ': Maglev asks before a link opens another app')
+    try:
+        card = tap_middle(p, lambda: p.find('This link wants to open another app'), 'question about another app', 15)
+    except Failed:
+        card = None
+    run.check(card, name + ': Maglev asks before a link opens another app')
     run.check(p.front() == PKG, name + ': no app opened before the answer', p.front())
     picture(run, 't-' + name, 'the card for a link that leads to another app')
     time.sleep(1)  # its buttons ignore a finger for half a second
