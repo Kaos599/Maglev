@@ -8534,7 +8534,8 @@ def access_taken(run):
     run.note('without the access: %s' % {name: brief(d) if d else None for name, d in rows.items()})
     run.check(all(rows.values()), 'both downloads stay in the list')
     for name, d in rows.items():
-        run.check(((d or {}).get('error') or {}).get('code') == 'ALL_FILES_ACCESS_OFF', '%s says that it needs the access' % name, brief(d) if d else None)
+        code = (d or {}).get('errorCode') or ((d or {}).get('error') or {}).get('code')
+        run.check(code == 'ALL_FILES_ACCESS_OFF', '%s says that it needs the access' % name, brief(d) if d else None)
         run.check((d or {}).get('state') not in ('ERROR', 'error'), '%s waits and has not failed' % name)
     run.check(peers.sent - given < 2 * MB, 'nothing is fetched again meanwhile', '%d KB' % ((peers.sent - given) // KB))
     run.check({name: size(name) for name in held} == held, 'both files are untouched', str(held))
