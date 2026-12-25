@@ -34,7 +34,7 @@ internal class PhoneUnlock(private val activity: () -> Activity?) : Unlock {
             } catch (_: RuntimeException) {
                 answer.complete(PwCode.UNLOCK_FAILED)
             }
-            answer.await().also { waiting = null }
+            try { answer.await() } finally { waiting = null }
         }
         if (problem != null) fail(problem)
     }
@@ -42,7 +42,7 @@ internal class PhoneUnlock(private val activity: () -> Activity?) : Unlock {
     /** True when it was the answer to this question. */
     fun answered(requestCode: Int, resultCode: Int): Boolean {
         if (requestCode != REQUEST) return false
-        waiting?.complete(if (resultCode == Activity.RESULT_OK) null else PwCode.UNLOCK_CANCELLED)
+        if (resultCode == Activity.RESULT_OK) waiting?.complete(null) else waiting?.completeExceptionally(UnlockClosed())
         return true
     }
 
@@ -63,8 +63,9 @@ internal class PhoneUnlock(private val activity: () -> Activity?) : Unlock {
 
             // A finger that didn't match isn't an end: the prompt stays open for the next try.
             override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
-                answer.complete(when (errorCode) {
-                    BiometricPrompt.BIOMETRIC_ERROR_USER_CANCELED, BiometricPrompt.BIOMETRIC_ERROR_CANCELED -> PwCode.UNLOCK_CANCELLED
+                if (errorCode == BiometricPrompt.BIOMETRIC_ERROR_USER_CANCELED) answer.completeExceptionally(UnlockClosed())
+                else answer.complete(when (errorCode) {
+                    BiometricPrompt.BIOMETRIC_ERROR_CANCELED -> PwCode.UNLOCK_CANCELLED
                     BiometricPrompt.BIOMETRIC_ERROR_LOCKOUT, BiometricPrompt.BIOMETRIC_ERROR_LOCKOUT_PERMANENT -> PwCode.UNLOCK_LOCKED
                     BiometricPrompt.BIOMETRIC_ERROR_NO_DEVICE_CREDENTIAL -> PwCode.NO_SCREEN_LOCK
                     else -> PwCode.UNLOCK_FAILED

@@ -689,7 +689,7 @@ The password lives in Rust's memory for that download only (`Live::sign_in`). It
 | `passwordsImportDeleteFile(importId)` | No | `{result}`: `deleted`, `notAllowed` (the file app doesn't let Maglev delete it: say so and tell the person to delete it there) or `failed`. Only `deleted` may say that the file is gone. Works only for an import that was applied, until its page closes; before that, and later, `PW_IMPORT_GONE`. Kotlin remembers which file it was, so no address is passed. |
 | `passwordsImportDrop(importId)` | No | `{}`. The page closed: the rows and the file's address are forgotten. |
 | `passwordsImportUndo()` | Every time | `{removed, restored, kept}`. One write. An entry changed after the import stays as it is and counts as `kept`; one that was only used counts as unchanged. A deleted entry is no longer part of it. Works after a restart, for one day: after that, after the next import and after a clear it answers `PW_UNDO_GONE`, and the next write takes what it kept out of the file. The screen asks first, with the counts of `undo`, and says that the passwords can't be got back: the file may be deleted by then. |
-| `passwordsExport(folderUri)` | Every time | `{name, count, lost, unopened}`. Kotlin writes a CSV file (`name,url,username,password,httpRealm`) into the picked folder. `lost` entries are left out. So are the `unopened` ones, whose key gave no clear answer, or still asked when the person closed another unlock, while another key opened its passwords, and the screen says how many are missing from the file. When no key opens anything, or one stops that has opened something before, the export fails and no file is written. A file that couldn't be finished is deleted; when that fails too, `PW_EXPORT_FAILED` carries `details.leftBehind` true and its own text. |
+| `passwordsExport(folderUri)` | Every time | `{name, count, lost, unopened}`. Kotlin writes a CSV file (`name,url,username,password,httpRealm`) into the picked folder. `lost` entries are left out. So are the `unopened` ones, whose key gave no clear answer, or still asked when the person closed another unlock, while another key opened its passwords, and the screen says how many are missing from the file. When no key opens anything, or one stops that has opened something before, or Android takes the prompt away, the export fails and no file is written. A file that couldn't be finished is deleted; when that fails too, `PW_EXPORT_FAILED` carries `details.leftBehind` true and its own text. |
 
 ```jsonc
 // ImportPreview. Every list stops at 500 rows, since a file can have a hundred thousand; the counts are the whole
@@ -1402,7 +1402,7 @@ The codes come from Kotlin (`browser/passwords/PasswordError.kt`, and `passwords
 |---|---|---|
 | `PW_NO_SCREEN_LOCK` | "Your phone has no screen lock, so Maglev can't keep passwords safe. Set one first." | Open settings |
 | `PW_KEY_LOST` | "This password was erased when the screen lock was turned off. Type it again." | Edit |
-| `PW_UNLOCK_CANCELLED` | Nothing. The person closed the prompt. | |
+| `PW_UNLOCK_CANCELLED` | Nothing. The person closed the prompt, or Android took it away. | |
 | `PW_UNLOCK_FAILED` | "Couldn't check that it's you." | Try again |
 | `PW_UNLOCK_LOCKED` | "Too many tries. Lock your phone, unlock it, and try again." | Try again |
 | `PW_USE_PIN` | "Use your PIN, pattern or password this time." The unlock worked, but not in a way Android's key store accepts (some face unlocks on Android 10). | Try again |

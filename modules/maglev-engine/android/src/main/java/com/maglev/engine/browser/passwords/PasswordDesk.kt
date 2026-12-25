@@ -416,9 +416,8 @@ internal class PasswordDesk(
                 when {
                     keys.size > before -> try {
                         unlockEach(UnlockFor.EXPORT)
-                    } catch (e: PasswordException) {
+                    } catch (e: UnlockClosed) {
                         // Closed by the person: go on with what is open, and count the rest as missing.
-                        if (e.code != PwCode.UNLOCK_CANCELLED) throw e
                         unlocked = true
                         stuck = e.code
                     }

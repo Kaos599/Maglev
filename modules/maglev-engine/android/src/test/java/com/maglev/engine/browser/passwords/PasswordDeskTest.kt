@@ -571,22 +571,34 @@ class PasswordDeskTest {
         crypto.alwaysAsks += crypto.states.keys.single()
         crypto.fromOldAndroid += crypto.alwaysAsks
         for (n in 1..3) saved("p$n", "n$n")
-        during = { if (asks == 2) fail(PwCode.UNLOCK_CANCELLED); crypto.fresh = true }
+        during = { if (asks == 2) throw UnlockClosed(); crypto.fresh = true }
         val reply = desk.export("folder")
         assertEquals(listOf(3, 0, 1), listOf(reply["count"], reply["lost"], reply["unopened"]))
         assertEquals(setOf("p1", "p2", "p3"), files.written.map { it.password }.toSet())
         assertEquals(2, asks)
         files.written = emptyList()
-        during = { fail(PwCode.UNLOCK_CANCELLED) }
+        during = { throw UnlockClosed() }
         assertEquals("the first one stops it", PwCode.UNLOCK_CANCELLED, code { desk.export("folder") })
         assertTrue(files.written.isEmpty())
+    }
+
+    /** Nobody chose to go on without the rest, and Maglev may not be on screen to say that something is missing. */
+    @Test fun anExportEndsWhenAndroidTakesItsSecondUnlockAway() = run {
+        saved("one")
+        crypto.alwaysAsks += crypto.states.keys.single()
+        crypto.fromOldAndroid += crypto.alwaysAsks
+        for (n in 1..3) saved("p$n", "n$n")
+        during = { if (asks == 2) fail(PwCode.UNLOCK_CANCELLED); crypto.fresh = true }
+        assertEquals(PwCode.UNLOCK_CANCELLED, code { desk.export("folder") })
+        assertTrue(files.written.isEmpty())
+        assertEquals(2, asks)
     }
 
     /** What is left would open with one more unlock, so a file without it would be half an export. */
     @Test fun closingTheSecondUnlockEndsAnExportWhoseKeyOpenedSomethingBefore() = run {
         for (n in 1..4) saved("p$n", "n$n")
         crypto.tiresAfter = 2
-        during = { if (asks == 2) fail(PwCode.UNLOCK_CANCELLED); crypto.fresh = true }
+        during = { if (asks == 2) throw UnlockClosed(); crypto.fresh = true }
         assertEquals(PwCode.UNLOCK_CANCELLED, code { desk.export("folder") })
         assertTrue(files.written.isEmpty())
         assertEquals(2, asks)
