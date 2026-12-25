@@ -401,12 +401,14 @@ $scanExtra
       // "Show all images": the pictures left out above as too small, and what the page paints as a background. They come
       // last and take no place in the page's own allowance, so a page full of icons can't push out a file.
       if (window.__maglevAllImages) {
-        var more = 0;
+        var more = 0, once = {};
         var extra = function(u, w, h){
-          var had = count;
-          if (!u || more >= 200 || sent[mediaKey('image', abs(u))] || sent[mediaKey('meta-image', abs(u))]) return;
+          var had = count, k = mediaKey('more-image', abs(u));
+          // A page repeats one icon hundreds of times. It takes one place.
+          if (!u || once[k] || more >= 200 || sent[mediaKey('image', abs(u))] || sent[mediaKey('meta-image', abs(u))]) return;
+          once[k] = true;
           push(list, u, 'more-image', w, h);
-          if (sent[mediaKey('more-image', abs(u))]) more++;
+          if (sent[k]) more++;
           count = had;
         };
         els = document.images;
@@ -414,7 +416,8 @@ $scanExtra
           m = els[i];
           if (m.naturalWidth > 1 && m.naturalHeight > 1 && (m.naturalWidth < 200 || m.naturalHeight < 200)) extra(best(m.srcset) || m.currentSrc || m.src, m.naturalWidth, m.naturalHeight);
         }
-        els = document.querySelectorAll('body,body *');
+        // Looking at every element costs time on each change of the page, so a hidden tab waits until it is shown.
+        els = document.hidden ? [] : document.querySelectorAll('body,body *');
         for (i = 0; i < els.length && i < 2000 && more < 200; i++) {
           var bg = getComputedStyle(els[i]).backgroundImage, address = /url\((["']?)(.*?)\1\)/g, hit;
           if (bg && bg !== 'none') while ((hit = address.exec(bg))) extra(hit[2]);
@@ -439,6 +442,7 @@ $after
     document.addEventListener('loadedmetadata', schedule, true);
     window.addEventListener('load', schedule);
     window.addEventListener('resize', schedule);
+    document.addEventListener('visibilitychange', function(){ if (window.__maglevAllImages && !document.hidden) schedule(); });
     // At document start the root may not exist yet: watch from the moment it does.
     if (document.documentElement) watch();
     else document.addEventListener('DOMContentLoaded', function(){ watch(); schedule(); });

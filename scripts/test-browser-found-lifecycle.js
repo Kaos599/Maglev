@@ -520,8 +520,8 @@ async function screen() {
     const item = { id: 'v', url: 'https://cdn.test/v/master.m3u8', kind: 'video', stream: 'hls', name: 'master.m3u8',
       pageUrl: 'https://site.test/watch?v=1', pageTitle: '', referer: 'https://player.test/', userAgents: ['frame agent'] };
     const first = { documentId: 'A', url: item.pageUrl, title: '', loading: true, committed: true, userAgent: 'mobile' };
-    const open = () => {
-      const tab = { page: first, found: [item], dismissed: new Set(), notes: new Set(), lastUrl: first.url, hint: 'idle', files: { ...newFilesView(), searching: true, picked: new Set(['v']) } };
+    const open = (allImages) => {
+      const tab = { allImages, page: first, found: [item], dismissed: new Set(), notes: new Set(), lastUrl: first.url, hint: 'idle', files: { ...newFilesView(), searching: true, picked: new Set(['v']) } };
       let selected = f.selectStream?.(item, 'one', first, 'one') ?? null;
       const page = (id, e) => vm.runInNewContext('(() => ' + handler + ')()', {
         ...f, newFilesView, id, e, patch: (_, update) => update(tab), initialReferrers: new Map(), findTab: {}, activeIdRef: { current: 'one' },
@@ -541,6 +541,10 @@ async function screen() {
     sheet.page('one', { documentId: 'B', url: 'https://site.test/watch?v=2', title: 'Advert', loading: false, committed: true, userAgent: 'desktop' });
     const kept = sheet.selected();
     check('another page ends the search and the ticks of the list', !sheet.files().searching && sheet.files().picked === null);
+    check('small files hide again on the next page', sheet.files().showSmall === false);
+    const all = open(true);
+    all.page('one', { documentId: 'B', url: 'https://site.test/watch?v=2', title: '', loading: false, committed: true, userAgent: 'mobile' });
+    check('unless Show all images is on, which stays on for the tab', all.files().showSmall === true && !all.files().searching);
     check('replacing the page keeps the stream that was picked', kept?.id === 'v' && kept.referer === item.referer && kept.pageUrl === item.pageUrl);
     check('the sheet keeps the title, address and user agent of the page the stream came from',
       kept?.page?.title === 'Orchard walk' && kept.page.url === item.pageUrl && kept.page.userAgent === 'mobile' && kept.diagnosticTab === 'one');
@@ -582,7 +586,7 @@ async function screen() {
   check('Undo sits in the line that is always there, so no row moves when it comes or goes', /text: undo\.message, live: true, end: \{ label: foundTray\.undo, onPress: undoNow/.test(tray) && !/undoRow/.test(tray));
   check('Undo stays longer when Android asks for it', /setTimeout\(\(\) => setUndo\(null\), undoWindowMs\(undoTimeout\.current, UNDO_MS\)\)/.test(scr) && /getRecommendedTimeoutMillis\(UNDO_MS\)/.test(scr));
   check('Scan again asks again for sizes nobody would tell', /forgetUnknownSizes\(\)/.test(block(scr, /const scanAgain = useCallback/)));
-  check('a new page starts the list afresh: filters, search and ticks', /if \(movedDocument\) d\.files = newFilesView\(\)/.test(block(scr, /onPage: \(id, e\) =>/)) && /d\.files = newFilesView\(\)/.test(block(scr, /onLoadError: \(id, e\) =>/)));
+  check('a new page starts the list afresh: filters, search and ticks', /if \(movedDocument\) d\.files = newFilesView\(d\.allImages\)/.test(block(scr, /onPage: \(id, e\) =>/)) && /d\.files = newFilesView\(d\.allImages\)/.test(block(scr, /onLoadError: \(id, e\) =>/)));
   check('the end of private browsing forgets every address whose size was looked up', (scr.match(/endPrivateSiteChoices\(\);\s*clearFoundSizes\(\);/g) ?? []).length === 2 && (scr.match(/endPrivateSiteChoices\(\);/g) ?? []).length === 2);
   check('the screen passes the new props', /onScanAgain=/.test(scr) && /onUndo=/.test(scr));
   const copy = await import('../constants/copy.ts');

@@ -138,7 +138,8 @@ export interface FilesView {
   asked: Set<string>;
 }
 
-export const newFilesView = (): FilesView => ({ filters: NO_FILTERS, showSmall: false, searching: false, picked: null, started: new Set(), asked: new Set() });
+/** [allImages] is "Show all images", which outlives the page: most of its pictures are small, so small files show too. */
+export const newFilesView = (allImages = false): FilesView => ({ filters: NO_FILTERS, showSmall: allImages, searching: false, picked: null, started: new Set(), asked: new Set() });
 
 /**
  * A batch starts (`failed` null) or is over. None of its files stays ticked, and none is picked again by Select all,

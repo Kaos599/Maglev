@@ -442,6 +442,8 @@ class FoundTracker(
         val item = if (hit.asked != null) hit else hit.copy(asked = askedAt(hit.url))
         val prev = items[item.id]
         if (prev == null && item.source != "network" && item.stream == null && items.size >= cap && item.id in madeRoom) return false
+        // A small picture that only "Show all images" lists never takes a file's place, and one page adds only so many.
+        if (prev == null && item.source == MORE && (items.size >= cap || items.values.count { it.source == MORE } >= MAX_MORE)) return false
         val returns = (item.source != "network" || frame != null) && own.add(item.id) && item.id in pieces
         val owners = frameOwners[item.id]
         if (frame == null) frameOwners.remove(item.id)
@@ -467,10 +469,14 @@ class FoundTracker(
             // A later idle declaration cannot undo independent confirmation of this URL.
             val provisional = prev.provisional && item.provisional
             val asked = listOfNotNull(prev.asked, item.asked).minOrNull()
-            if (!promote && provisional == prev.provisional && playerTitle == prev.playerTitle &&
+            // A picture that was only a background is now on the page itself, so it stays when "Show all images" goes off.
+            val shown = prev.source == MORE && item.source != MORE
+            if (!promote && !shown && provisional == prev.provisional && playerTitle == prev.playerTitle &&
                 nextNoReferer == prev.noReferer && nextReferer == prev.referer && asked == prev.asked &&
                 list == prev.userAgents && nextUserAgent == prev.userAgent) return returns
-            val base = if (promote) prev.copy(kind = item.kind, ext = item.ext, stream = item.stream, mime = item.mime ?: prev.mime, source = item.source) else prev
+            val base = if (promote) prev.copy(kind = item.kind, ext = item.ext, stream = item.stream, mime = item.mime ?: prev.mime, source = item.source)
+                else if (shown) prev.copy(source = item.source, width = item.width ?: prev.width, height = item.height ?: prev.height)
+                else prev
             val merged = base.copy(
                 provisional = provisional, playerTitle = playerTitle, noReferer = nextNoReferer,
                 referer = nextReferer, userAgent = nextUserAgent, userAgents = list, asked = asked,
@@ -491,10 +497,12 @@ class FoundTracker(
 
     /**
      * A main playlist is found before the hundreds of pictures or pieces a long page goes on to load. Dropping it as the
-     * oldest would leave one of its qualities in its place, so pieces go first, then files.
+     * oldest would leave one of its qualities in its place, so pieces go first, then small
+     * pictures that only "Show all images" lists, then files.
      */
     private fun makeRoom() {
-        val id = pieces.firstOrNull() ?: (items.values.firstOrNull { it.stream == null } ?: items.values.first()).id
+        val id = pieces.firstOrNull() ?: (items.values.firstOrNull { it.source == MORE }
+            ?: items.values.firstOrNull { it.stream == null } ?: items.values.first()).id
         items.remove(id)
         own.remove(id)
         pieces.remove(id)
@@ -628,6 +636,9 @@ class FoundTracker(
 
     private companion object {
         const val MAX_NAMED = 2048
+        /** The source of what only "Show all images" lists, and how many of those one page adds (PageScan.toItem). */
+        const val MORE = "page-more"
+        const val MAX_MORE = 200
     }
 }
 

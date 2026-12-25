@@ -729,6 +729,43 @@ class FoundClassifierTest {
         assertEquals(listOf(frame.id), tracker.drainRemoved())
     }
 
+    private fun small(i: Int) = it(i).copy(id = "small$i", kind = "image", source = "page-more")
+
+    @Test fun aSmallPictureNeverTakesAFilesPlace() {
+        val t = FoundTracker(cap = 3)
+        (1..3).forEach { n -> t.add(it(n).copy(source = "page")) }
+        assertFalse("a full list takes no small picture", t.add(small(1)))
+        assertEquals(listOf(it(1).id, it(2).id, it(3).id), t.drain().map { row -> row.id })
+        assertTrue(t.drainRemoved().isEmpty())
+
+        t.clear()
+        t.add(it(1).copy(source = "page"))
+        t.add(small(1))
+        t.add(small(2))
+        t.drain()
+        t.add(it(2).copy(source = "page"))
+        assertEquals("the older file stays", listOf("small1"), t.also { x -> x.drain() }.drainRemoved())
+        assertFalse("and the picture does not come back while the list is full", t.add(small(1)))
+    }
+
+    @Test fun aPageAddsOnlySoManySmallPictures() {
+        val t = FoundTracker()
+        for (n in 1..250) t.add(small(n))
+        assertEquals(200, t.size())
+        assertTrue("files still get in", t.add(it(1)))
+    }
+
+    @Test fun aBackgroundThePageThenShowsIsAPictureLikeAnyOther() {
+        val t = FoundTracker()
+        t.add(small(1).copy(width = null, height = null))
+        t.drain()
+        assertTrue(t.add(small(1).copy(source = "page", width = 1600, height = 900)))
+        val row = t.drain().single()
+        assertEquals(listOf("page", 1600, 900), listOf(row.source, row.width, row.height))
+        assertFalse("and stays one", t.add(small(1).copy(width = null, height = null)))
+        assertEquals("page", t.snapshot().single().source)
+    }
+
     @Test fun rescanOfAFullPageChangesNothing() {
         val tracker = FoundTracker(cap = 2)
         val page = (1..3).map { n -> it(n).copy(source = "page") }
