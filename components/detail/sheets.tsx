@@ -36,7 +36,7 @@ export function RemoveFilesSheet({ visible, count, bytes, busy, error, onClose, 
       </Text>
       <View style={styles.stack}>
         <ButtonPair>
-          <Button label="Remove" icon="trash" variant="dangerFilled" fullWidth loading={busy} onPress={onConfirm} />
+          <Button label="Remove" icon="trash" variant="dangerFilled" guardKey="remove-files" fullWidth loading={busy} onPress={onConfirm} />
           <Button label="Cancel" variant="secondary" fullWidth disabled={busy} onPress={onClose} />
         </ButtonPair>
       </View>

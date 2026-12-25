@@ -877,5 +877,14 @@ function judgeFooterList(allow, found) {
   check('every page that deletes files uses the shared delete sheet', own);
 }
 
+// Buttons that arrive under a finger, a footer that must leave room for the page, and a label too long for half a row.
+{
+  const src = (f) => read(path.join(root, f));
+  const button = (text, has) => (text.match(/<Button\b[\s\S]*?\/>/g) || []).find((b) => b.includes(has)) || '';
+  const guard = (f, has) => (/\bguardKey=/.test(button(src(f), has)) ? [] : [`${f}  ${has} takes a tap in its first half second`]);
+  check('Start over, which takes the place of Use link, ignores a double tap', guard('components/transfers/RelinkChoice.tsx', 'label={RELINK.startOver}'));
+  check('Remove on the files sheet ignores the second tap on the Remove that opened it', guard('components/detail/sheets.tsx', 'onPress={onConfirm}'));
+}
+
 console.log(failed === 0 ? '\ndesign-system: all checks passed' : `\ndesign-system: ${failed} check(s) failed`);
 process.exit(failed === 0 ? 0 : 1);
