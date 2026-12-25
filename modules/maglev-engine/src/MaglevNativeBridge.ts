@@ -1246,7 +1246,7 @@ export class MaglevEngineBridge implements MaglevEngineApi {
       const res = await this.callNative<any>('getPermissionStatus');
       if (res && res.ok !== false) return res;
     }
-    return { notifications: 'granted', batteryUnrestricted: true, legacyStorage: 'n/a', liveUpdates: 'n/a' };
+    return { notifications: 'granted', batteryUnrestricted: true, legacyStorage: 'n/a', allFiles: 'unavailable', liveUpdates: 'n/a' };
   }
   public requestNotifications(): Promise<EngineResult> {
     return this.permissionCall('requestNotifications');

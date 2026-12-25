@@ -297,6 +297,8 @@ export type EngineErrorCode =
   | 'STALLED'
   /** The folder or drive a download writes to is gone. */
   | 'STORAGE_UNAVAILABLE'
+  /** Android's access to all files is off and the folder needs it. A held download carries it beside `storage_unavailable`. */
+  | 'ALL_FILES_ACCESS_OFF'
   /** The file is bigger than the folder's file system allows. */
   | 'FILE_TOO_LARGE'
   /** Saving a file into the chosen folder didn't finish (for example the .torrent export). Retry is safe. */
@@ -530,7 +532,7 @@ export interface Metadata {
 }
 
 export interface SnapshotError {
-  code: 'DISK_FULL' | 'PERMISSION' | 'FILES_MISSING' | 'TRACKER' | 'INTERNAL';
+  code: 'DISK_FULL' | 'PERMISSION' | 'FILES_MISSING' | 'TRACKER' | 'ALL_FILES_ACCESS_OFF' | 'INTERNAL';
   message: string;
 }
 
@@ -907,7 +909,7 @@ export type DownloadState =
 export interface DownloadError {
   code: Extract<
     EngineErrorCode,
-    'HTTP_STATUS' | 'AUTH_REQUIRED' | 'LINK_REFUSED' | 'SITE_CHECK' | 'PAGE_INSTEAD' | 'LINK_EXPIRED' | 'FILE_CHANGED' | 'CHANGED_WHILE_DOWNLOADING' | 'NOT_A_FILE' | 'CHECKSUM_MISMATCH' | 'NETWORK' | 'PERMISSION' | 'STALLED' | 'STORAGE_UNAVAILABLE' | 'FILE_TOO_LARGE' | 'LAN_ADDRESS' | 'LOCAL_REDIRECT' | 'BLOCKED' | 'STREAM_PROTECTED' | 'STREAM_LIVE' | 'STREAM_UNSUPPORTED' | 'MUX_FAILED' | 'SHARE_PRIVATE' | 'SHARE_QUOTA' | 'SHARE_NOT_A_FILE' | 'SHARE_FOLDER' | 'SHARE_GONE' | 'SHARE_CHANGED'
+    'HTTP_STATUS' | 'AUTH_REQUIRED' | 'LINK_REFUSED' | 'SITE_CHECK' | 'PAGE_INSTEAD' | 'LINK_EXPIRED' | 'FILE_CHANGED' | 'CHANGED_WHILE_DOWNLOADING' | 'NOT_A_FILE' | 'CHECKSUM_MISMATCH' | 'NETWORK' | 'PERMISSION' | 'STALLED' | 'STORAGE_UNAVAILABLE' | 'ALL_FILES_ACCESS_OFF' | 'FILE_TOO_LARGE' | 'LAN_ADDRESS' | 'LOCAL_REDIRECT' | 'BLOCKED' | 'STREAM_PROTECTED' | 'STREAM_LIVE' | 'STREAM_UNSUPPORTED' | 'MUX_FAILED' | 'SHARE_PRIVATE' | 'SHARE_QUOTA' | 'SHARE_NOT_A_FILE' | 'SHARE_FOLDER' | 'SHARE_GONE' | 'SHARE_CHANGED'
   >;
   message: string;
   httpStatus?: number | null;
@@ -1479,6 +1481,8 @@ export interface NativePermissionStatus {
   notifications: NotificationPermission;
   batteryUnrestricted: boolean;
   legacyStorage: 'granted' | 'denied' | 'n/a';
+  /** Android's access to all files. 'unavailable' where nobody can give it (Android 10 and older, a build without the permission). */
+  allFiles?: 'unavailable' | 'off' | 'on';
   /** Times Android killed Maglev while transfers were running (headless restarts after an unclean stop). */
   backgroundKills?: number;
   /** Manufacturer known for aggressive background killing (link to dontkillmyapp.com), else null. */

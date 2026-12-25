@@ -2038,7 +2038,7 @@ export class MaglevMockEngine implements MaglevEngineApi {
   }
 
   public async getPermissionStatus(): Promise<NativePermissionStatus> {
-    return { notifications: 'granted', batteryUnrestricted: true, legacyStorage: 'n/a', liveUpdates: 'n/a' };
+    return { notifications: 'granted', batteryUnrestricted: true, legacyStorage: 'n/a', allFiles: 'unavailable', liveUpdates: 'n/a' };
   }
 
   public async requestNotifications(): Promise<EngineResult> {
