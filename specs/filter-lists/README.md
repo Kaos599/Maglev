@@ -8,6 +8,7 @@ These models check the parts that move between states:
 
 - **The lists and the engine** (`FilterLists.tla`): the lists that ship in the APK, the daily update, the compile, the canaries, the swap, a compile that fails or runs out of budget, a compile that takes the process down, Android closing Maglev at any step, an app update that changes the engine's file format, the list switches in Settings, and jobs given up halfway that still finish.
 - **One tab** (`PageBlocking.tla`): when the network check, the element-hiding CSS and the scriptlets reach each frame, what the per-site switch does, and what "Reload without blocking" does for one visit.
+- **The hider's questions** (`HiderQuestions.tla`): how the frames of a tab share the allowance for looking up class and id names.
 
 They check that a page never loads without an engine, never reads a half-built one, and never waits for ever; that a bad download never replaces a good list; that "Updated" moves only when a tested engine goes live; that a list switched off is gone from the next page and can't come back from a job that was given up; that Maglev always gets back to an engine even when a compile keeps killing it; that scriptlets are in before the page's own scripts; that a site switched off gets nothing; and that "Reload without blocking" lasts one visit.
 
@@ -114,6 +115,15 @@ The two properties are about what happens eventually, so `FilterLists.cfg` check
 | `ReloadStays` (property) | Reload after a crash opens the site that crashed, not the one the tab was opened with. An `about:blank` or `data:` page is no site and has no address to open again: there the tab's first address loads. |
 | `TypeOK` | As above. |
 
+`HiderQuestions.tla`:
+
+| Rule | In plain words |
+|---|---|
+| `NothingLost` | A name a frame asked about is never given up because the tab had used its allowance. |
+| `RefusedOnce` | A frame that was refused asks nothing more until a new window has begun, whatever its page does. So a page can't keep Maglev busy with questions it has no room for. |
+| `AllLookedUp` (property) | Every name the page shows is looked up in the end, also in the frame that came last. |
+| `TypeOK` | As above. |
+
 Decisions in the rules:
 
 - **A switch wins over an update.** Switching a list gives up any running job (its epoch ends) and rebuilds from the texts on the phone, with no download. The update runs again at its next turn. So the wait after a switch is one compile, never a download.
@@ -152,6 +162,9 @@ Decisions in the rules:
 | `KeepAcrossPrivate.cfg` | "Reload without blocking" stays with a tab that turns private or stops being private. | `ExemptAsAsked` breaks in 3 steps: a page opens, you reload it without blocking, and the tab turns private with blocking still off for the site. |
 | `CrashForgets.cfg` | A page that crashes ends the exemption, because the tab gets a new WebView with an empty page state. | `ExemptAsAsked` breaks in 3 steps: a page opens, you reload it without blocking, and it crashes. The reload blocks again on a site you had just let through. |
 | `ReloadsFirst.cfg` | After a crash the new WebView has no address, so Reload opens the one the tab was opened with. | `ReloadStays` breaks in 3 steps: a tab opened on one site goes to another, the page crashes, and Reload opens the first site. An exemption for the second site ends there too. |
+| `HiderQuestions.cfg` | A question past the allowance is answered with "again". The names go back in line, and the hider asks nothing until a new window has begun. | All rules and the property hold in all 1,631 reachable states. |
+| `DropsNames.cfg` | The earlier code: a question past the allowance gets an empty answer, and the hider never asks for a name twice. | `NothingLost` breaks in 4 steps: one frame uses the allowance, another one asks, and its names are gone. Its ads stay for the whole visit. |
+| `AsksAtOnce.cfg` | A refused question is asked again at the hider's usual pace. | `RefusedOnce` breaks in 5 steps: one frame uses the allowance, and another one is refused twice in the same window, and so on until it ends. |
 
 ### From the earlier model
 
@@ -201,6 +214,15 @@ An earlier draft model for the same feature (`specs/adblock-lists/` on the `spec
 | `Crash` | `onRenderProcessGone`, then `swapWebView` with `PageState.newWebView`. A new WebView for another look (`setAppDark`) takes the same way. The address of the page is kept first (`PageState.toReopen`). |
 | `Reload` | Reload on the "This page stopped working" screen: `reload` loads the kept address, since the new WebView has none. |
 | `Leave` | `forgetPage` (`PageState.forgotten`), or the tab's view is dropped. |
+
+`HiderQuestions.tla`:
+
+| Action | Code |
+|---|---|
+| `Show` | `note` and `scan` in the hider (`HIDER_BODY` in `KT/browser/filters/CosmeticScripts.kt`), from the page as it is and then from a `MutationObserver`. |
+| `Answered`, `Refused` | `flush` in the hider asks for at most 400 classes and 400 ids. `CosmeticBridge.answerIds` takes one of the `MAX_ID_CALLS` (120), or answers `again` and looks nothing up; then `askLater` puts the names back. The isolated world's questions have a count of their own. Where the hider has to run in the page's world, they share the page's. |
+| `WindowTurns` | `Window`: ten seconds after the first question it counted, the next one begins a new count. |
+| `WaitOver` | The hider's wait of 11 seconds (`AGAIN`) runs out. |
 
 ## Out of scope
 
