@@ -7,7 +7,10 @@
  *
  *   node scripts/test-engine-restart.js
  */
-const { register } = require('node:module');
+const { register, stripTypeScriptTypes } = require('node:module');
+const { readFileSync } = require('node:fs');
+const { join } = require('node:path');
+const { runInNewContext } = require('node:vm');
 
 let failed = 0;
 function check(name, ok, detail) {
@@ -71,6 +74,192 @@ globalThis.__fake = { Platform: { OS: 'android' }, native };
     calls.length = 0;
     return b;
   };
+
+  // A restart must not submit a superseded key as a new attempt.
+  for (const action of ['replace', 'disconnect', 'cancel', 'other service']) {
+    const b = await fresh();
+    const init = native.init;
+    let release, started;
+    const restarting = new Promise(resolve => { started = resolve; });
+    native.init = () => new Promise(resolve => { release = resolve; started(); });
+    let attempts = 0;
+    native.debridSaveKey = async () => ++attempts === 1 ? { ok: false, code: 'NOT_INITIALIZED' } : { ok: true };
+    native.debridDisconnect = native.debridConnectCancel = async () => ({ ok: true });
+    const pending = b.debridSaveKey('premiumize', 'fixture-A', 'A');
+    await restarting;
+    if (action === 'replace') await b.debridSaveKey('premiumize', 'fixture-B', 'B');
+    else if (action === 'disconnect') await b.debridDisconnect('premiumize');
+    else await b.debridConnectCancel(action === 'cancel' ? 'premiumize' : 'offcloud', 'A');
+    release({ ok: true });
+    const result = await pending;
+    native.init = init;
+    check('pending paste across restart: ' + action, action === 'other service'
+      ? result.ok && attempts === 2
+      : result.code === 'CANCELLED' && attempts === (action === 'replace' ? 2 : 1));
+  }
+
+  for (const method of ['debridConnectStart', 'debridConnectPoll']) {
+    for (const action of ['cancel', 'disconnect', 'start', 'paste', 'other service']) {
+      const b = await fresh();
+      const init = native.init;
+      let release, started;
+      const restarting = new Promise(resolve => { started = resolve; });
+      native.init = () => new Promise(resolve => { release = resolve; started(); });
+      native.debridDisconnect = native.debridConnectCancel = async () => ({ ok: true });
+      native.debridConnectStart = native.debridSaveKey = async () => ({ ok: true });
+      if (method === 'debridConnectPoll') await b.debridConnectStart('torbox', 'A');
+      let attempts = 0;
+      native[method] = async () => ++attempts === 1 ? { ok: false, code: 'NOT_INITIALIZED' } : { ok: true };
+      const pending = b[method]('torbox', 'A');
+      await restarting;
+      if (action === 'start') await b.debridConnectStart('torbox', 'B');
+      else if (action === 'paste') await b.debridSaveKey('torbox', 'fixture', 'B');
+      else if (action === 'disconnect') await b.debridDisconnect('torbox');
+      else await b.debridConnectCancel(action === 'cancel' ? 'torbox' : 'alldebrid', 'A');
+      release({ ok: true });
+      const result = await pending;
+      native.init = init;
+      check(method + ' during restart: ' + action, action === 'other service'
+        ? result.ok && attempts === 2
+        : result.code === 'CANCELLED' && attempts === (action === 'start' && method === 'debridConnectStart' ? 2 : 1));
+    }
+  }
+
+  // A dismissal while the retry itself is waiting must suppress its late result too.
+  {
+    const b = await fresh();
+    let release, started;
+    const retrying = new Promise(resolve => { started = resolve; });
+    let attempts = 0;
+    native.debridConnectStart = async () => ({ ok: true });
+    native.debridConnectCancel = async () => ({ ok: true });
+    native.debridConnectPoll = async () => ++attempts === 1 ? { ok: false, code: 'NOT_INITIALIZED' }
+      : new Promise(resolve => { release = resolve; started(); });
+    await b.debridConnectStart('torbox', 'A');
+    const pending = b.debridConnectPoll('torbox', 'A');
+    await retrying;
+    await b.debridConnectCancel('torbox', 'A');
+    release({ ok: true, state: 'connected' });
+    check('late device poll retry cannot announce a cancelled connection', (await pending).code === 'CANCELLED');
+  }
+
+  {
+    const b = await fresh();
+    native.debridConnectStart = async () => ({ ok: true });
+    native.debridConnectCancel = async () => ({ ok: true });
+    let polls = 0;
+    native.debridConnectPoll = async () => { polls++; return { ok: true, state: 'waiting' }; };
+    await b.debridConnectStart('torbox', 'A');
+    await b.debridConnectCancel('torbox', 'A');
+    check('a poll after dismissal cannot create a new device attempt', (await b.debridConnectPoll('torbox', 'A')).code === 'CANCELLED' && polls === 0);
+    await b.debridConnectStart('torbox', 'B');
+    check('a new device attempt polls normally', (await b.debridConnectPoll('torbox', 'B')).ok && polls === 1);
+  }
+
+  {
+    const b = await fresh();
+    let polls = 0, cancels = 0;
+    native.debridConnectStart = async (service, attemptId) => ({ ok: true, userCode: attemptId });
+    native.debridConnectPoll = async (service, attemptId) => { polls++; return { ok: true, state: 'waiting', name: attemptId }; };
+    native.debridConnectCancel = async () => { cancels++; return { ok: true }; };
+    await b.debridConnectStart('torbox', 'A');
+    const started = await b.debridConnectStart('torbox', 'B');
+    check('a late poll from A cannot adopt replacement B', (await b.debridConnectPoll('torbox', 'A')).code === 'CANCELLED' && polls === 0);
+    check('a late cancel from A cannot retire replacement B', (await b.debridConnectCancel('torbox', 'A')).code === 'CANCELLED' && cancels === 0);
+    const current = await b.debridConnectPoll('torbox', 'B');
+    check('the originating ID reaches native Start and Poll', started.userCode === 'B' && current.name === 'B' && polls === 1);
+    check('cancel still reaches native for the current attempt', (await b.debridConnectCancel('torbox', 'B')).ok && cancels === 1);
+  }
+
+  {
+    const source = readFileSync(join(__dirname, '../components/settings/DebridAccountSheet.tsx'), 'utf8');
+    const hooks = source.slice(source.indexOf('  const [view,'), source.indexOf('  const copyCode ='));
+    const slots = [], effects = [], timers = [], starts = [], polls = [], cancels = [];
+    let at = 0, ids = 0, closed = 0, finishStart;
+    const slot = f => slots[at++] ??= f();
+    const memo = (f, deps) => {
+      const state = slot(() => ({}));
+      if (!state.deps || deps.some((v, i) => v !== state.deps[i])) {
+        state.value = f();
+        state.deps = deps;
+      }
+      return state.value;
+    };
+    const effect = (f, deps) => {
+      const state = slot(() => ({}));
+      memo(() => effects.push(() => { state.clean?.(); state.clean = f(); }), deps);
+    };
+    const renderHooks = runInNewContext(stripTypeScriptTypes(`(function (visible) {${hooks}\nreturn { start, close }; })`), {
+      useRef: current => slot(() => ({ current })),
+      useState: value => {
+        const state = slot(() => ({ value }));
+        return [state.value, next => { state.value = next; }];
+      },
+      useCallback: (f, deps) => memo(() => f, deps),
+      useMemo: memo,
+      useEffect: effect,
+      useLayoutEffect: effect,
+      setTimeout: f => { timers.push(f); return timers.length; },
+      clearTimeout() {}, // A timer already queued can still run.
+      randomUUID: () => String(++ids),
+      haptic() {}, showNotice() {}, onChanged() {}, onClose: () => { closed++; },
+      connected: false, name: 'TorBox', service: 'torbox', vpnOnly: false, DEFAULT_POLL_SEC: 5,
+      maglevEngine: {
+        debridConnectStart: async (_, id) => {
+          starts.push(id);
+          if (id === '3') return new Promise(resolve => { finishStart = resolve; });
+          return { ok: true, intervalSec: 1 };
+        },
+        debridConnectPoll: async (service, id) => { polls.push(id); return { ok: true, state: 'waiting' }; },
+        debridConnectCancel: async (service, id) => { cancels.push(id); return { ok: true }; },
+      },
+    });
+    const render = (visible = true) => {
+      at = 0;
+      const result = renderHooks(visible);
+      effects.splice(0).forEach(f => f());
+      return result;
+    };
+    await render().start();
+    const first = render();
+    const oldTimer = timers[0];
+    await first.start();
+    const current = render();
+    await oldTimer();
+    check('the old sheet timer does not dispatch after the replacement starts', polls.length === 0);
+    const before = cancels.length;
+    first.close();
+    check('the old sheet close callback leaves the replacement open', cancels.length === before && closed === 0);
+    await timers.at(-1)();
+    check('the current sheet timer sends the ID from its own Start', polls.length === 1 && polls[0] === '2');
+    current.close();
+    check('the current sheet close cancels its own Start', cancels.at(-1) === '2' && closed === 1);
+
+    render(false);
+    const startView = render();
+    const beforeStartCancel = cancels.length;
+    const beforeStartTimers = timers.length;
+    const pending = startView.start();
+    startView.close();
+    check('Close before device Start renders cancels its exact attempt and dismisses',
+      closed === 2 && cancels.length === beforeStartCancel + 1 && cancels.at(-1) === '3');
+    finishStart({ ok: true, intervalSec: 1 });
+    await pending;
+    render();
+    check('device Start success after early Close cannot schedule a poll', timers.length === beforeStartTimers);
+
+    render(false);
+    const queuedView = render();
+    const beforeQueuedStart = starts.length;
+    queuedView.close();
+    await queuedView.start();
+    check('queued device Start cannot dispatch after Close before the sheet hides', starts.length === beforeQueuedStart);
+    render(false);
+    render();
+    const beforeReopenedStart = starts.length;
+    await queuedView.start();
+    check('queued device Start cannot dispatch in a reopened sheet', starts.length === beforeReopenedStart);
+  }
 
   // (a) stopped engine: add restarts with lastConfig and succeeds
   {

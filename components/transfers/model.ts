@@ -639,6 +639,18 @@ export interface DebridRow {
   children: readonly DownloadSnapshot[];
 }
 
+/** Native resolves the torrent root using the child's persisted path and SAF copy receipt. */
+export function debridFolderChild(children: readonly DownloadSnapshot[]): DownloadSnapshot | undefined {
+  const saved = children.filter((d) => d.state === 'finished' && !d.fileMissing && !d.copyPending && !d.copyFailed);
+  return saved.find((d) => d.debridSubfolder) ?? saved[0];
+}
+
+/** Only a retained job can extend its selection. Keep the service's exact paths as keys. */
+export function remainingDebridFiles(job: DebridJob): (DebridJob['files'][number] & { index: number })[] {
+  if (!job.canAddFiles || (job.phase !== 'done' && job.phase !== 'downloading')) return [];
+  return job.files.flatMap((f, index) => !f.chosen && !f.downloadId ? [{ ...f, index }] : []);
+}
+
 /** Jobs that have a row. A cancelled one has none (its finished files are ordinary downloads again). */
 export function visibleDebridJobs(jobs: readonly DebridJob[]): DebridJob[] {
   return jobs.filter((j) => j.phase !== 'cancelled');
@@ -812,6 +824,8 @@ export function debridStatus(
     if (value) return { text: [left, value, via].join(' · '), lead, pct: pct == null ? undefined : `${pct}%`, value, amount: via, slot, tone, cloud: true };
     return { text: `${left} · ${via}`, lead, pct: pct == null ? undefined : `${pct}%`, value: via, slot: 'size', tone, cloud: true };
   };
+  if (job.waitingForAnswer && job.phase === 'removing') return mk(debridRowCopy.waitingForAnswer(svc), 'muted');
+  if (job.phase === 'adding' && job.addCheckAtMs != null) return mk(debridRowCopy.addCheck(svc, job.addCheckAtMs, opts.nowMs ?? Date.now()), 'muted');
   const note = job.phase === 'done' || job.phase === 'cancelled' ? null : retrying(job) ? debridRowCopy.notAnswering(svc, job.retryAtMs, opts.nowMs ?? Date.now()) : null;
   if (note) return mk(note, 'muted');
   switch (job.phase) {
@@ -820,7 +834,7 @@ export function debridStatus(
     case 'adding':
       return mk(debridRowCopy.adding(svc), 'muted');
     case 'ask':
-      return mk(debridRowCopy.ask(svc), 'muted');
+      return mk(debridRowCopy.ask(svc, job.onService), 'muted');
     case 'limit':
       return mk(debridRowCopy.limit(svc), 'danger');
     case 'cloud':
@@ -883,8 +897,8 @@ const ACTION_ICON: Record<DebridRowActionKind, DebridRowAction['icon']> = {
   share: 'share',
 };
 
-function actionsOf(kinds: readonly DebridRowActionKind[], svc: DebridJob['service']): DebridRowAction[] {
-  return kinds.map((kind) => ({ kind, label: debridActionLabel(kind, svc), icon: ACTION_ICON[kind] }));
+function actionsOf(kinds: readonly DebridRowActionKind[], svc: DebridJob['service'], onService = false): DebridRowAction[] {
+  return kinds.map((kind) => ({ kind, label: debridActionLabel(kind, svc, onService), icon: ACTION_ICON[kind] }));
 }
 
 /** The kinds a row's own button may be: working, needs a choice, or done. A stopped row has none; its actions are on its page and in its menu. */
@@ -901,6 +915,14 @@ export function debridRowButton(r: DebridRow): DebridRowAction | null {
  * is always there except while the job has nothing to remove yet.
  */
 export function debridActions(r: DebridRow): DebridRowAction[] {
+  const actions = phaseActions(r);
+  // The direct handoff starts the entire torrent, including any already saved files.
+  return r.job.retainedSelection || r.children.length > 0 || r.job.files.some(f => f.downloadId)
+    ? actions.filter(a => a.kind !== 'maglev')
+    : actions;
+}
+
+function phaseActions(r: DebridRow): DebridRowAction[] {
   const { job } = r;
   const svc = job.service;
   switch (job.phase) {
@@ -909,7 +931,7 @@ export function debridActions(r: DebridRow): DebridRowAction[] {
     case 'ready':
       return actionsOf(['remove'], svc);
     case 'ask':
-      return actionsOf(['fetch', 'maglev', 'remove'], svc);
+      return actionsOf(['fetch', 'maglev', 'remove'], svc, job.onService);
     case 'limit':
       return actionsOf(['retry', 'maglev', 'remove'], svc);
     case 'cloud':

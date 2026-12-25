@@ -1,7 +1,7 @@
-//! Debrid services (TorBox, AllDebrid, Real-Debrid, Offcloud): the clients that talk to them.
+//! Debrid services (TorBox, AllDebrid, Real-Debrid, Offcloud, Premiumize): the clients that talk to them.
 //!
 //! This part holds only what is needed to talk to a service safely: request building and answer parsing as pure
-//! functions (`torbox`, `alldebrid`, `realdebrid`, `offcloud`), the shared HTTP layer with its rate limits and redaction (`http`), the error
+//! functions (`torbox`, `alldebrid`, `realdebrid`, `offcloud`, `premiumize`), the shared HTTP layer with its rate limits and redaction (`http`), the error
 //! vocabulary (`errors`) and the in-memory token registry (`tokens`). The job state machine, its store and the
 //! poller build on these in a later part. The design is `handbook/designs/debrid.md`; the model is `specs/debrid/`.
 //!
@@ -16,6 +16,7 @@ pub mod http;
 pub mod jobs;
 pub mod machine;
 pub mod offcloud;
+pub mod premiumize;
 pub mod realdebrid;
 pub mod signin;
 pub mod store;
@@ -39,8 +40,8 @@ pub(crate) fn note_unknown_status(service: Service, word: &str) {
     }
 }
 
-/// The services Maglev can use. Wire names are lower case (`"torbox"`, `"alldebrid"`, `"realdebrid"`, `"offcloud"`).
-/// Only TorBox has been tried on a real account; the app labels the other three Experimental.
+/// The services Maglev can use. Wire names are lower case (`"torbox"`, `"alldebrid"`, `"realdebrid"`, `"offcloud"`,
+/// `"premiumize"`). Only TorBox has been tried on a real account; the app labels all five Experimental.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Service {
@@ -48,11 +49,12 @@ pub enum Service {
     AllDebrid,
     RealDebrid,
     Offcloud,
+    Premiumize,
 }
 
 impl Service {
     /// Every service, in the order the app lists them.
-    pub const ALL: [Service; 4] = [Service::TorBox, Service::AllDebrid, Service::RealDebrid, Service::Offcloud];
+    pub const ALL: [Service; 5] = [Service::TorBox, Service::AllDebrid, Service::RealDebrid, Service::Offcloud, Service::Premiumize];
 
     pub fn as_str(&self) -> &'static str {
         match self {
@@ -60,6 +62,7 @@ impl Service {
             Service::AllDebrid => "alldebrid",
             Service::RealDebrid => "realdebrid",
             Service::Offcloud => "offcloud",
+            Service::Premiumize => "premiumize",
         }
     }
 
@@ -70,6 +73,7 @@ impl Service {
             Service::AllDebrid => "AllDebrid",
             Service::RealDebrid => "Real-Debrid",
             Service::Offcloud => "Offcloud",
+            Service::Premiumize => "Premiumize",
         }
     }
 
@@ -94,6 +98,13 @@ pub struct ServiceFile {
     pub id: String,
     pub path: String,
     pub size: u64,
+}
+
+/// Optional balances returned alongside the plan. Missing values are distinct from zero.
+#[derive(Debug, Default)]
+pub struct AccountLimits {
+    pub limit_used: Option<f64>,
+    pub booster_points: Option<f64>,
 }
 
 /// What an account call tells the app. Never holds the key.

@@ -681,6 +681,22 @@ object SafStorageManager {
         return if (made != null) (made.second to false) else ("" to true)
     }
 
+    /** Serialize directory creation with its receipts, never the potentially large file copy. */
+    private fun batchDirectory(
+        context: Context, tree: Uri, parent: DocumentFile, job: String, relative: String, previousRoot: String?,
+    ): Pair<DocumentFile, String>? {
+        return synchronized(lockFor(tree)) {
+            DebridDestination.resolvePath(
+                tree.toString(), relative, parent, previousRoot,
+                load = { path -> StorageManager.batchBinding(context, job + path) },
+                find = { dir, name -> findChildIgnoreCase(context, dir, name)?.takeIf { it.isDirectory && it.canWrite() } },
+                create = { dir, name -> findOrCreateSubdir(context, tree, dir, name)?.node },
+                name = { it.name }, uri = { it.uri.toString() },
+                save = { path, binding -> StorageManager.bindBatch(context, job + path, binding) },
+            )
+        }
+    }
+
     /**
      * Copies [source] into `<tree>/<subfolder>` when usable, or the root of the tree otherwise if that subfolder is
      * missing/blocked. Never falls back on write errors inside a usable subfolder so storage-full and transient errors
@@ -693,19 +709,28 @@ object SafStorageManager {
         source: File,
         pendingKey: String? = null,
         subfolder: String? = null,
+        requireSubfolder: Boolean = false,
+        batchJob: String? = null,
+        previousRoot: String? = null,
     ): CopyOutcome {
         if (!source.exists()) return CopyOutcome("Missing file: $name", null, null)
         val root = DocumentFile.fromTreeUri(context, treeUri) ?: return CopyOutcome(FOLDER_GONE, null, null)
         val cleanSub = subfolder?.trim().orEmpty()
+        if (requireSubfolder && cleanSub.isEmpty()) return CopyOutcome(FOLDER_GONE, null, null)
         var fellBack = false
         var actualSub: String? = null
         var dir: DocumentFile = root
         if (cleanSub.isNotEmpty()) {
-            val resolvedSub = findOrCreatePath(context, treeUri, root, cleanSub)
+            val resolvedSub = if (requireSubfolder) {
+                if (batchJob.isNullOrBlank()) return CopyOutcome(FOLDER_GONE, null, null)
+                batchDirectory(context, treeUri, root, batchJob, cleanSub, previousRoot)
+            } else findOrCreatePath(context, treeUri, root, cleanSub)
             if (resolvedSub != null) {
                 dir = resolvedSub.first
                 actualSub = resolvedSub.second
             } else {
+                // A torrent directory is part of the destination. Keep staging intact for retry.
+                if (requireSubfolder) return CopyOutcome(FOLDER_GONE, null, null)
                 fellBack = true
             }
         }
@@ -716,8 +741,9 @@ object SafStorageManager {
             // nothing is touched, so a file of the user's that only shares the name is never adopted or deleted.
             val pending = StorageManager.pendingFinal(context, pendingKey)
             if (pending != null) {
-                val inRoot = dir != root && pending.folder == root.uri.toString()
+                val inRoot = !requireSubfolder && dir != root && pending.folder == root.uri.toString()
                 val sameFolder = inRoot || pending.folder == dir.uri.toString()
+                if (requireSubfolder && !sameFolder) return CopyOutcome(FOLDER_GONE, null, null)
                 val done = pending.doc?.takeIf { sameFolder }
                     ?.let { try { DocumentFile.fromSingleUri(context, Uri.parse(it)) } catch (_: Exception) { null } }
                     ?.takeIf { try { it.isFile && it.name == pending.name } catch (_: Exception) { false } }

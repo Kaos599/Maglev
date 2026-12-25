@@ -33,6 +33,11 @@ export const debridAddCopy = {
   alreadyThere: 'This torrent is already in Transfers.',
   /** The saved default service is signed out: Add torrent waits instead of reading the magnet from peers. */
   signInAgainTitle: (service: string) => `${service} needs you to sign in again`,
+  /** Maglev is still asking the service about the saved account. The screen goes on by itself once it answers. */
+  checkingAccountTitle: (service: string) => `Checking your ${service} account`,
+  checkingAccountBody: (service: string) => `This torrent waits for ${service} to answer. You can also download it directly.`,
+  /** To Settings, where a check the service could not settle can be made again. */
+  openAccount: (service: string) => `Open ${service} settings`,
   /** The accounts could not be read, so Maglev can't tell whether the default service works. */
   unreadableTitle: (service: string) => `Couldn't load your ${service} account`,
   blockedBody: (service: string) => `Torrents are set to download with ${service}. Sign in to keep using it, or download this one directly.`,

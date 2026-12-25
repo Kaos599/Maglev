@@ -1,8 +1,8 @@
 # Maglev settings reference
 
-_Complete index of all 39 Settings screens and 247 options in Maglev for Android, with plain-English explanations and defaults._
+_Complete index of all 39 Settings screens and 248 options in Maglev for Android, with plain-English explanations and defaults._
 
-Use the search box at the top of the **Settings** tab in Maglev to jump directly to any option and highlight it. This page lists all 247 options across 39 screens.
+Use the search box at the top of the **Settings** tab in Maglev to jump directly to any option and highlight it. This page lists all 248 options across 39 screens.
 
 ## About
 
@@ -238,9 +238,10 @@ Use the search box at the top of the **Settings** tab in Maglev to jump directly
 | AllDebrid | Services | Opens AllDebrid's sheet to sign in with a PIN or paste an API key, and to disconnect. It is experimental and needs a paid plan. |
 | Real-Debrid | Services | Opens Real-Debrid's sheet to sign in with a code or paste an API token, and to disconnect. It is experimental and needs a paid plan. |
 | Offcloud | Services | Opens Offcloud's sheet to paste an API key and to disconnect. It is experimental and needs a paid plan. |
+| Premiumize | Services | Connect Premiumize with an API key or disconnect it. The account sheet shows available fair use details. This experimental service needs a paid plan. |
 | Default for new torrents | Adding torrents | Sets what Add torrent starts on, Direct or a connected service. Default: Direct. |
 | If the service doesn't have it | Adding torrents | Chooses what happens when the service doesn't have a torrent cached: ask, fetch it there, or download directly. Default: Ask. |
-| Remove from the service after download | Adding torrents | Removes the torrent from your debrid account once the files are on your phone, which frees space. Default: On. |
+| Remove from the service after download | Adding torrents | Tries to remove transfers Maglev added after saving the files. Turn this off to pick more files later. Premiumize keeps files and folders in your cloud storage. Default: On. |
 
 ## Languages
 

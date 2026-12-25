@@ -53,7 +53,7 @@ import { useKeyboardInset } from '../components/assistant/useKeyboardInset';
 import { START_ENGINE_LABEL, engineStoppedBody, isEngineStopped } from '../utils/addErrorNotice';
 import { debridAddCopy as debridCopy } from '../constants/debridAddCopy';
 import { DEBRID_NAMES, debridErrorCopy, isDebridCode } from '../utils/debridCopy';
-import { DEBRID_SERVICES, isFreeTorBox, sheetSubtitle, useDebridAccounts, usableServices } from '../utils/debridAccounts';
+import { accountCheckProblem, DEBRID_SERVICES, isFreeTorBox, sheetSubtitle, useDebridAccounts, usableServices } from '../utils/debridAccounts';
 import { checkOutcome, debridOn as debridSwitchOn, effectiveDefault, magnetName, magnetWaitsOn, metadataFromCheck, onlyFilesFor, startingChoice, unusableDefault, type DownloadChoice } from '../utils/debridAdd';
 
 const fileFilterCopy = addTorrentFilterCopy;
@@ -1154,6 +1154,8 @@ export default function AddTorrentScreen() {
     // Signing in again does not help a plan the service refuses to apps: say that instead.
     const waitingAccount = accounts.find((a) => a.service === view.service);
     const freePlan = view.state === 'blocked' && waitingAccount && isFreeTorBox(waitingAccount) ? debridErrorCopy('DEBRID_PLAN_NO_APPS', view.service) : null;
+    const checkProblem = !accountsFailed && !freePlan ? accountCheckProblem(waitingAccount, settings.network.vpnOnly) : null;
+    const checkingAccount = !accountsFailed && !freePlan && !checkProblem && waitingAccount?.state === 'checking';
     return (
       <Screen title="Add torrent" onBack={close} scroll contentStyle={styles.inputContent}>
         {riskyBanner}
@@ -1171,11 +1173,11 @@ export default function AddTorrentScreen() {
           <Card>
             <View style={styles.askCard}>
               <Text style={styles.askTitle}>
-                {accountsFailed ? debridCopy.unreadableTitle(name) : freePlan ? freePlan.title : debridCopy.signInAgainTitle(name)}
+                {accountsFailed ? debridCopy.unreadableTitle(name) : freePlan ? freePlan.title : checkProblem ? checkProblem.title : checkingAccount ? debridCopy.checkingAccountTitle(name) : debridCopy.signInAgainTitle(name)}
               </Text>
-              <Text style={styles.meta}>{freePlan ? freePlan.body : debridCopy.blockedBody(name)}</Text>
+              <Text style={styles.meta}>{freePlan ? freePlan.body : checkProblem ? checkProblem.body : checkingAccount ? debridCopy.checkingAccountBody(name) : debridCopy.blockedBody(name)}</Text>
               <View style={styles.actions}>
-                <Button label={debridCopy.signIn} onPress={() => router.push('/settings/debrid')} />
+                {checkProblem ? <Button label={debridCopy.openAccount(name)} onPress={() => router.push('/settings/debrid')} /> : checkingAccount ? null : <Button label={debridCopy.signIn} onPress={() => router.push('/settings/debrid')} />}
                 <Button label={debridCopy.downloadDirectly} variant="secondary" onPress={() => pickChoice('maglev')} />
               </View>
             </View>

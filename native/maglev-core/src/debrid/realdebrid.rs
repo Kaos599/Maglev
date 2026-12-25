@@ -180,13 +180,12 @@ pub fn map_error(status: u16, code: Option<i64>) -> DebridError {
 
 /// A 2xx answer's JSON (`Null` for 204 or an empty body), or the mapped error.
 pub fn read(reply: &HttpReply) -> Result<Value, DebridError> {
-    let parsed: Option<Value> = if reply.body.trim().is_empty() { None } else { serde_json::from_str(&reply.body).ok() };
+    if reply.is_page() {
+        return Err(reply.not_json(S));
+    }
+    let parsed: Option<Value> = serde_json::from_str(&reply.body).ok();
     if (200..300).contains(&reply.status) {
-        return match parsed {
-            Some(v) => Ok(v),
-            None if reply.body.trim().is_empty() => Ok(Value::Null),
-            None => Err(DebridError::unreadable(S, Some(reply.status))),
-        };
+        return Ok(parsed.unwrap_or(Value::Null));
     }
     let code = parsed.as_ref().and_then(|v| v.get("error_code")).and_then(Value::as_i64);
     Err(map_error(reply.status, code).with_retry_after(reply.retry_after))
@@ -406,6 +405,29 @@ pub fn parse_list(reply: &HttpReply) -> Result<Vec<Torrent>, DebridError> {
         Value::Null => Ok(Vec::new()),
         _ => Err(DebridError::unreadable(S, Some(reply.status))),
     }
+}
+
+/// One page of the account's list, read for one hash: how many rows it has, and the match. A match counts next to a row
+/// that can't be read. "Not there" needs every row, because the row that can't be read may be the copy.
+pub(super) fn lookup_page(reply: &HttpReply, hash: &str) -> Result<(usize, Option<Torrent>), DebridError> {
+    let bad = || DebridError::unreadable(S, Some(reply.status));
+    let rows = match read(reply)? {
+        Value::Array(rows) => rows,
+        Value::Null => return Ok((0, None)),
+        _ => return Err(bad()),
+    };
+    let mut unreadable = false;
+    for row in &rows {
+        match parse_torrent(row) {
+            Some(t) if t.hash.eq_ignore_ascii_case(hash) => return Ok((rows.len(), Some(t))),
+            Some(_) => {}
+            None => unreadable = true,
+        }
+    }
+    if unreadable {
+        return Err(bad());
+    }
+    Ok((rows.len(), None))
 }
 
 /// Where a torrent is, from `status`.

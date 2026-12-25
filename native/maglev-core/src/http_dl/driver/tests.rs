@@ -2147,6 +2147,41 @@ fn the_start_sweeps_stale_sidecar_temp_files_from_download_folders() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+#[tokio::test]
+async fn debrid_tree_snapshot_survives_record_reload() {
+    let dir = finish_dir("debrid-tree");
+    use crate::debrid::{host::EngineHost, jobs::Host};
+    let d = Downloads::build(tokio::runtime::Handle::current(), None, &dir, &dir, None, tags(&["wifi_only"]));
+    let host = EngineHost::new(d.clone());
+    let folder = dir.to_str().unwrap();
+    for enabled in [false, true] {
+        d.sort_config.lock().enabled = enabled;
+        let id = host.start_child(&format!("https://example.test/solo-{enabled}"), "solo", "solo", "clip.mkv", folder, None, "TorBox").unwrap();
+        assert_eq!(d.inner.lock().records[&id].sort_pending, enabled);
+    }
+    for sub in ["Show/A", "Show/B"] {
+        let parent = dir.join(sub);
+        let id = host.start_child(&format!("https://example.test/{sub}/clip"), "dj_1", sub, "clip.mkv", parent.to_str().unwrap(), Some(sub), "TorBox").unwrap();
+        let record = d.inner.lock().records[&id].clone();
+        assert!(!record.sort_pending);
+        let saved = json!({"downloads": [persisted(&record)]}).to_string();
+        let loaded = parse_store(saved.as_bytes()).records.remove(0);
+        d.inner.lock().records.insert(id.clone(), loaded);
+        let snap = d.snapshots().into_iter().find(|s| s["id"] == id).unwrap();
+        assert_eq!(snap["debrid_subfolder"], sub);
+        d.release_debrid_children(&|job| job != "dj_1");
+        let detached = d.inner.lock().records[&id].clone();
+        let saved = json!({"downloads": [persisted(&detached)]}).to_string();
+        d.inner.lock().records.insert(id.clone(), parse_store(saved.as_bytes()).records.remove(0));
+        let retry = d.snapshots().into_iter().find(|s| s["id"] == id).unwrap();
+        assert!(retry["debrid_job_id"].is_null());
+        assert_eq!(retry["debrid_batch_id"], "dj_1");
+        assert_eq!(retry["debrid_subfolder"], sub);
+        assert_eq!(snap["folder"], parent.to_str().unwrap());
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 #[test]
 fn post_photo_preserves_unmarked_names_and_unknown_types() {
     let mut rec: DlRecord = serde_json::from_value(json!({

@@ -99,9 +99,9 @@ Code: NOT_INITIALIZED
 
 URL: https://harshdayal.dev/maglev/docs/errors/debrid
 
-Fix error messages when sending torrents through TorBox, AllDebrid, Real-Debrid, or Offcloud, including API keys, expired plans, and failed jobs.
+Fix error messages when sending torrents through TorBox, AllDebrid, Real-Debrid, Offcloud, or Premiumize, including API keys, expired plans, and failed jobs.
 
-Messages shown when a debrid service stops or refuses a torrent. Every stopped job can fall back to downloading directly. The messages use TorBox as the example service; yours shows its own name.
+Find the message Maglev showed when your service stopped or refused a torrent. Most examples use TorBox. Premiumize has its own messages for account limits and replies Maglev couldn't confirm.
 
 Related: [Debrid services](/maglev/docs/guides/debrid)
 
@@ -146,6 +146,12 @@ Code: DEBRID_TOO_LARGE
 ### Your TorBox account is full
 
 All its active downloads are in use. Try again when one finishes.
+
+Code: DEBRID_LIMIT
+
+### Premiumize reached a limit
+
+Check your fair-use points and service limits on Premiumize, then try again.
 
 Code: DEBRID_LIMIT
 
@@ -197,6 +203,12 @@ Something went wrong. Try again, or download it directly.
 
 Code: DEBRID_UNKNOWN
 
+### Couldn't confirm the Premiumize response
+
+Check your Premiumize account. If the torrent isn't there, remove it here and add it again.
+
+Code: DEBRID_UNKNOWN
+
 ---
 
 # Maglev error messages reference
@@ -211,7 +223,7 @@ Every message Maglev can show, grouped by where it happened. Each entry has the 
 - [Links and files](/maglev/docs/errors/links-and-files): direct file links, cloud share links, streams.
 - [Torrents](/maglev/docs/errors/torrents): magnet links, `.torrent` files, trackers.
 - [Storage](/maglev/docs/errors/storage): free space, SD cards, folders, permissions.
-- [Debrid](/maglev/docs/errors/debrid): TorBox, AllDebrid, Real-Debrid and Offcloud jobs.
+- [Debrid](/maglev/docs/errors/debrid): TorBox, AllDebrid, Real-Debrid, Offcloud and Premiumize jobs.
 - [App startup](/maglev/docs/errors/app): the downloader did not start.
 
 ## Find your message
@@ -1267,7 +1279,7 @@ Whenever a transfer is held by one of these rules, its card explains why and off
 
 URL: https://harshdayal.dev/maglev/docs/guides/debrid
 
-Connect your own TorBox, AllDebrid, Real-Debrid, or Offcloud account to turn torrents into direct downloads inside Maglev without peer sharing.
+Connect your own TorBox, AllDebrid, Real-Debrid, Offcloud, or Premiumize account to turn torrents into direct downloads inside Maglev without peer sharing.
 
 **Quick answer:** Connect your account in **Settings → Debrid services**, then pick **Debrid** when you add a torrent.
 
@@ -1277,8 +1289,8 @@ A **debrid** service downloads a torrent on its own servers, then gives you the 
 
 1. Open **Settings → Debrid services**.
 2. Turn on **Use debrid**.
-3. Tap a service under **Services**: **TorBox**, **AllDebrid**, **Real-Debrid** or **Offcloud**.
-4. Sign in on the service's website with the code or PIN Maglev shows, or paste an API key.
+3. Tap a service under **Services**: **TorBox**, **AllDebrid**, **Real-Debrid**, **Offcloud** or **Premiumize**.
+4. Sign in on the service's website with the code or PIN Maglev shows, or paste an API key. Offcloud and Premiumize use an API key only.
 
 Every debrid service in Maglev is marked Experimental. Each needs a paid plan with that service that allows app access, and may not work for every account. TorBox Free accounts work on TorBox's website; a paid TorBox plan lets Maglev use them.
 
@@ -1290,7 +1302,13 @@ Under **Settings → Debrid services → Adding torrents**:
 
 - **Default for new torrents** is the choice Add torrent starts on. You can change it for each torrent.
 - **If the service doesn't have it** chooses what happens when the service has not cached the torrent yet: **Ask**, **Fetch it there** (uses one of your account's active downloads), or **Download directly**.
-- **Remove from the service after download** frees your account's space once the files are on your phone.
+- **Remove from the service after download** tries to remove transfers Maglev added after saving the files. Turn this off to pick more files later. Premiumize keeps files and folders in your cloud storage.
+
+## Download more files
+
+Turn off **Remove from the service after download** before the transfer finishes. Open the transfer in Maglev and tap **Download more files**. All remaining files start selected. Untick any you don’t want, then tap **Start download**. Your earlier downloads stay in place.
+
+This option needs a retained transfer with a file list, unpicked files and the same connected account. Keep the transfer in your history. If the service has removed its copy, you may need to send the torrent again.
 
 ## Privacy
 
@@ -1458,7 +1476,7 @@ Every guide, grouped by what you want to do. Use search if you know the words.
 - [Saved search watches in Maglev](/maglev/docs/guides/watches): Save a search query as a Watch in Maglev and get an Android notification whenever a matching new copy or release appears across your enabled sources.
 - [Feeds and auto-download](/maglev/docs/guides/feeds): Subscribe to RSS feeds in Maglev on Android, filter items with title rules, and automatically queue matching episodes or releases as they appear.
 - [Speed, queue and sharing](/maglev/docs/guides/speed-and-seeding): Set download and upload speed limits, connections per torrent, active transfer counts, and automatic rules for when torrents stop sharing in Maglev.
-- [Debrid services with Maglev](/maglev/docs/guides/debrid): Connect your own TorBox, AllDebrid, Real-Debrid, or Offcloud account to turn torrents into direct downloads inside Maglev without peer sharing.
+- [Debrid services with Maglev](/maglev/docs/guides/debrid): Connect your own TorBox, AllDebrid, Real-Debrid, Offcloud, or Premiumize account to turn torrents into direct downloads inside Maglev without peer sharing.
 - [Files already on your phone](/maglev/docs/guides/continue-existing-files): What Maglev checks when files for a torrent, link or video are already in the download folder, and what each choice does.
 
 ## Manage
@@ -2799,7 +2817,7 @@ Open the download and tap Change beside Link. Paste a new link, or use Find it o
 
 ### Download through a debrid service
 
-Connect TorBox, AllDebrid, Real-Debrid or Offcloud, then pick Direct or Debrid when you add a torrent. It needs a paid plan with that service. Experimental.
+Connect TorBox, AllDebrid, Real-Debrid, Offcloud or Premiumize, then pick Direct or Debrid when you add a torrent. It needs a paid plan with that service. Experimental.
 
 **Where:** Settings › Debrid services
 
@@ -2945,9 +2963,9 @@ One row lists the ways to support the app. Maglev is free and has no ads.
 
 URL: https://harshdayal.dev/maglev/docs/settings
 
-Complete index of all 39 Settings screens and 247 options in Maglev for Android, with plain-English explanations and defaults.
+Complete index of all 39 Settings screens and 248 options in Maglev for Android, with plain-English explanations and defaults.
 
-Use the search box at the top of the **Settings** tab in Maglev to jump directly to any option and highlight it. This page lists all 247 options across 39 screens.
+Use the search box at the top of the **Settings** tab in Maglev to jump directly to any option and highlight it. This page lists all 248 options across 39 screens.
 
 ## About
 
@@ -3183,9 +3201,10 @@ Use the search box at the top of the **Settings** tab in Maglev to jump directly
 | AllDebrid | Services | Opens AllDebrid's sheet to sign in with a PIN or paste an API key, and to disconnect. It is experimental and needs a paid plan. |
 | Real-Debrid | Services | Opens Real-Debrid's sheet to sign in with a code or paste an API token, and to disconnect. It is experimental and needs a paid plan. |
 | Offcloud | Services | Opens Offcloud's sheet to paste an API key and to disconnect. It is experimental and needs a paid plan. |
+| Premiumize | Services | Connect Premiumize with an API key or disconnect it. The account sheet shows available fair use details. This experimental service needs a paid plan. |
 | Default for new torrents | Adding torrents | Sets what Add torrent starts on, Direct or a connected service. Default: Direct. |
 | If the service doesn't have it | Adding torrents | Chooses what happens when the service doesn't have a torrent cached: ask, fetch it there, or download directly. Default: Ask. |
-| Remove from the service after download | Adding torrents | Removes the torrent from your debrid account once the files are on your phone, which frees space. Default: On. |
+| Remove from the service after download | Adding torrents | Tries to remove transfers Maglev added after saving the files. Turn this off to pick more files later. Premiumize keeps files and folders in your cloud storage. Default: On. |
 
 ## Languages
 

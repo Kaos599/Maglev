@@ -350,6 +350,7 @@ impl MaglevEngine {
             "streaming": stream_active(),
             "downloads": downloads,
             "debrid_jobs": debrid_jobs,
+            "debrid_jobs_unread": self.debrid.unread(),
             "debrid_accounts": debrid_accounts,
         }))
     }

@@ -49,14 +49,14 @@ const ALL_SETTINGS: SettingEntry[] = [
     "Debrid services",
     "debrid",
     "Debrid services",
-    ["debrid", "torbox", "alldebrid", "all debrid", "real-debrid", "realdebrid", "real debrid", "offcloud", "off cloud", "premium", "cloud", "cached", "cache", "debrid account", "experimental"],
+    ["debrid", "torbox", "alldebrid", "all debrid", "real-debrid", "realdebrid", "real debrid", "offcloud", "off cloud", "premiumize", "premium", "cloud", "cached", "cache", "debrid account", "experimental"],
   ),
   e(
     "debrid-use",
     "Use debrid",
     "debrid",
     "Debrid services",
-    ["use debrid", "debrid", "turn on", "turn off", "enable", "disable", "switch", "torbox", "alldebrid", "real-debrid", "offcloud", "cloud", "premium"],
+    ["use debrid", "debrid", "turn on", "turn off", "enable", "disable", "switch", "torbox", "alldebrid", "real-debrid", "offcloud", "premiumize", "cloud", "premium"],
   ),
   e(
     "debrid-torbox",
@@ -91,6 +91,14 @@ const ALL_SETTINGS: SettingEntry[] = [
     "Services",
   ),
   e(
+    "debrid-premiumize",
+    "Premiumize",
+    "debrid",
+    "Debrid services",
+    ["premiumize", "premiumize.me", "debrid", "connect", "api key", "account", "disconnect", "experimental"],
+    "Services",
+  ),
+  e(
     "debrid-default",
     "Default for new torrents",
     "debrid",
@@ -111,7 +119,7 @@ const ALL_SETTINGS: SettingEntry[] = [
     "Remove from the service after download",
     "debrid",
     "Debrid services",
-    ["delete", "clean up", "remove", "space", "slot", "cloud", "cache", "torbox", "alldebrid", "debrid", "real-debrid"],
+    ["download more files", "keep files", "select files", "delete", "clean up", "remove", "space", "slot", "cloud", "cache", "torbox", "alldebrid", "debrid", "real-debrid"],
     "Adding torrents",
   ),
   // About

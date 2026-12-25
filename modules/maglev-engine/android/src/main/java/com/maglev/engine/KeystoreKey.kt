@@ -36,23 +36,39 @@ internal object KeystoreKey {
      * The key for a save the user asked for. If the key stays unreadable across a second try, the key and the stale
      * data sealed with it ([onReset]) are dropped and a new key is made, so a save is never stuck for good. Never call
      * this from the background.
+     *
+     * A store that keeps the sealed data can pass [beforeReset] to persist its invalidation marks. An exception from
+     * this callback aborts before deletion. The callback and replacement run under the same lock as the second try.
      */
-    fun obtainForSave(alias: String, sealedDataExists: Boolean, make: () -> SecretKey, onReset: () -> Unit): SecretKey {
-        try {
-            return obtain(alias, sealedDataExists, make)
-        } catch (_: KeyStoreException) {
-        } catch (_: UnrecoverableKeyException) {
-        }
+    fun obtainForSave(
+        alias: String,
+        sealedDataExists: Boolean,
+        make: () -> SecretKey,
+        beforeReset: (() -> Unit)? = null,
+        onReset: () -> Unit = {},
+    ): SecretKey {
+        tryObtainForSave(alias, sealedDataExists, make)?.let { return it }
         try { Thread.sleep(SECOND_TRY_MS) } catch (_: InterruptedException) { }
-        try {
-            return obtain(alias, sealedDataExists, make)
-        } catch (_: KeyStoreException) {
-        } catch (_: UnrecoverableKeyException) {
+        if (beforeReset != null) return synchronized(lock) {
+            tryObtainForSave(alias, sealedDataExists, make)?.let { return@synchronized it }
+            beforeReset()
+            keyStore().deleteEntry(alias)
+            onReset()
+            obtain(alias, false, make)
         }
+        tryObtainForSave(alias, sealedDataExists, make)?.let { return it }
         synchronized(lock) {
             try { keyStore().deleteEntry(alias) } catch (_: Exception) { }
             onReset()
         }
         return obtain(alias, false, make)
+    }
+
+    private fun tryObtainForSave(alias: String, sealedDataExists: Boolean, make: () -> SecretKey): SecretKey? = try {
+        obtain(alias, sealedDataExists, make)
+    } catch (_: KeyStoreException) {
+        null
+    } catch (_: UnrecoverableKeyException) {
+        null
     }
 }

@@ -241,6 +241,7 @@ export type DebridCode =
   | 'DEBRID_NETWORK_REFUSED'
   | 'DEBRID_GONE'
   | 'DEBRID_OTHER_ACCOUNT'
+  | 'DEBRID_ACCOUNT_UNKNOWN'
   | 'DEBRID_UNKNOWN';
 
 export type EngineErrorCode =
@@ -905,6 +906,10 @@ export interface DownloadSnapshot {
   secretLink?: boolean;
   /** The debrid job that owns this download. Absent or null for an ordinary download. */
   debridJobId?: string | null;
+  /** Destination receipt after a job leaves history. Does not enable remote actions. */
+  debridBatchId?: string | null;
+  /** Relative torrent directory persisted for staged copies and Open folder. */
+  debridSubfolder?: string | null;
   name: string;
   state: DownloadState;
   /** Why a `paused` download is stopped: `user`, `storage_full`, or a governance tag. */
@@ -1009,22 +1014,33 @@ export interface DownloadSnapshot {
 // Debrid services (TorBox, AllDebrid, Real-Debrid, Offcloud). Contract: handbook/engine-boundary.md "Debrid services".
 // ---------------------------------------------------------------------------
 
-/** All four are labelled Experimental in the app, and each needs a paid plan with that service. */
-export type DebridService = 'torbox' | 'alldebrid' | 'realdebrid' | 'offcloud';
+/** All five are labelled Experimental in the app, and each needs a paid plan with that service. */
+export type DebridService = 'torbox' | 'alldebrid' | 'realdebrid' | 'offcloud' | 'premiumize';
 
-/** `sign_in`: the service refused the saved key, so the account needs "Sign in again". */
-export type DebridAccountStatus = 'ok' | 'sign_in';
+/**
+ * `sign_in`: the service refused the saved key, so the account needs "Sign in again". `checking`: an older version saved
+ * the key without its account, and Maglev is asking the service about it. Nothing can be sent there until it answers.
+ */
+export type DebridAccountStatus = 'ok' | 'checking' | 'sign_in';
 
 /** One entry of `debridAccounts()`. Never holds a key. */
 export interface DebridAccount {
   service: DebridService;
   connected: boolean;
   state: DebridAccountStatus;
+  /**
+   * While `checking`: the error code of an answer that settled nothing, such as `DEBRID_CONFIRM` or
+   * `DEBRID_NETWORK_REFUSED`. Waiting alone may not end such a check. Null or absent while the service has not answered.
+   */
+  checkError?: string | null;
   /** The account's user name, or null when not connected or the service did not say. */
   name: string | null;
   plan: 'free' | 'paid' | 'unknown';
   /** Unix seconds when premium ends, or null when unknown or not applicable. */
   premiumUntil: number | null;
+  /** Premiumize fair-use fraction consumed and remaining booster points, when reported. */
+  limitUsed?: number | null;
+  boosterPoints?: number | null;
   isTrial: boolean;
 }
 
@@ -1033,6 +1049,9 @@ export interface DebridAccountState {
   service: DebridService;
   state: DebridAccountStatus;
 }
+
+/** A unique screen-generated ID shared by one sign-in submission and its callbacks. */
+export type DebridSignInId = string;
 
 /** What `debridConnectStart` answers: show `userCode`, open `verifyUrl`, then poll every `intervalSec`. */
 export interface DebridConnectStart {
@@ -1103,17 +1122,27 @@ export interface DebridJob {
   error: DebridJobError | null;
   /** Epoch ms of the next automatic try, or null. */
   retryAtMs: number | null;
+  /** The torrent was sent but the service did not answer: epoch ms at which Maglev looks for it. Null or absent otherwise. */
+  addCheckAtMs?: number | null;
+  /** Stopped or removed while the request was still out. Nothing more can be done until the service answers. */
+  waitingForAnswer?: boolean;
+  /** The torrent is, or may be, on the service now. Absent from an older engine. */
+  onService?: boolean;
   /** A copy Maglev could not remove from the service. */
   privateDiscovery?: boolean;
   stillOnService: boolean;
   /** Maglev put the copy on the service, so Remove takes it off again. False for a torrent that was already there. Absent from an older engine. */
   addedByMaglev?: boolean;
+  /** The saved copy accepts more file keys. Absent on older engines. */
+  canAddFiles?: boolean;
+  /** A local cancellation must leave this retained copy alone. */
+  retainedSelection?: boolean;
   /** Unix seconds. */
   addedAt: number;
 }
 
 /**
- * `fetch` approves a torrent the service doesn't have; `resend` is only for a job whose copy is gone; `forget` takes a
+ * `fetch` approves a torrent the service doesn't have; `resend` is only for a job whose copy is gone or can't be used by this account; `forget` takes a
  * finished or stopped-for-good job out of the list (only a job that is over); `magnet` answers `{ magnet }` for Copy magnet link.
  */
 export type DebridJobAction = 'fetch' | 'retry' | 'cancel' | 'resend' | 'forget' | 'magnet';
@@ -1852,12 +1881,12 @@ export interface MaglevEngineApi {
   /** Every service, connected or not. */
   debridAccounts(): Promise<EngineResult<{ accounts: DebridAccount[] }>>;
   /** Sign-in by device code (TorBox, Real-Debrid) or PIN (AllDebrid). Offcloud has none: its key is pasted. Errors: DEBRID_UNAVAILABLE, DEBRID_NETWORK_REFUSED, NETWORK. */
-  debridConnectStart(service: DebridService): Promise<EngineResult<DebridConnectStart>>;
+  debridConnectStart(service: DebridService, attemptId: DebridSignInId): Promise<EngineResult<DebridConnectStart>>;
   /** Kotlin saves the key when the user approved; the answer never holds it. */
-  debridConnectPoll(service: DebridService): Promise<EngineResult<{ state: DebridConnectState; name?: string | null }>>;
-  debridConnectCancel(service: DebridService): Promise<EngineResult>;
+  debridConnectPoll(service: DebridService, attemptId: DebridSignInId): Promise<EngineResult<{ state: DebridConnectState; name?: string | null }>>;
+  debridConnectCancel(service: DebridService, attemptId: DebridSignInId): Promise<EngineResult>;
   /** A pasted key: kept only when the service accepts it. DEBRID_SIGN_IN when it refuses. */
-  debridSaveKey(service: DebridService, key: string): Promise<EngineResult<{ name: string | null }>>;
+  debridSaveKey(service: DebridService, key: string, attemptId: DebridSignInId): Promise<EngineResult<{ name: string | null }>>;
   /** Forgets the key and stops that service's jobs. */
   debridDisconnect(service: DebridService): Promise<EngineResult>;
   /** Asks the service about the saved key. A refused key still answers ok, with `account.state` of `sign_in`. */
