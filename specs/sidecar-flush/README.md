@@ -44,6 +44,30 @@ stateDiagram-v2
 | `ShutdownNoBump.cfg` | Shut down writes the sidecar through a plain update and leaves the count alone. | `NoStaleSidecar` breaks in 4 steps: the transfer reads the count, writes and flushes its temp file, you shut down (a newer sidecar is written), and the rename puts the older positions over it. |
 | `NoStartSweep.cfg` | The start sweeps only Maglev's own data folder. | `NoTempSurvivesSweep` breaks in 5 steps: the transfer reads the count, writes its temp file, Android closes Maglev, minutes pass, and Maglev starts with the temp file still in your folder. |
 
+## Shut down and a file that ends at that moment
+
+A second model in this folder, `ShutdownPass.tla`. Shut down stops the downloads one after the other and leaves each one's state as running, so the next start goes on with it. A file that ends meanwhile runs a governance pass, which takes a running download without a task for a crashed one.
+
+| Rule | In plain words |
+|---|---|
+| `OnlyCrashesFail` | Only a download whose task crashed is called failed. Shut down fails none. |
+| `StoppedStaysStopped` | What Shut down has stopped is not started again. |
+
+| Design | What it did | Result |
+|---|---|---|
+| `ShutdownPass.cfg` | Shut down sets a flag before it stops anything. A pass looks at it in the step that reads the list, and again before it gives a waiting download a place. | All rules hold with two running downloads, one waiting and two places. |
+| `PassIgnoresShutdown.cfg` | A pass does not look at the flag when it reads the list. | `OnlyCrashesFail` breaks in 5 steps: a file ends, you shut down, another download is stopped, the pass reads the list and calls that one failed. |
+| `StartIgnoresShutdown.cfg` | A pass looks at the flag only when it reads the list. | `StoppedStaysStopped` breaks in 5 steps: a file ends, the pass reads the list, you shut down, the waiting download is seen to, and the pass starts it. |
+
+| Action | Code (`native/maglev-core/src/http_dl/driver/`) |
+|---|---|
+| `YouShutDown`, `ShutdownStops` | `actions.rs` `Downloads::shutdown`: `Inner::closing` is set under the start lock and the list's lock, then each task is taken in a lock of its own |
+| `FileEnds`, `TaskCrashes`, `PassComesDue` | the transfer task finishing (its next step is `pump`), a panic in it, and the engine's regular pass |
+| `PassReads`, `PassCallsFailed` | `govern.rs` `govern`: the block that collects the facts, then `Event::Transient` for each dead one |
+| `PassStarts` | `govern.rs` `govern`, the queue's loop: `has_free_slot` (`manager.rs`) and the start, under the start lock |
+
+It leaves out the rules that hold or free a download (Wi-Fi only, storage): neither gives a download a task.
+
 ## Actions and the code they stand for
 
 One action is one stretch of code under the download list's lock (`Downloads::inner`), or one stretch with no lock held.
