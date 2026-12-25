@@ -96,7 +96,8 @@ object BrowserData {
                             } else {
                                 dropRecords()
                             }
-                        } catch (_: Throwable) {
+                        } catch (t: Throwable) {
+                            WebViewSupport.noteBroken(t)
                             dropRecords()
                         }
                     }
