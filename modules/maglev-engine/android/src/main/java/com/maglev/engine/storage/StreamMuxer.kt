@@ -47,6 +47,9 @@ object StreamMuxer {
     /** A failure with a message that is safe to hand to Rust (no paths, no links). */
     open class MuxException(message: String) : Exception(message)
 
+    /** Memory ran out, or a very long plain MP4 would take too much of it ([Mp4IndexMemory]). Another try can work. */
+    class NoMemory : MuxException(NO_MEMORY)
+
     /**
      * A last step on a finished join before it takes the real name: writes [to] from the join [from], whole and synced to
      * disk, and returns true; or returns false and leaves no [to], and the join is kept as it is. Must never throw.
@@ -86,9 +89,12 @@ object StreamMuxer {
     private const val EXTRACT_FAILED = "Couldn't take the sound from this video. Try again."
     private const val STORAGE_FULL = "Not enough space. Free up some storage, then try again."
 
-    /** For a very long plain MP4 ([Mp4IndexMemory]), and for memory that runs out anyway. */
+    /**
+     * Says only what helps: other apps have memory of their own, so closing them frees none for Maglev, and a lower quality
+     * mostly has as many pictures. What Maglev itself does at the same time is what counts.
+     */
     internal const val NO_MEMORY =
-        "There isn't enough memory to finish this file. What was downloaded is kept. Try again, or download it in a lower quality."
+        "This file needs more memory than Maglev has free. What was downloaded is kept. Trying again when no other download is finishing can help."
     private const val NO_SOUND = "This video has no sound track"
     private const val AUDIO_UNSUPPORTED = "This video's sound format isn't supported for audio only"
 
@@ -177,10 +183,10 @@ object StreamMuxer {
     internal fun failedMessage(extractAudio: Boolean): String = if (extractAudio) EXTRACT_FAILED else JOIN_FAILED
 
     /** What to say about [t]: the cause a person can do something about, or [otherwise]. */
-    private fun messageFor(t: Throwable, otherwise: String): String = when {
-        isOutOfSpace(t) -> STORAGE_FULL
-        isOutOfMemory(t) -> NO_MEMORY
-        else -> otherwise
+    internal fun failureFor(t: Throwable, otherwise: String): MuxException = when {
+        isOutOfSpace(t) -> MuxException(STORAGE_FULL)
+        isOutOfMemory(t) -> NoMemory()
+        else -> MuxException(otherwise)
     }
 
     /** The platform's own words and class name stay in the log: they can carry a path and mean nothing to a person. */
@@ -466,7 +472,7 @@ object StreamMuxer {
         } catch (t: Throwable) {
             work.delete()
             tmp.delete()
-            throw MuxException(messageFor(t, stage)).also { logFailure(t, stage) }
+            throw failureFor(t, stage).also { logFailure(t, stage) }
         }
     }
 
@@ -531,7 +537,7 @@ object StreamMuxer {
             tmp.delete()
             finished.delete()
             logFailure(t, runMsg)
-            throw MuxException(messageFor(t, runMsg))
+            throw failureFor(t, runMsg)
         }
     }
 
@@ -655,11 +661,7 @@ object StreamMuxer {
 
         init {
             try {
-                if (!Mp4IndexMemory.fits(input.channel)) {
-                    Log.w(TAG, "The index of a part doesn't fit in memory")
-                    throw MuxException(NO_MEMORY)
-                }
-                ex.setDataSource(input.fd)
+                Mp4IndexMemory.whenItFits(input.channel) { ex.setDataSource(input.fd) }
             } catch (t: Throwable) {
                 close()
                 throw t
