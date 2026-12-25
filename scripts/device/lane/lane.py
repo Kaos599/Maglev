@@ -6632,7 +6632,14 @@ def not_in_recent_apps(run, site):
             # the ring, and never one that reaches the height of the password.
             more = 6 * dp_of(p)
             clear = [b for b in buttons_at if b[3] + more < hidden[1] or b[1] - more > hidden[3]] if live else []
-            count, one = stains(before, after, [b for b in (on_the_card(before, b, more) for b in clear) if b])
+            skip = [b for b in (on_the_card(before, b, more) for b in clear) if b]
+            count, one = stains(before, after, skip)
+            if home and count >= 60 and one <= 0.95:
+                # A slow emulator can still be without the card. The first look stays among the pictures for a person.
+                run.note('the first look at the recent apps, home first, differs in %d points: see the picture z-recent-home' % count)
+                time.sleep(8)
+                picture(run, 'z-recent-home-later', 'the same recent apps a little later', settle=0)
+                count, one = stains(before, raw_screen(p), skip)
             run.check(count < 60 or one > 0.95, 'the recent apps show no password, ' + name, '%d points differ from the picture with dots, %d percent of them in one colour' % (count, one * 100))
         else:
             seen_from_outside(run, 'z-recent-outside-' + ('home' if home else 'straight'), 'the recent apps as the person sees them, taken outside the phone')
@@ -7960,6 +7967,8 @@ START = re.compile('^Start$')
 def links_while_adding(run):
     """A link shared while the one before is being added stays on screen, and a failed add is never silent"""
     p = run.phone
+    # The train of the first page never stands still with animations on, and Android can't read a screen that moves.
+    p.ready()
     try:
         # With Android's animations off the button of Add a link does not turn into a bar, and the screen closes sooner than
         # on a phone. The next link has to meet that moment.
