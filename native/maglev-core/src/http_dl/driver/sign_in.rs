@@ -214,7 +214,7 @@ impl Downloads {
         }
     }
 
-    /// A link you gave met a 401. When it can be the download's own (`given_link`), the download waits for its sign-in from
+    /// A link you gave met a 401 that asks for a name and password (`asks_password`). When it can be the download's own (`given_link`), the download waits for its sign-in from
     /// now on, with that link: the token in the old one may have run out. That goes for one that already says so, with or
     /// without a 401 (a restart lost what its link needs, or a link with a user name of its own was refused). It also goes for
     /// one that waits after a check, after a refusal that may have been one or after a web page, and that no session of the
@@ -222,6 +222,10 @@ impl Downloads {
     /// themselves and stay as they are. True when it already waited for its sign-in and has the new link now: nothing is
     /// wrong with that link then.
     pub(super) fn now_a_sign_in(&self, id: &str, url: &str, asks_password: bool, private_tab: bool) -> bool {
+        // Many sites answer a wrong or old token with a plain 401. That is a no to this link, and no name and password helps.
+        if !asks_password {
+            return false;
+        }
         let mut fresh = false;
         let changed = self.update(id, |r, _| {
             let Some(e) = r.error.as_ref().filter(|_| r.state == State::NeedsLink && !r.from_read && !r.secret_link) else {
@@ -245,7 +249,7 @@ impl Downloads {
             }
             r.link_cut = false;
             r.wait_for = None;
-            r.asks_password = asks_password;
+            r.asks_password = true;
             r.error = Some(needs_link_info(Some(401), false, false, false, false));
             true
         });
