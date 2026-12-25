@@ -438,13 +438,18 @@ async function phoneInCharge() {
   });
   await check('phone', "the phone's app fills in the small sign-in box", async () => {
     const visit = await open('/box');
-    const box = await wait('the small box', nameOfSmallBox, 40);
-    must(!(await readScreen()).some(says(/^Save sign-in$/)), 'Maglev offers to save too');
-    await press(box);
-    const line = await asked(false).catch((e) => { throw new Error(`${e.message}${box.cursor ? '; the name box had the cursor before the tap' : ''}`); });
+    // Android 8 puts the cursor into the first box of a new window, so the suggestion can open with the small box. The
+    // screen can't be read under it, and there is nothing to tap first.
+    const early = () => api < 28 && aboutPasswords('fill').length > 0;
+    let box = null;
+    await until(40, async () => early() || (box = (await screen())?.find(nameOfSmallBox)));
+    must(box || early(), `the small box did not show${unread ? ` (uiautomator: ${unread})` : ''}`);
+    if (box) await press(box);
+    const line = await asked(false).catch((e) => { throw new Error(`${e.message}${box?.cursor ? '; the name box had the cursor before the tap' : ''}`); });
     must(line.includes('localhost'), `it was not told the address: ${line}`);
     await press(await suggestion());
     await wait('the name in the small box', (n) => nameOfSmallBox(n) && n.text === FILLED[NAME], 15);
+    must(!(await readScreen()).some(says(/^Save sign-in$/)), 'Maglev offers to save too');
     await press(await wait('the Sign in button', says(/^Sign in$/)));
     must(await until(20, () => visit.letIn), 'the site was not sent the right name and password');
     await wait('the page behind the box', says(/^Box signed in$/));

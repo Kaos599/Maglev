@@ -36,6 +36,8 @@ What the script does about a slow, new emulator, so that a failure is about the 
   lands on the page. A person can't tap what isn't there yet.
 - It types letter by letter. `input text` sends a word as key presses at once, and some get lost.
 - It stops Google's settings from being fetched during the run (Android 12 and later). Android ends every open suggestion when they arrive.
+- Android 8 puts the cursor into the small sign-in box by itself, so there the suggestion can open before any tap. The script
+  then goes straight to the suggestion.
 - On Android 8 a dump of the screen leaves out the "save" question, so the script finds its window and taps where the Save
   button is. The save has to reach the test app either way.
 
