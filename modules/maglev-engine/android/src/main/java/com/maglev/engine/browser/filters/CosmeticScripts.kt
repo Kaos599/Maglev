@@ -465,7 +465,8 @@ object CosmeticScripts {
      * message, and the empty document a frame begins with is there before that message; `document.open()` keeps it. In a
      * sandbox without scripts the isolated world runs, but WebView binds no message object there. So the isolated world of
      * the page around puts the styles in and runs the hider on their documents. `rules(cb)` gives the page's own rules,
-     * which are a blank frame's too, and `ask` is the hider's question. Scriptlets and socket checks don't get in this way.
+     * which are a blank frame's too, and `ask` is the hider's question, counted with the frames. Scriptlets and socket
+     * checks don't get in this way.
      *
      * A frame on its way to a web address is left alone, and so is one the page may not read.
      */
@@ -652,6 +653,8 @@ object CosmeticScripts {
       payload.t = 'ids'; payload.n = n;
       h.postMessage(JSON.stringify(payload));
     };
+    // WebView takes this script's questions for the page's own, so those for a blank frame say what they are.
+    var askIdsForFrame = function (kind, payload, cb) { payload.frame = true; askIds(kind, payload, cb); };
     // The rules for the blank frames in this page, asked for once, when the first one is found. "borrowed" has Maglev send
     // the styles as well: what it gave this page's start script never got into those frames.
     var frameRules = null, inLine = [], frameWaits = waits.slice();
@@ -675,7 +678,7 @@ object CosmeticScripts {
           Hider({ sheet: addSheet, ask: askIds }, m);
         }
         // An answer without this one means that blocking is off here.
-        if (typeof m.generichide === 'boolean') tendBlankFrames(rulesForFrames, askIds);
+        if (typeof m.generichide === 'boolean') tendBlankFrames(rulesForFrames, askIdsForFrame);
         // Last, and on its own: whatever a page does to these, its ads are hidden.
         if (m.script_calls) { try { runIsolatedCalls(m.script_calls); } catch (e) {} }
       } else if (m.t === 'ids' && waiting[m.n]) {

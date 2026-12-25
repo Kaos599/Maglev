@@ -298,7 +298,7 @@ An earlier draft model for the same feature (`specs/adblock-lists/` on the `spec
 | Action | Code |
 |---|---|
 | `Show` | `note` and `scan` in the hider (`HIDER_BODY` in `KT/browser/filters/CosmeticScripts.kt`), from the page as it is and then from a `MutationObserver`. |
-| `Answered`, `Refused` | `flush` in the hider asks for at most 400 classes and 400 ids. `CosmeticBridge.answerIds` takes one of the `MAX_ID_CALLS` (120), or answers `again` and looks nothing up; then `askLater` puts the names back. The isolated world's questions have two counts of their own, one for the top frame, which WebView names (`isMainFrame`), and one for all others. Where the hider has to run in the page's world, nobody can tell the frames apart, and all share one count. |
+| `Answered`, `Refused` | `flush` in the hider asks for at most 400 classes and 400 ids. `CosmeticBridge.answerIds` takes one of the `MAX_ID_CALLS` (120), or answers `again` and looks nothing up; then `askLater` puts the names back. The isolated world's questions have two counts of their own, one for the top frame, which WebView names (`isMainFrame`), and one for all others. Questions the top frame asks for a blank frame in it say so (`frame`) and count with the others. Where the hider has to run in the page's world, nobody can tell the frames apart, and all share one count. |
 | `WindowTurns` | `Window`: ten seconds after the first question it counted, the next one begins a new count. |
 | `WaitOver` | The hider's wait of 11 seconds (`AGAIN`) runs out. |
 
