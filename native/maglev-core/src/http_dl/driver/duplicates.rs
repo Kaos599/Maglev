@@ -97,6 +97,10 @@ impl Downloads {
     ) -> Result<(PathBuf, Option<String>, bool), EngineError> {
         let sub = self.duplicate_type_folder(opts, frozen);
         let expected = Self::predicted_dir(base, &sub);
+        // Nothing can be tried on a card that is out. The download takes its folder there and waits for the card.
+        if card_is_out(base) {
+            return Ok((expected, (!sub.is_empty()).then_some(sub), false));
+        }
         let resolved = crate::relocate::resolve_type_subfolder(base, &sub)
             .map_err(|_| EngineError::new(ErrorCode::DiskFull, "Free up some space and try again"))?;
         if resolved.0 != expected {

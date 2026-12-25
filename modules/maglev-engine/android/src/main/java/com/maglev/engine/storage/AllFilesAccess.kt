@@ -90,9 +90,19 @@ object AllFilesAccess {
     private const val EPERM = 1
     private const val EACCES = 13
 
+    /**
+     * The folder, or its nearest parent that is there, on the same drive. Null when the drive is not there: a card that is
+     * out is not a closed folder, and Android refuses every file in /storage itself.
+     */
+    internal fun folderToTry(folder: String, isDir: (String) -> Boolean): String? {
+        val parts = folder.split('/').filter { it.isNotEmpty() }
+        val root = if (parts.getOrNull(1) == "emulated" || parts.getOrNull(1) == "self") 3 else 2
+        return (parts.size downTo root).map { "/" + parts.take(it).joinToString("/") }.firstOrNull(isDir)
+    }
+
     /** Tries in the folder or its nearest parent that is there, and makes no folder. */
     private fun refusesNewFile(folder: File): Boolean {
-        val dir = generateSequence(folder) { it.parentFile }.firstOrNull { it.isDirectory } ?: return false
+        val dir = folderToTry(folder.path) { File(it).isDirectory } ?: return false
         val probe = File(dir, ".maglev-write-test-${java.util.UUID.randomUUID()}")
         return try {
             val flags = OsConstants.O_CREAT or OsConstants.O_EXCL or OsConstants.O_WRONLY

@@ -97,8 +97,13 @@ object StorageManager {
     fun probeWritable(dir: File): Boolean {
         val key = dir.absolutePath
         val now = android.os.SystemClock.elapsedRealtime()
-        probeCache[key]?.let { (ok, at) -> if (now - at < PROBE_TTL_MS) return ok }
-        return probeNow(dir)
+        return keptProbe(probeCache[key], now) { dir.isDirectory } ?: probeNow(dir)
+    }
+
+    /** The kept answer while it still counts. A card can be taken out at any moment, and its folder goes with it. */
+    internal fun keptProbe(kept: Pair<Boolean, Long>?, now: Long, isThere: () -> Boolean): Boolean? {
+        val (ok, at) = kept ?: return null
+        return ok.takeIf { now - at < PROBE_TTL_MS && (!ok || isThere()) }
     }
 
     /** Answers from before the access to files changed no longer count. */
