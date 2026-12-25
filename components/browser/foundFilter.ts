@@ -297,7 +297,7 @@ export function streamTag(item: Pick<FoundItem, 'stream'>): 'HLS' | 'DASH' | nul
   return item.stream === 'hls' ? 'HLS' : item.stream === 'dash' ? 'DASH' : null;
 }
 
-function hlsParts(url: string): { origin: string; dir: string; path: string } | null {
+export function hlsParts(url: string): HlsParts | null {
   const m = /^(https?:\/\/[^/?#]+)(\/[^?#]*)?/i.exec(url);
   if (!m) return null;
   const path = m[2] ?? '/';
@@ -326,28 +326,49 @@ function renewalShape(path: string): string {
  * hides nothing (it would otherwise cover every stream on that host).
  */
 export function hideVariantPlaylists(items: readonly FoundItem[]): FoundItem[] {
+  return foldVariants(items).rows;
+}
+
+type HlsParts = { origin: string; dir: string; path: string };
+
+/** True when the tray folds the playlist at `below` into the one at `above`. */
+export function coversPlaylist(above: HlsParts, below: HlsParts): boolean {
+  return above.dir !== '/' && above.origin === below.origin && above.path !== below.path && below.dir.startsWith(above.dir);
+}
+
+/** The rows of {@link hideVariantPlaylists}, and for every item the row that stands for it. */
+export function foldVariants(items: readonly FoundItem[]): { rows: FoundItem[]; rowOf: Map<string, FoundItem> } {
   const keep: FoundItem[] = [];
-  const masters: { pageUrl: string; origin: string; dir: string; path: string }[] = [];
+  const at = new Map<string, number>();
+  const masters: (HlsParts & { pageUrl: string; row: number })[] = [];
   const renewed = new Map<string, number>();
+  const add = (item: FoundItem) => {
+    at.set(item.id, keep.length);
+    keep.push(item);
+  };
   for (const item of items) {
     const hls = item.stream === 'hls' ? hlsParts(item.url) : null;
     if (!hls) {
-      keep.push(item);
+      add(item);
       continue;
     }
     const key = /\.(?:m3u8|mpd)$/i.test(item.name) ? null : `${item.pageUrl}\n${hls.origin}\n${renewalShape(hls.path)}`;
-    const at = key === null ? undefined : renewed.get(key);
-    if (key !== null && at !== undefined) {
-      keep[at] = item;
+    const same = key === null ? undefined : renewed.get(key);
+    if (same !== undefined) {
+      at.set(item.id, same);
+      keep[same] = item;
       continue;
     }
-    const covered = masters.some((m) => m.dir !== '/' && m.pageUrl === item.pageUrl && m.origin === hls.origin && m.path !== hls.path && hls.dir.startsWith(m.dir));
-    if (covered) continue;
-    masters.push({ pageUrl: item.pageUrl, ...hls });
+    const master = masters.find((m) => m.pageUrl === item.pageUrl && coversPlaylist(m, hls));
+    if (master) {
+      at.set(item.id, master.row);
+      continue;
+    }
+    masters.push({ pageUrl: item.pageUrl, row: keep.length, ...hls });
     if (key !== null) renewed.set(key, keep.length);
-    keep.push(item);
+    add(item);
   }
-  return keep;
+  return { rows: keep, rowOf: new Map([...at].map(([id, row]) => [id, keep[row]])) };
 }
 
 /** The list after Clear. */
@@ -449,4 +470,41 @@ export function foundDetail(item: Pick<FoundItem, 'stream' | 'height' | 'ext' | 
   const videoExt = item.kind === 'video' ? tokenVideoExtension(item.name, item.mime) : null;
   const ext = (videoExt ?? item.ext)?.replace(/^\./, '').trim();
   return ext ? ext.toUpperCase() : null;
+}
+
+const MEDIA_URL_RE = /^(https?):\/\/([^/?#]*)([^?#]*)(\?[^#]*)?(#.*)?$/i;
+const DROP_RANGE_PARAMS = new Set(['range', 'bytes']);
+
+/**
+ * Matches `FoundClassifier.normalize`: lowercase scheme and host, strip #fragment and `range`/`bytes` query params,
+ * keep other query params in order. Returns null for non-http(s) URLs.
+ */
+export function normalizeMediaUrl(url: string): string | null {
+  const m = MEDIA_URL_RE.exec(url.trim());
+  if (!m) return null;
+  const scheme = m[1].toLowerCase();
+  const authority = m[2];
+  if (!authority) return null;
+  const at = authority.lastIndexOf('@');
+  const userinfo = at >= 0 ? authority.slice(0, at + 1) : '';
+  const hostPort = authority.slice(at + 1).toLowerCase();
+  if (!hostPort) return null;
+  const path = m[3] || '/';
+  const rawQuery = (m[4] ?? '').replace(/^\?/, '');
+  const kept = rawQuery
+    ? rawQuery.split('&').filter((part) => part.length > 0 && !DROP_RANGE_PARAMS.has(part.split('=')[0].toLowerCase()))
+    : [];
+  const q = kept.length > 0 ? `?${kept.join('&')}` : '';
+  return `${scheme}://${userinfo}${hostPort}${path}${q}`;
+}
+
+/** True when `item.url` matches any URL in `playingUrls` after `FoundClassifier.normalize`-equivalent normalization. */
+export function isItemPlaying(item: Pick<FoundItem, 'url'>, playingUrls: readonly string[]): boolean {
+  if (!playingUrls.length) return false;
+  const target = normalizeMediaUrl(item.url);
+  if (!target) return false;
+  for (const u of playingUrls) {
+    if (normalizeMediaUrl(u) === target) return true;
+  }
+  return false;
 }

@@ -246,10 +246,10 @@ check('both sniff listeners require the current reply channel and document',
   /sender !== webView/.test(block(view, /private fun onSniffMessage\(/)) &&
   /reply !in sniffers/.test(view) && /StreamSniff.parse\(data, documentId\)/.test(view) &&
   started.includes('sniffers.clear()') && committed.includes('bindSniffers()') && dh.includes('bindSniffers()'));
-check('one identity accompanies page and tray deliveries including same-address loads',
-  (view.match(/"documentId" to documentId/g) ?? []).length === 2 &&
+check('one identity accompanies page, tray and playback deliveries including same-address loads',
+  (view.match(/"documentId" to documentId/g) ?? []).length === 3 &&
   /documentId = java.util.UUID.randomUUID/.test(block(view, /private fun newNonce\(/)) &&
-  (wrapper.match(/documentId\?: string/g) ?? []).length === 2);
+  (wrapper.match(/documentId\?: string/g) ?? []).length === 3);
 check('main scan rejects an outgoing DOM before updating page headers',
   /PageScan.parse\(json, page, docUrl\) \?: return[\s\S]*tracker.setPageUserAgents/.test(view));
 check('the document url is tracked from onPageStarted', /docUrl\s*=/.test(block(view, /override fun onPageStarted\(/)));

@@ -649,6 +649,7 @@ export const foundTray = {
   showHidden: (n: string | number) => `Show ${n} hidden small files`,
   hideAgain: 'Hide small files again',
   smallTag: 'Small file',
+  playing: 'Playing',
   countWithSmall: (n: string | number, small: string | number) => `${n} found on this page · ${small} small shown`,
   hideNow: (n: string | number) => `Hide ${n} small`,
   inTransfers: 'In Transfers',

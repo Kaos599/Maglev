@@ -3,7 +3,7 @@
  * reported (page, found list, blocked count, ...), the address each view loaded when it mounted, the pop-up prompts,
  * and who owns the native views. View refs are not here; they stay per screen instance.
  */
-import type { BrowserBlockedPageEvent, BrowserLoadErrorEvent, BrowserPageEvent, FoundItem } from 'maglev-engine';
+import type { BrowserBlockedPageEvent, BrowserLoadErrorEvent, BrowserPageEvent, BrowserPlayingMediaEvent, FoundItem } from 'maglev-engine';
 import { emptyPopups, type PopupsState } from './popups.ts';
 import type { FoundHintState } from './hardening.ts';
 
@@ -13,6 +13,8 @@ import type { BlockedRedirect } from './blockedRedirects.ts';
 export type TabData = {
   page: BrowserPageEvent | null;
   found: FoundItem[];
+  /** What the page's players play now. It belongs to the document it names. */
+  playing: BrowserPlayingMediaEvent | null;
   // Remove and Clear only hide ids: the view keeps its tracker, so a re-requested file stays hidden.
   dismissed: ReadonlySet<string>;
   /** Files a batch could not add because their device is not allowed yet: link to the device's name. */
@@ -34,7 +36,7 @@ export type TabData = {
   loadRetrying: boolean;
 };
 
-const newTabData = (): TabData => ({ page: null, found: [], dismissed: new Set(), blocked: 0, crashed: false, refused: null, lastUrl: '', notes: new Set(), hint: 'idle', blockedPage: null, loadError: null, loadRetrying: false });
+const newTabData = (): TabData => ({ page: null, found: [], playing: null, dismissed: new Set(), blocked: 0, crashed: false, refused: null, lastUrl: '', notes: new Set(), hint: 'idle', blockedPage: null, loadError: null, loadRetrying: false });
 
 export const tabData = new Map<string, TabData>();
 /** The address each view loaded when it mounted. It never follows the page. */

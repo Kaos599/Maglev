@@ -1,20 +1,23 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { FlatList, Image, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import Animated, { Easing, cancelAnimation, useAnimatedStyle, useSharedValue, withRepeat, withSequence, withTiming } from 'react-native-reanimated';
 import * as Clipboard from 'expo-clipboard';
 import { sanitizeFileName, type FoundItem } from 'maglev-engine';
 import { useTheme } from '../../context/ThemeContext';
 import { useEngineActions, useEngineTelemetry } from '../../context/EngineContext';
-import { ThemeColors, radius, spacing, type, touch } from '../../constants/theme';
+import { ThemeColors, alpha, motion, radius, spacing, type, touch } from '../../constants/theme';
 import { haptic } from '../../constants/haptics';
 import { banners, empty, foundTray, notices } from '../../constants/copy';
 import { useBrowserPrefs } from '../../utils/prefs/browser';
 import { PixelIcon, PixelIconName } from '../PixelIcon';
 import { Button, Chip, EmptyBlock, PressableScale, Sheet } from '../ui';
+import { useMotion } from '../ui/useMotion';
 import { useFoundSize, useKnownFiles } from './useFoundSize';
 import { isMeaninglessFileName, preferredFoundFileName, stripSiteSuffix, usablePageTitle, usablePlayerTitle } from './defaultName';
 import { BATCH_CAP, allSelected, canSelect, selectAllIds, toggleSelected } from './foundBatch';
 import { FILTER_LABEL, chosenFilter, countByKind, defaultFilter, effectiveFilter, foundDetail, foundSizeLabel, isInstaller, pageKeyOf, sortFound, sourceLabel, splitSmall, streamHostLabel, visibleFilters, type FoundFilter } from './foundFilter';
 import { matchTransfers } from './foundTransfers';
+import { NONE_PLAYING, movingIds } from './nowPlaying';
 import { connectionTest } from '../../constants/copy';
 import { debugActionsOn } from '../../utils/debug/uiTrace';
 import { ConnectionTestPanel } from './ConnectionTestPanel';
@@ -33,6 +36,67 @@ function iconFor(item: FoundItem): PixelIconName {
   return KIND_ICON[item.kind];
 }
 
+function PlayingBars({ color }: { color: string }) {
+  const m = useMotion();
+  const b1 = useSharedValue(0.45);
+  const b2 = useSharedValue(0.9);
+  const b3 = useSharedValue(0.6);
+
+  useEffect(() => {
+    if (m.disabled) {
+      cancelAnimation(b1);
+      cancelAnimation(b2);
+      cancelAnimation(b3);
+      return;
+    }
+    const ease = Easing.inOut(Easing.ease);
+    b1.value = withRepeat(
+      withSequence(withTiming(1, { duration: motion.loop.step, easing: ease }), withTiming(0.35, { duration: motion.loop.step, easing: ease })),
+      -1,
+      true,
+    );
+    b2.value = withRepeat(
+      withSequence(withTiming(0.35, { duration: motion.loop.bob, easing: ease }), withTiming(1, { duration: motion.loop.bob, easing: ease })),
+      -1,
+      true,
+    );
+    b3.value = withRepeat(
+      withSequence(withTiming(0.95, { duration: motion.loop.debridFlow, easing: ease }), withTiming(0.3, { duration: motion.loop.debridFlow, easing: ease })),
+      -1,
+      true,
+    );
+    return () => {
+      cancelAnimation(b1);
+      cancelAnimation(b2);
+      cancelAnimation(b3);
+    };
+  }, [m.disabled, b1, b2, b3]);
+
+  const s1 = useAnimatedStyle(() => ({ transform: [{ scaleY: b1.value }] }));
+  const s2 = useAnimatedStyle(() => ({ transform: [{ scaleY: b2.value }] }));
+  const s3 = useAnimatedStyle(() => ({ transform: [{ scaleY: b3.value }] }));
+
+  if (m.disabled) {
+    return <PixelIcon name="play" size={20} color={color} />;
+  }
+  return (
+    <View
+      accessibilityElementsHidden
+      importantForAccessibility="no-hide-descendants"
+      style={barStyles.wrap}
+    >
+      <Animated.View style={[barStyles.bar, { backgroundColor: color }, s1]} />
+      <Animated.View style={[barStyles.bar, { backgroundColor: color }, s2]} />
+      <Animated.View style={[barStyles.bar, { backgroundColor: color }, s3]} />
+    </View>
+  );
+}
+
+const barStyles = StyleSheet.create({
+  wrap: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 2, height: 18 },
+  bar: { width: 3, height: 16, borderRadius: 1 },
+});
+
 function Row({
   item,
   userAgent,
@@ -42,12 +106,18 @@ function Row({
   onTest,
   inTransfers = false,
   device,
+  playing = false,
+  moving = false,
   selecting = false,
   checked = false,
   small = false,
 }: {
   /** A small file kept on the list only because it was listed when the tray opened (or because the user showed small files). */
   small?: boolean;
+  /** True while this file or stream is actively playing on the page. */
+  playing?: boolean;
+  /** True while a playing row is on screen, so its bars may move. */
+  moving?: boolean;
   /** Selection mode: the row shows a box instead of Remove, and a tap ticks it. */
   selecting?: boolean;
   checked?: boolean;
@@ -100,15 +170,17 @@ function Row({
         onLongPress={onLongPress}
         disabled={unavailable}
         accessibilityRole="button"
-        accessibilityLabel={`${shownName}, ${meta}${small ? `, ${foundTray.smallTag}` : ''}${inTransfers ? `, ${foundTray.inTransfers}` : ''}${device ? `, ${foundTray.needsOk(device)}` : ''}`}
+        accessibilityLabel={`${shownName}, ${meta}${small ? `, ${foundTray.smallTag}` : ''}${inTransfers ? `, ${foundTray.inTransfers}` : ''}${playing ? `, ${foundTray.playing}` : ''}${device ? `, ${foundTray.needsOk(device)}` : ''}`}
         accessibilityHint={selecting ? undefined : 'Long-press to select several files'}
         accessibilityState={selecting ? (unavailable ? { disabled: true } : { checked }) : undefined}
         style={[styles.row, unavailable && styles.rowUnavailable]}
         containerStyle={styles.rowMain}
       >
-        <View style={[styles.thumb, selecting && checked && styles.thumbChecked]}>
+        <View style={[styles.thumb, selecting && checked && styles.thumbChecked, playing && !selecting && styles.thumbPlaying]}>
           {selecting && !unavailable ? (
             <PixelIcon name={checked ? 'check' : 'checkbox-empty'} size={20} color={checked ? colors.accentText : colors.textMuted} />
+          ) : playing ? (
+            moving ? <PlayingBars color={colors.accentText} /> : <PixelIcon name="play" size={20} color={colors.accentText} />
           ) : item.kind === 'image' && !thumbFailed ? (
             <Image source={{ uri: item.url }} style={styles.thumbImage} resizeMode="cover" onError={() => setThumbFailed(true)} />
           ) : (
@@ -187,12 +259,15 @@ export interface FoundTrayProps {
   onUndo?: () => void;
   /** The user agent the page used. Sent with size requests, like a download. */
   userAgent?: string;
+  /** Ids of the rows whose file plays on the page now. */
+  playingIds?: ReadonlySet<string>;
 }
 
 interface FoundListProps {
   items: readonly FoundItem[];
   shown: readonly FoundItem[];
   refused?: Readonly<Record<string, string>>;
+  playingIds: ReadonlySet<string>;
   picked: ReadonlySet<string> | null;
   setPicked: React.Dispatch<React.SetStateAction<ReadonlySet<string> | null>>;
   selecting: boolean;
@@ -212,6 +287,7 @@ function FoundList({
   items,
   shown,
   refused,
+  playingIds,
   picked,
   setPicked,
   selecting,
@@ -226,7 +302,20 @@ function FoundList({
 }: FoundListProps) {
   const { downloads } = useEngineTelemetry();
   const transfers = useMemo(() => matchTransfers(items, downloads), [items, downloads]);
-  const extraData = useMemo(() => ({ picked, transfers, smallIds, refused }), [picked, transfers, smallIds, refused]);
+  // Rows are drawn a few screens ahead. Only the ones that can be seen may animate.
+  const [moving, setMoving] = useState(NONE_PLAYING);
+  const onScreen = useRef(NONE_PLAYING);
+  const latest = useRef(playingIds);
+  const sync = useCallback(() => setMoving((last) => movingIds(latest.current, onScreen.current, last)), []);
+  useEffect(() => {
+    latest.current = playingIds;
+    sync();
+  }, [playingIds, sync]);
+  const onViewable = useCallback(({ viewableItems }: { viewableItems: { key: string }[] }) => {
+    onScreen.current = new Set(viewableItems.map((v) => v.key));
+    sync();
+  }, [sync]);
+  const extraData = useMemo(() => ({ picked, transfers, smallIds, refused, playingIds, moving }), [picked, transfers, smallIds, refused, playingIds, moving]);
   return (
     <FlatList
       data={shown}
@@ -237,12 +326,15 @@ function FoundList({
       initialNumToRender={10}
       maxToRenderPerBatch={6}
       windowSize={5}
+      onViewableItemsChanged={onViewable}
       renderItem={({ item }) => (
         <Row
           item={item}
           userAgent={userAgent}
           inTransfers={transfers.has(item.id)}
           device={transfers.has(item.id) ? undefined : refused?.[item.url]}
+          playing={playingIds.has(item.id)}
+          moving={moving.has(item.id)}
           selecting={selecting}
           checked={picked?.has(item.id) ?? false}
           small={smallIds.has(item.id)}
@@ -268,7 +360,7 @@ function FoundList({
 }
 
 /** The files the page loaded or links to, filtered by kind. Tap a row to download it. */
-export function FoundTray({ visible, items, refused, onClose, onPick, onPickStream, onRemove, onClear, onScanAgain, onDownloadSelected, undo = null, onUndo, onOpenTransfer, userAgent = '' }: FoundTrayProps) {
+export function FoundTray({ visible, items, refused, playingIds = NONE_PLAYING, onClose, onPick, onPickStream, onRemove, onClear, onScanAgain, onDownloadSelected, undo = null, onUndo, onOpenTransfer, userAgent = '' }: FoundTrayProps) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const { showNotice } = useEngineActions();
@@ -445,6 +537,7 @@ export function FoundTray({ visible, items, refused, onClose, onPick, onPickStre
                 items={items}
                 shown={shown}
                 refused={refused}
+                playingIds={playingIds}
                 picked={picked}
                 setPicked={setPicked}
                 selecting={selecting}
@@ -491,6 +584,7 @@ const makeStyles = (c: ThemeColors) =>
     capNote: { ...type.mono, fontSize: type.size.sm, color: c.textMuted, paddingBottom: spacing.sm },
     hidden: { display: 'none' },
     thumbChecked: { backgroundColor: c.selBg, borderColor: c.selBorder },
+    thumbPlaying: { backgroundColor: alpha(c.accent, 0.14), borderColor: c.accent },
     undoRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, minHeight: touch.min, paddingBottom: spacing.sm },
     undoText: { ...type.body, flex: 1, minWidth: 0, fontSize: type.size.md, color: c.text },
     undoButton: { minWidth: touch.min, minHeight: touch.min, paddingHorizontal: spacing.sm, alignItems: 'center', justifyContent: 'center' },

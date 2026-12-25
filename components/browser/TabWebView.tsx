@@ -10,6 +10,7 @@ import {
   type BrowserDownloadRequestEvent,
   type BrowserFindResultEvent,
   type BrowserFoundEvent,
+  type BrowserPlayingMediaEvent,
   type BrowserLongPressEvent,
   type BrowserMediaHitEvent,
   type BrowserMagnetEvent,
@@ -35,6 +36,7 @@ const MEDIA_HIT_SCRIPT = mediaHitScript('');
 export type TabHandlers = {
   onPage(id: string, e: BrowserPageEvent): void;
   onFound(id: string, e: BrowserFoundEvent): void;
+  onPlayingMedia(id: string, e: BrowserPlayingMediaEvent): void;
   onBlockedCount(id: string, e: BrowserBlockedCountEvent): void;
   onDownloadRequest(id: string, e: BrowserDownloadRequestEvent): void;
   onMagnet(id: string, e: BrowserMagnetEvent): void;
@@ -173,6 +175,7 @@ export const TabWebView = React.memo(function TabWebView({ id, url, urlSource, r
     () => ({
       onPage: (e: BrowserPageEvent) => h.onPage(id, e),
       onFound: (e: BrowserFoundEvent) => h.onFound(id, e),
+      onPlayingMedia: (e: BrowserPlayingMediaEvent) => h.onPlayingMedia(id, e),
       onBlockedCount: (e: BrowserBlockedCountEvent) => h.onBlockedCount(id, e),
       onDownloadRequest: (e: BrowserDownloadRequestEvent) => h.onDownloadRequest(id, e),
       onMagnet: (e: BrowserMagnetEvent) => h.onMagnet(id, e),
