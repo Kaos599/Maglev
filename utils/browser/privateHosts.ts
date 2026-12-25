@@ -90,6 +90,8 @@ function addressesToClear(url: string, keep: string[]): string[] {
 /**
  * "Clear this site's data" for a page of a normal tab. `kept` when a cookie the page sends is still there afterwards, or
  * when Search uses the host and its cookies were left alone: the site may still know you, so it isn't called cleared.
+ * The page runs on meanwhile and can write a cookie between the clear and the look, so a cookie that is left is cleared
+ * once more before it counts. Only once: a page that keeps writing would never let this end.
  */
 export async function clearNormalSite(
   url: string,
@@ -101,9 +103,12 @@ export async function clearNormalSite(
 ): Promise<'cleared' | 'kept'> {
   const urls = addressesToClear(url, deps.keepHosts());
   if (urls.length === 0) return 'kept';
+  const page = pageAddress(url);
   try {
     await deps.clearCookies(urls);
-    return (await deps.cookiesLeft(pageAddress(url))) ? 'kept' : 'cleared';
+    if (!(await deps.cookiesLeft(page))) return 'cleared';
+    await deps.clearCookies(urls);
+    return (await deps.cookiesLeft(page)) ? 'kept' : 'cleared';
   } catch {
     return 'kept';
   }
@@ -112,7 +117,7 @@ export async function clearNormalSite(
 /**
  * "Clear this site's data" for a page of a private tab: expires the site's cookies in the jar of the page's own private
  * `session`. `closed` when that session is over, `failed` when its jar can't be reached: nothing was cleared then, and the
- * normal jar is never cleared in its place. `kept` as in `clearNormalSite`.
+ * normal jar is never cleared in its place. `kept`, and the second clear, as in `clearNormalSite`.
  */
 export async function clearPrivateSite(
   url: string,
@@ -127,11 +132,16 @@ export async function clearPrivateSite(
   // A profile has a jar of its own, with nothing of Search's in it. Any other session uses the one jar of the phone.
   const ownJar = session.startsWith('private-');
   const urls = addressesToClear(url, ownJar ? [] : deps.keepHosts());
+  const page = pageAddress(url);
   try {
     const res = await deps.clearCookies(urls, session);
     if (res.closed) return 'closed';
     if (res.unreadable) return 'failed';
-    return urls.length === 0 || (await deps.cookiesLeft(pageAddress(url), session)) ? 'kept' : 'cleared';
+    if (urls.length === 0) return 'kept';
+    if (!(await deps.cookiesLeft(page, session))) return 'cleared';
+    const again = await deps.clearCookies(urls, session);
+    if (again.closed) return 'closed';
+    return again.unreadable || (await deps.cookiesLeft(page, session)) ? 'kept' : 'cleared';
   } catch {
     return 'failed';
   }
