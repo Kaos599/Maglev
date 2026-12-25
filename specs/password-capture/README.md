@@ -16,6 +16,7 @@ node scripts/check-models.js specs/password-capture
 | `OneAsks` | A question is open only while Maglev is in charge. |
 | `NothingMissed` | A new password (sign-up, changed password) is never given up without a question. Time spent in another app, for example to read a code, doesn't count. |
 | `TypedStaysHidden` | Show in the bar gives out the typed password without an unlock only while Maglev stays in front, and for two minutes of real time. |
+| `SavedStaysHidden` | A saved password is shown only after an unlock. That holds too when Maglev filled it in and it comes back in a sent form: with a letter added, in another box or form, or on a later page. |
 | `SamePage` | The password goes to the document and box that were tapped, or nowhere. |
 | `NamedFirst` | Another address gets it only after a yes to a question that named it. |
 | `NoFrames` | A frame of another address never gets it. |
@@ -35,6 +36,7 @@ Saving is `SaveOffers`, filling is `FillDesk`. Both are plain Kotlin with no And
 | `Go`, `MovedOn` | `SaveOffers.pageChanged`, `SaveOffers.seen` |
 | `Leave`, `Return`, `TwoMinutes` | `SaveOffers.front`, `SaveOffers.expire` |
 | `GetsLate`, `ShowTyped` | `SaveOffers.justTyped`, `PasswordDesk.offerShow` |
+| `Fill` (capture), `Move` | `SaveOffers.filled` keeps the tab and the site until Maglev closes. `PasswordScript` `given` also marks a page that has text in a password box which nobody typed. |
 | `Save`, `Never` | `SaveOffers.take`, `SaveOffers.close`, `PasswordVault.neverAdd` |
 | `UndoNever` | `PasswordVault.neverRemove` |
 | `Choose` | `PasswordDesk.setCharge` |
@@ -65,6 +67,8 @@ What a page does is seen by a script that runs apart from it, and by the Kotlin 
 | `AddressNow.cfg` | Save for the page that is open at the tap. | `OwnAddress` breaks after a redirect. |
 | `ChoiceLater.cfg` | A new choice of who is in charge counts from the next page only. | `OneAsks` breaks. |
 | `ShowsLater.cfg` | Show never asks, since the person typed the password. | `TypedStaysHidden` breaks: time in another app doesn't end the question, so hours later whoever has the phone can read it. |
+| `ShowsFilled.cfg` | Show takes every text of a sent form for typed. | `SavedStaysHidden` breaks: fill in, change the name, send, and Show gives out the saved password without an unlock. |
+| `MarksTheBox.cfg` | Only the text of the filled box counts as filled in. | `SavedStaysHidden` breaks: one more letter, or a page that copies the text to another box, and the mark is gone. |
 | `PasswordFill.cfg` | Remember the document and box at the tap, compare after the unlock. | All rules hold. |
 | `FillsWhatIsThere.cfg` | Fill the box that has the focus after the unlock. | `SamePage` breaks. |
 | `NoQuestion.cfg` | "All passwords" fills in anywhere. | `NamedFirst` breaks. |
@@ -77,4 +81,5 @@ What a page does is seen by a script that runs apart from it, and by the Kotlin 
 - **How a form is recognised.** That is the page script's work and has its own tests.
 - **More than one tab.** Each tab's sign-in is its own. The second question waits for the first.
 - **What the row says** when the name in the bar is corrected. The store decides new or changed at the save.
+- **An own password after a fill.** Maglev can't tell when a filled one is gone from a page, so Show goes on asking there. That is one unlock too many, never one too few.
 - **Password apps of the phone.** While one is in charge, none of this runs.
