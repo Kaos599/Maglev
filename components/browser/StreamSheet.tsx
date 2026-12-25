@@ -1,5 +1,6 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
+import { useNavigation } from 'expo-router';
 import { getCookies, sanitizeFileName, type FoundItem, type StreamProbe } from 'maglev-engine';
 import { useTheme } from '../../context/ThemeContext';
 import { useEngineActions, useEngineState } from '../../context/EngineContext';
@@ -12,6 +13,7 @@ import { probeErrorView } from '../../utils/downloadCopy';
 import { useDownloadAdmission } from '../../utils/useDownloadAdmission';
 import { duplicateNotice } from '../../utils/duplicateNotice';
 import { queuedNotice, toTransfers } from '../../utils/queueNotice';
+import { startFailedNotice } from '../../utils/startFailedNotice';
 import { NoSpaceBanner } from '../add/NoSpaceBanner';
 import { hostOf } from '../../utils/browserUrl';
 import { Banner, Button, LoadingDots, MorphButton, RadioCard, TextField, useMorphSettle } from '../ui';
@@ -63,6 +65,7 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
   const { onMeteredNetwork } = useEngineState();
   const { probeStream, resolveFreshStreamLink, startDownload, showNotice } = useEngineActions();
   const { settings } = useSettings();
+  const navigation = useNavigation();
   const last = useRef<FoundItem | null>(item);
   if (item) last.current = item;
   const it = item ?? last.current;
@@ -248,7 +251,13 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
         stream: selection,
         ...(queued ? { paused: true, queued: true } : {}),
       });
-      if (mine !== token.current) return;
+      if (mine !== token.current) {
+        // The sheet is closed or shows another stream: only the app's notice can still say how this one went.
+        if (res.ok) save.remember();
+        if (!res.ok) showNotice(startFailedNotice(res));
+        else if (queued) showNotice(queuedNotice());
+        return;
+      }
       if (res.ok) {
         haptic('commit');
         save.remember();
@@ -267,12 +276,17 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
       }
       haptic('fail');
       save.noteAddFailure(res.code);
+      // A screen a shared link opened covers this one and may take it along when it closes.
+      if (!navigation.isFocused()) showNotice(startFailedNotice(res));
       setMessage(res.debugMessage || notices.inline.startDownloadFailed);
       startedRef.current = false;
       setPhase('ready');
     } catch {
       // Any throw must leave Start usable again, unless the sheet moved on while it ran.
-      if (mine !== token.current) return;
+      if (mine !== token.current) {
+        showNotice(startFailedNotice({}));
+        return;
+      }
       haptic('fail');
       setMessage(notices.inline.startDownloadFailed);
       startedRef.current = false;

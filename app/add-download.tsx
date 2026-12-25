@@ -19,7 +19,7 @@ import type { DownloadOptions, FoundItem, VideoSitePeek } from 'maglev-engine';
 import { Banner, Button, EmptyBlock, MorphButton, PressableScale, ProgressBar, RadioCard, Screen, TextField, useMorphSettle } from '../components/ui';
 import { openBugReport } from '../utils/update/reportBug';
 import { useDownloadAdmission } from '../utils/useDownloadAdmission';
-import { duplicateNotice } from '../utils/duplicateNotice';
+import { startFailedNotice } from '../utils/startFailedNotice';
 import { queuedNotice } from '../utils/queueNotice';
 import { DuplicateChoices, ExistingAfterError, LookupRecovery, StoppedProbe, useDownloadConflict } from '../components/add/DuplicateChoices';
 import { SaveToCard } from '../components/add/SaveToCard';
@@ -185,7 +185,7 @@ export default function AddDownloadScreen() {
     };
   }, [cancelRead]);
 
-  const { leave } = useLeaveScreen();
+  const { leave, inFront } = useLeaveScreen();
   const close = useCallback(() => {
     leftRef.current = true;
     cancelRead();
@@ -596,6 +596,9 @@ export default function AddDownloadScreen() {
   const start = async (fromError = false, queued = false, decision: DownloadOptions = {}) => {
     if (startingRef.current) return;
     const mine = token.current;
+    // Another link can take this screen while the add runs, or the person leaves. What is on it then isn't this add's to change.
+    const own = () => mine === token.current && !leftRef.current;
+    let added = false;
     startingRef.current = true;
     try {
       setQueuedAdd(queued);
@@ -614,9 +617,8 @@ export default function AddDownloadScreen() {
         segments: parts,
         ...(queued ? { paused: true, queued: true } : {}),
       });
-      if (mine !== token.current || leftRef.current) return;
       if (res.ok) {
-        haptic('commit');
+        added = true;
         save.remember();
         // A queued link asks for subtitles when it is started, not now.
         if (probe && subs.show && !queued) {
@@ -626,11 +628,14 @@ export default function AddDownloadScreen() {
           else if (subs.settingsOn) markNotThisOne([ask]);
         }
         if (queued) showNotice(queuedNotice());
-        else await settleMorph();
-        if (leftRef.current || mine !== token.current) return;
-        leave(() => router.dismissTo('/'));
+        if (!own()) return;
+        haptic('commit');
+        if (!queued) await settleMorph();
+        if (own()) leave(() => router.dismissTo('/'));
         return;
       }
+      if (!own() || !inFront()) showNotice(startFailedNotice(res));
+      if (!own()) return;
       if (res.code === 'DUPLICATE') {
         duplicate.recheck();
         setPhase(fromError ? 'error' : 'ready');
@@ -650,7 +655,8 @@ export default function AddDownloadScreen() {
       setAddError(reason || notices.inline.startDownloadFailed);
       setPhase('ready');
     } finally {
-      if (mine === token.current) startingRef.current = false;
+      // Once it is added the button stays off until the screen is gone.
+      if (!added && mine === token.current) startingRef.current = false;
     }
   };
 
@@ -658,6 +664,7 @@ export default function AddDownloadScreen() {
   const startSite = async (queued = false) => {
     if (!site || !picked || startingRef.current) return;
     const mine = token.current;
+    let added = false;
     startingRef.current = true;
     try {
       setQueuedAdd(queued);
@@ -711,6 +718,7 @@ export default function AddDownloadScreen() {
         dropCover(cover);
       }
       if (res.ok) {
+        added = true;
         haptic('commit');
         save.remember();
         if (queued) showNotice(queuedNotice());
@@ -719,10 +727,12 @@ export default function AddDownloadScreen() {
         leave(() => router.dismissTo('/'));
         return;
       }
+      const own = mine === token.current && !leftRef.current;
+      if (res.code === 'DUPLICATE' || !own || !inFront()) showNotice(startFailedNotice(res));
       // Another link has taken this screen: what is on it now is not this video's to change.
-      if (mine !== token.current) return;
+      if (!own) return;
       if (res.code === 'DUPLICATE') {
-        showNotice(duplicateNotice(res.id));
+        added = true;
         leave(() => router.dismissTo('/'));
         return;
       }
@@ -733,7 +743,8 @@ export default function AddDownloadScreen() {
       setAddError(stopped ? engineStoppedBody(res) : startFailureText(res));
       setPhase('ready');
     } finally {
-      if (mine === token.current) startingRef.current = false;
+      // Once it is added the button stays off until the screen is gone.
+      if (!added && mine === token.current) startingRef.current = false;
     }
   };
 
