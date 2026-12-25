@@ -109,7 +109,7 @@ internal class PasswordDesk(
 
     suspend fun show(id: String): Map<String, Any?> = mapOf("password" to openEach(id).password.text())
 
-    suspend fun copy(id: String, clip: (Secret) -> Unit) = clip(openEach(id).password)
+    suspend fun copy(id: String, clip: suspend (Secret) -> Unit) = clip(openEach(id).password)
 
     suspend fun editBegin(id: String): Map<String, Any?> {
         val entry = withContext(io) { vault.entry(id) }
@@ -252,6 +252,9 @@ internal class PasswordDesk(
         }.orEmpty()
     }
 
+    /** Nothing names who is in charge yet, so the first box a person taps may (`onPasswordCharge`). */
+    fun lineWaits(): Boolean = !settings.lineShown
+
     /** The box of [spot] has the focus. What to tell the screen, null when this site has nothing saved. */
     suspend fun boxShown(spot: Spot): Map<String, Any?>? {
         val id = fills.show(spot)
@@ -260,7 +263,7 @@ internal class PasswordDesk(
     }
 
     suspend fun fill(fillId: String, entryId: String, otherAddress: Boolean) {
-        val spot = fills.begin(fillId) ?: fail(PwCode.PAGE_CHANGED)
+        val spot = fills.spot(fillId) ?: fail(PwCode.PAGE_CHANGED)
         val entry = withContext(io) { vault.entry(entryId) }
         if (entry.lost) fail(PwCode.KEY_LOST)
         if (!otherAddress && !PasswordSite.same(entry.origin, spot.origin)) {
@@ -268,7 +271,7 @@ internal class PasswordDesk(
         }
         val opened = unlockToFill { vault.open(entryId) }
         try {
-            val now = fills.finish(fillId) ?: fail(PwCode.PAGE_CHANGED)
+            val now = fills.spot(fillId) ?: fail(PwCode.PAGE_CHANGED)
             if (!now.fill(opened.entry.username, opened.password)) fail(PwCode.PAGE_CHANGED)
         } finally {
             opened.password.wipe()

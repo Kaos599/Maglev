@@ -14,11 +14,11 @@ class FillDeskTest {
 
     @Test fun nothingChangedSoTheTappedBoxGetsIt() {
         val id = desk.show(spot())
-        assertNotNull(desk.begin(id))
-        // Maglev's own prompt takes the focus from the page.
-        desk.hide(1)
+        assertNotNull(desk.spot(id))
+        // Maglev's own prompt took the focus from the page, and it comes back.
         assertEquals(id, desk.show(spot()))
-        assertNotNull(desk.finish(id))
+        desk.gone(2)
+        assertNotNull(desk.spot(id))
     }
 
     @Test fun anotherDocumentBoxOrTabGetsNothing() {
@@ -27,25 +27,16 @@ class FillDeskTest {
         )
         for (change in changes) {
             val id = desk.show(spot())
-            desk.begin(id)
             change()
-            assertNull(desk.finish(id))
+            assertNull(desk.spot(id))
         }
     }
 
     @Test fun theSameAddressLoadedAgainIsAnotherDocument() {
         val id = desk.show(spot())
-        desk.begin(id)
         desk.gone(1)
         assertNotEquals(id, desk.show(spot("d2")))
-        assertNull(desk.finish(id))
-    }
-
-    @Test fun aBoxThatLostTheFocusCannotBeTapped() {
-        val id = desk.show(spot())
-        desk.hide(2)
-        desk.hide(1)
-        assertNull(desk.begin(id))
+        assertNull(desk.spot(id))
     }
 
     @Test fun fiveMinutesAndNotAMomentLonger() {

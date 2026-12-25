@@ -522,7 +522,7 @@ Maglev's own store for browser passwords. Everything in it is Kotlin: the encryp
 | JS to Kotlin | `passwordAdd`, `passwordEditSave`, `answerHttpAuth` | Typed in a Maglev text box. |
 | JS to Kotlin | `passwordsMoveOld(raw)` | Once, for test builds: the text #1043 kept in SecureStore, handed over unread. |
 
-A screen keeps such a value in component state only, drops it when it closes or Maglev goes to the background, and never logs it or puts it in a route, a store or an error. **Everything else has no password in it:** the list, both events, the names above the keyboard, a fill, a saved answer to a sign-in box, copy, import, export and every failure. A field named `password` in any other reply is a bug.
+A screen keeps such a value in component state only, drops it when it closes, and never logs it or puts it in a route, a store or an error. When Maglev goes to the background, a password that was loaded or shown is dropped too. Text the person typed on the Add or Edit page may stay, masked, since leaving to look something up must not lose it. **Everything else has no password in it:** the list, both events, the names above the keyboard, a fill, a saved answer to a sign-in box, copy, import, export and every failure. A field named `password` in any other reply is a bug.
 
 **Who is in charge**
 
@@ -557,8 +557,8 @@ A screen keeps such a value in component state only, drops it when it closes or 
 | `passwordAdd({address, username, password})` | No | `{id}`. An address with no scheme is taken as https. An empty name is allowed. `PW_EXISTS` carries `details.id`. |
 | `passwordShow(id)` | Every time | `{password}` |
 | `passwordCopy(id)` | Every time | `{}`. Kotlin writes the clipboard with the "sensitive" mark. No promise that it is cleared later. |
-| `passwordEditBegin(id)` | Every time | `{ticket, username, password}`. `password` is null for a lost one. The ticket is good for this entry, one save and 5 minutes. |
-| `passwordEditSave(ticket, {username, password})` | No, the ticket is the unlock | `{}`. `password` null keeps the saved one. The old password becomes the previous one. The address can't be changed: that would send a password to another site. `PW_EXISTS` when another entry of the same site and area has that name; the ticket stays good. |
+| `passwordEditBegin(id)` | Every time | `{ticket, username, password}`. `password` is null for a lost one. The ticket is good for this entry and one save. |
+| `passwordEditSave(ticket, {username, password})` | The ticket is the unlock for 5 minutes. Later it asks again | `{}`. `password` null keeps the saved one. The old password becomes the previous one. The address can't be changed: that would send a password to another site. `PW_EXISTS` when another entry of the same site and area has that name; the ticket stays good. |
 | `passwordEditDrop(ticket)` | No | `{}`. The edit page closed. |
 | `passwordRestorePrevious(id)` | Every time | `{}`. Puts the previous password back; the current one is kept as a previous one, so a second tap goes on to the next and none is lost. |
 | `passwordDelete(id)` | Every time | `{}`. The entry and its previous passwords. |
@@ -600,16 +600,17 @@ A screen keeps such a value in component state only, drops it when it closes or 
   "accounts": [ { "id": "p_9f2c…", "username": "anna@example.org" } ] }   // the site's saved sign-ins when the form had no name box: the person picks one (entryId) or types a name. Empty otherwise
 ```
 
-An offer lives in Kotlin's memory only. It ends when it is answered, after the second page change once it was seen, after 2 minutes with Maglev on screen (time in the mail app for a code doesn't count), when passwords are cleared, when the choice of who is in charge changes, and when Android closes Maglev. Closing its tab does not end it. There is never one from a private tab, an http page, a frame, a page with a certificate error, a site on the never list, or for a password that is already saved.
+An offer lives in Kotlin's memory only. It ends when it is answered, after the second page change once it was seen, after 2 minutes with Maglev on screen (time in the mail app for a code doesn't count), when passwords are cleared, when the choice of who is in charge changes, and when Android closes Maglev. Closing its tab does not end it. One that arrives as the browser closes waits in memory until the browser opens again. There is never one from a private tab, an http page, a frame, a page with a certificate error, a site on the never list, or for a password that is already saved.
 
 **Filling in**
 
 | Kind | Name | Notes |
 |---|---|---|
 | View event | `onPasswordFill` | `{fillId, origin, names: FillName[]}` when a sign-in box of the page itself has the focus and this site has something saved. `{fillId: null}` when the box lost the focus or the page went away. Names only. Nothing is sent when there is nothing to fill. |
+| View event | `onPasswordCharge` | `{inCharge}`, `phone` or `maglev`. The person tapped a sign-in box and no names come for it: nothing is saved for the site, or the phone's app is in charge. Sent only while `firstLine` is true, so that the line can be shown at the first box. No name, address or password in it. |
 | Call | `passwordFill(fillId, entryId, otherAddress?)` | `{}` once the page has it. An entry saved for another address answers `PW_OTHER_ADDRESS` with `details: {savedFor, fillOn}`; ask the person with both addresses, then call again with `otherAddress` true. |
 
-`FillName` is `{id, username, origin, realm, lost}`. A `fillId` stands for one tab, one document and one box. The unlock takes time, and if the document, the tab, its address or the box is another one by then, nothing is filled (`PW_PAGE_CHANGED`). The prompt itself doesn't count as leaving the page. Same site means https, the same port and the same host, where `www.example.org` and `example.org` count as one. Nothing goes to an http page, a page with a certificate error or a frame of another address, with or without a question. Maglev never sends the form.
+`FillName` is `{id, username, origin, realm, lost}`. A `fillId` stands for one tab, one document and one box, and stays good until one of them is another one. Losing the focus doesn't end it, since the unlock, the list of all passwords and the question with both addresses all take the focus from the page. If the document, the tab or the box is another one after the unlock, nothing is filled (`PW_PAGE_CHANGED`). Same site means https, the same port and the same host, where `www.example.org` and `example.org` count as one. Nothing goes to an http page, a page with a certificate error or a frame of another address, with or without a question. Maglev never sends the form.
 
 One unlock is good for filling for 5 minutes, or until Maglev is closed. Filling, a saved answer to a small box and a download's sign-in share it. Nothing else uses it.
 
@@ -623,7 +624,7 @@ These are view calls. The event `onHttpAuth` is [above](#browser-filter-lists).
 | `answerHttpAuthSaved(id, entryId)` | The unlock, then Kotlin answers the site. `{accepted}`. The password never reaches JS. If the unlock is cancelled the box stays open (`PW_UNLOCK_CANCELLED`). `accepted: false` never changes what is saved. |
 | `answerHttpAuth(id, username, password, save)` | `{accepted, saved}`. `username` null cancels. `save` true: Kotlin keeps the answer in memory and saves it only after the site let the person in, also when Maglev is behind another app by then. `saved` is `saved`, `updated`, `same` or null. When this area of the site already has another password for that name, the unlock comes first and nothing is sent if it is cancelled. Accepted but not saved: `saved` is null and `saveCode` says why. |
 
-**Downloads** use no JS call of their own here. Kotlin has `PasswordDesk.openForDownload(entryId, asking, realm)`: `asking` is the address that answered 401. It gives the password only when that address is the saved one, on https. The caller sends it to that address only, once, and keeps nothing with the download.
+**Downloads** use no JS call of their own here. Kotlin has `PasswordDesk.openForSignIn(entryId, asking, realm)`, the one a small box uses too: `asking` is the address that answered 401. It gives the password only when that address is the saved one, on https. Once the site took it, `signInWorked` says so. The caller sends it to that address only, once, and keeps nothing with the download.
 
 **Import and export**
 

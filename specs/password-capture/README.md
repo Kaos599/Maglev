@@ -37,9 +37,9 @@ Saving is `SaveOffers`, filling is `FillDesk`. Both are plain Kotlin with no And
 | `UndoNever` | `PasswordVault.neverRemove` |
 | `Choose` | `PasswordDesk.setCharge` |
 | `Drop` | `SaveOffers.clear`. Nothing for Android closing Maglev: it was in memory. |
-| `Focus`, `Load` | `FillDesk.show`, `FillDesk.hide` |
-| `Tap`, `SayYes` | `FillDesk.begin` |
-| `Unlocked`, `Fill`, `Drop` (fill) | `FillDesk.finish` |
+| `Focus`, `Load` | `FillDesk.show`, `FillDesk.gone` |
+| `Tap`, `SayYes` | `PasswordDesk.fill`, first `FillDesk.spot` |
+| `Unlocked`, `Fill`, `Drop` (fill) | `PasswordDesk.fill`, second `FillDesk.spot`, then `Spot.fill` |
 
 ## Designs tried
 

@@ -38,7 +38,7 @@ node scripts/check-models.js specs/password-store
 | `Close` | Nothing: Android does this. |
 | `Save` (keys) | `PasswordVault.sealingKey` |
 | `RemoveLock` | Nothing: Android erases the key. `PasswordCrypto.keyState` notices. |
-| `AskToFill`, `Fill`, `FiveMinutes`, `CloseMaglev` | `UnlockSession`, `PasswordDesk.unlockToFill` |
+| `AskToFill`, `Fill`, `FiveMinutes`, `CloseMaglev` | `UnlockSession`, `PasswordDesk.unlockToFill` (inside `fill` and `openForSignIn`), `PasswordDesk.closed` |
 | `Show` | `PasswordDesk.unlockEach` |
 
 Each row is one lock (`PasswordVault`) and one write of the whole file: a temporary file, a sync, a rename.

@@ -21,7 +21,7 @@ internal class Spot(
  * specs/password-capture, PasswordFill). The password goes to the document and box that were tapped, or nowhere.
  */
 internal class FillDesk {
-    private class Open(val id: String, val spot: Spot, var held: Boolean = false)
+    private class Open(val id: String, val spot: Spot)
 
     private var shown: Open? = null
     private var made = 0
@@ -33,14 +33,9 @@ internal class FillDesk {
     }
 
     /**
-     * The box lost the focus to nothing. Maglev's own prompt takes the focus from the page too, so this doesn't count once
-     * the person has tapped a name.
+     * Another document, another tab in front, or the page's process died. Losing the focus is not one of these: Maglev's own
+     * prompt, list and question take it from the page as well.
      */
-    @Synchronized fun hide(tab: Int) {
-        if (shown?.spot?.tab == tab && shown?.held == false) shown = null
-    }
-
-    /** Another document, another tab in front, or the page's process died. Always counts. */
     @Synchronized fun gone(tab: Int) {
         if (shown?.spot?.tab == tab) shown = null
     }
@@ -49,9 +44,6 @@ internal class FillDesk {
         shown = null
     }
 
-    /** The person tapped a name. */
-    @Synchronized fun begin(fillId: String): Spot? = shown?.takeIf { it.id == fillId }?.also { it.held = true }?.spot
-
-    /** After the unlock: the tapped box, if it is still the one. */
-    @Synchronized fun finish(fillId: String): Spot? = shown?.takeIf { it.id == fillId }?.also { it.held = false }?.spot
+    /** The box behind [fillId], while it is still the one. Asked at the tap and again after the unlock. */
+    @Synchronized fun spot(fillId: String): Spot? = shown?.takeIf { it.id == fillId }?.spot
 }

@@ -277,7 +277,7 @@ class PasswordDeskTest {
         val box = desk.expectSignIn(shop, "Media", "anna", Secret("one"))
         desk.setCharge { charge = InCharge.PHONE }
         assertNull(desk.offer())
-        assertNull(desk.fills.begin(fill))
+        assertNull(desk.fills.spot(fill))
         assertEquals("PW_OFFER_GONE", desk.signInAnswered(box, true)["saveCode"])
         assertTrue(vault.list().isEmpty())
     }
