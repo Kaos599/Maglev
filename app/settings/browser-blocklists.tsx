@@ -19,6 +19,7 @@ import { relativeTime } from '../../utils/feeds';
 import { isHttpsUrl } from '../../utils/browserUrl';
 
 const c = filterListsCopy;
+const LIST_BY_ID = new Map(FILTER_LISTS.map((l) => [l.id, l]));
 
 const listErrorText = (code: string): string =>
   (notices.browser.listError as Record<string, string>)[code] ?? notices.browser.listError.OTHER;
@@ -34,7 +35,8 @@ function metaOf(id: string, on: boolean, st: FilterListState | undefined): Filte
   if (st?.updatedAt != null) parts.push({ text: c.row.updated(relativeTime(st.updatedAt)) });
   if (st?.failed === 'update') parts.push({ text: c.row.couldntUpdate, tone: 'danger' });
   if (st?.rules != null && st.onPhone) parts.unshift({ text: c.row.rules(st.rules) });
-  if (!parts.length && id === 'stevenblack' && !st?.onPhone && !on) parts.push({ text: c.notOnPhone });
+  const def = LIST_BY_ID.get(id);
+  if (!parts.length && def && !def.bundled && !st?.onPhone && !on) parts.push({ text: c.notOnPhone });
   return parts;
 }
 

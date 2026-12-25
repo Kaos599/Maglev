@@ -8,7 +8,7 @@ Maglev-এর ব্রাউজার Brave-এর ব্লকিং ইঞ্
 
 বিজ্ঞাপন ব্লকিং ডিফল্টে চালু থাকে। কী কী চালু আছে দেখতে **Settings → Browser → Filter lists** খুলুন:
 
-- EasyList, EasyPrivacy, uBlock Origin ফিল্টার, badware সুরক্ষা, unbreak ফিক্স, Maglev ফিক্স আর HaGeZi-র ট্র্যাকার ও টেলিমেট্রি তালিকার মতো **Built in** তালিকা।
+- EasyList, EasyPrivacy, uBlock Origin ফিল্টার, badware সুরক্ষা, unbreak ফিক্স আর Maglev ফিক্সের মতো **Built in** তালিকা।
 - **Malware**, **Multipurpose**, **Annoyances** আর **Regions**-এর গ্রুপ। আপনি যে তালিকা চালু করেন সেটি তখন আপনার ফোনে ডাউনলোড হয়।
 - নিজে পাওয়া তালিকার জন্য **Add list address**, আর সবকিছু রিফ্রেশ করতে **Update now**।
 

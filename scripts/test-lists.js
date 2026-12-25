@@ -929,6 +929,14 @@ const base = (over = {}) => ({ schema: 1, serial: 2026111402, generatedAt: '2026
   await C.runListCheck(h.d, { manual: false });
   check('ad list BLOCKED maps to blocked, sources unaffected', eq(h.state().ad, { kind: 'failed', why: 'blocked' }) && h.state().sources.kind === 'applied');
   check('ad result mapping', eq(C.adResultOf({ ok: true, domains: 3, changed: false }), { kind: 'notModified' }) && eq(C.adResultOf({ ok: true, domains: 3 }), { kind: 'updated', domains: 3 }) && eq(C.adResultOf({ ok: false, code: 'HTTP_STATUS' }), { kind: 'failed', why: 'http' }) && eq(C.adResultOf({ ok: false, code: 'LIST_INVALID' }), { kind: 'failed', why: 'invalid' }) && eq(C.adResultOf({ ok: false, code: 'NETWORK' }), { kind: 'failed', why: 'network' }));
+  h = harness({ ad: { ok: false, code: 'NO_WEBVIEW', skipped: true } });
+  await C.runListCheck(h.d, { manual: true, part: 'ad' });
+  check('Check now with no browser to block for says so', eq(h.state().ad, { kind: 'skipped', reason: 'noBrowser' }));
+  // A list that is on but not in use yet: neither "Up to date" nor "no browser".
+  h = harness({ ad: { ok: false, code: 'LIST_WAITING', skipped: true } });
+  await C.runListCheck(h.d, { manual: true, part: 'ad' });
+  check('Check now beside a list that is on and not in use claims nothing', eq(h.state().ad, { kind: 'skipped' }));
+  check('native\'s "waiting" result is that case', /case 'waiting':[\s\S]{0,200}return \{ ok: false, code: 'LIST_WAITING', skipped: true \}/.test(fs.readFileSync(path.join(__dirname, '..', 'utils/lists/index.ts'), 'utf8')));
   h = harness();
   const first = C.runListCheck(h.d, { manual: true });
   check('a second check while one runs is refused', (await C.runListCheck(h.d, { manual: true })) === false);

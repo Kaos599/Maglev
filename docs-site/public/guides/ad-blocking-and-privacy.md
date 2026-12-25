@@ -8,7 +8,7 @@ Maglev's browser blocks ads, trackers and pop-ups with Brave's blocking engine (
 
 Ad blocking is on by default. Open **Settings → Browser → Filter lists** to see what is on:
 
-- **Built in** lists such as EasyList, EasyPrivacy, uBlock Origin filters, badware protection, unbreak fixes, Maglev fixes and HaGeZi's tracker and telemetry list.
+- **Built in** lists such as EasyList, EasyPrivacy, uBlock Origin filters, badware protection, unbreak fixes and Maglev fixes.
 - Groups for **Malware**, **Multipurpose**, **Annoyances** and **Regions**. A list you turn on downloads to your phone then.
 - **Add list address** for a list you found yourself, and **Update now** to refresh everything.
 

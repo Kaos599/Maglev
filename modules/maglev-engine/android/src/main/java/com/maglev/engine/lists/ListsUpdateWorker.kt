@@ -41,6 +41,7 @@ object ListsUpdater {
     private const val PREFS = "maglev_lists_work"
     private const val AUTO = "auto"
     private const val KILLS = "killedRuns"
+    private const val QUICK_FIX_KILLS = "killedQuickFixRuns"
     private const val KILLS_STAMP = "killedRunsInstall"
     private const val MAX_KILLED = 2
     private const val LOW_RAM_UPTIME_MS = 2 * 60 * 1000L
@@ -67,27 +68,42 @@ object ListsUpdater {
     /** "Update lists automatically": on until JS says otherwise. Lists that arrive without a tap follow it too. */
     fun autoOn(context: Context): Boolean = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(AUTO, true)
 
-    /** Update now was tapped: the daily job may run again. */
+    /** Update now was tapped (the update Maglev makes by itself is no tap): the daily job and the quick-fix check may run again. */
     fun clearKilled(context: Context) {
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putInt(KILLS, 0).apply()
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putInt(KILLS, 0).putInt(QUICK_FIX_KILLS, 0).apply()
     }
 
-    /** When this copy of Maglev was installed or updated: an app update clears the count of killed runs. */
+    /** When this copy of Maglev was installed or updated: an app update clears the counts of killed runs. */
     private fun installStamp(context: Context): Long = try {
         context.packageManager.getPackageInfo(context.packageName, 0).lastUpdateTime
     } catch (_: Exception) {
         0L
     }
 
-    /** Null when the daily run may go ahead, else why it waits. */
-    internal fun holdReason(context: Context): String? {
+    private fun resetKilledOnAppUpdate(context: Context) {
         val p = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val stamp = installStamp(context)
-        if (p.getLong(KILLS_STAMP, -1L) != stamp) p.edit().putLong(KILLS_STAMP, stamp).putInt(KILLS, 0).apply()
+        if (p.getLong(KILLS_STAMP, -1L) != stamp) {
+            p.edit().putLong(KILLS_STAMP, stamp).putInt(KILLS, 0).putInt(QUICK_FIX_KILLS, 0).apply()
+        }
+    }
+
+    /** Null when the daily run may go ahead, else why it waits. */
+    internal fun holdReason(context: Context): String? {
+        resetKilledOnAppUpdate(context)
+        val p = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         if (p.getInt(KILLS, 0) >= MAX_KILLED) return "two runs in a row never finished"
         val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
         val uptime = SystemClock.elapsedRealtime() - Process.getStartElapsedRealtime()
         if (am?.isLowRamDevice == true && uptime < LOW_RAM_UPTIME_MS) return LOW_RAM_WAIT
+        return null
+    }
+
+    /** Null when the 8-hour check of the quick fixes may go ahead, else why it waits. It has its own count, so it can never stop the daily job. */
+    internal fun quickFixHoldReason(context: Context): String? {
+        resetKilledOnAppUpdate(context)
+        val p = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        if (p.getInt(QUICK_FIX_KILLS, 0) >= MAX_KILLED) return "two quick-fix compiles in a row didn't end in time"
         return null
     }
 
@@ -97,6 +113,15 @@ object ListsUpdater {
     internal fun markRun(context: Context, running: Boolean) {
         val p = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         p.edit().putInt(KILLS, if (running) p.getInt(KILLS, 0) + 1 else 0).commit()
+    }
+
+    /**
+     * The same for a compile of the quick-fix check, but only an answer in time clears it: one that ran out of time stays
+     * counted, since Rust can't stop it and it would take as long the next time.
+     */
+    internal fun markQuickFixRun(context: Context, running: Boolean) {
+        val p = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        p.edit().putInt(QUICK_FIX_KILLS, if (running) p.getInt(QUICK_FIX_KILLS, 0) + 1 else 0).commit()
     }
 }
 

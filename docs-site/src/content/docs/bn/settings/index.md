@@ -191,7 +191,7 @@ Maglev-এর **Settings** ট্যাবের উপরের সার্চ
 | <span id="setting-browser-list-ubo-quick-fixes">uBlock Origin quick fixes</span> | Built in | অন্য তালিকা যে সাইটগুলো নষ্ট করে সেখানে একই দিনের ফিক্স প্রয়োগ করে। ডিফল্ট: On। |
 | <span id="setting-browser-list-anti-adblock">Adblock Warning Removal List</span> | Built in | কিছু সাইটের “বিজ্ঞাপন ব্লকার বন্ধ করুন” দেয়াল সরিয়ে দেয়। ডিফল্ট: On। |
 | <span id="setting-browser-list-maglev-fixes">Maglev fixes</span> | Built in | অন্য তালিকা যে সাইন-ইন পপ-আপ আর "ইন-অ্যাপে খুলুন" ব্যানার মিস করে তা ধরে। ডিফল্ট: On। |
-| <span id="setting-browser-list-hagezi-pro">HaGeZi Pro: trackers and telemetry</span> | Built in | DNS ব্লকার যা ধরে এমন ট্র্যাকিং, টেলিমেট্রি আর বিজ্ঞাপন সার্ভার ব্লক করে। ডিফল্ট: On। |
+| <span id="setting-browser-list-hagezi-pro">HaGeZi Pro: trackers and telemetry</span> | Built in | DNS ব্লকার যা ধরে এমন ট্র্যাকিং, টেলিমেট্রি আর বিজ্ঞাপন সার্ভার ব্লক করে। ডিফল্ট: Off। বিল্ট-ইন তালিকার বাইরে বাড়তি কভারেজ চাইলে এটি চালু করুন। |
 | <span id="setting-browser-list-stevenblack">StevenBlack hosts</span> | Built in | বিজ্ঞাপন ও ম্যালওয়্যার ঠিকানার একটি বড় hosts তালিকা যোগ করে। ডিফল্ট: Off। বিল্ট-ইন তালিকার বাইরে বাড়তি কভারেজ চাইলে এটি চালু করুন। |
 | <span id="setting-browser-group-malware">Malware</span> | Malware | প্রতারণা, ফিশিং আর ক্ষতিকর ডাউনলোড ছড়ানো সাইটের জন্য uBlock Origin তালিকার Malware দল। |
 | <span id="setting-browser-group-multipurpose">Multipurpose</span> | Multipurpose | বিজ্ঞাপন ও ট্র্যাকিং সার্ভার ব্লক করা সাধারণ hosts তালিকার Multipurpose দল। |

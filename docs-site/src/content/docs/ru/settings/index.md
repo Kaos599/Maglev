@@ -191,7 +191,7 @@ head:
 | <span id="setting-browser-list-ubo-quick-fixes">uBlock Origin quick fixes</span> | Built in | Применяет исправления текущего дня для сайтов, которые ломают другие списки. По умолчанию: вкл. |
 | <span id="setting-browser-list-anti-adblock">Adblock Warning Removal List</span> | Built in | Убирает показываемые некоторыми сайтами заглушки «отключите блокировщик рекламы». По умолчанию: вкл. |
 | <span id="setting-browser-list-maglev-fixes">Maglev fixes</span> | Built in | Ловит всплывающие окна входа и баннеры «открыть в приложении», которые пропускают другие списки. По умолчанию: вкл. |
-| <span id="setting-browser-list-hagezi-pro">HaGeZi Pro: trackers and telemetry</span> | Built in | Блокирует серверы отслеживания, телеметрии и рекламы, которые ловят DNS-блокировщики. По умолчанию: вкл. |
+| <span id="setting-browser-list-hagezi-pro">HaGeZi Pro: trackers and telemetry</span> | Built in | Блокирует серверы отслеживания, телеметрии и рекламы, которые ловят DNS-блокировщики. По умолчанию: выкл. Включите его, если хотите дополнительное покрытие сверх встроенных списков. |
 | <span id="setting-browser-list-stevenblack">StevenBlack hosts</span> | Built in | Добавляет большой hosts-список рекламных и вредоносных адресов. По умолчанию: выкл. Включите его, если хотите дополнительное покрытие сверх встроенных списков. |
 | <span id="setting-browser-group-malware">Malware</span> | Malware | Группа Malware списков uBlock Origin для сайтов, распространяющих мошенничество, фишинг и вредоносные загрузки. |
 | <span id="setting-browser-group-multipurpose">Multipurpose</span> | Multipurpose | Группа Multipurpose общих hosts-списков, блокирующих рекламные и следящие серверы. |

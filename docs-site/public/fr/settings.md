@@ -162,7 +162,7 @@ Utilisez la zone de recherche en haut de l’onglet **Réglages** dans Maglev po
 | uBlock Origin quick fixes | Built in | Applique des correctifs du jour pour les sites que les autres listes cassent. Par défaut : Activé. |
 | Adblock Warning Removal List | Built in | Supprime les murs « désactivez votre bloqueur de publicités » que certains sites affichent. Par défaut : Activé. |
 | Maglev fixes | Built in | Attrape les fenêtres surgissantes de connexion et les bandeaux « ouvrir dans l’app » que les autres listes ratent. Par défaut : Activé. |
-| HaGeZi Pro: trackers and telemetry | Built in | Bloque le suivi, la télémétrie et les serveurs publicitaires que les bloqueurs DNS attrapent. Par défaut : Activé. |
+| HaGeZi Pro: trackers and telemetry | Built in | Bloque le suivi, la télémétrie et les serveurs publicitaires que les bloqueurs DNS attrapent. Par défaut : Désactivé. Activez-la si vous voulez une couverture supplémentaire au-delà des listes intégrées. |
 | StevenBlack hosts | Built in | Ajoute une grande liste d’hôtes d’adresses publicitaires et malveillantes. Par défaut : Désactivé. Activez-la si vous voulez une couverture supplémentaire au-delà des listes intégrées. |
 | Malware | Malware | Le groupe Malware des listes uBlock Origin, pour les sites qui diffusent arnaques, hameçonnage et téléchargements malveillants. |
 | Multipurpose | Multipurpose | Le groupe Multipurpose des listes générales d’hôtes qui bloquent les serveurs publicitaires et de suivi. |

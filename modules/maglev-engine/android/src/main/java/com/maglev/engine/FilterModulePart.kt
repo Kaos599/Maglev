@@ -68,7 +68,8 @@ internal fun ModuleDefinitionBuilder.filterFunctions(context: () -> Context?) {
             promise.resolve(Json.failure("ENGINE_UNAVAILABLE", "Module is not attached"))
         } else {
             EngineHost.ioScope.launch {
-                ListsUpdater.clearKilled(c)
+                // Not for the daily update JS makes by itself: it would let the job and the check go on every day.
+                if (background != true) ListsUpdater.clearKilled(c)
                 promise.resolve(
                     try {
                         FilterStore.update(c, background = background == true)
