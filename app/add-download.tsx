@@ -26,7 +26,7 @@ import { useSaveTo } from '../components/add/useSaveTo';
 import { saveOptions } from '../utils/saveChoice';
 import { NoSpaceBanner } from '../components/add/NoSpaceBanner';
 import { probeErrorView } from '../utils/downloadCopy';
-import { banners, empty, mobileDataLine, notices, queueCopy, recognisedCopy, videoReadErrorTitle } from '../constants/copy';
+import { banners, empty, mobileDataLine, notices, queueCopy, recognisedCopy, sessionCopy, videoReadErrorTitle } from '../constants/copy';
 import { isCloudShareLink, recognisedLink } from '../utils/linkRecognised';
 import { useSettings } from '../context/SettingsContext';
 import { START_ENGINE_LABEL, engineStoppedBody, isEngineStopped } from '../utils/addErrorNotice';
@@ -600,6 +600,7 @@ export default function AddDownloadScreen() {
       const res = await startDownload(urlRef.current, {
         ...statsOption({ via: shareHere() ? 'share' : 'link', ...(privateOpen ? { noSite: true } : {}) }),
         ...(allowLanRef.current ? { allowLan: true } : {}),
+        ...(privateOpen ? { privateTab: true } : {}),
         ...linkHeadersRef.current,
         duplicateAction: 'check', duplicatePlan: duplicate.plan, duplicateMime: probe?.contentType,
         name: renamed ?? nameFromUrl(urlRef.current),
@@ -905,6 +906,9 @@ export default function AddDownloadScreen() {
               ? { label: 'Open in browser', onPress: () => openBrowser(router, { url: urlRef.current }, 'replace') }
               : errorView?.primary === 'pasteAnother'
                 ? { label: 'Paste another link', onPress: () => { setText(''); void handlePaste(); } }
+                // Only you can do the site's check, on its page; the file is then tapped there.
+                : errorView?.primary === 'openPage'
+                  ? { label: sessionCopy.openPage, onPress: () => openBrowser(router, { url: urlRef.current }, 'replace') }
                 : { label: 'Try again', onPress: () => void submit(urlRef.current, false, true) }
           }
           secondary={
@@ -1115,7 +1119,7 @@ export default function AddDownloadScreen() {
       <View style={styles.gap}>
         <Button label="Get info" size="lg" fullWidth disabled={!canSubmit} onPress={() => void submit(text)} />
       </View>
-      <StreamSheet item={streamItem} allowLan={streamAllowLan} onClose={() => setStreamItem(null)} onStarted={() => { setStreamItem(null); close(); }} onCopyLink={(u) => Clipboard.setStringAsync(u).then(() => true, () => false)} />
+      <StreamSheet item={streamItem} allowLan={streamAllowLan} privateTab={privateOpen} onClose={() => setStreamItem(null)} onStarted={() => { setStreamItem(null); close(); }} onCopyLink={(u) => Clipboard.setStringAsync(u).then(() => true, () => false)} />
     </Screen>
   );
 }

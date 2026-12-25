@@ -4,14 +4,17 @@
  * only when the tab is hidden. Params (`url`, `newTab`) reach the screen either way.
  */
 import { visibleTabs } from '../../components/tabs/tabPrefs.ts';
+import type { SessionWhy } from './sessionHandOff.ts';
 import { getTabPrefs } from '../../components/tabs/tabPrefsStore.ts';
 
 /**
  * `newTab` always opens the url in a new tab, even when the current tab is blank. `relink` is the id of a download
  * waiting for a new link from this page ("Get a new link from the page"); `relinkResume` runs it again once it has one.
- * Both live only in the screen's memory, so a restart of Maglev ends the hand-off and the download stays as it was.
+ * `session` (with `relink`) opens the page of a download the site stopped, in a sign-in style tab, and lets the download
+ * go on with the session the page gives you; it says what the page is opened for.
+ * All live only in the screen's memory, so a restart of Maglev ends the hand-off and the download stays as it was.
  */
-export type OpenBrowserParams = { url?: string; newTab?: boolean; relink?: string; relinkResume?: boolean };
+export type OpenBrowserParams = { url?: string; newTab?: boolean; relink?: string; relinkResume?: boolean; session?: SessionWhy };
 export type OpenBrowserMode = 'push' | 'replace' | 'dismissTo';
 
 /** The slice of the expo-router `router` this needs. */
@@ -38,6 +41,9 @@ export function openBrowser(router: BrowserRouter, params?: OpenBrowserParams, m
     // Every open says whether it is a hand-off, so an earlier one never carries over to this page.
     clean.relink = params?.relink ?? '';
     if (params?.relink && params.relinkResume) clean.relinkResume = '1';
+    // Said on every open too: the Browse tab keeps the params of the open before it.
+    clean.session = params?.relink && params.session ? '1' : '';
+    if (clean.session) clean.why = params!.session!;
   }
   if (browseTabShown()) {
     router.navigate(has ? { pathname: '/browse', params: clean } : '/browse');

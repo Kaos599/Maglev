@@ -30,8 +30,10 @@ const ref = {
  * Which tabs are sign-in tabs, and for which site. Kept beside the tab store, not in it: a sign-in tab is never saved
  * or restored (a restored one would have no bar and no cookie note), so it lives only as long as this process.
  * `main` is the tab Maglev opened; a `child` is a pop-up window it opened on a tap, which keeps the bar.
+ * `download` marks the page of a download the site stopped (useSessionHandOff.ts): the same kind of tab, with a strip
+ * over the page in place of the sign-in bar and no cookie note.
  */
-type SignInTab = { site: string; child: boolean };
+type SignInTab = { site: string; child: boolean; download?: string };
 const signInTabs = new Map<string, SignInTab>();
 const signInListeners = new Set<() => void>();
 let signInVersion = 0;
@@ -49,6 +51,16 @@ function subscribeSignIn(fn: () => void): () => void {
 /** The site a tab signs in to, or null for an ordinary tab. Stable and callable from any handler. */
 export function signInForTab(id: string): string | null {
   return signInTabs.get(id)?.site ?? null;
+}
+
+/** The download whose page this tab shows ("Open page"), or null. True for its pop-up windows too. */
+export function sessionDownloadOf(id: string): string | null {
+  return signInTabs.get(id)?.download ?? null;
+}
+
+/** The tab opened for a download's page, never one of its pop-up windows. */
+export function sessionTabOf(download: string): string | null {
+  return [...signInTabs].find(([, t]) => t.download === download && !t.child)?.[0] ?? null;
 }
 
 /** True for the tab Maglev opened, false for a pop-up child (which never takes a cookie note of its own). */
@@ -78,7 +90,7 @@ tabStore.subscribe(pruneSignIn);
  * loads the sign-in page in it). The tab is always a normal one, whatever the private browsing setting says.
  */
 function openSignIn(site: string, url: string): { id: string | null; reused: boolean; result: 'ok' | 'cap' } {
-  const existing = [...signInTabs].find(([id, t]) => t.site === site && !t.child && tabStore.getState()?.tabs.some((x) => x.id === id));
+  const existing = [...signInTabs].find(([id, t]) => t.site === site && !t.child && !t.download && tabStore.getState()?.tabs.some((x) => x.id === id));
   if (existing) {
     tabStore.update(existing[0], { url });
     tabStore.select(existing[0]);
@@ -93,22 +105,48 @@ function openSignIn(site: string, url: string): { id: string | null; reused: boo
   return { id: r.id, reused: false, result: r.result };
 }
 
+/**
+ * Opens the page of a download the site stopped, in the kind of tab a sign-in gets: normal whatever private browsing
+ * says, cookies of other sites on, ads not blocked, never saved. One per download; an open one is used again.
+ */
+function openSession(download: string, site: string, url: string): { id: string | null; reused: boolean; result: 'ok' | 'cap' } {
+  const existing = sessionTabOf(download);
+  if (existing && tabStore.getState()?.tabs.some((x) => x.id === existing)) {
+    tabStore.update(existing, { url });
+    tabStore.select(existing);
+    return { id: existing, reused: true, result: 'ok' };
+  }
+  const r = tabStore.open({ url, private: false });
+  if (r.id) {
+    signInTabs.set(r.id, { site, child: false, download });
+    tabStore.resave();
+    signInChanged();
+  }
+  return { id: r.id, reused: false, result: r.result };
+}
+
+/** Closes a download's page and the windows it opened. */
+function closeSession(download: string): void {
+  for (const [id, t] of [...signInTabs]) if (t.download === download) tabStore.close(id);
+  pruneSignIn();
+}
+
 /** A window a sign-in tab opened on a tap keeps the sign-in bar; any other new tab is an ordinary one. */
 function openFromTab(opener: string, url: string): ReturnType<typeof tabStore.open> {
   const site = signInForTab(opener);
   // A sign-in child is a normal tab, like the sign-in tab that opened it.
   const r = tabStore.open({ url, opener, ...(site ? { private: false } : {}) });
   if (r.id && site) {
-    signInTabs.set(r.id, { site, child: true });
+    signInTabs.set(r.id, { site, child: true, download: signInTabs.get(opener)?.download });
     tabStore.resave();
     signInChanged();
   }
   return r;
 }
 
-/** Closes every sign-in tab of `site` (all of them when `site` is null). */
+/** Closes every sign-in tab of `site` (all of them, a stopped download's page too, when `site` is null). */
 function closeSignIn(site: string | null): void {
-  for (const [id, t] of [...signInTabs]) if (site === null || t.site === site) tabStore.close(id);
+  for (const [id, t] of [...signInTabs]) if (site === null || (t.site === site && !t.download)) tabStore.close(id);
   pruneSignIn();
 }
 
@@ -117,6 +155,8 @@ const actions = {
   openSignIn,
   openFromTab,
   closeSignIn,
+  openSession,
+  closeSession,
   open: tabStore.open,
   select: tabStore.select,
   update: tabStore.update,

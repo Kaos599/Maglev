@@ -31,7 +31,7 @@ async function main() {
     const sheet = (event) => {
       let target;
       vm.runInNewContext(code, {
-        ...f, ...u, getBrowserPrefs: () => ({ privateBrowsing: false, nameFilesAfterPage: false }), signInForTab: () => null,
+        ...f, ...u, session: { looked() {} }, getBrowserPrefs: () => ({ privateBrowsing: false, nameFilesAfterPage: false }), signInForTab: () => null,
         getData: () => ({ page: null }), patch() {}, opensSaveSheet: (tapped) => tapped, activeIdRef: { current: 't' },
         showNotice() {}, playlistKind: () => null, isSameUrl: () => false,
         nameFromUrl: (url) => url.split('/').pop(), openTarget: (t) => { target = t; },

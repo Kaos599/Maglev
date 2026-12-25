@@ -2508,6 +2508,8 @@ export const RELINK = {
   /** Short enough to sit beside Cancel; screen readers hear the whole sentence (useForThisLabel). */
   useForThis: 'Use this link',
   useForThisLabel: 'Use this link for this download',
+  /** On a stream whose name says nothing about the download that waits for a link. */
+  useFor: (name: string) => `Use this link for ${name}`,
   heldWifi: 'Waits until Wi-Fi only allows downloads.',
   heldOffline: 'Waits until you are back online.',
   heldVpn: 'Waits until VPN only allows downloads.',
@@ -2547,6 +2549,8 @@ export const sessionCopy = {
     page: 'Do what the site asks on this page. Your download then goes on.',
   },
   taken: (name: string) => `${name} is downloading again.`,
+  /** You paused it, or a rule holds it: the link works, and nothing runs by itself. */
+  takenPaused: (name: string) => `The link works again. ${name} is still paused.`,
   /** It ended another way: the link is a web page after all, or leads to another file now. */
   stopped: 'The download stopped. Open it to see why.',
   back: 'Back to download',

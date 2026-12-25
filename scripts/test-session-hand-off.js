@@ -216,10 +216,10 @@ async function main() {
   console.log('wiring');
   const br = read('app/browser.tsx');
   const hook = read('components/browser/useSessionHandOff.ts');
-  check('asks its own link: an empty url with session and the headers, nothing else', /refreshDownloadUrl\(id, '', \{ session: true, headers \}\)/.test(hook));
+  check('asks its own link: an empty url with session and the headers, nothing else', /refreshDownloadUrl\(downloadId, '', \{ session: true, headers \}\)/.test(hook));
   check('no timers', !/setTimeout|setInterval/.test(hook + read('utils/browser/sessionHandOff.ts')));
-  check('a finished load in a tab is looked at', /if \(e\.loading === false && e\.url\) session\.current\.looked\(id\)/.test(br));
-  check('and a download that starts in it', /onDownloadRequest: \(id, e\) => \{[\s\S]{0,200}session\.current\.looked\(id\)/.test(br));
+  check('a finished load in a tab is looked at', /if \(e\.loading === false && e\.url && !e\.loadFailed\) session\.looked\(id\)/.test(br));
+  check('and a download that starts in it', /onDownloadRequest: \(id, e\) => \{[\s\S]{0,200}session\.looked\(id\)/.test(br));
   check('the tab is a normal one', /function openSession[\s\S]{0,900}private: false/.test(read('components/browser/useTabs.ts')));
   const screen = read('app/download/[id].tsx');
   check('the page draws Paste new link above the one main button', /PASTE_NEW_LINK_LABEL[\s\S]{0,400}variant="primary"[\s\S]{0,300}testID="download-open-site"/.test(screen));

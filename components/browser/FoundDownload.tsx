@@ -87,6 +87,7 @@ export function FoundDownloadSheet({
   relink = null,
   onRelinkDone,
   onStream,
+  privateTab = false,
 }: {
   target: DownloadTarget | null;
   onClose: () => void;
@@ -97,6 +98,8 @@ export function FoundDownloadSheet({
   relink?: RelinkTarget | null;
   /** The hand-off is over: `used` when the download took the link; otherwise the old one was kept or the offer cancelled. */
   onRelinkDone?: (used: boolean) => void;
+  /** The tab on screen is private: the download is marked, and never asks its link with the normal session. */
+  privateTab?: boolean;
 }) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
@@ -127,6 +130,9 @@ export function FoundDownloadSheet({
   const editedRef = useRef(false);
   /** The address the user allowed with "Allow this device". Another file, or closing the sheet, asks again. */
   const allowedUrl = useRef<string | null>(null);
+  /** Kept while the sheet is open: private browsing can end under it. */
+  const fromPrivate = useRef(false);
+  const privateOption = () => (fromPrivate.current ? { privateTab: true } : {});
   const lanOption = (u: string) => (allowedUrl.current === u ? { allowLan: true } : {});
 
   const url = target?.url ?? null;
@@ -136,9 +142,11 @@ export function FoundDownloadSheet({
     if (!url || !target) {
       // Closed: nothing is ready any more, so the space check stops reading until a file is tapped again.
       allowedUrl.current = null;
+      fromPrivate.current = false;
       setPhase('probing');
       return;
     }
+    if (privateTab) fromPrivate.current = true;
     if (allowedUrl.current !== url) allowedUrl.current = null;
     editedRef.current = false;
     startedRef.current = false;
@@ -240,7 +248,7 @@ export function FoundDownloadSheet({
     setRelinking(true);
     setMessage(null);
     const headers = await downloadHeaders(t);
-    const res = await refreshDownloadUrl(d.id, t.url, { headers, ...lanOption(t.url), ...pageUrlOption(t.pageUrl), ...(restart ? { restart: true } : {}) });
+    const res = await refreshDownloadUrl(d.id, t.url, { headers, ...lanOption(t.url), ...privateOption(), ...pageUrlOption(t.pageUrl), ...(restart ? { restart: true } : {}) });
     setRelinking(false);
     const out = relinkOutcome(res, d.state);
     if (out.kind === 'updated') {
@@ -288,6 +296,7 @@ export function FoundDownloadSheet({
       const res = await startDownload(t.url, {
         headers,
         ...lanOption(t.url),
+        ...privateOption(),
         ...partsSegments(),
         ...pageUrlOption(t.pageUrl),
         ...statsOption(browserTag(getBrowserPrefs().privateBrowsing)),
@@ -385,7 +394,7 @@ export function FoundDownloadSheet({
         ) : duplicate.hit ? (
           <DuplicateChoices key={duplicate.hit.ticket} hit={duplicate.hit} request={duplicate.request} plan={duplicate.plan}
             blocked={doesntFit || save.blocked} checking={duplicate.checking} slow={duplicate.slow} onRecheck={duplicate.recheck}
-            headers={async () => ({ headers: await downloadHeaders(t), ...lanOption(t.url), ...pageUrlOption(t.pageUrl) })}
+            headers={async () => ({ headers: await downloadHeaders(t), ...lanOption(t.url), ...privateOption(), ...pageUrlOption(t.pageUrl) })}
             onStart={decision => void start(false, decision)} onCancel={dismiss}
             onView={id => { dismiss(); afterSheetCloses(() => onView?.(id)); }} />
         ) : (

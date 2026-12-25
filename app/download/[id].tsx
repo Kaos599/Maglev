@@ -17,6 +17,7 @@ import {
   LINK_COPIED_TEXT,
   LINK_PRIVATE_TEXT,
   WIFI_ANYWAY_NOTE,
+  PASTE_NEW_LINK_LABEL,
   downloadActions,
   downloadCaption,
   downloadProgress,
@@ -57,6 +58,7 @@ import { reasonsForItem } from '../../utils/blocks/reasons';
 import { afterSheetCloses } from '../../components/browser/FloatingSheet';
 import { dismissClip } from '../../utils/prefs/clipboard';
 import { openBrowser } from '../../utils/browser/openBrowser';
+import { sessionOpen } from '../../utils/browser/sessionHandOff';
 import { RELINK, advanceSlow, canOpenPageForLink, canUpdateLink, changeHeldReason, relinkOutcome, SLOW_MS } from '../../components/transfers/relink';
 import { ChangeLinkSheet } from '../../components/transfers/ChangeLinkSheet';
 import { ExistingDownloadSheet } from '../../components/detail/ExistingFilesSheet';
@@ -409,7 +411,9 @@ export default function DownloadScreen() {
   const all = downloadActions(d, blockCtx);
   // "Why it's paused" carries each rule's own settings button, so the generic one is not repeated.
   // Remove lives in the menu, except for a file deleted outside Maglev: then Remove from list is one of the two choices.
-  const mainActions = all.filter((a) => (a.kind !== 'remove' || d.fileMissing) && a.kind !== 'newLink' && !(showWhy && a.kind === 'openNetworkSettings' && a.route));
+  const mainActions = all.filter((a) => (a.kind !== 'remove' || d.fileMissing) && a.kind !== 'newLink' && a.kind !== 'openSite' && !(showWhy && a.kind === 'openNetworkSettings' && a.route));
+  // The site stopped it for you: one button opens its page, and pasting a link waits in the sheet behind the other.
+  const openSite = sessionOpen(d) ? all.find((a) => a.kind === 'openSite') ?? null : null;
   const headerAction = all.find((a) => a.kind === 'pause' || a.kind === 'resume') ?? null;
   const caption = downloadCaption(d, blockCtx);
   const rootLeaf = rootFolderLeaf(settings.downloadFolder?.displayName ?? friendlySavePath(d.folder));
@@ -559,18 +563,20 @@ export default function DownloadScreen() {
               <Text style={styles.whyBody}>{problem.body}</Text>
             </View>
           </View>
-          <View style={styles.linkBox}>
-            <LinkFields
-              value={link}
-              error={linkError}
-              busy={busy}
-              canFromPage={fromPage}
-              onChangeText={onLinkText}
-              onPaste={() => void pasteLink()}
-              onUse={() => void applyLink(link)}
-              onFromPage={linkFromPage}
-            />
-          </View>
+          {openSite ? null : (
+            <View style={styles.linkBox}>
+              <LinkFields
+                value={link}
+                error={linkError}
+                busy={busy}
+                canFromPage={fromPage}
+                onChangeText={onLinkText}
+                onPaste={() => void pasteLink()}
+                onUse={() => void applyLink(link)}
+                onFromPage={linkFromPage}
+              />
+            </View>
+          )}
         </View>
       ) : null}
 
@@ -582,7 +588,7 @@ export default function DownloadScreen() {
             label={a.label}
             icon={a.icon}
             // Under a link problem the paste form is the main way on; Start over, which drops the bytes, stays secondary.
-            variant={i === 0 && !(problem && a.kind === 'restart') ? 'primary' : 'secondary'}
+            variant={i === 0 && !openSite && !(problem && a.kind === 'restart') ? 'primary' : 'secondary'}
             size={finished && i === 0 ? 'lg' : undefined}
             fullWidth
             onPress={() => (a.kind === 'remove' ? removeNow(false) : a.kind === 'chooseExisting' ? setAsked((n) => n + 1) : actions.run(d, a))}
@@ -596,6 +602,12 @@ export default function DownloadScreen() {
         ) : noFile ? null : (
           <Button label="Open folder" icon="folder" variant="secondary" fullWidth onPress={() => actions.openFolder(d.id)} />
         )}
+        {openSite ? (
+          <>
+            <Button label={PASTE_NEW_LINK_LABEL} icon="link" variant="secondary" fullWidth onPress={() => void startChangeLink()} testID="download-paste-link" />
+            <Button label={openSite.label} icon={openSite.icon} variant="primary" size="lg" fullWidth onPress={() => actions.run(d, openSite)} testID="download-open-site" />
+          </>
+        ) : null}
       </View>
 
       {/* Stats. Compact leaves the boxes and the Timing row out; Detailed shows them. */}
