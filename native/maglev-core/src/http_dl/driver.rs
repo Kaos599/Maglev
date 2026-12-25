@@ -1362,9 +1362,11 @@ enum SliceErr {
     /// The server answered, but not with a 206 (a refusal, a busy host, a redirect to a page, no ranges): its status, and how
     /// long it wants to be left alone.
     Status(u16, Option<Duration>),
-    /// A 206 that is not the range asked for, or whose body is not that long. Also when a slice has nothing to be compared
-    /// with: the answer names no total, or the part file can't be read.
+    /// A 206 that is not the range asked for, or whose body is not that long. Also when the answer names no total, so
+    /// there is nothing to compare it with.
     Wrong,
+    /// The part file can't be read, or ends before the slice does.
+    Local(io::Error),
     /// A 206 that is a web page, or text, JSON or XML that is not the range asked for: the link leads to a page now.
     Page,
 }
@@ -1498,6 +1500,22 @@ enum Compared {
     /// They can't be compared: the server sends no ranges, the part file is gone, or it holds too little to prove anything.
     /// That doesn't make it another file.
     Unknown,
+    /// They can't be read now, which says nothing about whether they are still there. A card that is out has them all.
+    Unreadable(Event),
+}
+
+impl Compared {
+    /// What a part file that can't be read says. Only one that is really gone, or that ends too early, has lost its bytes.
+    /// The advice then is to remove the download, and that would throw away good bytes in any other case.
+    fn without(part: &Path, e: &io::Error) -> Self {
+        if part.parent().is_some_and(card_is_out) {
+            return Compared::Unreadable(Event::StorageGone);
+        }
+        match e.kind() {
+            io::ErrorKind::NotFound | io::ErrorKind::UnexpectedEof => Compared::Unknown,
+            _ => Compared::Unreadable(storage_event(e)),
+        }
+    }
 }
 
 /// Do these slices of `url` equal the bytes on disk, in a file of the saved size? `Err`: there was nothing to compare.
@@ -1517,7 +1535,7 @@ async fn slices_equal(
             (Some(_), Some(_)) => return Ok(false),
             _ => return Err(SliceErr::Wrong),
         }
-        let local = tokio::task::block_in_place(|| read_local(part, off, len)).map_err(|_| SliceErr::Wrong)?;
+        let local = tokio::task::block_in_place(|| read_local(part, off, len)).map_err(SliceErr::Local)?;
         if local != remote {
             return Ok(false);
         }
@@ -1554,7 +1572,7 @@ impl Downloads {
         let look = slices_equal(client, &url, auth.as_ref(), &hdrs, &part, total, &slices);
         match tokio::time::timeout(OVERLAP_TIMEOUT, look).await.unwrap_or(Err(SliceErr::Net)) {
             Ok(true) => Recheck::Same,
-            Ok(false) | Err(SliceErr::Wrong) => Recheck::Differs,
+            Ok(false) | Err(SliceErr::Wrong | SliceErr::Local(_)) => Recheck::Differs,
             Err(SliceErr::Net) => Recheck::Unreachable,
             Err(SliceErr::Page) => Recheck::Page,
             Err(SliceErr::Status(s, _)) => match (strict, s) {
@@ -1569,6 +1587,7 @@ impl Downloads {
     /// to another file (`link_unproven`) when no ETag or date can tell; any other is `Same` with nothing sent. The bytes are
     /// compared before the link is taken, because later a server that sends the file whole would start the download over with
     /// whatever it has. Without bytes, or from such a server, nothing shows whose the file is, and the link is not taken.
+    /// Neither is it while the bytes can't be read: a later try can compare them.
     async fn bytes_prove(
         &self,
         id: &str,
@@ -1588,6 +1607,11 @@ impl Downloads {
             if !knows_file(r) {
                 return Err(Compared::Unknown);
             }
+            // Before what the server can do: with the bytes out of reach, nothing says yet that the download is lost.
+            let part = part_path(Path::new(&r.folder), &r.name);
+            if let Err(e) = std::fs::metadata(&part) {
+                return Err(Compared::without(&part, &e));
+            }
             OverlapPlan::for_link(r, l, info, true).ok_or(Compared::Unknown)
         });
         let plan = match wanted {
@@ -1601,6 +1625,7 @@ impl Downloads {
             Ok(true) => Ok(Compared::Same),
             Ok(false) => Ok(Compared::Differs),
             Err(SliceErr::Wrong | SliceErr::Status(200..=299 | 416, _)) => Ok(Compared::Unknown),
+            Err(SliceErr::Local(e)) => Ok(Compared::without(&plan.part, &e)),
             // As the first question to the link says it: it can be good for a few requests only.
             Err(SliceErr::Status(401, _)) => Err(ProbeFail::Auth(401)),
             Err(SliceErr::Status(403, _)) => Err(with_link_login(ProbeFail::Refused(403), auth.is_some())),

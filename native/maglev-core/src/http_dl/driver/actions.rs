@@ -700,8 +700,10 @@ impl Downloads {
             let slice_auth = if found.is_some() { None } else { bind.auth.as_ref() };
             let bytes = self.bytes_prove(id, &client, &slice_url, slice_auth, &slice_hdrs, &reply.info).await;
             let bytes = bytes.map_err(|f| session::answer_error(f, opts.session))?;
-            if matches!(bytes, Compared::Unknown) {
-                return Err(EngineError::new(ErrorCode::AddAgain, ADD_AGAIN_MSG));
+            match &bytes {
+                Compared::Unreadable(why) => return Err(storage_error(why)),
+                Compared::Unknown => return Err(EngineError::new(ErrorCode::AddAgain, ADD_AGAIN_MSG)),
+                Compared::Same | Compared::Differs => {}
             }
             let same = matches!(bytes, Compared::Same) && link_matches(size, validator.as_deref(), &reply.info);
             if opts.session && !same {

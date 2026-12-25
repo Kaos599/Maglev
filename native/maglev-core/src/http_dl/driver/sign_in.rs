@@ -142,6 +142,7 @@ impl Downloads {
         let (me, of) = (self.clone(), id.to_string());
         let _ = tokio::task::spawn_blocking(move || me.save_stop(&of)).await;
         let bytes = match self.bytes_prove(id, client, &url, None, &hdrs, &reply.info).await {
+            Ok(Compared::Unreadable(why)) => return Err(storage_error(&why)),
             Ok(said) => said,
             // What the site took once in this call was a good password, whatever it says to a later request.
             Err(why) => {
