@@ -15,15 +15,33 @@ const FILE: &[u8] = b"the whole file";
 
 type Seen = Arc<Mutex<Vec<Option<String>>>>;
 
-/// One file behind a Basic sign-in. Logs the `Authorization` of each request, and takes `wait` to check one.
+/// What the site does with a request. It can change between two of them.
+#[derive(Clone, Copy)]
+enum Asks {
+    /// 401 for this area. Only "Media" takes [`GOOD`].
+    Area(&'static str),
+    /// Gives the file to everyone.
+    Nobody,
+    /// 403, without asking for anything.
+    Closed,
+}
+
+/// One file behind a Basic sign-in for "Media". Logs the `Authorization` of each request, and takes `wait` to check one.
 async fn site(wait: Duration) -> (u16, Seen) {
+    let (port, seen, _) = changing_site(wait).await;
+    (port, seen)
+}
+
+async fn changing_site(wait: Duration) -> (u16, Seen, Arc<Mutex<Asks>>) {
+    let asks = Arc::new(Mutex::new(Asks::Area("Media")));
+    let now = asks.clone();
     let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = l.local_addr().unwrap().port();
     let seen = Seen::default();
     let log = seen.clone();
     tokio::spawn(async move {
         while let Ok((mut sock, _)) = l.accept().await {
-            let log = log.clone();
+            let (log, now) = (log.clone(), now.clone());
             tokio::spawn(async move {
                 let mut buf = Vec::new();
                 let mut chunk = [0u8; 2048];
@@ -46,8 +64,15 @@ async fn site(wait: Duration) -> (u16, Seen) {
                     tokio::time::sleep(wait).await;
                 }
                 let kind = "Content-Type: application/octet-stream\r\nAccept-Ranges: bytes\r\nETag: \"v1\"\r\nConnection: close";
-                let (head, body) = if auth.as_deref() != Some(GOOD) {
-                    ("HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: Basic realm=\"Media\"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_string(), &FILE[..0])
+                let asks = *now.lock();
+                let refusal = match asks {
+                    Asks::Nobody => None,
+                    Asks::Area("Media") if auth.as_deref() == Some(GOOD) => None,
+                    Asks::Area(area) => Some(format!("401 Unauthorized\r\nWWW-Authenticate: Basic realm=\"{area}\"")),
+                    Asks::Closed => Some("403 Forbidden".to_string()),
+                };
+                let (head, body) = if let Some(refusal) = refusal {
+                    (format!("HTTP/1.1 {refusal}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"), &FILE[..0])
                 } else if field("range").as_deref() == Some("bytes=0-0") {
                     (format!("HTTP/1.1 206 Partial Content\r\nContent-Length: 1\r\nContent-Range: bytes 0-0/{}\r\n{kind}\r\n\r\n", FILE.len()), &FILE[..1])
                 } else {
@@ -59,7 +84,7 @@ async fn site(wait: Duration) -> (u16, Seen) {
             });
         }
     });
-    (port, seen)
+    (port, seen, asks)
 }
 
 fn tmpdir(tag: &str) -> PathBuf {
@@ -87,10 +112,11 @@ async fn waiting(port: u16, dir: &Path, options: &str) -> (Arc<Downloads>, Strin
     (d, id)
 }
 
-async fn answer(d: &Arc<Downloads>, id: &str, port: u16, password: &str) -> Result<SignedIn, EngineError> {
+/// The reply as Kotlin gets it.
+async fn answer(d: &Arc<Downloads>, id: &str, port: u16, password: &str) -> Result<Value, EngineError> {
     let client = d.client_for_id(id).unwrap();
     let with = SignIn::any_scheme(&client, &format!("http://127.0.0.1:{port}"), "Media", "ann", password);
-    d.sign_in_with(id, &client, Arc::new(with)).await
+    d.sign_in_with(id, &client, Arc::new(with)).await.map(|said| serde_json::to_value(said).unwrap())
 }
 
 fn holds_one(d: &Arc<Downloads>, id: &str) -> bool {
@@ -102,7 +128,7 @@ async fn a_waiting_download_goes_on_once_the_site_takes_the_password() {
     let dir = tmpdir("ok");
     let (port, _) = site(Duration::ZERO).await;
     let (d, id) = waiting(port, &dir, r#"{"segments":1}"#).await;
-    assert_eq!(answer(&d, &id, port, PASSWORD).await.unwrap(), SignedIn { private: false });
+    assert_eq!(answer(&d, &id, port, PASSWORD).await.unwrap(), json!({ "private": false, "taken": true }));
     wait_for(&d, &id, State::Finished).await;
     assert_eq!(std::fs::read(dir.join("a.bin")).unwrap(), FILE);
     assert!(!holds_one(&d, &id), "a finished download holds no password");
@@ -141,8 +167,39 @@ async fn a_refused_password_reaches_the_site_once_and_changes_nothing() {
     assert_eq!(shown(), before);
     assert!(!holds_one(&d, &id));
     assert_eq!(seen.lock().iter().flatten().count(), 1);
-    // The next tap is a new unlock, and may bring the right one.
+    // The next tap is a new try, and may bring the right one.
     answer(&d, &id, port, PASSWORD).await.unwrap();
+    wait_for(&d, &id, State::Finished).await;
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_site_that_asks_nobody_any_more_proves_nothing_about_the_password() {
+    let dir = tmpdir("stopped-asking");
+    let (port, seen, asks) = changing_site(Duration::ZERO).await;
+    let (d, id) = waiting(port, &dir, r#"{"segments":1}"#).await;
+    *asks.lock() = Asks::Nobody;
+    // A wrong one, which must not look like one that works.
+    assert_eq!(answer(&d, &id, port, "wrong").await.unwrap(), json!({ "private": false, "taken": false }));
+    wait_for(&d, &id, State::Finished).await;
+    assert_eq!(seen.lock().iter().flatten().count(), 0);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_password_that_was_never_sent_is_not_called_refused() {
+    let dir = tmpdir("not-sent");
+    let (port, seen, asks) = changing_site(Duration::ZERO).await;
+    let (d, id) = waiting(port, &dir, r#"{"segments":1}"#).await;
+    for now in [Asks::Area("Admin"), Asks::Closed] {
+        *asks.lock() = now;
+        assert_eq!(answer(&d, &id, port, PASSWORD).await.unwrap_err().code, ErrorCode::InvalidState);
+        assert_eq!(d.state_of(&id), Some(State::NeedsLink));
+        assert!(!holds_one(&d, &id));
+    }
+    assert_eq!(seen.lock().iter().flatten().count(), 0);
+    *asks.lock() = Asks::Area("Media");
+    assert_eq!(answer(&d, &id, port, PASSWORD).await.unwrap(), json!({ "private": false, "taken": true }));
     wait_for(&d, &id, State::Finished).await;
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -214,6 +271,6 @@ async fn a_download_from_private_browsing_says_so_with_the_answer() {
     let dir = tmpdir("private");
     let (port, _) = site(Duration::ZERO).await;
     let (d, id) = waiting(port, &dir, r#"{"segments":1,"stats":{"no_site":true}}"#).await;
-    assert_eq!(answer(&d, &id, port, PASSWORD).await.unwrap(), SignedIn { private: true });
+    assert_eq!(answer(&d, &id, port, PASSWORD).await.unwrap(), json!({ "private": true, "taken": true }));
     let _ = std::fs::remove_dir_all(&dir);
 }

@@ -45,7 +45,7 @@ class DownloadSignInTest {
     /** Rust, as far as Kotlin sees it. [sent] keeps the very array it was handed, to see that it is wiped. */
     private inner class Site : DownloadSite {
         var asked: Map<String, Any?> = mapOf("ok" to true, "origin" to nas, "realm" to "Media")
-        var says: Map<String, Any?> = mapOf("ok" to true, "private" to false)
+        var says: Map<String, Any?> = mapOf("ok" to true, "private" to false, "taken" to true)
         val questions = mutableListOf<String>()
         val answers = mutableListOf<String>()
         var sent: ByteArray? = null
@@ -121,11 +121,38 @@ class DownloadSignInTest {
     @Test fun aDownloadFromPrivateBrowsingLeavesNoDateBehind() = runBlocking {
         val id = saved()
         val before = vault.entry(id)
-        site.says = mapOf("ok" to true, "private" to true)
+        site.says = mapOf("ok" to true, "private" to true, "taken" to true)
         downloads.signIn("d1", id)
         assertEquals(1, site.answers.size)
         assertEquals(before.usedAt, vault.entry(id).usedAt)
         assertEquals(before.worked, vault.entry(id).worked)
+    }
+
+    @Test fun onlyAPasswordTheSiteTookEndsThePreviousOne() = runBlocking {
+        saved("one")
+        val id = saved("two")
+        val before = vault.entry(id)
+        assertTrue(before.hasPrevious)
+        // The site stopped asking while the prompt was open: the download goes on, and nobody has tried the password.
+        site.says = mapOf("ok" to true, "private" to false, "taken" to false)
+        assertTrue(downloads.signIn("d1", id).isEmpty())
+        assertTrue(vault.entry(id).hasPrevious)
+        assertEquals(before.worked, vault.entry(id).worked)
+        assertEquals(before.usedAt, vault.entry(id).usedAt)
+        site.says = mapOf("ok" to true, "private" to false, "taken" to true)
+        downloads.signIn("d2", id)
+        assertFalse(vault.entry(id).hasPrevious)
+        assertTrue(vault.entry(id).worked)
+    }
+
+    @Test fun aWrongPasswordGoesOutOncePerTapWhileTheUnlockIsStillGood() = runBlocking {
+        val id = saved()
+        site.says = mapOf("ok" to false, "code" to "AUTH_REQUIRED")
+        downloads.signIn("d1", id)
+        assertEquals(1, site.answers.size)
+        downloads.signIn("d1", id)
+        assertEquals(2, site.answers.size)
+        assertEquals("one prompt for both", listOf(UnlockFor.SIGN_IN_DOWNLOAD), whys)
     }
 
     @Test fun aClosedUnlockSendsNothing() {
