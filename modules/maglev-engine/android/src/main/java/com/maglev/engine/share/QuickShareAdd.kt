@@ -21,7 +21,7 @@ object QuickShareAdd {
     private const val METADATA_MS = 10_000L
     private const val PROBE_MS = 8_000L
     private const val MAX_TORRENT_BYTES = 10 * 1024 * 1024
-    private val BUSY_STATUSES = setOf(429, 503)
+    private val BUSY_STATUSES = setOf(429, 503, 509, 529)
 
     /** [expired]: the server refused the link and the link's own date has passed ([Answer.Expired]). */
     data class Info(
@@ -169,7 +169,7 @@ object QuickShareAdd {
         object Forbidden : Answer()
         /** The server refused a signed link whose own date has passed. A fresh link is the only way on. */
         object Expired : Answer()
-        /** The server is overloaded: HTTP 429 or 503. Asking again in a moment may work. */
+        /** The server is overloaded: one of [BUSY_STATUSES]. Asking again in a moment may work. */
         object Busy : Answer()
         /** Any other failure: another HTTP status, no network, a blocked request, or the engine's own timeout. */
         object Failed : Answer()
@@ -199,18 +199,21 @@ object QuickShareAdd {
      * server says them. The engine calls an answer a page when its content type is HTML, whatever the
      * Content-Disposition says, and its download refuses the same answers, so the card never offers Download for a
      * link the download would turn down. That HTML answer and a video playlist (IS_STREAM, a bare .m3u8 or .mpd) are
-     * [Answer.Page]: both go on to the quiet read for video, which can take a playlist. HTTP 429 and 503 are [Answer.Busy];
+     * [Answer.Page]: both go on to the quiet read for video, which can take a playlist. An overloaded server is [Answer.Busy];
      * every other failure is [Answer.Failed], so a card never calls a link a page that the server did not call a page.
      * It never carries the browser's sign-in: the card opens from a share any app can send, and a request with the
      * user's cookies must only follow the user's own tap.
      */
     fun askServer(url: String, timeoutMs: Long, mayBePage: Boolean): Answer {
-        if (url.isEmpty() || timeoutMs <= 0) return Answer.Failed
+        if (url.isEmpty() || timeoutMs <= 0) return noAnswer(mayBePage)
         val probe = EngineHost.probeUrl(url, emptyMap(), timeoutMs)
         return unclear(answerFor(url, probe), probe, mayBePage)
     }
 
-    /** How the read of the page stands: still running, over with nothing to say, or over with a refusal or an error of the reader (or pictures only). */
+    /** The server was never asked, or not in time: the engine didn't start, or took all the time. That is no word of the server's, so it ends no read. */
+    internal fun noAnswer(mayBePage: Boolean): Answer = if (mayBePage) Answer.Unclear(Answer.Failed) else Answer.Failed
+
+    /** How the read of the page stands: still running, over with nothing to say, or over with a refusal or an error of the reader (or a playlist, or pictures only). */
     enum class PageRead { RUNNING, EMPTY, REFUSED }
 
     /** What the card shows: the read (running, or how it ended), what the server [said], or still "Checking". */
@@ -264,13 +267,16 @@ object QuickShareAdd {
         if (code != null && code.startsWith("SHARE_")) {
             return Answer.Share(code, (probe["message"] as? String)?.ifEmpty { null } ?: QuickShareText.COULD_NOT_CHECK)
         }
+        val status = (probe["http_status"] as? Number)?.toInt() ?: -1
+        // Said by the server itself, whatever page came with it (a sign-in, too many asks).
+        if (status in ReaderSites.SAID_NO) return if (status in BUSY_STATUSES) Answer.Busy else Answer.Failed
         return when (code) {
             // A bare playlist is not a file either, and the read for video is what can save it.
             "NOT_A_FILE", "IS_STREAM" -> Answer.Page
             // A 403 with no sign-in details is reported as LINK_REFUSED, never as HTTP_STATUS. SITE_CHECK is the same answer
             // where the site says it is a check for a person, which only the person can pass, on the page.
             "LINK_REFUSED", "SITE_CHECK" -> Answer.Forbidden
-            "HTTP_STATUS" -> when ((probe["http_status"] as? Number)?.toInt() ?: -1) {
+            "HTTP_STATUS" -> when (status) {
                 in BUSY_STATUSES -> Answer.Busy
                 403 -> Answer.Forbidden
                 else -> Answer.Failed

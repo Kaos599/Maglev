@@ -69,10 +69,10 @@ const dotExt = (ext: string) => (ext ? `.${ext}` : '');
  * Download options: every choice for one video link (picture quality, sound language and quality, subtitles, file
  * name, folder). Opened by the Quick card's More options (`?url=&holder=`, which takes over the card's running read) or
  * from a link. The read is killed when the screen is left, and it never waits more than 3 minutes. Choices apply to
- * this download only.
+ * this download only. With `file=1` the server had already named a file to the card: a read without a video ends on that file.
  */
 export default function DownloadOptionsScreen() {
-  const params = useLinkParams<{ url?: string; holder?: string; since?: string; signInTicket?: string; from?: string; account?: string; fresh?: string; private?: string; foundOn?: string }>();
+  const params = useLinkParams<{ url?: string; holder?: string; since?: string; signInTicket?: string; from?: string; account?: string; fresh?: string; private?: string; foundOn?: string; file?: string }>();
   const router = useRouter();
   const url = typeof params.url === 'string' ? params.url.trim() : '';
   const ticket = typeof params.signInTicket === 'string' ? params.signInTicket.trim() : '';
@@ -107,6 +107,7 @@ export default function DownloadOptionsScreen() {
       url={url}
       holder={holder}
       since={since}
+      file={params.file === '1'}
       handoff={handoff}
       ticketSite={ticketSite}
       account={handoff && (params.account === 'on' || params.account === 'off') ? params.account : null}
@@ -131,7 +132,7 @@ function SpotlightNotice({ url, page, sound }: { url: string; page: string; soun
   return saved ? <Banner tone="info" title={notices.addDownload.alreadyDownloaded} body={JSON.parse(saved)} /> : null;
 }
 
-function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fresh, privateOpen, foundOn }: { url: string; holder: string | null; since: number | null; handoff: boolean; ticketSite: { current: string | null }; account: SignInMode | null; fresh: boolean; privateOpen: boolean; foundOn?: string }) {
+function DownloadOptions({ url, holder, since, file, handoff, ticketSite, account, fresh, privateOpen, foundOn }: { url: string; holder: string | null; since: number | null; file: boolean; handoff: boolean; ticketSite: { current: string | null }; account: SignInMode | null; fresh: boolean; privateOpen: boolean; foundOn?: string }) {
   const { colors } = useTheme();
   // Edge-to-edge Android does not resize for the keyboard, so lift the list and the Download button by what it covers.
   const { ref: kbRef, inset: kbInset } = useKeyboardInset();
@@ -338,6 +339,12 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fre
       dropLimit();
       if (readIdRef.current === readId) readIdRef.current = null;
       refreshingRef.current = false;
+      // Add a link asks the server for the file again and shows it. `file=1` there means the page was read already.
+      const endOnFile = () => {
+        if (!file || quiet) return false;
+        router.replace({ pathname: '/add-download', params: { url, from: 'share', file: '1', ...(privateOpen ? { private: '1' } : {}) } });
+        return true;
+      };
       const fail = (code: string, details?: VideoSiteErrorDetails | null) => {
         if (startAfterReadRef.current) {
           startAfterReadRef.current = false;
@@ -355,6 +362,7 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fre
         setPhase('error');
       };
       if (!res.ok) {
+        if (endOnFile()) return;
         // The engine ends a read at the limit itself (CANCELLED): nothing else cancels a read this screen still waits for.
         const limitHit = timedOut || res.code === 'CANCELLED';
         fail(limitHit ? 'READ_TIMEOUT' : (res.code ?? 'SITE_FAILED'), limitHit ? null : res.details);
@@ -368,6 +376,7 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fre
       }
       // A playlist goes to Choose videos: its picker has its own quality row.
       if (parsed?._type === 'playlist') {
+        if (endOnFile()) return;
         router.replace({ pathname: '/choose-videos', params: { url, ...(privateOpen ? { private: '1' } : {}) } });
         return;
       }
@@ -375,6 +384,8 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fre
       const support = await loadPlaybackSupport();
       if (mine !== token.current) return;
       const built = parsed ? buildVideoSiteInfo(parsed, {}, support) : null;
+      // Pictures are no video, so they don't replace a file.
+      if (!built?.options.length && endOnFile()) return;
       if (!parsed || !built || (built.options.length === 0 && built.photos.length === 0)) {
         const none = !Array.isArray(parsed?.formats) || parsed.formats.length === 0;
         fail(none ? 'SITE_NO_VIDEO' : 'SITE_NO_FORMAT');
@@ -432,7 +443,7 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fre
     },
     // Refs carry what changes between renders (the typed name, the subtitle settings); a changed value must not restart a read.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [url, since, router, cancelRead, privateOpen],
+    [url, since, file, router, cancelRead, privateOpen],
   );
 
   // Update now: the person asked, so this may use mobile data even with "Update on mobile data" off. Then the same

@@ -568,6 +568,7 @@ class QuickShareActivity : Activity() {
             override fun readOver(says: Boolean): Boolean =
                 pageReadOver(url, if (says) QuickShareAdd.PageRead.REFUSED else QuickShareAdd.PageRead.EMPTY)
             override fun knownFile(): QuickShareAdd.Info? = ((said as? QuickShareAdd.Answer.Unclear)?.instead as? QuickShareAdd.Answer.File)?.info
+            override fun asking(): Boolean = this@QuickShareActivity.asking
         }
         val flow = QuickVideoFlow(app, ui, worker, host)
         video = flow
@@ -842,7 +843,7 @@ class QuickShareActivity : Activity() {
             val answer = if (QuickShareAdd.startEngine(app)) {
                 QuickShareAdd.askServer(url, deadline - SystemClock.elapsedRealtime(), may)
             } else {
-                QuickShareAdd.Answer.Failed
+                QuickShareAdd.noAnswer(may)
             }
             ui.post { onServerAnswer(id, url, answer) }
         }

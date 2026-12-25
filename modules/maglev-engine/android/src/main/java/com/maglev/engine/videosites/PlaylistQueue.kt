@@ -723,9 +723,9 @@ object PlaylistQueue {
      * A batch's version of [stopItself]: entry [eid]'s read ended on [code], which every later entry on the same site would
      * get too. The entry keeps its failure and the waiting video entries on that site become `listStopped`, with the reason
      * saved per site in `stoppedSites`. Entries on other sites and entries that are not video pages carry on. Under
-     * [VideoWork.lock] and only while the batch runs.
+     * [VideoWork.lock] and only while the batch runs. [failed] is false for an entry that goes on without its read, as a file.
      */
-    private fun stopSite(c: Context, qid: String, eid: String, code: String, site: String?, source: String?) {
+    private fun stopSite(c: Context, qid: String, eid: String, code: String, site: String?, source: String?, failed: Boolean = true) {
         synchronized(addLock) {
             val q = VideoWork.load(c, qid) ?: return
             if (q.optString("state") != "running") return
@@ -733,7 +733,7 @@ object PlaylistQueue {
             val me = list.firstOrNull { it.optString("id") == eid } ?: return
             val key = BatchRules.siteOf(me.optString("url"))
             adoptBatchAdds(q)
-            markEntryFailed(me, code, site, source)
+            if (failed) markEntryFailed(me, code, site, source)
             for (x in list) {
                 if (x !== me && x.optString("result") in IN_FLIGHT && BatchRules.stoppedBy(x.optString("kind").ifEmpty { "video" }, BatchRules.siteOf(x.optString("url")), key)) {
                     x.put("result", "listStopped")
@@ -1258,8 +1258,8 @@ object PlaylistQueue {
     /**
      * A file link or a link of unknown kind: probed, then added with the probe's name; a page that isn't a file is read
      * quietly. A page of a site the reader knows is read too when the probe gives an error, no answer, or JSON or a script
-     * ([ReaderSites]); when the page holds nothing, what the probe said stands: its error, or the file. A paywall, a missing
-     * page and a busy server are never read.
+     * ([ReaderSites]); when the page holds nothing, what the probe said stands: its error, or the file. A sign-in, a paywall, a
+     * missing page and a busy server are never read, whatever page comes with them.
      */
     private fun runFile(c: Context, q: JSONObject, e: JSONObject, iterSnap: Map<String, Any?>) {
         val qid = q.getString("id")
@@ -1271,22 +1271,22 @@ object PlaylistQueue {
         // is not refused. The same headers go with the add below.
         val signIn = LinkSignIn.headersFor(c, url, q.optBoolean("noSession", false)).let { if (it.isEmpty()) emptyMap<String, Any?>() else mapOf<String, Any?>("headers" to it) }
         val probe = EngineHost.probeUrl(url, signIn, PROBE_MS)
-        val readFirst = ReaderSites.afterCheck(probe, ReaderSites.mayBePage(c, url)) == ReaderSites.Then.PAGE && !siteStopped(c, qid, url)
+        val then = ReaderSites.afterCheck(probe, ReaderSites.mayBePage(c, url))
+        val readFirst = then == ReaderSites.Then.PAGE && !siteStopped(c, qid, url)
         if (probe["ok"] != true) {
-            when (val code = (probe["code"] as? String)?.uppercase()) {
+            val code = (probe["code"] as? String)?.uppercase()
+            val fail = {
+                update(c, qid, eid, settled = true) { _, y ->
+                    y.put("result", BatchRules.resultFor(code)).put("code", BatchRules.probeFailureCode(code, (probe["http_status"] as? Number)?.toInt()))
+                }
+                Unit
+            }
+            when (code) {
                 "IS_STREAM" -> runStream(c, q, e, url, iterSnap)
                 // The server says it is not a file (or refuses a plain request): the page may still hold a video, unless
                 // its site already stopped the batch (a rate limit, an account), which a read would only ask again.
-                "NOT_A_FILE", "LINK_REFUSED", "SITE_CHECK" -> if (!failIfSiteStopped(c, qid, eid, url)) runVideo(c, q, e, quiet = true, iterSnap = iterSnap)
-                else -> {
-                    val fail = {
-                        update(c, qid, eid, settled = true) { _, y ->
-                            y.put("result", BatchRules.resultFor(code)).put("code", BatchRules.probeFailureCode(code, (probe["http_status"] as? Number)?.toInt()))
-                        }
-                        Unit
-                    }
-                    if (readFirst) runVideo(c, q, e, quiet = true, iterSnap = iterSnap, instead = fail) else fail()
-                }
+                "NOT_A_FILE", "LINK_REFUSED", "SITE_CHECK" -> if (then != ReaderSites.Then.PAGE) fail() else if (!failIfSiteStopped(c, qid, eid, url)) runVideo(c, q, e, quiet = true, iterSnap = iterSnap)
+                else -> if (readFirst) runVideo(c, q, e, quiet = true, iterSnap = iterSnap, instead = fail) else fail()
             }
             return
         }
@@ -1394,7 +1394,8 @@ object PlaylistQueue {
      * `adding`, add under the lock. [quiet] is a batch link that was not a file and is read as a guess (20 s): a page with
      * no video there ends as `NOT_A_FILE_NO_VIDEO`, not as the page's own error, or with [instead] when the caller has
      * something else to do with a link whose page holds nothing. [file]: the probe named a file, so [instead] adds it unless a
-     * video or sound is really found; a refusal or an error of the reader doesn't fail the entry or stop its site.
+     * video or sound is really found; a refusal or an error of the reader doesn't fail the entry, and only a rate limit stops
+     * its site for further reads.
      */
     private fun runVideo(c: Context, q: JSONObject, e: JSONObject, quiet: Boolean, iterSnap: Map<String, Any?>, instead: (() -> Unit)? = null, file: Boolean = false) {
         val qid = q.getString("id")
@@ -1447,7 +1448,11 @@ object PlaylistQueue {
         } catch (x: VideoSites.VideoSitesException) {
             when {
                 x.code == VideoSites.CANCELLED && !timedOut.get() -> Unit // Stop adding: the entry already says so
-                instead != null && (file || timedOut.get() || !BatchRules.provesVideo(x.code)) -> nothing = true
+                instead != null && (file || timedOut.get() || !BatchRules.provesVideo(x.code)) -> {
+                    // The site asks for a pause: no more of its pages are read, and the files it names are still added.
+                    if (batch && x.code == VideoSites.RATE_LIMITED) stopSite(c, qid, eid, x.code, x.site, x.source, failed = false)
+                    nothing = true
+                }
                 timedOut.get() -> update(c, qid, eid, settled = true) { _, y -> y.put("result", "timeout") }
                 // A guess at a page that isn't a known video site: any answer that doesn't prove a video is there is "no video".
                 quiet && !BatchRules.provesVideo(x.code) -> update(c, qid, eid, settled = true) { _, y -> y.put("result", "failed").put("code", "NOT_A_FILE_NO_VIDEO") }

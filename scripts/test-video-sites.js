@@ -672,16 +672,25 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
     }
     const batch = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/PlaylistQueue.kt');
     check('a batch keeps what the check said when the page holds nothing', /if \(readFirst\) runVideo\([^\n]*instead = fail\) else fail\(\)/.test(batch) && /instead = \{ addProbed\(/.test(batch));
+    check('a site that limits a batch is read no more, and a file it named is still added',
+      /if \(batch && x\.code == VideoSites\.RATE_LIMITED\) stopSite\([^\n]*, failed = false\)\s*nothing = true/.test(batch) && /if \(failed\) markEntryFailed\(me, code, site, source\)/.test(batch));
+    check('a batch never reads past a final answer, whatever page came with it', /"NOT_A_FILE", "LINK_REFUSED", "SITE_CHECK" -> if \(then != ReaderSites\.Then\.PAGE\) fail\(\) else if/.test(batch));
     const act = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/share/QuickShareActivity.kt');
     const card = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/share/QuickVideoFlow.kt');
     const jobs = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/VideoJobs.kt');
     check('a batch adds a file the check named unless a video or sound was found', /runVideo\([^\n]*instead = \{ addProbed\([^\n]*, file = true\)/.test(batch) &&
-      /instead != null && \(file \|\| timedOut\.get\(\) \|\| !BatchRules\.provesVideo\(x\.code\)\) -> nothing = true/.test(batch) && /if \(instead != null && \(file \|\| noVideo\)\)/.test(batch));
+      /instead != null && \(file \|\| timedOut\.get\(\) \|\| !BatchRules\.provesVideo\(x\.code\)\) -> \{[^}]*nothing = true\s*\}/.test(batch) && /if \(instead != null && \(file \|\| noVideo\)\)/.test(batch));
     check('the share card goes on listening to the check while it reads the page', /if \(id != askId \|\| !asking \|\| isDestroyed\) return/.test(act) && /if \(may\) KNOWN_ASK_MS else ASK_MS/.test(act));
     check('the share card asks what comes first before it shows how a read without a video ended',
-      (card.match(/via == "page" && [^\n]*host\.readOver\(/g) ?? []).length === 2 && /host\.readOver\(says = false\)/.test(card) && /QuickShareAdd\.shownOf\(said, /.test(act));
+      (card.match(/via == "page" && [^\n]*host\.readOver\(/g) ?? []).length === 4 && /host\.readOver\(says = false\)/.test(card) && /QuickShareAdd\.shownOf\(said, /.test(act));
     check('Download during the read hands the file the card knows to the job, which adds it when no video is found',
-      /file = if \(reading\) host\.knownFile\(\) else null/.test(card) && (jobs.match(/addKnownFile\(c, id\)/g) ?? []).length === 3);
+      /file = if \(reading\) host\.knownFile\(\) else null/.test(card) && (jobs.match(/addKnownFile\(c, id\)/g) ?? []).length === 4);
+    check('a playlist never replaces a file, on the card and in its job', /is Result\.Playlist -> \{[^}]*if \(via == "page" && host\.readOver\(says = true\)\) return/.test(card) &&
+      /if \(trimmed\.optString\("_type"\) == "playlist"\) \{\s*if \(addKnownFile\(c, id\)\) return false/.test(jobs));
+    check('Download before the server answered: the job asks it once when the read found no video',
+      /askFile = reading && host\.asking\(\)/.test(card) && /if \(askFile\) j\.put\("askFile", true\)/.test(jobs) &&
+      /private fun addKnownFile\(c: Context, id: String\): Boolean \{\s*askForFile\(c, id\)/.test(jobs) && /QuickShareAdd\.askServer\(url, ASK_MS, mayBePage = false\) as\? QuickShareAdd\.Answer\.File/.test(jobs));
+    check('an engine that gives no answer is no answer of the server', (act.match(/QuickShareAdd\.noAnswer\(may\)/g) ?? []).length === 1 && !/else \{\s*QuickShareAdd\.Answer\.Failed\s*\}/.test(act));
   }
   check('the host list is generated from constants/videoHosts.json', read('constants/videoHosts.generated.ts') === require('./gen-video-hosts.js').render());
   {
@@ -2021,7 +2030,7 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
           }]));
         const add = require('node:vm').runInNewContext(pageJs, {
           ...V, ...RSites, ...setters, state, empty, cancelRead() {}, isSignInCode, privateReadMode, isEngineStopped, probeErrorView: DC.probeErrorView,
-          token: { current: 0 }, urlRef: {}, readIdRef: {}, linkHeadersRef: {}, allowLanRef: {},
+          token: { current: 0 }, urlRef: {}, readIdRef: {}, linkHeadersRef: {}, allowLanRef: {}, handed: { current: { url: '', page: '', file: false } },
           Promise, setTimeout: readerCode === 'timeout' ? fn => setTimeout(fn, 0) : setTimeout, clearTimeout, useCallback: fn => fn, resetState() {
             Object.assign(state, { noVideo: false, notAFile: false, siteCode: null, errorView: null });
           },

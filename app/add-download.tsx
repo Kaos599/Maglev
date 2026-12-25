@@ -122,7 +122,7 @@ export default function AddDownloadScreen() {
   const { fontScale } = useWindowDimensions();
   const stackExt = Number.isFinite(fontScale) && fontScale >= STACK_EXT_FONT_SCALE;
   const router = useRouter();
-  const params = useLinkParams<{ url?: string; source?: string; from?: string; private?: string; foundOn?: string }>();
+  const params = useLinkParams<{ url?: string; source?: string; from?: string; private?: string; foundOn?: string; file?: string }>();
   const { probeUrl, probeStream, startDownload, showNotice, restartEngine } = useEngineActions();
   const { onMeteredNetwork } = useEngineState();
   const { settings } = useSettings();
@@ -132,8 +132,9 @@ export default function AddDownloadScreen() {
   const shareHere = () => isShareOpen({ url: params.url, from: params.from }) && [(params.url ?? '').trim(), normalizeIncoming((params.url ?? '').trim())].includes(urlRef.current);
 
   // The Found button on the page in front follows what is started here. The engine still gets the video's own page.
-  const handed = useRef({ url: '', page: '' });
-  handed.current = { url: (params.url ?? '').trim(), page: params.foundOn ?? '' };
+  // `file`: Download options read this link's page, found no video, and hands back the file the server had named.
+  const handed = useRef({ url: '', page: '', file: false });
+  handed.current = { url: (params.url ?? '').trim(), page: params.foundOn ?? '', file: params.from === 'share' && params.file === '1' };
   const visit = useMemo(() => visitOf(privateOpen), [privateOpen]);
   const noteAdded = (id: string) => noteStarted(id, foundOnParam(handed.current, urlRef.current).foundOn, visit);
 
@@ -471,8 +472,9 @@ export default function AddDownloadScreen() {
       const asking = probeUrl(input, { passiveProbe: true, ...(allowLan ? { allowLan: true } : {}), ...linkHeadersRef.current });
       // A page of a site the reader knows can answer the check with an error, with nothing, or with JSON or a script. It is
       // then read once. Only a video or sound found there replaces a file, and nothing the reader says is shown before the
-      // check has answered: a file may still come.
-      const mayBePage = mayBeReaderPage(input);
+      // check has answered: a file may still come. A page that Download options has read already isn't read again.
+      const readBefore = handed.current.file && input === normalizeIncoming(handed.current.url);
+      const mayBePage = !readBefore && mayBeReaderPage(input);
       let read: ReadEnd | null = null;
       let res: Awaited<typeof asking>;
       let aloneTimer: ReturnType<typeof setTimeout> | undefined;
@@ -526,7 +528,7 @@ export default function AddDownloadScreen() {
       }
       // A web page that isn't a known video site may still hold a video: try it before giving up. A 403 is the same
       // guess (many pages refuse a plain request) and so is a page, or a check in front of one; a paywall, a missing page or
-      // a busy server (402, 404, 503) is left alone.
+      // a busy server (402, 404, 429) is left alone.
       // The engine reports a 403 as LINK_REFUSED (a 403 on a link with a login is AUTH_REQUIRED, which is not guessed).
       // A link that has expired is no page either, so nothing is looked for behind it. `afterCheck` holds these rules.
       const code = (res.code ?? '').toUpperCase();

@@ -63,11 +63,13 @@ class QuickVideoFlow(
         fun gone(): Boolean
         /**
          * A quiet read ended without a video or sound. [says]: the reader says why (a sign-in, a lock, a reader that didn't
-         * start), or found only pictures. True when the card shows what the server says instead, or waits for it.
+         * start), or found a playlist or only pictures. True when the card shows what the server says instead, or waits for it.
          */
         fun readOver(says: Boolean): Boolean = false
         /** The file the server named while the page is still read, or null. */
         fun knownFile(): QuickShareAdd.Info? = null
+        /** True while the server hasn't said yet what the link is, so it may still name a file. */
+        fun asking(): Boolean = false
     }
 
     /** The model's `card`: what the card shows. `PAGE_LINK` is a link from a web page, not read until you tap. */
@@ -430,10 +432,11 @@ class QuickVideoFlow(
         val videoOnly = kind() == Kind.VIDEO && (phase == Phase.VIDEO || pickedKind == Kind.VIDEO)
         val audioOnly = pickedKind == Kind.AUDIO
         val file = if (reading) host.knownFile() else null
+        val askFile = reading && host.asking()
         host.render()
         worker.execute {
             val id = VideoJobs.create(
-                app, link, title, q, cardHolder, answer, at, anyway = anyway, queued = queued, videoOnly = videoOnly, audioOnly = audioOnly, file = file,
+                app, link, title, q, cardHolder, answer, at, anyway = anyway, queued = queued, videoOnly = videoOnly, audioOnly = audioOnly, file = file, askFile = askFile,
             )
             ui.post {
                 if (id != null) {
@@ -491,10 +494,12 @@ class QuickVideoFlow(
      * `YouTapMoreOptions`: Download options in Maglev. A read still running goes with it: its hold moves to a holder id
      * the screen takes over (`maglev://download-options?url=&holder=`), so the read is never read twice and never
      * left running. If the screen never takes it, the 3-minute limit lets the read go. A finished read waits in the
-     * read cache with its time, which the screen checks for age.
+     * read cache with its time, which the screen checks for age. A file the server named meanwhile goes along as `file=1`:
+     * the screen ends on it when the read finds no video.
      */
     fun moreOptions() {
         if (leaving || phase !in ACTION_PHASES) return
+        val file = (phase == Phase.READING || phase == Phase.SLOW) && host.knownFile() != null
         leaving = true
         clocks(false)
         var held: String? = null
@@ -508,7 +513,7 @@ class QuickVideoFlow(
         }
         holder = null
         readId = 0
-        host.launch("maglev://download-options?url=" + Uri.encode(url) + (held?.let { "&holder=" + Uri.encode(it) + "&since=" + readStartedAt } ?: ""), url)
+        host.launch("maglev://download-options?url=" + Uri.encode(url) + (held?.let { "&holder=" + Uri.encode(it) + "&since=" + readStartedAt } ?: "") + (if (file) "&file=1" else ""), url)
     }
 
     /** `YouChooseVideos`: a playlist always opens the picker. */
@@ -659,11 +664,17 @@ class QuickVideoFlow(
                 // Pictures are no video: a file the server named, or may still name, comes first.
                 if (via == "page" && r.info.options.isEmpty() && host.readOver(says = true)) return
             }
-            is Result.Playlist -> { playlist = r; phase = Phase.PLAYLIST }
+            is Result.Playlist -> {
+                playlist = r
+                phase = Phase.PLAYLIST
+                // A playlist is no video either: a file the server named, or may still name, comes first.
+                if (via == "page" && host.readOver(says = true)) return
+            }
             is Result.Failed -> {
                 if (r.code == PLAYLIST) {
                     phase = Phase.PLAYLIST
                     playlist = null
+                    if (via == "page" && host.readOver(says = true)) return
                 } else {
                     errCode = codeShown(r.code, viaPage = via == "page")
                     errSite = r.site

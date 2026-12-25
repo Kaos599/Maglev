@@ -42,7 +42,7 @@ class QuietReaderTest {
         val broken = mapOf("ok" to false, "code" to "HTTP_STATUS", "http_status" to 500)
         assertEquals(QuickShareAdd.Answer.Unclear(file), QuickShareAdd.unclear(file, json, mayBePage = true))
         assertEquals(QuickShareAdd.Answer.Unclear(QuickShareAdd.Answer.Failed), QuickShareAdd.unclear(QuickShareAdd.Answer.Failed, broken, mayBePage = true))
-        for (status in listOf(401, 402, 404, 407, 410, 451)) {
+        for (status in listOf(401, 402, 404, 407, 410, 451, 511)) {
             val said = mapOf("ok" to false, "code" to "HTTP_STATUS", "http_status" to status)
             assertSame("$status", QuickShareAdd.Answer.Failed, QuickShareAdd.unclear(QuickShareAdd.Answer.Failed, said, mayBePage = true))
         }
@@ -51,6 +51,21 @@ class QuietReaderTest {
         for (kept in listOf(QuickShareAdd.Answer.Busy, QuickShareAdd.Answer.Expired, QuickShareAdd.Answer.Page)) {
             assertSame(kept, QuickShareAdd.unclear(kept, broken, mayBePage = true))
         }
+    }
+
+    @Test fun aClearNoIsFinalWhateverPageComesWithIt() {
+        fun answer(code: String, status: Int) = QuickShareAdd.answerOf(mapOf("ok" to false, "code" to code, "http_status" to status))
+        for (status in listOf(429, 503, 509, 529)) assertSame("$status", QuickShareAdd.Answer.Busy, answer("HTTP_STATUS", status))
+        assertSame(QuickShareAdd.Answer.Busy, answer("SITE_CHECK", 429))
+        assertSame(QuickShareAdd.Answer.Failed, answer("SITE_CHECK", 401))
+        for (status in listOf(403, 503)) assertSame("$status", QuickShareAdd.Answer.Forbidden, answer("SITE_CHECK", status))
+    }
+
+    /** An engine that didn't start, or took all the time, says nothing about the link: a page that is read goes on. */
+    @Test fun noAnswerIsNotTheServersNo() {
+        assertEquals(QuickShareAdd.Answer.Unclear(QuickShareAdd.Answer.Failed), QuickShareAdd.noAnswer(mayBePage = true))
+        assertEquals(QuickShareAdd.Answer.Failed, QuickShareAdd.noAnswer(mayBePage = false))
+        assertEquals(QuickShareAdd.noAnswer(true), QuickShareAdd.askServer("https://www.lego.com/en-us/videos/x", 0, mayBePage = true))
     }
 
     @Test fun onlyAReadThatLearnedNothingGivesTheServersAnswerBack() {

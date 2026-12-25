@@ -27,12 +27,16 @@ object ReaderSites {
     private val MOBILE = Regex("^(?:www|m|mobile)\\.")
 
     /**
-     * What the server itself says no with, or that there is nothing here. It is said at once and never followed by a read: a
-     * sign-in (401), a paywall (402), a proxy that wants a password (407), a page that is gone (404, 410), too many asks
-     * (429), a page closed for legal reasons (451) and a busy server (503). A 403 is not among them, because it doesn't say
-     * why: many sites refuse the plain check and give the reader's own request the page. utils/readerSites.ts says more.
+     * What the server itself says no with, or that there is nothing here. It is said at once and never followed by a read,
+     * whatever page comes with it: a sign-in (401), a paywall (402), a proxy that wants a password (407), a network that wants
+     * a sign-in (511), a page that is gone (404, 410), too many asks (429), a page closed for legal reasons (451) and a site
+     * that is overloaded or used up (509, 529). So is a plain 503. A 403 is not among them, because it doesn't say why: many
+     * sites refuse the plain check and give the reader's own request the page. utils/readerSites.ts says more.
      */
-    private val SAID_NO = setOf(401, 402, 404, 407, 410, 429, 451, 503)
+    internal val SAID_NO = setOf(401, 402, 404, 407, 410, 429, 451, 509, 511, 529)
+
+    /** A label of a host people sign in on ("accounts.", "login."). */
+    private val SIGN_IN_LABELS = setOf("accounts", "login", "passport", "signin", "auth", "sso", "id")
 
     /** Empty when the asset can't be read: links then keep the answer of the check. */
     private fun sites(context: Context): Set<String> {
@@ -60,15 +64,15 @@ object ReaderSites {
 
     /**
      * The link's host is one whose pages the reader takes: a listed video site, a host in the list, or any host under a
-     * `*.` entry. A company's other hosts (its mail, its accounts, its file store) never count: a link there is often
-     * private or signed, and must not be asked for a second time.
+     * `*.` entry, except one people sign in on. A company's other hosts (its mail, its accounts, its file store) never count:
+     * a link there is often private or signed, and must not be asked for a second time.
      */
     internal fun knows(sites: Set<String>, hosts: List<VideoHosts.Host>, url: String): Boolean {
         val host = VideoHosts.hostOf(url) ?: return false
         val listed = host.replace(MOBILE, "")
         if (hosts.any { it.host == listed } || host.removePrefix("www.") in sites) return true
         val labels = host.split('.')
-        return (1 until labels.size).any { "*." + labels.drop(it).joinToString(".") in sites }
+        return (1 until labels.size).any { i -> "*." + labels.drop(i).joinToString(".") in sites && labels.take(i).none { it in SIGN_IN_LABELS } }
     }
 
     /** The link may be a page of a site the reader knows. A cloud share link and an address that names a file never are. */
@@ -84,12 +88,13 @@ object ReaderSites {
      */
     fun afterCheck(probe: Map<String, Any?>, mayBePage: Boolean): Then {
         if (probe["ok"] == true) return if (mayBePage && DATA_TYPE.containsMatchIn((probe["content_type"] as? String ?: "").trim())) Then.PAGE else Then.FILE
+        val status = (probe["http_status"] as? Number)?.toInt() ?: 0
+        if (status in SAID_NO) return Then.FINAL
         val code = (probe["code"] as? String)?.uppercase()
         if (code == "NOT_A_FILE" || code == "LINK_REFUSED" || code == "SITE_CHECK") return Then.PAGE
         if (!mayBePage) return Then.FINAL
         // INTERNAL is what the check says when its own time ran out.
         if (code == "NETWORK" || code == "INTERNAL") return Then.PAGE
-        val status = (probe["http_status"] as? Number)?.toInt() ?: 0
-        return if (code == "HTTP_STATUS" && status !in SAID_NO) Then.PAGE else Then.FINAL
+        return if (code == "HTTP_STATUS" && status != 503) Then.PAGE else Then.FINAL
     }
 }

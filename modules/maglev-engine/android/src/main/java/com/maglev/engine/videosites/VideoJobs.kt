@@ -42,6 +42,8 @@ object VideoJobs {
     private const val TAG = "MaglevVideoJob"
     /** The job's read limit, as the card's: a site that never answers ends on "took too long". */
     const val READ_LIMIT_MS = 3 * 60 * 1000L
+    /** How long a job waits for the server to say whether the link is a file ([askForFile]), as long as the card does. */
+    private const val ASK_MS = 15_000L
 
     /** This process. A job saved by another one was cut off when Android closed Maglev. */
     private val PROC = VideoWork.newId("proc")
@@ -60,12 +62,13 @@ object VideoJobs {
      * with "on" is saved as `auto`, so the job uses your account only for a listed site, after the site asks). [anyway]
      * is Download anyway on a card that showed "Not enough space": the job skips its own space check, and keeps that
      * across a retry or a restart because it is saved with the job. [file] is a file the server named while the card still
-     * read the page: it is saved with the job too, and added when the read finds no video or sound.
+     * read the page: it is saved with the job too, and added when the read finds no video or sound. [askFile]: the server
+     * hadn't answered the card by the tap, so the job asks it before it ends without a video.
      */
     fun create(
         c: Context, url: String, title: String?, quality: String, cardHolder: String?, answer: String?, readAt: Long?,
         signIn: String? = null, anyway: Boolean = false, queued: Boolean = false, videoOnly: Boolean = false, audioOnly: Boolean = false,
-        file: QuickShareAdd.Info? = null,
+        file: QuickShareAdd.Info? = null, askFile: Boolean = false,
     ): String? {
         val id = VideoWork.newId("job")
         val now = System.currentTimeMillis()
@@ -93,6 +96,7 @@ object VideoJobs {
         if (videoOnly) j.put("videoOnly", true)
         if (audioOnly) j.put("audioOnly", true)
         if (file != null) j.put("file", JSONObject().put("name", file.name ?: ""))
+        if (askFile) j.put("askFile", true)
         capturePostVideo(j, answer)
         if (state == "adding") j.put("answer", answer).put("readAt", readAt)
         // A stale answer is read again past the 10-minute read cache.
@@ -391,6 +395,8 @@ object VideoJobs {
                 JSONObject(VideoSites.read(c, VideoHosts.photoLink(url, position), holder, fresh = true, signIn = signIn).json)
             } ?: throw VideoSites.VideoSitesException(VideoSites.VIDEO_UNAVAILABLE, "Couldn't verify the selected video. Open the post and pick it again.")
         } catch (e: VideoSites.VideoSitesException) {
+            // The read is over: asking for a file below must not run into its limit.
+            limit.cancel(false)
             when {
                 e.code == VideoSites.CANCELLED && EngineHost.videoHeld(c, id) -> Unit
                 addKnownFile(c, id) -> Unit
@@ -405,6 +411,7 @@ object VideoJobs {
             synchronized(readSlots) { readSlots.remove(id) }
         }
         if (trimmed.optString("_type") == "playlist") {
+            if (addKnownFile(c, id)) return false
             if (postVideoId(j) != null) fail(c, id, VideoSites.VIDEO_UNAVAILABLE) else playlist(c, id)
             return false
         }
@@ -512,7 +519,8 @@ object VideoJobs {
         val videoOnly = j.optBoolean("videoOnly")
         val audioOnly = j.optBoolean("audioOnly")
         // Pictures are no video, so they never replace a file the server named.
-        if (info?.options.isNullOrEmpty() && addKnownFile(c, id)) return false
+        val noVideo = info?.options.isNullOrEmpty()
+        if (noVideo && addKnownFile(c, id)) return false
         // The default for a mixed post submitted without the chooser is to save all identifiable items.
         if (info != null && queuePost(info, quality, videoOnly, audioOnly)) {
             // A Stop Maglev since the read holds the job here, as at the add below: its photos aren't handed on.
@@ -523,7 +531,7 @@ object VideoJobs {
         val (audio, option) = if (info == null) null to null
         else kindFor(info, quality, QuickSharePrefs.audio(c), QuickSharePrefs.videoQuality(c), videoOnly, audioOnly)
         if (info == null || (audio == null && option == null)) {
-            if (!addKnownFile(c, id)) fail(c, id, "SITE_NO_FORMAT")
+            if (noVideo || !addKnownFile(c, id)) fail(c, id, "SITE_NO_FORMAT")
             return false
         }
         val transfer = TransferPage(url, result, info, postVideoAdmission(j, info), postVideoId(j) != null)
@@ -590,15 +598,41 @@ object VideoJobs {
     }
 
     /**
-     * Ends a job whose read found no video or sound on the file the server had named to the card, when there was one: the add
-     * and its result are written under one lock, as in [add]. False when the job knows no file, or is gone. An add cut off
-     * before the job was deleted reads again, and the engine then knows the link.
+     * Download was tapped before the server had said what the link is, and the read found no video: the job asks it now, once
+     * and outside the lock. A file it names is saved with the job, like one the card knew. Any other answer leaves the job to
+     * say how its read ended, and a Try again asks once more after its own read.
      */
-    private fun addKnownFile(c: Context, id: String): Boolean = synchronized(VideoWork.lock) {
+    private fun askForFile(c: Context, id: String) {
+        val url = synchronized(VideoWork.lock) {
+            VideoWork.load(c, id)?.takeIf { it.optBoolean("askFile") && it.optString("state") in BUSY && !EngineHost.videoAddHeld(c, id) }?.getString("url")
+        } ?: return
+        val file = (QuickShareAdd.askServer(url, ASK_MS, mayBePage = false) as? QuickShareAdd.Answer.File)?.info ?: return
+        synchronized(VideoWork.lock) {
+            val j = VideoWork.load(c, id) ?: return
+            if (j.optString("state") !in BUSY) return
+            j.put("file", JSONObject().put("name", file.name ?: ""))
+            j.remove("askFile")
+            VideoWork.save(c, j)
+        }
+    }
+
+    /**
+     * Ends a job whose read found no video or sound on the file the server named, to the card or now ([askForFile]), when
+     * there is one: the add and its result are written under one lock, as in [add]. False when there is no file, or the job is
+     * gone. An add cut off before the job was deleted reads again, and the engine then knows the link.
+     */
+    private fun addKnownFile(c: Context, id: String): Boolean {
+        askForFile(c, id)
+        return addNamedFile(c, id)
+    }
+
+    private fun addNamedFile(c: Context, id: String): Boolean = synchronized(VideoWork.lock) {
         val j = VideoWork.load(c, id) ?: return false
-        val file = j.optJSONObject("file") ?: return false
-        if (j.optString("state") !in BUSY) return false
+        val file = j.optJSONObject("file")
+        if ((file == null && !j.optBoolean("askFile")) || j.optString("state") !in BUSY) return false
+        // Stop Maglev holds the job as it is, also when it may still have to ask.
         if (EngineHost.videoAddHeld(c, id)) return true
+        if (file == null) return false
         val res = QuickShareAdd.addNamed(c, j.getString("url"), file.optString("name"), paused = j.optBoolean("queued"))
         val code = res["code"] as? String
         if (res["ok"] == true || code == DUPLICATE) {
