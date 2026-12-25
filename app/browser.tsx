@@ -101,7 +101,7 @@ import {
   tabDataVersion,
   type TabData,
 } from '../utils/browser/tabData';
-import { DOWNLOAD_HELD_ACTION, DOWNLOAD_HELD_NOTICE, FOUND_HINT_MS, foundHintDue, foundHintText, opensSaveSheet } from '../utils/browser/hardening';
+import { DOWNLOAD_HELD_ACTION, DOWNLOAD_HELD_NOTICE, FOUND_HINT_MS, foundHintDue, foundHintText, foundNoteOn, opensSaveSheet } from '../utils/browser/hardening';
 import { hostAllowed, type PopupRequest, type PopupsState } from '../utils/browser/popups';
 import { hostOf, isAllowedHost, noticeAllowed, siteKey, toBrowserUrl, toggleAllowedHost } from '../utils/browserUrl';
 import { recordPopupBlockStored } from '../utils/browser/popupLog';
@@ -414,15 +414,17 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
   const [target, setTarget] = useState<DownloadTarget | null>(null);
   const [batchItems, setBatchItems] = useState<FoundItem[] | null>(null);
   const [streamItem, setStreamItem] = useState<SelectedStream | null>(null);
-  // A one-line "Maglev found N files" note, once per page, until the tray opens or a few seconds pass.
+  // A one-line "Maglev found N files" note, once per page, until the tray opens or a few seconds pass. Only with the Files
+  // button hidden: the button already shows the count.
+  const noteOn = foundNoteOn(prefs);
   const [hintTab, setHintTab] = useState<string | null>(null);
-  const hintShown = hintTab === activeId && data.hint === 'shown' && foundCount > 0 && !trayOpen;
+  const hintShown = noteOn && hintTab === activeId && data.hint === 'shown' && foundCount > 0 && !trayOpen;
   const pageLoading = page?.loading === true;
   useEffect(() => {
-    if (!hasPage || !foundHintDue(foundCount, data.hint, trayOpen, pageLoading)) return;
+    if (!noteOn || !hasPage || !foundHintDue(foundCount, data.hint, trayOpen, pageLoading)) return;
     patch(activeId, (d) => void (d.hint = 'shown'));
     setHintTab(activeId);
-  }, [hasPage, foundCount, data.hint, trayOpen, pageLoading, activeId, patch]);
+  }, [noteOn, hasPage, foundCount, data.hint, trayOpen, pageLoading, activeId, patch]);
   useEffect(() => {
     if (trayOpen && data.hint !== 'done') patch(activeId, (d) => void (d.hint = 'done'));
   }, [trayOpen, data.hint, activeId, patch]);

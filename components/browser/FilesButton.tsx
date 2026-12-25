@@ -22,7 +22,7 @@ export interface FilesButtonProps {
   /** A drop or the screen reader's move action: the new spot to remember. */
   onMove: (spot: FilesButtonSpot) => void;
   onOpen: () => void;
-  /** The one-line "Maglev found 3 files" note, drawn next to the button (or where it would be); null when none is due. */
+  /** The one-line "Maglev found 3 files" note, for when the button is off: drawn where it would be. Null when none is due. */
   hint: string | null;
   /** Drawn beside the button on the side facing the page, and moved with it (the downloading chip). */
   beside?: React.ReactNode;
