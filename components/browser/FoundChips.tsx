@@ -41,8 +41,12 @@ export interface FoundLineProps {
   onText?: LineAction;
   /** A button on the left instead of words. */
   start?: LineAction;
-  /** The one button on the right. */
+  /** The button on the right. */
   end?: LineAction | null;
+  /** A second one after it, in select mode. The buttons wrap onto a second row where they don't fit in one. */
+  more?: LineAction | null;
+  /** The words are a message that must be read whole, however many lines it takes. */
+  whole?: boolean;
   /** Read out when it appears. */
   live?: boolean;
 }
@@ -51,7 +55,7 @@ export interface FoundLineProps {
  * The one line under the chips. Every message takes its turn here, so nothing pushes the rows down. It never gets
  * shorter while it is on screen: with large text a message can need two lines and the next one only one.
  */
-export function FoundLine({ text, onText, start, end, live = false }: FoundLineProps) {
+export function FoundLine({ text, onText, start, end, more, whole = false, live = false }: FoundLineProps) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const [tallest, setTallest] = useState<number>(touch.min);
@@ -62,9 +66,11 @@ export function FoundLine({ text, onText, start, end, live = false }: FoundLineP
   );
   return (
     <View
-      style={[styles.line, { minHeight: tallest }]}
+      style={[styles.line, start ? styles.wrap : null, { minHeight: tallest }]}
       accessibilityLiveRegion={live ? 'polite' : 'none'}
       onLayout={(e) => {
+        // A long message gives its room back when it goes.
+        if (whole) return;
         const h = Math.ceil(e.nativeEvent.layout.height);
         setTallest((last) => (h > last ? h : last));
       }}
@@ -75,9 +81,10 @@ export function FoundLine({ text, onText, start, end, live = false }: FoundLineP
           <Text style={styles.text} numberOfLines={2}>{text}</Text>
         </PressableScale>
       ) : (
-        <Text style={[styles.text, styles.words]} numberOfLines={2}>{text ?? ''}</Text>
+        <Text style={[styles.text, start ? styles.gap : styles.words, whole ? styles.message : null]} numberOfLines={whole ? undefined : 2}>{text ?? ''}</Text>
       )}
       {end ? button(end) : null}
+      {more ? button(more) : null}
     </View>
   );
 }
@@ -90,6 +97,9 @@ const styles = StyleSheet.create({
 const makeStyles = (c: ThemeColors) =>
   StyleSheet.create({
     line: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, flexShrink: 0 },
+    wrap: { flexWrap: 'wrap' },
+    gap: { flexGrow: 1 },
+    message: { color: c.text },
     // The words give way first and wrap; the button wraps too, but never past half the line.
     words: { flex: 1, minWidth: 0 },
     wordsBox: { minHeight: touch.min, justifyContent: 'center' },

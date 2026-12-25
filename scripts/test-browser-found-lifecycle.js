@@ -234,7 +234,7 @@ check('a stale callback cannot inject into a different document or loopback port
   /view === webView/.test(view) && /sameDocument\(view.url, docUrl\)/.test(view) && /x.port == y.port/.test(sd) &&
   /canScan\(view\)/.test(block(view, /private fun injectScripts\(/)) && /canScan\(webView\)/.test(block(view, /fun scan\(/)));
 check('manual rescan keeps page UA while a new document resets it',
-  /tracker\.clear\(forRescan = true\)/.test(block(view, /fun resetFound\(/)) &&
+  /tracker\.rescan\(\)/.test(block(view, /fun resetFound\(/)) && !/tracker\.clear/.test(block(view, /fun resetFound\(/)) &&
   /tracker\.clear\(\)/.test(block(view, /private fun resetPageState\(/)));
 check('the bridge rechecks the generation at publication after parsing',
   /val page = nonce[\s\S]*PageScan.parse[\s\S]*synchronized\(tracker\)[\s\S]*page != nonce[\s\S]*tracker.add/.test(block(view, /private fun onScanReport\(/)));
@@ -346,8 +346,8 @@ console.log('resetFound (view)');
 const rf = block(view, /fun resetFound\(/);
 check('view has resetFound', rf.length > 0);
 check('rejects a destroyed view with VIEW_GONE', /VIEW_GONE/.test(view) && /destroyed/.test(rf));
-check('flushes retained network playlists even without sniffed or DOM hits',
-  /if \(tracker\.clear\(forRescan = true\)\) scheduleFlush\(\)/.test(rf) &&
+check('sends every row again even without sniffed or DOM hits, and forgets none',
+  /if \(tracker\.rescan\(\)\) scheduleFlush\(\)/.test(rf) &&
   /bindFrameScanners\(rescan = true\)/.test(rf));
 check('runs the page scan', /scan\(\)|scanNow\(\)/.test(rf));
 check('a loading page is scanned after the load ends', /scanAfterLoad/.test(rf) && /scanAfterLoad/.test(block(view, /override fun onPageFinished\(/)));
@@ -371,6 +371,7 @@ async function provisionalRows(mk) {
     react: {
       useState: init => [init(), () => {}],
       useRef: current => ({ current }),
+      useSyncExternalStore: (_, get) => get(),
       useEffect(effect, deps) {
         if (!previous || deps.some((value, i) => !Object.is(previous[i], value))) effect();
         previous = deps;
@@ -573,9 +574,10 @@ async function screen() {
   }
   check('Undo lasts 5 seconds', /UNDO_MS\s*=\s*5000/.test(scr) && /UNDO_MS/.test(scr.replace(/UNDO_MS\s*=\s*5000/, '')));
   check('Undo restores the ids', /restoreIds\(/.test(scr));
-  check('Scan again empties dismissed and the list, then calls resetFound', /scanAgain/.test(scr) && /d\.dismissed = new Set\(\)/.test(block(scr, /const scanAgain = useCallback/)) && /d\.found = \[\]/.test(block(scr, /const scanAgain = useCallback/)) && /resetFound\(\)/.test(block(scr, /const scanAgain = useCallback/)));
+  check('Scan again keeps the list, brings removed files back only when it is empty, then calls resetFound', /scanAgain/.test(scr) && /if \(!listed\) \{[^}]*d\.dismissed = new Set\(\)/.test(block(scr, /const scanAgain = useCallback/)) && !/d\.found = /.test(block(scr, /const scanAgain = useCallback/)) && /resetFound\(\)/.test(block(scr, /const scanAgain = useCallback/)));
   check('a VIEW_GONE rejection is ignored', /resetFound\(\)[\s\S]{0,80}\.catch\(/.test(scr));
-  check('the tray has a Scan again row', /onScanAgain/.test(tray) && /foundTray\.scanAgain/.test(tray));
+  check('Scan again is the first button of the header, not while selecting', /onScanAgain/.test(tray) && /testing \? null : !selecting \? \(\s*<IconButton icon="retry" accessibilityLabel=\{foundTray\.scanAgainLabel\}/.test(tray));
+  check('the list raises no notice, which would sit behind it', !/showNotice/.test(tray));
   check('the empty tray offers Scan again too', /<EmptyBlock [^\n]*empty\.browser\.noFiles\.title[^\n]*onPress: scanAgain \}/.test(tray) && /const scanAgain = \(\) => \{\s*onScanAgain\(\);/.test(tray));
   check('Undo sits in the line that is always there, so no row moves when it comes or goes', /text: undo\.message, live: true, end: \{ label: foundTray\.undo, onPress: undoNow/.test(tray) && !/undoRow/.test(tray));
   check('Undo stays longer when Android asks for it', /setTimeout\(\(\) => setUndo\(null\), undoWindowMs\(undoTimeout\.current, UNDO_MS\)\)/.test(scr) && /getRecommendedTimeoutMillis\(UNDO_MS\)/.test(scr));

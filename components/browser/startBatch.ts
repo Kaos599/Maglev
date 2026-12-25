@@ -1,0 +1,27 @@
+/** One file of a batch into the engine, for the browser and for a batch that is picked up again after a restart. */
+import type { DownloadOptions, FoundItem } from 'maglev-engine';
+import { queueNaming } from './foundBatch';
+import { startFound, type StartDeps } from './startFound';
+
+/** What a batch was started with. It does not change while the batch is being added. */
+export interface BatchPlan {
+  /** Add to queue: the files wait on Transfers under Not started. */
+  queued: boolean;
+  /** What the sheet showed for each file. */
+  names: Record<string, string>;
+  to: Pick<DownloadOptions, 'sort' | 'category' | 'folder'>;
+  page: { url?: string; title?: string; userAgent?: string };
+  nameFilesAfterPage: boolean;
+  stats?: DownloadOptions['stats'];
+}
+
+export function startBatchFile(deps: StartDeps, plan: BatchPlan, item: FoundItem, allowLan: boolean, sanitize: (raw: string) => string) {
+  const naming = queueNaming(item, plan.names, plan.page, plan.nameFilesAfterPage, sanitize);
+  return startFound(
+    deps,
+    { url: item.url, pageUrl: item.pageUrl || plan.page.url || '', userAgent: item.userAgent || plan.page.userAgent || '', referer: item.referer, noReferer: item.noReferer },
+    { ...plan.to, ...(plan.stats ? { stats: plan.stats } : {}), ...(plan.queued ? { paused: true, queued: true } : {}), ...(allowLan ? { allowLan: true } : {}) },
+    naming.suggest,
+    naming.ifSlow,
+  );
+}

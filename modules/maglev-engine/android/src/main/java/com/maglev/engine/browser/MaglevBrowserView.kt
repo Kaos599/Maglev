@@ -1406,15 +1406,15 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     }
 
     /**
-     * Forget what this document reported and scan again. Idempotent. A page still loading is scanned
-     * when the load ends. A destroyed view rejects with VIEW_GONE.
+     * Scan again: look at this document once more and send every row again. Nothing found is forgotten. Idempotent. A
+     * page still loading is scanned when the load ends. A destroyed view rejects with VIEW_GONE.
      */
     fun resetFound(promise: Promise) {
         if (destroyed) {
             promise.reject("VIEW_GONE", "The browser was closed.", null)
             return
         }
-        if (tracker.clear(forRescan = true)) scheduleFlush()
+        if (tracker.rescan()) scheduleFlush()
         val again = synchronized(sniffed) { ArrayList(sniffed) }
         if (again.isNotEmpty()) {
             for (item in again) tracker.add(item)

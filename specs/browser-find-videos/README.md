@@ -161,8 +161,8 @@ memo and effect with delayed callbacks.
 
 StreamRescan follows one playlist still in the bounded tracker. Init covers
 a network request, a frame declaration, both or neither. The player can
-disappear before Scan again. ScanAgain maps to the screen clearing Files
-and resetFound requeuing observed playlists. ScanDom maps to scan and
+disappear before Scan again. ScanAgain maps to resetFound, which keeps the
+rows and queues them again (FoundTracker.rescan). ScanDom maps to scan and
 bindFrameScanners. Legacy child declarations use their own grant and budget models.
 Flush maps to drain and onFound. Leave covers failure or a new document,
 including same-address replacement. Exact rejects ForgetRequest and
@@ -170,6 +170,23 @@ ReplayFrame, which respectively lose a request or replay a withdrawn
 declaration. Isolated rejects LeakRequest. Settles assumes scans and flushes
 run unless the page changes. Repeated scans require no new request.
 FoundClassifierTest covers duplicate observations, eviction and headers.
+
+FoundRescan follows the Files list over Scan again: listed, removed and ticked
+files, and one the page added since. NothingDropped: a scan drops no file and
+no tick. RemovedStay: a removed file returns only when the list is empty.
+BringsBack: an empty list is filled again. Scan maps to scanAgain in
+app/browser.tsx with FoundTracker.rescan, Remove and Undo to foundDismiss,
+Tick to foundBatch. RescanForgets is the older design, which emptied the list.
+RescanUnticks and RescanUnhides each lose one other promise. A page at its
+limit of 500 files is outside this model: a new file there pushes out the oldest.
+
+BatchAdd follows a big batch into the engine while Android may close the app at
+any step. NothingSilent: in the end every file is in the engine or the person
+was told about it. The journal maps to utils/browser/batchJournal.ts, Tell to the
+one message at the end of runBatchFor and Start to UnfinishedBatch. BatchAddCap
+is the older limit of 25, which dropped the rest without a word.
+BatchAddNoJournal writes nothing down, and BatchAddDropFailed forgets the files
+that had failed. The engine's own queue is not modelled here.
 
 RequestReset checks one delayed request crossing a main-frame failure.
 Deliver maps to shouldInterceptRequest after filtering. Both request paths

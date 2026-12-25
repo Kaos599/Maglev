@@ -8,7 +8,7 @@ import { hasSizeFilter, sizeLabel, stopLabel, stopsFor, toFilter } from '../sear
 import { Button, ButtonPair, Chip, ListRow, RangeSlider, SectionHeader, Sheet, Toggle, useNarrowText } from '../ui';
 import { FILE_SIZE_STOPS, NO_FILTERS, filterCount, type FileFilters, type FileSort } from './foundList';
 
-const SORTS: readonly FileSort[] = ['largest', 'newest', 'name'];
+const SORTS: readonly FileSort[] = ['largest', 'newest', 'name', 'found'];
 const stopText = (index: number) => stopLabel(index, FILE_SIZE_STOPS);
 
 export interface FoundFilterSheetProps {

@@ -319,7 +319,7 @@ class FoundClassifierTest {
             assertEquals(request.userAgents, row.userAgents)
             assertEquals(request.userAgent, row.userAgent)
             assertEquals(idle.playerTitle, row.playerTitle)
-            tracker.clear(forRescan = true)
+            tracker.rescan()
             assertEquals(row, tracker.drain().single())
         }
     }
@@ -489,7 +489,7 @@ class FoundClassifierTest {
         tracker.add(stream)
         assertEquals(2, tracker.drain().size)
         repeat(2) {
-            assertTrue(tracker.clear(forRescan = true))
+            assertTrue(tracker.rescan())
             tracker.add(direct)
             val rows = tracker.drain()
             assertEquals(setOf(direct.url, master), rows.map { it.url }.toSet())
@@ -498,9 +498,9 @@ class FoundClassifierTest {
             assertEquals(listOf("page UA", "player UA", "setting UA"), replay.userAgents)
             assertEquals(2, rows.size)
         }
-        tracker.clear(forRescan = true)
+        tracker.rescan()
         tracker.clear()
-        assertFalse(tracker.clear(forRescan = true))
+        assertFalse(tracker.rescan())
         assertTrue(tracker.drain().isEmpty())
     }
 
@@ -530,7 +530,7 @@ class FoundClassifierTest {
         assertEquals(4L, t.drain().single().asked)
         assertFalse("asking again is no news", t.add(playlist("film.m3u8", 9)))
         assertFalse(t.add(playlist("film.m3u8", null, "page")))
-        t.clear(forRescan = true)
+        t.rescan()
         assertEquals("Scan again keeps the place", 4L, t.drain().single().asked)
     }
 
@@ -653,7 +653,7 @@ class FoundClassifierTest {
         t.add(playlist("low.m3u8", 3))
         t.add(playlist("hi.m3u8?t=2", 4))
         assertEquals("one path can serve many films", listOf(main.id, null), t.drain().map { x -> x.partOf })
-        t.clear(forRescan = true)
+        t.rescan()
         t.add(high)
         assertEquals(main.id, t.drain().first { x -> x.id == high.id }.partOf)
         assertEquals(main.id, high.copy(partOf = main.id).toMap()["partOf"])
@@ -714,32 +714,41 @@ class FoundClassifierTest {
         assertEquals("the next page starts clean", listOf("hi201.mp4"), t.drain().map { x -> x.name })
     }
 
-    @Test fun rescanKeepsOnlyResidentNetworkPlaylistsEvenIfTheFrameReportedFirst() {
+    @Test fun rescanForgetsNothingAndAFrameStillWithdrawsItsRow() {
         val tracker = FoundTracker(cap = 2)
         val url = "https://cdn.example/master.mpd"
         val frame = PageScan.toItem(ScanEntry(url, "video", 0, 0), "https://site.test/", "", "https://player.test/")!!
         tracker.add(frame, "player", 1)
-        assertFalse(tracker.clear(forRescan = true))
-        assertTrue(tracker.drain().isEmpty())
-        tracker.add(frame, "player", 1)
-        tracker.add(frame.copy(source = "network", referer = "https://player.test/page"))
         tracker.add(it(1))
-        assertTrue(tracker.clear(forRescan = true))
-        val replay = tracker.drain().single()
-        assertEquals("dash", replay.stream)
-        assertEquals("https://player.test/page", replay.referer)
-        tracker.add(playlist("a.m3u8", 1, "page"))
-        tracker.add(playlist("b.m3u8", 2, "page"))
-        tracker.add(frame, "new", 1)
-        assertFalse(tracker.clear(forRescan = true))
-        assertTrue(tracker.drain().isEmpty())
+        assertEquals(2, tracker.drain().size)
+        assertTrue(tracker.rescan())
+        assertEquals(setOf(frame.id, it(1).id), tracker.drain().map { row -> row.id }.toSet())
+        assertTrue(tracker.drainRemoved().isEmpty())
+        // The frame that declared it goes away after the scan.
+        assertTrue(tracker.reconcile("player", emptySet()))
+        assertEquals(listOf(frame.id), tracker.drainRemoved())
+    }
+
+    @Test fun rescanOfAFullPageChangesNothing() {
+        val tracker = FoundTracker(cap = 2)
+        val page = (1..3).map { n -> it(n).copy(source = "page") }
+        page.forEach { row -> tracker.add(row) }
+        tracker.drain()
+        tracker.drainRemoved()
+        val before = tracker.snapshot().map { row -> row.id }
+        tracker.rescan()
+        page.forEach { row -> tracker.add(row) }
+        assertEquals(before.toSet(), tracker.drain().map { row -> row.id }.toSet())
+        assertTrue("no listed file makes room for one that was pushed out before", tracker.drainRemoved().isEmpty())
+        // A file nobody has seen yet still gets in.
+        assertTrue(tracker.add(it(4).copy(source = "page")))
     }
 
     @Test fun navigationForgetsThePreviousPageUserAgents() {
         val tracker = FoundTracker()
         tracker.setPageUserAgents("old DOM", "old setting")
         tracker.add(it(1))
-        tracker.clear(forRescan = true)
+        tracker.rescan()
         tracker.add(it(1))
         assertEquals(listOf("old DOM", "old setting"), tracker.drain().single().userAgents)
         tracker.clear()

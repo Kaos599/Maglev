@@ -8,7 +8,8 @@ import { formatBytes } from '../../constants/format.ts';
 import { hostOf } from '../../utils/browserUrl.ts';
 import { foundStreamItemName, stripSiteSuffix, usablePageTitle, usablePlayerTitle } from './defaultName.ts';
 
-const MAX_FOUND = 500;
+/** The most files one page's list holds: the native tracker's limit too (FoundClassifier.MAX_ITEMS). */
+export const MAX_FOUND = 500;
 const INSTALLER_EXT = new Set(['apk', 'exe', 'msi', 'dmg', 'bat', 'cmd', 'scr']);
 
 /** The most User-Agent candidates one item keeps. Matches the native side. */
