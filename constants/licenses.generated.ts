@@ -23,6 +23,8 @@ export const LICENSES: readonly LicenseRow[] = [
   { name: "androidx.webkit:webkit", version: "1.18.0", license: "Apache-2.0", url: "https://developer.android.com/jetpack/androidx" },
   { name: "androidx.work:work-runtime-ktx", version: "2.12.0", license: "Apache-2.0", url: "https://developer.android.com/jetpack/androidx" },
   { name: "arc-swap", version: "1.9.5", license: "MIT OR Apache-2.0", url: "https://crates.io/crates/arc-swap" },
+  { name: "aws-lc-rs", version: "1.19.0", license: "ISC AND (Apache-2.0 OR ISC)", url: "https://crates.io/crates/aws-lc-rs" },
+  { name: "aws-lc-sys", version: "0.47.0", license: "ISC AND (Apache-2.0 OR ISC) AND Apache-2.0 AND MIT AND BSD-3-Clause AND (Apache-2.0 OR ISC OR MIT) AND (Apache-2.0 OR ISC OR MIT-0)", url: "https://crates.io/crates/aws-lc-sys" },
   { name: "bytes", version: "1.12.2", license: "MIT", url: "https://crates.io/crates/bytes" },
   { name: "cbc", version: "0.1.2", license: "MIT OR Apache-2.0", url: "https://crates.io/crates/cbc" },
   { name: "com.squareup.okhttp3:okhttp", version: "4.9.2", license: "Apache-2.0", url: "https://github.com/square/okhttp" },

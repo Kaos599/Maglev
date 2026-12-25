@@ -1873,7 +1873,7 @@ fn build_one(proxy: Option<&str>, scope: LanScope, loopback_direct: bool, proto:
         }
         attempt.stop()
     });
-    let mut b = reqwest::Client::builder()
+    let mut b = librqbit::maglev_tls::client_builder()
         .redirect(policy)
         .connect_timeout(Duration::from_secs(15))
         .read_timeout(Duration::from_secs(45))

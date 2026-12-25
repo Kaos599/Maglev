@@ -19,7 +19,7 @@ fn hdrs() -> LinkHeaders {
 }
 
 fn sent(h: &LinkHeaders, url: &str) -> reqwest::header::HeaderMap {
-    h.apply(reqwest::Client::new().get(url), url).build().unwrap().headers().clone()
+    h.apply(librqbit::maglev_tls::client_builder().build().unwrap().get(url), url).build().unwrap().headers().clone()
 }
 
 fn val<'a>(m: &'a reqwest::header::HeaderMap, name: &str) -> Option<&'a str> {

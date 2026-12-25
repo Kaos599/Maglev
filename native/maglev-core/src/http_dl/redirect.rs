@@ -827,7 +827,7 @@ mod wire {
     fn two_protocols() -> Client {
         Client::build_any_scheme(|p| {
             let agent = if p == crate::http_dl::client::Proto::H1 { "h1" } else { "h2" };
-            reqwest::Client::builder().user_agent(agent).build().map_err(|e| e.to_string())
+            librqbit::maglev_tls::client_builder().user_agent(agent).build().map_err(|e| e.to_string())
         })
         .unwrap()
     }
@@ -898,7 +898,7 @@ mod wire {
         let (port, log) = serve_by_agent(|_| redirect_to("403 Forbidden", "/")).await;
         let client = Client::build(|p| {
             let agent = if p == crate::http_dl::client::Proto::H1 { "h1" } else { "h2" };
-            reqwest::Client::builder().user_agent(agent).build().map_err(|e| e.to_string())
+            librqbit::maglev_tls::client_builder().user_agent(agent).build().map_err(|e| e.to_string())
         })
         .unwrap();
         assert_eq!(get_once(&client, port).await.0, 403);
