@@ -75,6 +75,8 @@ stateDiagram-v2
   Running --> Start: a new iframe is created
   Running --> Nav: new navigation, the site switch, or Reload without blocking (reload)
   Off --> Nav: new navigation (another site ends the exemption), the site switch, or Turn it back on (reload)
+  Off --> Nav: the tab turns private or stops being private (the exemption ends, reload)
+  Off --> Off: the page crashes and loads again (the exemption stays)
 ```
 
 ## Rules
@@ -105,6 +107,7 @@ The two properties are about what happens eventually, so `FilterLists.cfg` check
 | `OffMeansOff` | On a page with blocking off, no ad request is blocked and no Maglev CSS or scriptlet goes into any frame, ad iframes included. Miners stay blocked. |
 | `PageFollowsSwitch` | The page on screen runs with what the site switch and this visit's exemption say. |
 | `OneVisitOnly` | "Reload without blocking" never changes the site switch (only you do, in Site settings), and never follows the tab to another site. |
+| `ExemptAsAsked` | Blocking is skipped for the visit you asked for and no other. A page that crashes and loads again keeps it, a tab that turns private or stops being private ends it. |
 | `TypeOK` | As above. |
 
 Decisions in the rules:
@@ -134,12 +137,14 @@ Decisions in the rules:
 | `NoTries.cfg` | No count of tries at start. | `EngineComes` breaks: a compile at start that takes the process down runs again at every start, and the browser never gets an engine. |
 | `NoCap.cfg` | This pull request's code before the cap: a switch gives up the running compile, which keeps going in Rust, and starts the next one at once. | `TwoCompilesAtMost` breaks in 7 steps: the first engine is built, and three quick switches leave two given-up compiles running beside the third. |
 | `NoEpoch.cfg` | No epoch on jobs: a job given up for a switch still renames its generation in and swaps its engine when it ends. | `SwitchesHold` breaks in 8 steps: you switch a list off and on quickly, the second rebuild goes live, then the first one (built with the list off) finishes and replaces it. The daily update racing a switch breaks it the same way. |
-| `PageBlocking.cfg` | A document-start script in every frame asks Maglev synchronously and puts the CSS and scriptlets in before it returns. The answer follows the top page's switch and this visit's exemption. Flipping either reloads the page. | All rules hold in all 216 reachable states. |
+| `PageBlocking.cfg` | A document-start script in every frame asks Maglev synchronously and puts the CSS and scriptlets in before it returns. The answer follows the top page's switch and this visit's exemption. Flipping either reloads the page. A tab that turns private or stops being private ends the exemption, a crash doesn't. | All rules hold in all 244 reachable states. |
 | `OnPageStarted.cfg` | Today: one fixed stylesheet through `evaluateJavascript` from `onPageStarted`, top frame only. | `ScriptletsFirst` breaks in 3 steps: a page opens, its document is created, and its first script runs before `onPageStarted` gets to inject. The ad iframe never gets anything. |
 | `AsyncReply.cfg` | The start script asks through `addWebMessageListener`, and the answer arrives by message. | `ScriptletsFirst` breaks in 3 steps: a page opens, the start script posts its question, and the page's first script runs before the answer is back. |
 | `FrameOrigin.cfg` | Each frame asks with its own address. | `OffMeansOff` breaks in 4 steps: you switch the site off, open it, and the ad iframe, judged by the ad server's address, gets scriptlets. |
 | `NoReload.cfg` | Flipping the site switch only saves it. | `PageFollowsSwitch` breaks in 2 steps: a page opens, and you switch the site off while it keeps running with blocking on. |
 | `SiteOffOnReload.cfg` | This page's first draft: "Reload without blocking" turns the site switch off. | `OneVisitOnly` breaks in 2 steps: a page opens and you reload it without blocking; the site is now off for good, though you never touched its switch. |
+| `KeepAcrossPrivate.cfg` | "Reload without blocking" stays with a tab that turns private or stops being private. | `ExemptAsAsked` breaks in 3 steps: a page opens, you reload it without blocking, and the tab turns private with blocking still off for the site. |
+| `CrashForgets.cfg` | A page that crashes ends the exemption, because the tab gets a new WebView with an empty page state. | `ExemptAsAsked` breaks in 3 steps: a page opens, you reload it without blocking, and it crashes. The reload blocks again on a site you had just let through. |
 
 ### From the earlier model
 
@@ -176,14 +181,16 @@ An earlier draft model for the same feature (`specs/adblock-lists/` on the `spec
 
 | Action | Code |
 |---|---|
-| `Navigate` | `MaglevBrowserView` `onPageStarted` and `shouldInterceptRequest`: the view reads the site switch (`blockingOn`) and the tab's exemption for the new top page; another site (`RegistrableHost.sameSite`) clears the exemption. |
+| `Navigate` | `MaglevBrowserView` `onPageStarted` and `shouldInterceptRequest`: the view reads the site switch (`blockingOn`) and the tab's exemption for the new top page; another site (`RegistrableHost.sameSite`) clears the exemption (`PageState.shows`). |
 | `DocCreated` | Phase 2: not built. The element-hiding CSS still goes in late, from `onPageStarted` with `evaluateJavascript`, top frame only, and there are no scriptlets. `ScriptletsFirst` is therefore not met by the code of phase 1; the network check (`AdRequest`) and the switches are. |
 | `PageScript` | No code: the page's own scripts. |
 | `AdRequest` | `shouldInterceptRequest` calls `FilterStore.check` (`nativeFiltersCheck`) with the top page as the source. |
 | `FlipSite` | "Blocking on this site" in the ⋮ menu (saved; Allowed sites), then a reload once the new value has reached the view. |
 | `ReloadWithout`, `EndExemption` | "Reload without blocking" and "Reload with blocking" in the ⋮ menu, or "Turn it back on" on the note: `setVisitExempt`, then `reload()`. |
 | `InjectLate`, `ReplyArrives` | Rejected designs only. |
-| `Leave` | No code. |
+| `PrivateChanges` | `setPrivateMode` with `PageState.privateChanged`. The page loads again in a new WebView (`rebuildForPrivacy`). Where a page stays (leaving private browsing on a WebView without profiles), it is reloaded only when an exemption ended; without one the switch it runs with is still the right one. |
+| `Crash` | `onRenderProcessGone`, then `swapWebView` with `PageState.newWebView`. A new WebView for another look (`setAppDark`) takes the same way. |
+| `Leave` | `forgetPage` (`PageState.forgotten`), or the tab's view is dropped. |
 
 ## Out of scope
 
@@ -195,7 +202,8 @@ An earlier draft model for the same feature (`specs/adblock-lists/` on the `spec
 - **What the user is told.** "Couldn't apply that change", "Didn't use the new version" and "Up to date" are copy on the design page, not states.
 - **Generic hiding and procedural filters.** They run after the page loads, through a `MutationObserver`. Late is fine for them, so they are not in the page model.
 - **Old WebView without `DOCUMENT_START_SCRIPT`.** It falls back to `evaluateJavascript`, and scriptlets come late. That is a known limit, not a design choice.
-- **Requests from service workers and WebSockets.** Phase 1 doesn't check service-worker requests: the worker client gets no page, so the per-site switch could not be exact. The design page states the limit.
+- **Requests from service workers.** They are checked, but hold no state of their own: each one is judged at that moment by the open tabs of the worker's own profile (`WorkerJudge`), so a private tab's exemption says nothing about a normal tab's worker, nor the other way round. On a WebView without profiles both kinds of tab share one profile, and a worker is judged by all of them. The worker client gets no page, only the `Referer` or `Origin`, so the per-site switch can't be exact; the design page states the limit.
+- **WebSockets and beacons.** The start script asks for each (`blockSocket`, `blockBeacon`), and the answer follows the same switch as any request. The allowance on questions is a number, not a state.
 - **The blocked page for `$document` rules.** A page in place of the navigation, with Go back and Open anyway (this once); it holds no state beyond the visit.
 - **The blocked counter.** It is a number on screen, not a state.
 
