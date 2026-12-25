@@ -246,12 +246,14 @@ async function main() {
   console.log('batch naming: a name nobody can see counts as empty');
   const cp = String.fromCodePoint;
   const shy = cp(0xad);
-  const unseen = [shy, shy + shy + '.' + shy, cp(0x200b) + cp(0x200d), cp(0x3164), cp(0x34f), cp(0x2800), cp(0x180e), ' . ' + cp(0xa0) + ' . ', shy + '.pdf'];
+  const unseen = [shy, shy + shy + '.' + shy, cp(0x200b) + cp(0x200d), cp(0x3164), cp(0x34f), cp(0x2800), cp(0x180e), cp(0xfe0f), cp(0xe0100), cp(0xe01ef), cp(0x2065), ' . ' + cp(0xa0) + ' . ', shy + '.pdf'];
   for (const bad of unseen) {
     const got = b.resolveBatchName(item('a'), { a: bad }, 'a.pdf', clean);
     check(`invisible name ${[...bad].map((c) => c.codePointAt(0)).join()} falls back to the original`, got === undefined || (bad.endsWith('.pdf') && got === 'pdf.pdf'), got);
   }
   check('invisible characters around a name are trimmed off', b.resolveBatchName(item('a'), { a: shy + 'report' + shy }, 'a.pdf', clean) === 'report.pdf');
+  const kanji = cp(0x845b) + cp(0xe0100);
+  check('a character keeps the selector that picks its form', b.resolveBatchName(item('a'), { a: kanji }, 'a.pdf', clean) === kanji + '.pdf');
   check('a joined emoji stays whole', b.resolveBatchName(item('a'), { a: '👨‍👩‍👧' }, 'a.pdf', clean) !== undefined);
 
   console.log('batch naming: the name shown is the name saved');
