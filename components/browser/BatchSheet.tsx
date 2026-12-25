@@ -23,6 +23,9 @@ import { downloadHeaders } from './FoundDownload';
 import { isInstaller, warnsInstaller } from './foundFilter';
 import { knownSizeOf } from './useFoundSize';
 
+/** With more files than this the sheet says that they don't all start together. */
+const BIG_BATCH = 25;
+
 /**
  * The confirm step for several files. One free-space check covers the summed known sizes. Sizes that are not
  * known are counted and named, never guessed. Each file can be renamed inline, then goes through the single-download path.
@@ -233,6 +236,7 @@ export function BatchSheet({
         ListFooterComponent={
           <View style={styles.body}>
             <SaveToCard save={save} />
+            {list.length > BIG_BATCH ? <NoteRow text={foundTray.batchPace} /> : null}
             {totals.unknownCount > 0 && totals.knownCount > 0 ? <NoteRow text={foundTray.unknownSizes(totals.unknownCount)} /> : null}
             {mobileNote && pinned !== 'mobile' ? <NoteRow text={mobileNote} /> : null}
             {gate.held && pinned !== 'checking' ? <NoteRow text={foundTray.checking} /> : null}

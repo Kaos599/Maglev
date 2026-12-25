@@ -787,6 +787,8 @@ export const foundTray = {
   overSize: (size: string) => `over ${size}`,
   batchTitle: (n: string | number) => `Download ${n} files`,
   batchKnown: (size: string) => `${size} in total`,
+  /** Under Save to when the batch is big. "Downloads at once" is the setting's own name. */
+  batchPace: 'They start a few at a time, as set in Downloads at once.',
   unknownSizes: (n: string | number) => (Number(n) === 1 ? '1 file has no known size, so it is not counted.' : `${n} files have no known size, so they are not counted.`),
   nameField: (name: string | number) => `File name for ${name}`,
   renameFile: (name: string | number) => `Rename ${name}`,
