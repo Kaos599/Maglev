@@ -182,20 +182,27 @@ async function main() {
   {
     // Every call that adds a download, in every screen and component. The next thing done with a good answer is the note.
     const files = ['app', 'components'].flatMap((dir) => fs.readdirSync(path.join(root, dir), { recursive: true }).map((f) => `${dir}/${f}`)).filter((f) => /\.tsx?$/.test(f));
-    // Not started from a file of the page, or left out on purpose (README of the model).
+    // Not started from a file of the page, or left out on purpose (README of the model). Each is one call, not its whole
+    // file: another start added beside it still has to note the page.
     const LEFT_OUT = {
-      'app/add-torrent.tsx': 'a .torrent saved as a file: torrents are not followed',
-      'components/browser/startFound.ts': 'gives the answer to startBatch.ts, which notes it',
-      'components/browser/UnfinishedBatch.tsx': 'startBatch.ts notes it',
-      'app/browser.tsx': 'startBatch.ts notes it',
+      // A .torrent saved as a file: torrents are not followed.
+      'app/add-torrent.tsx': 'await startDownload(rawSource.url, ',
+      // Gives the answer to startBatch.ts, which notes it.
+      'components/browser/startFound.ts': 'await deps.startDownload(t.url, ',
+      // startBatch.ts notes it.
+      'components/browser/UnfinishedBatch.tsx': 'await startBatchFile({ headersFor: downloadHeaders, probeUrl, startDownload }, plan, item, ',
+      'app/browser.tsx': 'await startBatchFile(deps, plan, item, ',
     };
     const START = /await (?:deps\.)?(?:startDownload|startVideoSiteStream|startFound|startBatchFile)\(/g;
     const NOTE = /if \(res\.ok\) (?:\{\s*)?(?:noteStarted|noteAdded)\(res\.id/g;
     const seen = files.map((f) => [f, read(f)]).filter(([, src]) => src.search(START) >= 0);
     // The two arms of one `stream ? … : …` are one start.
     const starts = (src) => src.replace(/\? await startVideoSiteStream\(/g, '? (').match(START)?.length ?? 0;
-    const silent = seen.filter(([f, src]) => !(f in LEFT_OUT) && (src.match(NOTE) || []).length !== starts(src)).map(([f]) => f);
-    check('every way of starting a file of the page notes the page, private tabs too', silent.length === 0 && Object.keys(LEFT_OUT).every((f) => seen.some(([s]) => s === f)) && seen.length >= 8, silent.join(', ') || String(seen.length));
+    const silentIn = (list) => list.filter(([f, src]) => (src.match(NOTE) || []).length !== starts(f in LEFT_OUT ? src.replace(LEFT_OUT[f], '(') : src)).map(([f]) => f);
+    const silent = silentIn(seen);
+    check('every way of starting a file of the page notes the page, private tabs too', silent.length === 0 && Object.entries(LEFT_OUT).every(([f, call]) => seen.some(([s, src]) => s === f && src.split(call).length === 2)) && seen.length >= 8, silent.join(', ') || String(seen.length));
+    const slipped = Object.keys(LEFT_OUT).filter((f) => silentIn([[f, `${read(f)}\nconst res = await startDownload(url, {});`]]).length === 0);
+    check('a start added to a file with an exception is still seen', slipped.length === 0, slipped.join(', '));
     const add = read('app/add-download.tsx');
     const options = read('app/download-options.tsx');
     check('a video handed to Add a link or Download options brings the page in front along, from every place that does it',
