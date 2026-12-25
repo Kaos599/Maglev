@@ -6,7 +6,7 @@ use super::*;
 const LEN: usize = 20_000;
 const PIECE: usize = 16_384;
 
-fn bytes_of(n: u8) -> Vec<u8> {
+pub(super) fn bytes_of(n: u8) -> Vec<u8> {
     (0..LEN).map(|i| (i % 251) as u8 ^ n).collect()
 }
 
@@ -15,7 +15,7 @@ fn torrent() -> Vec<u8> {
     torrent_of(&files)
 }
 
-fn torrent_of(files: &[(String, Vec<u8>)]) -> Vec<u8> {
+pub(super) fn torrent_of(files: &[(String, Vec<u8>)]) -> Vec<u8> {
     let whole: Vec<u8> = files.iter().flat_map(|f| f.1.clone()).collect();
     let mut t = b"d4:infod5:filesl".to_vec();
     for (name, bytes) in files {
@@ -30,20 +30,20 @@ fn torrent_of(files: &[(String, Vec<u8>)]) -> Vec<u8> {
     t
 }
 
-struct Added {
-    engine: Arc<MaglevEngine>,
-    base: std::path::PathBuf,
-    dir: std::path::PathBuf,
-    id: String,
+pub(super) struct Added {
+    pub(super) engine: Arc<MaglevEngine>,
+    pub(super) base: std::path::PathBuf,
+    pub(super) dir: std::path::PathBuf,
+    pub(super) id: String,
 }
 
 impl Added {
     /// Adds the torrent with `only` ticked over what is already in its folder, and waits for the check.
-    fn new(name: &str, there: &[(&str, Vec<u8>)], only: &[usize]) -> Self {
+    pub(super) fn new(name: &str, there: &[(&str, Vec<u8>)], only: &[usize]) -> Self {
         Self::with(name, torrent(), there, only)
     }
 
-    fn with(name: &str, torrent: Vec<u8>, there: &[(&str, Vec<u8>)], only: &[usize]) -> Self {
+    pub(super) fn with(name: &str, torrent: Vec<u8>, there: &[(&str, Vec<u8>)], only: &[usize]) -> Self {
         let (engine, base) = debrid_test_engine(name);
         let dl = base.join("dl");
         let dir = dl.join("Show");
@@ -62,7 +62,7 @@ impl Added {
     }
 
     /// Ends Maglev, changes what is on the disk, and starts it again.
-    fn restart(&mut self, meanwhile: impl FnOnce(&Self)) {
+    pub(super) fn restart(&mut self, meanwhile: impl FnOnce(&Self)) {
         self.engine.shutdown().unwrap();
         meanwhile(self);
         let cfg = r#"{"listen_port":0,"enable_upnp":false,"enable_dht":false,"enable_lsd":false}"#;
@@ -71,11 +71,11 @@ impl Added {
         self.judged();
     }
 
-    fn handle(&self) -> Handle20 {
+    pub(super) fn handle(&self) -> Handle20 {
         self.engine.find(MaglevEngine::parse_id(&self.id).unwrap().1).expect("listed")
     }
 
-    fn judged(&self) {
+    pub(super) fn judged(&self) {
         let deadline = Instant::now() + Duration::from_secs(30);
         loop {
             let _ = self.engine.run(OP_TIMEOUT, self.engine.tick());
@@ -89,7 +89,7 @@ impl Added {
         }
     }
 
-    fn read(&self, name: &str) -> Vec<u8> {
+    pub(super) fn read(&self, name: &str) -> Vec<u8> {
         std::fs::read(self.dir.join(name)).unwrap()
     }
 
@@ -97,7 +97,7 @@ impl Added {
         self.engine.session_dir.join("parts").join(&self.id)
     }
 
-    fn end(self) {
+    pub(super) fn end(self) {
         let _ = self.engine.shutdown();
         let _ = std::fs::remove_dir_all(&self.base);
     }
@@ -350,5 +350,65 @@ fn ticking_thousands_of_files_does_one_thing_under_the_lock() {
     assert_eq!(h.maglev_not_ours_work() - made, 1, "one record and no file");
     assert!(h.maglev_not_ours().is_empty());
     assert!(t.dir.join("f04999").exists());
+    t.end();
+}
+
+/// b.bin is wanted, a.bin was unticked while Maglev's: deleted by hand, and the person's own file put there.
+fn unticked_and_replaced(name: &str) -> Added {
+    let t = Added::new(name, &[("a.bin", bytes_of(1)), ("b.bin", bytes_of(2)), ("c.bin", bytes_of(3))], &[0, 1, 2]);
+    t.engine.set_included_files(&t.id, "[1,2]").unwrap();
+    std::fs::remove_file(t.dir.join("a.bin")).unwrap();
+    std::fs::write(t.dir.join("a.bin"), b"my own").unwrap();
+    t
+}
+
+#[test]
+fn a_file_put_where_an_unticked_one_was_deleted_by_hand_outlives_the_removal_with_files() {
+    let t = unticked_and_replaced("unticked-remove");
+    t.engine.delete(&t.id, true).unwrap();
+    assert_eq!(t.read("a.bin"), b"my own");
+    assert!(!t.dir.join("b.bin").exists());
+    t.end();
+}
+
+#[test]
+fn a_file_put_where_an_unticked_one_was_is_asked_about_when_it_is_ticked() {
+    let t = unticked_and_replaced("unticked-tick");
+    t.engine.set_included_files(&t.id, "[0,1,2]").unwrap();
+    t.judged();
+    assert_eq!(t.read("a.bin"), b"my own");
+    let m = t.engine.meta.lock().get(&t.id).cloned().unwrap();
+    assert_eq!((m.health.as_deref(), m.mismatch), (Some(HEALTH_FILES_MISMATCH), vec![0]));
+    t.end();
+}
+
+#[test]
+fn an_unticked_file_replaced_while_maglev_was_closed_is_the_persons() {
+    let mut t = Added::new("unticked-closed", &[("a.bin", bytes_of(1)), ("b.bin", bytes_of(2)), ("c.bin", bytes_of(3))], &[0, 1, 2]);
+    t.engine.set_included_files(&t.id, "[1,2]").unwrap();
+    t.restart(|t| std::fs::write(t.dir.join("a.bin"), b"my own").unwrap());
+    assert!(t.handle().maglev_not_ours().contains(&0));
+    t.engine.delete(&t.id, true).unwrap();
+    assert_eq!(t.read("a.bin"), b"my own");
+    t.end();
+}
+
+#[test]
+fn an_unticked_file_that_nobody_touched_goes_with_the_torrent() {
+    let mut t = Added::new("unticked-ours", &[("a.bin", bytes_of(1)), ("b.bin", bytes_of(2)), ("c.bin", bytes_of(3))], &[0, 1, 2]);
+    t.engine.set_included_files(&t.id, "[1,2]").unwrap();
+    t.restart(|_| ());
+    t.engine.delete(&t.id, true).unwrap();
+    assert!(!t.dir.join("a.bin").exists());
+    t.end();
+}
+
+#[test]
+fn the_second_of_two_names_that_differ_only_in_case_is_left_out() {
+    let files = vec![("Cover.jpg".to_string(), bytes_of(1)), ("cover.jpg".to_string(), bytes_of(2)), ("b.bin".to_string(), bytes_of(3))];
+    let t = Added::with("twins", torrent_of(&files), &[], &[0, 1, 2]);
+    assert_eq!(t.handle().only_files().map(|mut o| { o.sort_unstable(); o }), Some(vec![0, 2]));
+    let err = t.engine.set_included_files(&t.id, "[0,1,2]").unwrap_err();
+    assert_eq!(err.code, ErrorCode::Unsupported);
     t.end();
 }
