@@ -18,11 +18,13 @@ const NETWORK_RULES = ['offline', 'network_unvalidated', 'vpn_required', 'wifi_o
  * The saved names that can answer a site which refused a download without a sign-in. Nothing is on screen until there is
  * one. A tap asks for the unlock, and Kotlin and the downloader do the rest: the password never comes through here.
  */
-export function SavedSignIn({ from, onPick }: {
+export function SavedSignIn({ from, onPick, onNames }: {
   /** The id of a waiting download, or a link. */
   from: string | SignInLink;
   /** Signs in with a saved entry. The line to show when that failed, or null. */
   onPick(entryId: string): Promise<string | null>;
+  /** Whether a name is on screen. Always the same function. */
+  onNames?(shown: boolean): void;
 }) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
@@ -99,6 +101,12 @@ export function SavedSignIn({ from, onPick }: {
       };
     }, []),
   );
+
+  const any = names.length > 0;
+  useEffect(() => {
+    onNames?.(any);
+    return () => onNames?.(false);
+  }, [any, onNames]);
 
   if (!names.length) return null;
   const pick = async (entryId: string) => {

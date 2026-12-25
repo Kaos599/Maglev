@@ -113,6 +113,8 @@ export default function DownloadScreen() {
   const [asked, setAsked] = useState(0);
   const moreRef = useRef<any>(null);
   const [removeOpen, setRemoveOpen] = useState(false);
+  /** A saved name that can answer the site is on the page. */
+  const [nameOffered, setNameOffered] = useState(false);
   const [limitOpen, setLimitOpen] = useState(false);
   // The Speed row folds open a chart; each telemetry sample appends one bar (the same rule as the torrent page's).
   const [speedOpen, setSpeedOpen] = useState(false);
@@ -568,11 +570,12 @@ export default function DownloadScreen() {
             </Text>
             <View style={styles.whyItem}>
               <Text style={styles.whyTitle}>{problem.title}</Text>
-              <Text style={styles.whyBody}>{problem.body}</Text>
+              {/* It says to sign in elsewhere and bring a new link. A saved name below does it with one tap. */}
+              {waitsForSignIn(d) && nameOffered ? null : <Text style={styles.whyBody}>{problem.body}</Text>}
             </View>
           </View>
           {waitsForSignIn(d) ? (
-            <SavedSignIn from={d.id} onPick={async (entryId) => signInLine(await passwordsApi.passwordSignInDownload(d.id, entryId))} />
+            <SavedSignIn from={d.id} onNames={setNameOffered} onPick={async (entryId) => signInLine(await passwordsApi.passwordSignInDownload(d.id, entryId))} />
           ) : null}
           {openSite ? null : (
             <View style={styles.linkBox}>

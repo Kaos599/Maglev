@@ -227,6 +227,13 @@ function check(name, fn) {
     await settle();
     assert.equal(p.asked.length, 3);
   });
+  await later('the page hears when a saved name is on it, and when none is left', async () => {
+    const said = [];
+    const p = await signIns([NAMES, NOBODY], { onNames: (on) => said.push(on) });
+    assert.equal(said.at(-1), true);
+    await p.hears('passwords', {});
+    assert.deepEqual([p.rows(), said.at(-1)], [[], false]);
+  });
   await later('they come when the page is in front again, from another app or another screen', async () => {
     const p = await signIns([NO_ANSWER, { ok: false, code: 'PW_BUSY' }, NAMES]);
     p.app.go('background');
@@ -443,6 +450,8 @@ function check(name, fn) {
     assert(/if \(!names\.length\) return null;/.test(rows) && /<ListRow[\s\S]{0,200}c\.box\.saved/.test(rows));
     assert(/\{waitsForSignIn\(d\) \?\s+\(?\s*<SavedSignIn/.test(page), 'the page');
     assert(page.indexOf('<SavedSignIn') > page.indexOf('problem.body') && page.indexOf('<SavedSignIn') < page.indexOf('<LinkFields'), 'between why it stopped and the link');
+    // "Sign in in your browser and paste the link again" is not the way on while one tap is.
+    assert(/onNames=\{setNameOffered\}/.test(page) && /\{waitsForSignIn\(d\) && nameOffered \? null : <Text style=\{styles\.whyBody\}>\{problem\.body\}/.test(page), 'the old way on goes while a name is offered');
     assert(/code === 'AUTH_REQUIRED' && res\.httpStatus === 401/.test(add) && /<SavedSignIn/.test(add), 'Add a link');
   });
   check('no reply about a download has a field for a password, and Kotlin wipes its copy whatever happens', () => {
