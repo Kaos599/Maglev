@@ -2910,11 +2910,6 @@ def tour(run, when):
 
 def update_from_old(run):
     """Update from Maglev 1.7: everything a person has stays"""
-    with server_from_outside(run) as outside:
-        update_from_old_at(run, outside)
-
-
-def update_from_old_at(run, outside):
     p = run.phone
     if not p.old_apk:
         raise Failed('this scenario needs --old-apk, the APK of Maglev 1.7 as ' + PKG)
@@ -2926,7 +2921,7 @@ def update_from_old_at(run, outside):
     old = package_facts(p)
     run.note('from %s (%s)' % (old['versionName'], old['versionCode']))
     run.check(old['versionName'].startswith('1.7'), 'the old build is Maglev 1.7', old)
-    had = {'outside': outside}
+    had = {}
     settings_and_first_file(run, had)
     folder_feed_and_browser(run, had)
     unfinished_transfers(run, had)
@@ -3035,8 +3030,9 @@ def unfinished_transfers(run, had):
     p.wait_row(lambda d: d['state'].lower() == 'paused', 30, 'pause of the torrent', id=row['id'])
 
     had['later'] = f = s.add('lane-r-later.bin', 2 * MB)
-    # A list of links leaves those on the own network unticked, so this one comes from outside.
-    p.action('add_links', {'urls': [had['outside'] + s.url(f)[len(s.base):]], 'paused': True})
+    # The button, not "Add paused" in a list of links: only the button gives a row the mark Not started.
+    p.action('add_link', {'url': s.url(f), 'start': False})
+    p.tap('Add to queue')
     p.wait_row(lambda d: d['state'] == 'paused', 40, 'row added with Add to queue', name=f.name)
     # Slow enough to be still under way when the new build is in place.
     had['running'] = f = s.add('lane-r-running.bin', 150 * MB, rate=100 * KB)
