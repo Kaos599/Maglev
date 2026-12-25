@@ -239,11 +239,12 @@ class CosmeticBridge(
             if (script.length <= MAX_SCRIPT_CHARS) out.put("script", script)
             else if (!asker.privatePage) onTruncated?.invoke("script", script.length, MAX_SCRIPT_CHARS)
         }
-        raw.optJSONArray("script_calls")?.takeIf { it.length() in 1..MAX_SCRIPT_CALLS }?.let { calls ->
+        val calls = isolatedCalls(raw.optJSONArray("script_calls"))
+        if (calls.length() > 0) {
             val encoded = calls.toString()
             if (encoded.length <= MAX_SCRIPT_CHARS && out.toString().length + encoded.length + 20 < MAX_REPLY_CHARS) {
                 out.put("script_calls", calls)
-            }
+            } else if (!asker.privatePage) onTruncated?.invoke("script_calls", encoded.length, MAX_SCRIPT_CHARS)
         }
         val s = out.toString()
         // Over the size cap: send nothing rather than half a list that hides the wrong things.
@@ -252,6 +253,16 @@ class CosmeticBridge(
             return EMPTY
         }
         return s
+    }
+
+    /** The calls the isolated world has a copy of. A site's others would only fill the reply and the cap. */
+    private fun isolatedCalls(a: JSONArray?): JSONArray {
+        val out = JSONArray()
+        for (i in 0 until (a?.length() ?: 0)) {
+            val call = a?.optJSONObject(i) ?: continue
+            if (out.length() < MAX_SCRIPT_CALLS && call.optString("name") in ISOLATED_CALLS) out.put(call)
+        }
+        return out
     }
 
     private fun capped(a: JSONArray?, max: Int): JSONArray {
@@ -278,6 +289,8 @@ class CosmeticBridge(
         const val MAX_URL_CHARS = 2048
         const val MAX_SCRIPT_CHARS = 192 * 1024
         const val MAX_SCRIPT_CALLS = 64
+        /** The scriptlets `runIsolatedCalls` in [CosmeticScripts] has a copy of, by their function's name. None needs trust. */
+        private val ISOLATED_CALLS = setOf("removeAttr", "removeClass", "setLocalStorageItem", "setSessionStorageItem")
         /** Engine lookups per host per bucket per window: a cached answer costs nothing. */
         const val MAX_URL_CALLS = 200
         const val MAX_ID_CALLS = 120
@@ -309,9 +322,14 @@ class CosmeticBridge(
 
         /**
          * What the start script gets for [a]. A page can spend the allowance itself and then open an address of its own that
-         * was never looked up: its sockets must still be asked about there.
+         * was never looked up: its sockets must still be asked about there. The page's world has the scriptlets themselves, so
+         * it doesn't get the calls the isolated world runs. Few pages have any, so few answers are read and written again.
          */
-        internal fun startReply(a: UrlAnswer): String = if (a.notYet) CHECKS_ONLY else a.json
+        internal fun startReply(a: UrlAnswer): String = when {
+            a.notYet -> CHECKS_ONLY
+            "\"script_calls\"" !in a.json -> a.json
+            else -> JSONObject(a.json).apply { remove("script_calls") }.toString()
+        }
 
         /**
          * What the isolated world is sent for [a]. Without the scriptlets, which only work in the page's own world. The styles

@@ -431,63 +431,109 @@ object CosmeticScripts {
     }
 
     /**
-     * Safe, CSP-immune isolated-world dispatch for structured `script_calls` (no `eval`).
-     * Only DOM attribute/class removal and plain storage writes/removals run here; page-world
-     * scriptlets continue through [SCRIPTLETS].
+     * What the isolated world runs of `script_calls`, without `eval`, so a page whose Content-Security-Policy forbids the
+     * scriptlets gets these four all the same. Each does what uBO's own does for a list that isn't trusted:
+     *
+     *  - A call doesn't say which list it came from, so a storage item is only ever set to a value uBO lets any list write.
+     *    A free value could sign someone in or change a site's settings.
+     *  - `remove-attr` starts with the page, at `interactive` or at `complete`, and looks again only for `stay` and
+     *    `quitAfter`. `remove-class` watches until the page has loaded, or for good with `stay`. One thing differs: a plain
+     *    `remove-attr` runs a second time when the page is parsed, because the answer comes here at no fixed moment.
+     *  - A storage rule with an option (`reload`) is left to the page's world.
      */
     private const val ISOLATED_SCRIPTLETS = """
   function runIsolatedCalls(calls) {
-    if (!calls || !calls.length) return;
-    var removeTok = String.fromCharCode(36) + 'remove' + String.fromCharCode(36);
-    var domJobs = [];
-    function applyStorage(store, key, val, removeOnly) {
-      if (!store || !key) return;
-      try {
-        if (removeOnly || val === removeTok) { store.removeItem(key); return; }
-        if (val === undefined || val === null) return;
-        if (val === 'emptyArr') store.setItem(key, '[]');
-        else if (val === 'emptyObj') store.setItem(key, '{}');
-        else if (val.charAt(0) !== String.fromCharCode(36)) store.setItem(key, val);
-      } catch (e) {}
+    var REMOVE = String.fromCharCode(36) + 'remove' + String.fromCharCode(36);
+    var SAFE = ['', 'undefined', 'null', '{}', '[]', '""',
+      'accept', 'reject', 'accepted', 'rejected', 'notaccepted', 'allow', 'disallow', 'deny', 'allowed', 'denied',
+      'approved', 'disapproved', 'checked', 'unchecked', 'dismiss', 'dismissed', 'enable', 'disable', 'enabled', 'disabled',
+      'essential', 'nonessential', 'forbidden', 'forever', 'hide', 'hidden', 'necessary', 'required', 'ok', 'on', 'off',
+      'true', 't', 'false', 'f', 'yes', 'y', 'no', 'n', 'all', 'none', 'functional', 'granted', 'done', 'decline',
+      'declined', 'closed', 'next', 'mandatory', 'disagree', 'agree', 'set', 'unset', 'given'];
+    function isSafe(value) {
+      var v = value.toLowerCase();
+      if (v.length > 2 && v.charAt(0) === '"' && v.charAt(v.length - 1) === '"') v = v.slice(1, -1);
+      if (SAFE.indexOf(v) !== -1) return true;
+      var digits = v.charAt(0) === '-' ? v.slice(1) : v;
+      return digits !== '' && !/[^0-9]/.test(digits) && +digits <= 32767;
     }
-    function runDom(job) {
+    function keyTest(key) {
+      var end = key.lastIndexOf('/'), flags = key.slice(end + 1);
+      if (key.charAt(0) !== '/' || end < 2 || /[^gimsu]/.test(flags)) return function (k) { return k === key; };
+      // Without g: it makes a test start where the last one stopped, and skip keys.
+      var re = new RegExp(key.slice(1, end), flags.replace('g', ''));
+      return function (k) { return re.test(k); };
+    }
+    function setItem(which, key, value) {
+      // Reading the store throws in a frame that may have none, and so does a broken pattern: nothing is changed then.
       try {
-        var nodes = document.querySelectorAll(job.sel);
-        for (var i = 0; i < nodes.length; i++) {
-          var el = nodes[i];
-          if (el.nodeType !== 1) continue;
-          for (var j = 0; j < job.tokens.length; j++) {
-            if (job.kind === 'attr') el.removeAttribute(job.tokens[j]);
-            else el.classList.remove(job.tokens[j]);
-          }
+        var store = window[which];
+        if (value === REMOVE) {
+          var matches = keyTest(key), gone = [];
+          for (var i = 0; i < store.length; i++) if (matches(store.key(i))) gone.push(store.key(i));
+          for (var j = 0; j < gone.length; j++) store.removeItem(gone[j]);
+          return;
         }
+        if (value === 'emptyArr') value = '[]';
+        else if (value === 'emptyObj') value = '{}';
+        if (isSafe(value) && store.getItem(key) !== value) store.setItem(key, value);
       } catch (e) {}
     }
-    for (var i = 0; i < calls.length; i++) {
-      var c = calls[i];
-      if (!c || typeof c.name !== 'string') continue;
-      var a = c.args || [];
-      if (c.name === 'removeAttr' && a[0]) {
-        var attrs = String(a[0]).split(/\s*\|\s*/).filter(Boolean);
-        if (attrs.length) domJobs.push({ kind: 'attr', tokens: attrs, sel: a[1] ? String(a[1]) : attrs.map(function (t) { return '[' + t + ']'; }).join(',') });
-      } else if (c.name === 'removeClass' && a[0]) {
-        var classes = String(a[0]).split(/\s*\|\s*/).filter(Boolean);
-        if (classes.length) domJobs.push({ kind: 'class', tokens: classes, sel: a[1] ? String(a[1]) : classes.map(function (t) { return '.' + t; }).join(',') });
-      } else if (c.name === 'setLocalStorageItem' && a[0]) {
-        applyStorage(window.localStorage, String(a[0]), a[1] !== undefined ? String(a[1]) : undefined, false);
-      } else if (c.name === 'removeLocalStorageItem' && a[0]) {
-        applyStorage(window.localStorage, String(a[0]), undefined, true);
-      } else if (c.name === 'setSessionStorageItem' && a[0]) {
-        applyStorage(window.sessionStorage, String(a[0]), a[1] !== undefined ? String(a[1]) : undefined, false);
-      } else if (c.name === 'removeSessionStorageItem' && a[0]) {
-        applyStorage(window.sessionStorage, String(a[0]), undefined, true);
+    function clean(job) {
+      var nodes = [];
+      try { nodes = document.querySelectorAll(job.sel); } catch (e) {}
+      for (var i = 0; i < nodes.length; i++) {
+        // One try for each: a form with a field called removeAttribute hides its own method.
+        try {
+          for (var j = 0; j < job.tokens.length; j++) {
+            if (job.attr) nodes[i].removeAttribute(job.tokens[j]);
+            else nodes[i].classList.remove(job.tokens[j]);
+          }
+        } catch (e) {}
       }
     }
-    if (domJobs.length) {
-      var runAll = function () { for (var k = 0; k < domJobs.length; k++) runDom(domJobs[k]); };
-      runAll();
-      if (document.readyState === 'loading' && document.addEventListener) {
-        document.addEventListener('DOMContentLoaded', runAll, { once: true });
+    var STAGES = { loading: 1, interactive: 2, complete: 3 };
+    function at(stage, run) {
+      if (STAGES[document.readyState] >= STAGES[stage]) { run(); return; }
+      var onChange = function () {
+        if (STAGES[document.readyState] < STAGES[stage]) return;
+        document.removeEventListener('readystatechange', onChange, true);
+        run();
+      };
+      document.addEventListener('readystatechange', onChange, true);
+    }
+    function start(job) {
+      clean(job);
+      if (job.attr && !job.stay && !job.quit) { at('interactive', function () { clean(job); }); return; }
+      var timer = 0;
+      var watch = new MutationObserver(function () {
+        if (!timer) timer = setTimeout(function () { timer = 0; clean(job); }, 50);
+      });
+      watch.observe(document, { childList: true, subtree: true, attributes: true, attributeFilter: job.attr ? job.tokens : ['class'] });
+      if (job.quit) setTimeout(function () { watch.disconnect(); }, job.quit * 1000);
+      else if (!job.stay) at('complete', function () { clean(job); watch.disconnect(); });
+    }
+    function addJob(attr, a) {
+      var tokens = a[0].split(/\s*\|\s*/).filter(Boolean), sel = a[1] || '', when = a[2] || '';
+      if (!tokens.length) return;
+      var quit = a.indexOf('quitAfter', 3);
+      var job = {
+        attr: attr, tokens: tokens, stay: /\bstay\b/.test(when), quit: quit > 0 ? +a[quit + 1] || 0 : 0,
+        sel: tokens.map(function (t) {
+          var part = attr ? '[' + CSS.escape(t) + ']' : '.' + CSS.escape(t);
+          return attr && sel.indexOf(part) !== -1 ? sel : sel + part;
+        }).join(',')
+      };
+      at(/\b(complete|idle)\b/.test(when) ? 'complete' : /\b(interactive|end)\b/.test(when) ? 'interactive' : 'loading', function () { start(job); });
+    }
+    for (var i = 0; i < calls.length; i++) {
+      var a = (calls[i].args || []).map(String);
+      if (!a[0]) continue;
+      switch (calls[i].name) {
+        case 'removeAttr': addJob(true, a); break;
+        case 'removeClass': addJob(false, a); break;
+        case 'setLocalStorageItem': if (a.length < 3) setItem('localStorage', a[0], a[1] || ''); break;
+        case 'setSessionStorageItem': if (a.length < 3) setItem('sessionStorage', a[0], a[1] || ''); break;
       }
     }
   }
@@ -514,7 +560,6 @@ object CosmeticScripts {
       if (m.t === 'init' && !started) {
         if (m.again && waits.length) { setTimeout(init, waits.shift()); return; }
         started = true;
-        if (m.script_calls && m.script_calls.length) runIsolatedCalls(m.script_calls);
         if (m.css && m.css.length) addSheet(rulesOf(m.css));
         if ((m.procedural && m.procedural.length) || m.generichide === false) {
           Hider({
@@ -526,6 +571,8 @@ object CosmeticScripts {
             }
           }, m);
         }
+        // Last, and on its own: whatever a page does to these, its ads are hidden.
+        if (m.script_calls) { try { runIsolatedCalls(m.script_calls); } catch (e) {} }
       } else if (m.t === 'ids' && waiting[m.n]) {
         var cb = waiting[m.n]; delete waiting[m.n]; cb(m.selectors || []);
       }
