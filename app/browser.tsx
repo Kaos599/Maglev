@@ -689,7 +689,13 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
   const pendingTorrent = useRef<AbortController | null>(null);
   const openTarget = useCallback(
     (raw: Omit<DownloadTarget, 'isPrivate'> & { isPrivate?: boolean }) => {
-      const t: DownloadTarget = { ...raw, isPrivate: raw.isPrivate === true || tabIsPrivate(activeIdRef.current), session: raw.session ?? getTabData(activeIdRef.current).page?.session };
+      // A file can come from a tab that is not on screen any more: only one that doesn't say so is asked about the tab on screen.
+      const known = raw.isPrivate !== undefined;
+      const t: DownloadTarget = {
+        ...raw,
+        isPrivate: known ? raw.isPrivate === true : tabIsPrivate(activeIdRef.current),
+        session: known ? raw.session : getTabData(activeIdRef.current).page?.session,
+      };
       // A newer link replaces an older torrent read still loading, whatever kind it is: otherwise the old read could finish
       // later and open Add torrent over (or in place of) this link's save sheet.
       pendingTorrent.current?.abort();

@@ -362,7 +362,7 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
       /private fun fromPrivate\(\): Boolean = privateMode \|\| privateDocument/.test(kt) &&
       (kt.match(/"private" to fromPrivate\(\)/g) || []).length === 4);
     check('the browser hands the mark on to every kind of save',
-      /const openTarget = useCallback\(\s*\(raw: [\s\S]{0,300}isPrivate: raw\.isPrivate === true \|\| tabIsPrivate\(activeIdRef\.current\)/.test(br) &&
+      /const openTarget = useCallback\(\s*\(raw: [\s\S]{0,500}isPrivate: known \? raw\.isPrivate === true : tabIsPrivate\(activeIdRef\.current\)/.test(br) &&
       (br.match(/isPrivate: tabIsPrivate\(id, e\.private\)/g) || []).length === 2 && /isPrivate: item\.private,/.test(br) && /isPrivate: t\.isPrivate/.test(br));
     check('size checks, the batch sheet, the stream sheet and the connection test pass it on',
       ['components/browser/useFoundSize.ts', 'components/browser/BatchSheet.tsx', 'components/browser/ConnectionTestPanel.tsx'].every((f) => /isPrivate: item\.private === true/.test(read(f))) &&
