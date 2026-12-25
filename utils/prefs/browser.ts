@@ -55,6 +55,11 @@ export interface BrowserPrefs {
    * the button: Files stays in the page menu. UI only; read by app/browser.tsx.
    */
   showFilesButton: boolean;
+  /**
+   * With the Files button off, say in a short note how many files a page has. On by default; a missing or non-boolean value
+   * reads as on. UI only; read by app/browser.tsx.
+   */
+  sayFilesFound: boolean;
   /** Where the Files button was last dropped: a side and a height (utils/browser/filesButton.ts). UI only. */
   filesButtonSpot: FilesButtonSpot;
   /** A preset id, or `custom:<id>` of an entry in customEngines. Anything unknown reads as DuckDuckGo. */
@@ -196,6 +201,7 @@ export function defaultBrowserPrefs(): BrowserPrefs {
     filesSort: 'largest',
     nameFilesAfterPage: true,
     showFilesButton: true,
+    sayFilesFound: true,
     filesButtonSpot: { ...DEFAULT_FILES_BUTTON_SPOT },
     searchEngine: 'duckduckgo',
     customEngines: [],
@@ -293,6 +299,7 @@ export function normalizeBrowserPrefs(raw: unknown): BrowserPrefs {
     filesSort: o.filesSort === 'newest' || o.filesSort === 'name' ? o.filesSort : 'largest',
     nameFilesAfterPage: o.nameFilesAfterPage !== false,
     showFilesButton: o.showFilesButton !== false,
+    sayFilesFound: o.sayFilesFound !== false,
     filesButtonSpot: normalizeFilesButtonSpot(o.filesButtonSpot),
     // A selection that names a removed or broken custom engine falls back to DuckDuckGo.
     searchEngine: isKnownEngine(o.searchEngine, customEngines) ? o.searchEngine : d.searchEngine,

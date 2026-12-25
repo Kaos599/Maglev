@@ -150,6 +150,8 @@ export const browserSettingsCopy = {
     hideSmallSubtitle: 'Video and audio under 1 MB, images under 50 KB.',
     namePage: 'Name found files after the page',
     namePageSubtitle: "When a file's own name means nothing.",
+    sayFound: 'Say when files are found',
+    sayFoundSubtitle: 'A short note over the page, only while the Files button is off.',
     filesButton: 'Show Files button',
     filesButtonPlace: 'Files button place',
     filesButtonPlaceCaption: 'Also moves the downloading chip, even with the button off.',
