@@ -29,6 +29,8 @@ enum Asks {
     Nobody,
     /// 403, without asking for anything.
     Closed,
+    /// 401 that asks for no name and password: the token in the link is no good.
+    Token,
     /// 401 for "Media" from a check that a person is there.
     Check,
     /// The same from a check that only its page names.
@@ -89,6 +91,7 @@ async fn changing_site(wait: Duration) -> (u16, Seen, Arc<Mutex<Asks>>) {
                     Asks::Area(area) => Some(format!("401 Unauthorized\r\nWWW-Authenticate: Basic realm=\"{area}\"")),
                     Asks::BusyAfter if auth.is_none() => Some("401 Unauthorized\r\nWWW-Authenticate: Basic realm=\"Media\"".to_string()),
                     Asks::Closed => Some("403 Forbidden".to_string()),
+                    Asks::Token => Some("401 Unauthorized\r\nWWW-Authenticate: Bearer".to_string()),
                     Asks::Check => Some("401 Unauthorized\r\nWWW-Authenticate: Basic realm=\"Media\"\r\ncf-mitigated: challenge".to_string()),
                     Asks::MarkedCheck => Some("401 Unauthorized\r\nWWW-Authenticate: Basic realm=\"Media\"\r\nContent-Type: text/html".to_string()),
                     Asks::ClosedCheck => Some("403 Forbidden\r\ncf-mitigated: challenge".to_string()),
@@ -928,6 +931,33 @@ async fn a_busy_answer_during_a_sign_in_is_left_alone_for_its_time() {
         d.update(&id, |_, l| l.session.done());
         answer(&d, &id, port, PASSWORD).await.unwrap();
         wait_for(&d, &id, State::Finished).await;
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_link_that_a_site_refuses_without_a_prompt_changes_nothing() {
+    // It waits after such a 401 itself, after a sign-in with a prompt, and after a check that no session can go with.
+    for (tag, first, code) in [("token-same", Asks::Token, "AUTH_REQUIRED"), ("token-prompt", Asks::Area("Media"), "AUTH_REQUIRED"), ("token-check", Asks::ClosedCheck, "SITE_CHECK")] {
+        let dir = tmpdir(tag);
+        let (port, seen, asks) = changing_site(Duration::ZERO).await;
+        *asks.lock() = first;
+        let link = |token: &str| format!("http://127.0.0.1:{port}/a.bin?token={token}");
+        let d = opened(&dir);
+        let id = d.add(&link("One"), r#"{"segments":1,"private_tab":true}"#).unwrap().id;
+        wait_for(&d, &id, State::NeedsLink).await;
+        let before = (shown(&d, &id), link_of(&d, &id));
+        assert_eq!((before.0 .0.clone(), before.1.clone()), (json!(code), (link("One"), false)), "{tag}");
+        *asks.lock() = Asks::Token;
+        for token in ["Zero", "One"] {
+            give(&d, &id, &link(token), tag).await;
+            assert_eq!((shown(&d, &id), link_of(&d, &id)), before, "{tag} {token}");
+        }
+        // The site asks for a name and password now, so it is a sign-in, and the fresh link is taken.
+        *asks.lock() = Asks::Area("Media");
+        let _ = d.refresh_url(&id, &link("Two"), "{}").await;
+        assert_eq!((shown(&d, &id), link_of(&d, &id)), ((json!("AUTH_REQUIRED"), json!(401), (Value::Null, true)), (link("Two"), false)), "{tag}");
+        assert_eq!(sent(&seen), 0, "{tag}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
