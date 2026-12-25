@@ -1084,7 +1084,7 @@ Feeds adds in one tap and uses a short notice instead of a screen. Search never 
 | `HTTP_STATUS` (final 4xx) | the server's message | Remove |
 | `HTTP_STATUS` (other), `NETWORK` | the server's message | Retry |
 | `PERMISSION` | Maglev can't write to that folder. | Pick folder again, Retry |
-| `STORAGE_UNAVAILABLE` | Folder not available (the card line; the sheet and screen readers get "The folder isn't available. Is the SD card in?") | Pick folder again |
+| `STORAGE_UNAVAILABLE` | Couldn't save the file (the card line; the sheet and screen readers get "Maglev couldn't save to this folder. Try again. If it's on an SD card, check that the card is in."). A row paused with `pausedBy: storage_unavailable` says "Folder not available" and offers only Pick folder again | Retry, Pick folder again |
 | `FILE_TOO_LARGE` | This file is bigger than the card's format allows (4 GB). Use phone storage. | Pick folder again, Remove (a download keeps its folder, so it is added again after a folder on the phone is picked) |
 | `LOCAL_REDIRECT` | A redirect tried to send Maglev to a device on your network, so it stopped. | Remove |
 | `LAN_ADDRESS` | This address points to a device on your network. | Allow this device, Remove |

@@ -632,7 +632,7 @@ fn error_message(e: DlError, status: Option<u16>) -> String {
         DlError::Permission => "Maglev can't write to that folder.".to_string(),
         DlError::LocalRedirect => LOCAL_REDIRECT_COPY.to_string(),
         DlError::LanAddress => LAN_ADDRESS_COPY.to_string(),
-        DlError::StorageUnavailable => "The folder isn't available. Is the SD card in?".to_string(),
+        DlError::StorageUnavailable => "Maglev couldn't save to this folder. Try again. If it's on an SD card, check that the card is in.".to_string(),
         DlError::FileTooLarge => {
             "This file is bigger than the card's format allows (4 GB). Use phone storage.".to_string()
         }

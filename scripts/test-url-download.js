@@ -100,7 +100,12 @@ async function main() {
   check('unknown code is a generic retry', kinds(err('WHATEVER')) === 'retry' && copy.downloadStatus(d({ state: 'error', error: null })).lead === 'Something went wrong');
   check('offline pause', copy.downloadStatus(d({ state: 'paused', pausedBy: 'offline' })).lead === 'No internet connection' && copy.downloadAction(d({ state: 'paused', pausedBy: 'offline' })) === null);
   check('folder gone pause offers Pick folder again', copy.downloadStatus(d({ state: 'paused', pausedBy: 'storage_unavailable' })).lead === 'Folder not available' && copy.downloadStatus(d({ state: 'paused', pausedBy: 'storage_unavailable' })).tone === 'danger' && /SD card/.test(copy.downloadStatus(d({ state: 'paused', pausedBy: 'storage_unavailable' })).text) && kinds(d({ state: 'paused', pausedBy: 'storage_unavailable' })) === 'pickFolder');
-  check('folder gone error', copy.downloadStatus(err('STORAGE_UNAVAILABLE')).lead === 'Folder not available' && /SD card/.test(copy.downloadStatus(err('STORAGE_UNAVAILABLE')).text) && kinds(err('STORAGE_UNAVAILABLE')) === 'pickFolder');
+  // The same code for a folder that is gone and for storage that failed while it is there, the phone's own too: Retry goes
+  // on from the last saved position, and the words fit both.
+  const failedWrite = err('STORAGE_UNAVAILABLE');
+  check('storage error offers Retry, then Pick folder again', kinds(failedWrite) === 'retry,pickFolder', kinds(failedWrite));
+  check('storage error does not blame a missing card', copy.downloadStatus(failedWrite).lead === "Couldn't save the file" && /^Maglev couldn't save to this folder\. Try again\. If it's on an SD card, check /.test(copy.downloadCaption(failedWrite)) && copy.downloadStatus(failedWrite).text.includes(copy.downloadCaption(failedWrite)), copy.downloadCaption(failedWrite));
+  check('the engine says the same words for it', require('fs').readFileSync(require('path').join(__dirname, '..', 'native/maglev-core/src/http_dl/driver.rs'), 'utf8').includes(`DlError::StorageUnavailable => "${copy.downloadCaption(failedWrite)}"`));
   // A finished file whose move to the SD card failed says why when the card is the reason.
   const moved = (extra) => d({ state: 'finished', copyFailed: true, ...extra });
   check('a lost one-off grant tells the person to pick the same folder without changing Settings',

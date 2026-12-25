@@ -217,7 +217,7 @@ fn storage_faults_do_not_become_network_errors() {
 fn new_error_copy_is_plain_english() {
     assert_eq!(
         error_message(DlError::StorageUnavailable, None),
-        "The folder isn't available. Is the SD card in?"
+        "Maglev couldn't save to this folder. Try again. If it's on an SD card, check that the card is in."
     );
     assert_eq!(
         error_message(DlError::FileTooLarge, None),

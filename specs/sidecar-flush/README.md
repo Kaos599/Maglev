@@ -33,7 +33,7 @@ stateDiagram-v2
   Staged --> Idle: you paused, gave a new link, removed it or shut down: the temp file is deleted
   Staged --> Left: Android closes Maglev, or the power goes
   Left --> [*]: the next start deletes it once it is 5 minutes old
-  Failed --> Idle: you tap Try again, a full disk has room again, or the network changed before the transfer stopped
+  Failed --> Idle: you tap Retry, a full disk has room again, or the network changed before the transfer stopped
 ```
 
 The end of a download.
