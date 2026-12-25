@@ -1,5 +1,5 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
-import { Animated, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { Animated, StyleSheet, Text, View, useWindowDimensions, type GestureResponderEvent } from 'react-native';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, motion, radius, spacing, type, touch } from '../../constants/theme';
 import { PixelIcon, PixelIconName } from '../PixelIcon';
@@ -34,6 +34,8 @@ export interface ButtonProps {
   /** Tighter side padding, for a half-width button in a `ButtonPair`. The label stays on one line, and `onLabelWrap` fires if it still needs two. */
   compact?: boolean;
   onLabelWrap?: () => void;
+  /** Set by `ButtonPair`: 48 dp tall, side by side or stacked, since the last row is what a thumb aims at. */
+  inPair?: boolean;
   accessibilityLabel?: string;
   /** False for a button that is only the picture of a control around it, so neither a keyboard nor a screen reader stops at it. */
   focusable?: boolean;
@@ -77,7 +79,7 @@ export function LoadingDots({ color }: { color: string }) {
 
 export function Button({
   label,
-  onPress,
+  onPress: act,
   variant = 'primary',
   size = 'md',
   icon,
@@ -89,6 +91,7 @@ export function Button({
   stacked = false,
   compact = false,
   onLabelWrap,
+  inPair = false,
   accessibilityLabel,
   focusable,
   testID,
@@ -98,7 +101,6 @@ export function Button({
   const { fontScale } = useWindowDimensions();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const inactive = disabled || held || loading;
-  useDebugButton(label, inactive ? undefined : onPress);
   const reader = useScreenReader();
   const shownAt = useRef(0);
   const early = useRef(false);
@@ -106,6 +108,12 @@ export function Button({
     shownAt.current = performance.now();
   }, [guardKey]);
   const guarded = guardKey !== undefined && !reader;
+  const onPress = guarded
+    ? (e?: GestureResponderEvent) => {
+        if (!early.current || !fromTouch(e)) act?.();
+      }
+    : act;
+  useDebugButton(label, inactive ? undefined : onPress);
 
   const fg =
     variant === 'primary' || variant === 'dangerFilled'
@@ -118,9 +126,9 @@ export function Button({
 
   return (
     <PressableScale
-      onPressIn={guarded ? () => { early.current = tooSoon(shownAt.current, performance.now()); } : undefined}
-      onPress={inactive ? undefined : guarded ? (e) => { if (!early.current || !fromTouch(e)) onPress?.(); } : onPress}
+      onPress={inactive ? undefined : onPress}
       disabled={inactive}
+      onPressIn={guarded ? () => { early.current = tooSoon(shownAt.current, performance.now()); } : undefined}
       focusable={focusable}
       accessible={focusable}
       testID={testID}
@@ -130,7 +138,7 @@ export function Button({
       accessibilityState={{ disabled: inactive, busy: loading }}
       style={(pressed) => [
         styles.base,
-        size === 'lg' ? styles.lg : styles.md,
+        size === 'lg' ? styles.lg : inPair ? styles.pair : styles.md,
         fullWidth && styles.full,
         stacked && styles.stacked,
         compact && styles.compact,
@@ -165,6 +173,7 @@ const makeStyles = (c: ThemeColors) =>
       paddingVertical: spacing.xs,
     },
     md: { minHeight: touch.min },
+    pair: { minHeight: 48 },
     lg: { minHeight: 52 },
     full: { alignSelf: 'stretch' },
     compact: { paddingHorizontal: spacing.md },
