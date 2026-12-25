@@ -144,6 +144,26 @@ class SavePageTest {
         assertFalse(save.open)
     }
 
+    @Test fun everyEndGivesThePageItsLookBackOnce() {
+        val ends = listOf<(PageSave, Activity) -> Unit>(
+            { save, _ -> save.ended() },
+            { save, screen -> SavePageWatch(screen, save).onActivityResumed(screen) },
+            { save, screen -> SavePageWatch(screen, save).onActivityDestroyed(screen) },
+        )
+        for (end in ends) {
+            var open: Boolean? = null
+            var told = 0
+            lateinit var save: PageSave
+            save = PageSave { told++; open = save.open }
+            save.pageGone()
+            assertEquals("a page that moves on is still under its print screen", 0, told)
+            end(save, Activity())
+            assertEquals("the save is over by the time the page is told", false, open)
+            save.ended()
+            assertEquals("a late word says nothing new", 1, told)
+        }
+    }
+
     @Test fun aLateWordEndsOnlyItsOwnSave() {
         val first = PageSave()
         first.ended()

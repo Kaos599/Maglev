@@ -1015,7 +1015,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
 
     fun setDarkPages(value: Boolean) {
         darkPages = value
-        if (!destroyed) applyDarkPages(webView)
+        if (!destroyed) applyLook(webView)
     }
 
     private fun supportsDarkPages(): Boolean = try {
@@ -1024,11 +1024,27 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         false
     }
 
-    // https://developer.android.com/reference/androidx/webkit/WebSettingsCompat#setAlgorithmicDarkeningAllowed(android.webkit.WebSettings,boolean)
-    private fun applyDarkPages(w: WebView) {
+    /**
+     * What is behind the page, and whether a light page is darkened. Black hides the white flash before a page paints, but
+     * this colour shows through every page without a background of its own, and the text of such a page is black unless
+     * WebView darkens the page. So it is black only where that happens: with Dark pages on, and from Android 10 on. Before
+     * that WebView goes by the light or dark mode of the app's own AppCompat theme, which follows the phone, not Maglev.
+     * https://chromium.googlesource.com/chromium/src/+/refs/tags/133.0.6943.137/android_webview/java/src/org/chromium/android_webview/DarkModeHelper.java
+     *
+     * A page on its way to paper is always light. WebView prints this colour under the page unless it is white, while
+     * print gives the page its light style with dark text, so black made the PDF unreadable. Before version 108 it also
+     * printed the page darkened.
+     * https://chromium.googlesource.com/chromium/src/+/refs/tags/133.0.6943.137/third_party/blink/renderer/core/paint/view_painter.cc
+     * https://chromium.googlesource.com/chromium/src/+/refs/tags/133.0.6943.137/third_party/blink/renderer/core/css/style_engine.cc
+     * https://developer.android.com/reference/androidx/webkit/WebSettingsCompat#setAlgorithmicDarkeningAllowed(android.webkit.WebSettings,boolean)
+     */
+    private fun applyLook(w: WebView) {
+        val paper = saving?.open == true
+        val darkens = appDark && darkPages && !paper && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && supportsDarkPages()
+        w.setBackgroundColor(if (darkens) Color.BLACK else Color.WHITE)
         try {
             if (WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING)) {
-                WebSettingsCompat.setAlgorithmicDarkeningAllowed(w.settings, darkPages)
+                WebSettingsCompat.setAlgorithmicDarkeningAllowed(w.settings, darkPages && !paper)
             }
         } catch (_: Throwable) {
             // An old WebView: pages stay as they are.
@@ -1084,11 +1100,14 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         if (!activity.packageManager.hasSystemFeature(PackageManager.FEATURE_PRINTING)) return SavePage.NO_PRINT
         // PrintManager opens its screen only from an activity: https://developer.android.com/reference/android/print/PrintManager
         val prints = activity.getSystemService(Context.PRINT_SERVICE) as? PrintManager ?: return SavePage.NO_PRINT
-        val save = PageSave()
+        val save = PageSave { if (!destroyed) applyLook(webView) }
         val watch = SavePageWatch(activity, save)
         saving = save
         return try {
             watch.start()
+            // Android asks for the PDF only once its print screen has started, and WebView hands the page both in the order
+            // they were sent, so the page is light by then.
+            applyLook(webView)
             val name = SavePage.fileName(if (titleStale) null else webView.title, webView.url)
             val adapter = SavePageAdapter(webView.createPrintDocumentAdapter(name), save)
             val job = prints.print(SavePage.jobName(name, fromPrivate()), adapter, PrintAttributes.Builder().build())
@@ -1795,10 +1814,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     private fun configureWebView(w: WebView) {
         // Before anything else touches the WebView: setProfile throws after a navigation or evaluateJavascript.
         if (privateMode) applyPrivate(w)
-        // Dark hides the white flash before a page paints. Plain text and JSON pages draw no background of their own, so
-        // this colour shows through them: it must match the theme the text colour comes from. Old WebViews (Android 8 and 9)
-        // show it through every page without a background, so they get white.
-        w.setBackgroundColor(if (appDark && supportsDarkPages()) Color.BLACK else Color.WHITE)
+        applyLook(w)
         val s = w.settings
         s.javaScriptEnabled = true
         s.domStorageEnabled = true
@@ -1814,7 +1830,6 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         s.displayZoomControls = false
         s.textZoom = textZoom
         s.cacheMode = if (privateMode) WebSettings.LOAD_NO_CACHE else WebSettings.LOAD_DEFAULT
-        applyDarkPages(w)
         w.setFindListener { ordinal, total, done ->
             if (!destroyed) onFindResult(mapOf("active" to ordinal, "total" to total, "done" to done))
         }

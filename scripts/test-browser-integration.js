@@ -51,7 +51,7 @@ check('TS: the screen passes pullToRefresh and theme colours', /pullToRefresh\s+
 check('gradle: swiperefreshlayout dependency', /androidx\.swiperefreshlayout:swiperefreshlayout:1\.1\.0/.test(gradle));
 
 // ---- dark pages ----
-check('Kotlin: algorithmic darkening only when the feature is supported', /WebViewFeature\.isFeatureSupported\(WebViewFeature\.ALGORITHMIC_DARKENING\)[\s\S]{0,120}WebSettingsCompat\.setAlgorithmicDarkeningAllowed\(w\.settings, darkPages\)/.test(kt) && /Prop\("darkPages"/.test(mod));
+check('Kotlin: algorithmic darkening only when the feature is supported', /WebViewFeature\.isFeatureSupported\(WebViewFeature\.ALGORITHMIC_DARKENING\)[\s\S]{0,120}WebSettingsCompat\.setAlgorithmicDarkeningAllowed\(w\.settings, darkPages && !paper\)/.test(kt) && /Prop\("darkPages"/.test(mod));
 check('gradle: androidx.webkit dependency', /androidx\.webkit:webkit:/.test(gradle));
 check('pref: darkPages defaults on and only false turns it off', /darkPages: boolean;/.test(prefs) && /darkPages: true,/.test(prefs) && /darkPages: o\.darkPages !== false,/.test(prefs));
 check('screen: darkPages is the pref and the app being dark', /darkPages=\{prefs\.darkPages && dark\}/.test(scr) && /const \{ colors, dark \} = useTheme\(\)/.test(scr));

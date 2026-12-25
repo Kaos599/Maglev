@@ -81,6 +81,7 @@ stateDiagram-v2
 ## What the model leaves out
 
 - What the page shows. A page can change itself, or its address with history.pushState, while the print screen is open; Android saves what it shows when it asks.
+- The look of the page. It is light, with white behind it, exactly while Maglev's note is set (`MaglevBrowserView.applyLook`), so it needs no state of its own.
 - Where the file goes and what Android does with it. Maglev never gets the file.
 - A phone with no print screen. Nothing starts there, so no state changes.
 - A print screen that Android agrees to open and then never starts. Android pauses Maglev's screen first, so coming back still ends the save.
