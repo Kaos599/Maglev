@@ -13,7 +13,7 @@ import { PixelIcon, PixelIconName } from '../PixelIcon';
 import { Button, Chip, EmptyBlock, PressableScale, Sheet } from '../ui';
 import { useMotion } from '../ui/useMotion';
 import { useFoundSize, useKnownFiles } from './useFoundSize';
-import { isMeaninglessFileName, preferredFoundFileName, stripSiteSuffix, usablePageTitle, usablePlayerTitle } from './defaultName';
+import { isMeaninglessFileName, preferredFoundFileName, stripSiteSuffix, usablePageTitle } from './defaultName';
 import { BATCH_CAP, allSelected, canSelect, selectAllIds, toggleSelected } from './foundBatch';
 import { FILTER_LABEL, chosenFilter, countByKind, defaultFilter, effectiveFilter, foundDetail, foundSizeLabel, isInstaller, pageKeyOf, sortFound, sourceLabel, splitSmall, streamHostLabel, visibleFilters, type FoundFilter } from './foundFilter';
 import { matchTransfers } from './foundTransfers';
@@ -153,7 +153,7 @@ function Row({
       : '';
   // Cleaned the way the download is saved, so the row shows the name the file will get.
   const shownName = item.stream
-    ? stripSiteSuffix(usablePlayerTitle(item.playerTitle) || item.name, item.pageUrl)
+    ? item.name
     : titled && titled !== item.name
       ? sanitizeFileName(titled)
       : titleOnly

@@ -122,7 +122,7 @@ async function main() {
       check('a playlist response turns an earlier file row into a named stream', up.length === 1 && up[0].kind === 'video' && up[0].stream === 'hls' && up[0].name === 'Dandadan Episode 1 - AnimeX');
       check('a later file hit never turns a stream back into a file', f.mergeFound(up, [link])[0].stream === 'hls');
     }
-    check('the found name feeds the stream sheet default', d.preferredStreamName({ itemName: merged[0].name, itemPageUrl: merged[0].pageUrl }) === 'Dandadan Episode 1');
+    check('the found name feeds the stream sheet default', d.preferredStreamName({ itemPageTitle: merged[0].pageTitle, itemName: merged[0].name, itemPageUrl: merged[0].pageUrl }) === 'Dandadan Episode 1');
   }
   {
     const scanKt = pageScanSource();
@@ -1597,23 +1597,30 @@ async function main() {
     check('a title that is only the site name stays', d.stripSiteSuffix('YouTube', 'https://www.youtube.com/watch?v=x') === 'YouTube');
     check('a short-link host does not match the site name, so the tail stays', d.stripSiteSuffix('Clip - YouTube', 'https://youtu.be/abc') === 'Clip - YouTube');
     check('a tail that is not the site stays', d.stripSiteSuffix('Show - Season 2', 'https://www.youtube.com/watch?v=x') === 'Show - Season 2');
+    for (const [title, page, want] of [
+      ['Queen - Live', 'https://live.example.com/w', 'Queen - Live'], ['Camp - Media', 'https://media.ccc.de/v/1', 'Camp - Media'],
+      ['Camp - CCC', 'https://media.ccc.de/v/1', 'Camp'], ['News - BBC', 'https://www.bbc.co.uk/x', 'News'], ['Fish & Co - Co', 'https://www.bbc.co.uk/x', 'Fish & Co - Co'],
+      ['Harbour - Films - Films', 'https://films.test/w/1', 'Harbour - Films'], ['Clip - 10', 'https://10.0.0.4/x', 'Clip - 10'],
+    ]) check('only the name of the site itself is cut: ' + title, d.stripSiteSuffix(title, page) === want, d.stripSiteSuffix(title, page));
   }
 
   console.log('stream rows');
   {
-    const { visibleFound } = await import('../components/browser/foundDismiss.ts');
     const { sanitizeFileName } = await import('../modules/maglev-engine/src/downloadLink.ts');
     const list = (id, url, over = {}) => mk(id, {
       url, stream: 'hls', ext: 'm3u8', mime: null, name: decodeURIComponent(url.split(/[?#]/)[0].split('/').pop()),
       pageUrl: 'https://films.test/w/1', pageTitle: 'Harbour at dawn - Films', ...over,
     });
-    // The row cuts the site off a title once more (FoundTray), so the saved name must not carry it either.
-    const rowName = (i) => d.stripSiteSuffix(d.usablePlayerTitle(i.playerTitle) || i.name, i.pageUrl);
+    check('the row shows the saved name as it is', /const shownName = item\.stream\s*\? item\.name\s*:/.test(read('components/browser/FoundTray.tsx')));
+    const rowName = (i) => i.name;
     const savedName = (i) => sanitizeFileName(d.preferredStreamName({ playerTitle: i.playerTitle, itemPageTitle: i.pageTitle, itemPageUrl: i.pageUrl, itemName: i.name }));
     const cases = [
       ['the page title names it', list('m', 'https://cdn.test/v/master.m3u8'), 'Harbour at dawn'],
       ['a DASH manifest too', list('d', 'https://cdn.test/v/manifest.mpd', { stream: 'dash', ext: 'mpd' }), 'Harbour at dawn'],
       ['the player title wins', list('p', 'https://cdn.test/v/index.m3u8', { playerTitle: 'Episode 2: The pier' }), 'Episode 2_ The pier'],
+      ['a title that ends in the site name by itself', list('t', 'https://cdn.test/v/master.m3u8', { pageTitle: 'Harbour - Films - Films' }), 'Harbour - Films'],
+      ['the same in the player title', list('u', 'https://cdn.test/v/master.m3u8', { playerTitle: 'Harbour | Films | Films' }), 'Harbour - Films'],
+      ['its own name ends in the site name', list('o', 'https://cdn.test/v/Pier%20-%20Films.m3u8', { pageTitle: '' }), 'Pier - Films'],
       ['no page title keeps its own name', list('n', 'https://cdn.test/v/lecture-4.m3u8', { pageTitle: '' }), 'lecture-4'],
       ['an address for a title is not one', list('a', 'https://cdn.test/v/talk.m3u8', { pageTitle: 'https://films.test/w/1' }), 'talk'],
       ['a character a file cannot carry', list('c', 'https://cdn.test/v/master.m3u8', { pageTitle: 'Who? What: 1/2' }), 'Who_ What_ 1_2'],
