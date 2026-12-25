@@ -466,6 +466,12 @@ check('the APK carries the nine filter lists, eight fetched at build time, one c
   assert(/val aside = notLoaded intersect kept\.keys/.test(failedCompile) && /failedFirst \+ \(notLoaded - aside\)\.associateWith \{ "load" \}/.test(failedCompile) && /aside\.associateWith \{ Retry\(LIST_TRIES, System\.currentTimeMillis\(\) \+ DAY_MS\) \}/.test(failedCompile), 'one the engine refuses waits a day and stays on');
   assert(/aside\.forEach \{ loseTextLocked\(it\) \}/.test(failedCompile) && /bad\.forEach \{ loseTextLocked\(it\) \}/.test(fetched), 'the text it refused is not tried again: the next try downloads a new one');
   assert(/kind == "download" && ended == "canary" && e == epoch/.test(fetched), 'a compile that ran out of time or space is no verdict on the file');
+  // Its row shows rules only while it is in the engine or on its way into it. A rebuild for a switch cancels its compile, so
+  // when that rebuild fails, or a page stops waiting for it, the compile starts again.
+  assert(/private fun undoLocked\(\) \{\s+val rebuild = jobKind == "rebuild"\s+revertLocked\(\)\s+if \(rebuild\) afterLiveLocked\(\) else idleLocked\(\)/.test(bare) && (bare.match(/revertLocked\(\)/g) || []).length === 2 && [fn('awaitPage'), failedCompile].every((s) => /undoLocked\(\)/.test(s)) && (swapped.match(/undoLocked\(\)/g) || []).length === 2, 'what a failed rebuild cancelled starts again, whichever way it failed');
+  assert(/id in waiting \|\| \(id in kept && id in enabled && a\?\.lists\?\.containsKey\(id\) != true && !comingLocked\(id\)\) -> "waiting"/.test(fn('statusLocked')) && fn('statusLocked').indexOf('-> "waiting"') < fn('statusLocked').indexOf('-> "update"'), 'a list set aside that nothing is compiling says it waits');
+  const coming = (/private fun comingLocked\([\s\S]*?\n    \}\n/.exec(bare) || [''])[0];
+  assert(/active == null -> true/.test(coming) && /job == "idle" -> false/.test(coming) && /job == "fetch" -> id in fetching/.test(coming) && /else -> jobKind == "rebuild" \|\| id in want/.test(coming), 'only the job that brings a list counts');
   // Staying on, it would fail the daily update every day if it were compiled together with it.
   assert(/epoch to \(enabled - kept\.keys\)/.test(bare) && /startAsideLocked\(again = !background\)/.test(bare) && /val others = missing - kept\.keys/.test(live) && /startAsideLocked\(\)/.test(start), 'an update leaves it out, and it is tried on its own afterwards');
   // Three days in a row: both ways a host says the copy in use is current end the wait of a held change, so one short
