@@ -39,7 +39,7 @@ class HiddenRequestsTest {
     @Test fun qualitiesThatDifferInTheirQueryAreNoRun() {
         val h = HiddenRequests()
         for (q in 1..4) assertTrue(h.put("https://cdn.test/list?q=$q", "$site/", "*/*"))
-        assertFalse("a reload is the same address", h.put("https://cdn.test/list?q=1&_HLS_msn=4", "$site/", "*/*"))
+        assertFalse("a live reload is the same address", h.put("https://cdn.test/list?q=1&_HLS_msn=4", "$site/", "*/*"))
         assertEquals(4, h.take(site, alone = true).size)
     }
 

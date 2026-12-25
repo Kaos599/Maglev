@@ -354,7 +354,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     // A WebView without profiles can retain its private document when the setting changes.
     private var privateDocument = false
     private val sniffers = mutableMapOf<JavaScriptReplyProxy, Boolean>()
-    // The site of each frame above, and every site this document ever held a frame of. "null" for a frame with none.
+    // The site of each frame above, and the first two sites this document ever held a frame of. "null" is a frame with none.
     private val frameSites = mutableMapOf<JavaScriptReplyProxy, String>()
     private val sitesSeen = mutableSetOf<String>()
     // Retain issued slots until the document changes. Replacing iframes cannot replenish this budget.
@@ -2185,8 +2185,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         if (!mayOffer() || !canScan(webView)) return
         for (reply in inspections) {
             val site = frameSites[reply]?.takeIf { it != "null" } ?: continue
-            // Past the limit a frame of another site could be missing from the list.
-            val urls = hidden.take(site, alone = sitesSeen.size == 1 && sniffers.size < 128)
+            val urls = hidden.take(site, alone = sitesSeen.size == 1)
             if (urls.isNotEmpty()) runCatching { reply.postMessage("offer:$documentId:" + JSONArray(urls)) }
         }
     }
@@ -2215,12 +2214,12 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             return
         }
         if (data == """{"ready":true}""") {
+            val site = HiddenRequests.siteOf(origin?.toString()) ?: "null"
+            // Kept for a frame past the limit too. Whether there was a second site is all that matters.
+            if (sitesSeen.size < 2) sitesSeen.add(site)
             if (sniffers.size < 128 && reply !in sniffers) {
                 sniffers[reply] = isMainFrame
-                (HiddenRequests.siteOf(origin?.toString()) ?: "null").let {
-                    frameSites[reply] = it
-                    sitesSeen.add(it)
-                }
+                frameSites[reply] = site
                 if (canScan(sender)) bindSniffer(reply, isMainFrame)
             }
             return

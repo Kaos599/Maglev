@@ -1421,7 +1421,7 @@ async function main() {
       check('a worker\'s request is offered only by a visible ordinary tab, to a player frame of its own site',
         /mayOffer\(\) = !legacySniff && active && mediaInspection && !privateMode && !privateDocument && inspections\.isNotEmpty\(\)/.test(viewKt) &&
         /if \(!mayOffer\(\) \|\| !canScan\(webView\)\) return/.test(body('offerHidden')) && /for \(reply in inspections\)/.test(body('offerHidden')) &&
-        /hidden\.take\(site, alone = sitesSeen\.size == 1 && sniffers\.size < 128\)/.test(body('offerHidden')));
+        /hidden\.take\(site, alone = sitesSeen\.size == 1\)/.test(body('offerHidden')));
       check('what one page asked for is never offered to the next', /offering = false\s+hidden\.clear\(\)/.test(body('newNonce')));
       check('a service worker\'s request is noted for one ordinary tab of its profile, and makes no row',
         /open\.any \{ it\.privateMode \|\| it\.privateDocument \}\) return@post/.test(viewKt) && /site in it\.frameSites\.values \}\.singleOrNull\(\)/.test(viewKt) &&
