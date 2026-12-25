@@ -146,32 +146,57 @@ class CosmeticBridge(
         if (url == null || url.length > MAX_URL_CHARS) return UrlAnswer.NONE
         val uri = try { Uri.parse(url) } catch (_: Exception) { return UrlAnswer.NONE }
         val scheme = uri.scheme?.lowercase()
-        if (scheme != "http" && scheme != "https") return UrlAnswer.NONE
-        // The top frame is the page; any other frame is judged by the page the WebView shows.
         val asker = page()
-        val host = if (top) uri.host else asker.host
+        val host: String?
+        val lookupUrl: String
+        val key: String
+        val budgetHost: String
+        when {
+            scheme == "http" || scheme == "https" -> {
+                // The top frame is the page; any other frame is judged by the page the WebView shows.
+                host = if (top) uri.host else asker.host
+                lookupUrl = url
+                key = "$scheme://${uri.authority}${uri.path.orEmpty()}"
+                budgetHost = uri.host.orEmpty()
+            }
+            !top && scheme == "about" && uri.schemeSpecificPart?.lowercase().let { it == "blank" || it == "srcdoc" } -> {
+                // Blank and srcdoc subframes inherit the top page's host, lookup URL and cache key
+                // (never cache under "about:blank", which would collide across all sites).
+                val page = asker.host ?: return UrlAnswer.NONE
+                host = page
+                lookupUrl = "https://$page/"
+                key = lookupUrl
+                budgetHost = page
+            }
+            !top && scheme == "data" -> {
+                // Opaque data: subframes get safety hooks only (no top-page scriptlets, CSS or hider).
+                val page = asker.host ?: return UrlAnswer.NONE
+                return if (asker.blocking(page)) UrlAnswer(CHECKS_ONLY, stylesGiven = false, notYet = false) else UrlAnswer.NONE
+            }
+            // Top-level about: and data: navigations never inherit the previous page's host.
+            else -> return UrlAnswer.NONE
+        }
         val on = host != null && asker.blocking(host)
-        val key = "$scheme://${uri.authority}${uri.path.orEmpty()}"
         val serial = FilterStore.engineSerial
         val cache = caches.of(asker.privatePage)
-        // Only a lookup is charged, to the host the address names.
-        val reply = if (on) cache.get(serial, key) ?: lookUp(url, uri.host.orEmpty(), bucket, asker, cache, serial, key) else EMPTY
+        // Only a lookup is charged, to the host the lookup uses.
+        val reply = if (on) cache.get(serial, key) ?: lookUp(lookupUrl, budgetHost, bucket, asker, cache, serial, key) else EMPTY
         if (bucket == LookupBucket.URL) cache.given.note(serial, key, reply != null && reply != EMPTY)
         return UrlAnswer(reply ?: EMPTY, stylesGiven = cache.given.has(serial, key), notYet = reply == null)
     }
 
-    /** A fresh answer for [url], or null when there is none for now: the allowance is spent, or no engine is ready. */
+    /** A fresh answer for [lookupUrl], or null when there is none for now: the allowance is spent, or no engine is ready. */
     private fun lookUp(
-        url: String,
-        host: String,
+        lookupUrl: String,
+        budgetHost: String,
         bucket: LookupBucket,
         asker: BridgePage,
         cache: CosmeticCache,
         serial: Long,
         key: String,
     ): String? {
-        if (!takeLookup(bucket, host)) return null
-        val raw = FilterStore.cosmetic(url) ?: return null
+        if (!takeLookup(bucket, budgetHost)) return null
+        val raw = FilterStore.cosmetic(lookupUrl) ?: return null
         val reply = shape(raw, asker)
         // The engine moved while this answer was built: it belongs to the old one, so it isn't kept.
         if (FilterStore.engineSerial == serial) cache.put(serial, key, reply)
@@ -239,6 +264,12 @@ class CosmeticBridge(
             if (script.length <= MAX_SCRIPT_CHARS) out.put("script", script)
             else if (!asker.privatePage) onTruncated?.invoke("script", script.length, MAX_SCRIPT_CHARS)
         }
+        raw.optJSONArray("script_calls")?.takeIf { it.length() in 1..MAX_SCRIPT_CALLS }?.let { calls ->
+            val encoded = calls.toString()
+            if (encoded.length <= MAX_SCRIPT_CHARS && out.toString().length + encoded.length + 20 < MAX_REPLY_CHARS) {
+                out.put("script_calls", calls)
+            }
+        }
         val s = out.toString()
         // Over the size cap: send nothing rather than half a list that hides the wrong things.
         if (s.length > MAX_REPLY_CHARS) {
@@ -271,6 +302,7 @@ class CosmeticBridge(
         const val MAX_ARG_CHARS = 64 * 1024
         const val MAX_URL_CHARS = 2048
         const val MAX_SCRIPT_CHARS = 192 * 1024
+        const val MAX_SCRIPT_CALLS = 64
         /** Engine lookups per host per bucket per window: a cached answer costs nothing. */
         const val MAX_URL_CALLS = 200
         const val MAX_ID_CALLS = 120

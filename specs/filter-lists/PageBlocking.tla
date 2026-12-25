@@ -29,7 +29,7 @@
 CONSTANT
   DESIGN      \* "startScript" (PageBlocking.cfg) or a rejected design named by its .cfg
 
-Frames == {"top", "ad"}
+Frames == {"top", "ad", "blank"}
 Sites  == {"a", "b"}
 
 VARIABLES
@@ -38,24 +38,28 @@ VARIABLES
   exempt,     \* the site this tab skips blocking for on this visit, or "none"
   asked,      \* ghost: the site you asked to see without blocking, while that visit lasts, or "none"
   site,       \* the site of the top page in the tab
+  topOpaque,  \* TRUE when the top document is about:blank or data: (no http/https host)
   nav,        \* "none" or "loading": a page is open
   pageOn,     \* whether blocking was on when this page started
   doc,        \* each frame's document: "none" (not created) or "ready" (its scripts may run)
+  frameSite,  \* the site whose rules each created frame uses, or "none"
   filt,       \* frames where Maglev's CSS and scriptlets are in place
   pending,    \* frames waiting for an asynchronous answer ("asyncReply" only)
   ran,        \* frames where the page's own scripts have started
   early,      \* ghost: frames of a page with blocking on where the page's scripts started before Maglev's
   blocked     \* TRUE when a request on this page was blocked as an ad
 
-vars == <<siteOn, sheetOff, exempt, asked, site, nav, pageOn, doc, filt, pending, ran, early, blocked>>
+vars == <<siteOn, sheetOff, exempt, asked, site, topOpaque, nav, pageOn, doc, frameSite, filt, pending, ran, early, blocked>>
 
 TypeOK ==
   /\ siteOn \in [Sites -> BOOLEAN] /\ sheetOff \subseteq Sites
   /\ exempt \in Sites \cup {"none"} /\ site \in Sites
   /\ asked \in Sites \cup {"none"}
+  /\ topOpaque \in BOOLEAN
   /\ pageOn \in BOOLEAN
   /\ nav \in {"none", "loading"}
   /\ doc \in [Frames -> {"none", "ready"}]
+  /\ frameSite \in [Frames -> Sites \cup {"none"}]
   /\ filt \subseteq Frames /\ pending \subseteq Frames /\ ran \subseteq Frames /\ early \subseteq Frames
   /\ blocked \in BOOLEAN
 
@@ -65,9 +69,11 @@ Init ==
   /\ exempt = "none"
   /\ asked = "none"
   /\ site = "a"
+  /\ topOpaque = FALSE
   /\ nav = "none"
   /\ pageOn = TRUE
   /\ doc = [f \in Frames |-> "none"]
+  /\ frameSite = [f \in Frames |-> "none"]
   /\ filt = {}
   /\ pending = {}
   /\ ran = {}
@@ -76,7 +82,12 @@ Init ==
 
 \* Whether a frame gets filters. "frameOrigin" asks with the frame's own
 \* address, so an ad iframe is judged by the ad server's switch (never off).
-On(f) == IF DESIGN = "frameOrigin" /\ f = "ad" THEN TRUE ELSE pageOn
+\* An opaque top-level document (about:blank or data:) never gets filters,
+\* except under the rejected "inheritOpaqueTop" design.
+On(f) ==
+  IF DESIGN = "frameOrigin" /\ f = "ad" THEN TRUE
+  ELSE IF topOpaque /\ DESIGN # "inheritOpaqueTop" THEN FALSE
+  ELSE pageOn
 
 \* Blocking for a page of site s, given the switch and the exemption.
 Blocking(s, sw, ex) == sw[s] /\ ex # s
@@ -85,6 +96,7 @@ NewPage(on) ==
   /\ nav' = "loading"
   /\ pageOn' = on
   /\ doc' = [f \in Frames |-> "none"]
+  /\ frameSite' = [f \in Frames |-> "none"]
   /\ filt' = {}
   /\ pending' = {}
   /\ ran' = {}
@@ -95,26 +107,44 @@ NewPage(on) ==
 \* site ends this visit's exemption.
 Navigate(s) ==
   /\ site' = s
+  /\ topOpaque' = FALSE
   /\ exempt' = IF exempt = s THEN exempt ELSE "none"
   /\ asked' = IF asked = s THEN asked ELSE "none"
   /\ NewPage(Blocking(s, siteOn, IF exempt = s THEN exempt ELSE "none"))
   /\ UNCHANGED <<siteOn, sheetOff>>
 
-\* A frame's document is created. The top one comes first.
+\* A top-level navigation to about:blank or data:. In the chosen design it
+\* never inherits the previous page's host or blocking switch. In
+\* "inheritOpaqueTop" it keeps the previous page's switch, leaking the
+\* previous site's scriptlets onto the fresh opaque document.
+NavigateOpaque ==
+  /\ nav = "loading"
+  /\ topOpaque' = TRUE
+  /\ exempt' = "none"
+  /\ asked' = "none"
+  /\ IF DESIGN = "inheritOpaqueTop"
+       THEN NewPage(pageOn)
+       ELSE NewPage(FALSE)
+  /\ UNCHANGED <<siteOn, sheetOff, site>>
+
+\* A frame's document is created. The top one comes first. Blank/srcdoc
+\* subframes ("blank") and ad iframes ("ad") inherit the top page's switch
+\* and host (or "none" when the top document is opaque).
 \* startScript:   the start script asks Maglev and puts the CSS and scriptlets in before WebView goes on.
 \* onPageStarted: nothing yet; today's fixed CSS goes in later, from onPageStarted, top frame only.
 \* asyncReply:    the start script posts a message; the answer comes back later.
 DocCreated(f) ==
   /\ nav = "loading"
   /\ doc[f] = "none"
-  /\ f = "ad" => doc["top"] = "ready"
+  /\ f \in {"ad", "blank"} => doc["top"] = "ready"
   /\ doc' = [doc EXCEPT ![f] = "ready"]
+  /\ frameSite' = [frameSite EXCEPT ![f] = IF On(f) THEN site ELSE "none"]
   /\ CASE DESIGN = "onPageStarted" -> UNCHANGED <<filt, pending>>
        [] DESIGN = "asyncReply" -> /\ pending' = IF On(f) THEN pending \cup {f} ELSE pending
                                    /\ UNCHANGED filt
        [] OTHER -> /\ filt' = IF On(f) THEN filt \cup {f} ELSE filt
                    /\ UNCHANGED pending
-  /\ UNCHANGED <<siteOn, sheetOff, exempt, asked, site, nav, pageOn, ran, early, blocked>>
+  /\ UNCHANGED <<siteOn, sheetOff, exempt, asked, site, topOpaque, nav, pageOn, ran, early, blocked>>
 
 \* onPageStarted: evaluateJavascript, top frame only, whenever the UI thread gets to it.
 InjectLate ==
@@ -124,14 +154,14 @@ InjectLate ==
   /\ doc["top"] = "ready"
   /\ "top" \notin filt
   /\ filt' = filt \cup {"top"}
-  /\ UNCHANGED <<siteOn, sheetOff, exempt, asked, site, nav, pageOn, doc, pending, ran, early, blocked>>
+  /\ UNCHANGED <<siteOn, sheetOff, exempt, asked, site, topOpaque, nav, pageOn, doc, frameSite, pending, ran, early, blocked>>
 
 \* asyncReply: the answer to the posted message arrives.
 ReplyArrives(f) ==
   /\ f \in pending
   /\ pending' = pending \ {f}
   /\ filt' = filt \cup {f}
-  /\ UNCHANGED <<siteOn, sheetOff, exempt, asked, site, nav, pageOn, doc, ran, early, blocked>>
+  /\ UNCHANGED <<siteOn, sheetOff, exempt, asked, site, topOpaque, nav, pageOn, doc, frameSite, ran, early, blocked>>
 
 \* The frame's own scripts start (its first <script>, or an inline one).
 PageScript(f) ==
@@ -139,8 +169,8 @@ PageScript(f) ==
   /\ doc[f] = "ready"
   /\ f \notin ran
   /\ ran' = ran \cup {f}
-  /\ early' = IF pageOn /\ f \notin filt THEN early \cup {f} ELSE early
-  /\ UNCHANGED <<siteOn, sheetOff, exempt, asked, site, nav, pageOn, doc, filt, pending, blocked>>
+  /\ early' = IF pageOn /\ ~topOpaque /\ f \notin filt THEN early \cup {f} ELSE early
+  /\ UNCHANGED <<siteOn, sheetOff, exempt, asked, site, topOpaque, nav, pageOn, doc, frameSite, filt, pending, blocked>>
 
 \* A request for an ad from a frame. The network check runs in
 \* shouldInterceptRequest with the top page as the source, and reads the
@@ -149,7 +179,7 @@ AdRequest(f) ==
   /\ nav = "loading"
   /\ doc[f] = "ready"
   /\ blocked' = (blocked \/ pageOn)
-  /\ UNCHANGED <<siteOn, sheetOff, exempt, asked, site, nav, pageOn, doc, filt, pending, ran, early>>
+  /\ UNCHANGED <<siteOn, sheetOff, exempt, asked, site, topOpaque, nav, pageOn, doc, frameSite, filt, pending, ran, early>>
 
 \* You turn "Blocking on this site" on or off in the site sheet. The page
 \* reloads with the new value, and any exemption for this visit ends: the
@@ -157,20 +187,22 @@ AdRequest(f) ==
 \* page as it is.
 FlipSite ==
   /\ nav = "loading"
+  /\ ~topOpaque
   /\ siteOn' = [siteOn EXCEPT ![site] = ~siteOn[site]]
   /\ sheetOff' = IF siteOn[site] THEN sheetOff \cup {site} ELSE sheetOff \ {site}
   /\ IF DESIGN = "noReload"
-       THEN UNCHANGED <<exempt, asked, nav, pageOn, doc, filt, pending, ran, early, blocked>>
+       THEN UNCHANGED <<exempt, asked, nav, pageOn, doc, frameSite, filt, pending, ran, early, blocked>>
        ELSE /\ exempt' = "none"
             /\ asked' = "none"
             /\ NewPage(~siteOn[site])
-  /\ UNCHANGED site
+  /\ UNCHANGED <<site, topOpaque>>
 
 \* "Reload without blocking" in the page menu: the page reloads with blocking
 \* off for this visit, and a note says "Blocking is off for this visit" with
 \* "Turn it back on". "siteOff" (the first draft) turned the site switch off.
 ReloadWithout ==
   /\ nav = "loading"
+  /\ ~topOpaque
   /\ pageOn
   /\ IF DESIGN = "siteOff"
        THEN /\ siteOn' = [siteOn EXCEPT ![site] = FALSE]
@@ -179,7 +211,7 @@ ReloadWithout ==
             /\ asked' = site
             /\ UNCHANGED siteOn
   /\ NewPage(FALSE)
-  /\ UNCHANGED <<sheetOff, site>>
+  /\ UNCHANGED <<sheetOff, site, topOpaque>>
 
 \* "Turn it back on" on the note, or "Reload with blocking" in the page menu.
 EndExemption ==
@@ -188,7 +220,7 @@ EndExemption ==
   /\ exempt' = "none"
   /\ asked' = "none"
   /\ NewPage(siteOn[site])
-  /\ UNCHANGED <<siteOn, sheetOff, site>>
+  /\ UNCHANGED <<siteOn, sheetOff, site, topOpaque>>
 
 \* The tab turns private, or stops being private. The page loads again, and
 \* what you asked for in one kind of tab never holds in the other.
@@ -197,8 +229,8 @@ PrivateChanges ==
   /\ nav = "loading"
   /\ exempt' = IF DESIGN = "keepAcrossPrivate" THEN exempt ELSE "none"
   /\ asked' = "none"
-  /\ NewPage(Blocking(site, siteOn, IF DESIGN = "keepAcrossPrivate" THEN exempt ELSE "none"))
-  /\ UNCHANGED <<siteOn, sheetOff, site>>
+  /\ NewPage(~topOpaque /\ Blocking(site, siteOn, IF DESIGN = "keepAcrossPrivate" THEN exempt ELSE "none"))
+  /\ UNCHANGED <<siteOn, sheetOff, site, topOpaque>>
 
 \* The page's process dies and the tab stays blank until it loads again
 \* (Navigate). The visit isn't over: you asked to see this site without
@@ -207,7 +239,7 @@ Crash ==
   /\ nav = "loading"
   /\ nav' = "none"
   /\ exempt' = IF DESIGN = "crashForgets" THEN "none" ELSE exempt
-  /\ UNCHANGED <<siteOn, sheetOff, asked, site, pageOn, doc, filt, pending, ran, early, blocked>>
+  /\ UNCHANGED <<siteOn, sheetOff, asked, site, topOpaque, pageOn, doc, frameSite, filt, pending, ran, early, blocked>>
 
 \* The tab is closed or goes back to the start page: its view goes, and the
 \* visit with it.
@@ -216,11 +248,11 @@ Leave ==
   /\ nav' = "none"
   /\ exempt' = "none"
   /\ asked' = "none"
-  /\ UNCHANGED <<siteOn, sheetOff, site, pageOn, doc, filt, pending, ran, early, blocked>>
+  /\ UNCHANGED <<siteOn, sheetOff, site, topOpaque, pageOn, doc, frameSite, filt, pending, ran, early, blocked>>
 
 Next ==
   \/ \E s \in Sites : Navigate(s)
-  \/ InjectLate \/ FlipSite \/ ReloadWithout \/ EndExemption
+  \/ NavigateOpaque \/ InjectLate \/ FlipSite \/ ReloadWithout \/ EndExemption
   \/ PrivateChanges \/ Crash \/ Leave
   \/ \E f \in Frames : DocCreated(f) \/ ReplyArrives(f) \/ PageScript(f) \/ AdRequest(f)
 
@@ -232,12 +264,17 @@ Spec == Init /\ [][Next]_vars
 \* in place before the page's own scripts start.
 ScriptletsFirst == early = {}
 
-\* On a page with blocking off, no ad request is blocked and no Maglev CSS or
-\* scriptlet goes into any frame, the ad iframe included.
-OffMeansOff == (nav = "loading" /\ ~pageOn) => (~blocked /\ filt = {} /\ pending = {})
+\* On a page with blocking off (or an opaque top-level about:blank/data: page),
+\* no ad request is blocked, no Maglev CSS or scriptlet goes into any frame,
+\* and no frame inherits a previous site's host.
+OffMeansOff ==
+  (nav = "loading" /\ (~pageOn \/ topOpaque)) =>
+    (~blocked /\ filt = {} /\ pending = {} /\ \A f \in Frames : frameSite[f] = "none")
 
-\* The page on screen runs with what the site switch and the exemption say.
-PageFollowsSwitch == nav = "loading" => pageOn = Blocking(site, siteOn, exempt)
+\* The page on screen runs with what the site switch and the exemption say
+\* (or off for an opaque top-level document).
+PageFollowsSwitch ==
+  nav = "loading" => pageOn = IF topOpaque THEN FALSE ELSE Blocking(site, siteOn, exempt)
 
 \* "Reload without blocking" is for one visit. It never changes the site
 \* switch (only you do, in the site sheet), and it never follows the tab to
