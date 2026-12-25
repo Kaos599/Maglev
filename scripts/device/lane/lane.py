@@ -15,7 +15,7 @@ action, which calls the same handler, and the step is marked "pressed by action"
 Only com.maglev.pr, only on an emulator: anything else is refused before the first command that changes something.
 Standard library only.
 """
-import argparse, contextlib, hashlib, json, os, re, shlex, shutil, socket, sqlite3, struct, subprocess, sys, tempfile, threading, time, traceback, urllib.parse, zipfile, zlib
+import argparse, base64, contextlib, hashlib, json, os, re, shlex, shutil, socket, sqlite3, struct, subprocess, sys, tempfile, threading, time, traceback, urllib.parse, zipfile, zlib
 import xml.etree.ElementTree as ET
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -4069,15 +4069,228 @@ def ads_at_a_refusal(run):
 
 
 
+
+# ---- the page menu, links to apps and media a page hides, since 1.8
+
+def tap_middle(p, done, what):
+    """Taps the middle of the screen until done() is true: a page of the test is one link from edge to edge."""
+    width, height = (int(n) for n in re.search(r'(\d+)x(\d+)', p.sh('wm size')).groups())
+    for _ in range(6):
+        p.sh('input tap %d %d' % (width // 2, height // 2))
+        try:
+            return p.wait(done, 5, what, every=0.3)
+        except Failed:
+            pass
+    raise Failed('no %s after six taps on the page' % what)
+
+
+def one_link(title, href, word):
+    """A page that is one link."""
+    style = 'position:fixed;left:0;top:0;right:0;bottom:0;background:#dde;font:28px sans-serif;text-align:center;padding-top:20vh'
+    return ('<!doctype html><meta name="viewport" content="width=device-width"><title>%s</title><a href="%s" style="%s">%s</a>' % (title, href, style, word)).encode()
+
+
+def pages_and_apps(run):
+    """Save as PDF, links that lead to an app, a video for another app, media a page hides"""
+    for name, work in (('Save as PDF', page_as_pdf), ('Save as PDF, private', private_page_as_pdf), ('link to an app', link_to_an_app),
+                       ('app that is not there', link_to_no_app), ('Open in another app', video_for_another_app), ('hidden media', hidden_media)):
+        run.part(name, work)
+
+
+def pdf_facts(data):
+    """The pages of a PDF, and how many of its streams draw text."""
+    drawn = 0
+    for m in re.finditer(rb'stream\r?\n', data):
+        try:
+            drawn += bool(re.search(rb'\bT[jJ]\b', zlib.decompressobj().decompress(data[m.end():])))
+        except zlib.error:
+            pass
+    return len(re.findall(rb'/Type\s*/Page\b', data)), drawn
+
+
+def letter_page(run, title):
+    path = '/lane-t/letter.html'
+    lines = ''.join('<p>Line %d of a letter that has to be in the PDF.</p>' % n for n in range(1, 90))
+    run.server.pages[path] = ('text/html', ('<!doctype html><title>%s</title><h1>%s</h1>%s' % (title, title, lines)).encode())
+    return run.server.base + path
+
+
+def print_screen(run):
+    """Taps Save as PDF in the page menu. Gives the package of Android's print screen."""
+    p = run.phone
+    p.tap('More')
+    p.tap(re.compile('^Save as PDF'))
+    said = p.wait(lambda: p.front() not in ('', PKG) and p.front(), 30, 'print screen')
+    time.sleep(6)  # the preview is drawn page by page
+    return said
+
+
+def page_as_pdf(run):
+    p = run.phone
+    if not p.build_says("Opens Android's print screen."):
+        raise Skipped('this build has no Save as PDF')
+    title = 'Lane letter %d' % (time.time() % 100000)
+    clean_start(p)
+    p.open_page(letter_page(run, title), 0)
+    p.tap('More')
+    p.see(re.compile('^Save as PDF'))
+    picture(run, 't-menu', 'the page menu with Save as PDF')
+    p.sh('input keyevent KEYCODE_BACK')
+    screen = print_screen(run)
+    run.check('print' in screen, "Save as PDF opens Android's print screen", screen)
+    picture(run, 't-print', "Android's print screen with the page")
+    p.sh('input keyevent KEYCODE_BACK')
+    run.check(p.wait(lambda: p.front() == PKG, 15, 'return to Maglev'), 'one Back leads to Maglev again')
+    run.check(p.offered(re.compile('^Address, '), 20), 'the page is still open after it')
+    time.sleep(2)
+    print_screen(run)
+    run.check(True, 'the same page opens the print screen a second time')
+    p.tap(re.compile(r'(?i)^save (to|as) pdf$'), package=None)
+    files = p.wait(lambda: p.front() not in ('', PKG, screen) and p.front(), 30, 'screen to choose a place')
+    field = p.wait(lambda: next((n for n in p.nodes() or [] if 'EditText' in n.kind and n.text), None), 30, 'field with the file name')
+    run.check(field.text == title + '.pdf', 'the file is named after the page', field.text)
+    picture(run, 't-place', 'where the PDF goes, with its name')
+    save = re.compile('(?i)^save$')
+    if not p.find(save, package=files):
+        p.tap(re.compile('^Show roots$'), package=files)
+        p.tap(re.compile('^Downloads$'), package=files)
+    p.tap(save, package=files)
+    where = p.wait(lambda: p.sh('find /sdcard/ -name %s 2>/dev/null' % shlex.quote(title + '.pdf')).split('\n')[0].strip(), 40, 'saved PDF')
+    data = p.wait(lambda: (lambda d: d if b'%%EOF' in d[-2000:] else None)(p.adb('exec-out', 'cat ' + shlex.quote(where))), 30, 'whole PDF')
+    pages, drawn = pdf_facts(data)
+    run.check(data.startswith(b'%PDF') and pages > 1 and drawn >= pages, 'the PDF has the whole page and is not blank', '%d bytes, %d pages, %d parts with text' % (len(data), pages, drawn))
+    run.check(p.wait(lambda: p.front() == PKG, 30, 'return to Maglev'), 'after saving Maglev is in front again')
+
+
+def private_page_as_pdf(run):
+    """The page's title must not get into Android's print queue. The same look at a normal tab shows that it can be seen there."""
+    p = run.phone
+    if not p.build_says("Opens Android's print screen."):
+        raise Skipped('this build has no Save as PDF')
+
+    def queue(private):
+        title = 'Lane %s %d' % ('secret' if private else 'plain', time.time() % 100000)
+        clean_start(p)
+        p.action('set_setting', {'key': 'browser.privateBrowsing', 'value': private})
+        before = len(run.server.hits)
+        url = letter_page(run, title)
+        p.action('open', {'route': '/browse', 'params': {'url': url, 'open': 'lane-t%d' % time.time()}}, must=False)
+        p.wait(lambda: run.server.hits[before:], 60, 'request for the page')
+        time.sleep(4)
+        print_screen(run)
+        said = p.sh('dumpsys print')
+        picture(run, 't-print-%s' % ('private' if private else 'normal'), "Android's print screen for a page of a %s tab" % ('private' if private else 'normal'))
+        p.sh('input keyevent KEYCODE_BACK')
+        return title in said, 'Web page' in said
+    try:
+        if not queue(False)[0]:
+            raise Skipped("this Android's print queue can't be read")
+        title, plain = queue(True)
+        run.check(not title and plain, "a private page is only called Web page in Android's print queue", 'title there: %s, Web page there: %s' % (title, plain))
+    finally:
+        p.sh('am force-stop ' + PKG)
+        p.ready()
+        p.action('set_setting', {'key': 'browser.privateBrowsing', 'value': False})
+
+
+def app_card(run, name, target):
+    """A page with a link that the server sends on to an app. Taps it and gives the card that asks."""
+    p, s = run.phone, run.server
+    page, go = '/lane-t/%s.html' % name, '/lane-t/%s/go' % name
+    s.pages[page] = ('text/html', one_link('Lane ' + name, go, 'Open the app'))
+    s.routes[go] = lambda h, query: (302, [('Location', target), ('Cache-Control', 'no-store')], b'')
+    clean_start(p)
+    p.open_page(s.base + page, 0)
+    tap_middle(p, lambda: any(path == go for path, _ in s.hits), 'request for the link')
+    run.check(p.offered('This link wants to open another app', 30), name + ': Maglev asks before a link opens another app')
+    run.check(p.front() == PKG, name + ': no app opened before the answer', p.front())
+    picture(run, 't-' + name, 'the card for a link that leads to another app')
+    time.sleep(1)  # its buttons ignore a finger for half a second
+
+
+def link_to_an_app(run):
+    p = run.phone
+    app_card(run, 'app-link', 'tel:5550100')
+    p.tap(re.compile('^Open$'))
+    other = p.wait(lambda: p.front() not in ('', PKG) and p.front(), 20, 'other app')
+    run.check(True, 'Open opens the app', other)
+    p.sh('input keyevent KEYCODE_BACK')
+    p.launch()
+    run.check(p.offered(re.compile('^Address, '), 30), 'Maglev still shows the browser after it')
+
+
+def link_to_no_app(run):
+    p, s = run.phone, run.server
+    fallback = '/lane-t/instead.html'
+    s.pages[fallback] = ('text/html', b'<!doctype html><title>Lane instead</title><h1>The page for phones without the app</h1>')
+    app_card(run, 'missing-app', 'intent://lane#Intent;scheme=lanemissing;package=com.example.lane.missing;S.browser_fallback_url=%s;end' % urllib.parse.quote(s.base + fallback, safe=''))
+    p.tap(re.compile('^Open$'))
+    run.check(p.wait(lambda: any(path == fallback for path, _ in s.hits), 30, 'request for the page in its place'), 'without the app its page opens in Maglev')
+    run.check(p.front() == PKG, 'without the app Maglev stays in front', p.front())
+
+
+def video_for_another_app(run):
+    """The site answers 500, so the video can't be read for no reason Maglev knows."""
+    p, s = run.phone, run.server
+    if not p.build_says('Open in another app'):
+        raise Skipped('this build has no Open in another app')
+    path = '/lane-t/watch.html'
+    s.routes[path] = lambda h, query: (500, [('Content-Type', 'text/html')], b'<!doctype html><title>Broken</title>Broken')
+    with server_from_outside(run) as base:
+        clean_start(p)
+        p.action('open', {'route': '/download-options', 'params': {'url': base + path}}, must=False)
+        button = re.compile('^Open in another app$')
+        found = p.offered(button, 150)
+        picture(run, 't-video-failed', 'a video that could not be read, with Open in another app')
+        if not run.check(found, 'a video Maglev could not read can go to another app', labels(p.nodes())[:12]):
+            return
+        p.tap(button)
+        time.sleep(4)
+        front, seen = p.front(), labels(p.nodes())
+        picture(run, 't-share-sheet', "Android's list of apps for the link")
+        if front == PKG:
+            run.check(any('No other app on this phone' in t for t in seen), 'with no other app for a link Maglev says so', seen[:12])
+            return
+        run.check(not any(t.startswith('Maglev') for t in seen), "Android's list of apps opens, without Maglev in it", '%s: %s' % (front, seen[:20]))
+        p.sh('input keyevent KEYCODE_BACK')
+        run.check(p.offered(button, 30), 'Back leads to the same answer again')
+
+
+def hidden_media(run):
+    p, s = run.phone, run.server
+    if not p.build_says('Show all images'):
+        raise Skipped('this build does not look for hidden media')
+    shadow, coded = (s.add('lane-t-%s.mp4' % name, 2 * MB, kind='video/mp4') for name in ('component', 'coded'))
+    paper = s.add('lane-t-paper', 200 * KB, kind='application/pdf')
+    player = "<div id=a></div><script>document.getElementById('a').attachShadow({mode:'open'}).innerHTML='<video controls preload=none width=300 src=\"%s\"></video>'</script>" % s.url(shadow)
+    text = '<script>var film="%s"</script>' % base64.b64encode(s.url(coded).encode()).decode()
+    book = '<embed type="application/pdf" width=300 height=200 src="%s">' % s.url(paper)
+    for name, part, want, what in (('component', player, 'lane-t-component', "a video inside the page's own component"),
+                                   ('coded', text, 'lane-t-coded', 'a video whose address the page keeps in base64'),
+                                   ('paper', book, 'lane-t-paper', 'a PDF shown inside the page, whose address does not end in .pdf')):
+        s.pages['/lane-t/%s.html' % name] = ('text/html', ('<!doctype html><title>Lane %s</title><h1>%s</h1>%s' % (name, name, part)).encode())
+        clean_start(p)
+        try:
+            p.open_page(s.base + '/lane-t/%s.html' % name, 1)
+            p.tap(p.files_button())
+            rows = p.wait(p.listed_files, 30, 'row in Found')
+        except Failed as e:
+            rows = [str(e)]
+        run.check(any(row.startswith(want) for row in rows), 'Found lists ' + what, rows)
+        picture(run, 't-hidden-' + name, 'Found with ' + what)
+    run.note('not tested: files that a player gets from a script, playlists that a worker fetched and protected videos. Maglev looks into those over https only')
+
+
+
 SCENARIOS = {'a': first_run, 'b': pause_kill_resume, 'c': start_over_ignoring_ranges, 'd': keep_both, 'e': reboot_in_the_middle,
              'f': open_folder, 'g': sd_card, 'h': large_text, 'i': browser_media, 'j': private_trackers, 'k': pictures,
              'l': tab_names, 'm': files_list, 'n': links_with_a_space, 'o': five_hundred, 'p': video_pages,
              'q': link_hand_offs, 'r': update_from_old, 's': found_button,
-             'v': continue_after_a_check}
+             'v': continue_after_a_check, 't': pages_and_apps}
 # It takes the new build off the phone first, so it runs alone, and only with an old APK.
 ALONE = 'r'
 # Minutes a scenario can take beyond the 14 that are left after --minutes. It has to start that much sooner, or first.
-LONGER = {'o': 24, 's': 10, 'v': 12}
+LONGER = {'o': 24, 's': 10, 't': 4, 'v': 12}
 
 
 def in_order(ids):
