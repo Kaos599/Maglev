@@ -6,7 +6,8 @@ import type { DownloadOptions } from './MaglevEngine.types';
 // calls that say so carry a password; nothing here keeps or logs one.
 
 export type PasswordCharge = 'phone' | 'maglev';
-export type PasswordFailure = { ok: false; code: string; message?: string; details?: Record<string, unknown> };
+/** `retryAfterSecs`: only from `passwordSignInDownload`, while a busy site is left alone. */
+export type PasswordFailure = { ok: false; code: string; message?: string; details?: Record<string, unknown>; retryAfterSecs?: number };
 export type PasswordReply<T = object> = ({ ok: true } & T) | PasswordFailure;
 
 let Native: any = null;

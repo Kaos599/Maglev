@@ -1,4 +1,4 @@
-import { RELINK } from '../../constants/copy.ts';
+import { RELINK, sessionCopy } from '../../constants/copy.ts';
 import { passwordCopy as c } from '../../constants/passwordCopy.ts';
 import type { PasswordFailure, Reply } from './types.ts';
 
@@ -69,6 +69,8 @@ export function failure(reply: PasswordFailure): Failure | null {
  */
 export function signInLine(reply: Reply): string | null {
   if (reply.ok) return null;
+  // Nothing goes out before that time is over, so "try again" alone would be wrong.
+  if (reply.retryAfterSecs) return sessionCopy.stripWait(reply.retryAfterSecs);
   switch (reply.code) {
     case 'AUTH_REQUIRED':
     case 'LINK_REFUSED':

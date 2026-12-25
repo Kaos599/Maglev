@@ -41,7 +41,7 @@ internal class DownloadSignIn(private val desk: PasswordDesk, private val site: 
         )
     }
 
-    /** After the tap. The downloader's own refusal comes back as its code alone. */
+    /** After the tap. The downloader's own refusal comes back as its code, and how long the site is left alone. */
     suspend fun signIn(id: String, entryId: String): Map<String, Any?> {
         val asked = site.asking(id)
         val asker = asker(asked) ?: return refused(asked)
@@ -64,6 +64,9 @@ internal class DownloadSignIn(private val desk: PasswordDesk, private val site: 
     }
 
     /** A yes that names nobody means that no saved password can answer any more. */
-    private fun refused(said: Map<String, Any?>): Map<String, Any?> =
-        mapOf("ok" to false, "code" to (said["code"] as? String ?: "INVALID_STATE"))
+    private fun refused(said: Map<String, Any?>): Map<String, Any?> = buildMap {
+        put("ok", false)
+        put("code", said["code"] as? String ?: "INVALID_STATE")
+        (said["retry_after_secs"] as? Number)?.let { put("retryAfterSecs", it.toInt()) }
+    }
 }
