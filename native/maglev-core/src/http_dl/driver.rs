@@ -2130,6 +2130,9 @@ mod timing_tests;
 mod link_refused_tests;
 
 #[cfg(test)]
+mod sign_in_tests;
+
+#[cfg(test)]
 mod relink_tests;
 
 #[cfg(test)]
