@@ -286,7 +286,9 @@ object FilterStore {
             val newest = readCurrent(root(c))?.lists
                 ?.filterKeys { id -> FilterCatalog.builtIn(id)?.fastRefresh != true }
                 ?.values?.mapNotNull { it.updatedAt }?.maxOrNull()
-            newest != null && newest <= now && now - newest < DAY_MS
+            // A list's own time stays old after a fallback copy or an answer that changed nothing, so the last run counts too.
+            val checked = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getLong("checkedAt", 0L)
+            listOfNotNull(newest, checked).any { it <= now && now - it < DAY_MS }
         }
         if (fresh) return
         val cm = c.getSystemService(Context.CONNECTIVITY_SERVICE) as? android.net.ConnectivityManager
@@ -1103,6 +1105,8 @@ object FilterStore {
         val refused = LinkedHashSet<String>()
         /** Lists whose own host answered, whatever it said. */
         val answered = LinkedHashSet<String>()
+        /** Any list was answered, by its own host or by the fallback. */
+        var reached = false
         var staged = 0
         var live = false
         var stale = false
@@ -1160,6 +1164,7 @@ object FilterStore {
         val result = resultOf(outcome)
         synchronized(lock) {
             if (!outcome.stale) lastUpdate = result
+            if (!outcome.stale && outcome.reached) c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putLong("checkedAt", System.currentTimeMillis()).apply()
             // A row that says "tries again with the next update" means this one.
             failedFirst = failedFirst - kept.keys
             startAsideLocked(again = !background)
@@ -1401,6 +1406,7 @@ object FilterStore {
                 val hasIncludes = oldFile != null && oldFile.useLines { lines -> lines.any { it.startsWith(FilterFetch.INCLUDE_MARK) } }
                 val v = if (old != null && !hasIncludes) Validators(old.etag, old.lastModified) else null
                 val f = FilterFetch.fetch(list, v, haveCopy = old != null, user = user, fallback = kind != "quickFix")
+                o.reached = true
                 val now = System.currentTimeMillis()
                 // The copy from jsDelivr that stands in for the list's own host, not a list whose route it is.
                 val fallback = f.mirror && !list.pinnedFirst
@@ -1409,7 +1415,12 @@ object FilterStore {
                     o.answered.add(id)
                 }
                 // It is one to two days old, so what went live since then is newer.
-                if (fallback && !ListChange.fallbackFits(now, old?.updatedAt)) continue
+                if (fallback && !ListChange.fallbackFits(now, old?.updatedAt)) {
+                    // The copy in use stays, but nobody said it is current, so Update now can't say "Up to date".
+                    o.failed.add(id)
+                    FilterFetch.hostOf(list.url)?.let { o.failedHosts.add(it) }
+                    continue
+                }
                 if (f.text == null) noLongerHeld(c, list, f) // 304: the copy in use is what the host serves
                 val text = f.text ?: continue
                 val target = File(File(staging, "lists"), "$id.txt")
