@@ -17,6 +17,12 @@
    written for the queue. A queue that ends, is stopped or is dismissed loses
    its grant (SignInGrants.revokeQueue).
 
+   The shared card for another video of the same site has a switch, off at
+   first. On puts the site on the list. Off takes back that one entry, and only
+   if the switch added it: a site you listed somewhere else stays, and no queue
+   loses its grant, because a switch on one card says nothing about a list you
+   said yes to before.
+
    One queue is enough. Each grant names its queue, and the only steps that
    drop grants are revokeQueue (this queue's), revoke (every grant for a site:
    the stop you asked for) and SignInGrants.sweep, which runs only at
@@ -35,7 +41,8 @@ EXTENDS Naturals
 CONSTANTS
   Entries,   \* a few playlist entries, e.g. {"e1", "e2"}
   MaxKills,  \* how many times Android may close Maglev
-  DESIGN     \* "shipped", or a rejected design named in README.md: "savedOn", "checkOnce", "grantAfterQueue"
+  DESIGN     \* "shipped", or a rejected design named in README.md: "savedOn", "checkOnce", "grantAfterQueue",
+             \* "switchRevokes", "switchUnlists"
 
 VARIABLES
   listed,  \* the site is in Sites that use your account (signin/sites.json)
@@ -46,12 +53,15 @@ VARIABLES
            \* is written and yt-dlp reads), "done", "needs" (ended on SITE_NEEDS_LOGIN)
   cur,     \* the entry the runner works on, or "none"; in memory
   pend,    \* the second half of a start, a retry or a queue's end (the revoke) is still owed; in memory
+  switch,  \* the switch on the shared card, "off" or "on"; in memory
+  mine,    \* the site's entry on the list is the one this card's switch added (its addedAt); in memory
   alive,
   kills,
-  ok,      \* ghost: what you allow right now (yes, Try these, Add a site set it; Stop using clears it)
+  ok,      \* ghost: what you allow right now (yes, Try these, Add a site, the switch set it; Stop using clears it)
   bad      \* ghost: a cookies file was written for an entry while you didn't allow it
 
-vars == <<listed, grant, flag, queue, st, cur, pend, alive, kills, ok, bad>>
+card == <<switch, mine>>
+vars == <<listed, grant, flag, queue, st, cur, pend, card, alive, kills, ok, bad>>
 
 TypeOK ==
   /\ listed \in BOOLEAN /\ grant \in BOOLEAN /\ flag \in BOOLEAN
@@ -59,6 +69,7 @@ TypeOK ==
   /\ st \in [Entries -> {"waiting", "reading", "checked", "running", "done", "needs"}]
   /\ cur \in Entries \cup {"none"}
   /\ pend \in {"none", "queue", "grant", "retry", "revoke"}
+  /\ switch \in {"off", "on"} /\ mine \in BOOLEAN
   /\ alive \in BOOLEAN /\ kills \in 0..MaxKills
   /\ ok \in BOOLEAN /\ bad \in BOOLEAN
 
@@ -68,6 +79,7 @@ Init ==
   /\ queue = "none"
   /\ st = [e \in Entries |-> "waiting"]
   /\ cur = "none" /\ pend = "none"
+  /\ switch = "off" /\ mine = FALSE
   /\ alive = TRUE /\ kills = 0
   /\ ok = listed /\ bad = FALSE
 
@@ -90,7 +102,7 @@ YouStart(yes) ==
             /\ UNCHANGED <<grant, flag>>
        ELSE /\ queue' = "running" /\ flag' = (yes /\ DESIGN = "savedOn")
             /\ UNCHANGED <<grant, pend>>
-  /\ UNCHANGED <<listed, st, cur, alive, kills, bad>>
+  /\ UNCHANGED <<listed, st, cur, alive, kills, bad, card>>
 
 \* The owed half of a start: PlaylistQueue.start writes the queue (shipped), or
 \* SignInGrants.grant writes the grant (grantAfterQueue).
@@ -99,7 +111,7 @@ StartSecondHalf ==
   /\ IF pend = "queue" THEN queue' = "running" /\ UNCHANGED grant
                        ELSE grant' = TRUE /\ UNCHANGED queue
   /\ pend' = "none"
-  /\ UNCHANGED <<listed, flag, st, cur, alive, kills, ok, bad>>
+  /\ UNCHANGED <<listed, flag, st, cur, alive, kills, ok, bad, card>>
 
 \* Try these with my account (videoQueueRetryWithAccount): the grant first, under
 \* SignInFiles.lock (savedOn: the flag, with the entries in the queue file).
@@ -113,7 +125,7 @@ YouRetry ==
             /\ UNCHANGED <<grant, pend>>
        ELSE /\ grant' = TRUE /\ pend' = "retry"
             /\ UNCHANGED <<flag, queue, st>>
-  /\ UNCHANGED <<listed, cur, alive, kills, bad>>
+  /\ UNCHANGED <<listed, cur, alive, kills, bad, card>>
 
 \* The owed half of a retry: under VideoWork.lock, the "Needs your account"
 \* entries go back to waiting and the queue runs again.
@@ -121,14 +133,14 @@ RetrySecondHalf ==
   /\ alive /\ pend = "retry"
   /\ st' = [e \in Entries |-> IF st[e] = "needs" THEN "waiting" ELSE st[e]]
   /\ queue' = "running" /\ pend' = "none"
-  /\ UNCHANGED <<listed, grant, flag, cur, alive, kills, ok, bad>>
+  /\ UNCHANGED <<listed, grant, flag, cur, alive, kills, ok, bad, card>>
 
 \* Yes to the next-time question, Also use it on {site} next time, or Add a
 \* site (signInAddSite).
 YouAddSite ==
   /\ alive /\ ~listed
   /\ listed' = TRUE /\ ok' = TRUE
-  /\ UNCHANGED <<grant, flag, queue, st, cur, pend, alive, kills, bad>>
+  /\ UNCHANGED <<grant, flag, queue, st, cur, pend, alive, kills, bad, card>>
 
 \* Stop using my account on a listed site's sheet (signInRemoveSite): the site
 \* leaves the list and every grant for it goes, in one SignInFiles.lock
@@ -137,7 +149,8 @@ YouAddSite ==
 YouStop ==
   /\ alive /\ listed
   /\ listed' = FALSE /\ grant' = FALSE /\ ok' = FALSE
-  /\ UNCHANGED <<flag, queue, st, cur, pend, alive, kills, bad>>
+  /\ mine' = FALSE
+  /\ UNCHANGED <<flag, queue, st, cur, pend, switch, alive, kills, bad>>
 
 \* Stop using my account on a running queue's card on Transfers
 \* (videoQueueStopAccount → SignInGrants.revokeQueue): this queue's grant goes;
@@ -145,7 +158,36 @@ YouStop ==
 YouStopQueue ==
   /\ alive /\ queue = "running" /\ grant
   /\ grant' = FALSE /\ ok' = listed
-  /\ UNCHANGED <<listed, flag, queue, st, cur, pend, alive, kills, bad>>
+  /\ UNCHANGED <<listed, flag, queue, st, cur, pend, alive, kills, bad, card>>
+
+\* The shared card's switch goes on (QuickVideoFlow.answerNextTime(true) →
+\* SignInStore.addSite). The card read the list a while ago, so the site may be
+\* listed by now: then nothing is added, and the entry isn't the switch's.
+YouSwitchOn ==
+  /\ alive /\ switch = "off"
+  /\ switch' = "on" /\ ok' = TRUE
+  /\ listed' = TRUE /\ mine' = ~listed
+  /\ UNCHANGED <<grant, flag, queue, st, cur, pend, alive, kills, bad>>
+
+\* The switch goes off again (answerNextTime(false) → SignInStore.takeBackSite):
+\* the entry the switch added goes, in one SignInFiles.lock section, and
+\* nothing else. What you allowed apart from it still stands: the queue's
+\* grant, or a listing that isn't the switch's. Rejected: switchRevokes drops
+\* the site's grants too, switchUnlists drops a listing the switch didn't add.
+YouSwitchOff ==
+  /\ alive /\ switch = "on"
+  /\ switch' = "off" /\ mine' = FALSE
+  /\ listed' = (listed /\ ~mine /\ DESIGN # "switchUnlists")
+  /\ grant' = (grant /\ DESIGN # "switchRevokes")
+  /\ ok' = IF mine THEN grant ELSE ok
+  /\ UNCHANGED <<flag, queue, st, cur, pend, alive, kills, bad>>
+
+\* The card closes, or reads again, with the switch on: the site stays listed,
+\* and only Stop using takes it off from here.
+CardCloses ==
+  /\ alive /\ switch = "on"
+  /\ switch' = "off" /\ mine' = FALSE
+  /\ UNCHANGED <<listed, grant, flag, queue, st, cur, pend, alive, kills, ok, bad>>
 
 \* ---- The queue ------------------------------------------------------------
 
@@ -153,7 +195,7 @@ YouStopQueue ==
 NextEntry(e) ==
   /\ alive /\ queue = "running" /\ cur = "none" /\ st[e] = "waiting"
   /\ cur' = e /\ st' = [st EXCEPT ![e] = "reading"]
-  /\ UNCHANGED <<listed, grant, flag, queue, pend, alive, kills, ok, bad>>
+  /\ UNCHANGED <<listed, grant, flag, queue, pend, alive, kills, ok, bad, card>>
 
 \* The site asked for your account: SignInGrants.allows reads the list and the
 \* grants (SignInFiles.lock). No: the entry ends on SITE_NEEDS_LOGIN. Picking
@@ -164,7 +206,7 @@ Check ==
   /\ IF Allowed
        THEN st' = [st EXCEPT ![cur] = "checked"] /\ UNCHANGED cur
        ELSE st' = [st EXCEPT ![cur] = "needs"] /\ cur' = "none"
-  /\ UNCHANGED <<listed, grant, flag, queue, pend, alive, kills, ok, bad>>
+  /\ UNCHANGED <<listed, grant, flag, queue, pend, alive, kills, ok, bad, card>>
 
 \* SignInFiles.write(…, need = grant(queueId)) (SignInFiles.lock): checks the
 \* list and the grants again, then writes the cookies file. The rejected
@@ -177,13 +219,13 @@ Write ==
             /\ UNCHANGED cur
        ELSE /\ st' = [st EXCEPT ![cur] = "needs"] /\ cur' = "none"
             /\ UNCHANGED bad
-  /\ UNCHANGED <<listed, grant, flag, queue, pend, alive, kills, ok>>
+  /\ UNCHANGED <<listed, grant, flag, queue, pend, alive, kills, ok, card>>
 
 \* yt-dlp answers; the file is released and the result written.
 ReadEnds ==
   /\ alive /\ cur # "none" /\ st[cur] = "running"
   /\ st' = [st EXCEPT ![cur] = "done"] /\ cur' = "none"
-  /\ UNCHANGED <<listed, grant, flag, queue, pend, alive, kills, ok, bad>>
+  /\ UNCHANGED <<listed, grant, flag, queue, pend, alive, kills, ok, bad, card>>
 
 \* Every entry has a result: PlaylistQueue marks the queue done (VideoWork.lock).
 \* Stop adding and dismiss end it the same way for this model: nothing more
@@ -192,7 +234,7 @@ QueueEnds ==
   /\ alive /\ queue = "running" /\ cur = "none" /\ pend = "none"
   /\ \A e \in Entries : st[e] \in {"done", "needs"}
   /\ queue' = "ended" /\ pend' = "revoke"
-  /\ UNCHANGED <<listed, grant, flag, st, cur, alive, kills, ok, bad>>
+  /\ UNCHANGED <<listed, grant, flag, st, cur, alive, kills, ok, bad, card>>
 
 \* The second half of an end: SignInGrants.revokeQueue(id) drops this queue's
 \* grant (SignInFiles.lock). A kill before it leaves a grant for a queue that
@@ -200,16 +242,17 @@ QueueEnds ==
 RevokeQueue ==
   /\ alive /\ pend = "revoke"
   /\ grant' = FALSE /\ ok' = listed /\ pend' = "none"
-  /\ UNCHANGED <<listed, flag, queue, st, cur, alive, kills, bad>>
+  /\ UNCHANGED <<listed, flag, queue, st, cur, alive, kills, bad, card>>
 
 \* ---- Android ----------------------------------------------------------------
 
 \* Android closes Maglev: what the runner held in memory is gone, and an entry in
-\* hand is read again after the restart (on disk it still says "reading").
+\* hand is read again after the restart (on disk it still says "reading"). An open
+\* card goes too; what its switch saved stays.
 AndroidKills ==
   /\ alive /\ kills < MaxKills
   /\ alive' = FALSE /\ kills' = kills + 1
-  /\ cur' = "none" /\ pend' = "none"
+  /\ cur' = "none" /\ pend' = "none" /\ switch' = "off" /\ mine' = FALSE
   /\ st' = [e \in Entries |-> IF st[e] \in {"reading", "checked", "running"} THEN "waiting" ELSE st[e]]
   /\ UNCHANGED <<listed, grant, flag, queue, ok, bad>>
 
@@ -225,7 +268,7 @@ Restart ==
        ELSE IF queue = "ended"
        THEN grant' = FALSE /\ ok' = listed /\ UNCHANGED queue   \* the retry never answered, or the end did
        ELSE UNCHANGED <<queue, grant, ok>>
-  /\ UNCHANGED <<listed, flag, st, cur, pend, kills, bad>>
+  /\ UNCHANGED <<listed, flag, st, cur, pend, kills, bad, card>>
 
 Done ==
   /\ alive /\ queue \in {"none", "ended"} /\ pend = "none"
@@ -234,6 +277,7 @@ Done ==
 Next ==
   \/ \E yes \in BOOLEAN : YouStart(yes)
   \/ StartSecondHalf \/ YouRetry \/ RetrySecondHalf \/ YouAddSite \/ YouStop \/ YouStopQueue
+  \/ YouSwitchOn \/ YouSwitchOff \/ CardCloses
   \/ \E e \in Entries : NextEntry(e)
   \/ Check \/ Write \/ ReadEnds \/ QueueEnds \/ RevokeQueue
   \/ AndroidKills \/ Restart \/ Done
@@ -247,6 +291,6 @@ Spec == Init /\ [][Next]_vars
 NoAccountAfterStop == ~bad
 
 \* A running queue you said yes to (and didn't stop) has that yes on disk, so a
-\* restart doesn't silently drop it.
+\* restart doesn't silently drop it, and neither does another card's switch.
 YesKept == (alive /\ queue = "running" /\ ok /\ pend = "none") => Allowed
 =============================================================================

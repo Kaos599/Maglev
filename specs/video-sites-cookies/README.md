@@ -207,7 +207,7 @@ Where: Add a link (`app/add-download.tsx`), Download options (`app/download-opti
 2. **Maglev can't tell you're signed in** (`known` false; mockup frame 1): title **This video needs your account**, body "{site} only shows this video to people who are signed in.", then **Sign in to {site}** (filled) with the caption "Opens Maglev's browser. Come back here when you're done.", then **Try again with my account** (for people who know they're already signed in in Maglev's browser). Add a link also shows **Paste another link** under these.
 3. **Maglev knows you're signed in** (`known` true; frame 3): the same title and body, the line **Signed in to {site}**, then **Try again with my account** (filled) and **Sign in with another account**. For YouTube this shows whenever the auth-cookie check passes; for Instagram whenever its `sessionid` cookie is in Maglev's browser and its stale flag is clear (see Stale), for other sites only after you came back through the sign-in tab's **Signed in? Back to the video** (or when the cookies file covers the site).
 4. **Try again with my account** reads again with `signIn: "on"` and `fresh: true`. **Sign in to {site}** and **Sign in with another account** open the sign-in tab (below).
-5. **When the read with your account works** and the site is neither listed nor declined (`signInStatus.listed` and `.declined` false), the screen shows the question above the formats (frame 4): **Use your account on {site} automatically next time?** with **Yes** and **No**, and for `youtube.com` the risk line "Using your account for lots of downloads can get it limited or banned by YouTube." **Yes** calls `signInAddSite(site)`. **No** calls `signInDeclineSite(site)` and hides it; it never comes back for this site. Leaving the screen without an answer asks again after the next read with your account that works. On the Quick card the same question sits above Download after it worked.
+5. **When the read with your account works** and the site is neither listed nor declined (`signInStatus.listed` and `.declined` false), the screen shows the question above the formats (frame 4): **Use your account on {site} automatically next time?** with **Yes** and **No**, and for `youtube.com` the risk line "Using your account for lots of downloads can get it limited or banned by YouTube." **Yes** calls `signInAddSite(site)`. **No** calls `signInDeclineSite(site)` and hides it; it never comes back for this site. Leaving the screen without an answer asks again after the next read with your account that works. On the Quick card a switch, off at first, sits above Download after it worked: on puts the site on the list, off takes back that entry only. A site listed elsewhere stays listed, and no playlist loses the yes you gave it (`SignInStore.takeBackSite`, model steps `YouSwitchOn`, `YouSwitchOff`).
 6. **Phone limits** (frame 9). Without `GET_COOKIE_INFO` (`browser.available` false) no **Sign in to {site}** button is shown anywhere: step 2's buttons become **Other ways to sign in** (filled; opens Settings → Sites that use your account with Other ways to sign in open) and **Try again with my account** only when the cookies file covers the site. On a fallback WebView with private browsing on (the `privateBrowsing` setting on and `browserPrivateIsolation().profiles` false), **Sign in to {site}** first asks: title "Private browsing is on", body "On this phone, signing in only lasts until you leave the browser.", with **Close** and **Open settings** (Settings → Browser → Privacy and site data). This dialog is the only place TS reads the private-browsing setting; every read decision is Kotlin's marker.
 
 ### The sign-in tab
@@ -703,20 +703,22 @@ The model's private part covers the browser source only; the file source never r
 
 | Rule | In plain words |
 |---|---|
-| `NoAccountAfterStop` | Once Stop using my account returns (on the site's sheet or the queue's card), no cookies file is written for a queue entry (a read already running finishes with the file it has). |
-| `YesKept` | A running queue you said yes to, and didn't stop, still has that yes on disk after Android closes Maglev. |
+| `NoAccountAfterStop` | Once Stop using my account returns (on the site's sheet or the queue's card), or the card's switch goes off and nothing else allows it, no cookies file is written for a queue entry (a read already running finishes with the file it has). |
+| `YesKept` | A running queue you said yes to, and didn't stop, still has that yes on disk after Android closes Maglev, and after the switch on another video's card goes on and off. |
 | `TypeOK` | Every variable holds the kind of value its comment promises. |
 
-Bounds: 2 entries, 1 kill, every entry needs your account. A run with 3 entries and 2 kills also passes (1,332 states).
+Bounds: 2 entries, 1 kill, every entry needs your account. A run with 3 entries and 2 kills also passes (3,006 states).
 
-One queue and one site are enough. Each grant names its queue, and the only steps that drop grants are `revokeQueue` (that queue's), `revoke` (the site's, the stop you asked for) and the sweep, which runs only at `EngineHost`'s start, before any start or retry can run. So no step for one queue drops another's grant. A retry that grants several sites grants each the same way as the one modelled.
+One queue and one site are enough. Each grant names its queue, and the only steps that drop grants are `revokeQueue` (that queue's), `revoke` (the site's, the stop you asked for) and the sweep, which runs only at `EngineHost`'s start, before any start or retry can run. So no step for one queue drops another's grant, and the shared card's switch drops none. A retry that grants several sites grants each the same way as the one modelled.
 
 | Design | What it did | Result |
 |---|---|---|
-| `QueueAccount.cfg` | The grant is written before the queue; each entry checks the list and the grant when its read needs the account and again in `SignInFiles.write`; Stop using removes the site and its grants in one lock section, the queue card's stop removes the queue's grant, and the queue's end revokes it. | All rules hold in all 292 reachable states. |
+| `QueueAccount.cfg` | The grant is written before the queue; each entry checks the list and the grant when its read needs the account and again in `SignInFiles.write`; Stop using removes the site and its grants in one lock section, the queue card's stop removes the queue's grant, the queue's end revokes it, and the card's switch going off takes back only the entry it added. | All rules hold in all 658 reachable states. |
 | `QueueSavedOn.cfg` | "Use my account" saved as a plain flag in the queue file (decision 14 before the grant). | `NoAccountAfterStop` breaks in 5 steps: you start with yes, an entry checks, you stop using your account, and the write still sees the flag. |
 | `QueueCheckOnce.cfg` | The entry checks once, when its read needs the account; the write trusts it. | `NoAccountAfterStop` breaks in 5 steps: the stop lands between the check and the write. |
 | `GrantAfterQueue.cfg` | The queue is written first, the grant after it. | `YesKept` breaks in 3 steps: Android closes Maglev between the two, and the queue runs again with no yes. |
+| `SwitchRevokes.cfg` | The card's switch going off runs Stop using, which removes the site's grants too. | `YesKept` breaks in 4 steps: a playlist you said yes to runs, you turn the switch on another video's card on and off, and the playlist has lost its yes. |
+| `SwitchUnlists.cfg` | The switch going off takes the site off the list whoever put it there. | `YesKept` breaks in 3 steps: a playlist runs for a listed site, the switch goes on and off, and the site is no longer listed. |
 
 | Action | Code | Lock |
 |---|---|---|
@@ -724,6 +726,9 @@ One queue and one site are enough. Each grant names its queue, and the only step
 | `YouRetry`, `RetrySecondHalf` | `videoQueueRetryWithAccount`: `SignInGrants.grant`, then `PlaylistQueue.retryWithAccount` | `SignInFiles.lock`, then `VideoWork.lock` |
 | `YouAddSite` | `signInAddSite` | `SignInFiles.lock` |
 | `YouStop` | `signInRemoveSite` (`sites.json` and `SignInGrants.revoke`), only for a listed site | `SignInFiles.lock` |
+| `YouSwitchOn` | `QuickVideoFlow.answerNextTime(true)`: `SignInStore.addSite`, whose answer is the new entry's `addedAt`, or null when the site was listed already | `SignInFiles.lock` |
+| `YouSwitchOff` | `QuickVideoFlow.answerNextTime(false)`: `SignInStore.takeBackSite` with that `addedAt`; `grants.json` is not touched | `SignInFiles.lock` |
+| `CardCloses` | the card finishes, or `QuickVideoFlow.startRead` starts its next read with the switch off; nothing on disk changes | none |
 | `YouStopQueue` | `videoQueueStopAccount` (`SignInGrants.revokeQueue`) | `SignInFiles.lock` |
 | `NextEntry(e)` | `PlaylistQueue.runEntry`: `update(reading)` | `VideoWork.lock` |
 | `Check` | `SignInGrants.allows(…, grant(queueId))`; `SignInSources.pick` runs after it with no lock and touches neither the list nor the grants, so it has no step | `SignInFiles.lock` |
