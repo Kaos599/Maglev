@@ -6,7 +6,7 @@ The in-app browser blocks ads with real filter lists (EasyList, EasyPrivacy and 
 
 These models check the parts that move between states:
 
-- **The lists and the engine** (`FilterLists.tla`): the lists that ship in the APK, the daily update, the compile, the canaries, the swap, a compile that fails or runs out of budget, a compile that takes the process down, Android closing Maglev at any step, an app update that changes the engine's file format, the list switches in Settings, and jobs given up halfway that still finish.
+- **The lists and the engine** (`FilterLists.tla`): the lists that ship in the APK, the daily update, the 8-hour check of the quick fixes list, the compile, the canaries, the swap, a compile that fails or runs out of budget, a compile that takes the process down, Android closing Maglev at any step, an app update that changes the engine's file format, the list switches in Settings, and jobs given up halfway that still finish.
 - **One tab** (`PageBlocking.tla`): when the network check, the element-hiding CSS and the scriptlets reach each frame, what the per-site switch does, and what "Reload without blocking" does for one visit.
 
 They check that a page never loads without an engine, never reads a half-built one, and never waits for ever; that a bad download never replaces a good list; that "Updated" moves only when a tested engine goes live; that a list switched off is gone from the next page and can't come back from a job that was given up; that Maglev always gets back to an engine even when a compile keeps killing it; that scriptlets are in before the page's own scripts; that a site switched off gets nothing; and that "Reload without blocking" lasts one visit.
@@ -46,9 +46,9 @@ stateDiagram-v2
   Rebuild --> Active: a switch's rebuild fails, or a page waited one budget - switches go back
   Bundled --> Rebuild: two starts never finished compiling - the APK's texts
   Rebuild --> Bundled: the compile at start fails, or a page waited one budget - the APK's texts
-  Active --> Fetching: daily job, or Update now
+  Active --> Fetching: daily job, Update now, or quick fixes over 8 hours old while you browse
   Fetching --> Active: every list unchanged (304) or unreachable
-  Fetching --> Active: every answer refused (cut short, HTML, too small, under half)
+  Fetching --> Active: every answer refused or held (cut short, HTML, too small, half or less, too big a change)
   Fetching --> Compiling: at least one list passed its checks (staged)
   Compiling --> Active: compile fails or runs over budget - staging deleted
   Compiling --> Testing: written and synced
@@ -112,6 +112,7 @@ Decisions in the rules:
 - **A switch wins over an update.** Switching a list gives up any running job (its epoch ends) and rebuilds from the texts on the phone, with no download. The update runs again at its next turn. So the wait after a switch is one compile, never a download.
 - **A job that was given up still finishes, and is refused.** A compile in Rust can't be stopped. Each job carries the epoch it started in; the rename of `current` and the pointer swap happen under one lock and only when the epoch matches.
 - **Pages wait for the engine, at most one compile budget.** A compile of all seven lists should take well under a second on a phone (to be measured in phase 1). After a budget, the change is given up and the page opens on the engine in use, or, at start, Maglev drops to the APK's texts and after a second budget shows "Blocking couldn't start". A page never opens without blocking.
+- **Quick fixes are checked while you browse, not by a timer.** With Maglev closed no engine is loaded, and loading one to check a small list would cost more than the check. So a page that finishes loading starts the check when the copy is over 8 hours old. It rebuilds nothing when the list's rules are the ones in use, and it doesn't start on a low battery, on a metered link or on a 2 GB phone.
 - **A failed rebuild after a switch puts the switches back** to the lists the engine in use was built from, and says "Couldn't apply that change".
 - **The texts in the APK are the floor.** CI compiles them with the same adblock-rust and runs the canaries, so they always build, and phase 1 measures that they fit a 2 GB phone's budget. The model assumes it: a compile of the APK's texts alone never fails and never takes the process down. After two starts in a row whose compile never finished, Maglev uses them.
 - **A switch during the first compile doesn't restart it.** That engine goes live, and the rebuild for the switch follows, so repeated taps can't keep a fresh install from ever getting an engine.
@@ -162,7 +163,8 @@ An earlier draft model for the same feature (`specs/adblock-lists/` on the `spec
 | `CompileKilled` | The low-memory killer or a native crash ends the process during `nativeFiltersCompile`. |
 | `EngineFileBreaks` | An app update with another adblock-rust format, or a damaged file: the load answers an error and `startUp` compiles the stored texts. |
 | `StartUpdate` | `ListsUpdateWorker` (daily, unmetered, Maglev open or closed) or Update now, both into `FilterStore.update`. |
-| `Fetch` | `runFetch`: one list's conditional request through `FilterFetch`, then `checkList` (shape, shrink and the change cap). A list that passes goes to `staging-<epoch>/`. A first download of a list switched on that isn't on the phone is `startFetchLocked("download")`. |
+| `StartQuickFix` | `FilterStore.pageFinished`, then `checkQuickFixes`: the lists marked `fastRefresh` in `FilterCatalog` (uBlock Origin's quick fixes), when `QuickFixes.due` says the last answer is over 8 hours old. |
+| `Fetch` | `runFetch`: one list's conditional request through `FilterFetch`, then `checkList` (shape, then `ListChange.judge` for shrink and the change cap). A held text is dropped like a refused one, and taken after its own host served such a change for three days in a row (`good`). A list that passes goes to `staging-<epoch>/`. A first download of a list switched on that isn't on the phone is `startFetchLocked("download")`. |
 | `CompileStep`, `RebuildFails` | `runCompile` (rounds in `compileRound`) with `nativeFiltersCompile`. A compile that ran past its budget keeps going in Rust (`still`: one more in `zombies`) until it ends. A compile of the stored or staged texts has a budget of 10 s; a compile of the APK's texts has none (`FloorCompile`: nothing sits below it). On an error or the budget: with an engine in use, `compileFailed` puts the switches back (`revertLocked`) and the screen says "Couldn't apply that change"; with none, `startCompileLocked(floor = true)` compiles the APK's texts. A build whose APK lacks a list that is switched on fails the floor too. |
 | `Swap`, `CanaryFails` | The canaries run in Rust before the compile answers. `swap` then, under the lock and only for the current epoch, promotes the staging folder (`promote`: one rename of the folder and one of `current`) and calls `nativeFiltersLoad` with the epoch. When a switch moved meanwhile, `swap` answers `behind` and `runCompile` goes round again with the switches as they are. |
 | `ZombieEnds` | `swap` for an epoch that is no longer current deletes its staging folder and calls `nativeFiltersDrop`. A compile that ran over its budget does the same when it ends. |
@@ -181,7 +183,7 @@ An earlier draft model for the same feature (`specs/adblock-lists/` on the `spec
 | `PageScript` | No code: the page's own scripts. |
 | `AdRequest` | `shouldInterceptRequest` calls `FilterStore.check` (`nativeFiltersCheck`) with the top page as the source. |
 | `FlipSite` | "Blocking on this site" in the ⋮ menu (saved; Allowed sites), then a reload once the new value has reached the view. |
-| `ReloadWithout`, `EndExemption` | "Reload without blocking" and "Reload with blocking" in the ⋮ menu, or "Turn it back on" on the note: `setVisitExempt`, then `reload()`. |
+| `ReloadWithout`, `EndExemption` | "Reload without blocking" and "Reload with blocking" in the ⋮ menu, "Turn it back on" on the note, or a tap on "Blocking on this site" (Site settings) or "Block ads" (⋮ menu) while the visit is exempt: `setVisitExempt`, then `reload()`. |
 | `InjectLate`, `ReplyArrives` | Rejected designs only. |
 | `Leave` | No code. |
 

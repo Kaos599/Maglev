@@ -314,6 +314,23 @@ StartUpdate ==
   /\ UNCHANGED PageVars
   /\ UNCHANGED GateVars
 
+\* You use the browser and the quick fixes list's copy is over 8 hours old: an
+\* update of that list alone. "ads" stands for it, as for every bundled list.
+\* A list outside the APK is never part of it, so this only shortens an update
+\* whose other answers were all "same": it reaches no state StartUpdate
+\* doesn't. Nothing starts it with Maglev closed.
+StartQuickFix ==
+  /\ proc = "up"
+  /\ job = "idle"
+  /\ active.st = "whole"
+  /\ enabled \cap Bundled # {}
+  /\ job' = "fetch"
+  /\ todo' = enabled \cap Bundled
+  /\ UNCHANGED <<proc, enabled, have, ver, bad, shown, disk, active, staged, stagedDud, want, fresh,
+                 zombie, tries, kills>>
+  /\ UNCHANGED PageVars
+  /\ UNCHANGED GateVars
+
 \* After the last list of a fetch: compile if anything was staged.
 AfterFetch(st, todoNext) ==
   IF todoNext # {} THEN /\ job' = "fetch" /\ todo' = todoNext /\ staged' = st
@@ -324,11 +341,12 @@ AfterFetch(st, todoNext) ==
                             THEN /\ job' = "compile" /\ want' = Target /\ todo' = {} /\ fresh' = NoEngine
                             ELSE /\ job' = "idle" /\ want' = {} /\ todo' = {} /\ fresh' = NoEngine
 
-\* One list's answer. "same" is a 304 or a network error: the stored text
-\* stays and nothing changes. "good" passes every check and is staged. "dud"
-\* passes the shape and size checks but no longer blocks known ads (only the
-\* canaries catch it). "corrupt" is cut short, HTML, too small, under half the
-\* one in use, or changes more rules than the per-update cap: refused.
+\* One list's answer. "same" is a 304, a network error, or for the 8-hour
+\* check a text with the very rules in use: the stored text stays and nothing
+\* changes. "good" passes every check and is staged. "dud" passes the shape and
+\* size checks but no longer blocks known ads (only the canaries catch it).
+\* "corrupt" is cut short, HTML, too small, half the one in use or less, or
+\* changes more rules than the per-update cap: refused, or held for three days.
 \* "saveThenCheck" writes it over the stored text before checking it.
 Fetch(l, outcome) ==
   /\ job = "fetch"
@@ -620,7 +638,7 @@ PageDone ==
   /\ UNCHANGED GateVars
 
 Next ==
-  \/ Start \/ Load \/ FirstFetch \/ Die \/ CompileKilled \/ EngineFileBreaks \/ StartUpdate
+  \/ Start \/ Load \/ FirstFetch \/ Die \/ CompileKilled \/ EngineFileBreaks \/ StartUpdate \/ StartQuickFix
   \/ \E l \in Lists, o \in {"same", "good", "dud", "corrupt"} : Fetch(l, o)
   \/ \E l \in Lists : DeleteBad(l)
   \/ CompileStep \/ RebuildFails \/ Swap \/ CanaryFails \/ ZombieEnds \/ ZombieWaitEnds
