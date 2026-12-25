@@ -119,7 +119,7 @@ import {
 } from '../utils/browser/tabData';
 import { DOWNLOAD_HELD_ACTION, DOWNLOAD_HELD_LISTED, DOWNLOAD_HELD_NOTICE, FOUND_HINT_MS, foundHintDue, foundHintText, foundNote, opensSaveSheet } from '../utils/browser/hardening';
 import { hostAllowed, type PopupRequest, type PopupsState } from '../utils/browser/popups';
-import { crossSiteHosts, forgetPrivateTabs, toggleInPrivateTab } from '../utils/browser/crossSiteCookies';
+import { cookieSiteCovers, crossSiteHosts, forgetPrivateTabs, toggleCookieSite, toggleInPrivateTab } from '../utils/browser/crossSiteCookies';
 import { hostOf, isAllowedHost, noticeAllowed, siteKey, toBrowserUrl, toggleAllowedHost } from '../utils/browserUrl';
 import { useLinkParams } from '../utils/useLinkParams';
 import { recordPopupBlockStored } from '../utils/browser/popupLog';
@@ -1563,9 +1563,10 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
   const idleText = page?.url || tab?.url ? pageHost : '';
   const allowedHere = isAllowedHost(prefs.allowAdsHosts, pageHost);
   const cookieSites = (id: string) => crossSiteHosts(id, getBrowserPrefs().privateBrowsing && !signInForTab(id), getBrowserPrefs().crossSiteAllowHosts);
-  const cookiesAllowedIn = (id: string) => isAllowedHost(cookieSites(id), pageHost);
   // The entry that covers this page, so a page under it names the site the switch belongs to.
-  const cookieSite = cookieSites(activeId).find((site) => isAllowedHost([site], pageHost));
+  const cookieSiteIn = (id: string) => cookieSites(id).find((site) => cookieSiteCovers(site, pageHost));
+  const cookiesAllowedIn = (id: string) => cookieSiteIn(id) !== undefined;
+  const cookieSite = cookieSiteIn(activeId);
   const redirectHost = redirectSiteKey(pageHost);
   const redirectsBlockedHere = prefs.redirectBlockHosts.includes(redirectHost);
   const currentRedirects = data.crashed || data.refused ? [] : (data.blockedRedirects ?? []).filter((attempt) =>
@@ -1665,14 +1666,14 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
     reloadAfterSiteSwitch.current ??= { id: activeId, exempt: visitExempt, wasAllowed: allowedHere, cookies: cookiesAllowedIn(activeId) };
   };
 
-  // "Allow cookies from other sites" for the page's site, by the same site rule as Blocking on this site.
+  // "Allow cookies from other sites" for the page's site.
   const privateTab = prefs.privateBrowsing && !signInForTab(activeId);
   const toggleSiteCookies = () => {
     noteSiteSwitch();
     if (privateTab) {
       toggleInPrivateTab(activeId, pageHost);
       notifyTabData();
-    } else updateBrowserPrefs((p) => ({ crossSiteAllowHosts: toggleAllowedHost(p.crossSiteAllowHosts, pageHost) }));
+    } else updateBrowserPrefs((p) => ({ crossSiteAllowHosts: toggleCookieSite(p.crossSiteAllowHosts, pageHost) }));
     haptic('select');
   };
   const toggleSiteCookiesFromMenu = () => {

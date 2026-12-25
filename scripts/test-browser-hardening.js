@@ -36,6 +36,26 @@ const { configuredSiteHosts, cookieSitesOf, hostFromAddress, popupOverride, popu
   check('a site with cookies from other sites allowed is in the same list, under the name its page opens with',
     eq(configuredSiteHosts(cookies), ['news.test', 'player.test', 'shop.test', 'video.test']) &&
     eq(cookieSitesOf(cookies.crossSiteAllowHosts, 'player.test'), ['m.player.test']) && cookieSitesOf(cookies.crossSiteAllowHosts, 'shop.test').length === 0);
+  const { cookieSiteCovers, setCookieSite, toggleCookieSite } = require('../utils/browser/crossSiteCookies.ts');
+  check('cookies from other sites: a site covers its subdomains, a host shared by many people covers only itself',
+    cookieSiteCovers('player.test', 'www.player.test') && cookieSiteCovers('player.test', 'm.player.test') && !cookieSiteCovers('player.test', 'notplayer.test') &&
+    cookieSiteCovers('tumblr.com', 'www.tumblr.com') && !cookieSiteCovers('tumblr.com', 'someone.tumblr.com') &&
+    cookieSiteCovers('mine.github.io', 'mine.github.io') && !cookieSiteCovers('mine.github.io', 'yours.github.io'));
+  check('the menu switch adds a site under a shared host by its own name and leaves the host alone',
+    eq(toggleCookieSite(['tumblr.com'], 'someone.tumblr.com'), ['tumblr.com', 'someone.tumblr.com']) &&
+    eq(toggleCookieSite(['tumblr.com', 'someone.tumblr.com'], 'someone.tumblr.com'), ['tumblr.com']) &&
+    eq(toggleCookieSite(['player.test'], 'm.player.test'), []) && eq(toggleCookieSite([], 'www.Player.test'), ['player.test']));
+  check('the settings page shows a shared host the way the browser treats it',
+    eq(cookieSitesOf(['tumblr.com'], 'www.tumblr.com'), ['tumblr.com']) && eq(cookieSitesOf(['tumblr.com'], 'someone.tumblr.com'), []));
+  check('a row in Settings turns off that entry only',
+    eq(setCookieSite(['example.com', 'm.example.com'], 'm.example.com', false), ['example.com']) &&
+    eq(setCookieSite(['example.com'], 'www.tumblr.com', true), ['example.com', 'tumblr.com']) && eq(setCookieSite(['example.com'], 'example.com', true), ['example.com']) &&
+    /setCookieSite\(p\.crossSiteAllowHosts, site, on\)/.test(read('app/settings/browser-site-rules.tsx')));
+  check('the browser uses that same rule, not the one for Allowed sites', ((src) =>
+    !/isAllowedHost\(cookieSites|isAllowedHost\(\[site\]|toggleAllowedHost\(p\.crossSiteAllowHosts/.test(src) && /cookieSiteCovers\(site, pageHost\)/.test(src))(read('app/browser.tsx')));
+  const shared = (src) => (/SHARED_SUFFIXES = (?:new Set\(\[|setOf\()([\s\S]*?)\)/.exec(src)?.[1].match(/['"][^'"]+['"]/g) ?? []).map((s) => s.slice(1, -1)).sort();
+  const kotlinShared = shared(read('modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/RegistrableHost.kt'));
+  check('both sides know the same shared hosts', kotlinShared.length > 0 && eq(shared(read('utils/browser/siteRules.ts')), kotlinShared));
   check('a recorded block wins over an older pop-up allow entry',
     popupOverride({ ...rules, popupAllowHosts: ['news.test'] }, 'news.test') === 'block');
   const covered = { popupAllowHosts: [], popupBlockHosts: ['example.com'] };

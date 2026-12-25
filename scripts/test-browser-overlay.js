@@ -68,6 +68,8 @@ check('Allow cookies from other sites sits right after Desktop site and says whi
 check('that switch is hidden where it would do nothing: every site allowed, or a sign-in tab',
   /const cookieSwitch = [^;]*isWebPage[^;]*prefs\.blockThirdPartyCookies && !signInForTab\(activeId\)/.test(scr));
 check('it reloads once, after the menu has closed', /toggleSiteCookies\(\);\s*closeSiteSettings\(\);/.test(scr) && /cookiesAllowedIn\(r\.id\) !== r\.cookies/.test(scr));
+check('in Site settings the cookie switch has a heading of its own, with ad blocking off too',
+  /\{onToggleCookies \? \(\s*<>\s*<Text style=\{styles\.section\} accessibilityRole="header">\s*\{c\.cookiesSection\}\s*<\/Text>\s*<ListRow\s+icon="browser"\s+title=\{pageMenuCopy\.siteCookies\}/.test(read('components/browser/SiteSettingsSheet.tsx')));
 check('sign-in tabs are left as they were', /blockThirdPartyCookies=\{prefs\.blockThirdPartyCookies && !signInForTab\(t\.id\)\}/.test(scr) && /crossSiteAllowHosts=\{crossSiteHosts\(t\.id, prefs\.privateBrowsing && !signInForTab\(t\.id\), prefs\.crossSiteAllowHosts\)\}/.test(scr));
 check('menu Block ads reuses the site switch and its reload', /onPress: toggleAdsFromMenu/.test(menuRow) && /toggleAds\(\);\s*closeSiteSettings\(\);/.test(scr));
 check('Forward is a row shown only with a page ahead', /page\?\.canGoForward \? \(\s*<ListRow\s+icon="forward"/.test(scr));

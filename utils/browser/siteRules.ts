@@ -1,3 +1,4 @@
+import { siteKey } from '../browserUrl.ts';
 import { addSiteHost, hostAllowed, hostFrom, normalizeSiteHost, registrablePart } from './popups.ts';
 
 /** Hosting providers whose subdomains are separate sites. Mirrors RegistrableHost.siteOf on Android. */
@@ -6,6 +7,9 @@ const SHARED_SUFFIXES = new Set([
         'web.app', 'firebaseapp.com', 'blogspot.com', 'wordpress.com', 'tumblr.com', 'azurewebsites.net',
         'onrender.com', 'fly.dev', 'glitch.me', 'repl.co', 'surge.sh', 'neocities.org', 'bitbucket.io',
 ]);
+
+/** The names under `host` belong to different people, so a choice for `host` says nothing about them. */
+export const isSharedHost = (host: string): boolean => SHARED_SUFFIXES.has(host);
 
 export function redirectSiteKey(address: string): string {
   const host = hostFrom(address, true);
@@ -33,7 +37,7 @@ const cookieSiteKey = (entry: string) => hostFromAddress(entry) || entry;
 
 /** The entries of `list` that belong on the settings page of `host`. */
 export function cookieSitesOf(list: readonly string[], host: string): string[] {
-  return list.filter((entry) => cookieSiteKey(entry) === host);
+  return list.filter((entry) => cookieSiteKey(entry) === siteKey(host));
 }
 
 /** What the browser does for this host: any covering entry counts, a block beating an allow, as in the page menu. */

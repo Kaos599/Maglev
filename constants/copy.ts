@@ -2122,6 +2122,7 @@ export const siteSheetCopy = {
   adsSection: 'Ads and trackers',
   adsToggle: 'Blocking on this site',
   adsOff: 'Off. Ads and trackers load here.',
+  cookiesSection: 'Cookies',
   popupsSection: 'Pop-ups and redirects',
   blockedOnPage: (n: number | string) => `${n} blocked on this page`,
   ask: 'Ask',

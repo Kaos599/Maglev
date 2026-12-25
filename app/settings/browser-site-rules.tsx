@@ -7,7 +7,7 @@ import { FocusAnchor, rowKey } from '../../components/settings/settingsFocus';
 import { Button, ListRow, Toggle } from '../../components/ui';
 import { cookieSitesOf, hostFromAddress, popupOverride, popupOverridePatch, redirectSiteKey, setRedirectBlock, type PopupOverride } from '../../utils/browser/siteRules';
 import { asciiAddress, redirectPair, sameRedirectPair } from '../../utils/browser/redirects';
-import { toggleAllowedHost } from '../../utils/browserUrl';
+import { setCookieSite } from '../../utils/browser/crossSiteCookies';
 import { useBrowserPrefs } from '../../utils/prefs/browser';
 
 const copy = browserSettingsCopy.siteRules;
@@ -50,7 +50,7 @@ export default function BrowserSiteRules() {
                 <ListRow key={site} title={pageMenuCopy.siteCookies}
                   subtitle={cookieSites.length > 0 ? pageMenuCopy.siteCookiesOn(site) : pageMenuCopy.siteCookiesOff}
                   accessory={<Toggle value={cookieSites.length > 0} accessibilityLabel={pageMenuCopy.siteCookies}
-                    onValueChange={() => setPrefs((p) => ({ crossSiteAllowHosts: toggleAllowedHost(p.crossSiteAllowHosts, site) }))} />} />
+                    onValueChange={(on) => setPrefs((p) => ({ crossSiteAllowHosts: setCookieSite(p.crossSiteAllowHosts, site, on) }))} />} />
               ))}
             </Card>
           ) : null}

@@ -107,12 +107,17 @@ export function SiteSettingsSheet({
       ) : null}
 
       {onToggleCookies ? (
-        <ListRow
-          icon="browser"
-          title={pageMenuCopy.siteCookies}
-          subtitle={cookieSite ? pageMenuCopy.siteCookiesOn(cookieSite) : pageMenuCopy.siteCookiesOff}
-          accessory={<Toggle value={!!cookieSite} onValueChange={onToggleCookies} accessibilityLabel={pageMenuCopy.siteCookies} />}
-        />
+        <>
+          <Text style={styles.section} accessibilityRole="header">
+            {c.cookiesSection}
+          </Text>
+          <ListRow
+            icon="browser"
+            title={pageMenuCopy.siteCookies}
+            subtitle={cookieSite ? pageMenuCopy.siteCookiesOn(cookieSite) : pageMenuCopy.siteCookiesOff}
+            accessory={<Toggle value={!!cookieSite} onValueChange={onToggleCookies} accessibilityLabel={pageMenuCopy.siteCookies} />}
+          />
+        </>
       ) : null}
 
       <View style={styles.sectionRow}>
