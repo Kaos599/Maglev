@@ -10,7 +10,7 @@ package com.maglev.engine.browser.filters
  *  - the hider ([HIDER_BODY]): the generic hider and the procedural filter runner. It runs in an isolated world when
  *    the WebView has one, so the page can't tamper with it, and otherwise inside [start], in the page's world.
  *  - [isolated]: the isolated world's entry, which asks for its data through `maglevHider.postMessage` and gets the
- *    answer on `onmessage`.
+ *    answer on `onmessage`. The answer carries the styles only when [start] got none, and then this world puts them in.
  *
  * Every page-facing name is short and inside a function: the page can see the bridge object either way.
  */
@@ -142,8 +142,9 @@ object CosmeticScripts {
       return true;
     }
     // The browser's own parser works out what a filter's text changes, on an element that is in no page: a plain value
-    // doesn't undo an !important one, and a style that is there already comes back as it was, so it isn't written again
-    // on every pass, however the list spells it.
+    // doesn't undo an !important one, and a style that is there already isn't written again on every pass, however the
+    // list spells it. The parser moves a name that comes twice to the end, so two filters on one element would take turns
+    // writing their own order if the texts were compared.
     var probe = null;
     function applyStyle(el, cssText) {
       if (!cssText || !el.style) return;
@@ -378,8 +379,9 @@ object CosmeticScripts {
     }
 
     /**
-     * The isolated world's script. It asks for the frame's data once and builds the hider on the answer. Replies to `ids`
-     * carry the request number `n` the question had.
+     * The isolated world's script. It asks for the frame's data and builds the hider on the answer. When Maglev has none yet
+     * (`again`), it asks three times more, the last time after the allowance's window has passed. Replies to `ids` carry the
+     * request number `n` the question had.
      */
     fun isolated(): String = buildString {
         append("(function(){\n  try {\n    var h = window.$WORLD_OBJECT;\n    if (!h) return;\n")
@@ -388,10 +390,14 @@ object CosmeticScripts {
         append(
             """
     var waiting = {}, seq = 0, started = false;
+    var page = location.href, waits = [1000, 4000, 11000];
+    function init() { h.postMessage(JSON.stringify({ t: 'init', url: page })); }
     h.onmessage = function (ev) {
       var m; try { m = JSON.parse(ev.data); } catch (e) { return; }
       if (m.t === 'init' && !started) {
+        if (m.again && waits.length) { setTimeout(init, waits.shift()); return; }
         started = true;
+        if (m.css && m.css.length) addSheet(rulesOf(m.css));
         if ((m.procedural && m.procedural.length) || m.generichide === false) {
           Hider({
             sheet: addSheet,
@@ -406,7 +412,7 @@ object CosmeticScripts {
         var cb = waiting[m.n]; delete waiting[m.n]; cb(m.selectors || []);
       }
     };
-    h.postMessage(JSON.stringify({ t: 'init', url: location.href }));
+    init();
 """
         )
         append("  } catch (e) {}\n})();\n")

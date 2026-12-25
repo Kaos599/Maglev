@@ -738,11 +738,11 @@ check('bridge methods are capped per host and ignore a caller-supplied page', ()
   // was opened in the others, private ones too.
   assert(!/(?:CosmeticCache|ReplyCaches)\(/.test(bridge.slice(bridge.indexOf('companion object'), bridge.indexOf('class BridgePage('))), 'no cache outlives its tab');
   assert(/private val caches = ReplyCaches\(\)/.test(bridge) && /val cache = caches\.of\(asker\.privatePage\)/.test(bridge), 'each tab has its own cache, and its private pages another one');
-  assert(/if \(startScriptActive\) a\.remove\("css"\)/.test(bridge), 'isolated init omits css only when start script succeeded');
+  // When the isolated world gets the styles is GivenStyles and worldReply, run by CosmeticBridgeTest. What it does with an
+  // answer is run below.
+  assert(/answerUrl\(m\.optString\("url"\), isMainFrame, LookupBucket\.WORLD\)\s*reply\.postMessage\(worldReply\(a, startScriptActive\)/.test(bridge), 'the isolated world has an allowance no page can spend');
+  assert(/if \(bucket == LookupBucket\.URL\) cache\.given\.note\(/.test(bridge), 'every answer to a start script is noted, an empty one too');
   const scripts = read(`${BROWSER}/filters/CosmeticScripts.kt`);
-  const isolated = scripts.slice(scripts.indexOf('fun isolated()'));
-  assert(!isolated.includes('addSheet(rulesOf(m.css))'), 'isolated() does not re-inject start() CSS');
-  assert(isolated.includes('sheet: addSheet'), 'isolated() keeps addSheet for generic id callbacks');
   assert(!scripts.includes("e.style.cssText += ';' + act.arg"), 'procedural :style() does not append infinitely');
 });
 
@@ -833,6 +833,48 @@ check('injected :style() never undoes an !important value with a plain one', () 
 check('injected :style() writes a style once, also when the browser spells the value its own way', () => {
   assert.deepStrictEqual(styled('color: red', 'margin: 0 0; padding: 0', 10), { text: 'color: red; margin: 0px; padding: 0px;', writes: 1 });
   assert.strictEqual(styled('margin: 0px', 'margin: 0').writes, 0, 'nothing to change, nothing written');
+  // The parser moves a name that comes twice to the end, so two filters would take turns writing their own order.
+  assert.strictEqual(styled('', ['color: red', 'top: 1px'], 10).writes, 2, 'two filters on one element write once each');
+  assert.strictEqual(styled('top: 1px; color: red', 'top: 1px').writes, 0, 'another order is no other style');
+});
+
+// The isolated world's script, put together from its strings and run against a Maglev that gives the answers in turn.
+function isolatedWorld(answers) {
+  const src = read(`${BROWSER}/filters/CosmeticScripts.kt`);
+  const body = /fun isolated\(\)[\s\S]*?append\(\s*"""([\s\S]*?)"""/.exec(src);
+  assert(body && !body[1].includes('$'), 'isolated() missing, or a $ that Kotlin would read as a template');
+  const log = { asked: [], sheets: [], hiders: [], waits: [] };
+  const h = {
+    postMessage(text) {
+      log.asked.push(JSON.parse(text));
+      if (answers.length) h.onmessage({ data: JSON.stringify({ t: 'init', ...answers.shift() }) });
+    },
+  };
+  vm.runInContext(`(function () { ${body[1]} })()`, vm.createContext({
+    h, JSON, location: { href: 'https://shop.test/a' },
+    setTimeout: (f, ms) => { log.waits.push(ms); f(); },
+    addSheet: (css) => log.sheets.push(css), rulesOf: (list) => list.join(','),
+    Hider: (host, r) => log.hiders.push(r),
+  }));
+  return log;
+}
+
+check('the isolated world puts in the styles it is sent, and only those', () => {
+  const late = isolatedWorld([{ css: ['.ad', '.pop'], generichide: true }]);
+  assert.deepStrictEqual(late.sheets, ['.ad,.pop'], 'the start script got none');
+  assert.deepStrictEqual(isolatedWorld([{ generichide: false }]).sheets, [], 'the page has them already');
+  assert.strictEqual(isolatedWorld([{ generichide: false }]).hiders.length, 1, 'the hider starts either way');
+  assert.deepStrictEqual(isolatedWorld([{}]), { asked: [{ t: 'init', url: 'https://shop.test/a' }], sheets: [], hiders: [], waits: [] }, 'blocking off: asked once, nothing done');
+});
+
+check('the isolated world asks again when Maglev has no answer yet, past the allowance\'s window, and then stops', () => {
+  const late = isolatedWorld([{ again: true }, { again: true }, { css: ['.ad'], generichide: false }]);
+  assert.strictEqual(late.asked.length, 3);
+  assert.deepStrictEqual([late.sheets, late.hiders.length], [['.ad'], 1]);
+  const never = isolatedWorld(Array.from({ length: 9 }, () => ({ again: true })));
+  assert.strictEqual(never.asked.length, 4, 'it gives up');
+  const windowMs = Number(/WINDOW_MS = ([\d_]+)L/.exec(read(`${BROWSER}/filters/CosmeticBridge.kt`))[1].replace(/_/g, ''));
+  assert(Math.max(...never.waits) > windowMs, 'the last wait alone is longer than the window');
 });
 
 check('HTTP sign-in belongs to the active browser tab and consumes a matching challenge once', () => {

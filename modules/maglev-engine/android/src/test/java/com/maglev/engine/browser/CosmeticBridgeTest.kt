@@ -3,9 +3,12 @@ package com.maglev.engine.browser
 import com.maglev.engine.browser.filters.BridgePage
 import com.maglev.engine.browser.filters.CosmeticBridge
 import com.maglev.engine.browser.filters.CosmeticCache
+import com.maglev.engine.browser.filters.GivenStyles
 import com.maglev.engine.browser.filters.HostBudget
 import com.maglev.engine.browser.filters.LookupBucket
 import com.maglev.engine.browser.filters.ReplyCaches
+import com.maglev.engine.browser.filters.UrlAnswer
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -83,7 +86,93 @@ class CosmeticBridgeTest {
         assertEquals(1, reads)
     }
 
+    // A page can ask for addresses until its allowance is gone. The isolated world must still get the page's own styles.
+    @Test fun aPageCannotSpendTheIsolatedWorldsAllowance() {
+        val budget = HostBudget(maxHosts = 4, maxCalls = 1, windowMs = 10_000L, clock = { 1_000L })
+        assertTrue(budget.take(LookupBucket.URL, "shop.example"))
+        assertFalse(budget.take(LookupBucket.URL, "shop.example"))
+        assertTrue(budget.take(LookupBucket.WORLD, "shop.example"))
+    }
+
     private val address = "https://clinic.example/results"
+
+    private fun worldGets(given: Boolean, startScript: Boolean = true, notYet: Boolean = false): JSONObject {
+        val json = if (notYet) CosmeticBridge.EMPTY else """{"css":[".ad"],"procedural":["p"],"generichide":true,"script":"run()"}"""
+        return CosmeticBridge.worldReply(UrlAnswer(json, stylesGiven = given, notYet = notYet), startScript)
+    }
+
+    @Test fun theStylesGoToTheIsolatedWorldOnlyWhenTheStartScriptGotNone() {
+        assertFalse(worldGets(given = true).has("css"))
+        assertEquals(".ad", worldGets(given = false).getJSONArray("css").getString(0))
+        // Without a start script nothing has put them in, whatever was noted.
+        assertTrue(worldGets(given = true, startScript = false).has("css"))
+    }
+
+    @Test fun theIsolatedWorldGetsTheHidersPartAndNeverTheScriptlets() {
+        val a = worldGets(given = true)
+        assertEquals("init", a.getString("t"))
+        assertEquals("p", a.getJSONArray("procedural").getString(0))
+        assertTrue(a.getBoolean("generichide"))
+        assertFalse(a.has("script"))
+        assertFalse(a.has("again"))
+    }
+
+    @Test fun theIsolatedWorldIsAskedToComeBackOnlyWhenNothingCouldBeLookedUp() {
+        assertTrue(worldGets(given = false, notYet = true).getBoolean("again"))
+        assertFalse(CosmeticBridge.worldReply(UrlAnswer.NONE, startScript = true).has("again"))
+    }
+
+    @Test fun stylesCountAsGivenOnlyFromTheSameEngine() {
+        val given = GivenStyles(max = 4)
+        assertFalse(given.has(1L, address))
+        given.note(1L, address, true)
+        assertTrue(given.has(1L, address))
+        // The lists changed between the two questions: the new ones' styles are still to come.
+        assertFalse(given.has(2L, address))
+    }
+
+    // Two frames with one address: the second one's empty answer must not hide behind the first one's styles.
+    @Test fun aFrameThatGotNothingCountsForItsAddressUntilTheEngineChanges() {
+        val given = GivenStyles(max = 4)
+        given.note(1L, address, true)
+        given.note(1L, address, false)
+        assertFalse(given.has(1L, address))
+        given.note(1L, address, true)
+        assertFalse(given.has(1L, address))
+        given.note(2L, address, true)
+        assertTrue(given.has(2L, address))
+    }
+
+    @Test fun anAddressThatFellOutCountsAsNotGiven() {
+        val given = GivenStyles(max = 2)
+        given.note(1L, "a", true)
+        given.note(1L, "b", true)
+        given.note(1L, "a", true)
+        given.note(1L, "c", true)
+        assertTrue(given.has(1L, "a"))
+        assertFalse(given.has(1L, "b"))
+    }
+
+    @Test fun whatWasGivenToAPrivatePageGoesWithIt() {
+        val caches = ReplyCaches()
+        caches.of(privatePage = true).given.note(1L, address, true)
+        assertFalse(caches.of(privatePage = false).given.has(1L, address))
+        caches.dropPrivate()
+        assertFalse(caches.of(privatePage = true).given.has(1L, address))
+    }
+
+    // The line for testers must come for a normal page also when a private one asked for the address first, and never for
+    // the private one.
+    @Test fun aScriptOverItsCapIsReportedForNormalPagesOnly() {
+        val dropped = ArrayList<String>()
+        fun page(privatePage: Boolean) = BridgePage("shop.example", "https", privatePage) { true }
+        val bridge = CosmeticBridge(page = { page(false) }, onTruncated = { kind, _, _ -> dropped.add(kind) })
+        val raw = JSONObject().put("script", "x".repeat(CosmeticBridge.MAX_SCRIPT_CHARS + 1))
+        assertFalse(JSONObject(bridge.shape(raw, page(true))).has("script"))
+        assertEquals(emptyList<String>(), dropped)
+        assertFalse(JSONObject(bridge.shape(raw, page(false))).has("script"))
+        assertEquals(listOf("script"), dropped)
+    }
 
     // A cached answer comes back faster than a fresh one, and any page may ask for any address: a page that shares a cache
     // with other tabs can time what was opened in them.
