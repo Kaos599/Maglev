@@ -1,8 +1,8 @@
 # Maglev settings reference
 
-_Complete index of all 39 Settings screens and 250 options in Maglev for Android, with plain-English explanations and defaults._
+_Complete index of all 39 Settings screens and 251 options in Maglev for Android, with plain-English explanations and defaults._
 
-Use the search box at the top of the **Settings** tab in Maglev to jump directly to any option and highlight it. This page lists all 250 options across 39 screens.
+Use the search box at the top of the **Settings** tab in Maglev to jump directly to any option and highlight it. This page lists all 251 options across 39 screens.
 
 ## About
 
@@ -133,7 +133,7 @@ Use the search box at the top of the **Settings** tab in Maglev to jump directly
 | Ask me | Pop-ups and redirects | Asks with a card before a pop-up opens; this is the default. |
 | Always block | Pop-ups and redirects | Blocks pop-ups and redirects without asking. |
 | Always allow | Pop-ups and redirects | Lets pop-ups open in a new tab without asking. |
-| Sites with their own setting | Pop-ups and redirects | Every site where you set pop-up or redirect rules just for that site. |
+| Sites with their own setting | Pop-ups and redirects | Every site where you set pop-up, redirect or cookie rules just for that site. |
 | Filter lists | Ads | Opens the lists that decide what is blocked, with a switch for each. Open it to turn a list on or off, or to update them. |
 | Blocked pop-ups | Pop-ups and redirects | Lists the pop-ups blocked for each site, where you can unblock them or allow them instead. |
 
@@ -219,7 +219,8 @@ Use the search box at the top of the **Settings** tab in Maglev to jump directly
 | Block automatic redirects | General | Stops this site from moving you to another site by itself. Default: Off. Turn it on for a site that keeps redirecting you somewhere. |
 | Add destination | General | Adds an address that this site may redirect you to, even on its own. |
 | Pop-ups | General | Chooses this site's pop-ups: browser default, always allow or always block. Default: Use browser default. |
-| Add site | General | Opens a site's own settings after you type its address. Use it when one site needs its own pop-up or redirect rules. |
+| Allow cookies from other sites | General | Lets other sites use cookies on this site's pages, for a player or sign-in that comes from another site. Every other site stays blocked. The same switch is in the page's ⋮ menu. Default: Off. Turn it on for a site whose player or sign-in doesn't work. |
+| Add site | General | Opens a site's own settings after you type its address. Use it when one site needs its own pop-up, redirect or cookie rules. |
 | Search sites | General | Filters the site list as you type part of an address. |
 
 ## Browser · Start page

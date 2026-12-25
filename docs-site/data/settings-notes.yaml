@@ -308,7 +308,7 @@ browser-private-browsing:
   when: Turn it on for browsing you don't want saved.
 browser-redirect-add-site:
   summary: Opens a site's own settings after you type its address.
-  when: Use it when one site needs its own pop-up or redirect rules.
+  when: Use it when one site needs its own pop-up, redirect or cookie rules.
 browser-redirect-toggle:
   summary: Stops this site from moving you to another site by itself.
   default: Off
@@ -320,8 +320,14 @@ browser-say-files-found:
   summary: Says in a short note how many files a page has, once it has loaded. Only
     while the Files button is off, since the button already shows the count.
   default: On
+browser-site-cookies:
+  summary: Lets other sites use cookies on this site's pages, for a player or sign-in
+    that comes from another site. Every other site stays blocked. The same switch is
+    in the page's ⋮ menu.
+  default: Off
+  when: Turn it on for a site whose player or sign-in doesn't work.
 browser-site-list:
-  summary: Every site where you set pop-up or redirect rules just for that site.
+  summary: Every site where you set pop-up, redirect or cookie rules just for that site.
 browser-site-popup-control:
   summary: "Chooses this site's pop-ups: browser default, always allow or always block."
   default: Use browser default
