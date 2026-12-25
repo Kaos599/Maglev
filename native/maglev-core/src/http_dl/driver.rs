@@ -1356,8 +1356,9 @@ impl OverlapPlan {
 enum SliceErr {
     /// The request or the body failed on the way: the link may be fine, try again.
     Net,
-    /// The server answered, but not with a 206 (a refusal, a busy host, a redirect to a page, no ranges): its status.
-    Status(u16),
+    /// The server answered, but not with a 206 (a refusal, a busy host, a redirect to a page, no ranges): its status, and how
+    /// long it wants to be left alone.
+    Status(u16, Option<Duration>),
     /// A 206 that is not the range asked for, or whose body is not that long. Also when a slice has nothing to be compared
     /// with: the answer names no total, or the part file can't be read.
     Wrong,
@@ -1384,7 +1385,7 @@ async fn fetch_slice_checked(
     let mut resp = send_following(client, b, &hdrs.picker(url)).await.map_err(|_| SliceErr::Net)?;
     let status = resp.status().as_u16();
     if status != 206 {
-        return Err(SliceErr::Status(status));
+        return Err(SliceErr::Status(status, parse_retry_after(read_headers(resp.headers()).retry_after.as_deref())));
     }
     let cr = resp.headers().get(CONTENT_RANGE).and_then(|v| v.to_str().ok());
     let ct = resp.headers().get(CONTENT_TYPE).and_then(|v| v.to_str().ok());
@@ -1553,7 +1554,7 @@ impl Downloads {
             Ok(false) | Err(SliceErr::Wrong) => Recheck::Differs,
             Err(SliceErr::Net) => Recheck::Unreachable,
             Err(SliceErr::Page) => Recheck::Page,
-            Err(SliceErr::Status(s)) => match (strict, s) {
+            Err(SliceErr::Status(s, _)) => match (strict, s) {
                 (false, _) => Recheck::Same,
                 (true, 401 | 403 | 404 | 410) => Recheck::Refused(s),
                 (true, _) => Recheck::Unreachable,
@@ -1596,9 +1597,13 @@ impl Downloads {
         match tokio::time::timeout(OVERLAP_TIMEOUT, look).await.unwrap_or(Err(SliceErr::Net)) {
             Ok(true) => Ok(Compared::Same),
             Ok(false) => Ok(Compared::Differs),
-            Err(SliceErr::Wrong | SliceErr::Status(200..=299 | 416)) => Ok(Compared::Unknown),
-            Err(SliceErr::Status(s @ (408 | 429 | 500..=599))) => Err(ProbeFail::Status(s, None)),
-            Err(_) => Err(ProbeFail::Net),
+            Err(SliceErr::Wrong | SliceErr::Status(200..=299 | 416, _)) => Ok(Compared::Unknown),
+            // As the first question to the link says it: it can be good for a few requests only.
+            Err(SliceErr::Status(401, _)) => Err(ProbeFail::Auth(401)),
+            Err(SliceErr::Status(403, _)) => Err(with_link_login(ProbeFail::Refused(403), auth.is_some())),
+            Err(SliceErr::Status(s, wait)) => Err(ProbeFail::Status(s, wait)),
+            Err(SliceErr::Page) => Err(ProbeFail::Html),
+            Err(SliceErr::Net) => Err(ProbeFail::Net),
         }
     }
 }

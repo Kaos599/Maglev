@@ -129,18 +129,22 @@ impl Downloads {
         if let Err(ProbeFail::Check(s)) = &reply {
             self.now_a_check(id, &url, *s);
         }
-        let reply = reply.map_err(|why| match why {
+        let told = |why: ProbeFail, proof: Proof| match why {
             // The site asks for something else now, or turns everyone away. Nobody should go and check a good password.
             ProbeFail::Auth(_) | ProbeFail::Refused(_) if proof != Proof::Refused => {
                 EngineError::new(ErrorCode::InvalidState, NOT_REFUSED)
             }
             why => self.note_busy(id, &url, why),
-        })?;
+        };
+        let reply = reply.map_err(|why| told(why, proof))?;
 
         // Where the download stopped may still be on its way to the disk. Everything below goes by that record.
         let (me, of) = (self.clone(), id.to_string());
         let _ = tokio::task::spawn_blocking(move || me.save_stop(&of)).await;
-        let bytes = self.bytes_prove(id, client, &url, None, &hdrs, &reply.info).await.map_err(|why| self.note_busy(id, &url, why))?;
+        let bytes = match self.bytes_prove(id, client, &url, None, &hdrs, &reply.info).await {
+            Ok(said) => said,
+            Err(why) => return Err(told(why, sign_in.proof().await)),
+        };
 
         // The password and the step in one lock, and only while the download still waits with this link: it can have been
         // removed, or given another link, while the site checked the password.

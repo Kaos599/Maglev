@@ -1136,7 +1136,6 @@ async fn what_the_site_says_while_the_bytes_are_compared_is_no_network_fault() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_few_kilobytes_on_disk_prove_no_file() {
     let dir = tmpdir("few-bytes");
-    // Its own link with a fresh token is taken, however little is on disk.
     let (port, _, d, id) = given_a_bare_link(&dir, "ts=1700000000&token=Two").await;
     let link = |query: &str| format!("http://127.0.0.1:{port}/a.bin?bare=1&{query}");
     let other = link(&format!("ts={ELSEWHERE}&token=Two"));
@@ -1145,8 +1144,7 @@ async fn a_few_kilobytes_on_disk_prove_no_file() {
     // Both files begin alike, so these bytes would fit the other one too.
     assert_eq!(d.refresh_url(&id, &other, "{}").await.unwrap_err().code, ErrorCode::AddAgain);
     assert_eq!((shown(&d, &id), link_of(&d, &id)), before);
-    // Also for a link it took while a build before this one asked for less.
-    d.update(&id, |r, _| r.link_unproven = true);
+    // Nor do they prove a link that it took already.
     assert_eq!(answer(&d, &id, port, PASSWORD).await.unwrap_err().code, ErrorCode::AddAgain);
     d.update(&id, |r, _| {
         r.held = HELD as u64;
