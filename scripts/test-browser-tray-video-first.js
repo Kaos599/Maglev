@@ -181,6 +181,136 @@ async function filesListRules() {
   check('a search says what it looked for', l.noMatchText({ ...l.NO_FILTERS, query: 'cat' }) === 'Nothing here is called "cat".');
 }
 
+/** The hook itself, with just enough of React to run it, a clock moved by hand and sizes that arrive when told. */
+async function timedSort() {
+  console.log('the one timed sort');
+  const ts = require('typescript');
+  const l = await import('../components/browser/foundList.ts');
+  const code = ts.transpileModule(read('components/browser/useFoundList.ts'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
+  const ids = (list) => list.map((i) => i.id).join();
+  const shared = {
+    '../../constants/copy': await import('../constants/copy.ts'),
+    '../search/sizeRange': await import('../components/search/sizeRange.ts'),
+    './foundFilter': await import('../components/browser/foundFilter.ts'),
+    './foundRowText': await import('../components/browser/foundRowText.ts'),
+    './foundList': l,
+  };
+  const open = (items, { reader = false, metered = false } = {}) => {
+    const sizes = new Map();
+    const timers = new Map();
+    const slots = [];
+    let now = 0, at = 0, timerId = 0, dirty = false, effects = [], known;
+    const same = (a, b) => !!a && !!b && a.length === b.length && a.every((x, i) => Object.is(x, b[i]));
+    const slot = (make) => slots[at++] ?? (slots[at - 1] = make());
+    const useMemo = (make, deps) => { const s = slot(() => ({})); if (!same(s.deps, deps)) { s.deps = deps; s.v = make(); } return s.v; };
+    const React = {
+      useState: (first) => { const s = slot(() => { const c = { v: typeof first === 'function' ? first() : first }; c.set = (n) => { const v = typeof n === 'function' ? n(c.v) : n; if (!Object.is(v, c.v)) { c.v = v; dirty = true; } }; return c; }); return [s.v, s.set]; },
+      useRef: (first) => slot(() => ({ current: first })),
+      useMemo,
+      useCallback: (fn, deps) => useMemo(() => fn, deps),
+      useEffect: (run, deps) => { const s = slot(() => ({})); if (!same(s.deps, deps)) { s.deps = deps; effects.push(() => { s.stop?.(); s.stop = run() || undefined; }); } },
+    };
+    const learn = () => { known = { sizeOf: (i) => i.size ?? sizes.get(i.id) ?? null, pageOf: () => false }; };
+    learn();
+    const actions = { probeStream() {} };
+    const modules = {
+      ...shared,
+      react: React,
+      'react-native': { AccessibilityInfo: { announceForAccessibility() {} } },
+      'maglev-engine': { sanitizeFileName: (n) => n },
+      '../../context/EngineContext': { useEngineActions: () => actions, useEngineState: () => ({ onMeteredNetwork: metered }) },
+      '../../utils/prefs/browser': { useBrowserPrefs: () => [{ filesSort: 'largest', hideSmallFiles: false, nameFilesAfterPage: false }] },
+      '../ui/useScreenReader': { useScreenReader: () => reader },
+      './useFoundSize': { useKnownFiles: () => known, sizeSettled: (i) => i.size != null || sizes.has(i.id), lookUpSize: () => new Promise(() => {}) },
+    };
+    const out = {};
+    new Function('require', 'exports', 'setTimeout', 'clearTimeout', code)((name) => modules[name], out,
+      (fn, ms) => { timers.set(++timerId, { fn, at: now + ms }); return timerId; }, (id) => timers.delete(id));
+    const props = { visible: true, items, view: l.newFilesView(), transfers: new Map(), userAgent: '' };
+    let list;
+    const draw = () => {
+      for (let i = 0; i < 20; i++) {
+        at = 0; dirty = false; effects = [];
+        list = out.useFoundList(props);
+        if (dirty) continue;
+        for (const run of effects) run();
+        if (!dirty) return;
+      }
+      throw new Error('the list never settles');
+    };
+    draw();
+    return {
+      order: () => ids(list.shown),
+      list: () => list,
+      learn: (more) => { for (const [id, size] of Object.entries(more)) sizes.set(id, size); learn(); draw(); },
+      wait: (ms) => { now += ms; for (const [id, t] of [...timers]) if (t.at <= now) { timers.delete(id); t.fn(); } draw(); },
+      set: (change) => { Object.assign(props, change); draw(); },
+      view: (change) => { props.view = { ...props.view, ...change }; draw(); },
+      act: (fn) => { fn(list); draw(); },
+    };
+  };
+  const four = ['a', 'b', 'c', 'd'].map((id) => mk(id));
+  {
+    const s = open(four);
+    check('opens in page order while no size is known', s.order() === 'a,b,c,d', s.order());
+    s.learn({ b: 2 * MB, c: 3 * MB });
+    check('sizes that come before it move nothing and need no button yet', s.order() === 'a,b,c,d' && !s.list().stale);
+    s.wait(1500);
+    check('1.5 seconds after opening the measured files take their places', s.order() === 'c,b,a,d' && !s.list().stale, s.order());
+    s.learn({ d: 9 * MB });
+    s.learn({ a: 5 * MB });
+    s.wait(10000);
+    check('the last sizes move no row: "Sort again" is offered instead', s.order() === 'c,b,a,d' && s.list().stale, s.order());
+    s.act((list) => list.sortNow());
+    check('Sort again puts them in order', s.order() === 'd,a,c,b' && !s.list().stale, s.order());
+  }
+  {
+    const s = open(four);
+    s.learn({ a: MB, b: 2 * MB, c: 3 * MB, d: 4 * MB });
+    check('with every size in, the timed sort comes at once', s.order() === 'd,c,b,a', s.order());
+    s.set({ items: [...four, mk('e', { size: 99 * MB })] });
+    s.wait(10000);
+    check('and is not repeated for a file that comes later', s.order() === 'd,c,b,a,e' && s.list().stale, s.order());
+  }
+  const ways = {
+    'a touch or a scroll': (s) => s.act((list) => list.noteTouch()),
+    Select: (s) => s.view({ picked: new Set() }),
+    'opening the search': (s) => s.view({ searching: true }),
+    'Show small': (s) => s.view({ showSmall: true }),
+    'a type chip': (s) => s.view({ filters: { ...l.NO_FILTERS, types: new Set(['video']) } }),
+    'a typed name': (s) => s.view({ filters: { ...l.NO_FILTERS, query: 'mp4' } }),
+  };
+  for (const [name, act] of Object.entries(ways)) {
+    const s = open(four);
+    act(s);
+    s.learn({ b: 2 * MB, c: 3 * MB });
+    s.wait(1500);
+    check(`${name} before it: no row moves by itself, and "Sort again" is there`, s.order() === 'a,b,c,d' && s.list().stale, s.order());
+  }
+  {
+    const s = open(four, { reader: true });
+    s.learn({ b: 2 * MB, c: 3 * MB });
+    s.wait(1500);
+    check('with a screen reader on no row moves by itself', s.order() === 'a,b,c,d' && s.list().stale, s.order());
+  }
+  {
+    const s = open([]);
+    s.wait(3000);
+    s.set({ items: four });
+    s.learn({ b: 2 * MB });
+    s.wait(1500);
+    check('a list that opens empty gets its timed sort after the first files', s.order() === 'b,a,c,d', s.order());
+    s.set({ visible: false });
+    s.learn({ c: 3 * MB });
+    s.set({ visible: true });
+    check('the next opening sorts afresh', s.order() === 'c,b,a,d', s.order());
+  }
+  {
+    const s = open([mk('film', { size: 9 * MB }), mk('clip'), mk('pic', { kind: 'image', ext: 'jpg' })], { metered: true });
+    check('on mobile data the video of unknown size is on top, the picture at the end', s.order() === 'clip,film,pic', s.order());
+  }
+}
+
 /** The same context with one file's size known. */
 const ctxWith = (ctx, id, bytes) => ({ ...ctx, sizeOf: (i) => (i.id === id ? bytes : i.size) });
 
@@ -338,6 +468,7 @@ async function main() {
   check('ties: newest first', ties === 'n,o', ties);
 
   await filesListRules();
+  await timedSort();
 
   console.log('tray wiring');
   const s0 = await import('../utils/foundSize.ts');
@@ -354,8 +485,10 @@ async function main() {
   check('tray hides small files by what the rows looked up (sizes, web pages), not only the size the page gave', /splitSmall\(items, known\.sizeOf, known\.pageOf\)/.test(hook) && /useKnownFiles\(\)/.test(hook));
   check('tray title gives the same count as the Files button, and says small files still shown', /foundTray\.count\(list\.listed\)/.test(tray) && /listed: hideSmallFiles \? small\.shown\.length : items\.length/.test(hook) && /foundTray\.countWithSmall\(list\.listed, smallShown\)/.test(tray) && !/foundTray\.count\(items\.length\)/.test(tray));
   check('small and outside marks are shown and read aloud', ['smallTag', 'outsideSize'].every((k) => (rowSrc.match(new RegExp('foundTray\\.' + k, 'g')) ?? []).length === 2) && /accessibilityLabel=\{spoken\}/.test(rowSrc));
-  check('one more sort after opening, never after a touch or with a screen reader on', /settling !== before && settling !== 'first' && visible && outOfDate && !touched && !reader/.test(hook) && /onTouchStart=\{onTouch\}/.test(rows) && /onScrollBeginDrag=\{onTouch\}/.test(rows));
-  check('a list the person has touched, scrolled or focused is not sorted again by itself', ['onTouchStart', 'onScrollBeginDrag', 'onFocus'].every((k) => rows.includes(k + '={onTouch}')));
+  check('a touch on the chips, the line or a row, a scroll, focus, Sort and filter and Clear all each end the wait for the timed sort',
+    /<View style=\{styles\.body\} onTouchStart=\{list\.noteTouch\}>/.test(tray) && ['onScrollBeginDrag', 'onFocus'].every((k) => rows.includes(k + '={onTouch}')) &&
+    /const openFilters = \(\) => \{\s*list\.noteTouch\(\);\s*setFilterOpen\(true\);/.test(tray) && (tray.match(/setFilterOpen\(true\)/g) ?? []).length === 1 && /const clearAll = \(\) => \{\s*list\.noteTouch\(\);/.test(tray));
+  check('closing Sort and filter sorts nothing by itself', /onClose=\{\(\) => setFilterOpen\(false\)\}/.test(tray) && !/if \(list\.stale\)/.test(tray));
   check('the sort knows a size that is still being asked for from one nobody would tell', /lookup: lookupOf/.test(hook) && /sizeSettled\(i\) \? 'done' : planned\.has\(i\.id\) \? 'asking' : 'later'/.test(hook));
   {
     const sheet = read('components/ui/Sheet.tsx');
