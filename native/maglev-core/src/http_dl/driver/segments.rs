@@ -870,7 +870,10 @@ impl Downloads {
             MobileRun { client, cap: slots, pause_until: None, off: false }
         });
         // The layout is on disk before the first byte, so a crash at once still resumes per segment.
-        self.flush_parts(id, &shared, &mut side, &side_path);
+        if let Some(ev) = self.flush_parts(id, &shared, &mut side, &side_path) {
+            self.sync_failed(id, ev);
+            return PartsEnd::Stop;
+        }
 
         let mut clock = StallClock::new(Instant::now());
         let mut tick = tokio::time::interval(REPORT_EVERY);
@@ -1166,7 +1169,9 @@ impl Downloads {
                         }
                         if last_flush.elapsed() >= SIDECAR_FLUSH {
                             last_flush = Instant::now();
-                            self.flush_parts(id, &shared, &mut side, &side_path);
+                            if let Some(ev) = self.flush_parts(id, &shared, &mut side, &side_path) {
+                                break Outcome::Event(ev);
+                            }
                         }
                         let layout = shared.snapshot();
                         for r in running.values() {
@@ -1276,7 +1281,10 @@ impl Downloads {
                 // server refuses this one too, `transient` gives it the whole break.
                 Outcome::Fallback => return self.fall_back(id, &shared, &mut side, &side_path),
                 Outcome::Expired => {
-                    self.flush_parts(id, &shared, &mut side, &side_path);
+                    if let Some(ev) = self.flush_parts(id, &shared, &mut side, &side_path) {
+                        self.sync_failed(id, ev);
+                        return PartsEnd::Stop;
+                    }
                     self.update(id, |rec, live| {
                         rec.held = held_of(&shared.snapshot());
                         live.bps = 0;
@@ -1290,7 +1298,10 @@ impl Downloads {
                     return self.fall_back_once(id, &shared, &mut side, &side_path)
                 }
                 Outcome::Page => {
-                    self.flush_parts(id, &shared, &mut side, &side_path);
+                    if let Some(ev) = self.flush_parts(id, &shared, &mut side, &side_path) {
+                        self.sync_failed(id, ev);
+                        return PartsEnd::Stop;
+                    }
                     self.update(id, |rec, live| {
                         rec.held = held_of(&shared.snapshot());
                         live.bps = 0;
@@ -1298,7 +1309,11 @@ impl Downloads {
                     return PartsEnd::Page;
                 }
                 Outcome::Event(ev) => {
-                    self.flush_parts(id, &shared, &mut side, &side_path);
+                    // Also the way out of a periodic write whose sync failed: this one then fails with the same error.
+                    if let Some(lost) = self.flush_parts(id, &shared, &mut side, &side_path) {
+                        self.sync_failed(id, if matches!(ev, Event::Transient { .. }) { lost } else { ev });
+                        return PartsEnd::Stop;
+                    }
                     self.update(id, |rec, _| rec.held = held_of(&shared.snapshot()));
                     self.dispatch(id, ev);
                     return PartsEnd::Stop;
@@ -1308,7 +1323,10 @@ impl Downloads {
                     // A stall is often a network change (a Wi-Fi roam): the free lanes' idle connections may be half
                     // open and would each wait out the read timeout, so the next parts start on new ones.
                     lanes = Default::default();
-                    self.flush_parts(id, &shared, &mut side, &side_path);
+                    if let Some(ev) = self.flush_parts(id, &shared, &mut side, &side_path) {
+                        self.sync_failed(id, ev);
+                        return PartsEnd::Stop;
+                    }
                     self.update(id, |rec, _| rec.held = held_of(&shared.snapshot()));
                     if !self.stall_retry(id, Some(&mut clock)).await {
                         return PartsEnd::Stop;
@@ -1401,10 +1419,11 @@ impl Downloads {
             return PartsEnd::Stop;
         }
         let Some((ticket, ())) = self.side_ticket(id, |_| ()) else { return PartsEnd::Stop };
-        tokio::task::block_in_place(|| {
+        let synced = tokio::task::block_in_place(|| {
+            let synced = self.sync_bytes(id, || shared.file.sync_data());
             // When the sync fails, only what the older record claims is known to be on storage. That record is cut to its
             // own prefix, not left split: the single connection that follows reads a split record as offset 0.
-            let pos = match shared.file.sync_data() {
+            let pos = match synced {
                 Ok(()) => prefix,
                 Err(_) => Sidecar::load(side_path)
                     .filter(|old| old.validator == side.validator && old.total == side.total)
@@ -1414,26 +1433,35 @@ impl Downloads {
             // Skipped when an event ran meanwhile: a split layout left on disk is collapsed to the same prefix at the
             // next start, since `split_off` (or this run's fallback) means no split is reused.
             self.save_side(id, ticket, side, side_path);
+            synced
         });
         // The flag is saved, so a restart does not try to split again.
         if for_good {
             self.save();
         }
+        // The one connection that follows would go on in this run, where no sync counts any more.
+        if let Err(ev) = synced {
+            self.sync_failed(id, ev);
+            return PartsEnd::Stop;
+        }
         PartsEnd::Fallback
     }
 
-    fn flush_parts(&self, id: &str, shared: &PartsShared, side: &mut Sidecar, path: &Path) {
-        let Some((ticket, ())) = self.side_ticket(id, |_| ()) else { return };
+    /// Saves the layout of a split run, once its bytes are on storage. When they can't be put there the older record stays,
+    /// and what comes back is the event to stop with (`sync_failed`).
+    fn flush_parts(&self, id: &str, shared: &PartsShared, side: &mut Sidecar, path: &Path) -> Option<Event> {
+        let (ticket, ()) = self.side_ticket(id, |_| ())?;
         tokio::task::block_in_place(|| {
             // Snapshot first, then sync: a position only advances after its bytes are written, so every byte the
             // snapshot claims is on disk once sync_data succeeds. Syncing first could record bytes written after it.
-            // A failed sync puts nothing in the record: the older one stays, and the next flush tries again.
             let segments = shared.snapshot();
-            if shared.file.sync_data().is_ok() {
-                side.segments = segments;
-                self.save_side(id, ticket, side, path);
+            if let Err(ev) = self.sync_bytes(id, || shared.file.sync_data()) {
+                return Some(ev);
             }
-        });
+            side.segments = segments;
+            self.save_side(id, ticket, side, path);
+            None
+        })
     }
 
     /// The ranged GET of one segment, with the same headers as every other request of the download.

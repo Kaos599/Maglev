@@ -789,13 +789,14 @@ impl Downloads {
         }
     }
 
-    /// Saves where every track stands, once its bytes are on storage: after a failed sync the older record stays. None
-    /// when an event came in between or the download was removed.
-    fn flush_stream_side(&self, c: &StreamCtx<'_>, runs: &[TrackRun]) -> Option<io::Result<()>> {
+    /// Saves where every track stands, once its bytes are on storage. None when an event came in between or the download
+    /// was removed. The outer error is a failed sync: the older record stays, and it is the event to stop with
+    /// (`sync_failed`), because the bytes since that record may be gone. The inner one is about the record alone.
+    fn flush_stream_side(&self, c: &StreamCtx<'_>, runs: &[TrackRun]) -> Option<Result<io::Result<()>, Event>> {
         let (ticket, origin) = self.side_ticket(c.id, |r| r.video.as_ref().and_then(|v| v.sidecar_origin()))?;
         tokio::task::block_in_place(|| {
             for r in runs {
-                if let Err(e) = r.file.sync_data() { return Some(Err(e)); }
+                if let Err(ev) = self.sync_bytes(c.id, || r.file.sync_data()) { return Some(Err(ev)); }
             }
             let mut sc = Sidecar::new(c.url, c.name, c.est, None);
             sc.stream = Some(StreamSide {
@@ -806,8 +807,20 @@ impl Downloads {
                     .collect(),
             });
             sc.origin = origin;
-            self.put_side(c.id, ticket, &sc, &sidecar_path(c.folder, c.name))
+            self.put_side(c.id, ticket, &sc, &sidecar_path(c.folder, c.name)).map(Ok)
         })
+    }
+
+    /// `flush_stream_side` where a record that wasn't written doesn't matter, since the older one stays true. False when
+    /// a sync failed: the download has been stopped, and so must the transfer.
+    fn stream_kept(self: &Arc<Self>, c: &StreamCtx<'_>, runs: &[TrackRun]) -> bool {
+        match self.flush_stream_side(c, runs) {
+            Some(Err(ev)) => {
+                self.sync_failed(c.id, ev);
+                false
+            }
+            _ => true,
+        }
     }
 
     /// The transfer task of a stream download.
@@ -991,11 +1004,13 @@ impl Downloads {
         });
         while behind {
             match self.flush_stream_side(&c, &runs) {
-                Some(Ok(())) => break,
-                Some(Err(e)) => {
-                    let ev = io_event(&e, 0);
-                    // Storage that gives no reason of its own is still storage, not the network.
-                    self.dispatch(&id, if matches!(ev, Event::Transient { .. }) { Event::StorageGone } else { ev });
+                Some(Ok(Ok(()))) => break,
+                Some(Ok(Err(e))) => {
+                    self.dispatch(&id, storage_event(&e));
+                    return;
+                }
+                Some(Err(ev)) => {
+                    self.sync_failed(&id, ev);
                     return;
                 }
                 // Paused or removed meanwhile, or only a rule that let it go on: then once more.
@@ -1067,7 +1082,9 @@ impl Downloads {
                     TrackEnd::Done => break,
                     TrackEnd::Stopped => return,
                     TrackEnd::Broken => {
-                        self.flush_stream_side(&c, &runs);
+                        if !self.stream_kept(&c, &runs) {
+                            return;
+                        }
                         if !self.after_break(&id, &mut clock).await {
                             return;
                         }
@@ -1078,7 +1095,9 @@ impl Downloads {
                         }
                     }
                     TrackEnd::Status(s, ra) => {
-                        self.flush_stream_side(&c, &runs);
+                        if !self.stream_kept(&c, &runs) {
+                            return;
+                        }
                         let waiting_since = Instant::now();
                         if !self.handle_status(&id, s, ra).await {
                             return;
@@ -1087,7 +1106,9 @@ impl Downloads {
                         clock.excuse(waiting_since.elapsed(), Instant::now());
                     }
                     TrackEnd::Send(e) => {
-                        self.flush_stream_side(&c, &runs);
+                        if !self.stream_kept(&c, &runs) {
+                            return;
+                        }
                         if let Some(r) = refusal(&e, &typed_host) {
                             self.dispatch(&id, refusal_event(r));
                             return;
@@ -1097,20 +1118,22 @@ impl Downloads {
                         }
                     }
                     TrackEnd::Fatal(ev) => {
-                        self.flush_stream_side(&c, &runs);
-                        self.dispatch(&id, ev);
+                        // After a failed sync this one fails with the same error, so the track may end with that.
+                        if self.stream_kept(&c, &runs) {
+                            self.dispatch(&id, ev);
+                        }
                         return;
                     }
                 }
             }
         }
 
-        // Every segment of every track is on disk.
-        tokio::task::block_in_place(|| {
-            for r in &runs {
-                let _ = r.file.sync_all();
-            }
-        });
+        // Every segment of every track is written. The stream is whole only once all of it is on storage.
+        let synced = tokio::task::block_in_place(|| runs.iter().try_for_each(|r| self.sync_bytes(&id, || r.file.sync_all())));
+        if let Err(ev) = synced {
+            self.sync_failed(&id, ev);
+            return;
+        }
         let held: u64 = runs.iter().map(|r| r.bytes).sum();
         // The sound is copied (or converted) out of the one part file by Kotlin, so an audio save waits like a join.
         // So does a single MPEG-TS track that Kotlin rewraps into an MP4.
@@ -1470,8 +1493,7 @@ impl Downloads {
                     looked = Instant::now();
                     let advanced = wrote.is_some_and(|t| t.elapsed() < STALL_WINDOW);
                     if self.check_body_stall(c.id, limit, clock, advanced) {
-                        self.flush_stream_side(c, runs);
-                        return TrackEnd::Stalled;
+                        return self.end_track(c, runs, TrackEnd::Stalled);
                     }
                 }
                 continue;
@@ -1576,21 +1598,21 @@ impl Downloads {
                 });
             }
             if self.stall_step(c.id, limit, clock) {
-                self.flush_stream_side(c, runs);
-                return TrackEnd::Stalled;
+                return self.end_track(c, runs, TrackEnd::Stalled);
             }
             // The final size is unknown: stop when the free space drops below the reserve.
             if last_space.elapsed() >= SIDECAR_FLUSH {
                 last_space = Instant::now();
                 let free = tokio::task::block_in_place(|| free_space(c.folder));
                 if !fits(None, 0, free) {
-                    self.flush_stream_side(c, runs);
-                    return TrackEnd::Fatal(Event::Enospc);
+                    return self.end_track(c, runs, TrackEnd::Fatal(Event::Enospc));
                 }
             }
             if last_flush.elapsed() >= SIDECAR_FLUSH {
                 last_flush = Instant::now();
-                self.flush_stream_side(c, runs);
+                if let Some(Err(ev)) = self.flush_stream_side(c, runs) {
+                    return TrackEnd::Fatal(ev);
+                }
             }
             if limit > 0 {
                 let got = runs[ti].bytes;
@@ -1602,8 +1624,16 @@ impl Downloads {
                 }
             }
         }
-        self.flush_stream_side(c, runs);
-        TrackEnd::Done
+        self.end_track(c, runs, TrackEnd::Done)
+    }
+
+    /// Saves where every track stands and ends the run of this one with `end`, or with the storage's error when what was
+    /// written can't be put there.
+    fn end_track(&self, c: &StreamCtx<'_>, runs: &[TrackRun], end: TrackEnd) -> TrackEnd {
+        match self.flush_stream_side(c, runs) {
+            Some(Err(ev)) => TrackEnd::Fatal(ev),
+            _ => end,
+        }
     }
 }
 

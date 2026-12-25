@@ -1505,7 +1505,7 @@ impl Downloads {
     /// Stops the transfer after a failed sync of its part file. Only the task that still has the download steps it: a
     /// resumed one that waits for its turn goes back to the resume record by itself, and after Shut down the next start
     /// does.
-    fn sync_failed(self: &Arc<Self>, id: &str, ev: Event) -> Streamed {
+    pub(super) fn sync_failed(self: &Arc<Self>, id: &str, ev: Event) -> Streamed {
         let task = tokio::task::try_id();
         self.dispatch_if(id, None, None, |rec, live| {
             (rec.state == State::Downloading && live.task.as_ref().map(|t| t.id()) == task).then_some(ev)
