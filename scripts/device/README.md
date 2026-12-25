@@ -7,6 +7,22 @@ They test `com.maglev` by default. A pull request build is `com.maglev.pr` ("Mag
 real app; pass `--package com.maglev.pr` to test it (`MAGLEV_PACKAGE=com.maglev.pr` for `scripts/perf/measure.sh`).
 Never uninstall `com.maglev` to make room for a test build: nothing needs it.
 
+## Android 11 and newer: all files access
+
+Maglev 1.8 does not go on without it. These scripts change no settings, so turn it on for the app you test before you
+run them, on the page Maglev shows.
+
+## lane/lane.py
+
+The scenarios GitHub's emulators run (workflow **E2E**). It refuses a real phone. It gives all files access after
+every install and every clearing of data (`appops set <package> MANAGE_EXTERNAL_STORAGE allow`), in one place,
+`Phone.all_files`.
+
+Scenario `aq` is the one that leaves it off: a fresh install, a shared link while it is off, the access taken away with
+downloads running, the update from 1.7 (needs `old_run_id`), and pictures of the page. Each case fails on a crash or a
+hang. What Android leaves running after it ends Maglev is only written down, in `aq-after-the-end.txt`. On Android 10
+and older it proves the page never shows.
+
 ## test-link-faults.sh
 
 Checks link downloads against `faultserver.py`, a small server on this Mac that breaks downloads on purpose.

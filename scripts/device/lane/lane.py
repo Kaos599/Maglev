@@ -480,6 +480,8 @@ class Phone:
         first = self.see(re.compile('^(%s|%s)$' % (re.escape(ALL_FILES), re.escape(then))), 120)
         if not first.matches(ALL_FILES):
             return False
+        if self.api < 30:
+            raise Failed('Android %d asks for all files access, which it has not got' % self.api)
         self.pass_all_files()
         self.see(then, 60)
         return True
@@ -8602,16 +8604,395 @@ def source_checks(run):
             site.close()
 
 
+# ---- all files access, since 1.8
+
+ALL_FILES_NOTICE = 'Maglev needs access to all files'
+ALL_FILES_SETTINGS = 'com.android.settings'
+OPEN_SETTINGS = 'Open settings'
+
+
+def asked_for_all_files(run, rule):
+    """The page is up, and nothing on it passes it."""
+    p = run.phone
+    p.see(ALL_FILES, 90)
+    nodes = p.nodes() or []
+    run.check(any(n.id == ALL_FILES_ID for n in nodes) and not any(p.find(skip, nodes) for skip in ('Skip', 'Skip setup')), rule,
+              [n.text or n.desc for n in nodes if n.package == PKG and (n.text or n.desc)])
+
+
+def open_android_page(p):
+    p.tap(OPEN_SETTINGS)
+    p.wait(lambda: p.front() == ALL_FILES_SETTINGS, 30, "Android's page for all files access")
+
+
+def back_to_maglev(p):
+    p.sh('input keyevent 4')
+    p.wait(lambda: p.front() == PKG, 20, 'Maglev in front again')
+
+
+def give_and_return(run):
+    """What a person does: Android's page, the switch, Back."""
+    p = run.phone
+    pid = p.pid()
+    open_android_page(p)
+    p.all_files()
+    back_to_maglev(p)
+    run.check(pid and p.pid() == pid, 'giving the access does not end Maglev', '%s, then %s' % (pid, p.pid()))
+
+
+def take_all_files(p):
+    """Takes the access away. Android ends a running Maglev for that; gives the process it ended, or ''."""
+    pid = p.pid()
+    p.all_files(False)
+    p.step('all files access taken away')
+    if pid:
+        try:
+            p.wait(lambda: p.pid() != pid, 20, 'end of Maglev', every=0.5)
+        except Failed as e:
+            p.step('%s: process %s lives on' % (e, pid))
+    return pid
+
+
+def bad_exits(said, since):
+    """Of "dumpsys activity exit-info", the ends since then that were a crash (4), a native crash (5) or a hang (6).
+    Android ending the process for the access that was taken away is none of these."""
+    found = []
+    for block in re.split(r'ApplicationExitInfo #\d+:', said)[1:]:
+        at, reason = re.search(r'timestamp=(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)', block), re.search(r'\breason=(\d+)[^\n]*?(?= subreason|$)', block, re.M)
+        if at and reason and at[1] >= since and reason[1] in ('4', '5', '6'):
+            found.append('%s %s' % (at[1], reason[0]))
+    return found
+
+
+def without_a_crash(run, what, work, *args):
+    """Runs one case, and fails it on any crash or hang of Maglev meanwhile, as the log and Android's own record say."""
+    p = run.phone
+    log_from, since = os.path.getsize(p.logcat_path), p.sh("date '+%Y-%m-%d %H:%M:%S'").strip()
+    try:
+        work(run, *args)
+    finally:
+        crashes = p.crashes_since(log_from)
+        run.check(not crashes, what + ': no crash, hang or tombstone in the log', ' | '.join(crashes[:3]))
+        if p.api >= 30:
+            ends = bad_exits(p.sh('dumpsys activity exit-info ' + PKG), since)
+            run.check(not ends, what + ': Android records no crash and no hang', ' | '.join(ends[:3]))
+
+
+def maglev_notices(p):
+    """(title, text) of each notification of Maglev that is up."""
+    found = []
+    for record in p.sh('dumpsys notification --noredact').split('NotificationRecord(')[1:]:
+        if 'pkg=%s ' % PKG in record.split('\n', 1)[0]:
+            title, text = (re.search(r'android\.%s=\w*String \((.*)\)\s*$' % key, record, re.M) for key in ('title', 'text'))
+            found.append((title[1] if title else '', text[1] if text else ''))
+    return found
+
+
+def after_android_ended_it(run, name):
+    """What is left after Android ended Maglev while a download ran. Written down, never judged."""
+    p = run.phone
+    start, back = time.monotonic(), None
+    while time.monotonic() < start + 90 and back is None:
+        if p.pid():
+            back = int(time.monotonic() - start)
+        else:
+            time.sleep(3)
+    if back is not None:
+        time.sleep(5)  # a service that came back needs a moment for its notification
+    services = [line.strip() for line in p.sh('dumpsys activity services ' + PKG).split('\n') if 'ServiceRecord{' in line or 'isForeground=' in line]
+    notices = maglev_notices(p)
+    said = '%s: %s; services %s; notifications %s' % (name, 'the process is back after %d s' % back if back is not None else 'no process for 90 s',
+                                                     services or 'none', notices or 'none')
+    run.note(said)
+    with open(os.path.join(p.out, 'aq-after-the-end.txt'), 'a') as f:
+        f.write(said + '\n')
+    p.sh('cmd statusbar expand-notifications')
+    picture(run, 'aq-shade-' + name, 'notifications after Android ended Maglev, ' + name, settle=2)
+    p.sh('cmd statusbar collapse')
+
+
+def tap_maglev_notice(run):
+    """Taps Maglev's notification in the shade, the one about the access if there is one. False when there is none."""
+    p = run.phone
+    notices = maglev_notices(p)
+    if not notices:
+        return False
+    said = [n for n in notices if ALL_FILES_NOTICE in n]
+    run.check(said, 'the notification says that Maglev needs access to all files', notices)
+    title = (said or notices)[0][0]
+    p.sh('cmd statusbar expand-notifications')
+    try:
+        node = p.wait(lambda: p.find(exactly(title), package=None), 15, 'notification %r in the shade' % title)
+        p.sh('input tap %d %d' % node.middle)
+        p.step('tapped the notification %r' % title)
+    except Failed as e:
+        run.note(str(e))
+        p.sh('cmd statusbar collapse')
+        return False
+    return True
+
+
+def start_link_download(run, name):
+    p = run.phone
+    # Slow enough to be far from done after the 90 seconds of looking and the steps around them.
+    f = run.server.add('lane-aq-%s.bin' % name, 40 * MB, rate=100 * KB)
+    p.add_link(run.server.url(f))
+    run.sent(f, 2 * MB, 90)
+
+    def finish():
+        f.rate = 6 * MB
+        p.wait_row(lambda d: d['state'] == 'finished', 180, 'finished ' + f.name, name=f.name)
+        run.check_file(f)
+    return finish
+
+
+def start_torrent_download(run, name):
+    p, s = run.phone, run.server
+    body = file_bytes('lane-aq-torrent', 0, 24 * MB)
+    f = Served('lane-aq-torrent.bin', len(body), data=body)
+    seeder = Seeder(torrent_info(f.name, body, True), body, 100 * KB)
+    s.pages['/announce-aq'] = ('text/plain', bencode({'interval': 60, 'peers': seeder.peers(urllib.parse.urlsplit(s.base).hostname)}))
+    s.pages['/t/lane-aq.torrent'] = ('application/x-bittorrent', torrent(f.name, body, [s.base + '/announce-aq'], private=True))
+    p.action('add_torrent', {'source': s.base + '/t/lane-aq.torrent', 'anyway': True})
+    row = p.wait_row(lambda d: True, 40, 'torrent in the list', name=f.name)
+    try:
+        p.wait_row(lambda d: (d['progressBytes'] or 0) >= 2 * MB, 120, 'torrent under way', id=row['id'])
+    except Failed as e:
+        raise Skipped('the lane\'s peer never got through: %s' % e)
+
+    def finish():
+        seeder.rate = 0
+        p.wait_row(lambda d: d['progressBytes'] == f.size, 240, 'whole torrent', name=f.name)
+        run.check_file(f)
+    return finish
+
+
+def taken_while_downloading(run, name, start, state, way):
+    """state: where Maglev is when the access goes: 'behind' another app, in 'front', or with Android's page 'over' it.
+    way: how it is opened again: 'icon', 'share' or 'notification'."""
+    p = run.phone
+    p.clear()
+    p.ready()
+    finish = start(run, name)
+    if state == 'behind':
+        p.sh('input keyevent KEYCODE_HOME')
+    elif state == 'over':
+        p.sh('am start -a android.settings.MANAGE_APP_ALL_FILES_ACCESS_PERMISSION -d package:' + PKG)
+        p.wait(lambda: p.front() == ALL_FILES_SETTINGS, 30, "Android's page over Maglev")
+    else:
+        p.ready()
+    time.sleep(2)
+    run.check(take_all_files(p), name + ': Maglev was running when the access was taken away')
+    after_android_ended_it(run, name)
+    shared = None
+    if way == 'notification' and not tap_maglev_notice(run):
+        run.note('%s: no notification to tap, so the icon was used' % name)
+        way = 'icon'
+    if way == 'share':
+        shared = run.server.add('lane-aq-%s-shared.bin' % name, MB)
+        p.share(run.server.url(shared))
+    elif way == 'icon':
+        p.launch()
+    asked_for_all_files(run, '%s: opened by %s, it asks again' % (name, way))
+    give_and_return(run)
+    if shared:
+        run.check(p.offered(re.compile(re.escape(shared.name)), 40), name + ': what was shared opens after the access is given')
+    p.action('open', {'route': '/'}, must=False)
+    p.see('Transfers', 60)
+    finish()
+
+
+def copy_to_a_picked_folder(run):
+    raise Skipped('no helper of this script makes Maglev copy a download into a picked folder')
+
+
+def all_files_on_a_fresh_install(run):
+    p = run.phone
+    p.clear(access=False)
+    p.launch()
+    p.see('Get started', 120)
+    p.tap('Get started')
+    if p.api >= 33:
+        p.see('Know when it is done')
+        p.tap('Allow')
+        p.allow()
+    asked_for_all_files(run, 'setup asks before the folder step')
+    open_android_page(p)
+    back_to_maglev(p)
+    run.check(p.offered(ALL_FILES_OFF, 20), 'back without the access, it says so')
+    asked_for_all_files(run, 'back without the access, setup does not go on')
+    p.sh('input keyevent 4')
+    p.wait(lambda: p.front() != PKG, 15, 'Back to leave Maglev')
+    p.launch()
+    asked_for_all_files(run, 'opened again after Back, it asks again')
+    give_and_return(run)
+    p.see('Download folder', 40)
+    run.check(True, 'with the access the folder step comes without a tap')
+    setup_from_folder(run, False)
+
+
+def share_while_it_is_off(run, how):
+    p = run.phone
+    p.clear()
+    p.ready()
+    f = run.server.add('lane-aq-share-%s.bin' % how, MB)
+    take_all_files(p)
+    if how == 'card':
+        hand_over(p, CARD, '-a', 'android.intent.action.SEND', '-t', 'text/plain', '--es', 'android.intent.extra.TEXT', run.server.url(f))
+    else:
+        p.share(run.server.url(f))
+    asked_for_all_files(run, 'a shared link (%s) brings up the question' % how)
+    if how == 'killed':
+        p.sh('input keyevent KEYCODE_HOME')
+        time.sleep(2)
+        p.kill()
+        p.all_files()
+        p.launch()
+    else:
+        give_and_return(run)
+    run.check(p.offered(re.compile(re.escape(f.name)), 60), 'the shared link (%s) opens after the access is given' % how)
+    if how != 'card':
+        run.check(p.offered(START, 20), 'on the Add a link screen (%s)' % how)
+
+
+def all_files_after_update(run):
+    p = run.phone
+    if not p.old_apk:
+        raise Skipped('no old_run_id, so there is no Maglev 1.7 to update from')
+    new_apk = p.apk
+    try:
+        p.adb('uninstall', PKG)
+        p.apk = p.code = None
+        p.install(p.old_apk, access=False)
+        old = package_facts(p)
+        run.check(old['versionName'].startswith('1.7'), 'the old build is Maglev 1.7', old)
+        p.sh('rm -f %s/lane-aq-old*' % SAVE_DIR)
+        p.ready()
+        f = run.server.add('lane-aq-old.bin', MB)
+        add_by_action(run, f)
+        before = p.wait_row(lambda d: d['state'] == 'finished', 90, 'finished ' + f.name, name=f.name)
+        p.sh('input keyevent KEYCODE_HOME')
+        time.sleep(3)
+        p.install(new_apk, access=False)
+        p.apk = new_apk
+        p.launch()
+        if p.api >= 30:
+            asked_for_all_files(run, 'the first start after the update asks')
+            give_and_return(run)
+        p.see('Transfers', 90)
+        run.check(not p.find(ALL_FILES), 'then the app is there, without the question')
+        now = p.wait_row(lambda d: True, 60, f.name + ' after the update', name=f.name)
+        run.check((now['id'], now['state']) == (before['id'], before['state']), 'the old list is there', '%s, then %s' % (brief(before), brief(now)))
+    finally:
+        if p.apk != new_apk:  # the parts and scenarios that follow test the new build
+            p.adb('uninstall', PKG)
+            p.install(new_apk)
+            p.apk, p.code = new_apk, None
+
+
+def button_in_reach(run, name, text):
+    """A picture of the page as it comes, and Open settings whole on the screen, scrolled to if it has to be, and working."""
+    p = run.phone
+    asked_for_all_files(run, text + ': the page')
+    picture(run, name, 'the page about all files, ' + text, settle=2)
+    wide, high, dp = screen_of(p)
+    for turns in range(6):
+        node = p.find(OPEN_SETTINGS)
+        whole = node and node.box[3] <= high and node.box[3] - node.box[1] >= 43 * dp
+        if whole:
+            break
+        p.sh('input swipe %d %d %d %d 400' % (wide // 2, high * 7 // 10, wide // 2, high * 3 // 10))
+        time.sleep(1)
+    run.check(whole, text + ': Open settings can be reached', node and node.box)
+    if whole and turns:
+        picture(run, name + '-scrolled', 'the same page, scrolled to the button, ' + text)
+    open_android_page(p)
+    back_to_maglev(p)
+
+
+def all_files_pictures(run):
+    p = run.phone
+
+    def locked_in(mode):
+        p.clear()
+        p.ready()
+        p.action('set_setting', {'key': 'appearance.mode', 'value': mode})
+        time.sleep(2)
+        take_all_files(p)
+        p.launch()
+    try:
+        locked_in('oled')
+        button_in_reach(run, 'aq-1-dark', 'dark')
+        p.sh('settings put system font_scale 2.0')
+        p.sh('am force-stop ' + PKG)
+        p.launch()
+        button_in_reach(run, 'aq-3-large-text', 'text at 200 percent')
+        p.sh('settings put system font_scale 1.0')
+        if p.api >= 36:  # before that a phone screen keeps Maglev portrait
+            p.sh('wm size 1920x1200')
+            p.sh('wm density 320')
+            p.sh('am force-stop ' + PKG)
+            p.launch()
+            button_in_reach(run, 'aq-4-landscape', 'landscape')
+        else:
+            run.note('Maglev is portrait only on this Android, so there is no landscape to look at')
+        p.sh('wm density reset')
+        p.sh('wm size reset')
+        locked_in('light')
+        button_in_reach(run, 'aq-2-light', 'light')
+    finally:
+        p.sh('settings put system font_scale 1.0')
+        p.sh('wm density reset')
+        p.sh('wm size reset')
+        p.sh('am force-stop ' + PKG)
+
+
+def never_asked(run):
+    p = run.phone
+    p.clear()
+    p.launch()
+    p.see('Get started', 120)
+    walk_setup(run, False)  # fails if the page comes up
+    f = run.server.add('lane-aq-never.bin', MB)
+    p.share(run.server.url(f))
+    p.see(START, 60)
+    run.check(not p.find(ALL_FILES), 'Android %d is never asked for all files access, in setup or for a shared link' % p.api)
+
+
+def all_files_access(run):
+    """All files access: asked in setup, after it is taken away and after the update from 1.7, and nothing crashes"""
+    p = run.phone
+    if not p.build_says(ALL_FILES):
+        raise Skipped('this build does not ask for all files access')
+    if 'android.permission.MANAGE_EXTERNAL_STORAGE' not in p.sh('dumpsys package ' + PKG):
+        raise Skipped('this build does not declare all files access')
+    if p.api < 30:
+        run.part('never asked', without_a_crash, 'never asked', never_asked)
+        run.part('update from 1.7', without_a_crash, 'update from 1.7', all_files_after_update)
+        return
+    run.part('fresh install', without_a_crash, 'fresh install', all_files_on_a_fresh_install)
+    for how in ('plain', 'killed', 'card'):
+        run.part('share, ' + how, without_a_crash, 'share, ' + how, share_while_it_is_off, how)
+    # Each state Maglev can be in when the access goes, and each way back, at least once.
+    for name, start, state, way in (('torrent', start_torrent_download, 'behind', 'notification'), ('link', start_link_download, 'behind', 'share'),
+                                    ('in-front', start_link_download, 'front', 'icon'), ('settings-over', start_link_download, 'over', 'notification')):
+        run.part('taken away, ' + name, without_a_crash, name, taken_while_downloading, name, start, state, way)
+    run.part('copy into a picked folder', copy_to_a_picked_folder)
+    run.part('update from 1.7', without_a_crash, 'update from 1.7', all_files_after_update)
+    run.part('pictures', without_a_crash, 'pictures', all_files_pictures)
+
+
 SCENARIOS = {'a': first_run, 'b': pause_kill_resume, 'c': start_over_ignoring_ranges, 'd': keep_both, 'e': reboot_in_the_middle,
              'f': open_folder, 'g': sd_card, 'h': large_text, 'i': browser_media, 'j': private_trackers, 'k': pictures,
              'l': tab_names, 'm': files_list, 'n': links_with_a_space, 'o': five_hundred, 'p': video_pages,
              'q': link_hand_offs, 'r': update_from_old, 's': found_button,
              't': pages_and_apps, 'u': cookies_and_sign_ins, 'v': continue_after_a_check, 'w': failed_add, 'x': saving_and_filling, 'y': saved_passwords_page, 'z': nothing_leaks, 'c2': post_pictures,
-             'aa': boost_and_heat, 'ab': ad_blocking, 'ac': filter_lists, 'ad': lists_after_update, 'ae': links_while_adding, 'af': source_checks}
+             'aa': boost_and_heat, 'ab': ad_blocking, 'ac': filter_lists, 'ad': lists_after_update, 'ae': links_while_adding, 'af': source_checks,
+             'aq': all_files_access}
 # They take the new build off the phone first, so each runs alone, and only with an old APK.
 ALONE = ('r', 'ad')
 # Minutes a scenario can take beyond the 14 that are left after --minutes. It has to start that much sooner, or first.
-LONGER = {'ab': 14, 'ac': 12, 'ad': 12, 'ae': 10, 'af': 8, 'o': 24, 's': 16, 't': 8, 'u': 12, 'v': 12, 'x': 20, 'y': 20, 'z': 18}
+LONGER = {'ab': 14, 'ac': 12, 'ad': 12, 'ae': 10, 'af': 8, 'aq': 24, 'o': 24, 's': 16, 't': 8, 'u': 12, 'v': 12, 'x': 20, 'y': 20, 'z': 18}
 
 
 def in_order(ids):
