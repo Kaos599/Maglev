@@ -780,6 +780,10 @@ check('page state snapshot, profile-scoped SW, and private-mode diagnostic guard
   assert(/pageState = pageState\.privateChanged\(value\)/.test(body('setPrivateMode')), 'a private change ends the exemption');
   assert(/if \(exemptionEnded && !rebuilt\) reload\(\)/.test(body('setPrivateMode')), 'a page that stays is loaded again once its exemption ended');
   assert(/pageState = pageState\.newWebView\(\)/.test(body('swapWebView')), 'a crash keeps the exemption');
+  // The new WebView reports an empty address at once, so the old one's is read before the swap. Which address it is, is PageStateTest's.
+  assert(/crashedUrl = PageState\.toReopen\(curUrl, crashedUrl\)\s*if \(!swapWebView\(dead\)\) return/.test(body('recreateAfterCrash')), 'a crash keeps the address of the page');
+  assert(/if \(webView\.url != null\)[\s\S]*else \{\s*\(crashedUrl \?: requestedUrl\)\?\.let/.test(body('reload')), 'Reload opens the page that crashed, not the address the tab was opened with');
+  assert(/crashedUrl = null/.test(body('setUrl')) && /crashedUrl = null/.test(body('onPageStarted')), 'until the tab gets another page');
   assert(/pageState = pageState\.starts\(pageHost, url, privateMode\)/.test(body('onPageStarted')), 'a page start takes the tab\'s private setting');
   assert(/pageState = pageState\.shows\(/.test(body('acceptDocument')) && /prevState\.shows\(/.test(body('updateVisitedHistory')), 'a commit and a history change end the exemption on another site');
   // false makes WebView write the message and the page's address to the log by itself, in every build.

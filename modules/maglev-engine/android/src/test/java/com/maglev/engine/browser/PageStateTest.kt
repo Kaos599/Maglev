@@ -42,6 +42,16 @@ class PageStateTest {
         assertNull(blank.starts("other.example", "https://other.example/", privateTab = false).exemptSite)
     }
 
+    @Test fun reloadAfterACrashOpensThePageThatCrashed() {
+        assertEquals("https://b.example/2", PageState.toReopen("https://b.example/2", before = null))
+        assertEquals("http://b.example/", PageState.toReopen("http://b.example/", before = "https://a.example/"))
+        // Crashed again before anything loaded: the view was blank, and the page is still the one to open.
+        assertEquals("https://a.example/", PageState.toReopen("", before = "https://a.example/"))
+        // Nothing that can be loaded again.
+        assertNull(PageState.toReopen("about:blank", before = "https://a.example/"))
+        assertNull(PageState.toReopen("", before = null))
+    }
+
     // The new WebView of a private change must not bring back what the change ended.
     @Test fun aPrivateChangeWithANewWebViewKeepsNoExemption() {
         assertEquals(PageState(privatePage = true), exempt.privateChanged(true).newWebView())
