@@ -4275,9 +4275,9 @@ def app_card(run, name, target):
 def link_to_an_app(run):
     p = run.phone
     app_card(run, 'app-link', 'tel:5550100')
-    p.tap(re.compile('^Open$'))
+    p.tap(re.compile('^Allow once$'))
     other = p.wait(lambda: p.front() not in ('', PKG) and p.front(), 20, 'other app')
-    run.check(True, 'Open opens the app', other)
+    run.check(True, 'Allow once opens the app', other)
     p.sh('input keyevent KEYCODE_BACK')
     p.launch()
     run.check(p.offered(re.compile('^Address, '), 30), 'Maglev still shows the browser after it')
@@ -4288,7 +4288,7 @@ def link_to_no_app(run):
     fallback = '/lane-t/instead.html'
     s.pages[fallback] = ('text/html', b'<!doctype html><title>Lane instead</title><h1>The page for phones without the app</h1>')
     app_card(run, 'missing-app', 'intent://lane#Intent;scheme=lanemissing;package=com.example.lane.missing;S.browser_fallback_url=%s;end' % urllib.parse.quote(s.base + fallback, safe=''))
-    p.tap(re.compile('^Open$'))
+    p.tap(re.compile('^Allow once$'))
     run.check(p.wait(lambda: any(path == fallback for path, _ in s.hits), 30, 'request for the page in its place'), 'without the app its page opens in Maglev')
     run.check(p.front() == PKG, 'without the app Maglev stays in front', p.front())
 
