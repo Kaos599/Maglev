@@ -161,6 +161,12 @@ pub fn envelope(reply: &HttpReply) -> Result<Value, DebridError> {
         return Ok(v.get("data").cloned().unwrap_or(Value::Null));
     }
     let err = v.get("error").and_then(Value::as_str);
+    // With every slot in use TorBox queues an add, and answers the next one for the same torrent with this. Its queue is
+    // not in `mylist`.
+    let detail = v.get("detail").and_then(Value::as_str).unwrap_or("").to_ascii_lowercase();
+    if err == Some("DIFF_ISSUE") && detail.contains("already queued") {
+        return Err(DebridError::new(S, DebridCode::AlreadyOnService, Some(reply.status), err.map(str::to_string)));
+    }
     Err(map_error(reply.status, err).with_retry_after(reply.retry_after))
 }
 
@@ -505,6 +511,9 @@ mod tests {
         assert_eq!(e("DUPLICATE_ITEM", 409).code, DebridCode::AlreadyOnService);
         assert_eq!(e("DOWNLOAD_NOT_CACHED", 404).code, DebridCode::NotCached);
         assert_eq!(e("ITEM_NOT_FOUND", 404).code, DebridCode::Gone);
+        assert_eq!(e("DIFF_ISSUE", 400).code, DebridCode::Unknown);
+        let queued = r#"{"success":false,"error":"DIFF_ISSUE","detail":"Download already queued.","data":null}"#;
+        assert_eq!(envelope(&reply(400, queued)).unwrap_err().code, DebridCode::AlreadyOnService);
         assert_eq!(e("SOMETHING_NEW", 400).code, DebridCode::Unknown);
         assert_eq!(e("SOMETHING_NEW", 401).code, DebridCode::SignIn);
         assert_eq!(e("SOMETHING_NEW", 503).code, DebridCode::Unavailable);

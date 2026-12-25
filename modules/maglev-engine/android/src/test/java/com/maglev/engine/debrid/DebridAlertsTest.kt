@@ -12,6 +12,12 @@ class DebridAlertsTest {
         assertEquals("TorBox doesn't have this yet", textOf("service" to "torbox", "phase" to "ask", "on_service" to false))
     }
 
+    @Test fun aUsedAllowanceIsNotCalledAFullAccount() {
+        fun stopped(code: String) = textOf("service" to "torbox", "phase" to "limit", "error" to mapOf("code" to code))
+        assertEquals("You've used today's TorBox download allowance", stopped("DEBRID_QUOTA"))
+        assertEquals("Your TorBox account is full", stopped("DEBRID_LIMIT"))
+    }
+
     @Test fun aJobOfAnUnknownAccountDoesNotBlameTheService() {
         fun failed(code: String) = textOf("service" to "torbox", "phase" to "failed", "error" to mapOf("code" to code))
         assertEquals("Maglev can't tell which TorBox account this was sent with", failed("DEBRID_ACCOUNT_UNKNOWN"))

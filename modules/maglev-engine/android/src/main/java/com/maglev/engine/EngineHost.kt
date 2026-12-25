@@ -5965,6 +5965,14 @@ object EngineHost {
     private fun startSafTempSweep(c: Context) {
         if (!safSweepStarted.compareAndSet(false, true)) return
         retryCopyDeletes(c)
+        val cutOff = StorageManager.cutOffMoves(c)
+        if (cutOff.isNotEmpty()) ioScope.launch {
+            // An item being moved or removed right now is skipped: both settle it themselves.
+            for (key in cutOff) changeFile(key.removePrefix(DL_PREFIX)) {
+                StorageManager.settleCutOffMove(c, key)
+                emptyMap()
+            }
+        }
         val recorded = StorageManager.recordedTemps(c)
         if (recorded.isEmpty()) return
         ioScope.launch {
@@ -6845,14 +6853,21 @@ object EngineHost {
             !gaveUp(c, key, tree)) {
             return Json.failure("INVALID_STATE", "This file no longer needs to move.")
         }
-        val dest = try { StorageManager.reservePhoneFile(dir, name) } catch (_: Exception) {
+        StorageManager.settleCutOffMove(c, key)
+        val hidden = StorageManager.moveScratch(dir)
+        val save = { path: String, size: Long, scratch: String -> StorageManager.recordPhoneMove(c, key, path, size, scratch) }
+        val dest = try {
+            StorageManager.reservePhoneFile(dir, name) { save(it.absolutePath, src.length(), hidden.absolutePath) }
+        } catch (_: Exception) {
+            StorageManager.clearMovedTo(c, key)
             return Json.failure("INTERNAL", "Couldn't create the file. It's still in Maglev.")
         }
         val moved = try {
             StorageManager.moveRecorded(
                 src, dest,
-                record = { path, size -> StorageManager.recordPhoneMove(c, key, path, size) },
+                record = save,
                 cleanupFailed = { Log.w(TAG, "moved file is safe but the staged copy could not be removed") },
+                scratch = hidden,
             )
         } catch (e: Exception) {
             Log.w(TAG, "move to phone storage failed (${e.javaClass.simpleName})")
@@ -6862,6 +6877,7 @@ object EngineHost {
             StorageManager.clearMovedTo(c, key)
             return Json.failure("INTERNAL", "Couldn't move the file. It's still in Maglev.")
         }
+        StorageManager.phoneMoveDone(c, key)
         // Its copy into the picked folder is settled: the sweep leaves it, and the row is a plain finished one.
         synchronized(downloadReceiptLock) {
             tree?.let { StorageManager.markCopied(c, key, folder, it) }

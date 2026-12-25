@@ -108,6 +108,17 @@ check('a running retry shows finishing progress before failure history',
 check('phone recovery requires a durable destination before moving the source',
   host.includes('StorageManager.moveRecorded(') && host.includes('StorageManager.recordPhoneMove(') &&
   host.includes('StorageManager.movedTo(c, key) != null'));
+const phoneMove = host.split('fun moveToPhoneStorage(')[1].split('\n    }\n')[0];
+check('a phone move killed in the middle is cleared at start, before a new try and on removal',
+  /putString\(MOVE_SCRATCH_PREFIX \+ id, scratch\)[\s\S]{0,40}\.commit\(\)/.test(storageMgr) &&
+  /fun clearMovedTo\([\s\S]{0,80}if \(!settleCutOffMove\(context, id\)\) return/.test(storageMgr) &&
+  /settleCutOffMove\(c, key\)[\s\S]*reservePhoneFile\([\s\S]*phoneMoveDone\(c, key\)/.test(phoneMove) &&
+  /cutOffMoves\(c\)[\s\S]{0,300}changeFile\([\s\S]{0,120}settleCutOffMove\(c, key\)/.test(
+    host.split('private fun startSafTempSweep(')[1].split('\n    }\n')[0]));
+check('a phone move saves the reserved name before the empty file exists',
+  /file\.exists\(\) \|\|[\s\S]{0,200}!record\(file\)[\s\S]{0,200}createNewFile\(\)/.test(
+    storageMgr.split('fun reservePhoneFile(')[1].split('\n    }\n')[0]) &&
+  /reservePhoneFile\(dir, name\) \{ save\([\s\S]*catch[\s\S]{0,60}clearMovedTo\(c, key\)[\s\S]*record = save/.test(phoneMove));
 check('per-row copy destinations reach both lists and torrent telemetry',
   (host.match(/it\["copy_target_path"\]/g) || []).length === 2 &&
   read('modules/maglev-engine/src/snapshotMapping.ts').includes('copyTargetPath: s.copyTargetPath'));
@@ -267,7 +278,7 @@ check('a failed direct fallback preserves both unresolved documents in one durab
 check('startup temp cleanup excludes documents of cancelled copies',
   /fun sweepableTemps\(/.test(storageMgr) &&
   /sweepableTemps\(.*cancelledCopyDeletes\(context\)/.test(storageMgr) &&
-  /recordTemp\(context, tmpKey, pendingKey\)/.test(saf));
+  /recordTemp\(context, tmpKey, pendingKey \?: StorageManager\.NO_LINK\)/.test(saf));
 check('copy does not write or rename before its exact pending document is committed',
   /fun markPendingFinal\([\s\S]*?\): Boolean =\s*commitPendingFinal\(prefs\(context\)/.test(storageMgr) &&
   /fun commitPendingFinal\([\s\S]*?\.commit\(\)[\s\S]*?if \(!saved\)/.test(storageMgr) &&

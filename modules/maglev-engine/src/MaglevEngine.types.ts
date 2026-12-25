@@ -1160,7 +1160,7 @@ export interface DebridJob {
   error: DebridJobError | null;
   /** Epoch ms of the next automatic try, or null. */
   retryAtMs: number | null;
-  /** The torrent was sent but the service did not answer: epoch ms at which Maglev looks for it. Null or absent otherwise. */
+  /** The torrent was sent but the service did not answer, or holds it in its queue: epoch ms at which Maglev looks for it. Null or absent otherwise. */
   addCheckAtMs?: number | null;
   /** Stopped or removed while the request was still out. Nothing more can be done until the service answers. */
   waitingForAnswer?: boolean;

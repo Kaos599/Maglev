@@ -145,6 +145,7 @@ pub struct Client {
     transport: Arc<dyn Transport>,
     limiters: Mutex<HashMap<Service, Limiter>>,
     adds: Mutex<Limiter>,
+    uncached_adds: Mutex<Limiter>,
     started: Instant,
     /// Real-Debrid access tokens by refresh token, with the time (ms on this client's clock) they stop working. A leaf
     /// lock: never held across a call.
@@ -179,6 +180,7 @@ impl Client {
             transport,
             limiters: Mutex::new(m),
             adds: Mutex::new(Limiter::torbox_adds()),
+            uncached_adds: Mutex::new(Limiter::torbox_uncached_adds()),
             started: Instant::now(),
             rd_access: Mutex::new(HashMap::new()),
             rd_refresh: tokio::sync::Mutex::new(()),
@@ -204,6 +206,12 @@ impl Client {
 
     fn now_ms(&self) -> u64 {
         self.started.elapsed().as_millis() as u64
+    }
+
+    /// Take a turn for a TorBox create that may start an uncached download, or get the ms to wait for one. That can be
+    /// most of an hour, so the caller holds this create only and the other calls to TorBox go on.
+    pub fn uncached_add_turn(&self) -> Result<(), u64> {
+        self.uncached_adds.lock().acquire(self.now_ms())
     }
 
     /// One call through the limiter. A full bucket means Maglev itself is going too fast, not that the service is
@@ -620,6 +628,48 @@ impl Client {
 
     // ---- adding -------------------------------------------------------------------------------------------
 
+    /// The copy whose id the job knows, or `None` once the service says that id is gone. A lookup by hash can miss it on
+    /// two services: Real-Debrid's list is read three pages deep, and AllDebrid's may lack hashes. The others list
+    /// every hash, and answer `None` here.
+    pub async fn known_copy(&self, svc: Service, key: &Token, id: &str) -> Result<Option<Copy>, DebridError> {
+        let found = match svc {
+            Service::RealDebrid => self.rd_info(key, id).await.map(|t| {
+                let ready = realdebrid::phase_of(&t.status) == realdebrid::Phase::Ready;
+                Copy { id: t.id, ready, name: t.name, size: t.size }
+            }),
+            Service::AllDebrid => {
+                let Ok(n) = id.parse::<i64>() else { return Ok(None) };
+                let reply = self.call(&alldebrid::status_one(key.expose(), n)).await?;
+                match alldebrid::parse_status_one(&reply) {
+                    Ok(m) if m.id != n => Err(DebridError::unreadable(svc, Some(reply.status))),
+                    Ok(m) => Ok(Copy {
+                        id: m.id.to_string(),
+                        ready: matches!(m.phase, alldebrid::MagnetPhase::Ready),
+                        name: m.name,
+                        size: m.size,
+                    }),
+                    Err(e) => Err(e),
+                }
+            }
+            _ => return Ok(None),
+        };
+        match found {
+            Ok(c) => Ok(Some(c)),
+            Err(e) if e.code == DebridCode::Gone => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// The service answered an add with `said`: it has the torrent already. When its list doesn't show it (yet), `said`
+    /// itself goes back, so the job knows the torrent is there and keeps looking.
+    async fn existing_copy(&self, svc: Service, key: &Token, hash: &str, said: DebridError) -> Result<AddOutcome, DebridError> {
+        match self.find_copy(svc, key, hash).await {
+            Ok(Some(c)) => Ok(AddOutcome::Existing(c)),
+            Err(e) if e.code == DebridCode::SignIn => Err(e),
+            Ok(None) | Err(_) => Err(said),
+        }
+    }
+
     /// Send the add. `only_if_cached` is TorBox's `add_only_if_cached`, so a lookup never takes an active slot.
     /// `DUPLICATE_ITEM` (the torrent is already there) is answered by finding it, never as an error.
     /// `reserve` runs after every earlier read and any wait for a turn, at the last synchronous step before the create
@@ -655,14 +705,11 @@ impl Client {
                 match reply.and_then(|r| torbox::parse_created(&r)) {
                     Ok(c) => match c.torrent_id {
                         Some(id) => Ok(AddOutcome::Added(Copy { id: id.to_string(), ready: false, name: String::new(), size: 0 })),
-                        // TorBox queued it: the id shows up in the list later, so treat the answer as lost.
-                        None => Err(DebridError::unreachable(svc)),
+                        // TorBox queued it: the torrent is there, and its id shows up in the list once a slot frees.
+                        None => Err(DebridError::new(svc, DebridCode::AlreadyOnService, None, None)),
                     },
                     Err(e) if e.code == DebridCode::NotCached => Ok(AddOutcome::NotCached),
-                    Err(e) if e.code == DebridCode::AlreadyOnService => match self.find_copy(svc, key, hash).await? {
-                        Some(c) => Ok(AddOutcome::Existing(c)),
-                        None => Err(DebridError::unreadable(svc, e.http_status)),
-                    },
+                    Err(e) if e.code == DebridCode::AlreadyOnService => self.existing_copy(svc, key, hash, e).await,
                     Err(e) => Err(e),
                 }
             }
@@ -697,10 +744,7 @@ impl Client {
                 let id = match added {
                     Ok(id) => id,
                     Err(e) if e.code == DebridCode::AlreadyOnService => {
-                        return match self.find_copy(svc, key, hash).await? {
-                            Some(c) => Ok(AddOutcome::Existing(c)),
-                            None => Err(DebridError::unreadable(svc, e.http_status)),
-                        };
+                        return self.existing_copy(svc, key, hash, e).await;
                     }
                     Err(e) => return Err(e),
                 };
