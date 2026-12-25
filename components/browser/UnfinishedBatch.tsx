@@ -91,8 +91,8 @@ export function UnfinishedBatch() {
     const done = notices.browser.batchDone(added, duplicate, failed, parts.every((b) => b.plan.queued));
     // An error is never dropped for another notice.
     if (failed === 0) showNotice({ message: done }, 5000);
-    else if (folderRefused) showNotice({ message: `${done} ${PERMISSION_TEXT}`, error: true, actionLabel: quickShareCopy.video.openStorage, onAction: () => router.push('/settings/storage') }, ASK_MS);
-    else if (ask) showNotice({ message: `${done} ${allowDeviceText(ask.name)}`, error: true, actionLabel: ALLOW_DEVICE_LABEL, onAction: () => void run(again, [...allowed, ask.address]) }, ASK_MS);
+    else if (folderRefused) showNotice({ message: [done, PERMISSION_TEXT].join(' '), error: true, actionLabel: quickShareCopy.video.openStorage, onAction: () => router.push('/settings/storage') }, ASK_MS);
+    else if (ask) showNotice({ message: [done, allowDeviceText(ask.name)].join(' '), error: true, actionLabel: ALLOW_DEVICE_LABEL, onAction: () => void run(again, [...allowed, ask.address]) }, ASK_MS);
     else showNotice({ message: done, error: true, actionLabel: 'Retry', onAction: () => void run(again, allowed) }, 8000);
     over.forEach((end) => end());
   };
