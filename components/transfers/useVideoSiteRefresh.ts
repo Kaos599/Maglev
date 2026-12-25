@@ -92,8 +92,9 @@ async function readAgain(d: DownloadSnapshot, refreshDownloadUrl: RefreshUrl, up
   // the download's first read followed, so a refresh never reaches further than the add did. Sites off the video-host
   // list can be on the sign-in list too (the any-site path asks for an account), so they get the same default.
   const listed = isVideoSiteUrl(pageUrl);
-  // A download from a private tab (Stats keeps no site for it) was read without your account, so its fresh links are too.
-  const signIn = privateReadMode(null, d.stats?.noSite === true);
+  // A download from a private tab (Stats keeps no site for it) was read without your account, so its fresh links are too,
+  // unless you asked for your account when you added it.
+  const signIn = privateReadMode(null, d.stats?.noSite === true && d.stats.account !== true);
   try {
     if (updateFirst) await maglevEngine.videoSitesUpdate();
     // Fresh: the download is here because its links expired, so a cached read would hand back the same dead links.

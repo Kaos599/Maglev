@@ -10,6 +10,7 @@ import com.maglev.engine.appicon.AppIconManager
 import com.maglev.engine.browser.filters.FilterStore
 import com.maglev.engine.browser.BrowserData
 import com.maglev.engine.browser.PrivateProfiles
+import com.maglev.engine.share.LinkSignIn
 import com.maglev.engine.browser.HistoryWipe
 import com.maglev.engine.browser.MaglevBrowserView
 import com.maglev.engine.browser.StreamLinkRefresh
@@ -868,9 +869,13 @@ class MaglevEngineModule : Module() {
         }
 
         // The browser's sign-in for a pasted link: {Cookie, User-Agent}, or {} when the jar holds no cookie for that exact
-        // URL, the link is not http(s), or a private session may have used the jar.
+        // URL or the link is not http(s). {private: true} while private browsing holds the sign-in back.
         AsyncFunction("getLinkHeaders") { url: String, promise: Promise ->
-            promise.resolve(runCatching { com.maglev.engine.share.LinkSignIn.headersFor(context, url) }.getOrNull() ?: emptyMap<String, Any?>())
+            promise.resolve(
+                runCatching {
+                    if (LinkSignIn.heldBack(context)) mapOf("private" to true) else LinkSignIn.headersFor(context, url, privateNow = false)
+                }.getOrNull() ?: emptyMap<String, Any?>(),
+            )
         }
 
         // Expires every cookie the jar returns for each URL (hosts the user passed a check on, or a private session

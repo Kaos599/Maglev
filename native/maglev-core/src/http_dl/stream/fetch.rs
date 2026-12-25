@@ -2,7 +2,8 @@
 //!
 //! Every request goes through the same `reqwest::Client` as any other download (LAN rules, proxy, redirect limits,
 //! read timeout). Every request carries the user agent, the referer and the origin. The sign-in details go only to
-//! the host of the link the user gave. A cookie goes where a browser would send it (`cookies::pick_cookie`): the ones the
+//! the origin of the link the user gave (scheme, host and port): a playlist can name a piece on the same host over plain
+//! http, or on another port where another service answers. A cookie goes where a browser would send it (`cookies::pick_cookie`): the ones the
 //! app read from the WebView jar (`host_cookies`), and the playlist link's own cookie for the playlist host. A segment
 //! or key on a host the app sent no cookie for gets none.
 //!
@@ -19,7 +20,7 @@ use crate::http_dl::client::Client;
 
 use super::{StreamError, MAX_PLAYLIST_BYTES};
 use crate::http_dl::cookies::{pick_cookie, HostCookie};
-use crate::http_dl::redirect::{send_following, CookiePicker, SendError};
+use crate::http_dl::redirect::{is_https, send_following, CookiePicker, SendError};
 
 type Aes128CbcDec = cbc::Decryptor<aes::Aes128>;
 
@@ -36,10 +37,12 @@ pub struct ReqCtx {
     /// Cookies the app read from the WebView jar, each with the scope it was set for.
     pub host_cookies: Vec<HostCookie>,
     pub auth: Option<(String, String)>,
-    /// Host of the link the user gave. The cookie and sign-in details go to this host only.
+    /// Host of the link the user gave. The cookie goes to this host only, the sign-in details to this host, scheme and port.
     pub origin_host: String,
     /// That link is https: its cookie then never goes over plain http.
     pub origin_https: bool,
+    /// The port of that link, or the usual one of its scheme.
+    pub origin_port: Option<u16>,
 }
 
 #[derive(Debug)]
@@ -69,6 +72,11 @@ pub(crate) fn host_lower(url: &str) -> String {
         .unwrap_or_default()
 }
 
+/// The port of a link, or the usual one of its scheme.
+pub(crate) fn port_of(url: &str) -> Option<u16> {
+    reqwest::Url::parse(url).ok().and_then(|u| u.port_or_known_default())
+}
+
 /// True when `host` is `domain` or a subdomain of it.
 pub(crate) fn host_in_domain(host: &str, domain: &str) -> bool {
     !domain.is_empty() && (host == domain || host.ends_with(&format!(".{domain}")))
@@ -78,6 +86,11 @@ impl ReqCtx {
     /// The cookie for a request to `url`. Never one that belongs to an unrelated host.
     pub fn cookie_for(&self, url: &str) -> Option<String> {
         pick_cookie(&self.host_cookies, self.cookie.as_deref(), &self.origin_host, self.origin_https, url)
+    }
+
+    /// True for an address on the same scheme, host and port as the link the user gave.
+    fn at_origin(&self, url: &str) -> bool {
+        host_lower(url) == self.origin_host.to_ascii_lowercase() && is_https(url) == self.origin_https && port_of(url) == self.origin_port
     }
 
     /// `request`, sent; its redirects are followed here so each hop gets the cookie of its own host.
@@ -104,11 +117,10 @@ impl ReqCtx {
         if let Some(o) = self.origin.as_deref().and_then(|v| reqwest::header::HeaderValue::from_str(v).ok()) {
             b = b.header(ORIGIN, o);
         }
-        let host = host_lower(url);
         if let Some(c) = self.cookie_for(url).and_then(|v| reqwest::header::HeaderValue::from_str(&v).ok()) {
             b = b.header(COOKIE, c);
         }
-        if host == self.origin_host.to_ascii_lowercase() {
+        if self.at_origin(url) {
             if let Some((u, p)) = &self.auth {
                 b = b.basic_auth(u, Some(p));
             }
@@ -409,6 +421,7 @@ mod tests {
             auth: Some(("u".into(), "p".into())),
             origin_host: "cdn.test".into(),
             origin_https: true,
+            origin_port: Some(443),
         };
         let same = ctx.request("https://cdn.test/a.ts", None).build().unwrap();
         assert!(same.headers().get(COOKIE).is_some());
@@ -418,6 +431,13 @@ mod tests {
         assert!(other.headers().get(reqwest::header::AUTHORIZATION).is_none());
         assert!(other.headers().get(USER_AGENT).is_some());
         assert_eq!(other.headers().get(RANGE).unwrap(), "bytes=10-29");
+        // The same host over plain http, where anyone on the network can read it, and another service on another port.
+        for elsewhere in ["http://cdn.test/a.ts", "http://cdn.test:443/a.ts", "https://cdn.test:8443/a.ts"] {
+            let req = ctx.request(elsewhere, None).build().unwrap();
+            assert!(req.headers().get(reqwest::header::AUTHORIZATION).is_none(), "{elsewhere}");
+        }
+        let named_port = ctx.request("https://CDN.test:443/a.ts", None).build().unwrap();
+        assert!(named_port.headers().get(reqwest::header::AUTHORIZATION).is_some());
     }
 
     fn ctx_with(host_cookies: &[(&str, &str)]) -> ReqCtx {
@@ -431,6 +451,7 @@ mod tests {
             auth: None,
             origin_host: "cdn.test".into(),
             origin_https: true,
+            origin_port: Some(443),
         }
     }
 

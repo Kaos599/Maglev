@@ -168,7 +168,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     private var textZoom = 100
     // Third-party cookies are blocked unless the user turns "Block cookies from other sites" off.
     // Declared before init, which builds the first WebView and reads it.
-    private var blockThirdPartyCookies = true
+    @Volatile private var blockThirdPartyCookies = true
     // Global Privacy Control: the Sec-GPC header on main-frame loads and navigator.globalPrivacyControl in pages.
     // Declared before init, like the cookie flag, because the first WebView reads it.
     private var globalPrivacyControl = true
@@ -3452,7 +3452,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         val hasRange = range != null
         val asked = requestsSeen.incrementAndGet()
         val c = FoundClassifier.classifyNetwork(url, accept, hasRange, hlsSeen)
-        if (!mainFrame && !loadFailed && !fromPrivate() && MediaHosts.isMedia(url, hasRange, c?.kind)) MediaHosts.note(curUrl, url)
+        if (!mainFrame && !loadFailed && !fromPrivate() && MediaHosts.isMedia(url, hasRange, c?.kind)) MediaHosts.note(curUrl, url, others = !blockThirdPartyCookies)
         if (c == null) {
             // Kept for StreamSniff: a playlist behind a fake extension looks like this until its response type is known.
             // Images, styles and documents are never playlists, so they don't push the player's requests out.

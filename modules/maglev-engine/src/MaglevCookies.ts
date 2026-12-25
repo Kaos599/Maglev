@@ -43,9 +43,10 @@ export async function getDownloadCookies(urls: string[], page?: string): Promise
 
 /**
  * The in-app browser's sign-in for a pasted or shared file link: its cookies for that exact URL and the browser's user
- * agent. Empty when there is none, the link is not http(s), or a private session may have used the jar.
+ * agent. Empty when there is none or the link is not http(s). `private` alone: private browsing holds the sign-in back, and
+ * everything asked for this link must then go without it.
  */
-export async function getLinkHeaders(url: string): Promise<{ Cookie?: string; 'User-Agent'?: string }> {
+export async function getLinkHeaders(url: string): Promise<{ Cookie?: string; 'User-Agent'?: string; private?: boolean }> {
   try {
     if (typeof Native?.getLinkHeaders !== 'function') return {};
     return (await Native.getLinkHeaders(url)) ?? {};

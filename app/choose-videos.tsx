@@ -411,7 +411,7 @@ function PickerView({ url, privateOpen, onClose }: { url: string; privateOpen: b
                 importantForAccessibility="no"
                 accessibilityElementsHidden
               >
-                <RowThumb uri={item.thumbnail} style={styles.thumb} />
+                <RowThumb uri={privateOpen ? null : item.thumbnail} style={styles.thumb} />
                 <View style={styles.rowText}>
                   <Text style={[styles.rowTitle, item.unavailable && styles.rowMuted]} numberOfLines={2}>{`${index + 1}. ${item.title}`}</Text>
                   {item.unavailable ? <Text style={styles.rowMeta}>{C.unavailable}</Text> : dur ? <Text style={styles.rowMeta}>{dur}</Text> : null}

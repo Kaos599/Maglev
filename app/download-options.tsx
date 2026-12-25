@@ -529,7 +529,7 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fre
     const all = activeMode === 'all';
     if (!all && photos.length === 1) {
       const p = photoPicks[0];
-      const res = await startDownload(p.url, { pageUrl: photoPage(url, p.position, photos.length), fromRead: true, origin: postId(itemTiles[0]), name: `${base}.${p.ext}`, ...saveOptions(save.target), ...statsOption({ via: 'video', format: photoFormatOf(`x.${p.ext}`) ?? undefined, ...(privateOpen ? { noSite: true } : {}) }) });
+      const res = await startDownload(p.url, { pageUrl: photoPage(url, p.position, photos.length), fromRead: true, origin: postId(itemTiles[0]), name: `${base}.${p.ext}`, ...saveOptions(save.target), ...statsOption({ via: 'video', format: photoFormatOf(`x.${p.ext}`) ?? undefined, ...(privateOpen ? { noSite: true, ...(accountOn ? { account: true } : {}) } : {}) }) });
       if (res.ok) {
         haptic('commit');
         save.remember();
@@ -631,7 +631,7 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fre
             via: 'video',
             format: activeMode === 'audio' ? audioFormatOf(convertTo, !(audioFormat === 'm4a' || audioSave?.extractAudio || picked.extractAudio), outExt) : videoFormat(picked.height),
             durationSec: durationSec ?? undefined,
-            ...(privateOpen ? { noSite: true } : {}),
+            ...(privateOpen ? { noSite: true, ...(accountOn ? { account: true } : {}) } : {}),
           }),
           name: `${sanitizeFileName(baseName.trim()) || 'Video'}.${outExt}`,
           ...saveOptions(save.target),
@@ -791,7 +791,8 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fre
       />
     ) : null;
   const siteName = siteDisplayName(url, info);
-  const thumbUri = photos.length ? (itemTiles.length === 1 ? itemTiles[0].preview : null) : info.thumbnail && /^https:\/\//i.test(info.thumbnail) ? info.thumbnail : null;
+  // Android's picture loader always uses the normal session, so a private page's pictures are left out.
+  const thumbUri = privateOpen ? null : photos.length ? (itemTiles.length === 1 ? itemTiles[0].preview : null) : info.thumbnail && /^https:\/\//i.test(info.thumbnail) ? info.thumbnail : null;
   const headImage =
     thumbUri && failedThumb !== thumbUri ? (
       <Image source={{ uri: thumbUri }} style={styles.thumb} resizeMode="cover" onError={() => setFailedThumb(thumbUri)} accessibilityIgnoresInvertColors />
@@ -939,7 +940,7 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fre
               <View style={[styles.tileCell, columns > 1 && styles.tileCellHalf]}>
                 <ArrivalSlide index={itemsArriving ? index : undefined}>
                   <PostTile
-                    tile={item}
+                    tile={privateOpen ? { ...item, preview: null } : item}
                     visible={visibleItems.has(item.position)}
                     onPreview={() => setPreview(item)}
                     disabled={adding}
@@ -951,7 +952,7 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fre
           />
 
           <Sheet visible={!!preview} title={preview?.name ?? ''} onClose={() => setPreview(null)}>
-            {preview?.preview ? <Image source={{ uri: preview.preview }} style={styles.enlarged} resizeMode="contain" accessible={false} /> : null}
+            {preview?.preview && !privateOpen ? <Image source={{ uri: preview.preview }} style={styles.enlarged} resizeMode="contain" accessible={false} /> : null}
           </Sheet>
           <View style={styles.footer}>
             <Text style={styles.footerSize} accessibilityLiveRegion="polite">{summary}</Text>

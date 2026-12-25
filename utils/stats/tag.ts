@@ -25,6 +25,7 @@ export function statsTag(tag: StatsTag, keep: boolean = getStatsPrefs().keepStat
   const d = tag.durationSec;
   if (typeof d === 'number' && Number.isFinite(d) && d >= 1 && d <= MAX_DURATION) out.durationSec = Math.round(d);
   if (tag.noSite) out.noSite = true;
+  if (tag.account) out.account = true;
   return Object.keys(out).length > 0 ? out : undefined;
 }
 

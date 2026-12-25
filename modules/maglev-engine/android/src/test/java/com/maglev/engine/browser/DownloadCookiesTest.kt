@@ -50,4 +50,24 @@ class DownloadCookiesTest {
         val got = DownloadCookies.entries(listOf(media to listOf("k=deep; path=/a", "k=top; path=/")), 0)
         assertEquals(listOf("/a" to "k=deep", "/" to "k=top"), got.map { it.path to it.cookie })
     }
+
+    @Test fun aHostAPageOnlyNamedCountsOnItsOwnSiteOrWhenOtherSitesMayKeepCookies() {
+        val own = MediaHosts.Seen("https://cdn.site.test/1.ts", false)
+        val bank = MediaHosts.Seen("https://bank.test/x.ts", false)
+        assertEquals(mapOf(own.url to false), DownloadCookies.mediaOf(page, listOf(own, bank)))
+        assertEquals(mapOf(own.url to false, bank.url to true), DownloadCookies.mediaOf(page, listOf(own, bank.copy(others = true))))
+        assertTrue(DownloadCookies.mediaOf("https://alice.github.io/", listOf(MediaHosts.Seen("https://bob.github.io/1.ts", false))).isEmpty())
+        assertTrue(DownloadCookies.mediaOf(null, listOf(own)).isEmpty())
+    }
+
+    @Test fun anotherSitesHostGetsOnlyTheCookiesThatSiteOpenedToOthers() {
+        val bank = "https://bank.test/x.ts"
+        val lines = listOf(
+            "strict=1; domain=bank.test; path=/; secure; samesite=strict", "lax=1; domain=bank.test; path=/; secure; samesite=lax",
+            "unsaid=1; domain=bank.test; path=/; secure", "plain=1; domain=bank.test; path=/; samesite=none",
+            "open=1; domain=bank.test; path=/; secure; SameSite=None",
+        )
+        assertEquals(listOf("open=1"), DownloadCookies.entries(listOf(bank to lines), 0, setOf(bank)).map { it.cookie })
+        assertEquals(5, DownloadCookies.entries(listOf(bank to lines), 0).sumOf { it.cookie.split("; ").size })
+    }
 }

@@ -30,7 +30,7 @@ object DownloadCookies {
      * `{cookie, cookies}` for [urls]: the plain header of the first one, and every entry the jar has for any of them. Null when
      * this WebView can't tell a cookie's scope, so the caller keeps each cookie on the host it asked for.
      *
-     * [page]: also the hosts the browser loaded media from on that page ([MediaHosts]). Each gets only what the jar holds for
+     * [page]: also the hosts the browser loaded media from on that page ([mediaOf]). Each gets only what the jar holds for
      * it, and only if the stream really asks there.
      */
     fun read(c: Context?, urls: List<String>, page: String? = null): Map<String, Any?>? {
@@ -38,12 +38,38 @@ object DownloadCookies {
         if (!SignInCookies.browserSupported()) return null
         return try {
             val cm = WebViewSupport.cookieManager() ?: return null
-            val answers = (urls + MediaHosts.urlsFor(page)).map { it.trim() }.filter(::isWeb).distinct().map { it to CookieManagerCompat.getCookieInfo(cm, it) }
+            val asked = urls.map { it.trim() }.filter(::isWeb).distinct()
+            val media = mediaOf(page, MediaHosts.seenOn(page)).filter { it.key !in asked }
+            val answers = (asked + media.keys).map { it to CookieManagerCompat.getCookieInfo(cm, it) }
             val first = urls.firstOrNull()?.trim().orEmpty()
-            answer(if (isWeb(first)) WebViewSupport.cookies(first) else "", entries(answers, System.currentTimeMillis() / 1000))
+            answer(
+                if (isWeb(first)) WebViewSupport.cookies(first) else "",
+                entries(answers, System.currentTimeMillis() / 1000, media.filterValues { it }.keys),
+            )
         } catch (_: Throwable) {
             null
         }
+    }
+
+    /**
+     * The media addresses of [page] whose cookies may go along; true when only the cookies their site opened to other sites
+     * may. A page can make the browser ask any host, and must not reach a session there that the browser held back from it:
+     * so a host of another site counts only when the tab let other sites keep cookies.
+     */
+    internal fun mediaOf(page: String?, seen: List<MediaHosts.Seen>): Map<String, Boolean> {
+        val home = page?.let { SignInSites.hostOf(it) } ?: return emptyMap()
+        val out = LinkedHashMap<String, Boolean>()
+        for (s in seen) {
+            val same = RegistrableHost.sameSite(home, SignInSites.hostOf(s.url))
+            if (isWeb(s.url) && (same || s.others)) out[s.url] = !same
+        }
+        return out
+    }
+
+    /** `SameSite=None; Secure`: the only cookies a browser sends along when another site's page asks. */
+    private fun openToOthers(line: String): Boolean {
+        val attrs = line.split(';').drop(1).map { it.replace(" ", "").lowercase() }
+        return "samesite=none" in attrs && "secure" in attrs
     }
 
     private fun answer(cookie: String, entries: List<Entry>): Map<String, Any?> =
@@ -52,14 +78,15 @@ object DownloadCookies {
     private fun isWeb(url: String): Boolean =
         url.startsWith("https://", ignoreCase = true) || url.startsWith("http://", ignoreCase = true)
 
-    /** One entry per scope from the jar's [answers] (an address and its `getCookieInfo` lines). [nowSec] is epoch seconds. */
-    internal fun entries(answers: List<Pair<String, List<String>>>, nowSec: Long): List<Entry> {
+    /** One entry per scope from the jar's [answers] (an address and its `getCookieInfo` lines). [nowSec] is epoch seconds. [others]: see [mediaOf]. */
+    internal fun entries(answers: List<Pair<String, List<String>>>, nowSec: Long, others: Set<String> = emptySet()): List<Entry> {
         val seen = HashSet<Triple<String, String, String>>()
         val byScope = LinkedHashMap<Triple<String, String, Boolean>, MutableList<String>>()
         for ((url, lines) in answers) {
             val host = SignInSites.hostOf(url) ?: continue
             for (line in lines) {
                 if (seen.size >= MAX_COOKIES) break
+                if (url in others && !openToOthers(line)) continue
                 val k = SignInCookies.parseCookieInfo(line, host) ?: continue
                 if (!sendable(k, host, nowSec)) continue
                 // Two addresses of one site both list the site's own cookies.

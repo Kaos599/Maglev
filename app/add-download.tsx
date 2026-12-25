@@ -386,7 +386,8 @@ export default function AddDownloadScreen() {
       // When the probe says it is not a stream, carry on as a plain file.
       // The browser's sign-in for this link (cookies for its exact address), so a file behind a login is not "Forbidden".
       // None for a link from a private tab: the jar is the normal session's.
-      const linkHeaders = privateOpen ? {} : await getLinkHeaders(input);
+      const { private: held, ...linkHeaders } = privateOpen ? { private: true } : await getLinkHeaders(input);
+      const privateLink = held === true;
       if (mine !== token.current) return;
       linkHeadersRef.current = Object.keys(linkHeaders).length ? { headers: linkHeaders } : {};
       const streamKind = streamKindOfLink(input);
@@ -398,7 +399,7 @@ export default function AddDownloadScreen() {
           setStreamItem({
             id: input, url: input, kind: 'video', mime: null, ext: streamKind === 'hls' ? 'm3u8' : 'mpd',
             name: '', size: null, width: null, height: null, source: 'page', stream: streamKind, pageUrl: '', pageTitle: '',
-            private: privateOpen,
+            private: privateLink,
           });
           setPhase('input');
           return;
@@ -419,7 +420,7 @@ export default function AddDownloadScreen() {
         setStreamItem({
           id: input, url: input, kind: 'video', mime: null, ext: 'm3u8',
           name: '', size: null, width: null, height: null, source: 'page', stream: 'hls', pageUrl: '', pageTitle: '',
-          private: privateOpen,
+          private: privateLink,
         });
         setPhase('input');
         return;
@@ -688,7 +689,7 @@ export default function AddDownloadScreen() {
           via: 'video',
           format: picked.audioOnly ? audioFormatOf(null, !picked.extractAudio, picked.ext) : videoFormat(picked.height),
           durationSec: site.durationSec ?? undefined,
-          ...(privateOpen ? { noSite: true } : {}),
+          ...(privateOpen ? { noSite: true, ...(signInUse?.used ? { account: true } : {}) } : {}),
         }),
         name: `${sanitizeFileName(baseName.trim()) || 'Video'}.${picked.ext}`,
         ...saveOptions(save.target),
@@ -761,7 +762,7 @@ export default function AddDownloadScreen() {
         <View style={styles.centered}>
           {peek ? (
             <View style={styles.peek}>
-              {failedThumb !== peek.thumbnail ? (
+              {peek.thumbnail && !privateOpen && failedThumb !== peek.thumbnail ? (
                 <Image source={{ uri: peek.thumbnail }} style={styles.peekThumb} resizeMode="cover" onError={() => setFailedThumb(peek.thumbnail)} accessibilityIgnoresInvertColors />
               ) : null}
               <Text style={styles.peekTitle} numberOfLines={2}>{peek.title}</Text>

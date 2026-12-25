@@ -343,7 +343,7 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
     const options = read('app/download-options.tsx');
     const choose = read('app/choose-videos.tsx');
     check('every screen that reads a video page uses that rule', [add, options, choose].every((s) => /privateReadMode\(/.test(s)));
-    check('Add a link asks for no browser session for a private link', /privateOpen \? \{\} : await getLinkHeaders\(input\)/.test(add) && (add.match(/private: privateLink,/g) || []).length === 2);
+    check('Add a link asks for no browser session for a private link', /privateOpen \? \{ private: true \} : await getLinkHeaders\(input\)/.test(add) && (add.match(/private: privateLink,/g) || []).length === 2);
     check('a private playlist is saved without your account unless you asked for it', /const signIn = privateReadMode\(modeRef\.current, privateOpen\);[\s\S]*privateOpen && signIn === 'off' \? \{ signIn \}/.test(choose));
     check('fresh links for a private download are read without your account', /const signIn = privateReadMode\(null, d\.stats\?\.noSite === true && d\.stats\.account !== true\);[\s\S]*videoSitesResolve\(readUrl, undefined, true, signIn\)/.test(read('components/transfers/useVideoSiteRefresh.ts')));
 
@@ -381,7 +381,7 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
     const queue = read(eng + 'videosites/PlaylistQueue.kt');
     check('a list of links added during private browsing keeps that for its whole run',
-      /if \(PrivateProfiles\.anyOpen\(\)\) q\.put\("noSession", true\)/.test(queue) && /LinkSignIn\.headersFor\(c, url, q\.optBoolean\("noSession", false\)\)/.test(queue));
+      /if \(LinkSignIn\.heldBack\(c\)\) q\.put\("noSession", true\)/.test(queue) && /LinkSignIn\.headersFor\(c, url, q\.optBoolean\("noSession", false\)\)/.test(queue));
   }
 
   if (failed) { console.error(`\n${failed} check(s) failed`); process.exit(1); }
