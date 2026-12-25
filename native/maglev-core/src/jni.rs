@@ -1007,6 +1007,21 @@ pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeFinishMux(
     reply(&mut env, &out)
 }
 
+/// Kotlin didn't try the join: the download keeps everything for Retry.
+#[no_mangle]
+pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeStopMux(
+    mut env: JNIEnv,
+    _class: JClass,
+    id: JString,
+    message: JString,
+) -> jstring {
+    let out = match (read_str(&mut env, &id), read_str(&mut env, &message)) {
+        (Some(id), Some(m)) => guarded(|| with_engine(|e| result_envelope(e.stop_mux(&id, &m)))),
+        _ => bad_argument(),
+    };
+    reply(&mut env, &out)
+}
+
 #[no_mangle]
 pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeDownloadConflict(
     mut env: JNIEnv,

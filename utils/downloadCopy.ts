@@ -497,6 +497,8 @@ export function downloadCaption(d: DownloadSnapshot, ctx: BlockContext = {}): st
     const k = errorKind(d.error?.code, d.error?.httpStatus);
     if (k === 'lanAddress') return `${LAN_ADDRESS_TEXT} ${LAN_ADDRESS_BODY}`;
     if (k === 'notAFile') return NOT_A_FILE_BODY;
+    // What went wrong and that the parts are kept: too long for the card's one row.
+    if (d.error?.code === 'MUX_FAILED') return errorLine(d);
     if (k === 'permission' || k === 'folderGone' || k === 'tooBig' || k === 'localBlocked' || k === 'policyBlocked' || k === 'authRequired' || k === 'linkRefused' || k === 'stalled') return errorLine(d);
   }
   return null;

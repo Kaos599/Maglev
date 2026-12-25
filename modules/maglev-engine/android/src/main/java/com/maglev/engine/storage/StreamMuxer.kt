@@ -10,7 +10,6 @@ import android.util.Log
 import androidx.media3.common.C
 import androidx.media3.common.Format
 import androidx.media3.common.util.MediaFormatUtil
-import androidx.media3.container.Mp4OrientationData
 import androidx.media3.datasource.FileDataSource
 import androidx.media3.extractor.DefaultExtractorsFactory
 import androidx.media3.extractor.ExtractorsFactory
@@ -20,7 +19,6 @@ import androidx.media3.extractor.text.DefaultSubtitleParserFactory
 import androidx.media3.extractor.ts.DefaultTsPayloadReaderFactory
 import androidx.media3.inspector.MediaExtractorCompat
 import androidx.media3.muxer.BufferInfo
-import androidx.media3.muxer.Mp4Muxer
 import androidx.media3.muxer.SeekableMuxerOutput
 import com.google.common.primitives.ImmutableLongArray
 import java.io.File
@@ -32,21 +30,22 @@ import java.nio.ByteBuffer
 /**
  * Joins the video part and the audio part of a saved HLS or DASH stream into one mp4, without re-encoding. The parts
  * are MPEG-TS, MP4 or WebM files that Rust wrote by concatenating segments or downloaded whole; Media3's extractors read
- * both and Media3's `Mp4Muxer` writes the result. The platform muxer wrote only H.264 and HEVC (AV1 from Android 14) into
- * an mp4 and refused VP9 and Opus outright; see [canJoin] for what is accepted now. Blocking: call it on an IO thread.
+ * both and [Mp4FileWriter] writes the result: the file Media3's `Mp4Muxer` would write, in memory that doesn't grow with
+ * the length of the video. The platform muxer wrote only H.264 and HEVC (AV1 from Android 14) into an mp4 and refused
+ * VP9 and Opus outright; see [canJoin] for what is accepted now. Blocking: call it on an IO thread.
  *
  * The file under the real name only ever appears whole: the muxer writes to `<output>.mux.tmp` next to it, and a
  * rename in the same folder puts it in place once it is complete. Temp files are deleted on any failure. Nothing
  * here logs a path or a link.
  *
- * Why there are two routes: the muxer seeks back to patch headers and, even batched, writes in many pieces. In a shared folder
- * such as Download/Maglev every one of those writes goes through Android's shared-storage layer, which made a 35 MB
- * join take over a minute. So when the save folder is shared storage and there is room, the join is written in the
+ * Why there are two routes: a join is written in many pieces, about one a second of video for each track. In a shared
+ * folder such as Download/Maglev every one of those writes goes through Android's shared-storage layer, which made a
+ * 35 MB join take over a minute. So when the save folder is shared storage and there is room, the join is written in the
  * app's own storage first and then copied over in large sequential writes, which that layer handles quickly.
  */
 object StreamMuxer {
     /** A failure with a message that is safe to hand to Rust (no paths, no links). */
-    class MuxException(message: String) : Exception(message)
+    open class MuxException(message: String) : Exception(message)
 
     /**
      * A last step on a finished join before it takes the real name: writes [to] from the join [from], whole and synced to
@@ -68,7 +67,7 @@ object StreamMuxer {
     /** Room kept free on top of the joined file: the mp4 index and anything else writing at the same time. */
     internal const val SPACE_MARGIN = 32L * 1024 * 1024
 
-    /** Media3's muxer reserves 20% more than the data written so far while it works, so the file peaks above its final size. */
+    /** A join through app storage holds the file twice, so it is taken only with a fifth of the file to spare each time. */
     private const val MUX_SLACK_DIVISOR = 5L
 
     /** A part may end this much short of the length its own header declares before the join counts it as cut off. */
@@ -280,6 +279,22 @@ object StreamMuxer {
         else workFree >= peak + margin && destFree >= need + SPACE_MARGIN
     }
 
+    /**
+     * True when a join of [need] bytes fits in the save folder, or when Android can't say how much is free there. The
+     * hundredth on top is for the index, which stands on disk twice while it is copied behind the media.
+     */
+    internal fun roomForDirect(need: Long, free: Long?): Boolean = free == null || free >= need + need / 100 + SPACE_MARGIN
+
+    /** True when the index of a join of [need] bytes fits where [free] bytes are free, for a save folder on another volume. */
+    internal fun roomForIndex(need: Long, free: Long): Boolean = free >= need / 100 + SPACE_MARGIN
+
+    private val space = JoinSpace(
+        volumeOf = { folder ->
+            try { StatFs(folder.path).let { JoinSpace.Volume(it.availableBytes, it.totalBytes) } } catch (_: IllegalArgumentException) { null }
+        },
+        pause = { Thread.sleep(1000) },
+    )
+
     /** A file name that is safe whatever the download id holds. */
     internal fun workName(id: String): String = id.replace(Regex("[^A-Za-z0-9_-]"), "_").take(80) + ".mp4"
 
@@ -365,31 +380,41 @@ object StreamMuxer {
         finish: Finisher? = null,
         write: (dest: File, durable: Boolean) -> Unit,
     ): JoinReport {
-        val folder = output.parentFile ?: return direct(output, "no folder", bytes, extractAudio, finish, write)
-        if (isAppStorage(context, folder)) return direct(output, "parts in app storage", bytes, extractAudio, finish, write)
+        // The writer keeps a join's index in the cache folder until the end (Mp4FileWriter).
+        val index = context.cacheDir
+        val folder = output.parentFile ?: return direct(output, "no folder", bytes, index, extractAudio, finish, write)
+        if (isAppStorage(context, folder)) return direct(output, "parts in app storage", bytes, index, extractAudio, finish, write)
         val dir = workDir(context)
         dir.mkdirs()
-        val fits = try {
-            val w = StatFs(dir.path)
-            val d = StatFs(folder.path)
-            roomForWork(bytes, w.availableBytes, w.totalBytes, d.availableBytes, d.totalBytes)
-        } catch (_: IllegalArgumentException) {
-            false
-        }
-        if (!fits) return direct(output, "not enough free space for a copy", bytes, extractAudio, finish, write)
-        return viaWork(output, File(dir, workName(id)), bytes, extractAudio, finish, write)
+        val work = File(dir, workName(id))
+        val tmp = File(folder, output.name + ".mux.tmp")
+        // What an earlier try left behind would count against this one.
+        work.delete()
+        tmp.delete()
+        val room = space.forTwo(work, tmp, bytes)
+            ?: return direct(output, "not enough free space for a copy", bytes, index, extractAudio, finish, write)
+        return room.use { viaWork(output, work, bytes, extractAudio, finish, write) }
     }
 
     private fun direct(
         output: File,
         reason: String,
         bytes: Long,
-        extractAudio: Boolean = false,
-        finish: Finisher? = null,
+        index: File,
+        extractAudio: Boolean,
+        finish: Finisher?,
         write: (dest: File, durable: Boolean) -> Unit,
     ): JoinReport {
+        // Looked at before a byte is written: a 10 GB join that runs out of room has worked for minutes for nothing and has
+        // taken the last free space from everything else on the phone. Sound alone is far smaller than its source, so
+        // [bytes] says nothing about it. What an earlier try left behind goes first, or it would count against this one.
+        val room = if (extractAudio) null else {
+            val tmp = File(output.parentFile, output.name + ".mux.tmp")
+            tmp.delete()
+            space.forOne(tmp, bytes, index) ?: throw MuxException(STORAGE_FULL)
+        }
         val t0 = SystemClock.elapsedRealtime()
-        writeDirect(output, extractAudio, finish, write)
+        room.use { writeDirect(output, extractAudio, finish, write) }
         return JoinReport("save folder", reason, SystemClock.elapsedRealtime() - t0, 0L, bytes)
     }
 
@@ -762,31 +787,14 @@ object StreamMuxer {
         FileOutputStream(dest, true).use { it.fd.sync() }
     }
 
-    /** Closes the muxer, which also closes the file. After a failure the half file is the caller's to delete. */
-    private fun closeQuietly(muxer: Mp4Muxer?, out: FileOutputStream) {
-        try { if (muxer != null) muxer.close() else out.close() } catch (_: Throwable) { try { out.close() } catch (_: Throwable) {} }
-    }
-
-    /**
-     * Media3's extractors hand out H.264 and H.265 with start codes (Annex B), whatever the container, because that is
-     * what a decoder wants. The muxer's default converter turns them into the length-prefixed form an mp4 holds, and
-     * leaves every other codec alone, so it must always stay on.
-     */
-    internal fun newMuxer(out: FileOutputStream): Mp4Muxer =
-        Mp4Muxer.Builder(SeekableMuxerOutput.of(out))
-            // Samples are written in batches: a few large writes, not one tiny write per frame.
-            .setSampleBatchingEnabled(true)
-            .setSampleCopyingEnabled(true)
-            // The default reserves about 380 KB of `free` space at the front for metadata, so a small join came out far
-            // larger than the sum of its parts. Off, the file is the parts plus well under 1%, and the size shown is true.
-            .setAttemptStreamableOutputEnabled(false)
-            .build()
+    /** Closing it closes the file. After a failure the half file is the caller's to delete. */
+    internal fun newMuxer(out: FileOutputStream) = Mp4FileWriter(SeekableMuxerOutput.of(out))
 
     /**
      * Writes the joined mp4 to [dest], which the caller deletes on failure. With [durable] the file is synced to
      * disk once at the end, so the rename that follows never exposes an empty file after a power cut.
      *
-     * Media3's extractors read both parts and its `Mp4Muxer` writes them, so VP9, AV1 and H.265 pictures go into an mp4
+     * Media3's extractors read both parts and [Mp4FileWriter] writes them, so VP9, AV1 and H.265 pictures go into an mp4
      * on every Android version, which the platform muxer can't do. The file is opened as a plain descriptor, not a
      * path, so the platform doesn't sync it on every write.
      */
@@ -812,13 +820,10 @@ object StreamMuxer {
                 val aFormat = aMedia?.let { toFormat(it) }
                 if (isUnsupportedVp9(vFormat)) throw MuxException(CANT_JOIN)
 
-                val out = FileOutputStream(dest)
-                var muxer: Mp4Muxer? = null
-                try {
-                    muxer = newMuxer(out)
+                newMuxer(FileOutputStream(dest)).use { muxer ->
                     // Only when the stream says so ("rotation-degrees" is MediaFormat.KEY_ROTATION, API 23).
                     val rotation = validRotation(if (vMedia.containsKey("rotation-degrees")) vMedia.getInteger("rotation-degrees") else null)
-                    if (rotation != null && rotation != 0) muxer.addMetadataEntry(Mp4OrientationData(rotation))
+                    if (rotation != null) muxer.rotation = rotation
                     val vTrack = muxer.addTrack(vFormat)
                     // Without a sound track the audio side never feeds the muxer (see audioTime), so its track id is
                     // never used; the video one only stands in to keep the type.
@@ -871,12 +876,7 @@ object StreamMuxer {
                     if (endsTooEarly(lastVideoUs, durationOf(vMedia)) || audioShort) {
                         throw MuxException(JOIN_FAILED)
                     }
-                    val done = muxer
-                    muxer = null
-                    done.close()
-                } catch (t: Throwable) {
-                    closeQuietly(muxer, out)
-                    throw t
+                    muxer.finish()
                 }
                 if (durable) syncFile(dest)
             }
@@ -895,11 +895,8 @@ object StreamMuxer {
             if (!canExtractAudio(mimeOf(ex, aIdx))) throw MuxException(AUDIO_UNSUPPORTED)
             val aFormat = toFormat(aMedia)
 
-            val out = FileOutputStream(dest)
-            var muxer: Mp4Muxer? = null
-            var wroteSample = false
-            try {
-                muxer = newMuxer(out)
+            newMuxer(FileOutputStream(dest)).use { muxer ->
+                var wroteSample = false
                 val aTrack = muxer.addTrack(aFormat)
                 val base = timeBase(null, nextTime(ex))
                 var buf = ByteBuffer.allocate(sampleBufferSize(aMedia))
@@ -917,12 +914,7 @@ object StreamMuxer {
                 }
                 if (!wroteSample) throw MuxException(NO_SOUND)
                 if (endsTooEarly(lastUs, durationOf(aMedia))) throw MuxException(EXTRACT_FAILED)
-                val done = muxer
-                muxer = null
-                done.close()
-            } catch (t: Throwable) {
-                closeQuietly(muxer, out)
-                throw t
+                muxer.finish()
             }
             if (durable) syncFile(dest)
         }

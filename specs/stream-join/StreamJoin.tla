@@ -22,6 +22,10 @@
    renames the part to it, then saves again; Android can close Maglev between
    those too.
 
+   A join that keeps closing Maglev is not started again: Maglev stops, keeps
+   what was downloaded and says so (JoinTries.tla says when). Here that can
+   happen before any try, and must leave every file ready for Try again.
+
    One download is enough: the joins of two downloads use different files and
    never touch each other's. *)
 
@@ -31,7 +35,8 @@ CONSTANTS
 
 VARIABLES
   app,      \* "up" or "closed"
-  engine,   \* the engine's record, saved on disk: "finishing", "done" or "failed"
+  engine,   \* the engine's record, saved on disk: "finishing", "done", "keptTs", "failed"
+            \* or "stopped" (failed too, but nothing was tried: Maglev gave up before writing)
   parts,    \* the downloaded input(s) in the save folder: "present" or "gone"
   work,     \* the output file in the app's own storage: "none", "partial" or "complete"
   destTmp,  \* the temporary name in the save folder (<name>.mux.tmp): "none", "partial" or "complete"
@@ -52,7 +57,7 @@ Files == {"none", "partial", "complete"}
 
 TypeOK ==
   /\ app \in {"up", "closed"}
-  /\ engine \in {"finishing", "done", "keptTs", "failed"}
+  /\ engine \in {"finishing", "done", "keptTs", "failed", "stopped"}
   /\ parts \in {"present", "gone"}
   /\ work \in Files
   /\ destTmp \in Files
@@ -97,6 +102,18 @@ AppClaimsJoin ==
             /\ \E room \in BOOLEAN :
                  route' = IF DESIGN \in {"viaWork", "deletePartsEarly"} /\ room THEN "work" ELSE "direct"
   /\ UNCHANGED <<app, engine, parts, final, mode, hasSound, tsName, ts>>
+
+\* This join closed Maglev too often, or its try couldn't be saved. Nothing is
+\* read or written, and the engine keeps the input whatever the mode: a remux is
+\* not turned into a .ts, because it may well work on another try.
+MaglevGivesUp ==
+  /\ app = "up"
+  /\ engine = "finishing"
+  /\ job = "idle"
+  /\ final = "none"
+  /\ parts = "present"
+  /\ engine' = "stopped"
+  /\ UNCHANGED <<app, parts, work, destTmp, final, job, route, mode, hasSound, tsName, ts>>
 
 \* The muxer opens its output and starts writing samples.
 MuxStarts ==
@@ -203,13 +220,14 @@ EngineHearsDone ==
   /\ job' = "idle"
   /\ UNCHANGED <<app, work, final, route, mode, hasSound, tsName, ts>>
 
-\* Joining fails (an unreadable part, a full disk, a remux whose clock jumps
+\* Joining fails (an unreadable part, no room for the file, which is checked
+\* before anything is written, a disk that fills up, a remux whose clock jumps
 \* at an ad break or that the muxer refuses). The job deletes what it wrote
 \* and tells the engine. A join or extract shows the error with Retry; a
 \* remux goes on to keep the .ts.
 JoinFails ==
   /\ app = "up"
-  /\ job \in {"muxing", "copying", "placing"}
+  /\ job \in {"claimed", "muxing", "copying", "placing"}
   /\ work' = "none"
   /\ destTmp' = "none"
   /\ final' = IF DESIGN = "muxIntoFinal" THEN "none" ELSE final
@@ -281,7 +299,7 @@ EngineHasNothingToKeep ==
 
 YouRetry ==
   /\ app = "up"
-  /\ engine = "failed"
+  /\ engine \in {"failed", "stopped"}
   /\ engine' = "finishing"
   /\ UNCHANGED <<app, parts, work, destTmp, final, job, route, mode, hasSound, tsName, ts>>
 
@@ -300,6 +318,7 @@ MaglevStarts ==
 
 Next ==
   \/ AppClaimsJoin
+  \/ MaglevGivesUp
   \/ NoSoundTrack
   \/ PartMissing
   \/ MuxStarts
@@ -353,4 +372,10 @@ KeptTsMeansFile == engine = "keptTs" => (ts = "complete" /\ final = "none" /\ pa
 \* A join or extract never makes a .ts, and a done mp4 has no .ts beside it.
 TsOnlyForRemux == ts = "complete" => mode = "remux"
 DoneHasNoTs == engine = "done" => ts = "none"
+
+\* A failed join or audio copy always has what it needs for Try again.
+FailedKeepsParts == (engine = "failed" /\ mode # "remux") => parts = "present"
+
+\* When Maglev gave up, everything downloaded is still there, a remux's too, and no .ts was made of it.
+StoppedKeepsParts == engine = "stopped" => (parts = "present" /\ ts = "none")
 =============================================================================

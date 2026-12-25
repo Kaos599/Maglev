@@ -376,6 +376,21 @@ impl Downloads {
         Ok(())
     }
 
+    /// Kotlin didn't try the join, because it kept closing the app or its start couldn't be saved. The download fails
+    /// with `message` and keeps its parts, and Retry waits for the join again. Unlike a failed try this goes for a
+    /// rewrap too: nothing says the stream can't be one, so its bytes don't become a `.ts` for good.
+    pub fn stop_mux(self: &Arc<Self>, id: &str, message: &str) -> Result<(), EngineError> {
+        self.state_of(id).ok_or_else(EngineError::not_found)?;
+        warn!("the join wasn't tried: {}", message.chars().take(200).collect::<String>());
+        self.dispatch_if(id, None, Some(message), |r, _| {
+            (r.state == State::Verifying && r.mux_needed).then_some(Event::MuxFailed)
+        })
+        .map(|_| ())
+        .ok_or_else(|| {
+            EngineError::new(ErrorCode::InvalidState, "This download isn't waiting for its video and audio to be joined")
+        })
+    }
+
     /// The rewrap of a single MPEG-TS stream into an MP4 failed: the picture or sound can't go into an MP4, the
     /// timestamps run backwards (an ad break spliced in), or the muxer refused. The download still has every byte, so
     /// it finishes as the `.ts` file it was before the rewrap existed, never as a failed download, and a Retry has
@@ -1482,16 +1497,50 @@ mod tests {
         let d = dir("join-bad");
         let m = manager_with(&rt, &d, vec![waiting_record("dl_s", &d)]);
         std::fs::write(d.join("Film 1080p.mp4.video.part"), b"v").unwrap();
-        m.finish_mux("dl_s", false, Some("The platform couldn't join the parts (IOException)")).unwrap();
+        m.finish_mux("dl_s", false, Some("Not enough space. Free up some storage, then try again.")).unwrap();
         assert_eq!(m.state_of("dl_s"), Some(State::Error(DlError::MuxFailed)));
         let snap = m.snapshots();
         assert_eq!(snap[0]["error"]["code"], "MUX_FAILED");
-        assert_eq!(snap[0]["error"]["message"], "Couldn't join the video and audio. Try again.");
+        // Kotlin's words reach the card: they say why, and what to do.
+        assert_eq!(snap[0]["error"]["message"], "Not enough space. Free up some storage, then try again.");
         // The parts stay for the retry.
         assert!(d.join("Film 1080p.mp4.video.part").exists());
         m.retry("dl_s").unwrap();
         assert_eq!(m.state_of("dl_s"), Some(State::Verifying));
         assert_eq!(m.snapshots()[0]["mux_needed"], true);
+        // Without a reason there is still one plain line.
+        m.finish_mux("dl_s", false, None).unwrap();
+        assert_eq!(m.snapshots()[0]["error"]["message"], "Couldn't join the video and audio. Try again.");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_rewrap_that_was_not_tried_keeps_its_stream_for_retry_and_makes_no_ts() {
+        let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().unwrap();
+        let d = dir("rewrap-stopped");
+        let part = d.join("Film 1080p.mp4.part");
+        std::fs::write(&part, b"transport stream").unwrap();
+        let m = manager_with(&rt, &d, vec![rewrap_record("dl_r", &d)]);
+        let words = "Maglev closed 3 times while finishing this file. What was downloaded is kept. Try again.";
+        m.stop_mux("dl_r", words).unwrap();
+        assert_eq!(m.state_of("dl_r"), Some(State::Error(DlError::MuxFailed)));
+        let snap = m.snapshots();
+        assert_eq!(snap[0]["error"]["code"], "MUX_FAILED");
+        assert_eq!(snap[0]["error"]["message"], words);
+        assert_eq!(snap[0]["name"], "Film 1080p.mp4");
+        assert!(part.exists());
+        assert!(!d.join("Film 1080p.ts").exists());
+        // It isn't waiting any more, and a download that is gone has nothing to stop.
+        assert_eq!(m.stop_mux("dl_r", words).unwrap_err().code, ErrorCode::InvalidState);
+        assert_eq!(m.stop_mux("dl_nope", words).unwrap_err().code, ErrorCode::NotFound);
+        // Retry waits for the rewrap again, and this time it works.
+        m.retry("dl_r").unwrap();
+        assert_eq!(m.state_of("dl_r"), Some(State::Verifying));
+        let snap = m.snapshots();
+        assert_eq!((snap[0]["mux_needed"].clone(), snap[0]["remux_to_mp4"].clone()), (true.into(), true.into()));
+        std::fs::write(d.join("Film 1080p.mp4"), b"real mp4").unwrap();
+        m.finish_mux("dl_r", true, None).unwrap();
+        assert_eq!(m.state_of("dl_r"), Some(State::Finished));
         let _ = std::fs::remove_dir_all(&d);
     }
 

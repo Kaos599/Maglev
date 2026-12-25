@@ -1397,6 +1397,11 @@ impl MaglevEngine {
         self.downloads.finish_mux(id, ok, if message.is_empty() { None } else { Some(message) })
     }
 
+    /// Kotlin didn't try the join. The download fails with `message` and keeps its parts for Retry.
+    pub fn stop_mux(&self, id: &str, message: &str) -> Result<(), EngineError> {
+        self.downloads.stop_mux(id, message)
+    }
+
     /// Kotlin's progress of a sound conversion, in thousandths (negative = unknown).
     pub fn set_mux_progress(&self, id: &str, permille: i32) -> Result<(), EngineError> {
         self.downloads.set_mux_progress(id, permille)
