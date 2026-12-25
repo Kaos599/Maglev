@@ -57,7 +57,7 @@ internal class PasswordImports(private val vault: PasswordVault, private val fil
         }
         return mapOf(
             "added" to done.added, "replaced" to done.replaced, "kept" to done.kept, "same" to done.same,
-            "keepFileFirst" to done.keepFileFirst,
+            "keepFileFirst" to done.keepFileFirst, "undo" to done.undo?.toMap(),
         )
     }
 

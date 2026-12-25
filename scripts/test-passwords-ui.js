@@ -765,6 +765,27 @@ function check(name, fn) {
 
   console.log('import');
   const preview = { new: 112, same: 9, differs: [], differsCount: 4, leftOut: [], leftOutCounts: { app: 2, noAddress: 1, notSite: 1, notLogin: 5 }, repeated: 0, severalAccounts: 0, alsoHas: { passkey: 1, note: 3 }, cut: false };
+  await later('the page offers to undo an import only when that takes or brings back something, and asks with those numbers', async () => {
+    const logic = await import('../utils/passwords/logic.ts');
+    const done = async (undo) => {
+      const p = open('app/settings/passwords-import.tsx', {
+        passwordsImportOpen: async () => ({ ok: true, importId: 'i1', ...preview }),
+        passwordsImportApply: async () => ({ ok: true, added: 9, replaced: 1, kept: 0, same: 0, keepFileFirst: false, undo }),
+        passwordsImportDrop: async () => ({ ok: true }),
+      }, { modules: { logic, UndoImport: names, LoadingDots: names, 'expo-document-picker': { getDocumentAsync: async () => ({ assets: [{ uri: 'content://file', name: 'p.csv' }] }) } } });
+      p.all('ListRow')[0].props.onPress();
+      await settle();
+      await p.tap(copy.import.run(preview.new));
+      return p;
+    };
+    const buttons = (p) => p.all('Button').filter((b) => b.props.label === copy.undoImport.action);
+    assert.equal(buttons(await done(null)).length, 0);
+    const some = await done({ at: 1, added: 2, replaced: 1 });
+    assert.equal(buttons(some).length, 1);
+    await some.tap(copy.undoImport.action);
+    const asked = some.one('UndoImport').undo;
+    assert.deepEqual([asked.added, asked.replaced], [2, 1]);
+  });
   check('the button counts what will be written', () => {
     assert.equal(importCount(preview, 'keep'), 112);
     assert.equal(importCount(preview, 'replace'), 116);

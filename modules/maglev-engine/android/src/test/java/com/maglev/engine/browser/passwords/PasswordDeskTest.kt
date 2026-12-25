@@ -511,9 +511,11 @@ class PasswordDeskTest {
         assertEquals("content://file", files.deleted)
         assertEquals(PwCode.IMPORT_GONE, code { desk.importApply(id, true) })
         val second = desk.importOpen("content://file")["importId"] as String
-        assertEquals(1, desk.importApply(second, true)["replaced"])
+        val done = desk.importApply(second, true)
+        assertEquals(1, done["replaced"])
         assertEquals(1, asks)
         assertEquals(1, (desk.status(true)["undo"] as Map<*, *>)["replaced"])
+        assertEquals("the page asks with the same numbers", desk.status(true)["undo"], done["undo"])
         assertEquals(1, desk.importUndo()["restored"])
         assertEquals(listOf(UnlockFor.REPLACE, UnlockFor.UNDO_IMPORT), whys)
         assertNull(desk.status(true)["undo"])

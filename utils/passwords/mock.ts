@@ -156,9 +156,10 @@ export const mockPasswords: PasswordsApi & { addListener<K extends keyof Passwor
   },
   passwordsImportApply: async (_id, differs) => {
     await wait();
-    status = { ...status, undo: { at, added: 112, replaced: differs === 'replace' ? 4 : 0 } };
+    const undo = { at, added: 112, replaced: differs === 'replace' ? 4 : 0 };
+    status = { ...status, undo };
     changed();
-    return ok({ added: 112, replaced: differs === 'replace' ? 4 : 0, kept: differs === 'replace' ? 0 : 4, same: 9, keepFileFirst: true });
+    return ok({ added: 112, replaced: differs === 'replace' ? 4 : 0, kept: differs === 'replace' ? 0 : 4, same: 9, keepFileFirst: true, undo });
   },
   passwordsImportDrop: async () => ok(),
   passwordsImportUndo: async () => {

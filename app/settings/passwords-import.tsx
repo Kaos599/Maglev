@@ -225,7 +225,7 @@ export default function ImportPasswords() {
     return (
       <PasswordPage title={words.title} footer={
         <>
-          <Button fullWidth label={c.undoImport.action} variant="ghost" disabled={deleting} onPress={() => { haptic('warn'); setUndo({ added: result.added, replaced: result.replaced }); }} />
+          {result.undo ? <Button fullWidth label={c.undoImport.action} variant="ghost" disabled={deleting} onPress={() => { haptic('warn'); setUndo(result.undo); }} /> : null}
           <ButtonPair>{keepFirst ? keep : remove}{keepFirst ? remove : keep}</ButtonPair>
         </>
       }>

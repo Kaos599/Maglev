@@ -537,6 +537,7 @@ class PasswordVaultTest {
             val done = import(false, login("one"))!!
             assertEquals(listOf(1, 0), listOf(done.added, done.same))
             assertNull("an undo would bring back the one that may not open", vault.summary().undo)
+            assertNull("so none is offered", done.undo)
             assertEquals("nothing needs the old key any more", 1, crypto.states.size)
             assertFalse(key in crypto.states)
             assertEquals("one", word(id))
@@ -554,11 +555,22 @@ class PasswordVaultTest {
         crypto.alwaysAsks += key
         val done = import(false, login("old", line = 1), login("new", line = 2))!!
         assertEquals(listOf(1, 0), listOf(done.added, done.same))
-        assertTrue("there is not room for every previous one", done.keepFileFirst)
+        assertTrue("there may be no room for every previous one", done.keepFileFirst)
         assertFalse("nothing needs the old key any more", key in crypto.states)
         assertEquals("new", word(id))
         vault.restorePrevious(id)
         assertEquals("old", word(id))
+    }
+
+    @Test fun anImportSaysWhatUndoingItWouldDo() {
+        save("one")
+        save("b1", Account(shop, null, "ben"))
+        crypto.fromOldAndroid += crypto.states.keys.single()
+        val done = import(true, login("one"), login("b2", "ben"), login("x", "cleo"))!!
+        assertEquals("the same one again counts as imported", listOf(2, 1), listOf(done.added, done.replaced))
+        assertEquals(listOf(1, 1), done.undo?.let { listOf(it.removed, it.restored) })
+        val undone = vault.importUndo()
+        assertEquals(listOf(1, 1, 0), listOf(undone.removed, undone.restored, undone.kept))
     }
 
     @Test fun undoingAnImportSurvivesARestartAndLeavesLaterChangesAlone() {

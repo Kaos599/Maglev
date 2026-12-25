@@ -91,8 +91,13 @@ export type PasswordImportPreview = {
   cut: boolean;
 };
 export type PasswordImportDiffers = 'keep' | 'replace';
-/** Something in the file isn't in Maglev when keepFileFirst is true: deleting it could lose the only copy. */
-export type PasswordImportResult = { added: number; replaced: number; kept: number; same: number; keepFileFirst: boolean };
+/**
+ * Something in the file isn't in Maglev when keepFileFirst is true: deleting it could lose the only copy. undo: as in the
+ * status. An entry that got the same password again counts as added, and undoing leaves it alone.
+ */
+export type PasswordImportResult = {
+  added: number; replaced: number; kept: number; same: number; keepFileFirst: boolean; undo: PasswordsStatus['undo'];
+};
 export type PasswordFileDeleted = 'deleted' | 'notAllowed' | 'failed';
 
 export const passwordsStatus = () => callNative<PasswordsStatus>('passwordsStatus');

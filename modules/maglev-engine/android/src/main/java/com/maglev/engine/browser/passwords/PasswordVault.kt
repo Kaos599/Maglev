@@ -34,13 +34,17 @@ internal class Ticket(val account: Account, val password: Secret, val by: String
 internal enum class SaveResult(val wire: String) { SAVED("saved"), UPDATED("updated"), SAME("same") }
 internal class Written(val id: String, val result: SaveResult)
 internal class Opened(val entry: Entry, val password: Secret)
-internal class Imported(val added: Int, val replaced: Int, val kept: Int, val same: Int, val keepFileFirst: Boolean)
+/** [undo]: what undoing this import would do, null when it only saved the same passwords again. */
+internal class Imported(val added: Int, val replaced: Int, val kept: Int, val same: Int, val keepFileFirst: Boolean, val undo: Undone?)
 
 /**
  * What undoing the import of [at] does. [removed]: passwords that go with nothing in their place, also when the entry stays
  * with the one the screen lock erased. [restored]: entries that get their old password back. [kept]: changed since.
  */
-internal class Undone(val at: Long, val removed: Int, val restored: Int, val kept: Int)
+internal class Undone(val at: Long, val removed: Int, val restored: Int, val kept: Int) {
+    /** For the question before it. */
+    fun toMap(): Map<String, Any?> = mapOf("at" to at, "added" to removed, "replaced" to restored)
+}
 
 /** [undo]: what undoing the last import would do now, null when there is nothing left to undo. */
 internal class VaultSummary(val saved: Int, val lost: Int, val never: Int, val undo: Undone?, val rev: Long)
@@ -279,9 +283,9 @@ internal class PasswordVault(
         val choice = preview.choose(replace)
         val kept = if (replace) 0 else preview.differs.size
         var keepFile = choice.keepFileFirst
-        fun done() = Imported(choice.add.size, choice.replace.size, kept, preview.same.size, keepFile)
+        fun done(undo: Undone?) = Imported(choice.add.size, choice.replace.size, kept, preview.same.size, keepFile, undo)
         val logins = choice.add + choice.replace
-        if (logins.isEmpty()) return done()
+        if (logins.isEmpty()) return done(null)
         val lost = lost(d)
         val sealer = Sealer(d)
         val rows = LinkedHashMap<List<String?>, Row>()
@@ -298,8 +302,9 @@ internal class PasswordVault(
             // The entry's own previous passwords come first, and there may be no room for all of the file's.
             else if (login.earlier.isNotEmpty()) keepFile = true
         }
-        write(d.with(rows = rows.values.toList(), undo = undo.ifEmpty { null }?.let { ImportUndo(now(), it) }).sealedBy(sealer))
-        done()
+        val next = d.with(rows = rows.values.toList(), undo = undo.ifEmpty { null }?.let { ImportUndo(now(), it) }).sealedBy(sealer)
+        write(next)
+        done(next.undo?.let { undone(next, it, lost).second })
     }
 
     /** One write. A row that changed after the import stays as it is. */
