@@ -1666,6 +1666,11 @@ object PlaylistQueue {
             for (attempt in 0 until 3) {
                 val res = remove(target, torrent, withFiles)
                 if (res["ok"] == true || res["code"] == "NOT_FOUND") { removed = true; break }
+                // Android won't let this file be deleted. The download goes without it, or the undo would never end.
+                if (withFiles && !torrent && res["code"] == "PERMISSION") {
+                    val kept = remove(target, false, false)
+                    if (kept["ok"] == true || kept["code"] == "NOT_FOUND") { removed = true; break }
+                }
                 retryDelay()
             }
             if (removed) removedIds.add(eid) else left = true

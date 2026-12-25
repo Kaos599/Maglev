@@ -42,6 +42,17 @@ class AllFilesAccessTest {
         }
     }
 
+    @Test fun workOnItsOwnThreadEndsOnAFailedFileCallAndStillShowsABug() {
+        var failed = 0
+        AllFilesAccess.catchingFileFailure({ failed++ }) { throw java.io.IOException("no space") }
+        AllFilesAccess.catchingFileFailure({ failed++ }) { }
+        assertEquals(1, failed)
+        org.junit.Assert.assertThrows(IllegalStateException::class.java) {
+            AllFilesAccess.catchingFileFailure({ failed++ }) { error("bug") }
+        }
+        assertEquals(1, failed)
+    }
+
     @Test fun aReadOnlyOrFullCardIsNotAClosedFolder() {
         assertTrue(AllFilesAccess.isRefusal(1) && AllFilesAccess.isRefusal(13))
         for (errno in listOf(30, 28, 5, 2)) assertFalse("errno $errno", AllFilesAccess.isRefusal(errno))
