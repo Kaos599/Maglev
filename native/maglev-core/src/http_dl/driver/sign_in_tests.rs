@@ -18,6 +18,10 @@ const OTHER: &[u8] = b"some other one";
 const STALE: &str = "StaleToken";
 /// A token or a time that leads to [`OTHER`].
 const ELSEWHERE: &str = "1700003600";
+/// In a link with `bare=1`, whose file has no ETag: this server sends the file whole whatever it is asked for, or a range
+/// only when that is the first byte.
+const NO_RANGES: &str = "NoRanges";
+const FIRST_BYTE: &str = "FirstByte";
 const CHECK_PAGE: &[u8] = b"<html><script>window._cf_chl_opt={}</script></html>";
 
 type Seen = Arc<Mutex<Vec<Option<String>>>>;
@@ -84,7 +88,16 @@ async fn changing_site(wait: Duration) -> (u16, Seen, Arc<Mutex<Asks>>) {
                 }
                 let line = head.lines().next().unwrap_or_default();
                 let (tag, file) = if line.contains("key=B") || line.contains(ELSEWHERE) { ("v2", OTHER) } else { ("v1", FILE) };
-                let kind = format!("Content-Type: application/octet-stream\r\nAccept-Ranges: bytes\r\nETag: \"{tag}\"\r\nConnection: close");
+                let bare = line.contains("bare=1");
+                let etag = if bare { String::new() } else { format!("ETag: \"{tag}\"\r\n") };
+                let kind = format!("Content-Type: application/octet-stream\r\nAccept-Ranges: bytes\r\n{etag}Connection: close");
+                let span = field("range").and_then(|r| {
+                    let (a, b) = r.strip_prefix("bytes=")?.split_once('-')?;
+                    let last = file.len() - 1;
+                    let (a, b) = (a.parse::<usize>().ok()?, b.parse::<usize>().map_or(last, |b| b.min(last)));
+                    let sends = !line.contains(NO_RANGES) && (b == 0 || (bare && !line.contains(FIRST_BYTE)));
+                    (sends && a <= b).then_some((a, b))
+                });
                 let asks = *now.lock();
                 let refusal = match asks {
                     Asks::Nobody => None,
@@ -102,8 +115,8 @@ async fn changing_site(wait: Duration) -> (u16, Seen, Arc<Mutex<Asks>>) {
                 let (head, body) = if let Some(refusal) = refusal {
                     let page: &[u8] = if matches!(asks, Asks::MarkedCheck) { CHECK_PAGE } else { &[] };
                     (format!("HTTP/1.1 {refusal}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", page.len()), page)
-                } else if field("range").as_deref() == Some("bytes=0-0") {
-                    (format!("HTTP/1.1 206 Partial Content\r\nContent-Length: 1\r\nContent-Range: bytes 0-0/{}\r\n{kind}\r\n\r\n", file.len()), &file[..1])
+                } else if let Some((a, b)) = span {
+                    (format!("HTTP/1.1 206 Partial Content\r\nContent-Length: {}\r\nContent-Range: bytes {a}-{b}/{}\r\n{kind}\r\n\r\n", b - a + 1, file.len()), &file[a..=b])
                 } else {
                     (format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\n{kind}\r\n\r\n", file.len()), file)
                 };
@@ -1037,6 +1050,57 @@ async fn a_cut_link_comes_back_when_the_bytes_on_disk_can_tell_the_file() {
     assert_eq!(d.update(&id, |r, _| r.held), Some(5));
     assert_eq!(std::fs::read(part_path(&dir, "a.bin")).unwrap(), &FILE[..5]);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_link_that_only_the_bytes_can_prove_is_compared_before_it_is_taken() {
+    let other = |token: &str| format!("ts={ELSEWHERE}&token={token}");
+    for (tag, given, fits) in [
+        ("bytes-other", other("Two"), false),
+        // Nothing can be compared here. Taken, it would start over with the other file.
+        ("bytes-other-whole", other(NO_RANGES), false),
+        ("bytes-other-first", other(FIRST_BYTE), false),
+        ("bytes-own-whole", format!("ts=1700000000&token={NO_RANGES}"), false),
+        ("bytes-own", "ts=1700000000&token=Two".to_string(), true),
+    ] {
+        // With a saved password, and with the link once more after the site has stopped asking.
+        for by_link in [false, true] {
+            let tag = &format!("{tag}-{by_link}");
+            let dir = tmpdir(tag);
+            let (port, _, asks) = changing_site(Duration::ZERO).await;
+            let link = |query: &str| format!("http://127.0.0.1:{port}/a.bin?bare=1&{query}");
+            let d = opened(&dir);
+            let id = d.add(&link("ts=1700000000&token=One"), r#"{"segments":1}"#).unwrap().id;
+            wait_for(&d, &id, State::NeedsLink).await;
+            holds_bytes(&d, &id, FILE.len() as u64, true);
+            let part = part_path(&dir, "a.bin");
+            std::fs::write(&part, &FILE[..5]).unwrap();
+            // You had paused it, so one that takes the link stands still and can be looked at.
+            d.update(&id, |r, _| r.resume_paused = true);
+            d.refresh_url(&id, &link(&given), "{}").await.unwrap();
+            let waits = ((json!("AUTH_REQUIRED"), json!(401), (Value::Null, true)), (link(&given), false));
+            assert_eq!((shown(&d, &id), link_of(&d, &id)), waits, "{tag}");
+            if by_link {
+                *asks.lock() = Asks::Nobody;
+            }
+            let said = if by_link {
+                d.refresh_url(&id, &link(&given), "{}").await.map_err(|e| e.code)
+            } else {
+                answer(&d, &id, port, PASSWORD).await.map(|_| ()).map_err(|e| e.code)
+            };
+            if fits {
+                assert_eq!(said, Ok(()), "{tag}");
+                wait_for(&d, &id, State::Paused(PauseReason::User)).await;
+            } else {
+                assert_eq!(said, Err(ErrorCode::FileChanged), "{tag}");
+                assert_eq!((shown(&d, &id), link_of(&d, &id)), waits, "{tag}: it waits on for the right link");
+            }
+            assert_eq!(d.snapshots()[0]["link_unproven"], !fits, "{tag}");
+            assert_eq!(d.update(&id, |r, _| r.held), Some(5), "{tag}");
+            assert_eq!(std::fs::read(&part).unwrap(), &FILE[..5], "{tag}");
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
