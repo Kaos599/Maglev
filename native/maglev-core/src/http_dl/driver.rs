@@ -124,7 +124,7 @@ pub use self::record::{DlErrInfo, DlRecord};
 // Code moved out of this file names `super::stream` and `super::content_disposition`; these keep both
 // paths pointing at the http_dl modules they meant before the move.
 use super::{content_disposition, stream};
-use self::publication::{sync_part, Found, Whose};
+use self::publication::{open_to_sync, Found, Whose};
 use self::files::{delete_files, delete_partial, finish_files, sniff_part, stage_name, ts_name, CutFinish};
 
 fn clip_text(s: Option<&str>, max: usize) -> String {
@@ -252,6 +252,10 @@ struct Live {
     /// Where a pause, a rule, a full disk or the shutdown stopped the transfer, while that place is not in the sidecar
     /// yet (`Downloads::save_stop`). Whatever else writes or deletes the sidecar meanwhile clears it.
     stopped: Option<StoppedAt>,
+    /// What the storage said when a sync of the part file failed (`Downloads::sync_bytes`), until the transfer has gone
+    /// back to the resume record. Held for as long as a sync runs, so the next one starts only once a failure is noted.
+    /// Never locked while the list is.
+    sync_error: Arc<Mutex<Option<Event>>>,
 }
 
 /// Where a transfer stopped, noted under the list lock.
@@ -1795,6 +1799,9 @@ pub struct Downloads {
     /// or make the card slow.
     #[cfg(test)]
     stop_sync_test: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    /// The error code the next sync of a part file fails with, once.
+    #[cfg(test)]
+    sync_fails_test: Mutex<Option<i32>>,
     /// Held by every resume admission (torrents and link downloads) from reading free space and what the other
     /// writers still need until the outcome is written, so two resumes, or a resume and a storage clear, can't both
     /// pass against the same reading and together write past the reserve. Taken after the engine's tick lock and

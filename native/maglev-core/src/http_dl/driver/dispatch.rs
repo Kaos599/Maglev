@@ -698,6 +698,34 @@ impl Downloads {
         }
     }
 
+    /// Runs one sync of the download's part file. A power cut loses bytes that were only written, so no position is saved
+    /// and no file is finished before this. A failed sync is told once: Android drops the bytes it couldn't write, and the
+    /// next sync reports nothing though they are gone. So after a failure every later sync here fails too, until
+    /// `transfer` has gone back to the resume record, which claims none of those bytes. The error is the event the
+    /// download stops with. Blocking, for as long as the card takes, with the list unlocked.
+    pub(super) fn sync_bytes(&self, id: &str, sync: impl FnOnce() -> io::Result<()>) -> Result<(), Event> {
+        let gate = self.update(id, |_, live| live.sync_error.clone()).unwrap_or_default();
+        let mut failed = gate.lock();
+        if let Some(ev) = *failed {
+            return Err(ev);
+        }
+        #[cfg(test)]
+        let sync = || {
+            let code = self.sync_fails_test.lock().take();
+            code.map_or_else(sync, |code| Err(io::Error::from_raw_os_error(code)))
+        };
+        sync().map_err(|e| {
+            let ev = storage_event(&e);
+            *failed = Some(ev);
+            ev
+        })
+    }
+
+    /// `sync_bytes` for a part no transfer has open. False when nothing past the resume record may be claimed.
+    pub(super) fn sync_part(&self, id: &str, part: &Path) -> bool {
+        open_to_sync(part).is_ok_and(|file| self.sync_bytes(id, || file.sync_data()).is_ok())
+    }
+
     /// Writes the sidecar of a stopped download: the part file is synced, and only then is the position saved, both with
     /// the list unlocked. The rename runs under the lock, and only while the download still has this very stop: a
     /// removal, a new link or Start over has cleared it, and two calls for one stop (the pause's own and the resumed
@@ -715,9 +743,10 @@ impl Downloads {
         }
         let folder = Path::new(&rec.folder);
         let path = sidecar_path(folder, &rec.name);
-        let staged = sync_part(&part_path(folder, &rec.name))
-            .ok()
-            .and_then(|()| stop_sidecar(&rec, &at, Sidecar::load(&path).as_ref()))
+        let staged = self
+            .sync_part(id, &part_path(folder, &rec.name))
+            .then(|| stop_sidecar(&rec, &at, Sidecar::load(&path).as_ref()))
+            .flatten()
             .and_then(|side| side.stage(&path).ok());
         #[cfg(test)]
         self.restart_gap();

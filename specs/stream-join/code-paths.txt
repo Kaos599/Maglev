@@ -7,3 +7,5 @@ modules/maglev-engine/android/src/main/java/com/maglev/engine/JoinMarksStore.kt
 modules/maglev-engine/android/src/main/java/com/maglev/engine/storage/JoinSpace.kt
 modules/maglev-engine/android/src/main/java/com/maglev/engine/storage/StreamMuxer.kt
 modules/maglev-engine/android/src/main/java/com/maglev/engine/storage/Mp4FileWriter.kt
+modules/maglev-engine/android/src/main/java/com/maglev/engine/storage/Mp4IndexMemory.kt
+modules/maglev-engine/android/src/main/java/com/maglev/engine/storage/ReadWatch.kt

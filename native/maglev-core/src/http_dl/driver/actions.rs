@@ -738,8 +738,8 @@ impl Downloads {
         // The new record claims the bytes the plan held, so they go on storage first, off the lock.
         let synced = match plan.as_ref().filter(|_| overlap == Some(true)) {
             Some(p) => {
-                let part = p.part.clone();
-                matches!(tokio::task::spawn_blocking(move || sync_part(&part)).await, Ok(Ok(())))
+                let (me, of, part) = (self.clone(), id.to_string(), p.part.clone());
+                matches!(tokio::task::spawn_blocking(move || me.sync_part(&of, &part)).await, Ok(true))
             }
             None => false,
         };

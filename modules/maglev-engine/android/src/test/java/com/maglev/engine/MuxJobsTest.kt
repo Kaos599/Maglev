@@ -395,6 +395,46 @@ class MuxJobsTest {
         }
     }
 
+    @Test fun aRewrapThatRunsOutOfMemoryOnceKeepsItsDownloadForTryAgain() {
+        val j = MuxJob("r", tmp.newFolder().path, "clip.mp4", remux = true)
+        j.source.writeText("ts bytes")
+        val phone = Phone()
+        val told = Told()
+        val stopped = ArrayList<Pair<String, String>>()
+        fun rewrap(work: (File, File) -> Unit) = MuxRunner.run(j, { _, _, _ -> }, told::finish, remux = work, tries = phone.tries,
+            notTried = { id, m -> stopped.add(id to m) })
+        assertEquals(MuxOutcome.FAILED_REPORTED, rewrap { _, _ -> throw StreamMuxer.NoMemory() })
+        assertEquals(listOf("r" to StreamMuxer.NO_MEMORY), stopped)
+        assertTrue("told as a failed try, the engine would make a .ts of it", told.calls.isEmpty())
+        assertEquals("the try ended", JoinMarks(), phone.disk)
+        // Try again, with memory this time.
+        phone.tries.end("r")
+        assertEquals(MuxOutcome.JOINED, rewrap { _, out -> out.writeText("mp4") })
+    }
+
+    @Test fun aRewrapThatNeverFitsInMemoryIsKeptAsItCame() {
+        val j = MuxJob("r", tmp.newFolder().path, "clip.mp4", remux = true)
+        j.source.writeText("ts bytes")
+        val phone = Phone()
+        val told = Told()
+        val stopped = ArrayList<String>()
+        repeat(2) {
+            MuxRunner.run(j, { _, _, _ -> }, told::finish, remux = { _, _ -> throw StreamMuxer.NoMemory() }, tries = phone.tries,
+                notTried = { _, m -> stopped.add(m) })
+            phone.tries.end("r")
+        }
+        assertEquals(1, stopped.size)
+        assertEquals(listOf(Triple("r", false, StreamMuxer.NO_MEMORY)), told.calls)
+    }
+
+    @Test fun aJoinThatRunsOutOfMemoryIsAFailedTryAndKeepsItsParts() {
+        val j = job()
+        val told = Told()
+        MuxRunner.run(j, { _, _, _ -> throw StreamMuxer.NoMemory() }, told::finish, tries = Phone().tries, notTried = { _, _ -> throw AssertionError("it was tried") })
+        assertEquals(listOf(Triple("a", false, StreamMuxer.NO_MEMORY)), told.calls)
+        assertTrue(j.video.isFile && j.audio.isFile)
+    }
+
     @Test fun aFinishedFileIsReportedHoweverOftenMaglevClosed() {
         val j = job()
         j.output.writeText("joined earlier")

@@ -10,7 +10,7 @@ import java.io.FileOutputStream
 import java.nio.ByteBuffer
 
 /**
- * Joining very long videos. A phone gives an app 192 to 512 MB of memory for everything it does, and what a join keeps
+ * Joining very long videos. A phone gives an app 96 to 512 MB of memory for everything it does, and what a join keeps
  * grows with the number of frames, not with the size of the file: 12 hours at 60 frames a second are 2.6 million
  * pictures and 1.9 million pieces of sound.
  */

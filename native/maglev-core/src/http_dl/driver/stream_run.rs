@@ -577,7 +577,8 @@ impl Downloads {
         Ok(())
     }
 
-    /// Kotlin didn't try the join, because it kept closing the app or its start couldn't be saved. The download fails
+    /// Kotlin didn't try the join, because it kept closing the app or its start couldn't be saved, or a rewrap ran out
+    /// of memory, which says nothing about the stream. The download fails
     /// with `message` and keeps its parts, and Retry waits for the join again. Unlike a failed try this goes for a
     /// rewrap too: nothing says the stream can't be one, so its bytes don't become a `.ts` for good.
     pub fn stop_mux(self: &Arc<Self>, id: &str, message: &str) -> Result<(), EngineError> {

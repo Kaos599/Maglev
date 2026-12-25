@@ -1,6 +1,6 @@
 # Joining video and audio
 
-Most video-site downloads come as two files, one with the video and one with the sound. On combined-file sites when saving **Audio only**, Maglev downloads the single MP4 file and copies its sound track out into `.m4a` (no re-encoding). A video stream that downloads as one MPEG-TS track (what used to be saved as `.ts`) is rewrapped into an `.mp4` the same way. When the input(s) are in, the card says "Finishing" while Maglev writes the output into one file (no re-encoding). Then the download is done and the input part(s) are deleted. When a stream can't be rewrapped (its picture or sound can't go into an mp4, its clock jumps at an ad break, the muxer refuses), Maglev keeps its bytes as the `.ts` file and the download is done, never failed.
+Most video-site downloads come as two files, one with the video and one with the sound. On combined-file sites when saving **Audio only**, Maglev downloads the single MP4 file and copies its sound track out into `.m4a` (no re-encoding). A video stream that downloads as one MPEG-TS track (what used to be saved as `.ts`) is rewrapped into an `.mp4` the same way. When the input(s) are in, the card says "Finishing" while Maglev writes the output into one file (no re-encoding). Then the download is done and the input part(s) are deleted. When a stream can't be rewrapped (its picture or sound can't go into an mp4, its clock jumps at an ad break, the muxer refuses), Maglev keeps its bytes as the `.ts` file and the download is done, never failed. Running out of memory says nothing about the stream, so the first time that happens the download stops with Retry instead; when it happens again the `.ts` is kept.
 
 Writing the join straight into a shared folder such as `Download/Maglev` is slow: a 35 MB join took about 80 seconds. So Maglev now joins in its own storage and copies the finished file over. That adds a file and two steps, and Android can close Maglev between any two of them. The model checks that no order of events leaves a half-written file under the real name, deletes the parts too early, calls a download done without its file, or leaves a download failed while its `.ts` is on disk.
 
@@ -29,7 +29,7 @@ stateDiagram-v2
   state "Renamed to its real name" as Placed
   state "Done, parts deleted" as Done
   state "Couldn't join (Retry)" as Failed
-  state "Not tried again (Retry), everything kept" as Stopped
+  state "Stopped (Retry), everything kept" as Stopped
   state "Kept as .ts" as KeptTs
   [*] --> Waiting: parts or extract source in
   Waiting --> JoinWork: Maglev claims it [room for a copy, has sound]
@@ -37,6 +37,8 @@ stateDiagram-v2
   Waiting --> Failed: no sound track (keeps part)
   Waiting --> Placed: Maglev claims it [the file is already there]
   Waiting --> Stopped: this join crashed Maglev three times
+  JoinWork --> Stopped: a stream's rewrap ran out of memory
+  JoinDirect --> Stopped: a stream's rewrap ran out of memory
   Stopped --> Waiting: you tap Retry
   JoinWork --> Copying: the muxer stops cleanly
   Copying --> Placed: copy synced, rename
@@ -71,7 +73,7 @@ stateDiagram-v2
 | `NoEndlessTries` | A join that crashes Maglev is started at most four times (once beside others, three times alone), then it waits for your Retry. |
 | `OnlyTheCulpritStops` | Maglev never stops a join that did not crash it, whatever ran beside it and however often the phone restarted or Android closed Maglev. |
 | `SuspectsRunAlone` | After a crash joins run one at a time until every join that was running then has ended, so the next crash has one possible cause. |
-| `StoppedKeepsParts` | When Maglev stops trying, everything it downloaded is still there for Retry. A stream isn't turned into a `.ts`. |
+| `StoppedKeepsParts` | When Maglev stops trying, or a rewrap runs out of memory, everything it downloaded is still there for Retry. A stream isn't turned into a `.ts`. |
 | `FailedKeepsParts` | A failed join or audio copy always still has its parts, so Try again can work. |
 | `TypeOK` | Every variable holds the kind of value its comment promises. |
 
@@ -99,7 +101,8 @@ stateDiagram-v2
 | `CopyStarts`, `CopyEnds` | `StreamMuxer.copyDurably`, then `work.delete()` in `viaWork`. |
 | `RenameIntoPlace` | `tmp.renameTo(output)` in `viaWork` and in `mux(video, audio, output)`. Same folder, so one atomic rename. |
 | `EngineHearsDone` | `nativeFinishMux` → `finish_mux` → `finish_files` in `native/maglev-core/src/http_dl/driver.rs`: checks the file is there, then `remove_stream_parts` deletes the parts and `<name>.mux.tmp`. |
-| `JoinFails` | The `catch` blocks in `viaWork` and `mux` delete the work file and `<name>.mux.tmp`; `MuxRunner.run` reports the failure (`nativeFinishMux(id, false, ...)`). A join or audio copy becomes `MUX_FAILED`; a stream rewrap goes on to `keep_as_ts`. From `claimed` it is the free-space check in `StreamMuxer.direct` (`JoinSpace.forOne`), before anything is written. For a rewrap this also covers `timeJumps` in `writeJoin` and anything the writer throws. |
+| `JoinFails` | The `catch` blocks in `viaWork` and `mux` delete the work file and `<name>.mux.tmp`; `MuxRunner.run` reports the failure (`nativeFinishMux(id, false, ...)`). A join or audio copy becomes `MUX_FAILED`; a stream rewrap goes on to `keep_as_ts`. From `claimed` it is the free-space check in `StreamMuxer.direct` (`JoinSpace.forOne`), before anything is written. In `writeJoin` and `writeExtractAudio` it is also `Mp4IndexMemory` refusing a plain MP4 whose index doesn't fit in memory, before Media3 opens it, and memory running out anyway. Media3 reports memory that runs out while samples are read, and a place the storage can't read, as the end of the file; `ReadWatch` remembers them, and the join fails before `finish()`. For a rewrap this also covers `timeJumps` in `writeJoin` and anything the writer throws. |
+| `RemuxRunsOutOfMemory` | `StreamMuxer.NoMemory` in `MuxRunner.run` for a rewrap, also when something else failed after memory ran out (`ReadWatch.reasonFor`): the first time (`JoinTries.firstWithoutMemory`, kept in memory) it goes to `nativeStopMux` → `stop_mux`, as `MaglevGivesUp`. After that it is `JoinFails`. |
 | `NoSoundTrack` | For an audio copy, `writeExtractAudio` finding no sound. For a stream rewrap, `canRewrap` refusing the picture or sound in `writeJoin` before anything is written. |
 | `PartMissing` | `MuxRunner.run`: "A downloaded part is missing", reported without starting the muxer. |
 | `EngineSavesTsName` | `keep_as_ts` in `native/maglev-core/src/http_dl/driver/stream_run.rs`: picks a free `.ts` name into `ts_fallback` while the download still waits, then `save()`. A name saved by an earlier try is reused. |
