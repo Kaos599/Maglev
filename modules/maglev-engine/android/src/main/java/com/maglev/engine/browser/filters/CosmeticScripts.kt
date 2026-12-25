@@ -22,7 +22,8 @@ object CosmeticScripts {
 
     /**
      * The hider. `host` is `{ask(kind, payload, cb), sheet(cssText)}`; `r` is the answer for the frame:
-     * `{css, procedural, exceptions, generichide}`. `ask("ids", {classes, ids, exceptions}, cb)` calls `cb(selectors)`.
+     * `{css, procedural, exceptions, generichide}`. `ask("ids", {classes, ids, exceptions}, cb)` calls `cb(selectors)`, or `cb(null)`
+     * when the tab has used its allowance for such questions (model: specs/filter-lists/HiderQuestions.tla).
      */
     private const val HIDER_BODY = """
   function Hider(host, r) {
@@ -47,15 +48,29 @@ object CosmeticScripts {
     }
     function flush() {
       gTimer = 0;
+      resting = false;
       var c = newC.splice(0, BATCH), n = newI.splice(0, BATCH);
       if (c.length || n.length) {
         host.ask('ids', { classes: c, ids: n, exceptions: exceptions }, function (sel) {
-          if (sel && sel.length) host.sheet(rulesOf(sel));
+          if (!sel) askLater(c, n);
+          else if (sel.length) host.sheet(rulesOf(sel));
         });
       }
       if (newC.length || newI.length) later();
     }
     function later() { if (!gTimer) gTimer = setTimeout(flush, 300); }
+    // All frames of a tab share the allowance, so one that asks late can find it used up. Its names go back in line, and it
+    // asks nothing at all until the ten seconds the allowance is for are over. Every name gets its turn that way, and a
+    // page that makes names without end is refused once in that time, not at every pass.
+    var AGAIN = 11000, resting = false;
+    function askLater(c, n) {
+      newC = c.concat(newC);
+      newI = n.concat(newI);
+      if (resting) return;
+      resting = true;
+      if (gTimer) clearTimeout(gTimer);
+      gTimer = setTimeout(flush, AGAIN);
+    }
 
     // Procedural filters and filters with an action.
     var procs = [];
@@ -424,7 +439,7 @@ object CosmeticScripts {
     if ((r.procedural && r.procedural.length) || !r.generichide) Hider({
       sheet: addSheet,
       ask: function (kind, payload, cb) {
-        try { var a = JSON.parse(b.hiddenIds(JSON.stringify(payload.classes), JSON.stringify(payload.ids), JSON.stringify(payload.exceptions))); cb(a.selectors || []); } catch (e) {}
+        try { var a = JSON.parse(b.hiddenIds(JSON.stringify(payload.classes), JSON.stringify(payload.ids), JSON.stringify(payload.exceptions))); cb(a.again ? null : a.selectors || []); } catch (e) {}
       }
     }, r);
 """
@@ -577,7 +592,7 @@ object CosmeticScripts {
         // Last, and on its own: whatever a page does to these, its ads are hidden.
         if (m.script_calls) { try { runIsolatedCalls(m.script_calls); } catch (e) {} }
       } else if (m.t === 'ids' && waiting[m.n]) {
-        var cb = waiting[m.n]; delete waiting[m.n]; cb(m.selectors || []);
+        var cb = waiting[m.n]; delete waiting[m.n]; cb(m.again ? null : m.selectors || []);
       }
     };
     // Longer than the part Maglev looks a page up by, and far below what a message may hold.

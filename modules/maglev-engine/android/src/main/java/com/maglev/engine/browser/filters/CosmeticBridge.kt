@@ -97,7 +97,7 @@ class CosmeticBridge(
     @JavascriptInterface
     fun forUrl(url: String?, top: Boolean): String = startReply(answerUrl(url, top, LookupBucket.URL))
 
-    /** The generic selectors for the classes and ids a page has. `{}` when nothing applies. */
+    /** The generic selectors for the classes and ids a page has. `{}` when nothing applies, [ASK_AGAIN] past the allowance. */
     @JavascriptInterface
     fun hiddenIds(classes: String?, ids: String?, exceptions: String?): String = answerIds(classes, ids, exceptions, fromWorld = false)
 
@@ -185,13 +185,14 @@ class CosmeticBridge(
     private fun takeLookup(bucket: LookupBucket, host: String): Boolean = budget.take(bucket, host)
 
     /**
-     * [fromWorld]: the isolated world asks. It has an allowance of its own, because the hider never asks for a name twice:
-     * a page that spent a shared one would keep its ads for the whole visit.
+     * [fromWorld]: the isolated world asks. It has an allowance of its own: a page that spent a shared one could hold back the
+     * hiding for as long as it likes. All frames of the tab share it, so past it the answer is [ASK_AGAIN] and nothing is looked
+     * up; the hider then waits for a new window (specs/filter-lists/HiderQuestions.tla).
      */
     internal fun answerIds(classes: String?, ids: String?, exceptions: String?, fromWorld: Boolean): String {
         if (classes == null || ids == null || exceptions == null) return EMPTY
         if (classes.length > MAX_ARG_CHARS || ids.length > MAX_ARG_CHARS || exceptions.length > MAX_ARG_CHARS) return EMPTY
-        if (!(if (fromWorld) worldIdCalls else idCalls).take()) return EMPTY
+        if (!(if (fromWorld) worldIdCalls else idCalls).take()) return ASK_AGAIN
         // The hider only exists on a page that got a non-empty answer, but a page can call this directly.
         val asker = page()
         if (asker.host == null || !asker.blocking(asker.host)) return EMPTY
@@ -282,6 +283,8 @@ class CosmeticBridge(
     companion object {
         private const val TAG = "CosmeticBridge"
         const val EMPTY = "{}"
+        /** The answer to a question about classes and ids that there is no room for now. */
+        const val ASK_AGAIN = """{"again":true}"""
         /** An answer with nothing to hide. On `{}` the start script stops before it wraps sockets, beacons and frames. */
         const val CHECKS_ONLY = """{"css":[],"procedural":[],"exceptions":[],"generichide":true}"""
         const val CACHE_SIZE = 64
