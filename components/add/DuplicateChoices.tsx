@@ -13,8 +13,9 @@ const SLOW_CHECK_MS = 400;
 /**
  * A new name or folder asks again. The last answer for the same link stays on screen meanwhile, so no button moves, but
  * `checking` is true at once and there is no plan: whatever draws the answer turns off everything except Cancel.
+ * A sheet that stays mounted passes whether it is `open`: closing it forgets the answer.
  */
-export function useDownloadConflict(url: string, name: string, target: DownloadOptions, mime?: string | null) {
+export function useDownloadConflict(url: string, name: string, target: DownloadOptions, mime?: string | null, open = true) {
   const { restartEngine } = useEngineActions();
   const { removingDl } = useEngineState();
   const [revision, setRevision] = useState(0);
@@ -36,6 +37,7 @@ export function useDownloadConflict(url: string, name: string, target: DownloadO
     }, 100);
     return () => { live = false; clearTimeout(timer); };
   }, [request, url]);
+  useEffect(() => { if (!open) setAnswer(undefined); }, [open]);
   const current = answer?.request === request ? answer : null;
   const kept = url && answer?.request.url === url ? answer : null;
   // Undo restores the row immediately. A successful removal may finish without

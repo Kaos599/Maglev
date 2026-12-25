@@ -27,10 +27,10 @@ async function lookupKeepsPlace(source) {
   const clock = { setTimeout: (run, ms) => timers.push({ run, ms }) , clearTimeout: id => { if (id) timers[id - 1].run = null; } };
   require('vm').runInNewContext(js, { exports, ...clock, require: key => deps[key] ?? {} });
   const target = {};
-  let url = 'https://files.test/a.bin', name = 'a.bin';
+  let url = 'https://files.test/a.bin', name = 'a.bin', open = true;
   const draw = () => {
     let out;
-    for (let i = 0; i < 4; i++) { at = 0; effects = []; out = exports.useDownloadConflict(url, name, target); effects.forEach(run => run()); }
+    for (let i = 0; i < 4; i++) { at = 0; effects = []; out = exports.useDownloadConflict(url, name, target, null, open); effects.forEach(run => run()); }
     return out;
   };
   const tick = ms => timers.filter(t => t.run && t.ms === ms).forEach(t => { const run = t.run; t.run = null; run(); });
@@ -65,6 +65,17 @@ async function lookupKeepsPlace(source) {
   state.removingDl = ['dl-1'];
   assert.equal(draw().hit, null, 'a transfer on its way out is no match');
   assert.equal(draw().checking, true);
+  state.removingDl = [];
+  await answer({ ok: false, code: 'NOT_INITIALIZED' });
+  assert.ok(draw().recovery);
+  const link = url;
+  url = '';
+  open = false;
+  draw();
+  url = link;
+  open = true;
+  assert.equal(draw().recovery, null, 'the same file opened again starts with no answer');
+  assert.match(read('components/browser/FoundDownload.tsx'), /useDownloadConflict\([^;]*probe\?\.contentType, target != null,\s*\);/);
   console.log('PASS a new name keeps the buttons and the last answer in place');
 }
 

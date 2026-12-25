@@ -226,7 +226,7 @@ export function FoundDownloadSheet({
 
   const duplicate = useDownloadConflict(
     phase === 'ready' && probe ? url ?? '' : '', sanitizeFileName(effectiveName),
-    saveOptions(save.target), probe?.contentType,
+    saveOptions(save.target), probe?.contentType, target != null,
   );
 
   // Every hook runs before the early return: the sheet renders with no target first, and a hook that only ran once a
