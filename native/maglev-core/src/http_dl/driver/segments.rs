@@ -714,9 +714,10 @@ enum Outcome {
 }
 
 /// How a download ends that is refused with nothing beside it: a missing file is that error, as over one connection, and
-/// anything else waits for a new link.
-fn refused_event(status: u16) -> Event {
-    if status == 404 { Event::HttpFatal } else { Event::Auth }
+/// anything else waits for a new link. So does a 404 when the link came from a video-site read (`from_read`): some sites
+/// answer that once a link has run out, and the app gets a fresh one from the page only for a download that waits.
+fn refused_event(status: u16, from_read: bool) -> Event {
+    if status == 404 && !from_read { Event::HttpFatal } else { Event::Auth }
 }
 
 // ---- the manager's side -----------------------------------------------------------------------------------------
@@ -1087,8 +1088,11 @@ impl Downloads {
                                 } else {
                                     // The link ran out, or the file is gone. A plain connection would be refused as well,
                                     // so the split and every byte stay for a later try or a new link.
-                                    self.update(id, |rec, _| rec.status = Some(status));
-                                    break Outcome::Event(refused_event(status));
+                                    let from_read = self.update(id, |rec, _| {
+                                        rec.status = Some(status);
+                                        rec.from_read
+                                    });
+                                    break Outcome::Event(refused_event(status, from_read.unwrap_or(false)));
                                 }
                             }
                             Some(SegEnd::Done) if !info.mobile => {
@@ -1458,13 +1462,15 @@ impl Downloads {
                         PartReply::Page => return Outcome::Page,
                         PartReply::Retry { retry_after } | PartReply::Refused { retry_after } => wait = retry_after,
                         PartReply::Fallback if matches!(status, 401 | 403 | 404 | 410) => {
-                            let denied = self.update(id, |rec, live| {
-                                rec.status = Some(status);
-                                live.denied += 1;
-                                live.denied
-                            });
-                            if status != 403 || denied.unwrap_or(3) >= 3 {
-                                return Outcome::Event(refused_event(status));
+                            let (denied, from_read) = self
+                                .update(id, |rec, live| {
+                                    rec.status = Some(status);
+                                    live.denied += 1;
+                                    (live.denied, rec.from_read)
+                                })
+                                .unwrap_or((3, false));
+                            if status != 403 || denied >= 3 {
+                                return Outcome::Event(refused_event(status, from_read));
                             }
                         }
                         PartReply::Body => {
