@@ -1333,26 +1333,31 @@ function assembled(fn, ...on) {
     .map(([, raw, quoted, name]) => (raw !== undefined ? text(raw) : quoted !== undefined ? text(JSON.parse(`"${quoted}"`)) : part(name))).join('');
 }
 
+// Runs a whole script in the frame `win` with one element in it, and gives back what it did there. `extra` adds the bridge.
+function runWhole(win, script, extra) {
+  const got = { sheets: [], asked: [], locked: node(['data-lock']) };
+  const root = { nodeType: 1, id: 'ad-box', classList: ['ad'], querySelectorAll: () => [] };
+  Object.assign(win, {
+    document: {
+      readyState: 'complete', documentElement: root, adoptedStyleSheets: [], baseURI: 'about:srcdoc', addEventListener() {}, removeEventListener() {},
+      querySelectorAll: (sel) => (sel === '[data-lock]' ? [got.locked] : []),
+    },
+    CSSStyleSheet: class { replaceSync(css) { got.sheets.push(css); } },
+    MutationObserver: class { observe() {} disconnect() {} },
+    CSS: { escape: (x) => x }, setTimeout: (f) => f(), clearTimeout() {}, WeakMap, URL, Proxy, Reflect,
+    WebSocket: class {}, Navigator: class { sendBeacon() {} },
+  });
+  extra(win, got);
+  vm.runInNewContext(script, win);
+  return got;
+}
+
 check('both scripts, put together, work in a sandboxed frame that may not have storage', () => {
   for (const s of [assembled('start'), assembled('start', 'withHider'), assembled('start', 'once', 'withHider')]) new vm.Script(s);
   const run = (script, extra) => {
-    const got = { sheets: [], asked: [], locked: node(['data-lock']) };
     const win = frameWindow({ href: 'about:srcdoc', ancestors: ['https://shop.test'], parent: unreadable({}) });
     Object.defineProperty(win, 'localStorage', { get() { throw new Error('SecurityError'); } });
-    const root = { nodeType: 1, id: 'ad-box', classList: ['ad'], querySelectorAll: () => [] };
-    Object.assign(win, {
-      document: {
-        readyState: 'complete', documentElement: root, adoptedStyleSheets: [], baseURI: 'about:srcdoc', addEventListener() {}, removeEventListener() {},
-        querySelectorAll: (sel) => (sel === '[data-lock]' ? [got.locked] : []),
-      },
-      CSSStyleSheet: class { replaceSync(css) { got.sheets.push(css); } },
-      MutationObserver: class { observe() {} disconnect() {} },
-      CSS: { escape: (x) => x }, setTimeout: (f) => f(), clearTimeout() {}, WeakMap, URL, Proxy, Reflect,
-      WebSocket: class {}, Navigator: class { sendBeacon() {} },
-    });
-    extra(win, got);
-    vm.runInNewContext(script, win);
-    return got;
+    return runWhole(win, script, extra);
   };
   const rules = { css: ['.site-ad'], procedural: [], exceptions: [], generichide: false };
   const world = run(assembled('isolated'), (win, got) => {
@@ -1375,6 +1380,32 @@ check('both scripts, put together, work in a sandboxed frame that may not have s
   assert.deepStrictEqual(page.asked, [['https://shop.test/', false]]);
   assert.deepStrictEqual(page.sheets, ['.site-ad{display:none!important}']);
   assert(page.wrapped(), 'its sockets are checked');
+});
+
+check('a blank frame in a page with a long address is looked up as that page, and by the isolated world on its own allowance', () => {
+  const limit = Number(/MAX_URL_CHARS = (\d+)/.exec(read(`${BROWSER}/filters/CosmeticBridge.kt`))[1]);
+  const long = 'https://shop.test/a/b?next=' + 'x'.repeat(300000);
+  const top = frameWindow({ href: long, origin: 'https://shop.test' });
+  for (const href of ['about:blank', 'about:srcdoc']) {
+    const calls = [];
+    const bridge = { forUrl: (...a) => { calls.push(['forUrl', ...a]); return '{}'; }, hiddenIds: () => { calls.push(['hiddenIds']); return '{}'; } };
+    const frame = () => frameWindow({ href, origin: 'https://shop.test', parent: top });
+    runWhole(frame(), assembled('start'), (win) => { win.MaglevFilters = bridge; });
+    assert.deepStrictEqual(calls, [['forUrl', long, false]], `${href}: all of it, for Maglev to cut`);
+    const world = runWhole(frame(), assembled('isolated'), (win, got) => {
+      win.MaglevFilters = bridge;
+      win.maglevHider = { postMessage(text) {
+        const m = JSON.parse(text);
+        got.asked.push(m);
+        win.maglevHider.onmessage({ data: JSON.stringify(m.t === 'init' ? { t: 'init', generichide: false } : { t: 'ids', n: m.n, selectors: ['.ad'] }) });
+      } };
+    });
+    assert.strictEqual(calls.length, 1, `${href}: a call to the page's bridge would count in the allowance a page can spend`);
+    assert.deepStrictEqual(world.asked.map((m) => m.t), ['init', 'ids'], href);
+    const sent = world.asked[0].url;
+    assert(long.startsWith(sent) && sent.length > limit && sent.length < 10000, `${href}: cut, and still over the limit, so that Maglev looks up the same address for both worlds`);
+    assert.deepStrictEqual(world.sheets, ['.ad{display:none!important}'], `${href}: its ads are hidden`);
+  }
 });
 
 if (failed) {

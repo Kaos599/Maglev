@@ -96,6 +96,7 @@ class CosmeticBridgeTest {
         assertEquals("shop.example", page.topHost("allowed.example"))
         assertEquals("shop.example", page.topHost("news.example"))
         assertEquals("shop.example", page.topHost(null))
+        for (site in listOf("allowed.example", "news.example")) assertTrue(site, CosmeticBridge.isOn(page, top = true, ownHost = page.topHost(site)))
         // A tab with no page yet, or on about:blank.
         assertNull(pageLoading(null).topHost("allowed.example"))
     }
