@@ -439,6 +439,10 @@ export default function SearchProvidersSettings() {
             setSolving(null);
             void askAfterCheck(solvingProvider, solving.page);
           }}
+          onOpenSite={() => {
+            setSolving(null);
+            openBrowser(router, { url: solving.page });
+          }}
         />
       ) : null}
       <TorznabSheet visible={torznabOpen} onClose={() => setTorznabOpen(false)} onAdd={addTorznab} />

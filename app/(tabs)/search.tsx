@@ -997,6 +997,10 @@ export default function SearchScreen() {
           solverUrl={solving.page}
           onClose={closeCheck}
           onSolved={handleSolved}
+          onOpenSite={() => {
+            closeCheck();
+            openBrowser(router, { url: solving.page });
+          }}
           returnFocusRef={fixReturnRef}
         />
       ) : null}
