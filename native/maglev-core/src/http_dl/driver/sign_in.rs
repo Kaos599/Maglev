@@ -245,7 +245,8 @@ impl Downloads {
                 // password, go to the link the download has, and without its secret that is another address.
                 r.url = url.to_string();
                 r.private_tab |= private_tab;
-                r.link_unproven |= !proven;
+                // What looks like a fresh token can lead to another file, too. When the sign-in can tell, it does.
+                r.link_unproven |= !proven || r.validator.is_some();
             }
             r.link_cut = false;
             r.wait_for = None;

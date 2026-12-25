@@ -1073,14 +1073,20 @@ pub fn is_secret_key(key: &str) -> bool {
 
 /// Is what this query key names only a token, a signature or the time it runs out? Narrower than `is_secret_key`: a `key`, a
 /// `session` or a `sign` is a secret on one site and names the file on another, and so can any name that isn't known here.
+/// A plain `token` counts, though a site can have one for each file: without it no fresh link would ever be known as one.
 fn is_fresh_key(key: &str) -> bool {
     let k = key.to_ascii_lowercase();
     k.starts_with("x-amz-")
         || k.starts_with("x-goog-")
-        || k.ends_with("token")
         || k.ends_with("signature")
-        // The short ones: Discord's `ex`, `is` and `hm`, and Azure's `st`, `se` and `sig`.
-        || matches!(k.as_str(), "sig" | "hm" | "jwt" | "policy" | "expires" | "expire" | "expiry" | "exp" | "ex" | "is" | "st" | "se" | "ts" | "timestamp")
+        // `sig` is Azure's and `hm` Discord's.
+        || matches!(k.as_str(), "token" | "access_token" | "auth_token" | "sig" | "hm" | "jwt" | "expires" | "expire" | "expiry" | "exp")
+}
+
+/// Times and rules that a signed link renews with its signature (Discord's `ex` and `is`, Azure's `st` and `se`), but that
+/// say which file it is on another site: the start of a recording, or an episode.
+fn may_name_the_file(key: &str) -> bool {
+    matches!(key.to_ascii_lowercase().as_str(), "ts" | "timestamp" | "st" | "se" | "is" | "ex" | "policy")
 }
 
 /// Is `b` the same link as `a`, maybe with a fresh token, signature or time?
@@ -1088,9 +1094,9 @@ pub fn same_but_fresh(a: &str, b: &str) -> bool {
     same_but_for(a, b, is_fresh_key)
 }
 
-/// The same, but any other secret may differ too. Whether that names another file can't be seen from the link.
+/// The same, but any other secret and any time may differ too. Whether that names another file can't be seen from the link.
 pub fn same_but_secrets(a: &str, b: &str) -> bool {
-    same_but_for(a, b, |k| is_fresh_key(k) || is_secret_key(k))
+    same_but_for(a, b, |k| is_fresh_key(k) || is_secret_key(k) || may_name_the_file(k))
 }
 
 /// Do both links have the same address and the same names in the query, and the same values but for the names that `may`
