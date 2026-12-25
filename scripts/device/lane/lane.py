@@ -8533,17 +8533,25 @@ def access_taken(run):
     rows = {name: p.row(name=name) for name in held}
     run.note('without the access: %s' % {name: brief(d) if d else None for name, d in rows.items()})
     run.check(all(rows.values()), 'both downloads stay in the list')
-    run.check((rows['one-taken.bin'] or {}).get('health') == 'storage_unavailable', 'the torrent says its folder can\'t be used')
+    for name, d in rows.items():
+        run.check(((d or {}).get('error') or {}).get('code') == 'ALL_FILES_ACCESS_OFF', '%s says that it needs the access' % name, brief(d) if d else None)
+        run.check((d or {}).get('state') not in ('ERROR', 'error'), '%s waits and has not failed' % name)
     run.check(peers.sent - given < 2 * MB, 'nothing is fetched again meanwhile', '%d KB' % ((peers.sent - given) // KB))
     run.check({name: size(name) for name in held} == held, 'both files are untouched', str(held))
     p.sh(ALL_FILES + 'allow')
     p.ready()
     p.wait(lambda: sha_in(p, OWN, 'one-taken.bin') == hashlib.sha256(body).hexdigest(), 180, 'whole torrent after the access came back', every=4)
     run.check(peers.sent < 1.3 * len(body), 'the torrent went on where it was', '%d MB sent for 120 MB' % (peers.sent // MB))
-    d = p.row(name='one-taken-link.bin')
-    if d and d['state'] == 'error':
-        p.action('transfer', {'id': d['id'], 'op': 'retry'}, must=False)
-    run.check(p.wait(lambda: sha_in(p, OWN, f.name) == f.sha256(), 120, 'whole link', every=4), 'the link ends whole')
+    run.check(p.wait(lambda: sha_in(p, OWN, f.name) == f.sha256(), 120, 'whole link', every=4), 'the link goes on by itself and ends whole')
+    ended = bad_ends(p)
+    run.check(not ended, 'Android ended Maglev for the access only, never for a crash or a hang', ' | '.join(ended))
+
+
+def bad_ends(p):
+    """Why Android ended Maglev, for the ends that are Maglev's own fault: a crash in Java (4) or in native code (5), and
+    a hang (6). Taking the access away ends an app too, with another reason."""
+    said = p.sh('dumpsys activity exit-info ' + PKG)
+    return [line.strip()[:200] for line in said.split('\n') if re.search(r'\breason=[456]\b', line)]
 
 
 def one_copy_card(run):
