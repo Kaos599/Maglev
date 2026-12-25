@@ -8,6 +8,7 @@ const { test } = require('node:test');
 const vm = require('node:vm');
 const ts = require('typescript');
 const { empty, RESTART_MAGLEV } = require('../constants/copy.ts');
+const accessRules = require('../utils/accessRules.ts');
 
 const read = (file) => fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
 const parse = (file) => ts.createSourceFile(file, read(file), ts.ScriptTarget.Latest, true);
@@ -18,13 +19,14 @@ function evaluate(source, bindings) {
   return vm.runInNewContext(outputText, bindings);
 }
 
-function layout({ cache = true, pathname = '/', onboarded = true } = {}) {
+function layout({ cache = true, pathname = '/', onboarded = true, access = 'unavailable' } = {}) {
   const source = parse('app/_layout.tsx');
   const local = source.statements.filter((statement) =>
     !ts.isImportDeclaration(statement) && !ts.isExportDeclaration(statement)).map((statement) => statement.getText(source));
   let now = 0;
   let status = { kind: 'starting', message: 'Starting' };
   let slot = 0;
+  let splash = true;
   const state = [];
   const effects = [];
   const timers = new Map();
@@ -42,7 +44,7 @@ function layout({ cache = true, pathname = '/', onboarded = true } = {}) {
   const Stack = Object.assign(() => {}, { Protected: 'Protected', Screen: 'Screen' });
   const names = ['View', 'Text', 'ActivityIndicator', 'StatusBar', 'NavigationBarSync', 'NavigationBarBackdrop',
     'UiTraceHost', 'DebugActionHost', 'NoticeHost', 'AfterFirstPaint', 'ShareHandoff', 'HighlightSheet', 'EngineErrorScreen',
-    'Screen', 'EmptyBlock'];
+    'Screen', 'EmptyBlock', 'AllFilesGate'];
   const bindings = Object.fromEntries(names.map((name) => [name, name]));
   const render = evaluate(local.join('\n') + '\nAppNavigation;', {
     ...bindings, exports: {}, React: { createElement, Fragment: 'Fragment', memo: (component) => component }, Stack, empty, RESTART_MAGLEV,
@@ -63,13 +65,14 @@ function layout({ cache = true, pathname = '/', onboarded = true } = {}) {
     useSettings: () => ({ settings: { onboarded } }),
     useEngineStatus: () => ({ engineStatus: status, hasCachedList: cache }),
     usePathname: () => pathname,
+    useAllFilesAccess: () => access, opensWithoutAccess: accessRules.opensWithoutAccess, UPDATES_ROUTE: accessRules.UPDATES_ROUTE,
     setTimeout(work, delay) {
       const key = Symbol();
       timers.set(key, { at: now + delay, work });
       return key;
     },
     clearTimeout: (key) => timers.delete(key),
-    SplashScreen: { preventAutoHideAsync: async () => {}, hideAsync: async () => {} },
+    SplashScreen: { preventAutoHideAsync: async () => {}, hideAsync: async () => { splash = false; } },
     lazyHost: () => 'NewsSync', installGlobalHandler() {}, setCurrentRoute() {}, afterFirstFrame: () => () => {},
     privateSession: { wipe() {} }, endPrivateSiteChoices() {}, watchRollup() {},
     syncScheduleToNative() {}, syncFeedAutomationToNative() {}, syncWatchTask() {},
@@ -128,7 +131,16 @@ function layout({ cache = true, pathname = '/', onboarded = true } = {}) {
       }
     },
     status(next) { status = next; },
+    access(next) { access = next; },
+    /** Another page opened by a tap, with no link from outside. */
+    go(next) { pathname = next; },
+    /** True while the one page that asks for the access covers everything. */
+    asks() { return !!find(frame(), (node) => node.type === 'AllFilesGate'); },
+    host(name) { return !!find(frame(), (node) => node.type === name || node.type?.name === name); },
+    splashUp() { frame(); return splash; },
     share(link) { pendingShare = { link, at: now, kept: false }; notifyShare?.(); },
+    /** A share the card left while the access was off: the store keeps it with no time limit (ShareHandoff.kt). */
+    shareHeld(link) { pendingShare = { link, at: now, kept: true }; notifyShare?.(); },
     restarts,
     refuseRestart() { restartWorks = false; },
     notices() { return find(frame(), (node) => node.type === 'NoticeHost')?.props; },
@@ -360,4 +372,81 @@ test('startup retry taps share the provider’s existing init and a settled fail
   assert.equal(nativeStarts, 2);
   replies.shift()('ready');
   await retry;
+});
+
+// ---- Android's access to all files: Maglev does not go ahead without it.
+test('without the access nothing of the app shows, and it opens by itself once the access is there', () => {
+  const app = layout({ access: 'off' });
+  assert.equal(app.asks(), true, 'the question covers the app');
+  assert.equal(app.shows('(tabs)', 'Scene'), false, 'the saved list must not flash behind it');
+  assert.equal(app.splashUp(), false, 'the question does not wait for the downloader');
+  app.status({ kind: 'ready' });
+  assert.equal(app.shows('(tabs)', 'Scene'), false);
+  for (const host of ['NoticeHost', 'HighlightSheet', 'ShareHandoff', 'UnfinishedBatch']) assert.equal(app.host(host), false, host);
+  assert.equal(app.host('VideoSiteRefresher'), true, 'work with no screen goes on');
+  app.access('on');
+  assert.equal(app.asks(), false);
+  assert.ok(app.shows('(tabs)', 'Scene'));
+});
+
+test('access taken away later is asked for again', () => {
+  const app = layout({ access: 'on' });
+  app.status({ kind: 'ready' });
+  assert.ok(app.shows('(tabs)', 'Scene'));
+  app.access('off');
+  assert.equal(app.asks(), true);
+  assert.equal(app.shows('(tabs)', 'Scene'), false);
+});
+
+test('a phone or build without this access is never asked', () => {
+  const app = layout({ access: 'unavailable' });
+  assert.equal(app.asks(), false);
+  assert.ok(app.shows('(tabs)', 'Scene'));
+});
+
+test('setup asks on its own page, not with the one over the app', () => {
+  const app = layout({ access: 'off', onboarded: false });
+  app.status({ kind: 'ready' });
+  assert.equal(app.asks(), false);
+  assert.ok(app.shows('onboarding', 'Scene'));
+});
+
+test('a link opened without the access keeps its page and draws it once the access is there', () => {
+  const app = layout({ access: 'off', pathname: '/add-torrent' });
+  app.status({ kind: 'ready' });
+  assert.equal(app.asks(), true);
+  assert.ok(app.scene('add-torrent'), 'the route stays in the stack');
+  assert.equal(app.shows('add-torrent', 'Scene'), false);
+  app.access('on');
+  assert.ok(app.shows('add-torrent', 'Scene'));
+});
+
+test('a share waits in the store for the access, however long that takes', () => {
+  const app = layout({ access: 'off' });
+  app.status({ kind: 'ready' });
+  app.shareHeld('https://example.com/file.zip');
+  app.scene('(tabs)');
+  app.at(3600000);
+  assert.deepEqual(app.handoffs, []);
+  app.access('on');
+  app.scene('(tabs)');
+  assert.deepEqual(app.handoffs, ['https://example.com/file.zip']);
+});
+
+test('an update can be installed without the access: only that page opens', () => {
+  const app = layout({ access: 'off', pathname: '/settings/updates' });
+  app.status({ kind: 'ready' });
+  assert.equal(app.asks(), false);
+  assert.ok(app.shows('settings/updates', 'Scene'));
+  assert.equal(app.shows('(tabs)', 'Scene'), false, 'the app under it stays closed');
+  app.go('/settings/whats-new');
+  assert.equal(app.asks(), true);
+  assert.equal(app.shows('settings/whats-new', 'Scene'), false);
+});
+
+test('a downloader that cannot start says so before anything is asked', () => {
+  const app = layout({ access: 'off' });
+  app.status({ kind: 'unavailable', code: 'INTERNAL', message: 'x' });
+  assert.equal(app.asks(), false);
+  assert.ok(app.shows('(tabs)', 'EngineErrorScreen'));
 });

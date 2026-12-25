@@ -114,6 +114,7 @@ const read = (p) => fs.readFileSync(path.join(__dirname, '..', p), 'utf8');
       '../context/SettingsContext': { useSettings: () => ({ settings: {}, updateSettings: () => { finished = true; } }) },
       '../context/EngineContext': { useEngineState: () => ({}), useEngineActions: () => ({}) },
       '../context/ThemeContext': { useTheme: () => ({}) }, '../constants/copy': copy,
+      '../utils/allFilesAccess': { useAllFilesAccess: () => 'off' },
       '../constants/haptics': { haptic() {} }, 'expo-constants': { default: {} },
     };
     const exports = {};

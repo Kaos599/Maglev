@@ -923,6 +923,13 @@ export const onboarding = {
     title: 'Know when it is done',
     body: 'Maglev tells you when a download finishes, and shows progress while it runs in the background.',
   },
+  /** Setup, and alone over the app while Android's access to all files is off. */
+  allFiles: {
+    title: 'Allow access to all files',
+    body: 'Maglev saves downloads straight into your folder. For that, Android needs you to turn on access to all files.',
+    open: 'Open settings',
+    stillOff: 'Access is still off. Turn it on for Maglev to go on.',
+  },
   folder: {
     title: 'Download folder',
     body: 'Finished files are saved here. You can change it later in Settings.',

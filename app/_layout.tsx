@@ -28,6 +28,9 @@ import { EmptyBlock, Screen } from '../components/ui';
 import { empty, RESTART_MAGLEV } from '../constants/copy';
 import { restartStalledStart } from '../modules/maglev-engine/src/MaglevBrowser';
 import EngineErrorScreen from './engine-error';
+import { AllFilesGate } from '../components/onboarding/AllFilesPage';
+import { useAllFilesAccess } from '../utils/allFilesAccess';
+import { UPDATES_ROUTE, opensWithoutAccess } from '../utils/accessRules';
 
 // Load reminder sync after the first frame. ShareHandoff listens for direct URLs while the engine
 // starts. HighlightSheet mounts first so it can observe a stored link being taken.
@@ -86,11 +89,16 @@ function AppNavigation() {
   const pathname = usePathname();
   useEffect(() => setCurrentRoute(pathname ?? ''), [pathname]);
   const starting = useEngineStatus().engineStatus.kind === 'starting';
-  return <AppScreens engineFirst={starting && ENGINE_FIRST_ROUTE.test(pathname ?? '')} />;
+  // Android's own answer, read before the first frame and on every return to the front.
+  const access = useAllFilesAccess() !== 'off' ? 'open' : opensWithoutAccess(pathname) ? 'thisPage' : 'ask';
+  return <AppScreens engineFirst={starting && ENGINE_FIRST_ROUTE.test(pathname ?? '')} access={access} />;
 }
 
-/** [engineFirst] is true while the downloader starts under a page that needs it as soon as it opens. */
-const AppScreens = React.memo(function AppScreens({ engineFirst }: { engineFirst: boolean }) {
+/**
+ * [engineFirst] is true while the downloader starts under a page that needs it as soon as it opens. [access] is `ask`
+ * while Android's access to all files is off, and `thisPage` when the open page is the one that works without it.
+ */
+const AppScreens = React.memo(function AppScreens({ engineFirst, access }: { engineFirst: boolean; access: 'open' | 'ask' | 'thisPage' }) {
   const { colors, dark } = useTheme();
   const screenOptions = useMemo(
     () => ({
@@ -115,10 +123,14 @@ const AppScreens = React.memo(function AppScreens({ engineFirst }: { engineFirst
   // engine starts; EngineProvider starts the engine right after that first frame.
   const cachedBoot = starting && settings.onboarded && hasCachedList;
   const cachedRouteVisible = cachedBoot && !engineFirst;
-  const resolved = !starting || timedOut || cachedRouteVisible;
   const unavailable = engineStatus.kind === 'unavailable';
   const onboarding = !settings.onboarded;
   const main = settings.onboarded;
+  // Maglev does not go ahead without the access. Setup asks on a page of its own (app/onboarding.tsx).
+  const locked = main && access !== 'open' && !unavailable;
+  const asking = locked && access === 'ask';
+  const open = main && access === 'open';
+  const resolved = !starting || timedOut || cachedRouteVisible || asking;
 
   useEffect(() => {
     if (!starting) {
@@ -196,6 +208,8 @@ const AppScreens = React.memo(function AppScreens({ engineFirst }: { engineFirst
   // including a one-shot share that already moved from the native store into navigation.
   const renderScene = useCallback(({ route, children }: { route: { name: string }; children: React.ReactNode }) => {
     if (unavailable) return <EngineErrorScreen />;
+    // The route stays in the navigator with what it was opened with, and draws once the access is there.
+    if (locked && route.name !== UPDATES_ROUTE) return <View style={{ flex: 1, backgroundColor: colors.bg }} />;
     if (starting && (!cachedBoot || ENGINE_FIRST_ROUTE.test(`/${route.name}`))) {
       if (!timedOut) return <View style={{ flex: 1, backgroundColor: colors.bg }} />;
       return (
@@ -216,7 +230,7 @@ const AppScreens = React.memo(function AppScreens({ engineFirst }: { engineFirst
       );
     }
     return <>{children}</>;
-  }, [cachedBoot, colors.bg, restartFailed, restartStuck, starting, stuck, timedOut, unavailable]);
+  }, [cachedBoot, colors.bg, locked, restartFailed, restartStuck, starting, stuck, timedOut, unavailable]);
 
   return (
     <>
@@ -330,19 +344,20 @@ const AppScreens = React.memo(function AppScreens({ engineFirst }: { engineFirst
           <Stack.Screen name="stats" />
         </Stack.Protected>
       </Stack>
+      {asking ? <AllFilesGate /> : null}
       <NavigationBarBackdrop />
-      {showTransferHosts ? <NoticeHost stuckStart={stuckStart} /> : null}
+      {showTransferHosts && open ? <NoticeHost stuckStart={stuckStart} /> : null}
       {showTransferHosts ? <VideoSiteRefresher /> : null}
       {showTransferHosts ? <SubtitleRequestRunner /> : null}
-      {main && engineReady ? <AfterFirstPaint><UnfinishedBatch /></AfterFirstPaint> : null}
+      {open && engineReady ? <AfterFirstPaint><UnfinishedBatch /></AfterFirstPaint> : null}
       {main ? (
         <AfterFirstPaint>
           {showTransferHosts ? <NewsSync /> : null}
         </AfterFirstPaint>
       ) : null}
-      {main ? <HighlightSheet /> : null}
+      {open ? <HighlightSheet /> : null}
       {/* After HighlightSheet: its effect must be listening before a waiting link is taken. */}
-      {main ? <ShareHandoff /> : null}
+      {open ? <ShareHandoff /> : null}
     </>
   );
 });
