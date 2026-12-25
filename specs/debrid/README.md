@@ -66,6 +66,7 @@ stateDiagram-v2
   SignIn --> Adding: you sign in again
   Ask --> Removing: Download with Maglev, or Cancel
   Limit --> Removing: Download with Maglev, or Cancel
+  Failed --> Adding: you tap Try again after an answer Maglev doesn't know
   Failed --> Removing: Download with Maglev, or Remove
   SignIn --> Removing: Download with Maglev, or Cancel
   Cloud --> Removing: Download with Maglev, or Remove
@@ -136,7 +137,7 @@ Every Rust action is one function on `DebridJobs` (`native/maglev-core/src/debri
 | `LookUpCopy` | `DebridJobs::on_found` after `Client::find_copy` (TorBox `mylist`, AllDebrid `magnet/status`, Real-Debrid `torrents`, Offcloud `cloud/history`). After a create with no answer it waits a minute first; the end of that minute is saved with `sent`. A listed row that can't be read leaves the question open. Except on Premiumize, a first by-hash lookup also runs before the first add. A hash match can resume the transfer. Only a confirmed creation receipt for that same ID permits cleanup. |
 | `YouApprove`, `YouTryAgain` | `nativeDebridJobAction` with `fetch` or `retry` calls `DebridJobs::approve`, `DebridJobs::retry`. |
 | `CloudFinishes`, `CloudFails` | The poller: `DebridJobs::step_cloud` calls `on_cloud_ready` or `on_error`. |
-| `GetLink` | `DebridJobs::step_links`: starts a child link download marked secret (`Downloads::add` with `secret_link`), or calls `Downloads::refresh_url` on the one it has; `finish_links` moves the job to `downloading`. Wi-Fi only and VPN only hold the file downloads, not these calls. A child that ended in an error is handled here too: a dead link (404, 410, ...) is sent to `needs_link` by `Downloads::expire_link` and takes a fresh link through `refresh_url`, so the bytes already on disk are kept (same file, same size and validator rules); three dead links in a row stop the job; a network error gets one retry. |
+| `GetLink` | `DebridJobs::step_links`: starts a child link download marked secret (`Downloads::add` with `secret_link`), or calls `Downloads::refresh_url` on the one it has; `finish_links` moves the job to `downloading`. Wi-Fi only and VPN only hold the file downloads. A file that waits for a fresh link asks for none while they do (WaitingLink). A child that ended in an error is handled here too: a dead link (404, 410, ...) is sent to `needs_link` by `Downloads::expire_link` and takes a fresh link through `refresh_url`, so the bytes already on disk are kept (same file, same size and validator rules); three dead links in a row stop the job; a network error gets one retry. |
 | `BytesArrive`, `Finishes`, `LinkStops` | The existing link downloader, `http_dl/driver.rs`. `DebridJobs::step_children` reads the children: all finished moves the job on, one in `needs_link` moves it to `ready`. |
 | `RemoveCopy` | `DebridJobs::step_remove` after `Client::remove` (TorBox `controltorrent` delete, AllDebrid `magnet/delete`), skipping protected Premiumize references and unanswered requests for all services. A pending add with only `sent` recorded takes RemoveSkipped without a lookup or deletion. A copy Maglev did not add is never removed. A removal that fails for another reason is retried; a copy taken only to look never reaches the question until it is verified gone. |
 | `TimePasses` | Only in the rejected design. |
@@ -593,10 +594,12 @@ or captcha page with status 401 or 403 used to be. Such a page is not JSON, so
 403 with JSON that does not name the key is an answer that can't be used.
 
 The model has no clock. After such an answer the next automatic check waits 5
-minutes, or 6 hours when the service asked for a confirmation, because each try
-may send you another email. DebridTokenStore.saveCheck keeps the answer and its
-time with a proof of the key, so a restart goes on with the same wait
-(SavedKeyCheckTest.anAnswerIsRememberedAcrossARestart). Opening Maglev and "Check
+minutes, then twice as long after each further one, up to 6 hours. It waits 6
+hours at once when the service asked for a confirmation, because each try may
+send you another email. DebridTokenStore.saveCheck keeps the answer, its time and
+how many came in a row with a proof of the key, so a restart goes on with the
+same wait (SavedKeyCheckTest.anAnswerIsRememberedAcrossARestart and
+everyAnswerThatSettlesNothingDoublesTheWaitUpToSixHours). Opening Maglev and "Check
 again" ask at once.
 
 [CreateOwner](device/CreateOwner.tla) follows one outstanding service
@@ -769,6 +772,53 @@ the_row_says_when_a_lost_create_is_checked_and_what_a_cancel_waits_for and
 realdebrid_an_unreadable_row_cannot_prove_a_lost_add_absent. The model assumes an
 accepted create is listed within that minute. None of these services offers a
 create that can be repeated safely, so no client can prove it.
+
+RefusedCreate covers a create the service answers in a way Maglev doesn't know, each
+time. Create is `DebridJobs::on_add_error`, which saves the answer in `Job::odd_adds`.
+Look is `Event::CopyFound`. After the third such answer with no copy on the account the
+job fails with the service's own code. forgetsOnLookup cleared the count at every
+lookup, so the create went out once a minute for good. memory loses it on a restart. A
+new sign-in, Try again and a copy start the count again. An answer that never came
+isn't counted: the service is away, and the job waits for it. An answer that says the
+torrent is already there, or already in TorBox's queue, starts the count again. The
+torrent can be missing from the list until a slot frees, so the job keeps looking.
+countsQueued counted those answers and gave up on a torrent the service then fetched.
+known is `Job::there_answers` above 0, set by `DebridJobs::waits_in_queue` and cleared
+only by `Job::got_copy`. While it is set, a full account, a used allowance or an unknown
+answer means wait. forgetsThere dropped it at the lookup, so the next such answer ended a
+job whose torrent TorBox still fetched. Remove is `Event::Cancel` or `Event::UseMaglev`,
+and warned is `still_on_service`. forgetsThere lost that warning too. The model has no
+clock: the code waits 1, 2, 4, 8 and then 15 minutes between those creates
+(`queue_wait_ms`), see a_queued_torrent_is_asked_about_at_a_growing_wait. Hold is
+`DebridJobs::step_add` when `Client::uncached_reask_turn` says no: TorBox counts creates by
+the hour, so the job only reads the list again after 15 minutes. See
+torrents_torbox_already_has_leave_the_hours_turns_to_new_ones.
+When it is not set, a full account and a used download allowance are definite answers
+(`DebridError::refuses_add`): nothing was added, and the job stops on `limit` at once.
+resendsQuota looked the copy up after a used allowance and sent the create again every
+minute. TryAgain is `Event::TryAgain` on a job that failed with `DEBRID_UNKNOWN`. The service can
+have the torrent after all, so the job looks it up by hash before it sends anything.
+A job that knows its copy's id asks for that first (`Client::known_copy`), since a list
+can miss it. sendsAgain skipped that lookup. Premiumize can't look a torrent up, so there the job
+stays failed and the app offers no Try again. See
+a_create_refused_with_an_unknown_code_ends_after_three_tries,
+an_unknown_answer_is_counted_until_there_is_a_copy,
+a_torrent_the_service_already_has_is_never_given_up,
+a_queued_torrent_survives_a_full_account_and_unknown_answers,
+a_torrent_the_service_has_is_remembered_until_there_is_a_copy,
+a_create_refused_for_a_used_allowance_stops_at_once,
+try_again_after_an_unknown_answer_looks_the_copy_up_first and
+try_again_asks_about_the_copy_it_knows_before_it_looks_by_hash.
+
+WaitingLink covers a file that waits for a fresh link it can't use yet. Ask is
+`DebridJobs::step_links`, which reads the network rule (`Host::network_blocked`) before
+any call to the service. Give is `Host::refresh_child`. asksFirst asked for the link and
+only then met the rule. noPause dropped the wait after a link that couldn't be used, so
+the poller asked again five seconds later. The minute is `LOCAL_LINK_WAIT_MS`. Maglev can
+read the rule, but not whether the file server answers, so while only the server is away
+it still asks for one link a minute. See
+a_held_file_asks_for_no_link_until_the_rule_lifts and
+a_link_that_cannot_be_used_is_not_asked_for_again_at_once.
 
 #### Whose copy is it
 

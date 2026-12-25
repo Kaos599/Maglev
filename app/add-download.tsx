@@ -3,7 +3,8 @@ import { ChipGroup } from '../components/settings/SettingsParts';
 import { PartsRow } from '../components/add/PartsRow';
 import { DownloadParts, partsDecidedByFile, useLinkDownloadPrefs } from '../utils/prefs/linkDownloads';
 import { Image, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useRouter } from 'expo-router';
+import { useLinkParams } from '../utils/useLinkParams';
 import * as Clipboard from 'expo-clipboard';
 import { consumeTrustedShare, getLinkHeaders, maglevEngine, infoHashToMagnet, isDownloadLink, isShareOpen, isTorrentSource, nameFromUrl, normalizeIncoming, sanitizeFileName, type SignInMode, type SignInUse, type UrlProbe } from 'maglev-engine';
 import { useTheme } from '../context/ThemeContext';
@@ -99,7 +100,7 @@ export default function AddDownloadScreen() {
   const { fontScale } = useWindowDimensions();
   const stackExt = Number.isFinite(fontScale) && fontScale >= STACK_EXT_FONT_SCALE;
   const router = useRouter();
-  const params = useLocalSearchParams<{ url?: string; source?: string; from?: string; private?: string }>();
+  const params = useLinkParams<{ url?: string; source?: string; from?: string; private?: string }>();
   const { downloads, probeUrl, probeStream, startDownload, showNotice, onMeteredNetwork, restartEngine } = useMaglevEngine();
   const { settings } = useSettings();
   // The browser adds `private=1` when it hands a video over from private browsing: Stats then stores no site for it.
@@ -422,12 +423,14 @@ export default function AddDownloadScreen() {
       // A web page that isn't a known video site may still hold a video: try it before giving up. A 403 is the same
       // guess (many pages refuse a plain request) and so is a page; a busy server (429, 503) is left alone.
       // The engine reports a 403 as LINK_REFUSED (a 403 on a link with a login is AUTH_REQUIRED, which is not guessed).
+      // A link that has expired is no page either, so nothing is looked for behind it.
       const code = (res.code ?? '').toUpperCase();
-      const pageGuess = !cloudShare && (code === 'NOT_A_FILE' || code === 'LINK_REFUSED');
+      const view = probeErrorView(res.code, res.debugMessage, res.httpStatus, 'add', input);
+      const pageGuess = !cloudShare && !view.expired && (code === 'NOT_A_FILE' || code === 'LINK_REFUSED');
       if (pageGuess && (await readSite(input, mine, true, fresh, signIn))) return;
       if (mine !== token.current) return;
       setNotAFile((res.code ?? '').toUpperCase() === 'NOT_A_FILE');
-      setErrorView(probeErrorView(res.code, res.debugMessage, res.httpStatus));
+      setErrorView(view);
       setPhase('error');
     },
     [probeUrl, probeStream, router, readSite, resetState, privateOpen],
@@ -798,13 +801,15 @@ export default function AddDownloadScreen() {
   if (phase === 'error' && errorView?.primary === 'blocked') {
     return (
       <Screen title="Add a link" onBack={close} scroll contentStyle={styles.content}>
-        {duplicate.checking ? <Text style={styles.meta}>Checking Transfers…</Text> : duplicate.recovery ? (
-          <LookupRecovery recovery={duplicate.recovery} />
+        {duplicate.recovery ? (
+          <LookupRecovery recovery={duplicate.recovery} checking={duplicate.checking} slow={duplicate.slow} onCancel={close} />
         ) : duplicate.hit ? (
           <DuplicateChoices key={duplicate.hit.ticket} hit={{ ...duplicate.hit, resumable: false, replaceable: false }}
-            request={duplicate.request} plan={duplicate.plan} blocked={save.blocked} onRecheck={duplicate.recheck} unverified
+            request={duplicate.request} plan={duplicate.plan} blocked={save.blocked} checking={duplicate.checking} slow={duplicate.slow} onRecheck={duplicate.recheck} unverified
             headers={async () => ({})} onStart={decision => void start(true, false, decision)} onCancel={close}
             onView={id => router.replace({ pathname: '/download/[id]', params: { id } })} />
+        ) : duplicate.checking ? (
+          <Text style={styles.meta} accessibilityLiveRegion="polite">Checking Transfers…</Text>
         ) : (
         <EmptyBlock
           icon="warning"
@@ -1044,7 +1049,7 @@ export default function AddDownloadScreen() {
           />
           {stackExt && probeExt ? <Text style={styles.extBelow}>{`File extension: ${probeExt}`}</Text> : null}
         </View>
-        <Text style={styles.meta}>{size != null ? formatBytes(size) : 'Size unknown'}</Text>
+        <Text style={styles.meta} accessibilityLiveRegion={duplicate.slow ? 'polite' : 'none'}>{duplicate.slow ? 'Checking Transfers…' : size != null ? formatBytes(size) : 'Size unknown'}</Text>
         <Text style={styles.meta} numberOfLines={2}>{probe.urlDisplay}</Text>
         <Text style={styles.meta}>
           {probe.resumable ? 'You can pause and resume this one.' : "This server can't resume. It starts over if it stops."}
@@ -1055,19 +1060,26 @@ export default function AddDownloadScreen() {
         <PartsRow defaultParts={linkPrefs.downloadParts} picked={partsOverride} onPick={setPartsOverride} decided={partsDecidedByFile(probe)} disabled={adding} />
         {mobileNote ?<Banner tone="info" title={mobileNote} /> : null}
         <NoSpaceBanner admission={space} />
-        {addError ? <Banner tone="danger" title={addError} /> : null}
-        {duplicate.checking ? <Text style={styles.meta}>Checking Transfers…</Text> : duplicate.recovery ? (
-          <LookupRecovery recovery={duplicate.recovery} />
+        {addError && !addStopped ? <Banner tone="danger" title={addError} /> : null}
+        {addStopped ? (
+          <StoppedProbe error={{ engineStopped: true }} reason={addError ?? undefined} retry={() => {
+            // Transfers may have changed while the downloader was off, so the file is checked again and Start is the user's.
+            setAddStopped(false);
+            setAddError(null);
+            duplicate.recheck();
+          }} onCancel={close} />
+        ) : duplicate.recovery ? (
+          <LookupRecovery recovery={duplicate.recovery} checking={duplicate.checking} slow={duplicate.slow} onCancel={close} />
         ) : duplicate.hit ? (
           <DuplicateChoices key={duplicate.hit.ticket} hit={duplicate.hit} request={duplicate.request} plan={duplicate.plan}
-            blocked={doesntFit || save.blocked || nameInvalid} onRecheck={duplicate.recheck}
+            blocked={doesntFit || save.blocked || nameInvalid} checking={duplicate.checking} slow={duplicate.slow} onRecheck={duplicate.recheck}
             headers={async () => ({ ...linkHeadersRef.current, allowLan: allowLanRef.current })}
             onStart={decision => void start(false, false, decision)} onCancel={close}
             onView={id => router.replace({ pathname: '/download/[id]', params: { id } })} />
         ) : (
         <View style={styles.buttons}>
-          <Button label={queueCopy.addToQueue} variant="secondary" size="lg" fullWidth loading={adding && queuedAdd} disabled={(adding && !queuedAdd) || nameInvalid || save.blocked} onPress={() => void start(false, true)} />
-          <MorphButton label="Start" morphed={adding && !queuedAdd} disabled={doesntFit || nameInvalid || save.blocked || (adding && queuedAdd)} onPress={() => void start()} />
+          <Button label={queueCopy.addToQueue} variant="secondary" size="lg" fullWidth loading={adding && queuedAdd} disabled={(adding && !queuedAdd) || nameInvalid || save.blocked || duplicate.slow} held={duplicate.checking} onPress={() => void start(false, true)} />
+          <MorphButton label="Start" morphed={adding && !queuedAdd} disabled={doesntFit || nameInvalid || save.blocked || (adding && queuedAdd) || duplicate.slow} held={duplicate.checking} onPress={() => void start()} />
           <Button label="Cancel" variant="ghost" size="lg" fullWidth disabled={adding} onPress={close} />
         </View>
         )}

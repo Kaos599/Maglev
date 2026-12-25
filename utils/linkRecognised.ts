@@ -1,5 +1,6 @@
 // What the Add a link field says it recognised, from the link alone (no network). Plain node can import this file.
 import { recognisedCopy } from '../constants/copy.ts';
+import { joinLinks } from '../modules/maglev-engine/src/linkText.ts';
 import { isPlaylistUrl } from './videoPlaylist.ts';
 import { isMusicLink, isVideoLink, videoSiteName } from './videoSites.ts';
 
@@ -113,7 +114,7 @@ export function isCloudShareLink(text: string): boolean {
  * else (empty, a magnet, half-typed text), so the field shows its usual help.
  */
 export function recognisedLink(text: string): string | null {
-  let u = (text ?? '').trim();
+  let u = joinLinks(text ?? '').trim();
   if (!u || /\s/.test(u) || /^magnet:/i.test(u)) return null;
   if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(u)) u = `https://${u}`;
   if (!/^https?:\/\//i.test(u)) return null;

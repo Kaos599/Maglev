@@ -53,7 +53,7 @@ async function main() {
   console.log('wiring');
   const scr = read('app/browser.tsx');
   const chip = read('components/browser/ActiveDownloadChip.tsx');
-  const tray = read('components/browser/FoundTray.tsx');
+  const tray = ['FoundTray.tsx', 'FoundRows.tsx', 'FoundRow.tsx', 'FoundChips.tsx', 'FoundFilterSheet.tsx', 'useFoundList.ts'].map((n) => read('components/browser/' + n)).join('\n');
   const sheet = read('components/browser/FoundDownload.tsx');
   check('BrowserScreen uses useEngineActions and does not subscribe to telemetry', /useEngineActions\(\)/.test(scr) && !/useMaglevEngine/.test(scr) && !/useEngineTelemetry/.test(scr));
   check('FoundTray and ActiveDownloadChip read downloads locally and compute matches and summary', /useEngineTelemetry\(\)/.test(tray) && /matchTransfers\(/.test(tray) && /useEngineTelemetry\(\)/.test(chip) && /activeSummary\(/.test(chip));

@@ -294,6 +294,9 @@ struct Inner {
     news_cache: Option<Arc<crate::news::Outbox>>,
     records: BTreeMap<String, DlRecord>,
     live: HashMap<String, Live>,
+    /// The engine is shutting down. From here on a running download without a task was stopped by `shutdown` and has
+    /// not crashed, and nothing starts. `specs/sidecar-flush/ShutdownPass.tla` models this.
+    closing: bool,
 }
 
 #[derive(Serialize, Deserialize, Default)]
@@ -1796,6 +1799,8 @@ pub struct Downloads {
     /// Runs once between a periodic sidecar write's flush and its rename, so a test can step an event in that gap.
     #[cfg(test)]
     side_gap_test: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    /// What the segments of all stream downloads hold in memory together.
+    segment_memory: Arc<stream::SegmentMemory>,
     /// How often the whole list was written.
     #[cfg(test)]
     list_writes_test: AtomicU32,

@@ -48,6 +48,7 @@ test-file-health-ui|torrents|File health banner states, their copy, magnet track
 test-wave2-edge|engine,torrents|A duplicate add merges trackers; the VPN-only rule reaches the engine.
 test-mark-motion|ui|The Maglev mark's frames and motion helpers.
 test-url-download|downloads|Link parsing, card copy and actions, and the dev simulator's transitions for link downloads.
+test-link-text|downloads,browser|A link that holds raw spaces is one link in every place that takes one, and never a search.
 test-transfer-filters|transfers|Link downloads sit under the right Transfers filter and are counted the same way.
 test-transfers-render|transfers|Transfers re-render helpers and the low-space banner.
 test-done-actions|transfers|Which file the Open action on a finished download opens.

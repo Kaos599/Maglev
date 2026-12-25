@@ -45,6 +45,10 @@ export type FoundItem = {
    * their player page was served to.
    */
   userAgents?: string[];
+  /** Its place among the page's requests, smaller is earlier. Null: the page only names it. Older native views omit it. */
+  asked?: number | null;
+  /** The `id` of the main playlist that names this one as a quality, sound or subtitles. Null: none is known to. */
+  partOf?: string | null;
 };
 
 export type BrowserClearOptions = { cookies: boolean; cache: boolean };
@@ -235,7 +239,7 @@ export type MaglevBrowserRef = {
   /** For a URL the user typed. Blocked hosts and local addresses may open when typed. */
   loadUrl(url: string): void;
   scan(): void;
-  /** Forget the files this page reported and scan it again. Rejects with VIEW_GONE once the view is destroyed. */
+  /** Scan this page again and report every file once more. Nothing found is forgotten. Rejects with VIEW_GONE once the view is destroyed. */
   resetFound(): Promise<void>;
   /** Cookies and web storage (`cookies`), cache and form data (`cache`). History is not part of it. */
   clearData(options: BrowserClearOptions): void;

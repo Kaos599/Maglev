@@ -38,7 +38,7 @@ use serde_json::json;
 
 /// The adblock crate version pinned in Cargo.toml. Written into every engine file: adblock-rust promises no
 /// file format across versions, so a file from another version is never loaded, only compiled again.
-pub const ADBLOCK_VERSION: &str = "0.13.7";
+pub const ADBLOCK_VERSION: &str = "0.13.11";
 
 /// What else shapes an engine file besides the adblock version: the crate features that change how rules parse
 /// (`css-validation` turns procedural cosmetic rules into ones the engine keeps). Written next to the version, so a file

@@ -87,7 +87,7 @@ A download writes to a part file and takes its final name at the end. Two things
 - **Resume** is refused only when a part is there and the saved record speaks against it. With the card out it says so and the download stays paused. With the part deleted, no saved record, or a server that can't go on from the middle, the download starts from 0, and an old part stays where it is, unless it is proven (next line).
 - **A part an older version left** has no numbers on its row, and up to 1.7 a server that can't go on from the middle left no saved record either. Maglev goes on in that very file, and Remove and Start over may delete it, only when all of this holds: the row was saved by an older version, the file has exactly the row's size (1.7 gave every part its full size at once), and it was last written before this version first read the row. With a saved record, the record must fit too, and the file must have been written no later than a minute after it: 1.7 saved the record every two seconds and at every stop. Without one, the older version must have begun the transfer and must have been one that kept no record, no record may lie there, the file must have been written after the row was added, and at least its last 4096 bytes must be left to fetch and its end still blank. A finished row has no part, so it proves none. Change link saves the record again at a new time, and a part that wasn't proven before that stays unproven. A part that isn't proven but has a fitting record with only blank space after its positions is gone on in too, and Start over leaves it. Anything else is treated as another app's file: a part with a fitting record is copied and the first file is kept in a hidden folder (`.maglev-legacy-…`) for good, because nothing shows that Maglev made it; one without a record stays and the download takes a free name. What stays possible: another app's file of the same name and exact size that carries a time from before the record, or an unfinished one with a blank end, looks the same.
 - **The same file under other numbers** goes on when the saved record describes it: its position, the file's length and the server's ETag or date. Maglev then gives up the right to delete it, because the record can't tell a copy from the original.
-- **The final name** is reserved first, by creating an empty file that fails when the name is taken, and the part then moves over that empty file. Another app that puts its own bytes there is noticed at the last look, which comes right before the move. Between that look and the move nothing can stop it, and `PublishLateWriter.cfg` keeps that gap on record. An empty file that another app has just created at the name, and not written to yet, looks the same as Maglev's reservation, so when it takes the reservation's place in that moment it is replaced too. A stop between the two calls leaves the empty file, and the next try takes the next number.
+- **The final name** is reserved first, by creating an empty file that fails when the name is taken, and the part then moves over that empty file. Another app that puts its own bytes there is noticed at the last look, which comes right before the move. Between that look and the move nothing can stop it, and `PublishLateWriter.cfg` keeps that gap on record. An empty file that another app has just created at the name, and not written to yet, looks the same as Maglev's reservation, so when it takes the reservation's place in that moment it is replaced too. Right before the reservation Maglev writes the name into a small hidden file (`.maglev-name-…`) in the same folder. When it is closed between the two calls, the next try, the next start or Remove reads that note and deletes the empty file, so the download gets the name it wanted. It does so only when the file is still empty and was made within two seconds after the note. Any other file at the name stays, and the download takes the next number. What stays possible: another app makes an empty file with exactly that name in those two seconds, Maglev is closed at that very moment, and the file is still empty at the next start. No call on such storage can tell the two apart. When making the file takes longer than two seconds, or the note can't be saved, the empty file stays as before.
 
 | Rule | In plain words |
 |---|---|
@@ -98,6 +98,7 @@ A download writes to a part file and takes its final name at the end. Two things
 | `NothingLeft` | An older version's part that is proven doesn't stay behind after Start over or Remove. |
 | `NeverReplaces` | Another app's file at the final name is never lost. |
 | `BytesKept` | The downloaded bytes are under one name or the other at every moment. |
+| `NothingLeft` | No empty file and no note stays behind once the download has its name. |
 | `Finishes` | A finished download gets a name. |
 
 | Design | What it did | Result |
@@ -116,6 +117,8 @@ A download writes to a part file and takes its final name at the end. Two things
 | `PublishNoFallback.cfg` | Only a link or a flagged rename. | `Finishes` breaks: every download stops at 100%. |
 | `PublishNoCheck.cfg` | Reserve the name, then move without the last look. | `NeverReplaces` breaks: another app wrote into the empty file first. |
 | `PublishLateWriter.cfg` | The design above, with another app writing between the last look and the move. | `NeverReplaces` breaks. No call on such storage closes this gap, which is one system call wide. |
+| `PublishForgets.cfg` | Reserve the name without writing it down (up to this rule). | `NothingLeft` breaks: closed after the reservation, the next try finds the name taken, takes the next number and leaves the empty file. |
+| `PublishNoTime.cfg` | Any empty file at the noted name counts as Maglev's own. | `NeverReplaces` breaks: another app made its file there after Maglev was closed. |
 | `PublishLooksFirst.cfg` | Look for the name, then a plain rename. | `NeverReplaces` breaks: another app's file made in between is lost. |
 
 | Action | Code |
@@ -125,7 +128,9 @@ A download writes to a part file and takes its final name at the end. Two things
 | `Begin`, `Remove` (`OlderPart`) | `driver/publication.rs` `look` (`from_older`, `begun_by_older`, `RECORD_LAG`), `open_download_part`, `isolate_legacy`; `driver/files.rs` `delete_files`; the mark is set in `driver.rs` `parse_store` |
 | `LinkChanges` (`OlderPart`) | `driver/duplicates.rs` `follow_link` and `driver/actions.rs` `refresh_url_if` (`forget_older`) |
 | `Reserve`, `Check`, `Move` | `native/maglev-core/src/moves.rs` `reserve_and_rename` |
-| `Numbered` | `driver/files.rs` `finish_files_with` |
+| `Note`, `Clear` | `driver/files.rs` `take_name`, `write_note` |
+| `Settle` | `driver/files.rs` `settle_name`, from `finish_files_with` and `recover_final_part` (a start, a resume, Start over, Remove) |
+| `Numbered`, `Found` | `driver/files.rs` `finish_files_with` |
 | `Die` | `driver/files.rs` `recover_final_part` at the next start, and before a transfer goes on (`claim_part` in `driver/publication.rs`) |
 
 ## States

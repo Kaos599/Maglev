@@ -9,19 +9,25 @@ use super::*;
 const LONG: Duration = Duration::from_secs(5);
 
 /// `gap_download` (`dl_a`, 1000 bytes, 600 held) whose last periodic write, long synced, claims 100 bytes. With
-/// `split`, its 600 bytes are in two parts that run right now, and the record on disk has the same two.
+/// `split`, its 600 bytes are in three parts that run right now, and the record on disk is from before the third one took
+/// over the tail of the first.
 fn stopped_download(tag: &str, split: bool) -> (tokio::runtime::Runtime, PathBuf, Arc<Downloads>) {
     let (rt, dir, d, file) = gap_download(tag);
     let mut side = Sidecar::new("https://x.test/a.bin", "a.bin", Some(1000), Some("\"v\"".into()));
     side.set_single_pos(100);
     if split {
-        let at = |a, b| vec![Segment { start: 0, end: 499, pos: a }, Segment { start: 500, end: 999, pos: b }];
-        side.segments = at(50, 550);
-        let shared = PartsShared::new(file, at(400, 700), 1000, "\"v\"".into(), 0, Arc::default());
+        side.segments = vec![Segment { start: 0, end: 499, pos: 50 }, Segment { start: 500, end: 999, pos: 550 }];
+        let shared = PartsShared::new(file, after_a_takeover(), 1000, "\"v\"".into(), 0, Arc::default());
         d.update("dl_a", |_, live| live.parts = Some(Arc::new(shared)));
     }
     side.save(&sidecar_path(&dir, "a.bin")).unwrap();
     (rt, dir, d)
+}
+
+/// 600 bytes, 50 of them in a tail that has changed hands.
+fn after_a_takeover() -> Vec<Segment> {
+    let at = |start, end, pos| Segment { start, end, pos };
+    vec![at(0, 299, 250), at(500, 999, 800), at(300, 499, 350)]
 }
 
 fn saved(dir: &Path) -> Option<u64> {
@@ -81,6 +87,10 @@ fn every_stop_syncs_the_part_file_before_it_saves_the_position() {
                 .unwrap_or_else(|_| panic!("{stop}, split {split}: 600 bytes were saved and the part file was never synced"));
             assert_eq!(before, Some(100), "{stop}, split {split}: saved before the sync");
             assert!(unlocked, "{stop}, split {split}: the sync held the list");
+            if split {
+                let segments = Sidecar::load(&sidecar_path(&dir, "a.bin")).unwrap().segments;
+                assert_eq!(segments, after_a_takeover(), "{stop}: the tail that changed hands is not in the record");
+            }
             assert_eq!(temp_files(&dir), Vec::<String>::new());
             let _ = std::fs::remove_dir_all(&dir);
         }
@@ -121,6 +131,33 @@ fn a_resumed_transfer_goes_on_from_where_the_pause_stopped() {
     std::thread::sleep(Duration::from_millis(200));
     assert_eq!(saved(&dir), None, "a removed download's record came back");
     assert_eq!(temp_files(&dir), Vec::<String>::new());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// An aborted transfer stops only at its next await. It may open its part when the resumed one has been started already
+// and waits for it. A pause before the resumed one has opened the part itself must still find that nothing is open, or it
+// would save the old position over a part that is being made anew.
+#[test]
+fn an_older_run_that_opens_its_part_late_does_not_speak_for_the_resumed_one() {
+    let (_rt, dir, d) = stopped_download("stop_late_open", false);
+    let turn = d.update("dl_a", |_, live| live.turn.clone()).unwrap();
+    let older = turn.try_lock_owned().unwrap();
+    let (began, end) = slow_card(&d);
+    d.pause("dl_a").unwrap();
+    began.recv_timeout(LONG).expect("the pause never synced the part file");
+    d.dispatch("dl_a", Event::UserResume);
+    d.dispatch("dl_a", Event::SlotFree { gov_allows: true });
+    d.update("dl_a", |_, live| live.opening = false);
+    // The resumed run saves the open stop as its first step.
+    let (tx, first_step) = channel();
+    let d2 = d.clone();
+    *d.stop_sync_test.lock() = Some(Box::new(move || {
+        let _ = tx.send(d2.update("dl_a", |_, live| live.opening));
+    }));
+    drop(older);
+    assert_eq!(first_step.recv_timeout(LONG).expect("the resumed run never started"), Some(true));
+    d.dispatch("dl_a", Event::Remove { delete_files: true });
+    end.send(()).unwrap();
     let _ = std::fs::remove_dir_all(&dir);
 }
 

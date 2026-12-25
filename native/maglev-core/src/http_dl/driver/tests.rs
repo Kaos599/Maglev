@@ -2147,6 +2147,31 @@ fn restore_keeps_the_hold_of_an_item_whose_first_check_failed() {
 }
 
 #[test]
+fn a_download_added_to_the_queue_is_saved_as_queued_until_it_is_started() {
+    let (rt, dir) = (rt(), tmp("added_queued"));
+    // Wi-Fi only without Wi-Fi: nothing is asked of the network.
+    let blocked = ["wifi_only"];
+    let d = manager(&rt, &dir, &blocked);
+    let queued = d.add("https://x.test/a.bin", r#"{"paused":true,"queued":true}"#).unwrap().id;
+    let paused = d.add("https://x.test/b.bin", r#"{"paused":true}"#).unwrap().id;
+    let shown = |d: &Arc<Downloads>, id: &str| {
+        d.snapshots().into_iter().find(|r| r["id"] == id).map(|r| r["added_queued"] == true)
+    };
+    drop(d);
+    // Maglev was closed right after the add, before Android wrote its own mark.
+    let d = manager(&rt, &dir, &blocked);
+    assert_eq!(d.state_of(&queued), Some(State::Paused(PauseReason::User)));
+    assert_eq!(shown(&d, &queued), Some(true));
+    assert_eq!(shown(&d, &paused), Some(false), "a plain paused add is not one");
+    d.resume(&queued).unwrap();
+    assert_eq!(shown(&d, &queued), Some(false));
+    drop(d);
+    let d = manager(&rt, &dir, &blocked);
+    assert_eq!(shown(&d, &queued), Some(false), "a start by hand is for good");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn a_rule_during_the_first_check_pauses_by_you_and_drops_the_hold() {
     let (rt, dir) = (rt(), tmp("rule_first_check"));
     let d = manager(&rt, &dir, &["wifi_only"]);
@@ -3086,4 +3111,102 @@ fn news_downgrade_keeps_transfer_records_readable() {
     assert!(parsed.records.iter().any(|r| r.id == "dl_old" && r.state == State::Finished));
     assert!(parsed.records.iter().any(|r| r.id == "dl_work" && r.name == "new.bin" && r.size == Some(5)));
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// A file that ends while the engine shuts down (a restart when the VPN comes back, for example) still runs a governance
+/// pass. By then the shutdown has stopped the others, and a running download without a task looks like one that
+/// crashed: it was saved as a network error instead of going on after the restart. Nor may the pass start a waiting one.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_pass_during_a_shutdown_leaves_every_download_as_it_is() {
+    let dir = tmp("closing-pass");
+    let build = || Downloads::build(tokio::runtime::Handle::current(), None, &dir, &dir, None, vec![]);
+    let d = build();
+    d.set_max_active(1);
+    {
+        let mut inner = d.inner.lock();
+        for (id, state) in [("dl_a", State::Downloading), ("dl_b", State::Queued)] {
+            let task = (state == State::Downloading).then(|| tokio::spawn(std::future::pending::<()>()));
+            let rec = DlRecord {
+                id: id.into(),
+                url: format!("https://x.test/{id}.bin"),
+                name: format!("{id}.bin"),
+                folder: dir.to_string_lossy().into_owned(),
+                state,
+                ..DlRecord::default()
+            };
+            inner.live.insert(id.into(), Live { task, ..Live::default() });
+            inner.records.insert(id.into(), rec);
+        }
+    }
+    d.pump();
+    assert_eq!(d.state_of("dl_a"), Some(State::Downloading), "its task runs");
+    d.shutdown();
+    d.pump();
+    assert_eq!(d.state_of("dl_a"), Some(State::Downloading));
+    assert_eq!(d.state_of("dl_b"), Some(State::Queued));
+    assert!(d.inner.lock().live.values().all(|l| l.task.is_none()), "a task was started in a closing engine");
+    // The next start puts both in the queue.
+    let d = build();
+    assert_eq!(d.state_of("dl_a"), Some(State::Queued));
+    assert_eq!(d.state_of("dl_b"), Some(State::Queued));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// With one download at once, the next one starts when the one before it ends. No engine runs here, so nothing but the
+/// end itself can start it: waiting for the engine's pass costs every small file of a long list up to a second.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_download_that_ends_gives_its_slot_to_the_next_one_at_once() {
+    use std::sync::atomic::AtomicUsize;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let dir = tmp("next-in-line");
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let (open, most) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+    let (open2, most2) = (open.clone(), most.clone());
+    tokio::spawn(async move {
+        while let Ok((mut s, _)) = listener.accept().await {
+            let (open, most) = (open2.clone(), most2.clone());
+            tokio::spawn(async move {
+                let mut head = Vec::new();
+                let mut b = [0u8; 1024];
+                while !head.windows(4).any(|w| w == b"\r\n\r\n") {
+                    match s.read(&mut b).await {
+                        Ok(n) if n > 0 => head.extend_from_slice(&b[..n]),
+                        _ => return,
+                    }
+                }
+                let head = String::from_utf8_lossy(&head).to_ascii_lowercase();
+                let body = vec![head.split(' ').nth(1).and_then(|p| p.bytes().nth(2)).unwrap_or(0); 5000];
+                if head.contains("bytes=0-0") {
+                    let _ = s.write_all(b"HTTP/1.1 206 OK\r\nContent-Range: bytes 0-0/5000\r\nETag: \"v\"\r\nContent-Type: application/octet-stream\r\nContent-Length: 1\r\nConnection: close\r\n\r\n").await;
+                    let _ = s.write_all(&body[..1]).await;
+                    return;
+                }
+                most.fetch_max(open.fetch_add(1, Ordering::SeqCst) + 1, Ordering::SeqCst);
+                tokio::time::sleep(Duration::from_millis(50)).await;
+                open.fetch_sub(1, Ordering::SeqCst);
+                let _ = s.write_all(b"HTTP/1.1 200 OK\r\nETag: \"v\"\r\nContent-Type: application/octet-stream\r\nContent-Length: 5000\r\nConnection: close\r\n\r\n").await;
+                let _ = s.write_all(&body).await;
+            });
+        }
+    });
+    let d = Downloads::build(tokio::runtime::Handle::current(), None, &dir, &dir, None, vec![]);
+    d.set_max_active(1);
+    for i in 0..4 {
+        d.add(&format!("http://127.0.0.1:{port}/f{i}.bin"), "{}").unwrap();
+    }
+    let t0 = Instant::now();
+    loop {
+        let left = d.inner.lock().records.values().filter(|r| r.state != State::Finished).count();
+        if left == 0 {
+            break;
+        }
+        assert!(t0.elapsed() < Duration::from_secs(20), "{left} of 4 never started");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(most.load(Ordering::SeqCst), 1, "more than one download at once");
+    for i in 0..4u8 {
+        assert_eq!(std::fs::read(dir.join(format!("f{i}.bin"))).unwrap(), vec![b'0' + i; 5000]);
+    }
+    let _ = std::fs::remove_dir_all(&dir);
 }

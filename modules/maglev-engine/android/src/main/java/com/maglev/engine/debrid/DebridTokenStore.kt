@@ -238,36 +238,42 @@ object DebridTokenStore {
 
     internal data class UnprovenRead(val sealed: String, val key: Read)
 
-    /** What the service last said about an unproven key without settling whose it is, and when (wall clock, ms). */
-    internal data class LastCheck(val code: String, val at: Long)
+    /**
+     * What the service last said about an unproven key without settling whose it is, when (wall clock, ms), and how many
+     * times in a row it has answered like that.
+     */
+    internal data class LastCheck(val code: String, val at: Long, val times: Int = 1)
 
     /**
      * Keeps the service's last answer about the unproven key, so a new process does not ask again too soon. Null when
      * the service was not reached. It is saved with a proof of the key it is about, so it never counts for another.
      */
-    internal fun saveCheck(p: SharedPreferences, service: DebridService, code: String?, now: Long) {
+    internal fun saveCheck(p: SharedPreferences, service: DebridService, code: String?, now: Long, times: Int = 1) {
         val name = CHECK_PREFIX + service.wire
         val sealed = unprovenKey(p, service)
         if (code == null || sealed == null) {
             if (p.contains(name)) p.edit().remove(name).apply()
         } else {
-            p.edit().putString(name, "$now $code ${pairProof(service, sealed, code)}").apply()
+            p.edit().putString(name, "$now $code ${pairProof(service, sealed, code)} $times").apply()
         }
     }
 
     internal fun lastCheck(p: SharedPreferences, service: DebridService, now: Long): LastCheck? {
         val sealed = unprovenKey(p, service) ?: return null
-        val (at, code, proof) = p.getString(CHECK_PREFIX + service.wire, null)?.split(' ')?.takeIf { it.size == 3 } ?: return null
+        val parts = p.getString(CHECK_PREFIX + service.wire, null)?.split(' ')?.takeIf { it.size in 3..4 } ?: return null
+        val (at, code, proof) = parts
+        // An answer saved by a version that did not count them is the first.
+        val times = parts.getOrNull(3)?.toIntOrNull() ?: 1
         val time = at.toLongOrNull() ?: return null
         if (proof != pairProof(service, sealed, code)) return null
-        if (time <= now) return LastCheck(code, time)
+        if (time <= now) return LastCheck(code, time, times)
         // The clock was set back. Counted from now on, or the wait would last until the old date comes round.
-        saveCheck(p, service, code, now)
-        return LastCheck(code, now)
+        saveCheck(p, service, code, now, times)
+        return LastCheck(code, now, times)
     }
 
-    internal fun saveCheck(c: Context, service: DebridService, code: String?) =
-        synchronized(lock) { saveCheck(prefs(c), service, code, System.currentTimeMillis()) }
+    internal fun saveCheck(c: Context, service: DebridService, code: String?, times: Int = 1) =
+        synchronized(lock) { saveCheck(prefs(c), service, code, System.currentTimeMillis(), times) }
 
     internal fun lastCheck(c: Context, service: DebridService): LastCheck? =
         synchronized(lock) { lastCheck(prefs(c), service, System.currentTimeMillis()) }

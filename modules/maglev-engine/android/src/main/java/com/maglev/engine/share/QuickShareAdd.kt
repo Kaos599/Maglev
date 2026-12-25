@@ -22,6 +22,7 @@ object QuickShareAdd {
     private const val MAX_TORRENT_BYTES = 10 * 1024 * 1024
     private val BUSY_STATUSES = setOf(429, 503)
 
+    /** [expired]: the server refused the link and the link's own date has passed ([Answer.Expired]). */
     data class Info(
         val name: String?,
         val sizeBytes: Long?,
@@ -32,6 +33,7 @@ object QuickShareAdd {
         val queueOnly: Boolean = false,
         val largestFile: Long? = sizeBytes,
         val canRepair: Boolean = false,
+        val expired: Boolean = false,
     ) {
         /** An early or stale queue tap cannot grant permission to restore a saved torrent. */
         fun allowsTorrentAction(loaded: Boolean, restore: Boolean, queued: Boolean): Boolean =
@@ -47,6 +49,8 @@ object QuickShareAdd {
         val serviceBlocked: Boolean,
         val blockedFile: Info? = null,
         val repaired: Boolean = false,
+        /** With CHECK_LINK: the server refused the link and its own date has passed ([Info.expired]). */
+        val expired: Boolean = false,
     )
 
     /** Starts the engine from Rust's saved config when this process has no engine yet. True when it is running. */
@@ -145,7 +149,10 @@ object QuickShareAdd {
                     val name = cls.name?.takeIf { it.isNotBlank() }
                         ?: Uri.parse(url).lastPathSegment?.takeIf { it.isNotBlank() } ?: "download"
                     Info(name, null, null, null, queueOnly = true)
-                } else (answerOf(probe) as? Answer.File)?.info ?: Info(null, null, null, null)
+                } else when (val answer = answerFor(url, probe)) {
+                    is Answer.File -> answer.info
+                    else -> Info(null, null, null, null, expired = answer == Answer.Expired)
+                }
             }
             else -> Info(null, null, null, null)
         }
@@ -159,6 +166,8 @@ object QuickShareAdd {
         object Page : Answer()
         /** HTTP 403 on a link with no file extension: often a page that refuses plain requests. It gets a quiet read. */
         object Forbidden : Answer()
+        /** The server refused a signed link whose own date has passed. A fresh link is the only way on. */
+        object Expired : Answer()
         /** The server is overloaded: HTTP 429 or 503. Asking again in a moment may work. */
         object Busy : Answer()
         /** Any other failure: another HTTP status, no network, a blocked request, or the engine's own timeout. */
@@ -191,7 +200,21 @@ object QuickShareAdd {
      */
     fun askServer(url: String, timeoutMs: Long): Answer {
         if (url.isEmpty() || timeoutMs <= 0) return Answer.Failed
-        return answerOf(EngineHost.probeUrl(url, emptyMap(), timeoutMs))
+        return answerFor(url, EngineHost.probeUrl(url, emptyMap(), timeoutMs))
+    }
+
+    /** [answerOf], with a refusal of a link whose own date has passed told apart. */
+    private fun answerFor(url: String, probe: Map<String, Any?>): Answer =
+        if (refused(probe) && LinkText.expired(url, System.currentTimeMillis())) Answer.Expired else answerOf(probe)
+
+    /**
+     * True when the server itself turned the link down for good: a 401, a 403 or another 4xx that waiting won't change. The
+     * phone's clock may be wrong, so a link's own date only explains such an answer.
+     */
+    internal fun refused(probe: Map<String, Any?>): Boolean = when (probe["code"] as? String) {
+        "LINK_REFUSED", "AUTH_REQUIRED" -> true
+        "HTTP_STATUS" -> ((probe["http_status"] as? Number)?.toInt() ?: -1).let { it in 400..499 && it != 408 && it != 429 }
+        else -> false
     }
 
     /** Download options holding the browser's sign-in for [url], or none. */
@@ -299,6 +322,7 @@ object QuickShareAdd {
                 knownInfo?.name != null -> knownInfo
                 else -> inspect(cls, null)
             }
+            if (candidate?.expired == true) return Outcome(false, "CHECK_LINK", false, false, expired = true)
             if (candidate == null || candidate.name.isNullOrBlank()) return Outcome(false, "CHECK_LINK", false, false)
             if (candidate.queueOnly && !paused) {
                 return Outcome(false, "CHECK_LINK", false, false, blockedFile = candidate)

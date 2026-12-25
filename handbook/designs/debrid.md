@@ -383,7 +383,7 @@ A debrid row keeps its file-type icon and starts its status line with a 16 dp cl
 |---|---|---|---|
 | `checking`, `adding`, `removing` before a question | Checking TorBox / Sending to TorBox. After an add with no answer, the row says Maglev is waiting to see whether it arrived | indeterminate | Remove |
 | `ask` | TorBox doesn't have this yet. "TorBox has this, but it isn't ready yet" when the torrent is on the account | none | Fetch it on TorBox, Download directly, Remove |
-| `limit` | Your TorBox account is full | none | Try again, Download directly |
+| `limit` | Your TorBox account is full (a used allowance: You've used today's TorBox download allowance) | none | Try again, Download directly |
 | `cloud` | TorBox is fetching it · 42% (`accent2` while it moves). "TorBox can't find anyone sharing this yet" when TorBox reports no seeds | service progress | Download directly, Remove |
 | `choose` | Ready on TorBox · Choose files | none | Choose files, Download all |
 | `ready` | Getting a link from TorBox | indeterminate | Remove |
@@ -438,6 +438,8 @@ A hash lookup can resume a download but gives no permission to delete. AllDebrid
 Direct handoff starts a whole torrent. Once a job has children or an additional selection, Maglev hides this action and refuses stale requests. Pruning a completed job leaves each download its storage reference for copy retries.
 
 An add is never retried blind. `begin_add` saves `sent` as the create leaves, after every earlier read and any wait for a turn, and only while the job, account and session still match. A lost answer (timeout, Android closing Maglev) leads to "find a copy by hash" before another add ([OneCopy](../../specs/debrid/README.md#rules)). That lookup waits a minute, because the service may still be making the copy. The end of the minute is saved with `sent`, so a restart or a new sign-in doesn't shorten it, and the row says what Maglev is waiting for. A listed row that can't be read never counts as "not there".
+
+With every slot in use TorBox puts an add in its queue, which the account's list doesn't show. Maglev saves that the service has the torrent (`there_answers`) and looks again after 1, 2, 4, 8 and then every 15 minutes, whatever the later creates answer, until the list shows the copy. A longer `Retry-After` on such an answer, or on the list read after it, replaces that wait and holds the other jobs on that service too. Once 20 uncached creates left within an hour, a torrent TorBox already has isn't sent again until fewer did: Maglev only reads the list every 15 minutes, and the rest of the hour's 40 stay for new torrents. The row says when it looks. Until then Remove says that a copy may still be on TorBox.
 
 ### How often
 

@@ -676,25 +676,41 @@ function judgeFooterList(allow, found) {
   const source = read(path.join(root, 'components/ui/ButtonPair.tsx'));
   const js = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.React, esModuleInterop: true } }).outputText;
   const problems = [];
-  const draw = (stacked, keepOrder) => {
+  const draw = (stacked, keepOrder, { hug, row, fontScale = 1, window = 360 } = {}) => {
     const stubs = {
-      react: { ...React, useState: () => [stacked ? 1 : null, () => {}], useRef: (v) => ({ current: v }) },
-      'react-native': { View: 'View', StyleSheet: { create: (s) => s }, useWindowDimensions: () => ({ fontScale: 1 }) },
+      react: { ...React, useState: (v) => [v === null ? (stacked ? 1 : null) : row ?? v, () => {}], useRef: (v) => ({ current: v }) },
+      'react-native': { View: 'View', StyleSheet: { create: (s) => s }, useWindowDimensions: () => ({ fontScale, width: window }) },
       '../../constants/theme': { spacing: { sm: 8 } },
     };
     const module = { exports: {} };
     new Function('require', 'module', 'exports', js)((n) => stubs[n], module, module.exports);
     const children = [React.createElement('Button', { label: 'main' }), React.createElement('Button', { label: 'cancel' })];
-    const row = module.exports.ButtonPair({ children, keepOrder });
-    const style = Object.assign({}, ...[].concat(row.props.style).filter(Boolean));
+    const drawn = module.exports.ButtonPair({ children, keepOrder, hug });
+    const style = Object.assign({}, ...[].concat(drawn.props.style).filter(Boolean));
     if (style.flexDirection !== 'row') problems.push(`flexDirection '${style.flexDirection}' draws the buttons in another order than they are read`);
-    return React.Children.toArray(row.props.children).map((half) => half.props.children.props.label).join(', ');
+    const halves = React.Children.toArray(drawn.props.children);
+    draw.basis = halves.map((half) => Object.assign({}, ...half.props.style).flexBasis).join();
+    return halves.map((half) => half.props.children.props.label).join(', ');
   };
   for (const stacked of [false, true]) {
     for (const [keepOrder, want] of [[false, 'cancel, main'], [true, 'main, cancel']]) {
       const got = draw(stacked, keepOrder);
       if (got !== want) problems.push(`${stacked ? 'stacked' : 'side by side'}${keepOrder ? ', keepOrder' : ''}: drawn ${got}; expected ${want}`);
     }
+  }
+  // `hug`: when two halves do not fit, each button takes the width of its label, and the row wraps only when the two together are too wide.
+  for (const [name, stacked, opts, want] of [
+    ['two halves that fit stay halves', false, { hug: true, row: 320 }, '132,132'],
+    // The first frame, before the row is measured, already has the final layout: a stack that turns into a row is seen as a flash.
+    ['the first frame, 200 percent text at 320 dp', false, { hug: true, window: 320, fontScale: 2 }, 'auto,auto'],
+    ['the first frame, 200 percent text on a wide window', false, { hug: true, window: 800, fontScale: 2 }, '264,264'],
+    ['200 percent text at 320 dp', false, { hug: true, row: 280, fontScale: 2 }, 'auto,auto'],
+    ['a label that needs two lines in its half', true, { hug: true, row: 320 }, 'auto,auto'],
+    ['without hug it stacks', true, { row: 320 }, '100%,100%'],
+  ]) {
+    const got = draw(stacked, false, opts);
+    if (got !== 'cancel, main') problems.push(`${name}: drawn ${got}`);
+    if (draw.basis !== want) problems.push(`${name}: widths ${draw.basis}; expected ${want}`);
   }
   check('ButtonPair draws and reads Cancel then the main action, in a row and stacked', [...new Set(problems)]);
 }

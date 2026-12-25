@@ -1066,6 +1066,7 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
       pq.split('if (legacyPost(q, e)) return@recoveredAdd null').length === 3 &&
       runVideo.indexOf('if (legacyPost(q, e)) {') > runVideo.indexOf('BatchRules.recoveredAdd(list, qid, eid, batch)') &&
       runVideo.indexOf('if (legacyPost(q, e)) {') < runVideo.indexOf('val holder = "queue-$qid-$eid"'));
+    check('kotlin card: Select all, Previous and Next are spoken as buttons', /private val bulk = TextView\(context\)\.apply \{ spokenAsButton\(\) \}/.test(picker) && /private fun pageButton[\s\S]*?spokenAsButton\(\)/.test(picker) && picker.includes('info.className = "android.widget.Button"'));
     check('both pickers disable unidentified videos and count only available choices',
       gridSrc.includes('disabled={disabled || !tile.selectable}') && gridSrc.includes('itemCount === available') &&
       gridSrc.includes("itemTiles.filter(t => t.kind === 'video' && t.checked)") &&

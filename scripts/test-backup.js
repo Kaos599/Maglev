@@ -53,7 +53,7 @@ async function main() {
     'maglev.feeds.list.v1': [{ id: 'f1', name: 'Feed', url: 'https://feed.example/rss?passkey=SECRET2&x=1' }],
     'maglev.assistant.prefs.v1': { presetId: 'openrouter', baseUrl: 'https://openrouter.ai/api/v1', model: 'm', keyRef: 'assistant.openrouter', tokensUsed: { input: 5, output: 6 }, enabled: true, apiKey: 'sk-LEAK' },
     'maglev.schedule.v1': { enabled: true, rules: [] },
-    'maglev.tabs.prefs.v1': { order: ['index'], hidden: [] },
+    'maglev.tabs.prefs.v1': { order: ['index'], hidden: [], showNames: false },
     'maglev.browser.prefs.v1': { blockThirdPartyCookies: false, cookieNote: 'x', showFilesButton: false, sayFilesFound: false },
     'maglev.browser.bookmarks.v1': [{ id: 'bm-1', url: 'https://a.example/x', title: 'A', host: 'a.example', addedAt: 5 }, { id: 'bm-2', url: 'https://b.example/', title: 'B', host: 'b.example', addedAt: 6 }],
     'maglev.browser.history.v1': [{ url: 'https://secret.example/' }],
@@ -89,6 +89,7 @@ async function main() {
   check('round trip: parse ok', parsed.ok === true);
   const b = parsed.backup;
   check('envelope: format and version', b.format === 'maglev-backup' && b.v === 2 && b.app === '0.19' && b.created === 1763000000000);
+  check('round trip: tab names turned off stay off', b.prefs['maglev.tabs.prefs.v1'].showNames === false);
   check('round trip: three torrents', b.torrents.length === 3);
   check('round trip: skipped needs_link and non-http downloads', b.downloads.length === 1 && b.downloads[0].url === 'https://host.example/a/file.zip');
   const t1 = b.torrents.find((t) => t.infoHash === H1);

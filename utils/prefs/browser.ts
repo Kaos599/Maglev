@@ -4,6 +4,7 @@
  */
 import { useSyncExternalStore } from 'react';
 import { kvGet, kvSet } from './kv.ts';
+import type { FileSort } from '../../components/browser/foundList.ts';
 import { isKnownEngine, normalizeCustomEngines, type CustomEngine, type SearchEngineId } from '../browserUrl.ts';
 import { normalizeSiteHost } from '../browser/popups.ts';
 import { redirectSiteKey } from '../browser/siteRules.ts';
@@ -42,6 +43,8 @@ export interface BrowserPrefs {
   desktopMode: boolean;
   /** Hide video and audio under 1 MB and images under 50 KB in the found-files list. */
   hideSmallFiles: boolean;
+  /** The order of the found-files list, for every page. An unknown value reads as largest first. UI only. */
+  filesSort: FileSort;
   /**
    * Name a file found in the browser after the page it came from, so "videoplayback" or a hash is not what lands in
    * Files. On by default; a missing or non-boolean value reads as on. UI only: the sheet shows the name before Download.
@@ -195,6 +198,7 @@ export function defaultBrowserPrefs(): BrowserPrefs {
     filterAutoApplied: [],
     desktopMode: false,
     hideSmallFiles: true,
+    filesSort: 'largest',
     nameFilesAfterPage: true,
     showFilesButton: true,
     sayFilesFound: true,
@@ -292,6 +296,7 @@ export function normalizeBrowserPrefs(raw: unknown): BrowserPrefs {
     filterAutoApplied: [...new Set(strings(o.filterAutoApplied))],
     desktopMode: o.desktopMode === true,
     hideSmallFiles: o.hideSmallFiles !== false,
+    filesSort: o.filesSort === 'newest' || o.filesSort === 'name' || o.filesSort === 'found' ? o.filesSort : 'largest',
     nameFilesAfterPage: o.nameFilesAfterPage !== false,
     showFilesButton: o.showFilesButton !== false,
     sayFilesFound: o.sayFilesFound !== false,

@@ -103,6 +103,7 @@ impl Downloads {
             metered: AtomicBool::new(false),
             last_save: Mutex::new(Instant::now()),
             sort_config: Mutex::new(crate::config::SortByTypeConfig::default()),
+            segment_memory: stream::SegmentMemory::for_this_phone(),
             #[cfg(test)]
             boost_test: AtomicBool::new(false),
             #[cfg(test)]
@@ -435,8 +436,9 @@ impl Downloads {
         self.session.as_ref().and_then(|s| s.ratelimits.get_download_bps())
     }
 
+    /// Never while the engine shuts down: what starts then would be stopped by nobody.
     pub(super) fn has_free_slot(&self, inner: &Inner) -> bool {
-        slot_free(Self::active_count(inner), self.max_active.load(Ordering::Relaxed))
+        !inner.closing && slot_free(Self::active_count(inner), self.max_active.load(Ordering::Relaxed))
     }
 
     pub fn set_proxy(&self, proxy: Option<String>) {

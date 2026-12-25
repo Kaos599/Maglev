@@ -102,6 +102,30 @@ A resumed transfer saves a note that is still open before it reads the resume fi
 | `FinishSyncAgain.cfg` | The same design, followed to the finish. | `FinishedIsOnStorage` breaks in 5 steps: both bytes are written, the last sync fails, a second one reports nothing, and the file gets its final name. |
 | `NoteClearedFirst.cfg` | A transfer that starts forgets a failed sync first, and only later, after it has read a share link again say, goes back to the resume file. | `SavedIsOnStorage` breaks in 6 steps: bytes are written, the network changes, the sync of that place fails, the new transfer forgets it, you pause, and a new link syncs again and saves the position. |
 
+## Shut down and a file that ends at that moment
+
+A second model in this folder, `ShutdownPass.tla`. Shut down stops the downloads one after the other and leaves each one's state as running, so the next start goes on with it. A file that ends meanwhile runs a governance pass, which takes a running download without a task for a crashed one.
+
+| Rule | In plain words |
+|---|---|
+| `OnlyCrashesFail` | Only a download whose task crashed is called failed. Shut down fails none. |
+| `StoppedStaysStopped` | What Shut down has stopped is not started again. |
+
+| Design | What it did | Result |
+|---|---|---|
+| `ShutdownPass.cfg` | Shut down sets a flag before it stops anything. A pass looks at it in the step that reads the list, and again before it gives a waiting download a place. | All rules hold with two running downloads, one waiting and two places. |
+| `PassIgnoresShutdown.cfg` | A pass does not look at the flag when it reads the list. | `OnlyCrashesFail` breaks in 5 steps: a file ends, you shut down, another download is stopped, the pass reads the list and calls that one failed. |
+| `StartIgnoresShutdown.cfg` | A pass looks at the flag only when it reads the list. | `StoppedStaysStopped` breaks in 5 steps: a file ends, the pass reads the list, you shut down, the waiting download is seen to, and the pass starts it. |
+
+| Action | Code (`native/maglev-core/src/http_dl/driver/`) |
+|---|---|
+| `YouShutDown`, `ShutdownStops` | `actions.rs` `Downloads::shutdown`: `Inner::closing` is set under the start lock and the list's lock, then each task is taken in a lock of its own |
+| `FileEnds`, `TaskCrashes`, `PassComesDue` | the transfer task finishing (its next step is `pump`), a panic in it, and the engine's regular pass |
+| `PassReads`, `PassCallsFailed` | `govern.rs` `govern`: the block that collects the facts, then `Event::Transient` for each dead one |
+| `PassStarts` | `govern.rs` `govern`, the queue's loop: `has_free_slot` (`manager.rs`) and the start, under the start lock |
+
+It leaves out the rules that hold or free a download (Wi-Fi only, storage): neither gives a download a task.
+
 ## Actions and the code they stand for
 
 One action is one stretch of code under the download list's lock (`Downloads::inner`), or one stretch with no lock held.
@@ -111,13 +135,13 @@ One action is one stretch of code under the download list's lock (`Downloads::in
 | `TransferWritesBytes` | the writes to the part file in `native/maglev-core/src/http_dl/driver/transfer.rs` and `segments.rs` |
 | `TransferTakesTicket` | `native/maglev-core/src/http_dl/driver/dispatch.rs` `side_ticket`, called by `flush_side` (`transfer.rs`), `flush_parts` and `fall_back_as` (`segments.rs`), and `flush_stream_side` (`stream_run.rs`) |
 | `TransferStagesWrite` | the same flushers inside `block_in_place`: the positions' snapshot, `sync_data`, then `Sidecar::stage` (`sidecar.rs`) over `stage_atomic` (`meta.rs`) |
-| `TransferSyncFails` | the same flushers when `sync_data` fails: `flush_side` and `flush_parts` write nothing; `fall_back_as` cuts the older sidecar to its own contiguous prefix, so it claims no more than before. `flush_side` syncs through `sync_bytes` (`dispatch.rs`), which runs one sync of a download at a time and notes a failure in `Live::sync_error` before the next one can start |
+| `TransferSyncFails` | the same flushers when `sync_data` fails: `flush_side` and `flush_parts` write nothing; `fall_back_as` cuts the older sidecar to its own contiguous prefix, so it claims no more than before. All of them, `flush_stream_side` too, sync through `sync_bytes` (`dispatch.rs`), which runs one sync of a download at a time and notes a failure in `Live::sync_error` before the next one can start |
 | `TransferCommitsWrite` | `dispatch.rs` `save_side`: the check and `Staged::commit` under the lock; a dropped `Staged` deletes its temp file (`meta.rs`) |
 | `TransferStarts` | `dispatch.rs` `start_task`: the wait for `Live::turn` and `save_stop`; then `claim_part` (`publication.rs`) takes the position from the sidecar, and `prepare_part` (`transfer.rs`) or `choose_parts` (`segments.rs`) reads the sidecar. A transfer that waits before that, for a share link's file address say, still has its older count and the note of a failed sync |
-| `TransferOpens` | `transfer.rs` `transfer`: `trust_syncs` (`dispatch.rs`) clears `Live::sync_error` right after `claim_part`, with no wait in between, then the part is opened. Until then `Live::opening` keeps a stop from noting a place |
-| `TransferSyncsWholeFile`, `WholeFileSyncFails` | `transfer.rs` `finish`: `sync_all` through `sync_bytes`. The last look at a link with no ETag (`finish_checked`) syncs the same way before it asks the server, and stops there when that fails |
+| `TransferOpens` | `transfer.rs` `transfer`: `trust_syncs` (`dispatch.rs`) clears `Live::sync_error` right after `claim_part`, with no wait in between, then the part is opened. For a video stream it does so before `transfer_stream` reads the sidecar. Until then `Live::opening` keeps a stop from noting a place |
+| `TransferSyncsWholeFile`, `WholeFileSyncFails` | `transfer.rs` `finish`: `sync_all` through `sync_bytes`. The last look at a link with no ETag (`finish_checked`) syncs the same way before it asks the server, and stops there when that fails. The end of `transfer_stream` (`stream_run.rs`) syncs every track of a video stream like this before the stream counts as whole |
 | `TransferFinishes` | `finish` again: `dispatch_if` for `Event::AllBytes`, then `Event::HashOk`, which renames the part file |
-| `TransferFails` | `transfer.rs` `sync_failed`: the storage's error, or the pause for a full disk, and only for the transfer that still has the download. A resumed one that waits for its turn goes back to the sidecar by itself |
+| `TransferFails` | `transfer.rs` `sync_failed`, called by every flusher's caller; `fall_back_as` has saved its cut record by then: the storage's error, or the pause for a full disk, and only for the transfer that still has the download. A resumed one that waits for its turn goes back to the sidecar by itself |
 | `YouPause` | `dispatch.rs` `dispatch_if` (bumps the count with `Live::sidecar_changed`, `driver.rs`), then `note_stop` for `Effect::FlushSidecar`. A rule and a full disk take the same path |
 | `NetworkChanges` | `actions.rs` `network_changed`, for each downloading row: `note_restart` (`dispatch.rs`) bumps the count and notes the place, then `start_task`, in one lock. A row with no place to note (`stopped_at`) keeps its count, so a write on its way still lands. After a failed sync the note is there and its sync is refused, so `MaglevGivesUpStop` follows |
 | `MaglevSyncsStop`, `MaglevLandsStop`, `MaglevGivesUpStop` | `dispatch.rs` `save_stop`: `sync_data` and `Sidecar::stage` with no lock (`stop_sidecar` saves nothing when another file has the part's name), then the check of `Live::stopped` and `Staged::commit` under it. Shut down gives up in `land_stops` (`actions.rs`). The look for the same file when a link is added (`download_conflict` in `duplicates.rs`) starts none of these: `await_stops` waits for them, for that download only and for 2 s at most, then reads the sidecar in place |
@@ -138,9 +162,8 @@ Three more writers save a position, each after its own sync and only with the co
 - A folder of its own, a playlist's say, that no download in the list uses any more. Its temp file stays: nothing tells Maglev of that folder.
 - More than one download. Each download's sidecar is its own file and its own count, so two downloads never meet in this model's rules.
 - Where in the file the bytes are. A count stands for them, for one connection and for several: a split download's sidecar holds one position per part, and one sync covers them all.
-- Video streams. A pause and a change of network write nothing for them: the sidecar of the last periodic write (`flush_stream_side`), which synced every track first, stands. After a failed sync that write leaves the older sidecar in place.
-- A folder on a file system with no sync at all, which answers EINVAL, ENOSYS or EOPNOTSUPP every time (`ask_sync` in `meta.rs` asks twice, since a lost write can give the same code but only once). Nothing was lost there and no better answer will come, so the file is finished, and `FinishedIsOnStorage` can't be promised. No position is saved, so a resume fetches the file from the last one that was.
-- A split download and a video stream after a failed sync. `flush_parts`, `fall_back_as` (`segments.rs`), `flush_stream_side` and the end of `transfer_stream` (`stream_run.rs`) still sync without `sync_bytes`, so a failure there is not noted, and a stream is finished even when its last sync fails.
+- Video streams. A pause and a change of network write nothing for them: the sidecar of the last periodic write (`flush_stream_side`), which synced every track first, stands. After a failed sync that write leaves the older sidecar in place and the stream stops, like any other download.
+- A folder on a file system with no sync at all, which answers EINVAL, ENOSYS or EOPNOTSUPP every time (`ask_sync` in `meta.rs` asks twice, since a lost write can give the same code but only once). Nothing was lost there and no better answer will come, so the file is finished, and `FinishedIsOnStorage` can't be promised. No position is saved, for a split download and a video stream either, so a resume fetches the file from the last one that was.
 - A pause while the last sync runs. A sync that ends after the pause is `TransferSyncFails` or `TransferStagesWrite` with the task already gone, and `TransferFinishes` changes nothing for a paused download.
 - Android writing the part file to storage by itself. That only makes more of it safe.
 - A rename the power cut undoes. The older sidecar is back then, and it claimed bytes that were synced before it.

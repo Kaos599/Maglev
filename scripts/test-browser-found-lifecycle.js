@@ -234,7 +234,7 @@ check('a stale callback cannot inject into a different document or loopback port
   /view === webView/.test(view) && /sameDocument\(view.url, docUrl\)/.test(view) && /x.port == y.port/.test(sd) &&
   /canScan\(view\)/.test(block(view, /private fun injectScripts\(/)) && /canScan\(webView\)/.test(block(view, /fun scan\(/)));
 check('manual rescan keeps page UA while a new document resets it',
-  /tracker\.clear\(forRescan = true\)/.test(block(view, /fun resetFound\(/)) &&
+  /tracker\.rescan\(\)/.test(block(view, /fun resetFound\(/)) && !/tracker\.clear/.test(block(view, /fun resetFound\(/)) &&
   /tracker\.clear\(\)/.test(block(view, /private fun resetPageState\(/)));
 check('the bridge rechecks the generation at publication after parsing',
   /val page = nonce[\s\S]*PageScan.parse[\s\S]*synchronized\(tracker\)[\s\S]*page != nonce[\s\S]*tracker.add/.test(block(view, /private fun onScanReport\(/)));
@@ -346,8 +346,8 @@ console.log('resetFound (view)');
 const rf = block(view, /fun resetFound\(/);
 check('view has resetFound', rf.length > 0);
 check('rejects a destroyed view with VIEW_GONE', /VIEW_GONE/.test(view) && /destroyed/.test(rf));
-check('flushes retained network playlists even without sniffed or DOM hits',
-  /if \(tracker\.clear\(forRescan = true\)\) scheduleFlush\(\)/.test(rf) &&
+check('sends every row again even without sniffed or DOM hits, and forgets none',
+  /if \(tracker\.rescan\(\)\) scheduleFlush\(\)/.test(rf) &&
   /bindFrameScanners\(rescan = true\)/.test(rf));
 check('runs the page scan', /scan\(\)|scanNow\(\)/.test(rf));
 check('a loading page is scanned after the load ends', /scanAfterLoad/.test(rf) && /scanAfterLoad/.test(block(view, /override fun onPageFinished\(/)));
@@ -370,6 +370,8 @@ async function provisionalRows(mk) {
   const imports = {
     react: {
       useState: init => [init(), () => {}],
+      useRef: current => ({ current }),
+      useSyncExternalStore: (_, get) => get(),
       useEffect(effect, deps) {
         if (!previous || deps.some((value, i) => !Object.is(previous[i], value))) effect();
         previous = deps;
@@ -465,7 +467,7 @@ async function screen() {
 
   console.log('screen wiring (app/browser.tsx, FoundTray)');
   const scr = read('app/browser.tsx');
-  const tray = read('components/browser/FoundTray.tsx');
+  const tray = ['FoundTray.tsx', 'FoundRows.tsx', 'FoundRow.tsx', 'FoundChips.tsx', 'FoundFilterSheet.tsx', 'useFoundList.ts'].map((n) => read('components/browser/' + n)).join('\n');
   {
     const { navigationAddress } = await import('../components/browser/foundFilter.ts');
     const action = scr.match(/const openBlockedAnyway = ([\s\S]*?\n  \});/)?.[1];
@@ -512,30 +514,33 @@ async function screen() {
   {
     // Run the screen's own page handler against an open quality sheet.
     const f = await import('../components/browser/foundFilter.ts');
+    const { newFilesView } = await import('../components/browser/foundList.ts');
     const vm = require('node:vm');
     const handler = block(scr, /onPage: \(id, e\) =>/);
     const item = { id: 'v', url: 'https://cdn.test/v/master.m3u8', kind: 'video', stream: 'hls', name: 'master.m3u8',
       pageUrl: 'https://site.test/watch?v=1', pageTitle: '', referer: 'https://player.test/', userAgents: ['frame agent'] };
     const first = { documentId: 'A', url: item.pageUrl, title: '', loading: true, committed: true, userAgent: 'mobile' };
     const open = () => {
-      const tab = { page: first, found: [item], dismissed: new Set(), notes: new Set(), lastUrl: first.url, hint: 'idle' };
+      const tab = { page: first, found: [item], dismissed: new Set(), notes: new Set(), lastUrl: first.url, hint: 'idle', files: { ...newFilesView(), searching: true, picked: new Set(['v']) } };
       let selected = f.selectStream?.(item, 'one', first, 'one') ?? null;
       const page = (id, e) => vm.runInNewContext('(() => ' + handler + ')()', {
-        ...f, id, e, patch: (_, update) => update(tab), initialReferrers: new Map(), findTab: {}, activeIdRef: { current: 'one' },
+        ...f, newFilesView, id, e, patch: (_, update) => update(tab), initialReferrers: new Map(), findTab: {}, activeIdRef: { current: 'one' },
         maglevEngine: { noteNewsUse() {} }, closeFind() {}, setUndo() {}, getBrowserPrefs: () => ({}), signInForTab: () => false, privateSession: { note() {} },
         pendingBegin: { current: new Set() }, recordVisit: async () => {}, tabs: { ref: {} }, Set,
         setStreamItem: update => { selected = update(selected); },
       });
-      return { page, selected: () => selected };
+      return { page, selected: () => selected, files: () => tab.files };
     };
     const sheet = open();
     sheet.page('one', { ...first, title: 'Orchard walk' });
     const named = sheet.selected();
+    check('news about the same page keeps the search and the ticks of the list', sheet.files().searching && sheet.files().picked?.has('v'));
     check('a late page title still names the open sheet', named?.page?.title === 'Orchard walk' && !named.pageLeft);
     sheet.page('two', { ...first, documentId: 'Z', title: 'Another tab' });
     check('another tab cannot change the open sheet', !!named && sheet.selected() === named);
     sheet.page('one', { documentId: 'B', url: 'https://site.test/watch?v=2', title: 'Advert', loading: false, committed: true, userAgent: 'desktop' });
     const kept = sheet.selected();
+    check('another page ends the search and the ticks of the list', !sheet.files().searching && sheet.files().picked === null);
     check('replacing the page keeps the stream that was picked', kept?.id === 'v' && kept.referer === item.referer && kept.pageUrl === item.pageUrl);
     check('the sheet keeps the title, address and user agent of the page the stream came from',
       kept?.page?.title === 'Orchard walk' && kept.page.url === item.pageUrl && kept.page.userAgent === 'mobile' && kept.diagnosticTab === 'one');
@@ -569,11 +574,16 @@ async function screen() {
   }
   check('Undo lasts 5 seconds', /UNDO_MS\s*=\s*5000/.test(scr) && /UNDO_MS/.test(scr.replace(/UNDO_MS\s*=\s*5000/, '')));
   check('Undo restores the ids', /restoreIds\(/.test(scr));
-  check('Scan again empties dismissed and the list, then calls resetFound', /scanAgain/.test(scr) && /d\.dismissed = new Set\(\)/.test(block(scr, /const scanAgain = useCallback/)) && /d\.found = \[\]/.test(block(scr, /const scanAgain = useCallback/)) && /resetFound\(\)/.test(block(scr, /const scanAgain = useCallback/)));
+  check('Scan again keeps the list, brings removed files back only when it is empty, then calls resetFound', /scanAgain/.test(scr) && /if \(!listed\) \{[^}]*d\.dismissed = new Set\(\)/.test(block(scr, /const scanAgain = useCallback/)) && !/d\.found = /.test(block(scr, /const scanAgain = useCallback/)) && /resetFound\(\)/.test(block(scr, /const scanAgain = useCallback/)));
   check('a VIEW_GONE rejection is ignored', /resetFound\(\)[\s\S]{0,80}\.catch\(/.test(scr));
-  check('the tray has a Scan again row', /onScanAgain/.test(tray) && /foundTray\.scanAgain/.test(tray));
-  check('the empty tray offers Scan again too', /EmptyBlock[\s\S]{0,400}onScanAgain/.test(tray));
-  check('the tray shows the Undo row', /onUndo/.test(tray) && /foundTray\.undo/.test(tray));
+  check('Scan again is the first button of the header, not while selecting', /onScanAgain/.test(tray) && /testing \? null : !selecting \? \(\s*<IconButton icon="retry" accessibilityLabel=\{foundTray\.scanAgainLabel\}/.test(tray));
+  check('the list raises no notice, which would sit behind it', !/showNotice/.test(tray));
+  check('the empty tray offers Scan again too', /<EmptyBlock [^\n]*empty\.browser\.noFiles\.title[^\n]*onPress: scanAgain \}/.test(tray) && /const scanAgain = \(\) => \{\s*onScanAgain\(\);/.test(tray));
+  check('Undo sits in the line that is always there, so no row moves when it comes or goes', /text: undo\.message, live: true, end: \{ label: foundTray\.undo, onPress: undoNow/.test(tray) && !/undoRow/.test(tray));
+  check('Undo stays longer when Android asks for it', /setTimeout\(\(\) => setUndo\(null\), undoWindowMs\(undoTimeout\.current, UNDO_MS\)\)/.test(scr) && /getRecommendedTimeoutMillis\(UNDO_MS\)/.test(scr));
+  check('Scan again asks again for sizes nobody would tell', /forgetUnknownSizes\(\)/.test(block(scr, /const scanAgain = useCallback/)));
+  check('a new page starts the list afresh: filters, search and ticks', /if \(movedDocument\) d\.files = newFilesView\(\)/.test(block(scr, /onPage: \(id, e\) =>/)) && /d\.files = newFilesView\(\)/.test(block(scr, /onLoadError: \(id, e\) =>/)));
+  check('the end of private browsing forgets every address whose size was looked up', (scr.match(/endPrivateSiteChoices\(\);\s*clearFoundSizes\(\);/g) ?? []).length === 2 && (scr.match(/endPrivateSiteChoices\(\);/g) ?? []).length === 2);
   check('the screen passes the new props', /onScanAgain=/.test(scr) && /onUndo=/.test(scr));
   const copy = await import('../constants/copy.ts');
   check('copy: scanAgain and undo exist', typeof copy.foundTray.scanAgain === 'string' && typeof copy.foundTray.undo === 'string' && typeof copy.foundTray.removed === 'function' && typeof copy.foundTray.cleared === 'function');

@@ -43,6 +43,8 @@ object NativeCore {
 
     @JvmStatic external fun nativeInit(configJson: String, sessionDir: String, defaultDownloadDir: String): String
     @JvmStatic external fun nativeShutdown(): String
+    /** Whether this phone is low on memory: video streams then hold less of it. For the engine the next nativeInit starts. */
+    @JvmStatic external fun nativeSetLowMemory(low: Boolean): String
     /** Forgets the debrid key and cancels its jobs. The token argument is empty. */
     @JvmStatic external fun nativeSetDebridToken(service: String, token: String, validated: Boolean): String
     @JvmStatic external fun nativeSuspendDebridSessions(): String

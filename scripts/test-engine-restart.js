@@ -587,6 +587,8 @@ globalThis.__fake = { Platform: { OS: 'android' }, native };
   const recheck = fnBody(host, 'fun recheckTorrent(');
   const resumeTorrent = fnBody(host, 'fun resumeTorrent(');
   const retryDownload = fnBody(host, 'fun retryDownload(');
+  const resolveExisting = blockAt(host, 'fun resolveExistingDownload(id: String, action: String) = admitting ');
+  const guardedResolveExisting = /= admitting \{\s*withDownloadStart\(id\) \{\s*clearedFirst\(DownloadNoticeModel\.keyOfDownload\(id\)\) \{ call \{ NativeCore\.nativeResolveExistingDownload\(id, action\) \} \}\s*\}\s*\}$/.test(resolveExisting) ? resolveExisting : '';
   const guardedRetryBlock = blockAt(retryDownload, 'val res = admitting ');
   const guardedRetry = /val res = admitting \{\s*withDownloadStart\(id\) \{\s*clearedFirst\(DownloadNoticeModel\.keyOfDownload\(id\)\) \{ hadMark ->\s*val retried = call \{ NativeCore\.nativeRetryDownload\(id, false\) \}\s*if \(hadMark && isOk\(retried\) && retried\["held"\] != true\) call \{ NativeCore\.nativeResumeDownload\(id\) \}/.test(guardedRetryBlock) ? guardedRetryBlock : '';
   const again = blockAt(fnBody(host, 'private fun downloadAgain('), 'val res = admitting ');
@@ -620,7 +622,7 @@ globalThis.__fake = { Platform: { OS: 'android' }, native };
         if (name === 'ResolveFiles' && firstCallIn(resolveOwned, m) &&
             (host.match(/\bresolveFilesOwned\(/g) ?? []).length === 2 &&
             /return admitting \{\s*copying\.startRows\(transferTargets\(id\) \+ extra\) \{ resolveFilesOwned\(id, action, indices, dir\) \} \?: cleanupBusy\(\)/.test(resolveFiles)) continue;
-        if (name === 'ResolveExistingDownload' && /= admitting \{\s*withDownloadStart\(id\) \{ call \{\s*$/.test(before)) continue;
+        if (name === 'ResolveExistingDownload' && firstCallIn(guardedResolveExisting, m)) continue;
         if (name === 'RefreshDownloadUrl' &&
             (/val res = admitting \{\s*withDownloadStart\(id\) \{ call \{\s*$/.test(before) ||
             /return admitting \{\s*val target = \(opts\["folder"\] as\? String\)\?\.let \{ copyTargets\(it\) \}\.orEmpty\(\)\s*copying\.startRows\(transferTargets\(id, download = true\) \+ target\) \{\s*call \{\s*$/.test(before))) continue;
@@ -721,6 +723,16 @@ globalThis.__fake = { Platform: { OS: 'android' }, native };
     /val waiting = st == "needs_link"\s*\n\s*if \(st in setOf\("downloading", "queued", "resolving"\) \|\| heldByRule \|\| waiting\)/.test(pauseAllSrc) &&
     /failed\+\+\s*\} else if \(waiting\) \{[\s\S]{0,300}if \(d\["keeps_pause"\] != true && !NotStarted\.waits\(marks, key, d\)\) stopped\.add\(key\)\s*\} else if/.test(pauseAllSrc) &&
     !/if \(!byYou\)/.test(pauseAllSrc));
+  // Android can close Maglev between Rust's add and the mark, or before the mark is on disk. Rust saves `queued` with the
+  // row, so the start puts the mark back, before anything can read the list.
+  const notStarted = fs.readFileSync(path.join(dir, 'service/NotStarted.kt'), 'utf8');
+  const rustAdd = fs.readFileSync(path.join(__dirname, '../native/maglev-core/src/http_dl/driver/actions.rs'), 'utf8');
+  ok('a file added with Add to queue stays Not started when Maglev is closed before its mark is saved',
+    /val queued = takeQueued\(opts\)\s*\n(\s*\/\/[^\n]*\n)*\s*if \(queued\) opts\["queued"\] = true/.test(fnBody(host, 'fun addDownload(')) &&
+    start.indexOf('nativeInit(') > 0 && start.indexOf('nativeInit(') < start.indexOf('NotStarted.repair(') &&
+    start.indexOf('NotStarted.repair(') < start.indexOf('initialized = true') &&
+    /row\["added_queued"\] == true/.test(notStarted) &&
+    /queued: opts\.queued/.test(rustAdd) && /"added_queued": r\.queued/.test(rustAdd));
   const downloadResumes = fnBody(host, 'fun resumeAll(').split('for (d in downloadRows)')[1] ?? '';
   ok('Resume all clears a waiting link’s bulk mark on success without counting it as started',
     /val key = DownloadNoticeModel\.keyOfDownload\(id\)\s*if \(only != null && key !in only\) continue\s*val waiting = keepsPause\(d\)/.test(downloadResumes) &&

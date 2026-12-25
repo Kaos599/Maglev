@@ -7,7 +7,7 @@ import { PressableScale } from './PressableScale';
 import { useReduceMotion } from '../motion';
 import { useDebugButton } from '../../utils/debug/debugControls';
 
-export type ButtonVariant = 'primary' | 'secondary' | 'ghost' | 'danger' | 'dangerFilled';
+export type ButtonVariant = 'primary' | 'secondary' | 'ghost' | 'ghostDanger' | 'danger' | 'dangerFilled';
 export type ButtonSize = 'md' | 'lg';
 
 export interface ButtonProps {
@@ -18,6 +18,8 @@ export interface ButtonProps {
   icon?: PixelIconName;
   loading?: boolean;
   disabled?: boolean;
+  /** Can't be pressed for a moment, and looks as it did: for a wait too short to be worth showing. */
+  held?: boolean;
   fullWidth?: boolean;
   /** Icon above a smaller label, for two or three equal buttons in one row where a side-by-side label would wrap. */
   stacked?: boolean;
@@ -73,6 +75,7 @@ export function Button({
   icon,
   loading = false,
   disabled = false,
+  held = false,
   fullWidth = false,
   stacked = false,
   compact = false,
@@ -85,13 +88,13 @@ export function Button({
   const { colors } = useTheme();
   const { fontScale } = useWindowDimensions();
   const styles = useMemo(() => makeStyles(colors), [colors]);
-  const inactive = disabled || loading;
+  const inactive = disabled || held || loading;
   useDebugButton(label, inactive ? undefined : onPress);
 
   const fg =
     variant === 'primary' || variant === 'dangerFilled'
       ? colors.onAccent
-      : variant === 'danger'
+      : variant === 'danger' || variant === 'ghostDanger'
         ? colors.danger
         : variant === 'ghost'
           ? colors.accentText
@@ -158,6 +161,8 @@ const makeStyles = (c: ThemeColors) =>
     secondaryPressed: { backgroundColor: c.surfaceRaised, borderColor: c.border },
     ghost: { backgroundColor: 'transparent' },
     ghostPressed: { backgroundColor: c.surfaceRaised },
+    ghostDanger: { backgroundColor: 'transparent' },
+    ghostDangerPressed: { backgroundColor: c.surfaceRaised },
     danger: { backgroundColor: 'transparent', borderColor: c.danger },
     dangerPressed: { backgroundColor: c.surfaceRaised, borderColor: c.danger },
     dangerFilled: { backgroundColor: c.danger, borderColor: c.danger },

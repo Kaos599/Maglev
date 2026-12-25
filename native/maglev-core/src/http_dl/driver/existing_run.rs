@@ -244,6 +244,7 @@ impl Downloads {
         let Some(ex) = existing else {
             return Err(EngineError::new(ErrorCode::InvalidState, "This download isn't waiting on a file"));
         };
+        self.started_by_hand(id);
         let bad = || Err(EngineError::new(ErrorCode::InvalidArgument, "That answer doesn't fit this file"));
         match (ex.kind, action) {
             (Kind::Finished, "keep") => {
@@ -473,6 +474,8 @@ impl Downloads {
             r.part_identity = Some(part_identity);
             r.part_created = true;
             r.held = stamp.size;
+            // Continue is a start by hand (`started_by_hand`), saved here with the file it now has.
+            r.queued = false;
         });
         self.save();
         self.release_hold(id);

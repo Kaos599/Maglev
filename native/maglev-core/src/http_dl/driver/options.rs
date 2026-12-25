@@ -62,6 +62,8 @@ pub struct DownloadOptions {
     pub name: Option<String>,
     pub folder: Option<String>,
     pub paused: bool,
+    /// The add was Add to queue (always with `paused`). Kept as `queued` on the record until the download is started.
+    pub queued: bool,
     pub segments: Option<u32>,
     pub headers: Option<HeaderOptions>,
     pub expected_hash: Option<ExpectedHash>,

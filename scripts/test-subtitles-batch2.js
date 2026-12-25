@@ -36,7 +36,7 @@ function fakeFetch(routes) {
           ok: (r.status ?? 200) < 400,
           headers: { get: (n) => (n.toLowerCase() === 'content-type' ? r.type ?? 'text/html' : null) },
           text: async () => bytes.toString('utf8'),
-          arrayBuffer: async () => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength),
+          body: new Response(bytes).body,
         };
       }
     }

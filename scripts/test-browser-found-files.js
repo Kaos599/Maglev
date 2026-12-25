@@ -42,22 +42,20 @@ async function main() {
   check('quality and type', f.foundDetail(mk('a', { height: 1080 })) === '1080p' && f.foundDetail(mk('b')) === 'MP4' && f.foundDetail(mk('c', { stream: 'hls', ext: 'm3u8' })) === 'HLS');
   check('no type, no quality: nothing invented', f.foundDetail(mk('d', { ext: null, mime: null, name: 'file' })) === null);
   {
-    const src = read('components/browser/FoundTray.tsx');
+    const src = read('components/browser/foundRowText.ts');
     check('tray shows size through foundSizeLabel, not its own math', /foundSizeLabel\(/.test(src) && !/item\.size != null \? formatBytes/.test(src));
   }
 
   console.log('clear and remove');
   const items = [mk('a'), mk('b'), mk('c')];
   check('clearFound empties the list', Array.isArray(f.clearFound()) && f.clearFound().length === 0);
-  check('removeFound drops one id', f.removeFound(items, 'b').map((i) => i.id).join() === 'a,c');
-  check('removeFound leaves the input alone', items.length === 3);
-  check('removeFound with an unknown id changes nothing', f.removeFound(items, 'zz').length === 3);
+  const { visibleFound } = await import('../components/browser/foundDismiss.ts');
   {
     const master = mk('m', { url: 'https://cdn.test/v/master.m3u8', stream: 'hls', ext: 'm3u8' });
     const variant = mk('v', { url: 'https://cdn.test/v/720/index.m3u8', stream: 'hls', ext: 'm3u8' });
     const all = [master, variant];
-    check('premise: the variant is hidden behind its master', f.hideVariantPlaylists(all).length === 1);
-    check('removing a master does not surface its variants', f.removeFound(all, 'm').length === 0);
+    check('premise: the variant is hidden behind its master', visibleFound(all, new Set()).length === 1);
+    check('dismissing a master does not surface its variants', visibleFound(all, new Set(['m'])).length === 0);
   }
   console.log('playlists found by type');
   {
@@ -100,18 +98,18 @@ async function main() {
     const merged = f.mergeFound([], [megaMaster, megaVariant, opaque]);
     check('a fake-extension playlist is named from the page title', merged[0].name === 'Dandadan Episode 1 - AnimeX', merged[0].name);
     check('an opaque v1.<token> playlist is named from the page title', merged[2].name === 'Dandadan Episode 1 - AnimeX', merged[2].name);
-    check('master and variant on one player show as one video', f.hideVariantPlaylists(merged).map((i) => i.id).join() === 'mm,cx');
+    check('master and variant on one player show as one video once the master names it', visibleFound(merged.map((i) => (i.id === 'mv' ? { ...i, partOf: 'mm' } : i)), new Set()).map((i) => i.id).join() === 'mm,cx');
     {
       const tok = sniff;
       const renew = f.mergeFound([], [tok('a', 'https://cdnx.test/uwu/v1.AAAAAAAA'), tok('b', 'https://cdnx.test/uwu/v1.BBBBBBBB'), tok('c', 'https://cdnx.test/s/x.txt?t=1'), tok('d', 'https://cdnx.test/s/x.txt?t=2')]);
-      check('a renewed playlist address folds into one row with the newest address', f.hideVariantPlaylists(renew).map((i) => i.id).join() === 'b,d');
-      check('removing the renewed row does not bring the old address back', f.removeFound(renew, 'b').every((i) => i.id !== 'a'));
+      check('a renewed playlist address folds into one row with the newest address', visibleFound(renew, new Set()).map((i) => i.id).join() === 'b,d');
+      check('dismissing the renewed row does not bring the old address back', visibleFound(renew, new Set(['b'])).every((i) => i.id !== 'a'));
       const apart = f.mergeFound([], [tok('a', 'https://cdnx.test/video-a/TOKENAAAAAAA'), tok('b', 'https://cdnx.test/video-b/TOKENBBBBBBB')]);
-      check('different paths on one CDN stay two videos', f.hideVariantPlaylists(apart).length === 2);
+      check('different paths on one CDN stay two videos', visibleFound(apart, new Set()).length === 2);
       const two = f.mergeFound([], [tok('a', 'https://cdnx.test/v1.AAAAAAAA'), tok('b', 'https://cdnx.test/v1.BBBBBBBB', { pageUrl: 'https://animex.test/watch/other', pageTitle: 'Other Show' })]);
-      check('another page keeps its own row', f.hideVariantPlaylists(two).length === 2);
+      check('another page keeps its own row', visibleFound(two, new Set()).length === 2);
       const named = [mk('p', { url: 'https://cdn.test/a.m3u8', stream: 'hls', ext: 'm3u8', name: 'a.m3u8' }), mk('q', { url: 'https://cdn.test2/a.m3u8', stream: 'hls', ext: 'm3u8', name: 'a.m3u8' })];
-      check('playlists with their own name on other hosts stay', f.hideVariantPlaylists(named).length === 2);
+      check('playlists with their own name on other hosts stay', visibleFound(named, new Set()).length === 2);
     }
     check('a real playlist name is kept', f.mergeFound([], [sniff('r', 'https://cdn.test/v/master.m3u8')])[0].name === 'master.m3u8');
     check('no usable title falls back to the site, not the token', f.mergeFound([], [sniff('t', 'https://cdnx.test/uwu/v1.abc', { pageTitle: 'https://animex.test/watch/dandadan-1' })])[0].name === 'animex.test');
@@ -122,7 +120,7 @@ async function main() {
       check('a playlist response turns an earlier file row into a named stream', up.length === 1 && up[0].kind === 'video' && up[0].stream === 'hls' && up[0].name === 'Dandadan Episode 1 - AnimeX');
       check('a later file hit never turns a stream back into a file', f.mergeFound(up, [link])[0].stream === 'hls');
     }
-    check('the found name feeds the stream sheet default', d.preferredStreamName({ itemName: merged[0].name, itemPageUrl: merged[0].pageUrl }) === 'Dandadan Episode 1 - AnimeX');
+    check('the found name feeds the stream sheet default', d.preferredStreamName({ itemPageTitle: merged[0].pageTitle, itemName: merged[0].name, itemPageUrl: merged[0].pageUrl }) === 'Dandadan Episode 1');
   }
   {
     const scanKt = pageScanSource();
@@ -138,7 +136,7 @@ async function main() {
       const assembleSniff = (objName) => sniffJs.replace('${playing(obj)}', () => (objName === 'maglevSniff' ? playingJs : ''))
         .replace(/\$MAX_PLAYING_URLS/g, '10').replace(/\$MAX_PLAYING_CHARS/g, '7168').replace(/\$PLAYING_WAIT_MS/g, '1000').replace(/\$INSPECTION_ACCEPT/g, /const val INSPECTION_ACCEPT = "([^"]+)"/.exec(scanKt)[1])
         .replace(/\$PAGE_OBJECT/g, pageObject).replace(/\$obj/g, objName).replace(/\$MAX_PER_FRAME/g, '50').replace(/\$MAX_PROBES/g, '40')
-        .replace(/\$PROBE_CONCURRENCY/g, '3').replace(/\$PROBE_TIMEOUT_MS/g, '4000');
+        .replace(/\$MAX_NAMES/g, '64').replace(/\$PROBE_CONCURRENCY/g, '3').replace(/\$PROBE_TIMEOUT_MS/g, '4000');
       {
         const grant = '12345678-0000-4000-8000-000000000001';
         const declare = 'declare:A:' + grant;
@@ -403,7 +401,7 @@ async function main() {
         }
         if (changePage === true) channel.onmessage({ data: 'two' });
         await new Promise(r => setTimeout(r, 25));
-        return { calls, hits: sent.filter(m => m.t === 'm') };
+        return { calls, sent, hits: sent.filter(m => m.t === 'm') };
       };
       for (const world of ['maglevSniff', '_mgq7Zk3x9']) {
         const css = ['https://static.test/master.css', 'text/css'];
@@ -520,6 +518,48 @@ async function main() {
         const busy = await masked(world, [txt, ...burst], [], checkBody, false, true);
         check(world + ' pending legacy headers leave room for authorized playlist evidence',
           busy.hits.some(m => m.u === txt[0]) && busy.calls.length === 40 && busy.calls.filter(c => c.init.headers.Range).length === 8);
+        {
+          // Which playlists belong together is only told by the main one's text, and only Maglev's own world may say it.
+          const own = world === 'maglevSniff', M3U8 = 'application/vnd.apple.mpegurl', at = 'https://cdn.test/v/';
+          const typed = (...names) => names.map(name => [at + name, M3U8, 'fetch']);
+          const text = '#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="a",NAME="x,URI=no",URI="snd.m3u8"\n#EXT-X-MEDIA:TYPE=CLOSED-CAPTIONS,GROUP-ID="c",NAME="c"\n' +
+            '#EXT-X-STREAM-INF:BANDWIDTH=900,AUDIO="a"\n\nhi.m3u8?t=1\n#EXT-X-STREAM-INF:BANDWIDTH=400\nhttps://other.test/lo.m3u8\n#EXT-X-I-FRAME-STREAM-INF:BANDWIDTH=9,URI="i/f.m3u8"\n';
+          const piece = '#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXT-X-RENDITION-REPORT:URI="list?id=5"\n#EXTINF:4,\nseg.ts\n';
+          const body = url => (url === at + 'list?id=5' ? text : piece);
+          const said = r => r.sent.filter(m => m.t === 'l');
+          const named = [at + 'snd.m3u8', at + 'hi.m3u8?t=1', 'https://other.test/lo.m3u8', at + 'i/f.m3u8'];
+          for (const [when, before, after] of [['before play', typed('list?id=5', 'hi.m3u8?t=1', 'snd.m3u8'), []], ['after play', [], typed('list?id=5', 'hi.m3u8?t=1', 'snd.m3u8')]]) {
+            const r = await masked(world, before, after, body);
+            check(world + ' reads the first playlist once and says what it names, ' + when, own
+              ? r.calls.length === 1 && !r.calls[0].init.headers.Range && r.calls[0].init.credentials === 'omit' && r.calls[0].init.cache === 'force-cache' &&
+                said(r).length === 1 && said(r)[0].u === at + 'list?id=5' && said(r)[0].n === 'one' && said(r)[0].l.join() === named.join()
+              : r.calls.length === 0 && !said(r).length, JSON.stringify([r.calls.length, said(r)]));
+          }
+          const alone = await masked(world, typed('list?id=5'), [], body);
+          check(world + ' a playlist with no other beside it is not read', !alone.calls.length);
+          const late = await masked(world, typed('snd.m3u8', 'list?id=5', 'hi.m3u8?t=1'), [], body);
+          check(world + ' the main playlist is still read when its sound was asked for first', said(late).length === (own ? 1 : 0) && late.calls.length === (own ? 2 : 0));
+          const masked1 = await masked(world, [[at + 'list.txt', 'text/plain', 'fetch']], typed('hi.m3u8?t=1'), () => text);
+          check(world + ' a disguised main playlist needs no second read', masked1.calls.length === 1 && said(masked1).length === (own ? 1 : 0));
+          const second = await masked(world, typed('list?id=5'), [txt], url => (url === txt[0] ? piece : text));
+          check(world + ' the main playlist is read when the second one was disguised', second.hits.length === 2 && second.calls.length === (own ? 2 : 1) && said(second).length === (own ? 1 : 0), second.calls.map(c => c.url).join(' '));
+          const flood = await masked(world, [], typed(...Array.from({ length: 30 }, (_, i) => 'x' + i)), () => piece);
+          check(world + ' reads eight playlists of a page at most', flood.calls.length === (own ? 8 : 0) && !said(flood).length);
+          const later = await masked(world, typed(...Array.from({ length: 10 }, (_, i) => 'x' + i)), [txt], url => (url === txt[0] ? master : piece));
+          check(world + ' reading playlists for names leaves the room for disguised ones', later.hits.some(m => m.u === txt[0]) && later.calls.length === (own ? 9 : 1), later.calls.length);
+          const reload = (name, n) => name + (name.includes('?') ? '&' : '?') + '_HLS_msn=' + (270 + n) + '&_HLS_part=' + n;
+          const live = await masked(world, typed('list?id=5', ...[1, 2, 3].map(n => reload('hi.m3u8?t=1', n)), ...[1, 2, 3].map(n => reload('other.m3u8', n))), [], body);
+          check(world + ' the reloads of a low-latency playlist are read once, and not at all when it was named', live.calls.length === (own ? 2 : 0), live.calls.map(c => c.url).join(' '));
+          const single = await masked(world, typed(reload('hi.m3u8', 1), reload('hi.m3u8', 2)), [], body);
+          check(world + ' a low-latency playlist alone is not read', !single.calls.length);
+          const long = Array.from({ length: 60 }, (_, i) => '#EXT-X-STREAM-INF:BANDWIDTH=9\nq' + i + '.m3u8?t=' + 'x'.repeat(400) + '\n').join('');
+          const many = await masked(world, typed('list?id=5', 'hi.m3u8'), [], url => (url.endsWith('list?id=5') ? '#EXTM3U\n' + long : piece));
+          check(world + ' a long list of names is sent in parts the app accepts', !own || (said(many).length > 1 && said(many).flatMap(m => m.l).length === 60 && said(many).every(m => JSON.stringify(m).length <= 8192)));
+          const gone = await masked(world, typed('list?id=5', 'hi.m3u8'), [], body, true);
+          check(world + ' names read for the page before are dropped', !said(gone).length);
+          const secret = await masked(world, [['http://cdn.test/v/a.m3u8', M3U8, 'fetch'], ['https://192.168.1.4/a.m3u8', M3U8, 'fetch'], ['https://cdn.test:8443/a.m3u8', M3U8, 'fetch']], [], body);
+          check(world + ' only a public https address is read', !secret.calls.length);
+        }
         const legacy = await masked(world, [txt], [], checkBody, false, true);
         check(world + ' a WebView missing timing types recognizes a mislabeled text playlist', legacy.hits.length === 1);
         const stale = await masked(world, [css], [], checkBody, true);
@@ -550,10 +590,15 @@ async function main() {
             sent().join() === 'a https://cdn.test/stream/77,v https://cdn.test/media/9' && page.sent.every(m => m.n === 'A'));
           load([['https://cdn.test/a.mp3', 'audio'], ['https://cdn.test/poster.jpg', 'video'], ['https://cdn.test/cover', 'video', 'image/webp'],
             ['https://cdn.test/subs', 'track'], ['https://cdn.test/data', 'fetch'], ['blob:https://cdn.test/1', 'video']]);
-          check(world + ' leaves out posters, captions, script fetches and files the request already named', sent().length === 2);
+          check(world + ' leaves out posters, captions and script fetches, and names a file beside a stream',
+            sent().slice(2).join() === 'a https://cdn.test/a.mp3');
+          load(Array.from({ length: 80 }, (_, i) => ['https://cdn.test/v/ep-' + i + '.mp4', 'video']));
+          check(world + ' files with a known ending have a cap of their own', sent().length === 52);
+          page.sent.length = 0;
+          load([song, clip]);
           const before = page.started();
           load(Array.from({ length: 80 }, (_, i) => ['https://cdn.test/s/' + i, 'audio']));
-          check(world + ' reported media has its own cap and reads nothing', sent().length === 50 && page.started() === before);
+          check(world + ' reported media has its own cap and reads nothing', sent().length === 48 && page.started() === before);
           load([['https://cdn.test/late', 'fetch', 'application/dash+xml']]);
           check(world + ' a page full of media still reports a playlist', page.sent.at(-1).m === 'application/dash+xml');
           page.bind('B');
@@ -1257,12 +1302,18 @@ async function main() {
   }
 
   {
-    const tray = read('components/browser/FoundTray.tsx');
+    const tray = ['FoundTray.tsx', 'FoundRows.tsx', 'FoundRow.tsx', 'FoundChips.tsx', 'FoundFilterSheet.tsx', 'useFoundList.ts'].map((n) => read('components/browser/' + n)).join('\n');
     const br = read('app/browser.tsx');
     check('tray has a Clear action wired to the screen', /onClear/.test(tray) && /onClear=\{/.test(br));
     check('tray has a per-item remove wired to the screen', /onRemove/.test(tray) && /onRemove=\{/.test(br));
     check('remove button has a 44px target', /hitSlop/.test(tray) && /44|touch\.min/.test(tray));
     check('Clear label comes from copy', /foundTray\./.test(tray) && /foundTray/.test(read('constants/copy.ts')));
+    const rowSrc = read('components/browser/FoundRow.tsx');
+    const rowsSrc = read('components/browser/FoundRows.tsx');
+    check('the tint of a new row reaches past its icon tile on both sides, and the list leaves room for it', /tint: \{ \.\.\.StyleSheet\.absoluteFill, left: -spacing\.sm, right: -spacing\.sm,/.test(rowSrc)
+      && /list: \{[^}]*marginHorizontal: -spacing\.sm/.test(rowsSrc) && /inner: \{ paddingHorizontal: spacing\.sm \}/.test(rowsSrc) && /contentContainerStyle=\{styles\.inner\}/.test(rowsSrc));
+    const { foundTray: words } = await import('../constants/copy.ts');
+    check('Show says how many new files it cleared the filters for', words.shownCleared?.(1) === 'Filters cleared to show the new file.' && words.shownCleared?.(2) === 'Filters cleared to show the new files.');
   }
 
   console.log('navigation resets the list');
@@ -1411,6 +1462,93 @@ async function main() {
     check('an unknown answer is cached too (no hammering a server that will not say)', n === 0);
   }
 
+  console.log('a server that asks for a break');
+  {
+    const seen = [];
+    const answers = (status, h = {}) => async (url, init) => { seen.push(init.method); return resp(status, h); };
+    for (const status of [429, 503]) {
+      seen.length = 0;
+      const info = await s.fetchFileInfo('https://busy.test/a.mp4', {}, answers(status, { 'retry-after': '30' }));
+      check(status + ' to HEAD is not followed by a GET', seen.join() === 'HEAD' && info.size === null && info.page === false && info.restMs === 30_000, seen.join() + ' ' + info.restMs);
+    }
+    const onGet = await s.fetchFileInfo('https://busy.test/a.mp4', {}, async (url, init) => (init.method === 'HEAD' ? resp(405) : resp(429)));
+    check('a 429 to the ranged GET asks for a break too', onGet.size === null && onGet.restMs === s.REST_MS);
+    check('other refusals ask for none', (await s.fetchFileInfo('https://busy.test/a.mp4', {}, answers(404, { 'retry-after': '30' }))).restMs === undefined);
+    const now = Date.parse('2030-01-01T00:00:00Z');
+    const wait = (after) => s.restAfter(resp(429, after === undefined ? {} : { 'retry-after': after }), now);
+    check('Retry-After can be a date', wait('Tue, 01 Jan 2030 00:02:00 GMT') === 120_000, wait('Tue, 01 Jan 2030 00:02:00 GMT'));
+    check('missing, unreadable, zero or past: the usual break', [undefined, 'soon', '0', '-5', 'Tue, 01 Jan 2019 00:00:00 GMT'].every((v) => wait(v) === s.REST_MS) && s.REST_MS >= 10_000);
+    check('a huge one is cut', wait('999999999') === s.REST_MAX_MS && wait('Tue, 01 Jan 2080 00:00:00 GMT') === s.REST_MAX_MS && s.REST_MAX_MS > s.REST_MS && s.REST_MAX_MS <= 3_600_000);
+
+    // The lookups of the Files list, with the real request rules, a clock moved by hand and one busy server.
+    const ts = require('typescript');
+    const js = ts.transpileModule(read('components/browser/useFoundSize.ts'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
+    const asks = [];
+    let clock = 0, busy = true, after = '30', refuses = () => busy;
+    const net = async (url, init) => { asks.push(init.method + ' ' + url); return url.includes('busy.test') && refuses() ? resp(429, { 'retry-after': after }) : resp(200, { 'content-length': '500' }); };
+    const modules = {
+      react: {},
+      '../../utils/videoSites': { isVideoSiteUrl: () => false, isEmbeddedVideoPage: () => false },
+      '../../utils/foundSize': { ...s, createHostRests: () => s.createHostRests(() => clock), fetchFileInfo: (url, headers) => s.fetchFileInfo(url, headers, net) },
+      './FoundDownload': { downloadHeaders: async () => ({}) },
+      './foundFilter': f,
+    };
+    const lib = {};
+    new Function('require', 'exports', js)((name) => modules[name], lib);
+    const file = (id, host) => mk(id, { url: 'https://' + host + '/' + id + '.mp4', size: null });
+    const [a, b2, other, live] = [file('a', 'busy.test'), file('b', 'busy.test'), file('c', 'cdn.test'), mk('l', { url: 'https://busy.test/l.m3u8', stream: 'hls', ext: 'm3u8', size: null })];
+    let wants = 0, probes = 0;
+    const look = (i) => lib.lookUpSize(i, 'ua', async () => { probes++; return { ok: true }; }, () => { wants++; return true; });
+    await look(a);
+    check('one refusal stops every lookup at that server', (await look(b2)) === undefined && (await look(live)) === undefined && asks.join() === 'HEAD https://busy.test/a.mp4' && probes === 0, asks.join());
+    check('and they do not count as asked', wants === 1, wants);
+    check('other servers are still asked', (await look(other))?.size === 500);
+    check('nobody waits for those sizes meanwhile', lib.sizeSettled(a) && lib.sizeSettled(b2) && lib.restLeft(b2) === 30_000 && lib.restLeft(other) === 0);
+    clock = 30_000;
+    busy = false;
+    check('after the break the sizes are missing again, the refused one too', !lib.sizeSettled(a) && !lib.sizeSettled(b2) && lib.restLeft(a) === 0);
+    check('and are asked for', (await look(a))?.size === 500 && (await look(b2))?.size === 500);
+    busy = true;
+    await look(file('d', 'busy.test'));
+    lib.clearFoundSizes();
+    check('the end of private browsing forgets which server that was', lib.restLeft(file('e', 'busy.test')) === 0);
+
+    // A server that answers 429 with Retry-After: 1 every time. The open list waits each break out and asks again.
+    asks.length = 0;
+    clock = 0;
+    after = '1';
+    const files = ['g', 'h', 'i', 'j', 'k'].map((id) => file(id, 'busy.test'));
+    const rounds = async () => {
+      const at = [];
+      for (let n = 0; n < 50; n++) {
+        const before = asks.length;
+        await Promise.all(files.map(look));
+        if (asks.length > before) at.push(clock);
+        const waits = files.map(lib.restLeft).filter((ms) => ms > 0);
+        if (!waits.length) break;
+        clock += Math.min(...waits);
+      }
+      return at;
+    };
+    const at = await rounds();
+    check('a server that always refuses is asked three times, with a longer break each time', at.join() === '0,1000,3000', at.join());
+    check('files refused together count as one refusal', asks.length <= 3 * s.PROBE_CONCURRENCY, asks.length);
+    check('its sizes are unknown from then on, and nobody waits', files.every((i) => lib.sizeSettled(i) && lib.restLeft(i) === 0) && (await look(files[4]))?.size === null);
+    clock += 3_600_000;
+    const asked = asks.length;
+    const late = file('m', 'busy.test');
+    check('also for a file found later', (await look(late))?.size === null && lib.sizeSettled(late) && asks.length === asked);
+    lib.forgetUnknownSizes();
+    check('Scan again asks afresh', (await rounds()).length === 3 && asks.length > asked);
+    lib.forgetUnknownSizes();
+    check('but not before the break that server asked for last is over', lib.restLeft(files[0]) === 4000, lib.restLeft(files[0]));
+    // One that answers between its refusals is not given up: every round brings sizes.
+    clock += 4000;
+    let turn = 0;
+    refuses = () => ++turn % 2 === 0;
+    check('a server that answers now and then is asked until every size is there', (await rounds()).length > 0 && files.every((i) => lib.knownSizeOf(i) === 500), files.map(lib.knownSizeOf).join());
+  }
+
   console.log('stream estimate');
   const v = (o) => ({ id: 'x', height: null, width: null, bandwidth: 0, codecs: null, estBytes: null, audio: 'muxed', ...o });
   check('largest quality estimate, flagged as an estimate', JSON.stringify(s.streamEstimate([v({ height: 480, estBytes: 100 }), v({ height: 1080, estBytes: 900 })])) === JSON.stringify({ bytes: 900, height: 1080 }));
@@ -1445,8 +1583,11 @@ async function main() {
     && found({ ...player, mime: 'video/mp4', probeName: 'Orchard.S02.1080p.webm' }) === 'Orchard.S02.1080p.webm'
     && found({ ...player, mime: 'video/mp4', itemName: 'ConferenceProceedings2026.27.mp4' }) === 'ConferenceProceedings2026.27.mp4'
     && found({ ...player, mime: 'video/mp4', itemName: 'Concert.27.PQAZXCV' }) === 'Concert.27.PQAZXCV');
-  check('the tray names the source once when a page title has filename punctuation',
-    f.sourceLabel(mk('title', { pageTitle: 'Orchard: episode 3' }), 'Orchard_ episode 3.mp4') === 'site.test');
+  const row = await import('../components/browser/foundRowText.ts');
+  const named = mk('title', { name: 'videoplayback', pageTitle: 'Orchard: episode 3' });
+  check('a row named after its page does not say the page again when the title has filename punctuation',
+    row.foundRowName(named, true, (n) => n.replace(':', '_')) === 'Orchard_ episode 3.mp4'
+    && !/Orchard|site\.test/.test(row.foundRowMeta(named, { size: null, estimate: false, height: null, pending: false }).text));
   check('mixed case inside a token is not a chapter label',
     found({ ...player, probeName: 'QwErTyzxPzxcVbNma3Dce.27.PQAZXCV', mime: 'video/mp4' }) === 'Orchard episode 3.mp4');
   check('keep descriptive chapter names even with a long uppercase edition label',
@@ -1575,6 +1716,12 @@ async function main() {
     check('leaving the browser cancels a pending torrent read and drops its file', /pendingTorrent\.current\?\.abort\(\)/.test(b) && /ctl\.signal\.aborted/.test(b) && /removeCachedTorrent\(path\)/.test(b));
     const enc = (u8) => new Uint8Array(u8);
     const stream = (chunks) => ({ body: { getReader() { let i = 0; return { read: async () => (i < chunks.length ? { done: false, value: chunks[i++] } : { done: true }), cancel: async () => { i = chunks.length; } }; } } });
+    const traySrc = read('components/browser/FoundTray.tsx');
+    const batchSrc = read('components/browser/BatchSheet.tsx');
+    check('a search says how many files match once typing pauses', /if \(!visible \|\| !searching \|\| !filters\.query \|\| !list\.reader\) return;[\s\S]{0,160}announceForAccessibility\(foundTray\.countOf\(shownCount, totalNow\.current\)\)/.test(traySrc));
+    check('a file the page adds that the search does not match is not spoken', /\[visible, searching, filters\.query, list\.reader, shownCount\]\);/.test(traySrc));
+    check('Done renaming hands focus to the row it was on', (batchSrc.match(/doneRenaming\(item\.id\)/g) ?? []).length === 2 && /returnFocusTo\(/.test(batchSrc) && /pressableRef=\{/.test(batchSrc));
+    check('a moved size thumb is read once', !/styles\.readout\}[^>]*accessibilityLiveRegion/.test(read('components/browser/FoundFilterSheet.tsx')));
     check('a body under the cap is read whole', (await t.readCappedBody(stream([enc([100, 1]), enc([2, 3])]), 8)).length === 4);
     check('a body over the cap is dropped without a length header', (await t.readCappedBody(stream([enc(5), enc(5)]), 8)) === null);
     check('a body that cannot be streamed is refused', (await t.readCappedBody({ body: null }, 8)) === null);
@@ -1605,6 +1752,115 @@ async function main() {
     check('a title that is only the site name stays', d.stripSiteSuffix('YouTube', 'https://www.youtube.com/watch?v=x') === 'YouTube');
     check('a short-link host does not match the site name, so the tail stays', d.stripSiteSuffix('Clip - YouTube', 'https://youtu.be/abc') === 'Clip - YouTube');
     check('a tail that is not the site stays', d.stripSiteSuffix('Show - Season 2', 'https://www.youtube.com/watch?v=x') === 'Show - Season 2');
+    for (const [title, page, want] of [
+      ['Queen - Live', 'https://live.example.com/w', 'Queen - Live'], ['Camp - Media', 'https://media.ccc.de/v/1', 'Camp - Media'],
+      ['Camp - CCC', 'https://media.ccc.de/v/1', 'Camp'], ['News - BBC', 'https://www.bbc.co.uk/x', 'News'], ['Fish & Co - Co', 'https://www.bbc.co.uk/x', 'Fish & Co - Co'],
+      ['Harbour - Films - Films', 'https://films.test/w/1', 'Harbour - Films'], ['Clip - 10', 'https://10.0.0.4/x', 'Clip - 10'],
+    ]) check('only the name of the site itself is cut: ' + title, d.stripSiteSuffix(title, page) === want, d.stripSiteSuffix(title, page));
+  }
+
+  console.log('stream rows');
+  {
+    const { sanitizeFileName } = await import('../modules/maglev-engine/src/downloadLink.ts');
+    const list = (id, url, over = {}) => mk(id, {
+      url, stream: 'hls', ext: 'm3u8', mime: null, name: decodeURIComponent(url.split(/[?#]/)[0].split('/').pop()),
+      pageUrl: 'https://films.test/w/1', pageTitle: 'Harbour at dawn - Films', ...over,
+    });
+    check('the row shows the saved name as it is', /if \(item\.stream\) return item\.name;/.test(read('components/browser/foundRowText.ts')));
+    const rowName = (i) => i.name;
+    const savedName = (i) => sanitizeFileName(d.preferredStreamName({ playerTitle: i.playerTitle, itemPageTitle: i.pageTitle, itemPageUrl: i.pageUrl, itemName: i.name }));
+    const cases = [
+      ['the page title names it', list('m', 'https://cdn.test/v/master.m3u8'), 'Harbour at dawn'],
+      ['a DASH manifest too', list('d', 'https://cdn.test/v/manifest.mpd', { stream: 'dash', ext: 'mpd' }), 'Harbour at dawn'],
+      ['the player title wins', list('p', 'https://cdn.test/v/index.m3u8', { playerTitle: 'Episode 2: The pier' }), 'Episode 2_ The pier'],
+      ['a title that ends in the site name by itself', list('t', 'https://cdn.test/v/master.m3u8', { pageTitle: 'Harbour - Films - Films' }), 'Harbour - Films'],
+      ['the same in the player title', list('u', 'https://cdn.test/v/master.m3u8', { playerTitle: 'Harbour | Films | Films' }), 'Harbour - Films'],
+      ['its own name ends in the site name', list('o', 'https://cdn.test/v/Pier%20-%20Films.m3u8', { pageTitle: '' }), 'Pier - Films'],
+      ['no page title keeps its own name', list('n', 'https://cdn.test/v/lecture-4.m3u8', { pageTitle: '' }), 'lecture-4'],
+      ['an address for a title is not one', list('a', 'https://cdn.test/v/talk.m3u8', { pageTitle: 'https://films.test/w/1' }), 'talk'],
+      ['a character a file cannot carry', list('c', 'https://cdn.test/v/master.m3u8', { pageTitle: 'Who? What: 1/2' }), 'Who_ What_ 1_2'],
+    ];
+    for (const [what, item, want] of cases) {
+      const [row] = visibleFound([item], new Set());
+      check(`a stream row shows the saved name: ${what}`, rowName(row) === want && savedName(item) === want && savedName(row) === want, `${rowName(row)} | ${savedName(item)} | ${savedName(row)}`);
+    }
+    const file = mk('f', { pageUrl: 'https://films.test/w/1', pageTitle: 'Harbour at dawn - Films' });
+    check('a file row is left as it was', visibleFound([file], new Set())[0] === file);
+    // What each file is, in the order a player asks: main playlist, its qualities, its sound. Rows can arrive in any order.
+    const { foldStreams, withAsked } = await import('../components/browser/foundStreams.ts');
+    const perms = (a) => (a.length < 2 ? [a] : a.flatMap((x, i) => perms([...a.slice(0, i), ...a.slice(i + 1)]).map((r) => [x, ...r])));
+    const ids = (rows) => rows.map((i) => i.id).join();
+    const V = 'https://cdn.test/v/';
+    const everyOrder = (what, items, want) => {
+      const bad = perms(items).map((p) => [ids(p), visibleFound(p, new Set()).map((i) => i.id).sort().join()]).filter(([, got]) => got !== want);
+      check(`any order of arrival: ${what}`, bad.length === 0, bad.slice(0, 2).map((b) => b.join(' -> ')).join('; '));
+    };
+    const proven = (id, url, over) => list(id, url, { partOf: 'main', ...over });
+    const parts = [proven('hi', V + 'hi.m3u8', { asked: 12 }), proven('lo', V + 'lo.m3u8', { asked: 13 }), proven('snd', V + 'a/snd.m3u8', { asked: 14 })];
+    everyOrder('a main playlist with no ending stands for what it names', [list('main', V + 'list?id=5', { asked: 11, source: 'stream-sniff' }), ...parts], 'main');
+    everyOrder('even on another server', [list('main', V + 'list?id=5', { asked: 11 }), proven('hi', 'https://video.test/x/hi.m3u8', { asked: 12 })], 'main');
+    everyOrder('one asked for after its sound', [proven('snd', V + 'snd.m3u8', { asked: 5 }), list('main', V + 'film.m3u8', { asked: 9 })], 'main');
+    everyOrder('one called master that only the page names', [list('main', V + 'master.m3u8', { asked: null, source: 'page' }), ...parts.map((i) => ({ ...i, partOf: null }))], 'main');
+    everyOrder('the main playlist asked for again with a new token', [list('main', V + 'main.m3u8?t=1', { asked: 11 }), parts[0], list('main2', V + 'main.m3u8?t=2', { asked: 20 })], 'main,main2');
+    {
+      // A low-latency player asks for the playlist it plays again and again, with new delivery directives each time.
+      const reload = (n) => V + 'lo.m3u8?t=1&_HLS_msn=' + (270 + n) + '&_HLS_part=' + n + (n % 2 ? '&_HLS_skip=YES' : '');
+      const addresses = [V + 'lo.m3u8?t=1', reload(1), reload(2), reload(3), V + 'lo.m3u8?_hls_msn=9&t=1'];
+      check('reloads of a low-latency playlist have one address', addresses.every((u) => f.normalizeMediaUrl(u) === addresses[0]), addresses.map(f.normalizeMediaUrl).join(' '));
+      check('any other query still tells two films apart', f.normalizeMediaUrl(V + 'lo.m3u8?t=2&_HLS_msn=1') === V + 'lo.m3u8?t=2' && f.normalizeMediaUrl(V + 'lo.m3u8?_HLS_other=1') === V + 'lo.m3u8?_HLS_other=1');
+      const live = [1, 2, 3].reduce((rows, n) => f.mergeFound(rows, [proven(f.normalizeMediaUrl(reload(n)), f.normalizeMediaUrl(reload(n)), { partOf: null, asked: 11 + n })]), []);
+      check('reloads of one quality are one row', visibleFound(live, new Set()).length === 1, live.length);
+      check('the row of a low-latency playlist is marked while it plays', f.isItemPlaying(live[0], [reload(9)]));
+      const dropped = (src, name) => [...new RegExp(name + '[^\\n]*?\\(\\[?([^)\\]]+)').exec(src)[1].matchAll(/["']([^"']+)["']/g)].map((m) => m[1]).sort().join();
+      const kotlin = dropped(read('modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/FoundClassifier.kt'), 'val dropParams = setOf');
+      check('the app and Android leave the same parameters out of an address', kotlin.includes('_hls_msn') && kotlin === dropped(read('components/browser/foundFilter.ts'), 'const DROP_RANGE_PARAMS = new Set'), kotlin);
+    }
+    // A row too many is better than a film nobody can reach, so the order of requests hides nothing.
+    everyOrder('a short film asked for before the one called master', [list('main', V + 'master.m3u8', { asked: 9 }), list('ident', V + 'ident.m3u8', { asked: 5 }), { ...parts[0], asked: 12 }], 'ident,main');
+    everyOrder('the same before anything was read', [list('main', V + 'master.m3u8', { asked: 9 }), list('ident', V + 'ident.m3u8', { asked: 5 })], 'main');
+    everyOrder('one asked for before a master in a folder below', [list('main', V + 'f1/master.m3u8', { asked: 9 }), list('ident', V + 'ident.m3u8', { asked: 5 })], 'ident,main');
+    everyOrder('two films of one folder', [list('a', V + 'a.m3u8', { asked: 1 }), list('b', V + 'b.m3u8', { asked: 2 })], 'a,b');
+    everyOrder('a film below a playlist that does not name it', [list('a', V + 'film.m3u8', { asked: 1 }), list('b', V + 'q/hi.m3u8', { asked: 2 })], 'a,b');
+    everyOrder('qualities whose main playlist is not in the list', parts, 'hi,lo,snd');
+    everyOrder('two playlists that name each other', [list('a', V + 'a.m3u8', { partOf: 'b' }), list('b', V + 'b.m3u8', { partOf: 'a' })], 'a,b');
+    everyOrder('a playlist two steps below the main one', [list('main', V + 'x.m3u8'), proven('hi', V + 'hi.m3u8'), list('sub', V + 'sub.m3u8', { partOf: 'hi' })], 'main');
+    everyOrder('a main playlist of another page', [list('main', V + 'list?id=5'), proven('hi', V + 'hi.m3u8', { pageUrl: 'https://films.test/w/2' })], 'hi,main');
+    everyOrder('two playlists the page only names', [list('ep1', V + 'ep1.m3u8', { asked: null }), list('ep2', V + 'ep2.m3u8', { asked: null })], 'ep1,ep2');
+    everyOrder('two films in folders of their own', [list('a', V + 'a/list.m3u8', { asked: 1 }), list('b', V + 'b/list.m3u8', { asked: 2 })], 'a,b');
+    everyOrder('another page with the same folder', [list('a', V + 'list.m3u8', { asked: 1 }), list('b', V + 'hi.m3u8', { asked: 2, pageUrl: 'https://films.test/w/2' })], 'a,b');
+    {
+      const token = (id, asked) => list(id, 'https://cdn.test/uwu/v1.' + id.repeat(8), { asked, source: 'stream-sniff', name: 'Harbour at dawn' });
+      const rows = perms([token('A', 1), token('B', 5), token('C', 9)]).map((p) => ids(visibleFound(p, new Set())));
+      check('a renewed address is one row with the newest address, whatever arrives first', rows.every((r) => r === 'C'), rows.join(' '));
+      const { rowOf } = foldStreams([parts[0], list('main', V + 'list?id=5', { asked: 11 })]);
+      check('a playing quality marks the main row', rowOf.get('hi').id === 'main');
+      const named = f.mergeFound([], [list('main', V + 'film.m3u8', { asked: 11 }), list('hi', V + 'hi.m3u8', { asked: 12 })]);
+      const again = [parts[0]];
+      check('a quality leaves the list once the main playlist has been read', ids(visibleFound(named, new Set())) === 'main,hi' && ids(visibleFound(withAsked(f.mergeFound(named, again), again), new Set())) === 'main');
+      check('a late batch of the page before changes nothing', withAsked(named, again, 'doc2', 'doc1') === named);
+      const clock = (items) => {
+        const runs = Array.from({ length: 15 }, () => { const t = performance.now(); visibleFound(items, new Set()); return performance.now() - t; });
+        // The quickest run: the others tell how busy the computer is.
+        return Math.min(...runs);
+      };
+      const crowd = (n, item) => Array.from({ length: n }, (_, i) => item(i));
+      const shapes = [
+        ['in folders of their own', (i) => list('s' + i, V + i + '/list' + i + '.m3u8', { asked: i })],
+        ['named by their type', (i) => list('s' + i, V + i + '/x' + i, { asked: i, name: 'Film' })],
+        ['all called master', (i) => list('s' + i, V + 'f/'.repeat(i % 40) + i + '/master.m3u8', { asked: i })],
+        ['each part of the one before', (i) => list('s' + i, V + i + '.m3u8', { asked: i, partOf: i ? 's' + (i - 1) : null })],
+        ['in very deep folders', (i) => list('s' + i, V + 'a/'.repeat(900) + i + '.m3u8', { asked: i })],
+      ];
+      for (const [what, item] of shapes) {
+        const ms = clock(crowd(500, item));
+        check('500 playlists ' + what + ' are listed at once', ms < 40, ms.toFixed(1) + ' ms');
+      }
+      const pictures = Array.from({ length: 499 }, (_, i) => mk('p' + i, { kind: 'image', asked: null }));
+      const full = f.mergeFound(f.mergeFound([], [parts[0], ...pictures]), [list('main', V + 'list?id=5', { asked: 11 })], ['p0']);
+      check('at 500 rows a main playlist that arrives last still takes the row', full.length === 500 && ids(visibleFound(full, new Set()).filter((i) => i.stream)) === 'main');
+    }
+    const two = visibleFound([list('x', 'https://a.test/v/master.m3u8'), list('y', 'https://b.test/v/master.m3u8')], new Set());
+    check('two streams of one page stay two rows, told apart by their server', two.length === 2 && f.streamHostLabel(two[0]) !== f.streamHostLabel(two[1]));
   }
 
   if (failed) {

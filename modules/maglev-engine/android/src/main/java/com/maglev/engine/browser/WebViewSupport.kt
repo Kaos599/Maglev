@@ -398,7 +398,8 @@ object WebViewSupport {
     /**
      * True on a phone where loading the browser's filter engine at every start costs too much memory: Android calls it
      * a low-RAM device, or it has under 2.25 GB: a 2 GB phone. Phones sold as 3 GB report about 2.7 to 2.9 GB and load
-     * it at start. There the engine loads when the browser first opens.
+     * it at start. There the engine loads when the browser first opens, and video streams hold less in memory
+     * (`nativeSetLowMemory`).
      */
     fun lowMemory(c: Context): Boolean = try {
         val am = c.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager

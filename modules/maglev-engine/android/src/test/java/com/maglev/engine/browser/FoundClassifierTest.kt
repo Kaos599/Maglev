@@ -165,6 +165,14 @@ class FoundClassifierTest {
         assertEquals("https://e.com/a.mp4", FoundClassifier.normalize("https://e.com/a.mp4?Range=0-1&BYTES=2"))
     }
 
+    /** A low-latency player asks for its playlist again with new ones each time. It stays one playlist. */
+    @Test fun normalizeDropsHlsDeliveryDirectives() {
+        assertEquals("https://e.com/lo.m3u8", FoundClassifier.normalize("https://e.com/lo.m3u8?_HLS_msn=273&_HLS_part=2"))
+        assertEquals("https://e.com/lo.m3u8?t=1", FoundClassifier.normalize("https://e.com/lo.m3u8?t=1&_HLS_msn=274&_hls_skip=YES"))
+        assertEquals("https://e.com/lo.m3u8?_HLS_other=1", FoundClassifier.normalize("https://e.com/lo.m3u8?_HLS_other=1"))
+        assertEquals("https://e.com/live?_HLS_msn=1", FoundClassifier.navigationAddress("https://e.com/live?_HLS_msn=1"))
+    }
+
     @Test fun normalizeKeepsOtherQueryParametersInOrder() =
         assertEquals("https://e.com/a.mp4?b=2&a=1", FoundClassifier.normalize("https://e.com/a.mp4?b=2&a=1"))
 
@@ -311,7 +319,7 @@ class FoundClassifierTest {
             assertEquals(request.userAgents, row.userAgents)
             assertEquals(request.userAgent, row.userAgent)
             assertEquals(idle.playerTitle, row.playerTitle)
-            tracker.clear(forRescan = true)
+            tracker.rescan()
             assertEquals(row, tracker.drain().single())
         }
     }
@@ -481,7 +489,7 @@ class FoundClassifierTest {
         tracker.add(stream)
         assertEquals(2, tracker.drain().size)
         repeat(2) {
-            assertTrue(tracker.clear(forRescan = true))
+            assertTrue(tracker.rescan())
             tracker.add(direct)
             val rows = tracker.drain()
             assertEquals(setOf(direct.url, master), rows.map { it.url }.toSet())
@@ -490,38 +498,257 @@ class FoundClassifierTest {
             assertEquals(listOf("page UA", "player UA", "setting UA"), replay.userAgents)
             assertEquals(2, rows.size)
         }
-        tracker.clear(forRescan = true)
+        tracker.rescan()
         tracker.clear()
-        assertFalse(tracker.clear(forRescan = true))
+        assertFalse(tracker.rescan())
         assertTrue(tracker.drain().isEmpty())
     }
 
-    @Test fun rescanKeepsOnlyResidentNetworkPlaylistsEvenIfTheFrameReportedFirst() {
+    private fun playlist(name: String, asked: Long?, source: String = "network") = FoundClassifier.item(
+        "https://cdn.test/v/$name", Classified("video", "m3u8", "hls", false), source, "https://e.com/", "P", asked = asked,
+    )!!
+
+    @Test fun aLateRecognisedPlaylistCarriesThePlaceOfItsFirstRequest() {
+        val requests = RecentRequestHeaders()
+        requests.put("https://cdn.test/v/list?id=5", null, "UA", asked = 7)
+        requests.put("https://cdn.test/v/list?id=5", null, "UA", asked = 30)
+        assertEquals(7L, requests.get("https://cdn.test/v/list?id=5")!!.asked)
+        val t = FoundTracker(askedAt = { requests.get(it)?.asked })
+        t.add(playlist("hi.m3u8", 8))
+        t.add(playlist("list?id=5", null, "page"))
+        val sent = t.drain()
+        assertEquals(listOf(8L, 7L), sent.map { x -> x.asked })
+        assertEquals(7.0, sent.last().toMap()["asked"])
+        assertNull(it(1).toMap()["asked"])
+    }
+
+    @Test fun aNamedPlaylistIsSentAgainWhenItsRequestIsSeen() {
+        val t = FoundTracker()
+        t.add(playlist("film.m3u8", null, "page"))
+        assertNull(t.drain().single().asked)
+        assertTrue(t.add(playlist("film.m3u8", 4)))
+        assertEquals(4L, t.drain().single().asked)
+        assertFalse("asking again is no news", t.add(playlist("film.m3u8", 9)))
+        assertFalse(t.add(playlist("film.m3u8", null, "page")))
+        t.rescan()
+        assertEquals("Scan again keeps the place", 4L, t.drain().single().asked)
+    }
+
+    @Test fun aFullPageLetsFilesGoBeforeItsPlaylists() {
+        val t = FoundTracker(cap = 3)
+        t.add(playlist("main.m3u8", 1))
+        t.add(it(1))
+        t.drain()
+        for (i in 2..5) t.add(it(i))
+        assertEquals(listOf("v4.mp4", "v5.mp4"), t.drain().map { x -> x.name })
+        assertEquals("only a row the app holds is withdrawn", listOf(it(1).id), t.drainRemoved())
+        assertEquals(listOf("main.m3u8", "v4.mp4", "v5.mp4"), t.snapshot().map { x -> x.name })
+    }
+
+    private fun request(url: String, asked: Long, kind: String = "video", source: String = "network") = FoundClassifier.item(
+        url, Classified(kind, FoundClassifier.extensionOf(url), null, false), source, "https://e.com/", "P", asked = asked,
+    )!!
+
+    private fun listed(hits: List<FoundItem>, flushEach: Boolean): Set<String> =
+        shown(hits, flushEach).map { x -> x.name }.toSet()
+
+    private fun shown(hits: List<FoundItem>, flushEach: Boolean): List<FoundItem> {
+        val t = FoundTracker()
+        val rows = linkedSetOf<String>()
+        val flush = {
+            val added = t.drain()
+            rows.removeAll(t.drainRemoved().toSet())
+            rows.addAll(added.map { x -> x.id })
+        }
+        for (hit in hits) { t.add(hit); if (flushEach) flush() }
+        flush()
+        return hits.filter { x -> x.id in rows }
+    }
+
+    private fun <A> orders(all: List<A>): List<List<A>> =
+        if (all.size < 2) listOf(all) else all.flatMap { x -> orders(all - x).map { rest -> listOf(x) + rest } }
+
+    @Test fun piecesFoldIntoTheirStreamInAnyOrderOfArrival() {
+        val v = "https://cdn.test/v"
+        val hits = listOf(
+            playlist("list", 1, "stream-sniff"), request("$v/hi-init.mp4", 2), request("$v/hi0.mp4", 3),
+            request("$v/hi1.mp4", 4), request("$v/a/seg-3-a1.aac", 5, "audio"),
+        )
+        for (order in orders(hits)) for (each in listOf(true, false)) {
+            assertEquals(order.map { x -> x.name }.toString(), setOf("list"), listed(order, each))
+        }
+    }
+
+    @Test fun aRealFileBesideAStreamIsStillOffered() {
+        val v = "https://cdn.test/v"
+        val stream = playlist("master.m3u8", 5)
+        val cases = listOf(
+            "a plain name" to request("$v/making-of.mp4", 9),
+            "one number" to request("$v/harbour-2024.mp4", 9),
+            "asked for before the stream" to request("$v/seg1.mp4", 2),
+            "another folder" to request("https://cdn.test/w/seg1.mp4", 9),
+            "another server" to request("https://files.test/v/seg1.mp4", 9),
+            "a segment the page links to" to request("$v/seg1.mp4", 9, source = "page"),
+            "another page" to request("$v/seg1.mp4", 9).copy(pageUrl = "https://e.com/2"),
+        )
+        for ((what, file) in cases) for (order in orders(listOf(stream, file))) {
+            assertEquals(what, setOf(stream.name, file.name), listed(order, true))
+        }
+        val qualities = listOf(request("$v/720.mp4", 9), request("$v/1080.mp4", 10))
+        assertEquals("two qualities don't count on", setOf("master.m3u8", "720.mp4", "1080.mp4"), listed(listOf(stream) + qualities, true))
+        val root = playlist("x", 1).copy(id = "root", url = "https://cdn.test/live.m3u8", name = "live.m3u8")
+        assertEquals("a playlist at the top claims only the top", setOf("live.m3u8", "seg1.mp4"), listed(listOf(root, request("$v/seg1.mp4", 9)), true))
+    }
+
+    @Test fun aStandaloneTransportStreamOrFragmentIsOfferedWhenNoPlaylistClaimsIt() {
+        val ts = "https://files.test/tv/match-7.ts"
+        assertNotNull(net(ts))
+        assertEquals(setOf("match-7.ts"), listed(listOf(request(ts, 3)), true))
+        assertEquals("asked for before a playlist elsewhere", setOf("match-7.ts", "master.m3u8"), listed(listOf(request(ts, 3), playlist("master.m3u8", 5)), true))
+        assertNotNull("a plain name is no segment", net("https://files.test/tv/match.ts", hls = true))
+        assertEquals(setOf("clip.m4s"), listed(listOf(request("https://files.test/tv/clip.m4s", 3)), true))
+        assertEquals(setOf("master.m3u8", "clip.m4s"), listed(listOf(playlist("master.m3u8", 1), request("https://cdn.test/v/clip.m4s", 3)), true))
+        val folders = (1..4).map { n -> request("https://r1.test/sq/$n/file/seg.ts", 5L + n) }
+        for (each in listOf(true, false)) {
+            assertEquals("one name in folders that count on", setOf("master.m3u8"), listed(listOf(playlist("master.m3u8", 5)) + folders, each))
+        }
+        val apart = listOf(request("https://r1.test/2021/match.ts", 6), request("https://r1.test/2024/match.ts", 7))
+        assertEquals("folders that don't count on", setOf("master.m3u8") + apart.map { x -> x.name }, listed(listOf(playlist("master.m3u8", 5)) + apart, true))
+        val films = listOf(request("https://cdn.test/v/1/film.mp4", 6), request("https://cdn.test/v/2/film.mp4", 7))
+        assertEquals("only .ts goes by its folder", 3, shown(listOf(playlist("master.m3u8", 5)) + films, true).size)
+        val pieces = listOf(request("https://s1.test/x/12.ts", 6), request("https://s1.test/x/13.ts", 7))
+        assertEquals("segments from another server", setOf("master.m3u8"), listed(pieces + playlist("master.m3u8", 5), true))
+    }
+
+    @Test fun aPieceReturnsWhenItsStreamGoesOrItProvesToBeAFile() {
+        val t = FoundTracker()
+        val piece = request("https://cdn.test/v/seg1.mp4", 9)
+        t.add(playlist("film.m3u8", null, "page"), "frame", 1)
+        t.add(piece)
+        assertEquals(listOf("film.m3u8"), t.drain().map { x -> x.name })
+        assertTrue(t.reconcile("frame", emptySet()))
+        assertEquals(listOf("seg1.mp4"), t.drain().map { x -> x.name })
+        t.drainRemoved()
+        t.add(playlist("film.m3u8", 4))
+        t.drain()
+        assertEquals(listOf(piece.id), t.drainRemoved())
+        assertTrue("a media element plays it by itself", t.loadedAlone(piece.url))
+        assertEquals(listOf("seg1.mp4"), t.drain().map { x -> x.name })
+        assertFalse(t.loadedAlone(piece.url))
+        assertFalse("an address the page made up", t.loadedAlone("https://cdn.test/v/none.mp4"))
+    }
+
+    @Test fun aPlaylistCarriesTheMainOneThatNamesIt() {
+        val v = "https://cdn.test/v"
+        val main = playlist("list?id=5", 1)
+        val high = playlist("hi.m3u8?t=1", 2)
+        val t = FoundTracker()
+        t.add(high)
+        t.add(main)
+        assertEquals(listOf(null, null), t.drain().map { x -> x.partOf })
+        assertTrue(t.names(main.url, listOf(high.url, main.url, "$v/low.m3u8", "not an address")))
+        assertEquals("only the row that changed goes out again", listOf(high.id to main.id), t.drain().map { x -> x.id to x.partOf })
+        assertFalse("nothing new", t.names(main.url, listOf(high.url)))
+        assertFalse("the first to name it stands", t.names("$v/other.m3u8", listOf(high.url)))
+        t.add(playlist("low.m3u8", 3))
+        t.add(playlist("hi.m3u8?t=2", 4))
+        assertEquals("one path can serve many films", listOf(main.id, null), t.drain().map { x -> x.partOf })
+        t.rescan()
+        t.add(high)
+        assertEquals(main.id, t.drain().first { x -> x.id == high.id }.partOf)
+        assertEquals(main.id, high.copy(partOf = main.id).toMap()["partOf"])
+        t.clear()
+        t.add(high)
+        assertEquals(null, t.drain().single().partOf)
+    }
+
+    @Test fun aLowLatencyPlaylistAskedForAgainAddsNoRow() {
+        val main = playlist("main.m3u8", 1)
+        val t = FoundTracker()
+        t.add(main)
+        for (n in 1..3) t.add(playlist("low.m3u8?_HLS_msn=${270 + n}&_HLS_part=$n", 1L + n))
+        val rows = t.drain()
+        assertEquals(listOf("https://cdn.test/v/main.m3u8", "https://cdn.test/v/low.m3u8"), rows.map { x -> x.url })
+        assertTrue(t.names(main.url, listOf("https://cdn.test/v/low.m3u8")))
+        assertFalse("the next reload is known too", t.add(playlist("low.m3u8?_HLS_msn=274", 9)))
+        assertEquals(listOf(main.id), t.drain().map { x -> x.partOf })
+    }
+
+    @Test fun namesReadFromAPlaylistAreChecked() {
+        val url = "https://cdn.test/v/list?id=5"
+        fun parsed(list: String, n: String = "one", u: String = url) = StreamSniff.parse("""{"t":"l","n":"$n","u":"$u","l":$list}""", "one")
+        assertEquals(setOf("https://cdn.test/v/hi.m3u8"), parsed("""["https://cdn.test/v/hi.m3u8","blob:x"]""")?.names)
+        assertEquals(url, parsed("[]")?.url)
+        assertEquals(null, parsed("""["https://cdn.test/v/hi.m3u8"]""", n = "two"))
+        assertEquals(null, parsed("""["https://cdn.test/v/hi.m3u8"]""", u = "file:///x"))
+        assertEquals(null, parsed("[1]"))
+        assertEquals(null, parsed("\"x\""))
+        assertEquals(null, parsed((0..StreamSniff.MAX_NAMES).joinToString(",", "[", "]") { x -> "\"https://cdn.test/$x.m3u8\"" }))
+    }
+
+    @Test fun tracksAnElementPlaysBesideAStreamStayWhenTheyCountOn() {
+        assertTrue(FoundClassifier.asksForAll("bytes=0-"))
+        for (part in listOf(null, "", "bytes=0-99", "bytes=100-", "bytes=-500")) assertFalse("$part", FoundClassifier.asksForAll(part))
+        val tracks = (1..3).map { n -> request("https://cdn.test/v/track-$n.mp3", 1L + n, "audio") }
+        val t = FoundTracker()
+        t.add(playlist("master.m3u8", 1))
+        for (track in tracks) t.add(track)
+        assertEquals("nothing says they are files", listOf("master.m3u8"), t.drain().map { x -> x.name })
+        for (track in tracks) assertTrue(t.loadedAlone(track.url))
+        assertEquals(tracks.map { x -> x.name }.toSet(), t.drain().map { x -> x.name }.toSet())
+    }
+
+    @Test fun aLongFilmNeverPushesItsOwnPlaylistOut() {
+        val t = FoundTracker(cap = 10)
+        val sent = linkedSetOf<String>()
+        t.add(playlist("master.m3u8", 1))
+        t.add(request("https://cdn.test/w/film.mp4", 2))
+        for (i in 1..200) {
+            t.add(request("https://cdn.test/v/hi$i.mp4", 2L + i))
+            if (i % 3 == 0) { sent.addAll(t.drain().map { x -> x.name }); sent.removeAll(t.drainRemoved().toSet()) }
+        }
+        t.drain()
+        assertEquals(setOf("master.m3u8", "film.mp4"), sent)
+        t.clear()
+        t.add(request("https://cdn.test/v/hi201.mp4", 300))
+        assertEquals("the next page starts clean", listOf("hi201.mp4"), t.drain().map { x -> x.name })
+    }
+
+    @Test fun rescanForgetsNothingAndAFrameStillWithdrawsItsRow() {
         val tracker = FoundTracker(cap = 2)
         val url = "https://cdn.example/master.mpd"
         val frame = PageScan.toItem(ScanEntry(url, "video", 0, 0), "https://site.test/", "", "https://player.test/")!!
         tracker.add(frame, "player", 1)
-        assertFalse(tracker.clear(forRescan = true))
-        assertTrue(tracker.drain().isEmpty())
-        tracker.add(frame, "player", 1)
-        tracker.add(frame.copy(source = "network", referer = "https://player.test/page"))
         tracker.add(it(1))
-        assertTrue(tracker.clear(forRescan = true))
-        val replay = tracker.drain().single()
-        assertEquals("dash", replay.stream)
-        assertEquals("https://player.test/page", replay.referer)
-        tracker.add(it(2))
-        tracker.add(it(3))
-        tracker.add(frame, "new", 1)
-        assertFalse(tracker.clear(forRescan = true))
-        assertTrue(tracker.drain().isEmpty())
+        assertEquals(2, tracker.drain().size)
+        assertTrue(tracker.rescan())
+        assertEquals(setOf(frame.id, it(1).id), tracker.drain().map { row -> row.id }.toSet())
+        assertTrue(tracker.drainRemoved().isEmpty())
+        // The frame that declared it goes away after the scan.
+        assertTrue(tracker.reconcile("player", emptySet()))
+        assertEquals(listOf(frame.id), tracker.drainRemoved())
+    }
+
+    @Test fun rescanOfAFullPageChangesNothing() {
+        val tracker = FoundTracker(cap = 2)
+        val page = (1..3).map { n -> it(n).copy(source = "page") }
+        page.forEach { row -> tracker.add(row) }
+        tracker.drain()
+        tracker.drainRemoved()
+        val before = tracker.snapshot().map { row -> row.id }
+        tracker.rescan()
+        page.forEach { row -> tracker.add(row) }
+        assertEquals(before.toSet(), tracker.drain().map { row -> row.id }.toSet())
+        assertTrue("no listed file makes room for one that was pushed out before", tracker.drainRemoved().isEmpty())
+        // A file nobody has seen yet still gets in.
+        assertTrue(tracker.add(it(4).copy(source = "page")))
     }
 
     @Test fun navigationForgetsThePreviousPageUserAgents() {
         val tracker = FoundTracker()
         tracker.setPageUserAgents("old DOM", "old setting")
         tracker.add(it(1))
-        tracker.clear(forRescan = true)
+        tracker.rescan()
         tracker.add(it(1))
         assertEquals(listOf("old DOM", "old setting"), tracker.drain().single().userAgents)
         tracker.clear()

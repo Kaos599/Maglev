@@ -1,241 +1,52 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { FlatList, Image, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
-import Animated, { Easing, cancelAnimation, useAnimatedStyle, useSharedValue, withRepeat, withSequence, withTiming } from 'react-native-reanimated';
+import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { AccessibilityInfo, Keyboard, ScrollView, StyleSheet, Text, View, findNodeHandle, useWindowDimensions } from 'react-native';
+import { cancelAnimation, useSharedValue, withDelay, withTiming } from 'react-native-reanimated';
 import * as Clipboard from 'expo-clipboard';
-import { sanitizeFileName, type FoundItem } from 'maglev-engine';
+import type { FoundItem } from 'maglev-engine';
 import { useTheme } from '../../context/ThemeContext';
-import { useEngineActions, useEngineTelemetry } from '../../context/EngineContext';
-import { ThemeColors, alpha, motion, radius, spacing, type, touch } from '../../constants/theme';
+import { ThemeColors, spacing, type, touch } from '../../constants/theme';
 import { haptic } from '../../constants/haptics';
-import { banners, empty, foundTray, notices } from '../../constants/copy';
-import { useBrowserPrefs } from '../../utils/prefs/browser';
-import { PixelIcon, PixelIconName } from '../PixelIcon';
-import { Button, Chip, EmptyBlock, PressableScale, Sheet } from '../ui';
-import { useMotion } from '../ui/useMotion';
-import { useFoundSize, useKnownFiles } from './useFoundSize';
-import { isMeaninglessFileName, preferredFoundFileName, stripSiteSuffix, usablePageTitle, usablePlayerTitle } from './defaultName';
-import { BATCH_CAP, allSelected, canSelect, selectAllIds, toggleSelected } from './foundBatch';
-import { FILTER_LABEL, chosenFilter, countByKind, defaultFilter, effectiveFilter, foundDetail, foundSizeLabel, isInstaller, pageKeyOf, sortFound, sourceLabel, splitSmall, streamHostLabel, visibleFilters, type FoundFilter } from './foundFilter';
-import { matchTransfers } from './foundTransfers';
-import { NONE_PLAYING, movingIds } from './nowPlaying';
-import { connectionTest } from '../../constants/copy';
+import { empty, foundTray, queueCopy } from '../../constants/copy';
+import { motion } from '../../constants/theme';
+import { batchUndoWindowMs } from '../../utils/undoWindow';
+import { updateBrowserPrefs, useBrowserPrefs } from '../../utils/prefs/browser';
+import { getFilesView, subscribeFilesView, updateFilesView } from '../../utils/browser/tabData';
 import { debugActionsOn } from '../../utils/debug/uiTrace';
+import { Button, ButtonPair, EmptyBlock, IconButton, PressableScale, Sheet, TextField } from '../ui';
+import { LoadingDots } from '../ui/Button';
+import { useMotion } from '../ui/useMotion';
 import { ConnectionTestPanel } from './ConnectionTestPanel';
+import { FoundChips, FoundLine, type FoundLineProps } from './FoundChips';
+import { FoundFilterSheet } from './FoundFilterSheet';
+import { FoundRows, TransferMatches } from './FoundRows';
+import { allSelected, canSelect, toggleSelected } from './foundBatch';
+import { queueFits, reasonsRoom, tooTight } from './foundRoom';
+import { MAX_FOUND } from './foundFilter';
+import { NO_FILTERS, availableFormats, clearHiding, filterCount, isFiltered, keptFormats, leftOut, noMatchText, orderText, passes, selectMore, selectedText, type FileFilters, type FileType } from './foundList';
+import { NONE_PLAYING } from './nowPlaying';
+import { useFoundList } from './useFoundList';
+import type { TrayNote } from './useTrayNotes';
 
-const KIND_ICON: Record<FoundItem['kind'], PixelIconName> = {
-  video: 'file-video',
-  audio: 'file-audio',
-  image: 'file-image',
-  document: 'file-doc',
-  other: 'file',
-};
+/** "Looking for files" gives way to the empty list after this long. */
+const LOOKING_MS = 3000;
+/** Scan again has its answer this long after the last new file came in. */
+const FOUND_QUIET_MS = 700;
+/** A screen reader hears how many files a search matches this long after the last letter. */
+const SEARCH_SAID_MS = 700;
+/** How long "Copied" stands in for "Copy links". */
+const COPIED_MS = 2000;
+/** The tint on new rows after Show: how long it holds before it fades, and how long it stays with reduced motion. */
+const TINT_HOLD_MS = 1500;
+const TINT_STILL_MS = 3000;
+/** The hint's line at the default text size. It keeps this height when longer words are drawn smaller, so the rows stay where they are. */
+const HINT_LINE_DP = 17;
 
-function iconFor(item: FoundItem): PixelIconName {
-  if (item.stream) return 'stream';
-  if (isInstaller(item)) return 'file-app';
-  return KIND_ICON[item.kind];
-}
-
-function PlayingBars({ color }: { color: string }) {
-  const m = useMotion();
-  const b1 = useSharedValue(0.45);
-  const b2 = useSharedValue(0.9);
-  const b3 = useSharedValue(0.6);
-
-  useEffect(() => {
-    if (m.disabled) {
-      cancelAnimation(b1);
-      cancelAnimation(b2);
-      cancelAnimation(b3);
-      return;
-    }
-    const ease = Easing.inOut(Easing.ease);
-    b1.value = withRepeat(
-      withSequence(withTiming(1, { duration: motion.loop.step, easing: ease }), withTiming(0.35, { duration: motion.loop.step, easing: ease })),
-      -1,
-      true,
-    );
-    b2.value = withRepeat(
-      withSequence(withTiming(0.35, { duration: motion.loop.bob, easing: ease }), withTiming(1, { duration: motion.loop.bob, easing: ease })),
-      -1,
-      true,
-    );
-    b3.value = withRepeat(
-      withSequence(withTiming(0.95, { duration: motion.loop.debridFlow, easing: ease }), withTiming(0.3, { duration: motion.loop.debridFlow, easing: ease })),
-      -1,
-      true,
-    );
-    return () => {
-      cancelAnimation(b1);
-      cancelAnimation(b2);
-      cancelAnimation(b3);
-    };
-  }, [m.disabled, b1, b2, b3]);
-
-  const s1 = useAnimatedStyle(() => ({ transform: [{ scaleY: b1.value }] }));
-  const s2 = useAnimatedStyle(() => ({ transform: [{ scaleY: b2.value }] }));
-  const s3 = useAnimatedStyle(() => ({ transform: [{ scaleY: b3.value }] }));
-
-  if (m.disabled) {
-    return <PixelIcon name="play" size={20} color={color} />;
-  }
-  return (
-    <View
-      accessibilityElementsHidden
-      importantForAccessibility="no-hide-descendants"
-      style={barStyles.wrap}
-    >
-      <Animated.View style={[barStyles.bar, { backgroundColor: color }, s1]} />
-      <Animated.View style={[barStyles.bar, { backgroundColor: color }, s2]} />
-      <Animated.View style={[barStyles.bar, { backgroundColor: color }, s3]} />
-    </View>
-  );
-}
-
-const barStyles = StyleSheet.create({
-  wrap: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 2, height: 18 },
-  bar: { width: 3, height: 16, borderRadius: 1 },
-});
-
-function Row({
-  item,
-  userAgent,
-  onPress,
-  onLongPress,
-  onRemove,
-  onTest,
-  inTransfers = false,
-  device,
-  playing = false,
-  moving = false,
-  selecting = false,
-  checked = false,
-  small = false,
-}: {
-  /** A small file kept on the list only because it was listed when the tray opened (or because the user showed small files). */
-  small?: boolean;
-  /** True while this file or stream is actively playing on the page. */
-  playing?: boolean;
-  /** True while a playing row is on screen, so its bars may move. */
-  moving?: boolean;
-  /** Selection mode: the row shows a box instead of Remove, and a tap ticks it. */
-  selecting?: boolean;
-  checked?: boolean;
-  item: FoundItem;
-  /** The file is already a download in Transfers: the row says so and a tap opens it. */
-  inTransfers?: boolean;
-  /** The device on the network this file is on, when a batch could not add it for that reason. */
-  device?: string;
-  userAgent: string;
-  onPress: () => void;
-  onLongPress: () => void;
-  onRemove: () => void;
-  /** Pull request builds only: "Test this download's connection" for this file. */
-  onTest?: () => void;
-}) {
-  const { colors } = useTheme();
-  const styles = useMemo(() => makeStyles(colors), [colors]);
-  const { probeStream } = useEngineActions();
-  const [thumbFailed, setThumbFailed] = useState(false);
-  const installer = isInstaller(item);
-  // While ticking, a stream can't be ticked (it is saved from its own sheet): it is dimmed and takes no tap.
-  const unavailable = selecting && !canSelect(item);
-  const probed = useFoundSize(item, userAgent, probeStream);
-  const detail = foundDetail({ ...item, height: item.height ?? probed.height });
-  const sizeText = foundSizeLabel(probed);
-  // A page's title ends with its site ("Me at the zoo - YouTube"); the row's line already names the site, so the name drops it once.
-  // A file with no real name of its own (`videoplayback`) shows the page-title name the download sheet and Transfers give it.
-  const [{ nameFilesAfterPage }] = useBrowserPrefs();
-  const titled = !item.stream && nameFilesAfterPage
-    ? preferredFoundFileName({ pageTitle: item.pageTitle, itemName: item.name, pageUrl: item.pageUrl, mime: item.mime, video: item.kind === 'video', titleFirst: true })
-    : '';
-  // Until the sheet's probe tells the file's type there may be no extension to add, so the row shows the page title alone.
-  const titleOnly =
-    !item.stream && nameFilesAfterPage && (!titled || titled === item.name) && isMeaninglessFileName(item.name, item.kind === 'video')
-      ? stripSiteSuffix(usablePageTitle(item.pageTitle, item.pageUrl), item.pageUrl)
-      : '';
-  // Cleaned the way the download is saved, so the row shows the name the file will get.
-  const shownName = item.stream
-    ? stripSiteSuffix(usablePlayerTitle(item.playerTitle) || item.name, item.pageUrl)
-    : titled && titled !== item.name
-      ? sanitizeFileName(titled)
-      : titleOnly
-        ? sanitizeFileName(titleOnly)
-        : item.name;
-  const meta = [sizeText, detail, streamHostLabel({ ...item, height: item.height ?? probed.height }), sourceLabel(item, shownName)].filter(Boolean).join(' · ');
-  return (
-    <View style={styles.rowWrap}>
-      <PressableScale
-        onPress={onPress}
-        onLongPress={onLongPress}
-        disabled={unavailable}
-        accessibilityRole="button"
-        accessibilityLabel={`${shownName}, ${meta}${small ? `, ${foundTray.smallTag}` : ''}${inTransfers ? `, ${foundTray.inTransfers}` : ''}${playing ? `, ${foundTray.playing}` : ''}${device ? `, ${foundTray.needsOk(device)}` : ''}`}
-        accessibilityHint={selecting ? undefined : 'Long-press to select several files'}
-        accessibilityState={selecting ? (unavailable ? { disabled: true } : { checked }) : undefined}
-        style={[styles.row, unavailable && styles.rowUnavailable]}
-        containerStyle={styles.rowMain}
-      >
-        <View style={[styles.thumb, selecting && checked && styles.thumbChecked, playing && !selecting && styles.thumbPlaying]}>
-          {selecting && !unavailable ? (
-            <PixelIcon name={checked ? 'check' : 'checkbox-empty'} size={20} color={checked ? colors.accentText : colors.textMuted} />
-          ) : playing ? (
-            moving ? <PlayingBars color={colors.accentText} /> : <PixelIcon name="play" size={20} color={colors.accentText} />
-          ) : item.kind === 'image' && !thumbFailed ? (
-            <Image source={{ uri: item.url }} style={styles.thumbImage} resizeMode="cover" onError={() => setThumbFailed(true)} />
-          ) : (
-            <PixelIcon name={iconFor(item)} size={20} color={installer ? colors.warning : colors.textMuted} />
-          )}
-        </View>
-        <View style={styles.main}>
-          <Text style={styles.name} numberOfLines={1}>
-            {shownName}
-          </Text>
-          <Text style={styles.meta} numberOfLines={1}>
-            {meta}
-          </Text>
-          {inTransfers ? <Text style={styles.tag}>{foundTray.inTransfers}</Text> : null}
-          {device ? <Text style={styles.tag}>{foundTray.needsOk(device)}</Text> : null}
-          {small ? <Text style={styles.tag}>{foundTray.smallTag}</Text> : null}
-          {installer ? (
-            <Text style={styles.warning}>
-              {banners.browser.installer.title}. {banners.browser.installer.body}
-            </Text>
-          ) : null}
-        </View>
-      </PressableScale>
-      {selecting || !onTest ? null : (
-        <PressableScale
-          onPress={onTest}
-          haptic="select"
-          feedback="sink"
-          hitSlop={8}
-          accessibilityRole="button"
-          accessibilityLabel={connectionTest.action(shownName)}
-          style={styles.remove}
-        >
-          <PixelIcon name="network" size={20} color={colors.textMuted} />
-        </PressableScale>
-      )}
-      {selecting ? null : (
-        <PressableScale
-          onPress={onRemove}
-          haptic="select"
-          feedback="sink"
-          hitSlop={8}
-          accessibilityRole="button"
-          accessibilityLabel={foundTray.remove(shownName)}
-          style={styles.remove}
-        >
-          <PixelIcon name="close" size={20} color={colors.textMuted} />
-        </PressableScale>
-      )}
-    </View>
-  );
-}
+const NO_TRANSFERS: ReadonlyMap<string, string> = new Map();
 
 export interface FoundTrayProps {
   visible: boolean;
+  /** The tab whose list this is: filters, search and ticks are kept with it (utils/browser/tabData.ts). */
+  tab: string;
   items: readonly FoundItem[];
   /** Links a batch could not add because their device is not allowed yet, with the device's name. */
   refused?: Readonly<Record<string, string>>;
@@ -246,16 +57,25 @@ export interface FoundTrayProps {
   onPickStream: (item: FoundItem) => void;
   /** Removes one file from the list. */
   onRemove: (item: FoundItem) => void;
+  /** Removes the ticked files. */
+  onRemoveMany: (items: readonly FoundItem[]) => void;
   /** Empties the list. */
   onClear: () => void;
-  /** Forgets the list and scans the page again. */
+  /** Scans the page again. Nothing listed goes away. */
   onScanAgain: () => void;
   /** The picked rows go to the batch sheet. */
   onDownloadSelected: (items: FoundItem[]) => void;
+  /** The picked rows go straight to the queue, or to the batch sheet when something needs the person first. */
+  onQueueSelected: (items: FoundItem[], nameOf: (item: FoundItem) => string) => void;
+  /** A message of the browser screen, for the line under the chips. `onNoteEnd` takes it away. */
+  note?: TrayNote | null;
+  onNoteEnd: (note: TrayNote) => void;
+  /** The note is on screen. One that never was is told when the list closes. */
+  onNoteSeen?: (note: TrayNote) => void;
   /** A row tagged "In Transfers" was tapped. */
   onOpenTransfer?: (downloadId: string) => void;
-  /** Set for 5 seconds after Remove or Clear. Shows a one-line Undo row. */
-  undo?: { message: string } | null;
+  /** Set for a few seconds after Remove or Clear all: the line under the chips offers Undo. */
+  undo?: { message: string; ids?: readonly string[] } | null;
   onUndo?: () => void;
   /** The user agent the page used. Sent with size requests, like a download. */
   userAgent?: string;
@@ -263,356 +83,547 @@ export interface FoundTrayProps {
   playingIds?: ReadonlySet<string>;
 }
 
-interface FoundListProps {
-  items: readonly FoundItem[];
-  shown: readonly FoundItem[];
-  refused?: Readonly<Record<string, string>>;
-  playingIds: ReadonlySet<string>;
-  picked: ReadonlySet<string> | null;
-  setPicked: React.Dispatch<React.SetStateAction<ReadonlySet<string> | null>>;
-  selecting: boolean;
-  userAgent: string;
-  /** Ids of small files that are still listed: they are marked, and leave at the next open or "Hide small". */
-  smallIds: ReadonlySet<string>;
-  maxHeight: number;
-  onOpenTransfer?: (downloadId: string) => void;
-  onPickStream: (item: FoundItem) => void;
-  onPick: (item: FoundItem) => void;
-  onRemove: (item: FoundItem) => void;
-  onTest?: (item: FoundItem) => void;
-}
-
-/** The rows. Mounted only while the tray is open, so a closed tray reads no downloads. */
-function FoundList({
-  items,
-  shown,
-  refused,
-  playingIds,
-  picked,
-  setPicked,
-  selecting,
-  userAgent,
-  smallIds,
-  maxHeight,
-  onOpenTransfer,
-  onPickStream,
-  onPick,
-  onRemove,
-  onTest,
-}: FoundListProps) {
-  const { downloads } = useEngineTelemetry();
-  const transfers = useMemo(() => matchTransfers(items, downloads), [items, downloads]);
-  // Rows are drawn a few screens ahead. Only the ones that can be seen may animate.
-  const [moving, setMoving] = useState(NONE_PLAYING);
-  const onScreen = useRef(NONE_PLAYING);
-  const latest = useRef(playingIds);
-  const sync = useCallback(() => setMoving((last) => movingIds(latest.current, onScreen.current, last)), []);
+function useKeyboardUp(): boolean {
+  const [up, setUp] = useState(false);
   useEffect(() => {
-    latest.current = playingIds;
-    sync();
-  }, [playingIds, sync]);
-  const onViewable = useCallback(({ viewableItems }: { viewableItems: { key: string }[] }) => {
-    onScreen.current = new Set(viewableItems.map((v) => v.key));
-    sync();
-  }, [sync]);
-  const extraData = useMemo(() => ({ picked, transfers, smallIds, refused, playingIds, moving }), [picked, transfers, smallIds, refused, playingIds, moving]);
-  return (
-    <FlatList
-      data={shown}
-      extraData={extraData}
-      keyExtractor={(i) => i.id}
-      style={{ maxHeight }}
-      // Only rows near the screen are drawn, and only drawn rows look up their size, so a page with hundreds of links doesn't send hundreds of requests.
-      initialNumToRender={10}
-      maxToRenderPerBatch={6}
-      windowSize={5}
-      onViewableItemsChanged={onViewable}
-      renderItem={({ item }) => (
-        <Row
-          item={item}
-          userAgent={userAgent}
-          inTransfers={transfers.has(item.id)}
-          device={transfers.has(item.id) ? undefined : refused?.[item.url]}
-          playing={playingIds.has(item.id)}
-          moving={moving.has(item.id)}
-          selecting={selecting}
-          checked={picked?.has(item.id) ?? false}
-          small={smallIds.has(item.id)}
-          onPress={() => {
-            if (picked) {
-              if (canSelect(item)) setPicked(toggleSelected(picked, item.id));
-              return;
-            }
-            const dl = transfers.get(item.id);
-            if (dl && onOpenTransfer) onOpenTransfer(dl);
-            else if (item.stream) onPickStream(item);
-            else onPick(item);
-          }}
-          onLongPress={() => {
-            if (!picked && canSelect(item)) setPicked(new Set([item.id]));
-          }}
-          onRemove={() => onRemove(item)}
-          onTest={onTest ? () => onTest(item) : undefined}
-        />
-      )}
-    />
-  );
+    const subs = [Keyboard.addListener('keyboardDidShow', () => setUp(true)), Keyboard.addListener('keyboardDidHide', () => setUp(false))];
+    return () => subs.forEach((s) => s.remove());
+  }, []);
+  return up;
 }
 
-/** The files the page loaded or links to, filtered by kind. Tap a row to download it. */
-export function FoundTray({ visible, items, refused, playingIds = NONE_PLAYING, onClose, onPick, onPickStream, onRemove, onClear, onScanAgain, onDownloadSelected, undo = null, onUndo, onOpenTransfer, userAgent = '' }: FoundTrayProps) {
+/** The files the page loaded or links to: search, filter and sort them, tap one to download it, or select several. */
+export function FoundTray({ visible, tab, items, playingIds = NONE_PLAYING, refused, onClose, onPick, onPickStream, onRemove, onRemoveMany, onClear, onScanAgain, onDownloadSelected, onQueueSelected, note = null, onNoteEnd, onNoteSeen, undo = null, onUndo, onOpenTransfer, userAgent = '' }: FoundTrayProps) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
-  const { showNotice } = useEngineActions();
-  const { height } = useWindowDimensions();
-  const [prefs, updatePrefs] = useBrowserPrefs();
-  const [choice, setChoice] = useState<{ key: string; filter: FoundFilter } | null>(null);
-  const [revealed, setRevealed] = useState<string | null>(null);
-  const pageKey = useMemo(() => pageKeyOf(items), [items]);
-  // What the rows looked up counts too: a link that only looks like a video is hidden once its size or page answer is known.
-  const known = useKnownFiles();
-  const small = useMemo(() => splitSmall(items, known.sizeOf, known.pageOf), [items, known]);
-  const hiding = prefs.hideSmallFiles && revealed !== pageKey && small.hidden.length > 0;
-  // The rows the list holds when it is opened. While it stays open a row never leaves it (it would jump under the
-  // finger, and a screen reader loses its place); a file that turns out small is marked instead and leaves the next
-  // time the list is opened, or when "Hide small" is tapped. New files may still be added.
-  const pin = useRef<{ key: string; ids: Set<string> } | null>(null);
-  if (!visible) pin.current = null;
-  else if (!pin.current || pin.current.key !== pageKey) pin.current = { key: pageKey, ids: new Set((hiding ? small.shown : items).map((i) => i.id)) };
-  const [, setPinTick] = useState(0);
-  const repin = () => {
-    pin.current = null;
-    setPinTick((t) => t + 1);
-  };
-  const keep = pin.current?.ids;
-  const hiddenIds = useMemo(() => new Set(small.hidden.map((i) => i.id)), [small]);
-  const listed = useMemo(() => (hiding && keep ? items.filter((i) => keep.has(i.id) || !hiddenIds.has(i.id)) : hiding ? small.shown : items), [hiding, keep, items, small, hiddenIds]);
-  // A file that arrives while the list is open is held too once it has been listed, so a later size answer can't pull it out.
-  if (pin.current) for (const i of listed) pin.current.ids.add(i.id);
-  // The one count: the same number as the Files button. Small files that are still listed are said apart.
-  const countRule = prefs.hideSmallFiles ? small.shown.length : items.length;
-  const smallListed = useMemo(() => new Set(prefs.hideSmallFiles ? listed.filter((i) => hiddenIds.has(i.id)).map((i) => i.id) : []), [prefs.hideSmallFiles, listed, hiddenIds]);
-  const stale = hiding ? smallListed.size : 0;
-  const counts = useMemo(() => countByKind(listed), [listed]);
-  const active = effectiveFilter(chosenFilter(choice, pageKey) ?? defaultFilter(counts), counts);
-  const shown = useMemo(() => sortFound(listed, active), [listed, active]);
-
-  // null = not selecting. A long press on a row starts it.
-  const [picked, setPicked] = useState<ReadonlySet<string> | null>(null);
-  const selecting = picked != null;
-  const pickedItems = useMemo(() => (picked ? shown.filter((i) => picked.has(i.id)) : []), [picked, shown]);
-  const selectable = useMemo(() => shown.filter(canSelect).length, [shown]);
-  const everything = picked != null && allSelected(picked, shown);
-  const stopSelecting = () => setPicked(null);
+  const { height, fontScale } = useWindowDimensions();
+  const keyboardUp = useKeyboardUp();
+  const [prefs] = useBrowserPrefs();
+  const view = useSyncExternalStore(subscribeFilesView, () => getFilesView(tab), () => getFilesView(tab));
+  const { filters, asked } = view;
+  const [transfers, setTransfers] = useState(NO_TRANSFERS);
+  // Scan again: running, and then what it found.
+  const [scanning, setScanning] = useState(false);
+  const [said, setSaid] = useState<(TrayNote & { cleared?: boolean }) | null>(null);
+  const list = useFoundList({ visible, items, view, transfers, userAgent, undoIds: undo?.ids, quiet: scanning || said !== null });
+  const [filterOpen, setFilterOpen] = useState(false);
   // Pull request builds only: the row's connection test, shown in place of the list.
   const testOn = useMemo(() => debugActionsOn(), []);
   const [testing, setTesting] = useState<FoundItem | null>(null);
-  const close = () => {
-    setPicked(null);
+  // Another page: what was open over the old list closes.
+  useEffect(() => {
+    setFilterOpen(false);
     setTesting(null);
+    setScanning(false);
+    setSaid(null);
+  }, [asked]);
+
+  const some = list.items.length > 0;
+  const many = list.items.length > 1 || (some && isFiltered(filters));
+  const selecting = some && view.picked !== null;
+  const picked = selecting ? view.picked : null;
+  const searching = many && view.searching;
+
+  const setFilters = (change: Partial<FileFilters>) => updateFilesView(tab, { filters: { ...getFilesView(tab).filters, ...change } });
+  const setTypes = (types: ReadonlySet<FileType>) => setFilters({ types, formats: keptFormats(filters.formats, types, list.base) });
+  const setPicked = (next: ReadonlySet<string> | null) => updateFilesView(tab, { picked: next });
+  const setShowSmall = (showSmall: boolean) => updateFilesView(tab, { showSmall });
+  const closeSearch = () => {
+    updateFilesView(tab, { searching: false });
+    if (filters.query) setFilters({ query: '' });
+    focusOn(() => searchNode.current);
+  };
+  // Only a tap on Search raises the keyboard. A search kept from before just shows its field.
+  const typeAtOnce = useRef(false);
+  const openSearch = () => {
+    typeAtOnce.current = true;
+    updateFilesView(tab, { searching: true });
+  };
+  const openFilters = () => {
+    list.noteTouch();
+    setFilterOpen(true);
+  };
+  const close = () => {
+    typeAtOnce.current = false;
+    setFilterOpen(false);
+    setTesting(null);
+    setScanning(false);
+    setSaid(null);
     onClose();
   };
 
-  const copyLink = async (item: FoundItem) => {
-    try {
-      await Clipboard.setStringAsync(item.url);
-      haptic('done');
-      showNotice({ message: notices.browser.linkCopied }, 2500);
-    } catch {
-      haptic('fail');
-      showNotice({ message: notices.browser.linkCopyFailed });
+  // ---- Scan again ----
+  const [looking, setLooking] = useState(false);
+  useEffect(() => {
+    if (!looking) return;
+    const t = setTimeout(() => setLooking(false), LOOKING_MS);
+    return () => clearTimeout(t);
+  }, [looking]);
+  useEffect(() => {
+    if (some) setLooking(false);
+  }, [some]);
+  const scanAgain = () => {
+    onScanAgain();
+    list.noteScan();
+    setSaid(null);
+    setNewRow(null);
+    if (some) setScanning(true);
+    else setLooking(true);
+  };
+  const found = list.newIds.size;
+  useEffect(() => {
+    if (!scanning) return;
+    const t = setTimeout(() => {
+      setScanning(false);
+      setSaid({ message: found > 0 ? foundTray.foundNew(found) : foundTray.nothingNew });
+    }, found > 0 ? FOUND_QUIET_MS : LOOKING_MS);
+    return () => clearTimeout(t);
+  }, [scanning, found]);
+
+  // ---- Show: to the first new file, with a tint on the new ones that fades once ----
+  const tint = useSharedValue(0);
+  const { disabled: still } = useMotion();
+  const [newRow, setNewRow] = useState<{ id: string; ids: ReadonlySet<string> } | null>(null);
+  useEffect(() => {
+    if (!newRow) return;
+    tint.value = 1;
+    const fade = motion.duration.base;
+    if (!still) tint.value = withDelay(TINT_HOLD_MS, withTiming(0, { duration: fade }));
+    const t = setTimeout(() => setNewRow(null), still ? TINT_STILL_MS : TINT_HOLD_MS + fade + 50);
+    return () => {
+      clearTimeout(t);
+      cancelAnimation(tint);
+    };
+  }, [newRow, still, tint]);
+  const showNew = () => {
+    list.noteTouch();
+    // After Scan again: what it found. Otherwise what came since the last Show.
+    const ids = said || !list.unseen.size ? list.newIds : list.unseen;
+    const inList = list.shown.find((i) => ids.has(i.id));
+    const first = inList ?? list.base.find((i) => ids.has(i.id));
+    list.noteShown(ids);
+    if (!first) return setSaid(null);
+    if (!inList) {
+      const next = clearHiding(first, filters, list.filterContext);
+      updateFilesView(tab, { filters: next, ...(next.query ? {} : { searching: false }) });
     }
+    setSaid(inList ? null : { message: foundTray.shownCleared(list.base.filter((i) => ids.has(i.id)).length), cleared: true });
+    setNewRow({ id: first.id, ids });
+    focusOn(() => rowNodes.current.get(first.id));
   };
 
-  return (
-    <Sheet visible={visible} onClose={close} title={foundTray.title} subtitle={listed.length ? (smallListed.size > 0 ? foundTray.countWithSmall(countRule, smallListed.size) : foundTray.count(countRule)) : undefined} scroll={false}>
-      {testing ? (
-        <ConnectionTestPanel item={testing} userAgent={userAgent} onBack={() => setTesting(null)} />
-      ) : (
-        <>
-          {undo ? (
-            <View style={styles.undoRow} accessibilityLiveRegion="polite">
-              <Text style={styles.undoText} numberOfLines={1}>
-                {undo.message}
-              </Text>
-              <PressableScale onPress={onUndo} haptic="select" accessibilityRole="button" accessibilityLabel={foundTray.undo} style={styles.undoButton}>
-                <Text style={styles.undoAction}>{foundTray.undo}</Text>
-              </PressableScale>
-            </View>
+  // ---- screen reader focus: a control that goes away hands it to the next one that makes sense ----
+  const rowNodes = useRef(new Map<string, unknown>());
+  const undoNode = useRef<any>(null);
+  const lineNode = useRef<any>(null);
+  const selectNode = useRef<any>(null);
+  const searchNode = useRef<any>(null);
+  const onNode = useCallback((id: string, node: unknown) => {
+    if (node) rowNodes.current.set(id, node);
+    else rowNodes.current.delete(id);
+  }, []);
+  const focusOn = (node: () => unknown, tries = 4) => {
+    if (!list.reader) return;
+    setTimeout(() => {
+      const target = node();
+      // A row far down the list is drawn only once the list has scrolled there.
+      if (!target && tries > 1) return focusOn(node, tries - 1);
+      const handle = target ? findNodeHandle(target as never) : null;
+      if (handle) AccessibilityInfo.setAccessibilityFocus(handle);
+    }, 150);
+  };
+  const wasListed = useRef<ReadonlySet<string>>(new Set());
+  const undoNow = () => {
+    wasListed.current = new Set(list.shown.map((i) => i.id));
+    onUndo?.();
+    focusOn(() => [...rowNodes.current].find(([id]) => !wasListed.current.has(id))?.[1] ?? lineNode.current);
+  };
+  const clearAll = () => {
+    list.noteTouch();
+    onClear();
+    focusOn(() => undoNode.current);
+  };
+  const stopSelecting = () => {
+    setPicked(null);
+    focusOn(() => selectNode.current);
+  };
+
+  // ---- select mode ----
+  const pickedShown = picked ? list.shown.filter((i) => picked.has(i.id)) : [];
+  // Ticked files that a filter hides are downloaded too, and the line says how many.
+  const shownIds = picked ? new Set(list.shown.map((i) => i.id)) : null;
+  const pickedHidden = picked ? list.items.filter((i) => picked.has(i.id) && !shownIds?.has(i.id)) : [];
+  const pickedItems = [...pickedShown, ...pickedHidden];
+  const everything = picked !== null && allSelected(picked, list.shown, list.skip);
+
+  // The button says it itself for a moment: a notice would sit behind this sheet.
+  const [copied, setCopied] = useState<string | null>(null);
+  useEffect(() => {
+    if (!copied) return;
+    const t = setTimeout(() => setCopied(null), COPIED_MS);
+    return () => clearTimeout(t);
+  }, [copied]);
+  const copyLinks = async (files: readonly FoundItem[]) => {
+    let ok = true;
+    try {
+      ok = (await Clipboard.setStringAsync(files.map((i) => i.url).join('\n'))) !== false;
+    } catch {
+      ok = false;
+    }
+    haptic(ok ? 'done' : 'fail');
+    setCopied(ok ? foundTray.copied : foundTray.copyFailed);
+    AccessibilityInfo.announceForAccessibility(ok ? foundTray.linksCopied(files.length) : foundTray.copyFailed);
+  };
+  const removeTicked = () => {
+    onRemoveMany(pickedItems);
+    setPicked(null);
+    focusOn(() => undoNode.current);
+  };
+  // What Select all left out, once it has nothing more to take.
+  const left = picked && everything ? leftOut(list.shown, picked, list.whyLeft) : null;
+  const [whyOpen, setWhyOpen] = useState(false);
+  useEffect(() => {
+    if (!left?.total) setWhyOpen(false);
+  }, [left?.total]);
+
+  // ---- rows: the handlers never change, so a row is drawn again only when it shows something new ----
+  const act = {
+    press: (item: FoundItem) => {
+      if (picked) {
+        if (!canSelect(item)) return;
+        setPicked(toggleSelected(picked, item.id));
+        return;
+      }
+      const dl = transfers.get(item.id);
+      if (dl && onOpenTransfer) onOpenTransfer(dl);
+      else if (item.stream) onPickStream(item);
+      else onPick(item);
+    },
+    hold: (item: FoundItem) => {
+      if (!picked && canSelect(item)) setPicked(new Set([item.id]));
+    },
+    remove: (item: FoundItem) => {
+      const at = list.shown.indexOf(item);
+      const next = list.shown[at + 1] ?? list.shown[at - 1];
+      onRemove(item);
+      focusOn(() => (next ? rowNodes.current.get(next.id) : undoNode.current));
+    },
+  };
+  const latest = useRef(act);
+  latest.current = act;
+  const onRowPress = useCallback((item: FoundItem) => latest.current.press(item), []);
+  const onRowHold = useCallback((item: FoundItem) => latest.current.hold(item), []);
+  const onRowRemove = useCallback((item: FoundItem) => latest.current.remove(item), []);
+
+  // ---- what the sheet says ----
+  const filtered = isFiltered(filters);
+  const shownCount = list.shown.length;
+  const total = list.base.length;
+  const smallShown = list.smallListed.size;
+  // The search box takes the place of the title and its count. A page that goes on adding files the search does not match
+  // changes only the total, which is not worth saying again.
+  const totalNow = useRef(total);
+  totalNow.current = total;
+  useEffect(() => {
+    if (!visible || !searching || !filters.query || !list.reader) return;
+    const t = setTimeout(() => AccessibilityInfo.announceForAccessibility(foundTray.countOf(shownCount, totalNow.current)), SEARCH_SAID_MS);
+    return () => clearTimeout(t);
+  }, [visible, searching, filters.query, list.reader, shownCount]);
+  const subtitle = !some || testing ? undefined
+    : selecting ? selectedText(pickedItems, pickedHidden.length, list.sizeOf)
+    : list.checking ? foundTray.checkingSizes(shownCount, total)
+    : filtered ? foundTray.countOf(shownCount, total)
+    : smallShown > 0 ? foundTray.countWithSmall(list.listed, smallShown)
+    : list.items.length >= MAX_FOUND ? foundTray.countFull(list.listed, MAX_FOUND)
+    : foundTray.count(list.listed);
+
+  const smallLink = list.hiding && smallShown === 0
+    ? list.smallHidden > 0 ? { label: foundTray.showSmall(list.smallHidden), onPress: () => setShowSmall(true) } : null
+    // Small files that turned out small while listed leave with a fresh sort; shown ones go back to being hidden.
+    : smallShown > 0 ? { label: foundTray.hideShownSmall(smallShown), onPress: () => (list.hiding ? list.sortNow() : setShowSmall(false)) } : null;
+  // One message at a time, Undo first. It is read out once and its time starts when it can be seen. Work that is still
+  // going on can take minutes, so it gives way to everything else, what Scan again found too.
+  const message = note && !note.busy ? note : said ?? (scanning ? null : note);
+  const endMessage = useCallback((m: TrayNote) => {
+    setSaid((s) => (s === m ? null : s));
+    onNoteEnd(m);
+  }, [onNoteEnd]);
+  const told = useRef(new WeakSet<TrayNote>());
+  const inView = visible && !selecting && !undo && !filterOpen && !testing && !keyboardUp ? message : null;
+  useEffect(() => {
+    if (!inView) return;
+    if (!told.current.has(inView)) AccessibilityInfo.announceForAccessibility([inView.message, inView.actionLabel].filter(Boolean).join(' '));
+    told.current.add(inView);
+    onNoteSeen?.(inView);
+    if (inView.busy) return;
+    const t = setTimeout(() => endMessage(inView), batchUndoWindowMs());
+    return () => clearTimeout(t);
+  }, [inView, endMessage, onNoteSeen]);
+  const resetFilters = () => updateFilesView(tab, { filters: NO_FILTERS, searching: false });
+  const usualEnd = list.unseen.size > 0 ? { label: foundTray.showNew(list.unseen.size), onPress: showNew }
+    : list.stale ? { label: foundTray.sortAgain, onPress: list.sortNow }
+    : filterCount(filters) > 0 || filters.types.size > 0 ? { label: foundTray.reset, spoken: foundTray.resetFilters, onPress: resetFilters }
+    : smallLink;
+  const line: FoundLineProps | null = selecting
+    ? {
+        start: everything
+          ? { label: foundTray.selectNone, onPress: () => setPicked(new Set()) }
+          : { label: foundTray.selectAll, onPress: () => setPicked(selectMore(list.shown, picked ?? new Set(), list.skip)) },
+        end: pickedItems.length > 0
+          ? { label: copied ?? (pickedItems.length === 1 ? foundTray.copyLink : foundTray.copyLinks), spoken: copied ?? (pickedItems.length === 1 ? foundTray.copyLink : foundTray.copyLinksSpoken(pickedItems.length)), onPress: () => void copyLinks(pickedItems) }
+          : null,
+        more: pickedItems.length > 0 ? { label: foundTray.removeTicked, spoken: foundTray.removeTickedSpoken(pickedItems.length), onPress: removeTicked } : null,
+      }
+    : undo
+      ? { text: undo.message, live: true, end: { label: foundTray.undo, onPress: undoNow, nodeRef: undoNode } }
+      : message
+        ? {
+            text: message.message,
+            whole: true,
+            end: message === said && found > 0 && !said.cleared ? { label: foundTray.show, onPress: showNew }
+              : message.actionLabel ? { label: message.actionLabel, onPress: () => { endMessage(message); message.onAction?.(); } }
+              : message.busy && some ? usualEnd : null,
+          }
+      : some && scanning
+        ? { text: foundTray.looking }
+      : some
+        ? {
+            text: orderText(list.sort, filters),
+            // One file has nothing to sort: the words only hold the place.
+            onText: !many ? undefined : { label: foundTray.sortAndFilter, spoken: `${orderText(list.sort, filters)}. ${foundTray.sortAndFilter}`, onPress: openFilters, nodeRef: lineNode },
+            end: usualEnd,
+          }
+        : null;
+
+  // ---- little room: the count or hint, the chips and the line scroll with the rows ----
+  const [tight, setTight] = useState(false);
+  // "Add to queue" on a row of its own, or as an icon in the header so the list loses no row.
+  const [roomy, setRoomy] = useState(true);
+  const queueRow = roomy && !tight;
+  const room = useRef({ body: 0, top: 0 });
+  const measure = (part: Partial<typeof room.current>) => {
+    Object.assign(room.current, part);
+    const { body, top: above } = room.current;
+    if (body > 0 && above > 0) {
+      setTight((was) => tooTight({ body, top: above, height, fontScale }, was));
+      setRoomy(queueFits({ body, top: above, fontScale }, queueRow && selecting));
+    }
+  };
+  const hint = tight && !searching ? (selecting && pickedItems.length === 0 ? foundTray.tapShort : subtitle) : undefined;
+  const top = (
+    <View style={styles.top}>
+      {hint ? (
+        <View style={[styles.hintRow, { minHeight: Math.ceil(HINT_LINE_DP * fontScale) }]}>
+          <Text style={styles.hint} numberOfLines={1} adjustsFontSizeToFit>{hint}</Text>
+        </View>
+      ) : null}
+      <View style={styles.above} onLayout={(e) => measure({ top: e.nativeEvent.layout.height })}>
+        {some ? <FoundChips types={list.types} counts={list.counts} all={list.all} chosen={filters.types} onChange={setTypes} /> : null}
+        {line && !keyboardUp ? <FoundLine {...line} /> : null}
+      </View>
+      {/* Not measured with the part above: opening the reasons must not move the buttons. */}
+      {left && left.total > 0 && !keyboardUp ? (
+        <View>
+          <PressableScale onPress={() => setWhyOpen((o) => !o)} haptic="select" accessibilityRole="button" accessibilityState={{ expanded: whyOpen }} accessibilityLabel={foundTray.leftOut(left.total)} style={styles.leftOut}>
+            <Text style={styles.leftOutText}>{whyOpen ? foundTray.leftOutOpen(left.total) : foundTray.leftOut(left.total)}</Text>
+          </PressableScale>
+          {whyOpen ? (
+            // With little room everything here scrolls with the rows already.
+            <ScrollView style={[styles.reasonsBox, tight ? null : { maxHeight: reasonsRoom({ ...room.current, fontScale }) }]} scrollEnabled={!tight}>
+              <View accessibilityLiveRegion="polite" style={styles.reasons}>
+                {left.reasons.map((r) => <Text key={r.why} style={styles.missing}>{foundTray.leftWhy[r.why](r.n)}</Text>)}
+              </View>
+            </ScrollView>
           ) : null}
-          {items.length === 0 ? (
-            <EmptyBlock
-              icon="file"
-              title={empty.browser.noFiles.title}
-              body={empty.browser.noFiles.body}
-              primary={{ label: foundTray.scanAgain, onPress: onScanAgain }}
-            />
-          ) : (
-            <View>
-              {selecting ? (
-                <View style={styles.selectBar}>
-                  <PressableScale
-                    onPress={() => setPicked(everything ? new Set() : new Set(selectAllIds(shown)))}
-                    haptic="select"
-                    accessibilityRole="button"
-                    style={styles.selectButton}
-                  >
-                    <Text style={styles.selectText}>{everything ? foundTray.selectNone : foundTray.selectAll}</Text>
-                  </PressableScale>
-                  {pickedItems.length === 1 ? (
-                    <PressableScale onPress={() => void copyLink(pickedItems[0])} haptic="select" accessibilityRole="button" style={styles.selectButton}>
-                      <Text style={styles.selectText}>{foundTray.copyLink}</Text>
-                    </PressableScale>
-                  ) : null}
-                  <PressableScale onPress={stopSelecting} haptic="select" accessibilityRole="button" style={styles.selectButton}>
-                    <Text style={styles.selectText}>{foundTray.cancelSelect}</Text>
-                  </PressableScale>
-                  <View style={styles.selectDownload}>
-                    <Button
-                      label={foundTray.downloadN(pickedItems.length)}
-                      disabled={pickedItems.length === 0}
-                      onPress={() => {
-                        onDownloadSelected(pickedItems);
-                        stopSelecting();
-                      }}
-                    />
-                  </View>
-                </View>
-              ) : null}
-              {selecting && picked && picked.size >= BATCH_CAP ? <Text style={styles.capNote}>{foundTray.capNote(BATCH_CAP)}</Text> : null}
-              <View style={[styles.chipRow, selecting && styles.hidden]} pointerEvents={selecting ? 'none' : 'auto'} accessibilityElementsHidden={selecting} importantForAccessibility={selecting ? 'no-hide-descendants' : 'auto'}>
-                <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.chipScroll} contentContainerStyle={styles.chips} accessibilityRole="radiogroup">
-                  {visibleFilters(counts).map((f) => (
-                    <Chip key={f} role="radio" label={FILTER_LABEL[f]} count={counts[f]} selected={f === active} onPress={() => setChoice({ key: pageKey, filter: f })} />
-                  ))}
-                </ScrollView>
-                {selectable >= 2 ? (
-                  <PressableScale
-                    onPress={() => setPicked(new Set())}
-                    haptic="select"
-                    accessibilityRole="button"
-                    accessibilityLabel={foundTray.selectLabel}
-                    style={styles.clear}
-                  >
-                    <Text style={styles.selectText}>{foundTray.select}</Text>
-                  </PressableScale>
-                ) : null}
-                <PressableScale
-                  onPress={onClear}
-                  haptic="select"
-                  accessibilityRole="button"
-                  accessibilityLabel={foundTray.clearLabel}
-                  style={styles.clear}
-                >
-                  <Text style={styles.clearText}>{foundTray.clear}</Text>
-                </PressableScale>
-              </View>
-              <View style={styles.smallRow}>
-                <Chip
-                  label={foundTray.hideSmall}
-                  selected={prefs.hideSmallFiles}
-                  onPress={() => {
-                    repin();
-                    updatePrefs({ hideSmallFiles: !prefs.hideSmallFiles });
-                    setRevealed(null);
-                  }}
-                />
-                {small.hidden.length > 0 && prefs.hideSmallFiles ? (
-                  <PressableScale
-                    onPress={() => {
-                      repin();
-                      // Small files still listed: this tap takes them off. Otherwise it shows the hidden ones, or hides them again.
-                      setRevealed(hiding && stale === 0 ? pageKey : null);
-                    }}
-                    haptic="select"
-                    accessibilityRole="button"
-                    accessibilityLabel={hiding ? (stale > 0 ? foundTray.hideNow(stale) : foundTray.showHidden(small.hidden.length)) : foundTray.hideAgain}
-                    style={styles.hiddenButton}
-                  >
-                    <Text style={styles.hiddenText}>{hiding ? (stale > 0 ? foundTray.hideNow(stale) : foundTray.hidden(small.hidden.length)) : foundTray.hideAgain}</Text>
-                  </PressableScale>
-                ) : null}
-              </View>
-              <FoundList
-                items={items}
-                shown={shown}
-                refused={refused}
-                playingIds={playingIds}
-                picked={picked}
-                setPicked={setPicked}
-                selecting={selecting}
-                userAgent={userAgent}
-                smallIds={smallListed}
-                maxHeight={height * 0.55}
-                onOpenTransfer={onOpenTransfer}
-                onPickStream={onPickStream}
-                onPick={onPick}
-                onRemove={onRemove}
-                onTest={testOn ? setTesting : undefined}
-              />
-              <PressableScale
-                onPress={onScanAgain}
-                haptic="select"
-                accessibilityRole="button"
-                accessibilityLabel={foundTray.scanAgainLabel}
-                style={styles.scanAgain}
-              >
-                <PixelIcon name="retry" size={20} color={colors.accentText} />
-                <Text style={styles.scanAgainText}>{foundTray.scanAgain}</Text>
-              </PressableScale>
-            </View>
-          )}
-        </>
+        </View>
+      ) : null}
+    </View>
+  );
+  const queueTicked = () => onQueueSelected(pickedItems, list.nameOf);
+  const selectable = many ? list.base.filter(canSelect).length : 0;
+  const footer = !many || testing || keyboardUp ? undefined : (
+    <View style={styles.footer}>
+      {selecting && queueRow ? <Button label={queueCopy.addToQueue} variant="secondary" fullWidth disabled={pickedItems.length === 0} onPress={queueTicked} /> : null}
+      {selecting ? (
+        <ButtonPair hug>
+          <Button label={foundTray.downloadN(pickedItems.length)} variant="primary" fullWidth disabled={pickedItems.length === 0} onPress={() => onDownloadSelected(pickedItems)} />
+          <Button label={foundTray.cancelSelect} variant="ghost" fullWidth onPress={stopSelecting} />
+        </ButtonPair>
+      ) : (
+        <ButtonPair hug>
+          {selectable > 1 ? <Button label={foundTray.select} variant="secondary" fullWidth accessibilityLabel={foundTray.selectLabel} buttonRef={selectNode} disabled={!list.shown.some(canSelect)} onPress={() => setPicked(new Set())} /> : null}
+          <Button label={foundTray.clearAll} variant="ghostDanger" fullWidth accessibilityLabel={foundTray.clearAllLabel(list.items.length)} onPress={clearAll} />
+        </ButtonPair>
       )}
-    </Sheet>
+    </View>
+  );
+
+  const filtersOn = filterCount(filters);
+  return (
+    <>
+      <Sheet
+        visible={visible}
+        onClose={close}
+        onBack={() => {
+          if (testing) setTesting(null);
+          else if (searching) closeSearch();
+          else if (selecting) stopSelecting();
+          else return false;
+          return true;
+        }}
+        title={selecting ? foundTray.selectTitle : foundTray.title}
+        subtitle={tight ? undefined : subtitle}
+        scroll={false}
+        fixedHeight
+        steadyHeader
+        wideSubtitle
+        tight={tight}
+        footer={footer}
+        titleSlot={
+          searching && !testing ? (
+            <View style={styles.searchRow}>
+              <View style={styles.searchField}>
+                <TextField
+                  value={filters.query}
+                  onChangeText={(query) => setFilters({ query })}
+                  autoFocus={typeAtOnce.current}
+                  leadingIcon="search"
+                  clearable
+                  clearLabel={foundTray.searchClear}
+                  onSurface
+                  placeholder={foundTray.searchPlaceholder}
+                  accessibilityLabel={foundTray.searchLabel}
+                  autoCorrect={false}
+                  autoCapitalize="none"
+                  returnKeyType="search"
+                />
+              </View>
+              <IconButton icon="close" accessibilityLabel={foundTray.closeSearch} onPress={closeSearch} />
+            </View>
+          ) : undefined
+        }
+        headerActions={
+          <View style={styles.actions}>
+            {testing ? null : !selecting ? (
+              <IconButton icon="retry" accessibilityLabel={foundTray.scanAgainLabel} onPress={scanAgain} disabled={scanning} />
+            ) : !queueRow ? (
+              <IconButton icon="queue" accessibilityLabel={queueCopy.addToQueue} disabled={pickedItems.length === 0} onPress={queueTicked} />
+            ) : null}
+            {many && !testing ? (
+              <>
+                <IconButton icon="search" accessibilityLabel={foundTray.searchButton} pressableRef={searchNode} onPress={openSearch} />
+                <IconButton icon="filter" accessibilityLabel={foundTray.filtersOn(filtersOn)} badge={filtersOn} selected={filtersOn > 0} onPress={openFilters} />
+              </>
+            ) : null}
+            <IconButton icon="close" accessibilityLabel={foundTray.close} onPress={close} />
+          </View>
+        }
+      >
+        <TransferMatches
+          items={list.items}
+          onChange={(matches, opened) => {
+            setTransfers(matches);
+            if (opened) list.sortNow();
+          }}
+        />
+        {testing ? (
+          <ConnectionTestPanel item={testing} userAgent={userAgent} onBack={() => setTesting(null)} />
+        ) : !some ? (
+          <>
+            {undo || message ? top : null}
+            {looking ? (
+              <View style={styles.looking} accessibilityLiveRegion="polite">
+                <Text style={styles.missing}>{foundTray.looking}</Text>
+                <LoadingDots color={colors.textMuted} />
+              </View>
+            ) : (
+              <EmptyBlock icon="file" title={empty.browser.noFiles.title} body={empty.browser.noFiles.body} primary={{ label: foundTray.scanAgain, onPress: scanAgain }} />
+            )}
+          </>
+        ) : (
+          <View style={styles.body} onTouchStart={list.noteTouch} onLayout={(e) => measure({ body: e.nativeEvent.layout.height })}>
+            {tight ? null : top}
+            {shownCount > 0 ? (
+              <FoundRows
+                shown={list.shown}
+                nameOf={list.nameOf}
+                transfers={transfers}
+                playingIds={playingIds}
+                refused={refused}
+                picked={picked}
+                userAgent={userAgent}
+                smallIds={list.smallListed}
+                outsideIds={list.outside}
+                newIds={list.newIds}
+                tinted={newRow?.ids ?? null}
+                tint={tint}
+                goTo={newRow}
+                sorted={list.settled}
+                header={tight ? top : undefined}
+                onTouch={list.noteTouch}
+                onPress={onRowPress}
+                onLongPress={onRowHold}
+                onRemove={onRowRemove}
+                onTest={testOn ? setTesting : undefined}
+                onNode={onNode}
+              />
+            ) : (
+              <ScrollView style={styles.none} keyboardShouldPersistTaps="handled">
+                {tight ? top : null}
+                {list.hiddenNamed > 0 ? (
+                  <EmptyBlock
+                    icon="file"
+                    title={foundTray.noMatch}
+                    body={noMatchText(filters, list.hiddenNamed)}
+                    primary={{ label: foundTray.showHidden(list.hiddenNamed), onPress: () => updateFilesView(tab, { filters: { ...NO_FILTERS, query: filters.query }, showSmall: true }) }}
+                  />
+                ) : filtered ? (
+                  <EmptyBlock icon="file" title={foundTray.noMatch} body={noMatchText(filters)} primary={{ label: foundTray.resetFilters, onPress: resetFilters }} />
+                ) : (
+                  <EmptyBlock icon="file" title={foundTray.noMatch} body={foundTray.onlySmall(list.smallHidden)} primary={{ label: foundTray.showSmall(list.smallHidden), onPress: () => setShowSmall(true) }} />
+                )}
+              </ScrollView>
+            )}
+          </View>
+        )}
+      </Sheet>
+      <FoundFilterSheet
+        visible={visible && filterOpen}
+        onClose={() => setFilterOpen(false)}
+        sort={list.sort}
+        onSort={(filesSort) => updateBrowserPrefs({ filesSort })}
+        filters={filters}
+        onFilters={setFilters}
+        formats={[...new Set([...availableFormats(list.base, filters.types), ...filters.formats])]}
+        hideSmall={prefs.hideSmallFiles}
+        onHideSmall={(hideSmallFiles) => {
+          updateBrowserPrefs({ hideSmallFiles });
+          setShowSmall(false);
+        }}
+        shownCount={shownCount}
+        totalCount={total}
+      />
+    </>
   );
 }
 
 const makeStyles = (c: ThemeColors) =>
   StyleSheet.create({
-    chipRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, paddingBottom: spacing.md },
-    chipScroll: { flex: 1 },
-    chips: { flexDirection: 'row', gap: spacing.sm },
-    clear: { minWidth: touch.min, minHeight: touch.min, paddingHorizontal: spacing.sm, alignItems: 'center', justifyContent: 'center' },
-    clearText: { ...type.mono, fontSize: type.size.md, color: c.danger },
-    // Wraps, so with large text on a narrow phone Download drops to its own line instead of running off the edge.
-    selectBar: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: spacing.xs, paddingBottom: spacing.sm },
-    selectButton: { minWidth: touch.min, minHeight: touch.min, paddingHorizontal: spacing.sm, alignItems: 'center', justifyContent: 'center' },
-    selectText: { ...type.mono, fontSize: type.size.md, color: c.accentText },
-    rowUnavailable: { opacity: 0.45 },
-    selectDownload: { marginLeft: 'auto' },
-    capNote: { ...type.mono, fontSize: type.size.sm, color: c.textMuted, paddingBottom: spacing.sm },
-    hidden: { display: 'none' },
-    thumbChecked: { backgroundColor: c.selBg, borderColor: c.selBorder },
-    thumbPlaying: { backgroundColor: alpha(c.accent, 0.14), borderColor: c.accent },
-    undoRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, minHeight: touch.min, paddingBottom: spacing.sm },
-    undoText: { ...type.body, flex: 1, minWidth: 0, fontSize: type.size.md, color: c.text },
-    undoButton: { minWidth: touch.min, minHeight: touch.min, paddingHorizontal: spacing.sm, alignItems: 'center', justifyContent: 'center' },
-    undoAction: { ...type.mono, fontSize: type.size.md, color: c.accentText },
-    scanAgain: { minHeight: touch.min, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: spacing.sm, marginTop: spacing.sm },
-    scanAgainText: { ...type.mono, fontSize: type.size.md, color: c.accentText },
-    smallRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, paddingBottom: spacing.sm },
-    hiddenButton: { minHeight: touch.min, paddingHorizontal: spacing.sm, justifyContent: 'center' },
-    hiddenText: { ...type.mono, fontSize: type.size.sm, color: c.accentText },
-    rowWrap: { flexDirection: 'row', alignItems: 'center' },
-    rowMain: { flex: 1, minWidth: touch.min },
-    row: { minHeight: 56, flexDirection: 'row', alignItems: 'center', gap: spacing.md, paddingVertical: spacing.sm },
-    remove: { width: touch.min, height: touch.min, alignItems: 'center', justifyContent: 'center' },
-    thumb: {
-      width: 40,
-      height: 40,
-      borderRadius: radius.md,
-      backgroundColor: c.surfaceRaised,
-      borderWidth: 1,
-      borderColor: c.border,
-      alignItems: 'center',
-      justifyContent: 'center',
-      overflow: 'hidden',
-    },
-    thumbImage: { width: 40, height: 40 },
-    main: { flex: 1, minWidth: touch.min },
-    name: { ...type.mono, fontSize: type.size.md, color: c.text },
-    meta: { ...type.mono, fontSize: type.size.sm, color: c.textMuted, marginTop: 2 },
-    tag: { ...type.mono, fontSize: type.size.sm, color: c.accentText, marginTop: 2 },
-    warning: { ...type.body, fontSize: type.size.sm, lineHeight: 17, color: c.warning, marginTop: 2 },
+    body: { flexGrow: 1, flexShrink: 1 },
+    top: { flexShrink: 0, gap: spacing.xs, paddingBottom: spacing.xs },
+    above: { gap: spacing.xs },
+    hintRow: { justifyContent: 'center', marginBottom: spacing.xs },
+    hint: { ...type.body, fontSize: type.size.md, color: c.textMuted },
+    none: { flexGrow: 1, flexShrink: 1 },
+    actions: { flexDirection: 'row' },
+    searchRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+    searchField: { flex: 1, minWidth: 0 },
+    looking: { minHeight: 160, alignItems: 'center', justifyContent: 'center', gap: spacing.md },
+    missing: { ...type.body, fontSize: type.size.md, color: c.textMuted },
+    leftOut: { minHeight: touch.min, justifyContent: 'center' },
+    leftOutText: { ...type.mono, fontSize: type.size.sm, color: c.accentText },
+    reasonsBox: { flexGrow: 0, flexShrink: 1 },
+    reasons: { gap: spacing.xs, paddingBottom: spacing.xs },
+    // The sheet's side padding is given back, so the line above the buttons runs from edge to edge.
+    footer: { gap: spacing.sm, marginHorizontal: -spacing.xl, marginTop: -spacing.md, paddingHorizontal: spacing.xl, paddingTop: spacing.md, borderTopWidth: 1, borderTopColor: c.border },
   });

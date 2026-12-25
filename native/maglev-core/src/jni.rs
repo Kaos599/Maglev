@@ -119,6 +119,20 @@ pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeInit(
     reply(&mut env, &out)
 }
 
+/// Whether Android calls this phone low on memory, for the engine the next `nativeInit` starts. Process-wide.
+#[no_mangle]
+pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeSetLowMemory(
+    mut env: JNIEnv,
+    _class: JClass,
+    low: jni::sys::jboolean,
+) -> jstring {
+    let out = guarded(|| {
+        crate::http_dl::stream::set_low_memory(low != 0);
+        ok_empty()
+    });
+    reply(&mut env, &out)
+}
+
 #[no_mangle]
 pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeShutdown(
     mut env: JNIEnv,

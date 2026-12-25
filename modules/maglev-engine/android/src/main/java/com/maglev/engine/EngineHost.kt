@@ -609,6 +609,7 @@ object EngineHost {
         startGovernanceWatchers(c)
         val networkOff = vpnBlockedNow()
         call { NativeCore.nativeSetNetworkOff(networkOff) }
+        call { NativeCore.nativeSetLowMemory(com.maglev.engine.browser.WebViewSupport.lowMemory(c)) }
         // Links whose only secret is their query come back whole from the phone's encrypted store, before Rust reads the
         // list, so those downloads go on instead of waiting for their link.
         com.maglev.engine.links.KeptLinkStore.handToEngine(c, session)
@@ -621,6 +622,9 @@ object EngineHost {
         DebridAccounts.handTokensToEngine(c)
 
         startWarning = (res["config_warning"] as? String)?.takeIf { it.isNotEmpty() }
+        // Before anything else can read the list: Resume all and Pause all go by these marks.
+        val restored = call { NativeCore.nativeListTorrents() }
+        if (isOk(restored)) NotStarted.repair(c, Json.list(restored["downloads"]))
         newsUnknown()
         synchronized(this) {
             if (!restoreGlobalLimits()) return Json.failure("INTERNAL", "Couldn't read the saved speed limits")
@@ -2980,8 +2984,8 @@ object EngineHost {
         }
 
     /**
-     * Takes `queued` (Add to queue) out of an add's options: the engine doesn't know it. Such an add is always paused,
-     * also when the caller forgot to say so.
+     * Takes `queued` (Add to queue) out of an add's options: the engine doesn't know it for a torrent. Such an add is
+     * always paused, also when the caller forgot to say so.
      */
     private fun takeQueued(opts: MutableMap<String, Any?>): Boolean {
         val queued = opts.remove("queued") == true
@@ -4611,12 +4615,16 @@ object EngineHost {
             "folder" to folder,
             "pickAt" to com.maglev.engine.storage.Takeover.pickAt(java.io.File(StorageManager.activeTarget(c).path), folder),
         )
+        // Continue is a start by hand: the mark goes first and on disk, as in [clearedFirst], and comes back when it
+        // fails. The copy reads the network, so nothing holds the marks' lock meanwhile.
+        val key = DownloadNoticeModel.keyOfDownload(id)
+        val hadMark = NotStarted.clearNow(c, key)
         val res = admitting {
             copying.startRows(transferTargets(id, download = true) + copyTargets(folder, tree.toString())) {
                 call { NativeCore.nativeTakeOverDownload(id, com.maglev.engine.storage.Takeover.Io(c, tree)) }
             } ?: cleanupBusy()
         }
-        if (isOk(res)) NotStarted.clear(c, DownloadNoticeModel.keyOfDownload(id))
+        if (hadMark && !isOk(res)) NotStarted.restore(c, key)
         pollNow()
         return if (res["ok"] == true) mapOf("ok" to true, "needsFolder" to false) else res
     }
@@ -5223,6 +5231,8 @@ object EngineHost {
         val c = requireCtx()
         val opts = LinkedHashMap(Json.snakeify(options) as Map<String, Any?>)
         val queued = takeQueued(opts)
+        // Saved with the row, so a start puts back a mark that Android closed Maglev too early to save (NotStarted.repair).
+        if (queued) opts["queued"] = true
         val rawFolder = opts["folder"] as? String
         if (c != null && !rawFolder.isNullOrBlank() && !StorageManager.pickedWritable(c, rawFolder)) {
             return Json.failure("STORAGE_UNAVAILABLE", "Pick the folder again.")
@@ -5736,11 +5746,10 @@ object EngineHost {
 
     /** The answer for a download that waits on a file already in its folder: keep, again, continue or start_over. */
     fun resolveExistingDownload(id: String, action: String) = admitting {
-        withDownloadStart(id) { call { NativeCore.nativeResolveExistingDownload(id, action) } }
-    }.also {
-        if (isOk(it)) ctx?.let { c -> NotStarted.clear(c, DownloadNoticeModel.keyOfDownload(id)) }
-        pollNow()
-    }
+        withDownloadStart(id) {
+            clearedFirst(DownloadNoticeModel.keyOfDownload(id)) { call { NativeCore.nativeResolveExistingDownload(id, action) } }
+        }
+    }.also { pollNow() }
 
     fun setDownloadLimits(id: String, limits: Map<String, Any?>) =
         call { NativeCore.nativeSetDownloadLimits(id, Json.toJson(Json.snakeify(limits))) }
@@ -5959,6 +5968,14 @@ object EngineHost {
     private fun startSafTempSweep(c: Context) {
         if (!safSweepStarted.compareAndSet(false, true)) return
         retryCopyDeletes(c)
+        val cutOff = StorageManager.cutOffMoves(c)
+        if (cutOff.isNotEmpty()) ioScope.launch {
+            // An item being moved or removed right now is skipped: both settle it themselves.
+            for (key in cutOff) changeFile(key.removePrefix(DL_PREFIX)) {
+                StorageManager.settleCutOffMove(c, key)
+                emptyMap()
+            }
+        }
         val recorded = StorageManager.recordedTemps(c)
         if (recorded.isEmpty()) return
         ioScope.launch {
@@ -6839,14 +6856,21 @@ object EngineHost {
             !gaveUp(c, key, tree)) {
             return Json.failure("INVALID_STATE", "This file no longer needs to move.")
         }
-        val dest = try { StorageManager.reservePhoneFile(dir, name) } catch (_: Exception) {
+        StorageManager.settleCutOffMove(c, key)
+        val hidden = StorageManager.moveScratch(dir)
+        val save = { path: String, size: Long, scratch: String -> StorageManager.recordPhoneMove(c, key, path, size, scratch) }
+        val dest = try {
+            StorageManager.reservePhoneFile(dir, name) { save(it.absolutePath, src.length(), hidden.absolutePath) }
+        } catch (_: Exception) {
+            StorageManager.clearMovedTo(c, key)
             return Json.failure("INTERNAL", "Couldn't create the file. It's still in Maglev.")
         }
         val moved = try {
             StorageManager.moveRecorded(
                 src, dest,
-                record = { path, size -> StorageManager.recordPhoneMove(c, key, path, size) },
+                record = save,
                 cleanupFailed = { Log.w(TAG, "moved file is safe but the staged copy could not be removed") },
+                scratch = hidden,
             )
         } catch (e: Exception) {
             Log.w(TAG, "move to phone storage failed (${e.javaClass.simpleName})")
@@ -6856,6 +6880,7 @@ object EngineHost {
             StorageManager.clearMovedTo(c, key)
             return Json.failure("INTERNAL", "Couldn't move the file. It's still in Maglev.")
         }
+        StorageManager.phoneMoveDone(c, key)
         // Its copy into the picked folder is settled: the sweep leaves it, and the row is a plain finished one.
         synchronized(downloadReceiptLock) {
             tree?.let { StorageManager.markCopied(c, key, folder, it) }
@@ -7006,8 +7031,8 @@ object EngineHost {
     /**
      * One round for the debrid jobs, run to its end: the wait worker awaits it, so the process is not let go halfway.
      * Rust's own poller asks the service about each job every few seconds once the engine runs, so this starts the
-     * engine, gives it [DEBRID_ROUND_MS] for an answer and keeps going while a job is mid-step (being checked, added or
-     * getting its links, up to [DEBRID_ROUND_MAX_MS]), then polls once: a job that became ready has started its
+     * engine, gives it [DEBRID_ROUND_MS] for an answer and keeps going, up to [DEBRID_ROUND_MAX_MS], while a job has a
+     * step left to take in that time (see [DebridWait.midStep]), then polls once: a job that became ready has started its
      * downloads, and the poll hands them to the service as for any download. Waiting alone never keeps it on.
      *
      * Null when the round could not run (the restart rule says stay stopped, or the engine would not start); else
@@ -7020,6 +7045,7 @@ object EngineHost {
         // An engine that already ran may be waiting to ask about a saved key again. Its jobs can't move before that.
         SavedKeyCheck.runDue(c, now = true)
         val started = SystemClock.elapsedRealtime()
+        val endsAt = System.currentTimeMillis() + DEBRID_ROUND_MAX_MS
         while (true) {
             delay(DEBRID_ROUND_STEP_MS)
             val elapsed = SystemClock.elapsedRealtime() - started
@@ -7027,7 +7053,7 @@ object EngineHost {
             if (elapsed < DEBRID_ROUND_MS) continue
             val res = call { NativeCore.nativeListTorrents() }
             if (!isOk(res)) break
-            if (!SavedKeyCheck.pending() && Json.list(res["debrid_jobs"]).none { it["phase"] in DebridWait.MID_STEP }) break
+            if (!SavedKeyCheck.pending() && !DebridWait.midStep(Json.list(res["debrid_jobs"]), endsAt)) break
         }
         try {
             pollOnce()

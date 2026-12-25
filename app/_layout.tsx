@@ -31,6 +31,7 @@ import EngineErrorScreen from './engine-error';
 
 // Load reminder sync after the first frame. ShareHandoff listens for direct URLs while the engine
 // starts. HighlightSheet mounts first so it can observe a stored link being taken.
+const UnfinishedBatch = lazyHost(() => import('../components/browser/UnfinishedBatch'), 'UnfinishedBatch');
 const NewsSync = lazyHost(() => import('../components/NewsSync'), 'NewsSync');
 
 // Record uncaught JS errors on this phone, then let React Native handle them as before.
@@ -317,6 +318,7 @@ function AppNavigation() {
       {showTransferHosts ? <NoticeHost stuckStart={stuckStart} /> : null}
       {showTransferHosts ? <VideoSiteRefresher /> : null}
       {showTransferHosts ? <SubtitleRequestRunner /> : null}
+      {main && engineReady ? <AfterFirstPaint><UnfinishedBatch /></AfterFirstPaint> : null}
       {main ? (
         <AfterFirstPaint>
           {showTransferHosts ? <NewsSync /> : null}

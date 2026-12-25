@@ -115,10 +115,10 @@ object LinkFinder {
         return batchKey(url)
     }
 
-    /** The keys of every link in [text], in order, each key once. */
+    /** The keys of every link in [text], in order, each key once. Raw spaces inside a link are part of it ([LinkText.join]). */
     fun keys(text: String?): List<String> {
         val out = LinkedHashSet<String>()
-        for (line in (text ?: "").split(Regex("\r\n|\r|\n"))) {
+        for (line in LinkText.join(text).split(Regex("\r\n|\r|\n"))) {
             val bare = hashOf(line.trim(), true)
             if (bare != null) {
                 out.add("btih:$bare")

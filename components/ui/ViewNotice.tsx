@@ -39,7 +39,8 @@ export function ViewNotice({ message, actionLabel, onAction, onDismiss }: ViewNo
     failOffsetY: [-20, 20],
     onUpdate: (e) => { x.value = e.translationX; },
     onDeactivate: (e) => {
-      if (!swipeDismisses(e.translationX, e.velocityX)) {
+      // A drag Android takes over (a system gesture, a sheet opening) is no swipe, however far it went.
+      if (e.canceled || !swipeDismisses(e.translationX, e.velocityX)) {
         x.value = disabled ? 0 : withTiming(0, { duration: base, easing });
       } else if (disabled) {
         onDismiss();

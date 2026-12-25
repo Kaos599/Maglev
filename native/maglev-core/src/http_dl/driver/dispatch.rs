@@ -425,17 +425,31 @@ impl Downloads {
         live.opening = !probe;
         let (me, id, turn) = (self.clone(), id.to_string(), live.turn.clone());
         let jh = self.handle.spawn(async move {
-            let _turn = turn.lock().await;
-            // The transfer reads its offset from the sidecar, so a stop that isn't in it yet goes there first.
+            let held = turn.lock().await;
+            // The transfer reads its offset from the sidecar, so a stop that isn't in it yet goes there first. The run
+            // before this one may have opened its part after `opening` was set above, and said so. It has ended now, and
+            // this one has opened nothing yet.
             // However slow the card is, waiting costs nothing: this transfer's own bytes have to get past the same sync.
-            if me.update(&id, |_, live| live.stopped.is_some()) == Some(true) {
+            let stop_open = me.update(&id, |_, live| {
+                live.opening = !probe;
+                live.stopped.is_some()
+            });
+            if stop_open == Some(true) {
                 let (d, of) = (me.clone(), id.clone());
                 let _ = tokio::task::spawn_blocking(move || d.save_stop(&of)).await;
             }
             if probe {
-                me.run_probe(id).await
-            } else {
-                me.transfer(id).await
+                me.run_probe(id).await;
+                return;
+            }
+            me.clone().transfer(id.clone()).await;
+            drop(held);
+            // Its slot is free now, so the next waiting download starts here and not at the engine's next pass, up to a
+            // second later. On the blocking pool, like that pass, which reads the free space. Not after storage stopped
+            // this one: a pass lets it go as soon as the free space looks fine, also when a write or a sync has just
+            // failed, and it would stop and start again without a break.
+            if me.state_of(&id) != Some(State::Paused(PauseReason::Storage)) {
+                tokio::task::spawn_blocking(move || me.pump());
             }
         });
         if let Some(old) = live.task.replace(jh) {
@@ -585,6 +599,7 @@ impl Downloads {
             rec.resume_paused = false;
         }
         if next == State::Downloading && before != State::Downloading {
+            rec.queued = false;
             live.bps = 0;
         }
         if next != State::Downloading {

@@ -1,0 +1,32 @@
+/** One file of a batch into the engine, for the browser and for a batch that is picked up again after a restart. */
+import type { DownloadOptions, FoundItem } from 'maglev-engine';
+import { batchMark } from '../../utils/browser/batchJournal';
+import { queueNaming } from './foundBatch';
+import { startFound, type StartDeps } from './startFound';
+
+/** What a batch was started with. It does not change while the batch is being added. */
+export interface BatchPlan {
+  /** Add to queue: the files wait on Transfers under Not started. */
+  queued: boolean;
+  /** What the sheet showed for each file. */
+  names: Record<string, string>;
+  to: Pick<DownloadOptions, 'sort' | 'category' | 'folder'>;
+  page: { url?: string; title?: string; userAgent?: string };
+  nameFilesAfterPage: boolean;
+  stats?: DownloadOptions['stats'];
+  /** Started from a private tab: no file carries its page, also once private browsing was turned off. */
+  private?: boolean;
+  /** Set by the journal (batchJournal.ts): the engine keeps it with each file. Missing for a private tab. */
+  mark?: string;
+}
+
+export function startBatchFile(deps: StartDeps, plan: BatchPlan, item: FoundItem, allowLan: boolean, sanitize: (raw: string) => string) {
+  const naming = queueNaming(item, plan.names, plan.page, plan.nameFilesAfterPage, sanitize);
+  return startFound(
+    deps,
+    { url: item.url, pageUrl: item.pageUrl || plan.page.url || '', userAgent: item.userAgent || plan.page.userAgent || '', referer: item.referer, noReferer: item.noReferer, isPrivate: plan.private },
+    { ...plan.to, ...(plan.stats ? { stats: plan.stats } : {}), ...(plan.queued ? { paused: true, queued: true } : {}), ...(allowLan ? { allowLan: true } : {}), ...(plan.mark ? { origin: batchMark(plan.mark, item) } : {}) },
+    naming.suggest,
+    naming.ifSlow,
+  );
+}

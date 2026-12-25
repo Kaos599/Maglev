@@ -90,7 +90,7 @@ const read = (p) => fs.readFileSync(path.join(__dirname, '..', p), 'utf8');
   const js = ts.transpileModule(read('app/onboarding.tsx') + '\nexport { STEPS };', {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020, jsx: ts.JsxEmit.React },
   }).outputText;
-  async function press(label, write) {
+  async function press(label, write, setTimeout = () => 0) {
     const buttons = new Map();
     let finished = false;
     const react = {
@@ -107,7 +107,7 @@ const read = (p) => fs.readFileSync(path.join(__dirname, '..', p), 'utf8');
       '../constants/haptics': { haptic() {} }, 'expo-constants': { default: {} },
     };
     const exports = {};
-    require('vm').runInNewContext(js, { exports, require: key => deps[key] ?? {} });
+    require('vm').runInNewContext(js, { exports, setTimeout, clearTimeout() {}, require: key => deps[key] ?? {} });
     exports.default();
     await buttons.get(label)();
     return finished;
@@ -119,12 +119,21 @@ const read = (p) => fs.readFileSync(path.join(__dirname, '..', p), 'utf8');
       return { enabled, locked: false };
     });
     check(label + ' reverses interrupted consent', finished && enabled === false);
-    check(label + ' waits for confirmed off', !(await press(label, async () => ({ enabled: true, locked: false }))));
-    check(label + ' leaves setup retryable after a failed save', !(await press(label, async () => { throw Error(); })));
+    check(label + ' finishes setup when the choice did not stick', await press(label, async () => ({ enabled: true, locked: false })));
+    check(label + ' finishes setup after a failed save', await press(label, async () => { throw Error(); }));
+    check(label + ' finishes setup when the save never answers', await Promise.race([
+      press(label, () => new Promise(() => {}), run => { setImmediate(run); return 0; }),
+      new Promise(done => setTimeout(done, 200, false)),
+    ]));
     check(label + ' accepts permanently locked off', await press(label, async () => ({ enabled: false, locked: true })));
   }
   check('opt-in saves true before finishing', await press(c.enable, async enabled => ({ enabled, locked: false })));
   check('locked opt-in cannot finish as enabled', !(await press(c.enable, async () => ({ enabled: false, locked: true }))));
+  check('a failed opt-in stays on the step and can be tried again', !(await press(c.enable, async () => { throw Error(); })));
+  check('an opt-in that never answers gives the buttons back', !(await Promise.race([
+    press(c.enable, () => new Promise(() => {}), run => { setImmediate(run); return 0; }),
+    new Promise(done => setTimeout(done, 200, true)),
+  ])));
   const { newsHistory, reminderRow } = await import('../utils/news.ts');
   const sample = (star, watches = null, browser = false, video = false) =>
     newsHistory(star, watches, browser, video);

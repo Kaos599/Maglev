@@ -13,7 +13,8 @@ import { isVideoSiteUrl } from './videoSites.ts';
 import { scrubUrl } from './backup/format.ts';
 import { isApk } from './fileKind.ts';
 import { canInstallApks } from './installFlag.ts';
-import { BROWSER_FILE_REFUSED, BROWSER_LINK_REFUSED, audioCopy, existingFile, keptLinkCopy, queueCopy, sortByTypeCopy } from '../constants/copy.ts';
+import { BROWSER_FILE_REFUSED, BROWSER_LINK_REFUSED, audioCopy, existingFile, keptLinkCopy, queueCopy, quickShareCopy, sortByTypeCopy } from '../constants/copy.ts';
+import { isExpiredLink } from '../modules/maglev-engine/src/linkText.ts';
 import { debridRowCopy } from './debridCopy.ts';
 import type { DebridService } from 'maglev-engine';
 
@@ -57,7 +58,7 @@ const LOCAL_BLOCKED_TEXT = 'A redirect tried to send Maglev to a device on your 
 const LAN_ADDRESS_TEXT = 'This address points to a device on your network.';
 const LAN_ADDRESS_BODY = "If it's your own server, allow this device. Only do this for devices you trust.";
 const POLICY_BLOCKED_TEXT = 'Blocked by your Wi-Fi-only or VPN setting.';
-const PERMISSION_TEXT = "Maglev can't write to that folder.";
+export const PERMISSION_TEXT = "Maglev can't write to that folder.";
 /** The card line for it: the full sentence is wider than the row once the amount sits beside it. */
 const PERMISSION_CARD = "Can't write to folder";
 export const WIFI_ANYWAY_NOTE = 'Just this one. Wi-Fi only stays on.';
@@ -683,7 +684,9 @@ export function probeErrorView(
   httpStatus?: number | null,
   /** 'sheet' (a video or stream) and 'file' (a direct file): sheets in the browser, which have no field to paste into, so the lines send people back to the page. */
   where: 'add' | 'sheet' | 'file' = 'add',
-): { body: string; primary: 'pasteAnother' | 'retry' | 'blocked' | 'allowDevice'; title?: string } {
+  /** The link that was checked. A signed link often says when it stops working. */
+  url?: string,
+): { body: string; primary: 'pasteAnother' | 'retry' | 'blocked' | 'allowDevice'; title?: string; expired?: true } {
   const k = (code ?? '').toUpperCase();
   // No connection says nothing is wrong with the link, so the page must not blame it.
   if (k === 'NETWORK') return { title: NO_CONNECTION_TITLE, body: NO_CONNECTION_BODY, primary: 'retry' };
@@ -691,6 +694,11 @@ export function probeErrorView(
     if (k === 'NOT_A_FILE') return { body: 'This is a web page, not a file. Open the page and use its own download button.', primary: 'pasteAnother' };
     if (k === 'AUTH_REQUIRED') return { body: 'This site wants you to sign in. Sign in on the site, then use its download button again.', primary: 'pasteAnother' };
     if (k === 'LINK_REFUSED') return { body: where === 'file' ? BROWSER_FILE_REFUSED : BROWSER_LINK_REFUSED, primary: 'pasteAnother' };
+  }
+  // Only once the server refused: the phone's clock may be wrong, so the date in the link explains a refusal and never makes one.
+  const refused = k === 'LINK_REFUSED' || k === 'AUTH_REQUIRED' || (k === 'HTTP_STATUS' && isFinal4xx(httpStatus));
+  if (where === 'add' && url && refused && isExpiredLink(url)) {
+    return { title: quickShareCopy.linkExpired, body: quickShareCopy.linkExpiredBody, primary: 'pasteAnother', expired: true };
   }
   // Trying again fails the same way; the user can change the setting or add it now and let it wait.
   if (k === 'LAN_ADDRESS') return { body: `${LAN_ADDRESS_TEXT} ${LAN_ADDRESS_BODY}`, primary: 'allowDevice' };

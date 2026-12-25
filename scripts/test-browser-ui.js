@@ -243,7 +243,7 @@ async function main() {
       '\nredirectSystemPath', { ...u, ...link, ...await import('../utils/signIn.ts'), parsePackedShare: () => null });
     const live = pick(video);
     const raw = 'maglev://add-download?url=' + encodeURIComponent(video) + '&from=share&%66rom=' + live.from + '&from=add-torrent';
-    const external = Object.fromEntries(new URL(redirect({ path: raw, initial: false })).searchParams);
+    const external = Object.fromEntries(new URL(redirect({ path: raw, initial: false }), 'file:').searchParams);
     check('external link strips even a live Files marker and duplicated share markers',
       !external.from && external.url === video && !(await open(external)).reads.length);
     check('genuine share and Add torrent still submit', (await open({ url: video, from: 'share' })).reads.length === 1 &&
@@ -444,7 +444,7 @@ async function main() {
   check('appPath leaves other schemes', u.appPath('magnet:?xt=1') === 'magnet:?xt=1' && u.appPath('https://a.test/x') === 'https://a.test/x');
   {
     const src = read('app/+native-intent.tsx');
-    check('native intent normalises the full url for dl_ too', /appPath\(raw\)/.test(src));
+    check('native intent normalises the full url for dl_ too', /const plain = plainRoute\(raw\);/.test(src) && /torrent\\\/\(dl_\[0-9a-f\]\+\)\$\/i\.exec\(plain\.split/.test(src));
   }
   check('other routes are left alone', r('/add-download?url=x') === null && r('/settings/browser') === null);
 
@@ -635,24 +635,30 @@ async function main() {
   console.log('found tray');
   const mk = (id, kind, over = {}) => ({ id, url: `https://x.test/${id}`, kind, mime: null, ext: null, name: id, size: null, width: null, height: null, source: 'network', stream: null, pageUrl: 'https://x.test', pageTitle: 't', ...over });
   const items = [mk('a', 'video', { size: 100 }), mk('b', 'image'), mk('c', 'video', { size: 900 }), mk('d', 'video'), mk('e', 'document'), mk('f', 'video', { size: 900 })];
-  const counts = f.countByKind(items);
-  check('counts', counts.all === 6 && counts.video === 4 && counts.image === 1 && counts.audio === 0);
-  check('zero segments hidden, All kept', f.visibleFilters(counts).join() === 'all,video,image,document' && f.visibleFilters(f.countByKind([])).join() === 'all');
-  check('video: size desc, then newest', f.sortFound(items, 'video').map((i) => i.id).join() === 'f,c,a,d');
-  check('all: size desc for every kind, unknown last, then newest (0.20)', f.sortFound(items, 'all').map((i) => i.id).join() === 'f,c,a,e,d,b');
-  check('filter keeps one kind', f.sortFound(items, 'image').length === 1);
+  const l = await import('../components/browser/foundList.ts');
+  const listOf = (files, types = []) => l.listFiles({ items: files, tiny: [], filters: { ...l.NO_FILTERS, types: new Set(types) }, sort: 'largest', hideSmall: true, showSmall: false, ctx: { sizeOf: (i) => i.size, nameOf: (i) => i.name, inTransfers: () => false }, held: null });
+  const rowsOf = (...types) => listOf(items, types).shown.map((i) => i.id).join();
+  const every = listOf(items);
+  check('counts', every.all === 6 && every.counts.get('video') === 4 && every.counts.get('image') === 1 && every.counts.get('audio') === undefined);
+  check('types with no file have no chip', every.types.join() === 'video,image,document' && listOf([]).types.length === 0);
+  check('video: unknown size first, then size desc, then newest', rowsOf('video') === 'd,f,c,a', rowsOf('video'));
+  check('all: unknown videos first, then size desc for every kind, other unknown sizes last, newest first in a tie', rowsOf() === 'd,f,c,a,e,b', rowsOf());
+  check('filter keeps one kind', rowsOf('image') === 'b');
   {
     const h = (id, path, over = {}) => mk(id, 'video', { url: 'https://s.test' + path, stream: 'hls', pageUrl: 'https://p.test', ...over });
     const m = h('m', '/x36/x36.m3u8');
-    const hid = f.hideVariantPlaylists([m, h('v0', '/x36/url_0/a.m3u8'), h('v1', '/x36/url_2/b.m3u8'), h('v2', '/x36/c.m3u8'), mk('mp4', 'video')]);
+    const { foldStreams } = await import('../components/browser/foundStreams.ts');
+    const rows = (items) => foldStreams(items).rows;
+    const of = { partOf: 'm' };
+    const hid = rows([m, h('v0', '/x36/url_0/a.m3u8', of), h('v1', '/x36/url_2/b.m3u8', of), h('v2', '/x36/c.m3u8', of), mk('mp4', 'video')]);
     check('variants of a master are hidden', hid.map((i) => i.id).join() === 'm,mp4');
-    check('a lone stream is kept', f.hideVariantPlaylists([h('v0', '/x36/url_0/a.m3u8')]).length === 1);
-    check('a different page or origin is kept', f.hideVariantPlaylists([m, h('o', '/x36/o.m3u8', { pageUrl: 'https://q.test' }), h('p', '/x36/p.m3u8', { url: 'https://other.test/x36/p.m3u8' })]).length === 3);
-    check('a playlist in a sibling folder above is kept', f.hideVariantPlaylists([h('a', '/x/a/m.m3u8'), h('b', '/x/b.m3u8')]).length === 2);
-    check('a playlist at the server root hides nothing', f.hideVariantPlaylists([h('r', '/master.m3u8'), h('s', '/films/b/master.m3u8')]).length === 2);
-    check('browser wires hideVariantPlaylists (through visibleFound, which also hides dismissed rows)', /const mapped = foundAll\.map\(/.test(read('app/browser.tsx')) && /visibleFound\(mapped, dismissed\)/.test(read('app/browser.tsx')) && /dedupeByUrl\(hideVariantPlaylists\(items\)\)/.test(read('components/browser/foundDismiss.ts')));
+    check('a lone stream is kept', rows([h('v0', '/x36/url_0/a.m3u8')]).length === 1);
+    check('a different page or origin is kept', rows([m, h('o', '/x36/o.m3u8', { pageUrl: 'https://q.test' }), h('p', '/x36/p.m3u8', { url: 'https://other.test/x36/p.m3u8' })]).length === 3);
+    check('a playlist in a sibling folder above is kept', rows([h('a', '/x/a/m.m3u8'), h('b', '/x/b.m3u8')]).length === 2);
+    check('a playlist at the server root hides nothing', rows([h('r', '/master.m3u8'), h('s', '/films/b/master.m3u8')]).length === 2);
+    check('browser wires the playlist fold (through visibleFound, which also hides dismissed rows)', /const mapped = foundAll\.map\(/.test(read('app/browser.tsx')) && /visibleFound\(mapped, dismissed\)/.test(read('app/browser.tsx')) && /dedupeByUrl\(foldStreams\(items\)\.rows\)/.test(read('components/browser/foundDismiss.ts')));
   }
-  check('empty filter falls back to All', f.effectiveFilter('audio', counts) === 'all' && f.effectiveFilter('video', counts) === 'video');
+  check('a chosen type with no files left keeps its chip, so it can be switched off', listOf(items, ['audio']).types.join() === 'video,audio,image,document' && listOf(items, ['audio']).shown.length === 0);
   const merged = f.mergeFound(items, [mk('a', 'video'), mk('z', 'audio')]);
   check('merge skips known ids', merged.length === 7 && merged[6].id === 'z');
   const many = f.mergeFound([], Array.from({ length: 520 }, (_, i) => mk('i' + i, 'image')));

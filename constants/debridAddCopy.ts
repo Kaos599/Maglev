@@ -27,6 +27,8 @@ export const debridAddCopy = {
   download: 'Download',
   sent: (service: string) => `Sent to ${service}.`,
   useMaglev: (service: string) => `${service} doesn't have this. Downloading directly.`,
+  /** A torrent that goes back to the queue: only a direct download can wait there. */
+  queueNeedsDirect: `Only a direct download can wait in the queue. Choose ${debridSettingsCopy.directLabel} above.`,
   sizeUnknown: (service: string) => `Size unknown until ${service} has it`,
   fileOnly: (service: string) => `${service} can't take a .torrent file yet. Download it directly instead.`,
   sendFailed: (service: string) => `Couldn't send this to ${service}.`,

@@ -78,6 +78,10 @@ impl Host for EngineHost {
         }
     }
 
+    fn network_blocked(&self) -> bool {
+        self.downloads.network_blocked()
+    }
+
     fn children_of(&self, job_id: &str) -> Vec<(String, String)> {
         self.downloads.children_of_job(job_id)
     }
