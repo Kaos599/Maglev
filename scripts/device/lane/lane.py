@@ -14,7 +14,7 @@ action, which calls the same handler, and the step is marked "pressed by action"
 Only com.maglev.pr, only on an emulator: anything else is refused before the first command that changes something.
 Standard library only.
 """
-import argparse, hashlib, json, os, re, shlex, socket, struct, subprocess, sys, tempfile, threading, time, traceback, urllib.parse, zipfile, zlib
+import argparse, hashlib, json, os, re, shlex, shutil, socket, struct, subprocess, sys, tempfile, threading, time, traceback, urllib.parse, zipfile, zlib
 import xml.etree.ElementTree as ET
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -1822,6 +1822,153 @@ def one_link_with_a_space(run, trap, way, last, button, give):
     p.sh('input keyevent KEYCODE_BACK')
 
 
+# ---- hand-offs of links: what other apps send, an outside route, an address typed without https://
+
+# Stands in for adb while the hand-off script runs. The script goes Home after each row, so the screen is kept right
+# before that: one picture a row, in the order of its PASS and FAIL lines.
+ROW_PICTURES = '''#!/bin/sh
+case "$*" in
+  *KEYCODE_HOME*) n=$(ls "$LANE_ROWS" | wc -l); "$LANE_ADB" exec-out screencap -p > "$LANE_ROWS/$((n + 1)).png" ;;
+esac
+exec "$LANE_ADB" "$@"
+'''
+
+
+def hand_off_rows(run):
+    p = run.phone
+    plain_start(p)
+    script = os.path.join(os.path.dirname(os.path.abspath(__file__)), os.pardir, 'test-share-handoffs.sh')
+    tools, shots = (os.path.abspath(os.path.join(p.out, n)) for n in ('handoff-tools', 'handoff-rows'))
+    for folder in (tools, shots):
+        os.makedirs(folder, exist_ok=True)
+    with open(os.path.join(tools, 'adb'), 'w') as f:
+        f.write(ROW_PICTURES)
+    os.chmod(os.path.join(tools, 'adb'), 0o755)
+    env = dict(os.environ, PATH=tools + os.pathsep + os.environ['PATH'], LANE_ADB=shutil.which(p.adb_path), LANE_ROWS=shots)
+    command = ['bash', script, '--serial', p.adb('get-serialno').decode().strip(), '--package', PKG]
+    try:
+        done = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env, timeout=720)
+        said, code = done.stdout, done.returncode
+    except subprocess.TimeoutExpired as e:
+        said, code = e.stdout or b'', 'none, it took over 12 minutes'
+    said = said.decode('utf-8', 'replace')
+    with open(os.path.join(p.out, 'share-handoffs.txt'), 'w') as f:
+        f.write(said)
+    rows = re.findall(r'^(PASS|FAIL)  (.+)$', said, re.M)
+    for n, (result, rest) in enumerate(rows, 1):
+        name = rest.rsplit(' (', 1)[0] if result == 'PASS' else rest.split(': expected ')[0]
+        run.check(result == 'PASS', 'hand-off: ' + name, rest)
+        picture_file = os.path.join(shots, '%d.png' % n)
+        if result == 'FAIL' and os.path.exists(picture_file):
+            with open(picture_file, 'rb') as f:
+                p.shot('hand-off ' + name, f.read())
+    with open(script) as f:
+        count = len(re.findall(r'^(?:ROW_TARGET=\S+ )?row "', f.read(), re.M))
+    run.check(len(rows) == count and code in (0, 1), 'the hand-off script ran every row',
+              '%d of %d rows, exit %s; %s' % (len(rows), count, code, said.strip()[-300:] if len(rows) != count else ''))
+
+
+def requests_at(server):
+    """Grows with every request the server gets."""
+    return len(server.hits) + sum(len(f.requests) for f in server.files.values()) + os.path.getsize(server.log.name)
+
+
+def labels(nodes):
+    return [n.text or n.desc for n in nodes or [] if n.package == PKG and (n.text or n.desc)]
+
+
+def port_and_mail(run):
+    p = run.phone
+    plain_start(p)
+    before = requests_at(run.server)
+    hand_over(p, CARD, '-a', 'android.intent.action.SEND', '-t', 'text/plain', '--es', 'android.intent.extra.TEXT',
+              'https://nas.example.org:8443, login admin@corp.example')
+    seen = []
+
+    def named():
+        seen.extend(labels(p.nodes()))
+        return any('nas.example.org' in text for text in seen)
+    try:
+        p.wait(named, 75, 'nas.example.org on the card')
+    except Failed:
+        pass
+    # The card can change once its read ends, so it is watched for a while longer.
+    end = time.monotonic() + 15
+    while time.monotonic() < end:
+        named()
+        time.sleep(2)
+    run.check(any('nas.example.org' in text for text in seen), 'port and mail address: the card names nas.example.org', list(dict.fromkeys(seen))[:15])
+    run.check(not any('corp.example' in text for text in seen), 'port and mail address: the card never names corp.example',
+              [text for text in seen if 'corp.example' in text][:3])
+    picture(run, 'q-port-and-mail', 'the card for a site with a port and a mail address after it')
+    run.check(requests_at(run.server) == before, 'port and mail address: nothing was requested from the test server')
+    p.sh('input keyevent KEYCODE_BACK')
+
+
+def outside_route_to_the_router(run):
+    """app/+native-intent.tsx: a maglev://browser?url= link, however its slashes are spelled, loads with the link-tap
+    refusals. A typed address of a device on your network loads, a linked one is refused with a banner."""
+    p = run.phone
+    plain_start(p)
+    said = p.sh('am start -a android.intent.action.VIEW -d %s -n %s' % (shlex.quote('maglev://browser//?url=http%3A%2F%2F192.168.1.1%2F'), MAIN))
+    if 'Error' in said:
+        raise Failed('am start: ' + said.strip()[-300:])
+    refused = p.offered('Blocked a device on your network', 60)
+    run.check(refused, 'maglev://browser//?url=: the address is refused as a link, not opened as if typed', '' if refused else labels(p.nodes())[:15])
+    picture(run, 'q-outside-route', 'a maglev link to a device on your network')
+
+
+def two_query_values(run):
+    p, s = run.phone, run.server
+    clip = s.add('lane-q.mp4', MB, folder='lane-q/', kind='video/mp4')
+    path = '/lane-q/watch.html'
+    s.pages[path] = ('text/html', ('<!doctype html><title>Lane q</title><video src="%s" controls></video>' % s.url(clip)).encode())
+    plain_start(p)
+    p.sh('am force-stop ' + PKG)
+    first = len(s.hits)
+    hand_over(p, CARD, '-a', 'android.intent.action.SEND', '-t', 'text/plain', '--es', 'android.intent.extra.TEXT', s.base + path + '?a=1&b=2')
+    p.tap('More options', 120)
+    tapped = len(s.hits)
+    run.check(p.offered('Download options', 60), 'More options: Download options opens')
+    # A link cut at the & would miss the card's read and be read again, so wait for the screen to have its answer.
+    answered = p.offered(re.compile('^(Download|Try again)$'), 120)
+    run.check(answered, 'More options: the screen got an answer for the page')
+    time.sleep(5)
+    picture(run, 'q-more-options', 'Download options of a page with two query values')
+    asked = [query for hit, query in s.hits[first:] if hit == path]
+    run.check(asked and all(query == 'a=1&b=2' for query in asked), 'More options: the server was asked with both query values every time', asked)
+    later = [hit for hit, _ in s.hits[tapped:] if hit == path]
+    run.note('requests for the page after the tap: %d%s' % (len(later), '' if later else ', the screen took over the read of the card'))
+
+
+def link_inside_a_typed_address(run):
+    p, s = run.phone, run.server
+    for name in ('outer', 'inner'):
+        s.pages['/lane-q/' + name] = ('text/html', ('<!doctype html><title>Lane %s</title>%s' % (name, name)).encode())
+    inner = s.base + '/lane-q/inner'
+    plain_start(p)
+    first = len(s.hits)
+    type_an_address(p, s.base[len('http://'):] + '/lane-q/outer?url=' + inner)
+    try:
+        p.wait(lambda: s.hits[first:], 60, 'request for the typed address')
+    except Failed:
+        pass
+    time.sleep(5)
+    asked = s.hits[first:]
+    run.check(any(path == '/lane-q/outer' and urllib.parse.unquote(query) == 'url=' + inner for path, query in asked),
+              'typed address with a link inside: the outer path was asked for', asked)
+    run.check(not any(path == '/lane-q/inner' for path, _ in asked), 'typed address with a link inside: the inner link was not opened', asked)
+    picture(run, 'q-typed-address', 'an address typed without https:// that holds a second link')
+
+
+def link_hand_offs(run):
+    """Link hand-offs: what other apps send ends on the right screen, and only the link in it is used"""
+    for name, work in (('hand-off script', hand_off_rows), ('port and mail address', port_and_mail),
+                       ('outside route', outside_route_to_the_router), ('two query values', two_query_values),
+                       ('link inside a typed address', link_inside_a_typed_address)):
+        run.part(name, work)
+
+
 # ---- the bar without the names under its icons
 
 BAR_TABS = ('Transfers', 'Search', 'Browser', 'Settings', 'Assistant', 'Feeds')
@@ -2407,7 +2554,8 @@ def start_all_and_check(run, files, name, seconds):
 
 SCENARIOS = {'a': first_run, 'b': pause_kill_resume, 'c': start_over_ignoring_ranges, 'd': keep_both, 'e': reboot_in_the_middle,
              'f': open_folder, 'g': sd_card, 'h': large_text, 'i': browser_media, 'j': private_trackers, 'k': pictures,
-             'l': tab_names, 'm': files_list, 'n': links_with_a_space, 'o': five_hundred, 'p': video_pages}
+             'l': tab_names, 'm': files_list, 'n': links_with_a_space, 'o': five_hundred, 'p': video_pages,
+             'q': link_hand_offs}
 # Minutes a scenario can take beyond the 14 that are left after --minutes. It has to start that much sooner, or first.
 LONGER = {'o': 24}
 

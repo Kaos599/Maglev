@@ -10,7 +10,7 @@ on:
         description: 'CI run id to take the apks artifact from'
         required: true
       scenarios:
-        description: 'Scenarios to run, in this order (a to p, see scripts/device/lane/lane.py). i and k bring p, the pages with a video, which always runs last. Start o, 500 files, first or alone.'
+        description: 'Scenarios to run, in this order (a to q, see scripts/device/lane/lane.py). i and k bring p, the pages with a video, which always runs last. Start o, 500 files, first or alone.'
         required: false
         default: 'a,b,c'
       newest:
