@@ -490,6 +490,49 @@ pub(super) fn delete_partial(rec: &DlRecord) {
     }
 }
 
+/// Android can refuse to delete a file. Asked while the row is still in the list, because one that is gone from it could not
+/// be asked to delete its file again. A finished file is deleted here, so its row goes only when the file did; an
+/// unfinished one is the row's own, and only a closed folder keeps it.
+pub(super) fn delete_or_refuse(rec: &DlRecord) -> Result<(), EngineError> {
+    if rec.keep_pending || rec.name.is_empty() {
+        return Ok(());
+    }
+    let folder = Path::new(&rec.folder);
+    let there = |path: &Path| std::fs::symlink_metadata(path).is_ok();
+    let finished = rec.state == State::Finished;
+    let path = if finished { final_path(folder, &rec.name) } else { part_path(folder, &rec.name) };
+    let parts = [".video.part", ".audio.part", ".mux.tmp"].map(|s| folder.join(format!("{}{s}", rec.name)));
+    if !there(&path) && (finished || !parts.iter().any(|p| there(p))) {
+        return Ok(());
+    }
+    if crate::folder_access::must_wait(folder) {
+        return Err(EngineError::new(
+            ErrorCode::AllFilesAccessOff,
+            "Maglev needs access to your files to delete this one. Allow it, then try again.",
+        ));
+    }
+    if !finished {
+        return Ok(());
+    }
+    let refused = match publication::whose(rec, &path) {
+        // Rows from older versions, and files Kotlin wrote, have nothing on record but the name.
+        _ if rec.part_identity.is_none() => {
+            std::fs::remove_file(&path).is_err_and(|e| e.kind() != io::ErrorKind::NotFound) && path.is_file()
+        }
+        publication::Whose::Own(own) => !own.delete() && there(&path),
+        // Another app's file stays, as ever. One that can't even be read can't be told from it, and is not deleted either.
+        publication::Whose::NotOwn => File::open(&path).is_err_and(|e| e.kind() == io::ErrorKind::PermissionDenied),
+        _ => false,
+    };
+    if refused {
+        return Err(EngineError::new(
+            ErrorCode::Permission,
+            "Android doesn't let Maglev delete this file. You can remove the download and keep the file.",
+        ));
+    }
+    Ok(())
+}
+
 /// `Remove`: the part file (or, for a finished download, the file) goes when asked. The sidecar goes too, unless an
 /// unfinished part is kept: without its record, adding the link again could only start over beside a part nobody owns.
 pub(super) fn delete_files(rec: &DlRecord, delete: bool, was_finished: bool) {
