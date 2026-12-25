@@ -270,6 +270,7 @@ async function main() {
     check(`${f} marks a private tab's download`, /privateTab: true/.test(src));
     check(`${f} gives a waiting download the found link`, /relinkOutcome\(/.test(src) && /RELINK\.useForThis/.test(src));
   }
+  check('a link pasted while private browsing holds the sign-in back is marked for good, also when it updates a download', /linkHeadersRef\.current = \{ \.\.\.\(privateLink \? \{ privateTab: true \} : \{\}\)/.test(read('app/add-download.tsx')) && /headers=\{async \(\) => \(\{ \.\.\.linkHeadersRef\.current,/.test(read('app/add-download.tsx')));
   check('files added together are marked too', /privateTab: true/.test(read('components/browser/startFound.ts')));
   const { stripSignInParams } = await import('../utils/signIn.ts');
   check('a link from outside can not start a hand-off', stripSignInParams('/browser?url=x&relink=dl1&session=1&why=check') === '/browser?url=x&relink=dl1&why=check' && stripSignInParams('/browser?url=x&%73ession=1') === '/browser?url=x');

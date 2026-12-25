@@ -162,7 +162,7 @@ export default function AddDownloadScreen() {
   // Mirrors the ref for render: the stream sheet needs it as a prop, and the ref changes without a render.
   const [streamAllowLan, setStreamAllowLan] = useState(false);
   // The browser's sign-in the probe went out with; the download sends the same so both see the same file.
-  const linkHeadersRef = useRef<Pick<DownloadOptions, 'headers'>>({});
+  const linkHeadersRef = useRef<Pick<DownloadOptions, 'headers' | 'privateTab'>>({});
   const startingRef = useRef(false);
   const settleMorph = useMorphSettle();
   // The id of the video-site read in flight, so Cancel, a new link or leaving kills its read process.
@@ -389,7 +389,8 @@ export default function AddDownloadScreen() {
       const { private: held, ...linkHeaders } = privateOpen ? { private: true } : await getLinkHeaders(input);
       const privateLink = held === true;
       if (mine !== token.current) return;
-      linkHeadersRef.current = Object.keys(linkHeaders).length ? { headers: linkHeaders } : {};
+      // Marked, so a download the site stops later is never asked with the normal session.
+      linkHeadersRef.current = { ...(privateLink ? { privateTab: true } : {}), ...(Object.keys(linkHeaders).length ? { headers: linkHeaders } : {}) };
       const streamKind = streamKindOfLink(input);
       if (streamKind) {
         const sp = await probeStream(input, { listStreamQualities: true, passiveProbe: true, ...(allowLan ? { allowLan: true } : {}), ...linkHeadersRef.current });

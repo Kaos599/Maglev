@@ -22,4 +22,5 @@ native/maglev-core/src/http_dl/machine.rs
 native/maglev-core/src/http_dl/rules.rs
 native/maglev-core/src/moves.rs
 utils/browser/openBrowser.ts
+utils/browser/sessionHandOff.ts
 utils/downloadCopy.ts
