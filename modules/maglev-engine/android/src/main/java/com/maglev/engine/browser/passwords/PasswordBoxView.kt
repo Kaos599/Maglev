@@ -5,6 +5,8 @@ import android.os.Build
 import android.view.View
 import android.view.ViewStructure
 import android.view.WindowManager
+import android.view.inputmethod.EditorInfo
+import android.widget.TextView
 import expo.modules.kotlin.AppContext
 import expo.modules.kotlin.viewevent.EventDispatcher
 import expo.modules.kotlin.views.ExpoView
@@ -62,6 +64,19 @@ class PasswordBoxView(context: Context, appContext: AppContext) : ExpoView(conte
     override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
         super.onWindowFocusChanged(hasWindowFocus)
         onWindowFocus(mapOf("focused" to hasWindowFocus))
+    }
+
+    /**
+     * With the eye open a password is plain text to the keyboard, which may learn it as a word. Android calls this before
+     * it tells the keyboard about the box (View.handleFocusGainInternal). The flag is there from Android 8, and it is a
+     * request: it depends on the keyboard. React Native has no way to set it, and its "visible-password" keyboard replaces
+     * the text class of a box, which breaks the way back to dots.
+     */
+    override fun requestChildFocus(child: View?, focused: View?) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && focused is TextView) {
+            focused.imeOptions = focused.imeOptions or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
+        }
+        super.requestChildFocus(child, focused)
     }
 
     private fun guardWindow() {
