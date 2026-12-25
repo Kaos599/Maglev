@@ -227,6 +227,40 @@ impl Window {
         self.0.iter().filter(|f| !f.mobile && f.handle.is_some()).count()
     }
 
+    /// Ends the newest open Wi-Fi request that only waits for memory, and says whether there was one. Memory comes back
+    /// when the segment next to write is written, so when that one needs a request, nothing else would end the wait.
+    async fn free_idle(&mut self, budget: &stream::ByteBudget) -> bool {
+        for f in self.0.iter_mut().rev() {
+            if !f.mobile && f.handle.as_ref().is_some_and(|h| !h.is_finished()) && budget.waits(f.seq) {
+                f.stop(budget).await;
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Ends with one open Wi-Fi request less, for something the segment next to write needs now: one that only waits
+    /// for memory, else the first to end by itself, else the newest after `AHEAD_DROP`.
+    async fn make_way(&mut self, room: &mut Room, budget: &stream::ByteBudget) {
+        let since = Instant::now();
+        while !self.free_idle(budget).await {
+            if tokio::time::timeout(FRONT_WAITS_TICK, self.arrival(room, budget)).await.is_ok() {
+                return;
+            }
+            if since.elapsed() >= AHEAD_DROP {
+                if let Some(f) = self.0.iter_mut().rev().find(|f| !f.mobile && f.handle.is_some()) {
+                    f.stop(budget).await;
+                }
+                return;
+            }
+        }
+    }
+
+    /// The bytes that have come over Wi-Fi for the segments behind the first one.
+    fn got_behind(&self, budget: &stream::ByteBudget) -> u64 {
+        self.0.iter().skip(1).filter(|f| !f.mobile).map(|f| budget.got(f.seq)).sum()
+    }
+
     /// Hands every refusal (429, 503) over Wi-Fi to `room`; its segment waits for a request again. `beside`: requests that
     /// were open next to it and are not in the window any more. The status when the server refused the stream itself, not
     /// one request more: nothing may ask it before `Room::rest_left` is over.
@@ -315,6 +349,8 @@ const AHEAD_QUIET: Duration = Duration::from_secs(10);
 /// With none for this long, the requests further ahead than that end too. The stall rule would end every request at 40 s;
 /// this gives the segment next to write the link for a while before.
 const AHEAD_DROP: Duration = Duration::from_secs(25);
+/// How often the requests behind the segment next to write are looked at while it waits for the place of one of them.
+const FRONT_WAITS_TICK: Duration = Duration::from_millis(500);
 
 /// Nothing starts on mobile data this long after a mobile fetch broke.
 const MOBILE_LOST_PAUSE: Duration = Duration::from_secs(5);
@@ -1285,6 +1321,12 @@ impl Downloads {
             }
             let ahead = limit == 0 && self.global_down_bps().is_none() && quiet < AHEAD_QUIET;
             refused = window.settle(room, budget, 0).or(refused);
+            // The segment next to write is always being fetched, or something that ends by itself is running
+            // (`specs/boost-mode`, StreamFront). A request that waits for memory is neither at work nor ends by itself:
+            // it waits for this very segment. So it gives its place up and is asked for again later.
+            if refused.is_none() && window.open_wifi() >= room.now && window.0.front().is_some_and(Flight::waits) {
+                window.free_idle(budget).await;
+            }
             // Wi-Fi first: a segment that mobile data gave back, then the next new ones, as many as the setting allows
             // and the server take (the next to write goes first, or the track could never go on). Behind a segment that
             // failed nothing starts: the track ends there. Nothing starts at all once the server refused the stream.
@@ -1357,16 +1399,25 @@ impl Downloads {
             let running_mobile = window.0.iter().filter(|f| f.mobile && f.handle.is_some()).count() as u32;
             self.update(c.id, |_, live| live.stream_mobile = running_mobile);
             // With mobile fetches running, whether mobile data may go on is looked at every half second.
-            let slice = if window.0.iter().any(|f| f.mobile && f.handle.is_some()) { Duration::from_millis(500) } else { STALL_TICK };
+            let front_waits = window.0.front().is_some_and(Flight::waits);
+            let slice = if window.0.iter().any(|f| f.mobile && f.handle.is_some()) {
+                Duration::from_millis(500)
+            } else if front_waits {
+                FRONT_WAITS_TICK
+            } else {
+                STALL_TICK
+            };
             let Some(front) = window.0.front_mut() else { break };
             let Some(joined) = front.result.take() else {
                 // Any segment that arrives frees its request, so the loop goes round for it (and judges a mobile one).
-                let waiting_since = Instant::now();
+                let behind = window.got_behind(budget);
                 let _ = tokio::time::timeout(slice, window.arrival(room, budget)).await;
-                // It has no request while the server gives all it takes to later segments: that is no silence. Each of
-                // those ends with its body or with the client's read timeout.
-                if window.0.front().is_some_and(Flight::waits) {
-                    clock.excuse(waiting_since.elapsed(), Instant::now());
+                // It has no request while the server gives all it takes to later segments. It waits for those, so their
+                // bytes count for the stall clock, which never stands still: when none come, the rule ends them all.
+                let came = if front_waits { window.got_behind(budget).saturating_sub(behind) } else { 0 };
+                if came > 0 {
+                    clock.on_bytes(Instant::now(), came);
+                    self.update(c.id, |_, live| live.stalled = false);
                 }
                 let got = budget.got(runs[ti].done);
                 let fresh = front_seen.replace(got).map_or(0, |seen| got.saturating_sub(seen));
@@ -1416,13 +1467,13 @@ impl Downloads {
                                 }
                                 Ok(_) => return TrackEnd::Fatal(Event::StreamRefused(DlError::StreamUnsupported)),
                                 // Beside open segments this may be one request more than the server takes, so it is asked
-                                // for again when one of them is done. Each turn has one open request less.
+                                // for again with one of them less, until it is the only one.
                                 Err(FetchFail::Status(s @ (429 | 503), ra)) => {
                                     let open = window.open_wifi();
-                                    let itself = room.refused(open, asked, ra, Instant::now());
-                                    if itself || (open > 0 && tokio::time::timeout(AHEAD_DROP, window.arrival(room, budget)).await.is_err()) {
+                                    if room.refused(open, asked, ra, Instant::now()) || open == 0 {
                                         return TrackEnd::Status(s, ra);
                                     }
+                                    window.make_way(room, budget).await;
                                 }
                                 Err(f) => return end_of_fail(f),
                             }
@@ -2015,6 +2066,13 @@ mod tests {
         /// second and a half.
         break_secs: std::sync::atomic::AtomicU64,
         break_since: Mutex<Option<Instant>>,
+        /// This many requests for the first segment get 429 with `Retry-After: 1`, whatever is running.
+        refuse_first: AtomicUsize,
+        /// The segments come without a `Content-Length`.
+        no_length: std::sync::atomic::AtomicBool,
+        /// The segments are encrypted. This many requests for their key get 429 with ten minutes as `Retry-After`.
+        keyed: std::sync::atomic::AtomicBool,
+        refuse_key: AtomicUsize,
         /// When each segment was asked for, and whether it was refused.
         asks: Mutex<Vec<(Instant, bool)>>,
         /// Every body comes over one link (`one_link_answer`): 1 shares it fairly, 2 serves the first segment last.
@@ -2050,6 +2108,13 @@ mod tests {
         let mut v: Vec<u8> = (0..PIECE_LEN).map(|i| ((i * 7 + n * 13) & 0xff) as u8).collect();
         v[0] = TS_SYNC_BYTE;
         v
+    }
+
+    const PIECE_KEY: [u8; 16] = *b"0123456789abcdef";
+
+    fn locked(plain: &[u8]) -> Vec<u8> {
+        use aes::cipher::{block_padding::Pkcs7, BlockEncryptMut, KeyIvInit};
+        cbc::Encryptor::<aes::Aes128>::new(&PIECE_KEY.into(), &[0u8; 16].into()).encrypt_padded_vec_mut::<Pkcs7>(plain)
     }
 
     /// The segments of the one-link stream: the first is more than four times the size of the others.
@@ -2103,6 +2168,9 @@ mod tests {
         let path = text.split_whitespace().nth(1).unwrap_or("/").to_string();
         if path == "/index.m3u8" {
             let mut m = String::from("#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:2\n");
+            if st.keyed.load(Ordering::SeqCst) {
+                m.push_str("#EXT-X-KEY:METHOD=AES-128,URI=\"key\",IV=0x00000000000000000000000000000000\n");
+            }
             for i in 0..PIECES {
                 m.push_str(&format!("#EXTINF:2,\nseg{i}.ts\n"));
             }
@@ -2110,6 +2178,17 @@ mod tests {
             let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nContent-Type: application/vnd.apple.mpegurl\r\nConnection: close\r\n\r\n", m.len());
             sock.write_all(head.as_bytes()).await?;
             sock.write_all(m.as_bytes()).await?;
+            return sock.shutdown().await;
+        }
+        if path == "/key" {
+            let refuse = st.refuse_key.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1)).is_ok();
+            if refuse {
+                st.refused.fetch_add(1, Ordering::SeqCst);
+                sock.write_all(b"HTTP/1.1 429 Too Many Requests\r\nRetry-After: 600\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await?;
+            } else {
+                sock.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 16\r\nConnection: close\r\n\r\n").await?;
+                sock.write_all(&PIECE_KEY).await?;
+            }
             return sock.shutdown().await;
         }
         let n: usize = path.trim_start_matches("/seg").trim_end_matches(".ts").parse().unwrap_or(0);
@@ -2129,7 +2208,11 @@ mod tests {
         let one_allowed = st.one_allowed.load(Ordering::SeqCst);
         let served_alone = (one_allowed > 0 && !st.serving.swap(true, Ordering::SeqCst)).then(|| Serving(st.clone()));
         let break_secs = st.break_secs.load(Ordering::SeqCst);
-        let told_to_wait = if one_allowed > 0 && served_alone.is_none() {
+        let front_refused = n == 0
+            && st.refuse_first.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1)).is_ok();
+        let told_to_wait = if front_refused {
+            Some(1)
+        } else if one_allowed > 0 && served_alone.is_none() {
             Some(one_allowed)
         } else if break_secs > 0 && st.asks.lock().len() >= 5 {
             let since = *st.break_since.lock().get_or_insert_with(Instant::now);
@@ -2165,8 +2248,9 @@ mod tests {
                 return Ok(());
             }
         }
-        let body = piece(n);
-        let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nContent-Type: video/mp2t\r\nConnection: close\r\n\r\n", body.len());
+        let body = if st.keyed.load(Ordering::SeqCst) { locked(&piece(n)) } else { piece(n) };
+        let length = if st.no_length.load(Ordering::SeqCst) { String::new() } else { format!("Content-Length: {}\r\n", body.len()) };
+        let head = format!("HTTP/1.1 200 OK\r\n{length}Content-Type: video/mp2t\r\nConnection: close\r\n\r\n");
         sock.write_all(head.as_bytes()).await?;
         drop(_wifi);
         drop(served_alone);
@@ -2361,6 +2445,46 @@ mod tests {
             assert!((1..=5).contains(&refused), "breaks {breaks}: the server refused {refused}");
             assert_eq!(stats.nets.lock().len(), PIECES + refused + usize::from(breaks), "breaks {breaks}");
         }
+    }
+
+    /// With no `Content-Length` a segment counts as 48 MiB until it is written, so of these four only one fits in memory
+    /// at a time. The first is refused twice. By then the second has arrived and holds the memory, and the other two hold
+    /// both requests the server takes and wait for memory, which is free only once the first is written.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn requests_that_wait_for_memory_make_way_for_the_segment_next_to_write() {
+        let stats = stream_from("hls-memory-front", |s| {
+            s.no_length.store(true, Ordering::SeqCst);
+            s.refuse_first.store(2, Ordering::SeqCst);
+        })
+        .await;
+        assert_eq!(stats.refused.load(Ordering::SeqCst), 2, "the first segment was not refused twice");
+    }
+
+    /// The same for the key of the first segment, which is asked for while the others wait for that one's memory. A
+    /// refusal beside them is no reason to leave the server alone for ten minutes.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn requests_that_wait_for_memory_make_way_for_a_key() {
+        let stats = stream_from("hls-memory-key", |s| {
+            s.no_length.store(true, Ordering::SeqCst);
+            s.keyed.store(true, Ordering::SeqCst);
+            s.refuse_key.store(2, Ordering::SeqCst);
+        })
+        .await;
+        assert_eq!(stats.refused.load(Ordering::SeqCst), 2, "the key was not refused twice");
+    }
+
+    /// Without a request of its own the front segment waits for the ones behind it, so their bytes are what the stall
+    /// clock counts, and only theirs over Wi-Fi.
+    #[test]
+    fn the_bytes_behind_the_front_segment_are_counted() {
+        let flight = |seq, mobile| Flight { seq, handle: None, weight: 1, mobile, result: None, lane: 0, asked: Instant::now() };
+        let w = Window(VecDeque::from([flight(4, false), flight(5, false), flight(6, true), flight(7, false)]));
+        let budget = stream::ByteBudget::new(1024);
+        for (seq, bytes) in [(4, 1), (5, 10), (6, 100), (7, 1000)] {
+            budget.open(seq, None);
+            budget.came(seq, bytes);
+        }
+        assert_eq!(w.got_behind(&budget), 1010);
     }
 
     /// The server served the stream and then refuses every request: that is about the stream itself, so nothing is asked

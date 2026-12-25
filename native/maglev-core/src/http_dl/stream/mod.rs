@@ -117,6 +117,8 @@ struct BudgetSeg {
     held: u64,
     /// The bytes of its body that have come in so far.
     got: u64,
+    /// Its answer is there, and there was no room for its body.
+    waits: bool,
 }
 
 impl BudgetSeg {
@@ -150,6 +152,7 @@ impl ByteBudget {
             })
         };
         let seg = segs.entry(seq).or_default();
+        seg.waits = !ok;
         if ok {
             seg.held = bytes;
         } else {
@@ -182,6 +185,11 @@ impl ByteBudget {
     /// How much of segment `seq`'s body has come in, 0 before its request.
     pub fn got(&self, seq: usize) -> u64 {
         self.segs.lock().get(&seq).map_or(0, |s| s.got)
+    }
+
+    /// Segment `seq` only waits for room: its request is open, and nothing is read before earlier segments are written.
+    pub fn waits(&self, seq: usize) -> bool {
+        self.segs.lock().get(&seq).is_some_and(|s| s.waits)
     }
 
     /// Segment `seq` was written (or dropped): its bytes are free.
@@ -730,6 +738,18 @@ mod tests {
         assert_eq!(segment_weight(None, 0), UNKNOWN_SEGMENT_BYTES);
         assert_eq!(segment_weight(None, 30 * 1024 * 1024), 30 * 1024 * 1024);
         assert_eq!(segment_weight(None, u64::MAX), MAX_SEGMENT_BYTES);
+    }
+
+    #[test]
+    fn a_segment_that_waits_for_room_is_known_until_it_gets_some() {
+        let b = ByteBudget::new(MAX_SEGMENT_BYTES);
+        b.open(0, None);
+        b.open(1, None);
+        assert!(!b.waits(1), "not answered yet");
+        assert!(!b.try_take(1, MAX_SEGMENT_BYTES) && b.waits(1));
+        assert!(b.try_take(0, MAX_SEGMENT_BYTES) && !b.waits(0));
+        b.release(0);
+        assert!(b.try_take(1, MAX_SEGMENT_BYTES) && !b.waits(1));
     }
 
     // Twelve segments with no byte range, each as big as a segment may be: the estimates would let all twelve start
