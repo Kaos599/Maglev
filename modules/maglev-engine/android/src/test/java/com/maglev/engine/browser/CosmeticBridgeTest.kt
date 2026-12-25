@@ -1,0 +1,93 @@
+package com.maglev.engine.browser
+
+import com.maglev.engine.browser.filters.CosmeticBridge
+import com.maglev.engine.browser.filters.CosmeticCache
+import com.maglev.engine.browser.filters.HostBudget
+import com.maglev.engine.browser.filters.LookupBucket
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class CosmeticBridgeTest {
+    @Test fun bucketsAreIsolatedPerSurface() {
+        var now = 1_000L
+        val budget = HostBudget(maxHosts = 4, maxCalls = 2, windowMs = 10_000L, clock = { now })
+
+        // Exhausting FRAME for a host must not starve URL or NETWORK for the same host.
+        assertTrue(budget.take(LookupBucket.FRAME, "tracker.example"))
+        assertTrue(budget.take(LookupBucket.FRAME, "tracker.example"))
+        assertFalse(budget.take(LookupBucket.FRAME, "tracker.example"))
+
+        assertTrue(budget.take(LookupBucket.URL, "tracker.example"))
+        assertTrue(budget.take(LookupBucket.URL, "tracker.example"))
+        assertFalse(budget.take(LookupBucket.URL, "tracker.example"))
+
+        assertTrue(budget.take(LookupBucket.NETWORK, "tracker.example"))
+        assertTrue(budget.take(LookupBucket.NETWORK, "tracker.example"))
+        assertFalse(budget.take(LookupBucket.NETWORK, "tracker.example"))
+
+        // Advancing past the window resets all buckets independently.
+        now += 10_001L
+        assertTrue(budget.take(LookupBucket.FRAME, "tracker.example"))
+        assertTrue(budget.take(LookupBucket.URL, "tracker.example"))
+        assertTrue(budget.take(LookupBucket.NETWORK, "tracker.example"))
+    }
+
+    @Test fun hostEvictionIsScopedToItsBucket() {
+        val budget = HostBudget(maxHosts = 2, maxCalls = 1, windowMs = 10_000L, clock = { 1_000L })
+
+        assertTrue(budget.take(LookupBucket.URL, "alpha.example"))
+        // Exhausting distinct hosts in FRAME must not evict alpha.example from URL.
+        assertTrue(budget.take(LookupBucket.FRAME, "h1.example"))
+        assertTrue(budget.take(LookupBucket.FRAME, "h2.example"))
+        assertTrue(budget.take(LookupBucket.FRAME, "h3.example"))
+
+        assertFalse(budget.take(LookupBucket.URL, "alpha.example"))
+    }
+
+    @Test fun spentFallbackExemptsLanHosts() {
+        assertTrue(CosmeticBridge.spentFallback("metrics.example", whenSpent = true))
+        assertTrue(CosmeticBridge.spentFallback("", whenSpent = true))
+        assertFalse(CosmeticBridge.spentFallback("127.0.0.1", whenSpent = true))
+        assertFalse(CosmeticBridge.spentFallback("localhost", whenSpent = true))
+        assertFalse(CosmeticBridge.spentFallback("::1", whenSpent = true))
+        assertFalse(CosmeticBridge.spentFallback("192.168.1.5", whenSpent = true))
+        assertFalse(CosmeticBridge.spentFallback("device.local", whenSpent = true))
+        assertFalse(CosmeticBridge.spentFallback("metrics.example", whenSpent = false))
+    }
+
+    @Test fun cacheSeparatesSerialsAndIgnoresStaleWrites() {
+        val cache = CosmeticCache(maxSize = 4, maxChars = 100L)
+        cache.put(1L, "https://site.example/", """{"css":[".a"]}""")
+        assertEquals("""{"css":[".a"]}""", cache.get(1L, "https://site.example/"))
+
+        // Moving to serial 2 clears serial 1 entries and drops late writes for serial 1.
+        assertNull(cache.get(2L, "https://site.example/"))
+        assertEquals(0, cache.size())
+        cache.put(1L, "https://stale.example/", """{"css":[".old"]}""")
+        assertEquals(0, cache.size())
+        assertNull(cache.get(1L, "https://stale.example/"))
+
+        cache.put(2L, "https://site.example/", """{"css":[".b"]}""")
+        assertEquals("""{"css":[".b"]}""", cache.get(2L, "https://site.example/"))
+    }
+
+    @Test fun cacheEnforcesSizeAndCharBoundsLru() {
+        val cache = CosmeticCache(maxSize = 3, maxChars = 12L)
+        cache.put(1L, "a", "12345")
+        cache.put(1L, "b", "67890")
+        assertEquals("12345", cache.get(1L, "a")) // a becomes MRU, b is LRU
+        cache.put(1L, "c", "abcde") // total 15 > 12 -> evicts b
+        assertEquals("12345", cache.get(1L, "a"))
+        assertNull(cache.get(1L, "b"))
+        assertEquals("abcde", cache.get(1L, "c"))
+        assertEquals(10L, cache.chars())
+
+        // Replies larger than maxChars are not stored and do not evict existing entries.
+        cache.put(1L, "huge", "0123456789abcdef")
+        assertNull(cache.get(1L, "huge"))
+        assertEquals("12345", cache.get(1L, "a"))
+    }
+}

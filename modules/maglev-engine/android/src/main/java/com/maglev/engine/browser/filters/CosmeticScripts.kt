@@ -133,13 +133,53 @@ object CosmeticScripts {
       }
       return els || [];
     }
+    function applyStyle(el, cssText) {
+      if (!cssText) return;
+      var i = 0, start = 0, len = cssText.length, quote = '', depth = 0, parts = [];
+      for (; i <= len; i++) {
+        var ch = i < len ? cssText.charAt(i) : ';';
+        if (quote) {
+          if (ch === '\\') { i++; continue; }
+          if (ch === quote) quote = '';
+          continue;
+        }
+        if (ch === '"' || ch === "'") { quote = ch; continue; }
+        if (ch === '(') { depth++; continue; }
+        if (ch === ')' && depth > 0) { depth--; continue; }
+        if (ch === ';' && depth === 0) {
+          var part = cssText.slice(start, i).trim();
+          if (part) parts.push(part);
+          start = i + 1;
+        }
+      }
+      for (var k = 0; k < parts.length; k++) {
+        var d = parts[k], col = d.indexOf(':');
+        if (col <= 0) continue;
+        var prop = d.slice(0, col).trim();
+        var val = d.slice(col + 1).trim();
+        if (!prop || !val) continue;
+        if (prop.indexOf('--') !== 0) prop = prop.toLowerCase();
+        var prio = '';
+        var m = /\s*!\s*important\s*$/i.exec(val);
+        if (m) {
+          prio = 'important';
+          val = val.slice(0, m.index).trim();
+        }
+        if (!val) continue;
+        try {
+          if (el.style.getPropertyValue(prop) !== val || el.style.getPropertyPriority(prop) !== prio) {
+            el.style.setProperty(prop, val, prio);
+          }
+        } catch (err) {}
+      }
+    }
     function apply(f, els) {
       var act = f.action;
       for (var i = 0; i < els.length; i++) {
         var e = els[i];
         if (!act) e.style.setProperty('display', 'none', 'important');
         else if (act.type === 'remove') e.remove();
-        else if (act.type === 'style') e.style.cssText += ';' + act.arg;
+        else if (act.type === 'style') applyStyle(e, act.arg);
         else if (act.type === 'remove-attr') e.removeAttribute(act.arg);
         else if (act.type === 'remove-class') e.classList.remove(act.arg);
       }
@@ -374,7 +414,6 @@ object CosmeticScripts {
       var m; try { m = JSON.parse(ev.data); } catch (e) { return; }
       if (m.t === 'init' && !started) {
         started = true;
-        if (m.css && m.css.length) addSheet(rulesOf(m.css));
         if ((m.procedural && m.procedural.length) || m.generichide === false) {
           Hider({
             sheet: addSheet,

@@ -158,7 +158,17 @@ check('WebView settings', () => {
 check('Global Privacy Control', () => {
   assert(/globalPrivacyControl = true/.test(view), 'GPC is on by default');
   assert(/Sec-GPC"\s+to\s+"1"/.test(view), 'main-frame loads send Sec-GPC: 1');
-  assert(view.includes('Navigator.prototype,\'globalPrivacyControl\'') && /get:function\(\)\{return true\}/.test(view), 'navigator.globalPrivacyControl is true');
+  const gpc = /private const val GPC_SCRIPT = "([^"]+)"/.exec(view);
+  assert(gpc, 'GPC_SCRIPT missing');
+  assert(gpc[1].includes("Navigator.prototype,'globalPrivacyControl'") && gpc[1].includes("get:Object.getOwnPropertyDescriptor({get globalPrivacyControl(){return true}},'globalPrivacyControl').get"), 'navigator.globalPrivacyControl uses an ES6 object-literal getter');
+  assert(!/Function\.prototype\.toString/.test(gpc[1]), 'no global Function.prototype.toString patching');
+  // Execute GPC_SCRIPT against a stub Navigator to prove getter name and non-constructibility.
+  class FakeNavigator {}
+  vm.runInNewContext(gpc[1], { Navigator: FakeNavigator, Object });
+  const desc = Object.getOwnPropertyDescriptor(FakeNavigator.prototype, 'globalPrivacyControl');
+  assert.strictEqual(desc.get.call(new FakeNavigator()), true);
+  assert.strictEqual(desc.get.name, 'get globalPrivacyControl');
+  assert.throws(() => new desc.get(), TypeError);
   assert((stripKotlinComments(view).match(/webView\.loadUrl\(/g) || []).length === 2, 'every main-frame load goes through loadMain (its two loadUrl calls are the only ones)');
   assert(!/"DNT"|DNT:/i.test(stripKotlinComments(view)), 'the deprecated DNT header is not sent');
   assert(/globalPrivacyControl/.test(fs.readFileSync(path.join(ROOT, 'app/settings/browser-privacy.tsx'), 'utf8')), 'Settings has the switch');
@@ -225,8 +235,10 @@ check('request interception fails blocked loads as a network error and counts pe
   const bridge = read(`${ENGINE}/android/src/main/java/com/maglev/engine/browser/filters/CosmeticBridge.kt`);
   assert(scripts.includes('b.blockFrame') && bridge.includes('fun blockFrame'), 'refused iframes are collapsed through a yes/no bridge call');
   assert(scripts.includes('b.blockBeacon') && bridge.includes('fun blockBeacon'), 'beacons are checked through a yes/no bridge call');
-  // A $redirect stub is still served as a 200 the page can load.
-  assert(/val stub = types\.firstNotNullOfOrNull \{ RedirectResponse\.responseFor\(url, from, it, method\) \}\n[^\n]*\n\s*return stub \?: failedLoad\(headers\)/.test(view), 'redirects first, then the failure');
+  // A $redirect stub is still served as a 200 the page can load, including redirect-only `script` lookup after blocking.
+  assert(/val stub = types\.firstNotNullOfOrNull \{ RedirectResponse\.responseFor\(url, from, it, method\) \}\s*\?:\s*if \("script" !in types && \("other" in types \|\| "xmlhttprequest" in types\)\) \{\s*RedirectResponse\.responseFor\(url, from, "script", method\)\s*\} else \{\s*null\s*\}\s*if \(!privateTab\) logBlocked\([^\n]*\)\s*return stub \?: failedLoad\(headers\)/.test(view), 'redirects first, then redirect-only script fallback, then failure');
+  assert(/if \("xmlhttprequest" in types\) "https:\/\/\$target\/" else from/.test(view), 'CNAME XHR check inspects all candidate types');
+  assert(/RedirectResponse\.responseFor\(swapped, cnameFrom, it, method\)/.test(view), 'CNAME block checks redirect stubs on swapped target and cnameFrom');
   const redirect = stripKotlinComments(read(`${BROWSER}/filters/RedirectResponse.kt`));
   assert(/200,\s*"OK"/.test(redirect), 'redirect resources are a 200');
   // The page counter moves once per blocked sub-resource, in the view's own check only.
@@ -665,9 +677,56 @@ check('bridge methods are capped per host and ignore a caller-supplied page', ()
   for (const m of ['blockSocket', 'blockBeacon', 'blockFrame']) {
     assert(new RegExp(`fun ${m}\\(url: String\\?\\): Boolean`).test(bridge), `${m} takes only the address`);
   }
-  assert(/takeLookup\(uri\.host\.orEmpty\(\)\)\) return whenSpent/.test(bridge), 'the per-host budget applies');
-  assert(/blockSocket[^\n]*whenSpent = true/.test(bridge) && /blockBeacon[^\n]*whenSpent = true/.test(bridge), 'spent budget blocks sockets and beacons');
-  assert(/blockFrame[^\n]*whenSpent = false/.test(bridge), 'spent budget leaves frames alone');
+  assert(/takeLookup\(bucket, host\)\) return spentFallback\(host, whenSpent\)/.test(bridge), 'the per-host bucket applies with LAN exemption');
+  assert(/whenSpent && !LocalHost\.isLanHost\(host\)/.test(bridge), 'LAN hosts are exempt from fail-close when spent');
+  assert(/forUrl[\s\S]*LookupBucket\.URL/.test(bridge) && /answerUrl[\s\S]*LookupBucket\.URL/.test(bridge), 'forUrl uses URL bucket');
+  assert(/blockSocket[^\n]*LookupBucket\.NETWORK[^\n]*whenSpent = true/.test(bridge) && /blockBeacon[^\n]*LookupBucket\.NETWORK[^\n]*whenSpent = true/.test(bridge), 'sockets and beacons share NETWORK bucket and fail closed');
+  assert(/blockFrame[^\n]*LookupBucket\.FRAME[^\n]*whenSpent = false/.test(bridge), 'frames use FRAME bucket and stay alone when spent');
+  assert(/type == "subdocument" && FilterStore\.redirectFor\(url, source, type, method\) != null\) return false/.test(bridge), 'blockFrame leaves frames with a redirect stub alone');
+  assert(/internal val sharedCache = CosmeticCache\(CACHE_SIZE, MAX_CACHE_CHARS\)/.test(bridge), 'cosmetic cache is shared process-wide');
+  assert(/if \(startScriptActive\) a\.remove\("css"\)/.test(bridge), 'isolated init omits css only when start script succeeded');
+  const scripts = read(`${BROWSER}/filters/CosmeticScripts.kt`);
+  const isolated = scripts.slice(scripts.indexOf('fun isolated()'));
+  assert(!isolated.includes('addSheet(rulesOf(m.css))'), 'isolated() does not re-inject start() CSS');
+  assert(isolated.includes('sheet: addSheet'), 'isolated() keeps addSheet for generic id callbacks');
+  assert(!scripts.includes("e.style.cssText += ';' + act.arg"), 'procedural :style() does not append infinitely');
+  assert(scripts.includes('function applyStyle(el, cssText)'), 'procedural :style() parses declarations safely');
+});
+
+check('page state snapshot, profile-scoped SW, and private-mode diagnostic guards', () => {
+  assert(/@Volatile private var pageState = PageState\(\)/.test(view), 'PageState snapshot is volatile and atomic');
+  assert(/pageState = pageState\.copy\(exemptSite = null\)/.test(view), 'setPrivateMode clears visit exemption');
+  assert(/liveViews\.filter \{ !it\.destroyed && it\.swProfileName == profile \}/.test(view), 'ServiceWorkerClient isolates profiles');
+  assert(/onConsoleMessage[\s\S]{0,160}if \(prBuild && !privateMode && !privateDocument &&/.test(view), 'onConsoleMessage skips private tabs');
+  assert(/privateTab = privateMode \|\| privateDocument/.test(view), 'blockedAnswer receives private state from shouldInterceptRequest');
+  assert(/privateTab = profile != DEFAULT_PROFILE \|\| views\.any \{ it\.privateMode \|\| it\.privateDocument \}/.test(view), 'blockedAnswer receives private state from serviceWorkerAnswer');
+  assert(/if \(!privateTab\) logBlocked\(/.test(view), 'private tabs never call logBlocked');
+  assert(/LinkedHashMap<Pair<String, String>, String>/.test(view) && /blockListsSerial != serial/.test(view), 'blockLists LRU is keyed by (host, path) and cleared on engineSerial change');
+});
+
+check('injected :style() helper is idempotent and respects quotes, parens, colons, !important, and custom properties', () => {
+  const src = read(`${BROWSER}/filters/CosmeticScripts.kt`);
+  const hider = /private const val HIDER_BODY = """([\s\S]*?)"""/.exec(src);
+  assert(hider, 'HIDER_BODY missing');
+  const fnMatch = /function applyStyle\(el, cssText\) \{[\s\S]*?\n    \}/.exec(hider[1]);
+  assert(fnMatch, 'applyStyle missing');
+  const props = new Map();
+  const el = {
+    style: {
+      getPropertyValue: (k) => (props.has(k) ? props.get(k).v : ''),
+      getPropertyPriority: (k) => (props.has(k) ? props.get(k).p : ''),
+      setProperty: (k, v, p) => { props.set(k, { v, p: p || '' }); },
+    },
+  };
+  const ctx = vm.createContext({});
+  const applyStyle = vm.runInContext(`(${fnMatch[0]})`, ctx);
+  for (let i = 0; i < 10; i++) {
+    applyStyle(el, `Opacity: 0 !IMPORTANT; --myVar: "a;b:c"; background: url("data:text/plain;charset=utf-8,1:2") ! important;`);
+  }
+  assert.strictEqual(props.size, 3);
+  assert.deepStrictEqual(props.get('opacity'), { v: '0', p: 'important' });
+  assert.deepStrictEqual(props.get('--myVar'), { v: '"a;b:c"', p: '' });
+  assert.deepStrictEqual(props.get('background'), { v: 'url("data:text/plain;charset=utf-8,1:2")', p: 'important' });
 });
 
 if (failed) {

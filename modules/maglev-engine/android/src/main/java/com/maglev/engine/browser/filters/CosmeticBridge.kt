@@ -9,6 +9,7 @@ import androidx.webkit.ScriptHandler
 import androidx.webkit.WebMessageCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
+import com.maglev.engine.browser.LocalHost
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -26,27 +27,27 @@ import org.json.JSONObject
  * network check uses, so a site in Allowed sites, an exempt visit and the main switch all give an empty answer
  * (`OffMeansOff`).
  *
- * Answers carry only public list data. Pages can call [forUrl] with any address, so caps keep one page from
- * making this expensive: sizes, the cache's total size, and engine lookups per window. Only a lookup costs: an answer
- * from the cache is free. Lookups are counted per host the address names, so a page that floods one host's budget
- * starves only that host, never the frames of other hosts. [blockSocket], [blockBeacon] and [blockFrame] draw on the same
- * budget; when it is spent a socket or beacon is blocked and a frame is left alone, so spamming never gets past the lists.
+ * Answers carry only public list data and are kept in a shared process-wide [CosmeticCache] LRU keyed by
+ * `(engineSerial, key)` so multiple tabs do not duplicate public-list JSON in memory. Pages can call [forUrl] with any
+ * address, so caps keep one page from making this expensive: sizes, the cache's total size, and engine lookups per
+ * window. Only a lookup costs: an answer from the cache is free. Lookups are counted per host across three separate
+ * buckets (`URL` for [forUrl], `FRAME` for [blockFrame], and `NETWORK` for [blockSocket]/[blockBeacon]), so flooding one
+ * surface cannot starve another or fail-close sockets. When a bucket is spent, a non-LAN socket or beacon is blocked
+ * (`true`), LAN/local hosts answer `false`, and a frame is left alone (`false`).
  */
 class CosmeticBridge(
     private val blockingFor: (host: String?) -> Boolean,
     private val pageHost: () -> String?,
+    private val pageScheme: () -> String? = { "https" },
+    private val onTruncated: ((kind: String, size: Int, cap: Int) -> Unit)? = null,
 ) {
     /** True once [install] registered the start script; false means the caller runs it from `onPageStarted`. */
     @Volatile var startScriptActive = false
         private set
 
-    /** Replies by address, most recently used last. [cacheChars] is their total length, held under [MAX_CACHE_CHARS]. */
-    private val cache = LinkedHashMap<String, String>(16, 0.75f, true)
-    private var cacheChars = 0L
-    private var cacheSerial = -1L
-    /** Engine lookups per host in the current window; the least recently used host goes first past [MAX_HOSTS]. */
-    private val urlCalls = LinkedHashMap<String, Window>(16, 0.75f, true)
-    private val idCalls = Window(MAX_ID_CALLS)
+    /** Engine lookups per host in three separate buckets; the least recently used host goes first past [MAX_HOSTS]. */
+    private val budget = HostBudget(MAX_HOSTS, MAX_URL_CALLS, WINDOW_MS)
+    private val idCalls = Window(MAX_ID_CALLS, WINDOW_MS)
 
     /**
      * Registers the start script, the JavaScript interface and, where the WebView has isolated worlds, the world and its
@@ -89,31 +90,46 @@ class CosmeticBridge(
     /**
      * Whether a `$websocket` rule blocks [url], asked by the page's wrapped `WebSocket` before it connects. Judged by the
      * view's own page, never by anything the caller says: any frame can call this, so a caller-supplied page would let it
-     * probe the lists as another site. Each call is charged to the host [url] names, like [forUrl]. A spent budget
-     * answers true (blocked): a page must not get a socket past the blocker by spamming this call.
+     * probe the lists as another site. Uses the `NETWORK` bucket, separate from [forUrl] and [blockFrame]. A spent
+     * budget answers true (blocked) for non-LAN hosts so a page cannot get a socket past the blocker by spamming; LAN
+     * hosts answer false so local development traffic is not fail-closed.
      */
     @JavascriptInterface
-    fun blockSocket(url: String?): Boolean = askNetwork(url, setOf("ws", "wss"), "websocket", "GET", whenSpent = true)
+    fun blockSocket(url: String?): Boolean = askNetwork(url, setOf("ws", "wss"), "websocket", "GET", LookupBucket.NETWORK, whenSpent = true)
 
     /** The same yes/no for `navigator.sendBeacon`, judged as a `ping`. Nothing else about the lists leaves this call. */
     @JavascriptInterface
-    fun blockBeacon(url: String?): Boolean = askNetwork(url, setOf("http", "https"), "ping", "POST", whenSpent = true)
+    fun blockBeacon(url: String?): Boolean = askNetwork(url, setOf("http", "https"), "ping", "POST", LookupBucket.NETWORK, whenSpent = true)
 
     /**
-     * Whether the network check would refuse [url] as a frame, so the page's script can collapse that `<iframe>`. A spent
+     * Whether the network check would refuse [url] as a frame without a `$redirect` stub, so the page's script can
+     * collapse that `<iframe>`. Uses the `FRAME` bucket, separate from [forUrl] and [blockSocket]/[blockBeacon]. A spent
      * budget answers false: the frame is left alone, which is safe because a blocked frame loads as an empty page anyway.
      */
     @JavascriptInterface
-    fun blockFrame(url: String?): Boolean = askNetwork(url, setOf("http", "https"), "subdocument", "GET", whenSpent = false)
+    fun blockFrame(url: String?): Boolean = askNetwork(url, setOf("http", "https"), "subdocument", "GET", LookupBucket.FRAME, whenSpent = false)
 
-    private fun askNetwork(url: String?, schemes: Set<String>, type: String, method: String, whenSpent: Boolean): Boolean {
+    private fun askNetwork(
+        url: String?,
+        schemes: Set<String>,
+        type: String,
+        method: String,
+        bucket: LookupBucket,
+        whenSpent: Boolean,
+    ): Boolean {
         if (url == null || url.length > MAX_URL_CHARS) return false
         val uri = try { Uri.parse(url) } catch (_: Exception) { return false }
         if (uri.scheme?.lowercase() !in schemes) return false
         val page = pageHost()
         if (page == null || !blockingFor(page)) return false
-        if (!takeLookup(uri.host.orEmpty())) return whenSpent
-        return FilterStore.check(url, "https://$page/", type, method) == 1
+        val host = uri.host.orEmpty()
+        if (!takeLookup(bucket, host)) return spentFallback(host, whenSpent)
+        val scheme = pageScheme()?.lowercase()?.takeIf { it == "http" || it == "https" } ?: "https"
+        val source = "$scheme://$page/"
+        if (FilterStore.check(url, source, type, method) != 1) return false
+        // A frame answered by a $redirect stub (such as an empty frame resource) should not be collapsed.
+        if (type == "subdocument" && FilterStore.redirectFor(url, source, type, method) != null) return false
+        return true
     }
 
     internal fun answerUrl(url: String?, top: Boolean): String {
@@ -126,47 +142,17 @@ class CosmeticBridge(
         if (host == null || !blockingFor(host)) return EMPTY
         val key = "$scheme://${uri.authority}${uri.path.orEmpty()}"
         val serial = FilterStore.engineSerial
-        synchronized(cache) {
-            if (cacheSerial != serial) {
-                cache.clear()
-                cacheChars = 0
-                cacheSerial = serial
-            }
-            cache[key]?.let { return it }
-        }
-        // Only a lookup is charged, to the host the address names.
-        if (!takeLookup(uri.host.orEmpty())) return EMPTY
+        sharedCache.get(serial, key)?.let { return it }
+        // Only a lookup is charged, to the host the address names in the URL bucket.
+        if (!takeLookup(LookupBucket.URL, uri.host.orEmpty())) return EMPTY
         val raw = FilterStore.cosmetic(url) ?: return EMPTY
         val reply = shape(raw)
-        synchronized(cache) {
-            // The engine moved while this answer was built: it belongs to the old one, so it isn't kept.
-            if (cacheSerial == serial && FilterStore.engineSerial == serial) remember(key, reply)
-        }
+        // The engine moved while this answer was built: it belongs to the old one, so it isn't kept.
+        if (FilterStore.engineSerial == serial) sharedCache.put(serial, key, reply)
         return reply
     }
 
-    private fun takeLookup(host: String): Boolean {
-        val w = synchronized(urlCalls) {
-            val bucket = urlCalls.getOrPut(host) { Window(MAX_URL_CALLS) }
-            // [host] was just used, so it is last; the first one is the least recently used.
-            if (urlCalls.size > MAX_HOSTS) urlCalls.remove(urlCalls.keys.first())
-            bucket
-        }
-        return w.take()
-    }
-
-    /** Adds a reply under [cache]'s lock, then drops the least recently used ones until the total fits. */
-    private fun remember(key: String, reply: String) {
-        cache.put(key, reply)?.let { cacheChars -= it.length }
-        cacheChars += reply.length
-        val oldest = cache.entries.iterator()
-        while ((cacheChars > MAX_CACHE_CHARS || cache.size > CACHE_SIZE) && oldest.hasNext()) {
-            val e = oldest.next()
-            if (e.key == key) continue
-            cacheChars -= e.value.length
-            oldest.remove()
-        }
-    }
+    private fun takeLookup(bucket: LookupBucket, host: String): Boolean = budget.take(bucket, host)
 
     internal fun answerIds(classes: String?, ids: String?, exceptions: String?): String {
         if (classes == null || ids == null || exceptions == null) return EMPTY
@@ -203,6 +189,8 @@ class CosmeticBridge(
             "init" -> {
                 // isMainFrame comes from the WebView, not from the page.
                 val a = JSONObject(answerUrl(m.optString("url"), isMainFrame))
+                // The start script already injected css synchronously before the isolated world runs.
+                if (startScriptActive) a.remove("css")
                 reply.postMessage(a.put("t", "init").toString())
             }
             "ids" -> {
@@ -222,32 +210,24 @@ class CosmeticBridge(
         out.put("exceptions", capped(raw.optJSONArray("exceptions"), MAX_SELECTORS))
         out.put("generichide", raw.optBoolean("generichide"))
         // A script over its own cap is left out; the CSS and the rest still go.
-        raw.optString("script").takeIf { it.isNotEmpty() && it.length <= MAX_SCRIPT_CHARS }?.let { out.put("script", it) }
+        val script = raw.optString("script")
+        if (script.isNotEmpty()) {
+            if (script.length <= MAX_SCRIPT_CHARS) out.put("script", script)
+            else onTruncated?.invoke("script", script.length, MAX_SCRIPT_CHARS)
+        }
         val s = out.toString()
         // Over the size cap: send nothing rather than half a list that hides the wrong things.
-        return if (s.length > MAX_REPLY_CHARS) EMPTY else s
+        if (s.length > MAX_REPLY_CHARS) {
+            onTruncated?.invoke("reply", s.length, MAX_REPLY_CHARS)
+            return EMPTY
+        }
+        return s
     }
 
     private fun capped(a: JSONArray?, max: Int): JSONArray {
         val out = JSONArray()
         if (a != null) for (i in 0 until minOf(a.length(), max)) out.put(a.optString(i))
         return out
-    }
-
-    /** At most [max] takes per [WINDOW_MS]. */
-    private class Window(private val max: Int) {
-        private var start = 0L
-        private var n = 0
-
-        @Synchronized
-        fun take(): Boolean {
-            val now = System.currentTimeMillis()
-            if (now - start > WINDOW_MS) {
-                start = now
-                n = 0
-            }
-            return ++n <= max
-        }
     }
 
     companion object {
@@ -263,9 +243,115 @@ class CosmeticBridge(
         const val MAX_ARG_CHARS = 64 * 1024
         const val MAX_URL_CHARS = 2048
         const val MAX_SCRIPT_CHARS = 192 * 1024
-        /** Engine lookups per host per window: a frame asks once per document; a cached answer costs nothing. */
+        /** Engine lookups per host per bucket per window: a cached answer costs nothing. */
         const val MAX_URL_CALLS = 200
         const val MAX_ID_CALLS = 120
         const val WINDOW_MS = 10_000L
+
+        /** Shared across all WebViews so duplicate public list replies are cached once per process. */
+        internal val sharedCache = CosmeticCache(CACHE_SIZE, MAX_CACHE_CHARS)
+
+        /** Spent-budget answer: block non-LAN sockets/beacons, never fail-close local/LAN hosts or frames. */
+        internal fun spentFallback(host: String, whenSpent: Boolean): Boolean =
+            whenSpent && !LocalHost.isLanHost(host)
     }
+}
+
+internal enum class LookupBucket {
+    URL,
+    FRAME,
+    NETWORK,
+}
+
+/** At most [max] takes per [windowMs]. Pure Kotlin for JVM unit tests. */
+internal class Window(
+    private val max: Int,
+    private val windowMs: Long,
+    private val clock: () -> Long = System::currentTimeMillis,
+) {
+    private var start = 0L
+    private var n = 0
+
+    @Synchronized
+    fun take(): Boolean {
+        val now = clock()
+        if (start == 0L || now - start > windowMs) {
+            start = now
+            n = 0
+        }
+        return ++n <= max
+    }
+}
+
+/** Three separate per-host lookup budgets so spam in one surface cannot starve or fail-close another. */
+internal class HostBudget(
+    private val maxHosts: Int,
+    private val maxCalls: Int,
+    private val windowMs: Long,
+    private val clock: () -> Long = System::currentTimeMillis,
+) {
+    private val buckets = Array(LookupBucket.values().size) { LinkedHashMap<String, Window>(16, 0.75f, true) }
+
+    fun take(bucket: LookupBucket, host: String): Boolean {
+        val map = buckets[bucket.ordinal]
+        val w = synchronized(map) {
+            val found = map.getOrPut(host) { Window(maxCalls, windowMs, clock) }
+            // [host] was just used, so it is last; the first one is the least recently used.
+            if (map.size > maxHosts) map.remove(map.keys.first())
+            found
+        }
+        return w.take()
+    }
+}
+
+/**
+ * Bounded process-wide LRU cache of public cosmetic replies keyed by `(engineSerial, key)`.
+ * Replies from an older serial are never returned or stored once a newer serial is seen.
+ */
+internal class CosmeticCache(
+    private val maxSize: Int,
+    private val maxChars: Long,
+) {
+    private val entries = LinkedHashMap<Pair<Long, String>, String>(16, 0.75f, true)
+    private var totalChars = 0L
+    private var currentSerial = Long.MIN_VALUE
+
+    @Synchronized
+    fun get(serial: Long, key: String): String? {
+        if (serial < currentSerial) return null
+        if (serial > currentSerial) {
+            entries.clear()
+            totalChars = 0L
+            currentSerial = serial
+            return null
+        }
+        return entries[serial to key]
+    }
+
+    @Synchronized
+    fun put(serial: Long, key: String, reply: String) {
+        if (serial < currentSerial) return
+        if (serial > currentSerial) {
+            entries.clear()
+            totalChars = 0L
+            currentSerial = serial
+        }
+        if (reply.length > maxChars || maxSize <= 0) return
+        val cacheKey = serial to key
+        entries.put(cacheKey, reply)?.let { totalChars -= it.length }
+        totalChars += reply.length
+        val oldest = entries.entries.iterator()
+        while ((totalChars > maxChars || entries.size > maxSize) && oldest.hasNext()) {
+            val e = oldest.next()
+            if (e.key == cacheKey) continue
+            totalChars -= e.value.length
+            oldest.remove()
+        }
+    }
+
+    @Synchronized
+    fun size(): Int = entries.size
+
+    @Synchronized
+    fun chars(): Long = totalChars
 }
