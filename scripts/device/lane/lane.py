@@ -4413,12 +4413,17 @@ def cookies_and_sign_ins(run):
     port = run.server.base.rsplit(':', 1)[1]
     p.adb('reverse', 'tcp:' + port, 'tcp:' + port)
     try:
-        for name, work in (('cookies from other sites', other_sites_cookies), ('private browsing', private_cookies), ("Clear this site's data", clear_the_site),
-                           ('sign-in from another site', sign_in_from_another_site), ('leaving before the sign-in', leave_before_the_sign_in)):
-            run.part(name, work)
+        for name, work, *args in (('cookies from other sites', other_sites_cookies), ('private browsing', private_cookies), ("Clear this site's data", clear_the_site),
+                           ('sign-in from another site', to_outside, sign_in_from_another_site), ('leaving before the sign-in', to_outside, leave_before_the_sign_in)):
+            run.part(name, work, *args)
     finally:
         p.adb('reverse', '--remove', 'tcp:' + port)
         p.sh('am force-stop ' + PKG)
+
+
+def to_outside(run, work):
+    with server_from_outside(run) as there:
+        work(run, there)
 
 
 def other_sites_cookies(run):
@@ -4495,7 +4500,7 @@ def clear_the_site(run):
     before, hits = len(jar.sent), len(s.hits)
     p.tap('More')
     p.tap(re.compile('^Site settings'))
-    p.see('Clear data for this site')
+    p.scroll_to('Clear data for this site', PKG)  # below the edge of a small screen
     picture(run, 'u-site-settings', 'Site settings')
     p.tap('Clear data for this site')
     p.see("Clear this site's data?")
@@ -4513,11 +4518,12 @@ class Library:
     """A site that asks for a sign-in before it shows a page. The name and password are those of http-sign-in-server.js."""
     USER, WORD = 'reader', 'pass'
 
-    def __init__(self, run, wait=0):
+    def __init__(self, run, there, wait=0):
+        """there: the address of the server the link leads to. A page can't send Maglev to an address of the own network or
+        of the phone itself (mainFrameRefusal, "local"), so it has to be one from outside."""
         self.asked, self.wait = [], wait
-        port = run.server.base.rsplit(':', 1)[1]
         run.server.routes['/lane-u/library'] = self.answer
-        run.server.pages['/lane-u/links.html'] = ('text/html', one_link('Lane links', NEAR % port + '/lane-u/library', 'Library'))
+        run.server.pages['/lane-u/links.html'] = ('text/html', one_link('Lane links', there + '/lane-u/library', 'Library'))
 
     def answer(self, h, query):
         sent = h.headers.get('Authorization')
@@ -4538,11 +4544,11 @@ def fill_sign_in(p, password):
     p.tap(re.compile('^Sign in$'))
 
 
-def sign_in_from_another_site(run):
+def sign_in_from_another_site(run, there):
     p, area = run.phone, re.compile('^Area: Library')
     if not p.build_says('This connection is not secure. Others may see your password.'):
         raise Skipped('this build does not ask for a sign-in')
-    lib, asked = Library(run), 0
+    lib, asked = Library(run, there), 0
     for n in range(1, 6):
         clean_start(p)  # WebView remembers a sign-in until the app stops
         p.open_page(run.server.base + '/lane-u/links.html', 0)
@@ -4568,11 +4574,11 @@ def sign_in_from_another_site(run):
     run.note('not tested: saving a sign-in, which Maglev offers over https only')
 
 
-def leave_before_the_sign_in(run):
+def leave_before_the_sign_in(run, there):
     p, area = run.phone, re.compile('^Area: Library')
     if not p.build_says('This connection is not secure. Others may see your password.'):
         raise Skipped('this build does not ask for a sign-in')
-    lib = Library(run, wait=6)
+    lib = Library(run, there, wait=6)
     clean_start(p)
     p.open_page(run.server.base + '/lane-u/links.html', 0)
     tap_middle(p, lambda: lib.asked, 'request for the library')
