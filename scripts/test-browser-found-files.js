@@ -49,15 +49,13 @@ async function main() {
   console.log('clear and remove');
   const items = [mk('a'), mk('b'), mk('c')];
   check('clearFound empties the list', Array.isArray(f.clearFound()) && f.clearFound().length === 0);
-  check('removeFound drops one id', f.removeFound(items, 'b').map((i) => i.id).join() === 'a,c');
-  check('removeFound leaves the input alone', items.length === 3);
-  check('removeFound with an unknown id changes nothing', f.removeFound(items, 'zz').length === 3);
+  const { visibleFound } = await import('../components/browser/foundDismiss.ts');
   {
     const master = mk('m', { url: 'https://cdn.test/v/master.m3u8', stream: 'hls', ext: 'm3u8' });
     const variant = mk('v', { url: 'https://cdn.test/v/720/index.m3u8', stream: 'hls', ext: 'm3u8' });
     const all = [master, variant];
-    check('premise: the variant is hidden behind its master', f.hideVariantPlaylists(all).length === 1);
-    check('removing a master does not surface its variants', f.removeFound(all, 'm').length === 0);
+    check('premise: the variant is hidden behind its master', visibleFound(all, new Set()).length === 1);
+    check('dismissing a master does not surface its variants', visibleFound(all, new Set(['m'])).length === 0);
   }
   console.log('playlists found by type');
   {
@@ -100,18 +98,18 @@ async function main() {
     const merged = f.mergeFound([], [megaMaster, megaVariant, opaque]);
     check('a fake-extension playlist is named from the page title', merged[0].name === 'Dandadan Episode 1 - AnimeX', merged[0].name);
     check('an opaque v1.<token> playlist is named from the page title', merged[2].name === 'Dandadan Episode 1 - AnimeX', merged[2].name);
-    check('master and variant on one player show as one video', f.hideVariantPlaylists(merged).map((i) => i.id).join() === 'mm,cx');
+    check('master and variant on one player show as one video once the master names it', visibleFound(merged.map((i) => (i.id === 'mv' ? { ...i, partOf: 'mm' } : i)), new Set()).map((i) => i.id).join() === 'mm,cx');
     {
       const tok = sniff;
       const renew = f.mergeFound([], [tok('a', 'https://cdnx.test/uwu/v1.AAAAAAAA'), tok('b', 'https://cdnx.test/uwu/v1.BBBBBBBB'), tok('c', 'https://cdnx.test/s/x.txt?t=1'), tok('d', 'https://cdnx.test/s/x.txt?t=2')]);
-      check('a renewed playlist address folds into one row with the newest address', f.hideVariantPlaylists(renew).map((i) => i.id).join() === 'b,d');
-      check('removing the renewed row does not bring the old address back', f.removeFound(renew, 'b').every((i) => i.id !== 'a'));
+      check('a renewed playlist address folds into one row with the newest address', visibleFound(renew, new Set()).map((i) => i.id).join() === 'b,d');
+      check('dismissing the renewed row does not bring the old address back', visibleFound(renew, new Set(['b'])).every((i) => i.id !== 'a'));
       const apart = f.mergeFound([], [tok('a', 'https://cdnx.test/video-a/TOKENAAAAAAA'), tok('b', 'https://cdnx.test/video-b/TOKENBBBBBBB')]);
-      check('different paths on one CDN stay two videos', f.hideVariantPlaylists(apart).length === 2);
+      check('different paths on one CDN stay two videos', visibleFound(apart, new Set()).length === 2);
       const two = f.mergeFound([], [tok('a', 'https://cdnx.test/v1.AAAAAAAA'), tok('b', 'https://cdnx.test/v1.BBBBBBBB', { pageUrl: 'https://animex.test/watch/other', pageTitle: 'Other Show' })]);
-      check('another page keeps its own row', f.hideVariantPlaylists(two).length === 2);
+      check('another page keeps its own row', visibleFound(two, new Set()).length === 2);
       const named = [mk('p', { url: 'https://cdn.test/a.m3u8', stream: 'hls', ext: 'm3u8', name: 'a.m3u8' }), mk('q', { url: 'https://cdn.test2/a.m3u8', stream: 'hls', ext: 'm3u8', name: 'a.m3u8' })];
-      check('playlists with their own name on other hosts stay', f.hideVariantPlaylists(named).length === 2);
+      check('playlists with their own name on other hosts stay', visibleFound(named, new Set()).length === 2);
     }
     check('a real playlist name is kept', f.mergeFound([], [sniff('r', 'https://cdn.test/v/master.m3u8')])[0].name === 'master.m3u8');
     check('no usable title falls back to the site, not the token', f.mergeFound([], [sniff('t', 'https://cdnx.test/uwu/v1.abc', { pageTitle: 'https://animex.test/watch/dandadan-1' })])[0].name === 'animex.test');
@@ -122,7 +120,7 @@ async function main() {
       check('a playlist response turns an earlier file row into a named stream', up.length === 1 && up[0].kind === 'video' && up[0].stream === 'hls' && up[0].name === 'Dandadan Episode 1 - AnimeX');
       check('a later file hit never turns a stream back into a file', f.mergeFound(up, [link])[0].stream === 'hls');
     }
-    check('the found name feeds the stream sheet default', d.preferredStreamName({ itemName: merged[0].name, itemPageUrl: merged[0].pageUrl }) === 'Dandadan Episode 1 - AnimeX');
+    check('the found name feeds the stream sheet default', d.preferredStreamName({ itemPageTitle: merged[0].pageTitle, itemName: merged[0].name, itemPageUrl: merged[0].pageUrl }) === 'Dandadan Episode 1');
   }
   {
     const scanKt = pageScanSource();
@@ -138,7 +136,7 @@ async function main() {
       const assembleSniff = (objName) => sniffJs.replace('${playing(obj)}', () => (objName === 'maglevSniff' ? playingJs : ''))
         .replace(/\$MAX_PLAYING_URLS/g, '10').replace(/\$MAX_PLAYING_CHARS/g, '7168').replace(/\$PLAYING_WAIT_MS/g, '1000').replace(/\$INSPECTION_ACCEPT/g, /const val INSPECTION_ACCEPT = "([^"]+)"/.exec(scanKt)[1])
         .replace(/\$PAGE_OBJECT/g, pageObject).replace(/\$obj/g, objName).replace(/\$MAX_PER_FRAME/g, '50').replace(/\$MAX_PROBES/g, '40')
-        .replace(/\$PROBE_CONCURRENCY/g, '3').replace(/\$PROBE_TIMEOUT_MS/g, '4000');
+        .replace(/\$MAX_NAMES/g, '64').replace(/\$PROBE_CONCURRENCY/g, '3').replace(/\$PROBE_TIMEOUT_MS/g, '4000');
       {
         const grant = '12345678-0000-4000-8000-000000000001';
         const declare = 'declare:A:' + grant;
@@ -403,7 +401,7 @@ async function main() {
         }
         if (changePage === true) channel.onmessage({ data: 'two' });
         await new Promise(r => setTimeout(r, 25));
-        return { calls, hits: sent.filter(m => m.t === 'm') };
+        return { calls, sent, hits: sent.filter(m => m.t === 'm') };
       };
       for (const world of ['maglevSniff', '_mgq7Zk3x9']) {
         const css = ['https://static.test/master.css', 'text/css'];
@@ -520,6 +518,39 @@ async function main() {
         const busy = await masked(world, [txt, ...burst], [], checkBody, false, true);
         check(world + ' pending legacy headers leave room for authorized playlist evidence',
           busy.hits.some(m => m.u === txt[0]) && busy.calls.length === 40 && busy.calls.filter(c => c.init.headers.Range).length === 8);
+        {
+          // Which playlists belong together is only told by the main one's text, and only Maglev's own world may say it.
+          const own = world === 'maglevSniff', M3U8 = 'application/vnd.apple.mpegurl', at = 'https://cdn.test/v/';
+          const typed = (...names) => names.map(name => [at + name, M3U8, 'fetch']);
+          const text = '#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="a",NAME="x,URI=no",URI="snd.m3u8"\n#EXT-X-MEDIA:TYPE=CLOSED-CAPTIONS,GROUP-ID="c",NAME="c"\n' +
+            '#EXT-X-STREAM-INF:BANDWIDTH=900,AUDIO="a"\n\nhi.m3u8?t=1\n#EXT-X-STREAM-INF:BANDWIDTH=400\nhttps://other.test/lo.m3u8\n#EXT-X-I-FRAME-STREAM-INF:BANDWIDTH=9,URI="i/f.m3u8"\n';
+          const piece = '#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXT-X-RENDITION-REPORT:URI="list?id=5"\n#EXTINF:4,\nseg.ts\n';
+          const body = url => (url === at + 'list?id=5' ? text : piece);
+          const said = r => r.sent.filter(m => m.t === 'l');
+          const named = [at + 'snd.m3u8', at + 'hi.m3u8?t=1', 'https://other.test/lo.m3u8', at + 'i/f.m3u8'];
+          for (const [when, before, after] of [['before play', typed('list?id=5', 'hi.m3u8?t=1', 'snd.m3u8'), []], ['after play', [], typed('list?id=5', 'hi.m3u8?t=1', 'snd.m3u8')]]) {
+            const r = await masked(world, before, after, body);
+            check(world + ' reads the first playlist once and says what it names, ' + when, own
+              ? r.calls.length === 1 && !r.calls[0].init.headers.Range && r.calls[0].init.credentials === 'omit' && r.calls[0].init.cache === 'force-cache' &&
+                said(r).length === 1 && said(r)[0].u === at + 'list?id=5' && said(r)[0].n === 'one' && said(r)[0].l.join() === named.join()
+              : r.calls.length === 0 && !said(r).length, JSON.stringify([r.calls.length, said(r)]));
+          }
+          const alone = await masked(world, typed('list?id=5'), [], body);
+          check(world + ' a playlist with no other beside it is not read', !alone.calls.length);
+          const late = await masked(world, typed('snd.m3u8', 'list?id=5', 'hi.m3u8?t=1'), [], body);
+          check(world + ' the main playlist is still read when its sound was asked for first', said(late).length === (own ? 1 : 0) && late.calls.length === (own ? 2 : 0));
+          const masked1 = await masked(world, [txt], typed('hi.m3u8?t=1'), () => text);
+          check(world + ' a disguised main playlist needs no second read', masked1.calls.length === 1 && said(masked1).length === (own ? 1 : 0));
+          const flood = await masked(world, [], typed(...Array.from({ length: 30 }, (_, i) => 'x' + i)), () => piece);
+          check(world + ' reads eight playlists of a page at most', flood.calls.length === (own ? 8 : 0) && !said(flood).length);
+          const long = Array.from({ length: 60 }, (_, i) => '#EXT-X-STREAM-INF:BANDWIDTH=9\nq' + i + '.m3u8?t=' + 'x'.repeat(400) + '\n').join('');
+          const many = await masked(world, typed('list?id=5', 'hi.m3u8'), [], url => (url.endsWith('list?id=5') ? '#EXTM3U\n' + long : piece));
+          check(world + ' a long list of names is sent in parts the app accepts', !own || (said(many).length > 1 && said(many).flatMap(m => m.l).length === 60 && said(many).every(m => JSON.stringify(m).length <= 8192)));
+          const gone = await masked(world, typed('list?id=5', 'hi.m3u8'), [], body, true);
+          check(world + ' names read for the page before are dropped', !said(gone).length);
+          const secret = await masked(world, [['http://cdn.test/v/a.m3u8', M3U8, 'fetch'], ['https://192.168.1.4/a.m3u8', M3U8, 'fetch'], ['https://cdn.test:8443/a.m3u8', M3U8, 'fetch']], [], body);
+          check(world + ' only a public https address is read', !secret.calls.length);
+        }
         const legacy = await masked(world, [txt], [], checkBody, false, true);
         check(world + ' a WebView missing timing types recognizes a mislabeled text playlist', legacy.hits.length === 1);
         const stale = await masked(world, [css], [], checkBody, true);
@@ -550,10 +581,15 @@ async function main() {
             sent().join() === 'a https://cdn.test/stream/77,v https://cdn.test/media/9' && page.sent.every(m => m.n === 'A'));
           load([['https://cdn.test/a.mp3', 'audio'], ['https://cdn.test/poster.jpg', 'video'], ['https://cdn.test/cover', 'video', 'image/webp'],
             ['https://cdn.test/subs', 'track'], ['https://cdn.test/data', 'fetch'], ['blob:https://cdn.test/1', 'video']]);
-          check(world + ' leaves out posters, captions, script fetches and files the request already named', sent().length === 2);
+          check(world + ' leaves out posters, captions and script fetches, and names a file beside a stream',
+            sent().slice(2).join() === 'a https://cdn.test/a.mp3');
+          load(Array.from({ length: 80 }, (_, i) => ['https://cdn.test/v/ep-' + i + '.mp4', 'video']));
+          check(world + ' files with a known ending have a cap of their own', sent().length === 52);
+          page.sent.length = 0;
+          load([song, clip]);
           const before = page.started();
           load(Array.from({ length: 80 }, (_, i) => ['https://cdn.test/s/' + i, 'audio']));
-          check(world + ' reported media has its own cap and reads nothing', sent().length === 50 && page.started() === before);
+          check(world + ' reported media has its own cap and reads nothing', sent().length === 48 && page.started() === before);
           load([['https://cdn.test/late', 'fetch', 'application/dash+xml']]);
           check(world + ' a page full of media still reports a playlist', page.sent.at(-1).m === 'application/dash+xml');
           page.bind('B');
@@ -1605,6 +1641,102 @@ async function main() {
     check('a title that is only the site name stays', d.stripSiteSuffix('YouTube', 'https://www.youtube.com/watch?v=x') === 'YouTube');
     check('a short-link host does not match the site name, so the tail stays', d.stripSiteSuffix('Clip - YouTube', 'https://youtu.be/abc') === 'Clip - YouTube');
     check('a tail that is not the site stays', d.stripSiteSuffix('Show - Season 2', 'https://www.youtube.com/watch?v=x') === 'Show - Season 2');
+    for (const [title, page, want] of [
+      ['Queen - Live', 'https://live.example.com/w', 'Queen - Live'], ['Camp - Media', 'https://media.ccc.de/v/1', 'Camp - Media'],
+      ['Camp - CCC', 'https://media.ccc.de/v/1', 'Camp'], ['News - BBC', 'https://www.bbc.co.uk/x', 'News'], ['Fish & Co - Co', 'https://www.bbc.co.uk/x', 'Fish & Co - Co'],
+      ['Harbour - Films - Films', 'https://films.test/w/1', 'Harbour - Films'], ['Clip - 10', 'https://10.0.0.4/x', 'Clip - 10'],
+    ]) check('only the name of the site itself is cut: ' + title, d.stripSiteSuffix(title, page) === want, d.stripSiteSuffix(title, page));
+  }
+
+  console.log('stream rows');
+  {
+    const { sanitizeFileName } = await import('../modules/maglev-engine/src/downloadLink.ts');
+    const list = (id, url, over = {}) => mk(id, {
+      url, stream: 'hls', ext: 'm3u8', mime: null, name: decodeURIComponent(url.split(/[?#]/)[0].split('/').pop()),
+      pageUrl: 'https://films.test/w/1', pageTitle: 'Harbour at dawn - Films', ...over,
+    });
+    check('the row shows the saved name as it is', /const shownName = item\.stream\s*\? item\.name\s*:/.test(read('components/browser/FoundTray.tsx')));
+    const rowName = (i) => i.name;
+    const savedName = (i) => sanitizeFileName(d.preferredStreamName({ playerTitle: i.playerTitle, itemPageTitle: i.pageTitle, itemPageUrl: i.pageUrl, itemName: i.name }));
+    const cases = [
+      ['the page title names it', list('m', 'https://cdn.test/v/master.m3u8'), 'Harbour at dawn'],
+      ['a DASH manifest too', list('d', 'https://cdn.test/v/manifest.mpd', { stream: 'dash', ext: 'mpd' }), 'Harbour at dawn'],
+      ['the player title wins', list('p', 'https://cdn.test/v/index.m3u8', { playerTitle: 'Episode 2: The pier' }), 'Episode 2_ The pier'],
+      ['a title that ends in the site name by itself', list('t', 'https://cdn.test/v/master.m3u8', { pageTitle: 'Harbour - Films - Films' }), 'Harbour - Films'],
+      ['the same in the player title', list('u', 'https://cdn.test/v/master.m3u8', { playerTitle: 'Harbour | Films | Films' }), 'Harbour - Films'],
+      ['its own name ends in the site name', list('o', 'https://cdn.test/v/Pier%20-%20Films.m3u8', { pageTitle: '' }), 'Pier - Films'],
+      ['no page title keeps its own name', list('n', 'https://cdn.test/v/lecture-4.m3u8', { pageTitle: '' }), 'lecture-4'],
+      ['an address for a title is not one', list('a', 'https://cdn.test/v/talk.m3u8', { pageTitle: 'https://films.test/w/1' }), 'talk'],
+      ['a character a file cannot carry', list('c', 'https://cdn.test/v/master.m3u8', { pageTitle: 'Who? What: 1/2' }), 'Who_ What_ 1_2'],
+    ];
+    for (const [what, item, want] of cases) {
+      const [row] = visibleFound([item], new Set());
+      check(`a stream row shows the saved name: ${what}`, rowName(row) === want && savedName(item) === want && savedName(row) === want, `${rowName(row)} | ${savedName(item)} | ${savedName(row)}`);
+    }
+    const file = mk('f', { pageUrl: 'https://films.test/w/1', pageTitle: 'Harbour at dawn - Films' });
+    check('a file row is left as it was', visibleFound([file], new Set())[0] === file);
+    // What each file is, in the order a player asks: main playlist, its qualities, its sound. Rows can arrive in any order.
+    const { foldStreams, withAsked } = await import('../components/browser/foundStreams.ts');
+    const perms = (a) => (a.length < 2 ? [a] : a.flatMap((x, i) => perms([...a.slice(0, i), ...a.slice(i + 1)]).map((r) => [x, ...r])));
+    const ids = (rows) => rows.map((i) => i.id).join();
+    const V = 'https://cdn.test/v/';
+    const everyOrder = (what, items, want) => {
+      const bad = perms(items).map((p) => [ids(p), visibleFound(p, new Set()).map((i) => i.id).sort().join()]).filter(([, got]) => got !== want);
+      check(`any order of arrival: ${what}`, bad.length === 0, bad.slice(0, 2).map((b) => b.join(' -> ')).join('; '));
+    };
+    const proven = (id, url, over) => list(id, url, { partOf: 'main', ...over });
+    const parts = [proven('hi', V + 'hi.m3u8', { asked: 12 }), proven('lo', V + 'lo.m3u8', { asked: 13 }), proven('snd', V + 'a/snd.m3u8', { asked: 14 })];
+    everyOrder('a main playlist with no ending stands for what it names', [list('main', V + 'list?id=5', { asked: 11, source: 'stream-sniff' }), ...parts], 'main');
+    everyOrder('even on another server', [list('main', V + 'list?id=5', { asked: 11 }), proven('hi', 'https://video.test/x/hi.m3u8', { asked: 12 })], 'main');
+    everyOrder('one asked for after its sound', [proven('snd', V + 'snd.m3u8', { asked: 5 }), list('main', V + 'film.m3u8', { asked: 9 })], 'main');
+    everyOrder('one called master that only the page names', [list('main', V + 'master.m3u8', { asked: null, source: 'page' }), ...parts.map((i) => ({ ...i, partOf: null }))], 'main');
+    everyOrder('the main playlist asked for again with a new token', [list('main', V + 'main.m3u8?t=1', { asked: 11 }), parts[0], list('main2', V + 'main.m3u8?t=2', { asked: 20 })], 'main,main2');
+    // A row too many is better than a film nobody can reach, so the order of requests hides nothing.
+    everyOrder('a short film asked for before the one called master', [list('main', V + 'master.m3u8', { asked: 9 }), list('ident', V + 'ident.m3u8', { asked: 5 }), { ...parts[0], asked: 12 }], 'ident,main');
+    everyOrder('the same before anything was read', [list('main', V + 'master.m3u8', { asked: 9 }), list('ident', V + 'ident.m3u8', { asked: 5 })], 'main');
+    everyOrder('one asked for before a master in a folder below', [list('main', V + 'f1/master.m3u8', { asked: 9 }), list('ident', V + 'ident.m3u8', { asked: 5 })], 'ident,main');
+    everyOrder('two films of one folder', [list('a', V + 'a.m3u8', { asked: 1 }), list('b', V + 'b.m3u8', { asked: 2 })], 'a,b');
+    everyOrder('a film below a playlist that does not name it', [list('a', V + 'film.m3u8', { asked: 1 }), list('b', V + 'q/hi.m3u8', { asked: 2 })], 'a,b');
+    everyOrder('qualities whose main playlist is not in the list', parts, 'hi,lo,snd');
+    everyOrder('two playlists that name each other', [list('a', V + 'a.m3u8', { partOf: 'b' }), list('b', V + 'b.m3u8', { partOf: 'a' })], 'a,b');
+    everyOrder('a playlist two steps below the main one', [list('main', V + 'x.m3u8'), proven('hi', V + 'hi.m3u8'), list('sub', V + 'sub.m3u8', { partOf: 'hi' })], 'main');
+    everyOrder('a main playlist of another page', [list('main', V + 'list?id=5'), proven('hi', V + 'hi.m3u8', { pageUrl: 'https://films.test/w/2' })], 'hi,main');
+    everyOrder('two playlists the page only names', [list('ep1', V + 'ep1.m3u8', { asked: null }), list('ep2', V + 'ep2.m3u8', { asked: null })], 'ep1,ep2');
+    everyOrder('two films in folders of their own', [list('a', V + 'a/list.m3u8', { asked: 1 }), list('b', V + 'b/list.m3u8', { asked: 2 })], 'a,b');
+    everyOrder('another page with the same folder', [list('a', V + 'list.m3u8', { asked: 1 }), list('b', V + 'hi.m3u8', { asked: 2, pageUrl: 'https://films.test/w/2' })], 'a,b');
+    {
+      const token = (id, asked) => list(id, 'https://cdn.test/uwu/v1.' + id.repeat(8), { asked, source: 'stream-sniff', name: 'Harbour at dawn' });
+      const rows = perms([token('A', 1), token('B', 5), token('C', 9)]).map((p) => ids(visibleFound(p, new Set())));
+      check('a renewed address is one row with the newest address, whatever arrives first', rows.every((r) => r === 'C'), rows.join(' '));
+      const { rowOf } = foldStreams([parts[0], list('main', V + 'list?id=5', { asked: 11 })]);
+      check('a playing quality marks the main row', rowOf.get('hi').id === 'main');
+      const named = f.mergeFound([], [list('main', V + 'film.m3u8', { asked: 11 }), list('hi', V + 'hi.m3u8', { asked: 12 })]);
+      const again = [parts[0]];
+      check('a quality leaves the list once the main playlist has been read', ids(visibleFound(named, new Set())) === 'main,hi' && ids(visibleFound(withAsked(f.mergeFound(named, again), again), new Set())) === 'main');
+      check('a late batch of the page before changes nothing', withAsked(named, again, 'doc2', 'doc1') === named);
+      const clock = (items) => {
+        const runs = Array.from({ length: 15 }, () => { const t = performance.now(); visibleFound(items, new Set()); return performance.now() - t; });
+        // The quickest run: the others tell how busy the computer is.
+        return Math.min(...runs);
+      };
+      const crowd = (n, item) => Array.from({ length: n }, (_, i) => item(i));
+      const shapes = [
+        ['in folders of their own', (i) => list('s' + i, V + i + '/list' + i + '.m3u8', { asked: i })],
+        ['named by their type', (i) => list('s' + i, V + i + '/x' + i, { asked: i, name: 'Film' })],
+        ['all called master', (i) => list('s' + i, V + 'f/'.repeat(i % 40) + i + '/master.m3u8', { asked: i })],
+        ['each part of the one before', (i) => list('s' + i, V + i + '.m3u8', { asked: i, partOf: i ? 's' + (i - 1) : null })],
+        ['in very deep folders', (i) => list('s' + i, V + 'a/'.repeat(900) + i + '.m3u8', { asked: i })],
+      ];
+      for (const [what, item] of shapes) {
+        const ms = clock(crowd(500, item));
+        check('500 playlists ' + what + ' are listed at once', ms < 40, ms.toFixed(1) + ' ms');
+      }
+      const pictures = Array.from({ length: 499 }, (_, i) => mk('p' + i, { kind: 'image', asked: null }));
+      const full = f.mergeFound(f.mergeFound([], [parts[0], ...pictures]), [list('main', V + 'list?id=5', { asked: 11 })], ['p0']);
+      check('at 500 rows a main playlist that arrives last still takes the row', full.length === 500 && ids(visibleFound(full, new Set()).filter((i) => i.stream)) === 'main');
+    }
+    const two = visibleFound([list('x', 'https://a.test/v/master.m3u8'), list('y', 'https://b.test/v/master.m3u8')], new Set());
+    check('two streams of one page stay two rows, told apart by their server', two.length === 2 && f.streamHostLabel(two[0]) !== f.streamHostLabel(two[1]));
   }
 
   if (failed) {

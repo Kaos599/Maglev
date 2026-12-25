@@ -315,77 +315,25 @@ function renewalShape(path: string): string {
 }
 
 /**
- * Hides HLS media playlists that sit next to their master. The probe gives no variant addresses,
- * so this is address-based: an HLS playlist is hidden only when an EARLIER HLS playlist from the same page and
- * origin lives in the same folder or above it (a player asks for the master first, then the variants).
- * A page-named playlist (found by its response type, so it has no name of its own) that is a renewed address of an
- * earlier one folds into one row too: the same path with another query, or the same folder and "v1.<token>" style
- * name with another token. The row takes the NEWEST address, because the older token may have expired. Other paths
- * stay separate rows, since two videos on one CDN can share a page title.
- * A lone HLS item is never hidden, the first one found always stays, and a playlist at the server root
- * hides nothing (it would otherwise cover every stream on that host).
+ * What two addresses of one playlist share when its token was renewed, or null for a playlist with a name of its own.
+ * Only one named after its page (found by its response type) counts: the same path with another query, or the same
+ * folder and "v1.<token>" style name with another token. Other paths stay apart, since two videos on one CDN can share
+ * a page title.
  */
-export function hideVariantPlaylists(items: readonly FoundItem[]): FoundItem[] {
-  return foldVariants(items).rows;
+export function renewalKey(item: FoundItem, parts: HlsParts): string | null {
+  return /\.(?:m3u8|mpd)$/i.test(item.name) ? null : `${item.pageUrl}\n${parts.origin}\n${renewalShape(parts.path)}`;
 }
 
-type HlsParts = { origin: string; dir: string; path: string };
+export type HlsParts = { origin: string; dir: string; path: string };
 
-/** True when the tray folds the playlist at `below` into the one at `above`. */
+/** True when the playlist at `below` lies in or below the folder of the one at `above`. That alone proves nothing. */
 export function coversPlaylist(above: HlsParts, below: HlsParts): boolean {
   return above.dir !== '/' && above.origin === below.origin && above.path !== below.path && below.dir.startsWith(above.dir);
-}
-
-/** The rows of {@link hideVariantPlaylists}, and for every item the row that stands for it. */
-export function foldVariants(items: readonly FoundItem[]): { rows: FoundItem[]; rowOf: Map<string, FoundItem> } {
-  const keep: FoundItem[] = [];
-  const at = new Map<string, number>();
-  const masters: (HlsParts & { pageUrl: string; row: number })[] = [];
-  const renewed = new Map<string, number>();
-  const add = (item: FoundItem) => {
-    at.set(item.id, keep.length);
-    keep.push(item);
-  };
-  for (const item of items) {
-    const hls = item.stream === 'hls' ? hlsParts(item.url) : null;
-    if (!hls) {
-      add(item);
-      continue;
-    }
-    const key = /\.(?:m3u8|mpd)$/i.test(item.name) ? null : `${item.pageUrl}\n${hls.origin}\n${renewalShape(hls.path)}`;
-    const same = key === null ? undefined : renewed.get(key);
-    if (same !== undefined) {
-      at.set(item.id, same);
-      keep[same] = item;
-      continue;
-    }
-    const master = masters.find((m) => m.pageUrl === item.pageUrl && coversPlaylist(m, hls));
-    if (master) {
-      at.set(item.id, master.row);
-      continue;
-    }
-    masters.push({ pageUrl: item.pageUrl, row: keep.length, ...hls });
-    if (key !== null) renewed.set(key, keep.length);
-    add(item);
-  }
-  return { rows: keep, rowOf: new Map([...at].map(([id, row]) => [id, keep[row]])) };
 }
 
 /** The list after Clear. */
 export function clearFound(): FoundItem[] {
   return [];
-}
-
-/**
- * Removes one item. Variant playlists that were hidden behind it (hideVariantPlaylists) go too,
- * so removing a master does not make its variants appear.
- */
-export function removeFound(items: readonly FoundItem[], id: string): FoundItem[] {
-  const rest = items.filter((i) => i.id !== id);
-  if (rest.length === items.length) return rest;
-  const before = new Set(hideVariantPlaylists(items).map((i) => i.id));
-  const after = hideVariantPlaylists(rest);
-  return rest.filter((i) => before.has(i.id) || !after.includes(i));
 }
 
 function documentOf(url: string): string {

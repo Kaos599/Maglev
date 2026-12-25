@@ -74,6 +74,7 @@ import java.net.URISyntaxException
 import java.util.concurrent.CopyOnWriteArraySet
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * The in-app browser view: an ExpoView that hosts one android.webkit.WebView,
@@ -111,11 +112,13 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     override val shouldUseAndroidLayout: Boolean = true
 
     private val mainHandler = Handler(Looper.getMainLooper())
-    private val tracker = FoundTracker()
     private val mainRequests = MainRequests()
     private val archiveHandoff = ArchiveHandoff()
     // Headers of recent page requests, for playlists found later by their response type (StreamSniff).
     private val recentHeaders = RecentRequestHeaders()
+    private val tracker = FoundTracker(askedAt = { recentHeaders.get(it)?.asked })
+    // Numbers the page's requests, so Files can tell a main playlist from its qualities whatever is recognised first.
+    private val requestsSeen = AtomicLong()
     // The WebView field still points at the retired renderer while its replacement is built.
     @Volatile private var requestView: WebView? = null
     // Per page load: which playlists found by type become items, and whether a player frame's blob: video was noted.
@@ -2203,6 +2206,11 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             return
         }
         val url = m.url ?: return
+        if (m.names != null) {
+            // The page's own world reads no playlists either.
+            if (!legacySniff && tracker.names(url, m.names)) scheduleFlush()
+            return
+        }
         if (m.media != null) {
             onMediaLoaded(url, m.media)
             return
@@ -2214,7 +2222,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         val seen = recentHeaders.get(url)
         val referer = StreamSniff.refererFor(seen, origin?.toString(), curUrl)
         val ua = seen?.userAgent ?: currentUserAgent.takeIf { it.isNotEmpty() }
-        val item = FoundClassifier.item(url, c, "stream-sniff", curUrl, curTitle, mime = m.mime, referer = referer, userAgent = ua, noReferer = seen != null && referer == null) ?: return
+        val item = FoundClassifier.item(url, c, "stream-sniff", curUrl, curTitle, mime = m.mime, referer = referer, userAgent = ua, noReferer = seen != null && referer == null, asked = seen?.asked) ?: return
         if (prBuild && active && mediaInspection && !privateMode && !privateDocument) Log.i("MaglevMedia", "stream found by type kind=${c.stream} main=$isMainFrame")
         if (loadFailed) return
         tracker.setPageUserAgents(null, currentUserAgent)
@@ -2227,14 +2235,16 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
      * request Maglev saw decides: a blocked request, a poster (no Range header) or an address the page made up has none.
      */
     private fun onMediaLoaded(url: String, media: String) {
+        if (tracker.loadedAlone(url)) scheduleFlush()
         val seen = recentHeaders.getRanged(url) ?: return
         val c = FoundClassifier.classifyLoaded(url, media, hlsSeen) ?: return
         val ua = seen.userAgent ?: currentUserAgent.takeIf { it.isNotEmpty() }
-        val item = FoundClassifier.item(url, c, "network", curUrl, curTitle, referer = seen.referer, userAgent = ua, noReferer = seen.referer == null) ?: return
+        val item = FoundClassifier.item(url, c, "network", curUrl, curTitle, referer = seen.referer, userAgent = ua, noReferer = seen.referer == null, asked = seen.asked) ?: return
         tracker.setPageUserAgents(null, currentUserAgent)
         // The page lists a load once, so Scan again needs its own copy.
         synchronized(sniffed) { if (sniffed.size < MAX_SNIFFED) sniffed.add(item) }
-        if (tracker.add(item)) scheduleFlush()
+        val added = tracker.add(item)
+        if (tracker.loadedAlone(url) || added) scheduleFlush()
     }
 
     private fun onScanReport(json: String) {
@@ -3415,27 +3425,29 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     /** A sub-resource or main request the page made. Background thread. */
     private fun noteNetwork(url: String, headers: Map<String, String>?, mainFrame: Boolean = false) {
         var accept: String? = null
-        var hasRange = false
+        var range: String? = null
         var referer: String? = null
         var ua: String? = null
         if (headers != null) {
             for ((k, v) in headers) {
                 when {
                     k.equals("Accept", ignoreCase = true) -> accept = v
-                    k.equals("Range", ignoreCase = true) -> hasRange = true
+                    k.equals("Range", ignoreCase = true) -> range = v
                     k.equals("Referer", ignoreCase = true) -> referer = v
                     k.equals("User-Agent", ignoreCase = true) -> ua = v
                 }
             }
         }
         if (accept == StreamSniff.INSPECTION_ACCEPT) return
+        val hasRange = range != null
+        val asked = requestsSeen.incrementAndGet()
         val c = FoundClassifier.classifyNetwork(url, accept, hasRange, hlsSeen)
         if (c == null) {
             // Kept for StreamSniff: a playlist behind a fake extension looks like this until its response type is known.
             // Images, styles and documents are never playlists, so they don't push the player's requests out.
             val a = accept?.trim()?.lowercase().orEmpty()
             if (!a.startsWith("image/") && !a.startsWith("text/css") && !a.startsWith("text/html")) {
-                recentHeaders.put(url, referer, ua, hasRange)
+                recentHeaders.put(url, referer, ua, hasRange, asked)
             }
             return
         }
@@ -3447,12 +3459,14 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         // page being left. A playlist opened directly is its own page and has no title.
         val pageUrl = if (mainFrame) url else curUrl
         val pageTitle = if (mainFrame) "" else curTitle
-        val item = FoundClassifier.item(url, c, "network", pageUrl, pageTitle, referer = referer, userAgent = resolvedUa) ?: return
+        val item = FoundClassifier.item(url, c, "network", pageUrl, pageTitle, referer = referer, userAgent = resolvedUa, asked = asked) ?: return
         // A request of the page being left, while the error page shows, is not a file of that page.
         if (loadFailed && !mainFrame) return
         // Every distinct UA a request carried is kept (the playlist's may differ from the one the player page was served to).
         tracker.setPageUserAgents(null, currentUserAgent)
-        if (tracker.add(item)) scheduleFlush()
+        val added = tracker.add(item)
+        // The page lists a load only when it ends, which for a long song can be minutes after it started to play.
+        if ((FoundClassifier.asksForAll(range) && tracker.loadedAlone(url)) || added) scheduleFlush()
     }
 
     // endregion

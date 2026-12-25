@@ -3,14 +3,15 @@
  * playlists behind their master and lists each address once, so the mark goes to the row that stands for it.
  */
 import type { BrowserPlayingMediaEvent, FoundItem } from '../../modules/maglev-engine/src/MaglevBrowser';
-import { coversPlaylist, foldVariants, foundUrlKey, hlsParts, normalizeMediaUrl } from './foundFilter.ts';
+import { coversPlaylist, foundUrlKey, hlsParts, normalizeMediaUrl } from './foundFilter.ts';
+import { foldStreams } from './foundStreams.ts';
 
 export const NONE_PLAYING: ReadonlySet<string> = new Set();
 
 /** `found` is everything the page gave, `listed` the rows the tray shows. A row the user removed is never marked. */
 export function playingIds(found: readonly FoundItem[], listed: readonly FoundItem[], playing: BrowserPlayingMediaEvent | null | undefined): ReadonlySet<string> {
   if (!playing || (!playing.urls.length && !playing.streams.length)) return NONE_PLAYING;
-  const { rows, rowOf } = foldVariants(found);
+  const { rows, rowOf } = foldStreams(found);
   const byKey = new Map<string, FoundItem>();
   for (const row of rows) if (!byKey.has(foundUrlKey(row.url))) byKey.set(foundUrlKey(row.url), row);
   const shown = new Set(listed.map((i) => i.id));
@@ -29,8 +30,23 @@ export function playingIds(found: readonly FoundItem[], listed: readonly FoundIt
   }
   const itemAt = (url: string) => at.get(normalizeMediaUrl(url) ?? '');
   for (const url of playing.urls) mark(itemAt(url));
-  for (const url of playing.streams) mark(itemAt(url) ?? playlistRow(rows, url));
+  for (const url of playing.streams) {
+    const item = itemAt(url);
+    if (!item || !sharesFolder(rows, rowOf.get(item.id), url)) mark(item ?? playlistRow(rows, url));
+  }
   return out;
+}
+
+/**
+ * Whether another film's playlist is in the folder of the one at `url`, or below it. The page names the first playlist
+ * of a folder for every player there, so then it can't tell which of them plays. No mark is better than a wrong one.
+ */
+function sharesFolder(rows: readonly FoundItem[], own: FoundItem | undefined, url: string): boolean {
+  const at = hlsParts(url);
+  return !!at && rows.some((row) => {
+    const parts = row !== own && row.stream === 'hls' ? hlsParts(row.url) : null;
+    return !!parts && coversPlaylist(at, parts);
+  });
 }
 
 /** The playing rows that are on screen. Gives `last` back when nothing changed, so a scroll does not redraw the list. */

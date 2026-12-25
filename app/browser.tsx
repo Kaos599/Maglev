@@ -79,6 +79,7 @@ import { browserTag, statsOption } from '../utils/stats/tag';
 import { fillPageTitle, isInstaller, followStreamPage, isNewDocument, mergeFound, navigationAddress, pruneToPage, selectStream, withPlayerTitle, type SelectedStream } from '../components/browser/foundFilter';
 import { useListedCount } from '../components/browser/useFoundSize';
 import { dismissAllVisible, dismissIds, restoreIds, visibleFound } from '../components/browser/foundDismiss';
+import { withAsked } from '../components/browser/foundStreams';
 import { playingIds } from '../components/browser/nowPlaying';
 import { getBrowserPrefs, updateBrowserPrefs, useBrowserPrefs } from '../utils/prefs/browser';
 import { tabStore } from '../utils/browser/tabStore';
@@ -1089,7 +1090,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
     },
     onFound: (id, e) => {
       if (getBrowserPrefs().privateBrowsing && !signInForTab(id)) for (const it of e.items) privateSession.note(it.url);
-      patch(id, (d) => void (d.found = mergeFound(d.found, e.items, e.removedIds, d.lastUrl, d.page?.documentId, e.documentId)));
+      patch(id, (d) => void (d.found = withAsked(mergeFound(d.found, e.items, e.removedIds, d.lastUrl, d.page?.documentId, e.documentId), e.items, d.page?.documentId, e.documentId)));
       const data = getData(id);
       if (e.documentId && e.documentId === data.page?.documentId && (e.removedIds?.length || e.items.some(item => item.playerTitle))) {
         const items = data.found;
