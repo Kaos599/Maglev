@@ -290,6 +290,21 @@ check('Files list: the same words waiting twice are said once, and a button is n
   for (let n = t.draw(true).note; n; n = t.draw(true).note) { seen.push(n.message); end(n); }
   return seen.join() === 'held,failed,failed';
 })());
+check('Files list: closing it tells what was never in view, and nothing twice', (() => {
+  const t = trayNotes();
+  const { say, noteSeen } = t.draw(true);
+  const [read, busy] = [{ message: 'read' }, { message: 'adding', busy: true }];
+  [busy, read, { message: 'drm' }, { message: 'in this list', closed: { message: 'open Files', actionLabel: 'Open', onAction() {} } }, { message: 'failed', keep: true, onAction() {} }].forEach((n) => say(n, 5000));
+  t.draw(true);
+  noteSeen(read);
+  t.draw(false);
+  t.draw(true);
+  t.draw(false);
+  // The one that failed takes the screen, so the others wait behind it; none replaces another.
+  return t.told.map((n) => n.message).join() === 'failed,drm,open Files' && t.told[2].actionLabel === 'Open' && t.told.slice(1).every((n) => n.wait === true && !n.error);
+})());
+check('Files list: the list says which message was in view, and a held download has words for a closed list', /told\.current\.add\(inView\);\s*onNoteSeen\?\.\(inView\);/.test(read('components/browser/FoundTray.tsx')) && /onNoteSeen=\{noteSeen\}/.test(screen) && /say\(trayOpen \? \{ message: DOWNLOAD_HELD_LISTED, closed: held \} : held, 6000\)/.test(screen));
+check('notices: one that waits its turn never replaces another still in its time', /\(held \|\| noticeQueue\.current\.length > 0 \|\| \(next\.wait && left > 0\)\)/.test(read('context/EngineContext.tsx')));
 check('screen: the hint shows once per page and ends with the tray or a timer', /foundHintDue\(foundCount, data\.hint, trayOpen, pageLoading\)/.test(screen) && /const pageLoading = page\?\.loading === true/.test(screen) && /FOUND_HINT_MS/.test(screen) && /d\.hint = 'idle'/.test(screen));
 check('screen: the note asks the live settings before it starts and while it shows', /const note = foundNote\(prefs\)/.test(screen) && /const hintShown = note === 'shown' && /.test(screen) && /if \(!note \|\| !hasPage \|\| !foundHintDue\(/.test(screen) && /\}, \[note, showPages, hasPage, foundCount, data\.hint/.test(screen));
 check('screen: the spoken note says the same sentence once per page, only with the page in front', /if \(note === 'spoken'\) \{\s*if \(!showPages\) return;\s*announceFound\(foundCount\);\s*patch\(activeId, \(d\) => void \(d\.hint = 'done'\)\);\s*return;/.test(screen) && /announceFound = \(count: number\) => AccessibilityInfo\.announceForAccessibility\(foundHintText\(count\)\)/.test(read('components/browser/FilesButton.tsx')));

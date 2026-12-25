@@ -439,7 +439,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
   // looked up). The button, the found note and the list's title all give this number.
   const foundCount = useListedCount(found, prefs.hideSmallFiles);
   const [trayOpen, setTrayOpen] = useState(false);
-  const { note: trayNote, say, end: endNote } = useTrayNotes(trayOpen);
+  const { note: trayNote, say, end: endNote, noteSeen } = useTrayNotes(trayOpen);
   // A report made for the page before this one marks nothing.
   const nowPlaying = trayOpen && data.playing?.documentId === page?.documentId ? data.playing : null;
   const playing = useMemo(() => playingIds(foundAll, found, nowPlaying), [foundAll, found, nowPlaying]);
@@ -1168,7 +1168,8 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
       if (!opensSaveSheet(e.tapped)) {
         // A held download is never silent; the notice opens the Files tray where it was listed.
         if (id === activeIdRef.current) {
-          say(trayOpen ? { message: DOWNLOAD_HELD_LISTED } : { message: DOWNLOAD_HELD_NOTICE, actionLabel: DOWNLOAD_HELD_ACTION, onAction: () => setTrayOpen(true) }, 6000);
+          const held: TrayNote = { message: DOWNLOAD_HELD_NOTICE, actionLabel: DOWNLOAD_HELD_ACTION, onAction: () => setTrayOpen(true) };
+          say(trayOpen ? { message: DOWNLOAD_HELD_LISTED, closed: held } : held, 6000);
         }
         return;
       }
@@ -2075,7 +2076,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
       {isOwner && activeSignInSite ? <SignInBar privateOn={prefs.privateBrowsing} busy={signInBusy} onDone={() => void finishSignIn(activeSignInSite)} /> : null}
       </View>
 
-      <FoundTray key={page?.documentId ?? activeId} tab={activeId} visible={trayOpen} items={found} playingIds={playing} refused={data.refusedDevices} userAgent={page?.userAgent ?? ''} onRemove={removeOne} onClear={clearAll} onOpenTransfer={openTransfer} onScanAgain={scanAgain} onRemoveMany={removeMany} onDownloadSelected={openBatch} onQueueSelected={queueSelected} note={trayNote} onNoteEnd={endNote} undo={undo} onUndo={undoDismiss} onClose={() => setTrayOpen(false)} onPick={pickFile} onPickStream={(item) => { setTrayOpen(false); pickTrayStream(item); }} />
+      <FoundTray key={page?.documentId ?? activeId} tab={activeId} visible={trayOpen} items={found} playingIds={playing} refused={data.refusedDevices} userAgent={page?.userAgent ?? ''} onRemove={removeOne} onClear={clearAll} onOpenTransfer={openTransfer} onScanAgain={scanAgain} onRemoveMany={removeMany} onDownloadSelected={openBatch} onQueueSelected={queueSelected} note={trayNote} onNoteEnd={endNote} onNoteSeen={noteSeen} undo={undo} onUndo={undoDismiss} onClose={() => setTrayOpen(false)} onPick={pickFile} onPickStream={(item) => { setTrayOpen(false); pickTrayStream(item); }} />
       <BatchSheet items={batchItems} page={page ? { url: page.url, title: page.title, userAgent: page.userAgent } : null} onClose={() => setBatchItems(null)} names={retryNames} onStart={(items, queued, names, to, accepted) => void runBatchFor(items, queued, names, to, retryAllowed, accepted)} />
       <FoundDownloadSheet target={target} onClose={() => setTarget(null)} onStream={(t, kind, allowLan) => { setTarget(null); openStreamFor(t.url, kind, { pageUrl: t.pageUrl, pageTitle: t.pageTitle ?? '', referer: t.referer, noReferer: t.noReferer, userAgent: t.userAgent, allowLan }); }} onView={openTransfer} relink={relink.target} onRelinkDone={relink.end} />
 

@@ -11,6 +11,8 @@ export interface TrayNote {
   keep?: boolean;
   /** Work is still going on: it stays until `end` is called with it. */
   busy?: boolean;
+  /** What to say once the list is closed, when these words only fit the open list. */
+  closed?: Pick<TrayNote, 'message' | 'actionLabel' | 'onAction'>;
   /** When its action stops working (ms since the epoch). A note still waiting in the list goes then. */
   expiresAt?: number;
 }
@@ -20,7 +22,10 @@ export interface TrayNote {
  * comes back for the rest of its time after another one took its place. `keep` of a notice means a swipe's Undo, which
  * the next one simply replaces, so of two failed batches only the last would be told.
  */
-const asNotice = ({ message, actionLabel, onAction, keep }: TrayNote) => ({ message, actionLabel, onAction, ...(keep ? { error: true } : {}) });
+const asNotice = ({ closed, keep, ...note }: TrayNote) => {
+  const { message, actionLabel, onAction } = closed ?? note;
+  return { message, actionLabel, onAction, ...(keep ? { error: true } : {}) };
+};
 
 /**
  * Messages of the browser screen that belong to the Files list. A notice is drawn at the app's root, behind an open
@@ -42,21 +47,30 @@ export function useTrayNotes(open: boolean) {
   }, [showNotice, end]);
   const left = useRef(notes);
   left.current = notes;
-  const handOver = useCallback(() => {
+  const seen = useRef(new WeakSet<TrayNote>());
+  const noteSeen = useCallback((note: TrayNote) => void seen.current.add(note), []);
+  const handOver = useCallback((unseen: boolean) => {
     const kept = left.current.filter((n) => n.keep);
+    // Notes wait while files are picked or the keyboard is up, so some were never in view.
+    const rest = unseen ? left.current.filter((n) => !n.keep && !n.busy && !seen.current.has(n)) : [];
     left.current = [];
-    if (kept.length) afterSheetCloses(() => kept.forEach((n) => showNotice(asNotice(n), 8000)));
+    if (!kept.length && !rest.length) return;
+    afterSheetCloses(() => {
+      kept.forEach((n) => showNotice(asNotice(n), 8000));
+      rest.forEach((n) => showNotice({ ...asNotice(n), wait: true }, 5000));
+    });
   }, [showNotice]);
   useEffect(() => {
     if (open || !left.current.length) return;
-    handOver();
+    handOver(true);
     setNotes([]);
   }, [open, handOver]);
   // The browser can go away with the list open, while a batch is still being added: from then on there is no line.
   useEffect(() => () => {
     isOpen.current = false;
-    handOver();
+    // Only what needs an answer: the rest is about a page that is gone too.
+    handOver(false);
   }, [handOver]);
   // What is still going on gives way to anything that is over.
-  return { note: notes.find((n) => !n.busy) ?? notes[0] ?? null, say, end };
+  return { note: notes.find((n) => !n.busy) ?? notes[0] ?? null, say, end, noteSeen };
 }

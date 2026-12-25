@@ -97,6 +97,8 @@ export interface EngineNotice {
    * without its action; one that waited less keeps only what is left. A notice without it gets its whole time.
    */
   expiresAt?: number;
+  /** One of several told together: it waits its turn instead of replacing a notice still in its time. */
+  wait?: boolean;
   /** Says the downloader is stopped: an add that works (`added`) replaces it at once. */
   stopped?: boolean;
   /** Says an add worked. */
@@ -623,7 +625,7 @@ export const EngineProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     // error off before it is read. An error, a kept notice and a removal's Undo (no timeout, it clears itself by id)
     // still go at once.
     const held = noticeHold.current != null || (!!cur?.next.error && left > 0);
-    if (!next.keep && !next.error && autoDismissMs != null && (held || noticeQueue.current.length > 0)) {
+    if (!next.keep && !next.error && autoDismissMs != null && (held || noticeQueue.current.length > 0 || (next.wait && left > 0))) {
       enqueueNotice(noticeQueue.current, { next, ms: autoDismissMs, at: now });
       return;
     }
