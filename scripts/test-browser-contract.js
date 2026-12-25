@@ -1013,27 +1013,76 @@ check('both worlds send that address, and Maglev takes the rules from it alone',
   assert(/out\.toString\(\)\.length \+ encoded\.length \+ 20 < MAX_REPLY_CHARS/.test(bridge), 'script_calls never push reply past MAX_REPLY_CHARS');
 });
 
-check('adblock-rust metadata: preprocess comment is 0.13.7, script_calls stays optional and lossless, isolatedNames is exported', () => {
-  const pp = read('native/maglev-core/src/filters/preprocess.rs');
-  assert(pp.includes('0.13.7') && !pp.includes('0.13.6'), 'preprocess.rs comment matches pinned adblock 0.13.7');
+check('script_calls stays optional and lossless, and names only the scriptlets the isolated world has a copy of', () => {
   const rs = read('native/maglev-core/src/filters/mod.rs');
   assert(/pub struct ScriptCall/.test(rs) && /skip_serializing_if = "Vec::is_empty"/.test(rs), 'ScriptCall is optional on Cosmetic');
   assert(/script: wrap_scriptlets\(&r\.injected_script\)/.test(rs), 'script stays intact for fallback and compat');
   assert(read('native/maglev-core/src/filters/tests.rs').includes('parse_script_calls_extracts_structured_calls_or_falls_back_empty'), 'Rust tests cover parse_script_calls');
-  const { scriptletResources } = require('./build-filter-resources.js');
-  const out = scriptletResources([
-    { name: 'remove-class.js', aliases: [], dependencies: [], world: 'ISOLATED', requiresTrust: false, code: 'function removeClass() {}' },
-    { name: 'set-constant.js', aliases: [], dependencies: [], world: 'MAIN', requiresTrust: false, code: 'function setConstant() {}' },
-  ]);
-  assert.deepStrictEqual(out.isolatedNames, ['removeClass']);
+  const forwarded = /ISOLATED_CALLS = setOf\(([^)]*)\)/.exec(read(`${BROWSER}/filters/CosmeticBridge.kt`))[1].match(/\w+/g);
+  const copied = [...injected('ISOLATED_SCRIPTLETS').matchAll(/case '(\w+)':/g)].map((m) => m[1]);
+  assert.deepStrictEqual(forwarded, copied);
+  // The copies were written from these files. When uBO's pin moves and one changes, read it again and change the copy with it.
+  const files = JSON.parse(read('scripts/filter-resources.lock.json')).ubo.scriptlets;
+  assert.deepStrictEqual(['attribute', 'cookie', 'localstorage', 'safe-self'].map((n) => files[`js/resources/${n}.js`].slice(0, 12)), ['c8cfbf5f44ba', '31cf19e9dd0f', 'ea2ebb44b818', '75739a88e26b']);
 });
 
-check('procedural polish and isolated CSP-safe scriptlets in CosmeticScripts.kt', () => {
+// The hider with procedural filters, in a page whose root, parsing and changes the test decides. `runs` counts how often
+// the first filter looked at the page; timers and idle callbacks wait until the test runs them.
+function hiderPage(filters, { state = 'loading', root = true, find = () => [] } = {}) {
+  const hider = /private const val HIDER_BODY = """([\s\S]*?)"""/.exec(read(`${BROWSER}/filters/CosmeticScripts.kt`))[1];
+  const p = { runs: 0, timers: [], idle: [], observers: [], parsed: null };
+  const doc = { nodeType: 1, classList: [], querySelectorAll: () => [] };
+  const document = {
+    readyState: state,
+    documentElement: root ? doc : null,
+    querySelectorAll: (sel) => { if (sel === filters[0].selector[0].arg) p.runs++; return find(sel); },
+    evaluate: () => ({ snapshotLength: 0 }),
+    addEventListener: (t, f) => { assert.strictEqual(t, 'DOMContentLoaded'); p.parsed = f; },
+  };
+  p.rootAppears = () => { document.documentElement = doc; p.observers[0].cb([]); };
+  p.changes = () => p.observers[p.observers.length - 1].cb([{ type: 'attributes', target: doc }]);
+  p.settle = () => { for (const t of p.timers.splice(0)) t.f(); for (const i of p.idle.splice(0)) i.f(); };
+  vm.runInContext(`${hider}\nHider({ sheet: () => {}, ask: () => {} }, { generichide: true, procedural: ${JSON.stringify(filters.map((f) => JSON.stringify(f)))} });`, vm.createContext({
+    document, location: { pathname: '/', search: '' },
+    MutationObserver: class { constructor(cb) { this.cb = cb; p.observers.push(this); } observe() {} disconnect() {} },
+    setTimeout: (f, ms) => p.timers.push({ f, ms }), clearTimeout: (id) => { p.timers.splice(id - 1, 1); },
+    requestIdleCallback: (f, o) => p.idle.push({ f, ms: o.timeout }), cancelIdleCallback: (id) => { p.idle.splice(id - 1, 1); },
+  }));
+  return p;
+}
+const cssFilter = (sel, action) => ({ selector: [{ type: 'css-selector', arg: sel }], action });
+
+check('procedural filters run at once only when the page is parsed, and wait for a quiet moment otherwise', () => {
+  const p = hiderPage([cssFilter('.ad')], { root: false });
+  p.rootAppears();
+  assert.strictEqual(p.runs, 0, 'an almost empty page is not worth a run at its busiest moment');
+  p.parsed();
+  assert.strictEqual(p.runs, 1);
+  p.settle();
+  assert.strictEqual(p.runs, 1, 'the run that waited was for the same page');
+  p.changes();
+  p.changes();
+  assert.strictEqual(p.runs, 1);
+  const wait = p.timers[0].ms;
+  p.timers.splice(0).forEach((t) => t.f());
+  assert(wait + p.idle[0].ms <= 400, 'an ad that comes later is not left standing while the page is busy');
+  p.settle();
+  assert.strictEqual(p.runs, 2);
+  assert.strictEqual(hiderPage([cssFilter('.ad')], { state: 'complete' }).runs, 1, 'a page that is parsed already');
+});
+
+check('a procedural filter works however long its argument is', () => {
+  const long = Array.from({ length: 300 }, (_, i) => `.ad-${i}`).join(',');
+  let removed = 0;
+  hiderPage([cssFilter(long, { type: 'remove' })], { state: 'complete', find: () => [{ remove: () => removed++ }] });
+  assert.strictEqual(removed, 1);
+});
+
+check('procedural :xpath starts at the document and keeps elements only, and an unknown selector stops nothing', () => {
   const src = read(`${BROWSER}/filters/CosmeticScripts.kt`);
   assert(!src.includes('matches-prop'), 'matches-prop must not be added to the isolated world');
   const hider = /private const val HIDER_BODY = """([\s\S]*?)"""/.exec(src)[1];
-  assert(/if \(procs\.length\) \{ cancelProcs\(\); runProcs\(\); \}/.test(hider), 'begin() cancels pending timer and runs procs once immediately');
-  assert(/requestIdleCallback\(runProcs/.test(hider) && /gap = Math\.min\(gap \* 2, 4000\)/.test(hider), 'laterProcs uses requestIdleCallback after backoff gap');
+  assert(/gap = Math\.min\(gap \* 2, 4000\)/.test(hider), 'a slow run backs off');
   assert(/var roots = els === null \? \[document\] : els/.test(hider) && /node\.nodeType === 1/.test(hider), 'standalone :xpath evaluates on document and keeps element nodes only');
   assert(/document\.querySelectorAll\(a\)[\s\S]*?catch \(e\) \{ return \[\]; \}/.test(hider), 'old-WebView selector SyntaxError is caught safely');
 
