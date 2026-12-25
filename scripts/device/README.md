@@ -73,6 +73,13 @@ Steps, and what is still open: [check-password-apps.md](check-password-apps.md).
 
     node scripts/device/check-password-apps.js --apk app-x86_64-release.apk
 
+## password-page-server.js
+
+Made-up sign-in pages (one page, two pages, sent by script, sign-up, change, frames, one that gets in the way) for checking
+that Maglev sees, saves and fills in passwords. The steps and what to expect are in [check-password-page.md](check-password-page.md).
+
+    node scripts/device/password-page-server.js
+
 ## fetch-apk.sh
 
 Downloads the APK a CI run built, for testing on a phone. It takes the unzipped arm64 artifact (one file, about a quarter

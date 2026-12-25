@@ -7,7 +7,12 @@ import com.maglev.engine.browser.filters.FilterStore
 import com.maglev.engine.browser.filters.RedirectResponse
 import com.maglev.engine.browser.filters.RequestType
 import com.maglev.engine.browser.passwords.PagePasswords
+import com.maglev.engine.browser.passwords.InCharge
 import com.maglev.engine.browser.passwords.PasswordCharge
+import com.maglev.engine.browser.passwords.Passwords
+import com.maglev.engine.browser.passwords.page.PasswordPage
+import com.maglev.engine.browser.passwords.page.PasswordPageLink
+import com.maglev.engine.browser.passwords.page.StorePageDesk
 import com.maglev.engine.browser.passwords.PasswordDesk
 import com.maglev.engine.browser.passwords.Secret
 import com.maglev.engine.passwordReply
@@ -36,6 +41,7 @@ import android.view.KeyEvent
 import android.view.MotionEvent
 import org.json.JSONObject
 import org.json.JSONTokener
+import android.text.InputType
 import android.util.SparseArray
 import android.view.View
 import android.view.ViewStructure
@@ -108,6 +114,8 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     private val onPlayingMedia by EventDispatcher<Map<String, Any?>>()
     private val onBlockedCount by EventDispatcher<Map<String, Any?>>()
     private val onHttpAuth by EventDispatcher<Map<String, Any?>>()
+    private val onPasswordFill by EventDispatcher<Map<String, Any?>>()
+    private val onPasswordCharge by EventDispatcher<Map<String, Any?>>()
     private val onDownloadRequest by EventDispatcher<Map<String, Any?>>()
     private val onMagnet by EventDispatcher<Map<String, Any?>>()
     private val onRefused by EventDispatcher<Map<String, Any?>>()
@@ -404,6 +412,19 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     private val httpAuth = HttpAuthTurn()
     // Whether the phone's password app or Maglev is in charge of the page on screen.
     internal val pagePasswords = PagePasswords()
+    // The page's sign-in forms, while Maglev is in charge.
+    private val passwordPage = PasswordPage<JavaScriptReplyProxy>(
+        desk = StorePageDesk(context.applicationContext),
+        post = { page, message -> runCatching { page.postMessage(message) } },
+        later = { ms, run -> mainHandler.postDelayed({ run() }, ms) },
+        tell = { if (!destroyed) onPasswordFill(it) },
+        nothingSaved = { sayInCharge(InCharge.MAGLEV) },
+        personLoads = { startToken },
+        now = { SystemClock.uptimeMillis() },
+    )
+    private val passwordLink = PasswordPageLink { sender, page, origin, main, data ->
+        if (sender === webView && !destroyed && !pageForgotten) passwordPage.message(page, origin, main, data)
+    }
     // The address the last main-frame server redirect pointed at; null once a navigation that is not a redirect starts.
     // A load that fails on it was reached through the site's own redirect, not typed or tapped by the user.
     private var redirectTarget: String? = null
@@ -657,9 +678,18 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
 
     /** The person picked who is in charge. The page on screen keeps its app until the next load; what is open now closes. */
     private fun onPasswordChargeChanged() {
-        if (destroyed || !pagePasswords.chosen(whoIsInCharge())) return
+        if (destroyed) return
+        val now = whoIsInCharge()
+        passwordLink.sync(webView, now == InCharge.MAGLEV)
+        if (!pagePasswords.chosen(now)) return
         cancelHttpAuth()
+        passwordPage.stop()
         PasswordCharge.cancelPhone(webView.context)
+    }
+
+    /** A sign-in box has the focus and no names come for it. Until the screen has once said who is in charge, it can now. */
+    private fun sayInCharge(who: InCharge) {
+        if (!destroyed && Passwords.desk(context).lineWaits()) onPasswordCharge(mapOf("inCharge" to who.id))
     }
 
     private fun whoIsInCharge() = PasswordCharge.now(context, appContext.currentActivity).inCharge
@@ -672,6 +702,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
      */
     private fun passwordPageStarted(w: WebView) {
         pagePasswords.started(whoIsInCharge())
+        passwordLink.sync(w, pagePasswords.inCharge == InCharge.MAGLEV)
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         // YES is what WebView's own constructor sets.
         w.importantForAutofill = if (pagePasswords.silent) View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS else View.IMPORTANT_FOR_AUTOFILL_YES
@@ -1077,6 +1108,14 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         if (destroyed) return
         syncInspections()
         applyActive()
+        if (value) {
+            // The phone's password app can have been set or removed meanwhile.
+            passwordLink.sync(webView, whoIsInCharge() == InCharge.MAGLEV)
+            passwordPage.shown()
+        } else if (AppUpdater.inForeground) {
+            // Another tab. Going to another app is not that: the unlock can be one.
+            passwordPage.hidden()
+        }
     }
 
     /** Hidden tab: stop the WebView's rendering and silence media. Timers are never paused: that would stall every WebView in the process. */
@@ -1196,6 +1235,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
      */
     fun forgetPage() {
         cancelHttpAuth()
+        passwordPage.gone()
         archiveHandoff.clear()
         pageForgotten = true
         pageCallbacks.begin(null)
@@ -1727,6 +1767,10 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
 
             override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection? {
                 val base = super.onCreateInputConnection(outAttrs) ?: return null
+                // No script of Maglev's is in a page the phone's app is in charge of. WebView names a password box here itself.
+                // https://chromium.googlesource.com/chromium/src/+/refs/heads/main/content/public/android/java/src/org/chromium/content/browser/input/ImeUtils.java
+                val password = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD
+                if (pagePasswords.inCharge == InCharge.PHONE && outAttrs.inputType and (InputType.TYPE_MASK_CLASS or InputType.TYPE_MASK_VARIATION) == password) sayInCharge(InCharge.PHONE)
                 return object : InputConnectionWrapper(base, true) {
                     override fun sendKeyEvent(event: KeyEvent): Boolean {
                         noteKey(event.keyCode)
@@ -1795,6 +1839,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         installFrameScan(w)
         applyGpcScript(w)
         installFileHook(w)
+        passwordLink.sync(w, whoIsInCharge() == InCharge.MAGLEV)
         requestView = w
         w.webViewClient = browserClient()
         // After applyPrivate: a private tab's service workers live in its own profile and need the check there too.
@@ -1830,6 +1875,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
 
     private fun tearDown(w: WebView) {
         cancelHttpAuth()
+        passwordPage.gone()
         archiveHandoff.clear()
         saving?.pageGone()
         saving = null
@@ -3475,6 +3521,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             if (!pageCallbacks.owns(failed) && !pageCallbacks.matchesRedirect(failed, view.url, view.originalUrl, request.isRedirect)) return
             httpAuth.ended(failed, mainRequestUrl)
             if (failed == null) finishHttpAuth(null, false)
+            passwordPage.failed()
             val lookup = error.errorCode == WebViewClient.ERROR_HOST_LOOKUP
             val pending = upgrade
             val viaRedirect = lookup && failed != null && (request.isRedirect || redirectTarget?.substringBefore('#') == failed.substringBefore('#'))
@@ -3535,6 +3582,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             if (!currentView(view)) return
             httpAuth.started(url)
             passwordPageStarted(view)
+            passwordPage.started(pagePasswords.inCharge == InCharge.MAGLEV, privateMode)
             // A start that is late still says which page is in the tab.
             siteCookies.shows(url)
             if (!pageCallbacks.start(url)) return
@@ -3695,6 +3743,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             if (!currentView(view)) return
             finishHttpAuth(request.url.toString(), false)
             archiveHandoff.reject(synchronized(tracker) { mainRequests.current }, request.url.toString())
+            passwordPage.failed()
             if (errorResponse.statusCode == 401 && httpAuth.answered401(request.url.toString())) endTryIfCommitted(request.url.toString())
         }
 
@@ -3722,6 +3771,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             if (failed.substringBefore('#') != mainRequestUrl?.substringBefore('#')) return
             finishHttpAuth(null, false)
             sslRefusedUrl = failed
+            passwordPage.failed()
             emitPage()
             refuse(failed, "ssl")
         }
