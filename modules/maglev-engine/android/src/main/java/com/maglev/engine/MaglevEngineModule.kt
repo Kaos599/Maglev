@@ -737,6 +737,13 @@ class MaglevEngineModule : Module() {
             val err = if (c == null) "Module is not attached" else PermissionHelper.openBatterySettings(c)
             promise.resolve(if (err == null) mapOf("ok" to true) else Json.failure("INTERNAL", err))
         }
+        // Read in one step, so the first frame already knows whether to show the app or the question.
+        Function("allFilesState") { context?.let { PermissionHelper.allFiles(it) } ?: com.maglev.engine.storage.AllFilesAccess.UNAVAILABLE }
+        AsyncFunction("openAllFilesSettings") { promise: Promise ->
+            val c = context
+            val err = if (c == null) "Module is not attached" else PermissionHelper.openAllFilesSettings(c)
+            promise.resolve(if (err == null) mapOf("ok" to true) else Json.failure("INTERNAL", err))
+        }
         AsyncFunction("openLiveUpdateSettings") { promise: Promise ->
             val c = context
             val err = if (c == null) "Module is not attached" else PermissionHelper.openLiveUpdateSettings(c)

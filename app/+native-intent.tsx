@@ -5,7 +5,9 @@
  * returns `string | Promise<string | null> | null`; a falsy value means no redirect).
  */
 
-import { isRepickHandoff, takeStartLink } from '../utils/shareHandoff';
+import { holdLink, isRepickHandoff, takeStartLink } from '../utils/shareHandoff';
+import { allFilesState } from '../modules/maglev-engine/src/MaglevAllFiles';
+import { opensWithoutAccess } from '../utils/accessRules';
 import { settingsStore } from '../modules/maglev-engine/src/MaglevSettingsStore';
 import { parsePackedShare, setShareQueue } from '../utils/shareQueue';
 import { browserIntentRoute, plainRoute } from '../utils/browserUrl';
@@ -30,14 +32,34 @@ function isTorrentLocation(url: string): boolean {
   return /\.torrent$/i.test(pathPart);
 }
 
-export function redirectSystemPath({ path, initial }: { path: string; initial: boolean }): string {
+/**
+ * Without Android's access to all files the app shows only the question, so a link waits in the one-shot store and
+ * components/ShareHandoff.tsx opens it once the access is there, even in a new process. The start link of an app that is
+ * set up stays the route it was: the navigator keeps it behind the question, and Android repeats it after a kill.
+ * Undefined when the link goes on its way as usual.
+ */
+function waitForAccess(link: string, initial: boolean): string | null | undefined {
+  const page = plainRoute(link);
+  if (/^(maglev:)?\/*$/i.test(link) || (page && opensWithoutAccess(page))) return undefined;
+  if (initial && settingsStore.getSettings().onboarded) return undefined;
+  if (!holdLink(link, !initial)) return undefined;
+  return initial ? '/' : null;
+}
+
+/** Null: nothing opens now, because the link waits in the store (`waitForAccess`). */
+export function redirectSystemPath({ path, initial }: { path: string; initial: boolean }): string | null {
   // Before the router hears of it, so a screen that is about to close knows a link is on its way.
   if (!initial) noteLinkArrived();
   try {
     // At start-up a link waiting in the store is routed as if it had come in as the start intent, and it wins over the
     // start URL: a restored task reports the intent it was first started with, which may be long stale. Before onboarding
     // is done the store is left alone; the main screens take it when they mount.
-    if (initial && settingsStore.getSettings().onboarded) {
+    const locked = allFilesState() === 'off';
+    if (locked) {
+      const wait = waitForAccess((path ?? '').trim(), initial);
+      if (wait !== undefined) return wait;
+    }
+    if (initial && !locked && settingsStore.getSettings().onboarded) {
       const shared = takeStartLink();
       if (shared) return isRepickHandoff(shared) ? shared : redirectSystemPath({ path: shared, initial: false });
     }

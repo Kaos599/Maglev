@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
 import android.net.Uri
+import com.maglev.engine.permissions.PermissionHelper
 import java.io.File
 import java.security.MessageDigest
 
@@ -34,6 +35,8 @@ object ShareHandoff {
     private const val KEY_LINK = "link"
     private const val KEY_AT = "at"
     private const val KEY_TRUSTED = "trusted"
+    /** Set on a link handed over while Android's access to all files was off: it waits for the access with no time limit. */
+    private const val KEY_HELD = "held"
     private const val REPICK_PREFIX = "maglev-internal-repick:"
 
     private const val COPY_DIR = "share-handoff"
@@ -75,7 +78,36 @@ object ShareHandoff {
     fun put(context: Context, link: String, trustedUrl: String? = null): Boolean {
         if (link.startsWith(REPICK_PREFIX, ignoreCase = true) ||
             link == "/add-torrent?repick=queue" || link == "/add-torrent?repick=download") return false
-        return store(context, link, trustedUrl)
+        val waiting = if (PermissionHelper.allFilesOff(context)) heldLink(context) else null
+        return when (AccessHold.next(waiting, link)) {
+            AccessHold.Next.KEEP -> { MaglevQuickShareModule.notifyWaiting(); true }
+            AccessHold.Next.ADD_TO_LIST ->
+                LinkShare.append(context, waiting!!.removePrefix(AccessHold.LIST), link) || store(context, link, trustedUrl)
+            AccessHold.Next.START_LIST -> {
+                val list = LinkShare.put(context, waiting + "\n" + link)
+                if (list != null) store(context, AccessHold.LIST + list, null) else store(context, link, trustedUrl)
+            }
+            AccessHold.Next.REPLACE -> store(context, link, trustedUrl)
+        }
+    }
+
+    /** The link that waits for the access, or null. Whatever it names (a kept .torrent, a list of links) must stay on disk. */
+    fun heldLink(context: Context): String? = synchronized(lock) {
+        try {
+            val prefs = context.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE)
+            if (prefs.getBoolean(KEY_HELD, false)) prefs.getString(KEY_LINK, null) else null
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    /**
+     * A link that reached the app itself (a maglev:// route) while the access is off. [replace] is false for the link a
+     * task was started with: Android repeats it on a restored task, so it never pushes out something newer.
+     */
+    fun hold(context: Context, link: String, replace: Boolean): Boolean {
+        if (!replace && heldLink(context).let { it != null && it != link }) return false
+        return put(context, link)
     }
 
     /** Only the card can put this command; ordinary incoming links cannot use the reserved prefix. */
@@ -89,6 +121,7 @@ object ShareHandoff {
     }
 
     private fun store(context: Context, link: String, trustedUrl: String?): Boolean {
+        val held = PermissionHelper.allFilesOff(context)
         val committed = synchronized(lock) {
             writeGuard.forgetPendingTake()
             hold.forget()
@@ -97,7 +130,8 @@ object ShareHandoff {
                 writeGuard.replace({ clearPending(prefs) }) {
                     prefs.edit().putString(KEY_LINK, link)
                         .putLong(KEY_AT, System.currentTimeMillis())
-                        .putString(KEY_TRUSTED, trustedUrl).commit()
+                        .putString(KEY_TRUSTED, trustedUrl)
+                        .putBoolean(KEY_HELD, held).commit()
                 }
             } catch (_: Exception) {
                 writeGuard.record(false)
@@ -118,7 +152,7 @@ object ShareHandoff {
      * disk work when the store is known empty.
      */
     fun take(context: Context, startUp: Boolean): String? {
-        if (startUp) sweepCopies(context)
+        if (startUp) sweepCopies(context, heldLink(context))
         synchronized(lock) {
             if (!writeGuard.canTake() && !writeGuard.hasPendingTake()) return null
             if (!startUp && waiting == false) return null
@@ -127,7 +161,7 @@ object ShareHandoff {
                 // Keep the first take's expiry across a failed removal and a later warm resume.
                 HandoffEntry(it, prefs.getLong(KEY_AT, 0L), prefs.getString(KEY_TRUSTED, null),
                     if (startUp) MAX_AGE_MS else WARM_MAX_AGE_MS)
-            }?.let { it.copy(kept = hold.covers(it)) }
+            }?.let { it.copy(kept = hold.covers(it) || prefs.getBoolean(KEY_HELD, false)) }
             hold.forget()
             val entry = writeGuard.take(candidate) { clearPending(prefs) }
             waiting = writeGuard.hasPendingTake()
@@ -218,10 +252,12 @@ object ShareHandoff {
     }
 
     /** Deletes kept copies older than two days, so the cache does not fill with files that were never opened. */
-    private fun sweepCopies(context: Context) {
+    private fun sweepCopies(context: Context, held: String?) {
         try {
             val cutoff = System.currentTimeMillis() - COPY_MAX_AGE_MS
-            File(context.cacheDir, COPY_DIR).listFiles()?.forEach { if (it.lastModified() < cutoff) it.delete() }
+            File(context.cacheDir, COPY_DIR).listFiles()?.forEach {
+                if (it.lastModified() < cutoff && held?.contains(it.name) != true) it.delete()
+            }
         } catch (e: Exception) {
             // The next start tries again.
         }

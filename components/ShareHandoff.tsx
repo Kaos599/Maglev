@@ -35,7 +35,11 @@ export function ShareHandoff() {
       if (!link) return;
       // The same routing a shared link always had, so every kind of link lands on the same screen as before.
       if (isRepickHandoff(link)) router.push(appPath(link) as Href);
-      else router.navigate(appPath(redirectSystemPath({ path: link, initial: false })) as Href);
+      else {
+        const route = redirectSystemPath({ path: link, initial: false });
+        // Null: the access to all files went away just now, and the link is back in the store.
+        if (route) router.navigate(appPath(route) as Href);
+      }
     };
     open();
     const sub = AppState.addEventListener('change', (next) => {

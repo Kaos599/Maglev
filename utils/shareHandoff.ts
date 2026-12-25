@@ -1,4 +1,4 @@
-import { dropPendingShare as dropNativeShare, keepPendingShare as keepNativeShare, takePendingShare } from '../modules/maglev-engine/src/MaglevQuickShare';
+import { dropPendingShare as dropNativeShare, holdPendingShare, keepPendingShare as keepNativeShare, takePendingShare } from '../modules/maglev-engine/src/MaglevQuickShare';
 import { noteLinkArrived } from './linkArrivals';
 
 // Every link that opens an Add screen (a share, a magnet or .torrent from another app, a Watch notification's Download
@@ -60,6 +60,11 @@ export function takeSharedLink(): string | null {
 /** The app can't open links yet. Whatever waits now stays until it can, however long the downloader takes to start. */
 export function keepPendingShare(): void {
   keepNativeShare();
+}
+
+/** A link reached the app while the access to all files is off: it waits in the store. False when it could not. */
+export function holdLink(link: string, replace: boolean): boolean {
+  return holdPendingShare(link, replace);
 }
 
 /** A link arrived another way while the app runs; it is newer than anything waiting, so what waits is dropped. */

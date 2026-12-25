@@ -56,6 +56,14 @@ object LinkShare {
         null
     }
 
+    /** Adds [text] as a new line to the list [id]. False when that list is gone. */
+    fun append(c: Context, id: String, text: String): Boolean = try {
+        val f = File(dir(c), "$id.txt")
+        if (!VideoWork.safeId(id) || !f.isFile) false else { f.appendText("\n" + text, Charsets.UTF_8); true }
+    } catch (t: Throwable) {
+        false
+    }
+
     /** `linkShareTake`: the text, once. The file is deleted when read. NOT_FOUND for an id that isn't ours or is gone. */
     fun take(c: Context, id: String): Map<String, Any?> {
         if (!VideoWork.safeId(id)) return Json.failure("NOT_FOUND", "That list of links is gone.")
@@ -71,11 +79,12 @@ object LinkShare {
         }
     }
 
-    /** Engine start: texts nobody opened for an hour go. */
+    /** Engine start: texts nobody opened for an hour go, but not one that still waits for the access to all files. */
     fun sweep(c: Context) {
         try {
             val cutoff = System.currentTimeMillis() - MAX_AGE_MS
-            dir(c).listFiles()?.forEach { if (it.lastModified() < cutoff) it.delete() }
+            val held = ShareHandoff.heldLink(c)
+            dir(c).listFiles()?.forEach { if (it.lastModified() < cutoff && held?.endsWith("=" + it.nameWithoutExtension) != true) it.delete() }
         } catch (t: Throwable) {
             // The next start tries again.
         }

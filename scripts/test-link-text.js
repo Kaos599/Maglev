@@ -97,10 +97,37 @@ async function main() {
     check(`${f} reads its link with useLinkParams`, /useLinkParams</.test(read(f)) && !/useLocalSearchParams/.test(read(f)));
   }
 
+  console.log('handed over while the access to all files is off');
+  {
+    let access = 'off';
+    let onboarded = true;
+    let room = true;
+    const held = [];
+    const { redirectSystemPath } = load('app/+native-intent.tsx', {
+      '../utils/shareHandoff': { isRepickHandoff: () => false, takeStartLink: () => 'https://x.test/waiting.zip', holdLink: (link, replace) => { if (room || replace) held.push([link, replace]); return room || replace; } },
+      '../modules/maglev-engine/src/MaglevAllFiles': { allFilesState: () => access },
+      '../modules/maglev-engine/src/MaglevSettingsStore': { settingsStore: { getSettings: () => ({ onboarded }) } },
+      '../components/tabs/tabPrefs': { visibleTabs: () => [] },
+      '../components/tabs/tabPrefsStore': { getTabPrefs: () => ({}) },
+    });
+    const go = (p, initial) => redirectSystemPath({ path: p, initial });
+    check('a start leaves the waiting link in the store', go('maglev://', true) !== '/add-download?url=https%3A%2F%2Fx.test%2Fwaiting.zip&from=share' && held.length === 0);
+    check('a start on a page keeps that page for later', go('maglev://torrent/dl_1a', true) === '/download/dl_1a' && held.length === 0);
+    check('a link that arrives while the question is up waits in the store', go('maglev://add-torrent?source=abc', false) === null && JSON.stringify(held.pop()) === '["maglev://add-torrent?source=abc",true]');
+    check('the page of updates still opens', go('maglev://settings/updates', false) === '/settings/updates' && go('maglev://settings/updates', true) === '/settings/updates' && held.length === 0);
+    onboarded = false;
+    check('a link that started setup waits for its end', go('maglev://add-torrent?source=abc', true) === '/' && JSON.stringify(held.pop()) === '["maglev://add-torrent?source=abc",false]');
+    check('a plain start of setup holds nothing', go('maglev://', true) !== null && go('', true) !== null && held.length === 0);
+    onboarded = true;
+    access = 'on';
+    check('with the access the waiting link opens', go('maglev://', true).startsWith('/add-download?url=https%3A%2F%2Fx.test%2Fwaiting.zip'));
+  }
+
   console.log('handed over by another app');
   {
     const { redirectSystemPath } = load('app/+native-intent.tsx', {
       '../utils/shareHandoff': { isRepickHandoff: () => false, takeStartLink: () => null },
+      '../modules/maglev-engine/src/MaglevAllFiles': { allFilesState: () => 'on' },
       '../modules/maglev-engine/src/MaglevSettingsStore': { settingsStore: { getSettings: () => ({ onboarded: true }) } },
       '../components/tabs/tabPrefs': { visibleTabs: () => [] },
       '../components/tabs/tabPrefsStore': { getTabPrefs: () => ({}) },

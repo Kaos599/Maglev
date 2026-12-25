@@ -277,7 +277,7 @@ async function main() {
       check('ineligible browser cannot authorize a lookup', !(await open(pick(video, flags))).reads.length);
     const intent = read('app/+native-intent.tsx');
     const redirect = vm.runInNewContext(compile(intent.slice(intent.indexOf('export function redirectSystemPath')).replace('export ', '')) +
-      '\nredirectSystemPath', { ...u, ...link, ...await import('../utils/signIn.ts'), parsePackedShare: () => null, noteLinkArrived() {} });
+      '\nredirectSystemPath', { ...u, ...link, ...await import('../utils/signIn.ts'), parsePackedShare: () => null, noteLinkArrived() {}, allFilesState: () => 'on' });
     const live = pick(video);
     const raw = 'maglev://add-download?url=' + encodeURIComponent(video) + '&from=share&%66rom=' + live.from + '&from=add-torrent';
     const external = Object.fromEntries(new URL(redirect({ path: raw, initial: false }), 'file:').searchParams);

@@ -46,6 +46,18 @@ export function keepPendingShare(): void {
   }
 }
 
+/**
+ * Leaves a link that reached the app itself in the store while the access to all files is off. [replace] false: only when
+ * nothing else waits. False when it was not kept, so the caller must keep it another way.
+ */
+export function holdPendingShare(link: string, replace: boolean): boolean {
+  try {
+    return Native?.holdPendingShare?.(link, replace) === true;
+  } catch {
+    return false;
+  }
+}
+
 /** Clears the waiting link without reading it or marking it trusted. Nothing to do on web or in the mock. */
 export function dropPendingShare(): void {
   try {

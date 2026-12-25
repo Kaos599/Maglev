@@ -15,6 +15,8 @@ object DownloadNoticeText {
     const val NAME_MAX = 40
 
     const val STOP_MAGLEV = "Stop Maglev"
+    /** While Android's access to all files is off. A tap opens Maglev, which asks for it. */
+    const val NEEDS_ACCESS = "Maglev needs access to all files"
     const val OPEN = "Open"
     const val PAUSE_ALL = "Pause all"
     const val RESUME_ALL = "Resume all"
