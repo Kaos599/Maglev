@@ -93,6 +93,16 @@ check('Allow cookies from other sites sits right after Desktop site and says whi
   /title=\{pageMenuCopy\.desktopSite\}[\s\S]{0,260}\{cookieSwitch \? \(\s*<ListRow\s+icon="browser"\s+title=\{pageMenuCopy\.siteCookies\}/.test(scr) && /siteCookiesOn\(cookieSite\)/.test(cookieRow) && /siteCookiesOff/.test(cookieRow));
 check('that switch is hidden where it would do nothing: every site allowed, or a tab opened for a sign-in or a check',
   /const cookieSwitch = [^;]*isWebPage[^;]*prefs\.blockThirdPartyCookies && !isOpenedUp\(activeId\)/.test(scr));
+{
+  // The expression itself, on each kind of tab.
+  const src = (scr.match(/const cookieSwitch = ([^;]+);/) || [])[1] || 'null';
+  const shown = ({ privateOn, normalTab, openedUp }) => new Function('pageHost', 'isWebPage', 'prefs', 'isOpenedUp', 'activeId', 'privateTab', `return ${src};`)(
+    'files.test', true, { blockThirdPartyCookies: true, privateBrowsing: privateOn }, () => openedUp, 't', privateOn && !normalTab);
+  check('a tab of your own has the switch, private or not', shown({ privateOn: false }) === true && shown({ privateOn: true }) === true);
+  check('and so has the page of a download the site only refused', shown({ privateOn: false, normalTab: true }) === true);
+  check('but not with private browsing on: that tab is a normal one, so the choice would be saved for good', shown({ privateOn: true, normalTab: true }) === false);
+  check('a page opened for a sign-in never has it', !shown({ privateOn: false, normalTab: true, openedUp: true }) && !shown({ privateOn: true, normalTab: true, openedUp: true }));
+}
 check('it reloads once, after the menu has closed', /toggleSiteCookies\(\);\s*closeSiteSettings\(\);/.test(scr) && /cookiesAllowedIn\(r\.id\) !== r\.cookies/.test(scr));
 check('in Site settings the cookie switch has a heading of its own, with ad blocking off too',
   /\{onToggleCookies \? \(\s*<>\s*<Text style=\{styles\.section\} accessibilityRole="header">\s*\{c\.cookiesSection\}\s*<\/Text>\s*<ListRow\s+icon="browser"\s+title=\{pageMenuCopy\.siteCookies\}/.test(read('components/browser/SiteSettingsSheet.tsx')));
