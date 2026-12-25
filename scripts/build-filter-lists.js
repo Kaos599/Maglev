@@ -40,7 +40,7 @@ const LISTS = [
   { id: 'ubo-privacy', url: 'https://ublockorigin.github.io/uAssets/filters/privacy.txt', gh: ['uBlockOrigin/uAssets', 'master', 'filters/privacy.txt'], min: 1000 },
   { id: 'ubo-badware', url: 'https://ublockorigin.github.io/uAssets/filters/badware.txt', gh: ['uBlockOrigin/uAssets', 'master', 'filters/badware.txt'], min: 1000 },
   { id: 'ubo-unbreak', url: 'https://ublockorigin.github.io/uAssets/filters/unbreak.txt', gh: ['uBlockOrigin/uAssets', 'master', 'filters/unbreak.txt'], min: 1000 },
-  { id: 'ubo-quick-fixes', url: 'https://ublockorigin.github.io/uAssets/filters/quick-fixes.txt', gh: ['uBlockOrigin/uAssets', 'master', 'filters/quick-fixes.txt'], min: 100 },
+  { id: 'ubo-quick-fixes', url: 'https://ublockorigin.github.io/uAssets/filters/quick-fixes.txt', gh: ['uBlockOrigin/uAssets', 'master', 'filters/quick-fixes.txt'], min: 200 },
   // The combined Adblock Warning Removal List is built by the EasyList project and published only here, so there is no GitHub copy to fall back to.
   { id: 'anti-adblock', url: 'https://easylist-downloads.adblockplus.org/antiadblockfilters.txt', min: 1200 },
 ];

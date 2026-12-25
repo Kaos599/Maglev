@@ -49,7 +49,7 @@ object FilterCatalog {
         FilterList("ubo-privacy", "${UBO}privacy.txt", "standard", true, GitHubSource("uBlockOrigin/uAssets", "master", "filters/privacy.txt"), 500),
         FilterList("ubo-badware", "${UBO}badware.txt", "standard", true, GitHubSource("uBlockOrigin/uAssets", "master", "filters/badware.txt"), 1_500),
         FilterList("ubo-unbreak", "${UBO}unbreak.txt", "standard", true, GitHubSource("uBlockOrigin/uAssets", "master", "filters/unbreak.txt"), 800),
-        FilterList("ubo-quick-fixes", "${UBO}quick-fixes.txt", "standard", true, GitHubSource("uBlockOrigin/uAssets", "master", "filters/quick-fixes.txt"), 50, fastRefresh = true),
+        FilterList("ubo-quick-fixes", "${UBO}quick-fixes.txt", "standard", true, GitHubSource("uBlockOrigin/uAssets", "master", "filters/quick-fixes.txt"), 200, fastRefresh = true),
         // EasyList's Adblock Warning Removal List: hides "turn off your ad blocker" walls, so sites that detect the blocker
         // stop nagging. Its combined text is built by the EasyList project and has no copy on GitHub to fall back to.
         FilterList("anti-adblock", "https://easylist-downloads.adblockplus.org/antiadblockfilters.txt", "standard", true, null, 1_200),

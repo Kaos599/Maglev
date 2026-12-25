@@ -17,7 +17,9 @@ internal object ListChange {
         FITS,
         /** A bigger change than the copy's age explains: held back. */
         OVER_CAP,
-        /** Cut short: refused. */
+        /** A fast-tier list that lost half its rules or more: held back like a change over the cap. */
+        SHRUNK,
+        /** Any other list under half the copy in use: refused. */
         REFUSED,
     }
 
@@ -29,6 +31,9 @@ internal object ListChange {
     /** [added] and [removed] compare the new text's [rules] with the copy in use. [fast]: see [FilterList.fastRefresh]. */
     fun judge(fast: Boolean, rules: Int, added: Int, removed: Int, old: Copy?): Verdict {
         if (old == null) return Verdict.FITS
+        // One short answer must not take most of the quick fixes away, the copy from the APK included. Its makers may
+        // still empty the list one day (its fixes move into their main list), so it is held, not refused for good.
+        if (fast && rules * 2 <= old.rules) return Verdict.SHRUNK
         if (!fast && rules * 2 < old.rules) return Verdict.REFUSED
         // A text from the APK is as old as the build, and lists change every day: its first update is whatever the
         // list became since, so the cap doesn't apply to it.

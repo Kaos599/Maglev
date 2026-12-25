@@ -1368,8 +1368,8 @@ object FilterStore {
     }
 
     /**
-     * The checks on one downloaded text, after transport: shape (enough rules, few unreadable lines), shrink (not under
-     * half the copy in use) and the change cap. Returns (rules, bad lines), or null when the text is refused.
+     * The checks on one downloaded text, after transport: shape (enough rules, few unreadable lines), then its change
+     * from the copy in use ([ListChange]): too short is refused, too big a change is held.
      */
     private fun checkList(c: Context, list: FilterList, file: File, oldFile: File?, old: Meta?, mirror: Boolean): Checked {
         val r = JSONObject(NativeCore.nativeFiltersInspect(file.path, list.format, oldFile?.path ?: ""))
@@ -1404,8 +1404,9 @@ object FilterStore {
             Log.w(TAG, "${list.id}: refused, $rules rules is under half of the ${old?.rules} in use")
             return Checked.Refused
         }
-        if (verdict == ListChange.Verdict.OVER_CAP) {
-            Log.w(TAG, "${list.id}: ${added} rules added and ${removed} removed, over the change cap of ${"%.0f".format(ListChange.cap(ageDays) * 100)}%")
+        if (verdict == ListChange.Verdict.OVER_CAP || verdict == ListChange.Verdict.SHRUNK) {
+            val why = if (verdict == ListChange.Verdict.SHRUNK) "half or more of its rules gone" else "over the change cap of ${"%.0f".format(ListChange.cap(ageDays) * 100)}%"
+            Log.w(TAG, "${list.id}: ${added} rules added and ${removed} removed, $why")
             logDiffSample(list.id, file, oldFile)
             // A copy from jsDelivr's pinned commit is only a fallback for the list's own host, so it never passes the cap
             // alone; for a catalog list it IS the route (pinnedFirst), and waits out the same three days as any other.
