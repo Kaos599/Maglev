@@ -6,10 +6,10 @@ export type FailureAction = 'settings' | 'edit' | 'retry' | 'retryOrDelete' | 'o
 export type Failure = { text: string; action?: FailureAction; label?: string };
 
 const LABEL: Record<FailureAction, string> = {
-  settings: 'Open settings',
-  edit: 'Edit',
-  retry: 'Try again',
-  retryOrDelete: 'Try again',
+  settings: c.page.noLock.action,
+  edit: c.entry.edit,
+  retry: c.tryAgain,
+  retryOrDelete: c.tryAgain,
   open: 'Open it',
   import: 'Import',
   pickFile: 'Pick a file',
@@ -17,12 +17,12 @@ const LABEL: Record<FailureAction, string> = {
 };
 
 const LINES: Record<string, [string, FailureAction?, string?]> = {
-  PW_NO_SCREEN_LOCK: ["Your phone has no screen lock, so Maglev can't keep passwords safe. Set one first.", 'settings'],
-  PW_KEY_LOST: ['This password was erased when the screen lock was turned off. Type it again.', 'edit'],
+  PW_NO_SCREEN_LOCK: [c.page.noLock.body, 'settings'],
+  PW_KEY_LOST: [c.entry.lost, 'edit'],
   PW_UNLOCK_FAILED: ["Couldn't check that it's you.", 'retry'],
   PW_UNLOCK_LOCKED: ['Too many tries. Lock your phone, unlock it, and try again.', 'retry'],
   PW_USE_PIN: ['Use your PIN, pattern or password this time.', 'retry'],
-  PW_BUSY: ["Your phone didn't open the passwords. Try again.", 'retry'],
+  PW_BUSY: [c.page.busy.body, 'retry'],
   PW_STORE_UNREADABLE: ["Maglev can't read your saved passwords.", 'retryOrDelete'],
   PW_WRITE_FAILED: ["Couldn't save. Your phone may be full. Nothing was changed.", 'retry'],
   PW_GONE: ["This password isn't saved any more."],
@@ -34,8 +34,8 @@ const LINES: Record<string, [string, FailureAction?, string?]> = {
   PW_PICK_ACCOUNT: ['Choose which account this is for.'],
   PW_PAGE_CHANGED: ['The page changed, so nothing was filled in. Tap the box again.'],
   PW_OFFER_GONE: ['There is nothing left to save.'],
-  PW_OLD_WEBVIEW: ['Update Android System WebView to save and fill in passwords here.'],
-  PW_IMPORT_CHANGED: ['Your saved passwords changed. Check this again.', 'import'],
+  PW_OLD_WEBVIEW: [c.page.oldWebView.body],
+  PW_IMPORT_CHANGED: [c.import.changed, 'import'],
   PW_IMPORT_GONE: ['Pick the file again.', 'pickFile'],
   PW_FILE_UNREADABLE: ["Maglev couldn't read that file.", 'pickFile', 'Pick another file'],
   PW_FILE_EMPTY: ['There are no passwords in that file.', 'pickFile', 'Pick another file'],
@@ -44,7 +44,7 @@ const LINES: Record<string, [string, FailureAction?, string?]> = {
   PW_FILE_NOT_PASSWORDS: ['That file has no address, name and password columns.', 'pickFile', 'Pick another file'],
   PW_UNDO_GONE: ["This import can't be undone any more."],
   PW_EXPORT_FAILED: ["Couldn't write the file. Pick another folder.", 'pickFolder'],
-  PW_NOT_AVAILABLE: ['Saved passwords need the Android app.'],
+  PW_NOT_AVAILABLE: [`${c.needsAndroid}.`],
 };
 
 /** The person closed the prompt, or the phone's app took over meanwhile: nothing to say. */

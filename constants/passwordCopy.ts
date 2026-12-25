@@ -14,7 +14,6 @@ export const passwordCopy = {
   username: 'Username',
   password: 'Password',
   cancel: 'Cancel',
-  close: 'Close',
   save: 'Save',
   undo: 'Undo',
   loading: 'Loading',
@@ -123,7 +122,6 @@ export const passwordCopy = {
     new: 'Save new password?',
     forSite: (host: string, name: string) => `${name} on ${host}`,
     pick: 'Which account is this for?',
-    other: 'Another name',
     otherHint: 'Or type another name',
     notNow: 'Not now',
     yes: 'Save',
@@ -147,7 +145,6 @@ export const passwordCopy = {
     otherTitle: 'Fill in on another address?',
     otherBody: (from: string, on: string) => `Saved for ${from}. Fill it in on ${on}?`,
     otherYes: 'Fill in',
-    edit: 'Edit',
   },
 
   box: {

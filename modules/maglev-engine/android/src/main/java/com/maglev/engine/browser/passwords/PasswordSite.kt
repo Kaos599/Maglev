@@ -1,6 +1,5 @@
 package com.maglev.engine.browser.passwords
 
-import com.maglev.engine.browser.HttpAuthRules
 import com.maglev.engine.browser.passwords.file.FileAddress
 import com.maglev.engine.browser.passwords.file.FileAddresses
 import com.maglev.engine.browser.passwords.file.LeftOutReason
@@ -15,8 +14,6 @@ internal object PasswordSite {
 
     /** `https://host[:port]` of an address, null for anything that isn't plain https. */
     fun of(url: String?): String? = url?.trim()?.takeIf { it.startsWith(HTTPS, ignoreCase = true) }?.let(FileAddresses::secureOrigin)
-
-    fun isHttp(url: String?) = HttpAuthRules.originOf(url?.trim())?.startsWith("http://") == true
 
     /** What a person typed as an address. */
     fun typed(address: String): String = when (val read = FileAddresses.read(address)) {
