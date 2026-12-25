@@ -1432,9 +1432,10 @@ impl Downloads {
     /// A part got a 401, 403, 404 or 410, or a check. Some servers answer that to a connection too many, and then one
     /// connection goes on. Others mean the download: the sign-in ended, the address ran out, the file is gone, or the site
     /// wants to see a person. Giving up the split first would throw away every byte after the first gap, so with all parts
-    /// stopped, and their idle connections closed, one byte is asked for where one connection would go on. A refusal of that is judged as over one connection: a
-    /// 403 counts after three in a row, the others and a check at once. When the byte is served, the parts go on one at a
-    /// time (`OneByOne`), or one plain connection takes the rest when no byte is saved behind the first gap.
+    /// stopped, and their idle connections closed, one byte is asked for where one connection would go on. A refusal of
+    /// that is judged as over one connection: a 403 counts after three in a row, the others and a check at once. When the
+    /// byte is served, the parts go on one at a time (`OneByOne`), or one plain connection takes the rest when no byte is
+    /// saved behind the first gap.
     async fn refused_alone(self: &Arc<Self>, id: &str, client: &Client, shared: &PartsShared, typed_host: &str) -> Outcome {
         let at = contiguous_prefix(&shared.snapshot());
         loop {
