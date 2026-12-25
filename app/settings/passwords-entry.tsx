@@ -1,5 +1,5 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AppState, StyleSheet, Text, View } from 'react-native';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { AppState, BackHandler, StyleSheet, Text, View } from 'react-native';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import * as Clipboard from 'expo-clipboard';
 import { PasswordBox } from 'maglev-engine';
@@ -157,9 +157,18 @@ function EditEntry({ start, row, onClose }: { start: Edit; row: PasswordRow; onC
     });
     return () => sub.remove();
   }, []);
-  const close = useCallback(() => onClose(), [onClose]);
+  const close = useRef(onClose);
+  close.current = onClose;
+  // Back leaves the edit, not the password's page under it.
+  useEffect(() => {
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      close.current();
+      return true;
+    });
+    return () => sub.remove();
+  }, []);
   const openOther = () => {
-    close();
+    onClose();
     router.replace({ pathname: '/settings/passwords-entry', params: { id: wrong?.existing } } as never);
   };
   const save = async () => {
@@ -170,7 +179,7 @@ function EditEntry({ start, row, onClose }: { start: Edit; row: PasswordRow; onC
     if (reply.ok) {
       haptic('done');
       showNotice({ message: c.entry.saved }, 2500);
-      return close();
+      return onClose();
     }
     if (reply.code !== 'PW_EXISTS' && reply.code !== 'PW_EMPTY' && reply.code !== 'PW_TOO_LONG') return tell(reply, { retry: () => void save() });
     haptic('fail');
@@ -178,12 +187,12 @@ function EditEntry({ start, row, onClose }: { start: Edit; row: PasswordRow; onC
     setWrong({ field: reply.code === 'PW_EXISTS' ? 'name' : 'word', text: failure(reply)?.text ?? c.unknownError, existing: typeof other === 'string' ? other : undefined });
   };
   return (
-    <PasswordPage title={c.entry.editTitle} onBack={close} footer={
+    <PasswordPage title={c.entry.editTitle} onBack={onClose} footer={
       <>
         {wrong?.existing ? <Button fullWidth label={failure({ ok: false, code: 'PW_EXISTS' })?.label ?? ''} variant="secondary" onPress={openOther} /> : null}
         <ButtonPair>
           <Button fullWidth label={c.save} loading={busy} disabled={busy || (row.lost && !typed)} onPress={() => void save()} />
-          <Button fullWidth label={c.cancel} variant="secondary" disabled={busy} onPress={close} />
+          <Button fullWidth label={c.cancel} variant="secondary" disabled={busy} onPress={onClose} />
         </ButtonPair>
       </>
     }>

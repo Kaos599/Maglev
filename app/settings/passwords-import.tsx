@@ -156,7 +156,7 @@ export default function ImportPasswords() {
       <PasswordPage title={words.title} fill>
         {head}
         <View style={styles.middle}>
-          <EmptyBlock error icon="warning" title={toLock ? c.page.noLock.title : "Couldn't import"} body={f?.text}
+          <EmptyBlock error icon="warning" title={toLock ? c.page.noLock.title : words.failed} body={f?.text}
             primary={toLock ? { label: f?.label ?? '', onPress: () => void openScreenLockSettings() } : { label: f?.action === 'pickFile' ? f.label ?? '' : c.tryAgain, onPress: () => void pick() }} />
         </View>
       </PasswordPage>

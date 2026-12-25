@@ -95,11 +95,11 @@ export default function PasswordsSettings() {
     <SettingsPage title={c.title}>
       <Stack.Screen options={{ headerShown: false }} />
       {error ? (
-        <Banner tone="warning" title={known ? 'Saved passwords need the Android app' : c.page.busy.title} body={known ? undefined : c.page.busy.body}
+        <Banner tone="warning" title={known ? c.needsAndroid : c.page.busy.title} body={known ? undefined : c.page.busy.body}
           {...(known ? {} : { actionLabel: c.tryAgain, onAction: () => void reload() })} />
       ) : null}
       {why === 'PW_NO_SCREEN_LOCK' && !onPhone ? <Banner tone="warning" title={c.page.noLock.title} body={c.page.noLock.body} actionLabel={c.page.noLock.action} onAction={() => void openScreenLockSettings()} /> : null}
-      {why === 'PW_OLD_WEBVIEW' && !onPhone ? <Banner tone="warning" title={c.page.oldWebView.title} body={c.page.oldWebView.body} actionLabel="Open settings" onAction={() => void openWebViewSettings()} /> : null}
+      {why === 'PW_OLD_WEBVIEW' && !onPhone ? <Banner tone="warning" title={c.page.oldWebView.title} body={c.page.oldWebView.body} actionLabel={c.page.oldWebView.action} onAction={() => void openWebViewSettings()} /> : null}
       {why === 'PW_BUSY' ? <Banner tone="warning" title={c.page.busy.title} body={c.page.busy.body} actionLabel={c.tryAgain} onAction={() => void reload()} /> : null}
       {broken ? (
         <Banner tone="danger" title={c.page.unreadable.title} body={c.page.unreadable.body} actionLabel={c.tryAgain} onAction={() => void reload()}
