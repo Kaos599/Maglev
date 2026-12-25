@@ -353,14 +353,14 @@ impl MaglevEngine {
 
     /// Starts a stopped torrent in librqbit after an error. One with files still to be judged is only read again, stopped:
     /// the gate says whether it may run.
-    pub(super) async fn start_after_error(&self, id: &str, h: &Handle20) -> anyhow::Result<()> {
+    pub(super) async fn start_after_error(&self, id: &str, h: &Handle20) -> Result<(), String> {
         if !self.meta.lock().get(id).is_some_and(|m| m.check_first || !m.gate.is_empty()) {
-            return self.session.unpause(h).await;
+            return self.session.unpause(h).await.map_err(|e| format!("{e:#}"));
         }
         let had = files_with_data(&self.session_dir, id, h.output_folder());
         self.meta.lock().update(id, |m| remember_had(m, had));
         self.save_meta();
-        self.session.check_again(h)
+        self.session.check_again(h).map_err(|e| format!("{e:#}"))
     }
 
     /// The torrent's folder is still closed. Asked every few seconds, so it is saved only when it is news.
@@ -1010,8 +1010,8 @@ impl MaglevEngine {
             r
         })?;
         if let Err(e) = restarted {
-            let (code, message) = classify_runtime_error(&format!("{e:#}"));
-            warn!("could not restart {id} after the disk had space again: {e:#}");
+            let (code, message) = classify_runtime_error(&e);
+            warn!("could not restart {id} after the disk had space again: {e}");
             self.meta.lock().update(id, |m| {
                 if code == ErrorCode::DiskFull {
                     m.health = Some(HEALTH_STORAGE_FULL.to_string());

@@ -446,7 +446,7 @@ impl MaglevEngine {
                         return Err(longer_saved_file_error());
                     }
                     if let Err(e) = self.start_after_error(&id, &h).await {
-                        let (code, message) = classify_runtime_error(&format!("{e:#}"));
+                        let (code, message) = classify_runtime_error(&e);
                         return Err(EngineError::new(code, message));
                     }
                     self.repause_if_held(&id, &h).await;
