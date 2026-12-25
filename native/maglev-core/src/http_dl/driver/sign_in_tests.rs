@@ -400,7 +400,7 @@ async fn a_check_in_front_of_the_sign_in_offers_the_page_of_the_site() {
             if by_tap {
                 assert_eq!(answer(&d, &id, port, PASSWORD).await.unwrap_err().code, ErrorCode::SiteCheck, "{tag}");
             } else {
-                assert_eq!(d.sign_in_asking(&id).await.unwrap(), None, "{tag}");
+                assert_eq!(d.sign_in_asking(&id).await.unwrap_err().code, ErrorCode::SiteCheck, "{tag}");
             }
             assert_eq!(stopped_by(&d), "SITE_CHECK", "{tag}");
             assert_eq!(offers(&d, &id), (json!("open"), false), "{tag}");
@@ -424,8 +424,57 @@ async fn a_check_in_front_of_a_video_site_link_asks_for_a_fresh_one() {
     // The app reads such a page again by itself, and only for a refused or an expired link.
     d.update(&id, |r, _| r.from_read = true);
     *asks.lock() = Asks::ClosedCheck;
-    assert_eq!(d.sign_in_asking(&id).await.unwrap(), None);
+    assert_eq!(d.sign_in_asking(&id).await.unwrap_err().code, ErrorCode::SiteCheck);
     assert_eq!(stopped_by(&d), "LINK_REFUSED");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_check_leaves_the_sign_in_of_a_download_that_no_session_can_go_with() {
+    // From a private tab, and with a user name of its own in the link.
+    for (tag, own, options) in [("kept-private", "", r#"{"segments":1,"private_tab":true}"#), ("kept-name", "bob:x@", r#"{"segments":1}"#)] {
+        for by_tap in [false, true] {
+            let dir = tmpdir(tag);
+            let (port, seen, asks) = changing_site(Duration::ZERO).await;
+            let d = Downloads::build(tokio::runtime::Handle::current(), None, &dir, &dir, None, Vec::new());
+            let id = d.add(&format!("http://{own}127.0.0.1:{port}/a.bin"), options).unwrap().id;
+            wait_for(&d, &id, State::NeedsLink).await;
+            let shown = || (d.snapshots()[0]["error"].clone(), offers(&d, &id));
+            let before = shown();
+            assert_eq!((before.0["code"].clone(), before.0["http_status"].clone()), (json!("AUTH_REQUIRED"), json!(401)), "{tag}");
+            *asks.lock() = Asks::Check;
+            let sent = seen.lock().iter().flatten().count();
+            let met = if by_tap { answer(&d, &id, port, PASSWORD).await.unwrap_err() } else { d.sign_in_asking(&id).await.unwrap_err() };
+            assert_eq!(met.code, ErrorCode::SiteCheck, "{tag}");
+            assert_eq!(seen.lock().iter().flatten().count(), sent, "{tag}: no password for a check");
+            assert_eq!(shown(), before, "{tag}: no page of the site is a way on");
+            // The check is gone. The question goes through (the test site has no encryption, so it names nobody), and a tap works.
+            *asks.lock() = Asks::Area("Media");
+            assert_eq!(d.sign_in_asking(&id).await.unwrap(), None, "{tag}");
+            answer(&d, &id, port, PASSWORD).await.unwrap();
+            wait_for(&d, &id, State::Finished).await;
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_busy_answer_about_a_link_is_no_answer_and_is_left_alone_for_its_time() {
+    let dir = tmpdir("busy-link");
+    let (port, seen, asks) = changing_site(Duration::ZERO).await;
+    let d = Downloads::build(tokio::runtime::Handle::current(), None, &dir, &dir, None, Vec::new());
+    let link = format!("http://127.0.0.1:{port}/a.bin");
+    *asks.lock() = Asks::Busy;
+    let met = d.link_sign_in_asking(&link, "{}").await.unwrap_err();
+    assert_eq!((met.code, met.http_status, met.retry_after_secs), (ErrorCode::HttpStatus, Some(503), Some(60)));
+    // The site would answer again, but its time still runs.
+    *asks.lock() = Asks::Area("Media");
+    let soon = d.link_sign_in_asking(&link, "{}").await.unwrap_err();
+    assert_eq!((soon.code, soon.http_status), (ErrorCode::HttpStatus, Some(503)));
+    assert!(soon.retry_after_secs.is_some_and(|s| s > 30));
+    assert_eq!(seen.lock().len(), 1, "nothing was sent");
+    // Another link has no wait.
+    assert_eq!(d.link_sign_in_asking(&format!("{link}?b"), "{}").await.unwrap(), None);
     let _ = std::fs::remove_dir_all(&dir);
 }
 
