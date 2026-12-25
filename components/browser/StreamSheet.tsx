@@ -117,6 +117,8 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
     const mine = ++token.current;
     editedRef.current = false;
     startedRef.current = false;
+    // The stream before this one can have been on its way to a waiting download: its answer no longer counts here.
+    setRelinking(false);
     setPhase('probing');
     setProbe(null);
     setMessage(null);

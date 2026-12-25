@@ -477,6 +477,7 @@ async function main() {
     check(`${f}: Start and Add to queue are grey while the link is on its way`, greyed(/label=\{queueCopy\.addToQueue\}[\s\S]{0,200}?\sdisabled=\{[^}]*\|\| relinking\b/) && greyed(/label="Start"[\s\S]{0,120}?\sdisabled=\{[^}]*\|\| relinking\b/));
     check(`${f} gives a waiting download the found link`, /relinkOutcome\(/.test(src) && /RELINK\.useForThis/.test(src));
   }
+  check('another stream that takes over the open sheet starts with its buttons usable', /const mine = \+\+token\.current;[\s\S]{0,200}?setRelinking\(false\);/.test(read('components/browser/StreamSheet.tsx')));
   check('a link pasted while private browsing holds the sign-in back is marked for good, also when it updates a download', /linkHeadersRef\.current = \{ \.\.\.\(privateLink \? \{ privateTab: true \} : \{\}\)/.test(read('app/add-download.tsx')) && /headers=\{async \(\) => \(\{ \.\.\.linkHeadersRef\.current,/.test(read('app/add-download.tsx')));
   check('files added together are marked too', /privateTab: true/.test(read('components/browser/startFound.ts')));
   const { stripSignInParams } = await import('../utils/signIn.ts');
