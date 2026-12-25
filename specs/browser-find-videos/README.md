@@ -54,8 +54,9 @@ The first piece of a stream can carry the same start as a whole file. So a row n
 its bytes agree with. Without that (a fragmented MP4, a WebM or WAV of another length than it states, an MP3 with no tag,
 an Ogg file, a size nobody told) it counts only when the player asked for everything (`Range: bytes=0-`). A piece found
 later takes back that frame's rows that were only guessed; a file the player asked for from start to end stays. Once the
-page plays something protected (an `encrypted` event, or a player that holds keys), all of them go and no more are
-listed. Asking which protection the phone has does not count. FileAlone, PieceAlone, AskedKept and LockedAlone in
+main page plays something protected (an `encrypted` event, or a player that holds keys), the files of every frame go and
+no more are listed. In an embedded frame only the `encrypted` event tells it, and only that frame's files go: other
+frames keep theirs and can still list more. Asking which protection the phone has does not count. FileAlone, PieceAlone, AskedKept and LockedAlone in
 [ManifestEvidence](ManifestEvidence.tla) cover the order.
 
 A film a player adds piece by piece to Media Source gives no row when its script loaded it with one plain request. Such a
