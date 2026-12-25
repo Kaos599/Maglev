@@ -143,6 +143,7 @@ impl Downloads {
                 page_url,
                 // Only meaningful with a page to read again; without one there is nothing to mark.
                 from_read,
+                private_tab: opts.private_tab,
                 photo_suffix: opts.photo_suffix && from_read,
                 origin: Some(clip_text(opts.origin.as_deref(), 200)).filter(|o| !o.is_empty()),
                 sound: opts.sound,
@@ -576,6 +577,15 @@ impl Downloads {
         self: &Arc<Self>, id: &str, url: &str, options_json: &str, current: &(dyn Fn() -> bool + Sync),
     ) -> Result<(), EngineError> {
         let opts = parse_options(options_json)?;
+        if opts.session {
+            return self.refresh_session(id, opts, current).await;
+        }
+        self.refresh_with(id, url, opts, current).await
+    }
+
+    pub(super) async fn refresh_with(
+        self: &Arc<Self>, id: &str, url: &str, opts: DownloadOptions, current: &(dyn Fn() -> bool + Sync),
+    ) -> Result<(), EngineError> {
         let (clean, auth) = parse_http_url(url)?;
         let decision = opts.duplicate_ticket.as_ref().map(|_| self.decision_folder(&opts));
         let valid = |inner: &Inner| decision.as_ref().is_none_or(|dir| {
@@ -1097,6 +1107,8 @@ impl Downloads {
                     "debrid_batch_id": r.debrid_batch_id,
                     "secret_link": r.secret_link,
                     "unproven_whole": starts_over_in_place(r),
+                    // The browser's session may be tried ("open"), or was tried three times ("over").
+                    "session_wait": session::session_wait(r),
                     // You paused it before the restart that lost its link: the link it takes leaves it paused.
                     "keeps_pause": r.state == State::NeedsLink && r.resume_paused,
                     // A restart couldn't give back the whole link of a link whose only secret was its query.

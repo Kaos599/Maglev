@@ -74,7 +74,7 @@ SiteStops ==
   /\ IF DESIGN = "pageEnds" THEN st' = "ended" /\ lost' = bytes ELSE st' = "wait" /\ UNCHANGED lost
   /\ UNCHANGED <<bytes, fixed, jar, used, tries, hand, ask, n, twice, mixed, unasked, sawPage>>
 
-\* A real web page and nothing saved: a pasted link ends at once. One the browser found as a file waits for one try.
+\* A real web page and nothing saved: a pasted link ends at once. One the browser found as a file waits for you.
 PageAnswers ==
   /\ st = "run" /\ ~bytes /\ Content /\ link = "page"
   /\ st' = IF found THEN "wait" ELSE "ended"
@@ -116,8 +116,9 @@ AskEnds ==
   /\ IF st # "wait" \/ ~Content
        THEN UNCHANGED <<st, hand, sawPage, lost>>
        ELSE CASE link = "page" /\ ~bytes ->
-                   /\ sawPage' = TRUE /\ UNCHANGED lost
-                   /\ IF DESIGN = "pageWaits" THEN UNCHANGED <<st, hand>> ELSE st' = "ended" /\ hand' = "none"
+                   \* Before the last try it may be the sign-in page you are still on.
+                   /\ sawPage' = (tries >= Limit) /\ UNCHANGED lost
+                   /\ IF DESIGN = "pageWaits" \/ tries < Limit THEN UNCHANGED <<st, hand>> ELSE st' = "ended" /\ hand' = "none"
               [] link = "page" /\ bytes -> UNCHANGED <<st, hand, sawPage, lost>>
               \* The size and the ETag say it is another file than the bytes saved.
               [] link = "other" /\ bytes /\ DESIGN # "takesAny" -> st' = "changed" /\ hand' = "none" /\ UNCHANGED <<sawPage, lost>>
@@ -156,7 +157,7 @@ ThreeAtMost == n <= Limit
 SessionsApart == ~mixed
 \* With the page closed nothing is tried: the download waits.
 ClosedPageWaits == ~unasked
-\* A link that is a web page, with nothing saved, ends once a session got the page.
+\* A link that is a web page, with nothing saved, ends when the last try got the page.
 RealPageEnds == ~(sawPage /\ st = "wait")
 \* Saved bytes stay, and another file is never written after them.
 BytesKept == ~lost

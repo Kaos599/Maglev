@@ -87,7 +87,7 @@ A site can stop a download to check for a person, to ask for a sign-in, or by se
 - **When it asks**: when a page has loaded in that tab, Maglev reads the browser's session for the link's site. If it differs from the one the download last used, the same link is asked once with it. Rust claims the try, notes the session and counts it in one step under the download list's lock, before the network is asked, so two tabs or two page loads never try one session twice.
 - **When it stops**: after three tries without a new byte, or as soon as the page is closed. After three the download says the site still says no and offers only a new link. New bytes or a new link start the count again.
 - **What it never does**: it never writes after a file that isn't the same one (the size and ETag check is the one a pasted link gets), never drops saved bytes, and never sends a normal session with a download started in a private tab, nor takes a private tab's.
-- **A real web page** still ends as `NOT_A_FILE`: at once for a link you pasted, and for one the browser found as a file after the first try that gets the page with nothing saved.
+- **A real web page** still ends as `NOT_A_FILE`: at once for a link you pasted, and for one the browser found as a file when the third try gets a page with nothing saved. Before that, the page may be the sign-in form you are still on.
 - **Naming the check** (`cf-mitigated: challenge`, or a known check page's marks) only picks the words and the button. The steps are the same for a plain refusal.
 
 | Rule | Meaning |
@@ -96,18 +96,18 @@ A site can stop a download to check for a person, to ask for a sign-in, or by se
 | `ThreeAtMost` | Three tries at most since the last saved byte or new link. |
 | `SessionsApart` | A normal session never goes with a private download, and a private tab starts no try. |
 | `ClosedPageWaits` | With the page closed nothing is tried. |
-| `RealPageEnds` | A link that is a web page, with nothing saved, ends once a session got the page. |
+| `RealPageEnds` | A link that is a web page, with nothing saved, ends when the last try got the page. |
 | `BytesKept` | Saved bytes are never dropped, and another file is never written after them. |
 
 Designs tried: `CheckEveryLoad`, `CheckNoLimit`, `CheckPageEnds`, `CheckPageWaits`, `CheckAnyJar`, `CheckAsksClosed` and `CheckTakesAny` each break the rule their `.cfg` names.
 
 | Action | Code |
 |---|---|
-| `SiteStops`, `PageAnswers` | `driver/transfer.rs` `wait_for_you` and the probe arms (`ProbeFail::Check`, a page for a link the browser found); `driver/stream_run.rs` for a stream's playlist and pieces. `rec.wait_for` picks `SITE_CHECK` or `PAGE_INSTEAD` |
+| `SiteStops`, `PageAnswers` | `driver/session.rs` `wait_for_you` and `page_waits`, from `driver/transfer.rs` and the probe arms (`ProbeFail::Check`, a page for a link the browser found); `driver/stream_run.rs` for a stream's playlist and pieces. `rec.wait_for` picks `SITE_CHECK` or `PAGE_INSTEAD` |
 | `YouOpenPage`, `YouClosePage` | `app/download/[id].tsx` opens the browser with `relink=<id>` and `session=1`; `components/browser/useSessionHandOff.ts` ends with the hand-off of `useRelinkHandOff.ts` |
 | `SessionChanges`, `AskBegins` | `useSessionHandOff.ts` after a page load, then `driver/session.rs` `claim_session`: still waiting, a changed session, under three tries, counted and saved |
 | `AskEnds` | `driver/actions.rs` `refresh_url_if` with `options.session`, then `driver/session.rs` `session_refused` for an answer that is not the file |
-| `Write` | `driver/session.rs` `session_worked`, when an answer with file bytes is taken |
+| `Write` | `driver/session.rs` `tries`: more saved than at the last try starts the count again |
 
 Left out: a cookie that changes by itself on every page can use up the three tries before you are done. The download then says so, and **Find it on the page** still works. A session kept only in page storage never reaches the download.
 

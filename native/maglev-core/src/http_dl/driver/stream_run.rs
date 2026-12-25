@@ -695,6 +695,10 @@ impl Downloads {
             .await
             .map_err(|e| probe_error(with_link_login(probe_fail_of(e, &host), auth.is_some())))?;
         let same = known_total == 0 || resolved.total_items() == known_total;
+        if opts.session && holds && !same {
+            // Another video behind the same link: nothing changes, the saved pieces included.
+            return Err(EngineError::new(ErrorCode::FileChanged, FILE_CHANGED_MSG));
+        }
         let needs_login = auth.is_some() || h.cookie.is_some() || !host_cookies.is_empty() || has_secret_query(clean.as_str());
         // Added again with Add to queue (`paused`): it takes the link and stays paused, as in `refresh_url`. The hold,
         // the new link and the pause run under `start_lock`, so the queue can't start it in between. The link, the hold
@@ -855,7 +859,7 @@ impl Downloads {
                             return;
                         }
                     }
-                    Err(ProbeFail::Auth(s)) | Err(ProbeFail::Refused(s)) => {
+                    Err(ProbeFail::Auth(s)) | Err(ProbeFail::Refused(s)) | Err(ProbeFail::Check(s)) => {
                         if !self.handle_status(&id, s, None).await {
                             return;
                         }
@@ -882,7 +886,9 @@ impl Downloads {
                         return;
                     }
                     Err(ProbeFail::Html) | Err(ProbeFail::Playlist) => {
-                        self.dispatch(&id, Event::NotAFile);
+                        if !self.page_waits(&id, true) {
+                            self.dispatch(&id, Event::NotAFile);
+                        }
                         return;
                     }
                     // A stream is never a share link; kept so every way a probe ends is handled.
@@ -921,7 +927,7 @@ impl Downloads {
                             return;
                         }
                     }
-                    ProbeFail::Auth(s) | ProbeFail::Refused(s) => {
+                    ProbeFail::Auth(s) | ProbeFail::Refused(s) | ProbeFail::Check(s) => {
                         if !self.handle_status(&id, s, None).await {
                             return;
                         }
@@ -952,7 +958,9 @@ impl Downloads {
                         return;
                     }
                     ProbeFail::Html | ProbeFail::Playlist => {
-                        self.dispatch(&id, Event::NotAFile);
+                        if !self.page_waits(&id, true) {
+                            self.dispatch(&id, Event::NotAFile);
+                        }
                         return;
                     }
                 },
@@ -1135,7 +1143,8 @@ impl Downloads {
                         // download may stop it.
                         if matches!(self.flush_stream_side(&c, &runs), Some(Err(_))) {
                             self.sync_failed(&id, ev);
-                        } else {
+                        } else if ev != Event::StreamRefused(DlError::NotAFile) || !self.page_waits(&id, true) {
+                            // A web page in place of a piece waits for you instead, with the pieces saved so far.
                             self.dispatch(&id, ev);
                         }
                         return;

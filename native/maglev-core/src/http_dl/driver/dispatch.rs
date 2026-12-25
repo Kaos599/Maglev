@@ -581,6 +581,9 @@ impl Downloads {
             }
             State::NeedsLink => {
                 rec.error = Some(needs_link_info(rec.status, rec.needs_login, rec.link_login, rec.from_read, rec.page_on_resume));
+                if let Some(why) = rec.wait_for {
+                    rec.error = Some(why.info(rec.status));
+                }
             }
             State::Downloading | State::Queued | State::Resolving | State::Verifying | State::Finished => {
                 rec.error = None;
@@ -597,6 +600,7 @@ impl Downloads {
             rec.page_on_resume = false;
             rec.unproven_whole = false;
             rec.resume_paused = false;
+            rec.wait_for = None;
         }
         if next == State::Downloading && before != State::Downloading {
             rec.queued = false;

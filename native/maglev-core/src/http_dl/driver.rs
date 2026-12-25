@@ -103,6 +103,7 @@ mod segments;
 use segments::{Parts, PartsEnd, PartsShared};
 
 mod options;
+mod session;
 mod record;
 mod manager;
 pub use manager::set_kept_links;
@@ -726,6 +727,7 @@ fn persisted(rec: &DlRecord) -> DlRecord {
     } else if has_secret_query(&r.url) {
         r.url = safe_url(&r.url);
         r.needs_login = true;
+        r.link_cut = true;
     }
     r.page_url = r.page_url.as_deref().and_then(persisted_page_url);
     r
@@ -1129,6 +1131,10 @@ impl NewLinkBind<'_> {
             || has_secret_query(&rec.url)
             || rec.secret_link;
         rec.link_login = self.auth.is_some();
+        rec.link_cut = false;
+        if !self.opts.session {
+            rec.session_tries = 0;
+        }
         rec.allow_lan = self.allow_lan;
         rec.lan_pinned = self.pinned.clone();
         if let Some(p) = clean_page_url(self.opts.page_url.as_deref()) {
@@ -1649,6 +1655,7 @@ fn read_headers(h: &HeaderMap) -> Headers {
         last_modified: text(LAST_MODIFIED),
         content_disposition: text(CONTENT_DISPOSITION),
         retry_after: text(RETRY_AFTER),
+        check: h.get("cf-mitigated").is_some_and(|v| v.as_bytes().eq_ignore_ascii_case(b"challenge")),
     }
 }
 
@@ -1738,6 +1745,8 @@ enum ProbeFail {
     Refused(u16),
     Status(u16, Option<Duration>),
     Html,
+    /// The site checks for a person first.
+    Check(u16),
     /// The link is an HLS or DASH playlist: the app saves it as a stream.
     Playlist,
     /// A share link (Drive, MediaFire, OneDrive) has no file to give; the words are the exact ones for this link.
@@ -1895,7 +1904,8 @@ impl Downloads {
 
 // ---- probe request ------------------------------------------------------------------------------------------------
 
-/// `GET` with `Range: bytes=0-0`. The body is never read: dropping the response closes the connection.
+/// `GET` with `Range: bytes=0-0`. Only the start of a web page is read, to name a check; dropping the response closes
+/// the connection.
 async fn probe_request(
     client: &Client,
     url: &str,
@@ -1906,14 +1916,15 @@ async fn probe_request(
     if let Some((u, p)) = auth {
         b = b.basic_auth(u, Some(p));
     }
-    let resp = send_following(client, b, &hdrs.picker(url)).await.map_err(|e| match refusal(&e, &host_of(url)) {
+    let mut resp = send_following(client, b, &hdrs.picker(url)).await.map_err(|e| match refusal(&e, &host_of(url)) {
         Some(Refusal::LanAddress) => ProbeFail::LanAddress,
         Some(Refusal::Redirect) => ProbeFail::LocalRedirect,
         None => ProbeFail::Net,
     })?;
     let status = resp.status().as_u16();
-    let headers = read_headers(resp.headers());
+    let mut headers = read_headers(resp.headers());
     let final_url = resp.url().to_string();
+    session::mark_check(&mut resp, status, &mut headers).await;
     drop(resp);
     match classify_probe(status, &headers, &final_url) {
         ProbeVerdict::Ok(info) => {
@@ -1928,6 +1939,7 @@ async fn probe_request(
         ProbeVerdict::Refused => Err(with_link_login(ProbeFail::Refused(status), auth.is_some())),
         ProbeVerdict::Status(s) => Err(ProbeFail::Status(s, None)),
         ProbeVerdict::Html => Err(ProbeFail::Html),
+        ProbeVerdict::Check => Err(ProbeFail::Check(status)),
         ProbeVerdict::Stream => Err(ProbeFail::Playlist),
     }
 }
@@ -2050,6 +2062,11 @@ fn probe_error(f: ProbeFail) -> EngineError {
                 format!("The server returned an error ({s}).")
             },
         ),
+        ProbeFail::Check(s) => {
+            let mut e = EngineError::new(ErrorCode::SiteCheck, session::CHECK_COPY);
+            e.http_status = Some(s);
+            e
+        }
         ProbeFail::Html => EngineError::new(ErrorCode::NotAFile, "This link opens a web page, not a file."),
         ProbeFail::Playlist => EngineError::new(ErrorCode::IsStream, "This link is a video stream, not a file."),
         ProbeFail::LocalRedirect => EngineError::new(ErrorCode::LocalRedirect, LOCAL_REDIRECT_COPY),

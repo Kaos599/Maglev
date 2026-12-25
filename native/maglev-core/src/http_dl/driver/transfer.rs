@@ -122,6 +122,8 @@ impl Downloads {
                 let ev = if is_stream && matches!(s, 404 | 410) { Event::ProbeAuth } else { Event::ProbeStatus };
                 self.dispatch(&id, ev);
             }
+            Err(ProbeFail::Check(s)) => self.wait_for_you(&id, session::WaitFor::Check, Some(s)),
+            Err(ProbeFail::Html) if self.page_waits(&id, false) => {}
             Err(ProbeFail::Html) | Err(ProbeFail::Playlist) => {
                 self.dispatch(&id, Event::ProbeHtml { url_looks_like_file: true });
             }
@@ -292,6 +294,11 @@ impl Downloads {
                         self.dispatch(&id, Event::HttpFatal);
                         return;
                     }
+                    Err(ProbeFail::Check(s)) => {
+                        self.wait_for_you(&id, session::WaitFor::Check, Some(s));
+                        return;
+                    }
+                    Err(ProbeFail::Html) if self.page_waits(&id, false) => return,
                     Err(ProbeFail::Html) | Err(ProbeFail::Playlist) => {
                         self.dispatch(&id, Event::NotAFile);
                         return;
@@ -467,7 +474,7 @@ impl Downloads {
             let Some((builder, picker, ranged, total, validator, chunked)) = self.build_get(&id, &client, held) else {
                 return;
             };
-            let resp = match send_following(&client, builder, &picker).await {
+            let mut resp = match send_following(&client, builder, &picker).await {
                 Ok(r) => r,
                 Err(e) => {
                     if let Some(r) = refusal(&e, &typed_host) {
@@ -482,6 +489,11 @@ impl Downloads {
             };
             let status = resp.status().as_u16();
             let mut headers = read_headers(resp.headers());
+            session::mark_check(&mut resp, status, &mut headers).await;
+            if headers.check && !share {
+                self.wait_for_you(&id, session::WaitFor::Check, Some(status));
+                return;
+            }
             if chunked && status == 206 {
                 // `Content-Length` is the length of this range, not of the file the probe measured.
                 headers.content_length = None;
@@ -540,7 +552,9 @@ impl Downloads {
                 if whole_unproven && validator.is_none() && total.is_some() && headers.content_length.is_none_or(|l| Some(l) == total) {
                     sent_whole = true;
                 } else {
-                    self.wait_after_page(&id, whole_unproven);
+                    if !crate::http_dl::rules::is_page(headers.content_type.as_deref()) || !self.page_waits(&id, false) {
+                        self.wait_after_page(&id, whole_unproven);
+                    }
                     return;
                 }
             }
@@ -668,6 +682,12 @@ impl Downloads {
                 // they are on storage.
                 Reply::Event(Event::Got416 { held_equals_total: true }) => {
                     self.finish(&id, &file);
+                    return;
+                }
+                Reply::Event(Event::NotAFile) if self.page_waits(&id, false) => {
+                    if held == 0 {
+                        self.update_side(&id, |rec, _| delete_partial(rec));
+                    }
                     return;
                 }
                 Reply::Event(ev) => {

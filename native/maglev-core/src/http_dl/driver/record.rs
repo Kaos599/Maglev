@@ -206,6 +206,20 @@ pub struct DlRecord {
     /// would loop too; cleared when the download starts again.
     #[serde(default)]
     pub unproven_whole: bool,
+    /// What the site sent when it stopped the download for you; cleared when it leaves the wait.
+    #[serde(default)]
+    pub wait_for: Option<session::WaitFor>,
+    /// Browser sessions tried, and how much was saved at the last try (more since starts the count again).
+    #[serde(default)]
+    pub session_tries: u8,
+    #[serde(default)]
+    pub session_held: u64,
+    /// Started from a private tab: never asked with the normal session.
+    #[serde(default)]
+    pub private_tab: bool,
+    /// The list saved the link without its query, so after a restart it is no longer the whole link.
+    #[serde(default)]
+    pub link_cut: bool,
     /// The link's only secret is its query (a TorBox direct link with `?token=`, a signed CDN link): no user name and
     /// password, no cookie, not a debrid job's link, not a video-site read, not a stream. The list still saves it
     /// without the query; Kotlin keeps the whole link in the phone's encrypted store and hands it back before the next
@@ -290,6 +304,11 @@ impl Default for DlRecord {
             kept_existing: false,
             page_on_resume: false,
             unproven_whole: false,
+            wait_for: None,
+            session_tries: 0,
+            session_held: 0,
+            private_tab: false,
+            link_cut: false,
             keep_link: false,
         }
     }
