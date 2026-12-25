@@ -871,9 +871,17 @@ class Phone:
             return node
         return self.wait(look, seconds, '%r in %s' % (label_of(want), package))
 
+    def webview(self):
+        """Package and version of the WebView in use, as the log says it when an app loads one, or None."""
+        got = re.findall(r'WebViewFactory: Loading (\S+) version (\S+)', self.sh('logcat -d -s WebViewFactory'))
+        return got[-1] if got else None
+
     def webview_marks_playing(self):
         """True when this image's WebView has the feature Maglev needs to know what a page plays, False when it has not,
         None when the script could not look."""
+        got = self.webview()
+        if got and re.match(r'\d+\.', got[1]) and int(got[1].split('.')[0]) <= 133:
+            return False  # JS_INJECTION_IN_FRAME_AND_WORLD is not in the sources of WebView 133 yet
         path = re.search(r'path: (\S+)|\((com\S*webview), ', self.sh('dumpsys webviewupdate'))
         apk = path and self.sh('pm path ' + path[2]).splitlines() if path and path[2] else None
         apk = apk and apk[0].partition(':')[2]
