@@ -34,6 +34,9 @@ import androidx.webkit.WebViewFeature
 object PrivateProfiles {
     private const val TAG = "MaglevPrivateProfiles"
 
+    /** How long after a closed session's cookies were removed they are removed a second time. Its name is never used again. */
+    private const val COOKIES_AGAIN_MS = 1_000L
+
     /** Every private profile's name starts with this; [sweep] deletes only such names. */
     const val PREFIX = "private-"
 
@@ -95,8 +98,9 @@ object PrivateProfiles {
     /**
      * A private view was destroyed, or left private mode, or never got its profile. [name] is the profile it had, if any.
      * When it was the last private view the session is over: no read gets its jar any more, and its profile is emptied. That
-     * is posted to the main thread, so it runs after the caller's own main-thread work, which includes destroying the WebView:
-     * a page still running could write its cookies again.
+     * is posted to the main thread, so it runs after the caller's own main-thread work, which includes destroying the WebView.
+     * Chromium ends the page in a task of its own, which may still come later: a script on it could write one more cookie.
+     * So [empty] removes the cookies once more a moment after.
      */
     fun viewClosed(name: String? = null) {
         var used: Profile? = null
@@ -156,6 +160,12 @@ object PrivateProfiles {
             val jar = own.cookieManager
             jar.removeAllCookies { jar.flush() }
         }
+        Handler(Looper.getMainLooper()).postDelayed({
+            part("cookies") {
+                val jar = own.cookieManager
+                jar.removeAllCookies { jar.flush() }
+            }
+        }, COOKIES_AGAIN_MS)
         part("location") { own.geolocationPermissions.clearAll() }
         part("storage") {
             if (WebViewFeature.isFeatureSupported(WebViewFeature.DELETE_BROWSING_DATA)) {

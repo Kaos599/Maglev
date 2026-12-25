@@ -60,7 +60,7 @@ stateDiagram-v2
 |---|---|
 | `YouOpenPrivateTab` | `MaglevBrowserView.applyPrivate`: `PrivateProfiles.viewOpened` and `keepJar`, or `PrivateMarker.mark`, which starts a session only when no private view was open. |
 | `YouClosePrivateTab` | `MaglevBrowserView.releasePrivacy`: `PrivateProfiles.viewClosed` ends the session, so `jarFor` answers nothing from then on; `PrivateMarker.unmark` does the same for the one jar. |
-| `JarEmptied` | `PrivateProfiles.empty`, posted to the main thread by `viewClosed` so the page is gone first. Without profiles: `PrivateMarker.runCleanup`, which empties the one jar. |
+| `JarEmptied` | `PrivateProfiles.empty`, posted to the main thread by `viewClosed` after the WebView is destroyed. Chromium may end the page a moment later, so the cookies are removed once more after a second. Without profiles: `PrivateMarker.runCleanup`, which empties the one jar. |
 | `NextStartSweeps` | `PrivateProfiles.sweep` deletes the profiles of earlier runs. |
 | `YouTapFile` | The `session` beside `private` on `onPage`, `onFound` and `onDownloadRequest`, noted when the page started (`documentSession`). `buildDownloadHeaders` hands it on. |
 | `ReadStarts`, `ReadEnds` | `DownloadCookies.readPrivate`: `jarOf` before, `sessionOpen` after. Both ask under the lock; the cookies are read outside it. |
@@ -85,4 +85,5 @@ With profiles, the folder of a closed private session stays until Maglev starts 
 - What the jar holds. On a phone without profiles there is one jar: private browsing does not empty it at the start, so the private tab itself begins signed in as you, and a download from it sends what the tab sends. When the last private tab closes, the whole jar is emptied; a private tab opened again before that finished shares what is left in it.
 - That cleanup's own steps, and every read that is not a private download. They stay shut while the marker is set: see [video-sites-cookies](../video-sites-cookies/README.md).
 - Which cookies fit which address. That is a pure choice, made the same way for every download (`DownloadCookies.entries`, `pick_cookie`).
+- The one jar of a phone without profiles under `OpenJarStays`. The cleanup at start can still empty it just after you opened a private tab: that tab loses its first cookies, and nothing leaks. The rule is about phones with profiles.
 - An emptying or a delete that fails. **Clear browsing data** and the next start try again, and no later session gets the profile's name.
