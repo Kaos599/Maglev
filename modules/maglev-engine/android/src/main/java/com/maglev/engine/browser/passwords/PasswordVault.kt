@@ -330,7 +330,7 @@ internal class PasswordVault(
         val states = HashMap<String, KeyState>()
         return { sealed ->
             val id = d.wraps[sealed.wrap]?.keyId
-            id == null || states.getOrPut(id) { crypto.keyState(id) } == KeyState.LOST
+            id == null || states.getOrPut(id) { crypto.keyState(id) }.erased
         }
     }
 
@@ -371,7 +371,7 @@ internal class PasswordVault(
         val id = d.keyId ?: return crypto.newKey()
         return when (crypto.keyState(id)) {
             KeyState.ALIVE -> id
-            KeyState.LOST -> crypto.newKey()
+            KeyState.LOST, KeyState.SEEMS_LOST -> crypto.newKey()
             KeyState.UNKNOWN -> fail(PwCode.BUSY)
         }
     }

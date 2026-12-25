@@ -4,7 +4,6 @@ import android.app.KeyguardManager
 import android.content.Context
 import android.os.Build
 import android.security.keystore.KeyGenParameterSpec
-import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.security.keystore.KeyProperties
 import android.security.keystore.UserNotAuthenticatedException
 import com.maglev.engine.KeystoreKey
@@ -13,7 +12,6 @@ import java.security.KeyPairGenerator
 import java.security.KeyStore
 import java.security.KeyStoreException
 import java.security.PrivateKey
-import java.security.UnrecoverableKeyException
 import java.security.spec.MGF1ParameterSpec
 import java.security.spec.X509EncodedKeySpec
 import javax.crypto.AEADBadTagException
@@ -23,19 +21,6 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.OAEPParameterSpec
 import javax.crypto.spec.PSource
-
-/**
- * Android 11 and older keep a password key after the screen lock was turned off, sealed with a secret that went with that
- * lock. With the next lock on, getKey fails on it for good and doesn't say so plainly: Android 8 and 9 call the key
- * corrupted, and 10 and 11 give a failure with no cause and this text, while each that may pass has a cause. Sources: specs/password-store/README.md.
- */
-internal object OldKeystore {
-    fun lost(e: Throwable): Boolean {
-        if (e !is UnrecoverableKeyException) return false
-        val cause = e.cause ?: return e.message == "User changed or deleted their auth credentials"
-        return cause.message == "Key blob corrupted"
-    }
-}
 
 /**
  * Two kinds of key in Android's Keystore. The list key opens the document at any time. A password key needs the person's
@@ -105,27 +90,7 @@ internal class KeystoreCrypto(private val context: Context) : PasswordCrypto {
         return id
     }
 
-    override fun keyState(id: String): KeyState {
-        if (!hasScreenLock()) return KeyState.LOST
-        return try {
-            val store = keyStore()
-            val key = store.getKey(id, null) as? PrivateKey
-            when {
-                key != null -> opener(key).let { KeyState.ALIVE }
-                // Android 12 and later also say "no such key" when the Keystore fails for a moment. When it does know the
-                // list key, the answer is a real one.
-                store.containsAlias(LIST) -> KeyState.LOST
-                else -> KeyState.UNKNOWN
-            }
-        } catch (e: Exception) {
-            when {
-                e.has<UserNotAuthenticatedException>() -> KeyState.ALIVE
-                e.has<KeyPermanentlyInvalidatedException>() -> KeyState.LOST
-                Build.VERSION.SDK_INT < Build.VERSION_CODES.S && OldKeystore.lost(e) -> KeyState.LOST
-                else -> KeyState.UNKNOWN
-            }
-        }
-    }
+    override fun keyState(id: String): KeyState = answers.state(id)
 
     override fun wrap(id: String, key: ByteArray): ByteArray = try {
         val half = keyStore().getCertificate(id).publicKey
@@ -144,7 +109,7 @@ internal class KeystoreCrypto(private val context: Context) : PasswordCrypto {
     } catch (e: Exception) {
         when {
             e.has<UserNotAuthenticatedException>() -> throw NeedsUnlock()
-            keyState(id) == KeyState.LOST -> fail(PwCode.KEY_LOST)
+            keyState(id).erased -> fail(PwCode.KEY_LOST)
             else -> fail(PwCode.BUSY)
         }
     }
@@ -166,11 +131,19 @@ internal class KeystoreCrypto(private val context: Context) : PasswordCrypto {
         }
     }
 
+    private val answers = KeyAnswers(Build.VERSION.SDK_INT, LIST, { hasScreenLock() }, object : KeyQuestions {
+        override fun open(alias: String): Boolean {
+            val key = keyStore().getKey(alias, null) ?: return false
+            if (key is PrivateKey) opener(key)
+            return true
+        }
+
+        override fun names(): Set<String> = keyStore().aliases().toList().toSet()
+    })
+
     private fun opener(key: PrivateKey): Cipher = Cipher.getInstance(KEY_CIPHER).apply { init(Cipher.DECRYPT_MODE, key, OAEP) }
 
     private fun keyStore(): KeyStore = KeyStore.getInstance(STORE).apply { load(null) }
-
-    private inline fun <reified T : Throwable> Throwable.has(): Boolean = generateSequence(this) { it.cause }.take(8).any { it is T }
 
     companion object {
         private const val STORE = "AndroidKeyStore"

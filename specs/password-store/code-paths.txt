@@ -4,6 +4,7 @@ modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/passwords/
 modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/passwords/StoreFile.kt
 modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/passwords/PasswordCrypto.kt
 modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/passwords/KeystoreCrypto.kt
+modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/passwords/KeyAnswers.kt
 modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/passwords/UnlockSession.kt
 modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/passwords/PhoneUnlock.kt
 modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/passwords/PasswordImports.kt
