@@ -10,6 +10,8 @@ import android.util.Log
 import com.maglev.engine.NativeCore
 import com.maglev.engine.browser.BrowserGovernance
 import com.maglev.engine.lists.ListsUpdater
+import com.maglev.engine.service.MaglevTorrentService
+import com.maglev.engine.service.NoticeGate
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -1015,7 +1017,7 @@ object FilterStore {
         val ids = (kept.keys intersect enabled) - a.have - failedFirst.keys - tried
         if (job != "idle" || updatesWaiting > 0 || ids.isEmpty()) return
         val phone = SetAside.Phone(
-            mayStop = false,
+            mayStop = !keptRunning(c),
             batteryLow = batteryLow(c),
             blocked = downloadHeld(asked = true),
             mayDownload = mayDownloadAside(asked = false),
@@ -1025,6 +1027,36 @@ object FilterStore {
         val again = next.any { it in asked }
         asked = asked - next
         startFetchLocked("download", next, user = false, again = again, tried = tried)
+    }
+
+    /** Maglev is on screen or its download service runs. Otherwise Android may freeze or close it at any moment. */
+    private fun keptRunning(c: Context): Boolean = NoticeGate.appInFront(c) || MaglevTorrentService.instance?.isForeground == true
+
+    /**
+     * Maglev came on screen: the lists set aside that waited for that get their turn. Off the main thread, as it asks the
+     * system about the battery and the link.
+     */
+    fun onScreen() {
+        pool.execute { synchronized(lock) { startAsideLocked() } }
+    }
+
+    /**
+     * Maglev left the screen. With no download keeping it running, Android may now stop a compile of lists set aside half
+     * way, by freezing or closing Maglev. That says nothing about them, so the try is taken back ([SetAside.cutOff]); if
+     * the compile ends well all the same, they go live as usual.
+     */
+    fun leftScreen() {
+        if (MaglevTorrentService.instance?.isForeground == true) return
+        synchronized(lock) { cutOffLocked() }
+    }
+
+    private fun cutOffLocked() {
+        val (e, before) = counted ?: return
+        if (e != epoch || !kept.keys.containsAll(before.keys)) return
+        counted = null
+        val now = System.currentTimeMillis()
+        retry = retry + before.mapValues { SetAside.cutOff(it.value, now) }
+        saveMarksLocked()
     }
 
     /** An update takes in the lists set aside that failed in this process; Update now ([byHand]) doesn't let any wait. */
@@ -1373,7 +1405,10 @@ object FilterStore {
         return BrowserGovernance.blockedReason(c) != null || (!asked && !ListsUpdater.autoOn(c))
     }
 
-    /** Whether the lost text of a list set aside may be downloaded now. Nobody just switched it on, so by itself not on a metered link. */
+    /**
+     * Whether the lost text of a list set aside may be downloaded now. Nobody just switched the list on, so by itself
+     * Maglev doesn't do it on a metered link.
+     */
     private fun mayDownloadAside(asked: Boolean): Boolean {
         val c = app ?: return false
         return !downloadHeld(asked) && (asked || !metered(c))
@@ -1892,6 +1927,8 @@ object FilterStore {
         counted = epoch to ids.associateWith { retry[it] }
         retry = retry + ids.associateWith { SetAside.counted(retry[it], now) }
         saveMarksLocked(now = true)
+        // Maglev left the screen before the compile got this far.
+        if (app?.let { keptRunning(it) } == false) cutOffLocked()
     }
 
     /** A switch cancelled the compile of this epoch: the tries it counted go back to what they were. */
