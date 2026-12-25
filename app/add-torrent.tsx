@@ -1144,6 +1144,7 @@ export default function AddTorrentScreen() {
           onCheckAgain={recheckSpace}
           onReveal={revealBar}
         />
+        {debridOn && repickQueue ? <Text style={styles.meta} accessibilityLiveRegion="polite">{debridCopy.queueNeedsDirect}</Text> : null}
         {debridOn && !sizesKnown ? <Text style={styles.meta}>{debridCopy.sizeUnknown(debridName)}</Text> : null}
       </View>
     );
