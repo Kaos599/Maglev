@@ -550,12 +550,12 @@ A screen keeps such a value in component state only, drops it when it closes or 
 
 | Function | Unlock | Returns and rules |
 |---|---|---|
-| `passwordsList()` | No | `{entries: PasswordRow[], never: string[]}`, sorted by host, then name. Search runs in JS over these rows. |
+| `passwordsList()` | No | `{entries: PasswordRow[], never: string[]}`, sorted by host, then name. Search runs in JS over these rows. An entry is one account: the site, the name and the area (`realm`) together. Two areas of one site can have the same name with different passwords, and neither ever overwrites the other, so show `realm` wherever it is set. |
 | `passwordAdd({address, username, password})` | No | `{id}`. An address with no scheme is taken as https. An empty name is allowed. `PW_EXISTS` carries `details.id`. |
 | `passwordShow(id)` | Every time | `{password}` |
 | `passwordCopy(id)` | Every time | `{}`. Kotlin writes the clipboard with the "sensitive" mark. No promise that it is cleared later. |
 | `passwordEditBegin(id)` | Every time | `{ticket, username, password}`. `password` is null for a lost one. The ticket is good for this entry, one save and 5 minutes. |
-| `passwordEditSave(ticket, {username, password})` | No, the ticket is the unlock | `{}`. `password` null keeps the saved one. The old password becomes the previous one. The address can't be changed: that would send a password to another site. `PW_EXISTS` when another entry of the site has that name; the ticket stays good. |
+| `passwordEditSave(ticket, {username, password})` | No, the ticket is the unlock | `{}`. `password` null keeps the saved one. The old password becomes the previous one. The address can't be changed: that would send a password to another site. `PW_EXISTS` when another entry of the same site and area has that name; the ticket stays good. |
 | `passwordEditDrop(ticket)` | No | `{}`. The edit page closed. |
 | `passwordRestorePrevious(id)` | Every time | `{}`. Puts the previous password back; the current one is kept as a previous one, so a second tap goes on to the next and none is lost. |
 | `passwordDelete(id)` | Every time | `{}`. The entry and its previous passwords. |
@@ -616,9 +616,9 @@ These are view calls. The event `onHttpAuth` is [above](#browser-filter-lists).
 
 | Call | Notes |
 |---|---|
-| `passwordsForSite(origin)` (module) | `{names: FillName[], canSave, inCharge}` for the box. Empty with `canSave` false while the phone's app is in charge or on an http address. The entry with the same `realm` comes first; other sign-ins of the same address follow. |
+| `passwordsForSite(origin)` (module) | `{names: FillName[], canSave, inCharge}` for the box. Empty with `canSave` false while the phone's app is in charge or on an http address. The entry with the same `realm` comes first (JS sorts: the event has the area); other sign-ins of the same address follow. Using one of those saves nothing for this area. |
 | `answerHttpAuthSaved(id, entryId)` | The unlock, then Kotlin answers the site. `{accepted}`. The password never reaches JS. If the unlock is cancelled the box stays open (`PW_UNLOCK_CANCELLED`). `accepted: false` never changes what is saved. |
-| `answerHttpAuth(id, username, password, save)` | `{accepted, saved}`. `username` null cancels. `save` true: Kotlin keeps the answer in memory and saves it only after the site let the person in, also when Maglev is behind another app by then. `saved` is `saved`, `updated`, `same` or null. When the site already has another password for that name, the unlock comes first and nothing is sent if it is cancelled. Accepted but not saved: `saved` is null and `saveCode` says why. |
+| `answerHttpAuth(id, username, password, save)` | `{accepted, saved}`. `username` null cancels. `save` true: Kotlin keeps the answer in memory and saves it only after the site let the person in, also when Maglev is behind another app by then. `saved` is `saved`, `updated`, `same` or null. When this area of the site already has another password for that name, the unlock comes first and nothing is sent if it is cancelled. Accepted but not saved: `saved` is null and `saveCode` says why. |
 
 **Downloads** use no JS call of their own here. Kotlin has `PasswordDesk.openForDownload(entryId, asking, realm)`: `asking` is the address that answered 401. It gives the password only when that address is the saved one, on https. The caller sends it to that address only, once, and keeps nothing with the download.
 
@@ -627,20 +627,29 @@ These are view calls. The event `onHttpAuth` is [above](#browser-filter-lists).
 | Function | Unlock | Returns and rules |
 |---|---|---|
 | `passwordsImportOpen(uri)` | No | `ImportPreview`. Kotlin reads the file straight from its address, without a copy. The rows wait in Kotlin's memory. |
-| `passwordsImportApply(importId, differs)` | Only with `replace` | `{added, replaced, kept, same}`. `differs` is `keep` or `replace`. One write: all of it or nothing. `PW_IMPORT_CHANGED` carries a new preview in `details` when the store changed in between. A replaced password becomes the previous one. |
-| `passwordsImportDrop(importId)` | No | `{}`. The page closed: the rows are forgotten. |
+| `passwordsImportApply(importId, differs)` | Only with `replace` | `{added, replaced, kept, same, keepFileFirst}`. `differs` is `keep` or `replace`. One write: all of it or nothing. `PW_IMPORT_CHANGED` carries a new preview in `details` when the store changed in between. A replaced password becomes the previous one. `keepFileFirst`: the file still has something Maglev didn't take (left out, a note, a code, a kept difference, a file that was cut), so **Keep** is the main button and **Delete the file** the second one. |
+| `passwordsImportDeleteFile(importId)` | No | `{result}`: `deleted`, `notAllowed` (the file app doesn't let Maglev delete it: say so and tell the person to delete it there) or `failed`. Only `deleted` may say that the file is gone. Works only for an import that was applied, until its page closes; before that, and later, `PW_IMPORT_GONE`. Kotlin remembers which file it was, so no address is passed. |
+| `passwordsImportDrop(importId)` | No | `{}`. The page closed: the rows and the file's address are forgotten. |
 | `passwordsImportUndo()` | Yes | `{removed, restored, kept}`. One write. An entry changed after the import stays as it is and counts as `kept`. Works after a restart, until the next import or a clear. |
-| `passwordsExport(folderUri)` | Every time | `{name, count, lost}`. Kotlin writes a CSV file (`name,url,username,password,httpRealm`) into the picked folder. `lost` entries are left out. A file that couldn't be finished is deleted. |
+| `passwordsExport(folderUri)` | Every time | `{name, count, lost}`. Kotlin writes a CSV file (`name,url,username,password,httpRealm`) into the picked folder. `lost` entries are left out. A file that couldn't be finished is deleted; when that fails too, `PW_EXPORT_FAILED` carries `details.leftBehind` true and its own text. |
 
 ```jsonc
-// ImportPreview
+// ImportPreview. Every list stops at 500 rows, since a file can have a hundred thousand; the counts are the whole
 { "ok": true, "importId": "i_3",
-  "new": 112, "same": 9,
-  "differs": [ { "origin": "https://shop.example.org", "username": "anna@example.org" } ],   // in Maglev with another password
-  "leftOut": [ { "line": 14, "why": "app" | "http" | "noAddress" | "noPassword" | "tooLong" | "unreadable", "origin": "http://192.168.1.1" | null } ] }
+  "new": 112,              // also an entry whose saved password is lost: the file brings it back
+  "same": 9,
+  "differs": [ { "origin": "https://shop.example.org", "username": "anna@example.org", "realm": null } ],   // in Maglev with another password
+  "differsCount": 1,
+  "leftOut": [ { "line": 14, "why": "app" | "http" | "noAddress" | "notSite" | "noPassword" | "notLogin" | "tooLong" | "unreadable",
+                 "origin": "http://192.168.1.1" | null, "title": "Router" } ],   // title: the entry's own name in the file, may be empty. line: the number of the entry in a JSON file
+  "leftOutCounts": { "app": 3, "http": 1 },
+  "repeated": 2,           // entries that say exactly what another one says
+  "severalAccounts": 4,    // sites with more than one account in the file
+  "alsoHas": { "note": 5, "code": 2, "passkey": 1, "address": 1 },   // what imported entries also have and Maglev doesn't keep. A kind with none is missing
+  "cut": false }           // the file ends in the middle of an entry
 ```
 
-Two rows in one file for the same address and name with different passwords become one entry: the last row is the password, the earlier ones are its previous passwords.
+`notSite` is an address that no website has, `notLogin` a note, a card or an identity. Two rows in one file for the same account with different passwords become one entry: the last row is the password, the earlier ones are its previous passwords.
 
 | Function | Notes |
 |---|---|
@@ -1317,7 +1326,8 @@ No filter error is ever a dead end: blocking always keeps the engine and texts i
 
 ### Saved passwords: errors
 
-The codes come from Kotlin (`browser/passwords/PasswordError.kt`).
+The codes come from Kotlin (`browser/passwords/PasswordError.kt`, and `passwords/file/PasswordFile.kt` for a file). **The text comes with the reply as `message`: show that one.** One code can have several texts, so a screen picks its button by the code and never its own words.
+
 | Code | What the person reads | Action |
 |---|---|---|
 | `PW_NO_SCREEN_LOCK` | "Your phone has no screen lock, so Maglev can't keep passwords safe. Set one first." | Open settings |
@@ -1343,9 +1353,13 @@ The codes come from Kotlin (`browser/passwords/PasswordError.kt`).
 | `PW_OLD_WEBVIEW` | "Update Android System WebView to save and fill in passwords here." | |
 | `PW_IMPORT_CHANGED` | "Your saved passwords changed. Check this again." With the new preview. | Import |
 | `PW_IMPORT_GONE` | "Pick the file again." The preview was closed, or Android closed Maglev. | Pick a file |
-| `PW_FILE_UNREADABLE`, `PW_FILE_EMPTY`, `PW_FILE_TOO_BIG`, `PW_FILE_LOCKED`, `PW_FILE_NOT_PASSWORDS` | "Maglev couldn't read that file.", "There are no passwords in that file.", "That file is too big.", "That file is locked with a password. Export it again without one.", "That file has no address, name and password columns." Nothing was added. | Pick another file |
+| `PW_FILE_UNREADABLE` | One of: "Maglev couldn't read that file.", "That file is damaged or cut short. Export it again.", "Maglev can't read the letters in that file. Save it as UTF-8 and try again." | Pick another file |
+| `PW_FILE_EMPTY` | "There are no passwords in that file." | Pick another file |
+| `PW_FILE_TOO_BIG` | "That file is too big." | Pick another file |
+| `PW_FILE_LOCKED` | One of: "That file is locked with a password. Export it again without one.", "That file is from Samsung Pass. It's encrypted, so Maglev can't read it." | Pick another file |
+| `PW_FILE_NOT_PASSWORDS` | One of: "That file has no address, name and password columns.", or a line that names what it is instead (bookmarks, a ZIP file, a 1PUX file, two password columns). | Pick another file |
 | `PW_UNDO_GONE` | "This import can't be undone any more." | |
-| `PW_EXPORT_FAILED` | "Couldn't write the file. Pick another folder." | Pick folder |
+| `PW_EXPORT_FAILED` | "Couldn't write the file. Pick another folder." With `details.leftBehind` true: "Couldn't finish the file, and part of it is still in that folder. Delete it: it can have passwords in it." | Pick folder |
 | `PW_NOT_AVAILABLE` | "Saved passwords need the Android app." Web and the dev simulator. | |
 
 ### Video-site reads (`utils/videoSites.ts`)
