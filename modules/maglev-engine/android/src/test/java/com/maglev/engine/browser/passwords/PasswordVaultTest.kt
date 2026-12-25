@@ -265,16 +265,85 @@ class PasswordVaultTest {
     }
 
     /** Only a key that nothing names any more is deleted. */
-    @Test fun aKeyCalledLostThatAnswersAgainStillOpensWhatItSealed() {
+    @Test fun aKeyThatOnlySeemedLostStillOpensWhatItSealed() {
         val old = save("one").id
         val key = crypto.states.keys.single()
-        crypto.states[key] = KeyState.LOST
+        crypto.states[key] = KeyState.SEEMS_LOST
+        assertTrue(vault.entry(old).lost)
+        restart()
         val later = save("two", Account(shop, null, "ben")).id
         assertEquals(PwCode.KEY_LOST, codeOf { vault.open(old) })
         assertEquals(2, crypto.states.size)
         crypto.states[key] = KeyState.ALIVE
         assertEquals("one", word(old))
         assertEquals("two", word(later))
+    }
+
+    // ErasedStays, NeverCosts, SavesAgain
+
+    /** Android 8.1 is plain about a dead key only until the next screen lock is set. */
+    @Test fun whatAndroidOnceCalledGoneStaysErased() {
+        val id = save("one").id
+        val key = crypto.states.keys.single()
+        crypto.removeScreenLock()
+        assertTrue(vault.entry(id).lost)
+        crypto.screenLock = true
+        for (answer in listOf(KeyState.UNKNOWN, KeyState.ALIVE)) {
+            crypto.states[key] = answer
+            restart()
+            assertTrue("the Keystore says $answer", vault.entry(id).lost)
+            assertEquals(1, vault.summary().lost)
+            assertEquals(PwCode.KEY_LOST, codeOf { vault.open(id) })
+        }
+        val ben = vault.add(Account(shop, null, "ben"), Secret("two"))
+        restart()
+        assertEquals("two", word(ben))
+        assertTrue(vault.entry(id).lost)
+        assertEquals(id, save("three").id)
+        assertEquals("three", word(id))
+    }
+
+    /** The old key may only be out of reach for a moment, so it stays and what it sealed is not marked. */
+    @Test fun aNewPasswordIsSavedAlsoWhenTheOldKeyGivesNoAnswer() {
+        val id = save("one").id
+        val key = crypto.states.keys.single()
+        crypto.states[key] = KeyState.UNKNOWN
+        val ben = vault.add(Account(shop, null, "ben"), Secret("two"))
+        assertEquals("two", word(ben))
+        assertFalse(vault.entry(id).lost)
+        crypto.states[key] = KeyState.ALIVE
+        restart()
+        assertEquals("one", word(id))
+        assertEquals("two", word(ben))
+    }
+
+    @Test fun nothingIsSealedWithANewKeyThatGivesNoAnswerEither() {
+        val id = save("one").id
+        val key = crypto.states.keys.single()
+        val before = file.bytes
+        crypto.states[key] = KeyState.UNKNOWN
+        crypto.ofNewKeys = KeyState.UNKNOWN
+        assertEquals(PwCode.BUSY, codeOf { save("two") })
+        assertArrayEquals(before, file.bytes)
+        assertEquals("the useless new key is not left behind", setOf(key), crypto.states.keys.toSet())
+        crypto.states[key] = KeyState.ALIVE
+        assertEquals("one", word(id))
+    }
+
+    @Test fun aLossThatCannotBeWrittenIsStillShownAndWrittenLater() {
+        val id = save("one").id
+        val key = crypto.states.keys.single()
+        crypto.removeScreenLock()
+        file.full = true
+        assertTrue(vault.entry(id).lost)
+        file.full = false
+        assertTrue(vault.entry(id).lost)
+        val writes = file.writes
+        assertTrue(vault.entry(id).lost)
+        assertEquals("written once", writes, file.writes)
+        crypto.states[key] = KeyState.UNKNOWN
+        restart()
+        assertTrue(vault.entry(id).lost)
     }
 
     @Test fun aKeystoreThatGivesNoAnswerLosesNothing() {
