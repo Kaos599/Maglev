@@ -1,4 +1,4 @@
-import React, { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import React, { memo, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { privateFileHash, privateMagnet } from '../utils/search/magnet';
 import { noteMagnetSource } from '../utils/search/addedFrom';
 import { FlatList, StyleSheet, Text, View } from 'react-native';
@@ -8,7 +8,7 @@ import * as DocumentPicker from 'expo-document-picker';
 import { File as FsFile } from 'expo-file-system';
 import { getCookies, getDownloadCookies, maglevEngine, isDownloadLink, infoHashToMagnet, parseSource, type DebridService, type FilePriority, type Metadata, type MetadataFile } from 'maglev-engine';
 import { useTheme } from '../context/ThemeContext';
-import { useMaglevEngine } from '../context/EngineContext';
+import { newestEngineRows, useEngineActions, useEngineFact, useEngineState, type EngineTelemetryValue } from '../context/EngineContext';
 import { ThemeColors, spacing, type } from '../constants/theme';
 import { formatBytes } from '../constants/format';
 import { haptic } from '../constants/haptics';
@@ -18,7 +18,7 @@ import { AddFileRow } from '../components/add/AddFileRow';
 import { FolderRow, folderLine, folderSpoken } from '../components/files/FolderRow';
 import { UpRow } from '../components/files/UpRow';
 import { useFileBrowser } from '../components/files/useFileBrowser';
-import { dirName, tickState, tickTotals, toggleFiles } from '../utils/fileTree';
+import { dirName, tickState, tickTotals, toggleFiles, type DirNode, type FileRow, type TickState } from '../utils/fileTree';
 import { SaveToCard } from '../components/add/SaveToCard';
 import { useSaveTo } from '../components/add/useSaveTo';
 import { saveOptions } from '../utils/saveChoice';
@@ -71,6 +71,9 @@ interface DebridView {
   state: 'checking' | 'ready' | 'notThere' | 'failed' | 'willCheck' | 'fileOnly' | 'blocked';
 }
 
+/** Asked when it matters, of the rows at that moment: the torrent can land in Transfers while its files are being read. */
+const inTransfers = (infoHash: string | null) => newestEngineRows().telemetry.torrents.some((t) => t.id === infoHash);
+
 const RESOLVE_TIMEOUT_MS = 60_000;
 const INVALID_TEXT = "That isn't a link, magnet link or torrent file.";
 /** Android hands VIEW intents over as file:// or content:// URIs; Kotlin reads both. */
@@ -94,7 +97,8 @@ export default function AddTorrentScreen() {
   const focused = useIsFocused();
   const processedRouteParams = useRef(route.params);
   const repickQueue = params.repick === 'queue';
-  const { telemetry, downloads, startDownload, addTorrent, showNotice, onMeteredNetwork, restartEngine } = useMaglevEngine();
+  const { startDownload, addTorrent, showNotice, restartEngine } = useEngineActions();
+  const { onMeteredNetwork } = useEngineState();
   const { settings } = useSettings();
   const risky = useMemo(() => (params.risky ? riskyNotice(params.risky, providerMap(getSearchPrefs())) : null), [params.risky]);
 
@@ -423,7 +427,7 @@ export default function AddTorrentScreen() {
           setPhase('error');
           return;
         }
-        if (!res.canRepair && telemetry.torrents.some((t) => t.id === res.infoHash)) {
+        if (!res.canRepair && inTransfers(res.infoHash)) {
           showDuplicate(res.infoHash);
           return;
         }
@@ -469,7 +473,7 @@ export default function AddTorrentScreen() {
           setPhase('error');
       }
     },
-    [showDuplicate, telemetry.torrents, invalidateStart],
+    [showDuplicate, invalidateStart],
   );
 
   /** Asks the service about a magnet before anything else: peers are never contacted on this path. */
@@ -582,7 +586,7 @@ export default function AddTorrentScreen() {
       // A private search result's own .torrent link, whatever its address looks like. Maglev reads it, never a service.
       const fileHash = privateFileHash(input);
       if (fileHash) {
-        if (telemetry.torrents.some((t) => t.id === fileHash)) showDuplicate(fileHash);
+        if (inTransfers(fileHash)) showDuplicate(fileHash);
         else void resolve(input);
         return;
       }
@@ -598,7 +602,7 @@ export default function AddTorrentScreen() {
         setPhase('invalid');
         return;
       }
-      if (parsed.kind === 'magnet' && telemetry.torrents.some((t) => t.id === parsed.infoHash)) {
+      if (parsed.kind === 'magnet' && inTransfers(parsed.infoHash)) {
         showDuplicate(parsed.infoHash);
         return;
       }
@@ -619,7 +623,7 @@ export default function AddTorrentScreen() {
       }
       void resolve(source);
     },
-    [choice, usable, debridEnabled, resolve, runDebrid, router, showDuplicate, telemetry.torrents, choiceReady, defaultWith, blocked, repickQueue, invalidateStart],
+    [choice, usable, debridEnabled, resolve, runDebrid, router, showDuplicate, choiceReady, defaultWith, blocked, repickQueue, invalidateStart],
   );
 
   // A submit held while the accounts loaded runs now.
@@ -1019,7 +1023,8 @@ export default function AddTorrentScreen() {
   const arrivedAt = useRef<number | null>(null);
   if (meta && (phase === 'preview' || phase === 'adding')) arrivedAt.current ??= Date.now();
   else arrivedAt.current = null;
-  const fresh = arrivedAt.current !== null && Date.now() - arrivedAt.current < 1000;
+  // Asked as each row is drawn: the list can stay as it is long after the files arrived.
+  const arriving = useCallback(() => arrivedAt.current !== null && Date.now() - arrivedAt.current < 1000, []);
   const handleFileLongPress = useCallback((i: number) => {
     haptic('tap');
     setPrioIndex(i);
@@ -1061,8 +1066,18 @@ export default function AddTorrentScreen() {
 
   // Writes land in the free-space path; in staging mode the SAF target must fit it too. Less the storage reserve.
   // Staged to an SD card, the card is judged on its own: what is still to be copied there (cardOwedOf).
-  const pending = pendingOnDrive(freeSpace?.path, telemetry.torrents, downloads, freeSpace);
-  const space = freeSpace ? admissionSpace(freeSpace, pendingNeedOf(pending.torrents, pending.downloads, freeSpace.path, sample), cardOwedOf(freeSpace, telemetry.torrents, downloads, sample)) : null;
+  // Worked out with every list the engine sends, as text, so this screen draws when the room changes and not each second.
+  const measured = useEngineFact(
+    useCallback(
+      ({ telemetry, downloads }: EngineTelemetryValue) => {
+        if (!freeSpace) return '';
+        const pending = pendingOnDrive(freeSpace.path, telemetry.torrents, downloads, freeSpace);
+        return JSON.stringify(admissionSpace(freeSpace, pendingNeedOf(pending.torrents, pending.downloads, freeSpace.path, sample), cardOwedOf(freeSpace, telemetry.torrents, downloads, sample)));
+      },
+      [freeSpace, sample],
+    ),
+  );
+  const space = measured ? (JSON.parse(measured) as ReturnType<typeof admissionSpace>) : null;
   const freeBytes = space?.freeBytes ?? null;
   const pendingNeed = space?.pendingNeed ?? 0;
   const stagingFactor = space?.stagingFactor ?? 1;
@@ -1081,6 +1096,45 @@ export default function AddTorrentScreen() {
   const cardTooBig = !(debridOn && !sizesKnown) && tooBigForCard(freeSpace, largestSelected);
   const doesntFit = admission?.result === 'DoesntFit' || cardTooBig;
   useSpaceRecheck((phase === 'preview' || phase === 'adding') && doesntFit, recheckSpace);
+  const room = admission ? roomBytes(admission, stagingFactor) : 0;
+
+  const { goUp, enter, show } = browser;
+  const renderRow = useCallback(
+    ({ item: row, index }: { item: FileRow<MetadataFile>; index: number }) => {
+      if (row.kind === 'up') return <UpRow parentName={dirName(row.parent)} onPress={goUp} />;
+      const fresh = arriving();
+      if (row.kind === 'folder') {
+        const node = row.node;
+        const ticked = tickTotals(node.all, selected);
+        const noun = show ? folderViewCopy.kindNouns[show] : undefined;
+        return (
+          <AddFolderRow
+            node={node}
+            line={folderLine(node.bytes, ticked, node.all.length, !(debridOn && !sizesKnown), noun).line}
+            state={tickState(node.all, selected)}
+            spoken={folderSpoken(node.name, node.all.length, ticked.count, undefined, noun)}
+            onToggle={toggleFolder}
+            onEnter={enter}
+            arrivalIndex={fresh ? index : undefined}
+          />
+        );
+      }
+      const item = row.file;
+      return (
+        <AddFileRow
+          file={item}
+          label={row.label}
+          arrivalIndex={fresh ? index : undefined}
+          checked={selected.has(item.index)}
+          first={firsts.has(item.index)}
+          fitsIfUnticked={doesntFit && selected.has(item.index) && fitsWithoutFile(selectedBytes, item.length, room, selected.size)}
+          onToggle={toggleFile}
+          onLongPress={debridOn ? noop : handleFileLongPress}
+        />
+      );
+    },
+    [selected, firsts, selectedBytes, doesntFit, room, debridOn, sizesKnown, show, goUp, enter, toggleFile, toggleFolder, handleFileLongPress, arriving],
+  );
 
   // ---------- Preview ----------
   if ((phase === 'preview' || phase === 'adding') && meta) {
@@ -1114,7 +1168,6 @@ export default function AddTorrentScreen() {
       );
     }
     const boxState = tickState(browser.view.visible, selected);
-    const room = admission ? roomBytes(admission, stagingFactor) : 0;
     const biggestFirst = () => {
       haptic('select');
       setSelected((prev) => untickBiggestUntilFits(meta.files, prev, room));
@@ -1172,40 +1225,7 @@ export default function AddTorrentScreen() {
           ref={listRef}
           data={browser.view.rows}
           keyExtractor={(row) => row.key}
-          renderItem={({ item: row, index }) => {
-            if (row.kind === 'up') return <UpRow parentName={dirName(row.parent)} onPress={browser.goUp} />;
-            if (row.kind === 'folder') {
-              const node = row.node;
-              const ticked = tickTotals(node.all, selected);
-              const { line } = folderLine(node.bytes, ticked, node.all.length, !(debridOn && !sizesKnown), browser.show ? folderViewCopy.kindNouns[browser.show] : undefined);
-              return (
-                <FolderRow
-                  name={node.name}
-                  line={line}
-                  state={tickState(node.all, selected)}
-                  showBox
-                  onToggle={() => toggleFolder(node.all)}
-                  onPress={() => browser.enter(node.path)}
-                  accessibilityLabel={folderSpoken(node.name, node.all.length, ticked.count, undefined, browser.show ? folderViewCopy.kindNouns[browser.show] : undefined)}
-                  boxLabel={folderViewCopy.tickFolder(node.name)}
-                  arrivalIndex={fresh ? index : undefined}
-                />
-              );
-            }
-            const item = row.file;
-            return (
-              <AddFileRow
-                file={item}
-                label={row.label}
-                arrivalIndex={fresh ? index : undefined}
-                checked={selected.has(item.index)}
-                first={firsts.has(item.index)}
-                fitsIfUnticked={doesntFit && selected.has(item.index) && fitsWithoutFile(selectedBytes, item.length, room, selected.size)}
-                onToggle={toggleFile}
-                onLongPress={debridOn ? noop : handleFileLongPress}
-              />
-            );
-          }}
+          renderItem={renderRow}
           ListHeaderComponent={header}
           ListFooterComponent={footer}
           ListEmptyComponent={
@@ -1468,6 +1488,31 @@ export default function AddTorrentScreen() {
 }
 
 const noop = () => {};
+
+/** A folder in the list. Its taps are made here, so a tick in another row leaves it as it is. */
+const AddFolderRow = memo(function AddFolderRow({ node, line, state, spoken, onToggle, onEnter, arrivalIndex }: {
+  node: DirNode<MetadataFile>;
+  line: string;
+  state: TickState;
+  spoken: string;
+  onToggle: (files: readonly MetadataFile[]) => void;
+  onEnter: (path: string) => void;
+  arrivalIndex?: number;
+}) {
+  return (
+    <FolderRow
+      name={node.name}
+      line={line}
+      state={state}
+      showBox
+      onToggle={() => onToggle(node.all)}
+      onPress={() => onEnter(node.path)}
+      accessibilityLabel={spoken}
+      boxLabel={folderViewCopy.tickFolder(node.name)}
+      arrivalIndex={arrivalIndex}
+    />
+  );
+});
 
 const makeStyles = (c: ThemeColors) =>
   StyleSheet.create({

@@ -190,8 +190,8 @@ export function browserScreen(D) {
   return {
     css: `${BROWSER_BAR_CSS}${WEB_CSS}
 .overlay{position:absolute;left:12px;right:21px;bottom:12px;display:flex;justify-content:flex-end;z-index:5}
-.fbtn{position:relative;width:48px;height:48px;border-radius:10px;border:1px solid var(--border-strong);background:var(--surface);display:flex;align-items:center;justify-content:center}
-.fnum{position:absolute;right:-9px;top:-7px;min-width:20px;height:20px;padding:0 5px;background:var(--accent);color:var(--on-accent);text-align:center;font:600 12px/20px Inter;clip-path:polygon(3px 0,calc(100% - 3px) 0,calc(100% - 3px) 3px,100% 3px,100% calc(100% - 3px),calc(100% - 3px) calc(100% - 3px),calc(100% - 3px) 100%,3px 100%,3px calc(100% - 3px),0 calc(100% - 3px),0 3px,3px 3px)}`,
+.fbtn{position:relative;width:48px;height:48px;border-radius:50%;background:var(--raised);display:flex;align-items:center;justify-content:center}
+.fnum{position:absolute;right:-9px;top:-7px;min-width:20px;height:20px;padding:0 5px;border-radius:10px;background:color-mix(in srgb,var(--text) 16%,var(--raised));color:var(--text);text-align:center;font:600 12px/20px Inter}`,
     body: `${statusBar()}${browserBar(b.host, b.tabs)}<div class=pbody>${webPage(b)}
 <div class=overlay><div class=fbtn>${icon(inlineKey('utils/browser/foundButton.ts', 'icon', "found: \\{ icon: '([^']+)'"), 24)}<span class=fnum>${b.found}</span></div></div></div>${tabs('browse')}${gesture()}`,
   };

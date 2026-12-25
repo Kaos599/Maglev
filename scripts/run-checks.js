@@ -82,6 +82,7 @@ test-ux-014-transfers|transfers|Resume anyway, Done while seeding, Open on finis
 test-rules-override|engine,transfers|Resume anyway per item, and seeding on mobile data.
 test-feeds-badge|feeds|The Feeds tab badge counts new items and survives a restart.
 test-tab-prefs|settings,ui|Which tabs show and in what order.
+test-prepared-tabs|ui,search,settings|Settings and Search are built once, when the app is idle, and do nothing until they are opened.
 test-back-to-transfers|ui|Back on any tab goes to Transfers before it closes the app.
 test-settings-groups|settings|Settings pages sit in their titled groups, in order.
 test-app-icons|settings,build|The 20 launcher icon ids agree across constants, assets and previews.
