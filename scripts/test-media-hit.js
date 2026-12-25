@@ -32,11 +32,13 @@ function fakePage(build, { width = 400, height = 800 } = {}) {
     getRootNode() { let n = this; while (n._parent) n = n._parent; return n; }
     contains(o) { for (let n = o; n; n = n._parent) if (n === this) return true; return false; }
   }
+  // A browser refuses to read an element's property from something else, such as the document.
+  const own = (n) => { if (n._type !== 1) throw new TypeError('Illegal invocation'); return n; };
   class Element extends Node {
-    get tagName() { return this._tag; }
+    get tagName() { return own(this)._tag; }
     get namespaceURI() { return this._svg ? 'http://www.w3.org/2000/svg' : 'http://www.w3.org/1999/xhtml'; }
-    get shadowRoot() { return this._root && !this._closed ? this._root : null; }
-    get assignedSlot() { const r = this._parent && this._parent._root; return r && !this._parent._closed ? find(r, (n) => n._tag === 'SLOT') : null; }
+    get shadowRoot() { return own(this)._root && !this._closed ? this._root : null; }
+    get assignedSlot() { const r = own(this)._parent && this._parent._root; return r && !this._parent._closed ? find(r, (n) => n._tag === 'SLOT') : null; }
     get title() { return ''; }
     get style() {
       const n = this;
@@ -48,8 +50,8 @@ function fakePage(build, { width = 400, height = 800 } = {}) {
     }
     removeAttribute(k) { if (k === 'style') delete this._inline; else delete this._at[k]; }
     get href() { return this._at.href || ''; }
-    getAttribute(k) { return this._at[k] === undefined ? null : this._at[k]; }
-    getBoundingClientRect() { page.boxes++; const [l, t, w, h] = this._box; return { left: l, top: t, width: w, height: h, right: l + w, bottom: t + h }; }
+    getAttribute(k) { return own(this)._at[k] === undefined ? null : this._at[k]; }
+    getBoundingClientRect() { page.boxes++; const [l, t, w, h] = own(this)._box; return { left: l, top: t, width: w, height: h, right: l + w, bottom: t + h }; }
     closest(sel) {
       const names = sel.replace(/\[href\]/g, '').toUpperCase().split(',');
       for (let n = this; n && n._type === 1; n = n._parent) if (names.includes(n._tag.toUpperCase())) return n;
@@ -100,7 +102,7 @@ function fakePage(build, { width = 400, height = 800 } = {}) {
     const all = [];
     const walk = (n, z) => {
       const at = n._z === undefined ? z : n._z;
-      if (n._type === 1 && n._tag !== 'SLOT' && n._css.display !== 'none' && touchOf(n) !== 'none' && (has(n, x, y) || (n._reach && has({ _box: n._reach }, x, y)))) all.push([at, all.length, n]);
+      if (n._type === 1 && n._tag !== 'SLOT' && n._css.display !== 'none' && n._css.visibility !== 'hidden' && touchOf(n) !== 'none' && (has(n, x, y) || (n._reach && has({ _box: n._reach }, x, y)))) all.push([at, all.length, n]);
       const kids = n._root ? n._root._kids : n._tag === 'SLOT' ? n.getRootNode()._host._kids : n._kids;
       for (const k of kids) walk(k, at);
     };
@@ -165,6 +167,14 @@ function heldPictures(M, S) {
   // The picture sits in one child of the card, the empty link in the next one.
   const card = (p, over = {}, ...kids) => p.el('div', FULL, {}, p.el('div', FULL, {}, p.el('div', FULL, {}, pic(p))), link(p, FULL, over, ...kids));
   const bg = (url, more = {}) => ({ 'background-image': 'url("' + url + '")', 'background-size': 'cover', ...more });
+  // The same card with a background picture, which the browser never names: only then does what lies over it decide.
+  const painted = (p, over = {}, ...kids) => p.el('div', FULL, {}, p.el('div', FULL, { css: bg(PIN) }), link(p, FULL, over, ...kids));
+  // Something over a picture that is no dialog: a picture the browser names is given, one only the look finds is not.
+  const over = (name, build, x, y) => {
+    finds(name + ': the picture the browser names', PIN, (p) => build(p, card), x, y);
+    none(name + ': no background picture', (p) => build(p, painted), x, y);
+  };
+  const DIALOG = { role: 'dialog' }, PAGE = [0, 0, 400, 800], SOLID = { 'background-color': 'rgb(255, 255, 255)' };
 
   finds('overlay link above a picture in the next element: the picture', PIN, (p) => [card(p)]);
   finds('a slight tint does not hide it', PIN, (p) => [card(p, { css: { 'background-color': 'rgba(0, 0, 0, 0.03)' } }, p.el('div', FULL, { css: { 'background-image': 'linear-gradient(rgba(0, 0, 0, 0), rgba(0, 0, 0, 0.6))' } }))]);
@@ -177,28 +187,51 @@ function heldPictures(M, S) {
   finds('the second card', DOG, grid, 300, 100);
   none('the words under a picture in the same card', (p) => [p.el('div', [0, 0, 180, 400], {}, pic(p), link(p, [0, 0, 180, 400], {}))], 100, 350);
 
-  const half = (p) => [card(p), p.el('div', [0, 200, 180, 100], { z: 2, css: { 'background-color': 'rgb(255, 255, 255)' } })];
+  const half = (p, kind = card) => [kind(p), p.el('div', [0, 200, 180, 100], { z: 2, css: { 'background-color': 'rgb(255, 255, 255)' } })];
   finds('partly covered: the part that shows', PIN, half, 100, 100);
-  none('partly covered: the part that does not', half, 100, 250);
+  over('partly covered: the part that does not', half, 100, 250);
 
-  none('a dialog with its own words over the picture', (p) => [card(p), p.el('div', [0, 0, 400, 800], { z: 5, css: { 'background-color': 'rgba(0, 0, 0, 0.3)' } }, p.el('div', [20, 20, 300, 300], { css: { 'background-color': 'rgb(255, 255, 255)' } }, p.el('p', [30, 90, 200, 20], {}, p.text('Log in to see more', [30, 90, 200, 20])), link(p, [30, 90, 200, 20])))]);
-  none('the dark sheet behind a dialog', (p) => [card(p), p.el('div', [0, 0, 400, 800], { z: 5, css: { 'background-color': 'rgba(0, 0, 0, 0.7)' } })]);
-  none('two half-dark sheets add up', (p) => [card(p), p.el('div', [0, 0, 400, 800], { z: 5, css: { 'background-color': 'rgba(0, 0, 0, 0.35)' } }, p.el('div', [0, 0, 400, 800], { css: { 'background-color': 'rgba(0, 0, 0, 0.35)' } }))]);
-  none('a dialog painted by its ::before', (p) => [card(p, { before: { content: '""', 'background-color': 'rgb(255, 255, 255)' } })]);
-  none('a card with an opaque gradient', (p) => [card(p, { css: { 'background-image': 'linear-gradient(rgb(255, 255, 255), rgb(240, 240, 240))' } })]);
-  none('words of the link at the point', (p) => [card(p, {}, p.text('Ten easy dinners', [60, 90, 100, 20]))]);
+  none('a dialog with its own words over the picture', (p) => [card(p), p.el('div', [0, 0, 400, 800], { z: 5, at: DIALOG, css: { 'background-color': 'rgba(0, 0, 0, 0.3)' } }, p.el('div', [20, 20, 300, 300], { css: { 'background-color': 'rgb(255, 255, 255)' } }, p.el('p', [30, 90, 200, 20], {}, p.text('Log in to see more', [30, 90, 200, 20])), link(p, [30, 90, 200, 20])))]);
+  over('a dark sheet', (p, kind) => [kind(p), p.el('div', [0, 0, 400, 800], { z: 5, css: { 'background-color': 'rgba(0, 0, 0, 0.7)' } })]);
+  over('two half-dark sheets', (p, kind) => [kind(p), p.el('div', [0, 0, 400, 800], { z: 5, css: { 'background-color': 'rgba(0, 0, 0, 0.35)' } }, p.el('div', [0, 0, 400, 800], { css: { 'background-color': 'rgba(0, 0, 0, 0.35)' } }))]);
+  over('a link painted by its ::before', (p, kind) => [kind(p, { before: { content: '""', 'background-color': 'rgb(255, 255, 255)' } })]);
+  over('a card with an opaque gradient', (p, kind) => [kind(p, { css: { 'background-image': 'linear-gradient(rgb(255, 255, 255), rgb(240, 240, 240))' } })]);
+  over('words of the link at the point', (p, kind) => [kind(p, {}, p.text('Ten easy dinners', [60, 90, 100, 20]))]);
   finds('words of the link somewhere else', PIN, (p) => [card(p, {}, p.text('Ten easy dinners', [10, 270, 100, 20]))]);
   finds('an overlay with no opacity hides nothing', PIN, (p) => [card(p), p.el('div', FULL, { z: 2, css: { opacity: '0' } }, p.el('div', FULL, { css: { 'background-color': 'rgb(255, 255, 255)' } }))]);
-  for (const tag of ['iframe', 'canvas', 'input', 'video-not-one']) none('a ' + tag + ' above it, whose content nobody can tell', (p) => [card(p), p.el(tag, FULL, { z: 2 })]);
+  for (const tag of ['canvas', 'input', 'video-not-one']) over('a ' + tag + ' above it, whose content nobody can tell', (p, kind) => [kind(p), p.el(tag, FULL, { z: 2 })]);
+  over('a shade beside the link, as in a picture grid', (p, kind) => [kind(p), p.el('div', FULL, { z: 2, css: { 'background-color': 'rgba(0, 0, 0, 0.5)' } })]);
+  over('words beside the link, as on a news card', (p, kind) => [kind(p), p.el('div', FULL, { z: 2 }, p.text('Ten easy dinners', [60, 90, 100, 20]))]);
+  over('a filled box with no mark of a dialog', (p, kind) => [kind(p), p.el('div', PAGE, { z: 5, css: SOLID })]);
+
+  // ---- the one thing that takes a picture away the browser names: a dialog the page marks as one, or a frame, over it
+  for (const [what, tag, at] of [['a <dialog>', 'dialog', {}], ['role dialog', 'div', DIALOG], ['role alertdialog', 'div', { role: 'alertdialog' }], ['aria-modal', 'div', { 'aria-modal': 'true' }]])
+    none(what + ' over the picture', (p) => [card(p), p.el(tag, PAGE, { z: 5, at }, p.el('div', PAGE, { css: SOLID }))]);
+  none('a dialog painted by its ::before', (p) => [card(p), p.el('div', PAGE, { z: 5, at: DIALOG, before: { content: '""', ...SOLID } })]);
+  none('a dialog under a shade of its own', (p) => [card(p), p.el('div', PAGE, { z: 5, at: DIALOG, css: SOLID }), p.el('div', PAGE, { z: 6, css: { 'background-color': 'rgba(0, 0, 0, 0.6)' } })]);
+  finds('beside the dialog the picture shows', PIN, (p) => [card(p), p.el('div', [0, 200, 400, 300], { z: 5, at: DIALOG, css: SOLID })]);
+  finds('the clear part of a dialog', PIN, (p) => [card(p), p.el('div', PAGE, { z: 5, at: DIALOG, css: { 'background-color': 'rgba(0, 0, 0, 0.3)' } }, p.el('div', [0, 200, 400, 300], { css: SOLID }))]);
+  finds('a dialog that is not shown', PIN, (p) => [card(p), p.el('div', PAGE, { z: 5, at: DIALOG, css: { ...SOLID, opacity: '0' } })]);
+  finds('a picture opened in a dialog, with a shade over it', DOG, (p) => [card(p), p.el('div', PAGE, { z: 5, at: DIALOG, css: SOLID }, pic(p, DOG), p.el('div', FULL, { css: { 'background-color': 'rgba(0, 0, 0, 0.6)' } }))]);
+  finds('a picture handed to a component that shows it in a dialog, with a shade over it', DOG, (p) => [card(p), p.shadow(p.el('pin-box', FULL, { z: 5 }, pic(p, DOG)), false, p.el('div', FULL, { at: DIALOG, css: SOLID }, p.el('slot', FULL), p.el('div', FULL, { css: { 'background-color': 'rgba(0, 0, 0, 0.6)' } })))]);
+  none('a second dialog over a picture opened in a dialog', (p) => [p.el('div', PAGE, { z: 5, at: DIALOG, css: SOLID }, pic(p, DOG), p.el('div', FULL, { at: DIALOG, css: SOLID }))]);
+  none('a frame over the picture', (p) => [card(p), p.el('iframe', FULL, { z: 2 })]);
+  none('a frame over the page, under a clear layer', (p) => [card(p), p.el('iframe', PAGE, { z: 2 }), p.el('div', PAGE, { z: 3 })]);
+  finds('a frame that is not shown', PIN, (p) => [card(p), p.el('iframe', FULL, { z: 2, css: { opacity: '0' } })]);
+  finds('a small frame on the picture, such as a button', PIN, (p) => [card(p), p.el('iframe', [80, 80, 60, 30], { z: 2 })]);
   none('an inline picture above it is what the person sees', (p) => [card(p), p.el('div', FULL, { z: 2 }, pic(p, 'data:image/png;base64,AAAA'), link(p))]);
 
   finds('a stretched spacer above the picture is not the picture', PIN, (p) => [card(p), p.el('img', FULL, { z: 2, at: { src: 'https://pins.test/spacer.gif' }, natural: [1, 1] })]);
-  none('a see-through tracking picture', (p) => [pic(p, 'https://t.test/p.gif', FULL, { css: { opacity: '0' } }), link(p)]);
-  none('a picture in a see-through part of the page', (p) => [p.el('div', FULL, { css: { opacity: '0' } }, pic(p)), link(p)]);
+  // The browser names these too. With nothing better at the point its answer stands.
+  finds('a see-through tracking picture', 'https://t.test/p.gif', (p) => [pic(p, 'https://t.test/p.gif', FULL, { css: { opacity: '0' } }), link(p)]);
+  finds('a picture in a see-through part of the page', PIN, (p) => [p.el('div', FULL, { css: { opacity: '0' } }, pic(p)), link(p)]);
   none('a hidden picture', (p) => [pic(p, PIN, FULL, { css: { visibility: 'hidden' } }), link(p)]);
   none('a picture that takes no space', (p) => [pic(p, PIN, FULL, { css: { display: 'none' } }), link(p)]);
-  none('an icon', (p) => [pic(p, PIN, [90, 90, 24, 24]), link(p)]);
-  none('a broken picture', (p) => [pic(p, PIN, FULL, { natural: [0, 0] }), link(p)]);
+  finds('a see-through picture on the background picture that is seen', DOG, (p) => [p.el('div', FULL, { css: bg(DOG) }, pic(p, PIN, FULL, { css: { opacity: '0' } })), link(p)]);
+  finds('an icon below a clear layer', PIN, (p) => [pic(p, PIN, [90, 90, 24, 24]), link(p)]);
+  finds('an icon on a larger picture, below a clear layer', DOG, (p) => [pic(p), pic(p, DOG, [90, 90, 24, 24], { z: 1 }), link(p, FULL, { z: 2 })]);
+  none('an icon that is a background', (p) => [p.el('div', [90, 90, 24, 24], { css: bg(PIN) }), link(p)]);
+  finds('a broken picture', PIN, (p) => [pic(p, PIN, FULL, { natural: [0, 0] }), link(p)]);
 
   finds('a CSS background picture', PIN, (p) => [p.el('div', FULL, { css: bg(PIN) }), link(p)]);
   none('a background picture with a second layer', (p) => [p.el('div', FULL, { css: bg(PIN, { 'background-image': 'url("' + PIN + '"), url("' + DOG + '")' }) }), link(p)]);
@@ -206,12 +239,13 @@ function heldPictures(M, S) {
   none('an inline background', (p) => [p.el('div', FULL, { css: bg('data:image/png;base64,AAAA') }), link(p)]);
   none('the background picture of the page', (p) => { p.body._css = bg(PIN); return [link(p)]; });
   none('a background picture as large as the page', (p) => [p.el('div', [0, 0, 400, 800], { css: bg(PIN) }, link(p, FULL, {}, p.text('Read more', [10, 10, 60, 20])))]);
-  none('a link with words over a picture as large as the page', (p) => [pic(p, PIN, [0, 0, 400, 800]), link(p, FULL, {}, p.text('Read more', [10, 10, 60, 20]))]);
+  finds('a link with words over a picture as large as the page', PIN, (p) => [pic(p, PIN, [0, 0, 400, 800]), link(p, FULL, {}, p.text('Read more', [10, 10, 60, 20]))]);
   finds('one opened picture as large as the page, under an empty overlay', PIN, (p) => [pic(p, PIN, [0, 0, 400, 800]), p.el('div', [0, 0, 400, 800], { z: 1 })]);
 
   finds('an SVG image', PIN, (p) => [p.el('svg', FULL, { svg: true }, p.el('image', FULL, { svg: true, at: { href: PIN } })), link(p)]);
   finds('a clear SVG shape over it', PIN, (p) => [card(p), p.el('svg', FULL, { svg: true, z: 2 }, p.el('rect', FULL, { svg: true, css: { fill: 'rgba(0, 0, 0, 0)' } }))]);
-  none('a filled SVG shape over it', (p) => [card(p), p.el('svg', FULL, { svg: true, z: 2 }, p.el('rect', FULL, { svg: true }))]);
+  finds('a background pattern laid over the picture', PIN, (p) => [card(p), p.el('div', FULL, { z: 2, css: bg('https://pins.test/shade.png') })]);
+  over('a filled SVG shape', (p, kind) => [kind(p), p.el('svg', FULL, { svg: true, z: 2 }, p.el('rect', FULL, { svg: true }))]);
 
   // ---- boxes that let touches through: the browser leaves them out of what is at a point, the person still sees them
   const through = { 'pointer-events': 'none' };
@@ -272,8 +306,8 @@ function heldPictures(M, S) {
   // On a phone the page may keep such a layer after the first touch, so the next hold starts with it.
   finds('a shade over the picture in the same link', PIN, (p) => [link(p, FULL, {}, pic(p), p.el('div', FULL, { css: { 'background-color': 'rgba(0, 0, 0, 0.6)' } }))]);
   finds('words over the picture in the same link', PIN, (p) => [link(p, FULL, {}, pic(p), p.el('div', FULL, {}, p.text('Ten easy dinners', [60, 90, 100, 20])))]);
-  none('a dialog over a picture that is in a link', (p) => [link(p, FULL, {}, pic(p)), p.el('div', [0, 0, 400, 800], { z: 5, css: { 'background-color': 'rgb(255, 255, 255)' } })]);
-  none('a hidden picture in the same link', (p) => [link(p, FULL, {}, pic(p, PIN, FULL, { css: { opacity: '0' } }), p.el('div', FULL, { css: { 'background-color': 'rgba(0, 0, 0, 0.6)' } }))]);
+  none('a dialog over a picture that is in a link', (p) => [link(p, FULL, {}, pic(p)), p.el('div', [0, 0, 400, 800], { z: 5, at: DIALOG, css: { 'background-color': 'rgb(255, 255, 255)' } })]);
+  finds('a hidden picture in the same link', PIN, (p) => [link(p, FULL, {}, pic(p, PIN, FULL, { css: { opacity: '0' } }), p.el('div', FULL, { css: { 'background-color': 'rgba(0, 0, 0, 0.6)' } }))]);
 
   // ---- a touch that turns out to be a scroll or a tap holds nothing, and a look never changes the page
   const busy = (p) => [pic(p, DOG, WIDE, { css: BLUR }), pic(p, PIN, FULL, { z: 2, css: through }), p.el('div', FULL, { z: 3, css: through })];
@@ -304,8 +338,8 @@ function heldPictures(M, S) {
   // ---- a picture held directly is never less than what the browser names
   finds('a small icon', PIN, (p) => [pic(p, PIN, [90, 90, 24, 24])]);
   finds('a picture that did not load', PIN, (p) => [pic(p, PIN, FULL, { natural: [0, 0] })]);
-  none('a stretched spacer held directly, with nothing under it', (p) => [pic(p, PIN, FULL, { natural: [1, 1] })]);
-  none('a hidden tracking picture held directly', (p) => [pic(p, PIN, FULL, { css: { opacity: '0' } })]);
+  finds('a stretched spacer held directly, with nothing under it', PIN, (p) => [pic(p, PIN, FULL, { natural: [1, 1] })]);
+  finds('a hidden tracking picture held directly, with nothing under it', PIN, (p) => [pic(p, PIN, FULL, { css: { opacity: '0' } })]);
   {
     const old = fakePage((p) => [pic(p)]);
     delete old.window.ShadowRoot;
@@ -335,9 +369,10 @@ function heldPictures(M, S) {
   finds('picture and overlay in an open shadow root', PIN, (p) => [p.shadow(p.el('pin-card', FULL), false, pic(p), link(p))]);
   finds('a shadow root in a shadow root', PIN, (p) => [p.shadow(p.el('pin-list', FULL), false, p.shadow(p.el('pin-card', FULL), false, pic(p)), link(p))]);
   finds('the picture handed to a component that lays its own link over it', PIN, (p) => [p.shadow(p.el('pin-card', FULL, {}, pic(p)), false, p.el('div', FULL, { css: { 'background-color': 'rgb(255, 255, 255)' } }, p.el('slot', FULL)), link(p))]);
-  none('a dialog in a shadow root, over the picture', (p) => [card(p), p.shadow(p.el('login-box', FULL, { z: 3 }), false, p.el('div', FULL, { css: { 'background-color': 'rgb(255, 255, 255)' } }))]);
+  none('a dialog in a shadow root, over the picture', (p) => [card(p), p.shadow(p.el('login-box', FULL, { z: 3 }), false, p.el('div', FULL, { at: DIALOG, css: { 'background-color': 'rgb(255, 255, 255)' } }))]);
   none('a dialog between the two layers of a component', (p) => [p.shadow(p.el('pin-card', FULL, {}, p.el('div', FULL, { z: 1, css: { 'background-color': 'rgb(255, 255, 255)' } })), false, pic(p), p.el('slot', FULL), link(p, FULL, { z: 2 }))]);
-  none('a component whose inside is closed to us', (p) => [card(p), p.shadow(p.el('login-box', FULL, { z: 3 }), true, p.el('div', FULL, { css: { 'background-color': 'rgb(255, 255, 255)' } }))]);
+  over('a component whose inside is closed to us', (p, kind) => [kind(p), p.shadow(p.el('login-box', FULL, { z: 3 }), true, p.el('div', FULL, { css: { 'background-color': 'rgb(255, 255, 255)' } }))]);
+  none('a closed component marked as a dialog', (p) => [card(p), p.shadow(p.el('login-box', FULL, { z: 3, at: DIALOG }), true, p.el('div', FULL, { css: SOLID }))]);
 
   // ---- videos keep their own menu
   finds('a video under an overlay is still a video', 'video', (p) => { const v = p.el('video', FULL, { at: { src: 'https://v.test/a.mp4' } }); return [v, p.el('div', FULL, { css: bg(PIN) }), link(p)]; });

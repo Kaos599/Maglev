@@ -8,11 +8,13 @@
  * its own long-press fires and which returns the last hit as a JSON string, or '' when there is none).
  * Injecting it twice does nothing the second time.
  *
- * A picture often lies under something else: a clear link or an empty box above it, or inside a component. The script
- * walks everything painted at the finger, topmost first, and takes the first real picture. Whatever hides the picture
- * from the person (a dialog, words, a filled box) ends the walk: what they hold is then not a picture. A picture held
- * directly is never given up for that reason: the browser itself names it. Nor is one in the link that is held: a shade
- * or a title over it belongs to it.
+ * A picture often lies under something else: a clear link, a shade or a title. The topmost picture the browser names at
+ * the finger is given whatever lies over it, because picture grids and news cards look like that. Only two things take it
+ * away: a dialog that the page marks as one and that is filled at the finger, and a frame that covers the whole picture.
+ *
+ * When the browser names no picture, or only one nobody can see, the script walks everything painted at the finger,
+ * topmost first, and takes the first real picture: a background, an SVG image or one inside a component. There whatever
+ * hides the picture (words, a filled box) ends the walk.
  *
  * A box that lets touches through (snow, a watermark, but also an advert) is left out by the browser's own answer, and
  * whether it is painted on top can't be read without changing the page. So it counts for nothing.
@@ -159,16 +161,20 @@ const SOURCE = String.raw`
       return a;
     }
 
+    // What an element sits in on the screen: a component's own box counts, not only the page's.
+    function outer(el) {
+      var p = dom.slot(el) || dom.parent(el);
+      return p && dom.type(p) === 11 ? dom.host(p) : p;
+    }
+
     // How much of an element shows: its own opacity and that of everything it sits in.
     function shownOf(el, css) {
       if (css('visibility') !== 'visible') return 0;
-      var o = 1, at = el, p, v;
-      for (var i = 0; at && dom.type(at) === 1 && i < 300; i++) {
+      var o = 1, v;
+      for (var at = el, i = 0; at && dom.type(at) === 1 && i < 300; at = outer(at), i++) {
         v = parseFloat(at === el ? css('opacity') : dom.css(at)('opacity'));
         if (v < 1) o *= v;
         if (o < 0.1) return 0;
-        p = dom.slot(at) || dom.parent(at);
-        at = p && dom.type(p) === 11 ? dom.host(p) : p;
       }
       return o;
     }
@@ -240,39 +246,76 @@ const SOURCE = String.raw`
       return inBox(box, x, y, 0) ? paintOf(css) : 0;
     }
 
-    // What the person sees at the point, or null when that is no picture.
-    function pictureAt(x, y) {
-      var groups = unfold(dom.docStack(document, x, y), document, x, y, 0), before = [], left = 1, linkWords = false;
-      for (var g = 0; g < groups.length; g++) {
-        for (var i = 0; i < groups[g].length; i++) {
-          var el = groups[g][i];
-          if (before.indexOf(el) >= 0) continue;
-          if (before.length >= DEEPEST) return null;
-          var tag = s(dom.tag(el)).toUpperCase(), svg = /svg$/.test(s(dom.space(el))), css = dom.css(el), shown = shownOf(el, css);
-          if (shown) {
-            var box = dom.box(el), src = '';
-            left *= 1 - shown * overOf(el, x, y);
-            if (left <= HIDDEN) return null;
-            if (inBox(box, x, y, 0)) src = pictureOf(el, tag, svg, css, box);
-            // A link with words on a picture as large as the page is a link on a background.
-            if (src === STOP || (src && linkWords && pageSized(box))) return null;
-            if (src) return { el: el, src: src };
-            left *= 1 - shown * coverOf(el, tag, svg, css, box, x, y, before);
-            if (!(left > HIDDEN)) return null;
-            if (tag === 'A' && /\S/.test(s(dom.words(el)))) linkWords = true;
-          }
-          before.push(el);
-        }
+    // Everything painted at the point, topmost first, each element once.
+    function layersAt(x, y) {
+      var out = [];
+      unfold(dom.docStack(document, x, y), document, x, y, 0).forEach(function (group) {
+        group.forEach(function (el) { if (out.length < DEEPEST && out.indexOf(el) < 0) out.push(el); });
+      });
+      return out;
+    }
+
+    // The picture the person sees at the point, or null when that is no picture.
+    function pictureAt(layers, x, y) {
+      var left = 1, linkWords = false;
+      for (var i = 0; i < layers.length; i++) {
+        var el = layers[i], tag = s(dom.tag(el)).toUpperCase(), svg = /svg$/.test(s(dom.space(el))), css = dom.css(el), shown = shownOf(el, css);
+        if (!shown) continue;
+        var box = dom.box(el), src = '';
+        left *= 1 - shown * overOf(el, x, y);
+        if (left <= HIDDEN) return null;
+        if (inBox(box, x, y, 0)) src = pictureOf(el, tag, svg, css, box);
+        // A link with words on a picture as large as the page is a link on a background.
+        if (src === STOP || (src && linkWords && pageSized(box))) return null;
+        if (src) return { el: el, src: src };
+        left *= 1 - shown * coverOf(el, tag, svg, css, box, x, y, layers.slice(0, i));
+        if (!(left > HIDDEN)) return null;
+        if (tag === 'A' && /\S/.test(s(dom.words(el)))) linkWords = true;
       }
       return null;
+    }
+
+    // The dialog an element sits in, or null. Only the page's own mark counts: a filled box may as well be part of a card.
+    function dialogOf(el) {
+      for (var at = el, i = 0; at && dom.type(at) === 1 && i < 300; at = outer(at), i++) {
+        if (s(dom.tag(at)).toUpperCase() === 'DIALOG' || /(^|\s)(alert)?dialog(\s|$)/i.test(s(dom.attr(at, 'role'))) || dom.attr(at, 'aria-modal') === 'true') return at;
+      }
+      return null;
+    }
+
+    function holds(box, el) {
+      for (var at = el, i = 0; at && dom.type(at) === 1 && i < 300; at = outer(at), i++) if (at === box) return true;
+      return false;
+    }
+
+    // Whether the frame covers all of the picture that is on the screen. A smaller one is a button or a sign on it.
+    function coversAll(frame, m) {
+      var f = dom.box(frame), b = dom.box(m);
+      return f.left <= Math.max(b.left, 0) + 1 && f.top <= Math.max(b.top, 0) + 1 &&
+        f.right >= Math.min(b.right, window.innerWidth) - 1 && f.bottom >= Math.min(b.bottom, window.innerHeight) - 1;
+    }
+
+    // Whether a dialog or a frame surely hides the picture m at the point.
+    function behind(m, layers, x, y) {
+      var left = 1;
+      for (var i = 0; i < layers.length && mediaOf(layers[i]) !== m; i++) {
+        var el = layers[i], css = dom.css(el), shown = shownOf(el, css), tag = s(dom.tag(el)).toUpperCase(), dialog;
+        if (!shown) continue;
+        if (tag === 'IFRAME' && shown > HIDDEN && coversAll(el, m)) return true;
+        dialog = dialogOf(el);
+        if (!dialog || holds(dialog, m)) continue;
+        left *= 1 - shown * Math.max(overOf(el, x, y), coverOf(el, tag, /svg$/.test(s(dom.space(el))), css, dom.box(el), x, y, layers.slice(0, i)));
+        if (left <= HIDDEN) return true;
+      }
+      return false;
     }
 
     function find(t, x, y) {
       var m = mediaOf(t);
       if (m) return m;
-      // A transparent overlay often sits on top of a video: look through the stack under the finger.
+      // A transparent overlay often sits on top of a picture or a video: look through the stack under the finger.
       if (document.elementsFromPoint && typeof x === 'number') {
-        var stack = document.elementsFromPoint(x, y) || [];
+        var stack = (dom ? dom.docStack(document, x, y) : document.elementsFromPoint(x, y)) || [];
         for (var i = 0; i < stack.length && i < 8; i++) { m = mediaOf(stack[i]); if (m) return m; }
       }
       return null;
@@ -284,15 +327,16 @@ const SOURCE = String.raw`
       return !!shownOf(m, dom.css(m)) && !(w > 0 && w <= SPACER && h <= SPACER && imageSrc(m) === dom.current(m));
     }
 
-    // The browser's own answer for the touch is m. It stands when it is held directly. The look may find a better one, or
-    // none: then m stands only in the link that is held. When the look can't be done, m stands too.
+    // The browser's own answer for the touch is m. It gives way to a better one only when nobody can see it, and to none
+    // only when a dialog or a frame hides it. When the look can't be done, it stands.
     function better(m, t, x, y) {
+      var own = m ? { el: m, src: '' } : null;
       try {
-        var own = m && seen(m) ? { el: m, src: '' } : null;
-        if (own && m === mediaOf(t)) return own;
-        var p = pictureAt(x, y), link = own && !p && m.closest ? m.closest('a[href]') : null;
-        return link && dom.contains(link, t) ? own : p;
-      } catch (e) { return m ? { el: m, src: '' } : null; }
+        var clear = own && seen(m);
+        if (clear && m === mediaOf(t)) return own;
+        var layers = layersAt(x, y), p = clear ? null : pictureAt(layers, x, y);
+        return p || (own && !behind(m, layers, x, y) ? own : null);
+      } catch (e) { return own; }
     }
 
     function hitFor(t, x, y) {
