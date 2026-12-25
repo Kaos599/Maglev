@@ -390,16 +390,22 @@ internal class PasswordDesk(
     /**
      * The sign-ins an early test build kept elsewhere: a JSON list of origin, realm, username and password. An entry that is
      * here already wins, so a second run changes nothing. A failure leaves the old list where it is, and so does text that is no
-     * list: somebody may still get something out of it.
+     * list or has an entry that can't be read: somebody may still get something out of it. Then nothing is taken from it, since
+     * it is read again at the next start and would bring back what the person has deleted here. An address that isn't secure or
+     * an empty password can be read, but Maglev saves none, so those go with the list.
      */
     suspend fun moveOld(raw: String): Map<String, Any?> = withContext(io) {
         val list = try { JSONArray(raw) } catch (_: JSONException) { fail(PwCode.STORE_UNREADABLE) }
+        val old = (0 until list.length()).map { i ->
+            val o = list.optJSONObject(i) ?: fail(PwCode.STORE_UNREADABLE)
+            if (o.opt("origin") !is String || o.opt("password") !is String) fail(PwCode.STORE_UNREADABLE)
+            o
+        }
         var moved = 0
         var kept = 0
-        for (i in 0 until list.length()) {
-            val o = list.optJSONObject(i) ?: continue
-            val origin = PasswordSite.of(o.opt("origin") as? String) ?: continue
-            val password = Secret(o.opt("password") as? String ?: continue)
+        for (o in old) {
+            val origin = PasswordSite.of(o.getString("origin")) ?: continue
+            val password = Secret(o.getString("password"))
             val account = Account(origin, o.opt("realm") as? String, o.opt("username") as? String ?: "")
             if (password.isEmpty()) continue
             if (vault.find(account) != null) kept++

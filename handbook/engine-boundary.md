@@ -680,7 +680,7 @@ These are view calls. The event `onHttpAuth` is [above](#browser-filter-lists).
 
 | Function | Notes |
 |---|---|
-| `passwordsMoveOld(raw)` | `{moved, kept}`. Takes over the sign-ins a test build with #1043 saved. JS reads SecureStore's `browser.httpAuth`, passes the text on without parsing it, and deletes the item only after `ok`. Running it twice changes nothing, and an entry already in the store wins. Text that isn't a list answers `PW_STORE_UNREADABLE`, so the item stays. |
+| `passwordsMoveOld(raw)` | `{moved, kept}`. Takes over the sign-ins a test build with #1043 saved. JS reads SecureStore's `browser.httpAuth`, passes the text on without parsing it, and deletes the item only after `ok`. Running it twice changes nothing, and an entry already in the store wins. Text that isn't a list, or a list with an entry that can't be read, answers `PW_STORE_UNREADABLE`: nothing is taken and the item stays. An entry for an http address or with an empty password can be read but not saved here, and goes with the item. Accepted: only test builds have that list. |
 
 ### Subtitles
 
