@@ -22,7 +22,15 @@ const ELSEWHERE: &str = "1700003600";
 /// only when that is the first byte.
 const NO_RANGES: &str = "NoRanges";
 const FIRST_BYTE: &str = "FirstByte";
+const SLICE: usize = crate::http_dl::rules::OVERLAP_SLICE as usize;
+/// What is on disk of a file behind such a link: more than one slice is compared.
+const HELD: usize = 3 * SLICE;
 const CHECK_PAGE: &[u8] = b"<html><script>window._cf_chl_opt={}</script></html>";
+
+/// The file behind a link with `bare=1`, or another one of its size. They begin alike, as files of one kind do.
+fn long(other: bool) -> Vec<u8> {
+    (0..4 * SLICE).map(|i| if other && i >= SLICE { 255 } else { (i % 251) as u8 }).collect()
+}
 
 type Seen = Arc<Mutex<Vec<Option<String>>>>;
 
@@ -87,8 +95,11 @@ async fn changing_site(wait: Duration) -> (u16, Seen, Arc<Mutex<Asks>>) {
                     tokio::time::sleep(wait).await;
                 }
                 let line = head.lines().next().unwrap_or_default();
-                let (tag, file) = if line.contains("key=B") || line.contains(ELSEWHERE) { ("v2", OTHER) } else { ("v1", FILE) };
+                let other = line.contains("key=B") || line.contains(ELSEWHERE);
+                let tag = if other { "v2" } else { "v1" };
                 let bare = line.contains("bare=1");
+                let made = if bare { long(other) } else { Vec::new() };
+                let file: &[u8] = if bare { &made } else if other { OTHER } else { FILE };
                 let etag = if bare { String::new() } else { format!("ETag: \"{tag}\"\r\n") };
                 let kind = format!("Content-Type: application/octet-stream\r\nAccept-Ranges: bytes\r\n{etag}Connection: close");
                 let span = field("range").and_then(|r| {
@@ -1039,7 +1050,7 @@ fn holds_bytes(d: &Arc<Downloads>, id: &str, size: u64, resumable: bool) {
         r.name = "a.bin".to_string();
         r.size = Some(size);
         r.validator = None;
-        r.held = 5;
+        r.held = HELD as u64;
         r.resumable = resumable;
     });
 }
@@ -1059,72 +1070,84 @@ async fn a_cut_link_comes_back_when_the_bytes_on_disk_can_tell_the_file() {
     // Nothing is known, or the server can't go on from the bytes, so they would never be compared. No link helps.
     for bytes in [false, true] {
         if bytes {
-            holds_bytes(&d, &id, FILE.len() as u64, false);
+            holds_bytes(&d, &id, long(false).len() as u64, false);
         }
         assert_eq!(refused(d.clone(), id.clone(), whole.clone()).await, ErrorCode::AddAgain, "{bytes}");
         assert_eq!((shown(&d, &id), link_of(&d, &id)), before, "{bytes}");
     }
     // Another address is only the wrong link.
     assert_eq!(refused(d.clone(), id.clone(), format!("http://127.0.0.1:{port}/b.bin?token=One")).await, ErrorCode::AuthRequired);
-    // The file is a byte longer than what the site has, so the sign-in finds another one and the bytes stay.
-    holds_bytes(&d, &id, FILE.len() as u64 + 1, true);
-    std::fs::write(part_path(&dir, "a.bin"), &FILE[..5]).unwrap();
+    // The file is longer than what the site has, so the sign-in finds another one and the bytes stay.
+    holds_bytes(&d, &id, long(false).len() as u64, true);
+    std::fs::write(part_path(&dir, "a.bin"), &long(false)[..HELD]).unwrap();
     assert_eq!(refused(d.clone(), id.clone(), whole.clone()).await, ErrorCode::AuthRequired);
     let taken = ((json!("AUTH_REQUIRED"), json!(401), (Value::Null, true)), (whole.clone(), false));
     assert_eq!((shown(&d, &id), link_of(&d, &id)), taken);
     assert_eq!(answer(&d, &id, port, PASSWORD).await.unwrap_err().code, ErrorCode::FileChanged);
     assert_eq!((shown(&d, &id), link_of(&d, &id)), taken, "it waits on for the right link");
-    assert_eq!(d.update(&id, |r, _| r.held), Some(5));
-    assert_eq!(std::fs::read(part_path(&dir, "a.bin")).unwrap(), &FILE[..5]);
+    assert_eq!(d.update(&id, |r, _| r.held), Some(HELD as u64));
+    assert_eq!(std::fs::read(part_path(&dir, "a.bin")).unwrap(), &long(false)[..HELD]);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A download of the file behind a link with `bare=1`. It holds bytes, was paused by you, and waits for its sign-in with the
+/// link `given`, which you gave it. Whatever takes that link leaves it standing still, so it can be looked at.
+async fn given_a_bare_link(dir: &Path, given: &str) -> (u16, Arc<Mutex<Asks>>, Arc<Downloads>, String) {
+    let (port, _, asks) = changing_site(Duration::ZERO).await;
+    let link = |query: &str| format!("http://127.0.0.1:{port}/a.bin?bare=1&{query}");
+    let d = opened(dir);
+    let id = d.add(&link("ts=1700000000&token=One"), r#"{"segments":1}"#).unwrap().id;
+    wait_for(&d, &id, State::NeedsLink).await;
+    holds_bytes(&d, &id, long(false).len() as u64, true);
+    std::fs::write(part_path(dir, "a.bin"), &long(false)[..HELD]).unwrap();
+    d.update(&id, |r, _| r.resume_paused = true);
+    d.refresh_url(&id, &link(given), "{}").await.unwrap();
+    assert_eq!(link_of(&d, &id), (link(given), false));
+    (port, asks, d, id)
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_link_that_only_the_bytes_can_prove_is_compared_before_it_is_taken() {
     let other = |token: &str| format!("ts={ELSEWHERE}&token={token}");
-    for (tag, given, fits) in [
-        ("bytes-other", other("Two"), false),
-        // Nothing can be compared here. Taken, it would start over with the other file.
-        ("bytes-other-whole", other(NO_RANGES), false),
-        ("bytes-other-first", other(FIRST_BYTE), false),
-        ("bytes-own-whole", format!("ts=1700000000&token={NO_RANGES}"), false),
-        ("bytes-own", "ts=1700000000&token=Two".to_string(), true),
+    let own = |token: &str| format!("ts=1700000000&token={token}");
+    for (tag, given, part_is_there, says) in [
+        ("bytes-other", other("Two"), true, Some(ErrorCode::FileChanged)),
+        // Nothing can be compared here, so nothing says that it is another file. Taken, it would start over with whatever comes.
+        ("bytes-other-whole", other(NO_RANGES), true, Some(ErrorCode::AddAgain)),
+        ("bytes-other-first", other(FIRST_BYTE), true, Some(ErrorCode::AddAgain)),
+        ("bytes-own-whole", own(NO_RANGES), true, Some(ErrorCode::AddAgain)),
+        ("bytes-own-gone", own("Two"), false, Some(ErrorCode::AddAgain)),
+        ("bytes-own", own("Two"), true, None),
     ] {
         // With a saved password, and with the link once more after the site has stopped asking.
         for by_link in [false, true] {
             let tag = &format!("{tag}-{by_link}");
             let dir = tmpdir(tag);
-            let (port, _, asks) = changing_site(Duration::ZERO).await;
-            let link = |query: &str| format!("http://127.0.0.1:{port}/a.bin?bare=1&{query}");
-            let d = opened(&dir);
-            let id = d.add(&link("ts=1700000000&token=One"), r#"{"segments":1}"#).unwrap().id;
-            wait_for(&d, &id, State::NeedsLink).await;
-            holds_bytes(&d, &id, FILE.len() as u64, true);
+            let (port, asks, d, id) = given_a_bare_link(&dir, &given).await;
+            let link = link_of(&d, &id).0;
             let part = part_path(&dir, "a.bin");
-            std::fs::write(&part, &FILE[..5]).unwrap();
-            // You had paused it, so one that takes the link stands still and can be looked at.
-            d.update(&id, |r, _| r.resume_paused = true);
-            d.refresh_url(&id, &link(&given), "{}").await.unwrap();
-            let waits = ((json!("AUTH_REQUIRED"), json!(401), (Value::Null, true)), (link(&given), false));
-            assert_eq!((shown(&d, &id), link_of(&d, &id)), waits, "{tag}");
-            if by_link {
-                *asks.lock() = Asks::Nobody;
+            if !part_is_there {
+                std::fs::remove_file(&part).unwrap();
             }
+            let waits = ((json!("AUTH_REQUIRED"), json!(401), (Value::Null, true)), (link.clone(), false));
+            assert_eq!((shown(&d, &id), link_of(&d, &id)), waits, "{tag}");
             let said = if by_link {
-                d.refresh_url(&id, &link(&given), "{}").await.map_err(|e| e.code)
+                *asks.lock() = Asks::Nobody;
+                d.refresh_url(&id, &link, "{}").await.map_err(|e| e.code)
             } else {
                 answer(&d, &id, port, PASSWORD).await.map(|_| ()).map_err(|e| e.code)
             };
-            if fits {
-                assert_eq!(said, Ok(()), "{tag}");
+            assert_eq!(said.err(), says, "{tag}");
+            if says.is_none() {
                 wait_for(&d, &id, State::Paused(PauseReason::User)).await;
             } else {
-                assert_eq!(said, Err(ErrorCode::FileChanged), "{tag}");
                 assert_eq!((shown(&d, &id), link_of(&d, &id)), waits, "{tag}: it waits on for the right link");
             }
-            assert_eq!(d.snapshots()[0]["link_unproven"], !fits, "{tag}");
-            assert_eq!(d.update(&id, |r, _| r.held), Some(5), "{tag}");
-            assert_eq!(std::fs::read(&part).unwrap(), &FILE[..5], "{tag}");
+            assert_eq!(d.snapshots()[0]["link_unproven"], says.is_some(), "{tag}");
+            assert_eq!(d.update(&id, |r, _| r.held), Some(HELD as u64), "{tag}");
+            if part_is_there {
+                assert_eq!(std::fs::read(&part).unwrap(), &long(false)[..HELD], "{tag}");
+            }
             let _ = std::fs::remove_dir_all(&dir);
         }
     }

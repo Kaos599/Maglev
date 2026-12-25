@@ -377,7 +377,7 @@ async fn a_busy_server_that_names_no_time_is_left_alone_too() {
 #[test]
 fn only_an_answer_about_the_link_is_a_no() {
     let e = |code| EngineError::new(code, "");
-    for code in [ErrorCode::SiteCheck, ErrorCode::SharePrivate, ErrorCode::ShareGone, ErrorCode::StreamLive] {
+    for code in [ErrorCode::SiteCheck, ErrorCode::AddAgain, ErrorCode::SharePrivate, ErrorCode::ShareGone, ErrorCode::StreamLive] {
         assert!(session::is_a_no(&e(code)), "{code:?}");
     }
     // A Wi-Fi with a sign-in page sends every plain link to an address of its own: the link's site said nothing.
