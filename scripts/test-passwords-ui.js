@@ -52,7 +52,7 @@ function check(name, fn) {
 
   // The pages themselves, with the phone, the store and the notices played here.
   const names = new Proxy({}, { get: (_, k) => k });
-  const open = (file, api, { name, props } = {}) => {
+  const open = (file, api, { name, props, modules } = {}) => {
     const app = phone('active'), notices = [], spoken = [], failures = [], gone = [];
     const ears = { network: new Set(), blocks: new Set(), passwords: new Set() };
     const hear = (what) => (fn) => (ears[what].add(fn), () => ears[what].delete(fn));
@@ -69,7 +69,7 @@ function check(name, fn) {
       ui: names, SettingsParts: names, PasswordField: names, PasswordPage: names, useTell: { useTell: () => (reply, actions) => failures.push(actions) },
       bridge: { passwordsApi: api, onPasswordEvent: (_name, fn) => hear('passwords')(fn) }, errors: { failure }, front: { backInFront }, logic: { hostText, accountLine, splitNames, offerAnswer },
       usePasswords: { usePasswordsList: () => list, usePasswordsStatus: () => ({ data: null }), useChargeLine: () => null },
-      useSecret: { useSecret: () => ({ secret: null, ask() {}, hide() {} }) }, useNewest: { file: 'utils/passwords/useNewest.ts' },
+      useSecret: { useSecret: () => ({ secret: null, ask() {}, hide() {} }) }, useNewest: { file: 'utils/passwords/useNewest.ts' }, ...modules,
     } });
     const inFront = (on) => { if (on) onBlur = onFocus(); else onBlur(); };
     if (onFocus) inFront(true);
@@ -195,6 +195,25 @@ function check(name, fn) {
     assert.deepEqual([word(), p.one('Dialog').visible], ['typed-2', true], 'the unlock screen of an older phone');
     p.app.go('background');
     assert.equal(word(), '', 'and the next leave counts again');
+  });
+
+  await later('a tap on the one that is in charge only by default stores it, and one that is stored is left alone', async () => {
+    const pick = async (icon, who) => {
+      const stored = [];
+      const status = { phoneApp: { set: true, name: 'Example Keys' }, canSave: true, whyNot: null, asking: true, saved: 0, lost: 0, never: 0, undo: null, ...who };
+      const p = open('app/settings/passwords.tsx', { passwordsSetCharge: async (to) => { stored.push(to); return { ok: true }; } }, { modules: {
+        'expo-file-system': {}, 'maglev-engine': { useWebViewAvailable: () => true }, UndoImport: names, picker: {}, logic: { phoneAppName: () => 'Example Keys' },
+        usePasswords: { moveOldSignIns: async () => {}, usePasswordsStatus: () => ({ data: status, error: null, reload() {} }) },
+      } });
+      p.one('RadioCard', { icon }).onPress();
+      await settle();
+      return stored;
+    };
+    assert.deepEqual(await pick('lock', { inCharge: 'maglev', chosen: null }), ['maglev'], 'or a password app set later takes over');
+    assert.deepEqual(await pick('smartphone', { inCharge: 'phone', chosen: null }), ['phone']);
+    assert.deepEqual(await pick('lock', { inCharge: 'maglev', chosen: 'maglev' }), []);
+    assert.deepEqual(await pick('smartphone', { inCharge: 'phone', chosen: 'phone' }), []);
+    assert.deepEqual(await pick('smartphone', { inCharge: 'maglev', chosen: 'maglev' }), ['phone']);
   });
 
   console.log('the saved names on a waiting download');

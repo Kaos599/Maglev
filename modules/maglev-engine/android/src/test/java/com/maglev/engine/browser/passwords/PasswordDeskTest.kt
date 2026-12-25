@@ -281,7 +281,7 @@ class PasswordDeskTest {
         repeat(2) { assertEquals("typed", desk.offerShow(id)["password"]) }
         assertEquals("every time", 3, asks)
         assertEquals(setOf(UnlockFor.SHOW_TYPED), whys.toSet())
-        during = { vault.clear(); desk.setCharge {} }
+        during = { vault.clear(); desk.setCharge { charge = InCharge.PHONE } }
         assertEquals(PwCode.OFFER_GONE, code { desk.offerShow(id) })
     }
 
@@ -379,6 +379,17 @@ class PasswordDeskTest {
         assertNull(desk.fills.spot(fill))
         assertEquals("PW_OFFER_GONE", desk.signInAnswered(box, true)["saveCode"])
         assertTrue(vault.list().isEmpty())
+    }
+
+    /** The pages that are open stay Maglev's, so a question about a new password is not given up. */
+    @Test fun aTapThatConfirmsMaglevLeavesWhatIsOpen() = run {
+        signedIn()
+        val fill = desk.fills.show(spot())
+        val box = desk.expectSignIn(shop, "Media", "anna", Secret("one"))
+        desk.setCharge { charge = InCharge.MAGLEV }
+        assertNotNull(desk.offer())
+        assertNotNull(desk.fills.spot(fill))
+        assertEquals("saved", desk.signInAnswered(box, true)["saved"])
     }
 
     // Small sign-in boxes
