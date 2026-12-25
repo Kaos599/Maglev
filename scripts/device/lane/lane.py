@@ -8471,15 +8471,12 @@ def watched_space(p, size, where='/data'):
         out['peak'] = (out['before'] - (out['low'] or out['before'])) / size
 
 
-ALL_FILES = 'appops set %s MANAGE_EXTERNAL_STORAGE ' % PKG
-
-
 def one_copy(run):
     """One copy in a picked folder: with all files access, without it, and when it is taken away"""
     p = run.phone
     if p.api < 30:
         raise Skipped('Android 10 and older has no all files access')
-    p.sh(ALL_FILES + 'default')
+    p.all_files(False)
     p.sh('mkdir -p /sdcard/Torrents')
     p.ready()
     p.action('open', {'route': '/settings/storage'})
@@ -8491,13 +8488,13 @@ def one_copy(run):
     try:
         run.part('no access', one_copy_refused)
         # The same folder, not picked again: what people who come from 1.7 have.
-        p.sh(ALL_FILES + 'allow')
+        p.all_files()
         run.part('torrent', one_copy_torrent)
         run.part('link', one_copy_link)
-        run.part('access taken away', access_taken)
+        run.part('access taken away', without_a_crash, 'access taken away', access_taken)
         run.part('card', one_copy_card)
     finally:
-        p.sh(ALL_FILES + 'default')
+        p.all_files()
 
 
 def staged_kb(p):
@@ -8505,9 +8502,26 @@ def staged_kb(p):
     return int(said[0]) if said and said[0].isdigit() else 0
 
 
+def found_in(p, folder, name):
+    """The files of this name in a folder or below it: Maglev sorts what it saves into folders like Other."""
+    return [line for line in p.sh('su 0 find %s -type f -name %s 2>/dev/null' % (folder, shlex.quote(name))).splitlines() if line.startswith('/')]
+
+
 def sha_in(p, folder, name):
-    said = p.sh('su 0 sha256sum %s/%s' % (folder, name), timeout=120).split()
-    return said[0] if said else ''
+    """The SHA-256 of the one file of this name; what is wrong instead when there is none or several."""
+    files = found_in(p, folder, name)
+    if len(files) != 1:
+        return '%d files: %s' % (len(files), files)
+    return (p.sh('su 0 sha256sum ' + shlex.quote(files[0]), timeout=120).split() or ['not readable'])[0]
+
+
+def whole_in(run, folder, name, want, rule):
+    got = sha_in(run.phone, folder, name)
+    run.check(got == want, rule, '%s, wanted %s' % (got[:200], want[:16]))
+
+
+def torrent_whole(d):
+    return d['progressBytes'] == d['totalBytes'] and (d['totalBytes'] or 0) > 0
 
 
 OWN = '/data/media/0/Torrents'
@@ -8515,6 +8529,8 @@ OWN = '/data/media/0/Torrents'
 
 def one_copy_refused(run):
     p = run.phone
+    if p.build_says(ALL_FILES):
+        raise Skipped('this build does not go on without the access, so nothing starts without it')
     f = run.server.add('one-refused.bin', 60 * MB, rate=8 * MB)
     with watched_space(p, f.size) as space:
         p.add_link(run.server.url(f))
@@ -8536,11 +8552,11 @@ def one_copy_torrent(run):
         p.sh('am force-stop ' + PKG)
         p.step('killed after %d MB' % (peers.sent // MB))
         p.ready()
-        p.wait_row(lambda d: (d.get('progress') or 0) >= 1 or d['state'] in ('seeding', 'finished'), 240, 'whole torrent', name='one-copy.bin')
+        p.wait_row(torrent_whole, 240, 'whole torrent', name='one-copy.bin')
         time.sleep(10)
     run.check(space['peak'] < 1.15, 'a torrent takes one copy of space', 'peak %.2f copies' % space['peak'])
     run.check(staged_kb(p) <= before + 1024, 'nothing is left in Maglev\'s own folder', '%s KB, before %s KB' % (staged_kb(p), before))
-    run.check(sha_in(p, OWN, 'one-copy.bin') == want, 'the torrent in the picked folder is whole')
+    whole_in(run, OWN, 'one-copy.bin', want, 'the torrent in the picked folder is whole')
     run.check(peers.sent < 1.25 * len(body), 'a kill does not start it over', '%d MB sent for 300 MB' % (peers.sent // MB))
     shared = p.wait(lambda: peers.got > 0, 150, 'a piece from the phone', every=3)
     run.check(shared and not peers.bad, 'it shares from the saved file', '%d KB, %d wrong' % (peers.got // KB, peers.bad))
@@ -8556,7 +8572,7 @@ def one_copy_link(run):
         p.wait_row(lambda d: d['state'] == 'finished', 180, 'finished ' + f.name, name=f.name)
         time.sleep(8)
     run.check(space['peak'] < 1.15, 'a link takes one copy of space', 'peak %.2f copies' % space['peak'])
-    run.check(sha_in(p, OWN, f.name) == f.sha256(), 'the link in the picked folder is whole')
+    whole_in(run, OWN, f.name, f.sha256(), 'the link in the picked folder is whole')
     run.check(staged_kb(p) <= before + 1024, 'the link left nothing in Maglev\'s own folder')
 
 
@@ -8564,16 +8580,18 @@ def access_taken(run):
     p, body = run.phone, file_bytes('one-taken', 0, 120 * MB)
     peers = HalfPeers(run.server, 'one-taken.bin', body, 1500 * KB)
     f = run.server.add('one-taken-link.bin', 60 * MB, rate=1 * MB)
-    size = lambda name: p.sh('su 0 sh -c %s' % shlex.quote('stat -c %%s %s/%s* | sort -n | tail -n 1' % (OWN, name))).strip()
+    # The part file carries the name too; the notes beside it may change, the bytes may not.
+    sizes = lambda name: sorted(p.sh('su 0 stat -c %s ' + shlex.quote(path)).strip() + ' ' + path for path in found_in(p, OWN, name + '*') if '.json' not in path)
     p.ready()
     p.action('add_torrent', {'source': peers.link}, must=False)
     p.add_link(run.server.url(f))
     run.sent(f, 10 * MB, 60)
     p.wait(lambda: peers.sent > 30 * MB, 90, 'a quarter of the torrent')
-    p.sh(ALL_FILES + 'deny')
+    take_all_files(p)
     time.sleep(5)
-    held = {name: size(name) for name in ('one-taken.bin', 'one-taken-link.bin')}
-    p.ready()
+    held = {name: sizes(name) for name in ('one-taken.bin', 'one-taken-link.bin')}
+    run.check(all(held.values()), 'both files are in the picked folder when the access goes', str(held))
+    p.launch()
     given = peers.sent
     time.sleep(25)
     p.shot('access taken away')
@@ -8585,21 +8603,12 @@ def access_taken(run):
         run.check(code == 'ALL_FILES_ACCESS_OFF', '%s says that it needs the access' % name, brief(d) if d else None)
         run.check((d or {}).get('state') not in ('ERROR', 'error'), '%s waits and has not failed' % name)
     run.check(peers.sent - given < 2 * MB, 'nothing is fetched again meanwhile', '%d KB' % ((peers.sent - given) // KB))
-    run.check({name: size(name) for name in held} == held, 'both files are untouched', str(held))
-    p.sh(ALL_FILES + 'allow')
-    p.ready()
+    run.check({name: sizes(name) for name in held} == held, 'both files are untouched', str(held))
+    p.all_files()
+    p.launch()
     p.wait(lambda: sha_in(p, OWN, 'one-taken.bin') == hashlib.sha256(body).hexdigest(), 180, 'whole torrent after the access came back', every=4)
     run.check(peers.sent < 1.3 * len(body), 'the torrent went on where it was', '%d MB sent for 120 MB' % (peers.sent // MB))
     run.check(p.wait(lambda: sha_in(p, OWN, f.name) == f.sha256(), 120, 'whole link', every=4), 'the link goes on by itself and ends whole')
-    ended = bad_ends(p)
-    run.check(not ended, 'Android ended Maglev for the access only, never for a crash or a hang', ' | '.join(ended))
-
-
-def bad_ends(p):
-    """Why Android ended Maglev, for the ends that are Maglev's own fault: a crash in Java (4) or in native code (5), and
-    a hang (6). Taking the access away ends an app too, with another reason."""
-    said = p.sh('dumpsys activity exit-info ' + PKG)
-    return [line.strip()[:200] for line in said.split('\n') if re.search(r'\breason=[456]\b', line)]
 
 
 def one_copy_card(run):
@@ -8608,12 +8617,16 @@ def one_copy_card(run):
         p.ready()
         card_folder(p)
         f, before = run.server.add('one-card.bin', 60 * MB, rate=6 * MB), staged_kb(p)
+        # The virtual card is itself a file on the phone, and grows with what is saved on it.
+        grown = lambda: int(p.sh('su 0 stat -c %b /data/misc/vold/virtual_disk').strip() or 0) * 512
+        card = grown()
         with watched_space(p, f.size) as phone_space:
             p.add_link(run.server.url(f))
             p.wait_row(lambda d: d['state'] == 'finished', 120, 'finished ' + f.name, name=f.name)
-        run.check(phone_space['peak'] < 0.3, 'a download to a card takes no room on the phone', 'peak %.2f copies' % phone_space['peak'])
+        used = phone_space['peak'] - (grown() - card) / f.size
+        run.check(used < 0.3, 'a download to a card takes no room on the phone', 'peak %.2f copies, %.2f of them without the card\'s own file' % (phone_space['peak'], used))
         run.check(staged_kb(p) <= before + 1024, 'nothing of it is in Maglev\'s own folder')
-        run.check(sha_in(p, '/mnt/media_rw/%s/Lane' % uuid, f.name) == f.sha256(), 'the file on the card is whole')
+        whole_in(run, '/mnt/media_rw/%s/Lane' % uuid, f.name, f.sha256(), 'the file on the card is whole')
 
 
 # ---- the check of a search source
