@@ -24,7 +24,7 @@ CONSTANTS
   MaxBytes,   \* bounds the bytes the transfer writes, so TLC finishes
   MaxEpoch,   \* bounds the steps you take between two starts of Maglev
   DESIGN      \* "fixed" (SidecarFlush.cfg), "pauseNoSync" (PauseNoSync.cfg, PowerCutHole.cfg), "shutdownNoBump"
-              \* (ShutdownNoBump.cfg) or "noStartSweep" (NoStartSweep.cfg)
+              \* (ShutdownNoBump.cfg), "noStartSweep" (NoStartSweep.cfg) or "syncErrorDropped" (SyncErrorDropped.cfg)
 
 VARIABLES
   engine,     \* "up", "shutDown" (Shut down ran, the process lives on a moment) or "dead" (Maglev is closed)
@@ -138,6 +138,16 @@ TransferStagesWrite ==
   /\ justSwept' = FALSE
   /\ UNCHANGED <<engine, listed, st, task, epoch, written, saved, lastEvent, removed, wticket, stop, landing, Temps>>
 
+\* No lock: the part file could not be synced, so nothing is staged and the sidecar in place stays. In
+\* "syncErrorDropped" the error is dropped and the write goes on as if the bytes were on storage.
+TransferSyncFails ==
+  /\ engine # "dead" /\ wpc = "ticketed"
+  /\ IF DESIGN = "syncErrorDropped"
+       THEN wpc' = "staged" /\ wsnap' = written
+       ELSE wpc' = "idle" /\ UNCHANGED wsnap
+  /\ justSwept' = FALSE
+  /\ UNCHANGED <<engine, listed, st, task, epoch, written, synced, saved, lastEvent, removed, wticket, stop, landing, Temps>>
+
 \* Under the lock: rename the temp file into place only when the download is listed and the count is the ticket's;
 \* otherwise delete the temp file (save_side, Staged::commit / Drop).
 TransferCommitsWrite ==
@@ -221,6 +231,15 @@ YouGiveNewLink ==
   /\ justSwept' = FALSE
   /\ UNCHANGED <<engine, listed, st, task, written, removed, Writer, landing, Temps>>
 
+\* The same, when the part file could not be synced: the sidecar in place is written again for the new link and claims
+\* what it did.
+YouGiveNewLinkUnsynced ==
+  /\ engine = "up" /\ listed /\ st = "paused"
+  /\ Bump
+  /\ stop' = NoStop
+  /\ justSwept' = FALSE
+  /\ UNCHANGED <<engine, listed, st, task, written, synced, saved, lastEvent, removed, Writer, landing, Temps>>
+
 YouRemove ==
   /\ engine = "up" /\ listed
   /\ Bump
@@ -293,6 +312,7 @@ Next ==
   \/ TransferWritesBytes
   \/ TransferTakesTicket
   \/ TransferStagesWrite
+  \/ TransferSyncFails
   \/ TransferCommitsWrite
   \/ TransferStarts
   \/ MaglevSyncsStop
@@ -301,6 +321,7 @@ Next ==
   \/ YouPause
   \/ YouResume
   \/ YouGiveNewLink
+  \/ YouGiveNewLinkUnsynced
   \/ YouRemove
   \/ YouShutDown
   \/ AndroidKillsMaglev

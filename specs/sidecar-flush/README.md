@@ -23,6 +23,7 @@ stateDiagram-v2
   [*] --> Idle
   Idle --> Ticketed: the transfer reads the count
   Ticketed --> Staged: it syncs the part file and writes the positions to a temp file
+  Ticketed --> Idle: the sync failed: nothing is written, the older resume file stays
   Staged --> Idle: same count, still listed: the temp file is renamed into place
   Staged --> Idle: you paused, gave a new link, removed it or shut down: the temp file is deleted
   Staged --> Left: Android closes Maglev, or the power goes
@@ -63,11 +64,12 @@ A resumed transfer saves a note that is still open before it reads the resume fi
 
 | Design | What it did | Result |
 |---|---|---|
-| `SidecarFlush.cfg` | A stop is noted under the lock; the part file is synced and then the resume file lands, with the list unlocked. Every step bumps the count, Shut down included. The start sweeps `*.maglev-dl.json.<process>.<count>.tmp` files older than 5 minutes in every download folder. | All rules hold in all 62,045 reachable states. |
+| `SidecarFlush.cfg` | A stop is noted under the lock; the part file is synced and then the resume file lands, with the list unlocked. Every step bumps the count, Shut down included. The start sweeps `*.maglev-dl.json.<process>.<count>.tmp` files older than 5 minutes in every download folder. | All rules hold in all 82,430 reachable states. |
 | `PauseNoSync.cfg` | A pause and Shut down write the resume file at once, under the lock, and sync nothing. This was the design up to 1.7. | `SavedIsOnStorage` breaks in 2 steps: bytes are written, you pause. |
 | `PowerCutHole.cfg` | The same design, checked for the damage only. | `NoHole` breaks in 3 steps: bytes are written, you pause, the power goes. The resume file claims bytes that are gone. |
 | `ShutdownNoBump.cfg` | Shut down leaves the count alone. | `NoStaleSidecar` breaks in 7 steps: the transfer reads the count and stages its write, more bytes arrive, you shut down, the stop is synced and lands, and the transfer's rename puts the older position over it. |
 | `NoStartSweep.cfg` | The start sweeps only Maglev's own data folder. | `NoTempSurvivesSweep` breaks in 5 steps: the transfer reads the count, writes its temp file, Android closes Maglev, minutes pass, and Maglev starts with the temp file still in your folder. |
+| `SyncErrorDropped.cfg` | The 2 s write ignores a failed sync of the part file and saves the position anyway. | `SavedIsOnStorage` breaks in 4 steps: bytes are written, the transfer reads the count, the sync fails, and the rename puts the new position in place. |
 
 ## Actions and the code they stand for
 
@@ -78,12 +80,14 @@ One action is one stretch of code under the download list's lock (`Downloads::in
 | `TransferWritesBytes` | the writes to the part file in `native/maglev-core/src/http_dl/driver/transfer.rs` and `segments.rs` |
 | `TransferTakesTicket` | `native/maglev-core/src/http_dl/driver/dispatch.rs` `side_ticket`, called by `flush_side` (`transfer.rs`), `flush_parts` and `fall_back_as` (`segments.rs`), and `flush_stream_side` (`stream_run.rs`) |
 | `TransferStagesWrite` | the same flushers inside `block_in_place`: the positions' snapshot, `sync_data`, then `Sidecar::stage` (`sidecar.rs`) over `stage_atomic` (`meta.rs`) |
+| `TransferSyncFails` | the same flushers when `sync_data` fails: `flush_side` and `flush_parts` write nothing; `fall_back_as` cuts the older sidecar to its own contiguous prefix, so it claims no more than before |
 | `TransferCommitsWrite` | `dispatch.rs` `save_side`: the check and `Staged::commit` under the lock; a dropped `Staged` deletes its temp file (`meta.rs`) |
 | `TransferStarts` | `dispatch.rs` `start_task`: the wait for `Live::turn` and `save_stop`; then `prepare_part` (`transfer.rs`) or `choose_parts` (`segments.rs`) reads the sidecar |
 | `YouPause` | `dispatch.rs` `dispatch_if` (bumps the count with `Live::sidecar_changed`, `driver.rs`), then `note_stop` for `Effect::FlushSidecar`. A rule and a full disk take the same path |
 | `MaglevSyncsStop`, `MaglevLandsStop`, `MaglevGivesUpStop` | `dispatch.rs` `save_stop`: `sync_data` and `Sidecar::stage` with no lock, then the check of `Live::stopped` and `Staged::commit` under it. Shut down gives up in `land_stops` (`actions.rs`) |
 | `YouRemove` | `dispatch_if`; the sidecar is deleted by `delete_files` (`files.rs`) and the note goes with the download's `Live` |
 | `YouGiveNewLink` | `actions.rs` `refresh_url`: the part file is synced once the overlap was read, then the new link's sidecar is written inside `dispatch_if` |
+| `YouGiveNewLinkUnsynced` | `refresh_url` when that sync fails: the sidecar in place is written again with the new link's validator and the positions it had |
 | `YouResume` | `dispatch_if` for the event; the note stays for `TransferStarts` |
 | `YouShutDown` | `actions.rs` `Downloads::shutdown`, then `land_stops` |
 | `MaglevStarts` | `manager.rs` `Downloads::build`: `restore`, then `sweep_sidecar_temps` over `sweep_stale_sidecar_tmp` (`sidecar.rs`) |
@@ -95,8 +99,9 @@ The other steps that write or delete the sidecar under the lock outside the mach
 
 - More than one download. Each download's sidecar is its own file and its own count, so two downloads never meet in this model's rules.
 - Where in the file the bytes are. A count stands for them, for one connection and for several: a split download's sidecar holds one position per part, and one sync covers them all.
-- Video streams. A pause writes nothing for them: the sidecar of the last periodic write, which synced every track first, stands.
+- Video streams. A pause writes nothing for them: the sidecar of the last periodic write, which synced every track first, stands. That write (`flush_stream_side`) doesn't look at whether the syncs succeeded.
+- What a phone does after a failed sync. The model lets a later sync put every byte on storage; Android may instead have dropped the bytes of the failed one and report the next sync as fine.
 - Android writing the part file to storage by itself. That only makes more of it safe.
 - A rename the power cut undoes. The older sidecar is back then, and it claimed bytes that were synced before it.
 - The engine starting again in the same process after Shut down. The old flush then checks the old download list, whose count Shut down bumped, which is the `shutDown` state here.
-- A failed write or rename. Either leaves the sidecar in place as it was, and the temp file is deleted (`Staged`'s drop), so no rule can break through it. A failed sync of a stop is `MaglevGivesUpStop`.
+- A failed write or rename. Either leaves the sidecar in place as it was, and the temp file is deleted (`Staged`'s drop), so no rule can break through it. A failed sync is a step of its own: `TransferSyncFails`, `YouGiveNewLinkUnsynced`, or `MaglevGivesUpStop` for a stop.
