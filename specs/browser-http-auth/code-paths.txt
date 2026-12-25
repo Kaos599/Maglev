@@ -1,5 +1,6 @@
 modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/MaglevBrowserView.kt
 modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/HttpAuthRules.kt
+modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/HttpAuthTurn.kt
 modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/BrowserData.kt
 components/browser/HttpAuthDialog.tsx
 utils/browser/httpAuth.ts
