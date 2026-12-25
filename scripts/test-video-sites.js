@@ -475,8 +475,8 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
     const handlers = rows.slice(rows.indexOf('function jobFix('), rows.indexOf('export function WorkRows('));
     const { CARD_TOO_BIG_TEXT } = await import('../utils/downloadCopy.ts');
     const jobRow = new Function('quickShareCopy', 'workRowCopy', 'C', 'isSignInCode', 'videoSiteErrorMessage',
-      'isPostLink', 'CARD_TOO_BIG_TEXT', require('node:module').stripTypeScriptTypes(handlers) + '\nreturn jobRow;')(
-      Q.quickShareCopy, Q.workRowCopy, Q.PLAYLIST_COPY, () => false, V.videoSiteErrorMessage, V.isPostLink, CARD_TOO_BIG_TEXT);
+      'isPostLink', 'CARD_TOO_BIG_TEXT', 'allFilesAccessCopy', require('node:module').stripTypeScriptTypes(handlers) + '\nreturn jobRow;')(
+      Q.quickShareCopy, Q.workRowCopy, Q.PLAYLIST_COPY, () => false, V.videoSiteErrorMessage, V.isPostLink, CARD_TOO_BIG_TEXT, Q.allFilesAccessCopy);
     for (const [code, action, line, destination] of [
       ['FILE_TOO_LARGE', ktJob('FILE_TOO_LARGE'), CARD_TOO_BIG_TEXT, '/settings/storage'],
       ['FILE_TOO_LARGE', 'try_again', CARD_TOO_BIG_TEXT, '/settings/storage'],
@@ -490,6 +490,10 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
       check('Transfers explains and routes ' + code + ' with saved action ' + action,
         row.line === line && route === destination, { line: row.line, route });
     }
+    const lost = jobRow({ id: 'video', url: 'https://example.org/video', state: 'failed', code: 'ALL_FILES_ACCESS_OFF', action: ktJob('ALL_FILES_ACCESS_OFF') }, { push() {} }, {});
+    check('a job stopped by the access says so, not to pick the folder again', lost.line === 'Maglev needs access to all files.' && lost.buttons[0].label !== Q.quickShareCopy.video.openStorage, lost.line);
+    check('its notice says so too', !/STORAGE_CODES = setOf\([^)]*ACCESS_OFF/.test(jobs) &&
+      /ACCESS_OFF -> QuickShareText\.ACCESS_TITLE/.test(jobs) && /ACCESS_OFF -> QuickShareText\.ACCESS_BODY/.test(jobs));
     const queue = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/PlaylistQueue.kt');
     check('file probes and video reads both check the card limit before claiming an add',
       /if \(!checkEntrySpace\(c, qid, eid, size, size, folderOf\(q\)\)\) return\s+if \(!claimLink/.test(queue) &&

@@ -103,6 +103,8 @@ object QuickShareText {
     fun barLine(site: String, what: String) = "$site · $what"
     const val STORAGE_TITLE = "Maglev can't save to your download folder"
     const val STORAGE_BODY = "Pick the folder again in Storage settings."
+    const val ACCESS_TITLE = "Maglev needs access to all files"
+    const val ACCESS_BODY = "Allow it, then try again."
     const val OPEN_STORAGE = "Storage settings"
 
     // Sign-in for video sites. Mirrors `signInCopy` in constants/copy.ts (the card's words).

@@ -719,7 +719,9 @@ function check(name, fn) {
     for (const code of ['AUTH_REQUIRED', 'LINK_REFUSED']) assert.equal(signInLine({ ok: false, code, message: 'nas said no' }), copy.download.refused);
     assert(copy.download.refused.length <= 70);
     assert.equal(signInLine({ ok: false, code: 'PW_UNLOCK_CANCELLED' }), null);
-    assert.equal(signInLine({ ok: false, code: 'PW_KEY_LOST' }), copy.entry.lost);
+    const { allFilesAccessCopy } = require('../constants/copy.ts');
+    const needs = `${allFilesAccessCopy.held}.`;
+    assert.equal(signInLine({ ok: false, code: 'ALL_FILES_ACCESS_OFF' }), needs);    assert.equal(signInLine({ ok: false, code: 'PW_KEY_LOST' }), copy.entry.lost);
     for (const code of ['BLOCKED', 'FILE_CHANGED', 'NETWORK', 'INVALID_STATE']) {
       const line = signInLine({ ok: false, code, message: 'raw engine text' });
       assert(line && !/raw/.test(line), code);

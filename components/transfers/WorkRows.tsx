@@ -4,7 +4,7 @@ import { useRouter } from 'expo-router';
 import type { VideoJob, VideoQueue } from 'maglev-engine';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, radius, spacing, type } from '../../constants/theme';
-import { PLAYLIST_COPY as C, linkBatchCopy as BC, quickShareCopy, signInCopy, workRowCopy } from '../../constants/copy';
+import { allFilesAccessCopy, PLAYLIST_COPY as C, linkBatchCopy as BC, quickShareCopy, signInCopy, workRowCopy } from '../../constants/copy';
 import { Button, PressableScale, ProgressBar, type ButtonVariant } from '../ui';
 import { OPTIONS_COPY } from '../../utils/downloadOptions';
 import { addedCount, alreadyCount, blocksRetry, canTryWithAccount, isPlaylistUrl, reselectPost, needAccountCount, notAddedCount } from '../../utils/videoPlaylist';
@@ -217,6 +217,8 @@ function jobRow(j: VideoJob, router: ReturnType<typeof useRouter>, work: VideoWo
     line = quickShareCopy.video.noSpaceTitle;
   } else if (j.code === 'FILE_TOO_LARGE') {
     line = CARD_TOO_BIG_TEXT;
+  } else if (j.code === 'ALL_FILES_ACCESS_OFF') {
+    line = `${allFilesAccessCopy.held}.`;
   } else if (j.action === 'storage') {
     // A download folder the engine can't write to is not the video's fault: say what to fix instead.
     line = quickShareCopy.video.storageBody;

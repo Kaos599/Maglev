@@ -709,7 +709,9 @@ object VideoJobs {
     private const val FILE_TOO_LARGE = "FILE_TOO_LARGE"
     private const val DUPLICATE = "DUPLICATE"
     /** The engine's answers to an add when the download folder can't be written: the job says to pick it again. */
-    private val STORAGE_CODES = setOf("PERMISSION", "DISK_FULL", com.maglev.engine.service.StorageHealth.ACCESS_OFF)
+    private val STORAGE_CODES = setOf("PERMISSION", "DISK_FULL")
+    /** The add was refused for want of the access to all files: picking a folder would not help. */
+    private const val ACCESS_OFF = com.maglev.engine.service.StorageHealth.ACCESS_OFF
 
     private fun playlist(c: Context, id: String) = fail(c, id, PLAYLIST)
 
@@ -728,6 +730,7 @@ object VideoJobs {
         FILE_TOO_LARGE -> QuickShareText.STORAGE_TITLE
         DUPLICATE -> QuickShareText.ALREADY_IN
         "ENGINE_UNAVAILABLE" -> QuickShareText.ENGINE_FAILED
+        ACCESS_OFF -> QuickShareText.ACCESS_TITLE
         in STORAGE_CODES -> QuickShareText.STORAGE_TITLE
         VideoSites.READ_TIMEOUT -> QuickShareText.tooLong(VideoHosts.hostOf(url)?.removePrefix("www.") ?: url)
         else -> QuickShareText.errorTitle(code, source, VideoHosts.isPostLink(url))
@@ -739,6 +742,7 @@ object VideoJobs {
         FILE_TOO_LARGE -> QuickShareText.TOO_BIG_FOR_CARD
         DUPLICATE -> QuickShareText.ALREADY_BODY
         "ENGINE_UNAVAILABLE" -> ""
+        ACCESS_OFF -> QuickShareText.ACCESS_BODY
         in STORAGE_CODES -> QuickShareText.STORAGE_BODY
         VideoSites.READ_TIMEOUT -> QuickShareText.TOO_LONG_BODY
         else -> QuickShareText.errorBody(code, site, source, VideoHosts.isPostLink(url))

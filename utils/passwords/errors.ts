@@ -1,4 +1,4 @@
-import { RELINK, sessionCopy } from '../../constants/copy.ts';
+import { RELINK, allFilesAccessCopy, sessionCopy } from '../../constants/copy.ts';
 import { passwordCopy as c } from '../../constants/passwordCopy.ts';
 import { PERMISSION_TEXT } from '../downloadCopy.ts';
 import type { PasswordFailure, Reply } from './types.ts';
@@ -91,6 +91,8 @@ export function signInLine(reply: Reply, gaveLink = false): string | null {
       return RELINK.storageFailed;
     case 'PERMISSION':
       return PERMISSION_TEXT;
+    case 'ALL_FILES_ACCESS_OFF':
+      return `${allFilesAccessCopy.held}.`;
     default:
       return failure(reply)?.text ?? null;
   }
