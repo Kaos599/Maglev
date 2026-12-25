@@ -7,12 +7,13 @@ import { useEngineActions, useEngineState } from '../../context/EngineContext';
 import { choiceRows, choices, lookupRecovery, pendingConflict, type DuplicateChoice } from '../../utils/downloadDuplicate';
 import { Banner, Button, ButtonPair } from '../ui';
 
-/** A check this slow says so. Most answers are in sooner, and words that come and go with every letter only distract. */
-const SLOW_CHECK_MS = 400;
+/** A check this slow says so and dims the buttons. Most answers are in sooner, and a change with every letter only distracts. */
+const SLOW_CHECK_MS = 300;
 
 /**
  * A new name or folder asks again. The last answer for the same link stays on screen meanwhile, so no button moves, but
- * `checking` is true at once and there is no plan: whatever draws the answer turns off everything except Cancel.
+ * `checking` is true at once and there is no plan: whatever draws the answer holds everything except Cancel, and dims it
+ * once the check is `slow`.
  * A sheet that stays mounted passes whether it is `open`: closing it forgets the answer.
  */
 export function useDownloadConflict(url: string, name: string, target: DownloadOptions, mime?: string | null, open = true) {
@@ -58,17 +59,19 @@ export function useDownloadConflict(url: string, name: string, target: DownloadO
     if (!checking) return;
     const timer = setTimeout(() => setSlow(true), SLOW_CHECK_MS);
     return () => { clearTimeout(timer); setSlow(false); };
-  }, [checking]);
+    // Each letter starts the wait again. Asking again by itself (revision) does not, or the buttons would blink.
+  }, [checking, url, name, folder, category, sort]);
   const hit = pendingConflict(kept?.hit, removingDl) ? null : kept?.hit ?? null;
   return { hit, checking, slow, plan: current?.plan, recovery, request, recheck: () => setRevision(v => v + 1) };
 }
 
 /** A failed restart keeps its explicit action available. Never retry an add from this prompt. */
-export function LookupRecovery({ recovery, reason, checking = false, onCancel }: {
+export function LookupRecovery({ recovery, reason, checking = false, slow = false, onCancel }: {
   recovery: ReturnType<typeof lookupRecovery>;
   /** Why the downloader stopped, when the engine said. */
   reason?: string;
   checking?: boolean;
+  slow?: boolean;
   onCancel?: () => void;
 }) {
   const [failed, setFailed] = useState(false);
@@ -85,7 +88,7 @@ export function LookupRecovery({ recovery, reason, checking = false, onCancel }:
         ? <Banner tone="danger" title={empty.engineStopped.title} body={failed ? empty.engineStopped.noReason : reason} />
         : <Banner tone="danger" title={notices.inline.transfersNotChecked} />}
       <ButtonPair>
-        <Button label={recovery.label} fullWidth loading={busy} disabled={checking} onPress={() => void retry()} />
+        <Button label={recovery.label} fullWidth loading={busy} disabled={slow} held={checking} onPress={() => void retry()} />
         {onCancel ? <Button label="Cancel" variant="ghost" fullWidth onPress={onCancel} /> : null}
       </ButtonPair>
     </View>
@@ -113,6 +116,8 @@ type Props = {
   blocked: boolean;
   /** This is the last answer, for a name or folder that has changed since. Only Cancel works. */
   checking: boolean;
+  /** The check takes long enough to show. */
+  slow: boolean;
   unverified?: boolean;
   onStart: (decision: DownloadOptions) => void;
   onView: (id: string) => void;
@@ -121,7 +126,7 @@ type Props = {
 };
 
 /** No mutation is sent until a choice. A failed comparison never becomes an automatic restart. */
-export function DuplicateChoices({ hit, plan, request, headers, blocked, checking, unverified, onStart, onView, onCancel, onRecheck }: Props) {
+export function DuplicateChoices({ hit, plan, request, headers, blocked, checking, slow, unverified, onStart, onView, onCancel, onRecheck }: Props) {
   const [step, setStep] = useState<'ask' | 'confirm' | 'mismatch'>('ask');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -175,7 +180,7 @@ export function DuplicateChoices({ hit, plan, request, headers, blocked, checkin
   const { above, main } = choiceRows(hit);
   const choiceButton = (c: DuplicateChoice, variant: 'primary' | 'secondary') => (
     <Button key={c} fullWidth label={labels[c]} variant={variant}
-      disabled={busy || (checking && c !== 'cancel') || (blocked && (c === 'keep' || c === 'replace'))}
+      held={checking && c !== 'cancel'} disabled={busy || (slow && c !== 'cancel') || (blocked && (c === 'keep' || c === 'replace'))}
       loading={busy && (c === 'update' || c === 'open')} onPress={() => void act(c)} />
   );
   return (
@@ -198,7 +203,7 @@ export function DuplicateChoices({ hit, plan, request, headers, blocked, checkin
               : 'This discards the saved progress and starts the new download from zero.'} />
           <ButtonPair>
             {available.includes('replace') ? <Button label={step === 'mismatch' ? 'Start over…' : 'Replace and start over'} fullWidth
-              variant={step === 'mismatch' ? 'danger' : 'dangerFilled'} disabled={blocked || checking} onPress={() => void act('replace')} /> : null}
+              variant={step === 'mismatch' ? 'danger' : 'dangerFilled'} disabled={blocked || slow} held={checking} onPress={() => void act('replace')} /> : null}
             <Button label={step === 'mismatch' ? 'Keep old link' : 'Cancel'} fullWidth variant="secondary" onPress={() => setStep('ask')} />
           </ButtonPair>
         </>
@@ -214,7 +219,7 @@ export function ExistingAfterError({ url, name, target, onView }: {
   target: DownloadOptions;
   onView: (id: string) => void;
 }) {
-  const { hit, checking, request, recheck } = useDownloadConflict(url, name, target);
+  const { hit, checking, slow, request, recheck } = useDownloadConflict(url, name, target);
   const [failed, setFailed] = useState(false);
   if (!hit || hit.state === 'staging') return null;
   const open = hit.state === 'finished' || hit.state === 'file';
@@ -231,7 +236,7 @@ export function ExistingAfterError({ url, name, target, onView }: {
     <View style={{ gap: spacing.sm }}>
       <Banner tone="info" title={open ? 'File already exists' : 'Already in Transfers'} body={hit.name} />
       {failed ? <Banner tone="danger" title={notices.inline.openFileFailed} /> : null}
-      <Button fullWidth variant="secondary" label={open ? labels.open : labels.transfer} disabled={checking} onPress={() => void view()} />
+      <Button fullWidth variant="secondary" label={open ? labels.open : labels.transfer} disabled={slow} held={checking} onPress={() => void view()} />
     </View>
   );
 }

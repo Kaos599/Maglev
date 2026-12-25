@@ -15,6 +15,8 @@ export interface MorphButtonProps {
   /** True once the press has started the download: the button squeezes into the progress bar (4 hard steps, 220 ms). */
   morphed: boolean;
   disabled?: boolean;
+  /** Can't be pressed for a moment, and looks as it did: for a wait too short to be worth showing. */
+  held?: boolean;
   testID?: string;
 }
 
@@ -29,11 +31,12 @@ const LABEL_PAD = 28;
  * colour change on the same steps. With "Remove animations" on it jumps to the bar. When the start fails and
  * `morphed` goes false the bar grows back into the button.
  */
-export function MorphButton({ label, onPress, morphed, disabled = false, testID }: MorphButtonProps) {
+export function MorphButton({ label, onPress, morphed, disabled = false, held = false, testID }: MorphButtonProps) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const m = useMotion();
-  useDebugButton(label, disabled || morphed ? undefined : onPress);
+  const inactive = disabled || held || morphed;
+  useDebugButton(label, inactive ? undefined : onPress);
   const t = useSharedValue(morphed ? 1 : 0);
   // The resting height grows with the label, so a large system font is never clipped; the squeeze starts from it.
   const rest = useSharedValue(BUTTON_H);
@@ -51,12 +54,12 @@ export function MorphButton({ label, onPress, morphed, disabled = false, testID 
   const barStyle = useAnimatedStyle(() => ({ opacity: stepped(t.value, MORPH_STEPS) >= 0.5 ? 1 : 0 }));
   return (
     <PressableScale
-      onPress={disabled || morphed ? undefined : onPress}
-      disabled={disabled || morphed}
+      onPress={inactive ? undefined : onPress}
+      disabled={inactive}
       testID={testID}
       accessibilityRole="button"
       accessibilityLabel={label}
-      accessibilityState={{ disabled: disabled || morphed, busy: morphed }}
+      accessibilityState={{ disabled: inactive, busy: morphed }}
       style={styles.press}
     >
       <Animated.View style={[styles.box, box, disabled && !morphed && styles.disabled]}>

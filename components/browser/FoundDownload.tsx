@@ -381,10 +381,10 @@ export function FoundDownloadSheet({
             <Button label="Cancel" variant="ghost" onPress={dismiss} />
           </View>
         ) : duplicate.recovery ? (
-          <LookupRecovery recovery={duplicate.recovery} checking={duplicate.checking} onCancel={dismiss} />
+          <LookupRecovery recovery={duplicate.recovery} checking={duplicate.checking} slow={duplicate.slow} onCancel={dismiss} />
         ) : duplicate.hit ? (
           <DuplicateChoices key={duplicate.hit.ticket} hit={duplicate.hit} request={duplicate.request} plan={duplicate.plan}
-            blocked={doesntFit || save.blocked} checking={duplicate.checking} onRecheck={duplicate.recheck}
+            blocked={doesntFit || save.blocked} checking={duplicate.checking} slow={duplicate.slow} onRecheck={duplicate.recheck}
             headers={async () => ({ headers: await downloadHeaders(t), ...lanOption(t.url), ...pageUrlOption(t.pageUrl) })}
             onStart={decision => void start(false, decision)} onCancel={dismiss}
             onView={id => { dismiss(); afterSheetCloses(() => onView?.(id)); }} />
@@ -397,7 +397,7 @@ export function FoundDownloadSheet({
               variant="secondary"
               fullWidth
               loading={adding && queuedAdd}
-              disabled={(phase !== 'ready' && !(adding && queuedAdd)) || save.blocked || relinking || duplicate.checking}
+              disabled={(phase !== 'ready' && !(adding && queuedAdd)) || save.blocked || relinking || duplicate.slow} held={duplicate.checking}
               onPress={() => void start(true)}
             />
           )}
@@ -411,7 +411,7 @@ export function FoundDownloadSheet({
                 label="Start"
                 fullWidth
                 loading={adding && !queuedAdd}
-                disabled={(phase !== 'ready' && !(adding && !queuedAdd)) || doesntFit || save.blocked || relinking || duplicate.checking}
+                disabled={(phase !== 'ready' && !(adding && !queuedAdd)) || doesntFit || save.blocked || relinking || duplicate.slow} held={duplicate.checking}
                 onPress={() => void start()}
               />
             )}

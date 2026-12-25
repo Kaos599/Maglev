@@ -49,8 +49,11 @@ async function lookupKeepsPlace(source) {
   name = 'abc.bin';
   seen = draw();
   assert.deepEqual([seen.checking, seen.hit, seen.slow], [true, null, false], 'a quick check says nothing');
-  tick(400);
+  tick(300);
   assert.equal(draw().slow, true, 'a slow one does');
+  name = 'abcd.bin';
+  draw();
+  assert.deepEqual([draw().checking, draw().slow], [true, false], 'each letter starts the wait again, so typing never dims');
   await answer({ ok: false, code: 'INVALID_STATE' });
   seen = draw();
   assert.equal(seen.recovery.stopped, false);
@@ -65,6 +68,13 @@ async function lookupKeepsPlace(source) {
   state.removingDl = ['dl-1'];
   assert.equal(draw().hit, null, 'a transfer on its way out is no match');
   assert.equal(draw().checking, true);
+  await answer({ ok: true, conflict: hit, plan: 'p4' });
+  draw();
+  tick(300);
+  assert.equal(draw().slow, true);
+  tick(400);
+  await answer({ ok: true, conflict: hit, plan: 'p5' });
+  assert.equal(draw().slow, true, 'asking again by itself does not blink');
   state.removingDl = [];
   await answer({ ok: false, code: 'NOT_INITIALIZED' });
   assert.ok(draw().recovery);
@@ -314,12 +324,23 @@ async function checkDuplicates() {
     assert.doesNotMatch(s, /duplicate\.checking \?[^:]*: duplicate\.recovery/, file + ' keeps its buttons while a name is checked');
     assert.match(s, /label=\{queueCopy\.addToQueue\}[^>]*?duplicate\.checking/, file + ' waits for the answer before Add to queue');
     assert.match(s, /label="Start"[^>]*?duplicate\.checking/, file + ' waits for the answer before Start');
-    assert.ok(!/label="Cancel"[^>]*duplicate\.checking/.test(s), file + ' can always be canceled');
+    assert.equal(s.match(/held=\{duplicate\.checking\}/g)?.length, 2, file + ' cannot be pressed during a check');
+    assert.doesNotMatch(s, /disabled=\{[^}]*duplicate\.checking/, file + ' dims only for a slow check');
+    assert.equal(s.match(/disabled=\{[^}]*duplicate\.slow/g)?.length, 2);
+    assert.ok(!/label="Cancel"[^>]*duplicate\.(checking|slow)/.test(s), file + ' can always be canceled');
     assert.match(s, /<LookupRecovery recovery=\{duplicate\.recovery\}[^>]*onCancel=/, file + ' offers Cancel when the check fails');
     assert.ok(!s.includes('if (ok) void start(false, queuedAdd)'));
     assert.match(s, /await startDownload\((?:urlRef\.current|t\.url), \{[^;]*duplicateAction: 'check'/);
     assert.ok(!s.includes('maglevEngine.addDownload('));
     assert.ok(s.includes('<ExistingAfterError'));
+  }
+  const pair = read('components/add/DuplicateChoices.tsx');
+  assert.equal(pair.match(/held=\{checking(?: && c !== 'cancel')?\}/g)?.length, 4, 'every kept answer is held during a check');
+  for (const file of ['components/ui/Button.tsx', 'components/ui/MorphButton.tsx']) {
+    const s = read(file);
+    assert.match(s, /const inactive = disabled \|\| held \|\| (loading|morphed);/, file);
+    assert.match(s, /onPress=\{inactive \? undefined : onPress\}\s*disabled=\{inactive\}/, file + ' cannot be pressed while held');
+    assert.match(s, /[\[ ]disabled && (!morphed && )?styles\.disabled/, file + ' looks the same while held');
   }
   const addLink = read('app/add-download.tsx');
   const ready = addLink.slice(addLink.indexOf('// ---------- Ready ----------'));

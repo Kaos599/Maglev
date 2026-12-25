@@ -18,6 +18,8 @@ export interface ButtonProps {
   icon?: PixelIconName;
   loading?: boolean;
   disabled?: boolean;
+  /** Can't be pressed for a moment, and looks as it did: for a wait too short to be worth showing. */
+  held?: boolean;
   fullWidth?: boolean;
   /** Icon above a smaller label, for two or three equal buttons in one row where a side-by-side label would wrap. */
   stacked?: boolean;
@@ -73,6 +75,7 @@ export function Button({
   icon,
   loading = false,
   disabled = false,
+  held = false,
   fullWidth = false,
   stacked = false,
   compact = false,
@@ -85,7 +88,7 @@ export function Button({
   const { colors } = useTheme();
   const { fontScale } = useWindowDimensions();
   const styles = useMemo(() => makeStyles(colors), [colors]);
-  const inactive = disabled || loading;
+  const inactive = disabled || held || loading;
   useDebugButton(label, inactive ? undefined : onPress);
 
   const fg =
