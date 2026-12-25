@@ -31,6 +31,11 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
   check('hostsToWipe keeps the www host itself and its parent', same(ph.hostsToWipe(['https://www.site.com/'], []).sort(), ['site.com', 'www.site.com']));
   check('hostsToWipe never targets a bare public suffix', same(ph.hostsToWipe(['https://www.shop.co.uk/'], []).sort(), ['shop.co.uk', 'www.shop.co.uk']), ph.hostsToWipe(['https://www.shop.co.uk/'], []).join(','));
   check('hostsToWipe skips IPs and single labels', ph.hostsToWipe(['http://192.168.1.2/', 'http://localhost/'], []).length === 0);
+  const toClear = ph.hostsToClear ?? (() => []);
+  check('clearing one site covers its own host, also one without a name', same(toClear('http://10.0.2.2:8799/a', []), ['10.0.2.2']) && same(toClear('http://nas/', []), ['nas']) &&
+    same([...toClear('https://www.site.com/x', [])].sort(), ['site.com', 'www.site.com']), JSON.stringify(toClear('http://10.0.2.2:8799/a', [])));
+  check('clearing one site leaves a host of Search alone, also one without a name', toClear('http://192.168.1.2/', ['http://192.168.1.2:9117/api']).length === 0 && toClear('https://nyaa.si/', ['nyaa.si']).length === 0 &&
+    toClear('about:blank', []).length === 0);
   const kept = ph.hostsToWipe(['https://nyaa.si/', 'https://www.nyaa.si/x', 'https://cdn.nyaa.si/', 'https://www.other.org/'], ['nyaa.si']);
   check('search hosts and their subdomains are never wiped', same(kept.sort(), ['other.org', 'www.other.org']), kept.join(','));
   check('a parent of a search host is not wiped either', same(ph.hostsToWipe(['https://x.example.com/'], ['mirror.example.com']), ['x.example.com']));
@@ -437,6 +442,9 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
       calls.length = 0;
       await clear('http://192.168.1.1/admin', 'private-1-x-2', answers({ removed: 1 }));
       check('an address without a name is cleared in a private session too', same(calls, [[['https://192.168.1.1/'], 'private-1-x-2']]), JSON.stringify(calls));
+      calls.length = 0;
+      await clear('http://192.168.1.1/admin', 'marker-4', answers({ removed: 1 }));
+      check('an address without a name is cleared without profiles too', same(calls, [[['https://192.168.1.1/'], 'marker-4']]), JSON.stringify(calls));
       check('a private session that closed meanwhile is said to be over', (await clear(page, 'private-1-x-2', answers({ removed: 0, closed: true }))) === 'closed');
       check('a jar that can\'t be reached is never called cleared', (await clear(page, 'private-1-x-2', answers({ removed: 0, unreadable: true }))) === 'failed' &&
         (await clear(page, 'private-1-x-2', { ...answers(null), clearCookies: async () => { throw new Error('x'); } })) === 'failed');

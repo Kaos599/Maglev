@@ -97,7 +97,7 @@ import { playingIds } from '../components/browser/nowPlaying';
 import { getBrowserPrefs, updateBrowserPrefs, useBrowserPrefs } from '../utils/prefs/browser';
 import { tabStore } from '../utils/browser/tabStore';
 import { beforeSiteChoice, endPrivateSiteChoices, keepHosts, privateSession } from '../utils/browser/privateSession';
-import { clearPrivateSite, hostsToWipe } from '../utils/browser/privateHosts';
+import { clearPrivateSite, hostsToClear } from '../utils/browser/privateHosts';
 import { buildMediaMenu, hasMenu, parseMediaHit, type MediaHit } from '../utils/browser/mediaHit';
 import { flushTabs, recordVisit } from '../utils/history';
 import { isEmbeddedVideoPage, isReadableSiteUrl, isVideoPageUrl, videoSiteName } from '../utils/videoSites';
@@ -1491,7 +1491,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
         return;
       }
     } else {
-      const targets = hostsToWipe([url], keepHosts()).map((h) => `https://${h}/`);
+      const targets = hostsToClear(url, keepHosts()).map((h) => `https://${h}/`);
       try {
         if (targets.length > 0) await clearCookies(targets);
       } catch {
