@@ -133,6 +133,8 @@ export default function DownloadScreen() {
   const [subtitleStart, setSubtitleStart] = useState<SheetStart>('results');
   const [link, setLink] = useState('');
   const [linkError, setLinkError] = useState<string | null>(null);
+  // The last link was given while the download didn't wait for its sign-in yet, so that link may be what led there.
+  const ledToSignIn = useRef(false);
   const [busy, setBusy] = useState(false);
   // Change link on a paused download (`specs/link-downloads`). All of it is memory only: leaving the page or Android
   // closing Maglev leaves the download as the engine has it, paused with its progress.
@@ -233,6 +235,17 @@ export default function DownloadScreen() {
     else router.replace('/');
   }, [router]);
 
+  // The site answered the link with its sign-in, and a saved name is on the page for it: that link did help. "Couldn't use
+  // that link" would say the opposite, and the sheet it was pasted in would hide the name. The link can hold a secret, so it
+  // doesn't stay in the field either.
+  useEffect(() => {
+    if (!d || !waitsForSignIn(d) || !nameOffered || !linkError || !ledToSignIn.current) return;
+    ledToSignIn.current = false;
+    setLink('');
+    setLinkError(null);
+    setLinkOpen(false);
+  }, [d, nameOffered, linkError]);
+
   // Typing a new link closes an open choice, which belonged to the old one.
   const onLinkText = useCallback((t: string) => {
     setLink(t);
@@ -257,6 +270,7 @@ export default function DownloadScreen() {
   const applyLink = useCallback(
     async (raw: string) => {
       if (!d || busyRef.current || choice) return;
+      ledToSignIn.current = !waitsForSignIn(d);
       const text = normalizeIncoming(raw);
       if (!isDownloadLink(text)) {
         setLinkError(RELINK.notALink);

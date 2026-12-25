@@ -320,18 +320,19 @@ function check(name, fn) {
     copy: await import('../constants/copy.ts'), downloadCopy: await import('../utils/downloadCopy.ts'),
     sessionHandOff: await import('../utils/browser/sessionHandOff.ts'), reasons: await import('../utils/blocks/reasons.ts'),
   };
-  const downloadPage = (more = {}, api = {}) => {
+  const downloadPage = (more = {}, api = {}, does = {}) => {
     const d = { id: 'd1', urlDisplay: 'https://nas.example/a.bin', name: 'a.bin', state: 'needs_link', pausedBy: null, size: 100, downloaded: 10, downBps: 0, eta: -1,
       segmentsActive: 0, resumable: true, folder: '/d', addedAt: 1, sessionWait: null, error: { code: 'AUTH_REQUIRED', message: 'raw', httpStatus: 401 }, ...more };
     const style = new Proxy({}, { get: (_, k) => (k === Symbol.toPrimitive ? () => 0 : style) });
-    const engine = { downloads: [d], debridJobs: [] }, actions = {}, settings = { appearance: {}, notifications: {} };
+    const engine = { downloads: [d], debridJobs: [] }, actions = { ...does }, settings = { appearance: {}, notifications: {} };
     const none = () => null;
     const spoken = [], app = phone('active'), time = { now: 0 };
     let blur;
     const given = {
       'react-native': { StyleSheet: { create: (x) => x }, Text: 'Text', View: 'View', AppState: app, useWindowDimensions: () => ({ fontScale: 1 }), AccessibilityInfo: { announceForAccessibility: (t) => spoken.push(t) } },
       front: { backInFront: (from) => backInFront(from, () => time.now) },
-      'expo-router': { useLocalSearchParams: () => ({ id: 'd1' }), useRouter: () => actions, useFocusEffect: (fn) => { blur ??= fn(); } }, 'expo-clipboard': {}, bridge: { passwordsApi: api }, errors: { signInLine },
+      'expo-router': { useLocalSearchParams: () => ({ id: 'd1' }), useRouter: () => actions, useFocusEffect: (fn) => { blur ??= fn(); } }, 'expo-clipboard': { getStringAsync: async () => '' }, bridge: { passwordsApi: api }, errors: { signInLine },
+      'maglev-engine': { isDownloadLink: (t) => /^https?:/.test(t), normalizeIncoming: (t) => t.trim() }, videoSiteRefresh: { pastedLinkUse: () => 'file', pasteNeedsRead: () => false },
       ThemeContext: { useTheme: () => ({ colors: style }) }, theme: { spacing: style, type: style }, format: { formatSpeed: String },
       EngineContext: { useEngineActions: () => actions, useEngineTelemetry: () => engine }, SettingsContext: { useSettings: () => ({ settings }) },
       sortDestination: { friendlySavePath: String, rootFolderLeaf: String }, SettingsParts: { friendlyPath: String, formatLimit: String },
@@ -345,7 +346,7 @@ function check(name, fn) {
       ...p.all('Text').flatMap((n) => n.props.children), ...p.all('ProgressBadge').map((n) => n.props.label),
       ...['ProgressCard', 'LongName'].flatMap((x) => p.all(x).map((n) => n.props.accessibilityLabel)),
     ].filter((t) => typeof t === 'string');
-    return { ...p, lines, spoken, app, time, leave: () => blur() };
+    return { ...p, lines, spoken, app, time, leave: () => blur(), becomes: (now) => { engine.downloads = [{ ...d, ...now }]; } };
   };
   await later('while a saved name is on the page of a download, no line on it asks for a new link', async () => {
     const p = downloadPage();
@@ -357,6 +358,34 @@ function check(name, fn) {
     assert(p.lines().includes('Why it stopped') && p.all('LinkFields').length === 1, 'the title and the field stay');
     p.one('SavedSignIn').onNames(false);
     assert(asks().length > 0, 'the last name is gone');
+  });
+
+  await later('the same link that brings a saved name back leaves no error and no link behind, on the page and in Change link', async () => {
+    const lost = { code: 'AUTH_REQUIRED', message: 'raw', httpStatus: null }, asked = { sessionWait: null, error: { ...lost, httpStatus: 401 } };
+    const link = 'https://nas.example/a.bin?token=SECRET';
+    const paste = async (p, box) => { p.one(box).onChangeText(link); p.one(box).onUse(); await settle(); };
+    const refused = { ok: false, code: 'AUTH_REQUIRED' };
+    const p = downloadPage({ error: lost }, {}, { newLink: async () => { p.becomes(asked); return refused; } });
+    await paste(p, 'LinkFields');
+    assert.deepEqual([p.one('LinkFields').error, p.one('LinkFields').value], [real.copy.RELINK.failed, link], 'with no saved name the link did not help');
+    p.one('SavedSignIn').onNames(true);
+    assert.deepEqual([p.one('LinkFields').error, p.one('LinkFields').value], [null, '']);
+    // Another link, now that the name is there, is a link that didn't work. So is an empty clipboard no link.
+    await paste(p, 'LinkFields');
+    assert.deepEqual([p.one('LinkFields').error, p.one('LinkFields').value], [real.copy.RELINK.failed, link]);
+    p.one('LinkFields').onPaste();
+    await settle();
+    assert.equal(p.one('LinkFields').error, real.copy.RELINK.clipboardEmpty);
+
+    // Where the site's page is a way on too, the link is pasted in a sheet, which would hide the name.
+    const s = downloadPage({ error: lost, sessionWait: 'open', pageUrl: 'https://nas.example/' }, {}, { newLink: async () => { s.becomes(asked); return refused; } });
+    s.one('Button', { testID: 'download-paste-link' }).onPress();
+    await settle();
+    assert.equal(s.one('ChangeLinkSheet').visible, true);
+    await paste(s, 'ChangeLinkSheet');
+    assert.equal(s.one('ChangeLinkSheet').error, real.copy.RELINK.failed);
+    s.one('SavedSignIn').onNames(true);
+    assert.deepEqual([s.one('ChangeLinkSheet').visible, s.one('ChangeLinkSheet').error, s.one('ChangeLinkSheet').value], [false, null, '']);
   });
 
   // The page says it and not the names, because a check takes those off the page before or just after the answer.
