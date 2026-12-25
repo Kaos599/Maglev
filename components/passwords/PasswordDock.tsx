@@ -94,7 +94,7 @@ export function PasswordDock({ fill, charge, onLeft, focused, visible }: {
           <Button label={c.charge.change} variant="ghost" onPress={() => router.push('/settings/passwords' as never)} />
         </View>
       ) : null}
-      {shown ? <FillRow fill={shown} onHold={onHold} /> : asks ? <SaveBar key={asks.offerId} offer={asks} onEnd={() => setOffer(null)} onTyping={setTyping} /> : null}
+      {shown ? <FillRow fill={shown} onHold={onHold} /> : asks ? <SaveBar key={asks.offerId} offer={asks} onEnd={() => setOffer((o) => (o?.offerId === asks.offerId ? null : o))} onTyping={setTyping} /> : null}
     </View>
   );
 }

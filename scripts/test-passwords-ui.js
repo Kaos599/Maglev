@@ -177,6 +177,20 @@ function check(name, fn) {
     await settle();
     assert.equal(sent.length, 2);
   });
+  await later('answering one save question leaves the next one, which came before the answer was back, on screen', async () => {
+    const ask = (id) => ({ offerId: id, origin: 'https://a.example', username: id, kind: 'save', accounts: [] });
+    const p = open('components/passwords/PasswordDock.tsx', { passwordOffer: async () => ({ ok: true, offer: ask('o1') }) },
+      { name: 'PasswordDock', props: { fill: undefined, charge: undefined, onLeft() {}, focused: true, visible: true },
+        modules: { useKeyboardInset: { useKeyboardInset: () => ({ ref: null, inset: 0 }) }, FillRow: names, SaveBar: names, usePasswords: { usePasswordsStatus: () => ({ data: null }), useChargeLine: () => null, moveOldSignIns: async () => {} } } });
+    await settle();
+    const first = p.one('SaveBar');
+    p.say('passwords', { offer: ask('o2') });
+    first.onEnd();
+    assert.equal(p.one('SaveBar').offer.offerId, 'o2');
+    p.one('SaveBar').onEnd();
+    assert.throws(() => p.one('SaveBar'), /no SaveBar/);
+    p.close();
+  });
   await later('the small sign-in box drops a typed password when Maglev is left, but not for the phone\'s own unlock screen', async () => {
     let reply;
     const browser = { current: { answerHttpAuth: () => new Promise((done) => { reply = done; }) } };
@@ -741,6 +755,10 @@ function check(name, fn) {
     // Neither the link nor another try is the way on then.
     assert.equal(signInLine({ ok: false, code: 'PERMISSION', message: 'raw engine text' }, true), "Maglev can't write to that folder.");
     assert(/signInLine\(await passwordsApi\.passwordSignInDownload\(id, entryId\), d\?\.linkUnproven === true\)/.test(read('app/download/[id].tsx')));
+  });
+  check('a link added with a saved password makes way like every other add, so a link shared meanwhile is not covered', () => {
+    const add = read('app/add-download.tsx');
+    assert(/passwordSignInDownload\([\s\S]{0,160}if \(!own\(\)\) return;\s+leave\(\(\) => router\.replace\(\{ pathname: '\/download\/\[id\]'/.test(add));
   });
   check('a link that was taken while the site still asks is never silent', () => {
     assert(/if \(linkOpen \|\| ownPage \|\| waitsForSignIn\(d\)\) showNotice\(/.test(read('app/download/[id].tsx')), 'the form on the page empties, so a line has to say why');
