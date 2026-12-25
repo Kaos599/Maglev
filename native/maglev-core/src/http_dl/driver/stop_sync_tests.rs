@@ -115,6 +115,33 @@ fn a_resumed_transfer_goes_on_from_where_the_pause_stopped() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+// An aborted transfer stops only at its next await. It may open its part when the resumed one has been started already
+// and waits for it. A pause before the resumed one has opened the part itself must still find that nothing is open, or it
+// would save the old position over a part that is being made anew.
+#[test]
+fn an_older_run_that_opens_its_part_late_does_not_speak_for_the_resumed_one() {
+    let (_rt, dir, d) = stopped_download("stop_late_open", false);
+    let turn = d.update("dl_a", |_, live| live.turn.clone()).unwrap();
+    let older = turn.try_lock_owned().unwrap();
+    let (began, end) = slow_card(&d);
+    d.pause("dl_a").unwrap();
+    began.recv_timeout(LONG).expect("the pause never synced the part file");
+    d.dispatch("dl_a", Event::UserResume);
+    d.dispatch("dl_a", Event::SlotFree { gov_allows: true });
+    d.update("dl_a", |_, live| live.opening = false);
+    // The resumed run saves the open stop as its first step.
+    let (tx, first_step) = channel();
+    let d2 = d.clone();
+    *d.stop_sync_test.lock() = Some(Box::new(move || {
+        let _ = tx.send(d2.update("dl_a", |_, live| live.opening));
+    }));
+    drop(older);
+    assert_eq!(first_step.recv_timeout(LONG).expect("the resumed run never started"), Some(true));
+    d.dispatch("dl_a", Event::Remove { delete_files: true });
+    end.send(()).unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 // A pause and a resume while the finishing transfer waits for its last sync: the pause's record is staged and not in
 // place yet when the file is finished, and it must not turn up next to it afterwards.
 #[test]

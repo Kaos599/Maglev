@@ -426,8 +426,14 @@ impl Downloads {
         let (me, id, turn) = (self.clone(), id.to_string(), live.turn.clone());
         let jh = self.handle.spawn(async move {
             let held = turn.lock().await;
-            // The transfer reads its offset from the sidecar, so a stop that isn't in it yet goes there first.
-            if me.update(&id, |_, live| live.stopped.is_some()) == Some(true) {
+            // The transfer reads its offset from the sidecar, so a stop that isn't in it yet goes there first. The run
+            // before this one may have opened its part after `opening` was set above, and said so. It has ended now, and
+            // this one has opened nothing yet.
+            let stop_open = me.update(&id, |_, live| {
+                live.opening = !probe;
+                live.stopped.is_some()
+            });
+            if stop_open == Some(true) {
                 let (d, of) = (me.clone(), id.clone());
                 let _ = tokio::task::spawn_blocking(move || d.save_stop(&of)).await;
             }
