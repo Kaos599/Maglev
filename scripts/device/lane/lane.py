@@ -122,24 +122,14 @@ class Served:
                 lost += min(end - min(after, key=lambda q: q['t'])['start'], 512 * KB)
         return lost, cuts
 
-    def lost_to_takeovers(self, t0):
-        """Bytes sent twice because a free connection took the tail of a slow one: the server had already written part of that
-        tail for the slow connection. Counted only for a request that has the shape of the app's own rule: it asks from inside
-        a range that has been running for three seconds up to the end that range still has, and the first connection is not
-        closed yet. 4 MB a tail at most. A position lost before t0 never looks like this, because nothing asked since t0 covers
-        it. Gives the bytes and the tails."""
-        seen = sorted((r for r in list(self.requests) if r['t'] >= t0 and not r['head'] and not r['probe']), key=lambda r: r['t'])
-        lost, tails, ends = 0, 0, {}
-        for i, q in enumerate(seen):
-            ends[i] = q['last']
-            for j in range(i - 1, -1, -1):
-                r = seen[j]
-                if r['start'] < q['start'] and q['last'] == ends[j] and q['t'] - r['t'] >= 3 and r.get('closed', r.get('cut_at', q['t'])) >= q['t']:
-                    ends[j] = q['start'] - 1
-                    lost += min(max(r['start'] + r['sent'] - q['start'], 0), q['last'] + 1 - q['start'], 4 * MB)
-                    tails += 1
-                    break
-        return lost, tails
+    def reached_since(self, t0):
+        """How many different bytes of the file were sent since t0. A byte that two connections of one run both carried, because
+        one was cut or a free one took over a tail, counts once: it says nothing about the position the app went on from."""
+        total = at = 0
+        for first, end in sorted((r['start'], r['start'] + r['sent']) for r in list(self.requests) if r['t'] >= t0 and not r['head']):
+            total += max(end - max(first, at), 0)
+            at = max(at, end)
+        return total
 
     def content(self, seed, offset, length):
         return self.data[offset:offset + length] if self.data is not None else file_bytes(seed, offset, length)
@@ -225,7 +215,7 @@ class Server:
                 h.send_header('Content-Length', '0')
                 h.end_headers()
                 return
-        record = {'t': time.time(), 'path': path, 'head': head, 'range': asked, 'status': status, 'start': start, 'last': end, 'sent': 0, 'end': 'ok'}
+        record = {'t': time.time(), 'path': path, 'head': head, 'range': asked, 'status': status, 'start': start, 'sent': 0, 'end': 'ok'}
         probe = record['probe'] = end - start < KB
         with f.lock:
             first = start not in f.seen
@@ -269,7 +259,7 @@ class Server:
                 pos += n
                 record['sent'] += n
         except OSError:
-            record['end'], record['closed'] = 'client closed', time.time()
+            record['end'] = 'client closed'
             h.close_connection = True
         finally:
             self.note(record)
@@ -988,11 +978,10 @@ def one_pause_kill_resume(run, kind, how):
     p.shot('finished ' + kind)
     run.check_file(f)
     if f.ranges:
-        again = f.sent_since(resumed) - (f.size - held)
-        lost, cuts = f.lost_to_cuts(resumed)
-        taken, tails = f.lost_to_takeovers(resumed)
-        run.check(again - lost - taken <= 4 * MB, '%s: went on from the saved position' % kind,
-                  '%d bytes sent twice, %d of them on their way at %d cuts and %d at %d tails a free connection took' % (max(again, 0), lost, cuts, taken, tails))
+        reached = f.reached_since(resumed)
+        run.check(reached - (f.size - held) <= MB, '%s: went on from the saved position' % kind, '%d bytes asked for again of the %d kept' % (max(reached - (f.size - held), 0), held))
+        twice, (lost, cuts) = f.sent_since(resumed) - reached, f.lost_to_cuts(resumed)
+        run.check(twice - lost <= f.size // 4, '%s: its connections fetched little twice' % kind, '%d bytes sent twice, %d of them on their way at %d cuts' % (twice, lost, cuts))
 
 
 def pause_after_start_over(run, f, download_id, started, seconds):
@@ -1186,11 +1175,10 @@ def reboot_in_the_middle(run):
         p.tap('Resume ' + f.name)
     p.wait_row(lambda d: d['state'] == 'finished', 150, 'finished ' + f.name, name=f.name)
     run.check_file(f)
-    lost, tails = f.lost_to_takeovers(down)
-    if tails:
-        run.note('a free connection took the tail of a slow one %d times, %d bytes were already on their way' % (tails, lost))
-    again = f.sent_since(down) - (f.size - before) - lost
-    run.check(again <= 4 * MB, 'went on from the saved position', '%d bytes sent twice' % max(again, 0))
+    reached = f.reached_since(down)
+    again, twice = reached - (f.size - before), f.sent_since(down) - reached
+    run.check(again <= 4 * MB, 'went on from the saved position', '%d bytes asked for again of the %d sent before' % (max(again, 0), before))
+    run.check(twice <= f.size // 4, 'its connections fetched little twice', '%d bytes sent twice after the restart' % twice)
 
 
 def open_folder(run):
