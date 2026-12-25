@@ -764,16 +764,25 @@ class Phone:
         self.wait(lambda: self.pid() != pid, 10, 'end of process ' + pid, every=0.3)
         self.step('killed process ' + pid)
 
-    def action(self, name, args=None, must=True, seconds=110):
+    def action_line(self, name, args=None):
+        """The id of a new action, and the command that asks Maglev for it."""
         self.ids += 1
         action_id = 'lane%d-%d' % (os.getpid(), self.ids)
-        self.sh('am broadcast -a %s.DEBUG_ACTION -n %s/com.maglev.engine.debug.DebugActionReceiver --es action %s --es args %s --es id %s'
-                % (PKG, PKG, name, shlex.quote(json.dumps(args or {})), action_id))
+        return action_id, ('am broadcast -a %s.DEBUG_ACTION -n %s/com.maglev.engine.debug.DebugActionReceiver --es action %s --es args %s --es id %s'
+                           % (PKG, PKG, name, shlex.quote(json.dumps(args or {})), action_id))
+
+    def answer(self, action_id):
+        """What Maglev has said to an action so far: its status is running, then done. Empty before that."""
+        return read_json(self.sh('cat %s/action-%s.json 2>/dev/null' % (DEBUG_DIR, action_id))) or {}
+
+    def action(self, name, args=None, must=True, seconds=110):
+        action_id, line = self.action_line(name, args)
+        self.sh(line)
         said = {}
 
         def done():
             nonlocal said
-            said = read_json(self.sh('cat %s/action-%s.json 2>/dev/null' % (DEBUG_DIR, action_id))) or {}
+            said = self.answer(action_id)
             return said.get('status') == 'done'
         try:
             self.wait(done, seconds, 'answer to the action ' + name, every=0.3)
@@ -8134,22 +8143,36 @@ def failed_add_then_a_link(run, kind):
     p = run.phone
     said = re.compile("^Couldn't start this download\\.")
     away = SAVE_DIR + '-lane-away'
-    heard = False
-    # The tap and Home have to meet: a start that fails before Maglev is left is read there, and a tap after it is none. The
-    # notice stays for four seconds, and a slow emulator can take longer to read its screen. So several tries.
-    for turn, gap in enumerate((0.15, 0, 0.3, 0.05, 0.5, 0.2), 1):
+    heard, behind = False, []
+    # Maglev only owes the notice when the start failed after it was left, and on a fast phone it fails within 50 ms of a tap.
+    # So Start is pressed by Maglev itself once Home is in front (None). An older Android takes no press then: there a tap and
+    # Home come together, and it is luck which is first. The notice stays for four seconds, and a slow emulator can take
+    # longer to read its screen. So several tries of both.
+    for turn, gap in enumerate((None, 0, None, 0, None, 0.05), 1):
         name = 'fail-%s-%d' % (kind, turn)
         clean_start(p)
         p.action('set_setting', {'key': 'storage.sortByType.enabled', 'value': True})
         p.sh('mkdir -p ' + SAVE_DIR)
         first, start = open_first(run, name)
         then, link, shows, route = next_link(run, name, kind)
+        press = None
         try:
-            p.sh('mv %s %s && echo lane > %s; (input tap %d %d &); sleep %s; input keyevent KEYCODE_HOME' % ((SAVE_DIR, away, SAVE_DIR) + start.middle + (gap,)))
+            if gap is None:
+                press, line = p.action_line('press', {'button': 'Start'})
+                # In one command: Android calls Maglev gone a moment after Home, and then it takes no press.
+                leave = 'input keyevent KEYCODE_HOME; sleep 0.2; ' + line
+            else:
+                leave = '(input tap %d %d &); sleep %s; input keyevent KEYCODE_HOME' % (*start.middle, gap)
+            p.sh('mv %s %s && echo lane > %s; %s' % (SAVE_DIR, away, SAVE_DIR, leave))
             p.wait(lambda: p.front() != PKG, 20, 'home screen')
+            # A refusal comes after 2.5 s. A press that was taken says so at once, and is done when Maglev is back in front.
+            refused = press and p.wait(lambda: p.answer(press), 10, 'answer to the press behind the home screen', every=0.3).get('ok') is False
             time.sleep(2)
         finally:
             p.sh('[ -d {1} ] && rm {0} && mv {1} {0}'.format(SAVE_DIR, away))
+        if refused:
+            p.step('try %d: Maglev took no press behind the home screen: %s' % (turn, p.answer(press).get('error')))
+            continue
         if p.front() == PKG:
             raise Failed('Maglev came to the front before the next link')
         p.share(link)
@@ -8167,10 +8190,13 @@ def failed_add_then_a_link(run, kind):
         picture(run, 'ae-' + name, 'a %s shared after a start that failed in the back' % kind, settle=0)
         if rows_like(p, first.name):
             raise Failed('the start did not fail: %s' % rows_like(p, first.name))
+        if press and p.answer(press).get('ok'):
+            behind.append(turn)
         if heard:
             break
         p.step('no notice was read in try %d: %s' % (turn, labels(nodes)[:12]))
-    run.check(heard, 'after a failed start in the back, a %s that comes next does not hide the failure' % kind, 'last read: %s' % labels(nodes)[:12])
+    run.check(heard, 'after a failed start in the back, a %s that comes next does not hide the failure' % kind,
+              'tries in which the start is known to have failed in the back: %s; last read: %s' % (behind or 'none', labels(nodes)[:12]))
     time.sleep(6)
     run.check(route_of(p) == route and p.offered(shows, 30), 'the new link is on screen', route_of(p))
     run.check(not p.find(said), 'and its screen keeps no word of the failure', labels(p.nodes() or [])[:12])
