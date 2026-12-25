@@ -157,6 +157,7 @@ impl DebridError {
     pub fn refuses_add(&self) -> bool {
         match self.code {
             DebridCode::Limit
+            | DebridCode::Quota
             | DebridCode::Plan
             | DebridCode::PlanNoApps
             | DebridCode::TooLarge

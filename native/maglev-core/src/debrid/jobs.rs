@@ -6978,6 +6978,33 @@ mod tests {
         assert_eq!(r.net.count("realdebrid.add_magnet"), 4);
     }
 
+    // Neither answer carries what a refusal usually does: Offcloud sends words with a 200, Real-Debrid a 503.
+    #[tokio::test]
+    async fn a_create_refused_for_a_used_allowance_stops_at_once() {
+        for (svc, create, lookup) in [
+            (Service::Offcloud, "offcloud.cloud", "offcloud.history"),
+            (Service::RealDebrid, "realdebrid.add_magnet", "realdebrid.torrents"),
+        ] {
+            let r = rig("used-allowance");
+            r.jobs.set_token(svc, KEY);
+            let id = r.jobs.add(MAGNET, svc, AddOptions { approved: true, ..AddOptions::default() }, 100).unwrap();
+            for _ in 0..12 {
+                r.net.on(lookup, "[]");
+                match svc {
+                    Service::Offcloud => r.net.on(create, r#"{"error":"You have exceeded your daily quota"}"#),
+                    _ => rd_reply(&r, create, 503, r#"{"error":"traffic_exhausted","error_code":23}"#),
+                }
+            }
+            ticks(&r, 8).await;
+            let j = only_job(&r);
+            assert_eq!((j.phase, j.sent), (Phase::Limit, false), "{:?}", r.net.log.lock());
+            assert_eq!(j.error.unwrap().code, "DEBRID_QUOTA");
+            assert_eq!(r.net.count(create), 1, "{svc:?}");
+            r.jobs.retry(&id).unwrap();
+            assert_eq!(only_job(&r).phase, Phase::Adding);
+        }
+    }
+
     #[tokio::test]
     async fn try_again_after_an_unknown_answer_looks_the_copy_up_first() {
         let failed = |svc: Service, code: &str| {

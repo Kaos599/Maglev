@@ -9,9 +9,9 @@ EXTENDS Naturals
 \* the list does not show the torrent yet: the job then waits for it.
 CONSTANT Design
 VARIABLES
-  step,     \* "adding", "looking", "done" (the job has its copy) or "failed"
+  step,     \* "adding", "looking", "done" (the job has its copy), "failed" or "limit"
   counted,  \* disk: unknown answers since the job last had a copy
-  noes,     \* ghost: creates in a row that were turned down
+  noes,     \* ghost: creates in a row that were turned down in any way
   there,     \* ghost: the last create's answer said the service has the torrent
   unsure,   \* ghost: a copy may be on the service, and no lookup has answered since
   blind     \* ghost: a create went out while that was so
@@ -32,6 +32,9 @@ Create ==
      \* The service has the torrent already, or has it in its queue.
      \/ /\ step' = "looking" /\ noes' = 0 /\ there' = TRUE /\ unsure' = TRUE
         /\ counted' = IF Design = "countsQueued" THEN counted + 1 ELSE 0
+     \* A definite no: the account is full, or its allowance is used. Nothing was added.
+     \/ /\ step' = IF Design = "resendsQuota" THEN "looking" ELSE "limit"
+        /\ noes' = noes + 1 /\ there' = FALSE /\ unsure' = FALSE /\ UNCHANGED counted
 
 \* The copy can be there after all. Otherwise the job goes on or ends.
 Look ==
@@ -43,9 +46,9 @@ Look ==
 
 \* You tap Try again. A failed job can have a copy it never heard of, so it looks first.
 TryAgain ==
-  /\ step = "failed"
-  /\ step' = IF Design = "sendsAgain" THEN "adding" ELSE "looking"
-  /\ unsure' = TRUE
+  /\ step \in {"failed", "limit"}
+  /\ step' = IF step = "limit" \/ Design = "sendsAgain" THEN "adding" ELSE "looking"
+  /\ unsure' = (step = "failed")
   /\ counted' = 0 /\ noes' = 0 /\ there' = FALSE /\ UNCHANGED blind
 
 \* Android closes Maglev and it starts again. Only the disk is left.
@@ -54,7 +57,7 @@ Restart ==
   /\ counted' = IF Design = "memory" THEN 0 ELSE counted
   /\ UNCHANGED <<step, noes, there, unsure, blind>>
 
-Stopped == step \in {"done", "failed"}
+Stopped == step \in {"done", "failed", "limit"}
 Next == Create \/ Look \/ Restart \/ TryAgain \/ (Stopped /\ UNCHANGED vars)
 Spec == Init /\ [][Next]_vars /\ WF_vars(Create) /\ WF_vars(Look)
 FewCreates == noes <= Tries
