@@ -7,6 +7,7 @@ import { useUpdatePrefs } from '../../utils/prefs/update';
 import { buildVideoSiteInfo, engineHeaders, partsOption, photoPage, postLink, videoSiteName } from '../../utils/videoSites';
 import { isVideoSiteUrl } from '../../utils/videoSites';
 import { loadPlaybackSupport } from '../../utils/playbackSupport';
+import { privateReadMode } from '../../utils/signIn';
 import {
   forgetLeftWaits,
   hasPhotoOrigin,
@@ -91,6 +92,8 @@ async function readAgain(d: DownloadSnapshot, refreshDownloadUrl: RefreshUrl, up
   // the download's first read followed, so a refresh never reaches further than the add did. Sites off the video-host
   // list can be on the sign-in list too (the any-site path asks for an account), so they get the same default.
   const listed = isVideoSiteUrl(pageUrl);
+  // A download from a private tab (Stats keeps no site for it) was read without your account, so its fresh links are too.
+  const signIn = privateReadMode(null, d.stats?.noSite === true);
   try {
     if (updateFirst) await maglevEngine.videoSitesUpdate();
     // Fresh: the download is here because its links expired, so a cached read would hand back the same dead links.
@@ -98,7 +101,7 @@ async function readAgain(d: DownloadSnapshot, refreshDownloadUrl: RefreshUrl, up
     // post with videos refuses for a photo.
     const photoDownload = !hasVideoOrigin(d.origin) && (hasPhotoOrigin(d.origin) || isPhotoName(d.name)) && !d.stream;
     const readUrl = photoDownload ? postLink(pageUrl) : pageUrl;
-    const res = await maglevEngine.videoSitesResolve(readUrl, undefined, true);
+    const res = await maglevEngine.videoSitesResolve(readUrl, undefined, true, signIn);
     if (!res.ok) return READ_FAILED;
     const raw = JSON.parse(res.json);
     // A page off the list that now holds a playlist has no one video to pick, so it takes a pasted link.

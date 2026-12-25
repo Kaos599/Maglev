@@ -228,6 +228,111 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
     check('the restore runs wherever the private wipe runs', (browserTsx.match(/endPrivateSiteChoices\(\)/g) || []).length === 2 && /endPrivateSiteChoices\(\)/.test(fs.readFileSync(path.join(root, 'app/_layout.tsx'), 'utf8')));
   }
 
+  // A download from a private tab never carries the normal session: no request of it reads the Default jar, the only jar
+  // the app can read, and no request of it lets Android add that jar's cookies by itself.
+  {
+    const { buildDownloadHeaders } = await import('../components/browser/downloadHeaders.ts');
+    const { probeStreamWithAgents } = await import('../components/browser/streamProbe.ts');
+    // Its imports carry no file ending, so node can't load it as it is; the two helpers it uses play no part here.
+    const ts = require('typescript');
+    const loaded = { exports: {} };
+    require('node:vm').runInNewContext(
+      ts.transpileModule(read('components/browser/startFound.ts'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText,
+      { module: loaded, exports: loaded.exports, require: () => ({ mediaName: (n) => n, pageUrlOption: () => ({}) }) },
+    );
+    const { startFound } = loaded.exports;
+    const { selectStream } = await import('../components/browser/foundFilter.ts');
+    const { createBatchJournal } = await import('../utils/browser/batchJournal.ts');
+    const asked = [];
+    const normalJar = async (u) => { asked.push(u); return 'session=me'; };
+    const file = { url: 'https://cdn.site.test/a.zip', pageUrl: 'https://www.site.test/p', referer: 'https://player.test/e', userAgent: 'UA/1' };
+    for (const [what, opts] of [['file', {}], ['stream', { stream: true }]]) {
+      const h = await buildDownloadHeaders({ ...file, isPrivate: true }, normalJar, opts);
+      check(`a private ${what} asks for no cookie and sends none`, asked.length === 0 && !('Cookie' in h) && !('Cookies' in h), JSON.stringify(h));
+      check(`a private ${what} keeps its Referer and user agent`, h.Referer === file.referer && h['User-Agent'] === 'UA/1');
+      asked.length = 0;
+    }
+    check('a normal tab still sends its session', (await buildDownloadHeaders({ ...file, isPrivate: false }, normalJar)).Cookie === 'session=me');
+    asked.length = 0;
+
+    // The player page read once after every user agent was refused.
+    const reads = [];
+    const flags = [];
+    await probeStreamWithAgents({
+      headersFor: async (t) => { flags.push(t.isPrivate); return {}; },
+      probeStream: async () => ({ ok: false, code: 'LINK_REFUSED', httpStatus: 403 }),
+      resolveFreshStreamLink: async (frame, url, ua, o) => { reads.push(o.cookie); return { ok: true, url: 'https://cdn.site.test/2.m3u8', userAgent: ua }; },
+      cookieFor: normalJar,
+    }, { url: 'https://cdn.site.test/1.m3u8', pageUrl: file.pageUrl, referer: file.referer, isPrivate: true, userAgents: ['UA/1'], settingsUa: 'UA/1' });
+    check('a private stream reads its player page again without a cookie', asked.length === 0 && reads.length === 1 && reads[0] === null, JSON.stringify([asked, reads]));
+    check('every try of a private stream is built as private', flags.length === 2 && flags.every((f) => f === true), JSON.stringify(flags));
+
+    {
+      let seen;
+      await startFound({ headersFor: async (t) => { seen = t.isPrivate; return {}; }, probeUrl: async () => ({ ok: true, name: 'a.zip' }), startDownload: async () => ({ ok: true, id: 'd' }) }, { ...file, isPrivate: true });
+      check('a ticked file tells the header builder it is private', seen === true);
+    }
+    const stream = { id: 's', url: 'https://cdn.site.test/1.m3u8', kind: 'video', stream: 'hls', pageUrl: file.pageUrl };
+    check('a stream picked on a private page stays private after the page is gone',
+      selectStream(stream, 't', { url: file.pageUrl, private: true }).private === true &&
+      selectStream({ ...stream, private: true }, 't', null).private === true &&
+      selectStream(stream, 't', { url: file.pageUrl, private: false }).private === false);
+    {
+      const journal = createBatchJournal({ get: () => null, set: () => {} });
+      check('a batch with a file found in a private tab is private', journal.wasPrivate([{ id: 'a', private: true }]) && !journal.wasPrivate([{ id: 'b' }]));
+    }
+
+    // The size check goes out through the app's own fetch, which adds the Default jar's cookies unless told not to.
+    const { fetchFileInfo } = await import('../utils/foundSize.ts');
+    const realFetch = globalThis.fetch;
+    const inits = [];
+    globalThis.fetch = async (url, init) => { inits.push({ url, ...init }); return { ok: false, status: 404, url, headers: new Headers(), body: null }; };
+    await fetchFileInfo('https://cdn.site.test/a.zip', { 'User-Agent': 'UA/1' });
+    // A Cookie header set by hand must not follow a redirect to another site.
+    globalThis.fetch = async (url, init) => {
+      inits.push({ url, ...init });
+      return url.startsWith('https://cdn.') ? { ok: false, status: 302, url, headers: new Headers({ location: 'https://other.test/f' }), body: null } : { ok: true, status: 200, url, headers: new Headers({ 'content-length': '9' }), body: null };
+    };
+    await fetchFileInfo('https://cdn.site.test/a.zip', { Cookie: 'session=me' });
+    globalThis.fetch = realFetch;
+    check('a size check never lets Android add the normal cookies', inits.length >= 4 && inits.every((i) => i.credentials === 'omit'), JSON.stringify(inits.map((i) => i.credentials)));
+    const hop = inits.find((i) => i.url === 'https://other.test/f');
+    check('a size check keeps its cookie off another site after a redirect', !!hop && !Object.keys(hop.headers).some((k) => k.toLowerCase() === 'cookie'), JSON.stringify(hop?.headers));
+
+    // Wiring that only runs on a phone.
+    check('the view marks what it reports from a private page',
+      /private fun fromPrivate\(\): Boolean = privateMode \|\| privateDocument/.test(kt) &&
+      (kt.match(/"private" to fromPrivate\(\)/g) || []).length === 4);
+    check('the browser hands the mark on to every kind of save',
+      /const openTarget = useCallback\(\s*\(raw: [\s\S]{0,300}isPrivate: raw\.isPrivate === true \|\| tabIsPrivate\(activeIdRef\.current\)/.test(br) &&
+      (br.match(/isPrivate: tabIsPrivate\(id, e\.private\)/g) || []).length === 2 && /isPrivate: item\.private,/.test(br) && /isPrivate: t\.isPrivate/.test(br));
+    check('size checks, the batch sheet, the stream sheet and the connection test pass it on',
+      ['components/browser/useFoundSize.ts', 'components/browser/BatchSheet.tsx', 'components/browser/ConnectionTestPanel.tsx'].every((f) => /isPrivate: item\.private === true/.test(read(f))) &&
+      /isPrivate: item\.private === true/.test(read('components/browser/StreamSheet.tsx')) && /isPrivate: it\.private === true/.test(read('components/browser/StreamSheet.tsx')));
+
+    // A video page read from a private tab: never with the account by itself, only when the person taps to use it.
+    const { privateReadMode } = await import('../utils/signIn.ts');
+    check('a private read leaves your account out unless you ask for it',
+      privateReadMode(undefined, true) === 'off' && privateReadMode('auto', true) === 'off' && privateReadMode('off', true) === 'off' && privateReadMode('on', true) === 'on' &&
+      privateReadMode(undefined, false) === undefined && privateReadMode('auto', false) === 'auto');
+    const add = read('app/add-download.tsx');
+    const options = read('app/download-options.tsx');
+    const choose = read('app/choose-videos.tsx');
+    check('every screen that reads a video page uses that rule', [add, options, choose].every((s) => /privateReadMode\(/.test(s)));
+    check('Add a link asks for no browser session for a private link', /privateOpen \? \{\} : await getLinkHeaders\(input\)/.test(add) && (add.match(/private: privateOpen,/g) || []).length === 2);
+    check('a private playlist is saved without your account unless you asked for it', /const signIn = privateReadMode\(modeRef\.current, privateOpen\);[\s\S]*privateOpen && signIn === 'off' \? \{ signIn \}/.test(choose));
+    check('fresh links for a private download are read without your account', /const signIn = privateReadMode\(null, d\.stats\?\.noSite === true\);[\s\S]*videoSitesResolve\(readUrl, undefined, true, signIn\)/.test(read('components/transfers/useVideoSiteRefresh.ts')));
+
+    const eng = 'modules/maglev-engine/android/src/main/java/com/maglev/engine/';
+    check('a pasted or shared link gets no session while a private tab is open',
+      /fun anyOpen\(\): Boolean = synchronized\(lock\) \{ open > 0 \}/.test(read(eng + 'browser/PrivateProfiles.kt')) &&
+      /privateNow: Boolean = PrivateProfiles\.anyOpen\(\)/.test(read(eng + 'share/LinkSignIn.kt')) &&
+      /if \(privateNow \|\| PrivateMarker\.isDirty\(c\)\) ""/.test(read(eng + 'share/LinkSignIn.kt')));
+    const queue = read(eng + 'videosites/PlaylistQueue.kt');
+    check('a list of links added during private browsing keeps that for its whole run',
+      /if \(PrivateProfiles\.anyOpen\(\)\) q\.put\("noSession", true\)/.test(queue) && /LinkSignIn\.headersFor\(c, url, q\.optBoolean\("noSession", false\)\)/.test(queue));
+  }
+
   if (failed) { console.error(`\n${failed} check(s) failed`); process.exit(1); }
   console.log('\nprivate browsing: all checks passed');
 })();

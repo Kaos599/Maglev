@@ -88,7 +88,7 @@ export function BatchSheet({
     open.current = true;
     void askServer(
       filesToAsk(items),
-      (item) => downloadHeaders({ url: item.url, pageUrl: item.pageUrl || page?.url || '', referer: item.referer, noReferer: item.noReferer, userAgent: item.userAgent || page?.userAgent || '' }),
+      (item) => downloadHeaders({ url: item.url, pageUrl: item.pageUrl || page?.url || '', referer: item.referer, noReferer: item.noReferer, isPrivate: item.private === true, userAgent: item.userAgent || page?.userAgent || '' }),
       probeUrl,
       () => live && open.current,
       (id, file) => {

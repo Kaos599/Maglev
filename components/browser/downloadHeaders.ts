@@ -11,6 +11,12 @@ export interface HeaderTarget {
   referer?: string | null;
   /** The browser's own request carried no Referer (a typed address): send none, so a hotlink check sees what it saw. */
   noReferer?: boolean;
+  /**
+   * From a private tab. Its own cookies live in a profile the app doesn't read (or, on a phone without profiles, in one jar
+   * with everything else), so the request goes without any: the reader only ever sees the normal session. Required, so a
+   * new kind of save has to say which it is.
+   */
+  isPrivate: boolean;
 }
 
 export interface HeaderMap {
@@ -52,11 +58,12 @@ export function buildDownloadHeaders(t: HeaderTarget, cookieFor: CookieReader, o
 export function buildDownloadHeaders(t: HeaderTarget, cookieFor: CookieReader, opts: HeaderOptions): Promise<HeaderMap | null>;
 export async function buildDownloadHeaders(
   t: HeaderTarget,
-  cookieFor: CookieReader,
+  readJar: CookieReader,
   opts: HeaderOptions = {},
 ): Promise<HeaderMap | null> {
   if (opts.isStale?.()) return null;
   const headers: HeaderMap = {};
+  const cookieFor: CookieReader = t.isPrivate ? async () => null : readJar;
   const cookie = await cookieFor(t.url);
   if (opts.isStale?.()) return null;
   if (cookie) headers.Cookie = cookie;

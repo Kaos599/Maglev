@@ -49,6 +49,8 @@ export interface DownloadTarget {
   /** The user agent the page used. Sent as the User-Agent. */
   userAgent: string;
   installer?: boolean;
+  /** Found or asked for in a private tab: no cookie goes with it (see `HeaderTarget.isPrivate`). */
+  isPrivate: boolean;
   /** The page built the file itself; `url` is a one-off address for the copy Maglev holds, so the sheet names the page instead. */
   fromPage?: boolean;
 }
@@ -56,11 +58,11 @@ export interface DownloadTarget {
 type Phase = 'probing' | 'ready' | 'error' | 'adding';
 
 /** Headers for a direct file or media link: cookies, referer and user agent, never `Origin` (see `buildDownloadHeaders`). */
-export function downloadHeaders(t: Pick<DownloadTarget, 'url' | 'pageUrl' | 'userAgent' | 'referer' | 'noReferer'>): Promise<NonNullable<DownloadOptions['headers']>> {
+export function downloadHeaders(t: Pick<DownloadTarget, 'url' | 'pageUrl' | 'userAgent' | 'referer' | 'noReferer' | 'isPrivate'>): Promise<NonNullable<DownloadOptions['headers']>> {
   return buildDownloadHeaders(t, getCookies);
 }
 
-type StreamHeaderTarget = Pick<DownloadTarget, 'url' | 'pageUrl' | 'userAgent' | 'referer' | 'noReferer'>;
+type StreamHeaderTarget = Pick<DownloadTarget, 'url' | 'pageUrl' | 'userAgent' | 'referer' | 'noReferer' | 'isPrivate'>;
 type StreamHeaders = NonNullable<DownloadOptions['headers']>;
 
 /** Streams carry Origin. A cancelled probe discards its headers before reading another host’s cookies. */

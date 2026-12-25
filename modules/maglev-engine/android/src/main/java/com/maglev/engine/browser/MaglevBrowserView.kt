@@ -422,6 +422,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
                     "referer" to (webView.url ?: curUrl).ifEmpty { null },
                     "handed" to true,
                     "installer" to f.installer,
+                    "private" to fromPrivate(),
                 ),
             )
         }
@@ -1751,6 +1752,12 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
 
     // region Events
 
+    /**
+     * What this view reports came from private browsing: the setting is on, or the page was loaded while it was. A download of
+     * it is then asked for without cookies, because the app reads the normal session's jar only.
+     */
+    private fun fromPrivate(): Boolean = privateMode || privateDocument
+
     private fun emitPage() {
         // A forgotten page is on its way out: a late event would put its address back on the start page.
         if (destroyed || pageForgotten) return
@@ -1783,6 +1790,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
                 "committed" to pageCommitted,
                 "userAgent" to w.settings.userAgentString,
                 "visitExempt" to (exemptSite != null),
+                "private" to fromPrivate(),
             ),
         )
     }
@@ -1802,7 +1810,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         val items = tracker.drain()
         val removed = tracker.drainRemoved()
         if (items.isNotEmpty() || removed.isNotEmpty()) {
-            onFound(mapOf("items" to items.map { it.toMap() }, "removedIds" to removed, "documentId" to documentId))
+            onFound(mapOf("items" to items.map { it.toMap() + ("private" to fromPrivate()) }, "removedIds" to removed, "documentId" to documentId))
         }
         val p = blockedPage.get()
         val t = blockedTotal.get()
@@ -2372,6 +2380,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
                 // A typed address sends no Referer, and the page the tab shows is not the one that asked for the file.
                 "referer" to if (typed) typedReferer else (webView.url ?: curUrl).ifEmpty { null },
                 "noReferer" to noReferer,
+                "private" to fromPrivate(),
             ),
         )
         // Leave referer null here (pageUrl already covers it) so a later network hit's iframe Referer wins merge.

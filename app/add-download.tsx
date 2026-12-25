@@ -34,7 +34,7 @@ import { findFinishedDownload, findFinishedSpotlight, spotlightPage } from '../u
 import { extractYouTubePlaylistUrl, isPlaylistUrl } from '../utils/videoPlaylist';
 import { openBrowser } from '../utils/browser/openBrowser';
 import { NextTimeQuestion, SignInErrorBlock, useNextTimeQuestion } from '../components/videoSites/SignInBlock';
-import { isSignInCode, startFailureText } from '../utils/signIn';
+import { isSignInCode, privateReadMode, startFailureText } from '../utils/signIn';
 import { fileKind } from '../utils/fileKind';
 import { SubtitlesAutoRow, useSubtitlesAuto } from '../components/search/SubtitlesAutoRow';
 import { askSubtitles, markNotThisOne } from '../utils/subtitles/requests';
@@ -222,7 +222,8 @@ export default function AddDownloadScreen() {
   // Reads a video page. Returns true when it took over (the quality list or an error is showing).
   // `quiet` keeps the page's own "not a file" answer when the page isn't a video site, instead of an error of ours.
   // `fresh` skips the 10-minute read cache: Try again must really read again.
-  const readSite = useCallback(async (input: string, mine: number, quiet: boolean, fresh = false, signIn?: SignInMode): Promise<boolean> => {
+  const readSite = useCallback(async (input: string, mine: number, quiet: boolean, fresh = false, asked?: SignInMode): Promise<boolean> => {
+    const signIn = privateReadMode(asked, privateOpen);
     if (!quiet && !privateOpen) void maglevEngine.noteNewsUse('video');
     setPageRead(quiet);
     setPhase('reading');
@@ -384,7 +385,8 @@ export default function AddDownloadScreen() {
       // An .m3u8 or .mpd link is a stream: offer the same quality sheet the browser uses.
       // When the probe says it is not a stream, carry on as a plain file.
       // The browser's sign-in for this link (cookies for its exact address), so a file behind a login is not "Forbidden".
-      const linkHeaders = await getLinkHeaders(input);
+      // None for a link from a private tab: the jar is the normal session's.
+      const linkHeaders = privateOpen ? {} : await getLinkHeaders(input);
       if (mine !== token.current) return;
       linkHeadersRef.current = Object.keys(linkHeaders).length ? { headers: linkHeaders } : {};
       const streamKind = streamKindOfLink(input);
@@ -396,6 +398,7 @@ export default function AddDownloadScreen() {
           setStreamItem({
             id: input, url: input, kind: 'video', mime: null, ext: streamKind === 'hls' ? 'm3u8' : 'mpd',
             name: '', size: null, width: null, height: null, source: 'page', stream: streamKind, pageUrl: '', pageTitle: '',
+            private: privateOpen,
           });
           setPhase('input');
           return;
@@ -416,6 +419,7 @@ export default function AddDownloadScreen() {
         setStreamItem({
           id: input, url: input, kind: 'video', mime: null, ext: 'm3u8',
           name: '', size: null, width: null, height: null, source: 'page', stream: 'hls', pageUrl: '', pageTitle: '',
+          private: privateOpen,
         });
         setPhase('input');
         return;

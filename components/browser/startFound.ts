@@ -8,7 +8,7 @@ import { mediaName } from './defaultName';
 import { pageUrlOption } from './pageUrlOption';
 
 export interface StartDeps {
-  headersFor: (t: { url: string; pageUrl: string; userAgent: string; referer?: string | null; noReferer?: boolean }) => Promise<NonNullable<DownloadOptions['headers']>>;
+  headersFor: (t: { url: string; pageUrl: string; userAgent: string; referer?: string | null; noReferer?: boolean; isPrivate: boolean }) => Promise<NonNullable<DownloadOptions['headers']>>;
   probeUrl: (url: string, options?: DownloadOptions) => Promise<({ ok: true } & UrlProbe) | { ok: false; code: string; debugMessage: string; httpStatus?: number | null }>;
   startDownload: (url: string, options?: DownloadOptions) => Promise<EngineResult<{ id: string }>>;
 }
@@ -25,7 +25,7 @@ export async function startFound(
   /** Set for a file whose type is already known: a check that only timed out adds it, under this name or the engine's. */
   ifSlow?: { name?: string },
 ): Promise<{ ok: true; id: string } | { ok: false; code?: string; debugMessage?: string }> {
-  const headers = await deps.headersFor(t);
+  const headers = await deps.headersFor({ ...t, isPrivate: t.isPrivate === true });
   const probe = await deps.probeUrl(t.url, { headers, ...(extra.allowLan ? { allowLan: true } : {}) });
   // The download waits out a slow server and retries by itself; the check doesn't.
   const slow = !probe.ok && !!ifSlow && probe.code === 'INTERNAL' && probe.debugMessage === CHECK_TIMED_OUT;
