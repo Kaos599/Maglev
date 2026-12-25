@@ -50,6 +50,7 @@ object ShareHandoff {
 
     private val lock = Any()
     private val writeGuard = HandoffWriteGuard()
+    private val hold = HandoffHold()
 
     /** True once something may be waiting, false once the store is known empty, null when this process has not looked yet. */
     @Volatile private var waiting: Boolean? = null
@@ -90,6 +91,7 @@ object ShareHandoff {
     private fun store(context: Context, link: String, trustedUrl: String?): Boolean {
         val committed = synchronized(lock) {
             writeGuard.forgetPendingTake()
+            hold.forget()
             val committed = try {
                 val prefs = context.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE)
                 writeGuard.replace({ clearPending(prefs) }) {
@@ -112,7 +114,8 @@ object ShareHandoff {
     /**
      * The waiting link, once. It is cleared whether or not it was still fresh. Null when there is none. A start-up take
      * always reads the disk, accepts an entry up to [MAX_AGE_MS] old and is the only place old copies are swept. A warm
-     * take (while the app runs) accepts only [WARM_MAX_AGE_MS] and does no disk work when the store is known empty.
+     * take (while the app runs) accepts only [WARM_MAX_AGE_MS], or any age for a link the app asked to [keep], and does no
+     * disk work when the store is known empty.
      */
     fun take(context: Context, startUp: Boolean): String? {
         if (startUp) sweepCopies(context)
@@ -124,12 +127,28 @@ object ShareHandoff {
                 // Keep the first take's expiry across a failed removal and a later warm resume.
                 HandoffEntry(it, prefs.getLong(KEY_AT, 0L), prefs.getString(KEY_TRUSTED, null),
                     if (startUp) MAX_AGE_MS else WARM_MAX_AGE_MS)
-            }
+            }?.let { it.copy(kept = hold.covers(it)) }
+            hold.forget()
             val entry = writeGuard.take(candidate) { clearPending(prefs) }
             waiting = writeGuard.hasPendingTake()
             if (entry == null || !entry.isFresh(System.currentTimeMillis())) return null
             if (entry.trusted != null) TrustedShare.record(entry.trusted)
             return entry.link
+        }
+    }
+
+    /**
+     * The app sees the waiting link but can't open it until the downloader has started. The one-minute limit is for a
+     * running app that takes a link at once, so from here the link waits until a [take], a [drop] or a newer [put]. A
+     * link already past the start-up limit stays past it.
+     */
+    fun keep(context: Context) {
+        synchronized(lock) {
+            if (waiting == false || !writeGuard.canTake()) return
+            val prefs = context.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE)
+            val link = prefs.getString(KEY_LINK, null)
+            waiting = link != null || writeGuard.hasPendingTake()
+            if (link != null) hold.keep(HandoffEntry(link, prefs.getLong(KEY_AT, 0L), null, MAX_AGE_MS), System.currentTimeMillis())
         }
     }
 
@@ -140,6 +159,7 @@ object ShareHandoff {
     fun drop(context: Context) {
         synchronized(lock) {
             writeGuard.forgetPendingTake()
+            hold.forget()
             if (waiting == false && writeGuard.canTake()) return
             writeGuard.invalidate {
                 clearPending(context.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE))

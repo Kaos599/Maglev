@@ -10,6 +10,7 @@ modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/PageScan.k
 modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/MaglevBrowserView.kt
 modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/FrameScan.kt
 modules/maglev-engine/android/src/main/java/com/maglev/engine/share/QuickShareActivity.kt
+modules/maglev-engine/android/src/main/java/com/maglev/engine/share/QuickShareAdd.kt
 modules/maglev-engine/android/src/main/java/com/maglev/engine/share/QuickVideoFlow.kt
 modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/PlaylistQueue.kt
 modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/PhotoReader.kt
@@ -23,3 +24,5 @@ utils/browser/mediaHit.ts
 utils/browser/earlyRead.ts
 modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/ProbeStart.kt
 modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/JsEngine.kt
+modules/maglev-engine/android/src/main/java/com/maglev/engine/EngineHost.kt
+modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/VideoStreams.kt

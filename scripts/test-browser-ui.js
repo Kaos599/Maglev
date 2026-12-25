@@ -191,7 +191,7 @@ async function main() {
         setText: field => fields.push(field), setPhase: phase => phases.push(phase), setSite: site => options.push(...site.options),
         setPageRead() {}, setPeek() {}, setSignInUse() {}, setOptionId() {}, setSoundOverride() {}, setBaseName() {},
         loadPlaybackSupport: async () => null, readIdRef: {}, streamQualityRef: { current: '720p' },
-        maglevEngine: { videoSitesPeek: async () => null, videoSitesResolve: async (...args) => {
+        maglevEngine: { noteNewsUse() {}, videoSitesPeek: async () => null, videoSitesResolve: async (...args) => {
           reads.push(args);
           if (needsLogin && reads.length === 1) return { ok: false, code: 'SITE_NEEDS_LOGIN', details: { site: 'youtube.com' } };
           return { ok: true, json: read('scripts/fixtures/video-sites/youtube.json') };

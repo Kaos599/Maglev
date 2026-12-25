@@ -68,8 +68,57 @@ readings and unchanged schedule polls cannot start a new timer burst.
 NoStaleCharge and BoundedWakeups reject the old admission and timer paths.
 RecoversOnNewDefault assumes the next genuine input is applied successfully.
 
+AutoRetryAdmission models a blocked network, power, storage or schedule update
+before the worker enters admission. The schedule can change
+when a pause window starts or when the service records a schedule hold. The
+final comparison runs after entry and before charging or invoking JNI.
+Admission invalidates the idle sample under a short activity lock and releases
+it before running the guarded call. Ordinary starts serialize entry against
+the final notification handoff only. Restrictive sends bypass that handoff
+gate. New inputs can still arrive after the final comparison. The model treats a change
+in the effective power or schedule rule as a new input. The
+AutoRetryAdmissionWithoutSchedule case rejects a final check that ignores both
+schedule inputs.
+
+GovernanceRelease models a new pause window or persisted hold taking effect
+between preparing a schedule allow and entering admission. Every allow
+from the rule pass checks the live inputs inside reminder admission. Required
+holds still run first and do not require a fresh snapshot. Once a release
+observes stale inputs, the pass sends no further allows and queues one fresh
+pass. An input published during JNI can race a release that already entered.
+The fresh pass installs the new holds before any further allows.
+GovernanceReleaseBeforeNews catches a check made only before admission.
+GovernanceReleaseStaleAck catches accepting a release reply after publication.
+
+SpeedRelease models changes in the effective download and upload caps without
+a change in the pause verdict. The pass applies required holds first and confirms
+the sampled caps before any allow. Inside admission it compares both caps
+against the current schedule and global limits with the rest of the inputs.
+A mismatch leaves startup held and queues a fresh pass. An unconfirmed limit
+call leaves releases and AutoRetry pending for reconciliation.
+SpeedReleasePauseOnly rejects checking just the pause verdict.
+SpeedReleaseIgnoresReply rejects releasing after an unconfirmed limit call.
+
+ConfigDispatch models an Expo update and a warm initialization while the
+schedule caps a direction. Both store the user caps and pass effective caps
+to the first native tick. ConfigDispatchRaw rejects raw Expo dispatch.
+
+`GlobalCapAuthority` models the durable user cap pair and the native
+effective caps separately. A settings write commits the user caps before
+native dispatch. Startup uses committed caps when present, otherwise it
+commits the caps already loaded by Rust before applying a schedule. This covers a process death before
+the bridge's later speed call as well as a schedule window ending offline.
+
+ResumeReconciliation covers a headless restart after an effective cap was saved
+in Rust, an app open with the FGS timeout hold, and a stale final governance
+retry whose inputs return to the same values. Every native start starts with
+unconfirmed limits, even outside scheduled windows. Both the startup and
+foreground-timeout releases are subject to the rule pass and limit checks.
+An aborted pass discards its snapshot so the queued reconciliation cannot
+mistake unchanged inputs for a completed pass.
+
 StartupRelease separates admission, native release and acknowledgement. The
-startup send callback's final snapshot comparison is the admission point.
+final snapshot comparison inside admission is the admission point.
 A switch before admission prevents the JNI call. During JNI, Android can
 publish a new default without waiting. Rust may have released the old hold
 before Kotlin sees its reply. The host reasserts the hold and queues a pass for
@@ -113,3 +162,39 @@ The portal hold covers a network Android knows has a sign-in page. A network And
 its server can answer a file request with that page. The existing content type rules (`http_dl/rules.rs`: `is_page` for a
 new download, `not_a_file` for a resume) refuse an answer labelled as a web page. File contents are never inspected: a
 README or a template can start with the same tags as a sign-in page, so guessing would refuse real files.
+
+### Admission before publishing capacity or releasing a hold
+
+ReleaseAdmission separates read-only storage measurement, the last host check
+before JNI, native publication, and acknowledgement. Capacity publication can
+run the download scheduler. AutoRetry needs a confirmed and current pass
+before publication and checks the same pass again before charging a round.
+Both startup and ordinary rule releases re-read the effective inputs. A
+publication during JNI requires a fresh pass and prevents further admissions
+from that observation. A stale startup allow is followed by a startup hold.
+The native call can take effect before its reply. The model covers one input
+change and one operation and does not constrain that in-flight interval.
+
+The rejected designs publish during measurement, check only the network,
+guard only startup rule releases, or charge without checking again.
+
+CapacityCaps includes periodic and retry capacity publication, a saved native cap
+from an earlier schedule window, and an effective input that changes and returns
+before a fresh evaluation. A publishing pass must use live inputs with confirmed
+caps. Startup capacity can be prepared under Rust's startup hold before transfer
+release. A skipped release must be reconsidered when the observation returns to
+the same values. The model abstracts one confirmed native limit pair.
+
+StaleReleaseRollback follows Wi-Fi, charging, schedule, startup and
+foreground service timeout allows already dispatched
+by a pass. A stale pass reasserts every dispatched tag before queuing the next
+evaluation, including a release whose reply was lost. Each re-hold can itself
+be unconfirmed. A failed re-hold leaves that reason unconfirmed and a new
+evaluation installs all current holds before allowing work. Unrelated holds
+stay installed. The startup-only and acknowledged-only variants leave tags
+without a re-hold attempt. The in-flight counterexample is intentional. A
+native release and its scheduler tick can take effect before Kotlin receives
+the reply. Compensation cannot recall that work.
+
+WarmInitResult keeps an existing session running while reporting any failure
+to persist user limits or apply the effective configuration.

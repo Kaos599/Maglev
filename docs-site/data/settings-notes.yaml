@@ -354,13 +354,15 @@ debrid-not-cached:
 debrid-offcloud:
   summary: Opens Offcloud's sheet to paste an API key and to disconnect.
   when: It is experimental and needs a paid plan.
+debrid-premiumize:
+  summary: Connect Premiumize with an API key or disconnect it. The account sheet shows available fair use details.
+  when: This experimental service needs a paid plan.
 debrid-realdebrid:
   summary: Opens Real-Debrid's sheet to sign in with a code or paste an API token,
     and to disconnect.
   when: It is experimental and needs a paid plan.
 debrid-remove-done:
-  summary: Removes the torrent from your debrid account once the files are on your
-    phone, which frees space.
+  summary: Tries to remove transfers Maglev added after saving the files. Turn this off to pick more files later. Premiumize keeps files and folders in your cloud storage.
   default: On
 debrid-services:
   summary: Connects a paid debrid service that downloads torrents on its servers
@@ -500,6 +502,11 @@ notifications-finished:
 notifications-progress:
   summary: Shows download progress at the top of your screen on Android 16 and later.
   when: The row opens Android's live update settings for Maglev.
+notifications-reminders:
+  summary: Offers occasional tips, release notes and ways to support Maglev.
+    Download alerts stay the same.
+  default: Off
+  when: Choosing Not now twice in a row stops reminders for this installation.
 opensubtitles-auto:
   summary: Lets automatic subtitle searches for new videos use your OpenSubtitles
     downloads, up to your daily limit.

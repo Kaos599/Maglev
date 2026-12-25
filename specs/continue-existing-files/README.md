@@ -60,6 +60,53 @@ Per file, the swap is `none → copying → copied → gone → none` in the sav
 | `DropUnmounted.cfg` | Start-up with the card out reads a missing original as deleted and a missing copy as renamed, and drops the entry. | `NoBytesLost` breaks in 8 steps: Android closes Maglev after a delete, the card is out at the next start, and the only copy is no longer listed. |
 | `PathAfterGrant.cfg` | After you allow the folder, the engine writes the other app's files by path. | `OnlyCheckedFiles` breaks in 3 steps, and the next write is refused (`NeverWriteForeign`): a tree grant doesn't make the path writable. |
 
+### Two calls for one name (`SwapSteps.tla`)
+
+Shared storage has no single call that takes a name only when it is free. The copy's real name is therefore reserved first with an empty file, and the copy is renamed over that file. `SwapSteps.tla` follows the end of one file's swap with the two calls apart. The record goes `copied → deleting → gone`. Reserving, renaming, deleting and saving are steps of their own on the way to a new name, and so is the look before each of them. Android can close Maglev twice between any two of them, the other app can delete its file, another app can make one at the free name, and you can remove the torrent. The storage can turn read-only or go away twice, and a rename can fail by itself once.
+
+The model doesn't follow the code call by call everywhere. These are one step in it:
+
+- a refused change and what the run does about it: taking the reservation away again after a failed rename (`RenameFails`), and deleting the copy after the provider didn't delete the original (`DeleteRefused`)
+- finding a free name and moving the copy there (`Beside`, `FixBeside`, `DropChanged`)
+- the look at the size, the date and the ends of a file (`Look`)
+- the rename over a reserved name while a record is put straight, with the look that found it empty (`FixReserved`)
+
+A reservation that can't be taken away because the card turned read-only stays as the empty file, which is what `Refused` leaves. Saving the record always works in the model: it is on the phone's own storage. When it fails, the run ends with an error and the record as it was last saved, which is what `Stop` leaves.
+
+An empty file at the real name is then Maglev's own reservation, since the other app's file wasn't empty when it was copied. The copy takes its place, and it is never read as the original. A copy is deleted only while the file at the real name is at least as long as what was copied. With anything else there, the copy goes beside it.
+
+A record with no temporary copy left is finished: the copy was renamed or dropped, and only the save is missing. It goes, and no file is touched for it. Removing the torrent gives the copy the real name when its original has vanished, since a file under the temporary name shows in no file manager. The record of a torrent that is no longer in the list is put straight at the next start.
+
+| Rule | In plain words |
+|---|---|
+| `BytesKept` | The bytes are at the real name or in a copy at every moment. |
+| `TheirsKept` | A file another app made at the name is never replaced. |
+| `Settles` | The record always goes in the end, however often Maglev was stopped, and never with the copy still under its temporary name. It assumes that the storage comes back. |
+
+| Design | What it did | Result |
+|---|---|---|
+| `SwapSteps.cfg` | The design above. | All rules hold (8,454 states). |
+| `SwapTrustsName.cfg` | Any file at the real name counts as the original at the next start. | `BytesKept` breaks: stopped after the name was reserved, the next start reads the empty file as the original and the run deletes the only copy. |
+| `SwapEntryStuck.cfg` | A record whose copy was already renamed is answered by putting the copy beside the file, which fails. | `Settles` breaks: stopped after the rename and before the save, the record stays for good and every Continue calls the finished file different. |
+| `SwapHidesCopy.cfg` | Removing the torrent leaves a `copied` record alone when the original has vanished. | `Settles` breaks: the only copy stays under its temporary name. |
+| `SwapCardUnseen.cfg` | The folder is looked at only before the copy is looked for. | `Settles` breaks: the card goes between the two looks, the copy reads as renamed, and its record goes with the copy still under its temporary name. |
+| `SwapForgetsCopy.cfg` | The record goes when the provider didn't delete the original, whether or not the copy could be deleted. | `Settles` breaks: on a card that turned read-only the copy stays, and nothing lists it. |
+
+| Action | Code |
+|---|---|
+| `SaveDeleting`, `Look`, `Delete`, `SaveGone`, `Save` | `engine/takeover.rs` `take_over_inner`: the journal saves around `unchanged` and `Io.delete`, and the one after the rename |
+| `Reserve`, `Rename` | `native/maglev-core/src/moves.rs` `reserve_and_rename` |
+| `Start`, `FixLook` | `takeover.rs` `recover` and `forget_removed` at the engine's start; `recover_journal` is also the first thing a run and `forget` do |
+| `FixNoCopy` | `recover_journal`: `missing(&temp)`, with the folder looked at once more. With the original gone too, a line in the log says so. |
+| `FixReserved`, `FixBack` | `recover_journal`: `stopped_on_reserved_name`, `may_be_original` |
+| `DropChanged`, `FixDrop` | `takeover.rs` `drop_copy`, then `put_aside`, from `take_over_inner` and from `forget` |
+| `Beside`, `FixBeside` | `takeover.rs` `put_aside` |
+| `RenameFails`, `Refused` | `reserve_and_rename` and `put_aside` returning an error: the entry stays (`take_over_inner`, `recover_journal`), and `forget` makes it `gone` |
+| `DeleteRefused`, `DeleteUnseen` | `take_over_inner` after `Io.delete`: `still_there`, then `drop_copies` |
+| `Unseen` | `recover_journal`: the parent folder isn't there. In a run, the provider can't open the file. |
+| `Again` | The next Continue, or `recover` and `forget_removed` at the next start |
+| `Remove` | `engine/control.rs` `delete`, `takeover.rs` `forget` |
+
 ## Actions and the code they stand for
 
 | Action | Code |
@@ -83,6 +130,7 @@ Per file, the swap is `none → copying → copied → gone → none` in the sav
 
 - The journal has one more step than the model: `deleting`, written before the last look at the original, so the look (`unchanged`) and the delete through the provider follow each other with no save between. On start, `deleting` with the original still there goes back to `copied` (the delete may not have happened, so the original is looked at again first); with the original gone it is `gone`. The model's `SwapOut` is the look, the delete and the `gone` record as one step.
 - The gap that is left: between the look and the provider's delete (one provider call), the other app can still write the file, and those new bytes would be deleted. The document provider has no "delete only if unchanged", so the code can only keep that window as short as it is; the model treats look and delete as one step and doesn't show it.
+- An empty file at the real name is always taken for Maglev's own reservation. Another app that has just created a file there and not written to it yet looks the same, and the copy is renamed over it. That app keeps writing to a file with no name, so what it writes is lost; only a file that still has no bytes can be hit. `SwapSteps.tla` lets the other app make only a file with bytes in it.
 - A file the other app changed between its copy and its delete is copied again up to twice, then left as it is and asked about; the model reads it again without a limit.
 - The provider failing to open a file (the grant taken back, the provider busy) is not modelled: it stops the run as "No access" and drops every copy whose original is still there, the same end as `YouStopCheck`. It is never read as the file having changed, so a matching file is never left out as different.
 

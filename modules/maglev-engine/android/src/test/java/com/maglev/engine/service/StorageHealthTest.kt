@@ -22,6 +22,26 @@ class StorageHealthTest {
     // A 16 GiB volume: reserve 500 MiB, released by the guard at 700 MiB.
     private val small = 16 * gb
 
+    @Test fun twoTorrentsInOneFolderMayHaveDifferentReceiptTrees() {
+        val rows = listOf("old", "new").map { t(it, included = 50 * gb, health = StorageHealth.FULL) }
+        val result = StorageHealth.recoveryTargets(rows, targetFree = { id, _ ->
+            if (id == "old") 3 * gb else 80 * gb
+        }) { 80 * gb to 128 * gb }
+        assertEquals(listOf("new"), result)
+    }
+
+    @Test fun stagedBytesCountOnlyOnThePhone() {
+        val row = t("card", included = 50 * gb, progress = 49 * gb, health = StorageHealth.FULL)
+        fun recover(phone: Long, card: Long) =
+            StorageHealth.recoveryTargets(listOf(row), targetFree = { _, _ -> card }) { phone to 64 * gb }
+        assertTrue(recover(3 * gb, 3 * gb).isEmpty())
+        assertTrue(recover(3 * gb, 51 * gb - 1).isEmpty())
+        assertTrue(recover(2 * gb - 1, 51 * gb).isEmpty())
+        assertEquals(listOf("card"), recover(2 * gb, 51 * gb))
+        assertTrue(recover(3 * gb, -2L).isEmpty())
+        assertEquals(listOf("card"), recover(3 * gb, -1L))
+    }
+
     @Test fun roomNeedsRemainingPlusTheReserve() {
         // remaining 600 MB + 500 MiB reserve
         assertTrue(StorageHealth.hasRoom(1100 * mb, small, 1000 * mb, 400 * mb))

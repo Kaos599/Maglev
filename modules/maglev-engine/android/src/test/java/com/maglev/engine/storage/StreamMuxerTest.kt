@@ -166,7 +166,15 @@ class StreamMuxerTest {
         assertFalse(StreamMuxer.isOutOfSpace(java.io.IOException("Permission denied")))
     }
 
-    @Test fun roomForAJoinCountsTheMuxersExtraSpace() {
+    @Test fun aJoinIsNotStartedWithoutRoomForItsFile() {
+        val gb = 1024L * 1024 * 1024
+        assertFalse(StreamMuxer.roomForDirect(10 * gb, 10 * gb))
+        assertTrue(StreamMuxer.roomForDirect(10 * gb, 10 * gb + gb / 5))
+        // A folder Android can't measure is tried as before.
+        assertTrue(StreamMuxer.roomForDirect(10 * gb, null))
+    }
+
+    @Test fun roomForAJoinThroughAppStorageKeepsSomeToSpare() {
         val gb = 1024L * 1024 * 1024
         assertFalse(StreamMuxer.roomForWork(gb, 2 * gb + 40 * 1024 * 1024, 100 * gb, 0, 100 * gb))
         assertTrue(StreamMuxer.roomForWork(gb, 3 * gb, 100 * gb, 0, 100 * gb))
@@ -188,6 +196,7 @@ class StreamMuxerTest {
                 val sample = java.nio.ByteBuffer.wrap(byteArrayOf(0, 0, 0, 1) + nal)
                 muxer.writeSampleData(track, sample, androidx.media3.muxer.BufferInfo(0, sample.remaining(), 1))
                 try {
+                    muxer.finish()
                     muxer.close()
                 } catch (e: RuntimeException) {
                     throw AssertionError("close failed: $e at ${e.stackTrace.take(6).joinToString(" | ")} cause=${e.cause}", e)

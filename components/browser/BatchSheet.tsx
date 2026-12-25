@@ -7,6 +7,7 @@ import { useSettings } from '../../context/SettingsContext';
 import { ThemeColors, spacing, touch, type } from '../../constants/theme';
 import { formatBytes } from '../../constants/format';
 import { banners, foundTray, mobileDataLine, queueCopy, saveToCard } from '../../constants/copy';
+import { CARD_TOO_BIG_TITLE } from '../../utils/downloadCopy';
 import { noticeLine } from '../../utils/addErrorNotice';
 import { saveOptions } from '../../utils/saveChoice';
 import { SaveToCard, blockedFolderName } from '../add/SaveToCard';
@@ -107,7 +108,12 @@ export function BatchSheet({
     }
   };
   const totals = useMemo(() => batchTotals(list, knownSizeOf), [list]);
-  const space = useDownloadAdmission(totals.knownBytes, items != null, { folder: save.target.folder });
+  // The FAT32 card limit is per file: the biggest known one, not the batch's total.
+  const largestFile = useMemo(() => list.reduce<number | null>((m, i) => {
+    const s = knownSizeOf(i);
+    return typeof s === 'number' && (m === null || s > m) ? s : m;
+  }, null), [list]);
+  const space = useDownloadAdmission(totals.knownBytes, items != null, { largestFile, folder: save.target.folder });
   const { doesntFit } = space;
   // Only the server may know that a file of unknown type is an installer, so Start waits a short while for those.
   // A typed name doesn't say what the file is, so the row's own name is judged.
@@ -124,7 +130,7 @@ export function BatchSheet({
   // The banners with buttons (Pick again, Free up space) stay in the list; here they are named in one line.
   const pinnedText =
     pinned === 'folder' ? saveToCard.missingTitle(blockedFolderName(save))
-    : pinned === 'space' ? banners.addDownload.notEnoughSpace.title
+    : pinned === 'space' ? (space.tooBigForCard ? CARD_TOO_BIG_TITLE : banners.addDownload.notEnoughSpace.title)
     : pinned === 'checking' ? foundTray.checking
     : pinned === 'installer' ? noticeLine(banners.browser.installer.title, banners.browser.installer.body)
     : pinned === 'unchecked' ? foundTray.unchecked(gate.unchecked)

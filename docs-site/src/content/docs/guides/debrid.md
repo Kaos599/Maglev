@@ -1,6 +1,6 @@
 ---
 title: "Debrid services with Maglev"
-description: "Connect your own TorBox, AllDebrid, Real-Debrid, or Offcloud account to turn torrents into direct downloads inside Maglev without peer sharing."
+description: "Connect your own TorBox, AllDebrid, Real-Debrid, Offcloud, or Premiumize account to turn torrents into direct downloads inside Maglev without peer sharing."
 sidebar:
   order: 16
 ---
@@ -15,8 +15,8 @@ A **debrid** service downloads a torrent on its own servers, then gives you the 
 
 1. Open **Settings → Debrid services**.
 2. Turn on **Use debrid**.
-3. Tap a service under **Services**: **TorBox**, **AllDebrid**, **Real-Debrid** or **Offcloud**.
-4. Sign in on the service's website with the code or PIN Maglev shows, or paste an API key.
+3. Tap a service under **Services**: **TorBox**, **AllDebrid**, **Real-Debrid**, **Offcloud** or **Premiumize**.
+4. Sign in on the service's website with the code or PIN Maglev shows, or paste an API key. Offcloud and Premiumize use an API key only.
 
 Every debrid service in Maglev is marked Experimental. Each needs a paid plan with that service that allows app access, and may not work for every account. TorBox Free accounts work on TorBox's website; a paid TorBox plan lets Maglev use them.
 
@@ -28,7 +28,13 @@ Under **Settings → Debrid services → Adding torrents**:
 
 - **Default for new torrents** is the choice Add torrent starts on. You can change it for each torrent.
 - **If the service doesn't have it** chooses what happens when the service has not cached the torrent yet: **Ask**, **Fetch it there** (uses one of your account's active downloads), or **Download directly**.
-- **Remove from the service after download** frees your account's space once the files are on your phone.
+- **Remove from the service after download** tries to remove transfers Maglev added after saving the files. Turn this off to pick more files later. Premiumize keeps files and folders in your cloud storage.
+
+## Download more files
+
+Turn off **Remove from the service after download** before the transfer finishes. Open the transfer in Maglev and tap **Download more files**. All remaining files start selected. Untick any you don’t want, then tap **Start download**. Your earlier downloads stay in place.
+
+This option needs a retained transfer with a file list, unpicked files and the same connected account. Keep the transfer in your history. If the service has removed its copy, you may need to send the torrent again.
 
 ## Privacy
 

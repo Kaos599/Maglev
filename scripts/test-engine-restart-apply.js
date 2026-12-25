@@ -85,7 +85,7 @@ check('only a successful governance pass can release startup, including retries'
   pass.includes('val releaseStartup = startupPending && !startupHeldForStop') &&
   pass.includes('val applied = rules.applyTo(') &&
   pass.includes('startupTag = if (releaseStartup) REASON_STARTUP else null') &&
-  pass.includes('if (releaseStartup && applied) startupPending = false') &&
+  pass.includes('if (releaseStartup && applied && !staleRelease) startupPending = false') &&
   !host.includes('nativeSetTransfersAllowed(true, REASON_STARTUP)'));
 check('Rust holds every transfer with "startup" from engine creation until Kotlin releases it',
   /pub const STARTUP_HOLD: &str = "startup"/.test(engine) && /blocked\.push\(STARTUP_HOLD\.to_string\(\)\)/.test(engine) && /REASON_STARTUP = "startup"/.test(host));

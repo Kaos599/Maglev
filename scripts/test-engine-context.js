@@ -20,7 +20,7 @@ function check(name, cond, extra) {
 const ctx = read('context/EngineContext.tsx');
 const layout = read('app/_layout.tsx');
 const noticeHost = read('components/ui/NoticeHost.tsx');
-const starPrompt = read('components/StarPrompt.tsx');
+const newsSync = read('components/NewsSync.tsx');
 
 // ---- provider values are memoized, never inline
 check('no inline value={{ in EngineContext.tsx', !/value=\{\{/.test(ctx));
@@ -77,7 +77,7 @@ check('_layout.tsx does not call useMaglevEngine', !/useMaglevEngine/.test(layou
 check('_layout.tsx reads useEngineStatus', /useEngineStatus\(\)/.test(layout));
 check('Stack screenOptions is not inline', !/screenOptions=\{\{/.test(layout));
 check('NoticeHost uses useEngineNotice', /useEngineNotice\(\)/.test(noticeHost) && !/useMaglevEngine/.test(noticeHost));
-check('StarPrompt uses useEngineLastCompleted', /useEngineLastCompleted\(\)/.test(starPrompt) && !/useMaglevEngine/.test(starPrompt));
+check('Reminder sync does not subscribe to telemetry or count completions', !/useEngine|useMaglevEngine/.test(newsSync) && /newsReady/.test(newsSync));
 
 // ---- fonts embedded at build time
 const app = JSON.parse(read('app.json')).expo;

@@ -24,7 +24,7 @@ Every guide, grouped by what you want to do. Use search if you know the words.
 - [Saved search watches in Maglev](/maglev/docs/guides/watches): Save a search query as a Watch in Maglev and get an Android notification whenever a matching new copy or release appears across your enabled sources.
 - [Feeds and auto-download](/maglev/docs/guides/feeds): Subscribe to RSS feeds in Maglev on Android, filter items with title rules, and automatically queue matching episodes or releases as they appear.
 - [Speed, queue and sharing](/maglev/docs/guides/speed-and-seeding): Set download and upload speed limits, connections per torrent, active transfer counts, and automatic rules for when torrents stop sharing in Maglev.
-- [Debrid services with Maglev](/maglev/docs/guides/debrid): Connect your own TorBox, AllDebrid, Real-Debrid, or Offcloud account to turn torrents into direct downloads inside Maglev without peer sharing.
+- [Debrid services with Maglev](/maglev/docs/guides/debrid): Connect your own TorBox, AllDebrid, Real-Debrid, Offcloud, or Premiumize account to turn torrents into direct downloads inside Maglev without peer sharing.
 - [Files already on your phone](/maglev/docs/guides/continue-existing-files): What Maglev checks when files for a torrent, link or video are already in the download folder, and what each choice does.
 
 ## Manage

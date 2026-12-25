@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef } from 'react';
-import { Animated, Easing, StyleProp, StyleSheet, Text, View, ViewStyle } from 'react-native';
+import { Animated, Easing, ScrollView, StyleProp, StyleSheet, Text, View, ViewStyle } from 'react-native';
 import { useTheme } from '../../context/ThemeContext';
 import { useReduceMotion } from '../motion/useReduceMotion';
 import { ThemeColors, motion, spacing, type } from '../../constants/theme';
@@ -51,7 +51,7 @@ export function StepLayout({ hero, title, body, detail, extra, actions }: StepLa
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   return (
-    <View style={styles.wrap}>
+    <ScrollView contentContainerStyle={styles.wrap}>
       <View style={styles.main}>
         <Chunk delay={0}>
           <View style={styles.hero}>{hero}</View>
@@ -70,14 +70,14 @@ export function StepLayout({ hero, title, body, detail, extra, actions }: StepLa
       <Chunk delay={extra ? 210 : 140}>
         <View style={styles.actions}>{actions}</View>
       </Chunk>
-    </View>
+    </ScrollView>
   );
 }
 
 const makeStyles = (c: ThemeColors) =>
   StyleSheet.create({
-    wrap: { flex: 1, justifyContent: 'space-between', paddingHorizontal: spacing.xxl, paddingBottom: spacing.xxl },
-    main: { flex: 1, justifyContent: 'center', alignItems: 'center' },
+    wrap: { flexGrow: 1, justifyContent: 'space-between', paddingHorizontal: spacing.xxl, paddingBottom: spacing.xxl },
+    main: { flexGrow: 1, justifyContent: 'center', alignItems: 'center' },
     hero: { alignItems: 'center', justifyContent: 'center', marginBottom: spacing.xxl },
     extra: { alignSelf: 'stretch' },
     title: { ...type.bodyStrong, fontSize: type.size.xxl, lineHeight: 28, color: c.text, textAlign: 'center' },

@@ -9,5 +9,7 @@ native/maglev-core/src/http_dl/driver/stream_run.rs
 native/maglev-core/src/http_dl/driver/existing_run.rs
 native/maglev-core/src/http_dl/driver/manager.rs
 native/maglev-core/src/http_dl/driver/files.rs
+native/maglev-core/src/http_dl/driver/duplicates.rs
+native/maglev-core/src/http_dl/driver/publication.rs
 native/maglev-core/src/http_dl/sidecar.rs
 native/maglev-core/src/meta.rs

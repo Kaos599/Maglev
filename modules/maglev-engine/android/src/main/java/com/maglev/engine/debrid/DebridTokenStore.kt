@@ -1,12 +1,17 @@
 package com.maglev.engine.debrid
 
 import com.maglev.engine.KeystoreKey
+import com.maglev.engine.NativeCore
+import com.maglev.engine.util.Json
 import android.content.Context
+import android.content.SharedPreferences
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
+import android.util.Log
 import java.security.InvalidKeyException
 import java.security.KeyStore
+import java.security.MessageDigest
 import javax.crypto.AEADBadTagException
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -21,7 +26,8 @@ enum class DebridService(val wire: String, val label: String) {
     TORBOX("torbox", "TorBox"),
     ALLDEBRID("alldebrid", "AllDebrid"),
     REALDEBRID("realdebrid", "Real-Debrid"),
-    OFFCLOUD("offcloud", "Offcloud");
+    OFFCLOUD("offcloud", "Offcloud"),
+    PREMIUMIZE("premiumize", "Premiumize");
 
     companion object {
         fun fromWire(s: String): DebridService? = values().firstOrNull { it.wire == s }
@@ -39,8 +45,8 @@ enum class DebridService(val wire: String, val label: String) {
  * Not `androidx.security:security-crypto` (deprecated) and not `expo-secure-store`: a headless start has no JS to read it.
  * Rust holds the keys in memory only; [DebridAccounts.handTokensToEngine] hands them over at every start.
  *
- * The bad-key mark sits beside the key. It says "the service refused this key": the app shows "Sign in again" and the engine
- * is not given the key.
+ * The bad-key mark sits beside the key. A service refusal or Keystore reset makes the app show "Sign in again" and
+ * blocks handing the stored key to the engine.
  */
 object DebridTokenStore {
     private const val ALIAS = "maglev_debrid"
@@ -51,12 +57,14 @@ object DebridTokenStore {
     private const val KEY_PREFIX = "key_"
     private const val BAD_PREFIX = "bad_"
     private const val ACCOUNT_PREFIX = "acct_"
+    private const val PAIR_PREFIX = "pair_v1_"
+    private const val CHECK_PREFIX = "check_v1_"
 
     private val lock = Any()
 
     private fun prefs(c: Context) = c.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
-    private fun hasSealed(c: Context) = prefs(c).all.keys.any { it.startsWith(KEY_PREFIX) }
+    private fun hasSealed(p: SharedPreferences) = p.all.keys.any { it.startsWith(KEY_PREFIX) }
 
     private fun newKey(): SecretKey {
         val gen = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE)
@@ -70,30 +78,31 @@ object DebridTokenStore {
         return gen.generateKey()
     }
 
-    private fun secretKey(c: Context): SecretKey = KeystoreKey.obtain(ALIAS, hasSealed(c)) { newKey() }
+    private fun secretKey(c: Context): SecretKey = KeystoreKey.obtain(ALIAS, hasSealed(prefs(c))) { newKey() }
 
-    /** For a save the user asked for: a key that stays unreadable is replaced. */
-    private fun saveKey(c: Context, service: DebridService): SecretKey =
-        KeystoreKey.obtainForSave(ALIAS, hasSealed(c), { newKey() }) {
-            // One Keystore key seals every service's key, so a new key leaves the others unopenable. They are not
-            // dropped: each is marked, so Settings says "Sign in again" for it instead of "connected".
-            val p = prefs(c)
-            val e = p.edit()
-            for (name in p.all.keys) {
-                if (!name.startsWith(KEY_PREFIX)) continue
-                val wire = name.removePrefix(KEY_PREFIX)
-                if (wire == service.wire) e.remove(name) else e.putBoolean(BAD_PREFIX + wire, true)
-            }
-            e.commit()
+    internal fun keyForSave(p: SharedPreferences, make: () -> SecretKey, beforeReset: () -> Unit): SecretKey =
+        KeystoreKey.obtainForSave(ALIAS, hasSealed(p), make, beforeReset = beforeReset)
+
+    private fun markResetCredentials(p: SharedPreferences) {
+        // The alias sealed every saved credential. Keep the old entries and mark each one before deleting the alias.
+        val keys = p.all.keys.filter { it.startsWith(KEY_PREFIX) }
+        if (keys.isEmpty()) return
+        val edit = p.edit()
+        for (name in keys) {
+            val service = name.removePrefix(KEY_PREFIX)
+            edit.putBoolean(BAD_PREFIX + service, true).remove(PAIR_PREFIX + service)
         }
+        // Even if the disk write fails, commit has applied the marks to memory. Leave them in place and abort.
+        check(edit.commit()) { "Could not persist sign-in marks before resetting the debrid Keystore alias" }
+    }
 
     /** iv (12 bytes) followed by the ciphertext, base64 without wrapping. */
     internal fun pack(iv: ByteArray, ciphertext: ByteArray): String =
         Base64.encodeToString(iv + ciphertext, Base64.NO_WRAP)
 
-    private fun encrypt(c: Context, service: DebridService, plain: String): String {
+    private fun encrypt(p: SharedPreferences, plain: String, beforeReset: () -> Unit): String {
         val cipher = Cipher.getInstance(TRANSFORM)
-        cipher.init(Cipher.ENCRYPT_MODE, saveKey(c, service))
+        cipher.init(Cipher.ENCRYPT_MODE, keyForSave(p, ::newKey, beforeReset))
         return pack(cipher.iv, cipher.doFinal(plain.toByteArray(Charsets.UTF_8)))
     }
 
@@ -125,14 +134,158 @@ object DebridTokenStore {
         }
     }
 
-    /** Saves [token] (trimmed) for [service] and clears the bad mark. False when the Keystore refused; nothing is stored then. */
-    fun save(c: Context, service: DebridService, token: String): Boolean = synchronized(lock) {
+    /** A new credential becomes usable only after its sealed key and account are saved together. */
+    fun save(c: Context, service: DebridService, token: String, accountJson: String): Boolean = synchronized(lock) {
         val t = token.trim()
         if (t.isEmpty()) return false
-        val packed = try { encrypt(c, service, t) } catch (_: Exception) { return false }
-        prefs(c).edit().putString(KEY_PREFIX + service.wire, packed).remove(BAD_PREFIX + service.wire).apply()
-        true
+        val p = prefs(c)
+        val packed = sealForSave(p, ::suspendSessions) { beforeReset -> encrypt(p, t, beforeReset) } ?: return false
+        saveSealed(p, service, packed, accountJson)
     }
+
+    private fun suspendSessions() {
+        check(Json.parseObject(NativeCore.nativeSuspendDebridSessions())["ok"] == true) {
+            "Could not suspend debrid sessions before resetting the Keystore alias"
+        }
+    }
+
+    /** Called under [lock] so a reader cannot see an invalidated key as usable during the reset. */
+    internal fun sealForSave(p: SharedPreferences, suspendSessions: () -> Unit, seal: (() -> Unit) -> String): String? = try {
+        seal {
+            suspendSessions()
+            markResetCredentials(p)
+        }
+    } catch (e: Exception) {
+        Log.w("DebridTokenStore", "Could not seal the debrid credential", e)
+        null
+    }
+
+    /** The caller holds [lock] across this write and any rollback. */
+    internal fun saveSealed(p: SharedPreferences, service: DebridService, sealed: String, accountJson: String): Boolean {
+        if (accountId(accountJson) == null) return false
+        val key = KEY_PREFIX + service.wire
+        val account = ACCOUNT_PREFIX + service.wire
+        val bad = BAD_PREFIX + service.wire
+        val pair = PAIR_PREFIX + service.wire
+        val previousKey = p.getString(key, null)
+        val previousAccount = p.getString(account, null)
+        val previousBad = if (p.contains(bad)) p.getBoolean(bad, false) else null
+        val previousProof = p.getString(pair, null)
+        if (p.edit().putPair(service, sealed, accountJson).remove(bad).commit()) return true
+
+        // SharedPreferences changes its in-memory map before writing to disk. Restore it under the store lock so
+        // readers and later editors see the last accepted pair, even if the rollback write also fails.
+        val rollback = p.edit().putString(key, previousKey).putString(account, previousAccount).putString(pair, previousProof)
+        if (previousBad == null) rollback.remove(bad) else rollback.putBoolean(bad, previousBad)
+        if (!rollback.commit()) Log.w("DebridTokenStore", "Could not confirm credential rollback for ${service.wire}")
+        return false
+    }
+
+    private fun accountId(accountJson: String?): String? =
+        (Json.parseObject(accountJson)["account_id"] as? String)?.takeUnless { it.isBlank() }
+
+    private fun pairProof(service: DebridService, sealed: String, accountJson: String): String =
+        MessageDigest.getInstance("SHA-256")
+            .digest("${service.wire}\u0000$sealed\u0000$accountJson".toByteArray(Charsets.UTF_8))
+            .joinToString("") { it.toUByte().toString(16).padStart(2, '0') }
+
+    private fun SharedPreferences.Editor.putPair(service: DebridService, sealed: String, accountJson: String) =
+        putString(KEY_PREFIX + service.wire, sealed)
+            .putString(ACCOUNT_PREFIX + service.wire, accountJson)
+            .putString(PAIR_PREFIX + service.wire, pairProof(service, sealed, accountJson))
+
+    internal data class RestorePair(val sealed: String, val accountId: String)
+    internal data class RestoreRead(val pair: RestorePair, val key: Read)
+
+    internal fun restorePair(p: SharedPreferences, service: DebridService): RestorePair? {
+        if (p.getBoolean(BAD_PREFIX + service.wire, false)) return null
+        val proof = p.getString(PAIR_PREFIX + service.wire, null) ?: return null
+        val sealed = p.getString(KEY_PREFIX + service.wire, null) ?: return null
+        val json = p.getString(ACCOUNT_PREFIX + service.wire, null) ?: return null
+        if (proof != pairProof(service, sealed, json)) return null
+        val id = accountId(json) ?: return null
+        return RestorePair(sealed, id)
+    }
+
+    internal fun readForRestore(c: Context, service: DebridService): RestoreRead? = synchronized(lock) {
+        val pair = restorePair(prefs(c), service) ?: return null
+        RestoreRead(pair, decrypt(c, pair.sealed))
+    }
+
+    internal fun isCurrentRestore(c: Context, service: DebridService, pair: RestorePair): Boolean = synchronized(lock) {
+        restorePair(prefs(c), service) == pair
+    }
+
+    /**
+     * The sealed key of a service whose account was never recorded beside it. Versions before the proof saved keys this
+     * way, so this is every signed-in user's first start after the update. The key is good until the service says
+     * otherwise, but the saved account ID proves nothing. A proof that no longer matches is not this case: the two
+     * entries were written apart, and only a new sign-in settles that.
+     */
+    internal fun unprovenKey(p: SharedPreferences, service: DebridService): String? {
+        if (p.getBoolean(BAD_PREFIX + service.wire, false) || p.contains(PAIR_PREFIX + service.wire)) return null
+        return p.getString(KEY_PREFIX + service.wire, null)
+    }
+
+    /** Saves what the service said about an unproven key. False when that key was replaced, refused or removed since. */
+    internal fun proveKey(p: SharedPreferences, service: DebridService, sealed: String, accountJson: String): Boolean =
+        unprovenKey(p, service) == sealed && saveSealed(p, service, sealed, accountJson)
+
+    /** Marks an unproven key refused, unless another key took its place. */
+    internal fun refuseUnproven(p: SharedPreferences, service: DebridService, sealed: String) {
+        if (unprovenKey(p, service) == sealed) markBad(p, service)
+    }
+
+    internal data class UnprovenRead(val sealed: String, val key: Read)
+
+    /** What the service last said about an unproven key without settling whose it is, and when (wall clock, ms). */
+    internal data class LastCheck(val code: String, val at: Long)
+
+    /**
+     * Keeps the service's last answer about the unproven key, so a new process does not ask again too soon. Null when
+     * the service was not reached. It is saved with a proof of the key it is about, so it never counts for another.
+     */
+    internal fun saveCheck(p: SharedPreferences, service: DebridService, code: String?, now: Long) {
+        val name = CHECK_PREFIX + service.wire
+        val sealed = unprovenKey(p, service)
+        if (code == null || sealed == null) {
+            if (p.contains(name)) p.edit().remove(name).apply()
+        } else {
+            p.edit().putString(name, "$now $code ${pairProof(service, sealed, code)}").apply()
+        }
+    }
+
+    internal fun lastCheck(p: SharedPreferences, service: DebridService, now: Long): LastCheck? {
+        val sealed = unprovenKey(p, service) ?: return null
+        val (at, code, proof) = p.getString(CHECK_PREFIX + service.wire, null)?.split(' ')?.takeIf { it.size == 3 } ?: return null
+        val time = at.toLongOrNull() ?: return null
+        if (proof != pairProof(service, sealed, code)) return null
+        if (time <= now) return LastCheck(code, time)
+        // The clock was set back. Counted from now on, or the wait would last until the old date comes round.
+        saveCheck(p, service, code, now)
+        return LastCheck(code, now)
+    }
+
+    internal fun saveCheck(c: Context, service: DebridService, code: String?) =
+        synchronized(lock) { saveCheck(prefs(c), service, code, System.currentTimeMillis()) }
+
+    internal fun lastCheck(c: Context, service: DebridService): LastCheck? =
+        synchronized(lock) { lastCheck(prefs(c), service, System.currentTimeMillis()) }
+
+    internal fun isUnproven(c: Context, service: DebridService): Boolean = synchronized(lock) {
+        unprovenKey(prefs(c), service) != null
+    }
+
+    internal fun readUnproven(c: Context, service: DebridService): UnprovenRead? = synchronized(lock) {
+        val sealed = unprovenKey(prefs(c), service) ?: return null
+        UnprovenRead(sealed, decrypt(c, sealed))
+    }
+
+    internal fun proveKey(c: Context, service: DebridService, sealed: String, accountJson: String): Boolean =
+        synchronized(lock) { proveKey(prefs(c), service, sealed, accountJson) }
+
+    internal fun refuseUnproven(c: Context, service: DebridService, sealed: String) =
+        synchronized(lock) { refuseUnproven(prefs(c), service, sealed) }
 
     /** Opens the saved key. Changes nothing: the debug-log export reads keys through here too. */
     fun read(c: Context, service: DebridService): Read? = synchronized(lock) {
@@ -147,26 +300,59 @@ object DebridTokenStore {
 
     private fun forgetLocked(c: Context, service: DebridService) {
         prefs(c).edit().remove(KEY_PREFIX + service.wire).remove(BAD_PREFIX + service.wire)
-            .remove(ACCOUNT_PREFIX + service.wire).apply()
+            .remove(ACCOUNT_PREFIX + service.wire).remove(PAIR_PREFIX + service.wire)
+            .remove(CHECK_PREFIX + service.wire).apply()
     }
 
     /** What the service last said about the account (name, plan, end date): never the key. JSON text. */
     fun saveAccount(c: Context, service: DebridService, json: String) = synchronized(lock) {
-        prefs(c).edit().putString(ACCOUNT_PREFIX + service.wire, json).apply()
+        saveAccount(prefs(c), service, json)
     }
 
-    fun account(c: Context, service: DebridService): String? = prefs(c).getString(ACCOUNT_PREFIX + service.wire, null)
-
-    fun hasKey(c: Context, service: DebridService): Boolean =
-        prefs(c).getString(KEY_PREFIX + service.wire, null) != null
-
-    fun setBad(c: Context, service: DebridService, bad: Boolean) = synchronized(lock) {
-        prefs(c).edit().apply { if (bad) putBoolean(BAD_PREFIX + service.wire, true) else remove(BAD_PREFIX + service.wire) }.apply()
+    internal fun saveAccount(p: SharedPreferences, service: DebridService, json: String) {
+        val current = restorePair(p, service)
+        val edit = p.edit()
+        if (current != null && current.accountId == accountId(json)) {
+            // A display refresh can rewrite a proven pair for the same identity.
+            edit.putPair(service, current.sealed, json)
+        } else {
+            edit.putString(ACCOUNT_PREFIX + service.wire, json).remove(PAIR_PREFIX + service.wire)
+        }
+        edit.apply()
     }
 
-    fun isBad(c: Context, service: DebridService): Boolean = prefs(c).getBoolean(BAD_PREFIX + service.wire, false)
+    /** [checking]: the key waits for the service to say whose it is (see [unprovenKey]). */
+    internal data class SavedAccount(val hasKey: Boolean, val canRestore: Boolean, val checking: Boolean, val json: String?)
 
-    /** Every key that opens and isn't marked bad, by service. For the log redactor and the engine hand-over. Read only. */
+    internal fun savedAccount(c: Context, service: DebridService): SavedAccount = synchronized(lock) {
+        val p = prefs(c)
+        SavedAccount(
+            hasKey = p.contains(KEY_PREFIX + service.wire),
+            canRestore = restorePair(p, service) != null,
+            checking = unprovenKey(p, service) != null,
+            json = p.getString(ACCOUNT_PREFIX + service.wire, null),
+        )
+    }
+
+    fun account(c: Context, service: DebridService): String? = synchronized(lock) {
+        prefs(c).getString(ACCOUNT_PREFIX + service.wire, null)
+    }
+
+    fun hasKey(c: Context, service: DebridService): Boolean = synchronized(lock) {
+        prefs(c).contains(KEY_PREFIX + service.wire)
+    }
+
+    fun setBad(c: Context, service: DebridService) = synchronized(lock) { markBad(prefs(c), service) }
+
+    private fun markBad(p: SharedPreferences, service: DebridService) {
+        p.edit().putBoolean(BAD_PREFIX + service.wire, true).remove(PAIR_PREFIX + service.wire).apply()
+    }
+
+    fun isBad(c: Context, service: DebridService): Boolean = synchronized(lock) {
+        prefs(c).getBoolean(BAD_PREFIX + service.wire, false)
+    }
+
+    /** Every key that opens and isn't marked bad, by service. For the log redactor. Read only. */
     fun usableKeys(c: Context): Map<DebridService, String> {
         val out = linkedMapOf<DebridService, String>()
         for (s in DebridService.values()) {

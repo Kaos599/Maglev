@@ -2,10 +2,10 @@ import { useCallback, useMemo } from 'react';
 import { useRouter } from 'expo-router';
 import { maglevEngine, type DebridService, type EngineResult } from 'maglev-engine';
 import { useEngineActions } from '../../context/EngineContext';
-import { debridDetailCopy, debridFailText, type DebridRowActionKind } from '../../utils/debridCopy';
+import { debridDetailCopy, debridFailText, debridRowCopy, type DebridRowActionKind } from '../../utils/debridCopy';
 import { SHARE_FAILED_TEXT, OPEN_FOLDER_FAILED_TEXT } from '../../utils/downloadCopy';
 import { openWithHelp } from '../../utils/openFile';
-import type { DebridRow } from '../transfers/model';
+import { debridFolderChild, type DebridRow } from '../transfers/model';
 
 export interface DebridActions {
   /** Runs one of a row's actions. Remove is the screen's own step (it asks first), so it is not here. */
@@ -51,12 +51,12 @@ export function useDebridActions(): DebridActions {
   // Open folder: the folder of the job's finished files, for one file as for several.
   const openFolder = useCallback(
     async (row: DebridRow) => {
-      const done = row.children.filter((d) => d.state === 'finished' && !d.fileMissing);
-      if (done.length === 0) {
+      const saved = debridFolderChild(row.children);
+      if (!saved) {
         showNotice({ message: OPEN_FOLDER_FAILED_TEXT });
         return false;
       }
-      const res = await maglevEngine.openDownloadFolder(done[0].id);
+      const res = await maglevEngine.openDownloadFolder(saved.id);
       if (!res.ok) showNotice({ message: OPEN_FOLDER_FAILED_TEXT });
       return res.ok;
     },
@@ -78,13 +78,14 @@ export function useDebridActions(): DebridActions {
         const id = done[0].id;
         return openWithHelp(() => maglevEngine.openDownload(id), { showNotice, showFolder: () => maglevEngine.openDownloadFolder(id) });
       }
-      const res = done.length === 1 ? await maglevEngine.shareDownload(done[0].id) : await maglevEngine.openDownloadFolder(done[0].id);
+      if (done.length > 1) return openFolder(row);
+      const res = await maglevEngine.shareDownload(done[0].id);
       if (!res.ok) {
-        showNotice({ message: done.length > 1 ? OPEN_FOLDER_FAILED_TEXT : SHARE_FAILED_TEXT });
+        showNotice({ message: SHARE_FAILED_TEXT });
       }
       return res.ok;
     },
-    [showNotice, router],
+    [openFolder, showNotice, router],
   );
 
   const run = useCallback(
@@ -99,7 +100,8 @@ export function useDebridActions(): DebridActions {
           return fail(await maglevEngine.debridJobAction(id, 'resend'), row.job.service);
         case 'maglev': {
           const res = await maglevEngine.debridToTorrent(id);
-          if (fail(res, row.job.service)) showNotice({ message: debridDetailCopy.handedToMaglev });
+          const stays = row.job.onService && !row.job.addedByMaglev;
+          if (fail(res, row.job.service)) showNotice({ message: stays ? debridDetailCopy.handedMayStay(row.job.service) : debridDetailCopy.handedToMaglev });
           return res.ok;
         }
         case 'downloadAll':
@@ -137,6 +139,10 @@ export function useDebridActions(): DebridActions {
       // files is left, never files tied to a job that is gone. (The engine also unties any it finds.)
       if (over) await drop();
       const res = await maglevEngine.debridJobAction(row.job.id, over ? 'forget' : 'cancel');
+      if (!res.ok && row.job.waitingForAnswer) {
+        showNotice({ message: debridRowCopy.waitingForAnswerNotice(row.job.service) });
+        return false;
+      }
       if (!fail(res, row.job.service)) return false;
       // Cancel already drops the unfinished files. Finished ones are ordinary downloads again once the row is gone, so
       // they leave the list here too (keeping their files unless asked).

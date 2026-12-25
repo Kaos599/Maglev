@@ -212,14 +212,18 @@ object SubtitleStaging {
         val folder = d["folder"] as? String
         val name = d["name"] as? String
         if (folder == null || name == null) return
+        val staged = StorageManager.isStagingPath(context, folder)
+        val copied = if (staged) copiedUri(id) else null
+        // Even the failure note says that the video was saved.
+        if (staged && copied == null) return
         var wrote = !failed
         if (!failed) {
-            val staged = StorageManager.customUri(context) != null && StorageManager.isStagingPath(context, folder)
-            val copied = if (staged) copiedUri(id) else null
-            // The video's copy into the user's folder isn't there yet: try again on a later poll.
-            if (staged && copied == null) return
             val video = copied ?: File(folder, name).absolutePath
-            val finalName = if (copied != null) DocumentFile.fromSingleUri(context, Uri.parse(copied))?.name ?: name else name
+            val finalName = when {
+                copied == null -> name
+                copied.startsWith("/") -> File(copied).name
+                else -> DocumentFile.fromSingleUri(context, Uri.parse(copied))?.name ?: name
+            }
             val base = finalName.substringBeforeLast('.', finalName)
             // Under the lock, so a download removed meanwhile ([discard]) can't leave a subtitle beside a video it deleted.
             synchronized(lock) {

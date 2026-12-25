@@ -16,6 +16,8 @@ pub enum ErrorCode {
     DiskFull,
     Permission,
     FilesMissing,
+    /// The memory card the files are on isn't there.
+    StorageUnavailable,
     Tracker,
     NotInitialized,
     EngineUnavailable,
@@ -99,6 +101,7 @@ impl ErrorCode {
             ErrorCode::DiskFull => "DISK_FULL",
             ErrorCode::Permission => "PERMISSION",
             ErrorCode::FilesMissing => "FILES_MISSING",
+            ErrorCode::StorageUnavailable => "STORAGE_UNAVAILABLE",
             ErrorCode::Tracker => "TRACKER",
             ErrorCode::NotInitialized => "NOT_INITIALIZED",
             ErrorCode::EngineUnavailable => "ENGINE_UNAVAILABLE",

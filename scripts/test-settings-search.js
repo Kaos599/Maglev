@@ -70,6 +70,9 @@ async function main() {
     check(`page "${p}" has at least one entry`, indexedPages.has(p));
   }
 
+  for (const q of ['reminders', 'news', 'reddit', 'star', 'sponsor', 'tips', 'release notes']) {
+    check(q + ' finds the Reminders switch', searchSettings(q).some(e => e.page === 'notifications' && e.title === 'Reminders'));
+  }
   const ids1 = searchSettings("wifi").map((e) => e.id);
   const ids2 = searchSettings("Wi-Fi").map((e) => e.id);
   const ids3 = searchSettings("wi fi").map((e) => e.id);

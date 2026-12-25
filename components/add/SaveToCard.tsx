@@ -66,6 +66,7 @@ export function SaveToCard({ save, disabled = false, textFont = 'mono', plain = 
     return first;
   }, [saved, choice]);
   const labelOf = (path: string) => {
+    if (choice.kind === 'folder' && choice.path === path && choice.stagedLabel) return choice.stagedLabel;
     const i = saved.indexOf(path);
     return i >= 0 ? savedLabels[i] : folderLeaf(path);
   };
@@ -101,7 +102,7 @@ export function SaveToCard({ save, disabled = false, textFont = 'mono', plain = 
         role="radio"
         selected={choice.kind === 'folder' && choice.path === path}
         disabled={disabled}
-        onPress={() => save.select({ kind: 'folder', path })}
+        onPress={() => save.select(choice.kind === 'folder' && choice.path === path ? choice : { kind: 'folder', path })}
       />,
     );
   }
@@ -163,7 +164,7 @@ export function SaveToCard({ save, disabled = false, textFont = 'mono', plain = 
 export function blockedFolderName({ choice, saved, savedLabels }: SaveTo): string {
   if (choice.kind !== 'folder') return '';
   const i = saved.indexOf(choice.path);
-  return i >= 0 ? savedLabels[i] : folderLeaf(choice.path);
+  return choice.stagedLabel ?? (i >= 0 ? savedLabels[i] : folderLeaf(choice.path));
 }
 
 /**
