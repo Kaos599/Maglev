@@ -32,9 +32,10 @@ function makeContainer() {
 /**
  * A fresh app: its own module cache, so two checks never share a store. `stubs` replaces modules by path from the root
  * without extension ('components/add/SaveToCard') or by package name. `engine` is laid over the stand-in engine.
- * `sheets` names components drawn as a primitive, so a check can answer them.
+ * `sheets` names components drawn as a primitive, so a check can answer them. `firstRows` draws only the rows a list
+ * starts with, as on a phone that has not scrolled; without it every row is drawn, so a check can read them all.
  */
-function createApp({ stubs = {}, engine = {}, params = {}, sheets = [] } = {}) {
+function createApp({ stubs = {}, engine = {}, params = {}, sheets = [], firstRows = false } = {}) {
   globalThis.window ??= { HTMLIFrameElement: class {} };
   globalThis.IS_REACT_ACT_ENVIRONMENT = true;
   globalThis.__DEV__ = false;
@@ -72,7 +73,7 @@ function createApp({ stubs = {}, engine = {}, params = {}, sheets = [] } = {}) {
     const entry = React.useRef({ name: 'FlatList', props });
     entry.current.props = props;
     React.useLayoutEffect(() => { live.add(entry.current); return () => { live.delete(entry.current); }; }, []);
-    const rows = props.data ?? [];
+    const rows = firstRows ? (props.data ?? []).slice(0, props.initialNumToRender ?? 10) : props.data ?? [];
     return React.createElement(React.Fragment, null, props.ListHeaderComponent,
       rows.length === 0 ? props.ListEmptyComponent : null,
       ...rows.map((item, index) => React.createElement(React.Fragment, { key: props.keyExtractor(item, index) }, props.renderItem({ item, index }))),
@@ -124,7 +125,7 @@ function createApp({ stubs = {}, engine = {}, params = {}, sheets = [] } = {}) {
     }),
     'expo-modules-core': loose({ Platform: { OS: 'android' }, requireOptionalNativeModule: () => null, requireNativeModule: () => ({}), requireNativeViewManager: () => 'View' }),
     'expo-sqlite/kv-store': { __esModule: true, default: kvStore() },
-    'react-native-reanimated': loose({ __esModule: true, default: loose({}), Easing, useSharedValue: (value) => ({ value }), useAnimatedStyle: () => ({}), useReducedMotion: () => false }),
+    'react-native-reanimated': loose({ __esModule: true, default: loose({}), Easing, useSharedValue: (value) => React.useRef({ value }).current, useAnimatedStyle: () => ({}), useReducedMotion: () => false }),
     'expo-secure-store': loose({ getItemAsync: async () => null, setItemAsync: async () => {}, deleteItemAsync: async () => {}, getItem: () => null }),
     'react-native-svg': loose({ __esModule: true, default: primitive('Svg') }),
     'react-native-safe-area-context': loose({ useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) }),
