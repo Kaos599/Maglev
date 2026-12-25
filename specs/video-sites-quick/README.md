@@ -241,6 +241,17 @@ Early read (`EarlyRead.tla`):
 | `NoCancelOnLeave.cfg` | Leaving the page leaves its early read running. | `CancelOnLeave` breaks in 5 steps. |
 | `PrivateEarlyRead.cfg` | A private page gets its early read too. | `NoReadInPrivate` breaks in 4 steps. |
 | `AccountEarlyRead.cfg` | The early read may fall back to the account. | `NoAccountForEarly` breaks in 4 steps. |
+| `FileCheck.cfg` | One link, a site the reader knows or not, every answer of the check, before or beside the read. | Every rule holds. |
+| `FileCheckDecides.cfg` | An error, silence, JSON or a script from the check ends the matter. | `PageGetsItsRead` breaks. |
+| `FileCheckUnknownReads.cfg` | A link of no known site is read after an error too. | `UnknownEndsAtOnce` breaks: a dead link takes 20 s more to say so. |
+| `FileCheckReadsAgain.cfg` | A late answer of the check starts a second read. | `OneRead` breaks. |
+| `FileCheckDropsAnswer.cfg` | A read that finds nothing puts its own message over the check's. | `AnswerKept` breaks: a JSON file can no longer be saved. |
+| `FileCheckFileWaits.cfg` | The read beside a slow check is waited for even when the check says file. | `FileNeverWaits` breaks. |
+| `FileCheckReadsBusy.cfg` | A busy server's page is read. | `LeftAlone` breaks. |
+| `FileCheckReadsPaywall.cfg` | A page behind a paywall (402) is read. | `LeftSaid` breaks: a video found there would be offered with no word of the paywall. |
+| `FileCheckErrorWins.cfg` | The reader's own error replaces what the check said, a file too. | `FileKept` breaks: a phone whose reader doesn't start can't save a JSON file from these sites. |
+| `FileCheckErrorFirst.cfg` | The reader's error is shown while the check is still out. | `ErrorWaits` breaks: a ZIP that answers after 9 s is never offered. |
+| `FileCheckJobForgets.cfg` | Download tapped during the read makes a job that isn't told about the file. | `FileKept` breaks: the job ends on "no video". |
 | `NoSiteCap.cfg` | One site starts early reads without a cap. | `CapPerSite` breaks in 14 steps. |
 
 ## Actions and the code they stand for
@@ -318,7 +329,24 @@ The early read is the browser's (`EarlyRead.tla`, `app/browser.tsx`):
 
 The separate `Transport` check in the same module keeps the visit variables fixed. `Request` and `Stop` map to the native redirect loop and the last holder’s `photoStop.stop()`. The shared stop tracks and disconnects the connection. Early reads never enter short-link resolution. `Report`, `Navigate` and `Deliver` map to isolated frame messages, document nonce rotation and `FrameScan.parse`. `EarlyReadTest` uses fake HTTP connections and actual frame parsing. These checks do not establish Android callback order, cancellation latency or third-party reader behavior.
 
-QuietReader covers Add a link after `NOT_A_FILE` or `LINK_REFUSED`.
+### The file check and the page read
+
+`FileCheck.tla` follows one link from "is this a file?" to what is shown, on Add a link, the Quick card and a batch entry. A site may answer that question with an error, with nothing, or with JSON or a script although its page holds a video. For a link that may be a page of a site the reader knows, such an answer is not the end: the page is read once. Only a video or sound really found replaces a file. What the check said is shown when the read finds nothing, and nothing the reader says is shown before the check has answered.
+
+| Action | Code |
+|---|---|
+| `known` | `mayBeReaderPage` (`utils/readerSites.ts`) and `ReaderSites.mayBePage` (Kotlin): the host is one in `constants/readerSites.json` or `constants/videoHosts.json`, and the address names no file. A cloud share link never is, and neither are a company's other hosts, such as its mail. |
+| `CheckAnswers` | `afterCheck` and `ReaderSites.afterCheck` sort the answer. `file`: save it. `page`: read the page. `final`: show it. `busy` stands for 429 and 503, `paywall` for 402, 407 and 451, `gone` for 404 and 410, `signIn` for 401 and every answer about the phone's own network. On the card a late answer comes in through `onServerAnswer`. |
+| `SlowCheck` | After 5 s the read starts beside the check: `CHECK_ALONE_MS` on Add a link, `ASK_MS` (`giveUp`) on the Quick card. The check goes on, for 15 s in all. A batch entry never starts early: its check ends first. |
+| `TapDownload` | Download on the Quick card. `Host.knownFile` is saved with the job (`file`), and `VideoJobs.addKnownFile` adds it when the read finds no video or sound. |
+| `ReadFinds` | The quiet read, at most 20 s, found a video or sound that Maglev can save. Pictures alone, a stream that can't be saved and an http address are `ReadEnds("error")`. |
+| `ReadEnds`, `Over` | Add a link: `readSite` hands back what it would show (`ReadEnd`), and `submit` shows it only when the check named no file. The card: `Host.readOver` and `QuickShareAdd.shownOf`. A batch: `runVideo` runs `instead`, for a file (`file = true`) after any refusal too, and the site's other links go on. |
+
+The reader's own words for a sign-in, a lock, a live stream or a block are `ReadEnds("error")`: they are shown over an error of the check, never over a file.
+
+**Why 403 is read and 402 is not.** 401, 402, 407, 429, 451 and 503 say what stands in the way, and 404 and 410 say that nothing is there, so they are said at once and no page is read. The price is a page that answers 404 and still holds a video: in a test of one link for each of 854 sites, 2 of 90 did. A 403 gives no reason. In that test 54 sites refused the plain check with it, and 6 of them gave the reader's own request the page. The same went for 4 of 32 sites that showed the plain check a check for a person (`SITE_CHECK`). The read is one more ordinary request. It solves no check, so a sign-in, a paywall or a check that also stands in front of the reader ends the read without a video, and is said. The longest wait is 25 s on Add a link and on the card (5 s alone, then 20 s), where a check of 15 s followed by a read of 20 s would be 35 s.
+
+QuietReader covers Add a link after `NOT_A_FILE` or `LINK_REFUSED`, and after an unclear answer above that is an error.
 `submit` starts a quiet `readSite` and shows the original probe error for an
 unknown reply, no video, or a deadline. A reader that failed to start shows
 installation help and Try again. A pending restore shows restart guidance
