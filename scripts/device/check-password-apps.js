@@ -269,6 +269,18 @@ async function stillRunning() {
   throw new Error(`Maglev closed by itself (${why ?? 'the reason is in log.txt, if Android gave one'})`);
 }
 
+/** adb drops the line while it starts again as root, and refuses that while the emulator is still coming up. */
+async function becomeRoot() {
+  const root = await until(120, async () => {
+    try {
+      await adb('root');
+      await adb('wait-for-device');
+      return (await shell('id -u')) === '0';
+    } catch { return false; }
+  }, 2000);
+  must(root, 'adb did not become root on this emulator');
+}
+
 /** The answer of an action of the pull request build (DebugActionReceiver), which only the shell can send. */
 async function action(name, params) {
   const id = `apps-${Date.now()}`;
@@ -303,7 +315,8 @@ async function start(inCharge, privately) {
   let first = null;
   // Android can drop a start that comes while it still clears up the process before.
   for (let turn = 0; turn < 3 && !first; turn++) {
-    await shell(`am start -W -n ${APP}/com.maglev.MainActivity`);
+    // Without -W: for a dropped start that waits for minutes.
+    await shell(`am start -n ${APP}/com.maglev.MainActivity`);
     first = await wait('Maglev\'s first screen', says(/^(Get started$|Transfers)/), 40).catch((e) => { if (turn === 2) throw e; return null; });
   }
   if (says(/^Get started$/)(first)) {
@@ -468,10 +481,10 @@ async function main() {
   try {
     const apk = option('--apk');
     must(apk, 'Pass --apk <Maglev PR apk> or --serve');
+    await until(60, () => shell('true').then(() => true, () => false), 2000);
     must((await shell('getprop ro.kernel.qemu')) === '1' || (await shell('getprop ro.boot.qemu')) === '1', 'This runs on an emulator only');
     undo.push('settings delete secure autofill_service', `rm -f ${flags}`, 'cmd autofill set log_level off');
-    await adb('root');
-    await adb('wait-for-device');
+    await becomeRoot();
     api = Number(await shell('getprop ro.build.version.sdk'));
     const built = await run('bash', [path.join(__dirname, 'password-app/build.sh'), path.join(out, 'app')]);
     await adb('install', '-r', built.stdout.trim().split('\n').at(-1));
@@ -488,6 +501,11 @@ async function main() {
     // A slow emulator's "isn't responding" question lies over Maglev and takes the taps.
     for (const setting of ['settings put global hide_error_dialogs 1', 'svc power stayon true', 'input keyevent KEYCODE_WAKEUP', 'wm dismiss-keyguard']) await shell(setting);
     await shell(`settings put secure autofill_service ${TEST_APP}/.TestPasswords`);
+    // A new emulator fetches Google's settings in its first minutes, and Android then ends every open suggestion.
+    if (api >= 31) {
+      undo.push('cmd device_config set_sync_disabled_for_tests none');
+      await shell('cmd device_config set_sync_disabled_for_tests until_reboot');
+    }
     // Android then logs why it asks a password app or not. It writes how long a value is, never the value.
     await shell('cmd autofill set log_level verbose; true');
     followLog();
