@@ -294,6 +294,48 @@ function check(name, fn) {
     assert.equal(p.spoken.length, 2);
   });
 
+  // The whole page of a download, with only the parts around it played here.
+  const { sessionCopy } = await import('../constants/copy.ts');
+  const real = {
+    copy: await import('../constants/copy.ts'), downloadCopy: await import('../utils/downloadCopy.ts'),
+    sessionHandOff: await import('../utils/browser/sessionHandOff.ts'), reasons: await import('../utils/blocks/reasons.ts'),
+  };
+  const downloadPage = (more = {}) => {
+    const d = { id: 'd1', urlDisplay: 'https://nas.example/a.bin', name: 'a.bin', state: 'needs_link', pausedBy: null, size: 100, downloaded: 10, downBps: 0, eta: -1,
+      segmentsActive: 0, resumable: true, folder: '/d', addedAt: 1, sessionWait: null, error: { code: 'AUTH_REQUIRED', message: 'raw', httpStatus: 401 }, ...more };
+    const style = new Proxy({}, { get: (_, k) => (k === Symbol.toPrimitive ? () => 0 : style) });
+    const engine = { downloads: [d], debridJobs: [] }, actions = {}, settings = { appearance: {}, notifications: {} };
+    const none = () => null;
+    const given = {
+      'react-native': { StyleSheet: { create: (x) => x }, Text: 'Text', View: 'View', useWindowDimensions: () => ({ fontScale: 1 }) },
+      'expo-router': { useLocalSearchParams: () => ({ id: 'd1' }), useRouter: () => actions }, 'expo-clipboard': {},
+      ThemeContext: { useTheme: () => ({ colors: style }) }, theme: { spacing: style, type: style }, format: { formatSpeed: String },
+      EngineContext: { useEngineActions: () => actions, useEngineTelemetry: () => engine }, SettingsContext: { useSettings: () => ({ settings }) },
+      sortDestination: { friendlySavePath: String, rootFolderLeaf: String }, SettingsParts: { friendlyPath: String, formatLimit: String },
+      useFollowToggle: { useFollowToggle: () => [false, none] }, StatusLine: { toneColor: none }, useStatusOpts: { useFlowClock: () => ({}) },
+      useDownloadActions: { useDownloadActions: () => actions }, rowModel: { downloadRowFacts: () => ({ show: false }) }, useSubtitleEntry: { useSubtitleAvailability: none },
+      useActiveBlocks: { useLiveBlockContext: () => ({}) }, useVideoSiteRefresh: { useRefreshMarks: none }, relink: { file: 'components/transfers/relink.ts' }, ...real,
+    };
+    const p = screen('app/download/[id].tsx', { modules: new Proxy(given, { has: () => true, get: (all, k) => all[k] ?? names }) });
+    // What is read or heard, but for the field a link can still be pasted in.
+    const lines = () => [
+      ...p.all('Text').flatMap((n) => n.props.children), ...p.all('ProgressBadge').map((n) => n.props.label),
+      ...['ProgressCard', 'LongName'].flatMap((x) => p.all(x).map((n) => n.props.accessibilityLabel)),
+    ].filter((t) => typeof t === 'string');
+    return { ...p, lines };
+  };
+  await later('while a saved name is on the page of a download, no line on it asks for a new link', async () => {
+    const p = downloadPage();
+    const asks = () => p.lines().filter((t) => /link|paste/i.test(t));
+    assert(asks().length > 0 && p.one('ProgressBadge').label === 'Needs sign-in · Paste new link', 'with no name a new link is the way on');
+    p.one('SavedSignIn').onNames(true);
+    assert.deepEqual(asks(), []);
+    assert.equal(p.one('ProgressBadge').label, sessionCopy.signin.lead);
+    assert(p.lines().includes('Why it stopped') && p.all('LinkFields').length === 1, 'the title and the field stay');
+    p.one('SavedSignIn').onNames(false);
+    assert(asks().length > 0, 'the last name is gone');
+  });
+
   console.log('errors');
   const page = read('handbook/engine-boundary.md');
   const table = page.slice(page.indexOf('### Saved passwords: errors')).split('\n###')[0];
