@@ -1,0 +1,61 @@
+package com.maglev.engine.browser.filters
+
+import com.maglev.engine.browser.filters.ListChange.Copy
+import com.maglev.engine.browser.filters.ListChange.Verdict
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** The numbers are uBlock Origin's quick fixes: 543 rules, never under 274 and never cut by half in a year of its history. */
+class ListChangeTest {
+    private val apk = Copy(543, fromApk = true, ageDays = 0)
+    private val downloaded = Copy(543, fromApk = false, ageDays = 0)
+
+    private fun held(v: Verdict) = v != Verdict.FITS && v != Verdict.REFUSED
+
+    @Test fun aQuickFixListCutToHalfOrLessIsHeld() {
+        for (old in listOf(apk, downloaded)) {
+            assertTrue(held(ListChange.judge(true, 50, 0, 493, old)))
+            assertTrue(held(ListChange.judge(true, 271, 0, 272, old)))
+        }
+        // Exactly half is half or more gone.
+        assertTrue(held(ListChange.judge(true, 270, 0, 270, Copy(540, fromApk = true, ageDays = 0))))
+        assertTrue(held(ListChange.judge(true, 270, 0, 270, Copy(540, fromApk = false, ageDays = 200))))
+    }
+
+    @Test fun theFirstUpdateOfTheApksCopyTakesWhatTheListBecame() {
+        assertEquals(Verdict.FITS, ListChange.judge(true, 520, 200, 223, apk))
+        assertEquals(Verdict.FITS, ListChange.judge(false, 60_000, 9_000, 1_000, Copy(52_000, fromApk = true, ageDays = 0)))
+    }
+
+    @Test fun ordinaryQuickFixesPassAndARewriteIsHeld() {
+        assertEquals(Verdict.FITS, ListChange.judge(true, 545, 21, 19, downloaded))
+        assertTrue(held(ListChange.judge(true, 543, 21, 20, downloaded)))
+        assertTrue(held(ListChange.judge(true, 543, 4_000, 4_000, downloaded)))
+    }
+
+    @Test fun anotherListIsRefusedUnderHalfAndHeldOverTheCap() {
+        val old = Copy(50_000, fromApk = false, ageDays = 0)
+        assertEquals(Verdict.REFUSED, ListChange.judge(false, 24_999, 0, 25_001, old))
+        assertEquals(Verdict.REFUSED, ListChange.judge(false, 24_999, 0, 25_001, Copy(50_000, fromApk = true, ageDays = 0)))
+        assertEquals(Verdict.FITS, ListChange.judge(false, 50_000, 1_250, 1_250, old))
+        assertTrue(held(ListChange.judge(false, 50_001, 1_251, 1_250, old)))
+        // No allowance by count: a small list that isn't on the fast tier has only the cap.
+        assertTrue(held(ListChange.judge(false, 512, 26, 14, Copy(500, fromApk = false, ageDays = 0))))
+    }
+
+    @Test fun theCapGrowsAPointADay() {
+        assertTrue(held(ListChange.judge(false, 1_000, 100, 0, Copy(1_000, fromApk = false, ageDays = 4))))
+        assertEquals(Verdict.FITS, ListChange.judge(false, 1_000, 100, 0, Copy(1_000, fromApk = false, ageDays = 5)))
+    }
+
+    @Test fun aFirstCopyHasNothingToCompareWith() {
+        assertEquals(Verdict.FITS, ListChange.judge(true, 300, 300, 0, null))
+    }
+
+    @Test fun theQuickFixesFloorIsCloseToWhatTheListHolds() {
+        assertTrue(FilterCatalog.builtIn("ubo-quick-fixes")!!.floor >= 200)
+        assertFalse(FilterCatalog.builtIn("ubo-quick-fixes")!!.floor > 274)
+    }
+}

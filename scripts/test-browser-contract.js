@@ -407,6 +407,9 @@ check('the APK carries the nine filter lists, eight fetched at build time, one c
   assert(/FilterList\("hagezi-pro"[^\n]*,\s*false,/.test(catalog), 'hagezi-pro has bundled = false in FilterCatalog.kt');
   assert(/reasonOrder[^=]*=\s*listOf\([^\n]*"hagezi-pro"/.test(catalog), 'hagezi-pro stays in reasonOrder for existing installs');
   assert(/FilterList\("ubo-quick-fixes"[^\n]*fastRefresh = true/.test(catalog), 'ubo-quick-fixes uses fastRefresh');
+  // About 40% of what the list holds, on the phone and in the build: a copy cut short is refused, and never ships.
+  const floors = [/FilterList\("ubo-quick-fixes"[^\n]*\), (\d+), fastRefresh/.exec(catalog), /id: 'ubo-quick-fixes'[^\n]*min: (\d+)/.exec(script)].map((m) => Number(m?.[1]));
+  assert(floors.every((n) => n >= 200), `a quick fixes list under 200 rules is refused, got ${floors}`);
   const store = read(`${ENGINE}/android/src/main/java/com/maglev/engine/browser/filters/FilterStore.kt`);
   assert(/filterKeys \{ id -> FilterCatalog\.builtIn\(id\)\?\.fastRefresh != true \}/.test(store), 'deferredUpdate excludes fastRefresh lists');
   assert(/jobKind = "quickFix"/.test(store) && /skipMissingDownloads/.test(store), 'quickFix jobKind and floorFallback download skip exist');
