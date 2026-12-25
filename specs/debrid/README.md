@@ -776,9 +776,13 @@ Look is `Event::CopyFound`. After the third such answer with no copy on the acco
 job fails with the service's own code. forgetsOnLookup cleared the count at every
 lookup, so the create went out once a minute for good. memory loses it on a restart. A
 new sign-in, Try again and a copy start the count again. An answer that never came
-isn't counted: the service is away, and the job waits for it. See
-a_create_refused_with_an_unknown_code_ends_after_three_tries and
-an_unknown_answer_is_counted_until_there_is_a_copy.
+isn't counted: the service is away, and the job waits for it. An answer that says the
+torrent is already there, or already in TorBox's queue, starts the count again. The
+torrent can be missing from the list until a slot frees, so the job keeps looking.
+countsQueued counted those answers and gave up on a torrent the service then fetched. See
+a_create_refused_with_an_unknown_code_ends_after_three_tries,
+an_unknown_answer_is_counted_until_there_is_a_copy and
+a_torrent_the_service_already_has_is_never_given_up.
 
 WaitingLink covers a file that waits for a fresh link it can't use yet. Ask is
 `DebridJobs::step_links`, which reads the network rule (`Host::network_blocked`) before

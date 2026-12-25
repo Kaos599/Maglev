@@ -1210,12 +1210,15 @@ impl DebridJobs {
         // files of a torrent too big for the plan); the client takes that copy off before it reports the refusal.
         if e.refuses_add() {
             self.with_current(id, Some(tok), |j, _| j.create_settled());
-        } else if e.code == DebridCode::Unknown {
+        } else if matches!(e.code, DebridCode::Unknown | DebridCode::AlreadyOnService) {
             self.with_current(id, Some(tok), |j, _| {
                 j.failures += 1;
                 j.retry_at_ms = Some(now_ms + 60_000);
-                // Counted only when a create left. The lookup that finds no copy ends the job after a few.
-                if j.sent {
+                if e.code == DebridCode::AlreadyOnService {
+                    // The service has the torrent and its list doesn't show it yet, so there is nothing to give up.
+                    j.odd_adds.clear();
+                } else if j.sent {
+                    // Counted only when a create left. The lookup that finds no copy ends the job after a few.
                     j.odd_adds.push(job_error(&e));
                 }
             });
@@ -6931,6 +6934,48 @@ mod tests {
         assert_eq!((j.phase, j.sent), (Phase::Failed, false));
         let e = j.error.unwrap();
         assert_eq!((e.code.as_str(), e.service_code.as_deref()), ("DEBRID_UNKNOWN", Some("SOMETHING_NEW")));
+    }
+
+    // The service has the torrent, but its list doesn't show it yet: TorBox holds it back until a slot frees, and
+    // Real-Debrid's older copies are past the pages Maglev reads. No number of such answers ends the job.
+    #[tokio::test]
+    async fn a_torrent_the_service_already_has_is_never_given_up() {
+        let queued = r#"{"success":true,"detail":"Queued","data":{"queued_id":7}}"#;
+        let already_queued = r#"{"success":false,"error":"DIFF_ISSUE","detail":"Download already queued.","data":null}"#;
+        for again in [already_queued, TB_DUPLICATE] {
+            let r = rig("already-queued");
+            r.jobs.set_token(Service::TorBox, KEY);
+            r.jobs.add(MAGNET, Service::TorBox, AddOptions { approved: true, ..AddOptions::default() }, 100).unwrap();
+            r.net.on("torbox.checkcached", TB_NOT_FOUND_LIST);
+            r.net.on("torbox.createtorrent", queued);
+            for _ in 0..4 {
+                r.net.on("torbox.createtorrent", again);
+            }
+            // One lookup before the first create, one after each answer, and one inside each "already there".
+            for _ in 0..9 {
+                r.net.on("torbox.mylist", TB_NOT_FOUND_LIST);
+            }
+            r.net.on("torbox.mylist", TB_LIST_ONE);
+            ticks(&r, 11).await;
+            let j = only_job(&r);
+            assert_eq!((j.phase, j.sent), (Phase::Adding, true), "{:?}", r.net.log.lock());
+            assert_eq!(r.net.count("torbox.createtorrent"), 5);
+            ticks(&r, 1).await;
+            assert_eq!(only_job(&r).service_id.as_deref(), Some("42"));
+        }
+
+        let r = rig("rd-already-active");
+        r.jobs.set_token(Service::RealDebrid, KEY);
+        r.jobs.add(MAGNET, Service::RealDebrid, AddOptions { approved: true, ..AddOptions::default() }, 100).unwrap();
+        for _ in 0..9 {
+            rd_reply(&r, "realdebrid.torrents", 204, "");
+        }
+        for _ in 0..4 {
+            rd_reply(&r, "realdebrid.add_magnet", 400, r#"{"error":"torrent_already_active","error_code":33}"#);
+        }
+        ticks(&r, 9).await;
+        assert_eq!(only_job(&r).phase, Phase::Adding, "{:?}", r.net.log.lock());
+        assert_eq!(r.net.count("realdebrid.add_magnet"), 4);
     }
 
     // H6: a lookup that is refused while an add may be on its way must not clear `sent`.

@@ -41,7 +41,7 @@ pub enum DebridCode {
     /// The magnet or torrent is not valid. Sent as the existing `INVALID_SOURCE` code.
     InvalidSource,
     // The three below are not errors for the user. They steer the job and never reach the screen.
-    /// TorBox `DUPLICATE_ITEM`: the torrent is already on the account. The job uses that copy.
+    /// TorBox `DUPLICATE_ITEM` or "already queued": the torrent is already on the account. The job uses that copy.
     AlreadyOnService,
     /// TorBox `DOWNLOAD_NOT_CACHED` for an add made with `add_only_if_cached`: nothing was added.
     NotCached,
@@ -161,7 +161,7 @@ impl DebridError {
             | DebridCode::PlanNoApps
             | DebridCode::TooLarge
             | DebridCode::InvalidSource | DebridCode::AccountClosed | DebridCode::Confirm | DebridCode::NetworkRefused => true,
-            DebridCode::SignIn | DebridCode::Unavailable | DebridCode::Unknown => false,
+            DebridCode::SignIn | DebridCode::Unavailable | DebridCode::Unknown | DebridCode::AlreadyOnService => false,
             _ => self.service_code.is_some() && self.http_status.map(|s| (400..500).contains(&s)).unwrap_or(false),
         }
     }

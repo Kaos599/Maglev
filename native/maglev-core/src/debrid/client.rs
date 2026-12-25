@@ -620,6 +620,16 @@ impl Client {
 
     // ---- adding -------------------------------------------------------------------------------------------
 
+    /// The service answered an add with `said`: it has the torrent already. When its list doesn't show it (yet), `said`
+    /// itself goes back, so the job knows the torrent is there and keeps looking.
+    async fn existing_copy(&self, svc: Service, key: &Token, hash: &str, said: DebridError) -> Result<AddOutcome, DebridError> {
+        match self.find_copy(svc, key, hash).await {
+            Ok(Some(c)) => Ok(AddOutcome::Existing(c)),
+            Err(e) if matches!(e.code, DebridCode::SignIn | DebridCode::Unavailable) => Err(e),
+            Ok(None) | Err(_) => Err(said),
+        }
+    }
+
     /// Send the add. `only_if_cached` is TorBox's `add_only_if_cached`, so a lookup never takes an active slot.
     /// `DUPLICATE_ITEM` (the torrent is already there) is answered by finding it, never as an error.
     /// `reserve` runs after every earlier read and any wait for a turn, at the last synchronous step before the create
@@ -659,10 +669,7 @@ impl Client {
                         None => Err(DebridError::unreachable(svc)),
                     },
                     Err(e) if e.code == DebridCode::NotCached => Ok(AddOutcome::NotCached),
-                    Err(e) if e.code == DebridCode::AlreadyOnService => match self.find_copy(svc, key, hash).await? {
-                        Some(c) => Ok(AddOutcome::Existing(c)),
-                        None => Err(DebridError::unreadable(svc, e.http_status)),
-                    },
+                    Err(e) if e.code == DebridCode::AlreadyOnService => self.existing_copy(svc, key, hash, e).await,
                     Err(e) => Err(e),
                 }
             }
@@ -697,10 +704,7 @@ impl Client {
                 let id = match added {
                     Ok(id) => id,
                     Err(e) if e.code == DebridCode::AlreadyOnService => {
-                        return match self.find_copy(svc, key, hash).await? {
-                            Some(c) => Ok(AddOutcome::Existing(c)),
-                            None => Err(DebridError::unreadable(svc, e.http_status)),
-                        };
+                        return self.existing_copy(svc, key, hash, e).await;
                     }
                     Err(e) => return Err(e),
                 };
