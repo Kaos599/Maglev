@@ -613,7 +613,6 @@ const ALL_SETTINGS: SettingEntry[] = [
       "lower bar",
       "smaller navigation bar",
       "bar height",
-      "compact",
     ],
     undefined,
   ),

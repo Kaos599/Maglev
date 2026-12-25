@@ -3417,7 +3417,7 @@ Maglev organizes everything into a bottom tab bar. You can hide or reorder tabs 
 
 Open **Settings** and use the search box at the top. Type a word like `folder`, `vpn`, `battery`, or `font` and tap the result to jump straight to that row.
 
-All 246 options are listed on one page in [All settings](/maglev/docs/settings).
+Every option is listed on one page in [All settings](/maglev/docs/settings).
 
 ---
 
