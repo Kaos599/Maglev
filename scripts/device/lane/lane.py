@@ -116,7 +116,7 @@ class Served:
                 continue
             cuts += 1
             end = r['start'] + r['sent']
-            after = [q for q in seen if not q['head'] and q['t'] >= r['cut_at'] and r['start'] <= q['start'] <= end]
+            after = [q for q in seen if not q['head'] and not q['probe'] and q['t'] >= r['cut_at'] and r['start'] <= q['start'] <= end]
             if after:
                 lost += min(end - min(after, key=lambda q: q['t'])['start'], 512 * KB)
         return lost, cuts
@@ -206,7 +206,7 @@ class Server:
                 h.end_headers()
                 return
         record = {'t': time.time(), 'path': path, 'head': head, 'range': asked, 'status': status, 'start': start, 'sent': 0, 'end': 'ok'}
-        probe = end - start < KB
+        probe = record['probe'] = end - start < KB
         with f.lock:
             first = start not in f.seen
             if not head and not probe:
@@ -744,6 +744,17 @@ class Phone:
         # find reads [ ] * ? in a name as a pattern; the names here have none, except the * a caller puts there.
         return [p for p in self.sh('find %s -type f -name %s 2>/dev/null' % (SAVE_DIR, shlex.quote(name))).splitlines() if p.startswith('/')]
 
+    def too_young(self, paths):
+        """Of these files, the temp files of a position write that a kill cut short and that Maglev had to leave: it looks
+        for them once, as it starts, and takes only those older than five minutes."""
+        temps = [p for p in paths if re.search(r'\.maglev-dl\.json\.\d+\.\d+\.tmp$', p)]
+        if not temps:
+            return []
+        now, up, stat = self.sh('date +%%s; su 0 cat /proc/uptime /proc/%s/stat' % self.pid()).strip().split('\n', 2)
+        # Field 22 of stat, in hundredths of a second after Android's own start; the name in field 2 can hold spaces.
+        started = int(now) - float(up.split()[0]) + int(stat.rpartition(')')[2].split()[19]) / 100
+        return [p for p in temps if int(self.sh('stat -c %Y ' + shlex.quote(p))) > started - 5 * 60]
+
     def pull_sha(self, name, seconds=30):
         paths = self.wait(lambda: self.saved(name), seconds, 'file %s in %s' % (name, SAVE_DIR))
         if len(paths) != 1:
@@ -1011,6 +1022,29 @@ def keep_both(run):
     run.check_file(first)
     for turn, seconds in enumerate((0, 0.15, 0.4), 1):
         run.part('kill %s s after the last byte' % seconds, kill_in_the_finish, turn, seconds, first)
+    run.part('old temp files', old_temps_go)
+
+
+def old_temps_go(run):
+    """What a kill left behind and the next start found too young is made old: the start after that has to remove it."""
+    p = run.phone
+    temps = lambda: p.saved('*.maglev-dl.json.*.tmp')
+    left = temps()
+    if not left:
+        run.note('no kill left a temp file behind')
+        return
+    p.sh('am force-stop ' + PKG)
+    for path in left:
+        p.sh('su 0 touch -t 202001010000 ' + shlex.quote(path))
+    if any(int(p.sh('stat -c %Y ' + shlex.quote(path))) > 1600000000 for path in left):
+        run.note('this Android does not let the script make a file old, so nobody saw Maglev remove %s' % left)
+        return
+    p.launch()
+    try:
+        p.wait(lambda: not temps(), 60, 'folder without old temp files')
+    except Failed:
+        pass
+    run.check(not temps(), 'a start removes temp files older than five minutes', '%s, then %s' % (left, temps()))
 
 
 def kill_in_the_finish(run, turn, seconds, first):
@@ -1045,6 +1079,10 @@ def kill_in_the_finish(run, turn, seconds, first):
     run.check_file(f, d['name'])
     run.check_file(first)
     new = [t for t in p.saved('*lane-d*') if t not in old]
+    young = p.too_young(new)
+    if young:
+        run.note('turn %d: the kill cut a position write short, its temp file is too young to be removed: %s' % (turn, p.sizes(young)))
+        new = [t for t in new if t not in young]
     run.check([t.rsplit('/', 1)[1] for t in new] == [d['name']], 'this turn left one new file, the one in the list', '%s in the list, on disk %s' % (d['name'], p.sizes(new)))
     twice = f.sent_since(0) - f.size
     # Not a fault by itself: a small file can be whole before its position was ever saved. A copy left behind is, above.
@@ -2334,6 +2372,10 @@ def start_all_and_check(run, files, name, seconds):
                     with open(os.path.join(folder, n), 'rb') as f:
                         saved.append((n, hashlib.sha256(f.read()).hexdigest()))
     p.step('pulled %d files' % len(saved))
+    young = {t.rsplit('/', 1)[1] for t in p.too_young(p.saved(names[0][:9] + '*'))}
+    if young:
+        run.note('%s: temp files of position writes that a kill cut short, too young to be removed: %s' % (name, sorted(young)))
+        saved = [(n, sha) for n, sha in saved if n not in young]
     run.check(sorted(n for n, _ in saved) == names, '%s: the folder holds every file once and nothing else' % name, '%d files; %s' % (len(saved), differ([n for n, _ in saved])))
     want = {f.name: f.sha256() for f in files}
     bad = [n for n, sha in saved if want.get(n) != sha]
