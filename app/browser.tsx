@@ -2322,6 +2322,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
       >
         <Text style={styles.dialogBody}>
           {browserTabs.thisPage.clearSiteBody(pageHost)}
+          {browserTabs.thisPage.clearSiteLive}
           {(!prefs.privateBrowsing || activeSignInSite) && page?.url.startsWith('https://') ? browserTabs.thisPage.clearSiteSignIns : null}
         </Text>
       </Dialog>
