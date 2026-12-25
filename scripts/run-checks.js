@@ -48,6 +48,7 @@ test-file-health-ui|torrents|File health banner states, their copy, magnet track
 test-wave2-edge|engine,torrents|A duplicate add merges trackers; the VPN-only rule reaches the engine.
 test-mark-motion|ui|The Maglev mark's frames and motion helpers.
 test-url-download|downloads|Link parsing, card copy and actions, and the dev simulator's transitions for link downloads.
+test-link-text|downloads,browser|A link that holds raw spaces is one link in every place that takes one, and never a search.
 test-transfer-filters|transfers|Link downloads sit under the right Transfers filter and are counted the same way.
 test-transfers-render|transfers|Transfers re-render helpers and the low-space banner.
 test-done-actions|transfers|Which file the Open action on a finished download opens.
@@ -62,6 +63,7 @@ test-font-style|settings,ui|Clean, Retro and Mono map every font slot to a loade
 test-browser-contract|browser,engine|Browser Kotlin view, module registration, TS binding and the bundled block list agree.
 test-browser-ui|browser|Address bar parsing, browser prefs, found-files tray and screen wiring.
 test-browser-found-files|browser|Found-files list: sizes, Clear, remove, reset on navigation, size probe limits.
+test-browser-playing|browser|Now-playing indicator on detected media icons: URL matching, StreamSniff playback, and contracts.
 test-stream-contract|engine,downloads|HLS and DASH saving: JNI names, error codes and the join-before-copy order agree across layers.
 test-route-guards|ui|Every route is inside a Stack.Protected block, so a fresh install opens onboarding.
 test-onboarding-layout|ui|Onboarding step columns keep their width, so no step renders blank.
@@ -69,6 +71,7 @@ test-service-downloads|engine,downloads|The foreground service stays up for link
 test-transfers-ui|transfers|Card status lines, link speed in the header total, clipboard links, mixed selection.
 test-add-flow|downloads,ui|Search and Browser are always-shown tiles on the add screens.
 test-add-file-filter|downloads,ui|Add-torrent file filter: path matching, folder view: tree, view, sort and selection, and screen wiring.
+test-cached-startup|engine,transfers|Saved transfers remain accessible during a slow engine start.
 test-download-native|downloads,engine|Link download native actions: open folder, completion Open, notification routing.
 test-download-gaps|downloads|Open folder everywhere, Saved to row, Clear finished, undo for link removal.
 test-add-menu|downloads,ui|Add menu sheet and the add-download rename.
@@ -117,7 +120,7 @@ test-lists|engine|Self-updating lists: schema, serial rule, mirrors, gates, trac
 test-subtitles|subtitles|File name reading, grouping, zip choice, decoding, naming, settings.
 test-opensubtitles|subtitles|OpenSubtitles.com key/token/quota state machine, query params, matching, and error recovery.
 test-lists-native|engine|Signed lists: Kotlin signature check, conditional ad-list requests, TS binding.
-test-star-prompt|ui|Star prompt gates, outcomes, prefs and copy.
+test-star-prompt|ui|Optional reminders, consent, settings and retirement of the automatic star prompt.
 test-settings-search|settings|Every settings page has index entries, ids are unique, search finds rows.
 test-router-hook|ui|The global router is not used before the first render.
 test-about-updates|updates,ui|About stays calm; update controls live on the Updates page.
@@ -249,7 +252,7 @@ const SKIP_LINE = /^\s*⏭️?\s*SKIP:\s/;
 // A check that runs longer than this is stuck. Every check finishes in seconds; tsc takes the longest. The models
 // run one after another and grow with every feature, so they get a longer limit of their own.
 const CHECK_TIMEOUT_MS = 120 * 1000;
-const MODELS_TIMEOUT_MS = 15 * 60 * 1000;
+const MODELS_TIMEOUT_MS = 60 * 60 * 1000;
 
 function chain(script) {
   return (pkg.scripts[script] || '')

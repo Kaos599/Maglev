@@ -1,8 +1,8 @@
 # Maglev settings reference
 
-_Complete index of all 39 Settings screens and 246 options in Maglev for Android, with plain-English explanations and defaults._
+_Complete index of all 39 Settings screens and 251 options in Maglev for Android, with plain-English explanations and defaults._
 
-Use the search box at the top of the **Settings** tab in Maglev to jump directly to any option and highlight it. This page lists all 246 options across 39 screens.
+Use the search box at the top of the **Settings** tab in Maglev to jump directly to any option and highlight it. This page lists all 251 options across 39 screens.
 
 ## About
 
@@ -65,6 +65,7 @@ Use the search box at the top of the **Settings** tab in Maglev to jump directly
 | Speed totals | General | Shows total download and upload speed above your transfers, with Pause all. Default: Off. |
 | Tabs | General | Chooses which tabs appear in the bar and their order; Transfers and Settings always show. Default: Feeds is hidden. The Assistant tab only appears while the Assistant is on in Settings. |
 | Reorder tabs | General | Opens a sheet where you move tabs up or down to change their order. |
+| Show tab names | General | Shows the name under each icon in the bottom bar. When off, the bar shows icons only and is lower. Default: On. With names off, hold a tab to see its name. |
 | App icon | General | Picks the launcher icon Maglev uses on your home screen. Default: Teal. Android only; the change appears after you leave Maglev. |
 | Swipe to pause or remove | General | Lets you swipe a download right to pause or resume it, or left to remove it from the list. Default: On. Removing a download from the list keeps its files. |
 | Vibration | General | Turns short buzzes on taps, on downloads that start and on downloads that finish on or off. Default: On. Notification vibration is set in Android settings instead. |
@@ -176,8 +177,10 @@ Use the search box at the top of the **Settings** tab in Maglev to jump directly
 | Option | Section | Notes |
 |---|---|---|
 | Hide small files in Find videos | Found files | Hides video and audio under 1 MB and images under 50 KB in the list of found files. Default: On. |
+| Say when files are found | Found files | Says in a short note how many files a page has, once it has loaded. Only while the Files button is off, since the button already shows the count. Default: On. |
 | Name found files after the page | Found files | Names a found file after the page when the site gives it a meaningless name. Default: On. |
-| Show Files button | Found files | Shows a Files button over web pages. Hold and drag it to move it; Files is always in the page's ⋮ menu too. Default: On. |
+| Show Files button | Found files | Shows a Files button over web pages. Hold and drag it to move it, or choose its place; Files is always in the page's ⋮ menu too. Default: On. |
+| Files button place | Found files | Puts the Files button at the top, middle or bottom of the left or right side, without dragging it. It also moves the downloading chip, even with the button off. Default: Bottom right. |
 | Use https when possible | Security | Tries the secure https address of a page before the plain http one. Default: On. |
 
 ## Browser · General
@@ -237,9 +240,10 @@ Use the search box at the top of the **Settings** tab in Maglev to jump directly
 | AllDebrid | Services | Opens AllDebrid's sheet to sign in with a PIN or paste an API key, and to disconnect. It is experimental and needs a paid plan. |
 | Real-Debrid | Services | Opens Real-Debrid's sheet to sign in with a code or paste an API token, and to disconnect. It is experimental and needs a paid plan. |
 | Offcloud | Services | Opens Offcloud's sheet to paste an API key and to disconnect. It is experimental and needs a paid plan. |
+| Premiumize | Services | Connect Premiumize with an API key or disconnect it. The account sheet shows available fair use details. This experimental service needs a paid plan. |
 | Default for new torrents | Adding torrents | Sets what Add torrent starts on, Direct or a connected service. Default: Direct. |
 | If the service doesn't have it | Adding torrents | Chooses what happens when the service doesn't have a torrent cached: ask, fetch it there, or download directly. Default: Ask. |
-| Remove from the service after download | Adding torrents | Removes the torrent from your debrid account once the files are on your phone, which frees space. Default: On. |
+| Remove from the service after download | Adding torrents | Tries to remove transfers Maglev added after saving the files. Turn this off to pick more files later. Premiumize keeps files and folders in your cloud storage. Default: On. |
 
 ## Languages
 
@@ -268,6 +272,7 @@ Use the search box at the top of the **Settings** tab in Maglev to jump directly
 
 | Option | Section | Notes |
 |---|---|---|
+| Reminders | General | Offers occasional tips, release notes and ways to support Maglev. Download alerts stay the same. Default: Off. Choosing Not now twice in a row stops reminders for this installation. |
 | Finished-download alerts | General | Opens Android's settings for finished-download alerts, where you choose their sound and banners. |
 | Live progress in status bar | General | Shows download progress at the top of your screen on Android 16 and later. The row opens Android's live update settings for Maglev. |
 | How downloads look in notifications | General | Chooses whether downloads share one summary notification or get one each, up to five. Default: One summary. |

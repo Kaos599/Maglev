@@ -352,7 +352,9 @@ async function main() {
   check('search: switching or reopening a preview invalidates an earlier claim even when the title or hash matches',
     /previewIntent\.current = hash === null \? null : \{ hash \}/.test(search) &&
     /previewIntent\.current !== intent \|\| reqId\.current !== request/.test(search) &&
-    /<ResultPreviewSheet\s+key=\{previewHash\}/.test(search));
+    /if \(previewHash\) previewKey\.current = previewHash;/.test(search) && /<ResultPreviewSheet\s+key=\{previewKey\.current\}/.test(search));
+  check('search: a closing preview keeps its content while it slides out',
+    /if \(result\) kept\.current = \{ result, linkKind \};/.test(previewSheet) && /visible=\{!!result\}[^>]*title=\{shown\?\.name/.test(previewSheet));
   check('search: the preview can retry after a rejected share without clearing a newer attempt',
     /await Share\.share\(\{ message: link \}\);/.test(previewSheet) &&
     /finally \{[\s\S]{0,120}if \(ctl\.current === wait\)[\s\S]{0,85}inFlight\.current = false/.test(previewSheet));
@@ -366,8 +368,8 @@ async function main() {
     /const raw = params\.source \|\| params\.uri \|\| params\.magnet;[\s\S]{0,1000}submit\(incoming\)/.test(add) &&
     /const source = infoHashToMagnet\(input\) \?\? input;[\s\S]{0,600}void resolve\(source\)/.test(add) &&
     /sourceRef\.current = source;[\s\S]{0,750}maglevEngine\.resolveMetadata\(source, RESOLVE_TIMEOUT_MS\)/.test(add) &&
-    /res = await addTorrent\(sourceRef\.current, \{[\s\S]{0,170}queued,/.test(add) &&
-    /const startNow = async \(\) => \{[\s\S]{0,200}const source = sourceRef\.current;[\s\S]{0,750}res = await addTorrent\(source,/.test(add));
+    /res = repairHash !== undefined \? await addTorrent\(sourceRef\.current, \{ repairInfoHash: repairHash \}\) : await addTorrent\(sourceRef\.current, \{[\s\S]{0,170}queued,/.test(add) &&
+    /const startNow = async \([^)]*\)[^{]*=> \{[\s\S]{0,200}const source = sourceRef\.current;[\s\S]{0,750}res = await addTorrent\(source,/.test(add));
   check('transfers: list uses FlashList, not FlatList', /<FlashList\b/.test(transfers) && !/<FlatList\b/.test(transfers));
   check('transfers: steadyRow still shapes each card', /torrent=\{steadyRow\(item\.torrent\)\}/.test(transfers));
   check('transfers: no scroll anchoring on a live-sorted list', /maintainVisibleContentPosition=\{NO_ANCHOR\}/.test(transfers));

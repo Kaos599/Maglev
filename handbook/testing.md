@@ -59,6 +59,13 @@ A check can belong to more than one area. `--list` shows the areas.
 
 Speed: `tsc` takes about eight seconds and is the slowest. `test-browser-found-files` and `test-p3-reality-contracts` take about a second each. Every other check runs in under a second on a laptop. All of them in a row take about 30 seconds, and four at a time (the default) take 10 to 15.
 
+### Duplicate link decisions
+
+Run `node scripts/test-download-duplicates.js` for the choice list, mock and entry points.
+Run `node scripts/test-engine-restart.js` for automatic conflict lookups after Shut down.
+Run `node scripts/check-models.js specs/download-duplicates --jobs 1` for five safe configurations and twenty-four counterexamples. Run DownloadTreeTest for selection, restart and missing Android bindings.
+From `native/maglev-core`, run `cargo test --lib http_dl::driver::relink_tests::` for failed saves, substituted partials, restart after replacing an empty reservation, racing claims and loopback byte comparisons.
+
 ## What the checks look like
 
 There are four kinds. Knowing which one failed tells you where to look.
@@ -98,7 +105,7 @@ It skips what it cannot see on a dev machine: the compiled `.so` is gitignored, 
 
 **APK builds are opt-in on pull requests into `dev`.** The Rust Android build and **Build APK** skip on a pull request into `dev` (or any base except `main`) unless the pull request has the label `build-apk`. Adding the label starts a new run that builds the `com.maglev.pr` APK for a phone. **CI result** counts the skipped jobs as passed. Pushes to `dev` and `main`, pull requests into `main` (main requires the **Build APK** check) and the nightly run always build. A run started by hand has an `apk` input, on by default, so you can build a phone APK from any branch; turn it off to run the other jobs only. Because every label change starts a run, add `build-apk` before you push your last commit when you can.
 
-**Models** runs at the same time as the other jobs, so the APK build starts at once. A failing model still fails the run, and `CI / Models` is a required check, so the pull request can't merge; **Sign with the release key** waits for it, so nothing is signed with the release key after a failing model. On a push to `main` it is skipped when **Reuse pull request APKs** found the pull request's run (identical tree, and a pull request into `main` checks every model); when `main` builds for itself it runs every model. The release workflow runs the models only before its fallback build: reused APKs come from `main`'s successful run. The job stops after 15 minutes, and TLC stops after 5 minutes on one model.
+**Models** runs at the same time as the other jobs, so the APK build starts at once. A failing model still fails the run, and `CI / Models` is a required check, so the pull request can't merge; **Sign with the release key** waits for it, so nothing is signed with the release key after a failing model. On a push to `main` it is skipped when **Reuse pull request APKs** found the pull request's run (identical tree, and a pull request into `main` checks every model); when `main` builds for itself it runs every model. The release workflow runs the models only before its fallback build: reused APKs come from `main`'s successful run. Every model together takes about 27 minutes. The job stops after 60 minutes, and TLC stops after 5 minutes on one model unless its `.cfg` asks for more.
 
 Which models CI runs:
 

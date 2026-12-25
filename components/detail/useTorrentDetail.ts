@@ -3,10 +3,22 @@ import { useIsFocused } from 'expo-router';
 import { maglevEngine, type Detail } from 'maglev-engine';
 import { notices } from '../../constants/copy';
 import { useForegroundPoll } from '../../utils/useForegroundPoll';
+import { sameCells, shareInPlace } from '../transfers/snapshots';
 
 export type DetailStatus = 'loading' | 'ready' | 'missing' | 'error';
 
 const POLL_MS = 1000;
+
+/** The new sample, with every file, peer and tracker that did not change as the object it was, so its row is not drawn again. */
+function shareDetail(prev: Detail | null, next: Detail): Detail {
+  if (!prev) return next;
+  return {
+    ...next,
+    files: shareInPlace(prev.files, next.files),
+    peers: shareInPlace(prev.peers, next.peers),
+    trackers: shareInPlace(prev.trackers, next.trackers),
+  };
+}
 
 /**
  * Polls getDetail every second while the screen is focused and the app is in the foreground (and only then).
@@ -42,14 +54,14 @@ export function useTorrentDetail(id: string | undefined, wantPieces: boolean) {
       if (!alive()) return;
       if (res.ok) {
         hasData.current = true;
-        setDetail(res);
+        setDetail((prev) => shareDetail(prev, res));
         setStatus('ready');
         setError(null);
         setTick((t) => t + 1);
         if (wantRef.current) {
           try {
             const cells = await maglevEngine.getPieceBitfield(sampleId);
-            if (alive()) setPieces(cells);
+            if (alive()) setPieces((prev) => (sameCells(prev, cells) ? prev : cells));
           } catch {
             // pieces are optional; keep the last grid
           }

@@ -21,17 +21,16 @@ export const MAX_FIELD_BYTES = 1024 * TB;
 /** Slider stops in binary bytes. Index 0 is "no minimum", the last index is "no maximum". */
 export const SIZE_STOPS: number[] = [0, 50 * MB, 100 * MB, 250 * MB, 500 * MB, GB, 2 * GB, 4 * GB, 8 * GB, 16 * GB, 32 * GB, 64 * GB, Infinity];
 
-const LAST = SIZE_STOPS.length - 1;
-
-/** "Any" at both ends, otherwise "50 MB", "1 GB", "64 GB". */
-export function stopLabel(idx: number): string {
-  if (idx <= 0 || idx >= LAST) return 'Any';
-  const b = SIZE_STOPS[idx];
-  return b >= GB ? `${b / GB} GB` : `${b / MB} MB`;
+/** "Any" at both ends, otherwise "100 KB", "50 MB", "1 GB". The Files list passes its own smaller stops. */
+export function stopLabel(idx: number, stops: readonly number[] = SIZE_STOPS): string {
+  if (idx <= 0 || idx >= stops.length - 1) return 'Any';
+  const b = stops[idx];
+  return b >= GB ? `${b / GB} GB` : b >= MB ? `${b / MB} MB` : `${b / KB} KB`;
 }
 
 /** Keeps both indices inside the stops and at least one stop apart. */
-export function clampRange(minIdx: number, maxIdx: number): { low: number; high: number } {
+export function clampRange(minIdx: number, maxIdx: number, stops: readonly number[] = SIZE_STOPS): { low: number; high: number } {
+  const LAST = stops.length - 1;
   let low = Math.min(Math.max(Math.round(minIdx), 0), LAST - 1);
   let high = Math.min(Math.max(Math.round(maxIdx), 1), LAST);
   if (high <= low) high = Math.min(low + 1, LAST);
@@ -40,10 +39,10 @@ export function clampRange(minIdx: number, maxIdx: number): { low: number; high:
 }
 
 /** The filter for two stops. Index 0 has no minimum and the last index has no maximum. */
-export function toFilter(minIdx: number, maxIdx: number): SizeFilter {
+export function toFilter(minIdx: number, maxIdx: number, stops: readonly number[] = SIZE_STOPS): SizeFilter {
   const out: SizeFilter = {};
-  if (minIdx > 0) out.minBytes = SIZE_STOPS[minIdx];
-  if (maxIdx < LAST) out.maxBytes = SIZE_STOPS[maxIdx];
+  if (minIdx > 0) out.minBytes = stops[minIdx];
+  if (maxIdx < stops.length - 1) out.maxBytes = stops[maxIdx];
   return out;
 }
 
@@ -52,19 +51,20 @@ export function hasSizeFilter(f: SizeFilter): boolean {
   return (f.minBytes !== undefined && f.minBytes > 0) || f.maxBytes !== undefined;
 }
 
-function nearestStop(bytes: number, from: number, to: number): number {
+function nearestStop(stops: readonly number[], bytes: number, from: number, to: number): number {
   let best = from;
   for (let i = from; i <= to; i++) {
-    if (Math.abs(SIZE_STOPS[i] - bytes) < Math.abs(SIZE_STOPS[best] - bytes)) best = i;
+    if (Math.abs(stops[i] - bytes) < Math.abs(stops[best] - bytes)) best = i;
   }
   return best;
 }
 
 /** Where the slider thumbs sit for a filter: the nearest stop to each side. A custom size sits on a stop beside it. */
-export function stopsFor(f: SizeFilter): { low: number; high: number } {
-  const low = f.minBytes && f.minBytes > 0 ? nearestStop(f.minBytes, 0, LAST - 1) : 0;
-  const high = f.maxBytes !== undefined ? nearestStop(f.maxBytes, 1, LAST - 1) : LAST;
-  return clampRange(low, high);
+export function stopsFor(f: SizeFilter, stops: readonly number[] = SIZE_STOPS): { low: number; high: number } {
+  const last = stops.length - 1;
+  const low = f.minBytes && f.minBytes > 0 ? nearestStop(stops, f.minBytes, 0, last - 1) : 0;
+  const high = f.maxBytes !== undefined ? nearestStop(stops, f.maxBytes, 1, last - 1) : last;
+  return clampRange(low, high, stops);
 }
 
 /** The biggest unit that keeps the number at 1 or more, or KB for anything smaller. */

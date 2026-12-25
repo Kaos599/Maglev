@@ -3,6 +3,7 @@
  * handler and the simulator, so all three accept and refuse the same text. The engine repeats the check:
  * only `http` and `https` start a download.
  */
+import { joinLinks, trimEnding } from './linkText.ts';
 
 export type UrlCheck = { ok: true; url: string; display: string } | { ok: false; code: 'INVALID_SOURCE' };
 
@@ -40,11 +41,11 @@ export function isDownloadLink(text: string): boolean {
   return parseDownloadUrl(t).ok && !isTorrentUrl(t);
 }
 
-/** The first http(s) link inside shared text ("Look at this https://x.test/a.zip"). Trailing punctuation is dropped. */
+/** The first http(s) link inside shared text ("Look at this https://x.test/a.zip"), raw spaces in it escaped. Trailing punctuation is dropped. */
 export function extractHttpUrl(text: string): string | null {
-  const m = /https?:\/\/[^\s"'<>]+/i.exec(text ?? '');
+  const m = /https?:\/\/[^\s"'<>]+/i.exec(joinLinks(text ?? ''));
   if (!m) return null;
-  const url = m[0].replace(/[.,;:!?)\]}]+$/, '');
+  const url = trimEnding(m[0]);
   return parseDownloadUrl(url).ok ? url : null;
 }
 

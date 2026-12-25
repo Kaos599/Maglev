@@ -44,10 +44,14 @@ object ResolveRetry {
         try {
             val wm = WorkManager.getInstance(c)
             if (anyNoPeers) {
-                // Periodic work has a 15 minute minimum interval, 1 hour is above it.
+                // Periodic work has a 15 minute minimum interval, 1 hour is above it. Without the delay WorkManager runs it
+                // as soon as it is set, so a torrent that had just given up was cleared at once, looked for ten minutes
+                // more, gave up again, and never stopped.
                 val req = PeriodicWorkRequest.Builder(ResolveRetryWorker::class.java, 1, TimeUnit.HOURS)
+                    .setInitialDelay(1, TimeUnit.HOURS)
                     .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
                     .build()
+                // KEEP: a new process that finds it already set leaves its time alone.
                 wm.enqueueUniquePeriodicWork(UNIQUE, ExistingPeriodicWorkPolicy.KEEP, req)
             } else {
                 wm.cancelUniqueWork(UNIQUE)
@@ -60,7 +64,7 @@ object ResolveRetry {
     }
 
     /**
-     * One retry when a validated network is gained while any torrent is no_peers. Lives as long as this process
+     * One retry when a validated network is gained, or replaces another, while any torrent is no_peers. Lives as long as this process
      * does: with the app closed and the process gone, the hourly worker is the fallback.
      */
     private fun watchNetwork(c: Context, on: Boolean) {
@@ -72,12 +76,19 @@ object ResolveRetry {
                 return
             }
             if (callback != null) return
+            // Android reports the network the phone already has as soon as the callback registers. The torrents gave up on
+            // that network, so it is not a gained one: counted as one, it cleared no_peers at once, every time.
+            val current = try {
+                cm.activeNetwork?.takeIf { cm.getNetworkCapabilities(it)?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true }
+            } catch (_: Exception) {
+                null
+            }
             val cb = object : ConnectivityManager.NetworkCallback() {
-                private var wasValidated = false
+                private var validated: Network? = current
                 override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
                     val ok = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
-                    val gained = ok && !wasValidated
-                    wasValidated = ok
+                    val gained = ok && validated != network
+                    if (ok) validated = network else if (validated == network) validated = null
                     val now = SystemClock.elapsedRealtime()
                     if (gained && now - lastNetworkRetryAt > NETWORK_DEBOUNCE_MS) {
                         lastNetworkRetryAt = now
@@ -86,7 +97,8 @@ object ResolveRetry {
                 }
 
                 override fun onLost(network: Network) {
-                    wasValidated = false
+                    // The old network's loss can be reported after the new one is up.
+                    if (validated == network) validated = null
                 }
             }
             try {

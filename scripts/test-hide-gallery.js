@@ -48,7 +48,17 @@ async function main() {
   check('scanPaths skips when hidden', /private fun scanPaths[\s\S]{0,400}GalleryHide\.hidden\(c\)/.test(host));
   check('torrent export scan skips when hidden', /GalleryHide\.hidden\(c\)[\s\S]{0,200}application\/x-bittorrent|if \(!GalleryHide\.hidden\(c\)\)[\s\S]{0,300}x-bittorrent/.test(host));
   const start = host.match(/^    private fun startEngine\([\s\S]*?^    \}/m)?.[0] ?? '';
-  check('checked at engine start', /^\s*ioScope\.launch\s*\{\s*GalleryHide\.apply\(c\)\s*\}/m.test(start));
+  const initSucceeded = start.indexOf('if (!isOk(res)) return res');
+  const galleryRequest = start.search(/^\s*GalleryHide\.apply\(c\)\s*$/m);
+  check('engine startup requests gallery maintenance before releasing transfers',
+    initSucceeded >= 0 && initSucceeded < galleryRequest && galleryRequest < start.indexOf('evaluateGovernance(force = true)'));
+  const apply = gh.split('fun apply(context: Context) {')[1]?.split('\n    }')[0] ?? '';
+  const maintenance = read(KT + 'storage/StorageUpdates.kt').split('internal class GalleryMaintenance {')[1]?.split('\n}')[0] ?? '';
+  check('gallery maintenance queues marker work without waiting on the provider',
+    /private val maintenance = GalleryMaintenance\(\)/.test(gh) &&
+    /^\s*val c = context\.applicationContext\s*maintenance\.request \{\s*try \{\s*if \(hidden\(c\)\) ensure\(c\) else cleanup\(c\)/.test(apply) &&
+    /ThreadPoolExecutor\(\s*1, 1, \d+, TimeUnit\.SECONDS, ArrayBlockingQueue\(1\),[\s\S]*?ThreadPoolExecutor\.DiscardPolicy\(\)/.test(maintenance) &&
+    /^\s*fun request\(update: \(\) -> Unit\) = worker\.execute\(update\)$/m.test(maintenance));
   check('checked when the folder changes', /GalleryHide\.apply\(/.test(read(KT + 'MaglevEngineModule.kt')) || /GalleryHide\.apply\(/.test(read(KT + 'storage/StorageManager.kt')));
 
   console.log('UI');

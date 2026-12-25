@@ -8,19 +8,8 @@ import { formatBytes } from '../../constants/format.ts';
 import { hostOf } from '../../utils/browserUrl.ts';
 import { foundStreamItemName, stripSiteSuffix, usablePageTitle, usablePlayerTitle } from './defaultName.ts';
 
-export type FoundFilter = 'all' | FoundKind;
-
-const FILTER_ORDER: readonly FoundFilter[] = ['all', 'video', 'audio', 'image', 'document', 'other'];
-export const FILTER_LABEL: Record<FoundFilter, string> = {
-  all: 'All',
-  video: 'Video',
-  audio: 'Audio',
-  image: 'Image',
-  document: 'Document',
-  other: 'Other',
-};
-
-const MAX_FOUND = 500;
+/** The most files one page's list holds: the native tracker's limit too (FoundClassifier.MAX_ITEMS). */
+export const MAX_FOUND = 500;
 const INSTALLER_EXT = new Set(['apk', 'exe', 'msi', 'dmg', 'bat', 'cmd', 'scr']);
 
 /** The most User-Agent candidates one item keeps. Matches the native side. */
@@ -142,62 +131,6 @@ export function mergeFound(
   return next.length > MAX_FOUND ? next.slice(next.length - MAX_FOUND) : next;
 }
 
-export function countByKind(items: readonly FoundItem[]): Record<FoundFilter, number> {
-  const counts: Record<FoundFilter, number> = { all: items.length, video: 0, audio: 0, image: 0, document: 0, other: 0 };
-  for (const i of items) counts[i.kind]++;
-  return counts;
-}
-
-/** All, plus every kind that has at least one item. */
-export function visibleFilters(counts: Record<FoundFilter, number>): FoundFilter[] {
-  return FILTER_ORDER.filter((f) => f === 'all' || counts[f] > 0);
-}
-
-/** A filter with no items falls back to All. */
-export function effectiveFilter(filter: FoundFilter, counts: Record<FoundFilter, number>): FoundFilter {
-  return filter === 'all' || counts[filter] > 0 ? filter : 'all';
-}
-
-/** The chip a page opens on: Video when it has a video, otherwise All. */
-export function defaultFilter(counts: Record<FoundFilter, number>): FoundFilter {
-  return counts.video > 0 ? 'video' : 'all';
-}
-
-/** Identifies the page the list belongs to (the first item's document, #fragment ignored). '' for an empty list. */
-export function pageKeyOf(items: readonly FoundItem[]): string {
-  return items.length ? documentOf(items[0].pageUrl) : '';
-}
-
-/** The user's filter pick, kept only while the page is the one they picked it on. */
-export function chosenFilter(choice: { key: string; filter: FoundFilter } | null, pageKey: string): FoundFilter | null {
-  return choice && choice.key === pageKey ? choice.filter : null;
-}
-
-const SECOND_LEVEL = new Set(['co', 'com', 'org', 'net', 'ac', 'gov', 'edu']);
-
-/** The site's own host without subdomains ("video.example.co.uk" gives "example.co.uk"). A short heuristic, not a suffix list. */
-function registrableHost(url: string): string {
-  const host = hostOf(url);
-  if (!host || /^[\d.]+$/.test(host) || host.startsWith('[')) return host;
-  const labels = host.split('.');
-  if (labels.length <= 2) return host;
-  const tld = labels[labels.length - 1];
-  const keep = tld.length === 2 && SECOND_LEVEL.has(labels[labels.length - 2]) ? 3 : 2;
-  return labels.slice(-keep).join('.');
-}
-
-/** The line that says where a file came from: the page title, else the site's host. Never the CDN host. */
-export function sourceLabel(item: Pick<FoundItem, 'pageTitle' | 'pageUrl'>, name?: string): string {
-  const title = item.pageTitle?.trim() ?? '';
-  // A row already named after the page says it once: the line then says which site it is.
-  if (title && name) {
-    const stem = name.replace(/\.[A-Za-z0-9]{1,5}$/, '').trim().toLowerCase();
-    const clean = stripSiteSuffix(usablePageTitle(title, item.pageUrl), item.pageUrl).toLowerCase();
-    if (stem && (stem === title.toLowerCase() || stem === clean || name.toLowerCase() === clean)) return registrableHost(item.pageUrl);
-  }
-  return title || registrableHost(item.pageUrl);
-}
-
 const SMALL_MEDIA_BYTES = 1024 * 1024;
 const SMALL_IMAGE_BYTES = 50 * 1024;
 
@@ -267,28 +200,25 @@ export function dedupeByUrl(items: readonly FoundItem[]): FoundItem[] {
   return out.length === items.length ? (items as FoundItem[]) : out;
 }
 
-/** Filters and orders for display: largest first for every kind (unknown size last), then newest. */
-export function sortFound(items: readonly FoundItem[], filter: FoundFilter): FoundItem[] {
-  const indexed = items.map((item, index) => ({ item, index })).filter((x) => filter === 'all' || x.item.kind === filter);
-  indexed.sort((a, b) => {
-    const sa = a.item.size ?? -1;
-    const sb = b.item.size ?? -1;
-    if (sa !== sb) return sb - sa;
-    return b.index - a.index;
-  });
-  return indexed.map((x) => x.item);
-}
-
-export function isInstaller(item: Pick<FoundItem, 'ext' | 'name'>): boolean {
+export function isInstaller(item: Pick<FoundItem, 'ext' | 'name'> & { mime?: string | null }): boolean {
+  if ((item.mime ?? '').split(';')[0].trim().toLowerCase() === 'application/vnd.android.package-archive') return true;
   const ext = (item.ext ?? /\.([A-Za-z0-9]+)$/.exec(item.name)?.[1] ?? '').toLowerCase();
   return INSTALLER_EXT.has(ext);
+}
+
+/**
+ * The warning before a download: the browser already knows it is an installer, or one of its names (the server's, the
+ * one it will be saved under) ends like one.
+ */
+export function warnsInstaller(known: boolean | null | undefined, names: readonly (string | null | undefined)[]): boolean {
+  return known === true || names.some((name) => !!name && isInstaller({ ext: null, name }));
 }
 
 export function streamTag(item: Pick<FoundItem, 'stream'>): 'HLS' | 'DASH' | null {
   return item.stream === 'hls' ? 'HLS' : item.stream === 'dash' ? 'DASH' : null;
 }
 
-function hlsParts(url: string): { origin: string; dir: string; path: string } | null {
+export function hlsParts(url: string): HlsParts | null {
   const m = /^(https?:\/\/[^/?#]+)(\/[^?#]*)?/i.exec(url);
   if (!m) return null;
   const path = m[2] ?? '/';
@@ -306,56 +236,25 @@ function renewalShape(path: string): string {
 }
 
 /**
- * Hides HLS media playlists that sit next to their master. The probe gives no variant addresses,
- * so this is address-based: an HLS playlist is hidden only when an EARLIER HLS playlist from the same page and
- * origin lives in the same folder or above it (a player asks for the master first, then the variants).
- * A page-named playlist (found by its response type, so it has no name of its own) that is a renewed address of an
- * earlier one folds into one row too: the same path with another query, or the same folder and "v1.<token>" style
- * name with another token. The row takes the NEWEST address, because the older token may have expired. Other paths
- * stay separate rows, since two videos on one CDN can share a page title.
- * A lone HLS item is never hidden, the first one found always stays, and a playlist at the server root
- * hides nothing (it would otherwise cover every stream on that host).
+ * What two addresses of one playlist share when its token was renewed, or null for a playlist with a name of its own.
+ * Only one named after its page (found by its response type) counts: the same path with another query, or the same
+ * folder and "v1.<token>" style name with another token. Other paths stay apart, since two videos on one CDN can share
+ * a page title.
  */
-export function hideVariantPlaylists(items: readonly FoundItem[]): FoundItem[] {
-  const keep: FoundItem[] = [];
-  const masters: { pageUrl: string; origin: string; dir: string; path: string }[] = [];
-  const renewed = new Map<string, number>();
-  for (const item of items) {
-    const hls = item.stream === 'hls' ? hlsParts(item.url) : null;
-    if (!hls) {
-      keep.push(item);
-      continue;
-    }
-    const key = /\.(?:m3u8|mpd)$/i.test(item.name) ? null : `${item.pageUrl}\n${hls.origin}\n${renewalShape(hls.path)}`;
-    const at = key === null ? undefined : renewed.get(key);
-    if (key !== null && at !== undefined) {
-      keep[at] = item;
-      continue;
-    }
-    const covered = masters.some((m) => m.dir !== '/' && m.pageUrl === item.pageUrl && m.origin === hls.origin && m.path !== hls.path && hls.dir.startsWith(m.dir));
-    if (covered) continue;
-    masters.push({ pageUrl: item.pageUrl, ...hls });
-    if (key !== null) renewed.set(key, keep.length);
-    keep.push(item);
-  }
-  return keep;
+export function renewalKey(item: FoundItem, parts: HlsParts): string | null {
+  return /\.(?:m3u8|mpd)$/i.test(item.name) ? null : `${item.pageUrl}\n${parts.origin}\n${renewalShape(parts.path)}`;
+}
+
+export type HlsParts = { origin: string; dir: string; path: string };
+
+/** True when the playlist at `below` lies in or below the folder of the one at `above`. That alone proves nothing. */
+export function coversPlaylist(above: HlsParts, below: HlsParts): boolean {
+  return above.dir !== '/' && above.origin === below.origin && above.path !== below.path && below.dir.startsWith(above.dir);
 }
 
 /** The list after Clear. */
 export function clearFound(): FoundItem[] {
   return [];
-}
-
-/**
- * Removes one item. Variant playlists that were hidden behind it (hideVariantPlaylists) go too,
- * so removing a master does not make its variants appear.
- */
-export function removeFound(items: readonly FoundItem[], id: string): FoundItem[] {
-  const rest = items.filter((i) => i.id !== id);
-  if (rest.length === items.length) return rest;
-  const before = new Set(hideVariantPlaylists(items).map((i) => i.id));
-  const after = hideVariantPlaylists(rest);
-  return rest.filter((i) => before.has(i.id) || !after.includes(i));
 }
 
 function documentOf(url: string): string {
@@ -432,12 +331,57 @@ export function foundSizeLabel({ size, estimate = false }: { size?: number | nul
   return `${estimate ? '~' : ''}${formatBytes(size)}`;
 }
 
-/** The quality when known ("1080p"), else the type ("HLS", "MP4"), else null. */
-export function foundDetail(item: Pick<FoundItem, 'stream' | 'height' | 'ext' | 'name' | 'kind' | 'mime'>): string | null {
-  if (item.height) return `${item.height}p`;
+/** A file's format: "HLS", "DASH", "MP4", or null. */
+export function foundFormat(item: Pick<FoundItem, 'stream' | 'ext' | 'name' | 'kind' | 'mime'>): string | null {
   const tag = streamTag(item);
   if (tag) return tag;
   const videoExt = item.kind === 'video' ? tokenVideoExtension(item.name, item.mime) : null;
   const ext = (videoExt ?? item.ext)?.replace(/^\./, '').trim();
   return ext ? ext.toUpperCase() : null;
+}
+
+/** A picture's dimensions, a video's quality ("1080p") when known, else the format. */
+export function foundDetail(item: Pick<FoundItem, 'stream' | 'height' | 'ext' | 'name' | 'kind' | 'mime'> & { width?: number | null }): string | null {
+  if (item.kind === 'image' && item.width && item.height) return `${item.width} × ${item.height}`;
+  if (item.height) return `${item.height}p`;
+  return foundFormat(item);
+}
+
+const MEDIA_URL_RE = /^(https?):\/\/([^/?#]*)([^?#]*)(\?[^#]*)?(#.*)?$/i;
+// A byte range, and what a low-latency HLS player adds to each reload of its playlist. The same as `dropParams` in
+// FoundClassifier.kt.
+const DROP_RANGE_PARAMS = new Set(['range', 'bytes', '_hls_msn', '_hls_part', '_hls_skip']);
+
+/**
+ * Matches `FoundClassifier.normalize`: lowercase scheme and host, strip #fragment and the query params above, keep the
+ * others in order. Returns null for non-http(s) URLs.
+ */
+export function normalizeMediaUrl(url: string): string | null {
+  const m = MEDIA_URL_RE.exec(url.trim());
+  if (!m) return null;
+  const scheme = m[1].toLowerCase();
+  const authority = m[2];
+  if (!authority) return null;
+  const at = authority.lastIndexOf('@');
+  const userinfo = at >= 0 ? authority.slice(0, at + 1) : '';
+  const hostPort = authority.slice(at + 1).toLowerCase();
+  if (!hostPort) return null;
+  const path = m[3] || '/';
+  const rawQuery = (m[4] ?? '').replace(/^\?/, '');
+  const kept = rawQuery
+    ? rawQuery.split('&').filter((part) => part.length > 0 && !DROP_RANGE_PARAMS.has(part.split('=')[0].toLowerCase()))
+    : [];
+  const q = kept.length > 0 ? `?${kept.join('&')}` : '';
+  return `${scheme}://${userinfo}${hostPort}${path}${q}`;
+}
+
+/** True when `item.url` matches any URL in `playingUrls` after `FoundClassifier.normalize`-equivalent normalization. */
+export function isItemPlaying(item: Pick<FoundItem, 'url'>, playingUrls: readonly string[]): boolean {
+  if (!playingUrls.length) return false;
+  const target = normalizeMediaUrl(item.url);
+  if (!target) return false;
+  for (const u of playingUrls) {
+    if (normalizeMediaUrl(u) === target) return true;
+  }
+  return false;
 }

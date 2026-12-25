@@ -550,7 +550,7 @@ const FOOTER_ORDER_ALLOW = {
   // step 2
   'app/add-download.tsx': [2, 0, 'Add to queue, Start, Cancel stacked'],
   'app/add-torrent.tsx': [4, 0, 'debrid cards and send button stack the main action above the others'],
-  'app/onboarding.tsx': [5, 0, 'Skip under the main button on each step'],
+  'app/onboarding.tsx': [6, 0, 'Skip under the main button on each step, Turn on reminders under Keep off'],
   'components/HighlightSheet.tsx': [2, 0, 'Try it, Not now, All notes stacked'],
   // step 3
   'app/(tabs)/assistant.tsx': [1, 0, 'Not now under I understand'],
@@ -559,13 +559,12 @@ const FOOTER_ORDER_ALLOW = {
   'app/download/[id].tsx': [3, 0, 'Cancel under Delete in the remove sheet'],
   'app/settings/backup.tsx': [2, 0, 'Cancel or Done under the main button of a restore'],
   'app/settings/updates.tsx': [8, 3, 'several filled buttons above Later'],
-  'components/StarPrompt.tsx': [1, 0, 'Not now and Never under Star'],
   'components/assistant/ProposalCard.tsx': [1, 0, 'dismiss under confirm'],
   'components/assistant/provider/OpenRouterSignIn.tsx': [1, 0, 'Cancel under Continue'],
   'components/browser/ConnectionTestPanel.tsx': [1, 0, 'Back under the Copy and Test again pair'],
   'components/detail/sheets.tsx': [1, 0, 'Cancel under the two delete actions'],
   'components/search/ResultPreviewSheet.tsx': [3, 0, 'Share, Copy and Open page under Add'],
-  'components/settings/DebridAccountSheet.tsx': [4, 0, 'sign-in choices and code steps under the main button'],
+  'components/settings/DebridAccountSheet.tsx': [6, 0, 'sign-in choices, code steps and Disconnect under the main button'],
   'components/settings/SignInSiteSheet.tsx': [2, 0, 'Stop using under Sign in; Cancel under the sign-out pair'],
   'components/stats/YearTicket.tsx': [1, 1, 'Try again and Share image are both filled'],
   'components/subtitles/MultiSubtitleSheet.tsx': [1, 1, 'a filled Search above the filled main button'],
@@ -677,25 +676,41 @@ function judgeFooterList(allow, found) {
   const source = read(path.join(root, 'components/ui/ButtonPair.tsx'));
   const js = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.React, esModuleInterop: true } }).outputText;
   const problems = [];
-  const draw = (stacked, keepOrder) => {
+  const draw = (stacked, keepOrder, { hug, row, fontScale = 1, window = 360 } = {}) => {
     const stubs = {
-      react: { ...React, useState: () => [stacked ? 1 : null, () => {}], useRef: (v) => ({ current: v }) },
-      'react-native': { View: 'View', StyleSheet: { create: (s) => s }, useWindowDimensions: () => ({ fontScale: 1 }) },
+      react: { ...React, useState: (v) => [v === null ? (stacked ? 1 : null) : row ?? v, () => {}], useRef: (v) => ({ current: v }) },
+      'react-native': { View: 'View', StyleSheet: { create: (s) => s }, useWindowDimensions: () => ({ fontScale, width: window }) },
       '../../constants/theme': { spacing: { sm: 8 } },
     };
     const module = { exports: {} };
     new Function('require', 'module', 'exports', js)((n) => stubs[n], module, module.exports);
     const children = [React.createElement('Button', { label: 'main' }), React.createElement('Button', { label: 'cancel' })];
-    const row = module.exports.ButtonPair({ children, keepOrder });
-    const style = Object.assign({}, ...[].concat(row.props.style).filter(Boolean));
+    const drawn = module.exports.ButtonPair({ children, keepOrder, hug });
+    const style = Object.assign({}, ...[].concat(drawn.props.style).filter(Boolean));
     if (style.flexDirection !== 'row') problems.push(`flexDirection '${style.flexDirection}' draws the buttons in another order than they are read`);
-    return React.Children.toArray(row.props.children).map((half) => half.props.children.props.label).join(', ');
+    const halves = React.Children.toArray(drawn.props.children);
+    draw.basis = halves.map((half) => Object.assign({}, ...half.props.style).flexBasis).join();
+    return halves.map((half) => half.props.children.props.label).join(', ');
   };
   for (const stacked of [false, true]) {
     for (const [keepOrder, want] of [[false, 'cancel, main'], [true, 'main, cancel']]) {
       const got = draw(stacked, keepOrder);
       if (got !== want) problems.push(`${stacked ? 'stacked' : 'side by side'}${keepOrder ? ', keepOrder' : ''}: drawn ${got}; expected ${want}`);
     }
+  }
+  // `hug`: when two halves do not fit, each button takes the width of its label, and the row wraps only when the two together are too wide.
+  for (const [name, stacked, opts, want] of [
+    ['two halves that fit stay halves', false, { hug: true, row: 320 }, '132,132'],
+    // The first frame, before the row is measured, already has the final layout: a stack that turns into a row is seen as a flash.
+    ['the first frame, 200 percent text at 320 dp', false, { hug: true, window: 320, fontScale: 2 }, 'auto,auto'],
+    ['the first frame, 200 percent text on a wide window', false, { hug: true, window: 800, fontScale: 2 }, '264,264'],
+    ['200 percent text at 320 dp', false, { hug: true, row: 280, fontScale: 2 }, 'auto,auto'],
+    ['a label that needs two lines in its half', true, { hug: true, row: 320 }, 'auto,auto'],
+    ['without hug it stacks', true, { row: 320 }, '100%,100%'],
+  ]) {
+    const got = draw(stacked, false, opts);
+    if (got !== 'cancel, main') problems.push(`${name}: drawn ${got}`);
+    if (draw.basis !== want) problems.push(`${name}: widths ${draw.basis}; expected ${want}`);
   }
   check('ButtonPair draws and reads Cancel then the main action, in a row and stacked', [...new Set(problems)]);
 }

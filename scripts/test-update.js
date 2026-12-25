@@ -294,6 +294,52 @@ const release = (tag, over = {}) => ({
     check('a live session with no answer stalls after 30 min, and the comments and the boundary say so', /INSTALL_LIVE_MAX_MS = 30 \* 60_000/.test(rl) && /thirty minutes passed with no answer while the session stays\s+\*?\s*live/.test(upIdx) && /no answer for thirty minutes while the session/.test(mach) && /after thirty minutes with no answer while the session stays live/.test(bnd));
   }
 
+  await quietWindow();
   console.log(`\n${passed} passed, ${failed} failed`);
   process.exit(failed ? 1 : 0);
 })();
+
+/** The wiring (index.ts) with a fake engine and clock: an automatic install that starts waiting late in the quiet window. */
+async function quietWindow() {
+  const on = {};
+  const calls = [];
+  const answers = {
+    getInstallSource: { installer: null, versionCode: 10000, managedBy: null, signer: 'release' },
+    installUpdate: { ok: true, sessionId: 1, status: 'pending' },
+  };
+  const sub = (name) => (l) => { (on[name] ??= []).push(l); return () => {}; };
+  globalThis.__upd = {
+    engine: new Proxy({}, { get: (_, k) => (/^on[A-Z]/.test(k) ? sub(k) : async (...a) => { calls.push(k); return answers[k] ?? null; }) }),
+    app: { currentState: 'background', addEventListener: (_, l) => ({ remove: sub('app')(l) }) },
+  };
+  const stubs = {
+    'react-native': 'export const AppState = globalThis.__upd.app;',
+    'expo-constants': "export default { expoConfig: { version: '1.0' } };",
+    'maglev-engine': 'export const maglevEngine = globalThis.__upd.engine; export const settingsStore = { get: () => ({ network: {} }), getSnapshot: () => ({ network: {} }) };',
+    '../lists/index.ts': 'export const startListUpdates = () => () => {};',
+  };
+  Module.registerHooks({
+    resolve: (spec, ctx, next) => (stubs[spec] ? { url: 'data:text/javascript,' + encodeURIComponent(stubs[spec]), shortCircuit: true, format: 'module' } : next(spec, ctx)),
+  });
+  const { mock } = require('node:test');
+  mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1_800_000_000_000 });
+  const settle = async () => { for (let i = 0; i < 50; i++) await null; };
+  const { updateUpdatePrefs } = await import('../utils/prefs/update.ts');
+  const { startUpdates } = await import('../utils/update/index.ts');
+  const info = { version: '2.0', tag: 'v2.0', notes: '', pageUrl: 'p', apkUrl: 'a', sha256: SHA, size: 1, versionCode: 20000, mode: 'signed' };
+  updateUpdatePrefs({ updateMode: 'auto', updateAutoCheck: false, pending: { info, path: '/x.apk' } });
+  const stop = startUpdates();
+  await settle();
+  const tick = (upBps) => on.onTelemetry.forEach((l) => l({ torrents: [{ state: 'SEEDING', upBps }], downloads: [] }));
+  console.log('\n[quiet window]');
+  tick(5);
+  for (let i = 0; i < 59; i++) { mock.timers.tick(1000); tick(0); }
+  mock.timers.tick(500);
+  on.app.forEach((l) => l('active'));
+  await settle();
+  check('an install that becomes ready inside the quiet window waits', !calls.includes('installUpdate'));
+  for (let i = 0; i < 5; i++) { mock.timers.tick(1000); tick(0); await settle(); }
+  check('and installs once when the window ends, with no other change to wake it', calls.filter((c) => c === 'installUpdate').length === 1, calls.join(','));
+  stop();
+  mock.timers.reset();
+}

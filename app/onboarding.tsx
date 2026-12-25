@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BackHandler, Platform, StyleSheet, Text, View } from 'react-native';
 import { maglevEngine } from 'maglev-engine';
 import { Banner, Button, ListRow, Screen } from '../components/ui';
@@ -11,12 +11,23 @@ import { useEngineActions, useEngineState } from '../context/EngineContext';
 import { useSettings } from '../context/SettingsContext';
 import { useTheme } from '../context/ThemeContext';
 import { ThemeColors, radius, spacing, type } from '../constants/theme';
-import { notices, onboarding as copy } from '../constants/copy';
+import { remindersCopy, notices, onboarding as copy } from '../constants/copy';
 import { haptic } from '../constants/haptics';
 import Constants from 'expo-constants';
 import { setLastSeenVersion } from '../utils/prefs/highlights';
 
-type StepId = 'welcome' | 'notifications' | 'folder' | 'background' | 'mobileData';
+/** The reminder store gets this long to answer. After that the save counts as failed, so no step stays locked. */
+const REMINDER_SAVE_MS = 3000;
+
+function inTime<T>(work: Promise<T>): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const limit = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error('The reminder choice was not saved in time')), REMINDER_SAVE_MS);
+  });
+  return Promise.race([work, limit]).finally(() => clearTimeout(timer));
+}
+
+type StepId = 'welcome' | 'notifications' | 'folder' | 'background' | 'mobileData' | 'news';
 
 const API_LEVEL = typeof Platform.Version === 'number' ? Platform.Version : parseInt(String(Platform.Version), 10) || 0;
 const NEEDS_NOTIFICATION_STEP = Platform.OS !== 'android' || API_LEVEL >= 33;
@@ -26,6 +37,7 @@ const DEFAULT_FOLDER_LABEL = 'Download/Maglev';
 const STEPS: StepId[] = NEEDS_NOTIFICATION_STEP
   ? ['welcome', 'notifications', 'folder', 'background', 'mobileData']
   : ['welcome', 'folder', 'background', 'mobileData'];
+if (Platform.OS === 'android') STEPS.push('news');
 
 function IconTile({ name }: { name: PixelIconName }) {
   const { colors } = useTheme();
@@ -47,6 +59,8 @@ export default function OnboardingScreen() {
   // Which way the last move went, so the next step slides in from the right side.
   const [direction, setDirection] = useState<1 | -1>(1);
   const [busy, setBusy] = useState(false);
+  const writingNews = useRef(false);
+  const [newsError, setNewsError] = useState<string | null>(null);
   const [folderNote, setFolderNote] = useState<string | null>(null);
   // Wi-Fi only starts off, like the setting. It changes only when the user taps Continue.
   const [wifiOnly, setWifiOnly] = useState(false);
@@ -81,6 +95,7 @@ export default function OnboardingScreen() {
   // Back goes to the previous step. On step 1 the system default (leave the app) applies.
   useEffect(() => {
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (writingNews.current) return true;
       if (index > 0) {
         setFolderNote(null);
         setDirection(-1);
@@ -155,6 +170,28 @@ export default function OnboardingScreen() {
       ? 'App storage'
       : DEFAULT_FOLDER_LABEL;
 
+  // A previous opt-in may have reached Android before setup was interrupted, so both ways to skip ask for off.
+  // Setup ends even when that can't be saved: a full or damaged store must never lock someone out of the app, and
+  // Settings has the same switch. Only turning reminders on needs the save, so only that one can fail here.
+  const saveReminders = async (enabled: boolean) => {
+    if (busy || writingNews.current) return;
+    writingNews.current = true;
+    setNewsError(null);
+    setBusy(true);
+    try {
+      const saved = await inTime(maglevEngine.setNewsEnabled(enabled));
+      if (enabled && (saved.locked || !saved.enabled)) return setNewsError(saved.locked ? remindersCopy.locked : remindersCopy.failed);
+    } catch {
+      if (enabled) return setNewsError(remindersCopy.failed);
+    } finally {
+      writingNews.current = false;
+      setBusy(false);
+    }
+    if (step === 'welcome') finish();
+    else saveNetwork();
+  };
+
+  const reminderError = newsError ? <Text accessibilityLiveRegion="polite" style={styles.caption}>{newsError}</Text> : undefined;
   let content: React.ReactNode;
   if (step === 'welcome') {
     content = (
@@ -163,10 +200,11 @@ export default function OnboardingScreen() {
         title={copy.welcome.title}
         body={copy.welcome.body}
         detail={copy.welcome.detail}
+        extra={reminderError}
         actions={
           <>
-            <Button label="Get started" size="lg" fullWidth onPress={next} />
-            <Button label="Skip setup" variant="ghost" fullWidth onPress={finish} />
+            <Button label="Get started" size="lg" fullWidth disabled={busy} onPress={next} />
+            <Button label="Skip setup" variant="ghost" fullWidth loading={busy} onPress={Platform.OS === 'android' ? () => saveReminders(false) : finish} />
           </>
         }
       />
@@ -256,7 +294,23 @@ export default function OnboardingScreen() {
             />
           </View>
         }
-        actions={<Button label="Continue" size="lg" fullWidth onPress={saveNetwork} />}
+        actions={<Button label="Continue" size="lg" fullWidth onPress={Platform.OS === 'android' ? next : saveNetwork} />}
+      />
+    );
+  } else if (step === 'news') {
+    content = (
+      <StepLayout
+        hero={<IconTile name="bell" />}
+        title={remindersCopy.title}
+        body={remindersCopy.body}
+        detail={remindersCopy.stop}
+        extra={reminderError}
+        actions={
+          <>
+            <Button label={remindersCopy.skip} size="lg" fullWidth disabled={busy} onPress={() => saveReminders(false)} />
+            <Button label={remindersCopy.enable} variant="secondary" fullWidth disabled={busy || newsError === remindersCopy.locked} onPress={() => saveReminders(true)} />
+          </>
+        }
       />
     );
   }

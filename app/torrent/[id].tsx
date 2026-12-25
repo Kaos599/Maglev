@@ -424,6 +424,7 @@ export default function TorrentDetailScreen() {
       return next.length === prev.length ? prev : next;
     });
   }, [detail]);
+  const askRemoveTracker = useCallback((t: { url: string }) => sendTrk({ type: 'ASK_REMOVE', url: t.url }), [sendTrk]);
   const trackers = useMemo(
     () => (detail ? detail.trackers.filter((t) => !hiddenTrackers.includes(t.url)) : []),
     [detail, hiddenTrackers],
@@ -505,9 +506,10 @@ export default function TorrentDetailScreen() {
   }, [scheduled]);
   // Subtitle files that are already on disk, for "This video already has English subtitles".
   const downloadedFiles = useMemo(() => (detail ? detail.files.filter((f) => f.length > 0 && f.progressBytes >= f.length) : []), [detail]);
+  const detailFiles = detail?.files;
   const files = useMemo(
-    () => (detail ? detail.files.map((f) => (f.index in pending ? { ...f, priority: pending[f.index], included: pending[f.index] !== 'skip' } : f)) : []),
-    [detail, pending],
+    () => (detailFiles ?? []).map((f) => (f.index in pending ? { ...f, priority: pending[f.index], included: pending[f.index] !== 'skip' } : f)),
+    [detailFiles, pending],
   );
   // Folders, search, Show chip and sort of the Files tab. Android back goes up a folder while that tab is open.
   // The tree, counts and sort depend on names, sizes and priorities only. Bytes on disk change every tick, so they are read
@@ -1481,7 +1483,7 @@ export default function TorrentDetailScreen() {
             );
           }
           if (tab === 'peers') return <PeerRow peer={item as never} />;
-          return <TrackerRow tracker={item as never} onRemove={moving || snap.privateDiscovery ? undefined : (t) => sendTrk({ type: 'ASK_REMOVE', url: t.url })} />;
+          return <TrackerRow tracker={item as never} onRemove={moving || snap.privateDiscovery ? undefined : askRemoveTracker} />;
         }}
         ListHeaderComponent={header}
         ListEmptyComponent={tab === 'pieces' ? undefined : (emptyFor() ?? undefined)}

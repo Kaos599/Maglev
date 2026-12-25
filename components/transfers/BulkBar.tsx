@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
 import { StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import Animated, { cancelAnimation, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
@@ -7,6 +7,7 @@ import { ThemeColors, motion, radius, spacing, touch, type } from '../../constan
 import { PixelIcon, PixelIconName } from '../PixelIcon';
 import { LongName, PressableScale } from '../ui';
 import { useMotion } from '../ui/useMotion';
+import { noticeObstaclesChanged, useNoticeObstacle } from '../ui/noticeObstacles';
 
 // The three actions always share one row. The icon says what each does, so the label stops growing at 1.3x instead of
 // wrapping the row into a stack that covers half a narrow screen.
@@ -87,6 +88,10 @@ export function BulkBar({ visible, disabled, onPause, onResume, onDelete, name, 
     transform: [{ translateY: translateY.value }],
   }));
 
+  // The app's notice sits above the bar. It may be measured mid slide-in, a step low, so that step is added.
+  const bar = useRef<ComponentRef<typeof View>>(null);
+  useNoticeObstacle(bar, (y, h) => (visible ? { top: y - spacing.lg, bottom: y + h } : null), `${mounted}:${visible}`);
+
   if (!mounted) return null;
 
   const cell = (label: string, icon: PixelIconName, onPress: () => void, tint: string) => (
@@ -111,11 +116,15 @@ export function BulkBar({ visible, disabled, onPause, onResume, onDelete, name, 
   return (
     // The tab bar below already clears the system navigation bar, so no safe-area inset here.
     <Animated.View
+      ref={bar}
       style={[styles.bar, barStyle]}
       pointerEvents={visible ? 'auto' : 'none'}
       accessibilityElementsHidden={!visible}
       importantForAccessibility={visible ? 'auto' : 'no-hide-descendants'}
-      onLayout={onHeight && visible ? (e) => onHeight(Math.ceil(e.nativeEvent.layout.height)) : undefined}
+      onLayout={(e) => {
+        if (visible) onHeight?.(Math.ceil(e.nativeEvent.layout.height));
+        noticeObstaclesChanged();
+      }}
     >
       {shownName && fontScale <= NAME_MAX_SCALE ? (
         <View style={styles.nameStrip}>

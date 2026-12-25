@@ -15,6 +15,6 @@ class NoticeDismissReceiver : BroadcastReceiver() {
         val (verb, key) = MaglevTorrentService.parseNotice(intent.data) ?: return
         if (verb != "dismiss") return
         NoticeFollow.dismiss(key)
-        EngineHost.pollNow()
+        EngineHost.redrawNow()
     }
 }

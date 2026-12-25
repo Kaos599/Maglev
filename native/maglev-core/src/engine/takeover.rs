@@ -4,7 +4,7 @@
 
 use super::*;
 use crate::takeover::{
-    claim, copy_and_hash, journal_path, put_aside, recover_journal, rename_no_replace, run_tag, temp_path, unchanged,
+    claim, copy_and_hash, drop_copy, journal_path, put_aside, recover_journal, rename_no_replace, run_tag, temp_path, unchanged,
     Entry, Journal, Layout, Source, Stamp, Step, TakeoverFailed, SPACE_MARGIN,
 };
 pub use crate::takeover::ProviderIo;
@@ -165,14 +165,18 @@ impl MaglevEngine {
         let tag = run_tag(id);
         self.keep_aside(id, recover_journal(&mut journal, &tag));
         save(&journal)?;
-        // Drops every copy not yet swapped: the originals still hold the bytes.
+        // Drops every copy not yet swapped: the originals still hold the bytes. One whose original doesn't stays listed.
         let drop_copies = |j: &mut Journal| {
             j.files.retain(|_, e| {
-                if matches!(e.step, Step::Copying | Step::Copied) {
-                    let _ = std::fs::remove_file(temp_path(Path::new(&e.path), &tag));
-                    false
-                } else {
-                    true
+                let real = Path::new(&e.path);
+                let temp = temp_path(real, &tag);
+                match e.step {
+                    Step::Copying => {
+                        let _ = std::fs::remove_file(&temp);
+                        false
+                    }
+                    Step::Copied => !drop_copy(e, real, &temp),
+                    Step::Deleting | Step::Gone => true,
                 }
             });
             let _ = j.save(&jpath);
@@ -329,7 +333,17 @@ impl MaglevEngine {
                             return Ok(TakeoverEnd::Failed(TakeoverFailed::new("access", 0)));
                         };
                         if !unchanged(&entry.stamp, &fresh, &temp) {
-                            let _ = std::fs::remove_file(&temp);
+                            // Shorter than what was copied: the copy goes beside it, never away.
+                            if !drop_copy(&entry, &real, &temp) {
+                                match put_aside(&temp, &real) {
+                                    Ok(to) => self.keep_aside(id, vec![to.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()]),
+                                    // Still `deleting`: the next start puts it beside the file.
+                                    Err(_) => {
+                                        different.push(key);
+                                        continue;
+                                    }
+                                }
+                            }
                             journal.files.remove(&key);
                             save(&journal)?;
                             if attempt < 2 {
@@ -347,8 +361,9 @@ impl MaglevEngine {
                         let still_there = real.symlink_metadata().is_ok()
                             && io.open(&entry.path).is_some_and(|f| unchanged(&entry.stamp, &f, &temp));
                         if still_there {
-                            journal.files.remove(&key);
-                            let _ = std::fs::remove_file(&temp);
+                            if let Some(e) = journal.files.get_mut(&key) {
+                                e.step = Step::Copied;
+                            }
                             drop_copies(&mut journal);
                             return Ok(TakeoverEnd::Failed(TakeoverFailed::new("access", 0)));
                         }

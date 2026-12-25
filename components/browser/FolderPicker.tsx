@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState, type RefObject } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { spacing } from '../../constants/theme';
 import { bookmarkCopy } from '../../constants/bookmarkCopy';
@@ -11,8 +11,14 @@ export const folderError = (reason: FolderReason): string | undefined =>
 /**
  * The rows that pick a folder: No folder, each folder, then New folder, which turns into a name field in place (a sheet
  * never opens a second sheet). `selected` is '' for the top level and null when the choices have no single answer.
+ * `pending` holds what makes the typed folder while its name is still in the field, for a sheet with its own Save. It
+ * answers with the folder's name, or null after showing why the name was refused.
  */
-export function FolderPicker({ selected, onPick }: { selected: string | null; onPick: (folder: string) => void }) {
+export function FolderPicker({ selected, onPick, pending }: {
+  selected: string | null;
+  onPick: (folder: string) => void;
+  pending?: RefObject<(() => string | null) | null>;
+}) {
   const styles = useMemo(makeStyles, []);
   const folders = useFolders();
   const [adding, setAdding] = useState(false);
@@ -20,20 +26,34 @@ export function FolderPicker({ selected, onPick }: { selected: string | null; on
   const [error, setError] = useState<string | undefined>();
   const c = bookmarkCopy.folders;
 
-  const create = () => {
+  const create = (): string | null => {
     const r = createFolder(name);
     // A name that is taken picks that folder: it is what was asked for.
     if (r.reason === 'ok' || r.reason === 'exists') {
       setAdding(false);
       setName('');
       onPick(r.name);
-    } else setError(folderError(r.reason));
+      return r.name;
+    }
+    setError(folderError(r.reason));
+    return null;
   };
+  useEffect(() => {
+    if (!pending) return;
+    pending.current = adding && name.trim() ? create : null;
+    return () => { pending.current = null; };
+  });
 
   return (
     <View>
       {['', ...folders].map((f) => (
-        <ListRow key={f} icon={f ? 'folder' : 'bookmark'} title={f || c.none} selected={selected === f} onPress={() => onPick(f)} />
+        <ListRow key={f} icon={f ? 'folder' : 'bookmark'} title={f || c.none} selected={selected === f} onPress={() => {
+          // A tap on a folder replaces a name that was only typed.
+          setAdding(false);
+          setName('');
+          setError(undefined);
+          onPick(f);
+        }} />
       ))}
       {adding ? (
         <View style={styles.adding}>

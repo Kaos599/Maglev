@@ -213,6 +213,9 @@ pub fn map_error(status: u16, error: Option<&str>, not_available: Option<&str>) 
             DebridCode::SignIn
         } else if e.contains("ip address needs to be registered") {
             DebridCode::Confirm
+        } else if matches!(status, 429 | 503) && e.contains("quota") {
+            // "Slow down", whatever words come with it: the job waits and goes on by itself.
+            DebridCode::Unavailable
         } else if e.contains("quota") {
             DebridCode::Quota
         } else if e.contains("premium") {
@@ -223,8 +226,7 @@ pub fn map_error(status: u16, error: Option<&str>, not_available: Option<&str>) 
             DebridCode::Failed
         } else {
             match status {
-                // Current clients read 401 and 403 as a refused key.
-                401 | 403 => DebridCode::SignIn,
+                // 401 is a refused key. A 403 that does not name the key can come from a proxy, so it is no refusal.
                 404 => DebridCode::Gone,
                 s => code_from_status(s),
             }
@@ -238,11 +240,7 @@ pub fn map_error(status: u16, error: Option<&str>, not_available: Option<&str>) 
 pub fn read(reply: &HttpReply) -> Result<Value, DebridError> {
     let v: Value = match serde_json::from_str(&reply.body) {
         Ok(v) => v,
-        Err(_) => {
-            let code = if (200..300).contains(&reply.status) { DebridCode::Unknown } else { code_from_status(reply.status) };
-            let code = if matches!(reply.status, 401 | 403) { DebridCode::SignIn } else { code };
-            return Err(DebridError::new(S, code, Some(reply.status), None).with_retry_after(reply.retry_after));
-        }
+        Err(_) => return Err(reply.not_json(S)),
     };
     if let Value::Object(o) = &v {
         let na = o.get("not_available").and_then(Value::as_str);
@@ -292,6 +290,8 @@ pub struct Request {
     pub original: String,
     /// A direct link Offcloud may give for a single file. Secret: memory only.
     pub url: Option<String>,
+    /// When Offcloud made it, in seconds since the epoch, when it says.
+    pub created: Option<i64>,
     /// The download server, when listed. With the id and name it makes the single-file link.
     pub server: Option<String>,
 }
@@ -308,11 +308,12 @@ impl Request {
 fn parse_request(v: &Value) -> Option<Request> {
     let s = |k: &str| v.get(k).and_then(Value::as_str).filter(|x| !x.is_empty()).map(str::to_string);
     Some(Request {
-        id: s("requestId")?,
+        id: s("requestId").filter(|id| id.trim() == id)?,
         name: s("fileName").unwrap_or_default(),
         status: s("status").unwrap_or_default().to_ascii_lowercase(),
         original: s("originalLink").unwrap_or_default(),
         url: s("url"),
+        created: s("createdOn").and_then(|d| parse_iso8601(&d)),
         server: s("server"),
     })
 }
@@ -322,18 +323,39 @@ pub fn parse_added(reply: &HttpReply) -> Result<Request, DebridError> {
 }
 
 /// `cloud/history`: a bare list. Some clients have seen it wrapped in `{history: [...]}` or `{requests: [...]}`.
+fn history_rows(v: &Value, status: u16) -> Result<&[Value], DebridError> {
+    v.as_array()
+        .or_else(|| v.get("history").or_else(|| v.get("requests"))?.as_array())
+        .map(Vec::as_slice)
+        .ok_or_else(|| DebridError::unreadable(S, Some(status)))
+}
+
 pub fn parse_history(reply: &HttpReply) -> Result<Vec<Request>, DebridError> {
     let v = read(reply)?;
-    let list = match &v {
-        Value::Array(a) => a,
-        Value::Object(o) => match o.get("history").or_else(|| o.get("requests")).and_then(Value::as_array) {
-            Some(a) => a,
-            None => return Err(DebridError::unreadable(S, Some(reply.status))),
-        },
-        Value::Null => return Ok(Vec::new()),
-        _ => return Err(DebridError::unreadable(S, Some(reply.status))),
-    };
-    Ok(list.iter().filter_map(parse_request).collect())
+    // This inventory decides whether an add returned an existing request.
+    history_rows(&v, reply.status)?.iter().map(parse_request).collect::<Option<Vec<_>>>()
+        .ok_or_else(|| DebridError::unreadable(S, Some(reply.status)))
+}
+
+/// A positive read is usable despite an unrelated broken row. A negative
+/// answer requires every request ID, just like the pre-upload inventory.
+pub(super) fn history_match(
+    reply: &HttpReply,
+    matches: impl Fn(&Request) -> bool,
+) -> Result<Option<Request>, DebridError> {
+    let v = read(reply)?;
+    let mut incomplete = false;
+    for row in history_rows(&v, reply.status)? {
+        match parse_request(row) {
+            Some(request) if matches(&request) => return Ok(Some(request)),
+            None => incomplete = true,
+            _ => {}
+        }
+    }
+    if incomplete {
+        return Err(DebridError::unreadable(S, Some(reply.status)));
+    }
+    Ok(None)
 }
 
 pub fn find_by_hash<'a>(list: &'a [Request], hash: &str) -> Option<&'a Request> {
@@ -371,7 +393,8 @@ fn name_from_url(url: &str, request_id: &str) -> String {
         Some(i) => &path[i + request_id.len() + 2..],
         None => path.rsplit('/').next().unwrap_or(path),
     };
-    percent_decode(tail)
+    // Only literal slashes delimit URL components. Encoded slash and backslash are filename data.
+    tail.split('/').map(percent_decode).collect::<Vec<_>>().join("/")
 }
 
 fn percent_decode(s: &str) -> String {
@@ -381,7 +404,11 @@ fn percent_decode(s: &str) -> String {
     while i < b.len() {
         if b[i] == b'%' && i + 2 < b.len() {
             if let Some(n) = std::str::from_utf8(&b[i + 1..i + 3]).ok().and_then(|h| u8::from_str_radix(h, 16).ok()) {
-                out.push(n);
+                if matches!(n, b'/' | b'\\') {
+                    out.extend_from_slice(&b[i..i + 3]);
+                } else {
+                    out.push(n);
+                }
                 i += 3;
                 continue;
             }
@@ -417,7 +444,7 @@ impl OcFile {
 /// `cloud/explore/{id}`: a list of direct links (the documented shape), or `{files: [{path, name, size, url}]}`.
 pub fn parse_explore(reply: &HttpReply, request_id: &str) -> Result<Vec<OcFile>, DebridError> {
     let v = read(reply)?;
-    let files = match &v {
+    let files: Vec<OcFile> = match &v {
         Value::Array(a) => a
             .iter()
             .filter_map(Value::as_str)
@@ -442,6 +469,14 @@ pub fn parse_explore(reply: &HttpReply, request_id: &str) -> Result<Vec<OcFile>,
             .collect(),
         _ => return Err(DebridError::unreadable(S, Some(reply.status))),
     };
+    let count = v.as_array().or_else(|| v["files"].as_array()).map(Vec::len);
+    let mut seen = std::collections::HashSet::new();
+    if count != Some(files.len()) || files.iter().any(|f| {
+        f.path.split(['/', '\\']).any(|part| matches!(part, "" | "." | ".."))
+            || !seen.insert(f.path.replace('\\', "/").to_lowercase())
+    }) {
+        return Err(DebridError::unreadable(S, Some(reply.status)));
+    }
     Ok(files)
 }
 
@@ -494,13 +529,21 @@ mod tests {
     fn maps_errors_and_plan_limits() {
         let e = |status: u16, body: &str| read(&reply(status, body)).unwrap_err().code;
         assert_eq!(e(200, r#"{"error":"User not authorized"}"#), DebridCode::SignIn);
-        assert_eq!(e(401, "<html>"), DebridCode::SignIn);
+        assert_eq!(e(401, "<html>"), DebridCode::Unavailable);
+        assert_eq!(e(403, "<html>"), DebridCode::Unavailable);
+        assert_eq!(e(401, "{}"), DebridCode::SignIn);
+        // A 403 with no word about the key can come from something in between, so it says nothing about the key.
+        assert_eq!(e(403, "{}"), DebridCode::Unknown);
+        assert_eq!(e(403, r#"{"message":"Forbidden"}"#), DebridCode::Unknown);
+        assert_eq!(e(403, r#"{"error":"NOAUTH"}"#), DebridCode::SignIn);
         assert_eq!(e(200, r#"{"not_available":"premium"}"#), DebridCode::Plan);
         assert_eq!(e(200, r#"{"not_available":"links"}"#), DebridCode::Limit);
         assert_eq!(e(200, r#"{"not_available":"cloud"}"#), DebridCode::Limit);
         assert_eq!(e(200, r#"{"error":"Purchase a premium downloading addon to continue with this operation."}"#), DebridCode::Plan);
         assert_eq!(e(200, r#"{"error":"You have exceeded your daily quota for this host"}"#), DebridCode::Quota);
         assert_eq!(e(200, r#"{"error":"IP address needs to be registered. Check your email for further information."}"#), DebridCode::Confirm);
+        assert_eq!(e(429, r#"{"error":"Request quota exceeded, slow down"}"#), DebridCode::Unavailable);
+        assert_eq!(e(503, r#"{"error":"Premium request quota exceeded"}"#), DebridCode::Unavailable);
         assert_eq!(e(503, ""), DebridCode::Unavailable);
         assert_eq!(e(200, r#"{"error":"something new"}"#), DebridCode::Unknown);
     }
@@ -544,7 +587,7 @@ mod tests {
         let detailed = r#"{"files":[{"path":"/Show/e1.mkv","size":100,"url":"https://fx1.offcloud.com/cloud/download/5f1a2b/Show/e1.mkv"}]}"#;
         let f = parse_explore(&reply(200, detailed), "5f1a2b").unwrap();
         assert_eq!((f[0].path.as_str(), f[0].size), ("Show/e1.mkv", 100));
-        let r = Request { id: "5f1a2b".into(), name: "ubuntu.iso".into(), status: "downloaded".into(), original: String::new(), url: None, server: Some("fx1".into()) };
+        let r = Request { id: "5f1a2b".into(), name: "ubuntu.iso".into(), status: "downloaded".into(), original: String::new(), created: None, url: None, server: Some("fx1".into()) };
         assert_eq!(single_file(&r).unwrap().url, "https://fx1.offcloud.com/cloud/download/5f1a2b/ubuntu.iso");
     }
 
@@ -557,6 +600,7 @@ mod tests {
             status: String::new(),
             original: "magnet:?xt=urn:btih:AERUKZ4JVPG66AJDIVTYTK6N54ASGRLH&dn=x".into(),
             url: None,
+            created: None,
             server: None,
         };
         assert_eq!(r.hash().as_deref(), Some(HASH));

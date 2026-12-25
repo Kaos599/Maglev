@@ -30,7 +30,7 @@ const retryModule = read('modules/maglev-engine/android/src/main/java/com/maglev
 const interrupted = scr.split('onPageNote: (id, e) => {')[1]?.split('onNewWindow:')[0] ?? '';
 check('an interrupted file link offers a fresh tap only on its original tab',
   interrupted.includes("e.note === 'interruptedDownload'") &&
-  /activeIdRef.current[\s\S]*?showNotice\([\s\S]*?actionLabel:[\s\S]*?onAction:[\s\S]*?activeIdRef.current[\s\S]*?retryInterruptedDownload\(e.ticket\)/.test(interrupted) &&
+  /activeIdRef.current[\s\S]*?say\([\s\S]*?actionLabel:[\s\S]*?onAction:[\s\S]*?activeIdRef.current[\s\S]*?retryInterruptedDownload\(e.ticket\)/.test(interrupted) &&
   interrupted.includes('const remaining = e.expiresAt - Date.now()') &&
   interrupted.includes('remaining < 1000') &&
   interrupted.includes('Math.min(8000, remaining)') &&

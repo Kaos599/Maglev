@@ -70,6 +70,9 @@ async function main() {
     check(`page "${p}" has at least one entry`, indexedPages.has(p));
   }
 
+  for (const q of ['reminders', 'news', 'reddit', 'star', 'sponsor', 'tips', 'release notes']) {
+    check(q + ' finds the Reminders switch', searchSettings(q).some(e => e.page === 'notifications' && e.title === 'Reminders'));
+  }
   const ids1 = searchSettings("wifi").map((e) => e.id);
   const ids2 = searchSettings("Wi-Fi").map((e) => e.id);
   const ids3 = searchSettings("wi fi").map((e) => e.id);
@@ -499,6 +502,11 @@ async function main() {
     ["swipe to remove a download", "appearance-swipe-actions"],
     ["file icon", "appearance-file-icons"],
     ["file type icons", "appearance-file-icons"],
+    ["tab names", "appearance-tab-names"],
+    ["hide labels", "appearance-tab-names"],
+    ["icons only", "appearance-tab-names"],
+    ["bottom bar", "appearance-tab-names"],
+    ["smaller navigation bar", "appearance-tab-names"],
     ["backup stats", "backup-include-stats"],
     ["export statistics", "backup-include-stats"],
   ]) {
@@ -556,6 +564,17 @@ async function main() {
     ["stop waiting for peers", "speed-peer-timeout"],
   ]) {
     check(`audit: '${q}' finds ${id} first`, top(q, 1)[0] === id, top(q, 3).join(","));
+  }
+  // Someone who saves music looks a setting up by the site's name. Save as is left out: a music link starts on Audio
+  // whatever it says.
+  for (const site of ["SoundCloud", "Bandcamp", "Mixcloud", "Audiomack"]) {
+    const found = searchSettings(site).map((x) => x.id);
+    const wanted = ["video-sites-page", "video-sites-audio-quality", "video-sites-audio-format", "video-sites-playlist-folders"];
+    check(
+      `music sites: '${site}' finds the Video sites page, Audio quality, Audio format and the playlist folder`,
+      wanted.every((id) => found.includes(id)),
+      found.join(",") || "nothing",
+    );
   }
   const typo = searchSettings("downlaod")[0];
   check("audit: 'downlaod' finds a row with download in its title", !!typo && /download/i.test(typo.title), typo && typo.title);

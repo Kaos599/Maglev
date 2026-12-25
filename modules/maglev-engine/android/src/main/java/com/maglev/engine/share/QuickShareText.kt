@@ -21,6 +21,8 @@ object QuickShareText {
     const val COULD_NOT_CHECK = "Couldn't check this link"
     const val TRY_AGAIN = "Try again"
     const val PASTE_ANOTHER = "Paste another link"
+    const val LINK_EXPIRED = "Link expired"
+    const val LINK_EXPIRED_BODY = "This link has stopped working. Open the page it came from and copy a new link."
 
     /** The card's title over a share link's own words (`SHARE_*`, http_dl/share_link.rs), short enough for one line. */
     fun shareTitle(code: String): String = when (code) {
@@ -39,11 +41,17 @@ object QuickShareText {
     const val ADDED_TO_QUEUE = "Added to queue"
     const val ADDING_TO_QUEUE = "Adding to queue"
     const val ADDED = "Added to Maglev"
+    const val REPAIR = "Restore torrent details"
+    const val REPAIR_NOTE = "Your folder and file choices stay the same."
+    const val REPAIRED = "Torrent details restored."
     const val ADDED_SERVICE_LATER = "Added to Maglev. It starts when you open the app."
     const val COULD_NOT_ADD = "Couldn't add that. Try again."
     const val ENGINE_FAILED = "Maglev couldn't start. Open the app and try again."
 
     /** The low-space line: the space to free, as formatted by the card. Mirrors `quickShareCopy.notEnoughSpace`. */
+    /** A file over 4 GB for a folder on a FAT32 SD card. Same words as the engine's FILE_TOO_LARGE and the app's sheets (CARD_TOO_BIG_TEXT in utils/downloadCopy.ts). */
+    const val TOO_BIG_FOR_CARD = "This file is bigger than the card's format allows (4 GB). Use phone storage."
+
     fun notEnoughSpace(shortfall: String, othersPending: Boolean) =
         "Not enough space. Free up $shortfall to download this." + if (othersPending) " Your other downloads are using the rest." else ""
 
@@ -177,6 +185,11 @@ object QuickShareText {
         val one = if (songs) "song" else "video"
         return if (n == 1) "1 $one can't be downloaded. It's private or removed." else "$n ${one}s can't be downloaded. They're private or removed."
     }
+    /** List entries the site gave no address for. The same words as Choose videos (`noLink` in constants/copy.ts). */
+    fun noLinkLine(n: Int, songs: Boolean = false): String {
+        val one = if (songs) "song" else "video"
+        return if (n == 1) "1 $one left out. The site gave no link to it." else "$n ${one}s left out. The site gave no links to them."
+    }
     fun tooLong(host: String) = "$host took too long to answer"
     fun freeUp(size: String) = "Free up $size to download it."
 
@@ -304,7 +317,7 @@ object VideoErrorSteps {
     fun jobAction(code: String?): String = when (code) {
         "SITE_UPCOMING" -> "try_again"
         "SITE_PROTECTED", "LAN_ADDRESS", "SITE_RESTORE_PENDING", "VIDEO_SITES_UNAVAILABLE", "SITE_RATE_LIMITED" -> "show"
-        "PERMISSION", "DISK_FULL" -> "storage"
+        "PERMISSION", "DISK_FULL", "FILE_TOO_LARGE" -> "storage"
         else -> {
             val (main, second) = of(code)
             when (if (main != ErrorStep.CLOSE) main else second ?: ErrorStep.CLOSE) {

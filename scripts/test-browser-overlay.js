@@ -21,9 +21,21 @@ console.log('overlay');
 check('no full-width footer bar is left', !/styles\.footer\b/.test(scr) && !/\n    footer: \{/.test(scr));
 const overlay = styleBlock(scr, 'overlay');
 check('the overlay fills the page area the Files button moves in', /overlay: \{ \.\.\.StyleSheet\.absoluteFill \}/.test(scr));
+check('the refused-page banner is drawn above the Files button, so its Dismiss can be pressed, and not over a page that covers it', scr.indexOf('<FilesButton') < scr.indexOf('banners.browser.sslRefused.title') && /\{data\.refused && !pageCovered \?/.test(scr));
 check('the overlay lets touches through to the page', /styles\.overlay\} pointerEvents="box-none"/.test(scr));
 check('the overlay sits inside the body, above the web view', scr.indexOf('<TabWebView') < scr.indexOf('styles.overlay}') && scr.indexOf('styles.overlay}') < scr.indexOf('<FoundTray'));
 check('Files label and accessibility label give the one found count', /label=\{`Files · \$\{foundCount\}`\}/.test(scr) && /accessibilityLabel=\{`Files, \$\{foundCount\} found`\}/.test(scr));
+
+console.log('address and layers');
+{
+  const idle = read('components/browser/IdleAddress.tsx');
+  check('the resting address is one keyboard stop with a focus ring, and Enter starts typing', /<IdleAddress text=\{idleText\} ready=\{ready\} onEdit=\{startEditing\} \/>/.test(scr) && /focusable=\{ready\}\s+onClick=\{edit\}/.test(idle) && /useFocusRing\(\{ disabled: !ready, borderRadius: radius\.sm, offset: -2 \}\)/.test(idle) && /onFocus=\{ring\.onFocus\}/.test(idle) && /onBlur=\{ring\.onBlur\}/.test(idle));
+  check('a screen reader still hears the address and can activate it', /accessibilityLabel=\{text \? `Address, \$\{text\}`/.test(idle) && /actionName === 'activate'/.test(idle));
+  const at = (s) => scr.indexOf(s);
+  check('a page under a blocked, failed or crashed notice is hidden from screen readers', /const pageCovered = !!data\.crashed \|\| \(hasPage && \(!!blockedPage \|\| !!loadError\)\)/.test(scr) && at('{...hiddenWhen(pageCovered)}') > 0 && at('{...hiddenWhen(pageCovered)}') < at('<TabWebView') && at('<StartPage') < at('<BlockedPage'));
+  check('everything under the address suggestions is hidden while typing', at('{...hiddenWhen(editing)}') > 0 && at('{...hiddenWhen(editing)}') < at('{...hiddenWhen(pageCovered)}') && at('<FilesButton') < at('<HistorySuggestions'));
+  check('the layers that hide are never collapsed, so no web view moves to another parent', (scr.match(/style=\{styles\.layer\} pointerEvents="box-none" collapsable=\{false\} \{\.\.\.hiddenWhen\(/g) || []).length === 2 && /    layer: \{ \.\.\.StyleSheet\.absoluteFill \}/.test(scr));
+}
 
 console.log('files button');
 const fb = read('components/browser/FilesButton.tsx');
@@ -41,7 +53,11 @@ check('placement is laid out left to right in every language, the side mirrored 
 check('the found-files note shows with the button turned off too', /\{hint && rest && placed && !dragging \?/.test(fb) && /const placed = showButton \? ready : !!rest;/.test(fb) && /const startDrag = useCallback\(/.test(fb) && /const dropped = useCallback\(/.test(fb) && !/hint && showButton/.test(fb));
 check('screen readers can open and move it', /name: 'activate'/.test(fb) && /name: 'moveSide'/.test(fb) && /accessibilityRole="button"/.test(fb));
 check('the screen reader hint only says how to open the list; moves are actions (side, up, down) that announce the result', !/drag|long-press/i.test(read('constants/copy.ts').match(/buttonHint: '[^']*'/)[0]) && /name: 'moveUp'/.test(fb) && /name: 'moveDown'/.test(fb) && /buttonMovedVertical\(/.test(fb) && /announceForAccessibility\(foundTray\.buttonMoved\(/.test(fb));
-check('the button keeps the 44 dp Button and no hex or shadow', /<Button label=\{label\} icon="file" variant="secondary" \/>/.test(fb) && !HEX.test(fb) && !/shadow|elevation/.test(fb));
+check('a keyboard reaches the button once, with a focus ring, and Enter opens the list', /focusable\s+onClick=\{onOpen\}/.test(fb) && /useFocusRing\(\{ borderRadius: radius\.md \}\)/.test(fb) && /onFocus=\{ring\.onFocus\}/.test(fb) && /onBlur=\{ring\.onBlur\}/.test(fb) && /styles\.holder, ring\.focusStyle/.test(fb) && /focusable=\{focusable\}/.test(read('components/ui/Button.tsx')));
+// On Android an accessible view takes keyboard focus whatever `focusable` says, so both must be off on the inner picture.
+check('the Button drawn inside is no keyboard stop of its own', /accessible=\{focusable\}/.test(read('components/ui/Button.tsx')));
+check('a screen reader gets one element: the holder has the name, the Button inside is hidden', /<View\s+collapsable=\{false\}\s+pointerEvents="box-only"\s+accessible\s/.test(fb) && /<View importantForAccessibility="no-hide-descendants" accessibilityElementsHidden>\s*<Button label=\{label\}/.test(fb));
+check('the button keeps the 44 dp Button and no hex or shadow', /<Button label=\{label\} icon="file" variant="secondary" focusable=\{false\} \/>/.test(fb) && !HEX.test(fb) && !/shadow|elevation/.test(fb));
 check('the setting row exists in Found files', /prefs\.showFilesButton/.test(read('app/settings/browser-more.tsx')));
 const menuStart = scr.indexOf('<IconActionRow');
 const menuRow = scr.slice(menuStart, scr.indexOf('/>', scr.indexOf(']}', menuStart)));
@@ -63,7 +79,7 @@ const sh = read('components/ui/Sheet.tsx');
 check('FloatingSheet takes the same props as Sheet', ['visible', 'onClose', 'title', 'subtitle', 'children', 'testID', 'returnFocusRef'].every((p) => new RegExp(`\\b${p}\\??:`).test(fl.split('export function FloatingSheet')[0])));
 check('FloatingSheet wraps Sheet with variant="floating" and no raw Modal', /<Sheet\b[\s\S]*?variant="floating"/.test(fl) && !/<Modal\b/.test(fl));
 check('Sheet floating variant is inset 16 px with radius.xl corners and sits above the bottom inset', /paddingHorizontal: spacing\.lg/.test(sh) && /borderRadius: radius\.xl/.test(sh) && /const bottomMargin = isFloating \? \(kb > 0 \? spacing\.lg : Math\.max\(insets\.bottom, spacing\.lg\)\) : 0/.test(sh) && /marginBottom: bottomMargin/.test(sh));
-check('Sheet closes from the scrim and from Back', /onPress=\{onClose\}/.test(sh) && /accessibilityLabel="Close"/.test(sh) && /onRequestClose=\{onClose\}/.test(sh));
+check('Sheet closes from the scrim and from Back', /onPress=\{onClose\}/.test(sh) && /accessibilityLabel="Close"/.test(sh) && /onRequestClose=\{\(\) => \{\s*if \(!onBack\?\.\(\)\) onClose\(\);\s*\}\}/.test(sh));
 check('Sheet follows its content height and moves TalkBack focus', /setAccessibilityFocus/.test(sh) && /accessibilityViewIsModal/.test(sh));
 check('Sheet honours reduce motion', /m\.disabled/.test(sh));
 {
@@ -74,7 +90,7 @@ check('Sheet honours reduce motion', /m\.disabled/.test(sh));
 check('a canceled gesture never dismisses', /if \(!e\.canceled && shouldDismissSheet\(/.test(sh));
 check('Sheet hands TalkBack focus back to its opener once it is gone', /recentlyPressed\(\)/.test(sh) && /overlayOpened\(\)/.test(sh) && /returnFocusTo\(focusTarget\(returnRef\.current, openerRef\.current\), overlayRef\.current\)/.test(sh) && /scheduleOnRN\(unmount\)/.test(sh));
 // A card that opens by itself must not send focus to whatever was pressed last.
-for (const [f, re] of [['components/browser/PopupCard.tsx', /<FloatingSheet[^>]*returnFocusRef=\{null\}/], ['components/StarPrompt.tsx', /<FloatingSheet[^>]*returnFocusRef=\{null\}/], ['components/HighlightSheet.tsx', /returnFocusRef=\{null\}/]]) {
+for (const [f, re] of [['components/browser/PopupCard.tsx', /<FloatingSheet[^>]*returnFocusRef=\{null\}/], ['components/HighlightSheet.tsx', /returnFocusRef=\{null\}/]]) {
   check(`${f} opens by itself and gives no focus back`, re.test(read(f)));
 }
 check('FoundDownload cards give no focus back', (read('components/browser/FoundDownload.tsx').match(/<FloatingSheet[^>]*returnFocusRef=\{null\}/g) || []).length === 2);
@@ -89,7 +105,7 @@ check('FoundDownload cards give no focus back', (read('components/browser/FoundD
   check('the tab menu and the group picker hand focus back to the tab row as it is now, found by tab id', /rowRefs\.current\.set\(item\.id, node\)/.test(sw) && (sw.match(/returnFocusRef=\{tabRowRef\}/g) || []).length === 2 && /returnFocusRef=\{returnFocusRef\}/.test(tm) && /returnFocusRef=\{returnFocusRef\}/.test(read('components/browser/GroupPicker.tsx')));
 }
 check('FloatingSheet has no hex colour and no shadow', !HEX.test(fl) && !/shadow|elevation/.test(fl));
-check('the quiet note row uses a PixelIcon and has no tinted fill', /<PixelIcon name="about"/.test(fl) && !/alpha\(/.test(fl));
+check('the quiet note row uses a PixelIcon and has no tinted fill', /<PixelIcon name=\{warn \? 'warning' : 'about'\}/.test(fl) && !/alpha\(/.test(fl));
 check('FloatingSheet keeps NoteRow and afterSheetCloses exports', /export function NoteRow\b/.test(fl) && /export function afterSheetCloses\b/.test(fl));
 check('Sheet itself is untouched in kind: still exports Sheet', /export function Sheet\b/.test(sh));
 
@@ -126,6 +142,8 @@ for (const f of ['FoundDownload', 'StreamSheet']) {
   check('on by default, bottom right', d.showFilesButton === true && d.filesButtonSpot.side === 'right' && d.filesButtonSpot.y === 1);
   check('a missing or bad value reads as on, bottom right', prefs.normalizeBrowserPrefs({ filesButtonSpot: { side: 'up', y: 'x' } }).showFilesButton === true && JSON.stringify(prefs.normalizeBrowserPrefs({ filesButtonSpot: { side: 'up', y: 'x' } }).filesButtonSpot) === '{"side":"right","y":1}');
   check('off and a left spot survive a parse', prefs.normalizeBrowserPrefs({ showFilesButton: false, filesButtonSpot: { side: 'left', y: 0.25 } }).showFilesButton === false && prefs.normalizeBrowserPrefs({ filesButtonSpot: { side: 'left', y: 0.25 } }).filesButtonSpot.y === 0.25);
+  check('Say when files are found: on by default, a missing or bad value reads as on, off survives a parse', d.sayFilesFound === true && prefs.normalizeBrowserPrefs({}).sayFilesFound === true && prefs.normalizeBrowserPrefs({ sayFilesFound: 'x' }).sayFilesFound === true && prefs.normalizeBrowserPrefs({ sayFilesFound: false }).sayFilesFound === false);
+  check('Say when files are found has a row in Found files', /value=\{prefs\.sayFilesFound\}/.test(read('app/settings/browser-more.tsx')) && /setPrefs\(\{ sayFilesFound \}\)/.test(read('app/settings/browser-more.tsx')));
   check('a height outside 0..1 is clamped', s.normalizeFilesButtonSpot({ side: 'left', y: 7 }).y === 1 && s.normalizeFilesButtonSpot({ y: -2 }).y === 0);
   const br = s.spotToPoint({ side: 'right', y: 1 }, area, size, 12);
   check('bottom right sits 12 px in from both edges', br.x === 400 - 120 - 12 && br.y === 600 - 44 - 12);
@@ -141,6 +159,15 @@ for (const f of ['FoundDownload', 'StreamSheet']) {
   const tight = s.spotToPoint({ side: 'right', y: 1 }, flat, size, 12);
   const tc = s.clampPoint(500, 500, flat, size, 12);
   check('a page area too short for the margins still keeps the button inside', tight.y >= 0 && tight.y + 44 <= 60 && tc.y + 44 <= 60 && tc.x + 120 <= 400);
+  // Moving it needs no drag: Settings has the same places as chips.
+  const places = s.FILES_BUTTON_PLACES;
+  check('six places, each the spot it names', places.length === 6 && JSON.stringify(s.spotForPlace('top-left', false)) === '{"side":"left","y":0}' && JSON.stringify(s.spotForPlace('middle-right', false)) === '{"side":"right","y":0.5}');
+  check('the default is the bottom right chip', s.placeOfSpot(s.DEFAULT_FILES_BUTTON_SPOT, false) === 'bottom-right');
+  check('every place reads back as itself, in both directions of text', places.every((p) => [false, true].every((rtl) => s.placeOfSpot(s.spotForPlace(p, rtl), rtl) === p)));
+  check('in a right-to-left language a chip names the side seen on screen', s.spotForPlace('top-left', true).side === 'right');
+  check('a height it was dragged to matches no chip', s.placeOfSpot({ side: 'left', y: 0.37 }, false) === null);
+  const more = read('app/settings/browser-more.tsx');
+  check('Settings always offers the places: with the button off they still move the downloading chip, and settings search finds them', /<ChipGroup\s+label=\{c\.filesButtonPlace\}/.test(more) && !/prefs\.showFilesButton (\?|&&)/.test(more) && /caption=\{c\.filesButtonPlaceCaption\}/.test(more) && /value=\{placeOfSpot\(prefs\.filesButtonSpot, I18nManager\.isRTL\)\}/.test(more) && /spotForPlace\(place, I18nManager\.isRTL\)/.test(more));
   check('the other side of left is right', s.otherSide('left') === 'right' && s.otherSide('right') === 'left');
   if (failed) { console.error(`\n${failed} failed`); process.exit(1); }
   console.log('\nall ok');

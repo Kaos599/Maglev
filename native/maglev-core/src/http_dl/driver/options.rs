@@ -53,9 +53,17 @@ pub struct ExpectedHash {
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default)]
 pub struct DownloadOptions {
+    pub duplicate_action: Option<String>,
+    pub duplicate_plan: Option<String>,
+    pub duplicate_tree: Option<String>,
+    pub duplicate_ticket: Option<String>,
+    pub duplicate_mime: Option<String>,
+    pub duplicate_staged: bool,
     pub name: Option<String>,
     pub folder: Option<String>,
     pub paused: bool,
+    /// The add was Add to queue (always with `paused`). Kept as `queued` on the record until the download is started.
+    pub queued: bool,
     pub segments: Option<u32>,
     pub headers: Option<HeaderOptions>,
     pub expected_hash: Option<ExpectedHash>,
@@ -90,6 +98,8 @@ pub struct DownloadOptions {
     /// The debrid job that started this download, and the file it is for.
     pub debrid_job_id: Option<String>,
     pub file_key: Option<String>,
+    /// Relative torrent directory for staged copies and Open folder.
+    pub debrid_subfolder: Option<String>,
     /// `"mp3"`: decode the downloaded sound and encode it as MP3 into `<name>` (a post-step like `extract_audio`, which it
     /// implies). `"opus"`: rewrap the downloaded Opus sound into an Ogg Opus file, without re-encoding (the same kind of
     /// post-step). `"m4a"`: keep the site's AAC sound and write the title, artist, album, track number and cover into

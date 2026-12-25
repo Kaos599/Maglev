@@ -597,6 +597,25 @@ async function main() {
       check(`readers: ${name} ends the request`, signal?.aborted === true);
     }
     check('readers: one request each', calls.length === 3);
+
+    // The list and catalog fetches hand over text: past the limit it is empty, which no signature or catalog check accepts.
+    const { cappedTextFetch } = await import('../utils/guardedFetch.ts');
+    taken = 0;
+    const big = await cappedTextFetch('https://example.test/list', { signal: open() }, 512 * 1024);
+    const text = await big.text();
+    check('readers: a list stops at 512 KB, reads as empty and ends the request', text === '' && taken <= 3 * MB && signal?.aborted === true, `${text.length} characters, ${taken / MB} MB`);
+    installFetch({ 'example.test': () => new Response('{"serial":1,"name":"é"}', { status: 200, headers: { 'x-a': 'b' } }) });
+    const small = await cappedTextFetch('https://example.test/list', {}, 512 * 1024);
+    check('readers: a small list is read whole', small.ok && small.status === 200 && small.headers.get('x-a') === 'b' && (await small.text()) === '{"serial":1,"name":"é"}');
+    // The app's fetch hands every body over as a stream. One that doesn't could only be measured once it is all in memory.
+    let whole = false;
+    let ended = false;
+    const unstreamed = { headers: new Headers(), arrayBuffer: async () => ((whole = true), new ArrayBuffer(8)) };
+    const { readCapped } = await import('../utils/guardedFetch.ts');
+    check('readers: a body that cannot be streamed is refused unread', (await readCapped(unstreamed, 512, () => { ended = true; })) === null && !whole && ended);
+    check('readers: an answer with no body is empty, not refused', (await readCapped(new Response(null, { status: 204 }), 512))?.length === 0);
+    const wired = (p) => require('fs').readFileSync(require('path').join(__dirname, '..', p), 'utf8');
+    check('readers: the lists and the filter catalog use it', /cappedTextFetch\(url,[^\n]*SOURCES_MAX_BYTES\)/.test(wired('utils/lists/index.ts')) && /cappedTextFetch\(url,[^\n]*FEED_MAX_BYTES\)/.test(wired('utils/filters/index.ts')));
   }
 
   console.log(`\n${passed} passed, ${failed} failed`);

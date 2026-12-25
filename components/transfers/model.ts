@@ -3,7 +3,7 @@ import type { SortKey, TransferSort } from '../../utils/prefs/transfers';
 import { formatBytes, formatCompactAmount, formatSpeed } from '../../constants/format.ts';
 import { resolvingLine } from '../detail/fileHealthMachine.ts';
 import { displayHold, reasonFor, wifiOverrideAllowed, type BlockContext } from '../../utils/blocks/reasons.ts';
-import { COPY_FAILED_LEAD, downloadProgress } from '../../utils/downloadCopy.ts';
+import { CARD_FULL_LEAD, COPY_FAILED_LEAD, COPY_TOO_BIG_LEAD, downloadProgress } from '../../utils/downloadCopy.ts';
 import { doneLead } from '../../utils/stats/format.ts';
 import { existingFilesCopy, filesMissingCopy, queueCopy, sortByTypeCopy } from '../../constants/copy.ts';
 import { QUIET_MS } from './flowClock.ts';
@@ -75,6 +75,10 @@ export function matchesFilter(t: TorrentTelemetry, f: TransferFilter): boolean {
   // stays COMPLETED). It waits under Paused for the fix, and Clear finished never touches it.
   if (hasMissingFiles(t) && (t.state === 'SEEDING' || t.state === 'COMPLETED' || t.state === 'PAUSED')) {
     return f === 'all' || f === 'paused';
+  }
+  // Clear finished uses this same Done filter. Staged files need their record until publication.
+  if (t.copyFailed || t.copyPending) {
+    return f === 'all' || (f === 'seeding' && t.state === 'SEEDING') || f === (t.copyFailed ? 'errors' : 'downloading');
   }
   switch (f) {
     case 'all':
@@ -228,7 +232,7 @@ type StatusRow = Pick<
   TorrentTelemetry,
   | 'state' | 'pausedBy' | 'error' | 'downloadSpeedBytes' | 'uploadSpeedBytes' | 'downloadedBytes' | 'totalSizeBytes'
   | 'includedBytes' | 'progressPercent' | 'etaSeconds' | 'moveProgress' | 'resolvingSecs' | 'peersTotal'
-> & Partial<Pick<TorrentTelemetry, 'activeSecs' | 'finishedAt' | 'finished' | 'health' | 'sortFallback' | 'copyFailed' | 'peersConnected' | 'readyFiles' | 'allSkipped' | 'missingFiles' | 'notStarted'>> & { lastKnown?: boolean };
+> & Partial<Pick<TorrentTelemetry, 'activeSecs' | 'finishedAt' | 'finished' | 'health' | 'sortFallback' | 'copyPending' | 'copyFailed' | 'copyFailedReason' | 'peersConnected' | 'readyFiles' | 'allSkipped' | 'missingFiles' | 'notStarted'>> & { lastKnown?: boolean };
 
 /** What the torrent is working toward: the files the user kept, or everything when none were deselected. */
 function targetBytes(t: Pick<TorrentTelemetry, 'includedBytes' | 'totalSizeBytes'>): number {
@@ -370,8 +374,11 @@ export function torrentStatus(t: StatusRow, etaLabel: string, ctx: BlockContext 
   }
   // A finished torrent whose move into the chosen folder failed is not saved, whatever state it sits in (seeding, done or paused).
   if (t.copyFailed && (t.state === 'SEEDING' || t.state === 'COMPLETED' || t.state === 'PAUSED') && isFinished(t)) {
-    return line(COPY_FAILED_LEAD, 'danger', null, total, 'size');
+    // The card's own reason when there is one: too big for its format (never tried again), or full.
+    const lead = t.copyFailedReason === 'too_big' ? COPY_TOO_BIG_LEAD : t.copyFailedReason === 'card_full' ? CARD_FULL_LEAD : COPY_FAILED_LEAD;
+    return line(lead, 'danger', null, total, 'size');
   }
+  if (t.copyPending) return line('Finishing', 'muted', null, total, 'size');
   switch (t.state) {
     case 'DOWNLOADING': {
       // Torrents never carry `offline`: the engine's block list is how a stalled torrent says why.
@@ -639,6 +646,18 @@ export interface DebridRow {
   children: readonly DownloadSnapshot[];
 }
 
+/** Native resolves the torrent root using the child's persisted path and SAF copy receipt. */
+export function debridFolderChild(children: readonly DownloadSnapshot[]): DownloadSnapshot | undefined {
+  const saved = children.filter((d) => d.state === 'finished' && !d.fileMissing && !d.copyPending && !d.copyFailed);
+  return saved.find((d) => d.debridSubfolder) ?? saved[0];
+}
+
+/** Only a retained job can extend its selection. Keep the service's exact paths as keys. */
+export function remainingDebridFiles(job: DebridJob): (DebridJob['files'][number] & { index: number })[] {
+  if (!job.canAddFiles || (job.phase !== 'done' && job.phase !== 'downloading')) return [];
+  return job.files.flatMap((f, index) => !f.chosen && !f.downloadId ? [{ ...f, index }] : []);
+}
+
 /** Jobs that have a row. A cancelled one has none (its finished files are ordinary downloads again). */
 export function visibleDebridJobs(jobs: readonly DebridJob[]): DebridJob[] {
   return jobs.filter((j) => j.phase !== 'cancelled');
@@ -704,6 +723,13 @@ function debridValue(r: DebridRow, key: SortKey): number {
   }
 }
 
+// The service can finish or remove its remote copy while a local file is still being saved.
+function groupCopy(r: DebridRow): 'errors' | 'downloading' | null {
+  if (r.job.phase !== 'done' && r.job.phase !== 'removing') return null;
+  if (r.children.some(d => d.copyFailed)) return 'errors';
+  return r.children.some(d => d.copyPending) ? 'downloading' : null;
+}
+
 /** True when the job has chosen files and every one of their link downloads is finished. */
 function filesAllIn(r: DebridRow): boolean {
   return r.children.length > 0 && r.children.every((d) => d.state === 'finished');
@@ -720,6 +746,8 @@ function allPaused(r: DebridRow): boolean {
  * Paused; a stop with no way on but a retry or a change is an Error. A debrid row never seeds.
  */
 export function debridFilterOf(r: DebridRow): Exclude<TransferFilter, 'all' | 'seeding'> {
+  const copy = groupCopy(r);
+  if (copy) return copy;
   switch (r.job.phase) {
     case 'done':
       return 'done';
@@ -762,6 +790,8 @@ export interface DebridBar {
 
 /** The bar of a row. A question or a stop has no progress to show, so its track stays empty. */
 export function debridBar(r: DebridRow): DebridBar {
+  const copy = groupCopy(r);
+  if (copy) return { progress: 0, indeterminate: copy === 'downloading', tone: copy === 'errors' ? 'error' : 'download' };
   const { phase } = r.job;
   switch (phase) {
     case 'checking':
@@ -812,6 +842,11 @@ export function debridStatus(
     if (value) return { text: [left, value, via].join(' · '), lead, pct: pct == null ? undefined : `${pct}%`, value, amount: via, slot, tone, cloud: true };
     return { text: `${left} · ${via}`, lead, pct: pct == null ? undefined : `${pct}%`, value: via, slot: 'size', tone, cloud: true };
   };
+  if (job.waitingForAnswer && job.phase === 'removing') return mk(debridRowCopy.waitingForAnswer(svc), 'muted');
+  if (job.phase === 'adding' && job.addCheckAtMs != null) return mk(debridRowCopy.addCheck(svc, job.addCheckAtMs, opts.nowMs ?? Date.now()), 'muted');
+  const copy = groupCopy(r);
+  if (copy === 'errors') return mk(COPY_FAILED_LEAD, 'danger');
+  if (copy === 'downloading') return mk('Finishing', 'muted');
   const note = job.phase === 'done' || job.phase === 'cancelled' ? null : retrying(job) ? debridRowCopy.notAnswering(svc, job.retryAtMs, opts.nowMs ?? Date.now()) : null;
   if (note) return mk(note, 'muted');
   switch (job.phase) {
@@ -820,9 +855,10 @@ export function debridStatus(
     case 'adding':
       return mk(debridRowCopy.adding(svc), 'muted');
     case 'ask':
-      return mk(debridRowCopy.ask(svc), 'muted');
+      return mk(debridRowCopy.ask(svc, job.onService), 'muted');
     case 'limit':
-      return mk(debridRowCopy.limit(svc), 'danger');
+      // A used allowance stops the job too, and the account isn't full then.
+      return mk(job.error?.code === 'DEBRID_QUOTA' ? debridErrorCopy(job.error.code, svc).title : debridRowCopy.limit(svc), 'danger');
     case 'cloud':
       if (job.error?.code === 'DEBRID_CHOOSE_ON_SERVICE') return mk(debridRowCopy.chooseOnService(svc), 'muted');
       if (job.noPeers) return mk(debridRowCopy.noPeers(svc), 'muted');
@@ -883,8 +919,8 @@ const ACTION_ICON: Record<DebridRowActionKind, DebridRowAction['icon']> = {
   share: 'share',
 };
 
-function actionsOf(kinds: readonly DebridRowActionKind[], svc: DebridJob['service']): DebridRowAction[] {
-  return kinds.map((kind) => ({ kind, label: debridActionLabel(kind, svc), icon: ACTION_ICON[kind] }));
+function actionsOf(kinds: readonly DebridRowActionKind[], svc: DebridJob['service'], onService = false): DebridRowAction[] {
+  return kinds.map((kind) => ({ kind, label: debridActionLabel(kind, svc, onService), icon: ACTION_ICON[kind] }));
 }
 
 /** The kinds a row's own button may be: working, needs a choice, or done. A stopped row has none; its actions are on its page and in its menu. */
@@ -901,6 +937,14 @@ export function debridRowButton(r: DebridRow): DebridRowAction | null {
  * is always there except while the job has nothing to remove yet.
  */
 export function debridActions(r: DebridRow): DebridRowAction[] {
+  const actions = phaseActions(r);
+  // The direct handoff starts the entire torrent, including any already saved files.
+  return r.job.retainedSelection || r.children.length > 0 || r.job.files.some(f => f.downloadId)
+    ? actions.filter(a => a.kind !== 'maglev')
+    : actions;
+}
+
+function phaseActions(r: DebridRow): DebridRowAction[] {
   const { job } = r;
   const svc = job.service;
   switch (job.phase) {
@@ -909,7 +953,7 @@ export function debridActions(r: DebridRow): DebridRowAction[] {
     case 'ready':
       return actionsOf(['remove'], svc);
     case 'ask':
-      return actionsOf(['fetch', 'maglev', 'remove'], svc);
+      return actionsOf(['fetch', 'maglev', 'remove'], svc, job.onService);
     case 'limit':
       return actionsOf(['retry', 'maglev', 'remove'], svc);
     case 'cloud':

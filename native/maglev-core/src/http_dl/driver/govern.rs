@@ -1,6 +1,34 @@
 //! Governance passes: Wi-Fi only, VPN, offline and storage tags pause and release downloads.
 
+use super::dispatch::block_event;
 use super::*;
+
+/// The steps of one pass, which moves many downloads. Each save writes and flushes the whole list, so the pass saves once
+/// when it is done. Killed before that, Maglev finds the list from before the pass, and the next start applies the rules
+/// to it again under its startup hold. Each step still writes its own sidecar, so no bytes are lost.
+struct Pass<'a> {
+    list: &'a Arc<Downloads>,
+    unsaved: bool,
+}
+
+impl<'a> Pass<'a> {
+    fn new(list: &'a Arc<Downloads>) -> Self {
+        Pass { list, unsaved: false }
+    }
+
+    /// `Downloads::dispatch_if`, saved by `finish`.
+    fn step(&mut self, id: &str, tag: Option<&str>, prepare: impl FnOnce(&mut DlRecord) -> Option<Event>) -> Option<State> {
+        let (state, _, changed) = self.list.step_unsaved(id, tag, None, |_| true, |rec, _| prepare(rec))?;
+        self.unsaved |= changed;
+        Some(state)
+    }
+
+    fn finish(self) {
+        if self.unsaved {
+            self.list.save();
+        }
+    }
+}
 
 impl Downloads {
     // ---- governance ---------------------------------------------------------------------------------------------------
@@ -8,6 +36,28 @@ impl Downloads {
     pub fn set_blocked(self: &Arc<Self>, blocked: &[String]) {
         *self.blocked.lock() = download_tags(blocked);
         self.govern();
+    }
+
+    /// Applies holds without releasing paused downloads or pumping the queue.
+    pub(crate) fn enforce_blocks(self: &Arc<Self>, blocked: &[String]) {
+        let tags = download_tags(blocked);
+        let has_holds = !tags.is_empty();
+        *self.blocked.lock() = tags;
+        if has_holds {
+            let ids: Vec<_> = self.inner.lock().records.keys().cloned().collect();
+            let mut pass = Pass::new(self);
+            for id in ids {
+                self.apply_governance_hold(&mut pass, &id);
+            }
+            pass.finish();
+        }
+    }
+
+    fn apply_governance_hold(&self, pass: &mut Pass, id: &str) {
+        let Some(state) = self.state_of(id) else { return };
+        if let Some((ev, tag)) = gov_event(state, &self.blocked_for(id)) {
+            pass.step(id, Some(tag.as_str()), |rec| Some(block_event(rec, ev, Event::UserPause)));
+        }
     }
 
     /// Starts queued downloads when a slot is free.
@@ -18,6 +68,7 @@ impl Downloads {
     /// One governance pass: block or clear by the engine's reasons, restart dead tasks, fill free slots.
     pub fn govern(self: &Arc<Self>) {
         let blocked = self.blocked.lock().clone();
+        let mut pass = Pass::new(self);
 
         // Snapshot the facts, then act without holding the lock.
         struct Fact {
@@ -27,12 +78,18 @@ impl Downloads {
             dead: bool,
             added_at: i64,
             folder: String,
+            delivery_tree: Option<String>,
             size: Option<u64>,
             held: u64,
             allowed: bool,
         }
         let facts: Vec<Fact> = {
             let inner = self.inner.lock();
+            // A file that ends during a shutdown still gets here. The shutdown has stopped the others by then, which
+            // looks like a crash below and would be saved as an error.
+            if inner.closing {
+                return;
+            }
             inner
                 .records
                 .values()
@@ -48,6 +105,7 @@ impl Downloads {
                             .unwrap_or(true),
                     added_at: r.added_at,
                     folder: r.folder.clone(),
+                    delivery_tree: r.delivery_tree.clone(),
                     size: r.size,
                     held: r.held,
                     allowed: r.allowed_anyway,
@@ -62,7 +120,7 @@ impl Downloads {
                 State::Downloading => {
                     if f.dead {
                         // The task ended without a state change (a panic). Do not leave the download spinning.
-                        self.dispatch(&f.id, Event::Transient { attempts: MAX_ATTEMPTS });
+                        pass.step(&f.id, None, |_| Some(Event::Transient { attempts: MAX_ATTEMPTS }));
                     }
                 }
                 State::Paused(r) if r != PauseReason::User && r != PauseReason::Storage => {
@@ -91,8 +149,8 @@ impl Downloads {
         //
         // A rule other than storage lifting (Wi-Fi is back, the schedule opens) lets a download write again with no tap,
         // so it is admitted the same way, under the same lock, before it is let go: without the room it goes to
-        // Paused(Storage) and comes back by the clear below, like a resume that found no room. The engine's startup
-        // hold is left out: its lift puts back what was running before the engine started, not a new writer.
+        // Paused(Storage) and comes back by the clear below, like a resume that found no room. Startup also
+        // rechecks staged destinations.
         let tagged = blocked.iter().any(|t| reason_for_tag(t) == PauseReason::Storage);
         let storage_held: Vec<&Fact> =
             facts.iter().filter(|f| f.state == State::Paused(PauseReason::Storage)).collect();
@@ -110,24 +168,30 @@ impl Downloads {
             };
             let mut writers = rows(self);
             // The startup hold's lifts first, then oldest first, as the queue starts them. Those put back what was
-            // running before the engine started, with no check, so each lift checked below must count them: let go
+            // running before the engine started. Each lift checked below must count them. If let go
             // after a newer checked lift, one would start next to it with no room counted for it.
             let startup_last = |f: &Fact| f.tag.as_deref() != Some(crate::engine::STARTUP_HOLD);
             lifted.sort_by(|a, b| (startup_last(a.0), a.0.added_at, &a.0.id).cmp(&(startup_last(b.0), b.0.added_at, &b.0.id)));
             for (f, r) in lifted {
                 let folder = Path::new(&f.folder);
-                // Checked only when the lift lets it write: not the startup hold, and no other rule still holding it
-                // (cleared here, the second pass below pauses it again for that rule, and it writes nothing).
-                let checked = f.tag.as_deref() != Some(crate::engine::STARTUP_HOLD) && self.gov_allows_for(&f.id);
-                let others = need_on_volume(&writers, folder);
-                if checked && !resume_fits_space(f.size, f.held, others, self.admission_space(folder), tagged) {
-                    self.dispatch_if(&f.id, Some(crate::scheduler::TAG_STORAGE_FULL), None, |rec, _| {
+                // An independent destination may have filled while the app was stopped.
+                // Startup writers already appear in writers, so exclude this row from its own debt.
+                let startup = f.tag.as_deref() == Some(crate::engine::STARTUP_HOLD);
+                let target = self.download_target(f.delivery_tree.as_deref());
+                let checked = (!startup || target.is_some() || Self::picked_root(folder).is_some()
+                    || self.target_bytes(folder).is_some()) && self.gov_allows_for(&f.id);
+                let others = if startup && checked {
+                    self.others_need(folder, Some(&f.id), target.as_ref())
+                } else {
+                    self.bound_debt(folder, writers.iter(), target.as_ref())
+                };
+                if checked && self.resume_bound(folder, f.size, f.held, others, tagged, target.as_ref()).held {
+                    pass.step(&f.id, Some(crate::scheduler::TAG_STORAGE_FULL), |rec| {
                         (rec.state == State::Paused(r)).then_some(Event::UserResumeBlocked(PauseReason::Storage))
                     });
                     continue;
                 }
-                let (next, _) = self.dispatch(&f.id, Event::GovClear(r));
-                if next == State::Queued {
+                if pass.step(&f.id, None, |_| Some(Event::GovClear(r))) == Some(State::Queued) {
                     writers = rows(self);
                 }
             }
@@ -139,12 +203,18 @@ impl Downloads {
                     continue;
                 }
                 let folder = Path::new(&f.folder);
-                let others = need_on_volume(&writers, folder);
+                let target = self.download_target(f.delivery_tree.as_deref());
+                let others = self.bound_debt(folder, writers.iter(), target.as_ref());
                 if self.state_of(&f.id) == Some(State::Paused(PauseReason::Storage))
-                    && resume_fits_space(f.size, f.held, others, self.admission_space(folder), false)
+                    && !self.resume_bound(folder, f.size, f.held, others, false, target.as_ref()).held
                 {
-                    self.dispatch(&f.id, Event::GovClear(PauseReason::Storage));
+                    pass.step(&f.id, None, |_| Some(Event::GovClear(PauseReason::Storage)));
                     writers = rows(self);
+                } else {
+                    // Still held, perhaps for the other reason by now: the card is back but full, or it was taken out.
+                    self.update(&f.id, |r, _| {
+                        if r.state == State::Paused(PauseReason::Storage) { r.paused_tag = Some(self.storage_tag(r, None)); }
+                    });
                 }
             }
         }
@@ -153,12 +223,8 @@ impl Downloads {
         // still blocks is paused for the top tag. This catches a download that a cleared reason just put back in
         // the queue while another reason still applies, and one that `resume` just woke up.
         if !blocked.is_empty() {
-            let ids: Vec<String> = facts.iter().map(|f| f.id.clone()).collect();
-            for id in ids {
-                let Some(state) = self.state_of(&id) else { continue };
-                if let Some((ev, tag)) = gov_event(state, &self.blocked_for(&id)) {
-                    self.dispatch_blocked(&id, ev, Event::UserPause, Some(tag.as_str()));
-                }
+            for f in &facts {
+                self.apply_governance_hold(&mut pass, &f.id);
             }
         }
 
@@ -173,15 +239,24 @@ impl Downloads {
             queued.sort();
             queued.dedup();
             for (_, id) in queued {
-                // Check the slot and take it under one lock, so a probe finishing now can't pass the cap too.
+                // The destination can fill while a download waits for a slot.
+                let _admission = self.admission();
                 let _start = self.start_lock.lock();
                 if !self.has_free_slot(&self.inner.lock()) {
                     break;
                 }
-                if self.state_of(&id) == Some(State::Queued) {
-                    self.dispatch(&id, Event::SlotFree { gov_allows: true });
+                if self.state_of(&id) != Some(State::Queued) || !self.gov_allows_for(&id) {
+                    continue;
                 }
+                let event = if self.copy_start_blocked(&id) {
+                    Event::GovBlock(PauseReason::Storage)
+                } else {
+                    Event::SlotFree { gov_allows: true }
+                };
+                pass.step(&id, None, |r| (r.state == State::Queued && !r.start_paused).then_some(event));
             }
         }
+        // Last, with the admission lock let go: a flush can take long, and a resume must not wait behind it.
+        pass.finish();
     }
 }

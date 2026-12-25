@@ -1,5 +1,6 @@
 // Pure helpers for playlists (YouTube, and music sites' albums and lists): spotting a playlist link, reading the playlist JSON, picking entries.
 // Plain Node can import this file directly (relative `.ts` imports only). The queue itself runs in Kotlin.
+import { CARD_TOO_BIG_TEXT } from './downloadCopy.ts';
 import { cleanTitle, isMusicLink, isSongListUrl, VIDEO_SITE_MESSAGES, type VideoSiteErrorCode } from './videoSites.ts';
 import type { VideoQueue } from 'maglev-engine';
 
@@ -85,6 +86,8 @@ export interface VideoPlaylistInfo {
   next: number | null;
   /** The playlist's own count when yt-dlp knows it, else null. */
   total: number | null;
+  /** Entries of this page left out because the site gave no address for them. */
+  noLink: number;
   entries: VideoPlaylistEntry[];
 }
 
@@ -141,6 +144,7 @@ export function buildVideoPlaylistInfo(raw: unknown): VideoPlaylistInfo {
   const truncated = r.truncated === true;
   const next = typeof r.next === 'number' && Number.isInteger(r.next) && r.next > 0 ? r.next : null;
   const total = typeof r.playlist_count === 'number' && Number.isFinite(r.playlist_count) && r.playlist_count > 0 ? Math.round(r.playlist_count) : null;
+  const noLink = typeof r.no_link === 'number' && Number.isInteger(r.no_link) && r.no_link > 0 ? r.no_link : 0;
   const rawEntries = Array.isArray(r.entries) ? r.entries : [];
   const seenUrls = new Set<string>();
   const entries: VideoPlaylistEntry[] = [];
@@ -165,7 +169,7 @@ export function buildVideoPlaylistInfo(raw: unknown): VideoPlaylistInfo {
       unavailable: false,
     });
   }
-  return { id, title, url, truncated, next, total, entries };
+  return { id, title, url, truncated, next, total, noLink, entries };
 }
 
 /** Plain duration (`3:45` or `1:02:03`), or an empty string when unknown. */
@@ -229,6 +233,7 @@ export function entryResultLabel(
 ): string {
   if (e.result === 'failed') {
     const code = e.code ?? '';
+    if (code === 'FILE_TOO_LARGE') return CARD_TOO_BIG_TEXT;
     const ownWords = code !== 'SITE_FAILED' && code in VIDEO_SITE_MESSAGES;
     const byKind = e.kind ? failedByKind?.[e.kind] : undefined;
     if (byKind && !ownWords) return byKind;

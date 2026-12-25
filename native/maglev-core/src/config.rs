@@ -228,6 +228,11 @@ impl SortByTypeFolders {
         }
     }
 
+    /// All seven names, in the order of the categories.
+    pub fn names(&self) -> [&str; 7] {
+        [&self.videos, &self.music, &self.documents, &self.archives, &self.apps, &self.images, &self.other]
+    }
+
     /// Cleans all seven names and enforces case-insensitive uniqueness, resetting any invalid,
     /// empty or colliding name to its default so two categories can never share a folder.
     pub fn sanitize(&mut self) {

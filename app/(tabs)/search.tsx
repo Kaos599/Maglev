@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AccessibilityInfo, AppState, Dimensions, ScrollView, StyleSheet, Text, View, findNodeHandle, useWindowDimensions, type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
 import { FlashList } from '@shopify/flash-list';
 import { useIsFocused, useLocalSearchParams, useRouter } from 'expo-router';
-import { useMaglevEngine } from '../../context/EngineContext';
+import { useEngineActions, useEngineFact, useTorrentIds } from '../../context/EngineContext';
 import { useSettings } from '../../context/SettingsContext';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, radius, spacing, touch, type } from '../../constants/theme';
@@ -22,7 +22,7 @@ import { useOpenFeeds } from '../../components/tabs/useOpenFeeds';
 import { SORT_LABEL, SortFilterSheet, type SortKey } from '../../components/search/SortFilterSheet';
 import { FollowSheet } from '../../components/search/FollowSheet';
 import { followRuleFromResult, type FollowTarget } from '../../utils/follow';
-import { NoticeBanner, addErrorNotice, useNotice } from '../../components/search/Notice';
+import { addErrorNotice, addErrorSnackbar, noticeLine } from '../../utils/addErrorNotice';
 import { buildExtraProviders, loadExtraProviders } from '../../components/search/extra';
 import { CATEGORY_LABEL, formatAge, providerMap } from '../../components/search/meta';
 import { riskySources } from '../../utils/search/safety';
@@ -37,7 +37,7 @@ import { UnansweredSheet } from '../../components/search/UnansweredSheet';
 import { passesResultFilter } from '../../components/search/sharing';
 import { hasSizeFilter, type SizeFilter } from '../../components/search/sizeRange';
 import { SizeFilterChip } from '../../components/search/SizeFilterChip';
-import { SEARCH_ADD_SOURCES, SEARCH_TURN_ON_MORE, empty, watchCopy } from '../../constants/copy';
+import { SEARCH_ADD_SOURCES, SEARCH_TURN_ON_MORE, empty, notices, watchCopy } from '../../constants/copy';
 import { countOffSources } from '../../utils/search/offSources';
 import { addWatchToStore } from '../../utils/watch/store';
 import { Reveal } from '../../components/motion';
@@ -75,7 +75,6 @@ export default function SearchScreen() {
   const { fontScale } = useWindowDimensions();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const router = useRouter();
-  const { telemetry, downloads } = useMaglevEngine();
   const { settings } = useSettings();
   const [prefs, updatePrefs] = useSearchPrefs();
 
@@ -127,6 +126,9 @@ export default function SearchScreen() {
     previewIntent.current = hash === null ? null : { hash };
     setPreviewHash(hash);
   }, []);
+  // Closing keeps the last key: a new one would take the sheet away before it can slide out.
+  const previewKey = useRef(previewHash);
+  if (previewHash) previewKey.current = previewHash;
   const preview = previewHash ? update?.results.find((row) => row.infoHash === previewHash) ?? null : null;
   const [recents, setRecents] = useState<string[]>(() => prefs.recents);
   // Adds in flight: each row with its add under way shows a spinner, however many are running.
@@ -158,7 +160,7 @@ export default function SearchScreen() {
   const browserTabShown = !tabs.hidden.includes('browse');
   const [following, setFollowing] = useState<FollowTarget | null>(null);
   const followCache = useRef(new Map<string, FollowTarget | null>());
-  const { notice, show, dismiss } = useNotice();
+  const { showNotice } = useEngineActions();
   const tabFocused = useIsFocused();
   const tabFocusedRef = useRef(tabFocused);
   tabFocusedRef.current = tabFocused;
@@ -192,7 +194,7 @@ export default function SearchScreen() {
   );
 
   // Anything that changes what a search asks for restarts it. Sort and recents do not.
-  const searchKey = JSON.stringify([prefs.enabled, prefs.useFor, prefs.mirrorOverride, prefs.adult, prefs.adultInAll, prefs.waitSeconds, prefs.limit, prefs.hideDead, prefs.torznab]);
+  const searchKey = JSON.stringify([prefs.enabled, prefs.useFor, prefs.mirrorOverride, prefs.adult, prefs.adultInAll, prefs.waitSeconds, prefs.limit, prefs.hideDead, prefs.trustedUploadersOnly, prefs.torznab]);
 
   useEffect(() => {
     reqId.current += 1;
@@ -305,9 +307,7 @@ export default function SearchScreen() {
     if (q.trim().length >= MIN_QUERY) setRecents(addRecentSearch(q));
   }, []);
 
-  // Keyed by the ids, not the array: telemetry ticks every second, and a new Set would re-render every row.
-  const inListKey = useMemo(() => telemetry.torrents.map((t) => t.id.toLowerCase()).join(','), [telemetry.torrents]);
-  const inList = useMemo(() => new Set(inListKey ? inListKey.split(',') : []), [inListKey]);
+  const inList = useTorrentIds();
   // Magnets fetched for Add from a detail page, by info hash.
   const resolvedMagnets = useRef(new Map<string, string>());
   // A row shows as added only once the torrent is in Transfers, never while its Add torrent screen is still open.
@@ -356,8 +356,7 @@ export default function SearchScreen() {
       }
       const restricted = r.trackerPolicy === 'private' || r.trackerPolicy === 'unknown';
       if (r.directUrl && !r.magnet) {
-        const title = restricted ? "The indexer didn't supply a tracker." : "This link isn't secure, so Maglev won't download it";
-        show({ tone: 'danger', title });
+        showNotice({ message: restricted ? notices.search.noTracker : notices.search.insecureLink, error: true });
         return;
       }
       const busyKey = r.infoHash;
@@ -385,14 +384,14 @@ export default function SearchScreen() {
         leftAt.current = Date.now();
         router.push({ pathname: '/add-torrent', params: { source } });
       } catch (e) {
-        show(addErrorNotice(e).notice);
+        showNotice(...addErrorSnackbar(addErrorNotice(e).notice));
       } finally {
         clearTimeout(timer);
         setBusy(busyKey, false);
         opening.current.delete(busyKey);
       }
     },
-    [remember, show, category, setBusy, trimmed, router, currentResult],
+    [remember, showNotice, category, setBusy, trimmed, router, currentResult],
   );
 
   // Tapping Add on a warned row asks first; with the warning off it goes straight to Add torrent.
@@ -429,14 +428,13 @@ export default function SearchScreen() {
   const onFollowed = useCallback(
     (target: FollowTarget, status: 'followed' | 'already') => {
       setFollowing(null);
-      show({
-        tone: 'success',
-        title: status === 'already' ? `Already following ${target.title}` : `Following ${target.title}`,
+      showNotice({
+        message: status === 'already' ? notices.search.alreadyFollowing(target.title) : notices.search.following(target.title),
         actionLabel: 'Open Feeds',
         onAction: openFeeds,
       });
     },
-    [openFeeds, show],
+    [openFeeds, showNotice],
   );
 
   const nameOf = useCallback((id: string) => providers.get(id)?.name ?? id, [providers]);
@@ -511,10 +509,11 @@ export default function SearchScreen() {
     unusableDefault(debridDefault, debridAccounts, debridFailed, DEBRID_SERVICES),
     debridEnabled ? debridLoaded : true,
   );
-  const netOk = useMemo(
-    () => peersFirst && prefetchAllowed({ wifiOnly: settings.network.wifiOnly, torrents: telemetry.torrents, downloads }),
-    [peersFirst, settings.network.wifiOnly, telemetry.torrents, downloads],
+  const wifiOnly = settings.network.wifiOnly;
+  const networkOk = useEngineFact(
+    useCallback((rows) => prefetchAllowed({ wifiOnly, torrents: rows.telemetry.torrents, downloads: rows.downloads }), [wifiOnly]),
   );
+  const netOk = peersFirst && networkOk;
   const top = shown[0];
   const topHash = top?.infoHash;
   const topMagnet = top && !isAdded(top.infoHash) ? searchPrefetchSource(update, top) : null;
@@ -621,9 +620,9 @@ export default function SearchScreen() {
 
   const watchThisSearch = useCallback(() => {
     const r = addWatchToStore({ query: trimmed, category });
-    if (r.ok) show({ tone: 'success', title: watchCopy.watching(r.watch.query), body: watchCopy.watchingBody });
-    else show({ tone: 'info', title: r.error });
-  }, [trimmed, category, show]);
+    if (r.ok) showNotice({ message: noticeLine(watchCopy.watching(r.watch.query), watchCopy.watchingBody) });
+    else showNotice({ message: noticeLine(r.error) });
+  }, [trimmed, category, showNotice]);
 
   const openProviders = useCallback(() => router.push('/settings/search-providers' as never), [router]);
 
@@ -914,11 +913,6 @@ export default function SearchScreen() {
         ))}
       </ScrollView>
       </View>
-      {notice ? (
-        <View style={styles.pad}>
-          <NoticeBanner notice={notice} onDismiss={dismiss} />
-        </View>
-      ) : null}
       <View style={styles.body}>{body}</View>
       {solvingProvider?.cloudflare ? (
         <CloudflareSolverSheet
@@ -958,7 +952,7 @@ export default function SearchScreen() {
         }}
       />
       <ResultPreviewSheet
-        key={previewHash}
+        key={previewKey.current}
         result={
           preview
             ? {

@@ -47,6 +47,11 @@ async function main() {
   const detail = fs.readFileSync(path.join(__dirname, '../app/debrid/[id].tsx'), 'utf8');
   assert.ok(detail.includes('if (!job || job.privateDiscovery) return;'));
   assert.ok(detail.includes('!job.privateDiscovery && <ListRow title={copy.copyMagnet}'));
+  // Choosing more files is a mode of the page: Back ends it, but removing the job leaves the page itself.
+  const leave = detail.slice(detail.indexOf('const leave = useCallback('), detail.indexOf('/** The header'));
+  assert.ok(leave.includes('router.back()') && !leave.includes('setAddingTo'), 'leaving the page never stops at the choosing mode');
+  assert.match(detail, /actions\.remove\(row, deleteFiles\)\.then\(\(ok\) => \{\s*if \(ok\) leave\(\);/);
+  assert.match(detail, /backEndsAdding = adding && !browser\.canGoUp;[\s\S]*?hardwareBackPress[\s\S]*?setAddingTo\(null\);\s*return true;/);
   const settings = fs.readFileSync(path.join(__dirname, '../app/settings/debrid.tsx'), 'utf8');
   assert.ok(settings.includes("job.phase === 'cancelled' && job.privateDiscovery && job.stillOnService"));
   assert.ok(settings.includes("maglevEngine.debridJobAction(job.id, 'forget')"));
@@ -54,6 +59,9 @@ async function main() {
   const host = fs.readFileSync(path.join(__dirname, '../native/maglev-core/src/debrid/host.rs'), 'utf8');
   const lookup = host.split('pub fn debrid_check(')[1].split('fn debrid_token(')[0];
   assert.match(lookup, /check_debrid_source\(source\)\?;[\s\S]*debrid_token[\s\S]*client\(\)\.look/);
+  // The key field sits on a sheet, so it takes the sunken fill every other sheet field uses.
+  const keySheet = fs.readFileSync(path.join(__dirname, '../components/settings/DebridAccountSheet.tsx'), 'utf8');
+  assert.match(keySheet.slice(keySheet.indexOf('<TextField'), keySheet.indexOf('returnKeyType="done"')), /\n\s+onSurface\n/, 'the debrid key field uses onSurface');
   console.log('private debrid guards: ok');
 }
 main().catch((error) => { console.error(error); process.exitCode = 1; });

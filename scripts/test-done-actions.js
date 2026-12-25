@@ -38,6 +38,29 @@ async function main() {
   const allSkipped = pickMainFile([f(0, 'a.mkv', 100, false)]);
   check('all skipped gives nothing', allSkipped.main === null);
 
+  // A debrid job's one file, deleted outside the app: Open and Share must land somewhere, not do nothing.
+  {
+    const fs = require('node:fs');
+    const path = require('node:path');
+    const ts = require('typescript');
+    const source = fs.readFileSync(path.join(__dirname, '../components/debrid/useDebridActions.ts'), 'utf8');
+    const js = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText;
+    const pushed = [];
+    const stubs = {
+      react: { useCallback: (fn) => fn, useMemo: (fn) => fn() },
+      'expo-router': { useRouter: () => ({ push: (to) => pushed.push(to) }) },
+      '../../context/EngineContext': { useEngineActions: () => ({ showNotice() {} }) },
+    };
+    const mod = { exports: {} };
+    new Function('module', 'exports', 'require', js)(mod, mod.exports, (name) => stubs[name] ?? {});
+    const row = { job: { id: 'j', phase: 'done' }, children: [{ id: 'd1', state: 'finished', fileMissing: true }] };
+    for (const kind of ['open', 'share']) {
+      pushed.length = 0;
+      const ok = await mod.exports.useDebridActions().run(row, kind);
+      check(`debrid ${kind} on a deleted file opens that file's page`, ok === true && pushed[0]?.pathname === '/download/[id]' && pushed[0]?.params.id === 'd1');
+    }
+  }
+
   if (failed) {
     console.error(`\n${failed} failed`);
     process.exit(1);

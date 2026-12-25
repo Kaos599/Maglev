@@ -17,10 +17,24 @@ function check(name, cond, extra) {
 }
 
 async function main() {
-  const { admit, pendingNeedOf } = await import('../utils/admission.ts');
+  const { admit, pendingNeedOf, pendingOnDrive, stagingFactorOf, cardOwedOf, admissionSpace, tooBigForCard, FAT32_MAX_FILE } = await import('../utils/admission.ts');
   const vectors = JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures', 'admission-vectors.json'), 'utf8'));
   check('at least 10 vectors', vectors.length >= 10, String(vectors.length));
   for (const v of vectors) {
+    // A staged-to-a-card vector: the free-space answer and the rows; the phone and the card are judged apart.
+    if (v.drives) {
+      const downloads = v.downloads.map((d) => ({ ...d, error: d.errorCode ? { code: d.errorCode, httpStatus: d.httpStatus } : null }));
+      const rows = pendingOnDrive(v.drives.path, v.torrents, downloads, v.drives);
+      const pendingNeed = pendingNeedOf(rows.torrents, rows.downloads, v.drives.path);
+      check(`${v.name}: filtered and full lists agree`, pendingNeed === pendingNeedOf(v.torrents, downloads, v.drives.path));
+      const owed = cardOwedOf(v.drives, v.torrents, downloads);
+      check(`${v.name}: pendingNeed is ${v.expectPendingNeed}`, pendingNeed === v.expectPendingNeed, String(pendingNeed));
+      check(`${v.name}: the card is owed ${v.expectCardOwed}`, owed === v.expectCardOwed, String(owed));
+      const sp = admissionSpace(v.drives, pendingNeed, owed);
+      const out = admit({ freeBytes: sp.freeBytes, pendingNeed: sp.pendingNeed, stagingFactor: sp.stagingFactor, selectionBytes: v.selectionBytes });
+      check(`${v.name} -> ${v.expect}`, out.result === v.expect, `got ${out.result}, need ${out.need}, budget ${out.budget}`);
+      continue;
+    }
     // A vector gives either a ready pendingNeed or the torrents and link downloads it is computed from.
     let pendingNeed = v.pendingNeed;
     if (pendingNeed === undefined) {
@@ -35,10 +49,16 @@ async function main() {
       pendingNeed = pendingNeedOf(v.torrents, downloads);
       check(`${v.name}: pendingNeed is ${v.expectPendingNeed}`, pendingNeed === v.expectPendingNeed, String(pendingNeed));
     }
+    // A vector gives either a ready stagingFactor or the free-space answer it is computed from.
+    let stagingFactor = v.stagingFactor;
+    if (stagingFactor === undefined) {
+      stagingFactor = stagingFactorOf(v.space);
+      check(`${v.name}: stagingFactor is ${v.expectStagingFactor}`, stagingFactor === v.expectStagingFactor, String(stagingFactor));
+    }
     const out = admit({
       freeBytes: v.freeBytes,
       pendingNeed,
-      stagingFactor: v.stagingFactor,
+      stagingFactor,
       selectionBytes: v.selectionBytes,
     });
     check(`${v.name} -> ${v.expect}`, out.result === v.expect, `got ${out.result}, need ${out.need}, budget ${out.budget}`);
@@ -76,17 +96,112 @@ async function main() {
   // to free 4.4 GB and Add torrent 3.6 GB for the same torrent, 824 MiB apart).
   const { admissionFree } = await import('../utils/admission.ts');
   const GiB = 1024 * MB;
+  const { camelizeKeys, snapshotToTelemetry } = await import('../modules/maglev-engine/src/snapshotMapping.ts');
+  const bound = snapshotToTelemetry(camelizeKeys({
+    output_folder: '/data/Staging/.picked/1/sub', copy_target_path: '/storage/A/Movies',
+    finished: true, copy_pending: true, included_bytes: 8 * GiB, progress_bytes: 8 * GiB,
+  }));
+  check('a bound torrent survives telemetry conversion and owes only its own card',
+    pendingNeedOf([bound], [], '/storage/A/Other') === 8 * GiB &&
+    pendingNeedOf([bound], [], '/storage/B/Other') === 0);
+  const activeCopy = { folder: '/data/Staging', state: 'finished', size: 8 * GiB, downloaded: 8 * GiB,
+    copyTargetPath: '/storage/A', copyPending: true, copyProgress: 0.75 };
+  for (const change of [{ copyFailed: true }, { copyProgress: NaN }, { copyProgress: 1.1 }, { copyProgress: -1 }]) {
+    check('failed or invalid progress gets no credit', pendingNeedOf([], [{ ...activeCopy, ...change }], '/storage/A') === 8 * GiB);
+  }
+  check('partial bytes round down before credit', pendingNeedOf([], [{ ...activeCopy, size: 7, copyProgress: 0.5 }], '/storage/A') === 4);
+  const progressRow = camelizeKeys({
+    id: 'active-copy', state: 'finished', size: 8 * GiB, downloaded: 8 * GiB,
+    folder: '/data/Staging', copy_pending: true, copy_target_path: '/storage/A/Movies',
+    copy_progress: 0.75, copy_admission_progress: 0, copy_attempt: 7,
+  });
+  const cardA = { targetPath: '/storage/A' };
+  const cardB = { targetPath: '/storage/B' };
+  const sampleOf = (download) => ({ torrents: [], downloads: [download] });
+  check('visible temporary progress with explicit zero credit keeps the full reservation',
+    cardOwedOf(cardA, [], [progressRow], sampleOf(progressRow)) === 8 * GiB);
+  const directCopy = { ...progressRow, copyAdmissionProgress: 0.75 };
+  check('the same copy attempt with known destination can credit completed writes',
+    cardOwedOf(cardA, [], [directCopy], sampleOf(directCopy)) === 2 * GiB);
+  check('an active copy of A is never deducted from B after Settings changes',
+    cardOwedOf(cardB, [], [directCopy], sampleOf(directCopy)) === 0);
+  const retryOnB = { ...directCopy, copyTargetPath: '/storage/B/Movies', copyAttempt: 8 };
+  check('a measurement with a copy of A gives no credit to its retry on B',
+    cardOwedOf(cardB, [], [retryOnB], sampleOf(directCopy)) === 8 * GiB);
+  const retryOnA = { ...directCopy, copyAttempt: 9 };
+  check('a new attempt on the same card cannot use an older attempt to credit later writes',
+    cardOwedOf(cardA, [], [retryOnA], sampleOf(directCopy)) === 8 * GiB);
+  const newTreeOnA = { ...directCopy, copyTargetPath: '/storage/A/Documents' };
+  check('a changed tree on the same card cannot reuse the older tree’s sample',
+    cardOwedOf(cardA, [], [newTreeOnA], sampleOf(directCopy)) === 8 * GiB);
+  const unknownTarget = { ...directCopy, copyTargetPath: null };
+  check('an unknown copy destination reserves space without credit on any measured card',
+    cardOwedOf(cardA, [], [unknownTarget], sampleOf(unknownTarget)) === 8 * GiB &&
+    cardOwedOf(cardB, [], [unknownTarget], sampleOf(unknownTarget)) === 8 * GiB);
+  const copy = { ...activeCopy, id: 'copy' };
+  const before = { torrents: [], downloads: [{ ...copy, copyProgress: 0 }] };
+  const during = { torrents: [], downloads: [copy] };
+  for (const staged of [true, false]) {
+    const label = staged ? 'staged' : 'direct';
+    const decide = (sample, remaining, rows = [copy]) => {
+      const debt = staged ? cardOwedOf({ targetPath: '/storage/A' }, [], rows, sample)
+        : pendingNeedOf([], rows, '/storage/A', sample);
+      return admit({ freeBytes: remaining * GiB, pendingNeed: debt, stagingFactor: 1, selectionBytes: 4 * GiB }).result;
+    };
+    check(label + ' stale 10 GiB cannot credit 6 GiB written later', decide(before, 10) === 'DoesntFit');
+    check(label + ' publishing cannot release stale space', decide(before, 10, []) === 'DoesntFit');
+    check(label + ' progress on another card cannot release space here',
+      decide({ torrents: [], downloads: [{ ...copy, copyTargetPath: '/storage/B' }] }, 10) === 'DoesntFit');
+    check(label + ' fresh 4 GiB still refuses', decide(during, 4) === 'DoesntFit');
+    check(label + ' fresh 10 GiB credits partial copy', decide(during, 10) !== 'DoesntFit');
+    check(label + ' failure restores full debt immediately', decide(during, 10, [{ ...copy, copyFailed: true }]) === 'DoesntFit');
+    check(label + ' an unsampled copy gets no credit', decide({ torrents: [], downloads: [] }, 10) === 'DoesntFit');
+  }
+  const mixed = [
+    { state: 'downloading', folder: '/data/Staging/.picked/a', copyTargetPath: '/storage/A', size: 8 * GiB, downloaded: 6 * GiB },
+    { state: 'downloading', folder: '/storage/A/Videos', size: 4 * GiB, downloaded: GiB },
+    { state: 'finished', folder: '/data/Staging/.picked/b', copyTargetPath: '/storage/B', copyFailed: true, size: 10 * GiB, downloaded: 10 * GiB },
+  ];
+  check('the phone owes remaining bytes and each destination owes only its own copies and writes',
+    pendingNeedOf([], mixed, '/data') === 2 * GiB && pendingNeedOf([], mixed, '/storage/A') === 11 * GiB &&
+    pendingNeedOf([], mixed, '/storage/B') === 10 * GiB);
   check('admissionFree takes off the reserve admission does not keep (1 GiB cap less 200 MB)', admissionFree({ freeBytes: 3 * GiB, totalBytes: 231 * GiB }) === 3 * GiB - (GiB - 200 * MB));
   check('admissionFree on a small volume uses the 500 MiB floor', admissionFree({ freeBytes: 2 * GiB, totalBytes: 16 * GiB }) === 2 * GiB - 300 * MB);
   check('admissionFree never goes negative', admissionFree({ freeBytes: 500 * MB, totalBytes: 231 * GiB }) === 0);
   check('admissionFree uses the smaller of folder and SAF target', admissionFree({ freeBytes: 5 * GiB, targetFreeBytes: 2 * GiB, totalBytes: 16 * GiB }) === 2 * GiB - 300 * MB);
   for (const f of ['app/add-torrent.tsx', 'utils/useDownloadAdmission.ts', 'utils/assistant/toolRunner.ts']) {
     const src = fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
-    check(`${f}: admission gets admissionFree, not the raw free space`, /admissionFree\(/.test(src) && !/admit\(\{\s*freeBytes: Math\.min\(/.test(src) && (!f.includes('toolRunner') || /admit\(\{ freeBytes: s\.usableBytes/.test(src)));
+    check(`${f}: admission gets admissionFree, not the raw free space`, /admission(Free|Space)\(/.test(src) && !/admit\(\{\s*freeBytes: Math\.min\(/.test(src) && (!f.includes('toolRunner') || /admit\(\{ freeBytes: s\.usableBytes/.test(src)));
   }
   const feed = fs.readFileSync(path.join(__dirname, '..', 'modules/maglev-engine/android/src/main/java/com/maglev/engine/EngineHost.kt'), 'utf8');
-  check('feed admission takes off the storage reserve too', /StorageGuard\.shareCardFree\(free, /.test(feed));
+  const copyWorker = feed.slice(feed.indexOf('private fun copyStagedDownloads'), feed.indexOf('private fun copyOneDownload'));
+  const copyRows = feed.slice(feed.indexOf('private fun withFileMissing'), feed.indexOf('if (c != null && res["torrents"] != null)'));
+  check('the worker records the captured tree before launching and polls use it for the copy row',
+    /val claimed = CopyProgress\(treeStr,/.test(copyWorker) &&
+    copyWorker.includes('copyProgress[key] = claimed') &&
+    copyWorker.indexOf('copyProgress[key] = claimed') < copyWorker.indexOf('ioScope.launch') &&
+    /val stagingTree = progress\?\.tree \?:/.test(copyRows) &&
+    copyRows.includes('it["copy_target_path"] = targetPath(stagingTree)'));
+  check('feed admission takes off the storage reserve too', /StorageGuard\.shareCardFree\(Json\.long\(space\["freeBytes"\]\), total\)/.test(feed) && /StorageGuard\.shareCardFree\(it, total\)/.test(feed));
+  // A staged file on the phone and its copy on an SD card each need the size once, not twice on the smaller drive
+  // (a 50 GB file with 60 GB on the phone and 200 GB on the card was refused). Every caller asks the one rule.
+  for (const f of ['app/add-torrent.tsx', 'utils/useDownloadAdmission.ts', 'utils/assistant/toolRunner.ts']) {
+    const src = fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
+    check(`${f}: the staging factor and the card's share come from admissionSpace and cardOwedOf`, /admissionSpace\(/.test(src) && /cardOwedOf\(/.test(src) && !/mode === 'staging' \? 2 : 1/.test(src));
+  }
+  const share = fs.readFileSync(path.join(__dirname, '..', 'modules/maglev-engine/android/src/main/java/com/maglev/engine/share/QuickShareAdd.kt'), 'utf8');
+  const activity = fs.readFileSync(path.join(__dirname, '..', 'modules/maglev-engine/android/src/main/java/com/maglev/engine/share/QuickShareActivity.kt'), 'utf8');
+  check('quick share keeps the torrent total separate from its largest file',
+    share.includes('Admission.largestFile(files)') && activity.includes('QuickShareAdd.lowSpace(it, checked.largestFile)') &&
+    share.includes('EngineHost.admitNew(needBytes, largestFile, folder)'));
+  // Feed matches and the share card ask the same rule as the app: EngineHost.admitNew, which judges a staged-to-card
+  // folder's card against what is still to be copied there, from the list with Kotlin's copy flags.
+  check('EngineHost.admitNew: staging factor, card share and copy flags', /Admission\.stagingFactorOf\(space\)/.test(feed) && /Admission\.cardOwedFromList\(/.test(feed) && /Admission\.spaceFor\(/.test(feed) && /val list = listTorrents\(\)/.test(feed));
+  for (const [name, src] of [['EngineHost.feedFits', feed], ['QuickShareAdd.lowSpace', share]]) {
+    check(`${name}: admission goes through EngineHost.admitNew`, /admitNew\(/.test(src) && !/if \(staged\) 2 else 1/.test(src));
+  }
   const hook = fs.readFileSync(path.join(__dirname, '..', 'utils', 'useDownloadAdmission.ts'), 'utf8');
+  check('a closed sheet does not follow the live rows', /useEngineTelemetryWhile\(active\)/.test(hook) && !/useEngineTelemetry\(\)/.test(hook));
   check('the admission hook returns the no-space body', /noSpaceBody\(/.test(hook));
   for (const f of ['app/add-download.tsx', 'app/download-options.tsx', 'components/browser/FoundDownload.tsx', 'components/browser/StreamSheet.tsx', 'components/browser/BatchSheet.tsx']) {
     const src = fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
@@ -104,6 +219,21 @@ async function main() {
   check('the hook reads free space again when the screen is focused', /useFocusEffect\(/.test(hook));
   check('the hook polls while the selection does not fit', /useSpaceRecheck\(active && doesntFit, recheck\)/.test(hook) && /SPACE_RECHECK_MS = 5000/.test(hook));
   const addTorrentSrc = fs.readFileSync(path.join(__dirname, '..', 'app', 'add-torrent.tsx'), 'utf8');
+  for (const [name, screen] of [['link', hook], ['torrent', addTorrentSrc]]) {
+    check(name + ' pairs both drives with the free-space sample',
+      /pendingNeedOf\(pending.torrents, pending.downloads, \w+.path, sample\)/.test(screen) &&
+      /cardOwedOf\(\w+, telemetry.torrents, downloads, sample\)/.test(screen));
+  }
+  check('progress is captured before asking for free bytes and published with them',
+    /const sample = rows.current;[\s\S]*await maglevEngine.getFreeSpace[\s\S]*free: res, sample/.test(hook));
+  const admitNew = feed.slice(feed.indexOf('fun admitNew('), feed.indexOf('data class NewAdmission('));
+  check('background admission reads progress before free space',
+    /val list = listTorrents\(\)[\s\S]*val space = freeSpace\(folder\)/.test(admitNew) &&
+    admitNew.includes('folder: String? = null'));
+  const assistant = fs.readFileSync(path.join(__dirname, '..', 'utils/assistant/toolRunner.ts'), 'utf8');
+  check('assistant observes progress before measuring free bytes',
+    /async function readSpace\(\)[^{]*\{[^;]*await callEngine[^;]*?/.test(assistant) &&
+    /deps.engine.listTorrents\(\)\);\s*const fsRes = await callEngine<FreeSpace>/.test(assistant));
   check('Add torrent uses the same refresh', /useFreeSpace\(/.test(addTorrentSrc) && /useSpaceRecheck\(.*doesntFit, recheckSpace\)/.test(addTorrentSrc) && !/setFreeSpace/.test(addTorrentSrc));
   for (const f of ['components/browser/StreamSheet.tsx', 'app/download-options.tsx']) {
     const src = fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
@@ -161,6 +291,24 @@ async function main() {
   check('lowSpaceWarning takes the downloads', /lowSpaceWarning\([^)]*downloads/.test(lowSpaceSrc.replace(/\n/g, ' ')));
   const idxSrc = fs.readFileSync(path.join(__dirname, '..', 'app', '(tabs)', 'index.tsx'), 'utf8');
   check('Transfers tab passes the downloads to lowSpaceWarning', /lowSpaceWarning\([^;]*downloads[^;]*\)/.test(idxSrc.replace(/\n/g, ' ')));
+  // A FAT32 card holds a file of 4 GiB less one byte at most; the check is per file, and only on such a card.
+  check('FAT32 card: 4 GiB - 1 fits', !tooBigForCard({ fatCard: true }, FAT32_MAX_FILE));
+  check('FAT32 card: one byte more is refused', tooBigForCard({ fatCard: true }, FAT32_MAX_FILE + 1));
+  check('not a FAT32 card: never refused for size', !tooBigForCard({ fatCard: false }, 10 * FAT32_MAX_FILE) && !tooBigForCard(null, 10 * FAT32_MAX_FILE));
+  check('FAT32 card with no known size: not refused', !tooBigForCard({ fatCard: true }, null));
+  {
+    // Add torrent holds the biggest selected file to it; the batch sheet its biggest file, not the total.
+    const addT = fs.readFileSync(path.join(__dirname, '..', 'app', 'add-torrent.tsx'), 'utf8');
+    check('Add torrent refuses a selected file too big for a FAT32 card', /tooBigForCard\(freeSpace, largestSelected\)/.test(addT));
+    const batch = fs.readFileSync(path.join(__dirname, '..', 'components', 'browser', 'BatchSheet.tsx'), 'utf8');
+    check('the batch sheet checks its biggest file', /useDownloadAdmission\([^)]*largestFile/.test(batch));
+    const kt = fs.readFileSync(path.join(__dirname, '..', 'modules/maglev-engine/android/src/main/java/com/maglev/engine/storage/Admission.kt'), 'utf8');
+    check('Kotlin keeps the same FAT32 limit', kt.includes(`FAT32_MAX_FILE = ${FAT32_MAX_FILE}L`));
+    // A copy past 4 GB onto a FAT32 card is cut off with no error, so both copies ask before writing anything.
+    const host = fs.readFileSync(path.join(__dirname, '..', 'modules/maglev-engine/android/src/main/java/com/maglev/engine/EngineHost.kt'), 'utf8');
+    check('a link download copy is refused before it starts on a FAT32 card', /else if \(tooBigForCardTree\(tree, source\.length\(\)\)\) \{\s*SafStorageManager\.CopyOutcome\(SafCopyTemp\.TOO_BIG/.test(host));
+    check('a torrent copy is refused before any file is copied to a FAT32 card', /if \(error == null && tooBigForCardTree\(tree, largest\)\) error = SafCopyTemp\.TOO_BIG\s+for \(f in if \(error == null\)/.test(host));
+  }
   check('fits has no caption', admissionCaption(admit({ freeBytes: 50 * 1024 ** 3, pendingNeed: 0, stagingFactor: 1, selectionBytes: MB }), 0, 500 * MB) === null);
 
   if (failed) {

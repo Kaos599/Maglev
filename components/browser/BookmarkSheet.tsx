@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { useTheme } from '../../context/ThemeContext';
 import { useEngineActions } from '../../context/EngineContext';
@@ -31,6 +31,7 @@ export function BookmarkSheet({ visible, onClose, url, title }: BookmarkSheetPro
   const folders = useFolders();
   const [name, setName] = useState('');
   const [folder, setFolder] = useState('');
+  const typedFolder = useRef<(() => string | null) | null>(null);
 
   useEffect(() => {
     if (visible) {
@@ -42,11 +43,14 @@ export function BookmarkSheet({ visible, onClose, url, title }: BookmarkSheetPro
   }, [visible]);
 
   const save = () => {
+    // A folder name typed but not created yet is meant for this bookmark.
+    const into = typedFolder.current ? typedFolder.current() : folder;
+    if (into === null) return;
     if (existing) {
       renameBookmark(existing.id, name);
       // Only a change is written: a bookmark whose folder is unknown keeps its reference.
-      if (folder !== folderOf(existing, folders)) moveToFolder([existing.id], folder);
-    } else addWithNotice(url, name, showNotice, { folder });
+      if (into !== folderOf(existing, folders)) moveToFolder([existing.id], into);
+    } else addWithNotice(url, name, showNotice, { folder: into });
     onClose();
   };
 
@@ -67,7 +71,7 @@ export function BookmarkSheet({ visible, onClose, url, title }: BookmarkSheetPro
         />
         <View>
           <Text style={styles.addressLabel}>{bookmarkCopy.folders.heading}</Text>
-          <FolderPicker selected={folder} onPick={setFolder} />
+          <FolderPicker selected={folder} onPick={setFolder} pending={typedFolder} />
         </View>
         <View style={styles.address}>
           <Text style={styles.addressLabel}>{c.addressLabel}</Text>

@@ -72,8 +72,11 @@ TaskManager.defineTask(WATCH_TASK, async () => {
   }
 });
 
-/** Registers the job at the shortest active interval, or removes it when nothing is being watched. Safe to call often. */
-async function syncWatchTask(list: Watch[]): Promise<void> {
+/**
+ * Registers the job at the shortest active interval, or removes it when nothing is being watched. Runs on every change
+ * and once at each app start, for a job Android refused before. Safe to call often: a job already waiting keeps its time.
+ */
+export async function syncWatchTask(list: Watch[] = createWatchStore(Storage).list()): Promise<void> {
   try {
     if (hasActive(list)) {
       await BackgroundTask.registerTaskAsync(WATCH_TASK, { minimumInterval: jobIntervalMinutes(list) });
@@ -81,7 +84,7 @@ async function syncWatchTask(list: Watch[]): Promise<void> {
       await BackgroundTask.unregisterTaskAsync(WATCH_TASK);
     }
   } catch {
-    // Background work is unavailable (for example in Expo Go). The list still works; the next change retries.
+    // Background work is unavailable (for example in Expo Go). The list still works; the next change or app start retries.
   }
 }
 

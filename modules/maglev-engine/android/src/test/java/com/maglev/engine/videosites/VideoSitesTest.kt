@@ -401,6 +401,81 @@ class VideoSitesTest {
         assertEquals("https://a.test/x#top", VideoSites.plainEntryUrl("https://a.test/x#top"))
     }
 
+    /** What yt-dlp 2026.08.19 prints for a flat read of each kind of list, made by its own extractors from invented songs. */
+    private fun listFixture(name: String) = JSONObject(File("../../../scripts/fixtures/video-sites/list-$name.json").readText())
+
+    @Test fun aMusicSitesListKeepsTheSitesOwnLinks() {
+        val lists = mapOf(
+            // A track SoundCloud lists by number only: yt-dlp gives its address in SoundCloud's API and no title.
+            "soundcloud-set" to listOf("https://soundcloud.com/example-artist/first-light", "https://api-v2.soundcloud.com/tracks/111222334"),
+            "bandcamp-album" to listOf("https://exampleartist.bandcamp.com/track/opening", "https://exampleartist.bandcamp.com/track/second-song"),
+            "mixcloud-playlist" to listOf("https://www.mixcloud.com/exampledj/session-one/", "https://www.mixcloud.com/exampledj/session-two/"),
+            // Audiomack's album reader gives each song's file, and the album's page as every song's page.
+            "audiomack-album" to listOf(
+                "https://music.example.com/tracks/intro.mp3?Expires=1&Signature=x", "https://music.example.com/tracks/outro.mp3?Expires=1&Signature=x",
+            ),
+        )
+        for ((name, links) in lists) {
+            val out = VideoSites.trimPlaylist(listFixture(name))
+            val rows = out.getJSONArray("entries")
+            assertEquals(name, links, (0 until rows.length()).map { rows.getJSONObject(it).getString("url") })
+            assertEquals(name, 0, out.optInt("no_link", -1))
+        }
+    }
+
+    @Test fun anIdAloneIsNeverAYouTubeLinkOnAnotherSite() {
+        for (name in listOf("soundcloud-set", "bandcamp-album", "mixcloud-playlist", "audiomack-album")) {
+            val raw = listFixture(name)
+            // The second song comes without its link: only its id, or an id with the list's own page.
+            raw.getJSONArray("entries").getJSONObject(1).remove("url")
+            val out = VideoSites.trimPlaylist(raw)
+            assertEquals(name, 1, out.getJSONArray("entries").length())
+            assertEquals(name, 1, out.optInt("no_link", -1))
+            assertFalse(name, out.toString().contains("youtube.com") || out.toString().contains("ytimg.com"))
+        }
+    }
+
+    @Test fun anEntrysOwnPageStandsInForAMissingLink() {
+        val raw = listFixture("bandcamp-album")
+        val page = "https://exampleartist.bandcamp.com/track/second-song"
+        // Eleven characters, as long as a YouTube id: the row must not get a YouTube picture either.
+        raw.getJSONArray("entries").getJSONObject(1).put("id", "38097443abc").put("webpage_url", page).remove("url")
+        val out = VideoSites.trimPlaylist(raw)
+        val row = out.getJSONArray("entries").getJSONObject(1)
+        assertEquals(page, row.getString("url"))
+        assertFalse(row.has("thumbnail"))
+        assertEquals(0, out.optInt("no_link", -1))
+    }
+
+    @Test fun anIdAloneIsStillAYouTubeVideoOnYouTube() {
+        val watch = "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
+        val picture = "https://i.ytimg.com/vi/dQw4w9WgXcQ/mqdefault.jpg"
+        fun row(list: String, entry: JSONObject): JSONObject {
+            val raw = JSONObject().put("id", "L1").put("extractor_key", list).put("entries", JSONArray(listOf(entry)))
+            return VideoSites.trimPlaylist(raw).getJSONArray("entries").getJSONObject(0)
+        }
+        val id = { JSONObject().put("id", "dQw4w9WgXcQ").put("title", "A video") }
+        for (r in listOf(
+            row("YoutubeTab", id()),
+            row("YoutubeTab", id().put("ie_key", "Youtube").put("url", "dQw4w9WgXcQ")),
+            // Another site's list can hold a YouTube video, and says so on the entry.
+            row("Generic", id().put("ie_key", "Youtube")),
+        )) {
+            assertEquals(watch, r.getString("url"))
+            assertEquals(picture, r.getString("thumbnail"))
+        }
+    }
+
+    @Test fun aPrivateVideoIsNotCountedAsMissingItsLink() {
+        val raw = JSONObject().put("id", "L1").put("extractor_key", "YoutubeTab").put("entries", JSONArray(listOf(
+            JSONObject().put("id", "aaaaaaaaaaa").put("title", "[Private video]"),
+            JSONObject().put("id", "bbbbbbbbbbb").put("title", "A video"),
+        )))
+        val out = VideoSites.trimPlaylist(raw)
+        assertEquals(1, out.getJSONArray("entries").length())
+        assertEquals(0, out.optInt("no_link", -1))
+    }
+
     @Test fun snapchatLinksAreSortedBeforeAnyRead() {
         assertEquals("https://www.snapchat.com/spotlight/W7_abc", VideoHosts.snapchatSpotlight("https://www.snapchat.com/spotlight/W7_abc"))
         assertEquals("https://www.snapchat.com/spotlight/W7_abc", VideoHosts.snapchatSpotlight("https://www.snapchat.com/@someone/spotlight/W7_abc?share_id=1"))

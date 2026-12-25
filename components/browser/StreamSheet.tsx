@@ -11,6 +11,7 @@ import { useCopied } from '../motion';
 import { probeErrorView } from '../../utils/downloadCopy';
 import { useDownloadAdmission } from '../../utils/useDownloadAdmission';
 import { duplicateNotice } from '../../utils/duplicateNotice';
+import { queuedNotice, toTransfers } from '../../utils/queueNotice';
 import { NoSpaceBanner } from '../add/NoSpaceBanner';
 import { hostOf } from '../../utils/browserUrl';
 import { Banner, Button, LoadingDots, MorphButton, RadioCard, TextField, useMorphSettle } from '../ui';
@@ -255,8 +256,8 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
         if (!queued) await settleMorph();
         if (mine !== token.current) return;
         (onStarted ?? onClose)();
-        if (queued) afterSheetCloses(() => showNotice({ message: queueCopy.added }, 3000));
-        else afterSheetCloses(() => showNotice({ message: notices.browser.addedToTransfers }, 3000));
+        if (queued) afterSheetCloses(() => showNotice(queuedNotice()));
+        else afterSheetCloses(() => showNotice({ message: notices.browser.addedToTransfers, ...toTransfers }));
         return;
       }
       if (res.code === 'DUPLICATE') {
@@ -399,7 +400,8 @@ const makeStyles = (c: ThemeColors) =>
     cards: { gap: spacing.sm },
     label: { ...type.bodyStrong, fontSize: type.size.md, color: c.textMuted },
     meta: { ...type.mono, fontSize: type.size.sm, color: c.textMuted },
-    actions: { flexDirection: 'row', justifyContent: 'flex-end', alignItems: 'center', gap: spacing.sm },
+    // Wraps: on a 320 dp screen Copy link and Start are wider than the sheet, more so with large text.
+    actions: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'flex-end', alignItems: 'center', gap: spacing.sm },
     footer: { marginTop: spacing.md, gap: spacing.sm },
     startCell: { flex: 1, minWidth: 120 },
   });

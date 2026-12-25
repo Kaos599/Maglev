@@ -16,8 +16,31 @@ A page that says where its video is lists it in Files before play: in the main p
 - The page's own statements are read: JSON-LD `VideoObject` (`contentUrl`, `embedUrl`), `twitter:player:stream`, `data-src`/`data-video-src` on media elements, and quoted `.m3u8`/`.mpd`/`.mp4`/`.webm` addresses in inline scripts and in a player's `data-` settings (a fixed list of names, 60 elements at most, never inside a link, nor on an element other than a video or audio one that holds a link to another page of the same site: both are previews). Escaped slashes, quotes and character codes are decoded first, and an address with `{` or `}` is a template, not a file. An address with no ending counts when the `type` in its own entry names HLS or DASH, and then it is listed as that stream. Only that entry's own keys count, `file` and `src` before `url`. A player's type also covers the untyped entries of its own `source` or `sources`, and an address that names another kind of file never becomes a stream.
 - Structured data, scripts and settings share one 200,000-character text budget per document, in that order. Ordinary scripts contribute up to 20,000 characters each. A longer script is searched for media addresses and only the text around them is read, over at most 2,000,000 characters per document; past that a long script gives only its first 20,000. Scan again resets both limits for the main document.
 - A known YouTube, Vimeo or Dailymotion embed (iframe, or a JSON-LD `embedUrl`) becomes a row for the video's own page, named by the iframe's title when it has one. So does one that keeps its address in `data-src` or `data-lazy-src` until a tap or a scroll. The original address still goes to the blocker's subdocument rules.
-- An element the scan cannot reach (never added to the page, or inside a web component) is known from the page's own list of loaded media, reported by `StreamSniff`. The page's word is only a hint: a row needs a request Maglev let through with a Range header in the same document, which a blocked file, a poster and a made-up address all lack. An address whose ending already says what it is stays with its request, and nothing is taken once a playlist was seen, because it would be a piece of it. The browser lists a load when it ends, so a file of more than a few megabytes shows up once it has loaded or the player moves on. One frame reports at most 50 for each page it shows, and nothing is read from the network.
+- An element the scan cannot reach (never added to the page, or inside a web component) is known from the page's own list of loaded media, reported by `StreamSniff`. The page's word is only a hint: a row needs a request Maglev let through with a Range header in the same document, which a blocked file, a poster and a made-up address all lack. An address whose ending already says what it is has a row from its request; there the report tells that it is a file of its own and no piece of a stream. An address with no such ending is not taken once a playlist was seen, because it would be a piece of it. The browser lists a load when it ends, so a file of more than a few megabytes shows up once it has loaded or the player moves on. A request for the whole file (`Range: bytes=0-`), which is how an element asks, says the same at once. One frame reports at most 50 of each kind for each page it shows, and nothing is read from the network.
 - The main frame also reports the UA, DRM and blob notes. Scan again asks every committed frame to report current declarations, including previously shown items. The [delivery model](../video-sites-quick/FrameDelivery.tla) covers the reset and history races. A reset does not refill a subframe’s script or item allowance.
+
+## A stream and its parts
+
+[StreamParts](StreamParts.tla) follows a main playlist, one of its qualities, one piece and another film of the same
+folder. The player asks for the first three in that order and for the other film at any moment, and each can be
+recognised later still: an address that hides its type is known only by its reply.
+
+A playlist gives up its row only when it is known to belong to the main one. The proof is the main playlist's own text,
+which Maglev's script reads in the page once a player runs. While no text was read, a playlist called "master" stands
+for those in its folder. MainStands and OtherStands say that neither film is ever hidden: a row too many is better than
+a film nobody can reach. Order goes by which playlist was asked for first and Arrival by which row came first, and both
+lose the main film to a short one before it. Cover goes on trusting the name after the text was read.
+
+Each playlist is one address in this model. A low-latency player adds new HLS delivery directives to every reload of a
+quality, and Maglev leaves those out of the address before anything is compared (`FoundClassifier.normalize`), so all
+reloads are the one Quality here. That is a pure function with no steps to interleave: FoundClassifierTest and
+`scripts/test-browser-found-files.js` check it. A server that puts a changing token of its own on each reload is not
+covered, and still adds rows.
+
+A piece folds into its stream even when it was sent as a row before. What counts as a piece is in
+[the boundary](../../handbook/engine-boundary.md): its place and its look, and for a `.ts` file one of them is enough.
+A piece no playlist claims stays a file, and one held back returns when the playlist that claimed it is withdrawn.
+Sticky never takes a sent row back, Always drops every piece and AnyPage accepts the batch of the page before.
 
 ## Legacy child declarations
 
@@ -138,8 +161,8 @@ memo and effect with delayed callbacks.
 
 StreamRescan follows one playlist still in the bounded tracker. Init covers
 a network request, a frame declaration, both or neither. The player can
-disappear before Scan again. ScanAgain maps to the screen clearing Files
-and resetFound requeuing observed playlists. ScanDom maps to scan and
+disappear before Scan again. ScanAgain maps to resetFound, which keeps the
+rows and queues them again (FoundTracker.rescan). ScanDom maps to scan and
 bindFrameScanners. Legacy child declarations use their own grant and budget models.
 Flush maps to drain and onFound. Leave covers failure or a new document,
 including same-address replacement. Exact rejects ForgetRequest and
@@ -147,6 +170,44 @@ ReplayFrame, which respectively lose a request or replay a withdrawn
 declaration. Isolated rejects LeakRequest. Settles assumes scans and flushes
 run unless the page changes. Repeated scans require no new request.
 FoundClassifierTest covers duplicate observations, eviction and headers.
+
+FoundRescan follows the Files list over Scan again: listed, removed and ticked
+files, and one the page added since. NothingDropped: a scan drops no file and
+no tick. RemovedStay: a removed file returns only when the list is empty.
+BringsBack: an empty list is filled again. Scan maps to scanAgain in
+app/browser.tsx with FoundTracker.rescan, Remove and Undo to foundDismiss,
+Tick to foundBatch. RescanForgets is the older design, which emptied the list.
+RescanUnticks and RescanUnhides each lose one other promise. A page at its
+limit of 500 files is outside this model: a new file there pushes out the oldest.
+
+BatchAdd follows a big batch into the engine while Android may close the app at
+any step, up to twice, so the files left over can be taken up again. NothingSilent:
+in the end every file is in the engine or the person was told about it.
+CountedOnce: the question after a restart counts no file twice and none that is in
+the engine. AddedOnce: no file is added twice. The engine refuses a second copy of
+a link only while the first is not over (same_link in http_dl/driver.rs), so the
+app looks for the mark each download of a batch carries (batchMark) and does not
+lean on that refusal.
+
+| Action | Code |
+| --- | --- |
+| Begin, AddThem | `begin` in utils/browser/batchJournal.ts. For a batch that is taken up again it writes the new note in the place of the old one, in one write |
+| Add | `startBatchFile`, a few at a time through `runBatch`. A server that asks for a break gets its files later, and one that only refuses fails the rest of them |
+| End | A download finishes |
+| WriteDown | `added` in batchJournal.ts, every ten files, and at once for a file that was in Transfers already |
+| Tell | The one message at the end of `runBatchFor` or of UnfinishedBatch, then `end` |
+| Start | UnfinishedBatch reads the notes and leaves out what the engine's list has (`notInEngine`) |
+| Show, Forget | UnfinishedBatch asks once nothing covers the notice, and forgets only after it could be read |
+
+A Retry of failed files is a batch of its own and starts at Begin. A download the
+person removed from Transfers before the question is offered again. BatchAddCap is
+the older limit of 25, which dropped the rest without a word. BatchAddNoJournal
+writes nothing down and BatchAddDropFailed forgets the files that had failed.
+BatchAddTwoNotes keeps the old note until every file ran, so closing the app again
+counts each file twice. BatchAddNoLookup trusts the note alone, and a file that
+finished before the restart comes in again. BatchAddTimer forgets the files some
+seconds after the question was raised, seen or not. The engine's own queue is not
+modelled here.
 
 RequestReset checks one delayed request crossing a main-frame failure.
 Deliver maps to shouldInterceptRequest after filtering. Both request paths

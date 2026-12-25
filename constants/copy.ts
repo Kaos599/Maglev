@@ -71,9 +71,10 @@ export const notices = {
     clipboardEmpty: 'Your clipboard is empty.',
     clipboardNoLink: "What you copied isn't a link.",
     startDownloadFailed: "Couldn't start this download.",
+    transfersNotChecked: "Couldn't check Transfers.",
     folderPickerFailed: "Couldn't open the folder picker. Try again.",
     defaultFolderFailed: "Couldn't reset the download folder. Try again.",
-    folderNotDirect: "Maglev can't save straight into that folder. Pick another one.",
+    folderNotDirect: "Can't keep access to this folder. Pick it again or choose another.",
     storageRefused: 'Storage access was refused. Files are saved in app storage instead.',
     readFileFailed: "Couldn't read that file. Pick another one.",
     removeTorrentFailed: "Couldn't remove this torrent. Try again.",
@@ -110,6 +111,20 @@ export const notices = {
       `${toName(verb)} ${toName(done)}. Couldn't finish ${toName(failed)}.`,
     allFailed: (failed: string | number, verb: string | number) => `Couldn't ${toName(verb)} ${toName(failed)}.`,
   },
+  /** app/(tabs)/search.tsx */
+  search: {
+    noTracker: "The source didn't supply a tracker.",
+    insecureLink: "This link isn't secure, so Maglev won't download it.",
+    following: (title: string | number) => `Following ${toName(title)}.`,
+    alreadyFollowing: (title: string | number) => `Already following ${toName(title)}.`,
+  },
+  /** An add from Search or Feeds that didn't go through (utils/addErrorNotice.ts). */
+  addError: {
+    duplicate: 'Already in Transfers.',
+    badLink: 'That link is not a valid torrent.',
+    failed: "Couldn't add the torrent.",
+    tryAgain: 'Try again in a moment.',
+  },
   browser: {
     popup: 'Blocked a pop-up.',
     scheme: 'Blocked a link that opens another app.',
@@ -126,13 +141,15 @@ export const notices = {
     linkCopied: 'Link copied.',
     linkCopyFailed: "Couldn't copy the link.",
     addedToTransfers: 'Added to Transfers.',
+    /** The app was closed while a big batch was still being added. */
+    batchUnfinished: (n: number) => `${n} ${n === 1 ? 'file was' : 'files were'} not added before Maglev closed.`,
     /** The summary after a batch. `duplicate` is files already in Transfers. `queued`: the batch was added with Add to queue. */
     batchDone: (added: string | number, duplicate: string | number, failed: string | number, queued = false) => {
       const a = Number(added);
       const d = Number(duplicate);
       const f = Number(failed);
       if (a === 0 && d === 0) return `Couldn't add ${f} ${f === 1 ? 'file' : 'files'}.`;
-      return [a > 0 ? (queued ? `Added ${a} to queue.` : `Added ${a}.`) : '', d > 0 ? `${d} already in Transfers.` : '', f > 0 ? `${f} failed.` : ''].filter(Boolean).join(' ');
+      return [a > 0 ? (queued ? `${a} ${a === 1 ? 'file' : 'files'} added to the queue.` : `Added ${a}.`) : '', d > 0 ? `${d} already in Transfers.` : '', f > 0 ? `${f} failed.` : ''].filter(Boolean).join(' ');
     },
     adsAllowed: (site: string | number) => `Blocking off on ${toName(site)}.`,
     adsBlocked: (site: string | number) => `Blocking on for ${toName(site)}.`,
@@ -162,6 +179,7 @@ export const notices = {
   addTorrent: {
     addedWaiting: 'Added. You can choose files once its details arrive.',
     otherTorrent: "The source's file is for a different torrent. Try another result.",
+    repaired: 'Torrent details restored.',
     addFailed: 'Something went wrong. Try again.',
   },
   detail: {
@@ -187,6 +205,9 @@ export const notices = {
   storage: {
     folderUpdated: 'Download folder updated.',
     defaultFolderRestored: 'Using the default download folder.',
+    /** After Delete files, when some couldn't be shown to be Maglev's or couldn't be deleted. */
+    filesStayed: (n: number | string, folder: string) =>
+      Number(n) === 1 ? `1 file stayed in ${toName(folder)}. Delete it in a file manager.` : `${n} files stayed in ${toName(folder)}. Delete them in a file manager.`,
   },
 } as const;
 
@@ -255,6 +276,9 @@ export const SEARCH_TURN_ON_MORE = 'Turn on more sources';
 /** The button on the idle Search screen that opens Settings → Search sources. */
 export const SEARCH_ADD_SOURCES = 'Add sources';
 export const offSourcesSentence = (k: number): string => (k === 1 ? '1 more source is off.' : `${k} more sources are off.`);
+
+/** The button on empty.engineStuck, on the waiting screen and over the saved list. */
+export const RESTART_MAGLEV = 'Restart Maglev';
 
 export const empty = {
   settingsFeedRules: { title: 'No rules yet', body: 'A rule picks which new items to download.' },
@@ -342,6 +366,17 @@ export const empty = {
   },
   engineError: {
     title: "The downloader didn't start",
+  },
+  /** app/_layout.tsx, once the start outlasts the splash. A long list can take a while to load, so this is not a warning. */
+  engineStarting: {
+    title: 'Starting the downloader',
+    body: 'Loading your saved downloads.',
+  },
+  /** app/_layout.tsx and NoticeHost, when the start has gone on so long that it may never end. */
+  engineStuck: {
+    title: "The downloader hasn't started",
+    body: 'Restart Maglev to try again. Your downloads stay in the list.',
+    restartFailed: "Maglev couldn't restart. Close it from your recent apps and open it again.",
   },
   /** utils/addErrorNotice.ts, app/add-torrent.tsx, app/engine-error.tsx */
   engineStopped: {
@@ -642,17 +677,75 @@ export const foundTray = {
   /** Read out after "Move to the other side", with the side the button now sits on. */
   buttonMoved: (side: 'left' | 'right') => `Files button moved to the ${side}`,
   count: (n: string | number) => `${n} found on this page`,
-  clear: 'Clear',
-  clearLabel: 'Clear the list of found files',
-  remove: (name: string | number) => `Remove ${name} from the list`,
+  /** The page has reached the most files one list holds. Older files made room. */
+  countFull: (n: string | number, most: number) => `${n} found · the list is full at ${most}`,
   hideSmall: 'Hide small files',
-  hidden: (n: string | number) => `${n} hidden`,
-  showHidden: (n: string | number) => `Show ${n} hidden small files`,
-  hideAgain: 'Hide small files again',
-  smallTag: 'Small file',
   countWithSmall: (n: string | number, small: string | number) => `${n} found on this page · ${small} small shown`,
-  hideNow: (n: string | number) => `Hide ${n} small`,
+  countOf: (k: number, n: number) => `${k} of ${n} files`,
+  checkingSizes: (k: number, n: number) => `${k} of ${n} files, checking sizes`,
+  clearAll: 'Clear all',
+  clearAllLabel: (n: number) => `Clear all ${n} files from the list`,
+  remove: (name: string | number) => `Remove ${name} from the list`,
+  showSmall: (n: number) => `Show ${n} small`,
+  hideShownSmall: (n: number) => `Hide ${n} small`,
+  onlySmall: (n: number) => (n === 1 ? 'The one file here is small, so it is hidden.' : `The ${n} files here are small, so they are hidden.`),
+  smallTag: 'Small file',
+  outsideSize: 'Outside your size',
+  playing: 'Playing',
+  sizeUnknown: 'Size unknown',
+  about: 'about',
+  types: { all: 'All', video: 'Video', audio: 'Audio', image: 'Image', subtitle: 'Subtitle', document: 'Document', archive: 'Archive', app: 'App', other: 'Other' },
+  typePlural: { video: 'videos', audio: 'audio files', image: 'images', subtitle: 'subtitles', document: 'documents', archive: 'archives', app: 'apps', other: 'other files' },
+  typeSpoken: (label: string, n: number) => `${label}, ${n} ${n === 1 ? 'file' : 'files'}`,
+  sorts: { largest: 'Largest', newest: 'Newest', name: 'Name', found: 'Order found' },
+  sortLines: { largest: 'Largest first', newest: 'Newest found', name: 'By name', found: 'In the order found' },
+  searchButton: 'Search files',
+  closeSearch: 'Close search',
+  searchLabel: 'Filter files by name',
+  searchPlaceholder: 'Filter by name',
+  searchClear: 'Clear filter text',
+  close: 'Close',
+  sortAndFilter: 'Sort and filter',
+  filtersOn: (n: number) => (n === 0 ? 'Sort and filter' : `Sort and filter, ${n} ${n === 1 ? 'filter' : 'filters'} on`),
+  sortBy: 'Sort by',
+  size: 'Size',
+  smallestSize: 'Smallest size',
+  largestSize: 'Largest size',
+  unknownTitle: 'Show files of unknown size',
+  unknownBody: "Some sites don't say how big a file is.",
+  format: 'Format',
+  hideSection: 'Hide',
+  smallFiles: 'Small files',
+  smallFilesBody: 'Kept for every page.',
+  transferFiles: 'Files already in Transfers',
+  hideTransferFiles: 'Hide files already in Transfers',
+  notInTransfers: 'not in Transfers',
+  showing: (k: number, n: number) => `Showing ${k} of ${n} files`,
+  done: 'Done',
+  reset: 'Reset',
+  resetFilters: 'Reset filters',
+  noMatch: 'No files match',
+  noName: (q: string) => `Nothing here is called "${q}".`,
+  hiddenName: (n: number, q: string) => (n === 1 ? `1 file with "${q}" in its name is hidden.` : `${n} files with "${q}" in their names are hidden.`),
+  showHidden: (n: number) => (n === 1 ? 'Show it' : 'Show them'),
+  noneOf: (what: string, size: string, formats: string) => ['No', what || 'files', size, formats ? `in ${formats}` : ''].filter(Boolean).join(' '),
+  showNew: (n: number) => `Show ${n} new`,
+  newFiles: (n: number) => `${n} new ${n === 1 ? 'file' : 'files'}`,
+  sortAgain: 'Sort again',
+  looking: 'Looking for files',
+  /** On a row found since the list was opened, or by the last Scan again. */
+  newTag: 'New',
+  /** After Scan again, in the line under the chips. */
+  foundNew: (n: number) => `${n} new ${n === 1 ? 'file' : 'files'} found.`,
+  nothingNew: 'Nothing new found.',
+  show: 'Show',
+  shownCleared: (n: number) => `Filters cleared to show the new ${n === 1 ? 'file' : 'files'}.`,
+  holdHint: 'Long-press to select several files',
+  streamAlone: 'Download this one on its own',
+  streamAloneSpoken: "can't be selected, download it on its own",
   inTransfers: 'In Transfers',
+  /** A file of a batch that sits on a device the person has not allowed. A tap on the row offers to allow it. */
+  needsOk: (device: string) => `Needs your OK. It's on ${device}, a device on your network.`,
   view: 'View',
   downloading: (n: string | number) => `${n} downloading`,
   downloadingLabel: (text: string) => `${text}. Open Transfers`,
@@ -660,20 +753,56 @@ export const foundTray = {
   /** Button on the already-in-Transfers notice. */
   open: 'Open',
   selectLabel: 'Select several files',
+  selectTitle: 'Select files',
   selectAll: 'Select all',
   selectNone: 'Select none',
   cancelSelect: 'Cancel',
   downloadN: (n: string | number) => `Download (${n})`,
   copyLink: 'Copy link',
+  copyLinks: 'Copy links',
+  copyLinksSpoken: (n: number) => `Copy ${n} links`,
+  copied: 'Copied',
+  linksCopied: (n: number) => (n === 1 ? 'Link copied' : `${n} links copied`),
+  copyFailed: "Couldn't copy",
+  removeTicked: 'Remove',
+  removeTickedSpoken: (n: number) => `Remove ${n} ${n === 1 ? 'file' : 'files'} from the list`,
+  /** Select all left files out. A tap on it opens the reasons. */
+  leftOut: (n: number) => `${n} left out. Why?`,
+  leftOutOpen: (n: number) => `${n} left out. Hide`,
+  leftWhy: {
+    stream: (n: number) => (n === 1 ? '1 stream. Download it on its own.' : `${n} streams. Download each one on its own.`),
+    app: (n: number) => (n === 1 ? '1 app. Tick it yourself if you trust the site.' : `${n} apps. Tick them yourself if you trust the site.`),
+    transfers: (n: number) => `${n} already in Transfers.`,
+    unknown: (n: number) => `${n} of unknown size, and a size limit is on.`,
+    outside: (n: number) => `${n} outside your size.`,
+    small: (n: number) => `${n} small ${n === 1 ? 'file' : 'files'}.`,
+  },
+  /** Button on "38 files were not added before Maglev closed." */
+  addMissing: (n: number) => (n === 1 ? 'Add it' : 'Add them'),
+  addingToQueue: (n: number) => `Adding ${n} ${n === 1 ? 'file' : 'files'} to the queue.`,
+  tapToSelect: 'Tap the files you want',
+  /** The same with large text or a low window, where it has one line. */
+  tapShort: 'Tap files',
   selectedLabel: (n: string | number) => `${n} selected`,
-  capNote: (n: string | number) => `Up to ${n} files at once.`,
+  selectedHidden: (n: number) => `${n} not shown`,
+  /** The size of the ticked files when some of them have no known size. */
+  overSize: (size: string) => `over ${size}`,
   batchTitle: (n: string | number) => `Download ${n} files`,
   batchKnown: (size: string) => `${size} in total`,
+  /** Under Save to when the batch is big. Active downloads is the setting's name in Speed and sharing. */
+  batchPace: 'They start a few at a time, as set in Active downloads.',
   unknownSizes: (n: string | number) => (Number(n) === 1 ? '1 file has no known size, so it is not counted.' : `${n} files have no known size, so they are not counted.`),
+  nameField: (name: string | number) => `File name for ${name}`,
+  renameFile: (name: string | number) => `Rename ${name}`,
+  doneRenaming: 'Done renaming',
+  checking: 'Checking the files…',
+  startReady: 'Start is ready.',
+  unchecked: (n: string | number) => (Number(n) === 1 ? "Couldn't check 1 file. It may be an app." : `Couldn't check ${n} files. They may be apps.`),
   scanAgain: 'Scan again',
-  scanAgainLabel: 'Forget this list and scan the page again',
+  scanAgainLabel: 'Scan the page again for more files',
   undo: 'Undo',
   removed: (name: string | number) => `Removed ${name}.`,
+  removedMany: (n: number) => `Removed ${n} ${n === 1 ? 'file' : 'files'}.`,
   cleared: (n: string | number) => `Cleared ${n} files.`,
 } as const;
 
@@ -707,6 +836,8 @@ export const saveToCard = {
   chipByType: 'By type',
   chipMore: 'More',
   noteDefault: 'Straight into your download folder',
+  noteStaged: 'Only for this download. The full download needs space on your phone before Maglev copies it here.',
+  noteUnverified: 'Couldn’t check this folder. Check that it’s available before you download.',
   noteOnlyThis: 'Only for this download',
   noteBatchByType: 'Each file goes in its type folder',
   sheetSubtitle: 'Only for this download.',
@@ -965,6 +1096,10 @@ export const tabsCopy = {
     moveUp: (name: string) => `Move ${name} up`,
     moveDown: (name: string) => `Move ${name} down`,
   },
+  showNames: {
+    title: 'Show tab names',
+    subtitle: 'When off, the bar shows icons only and is lower.',
+  },
   alwaysShown: 'Always shown',
   assistantNote: 'Turn the Assistant on in Settings to add its tab here.',
   names: {
@@ -1033,7 +1168,12 @@ export const storageCopy = {
   removeSelected: (n: number) => `Remove and delete ${n} ${n === 1 ? 'item' : 'items'}`,
   confirmTitle: 'Delete files from your phone?',
   confirmBody: (count: number, size: string) =>
-    `This removes ${count} ${count === 1 ? 'item' : 'items'} and deletes ${size} from your phone. There is no undo.`,
+    `This removes ${count} ${count === 1 ? 'item' : 'items'} and deletes up to ${size} from your phone. There is no undo.`,
+  /** Where files stayed, when the folder has no name or there is more than one (notices.storage.filesStayed). */
+  yourFolder: 'your folder',
+  yourFolders: 'your folders',
+  /** Under every question that deletes files. A picked folder can hold files saved by an earlier version, or changed since. */
+  someMayStay: "Files Maglev can't confirm it saved stay in your folder.",
   removed: (count: number) => `Removed ${count} ${count === 1 ? 'item' : 'items'}.`,
   removeFailed: "Couldn't remove everything. Try again.",
   selectNone: 'Select none',
@@ -1090,7 +1230,6 @@ export const sortByTypeCopy = {
     sortedCopiedWhenDone: 'Sorted by type. Copied here when the download finishes.',
     torrentLargestDecides: (fileName: string) => `Sorted by type. The largest file you ticked decides: ${fileName}.`,
     pickedWhenItStarts: 'Folder: picked when it starts',
-    batchSaveTo: (root: string) => `Save to ${root}, each file in its type folder.`,
     unwritableFallback: (folderName: string, rootName: string) =>
       `The ${folderName} folder can't be used, so this goes to ${rootName}.`,
   },
@@ -1149,6 +1288,13 @@ export const backupCopy = {
   expired: (n: number) => (n === 1 ? "1 download couldn't be restored because its link expired" : `${n} downloads couldn't be restored because their links expired`),
   signInAgain: (name: string) => `Sign in again to ${name}`,
   openDebrid: 'Open Debrid services',
+  /** A key or login that the restore left out, and why. */
+  secretRemoved: {
+    assistantKey: "The Assistant's saved key was removed, because this backup uses another provider or address. Add a key in Settings › Assistant.",
+    proxyLogin: 'The proxy username and password were removed, because this backup uses another proxy address. Add them in Settings › Network › Advanced.',
+    proxyLoginNoProxy: "The proxy username and password were removed, because this backup doesn't use a proxy. To use one again, set it up in Settings › Network › Advanced.",
+    feedKey: 'Feeds with a private key in their link need that link again, because keys are never saved in a backup. In Feeds, remove each one and add it with its full link.',
+  },
   defaultFolder: (n: number) => `${n} saved to the default folder, because the old folder isn't on this phone`,
   sortFoldersReset: (defaults: string[]) =>
     defaults.length === 1
@@ -1395,6 +1541,9 @@ export const quickShareCopy = {
   tryAgain: 'Try again',
   /** A cloud share link with no file behind it (a folder, a private or deleted file): opens Add a link. */
   pasteAnother: 'Paste another link',
+  /** The server refused a signed link whose own date has passed. Add a link shows the same words. */
+  linkExpired: 'Link expired',
+  linkExpiredBody: 'This link has stopped working. Open the page it came from and copy a new link.',
   noLink: 'No link in what you shared',
   copyDetails: 'Copy details',
   detailsCopied: 'Copied. Paste it into your bug report.',
@@ -1404,6 +1553,9 @@ export const quickShareCopy = {
   addedToQueue: 'Added to queue',
   addingToQueue: 'Adding to queue',
   added: 'Added to Maglev',
+  repair: 'Restore torrent details',
+  repairNote: 'Your folder and file choices stay the same.',
+  repaired: 'Torrent details restored.',
   addedServiceLater: 'Added to Maglev. It starts when you open the app.',
   couldNotAdd: "Couldn't add that. Try again.",
   /** A magnet sent to the default debrid service without the card. The service gets it a few seconds later, so this
@@ -1729,15 +1881,17 @@ export const longNameCopy = {
 } as const;
 // endregion long names
 
-// region star prompt
-export const starCopy = {
-  title: 'Enjoying Maglev?',
-  body: 'A star on GitHub helps other people find it.',
-  star: 'Star on GitHub',
-  notNow: 'Not now',
-  never: "Don't ask again",
+export const remindersCopy = {
+  title: 'Want occasional reminders?',
+  enable: 'Turn on reminders',
+  skip: 'Keep off',
+  body: 'Tips, updates and ways to support Maglev. At most once every 14 days. Download alerts stay the same.',
+  stop: 'Choose “Not now” twice in a row to stop reminders for good.',
+  locked: 'Off · Locked. You chose “Not now” twice. Reminders have stopped for good.',
+  blocked: 'Android has blocked these reminders.',
+  unavailable: 'Couldn’t check reminders. Try again.',
+  failed: 'Couldn’t save your choice. Try again.',
 } as const;
-// endregion star prompt
 
 // region subtitle settings. Strings shared with the sheet live in utils/subtitles/copy.ts.
 export const subtitleSettingsCopy = {
@@ -2061,6 +2215,8 @@ export const PLAYLIST_COPY = {
   back: 'Back',
   picked: (n: number, total: number) => `${n} of ${total} picked`,
   showingFirst: (shown: number, total: number) => `Showing the first ${shown} of ${total}`,
+  /** List entries the site gave no address for. The video card says the same (QuickShareText.noLinkLine). */
+  noLink: (n: number) => (n === 1 ? '1 video left out. The site gave no link to it.' : `${n} videos left out. The site gave no links to them.`),
   selectAll: 'Select all',
   clear: 'Clear',
   pickRange: 'Pick a range',
@@ -2131,6 +2287,7 @@ const PLAYLIST_SONGS_COPY = {
   title: 'Choose songs',
   reading: 'Reading the list…',
   readFailedTitle: "Couldn't read this list",
+  noLink: (n: number) => (n === 1 ? '1 song left out. The site gave no link to it.' : `${n} songs left out. The site gave no links to them.`),
   pickAtLeastOne: 'Pick at least one song',  download: (n: number) => `Download ${n} ${n === 1 ? 'song' : 'songs'}`,
   capNote: (limit: number, picked: number) =>
     `Only the first ${limit.toLocaleString('en-US')} of ${picked.toLocaleString('en-US')} songs are added at once. Pick the rest again afterwards.`,

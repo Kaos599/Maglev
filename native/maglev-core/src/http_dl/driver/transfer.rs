@@ -76,6 +76,7 @@ impl Downloads {
                     return;
                 }
                 let held = self.is_held(&id);
+                let _admission = self.admission();
                 // The hold is read, acted on and cleared under one lock, so a resume can't land between the read and
                 // the pause and be lost (`resume` takes the same lock).
                 let _start = self.start_lock.lock();
@@ -91,6 +92,7 @@ impl Downloads {
                         // itself once there is room, and start a download the user asked to keep waiting.
                         Event::ProbeOk { slot_free: false, gov_allows: true, space_ok: true }
                     } else {
+                        let space_ok = space_ok && !self.copy_start_blocked(&id);
                         Event::ProbeOk { slot_free, gov_allows, space_ok }
                     };
                     self.dispatch(&id, ev)
@@ -173,7 +175,8 @@ impl Downloads {
         self.finalize_pending_sort(id, &reply.name, reply.content_type.as_deref())?;
         // The name this download wants, and what the folder already holds under it.
         let wanted = self.update(id, |rec, _| {
-            rec.name.is_empty().then(|| proposed_name(rec, &reply.name, reply.content_type.as_deref()))
+            (rec.name.is_empty() && !rec.keep_pending)
+                .then(|| proposed_name(rec, &reply.name, reply.content_type.as_deref()))
         }).flatten();
         let found = match wanted.as_deref() {
             Some(w) => self.inspect_link(id, &client, &reply, w).await,
@@ -184,6 +187,19 @@ impl Downloads {
         // name can't both take it.
         let mut guard = self.inner.lock();
         let inner = &mut *guard;
+        if let Some(r) = inner.records.get_mut(id) {
+            let live = inner.live.entry(id.to_string()).or_default();
+            if !Self::before_new_facts(r, live, reply.info.size, reply.info.validator.as_deref(), &reply.final_url) {
+                return Ok(());
+            }
+        }
+        // Keep both never adopts a file that appeared during a network hold.
+        let kept = if let Some(r) = inner.records.get(id).filter(|r| r.keep_pending) {
+            let wanted = proposed_name(r, &reply.name, reply.content_type.as_deref());
+            Some(self.keep_name(inner, Path::new(&r.folder), &wanted, Some(id)).ok_or(ProbeFail::Enospc)?)
+        } else {
+            None
+        };
         let taken_by_others: Vec<String> = inner
             .records
             .values()
@@ -196,13 +212,16 @@ impl Downloads {
             rec.resumable = reply.info.resumable;
             rec.parts_ok = reply.ranges_ok;
             rec.final_url = Some(reply.final_url.clone());
+            if let Some(name) = kept {
+                rec.name = name;
             // Reserve exactly the name inspected above. A resumed transfer keeps its existing part.
-            if let Some(wanted) = wanted.filter(|_| rec.name.is_empty()) {
+            } else if let Some(wanted) = wanted.filter(|_| rec.name.is_empty()) {
                 let folder = PathBuf::from(&rec.folder);
                 let key = rec.folder.clone();
                 let free = |n: &str| {
                     final_path(&folder, n).exists()
                         || part_path(&folder, n).exists()
+                        || !duplicates::absent(&sidecar_path(&folder, n))
                         || taken_by_others.contains(&format!("{key}\u{0}{n}"))
                 };
                 // A name another transfer of this list holds is never adopted.
@@ -213,9 +232,46 @@ impl Downloads {
         Ok(())
     }
 
+    /// A probe may be followed by a long pause. Check again before either writer reads or rewrites metadata.
+    pub(super) fn start_kept_copy(&self, id: &str) -> bool {
+        {
+            let inner = self.inner.lock();
+            let Some(r) = inner.records.get(id) else { return false };
+            if !r.keep_pending { return true; }
+        }
+        // As with replacement, serialize publication with other list saves. Until the
+        // new name is durable, a restart must still see an unowned reservation.
+        let _save = manager::SAVE_LOCK.lock();
+        let mut inner = self.inner.lock();
+        let Some(r) = inner.records.get(id) else { return false };
+        if !r.keep_pending || r.state != State::Downloading || r.name.is_empty() { return false; }
+        let dir = Path::new(&r.folder);
+        let Some(name) = self.keep_name(&inner, dir, &r.name, Some(id)) else { return false };
+        let next = inner.records.values().map(|row| {
+            let mut saved = persisted(row);
+            if row.id == id {
+                saved.name = name.clone();
+                saved.keep_pending = false;
+                saved.keep_started = true;
+            }
+            saved
+        }).collect();
+        if !self.write_snapshot(next, &inner.news) { return false; }
+        if self.keep_name(&inner, dir, &name, Some(id)).as_deref() != Some(name.as_str()) {
+            self.write_snapshot(inner.records.values().map(persisted).collect(), &inner.news);
+            return false;
+        }
+        let r = inner.records.get_mut(id).unwrap();
+        r.name = name;
+        r.keep_pending = false;
+        r.keep_started = true;
+        true
+    }
+
     /// The transfer task of one download: prepare the part file, then request, judge, write, retry.
     pub(super) async fn transfer(self: Arc<Self>, id: String) {
         if self.update(&id, |r, _| r.stream.is_some()).unwrap_or(false) {
+            tokio::task::block_in_place(|| self.trust_syncs(&id));
             return self.transfer_stream(id).await;
         }
         // A download restored before its probe ran has no name yet.
@@ -267,6 +323,12 @@ impl Downloads {
             if self.hold_if_existing(&id) {
                 return;
             }
+            // A restored or deferred download may already own a slot when its probe learns the size.
+            let _admission = self.admission();
+            if self.copy_start_blocked(&id) {
+                self.dispatch_if(&id, None, None, |r, _| (r.state == State::Downloading).then_some(Event::Enospc));
+                return;
+            }
         }
         // An allowed host is pinned before the first request (a restored download may not be yet).
         while self.pin_lan_host(&id).await.is_err() {
@@ -299,6 +361,17 @@ impl Downloads {
                     DirectRead::Again => continue,
                     DirectRead::Stop => return,
                 }
+            }
+            // The count is back at what the resume record claims, and the rest is fetched again. Only then do syncs count
+            // again: before it, a pause and a new link would record bytes that a failed sync has lost.
+            match tokio::task::block_in_place(|| self.claim_part(&id).inspect(|_| self.trust_syncs(&id))) {
+                Ok(false) => {}
+                Ok(true) => return self.finish_whole(&id, &client).await,
+                Err(ev) => { self.dispatch(&id, ev); return; }
+            }
+            if !tokio::task::block_in_place(|| self.start_kept_copy(&id)) {
+                self.dispatch(&id, Event::ValidatorChanged);
+                return;
             }
             // Several connections when the file allows it (and the download has not fallen back). A fallback comes
             // back here with the sidecar already cut down to the contiguous prefix, so the single connection resumes
@@ -489,21 +562,38 @@ impl Downloads {
             };
             match reply {
                 Reply::Body { offset, total: learned } => {
-                    if !restart && learned.is_some() {
-                        self.update(&id, |rec, _| rec.size = learned);
+                    if let Some(learned) = learned.filter(|size| !restart && Some(*size) != total) {
+                        // Some servers reveal the size only on the request that sends the file.
+                        let _admission = self.admission();
+                        self.update(&id, |rec, _| rec.size = Some(learned));
+                        if self.copy_start_blocked(&id) {
+                            self.dispatch_if(&id, None, None, |r, _| (r.state == State::Downloading).then_some(Event::Enospc));
+                            return;
+                        }
                     }
                     let size = learned.or(total);
                     if let Some(sz) = size.filter(|_| !restart) {
+                        // A FAT32 card can never hold a file over 4 GB: say so now, not when the write stops there.
+                        if too_big_for_card(sz, tokio::task::block_in_place(|| card_fat(&folder))) {
+                            // Nothing was written yet: the empty part file and its sidecar go, so nothing is left on
+                            // the card (Remove that keeps files would keep them for good).
+                            if offset == 0 && file.metadata().map(|m| m.len() == 0).unwrap_or(false) {
+                                self.update_side(&id, |r, _| delete_partial(r));
+                            }
+                            self.dispatch(&id, Event::FileTooLarge);
+                            return;
+                        }
                         // The size is known now: stop before allocating more than the storage can hold.
                         let free = tokio::task::block_in_place(|| free_space(&folder));
                         if !fits(Some(sz), offset, free) {
                             self.dispatch(&id, Event::Enospc);
                             return;
                         }
-                        // Pre-allocate once for a fresh file.
+                        // Pre-allocate once for a fresh file. On a card it is only emptied: sizing it there writes
+                        // zeros over the whole file first (`on_removable_card`).
                         let alloc = tokio::task::block_in_place(|| {
                             if file.metadata().map(|m| m.len()).unwrap_or(0) != sz && offset == 0 {
-                                file.set_len(sz)
+                                file.set_len(if on_removable_card(&folder) { 0 } else { sz })
                             } else {
                                 Ok(())
                             }
@@ -574,8 +664,14 @@ impl Downloads {
                     self.update(&id, |_, l| l.direct = None);
                     continue;
                 }
+                // The server has nothing past the bytes held, so every byte is in. `finish` takes the step itself, once
+                // they are on storage.
+                Reply::Event(Event::Got416 { held_equals_total: true }) => {
+                    self.finish(&id, &file);
+                    return;
+                }
                 Reply::Event(ev) => {
-                    let (state, _) = self.dispatch(&id, ev);
+                    self.dispatch(&id, ev);
                     if ev == Event::NotAFile {
                         // A page is never saved: drop the part file. Bytes of the file written before the page came
                         // stay, so a new link can go on from them, unless the record has no ETag, date or size to
@@ -585,9 +681,6 @@ impl Downloads {
                                 delete_partial(rec);
                             }
                         });
-                    }
-                    if state == State::Verifying {
-                        self.finish(&id, &file);
                     }
                     return;
                 }
@@ -716,98 +809,163 @@ impl Downloads {
     /// The slow flush runs outside the list lock. A newer sidecar always wins the rename.
     fn checkpoint_replacement(
         &self, id: &str, owner: tokio::task::Id, file: &File, side: &mut Sidecar, path: &Path, pos: u64,
-    ) -> io::Result<()> {
-        file.sync_data()?;
+    ) -> Result<(), Event> {
+        if self.sync_bytes(id, || file.sync_data())? == Synced::NoSyncHere {
+            return Ok(());
+        }
         let ticket = self.update(id, |rec, live| {
             if !owns_task(rec, live, owner) {
                 return None;
             }
             rec.held = pos;
             live.sidecar_changed();
-            Some(live.side_epoch)
+            Some((live.side_epoch, rec.clone()))
         });
-        let Some(Some(ticket)) = ticket else { return Ok(()) };
+        let Some(Some((ticket, row))) = ticket else { return Ok(()) };
         side.set_single_pos(pos);
-        let staged = side.stage(path)?;
+        if let Some(stamp) = Self::keep_stamp(&row, &side.segments) {
+            side.origin = Some(stamp);
+        }
+        if !publication::describe(&row, side) { return Ok(()); }
+        let staged = side.stage(path).map_err(|e| io_event(&e, 0))?;
         #[cfg(test)]
         self.restart_gap();
         self.update(id, |rec, live| {
             if live.side_epoch == ticket && owns_task(rec, live, owner) {
-                staged.commit()?;
+                staged.commit().map_err(|e| io_event(&e, 0))?;
             }
             Ok(())
         }).unwrap_or(Ok(()))
     }
 
-    /// Stage both offsets outside the list lock. Publish only for the task that checked the
-    /// response, with a rollback ready if resizing the part fails after the first rename.
-    fn restart_whole(
+    /// Whether the copy to the picked folder still has room when a whole answer gives the file a new size.
+    fn copy_refuses(&self, id: &str, row: &DlRecord, size: Option<u64>) -> bool {
+        let folder = Path::new(&row.folder);
+        if size.is_none() || size == row.size || (row.delivery_tree.is_none() && self.target_bytes(folder).is_none()) {
+            return false;
+        }
+        let target = self.download_target(row.delivery_tree.as_deref());
+        let others = self.others_need(folder, Some(id), target.as_ref());
+        self.resume_bound(folder, size, row.held, others, false, target.as_ref()).held
+    }
+
+    /// Publish zero before the kept prefix is overwritten: a crash after the part is sized must never turn zero-filled
+    /// bytes into an apparently resumable range. Both offsets are staged outside the list lock, and published only for
+    /// the task that checked the response. The list is saved between the sidecar and the resize, since a kept copy's
+    /// checkpoint carries a count the list must know, and a resize that fails puts the old offset back.
+    /// False means a pause, removal or another owner superseded this writer.
+    pub(super) fn restart_whole(
         self: &Arc<Self>,
         id: &str,
         owner: tokio::task::Id,
         file: &File,
         size: Option<u64>,
         len: u64,
-    ) -> io::Result<bool> {
-        let Some((ticket, (folder, held, mut previous))) = self.side_ticket(id, |r| {
-            let side = Sidecar::new(&sidecar_url(r), &r.name, r.size, r.validator.clone()).with_origin(sidecar_origin(r));
-            (PathBuf::from(&r.folder), r.held, side)
-        }) else { return Ok(false) };
-        let current = |rec: &DlRecord, live: &Live| {
-            live.side_epoch == ticket && owns_task(rec, live, owner)
-        };
+    ) -> Result<bool, Event> {
+        let failed = |e: io::Error| io_event(&e, 0);
+        let Some((ticket, row)) = self.side_ticket(id, Clone::clone) else { return Ok(false) };
+        // Every writer opens its part through `open_download_part`, which records whose file it is.
+        let identity = publication::identity(file).map_err(|_| Event::ValidatorChanged)?;
+        if !(row.part_created || row.part_migrated) || row.part_identity != Some(identity) {
+            return Err(Event::ValidatorChanged);
+        }
+        let folder = PathBuf::from(&row.folder);
         // Known-size files are overwritten in place. Credit only the committed prefix,
         // since the rest of a preallocated file can still be sparse.
-        let reusable = if size.is_some() { held } else { 0 };
-        let rejection = if overruns(0, len, size) {
-            Some(Event::ValidatorChanged)
-        } else if !fits(Some(size.unwrap_or(len)), reusable, self.space_of(&folder).map(|s| s.free)) {
-            Some(Event::Enospc)
-        } else {
-            None
-        };
-        if let Some(event) = rejection {
-            self.dispatch_if(id, None, None, |rec, live| current(rec, live).then_some(event));
-            return Ok(false);
+        let reusable = if size.is_some() { row.held } else { 0 };
+        {
+            let _admission = self.admission();
+            let rejection = if overruns(0, len, size) {
+                Some(Event::ValidatorChanged)
+            } else if size.is_some_and(|s| too_big_for_card(s, card_fat(&folder))) {
+                Some(Event::FileTooLarge)
+            } else if !fits(Some(size.unwrap_or(len)), reusable, self.space_of(&folder).map(|s| s.free))
+                || self.copy_refuses(id, &row, size)
+            {
+                Some(Event::Enospc)
+            } else {
+                None
+            };
+            if let Some(event) = rejection {
+                self.dispatch_if(id, None, None, |rec, live| {
+                    (live.side_epoch == ticket && owns_task(rec, live, owner)).then_some(event)
+                });
+                return Ok(false);
+            }
         }
-        let path = sidecar_path(&folder, &previous.name);
-        let zero = Sidecar::new(&previous.url, &previous.name, size, previous.validator.clone())
-            .with_origin(previous.origin.clone()).stage(&path)?;
-        previous.set_single_pos(held);
-        let rollback = previous.stage(&path)?;
+        let mut next = row.clone();
+        Self::retire_checkpoint(&mut next);
+        next.size = size;
+        let path = sidecar_path(&folder, &row.name);
+        // Both say what shows the part again. The old bytes are still in it here, so the way back can describe them too.
+        let stage = |r: &DlRecord| {
+            let mut side = Sidecar::new(&sidecar_url(r), &r.name, r.size, r.validator.clone());
+            side.set_single_pos(r.held);
+            side.origin = Self::keep_stamp(r, &side.segments).or_else(|| sidecar_origin(r));
+            if !publication::describe(r, &mut side) { return Err(Event::ValidatorChanged); }
+            side.stage(&path).map_err(failed)
+        };
+        let zero = stage(&next)?;
+        // The way back saves a position too, so its bytes are put on storage first. A card that can't do that takes no new file.
+        if self.sync_bytes(id, || file.sync_data())? == Synced::NoSyncHere {
+            return Err(Event::StorageGone);
+        }
+        let rollback = stage(&row)?;
         #[cfg(test)]
         self.restart_gap();
-        let mut result = Ok(false);
-        self.dispatch_if(id, None, None, |rec, live| {
-            if !current(rec, live) {
-                return None;
+        let published = self.update(id, |rec, live| {
+            if live.side_epoch != ticket || !owns_task(rec, live, owner) {
+                return Ok(None);
             }
-            if let Err(error) = zero.commit() {
-                result = Err(error);
-                return None;
+            if rec.keep_started && Self::owned_checkpoint(rec).is_err() {
+                return Err(Event::ValidatorChanged);
             }
-            if let Err(error) = file.set_len(size.unwrap_or(0)) {
-                if rollback.commit().is_err() {
-                    // The zero sidecar won. Keep memory in step with it on a second disk failure.
-                    rec.held = 0;
-                    rec.size = size;
-                    return Some(Event::StorageGone);
-                }
-                result = Err(error);
-                return None;
-            }
+            zero.commit().map_err(failed)?;
+            live.sidecar_changed();
             rec.held = 0;
             rec.size = size;
+            rec.keep_generation = next.keep_generation;
+            Ok(Some(live.side_epoch))
+        });
+        let Some(epoch) = published.transpose()?.flatten() else { return Ok(false) };
+        if !self.save() {
+            return Err(Event::StorageGone);
+        }
+        let mut result = Ok(false);
+        self.dispatch_if(id, None, None, |rec, live| {
+            if live.side_epoch != epoch || !owns_task(rec, live, owner) {
+                return None;
+            }
+            // Growing a file on removable storage writes zeros over the entire file.
+            let sized = file.metadata().and_then(|m| match size {
+                Some(s) if m.len() < s && on_removable_card(&folder) => Ok(()),
+                s => file.set_len(s.unwrap_or(0)),
+            });
+            if let Err(error) = sized {
+                if rollback.commit().is_err() {
+                    // The zero sidecar won, and memory already agrees with it.
+                    return Some(Event::StorageGone);
+                }
+                rec.held = row.held;
+                rec.size = row.size;
+                rec.keep_generation = row.keep_generation;
+                live.sidecar_changed();
+                result = Err(failed(error));
+                return None;
+            }
             result = Ok(true);
             Some(Event::Got200OnResume)
         });
+        if result.is_err() {
+            self.save();
+        }
         #[cfg(test)]
         self.restart_gap();
         result
     }
 
     #[cfg(test)]
-    fn restart_gap(&self) {
+    pub(super) fn restart_gap(&self) {
         let gap = self.side_gap_test.lock().take();
         if let Some(gap) = gap {
             gap();
@@ -824,14 +982,37 @@ impl Downloads {
         .unwrap_or(0)
     }
 
+    /// Puts a record at 0 beside a new part, in place of whatever is there, before the part gets its size: a sized part is
+    /// full of zeros, and an older record would take them for bytes it holds once Android has closed Maglev in between.
+    /// Every download gets one, also from a server that can't go on from the middle: it shows whose the part is. One that
+    /// can't be saved stops the start, with the part not yet touched. The count in memory goes to 0 in the same lock: a
+    /// pause writes it over the record while the part gets its size.
+    pub(super) fn start_from_zero(&self, id: &str, mut zero: Sidecar, path: &Path) -> Result<(), Event> {
+        // Skipped when the download was removed meanwhile (see `flush_side`).
+        self.update_side(id, |r, _| {
+            r.held = 0;
+            if r.keep_started { zero.origin = Self::keep_stamp(r, &zero.segments); }
+            zero.save(path)
+        }).unwrap_or(Ok(())).map_err(|e| storage_event(&e))
+    }
+
     /// Creates the folder, decides whether the part file can be continued and opens it.
     /// `Err` carries the event to feed the machine.
-    fn prepare_part(self: &Arc<Self>, id: &str) -> Result<(File, u64), Event> {
+    pub(super) fn prepare_part(self: &Arc<Self>, id: &str) -> Result<(File, u64), Event> {
         let (folder, name, total, validator, resumable, url, origin) = self
             .update(id, |r, _| {
                 (PathBuf::from(&r.folder), r.name.clone(), r.size, r.validator.clone(), r.resumable, sidecar_url(r), sidecar_origin(r))
             })
             .ok_or(Event::Transient { attempts: MAX_ATTEMPTS })?;
+        // Making the folder would answer "no permission" where the card is what's missing.
+        if card_is_out(&folder) {
+            return Err(Event::StorageGone);
+        }
+        // A FAT32 card can never hold a file over 4 GB: refused before the part file is made, not when the write stops
+        // at 4 GB, so nothing is left on the card.
+        if total.is_some_and(|t| too_big_for_card(t, card_fat(&folder))) {
+            return Err(Event::FileTooLarge);
+        }
         std::fs::create_dir_all(&folder).map_err(|e| io_event(&e, 0))?;
         let part = part_path(&folder, &name);
         let side_path = sidecar_path(&folder, &name);
@@ -847,32 +1028,37 @@ impl Downloads {
         if !usable && had_data && !resumable {
             self.update(id, |r, _| r.notice = Some(NO_RESUME_NOTICE.to_string()));
         }
-        let file = OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .open(&part)
-            .map_err(|e| io_event(&e, 0))?;
+        let file = self.open_download_part(id, &part, held == 0)?;
         if held == 0 {
+            let zero = Sidecar::new(&url, &name, total, validator.clone()).with_origin(origin.clone());
+            self.start_from_zero(id, zero, &side_path)?;
             file.set_len(0).map_err(|e| io_event(&e, 0))?;
             if let Some(t) = total {
                 // Never allocate more than the storage can hold, with the reserve left over.
                 if !fits(Some(t), 0, free_space(&folder)) {
                     return Err(Event::Enospc);
                 }
-                file.set_len(t).map_err(|e| io_event(&e, 0))?;
+                // Not on a card: sizing the file there writes zeros over all of it first (`on_removable_card`).
+                if !on_removable_card(&folder) {
+                    file.set_len(t).map_err(|e| io_event(&e, 0))?;
+                }
             }
+            #[cfg(test)]
+            if crate::moves::refusing::stops_once_sized(&folder) { return Err(Event::StorageGone); }
         }
-        if can_resume(resumable, validator.as_deref(), total) {
+        if held > 0 {
             let mut sc = Sidecar::new(&url, &name, total, validator).with_origin(origin);
             sc.set_single_pos(held);
             // Skipped when the download was removed meanwhile (see `flush_side`).
-            self.update_side(id, |_, _| {
-                let _ = sc.save(&side_path);
-            });
+            self.update_side(id, |r, _| {
+                if r.keep_started { sc.origin = Self::keep_stamp(r, &sc.segments); }
+                if publication::describe(r, &mut sc) { sc.save(&side_path) } else { Ok(()) }
+            }).unwrap_or(Ok(())).map_err(|e| storage_event(&e))?;
         }
-        self.update(id, |r, _| r.held = held);
+        self.update(id, |r, live| {
+            r.held = held;
+            live.opening = false;
+        });
         Ok((file, held))
     }
 
@@ -1014,8 +1200,7 @@ impl Downloads {
                         let saved = tokio::task::block_in_place(|| {
                             self.checkpoint_replacement(id, task, file, &mut side, &side_path, pos)
                         });
-                        if let Err(error) = saved {
-                            let event = io_event(&error, 0);
+                        if let Err(event) = saved {
                             if !matches!(event, Event::Transient { .. }) {
                                 self.dispatch_if(id, None, None, |rec, live| {
                                     owns_task(rec, live, task).then_some(event)
@@ -1033,7 +1218,9 @@ impl Downloads {
                         return Streamed::Stopped;
                     }
                     let pos = wb.written();
-                    self.flush_side(id, &mut side, &side_path, file, pos, resumable);
+                    if let Some(ev) = self.flush_side(id, &mut side, &side_path, file, pos, resumable) {
+                        return self.sync_failed(id, ev);
+                    }
                     return Streamed::Broken(pos);
                 }
                 Err(_) => {
@@ -1049,7 +1236,9 @@ impl Downloads {
                         if let Some(held) = progress.restart_from {
                             return Streamed::Stalled(held);
                         }
-                        self.flush_side(id, &mut side, &side_path, file, pos, resumable);
+                        if let Some(ev) = self.flush_side(id, &mut side, &side_path, file, pos, resumable) {
+                            return self.sync_failed(id, ev);
+                        }
                         self.update(id, |rec, _| rec.held = base_held.saturating_add(pos));
                         return Streamed::Stalled(pos);
                     }
@@ -1084,8 +1273,7 @@ impl Downloads {
                 match reset {
                     Ok(true) => {}
                     Ok(false) => return Streamed::Stopped,
-                    Err(e) => {
-                        let event = io_event(&e, 0);
+                    Err(event) => {
                         if matches!(event, Event::Transient { .. }) {
                             return Streamed::Broken(held);
                         }
@@ -1111,7 +1299,9 @@ impl Downloads {
                     return self.write_failed(id, &e, &mut side, &side_path, file, wb.written(), resumable);
                 }
                 let pos = wb.written();
-                self.flush_side(id, &mut side, &side_path, file, pos, resumable);
+                if let Some(ev) = self.flush_side(id, &mut side, &side_path, file, pos, resumable) {
+                    return self.sync_failed(id, ev);
+                }
                 self.update(id, |rec, _| rec.held = base_held.saturating_add(pos));
                 return Streamed::Stalled(pos);
             }
@@ -1166,7 +1356,9 @@ impl Downloads {
                 if let Err(e) = wb.flush(&mut write) {
                     return self.write_failed(id, &e, &mut side, &side_path, file, wb.written(), resumable);
                 }
-                self.flush_side(id, &mut side, &side_path, file, wb.written(), resumable);
+                if let Some(ev) = self.flush_side(id, &mut side, &side_path, file, wb.written(), resumable) {
+                    return self.sync_failed(id, ev);
+                }
             }
             if limit > 0 {
                 let got = wb.received();
@@ -1197,8 +1389,11 @@ impl Downloads {
             return Streamed::Stopped;
         }
         let n = self.update(id, |_, l| l.attempts).unwrap_or(0);
-        self.flush_side(id, side, side_path, file, written, resumable);
+        let unsynced = self.flush_side(id, side, side_path, file, written, resumable);
         let ev = io_event(e, n);
+        if let (Event::Transient { .. }, Some(lost)) = (ev, unsynced) {
+            return self.sync_failed(id, lost);
+        }
         let (state, _) = self.dispatch(id, ev);
         if matches!(ev, Event::Transient { .. }) && state == State::Downloading {
             Streamed::Broken(written)
@@ -1231,7 +1426,7 @@ impl Downloads {
 
     /// A healthy window advances the clock even on a replay, but only new committed bytes
     /// can forgive past stalls. Otherwise replaying a fast prefix buys unlimited retries.
-    fn check_body_stall(&self, id: &str, limit: u64, clock: &mut StallClock, advanced: bool) -> bool {
+    pub(super) fn check_body_stall(&self, id: &str, limit: u64, clock: &mut StallClock, advanced: bool) -> bool {
         let now = Instant::now();
         match clock.check(now, self.floor_for_limit(limit)) {
             StallCheck::Stalled => true,
@@ -1289,16 +1484,38 @@ impl Downloads {
         self.state_of(id) == Some(State::Downloading)
     }
 
-    pub(super) fn flush_side(&self, id: &str, side: &mut Sidecar, path: &Path, file: &File, pos: u64, resumable: bool) {
+    /// Saves the position of a transfer over one connection, once its bytes are on storage. When they can't be put there
+    /// the older record stays, and what comes back is the event to stop with (`sync_failed`): the bytes since that record
+    /// may be gone, so anything fetched after them would only be fetched again.
+    pub(super) fn flush_side(
+        &self, id: &str, side: &mut Sidecar, path: &Path, file: &File, pos: u64, resumable: bool,
+    ) -> Option<Event> {
         if !resumable {
-            return;
+            return None;
         }
-        let Some((ticket, ())) = self.side_ticket(id, |_| ()) else { return };
+        let (ticket, ()) = self.side_ticket(id, |_| ())?;
         tokio::task::block_in_place(|| {
-            let _ = file.sync_data();
-            side.set_single_pos(pos);
-            self.save_side(id, ticket, side, path);
+            match self.sync_bytes(id, || file.sync_data()) {
+                Ok(Synced::OnStorage) => {
+                    side.set_single_pos(pos);
+                    self.save_side(id, ticket, side, path);
+                    None
+                }
+                Ok(Synced::NoSyncHere) => None,
+                Err(ev) => Some(ev),
+            }
+        })
+    }
+
+    /// Stops the transfer after a failed sync of its part file. Only the task that still has the download steps it: a
+    /// resumed one that waits for its turn goes back to the resume record by itself, and after Shut down the next start
+    /// does.
+    pub(super) fn sync_failed(self: &Arc<Self>, id: &str, ev: Event) -> Streamed {
+        let task = tokio::task::try_id();
+        self.dispatch_if(id, None, None, |rec, live| {
+            (rec.state == State::Downloading && live.task.as_ref().map(|t| t.id()) == task).then_some(ev)
         });
+        Streamed::Stopped
     }
 
     /// `finish` after the last look at a link with no ETag or date. Resuming such a link was only ever vouched for by
@@ -1334,7 +1551,10 @@ impl Downloads {
                 .update(id, |r, _| (stitched && r.resumable && r.validator.is_none() && r.stream.is_none()).then_some(r.size).flatten())
                 .flatten();
             let Some(total) = bare else { break };
-            let _ = tokio::task::block_in_place(|| file.sync_all());
+            if let Err(ev) = tokio::task::block_in_place(|| self.sync_bytes(id, || file.sync_all())) {
+                self.sync_failed(id, ev);
+                return;
+            }
             if share && self.ensure_direct(id, client).await.is_err() {
                 // Every byte is here: a read that fails now (the network, a busy host, even a page the host changed)
                 // waits and tries again, and the retries running out ends it as any unreachable link.
@@ -1418,6 +1638,7 @@ impl Downloads {
         };
         let Some(ext) = sniff_part(&folder, &name) else { return };
         let leftovers: Vec<PathBuf>;
+        let identity;
         {
             let mut guard = self.inner.lock();
             let inner = &mut *guard;
@@ -1437,8 +1658,10 @@ impl Downloads {
                     || part_path(&folder, n).exists()
                     || taken_by_others.contains(&format!("{key}\u{0}{n}"))
             });
+            let Whose::Own(own) = publication::whose(rec, &part_path(&folder, &name)) else { return };
             let Some(l) = stage_name(&folder, &name, &new) else { return };
             leftovers = l;
+            identity = own.id;
             rec.name = new;
             if let Some(live) = inner.live.get_mut(id) {
                 live.sidecar_changed();
@@ -1447,20 +1670,66 @@ impl Downloads {
         // The old names go only once the list on disk holds the new one; if the save failed, a later save writes it and
         // the extra links cost no space.
         if self.save() {
-            for f in leftovers {
-                let _ = std::fs::remove_file(f);
+            let mut leftovers = leftovers.into_iter();
+            if let Some(part) = leftovers.next() { publication::retire_path(&part, Some(identity)); }
+            for side in leftovers {
+                let _ = std::fs::remove_file(side);
             }
+        }
+    }
+
+    /// Every byte was already here. One that is still a part gets the same last look as after a transfer; the others had it
+    /// before their finish began, and only the finish is left.
+    async fn finish_whole(self: &Arc<Self>, id: &str, client: &Client) {
+        let opened = tokio::task::block_in_place(|| {
+            let r = self.update(id, |r, _| r.clone()).ok_or(Event::ValidatorChanged)?;
+            let part = part_path(Path::new(&r.folder), &r.name);
+            match publication::whose(&r, &part) {
+                Whose::Own(_) => self.open_download_part(id, &part, false).map(Some),
+                Whose::CannotTell(ev) => Err(ev),
+                _ => Ok(None),
+            }
+        });
+        match opened {
+            Ok(Some(file)) => self.finish_checked(id, client, &file, true).await,
+            Ok(None) => {
+                self.dispatch(id, Event::AllBytes);
+                if self.state_of(id) == Some(State::Verifying) { self.dispatch(id, Event::HashOk); }
+            }
+            Err(ev) => { self.dispatch(id, ev); }
         }
     }
 
     /// All bytes are in the part file. There is no checksum to compare (`expected_hash` is refused at add), so
     /// the machine goes `Verifying` to `Finished`, which renames the part file. When `extract_audio` is set, it
-    /// waits in `Verifying` with `mux_needed = true` for Kotlin to copy out the audio track.
-    fn finish(self: &Arc<Self>, id: &str, file: &File) {
-        let _ = tokio::task::block_in_place(|| file.sync_all());
-        if self.state_of(id) == Some(State::Downloading) {
-            self.dispatch(id, Event::AllBytes);
+    /// waits in `Verifying` with `mux_needed = true` for Kotlin to copy out the audio track. When the last sync fails the
+    /// file isn't finished: the older record stays, and the download stops with the storage's error.
+    pub(super) fn finish(self: &Arc<Self>, id: &str, file: &File) {
+        let synced: Result<(), Event> = tokio::task::block_in_place(|| {
+            // Android can close Maglev at any step from here on. The record then says that every byte is in, which it may
+            // say only once they are on storage.
+            if self.sync_bytes(id, || file.sync_all())? == Synced::NoSyncHere {
+                return Ok(());
+            }
+            let Some((ticket, r)) = self.side_ticket(id, Clone::clone) else { return Ok(()) };
+            if let Some(whole) = publication::whole_record(&r, file).filter(|_| r.stream.is_none()) {
+                self.put_side(id, ticket, &whole, &sidecar_path(Path::new(&r.folder), &r.name));
+            }
+            Ok(())
+        });
+        if let Err(ev) = synced {
+            self.sync_failed(id, ev);
+            return;
         }
+        // A pause and a resume during that sync can leave a stop whose record is still on its way. Every byte is in, so
+        // it is dropped here: landing after the rename, it would leave a resume record next to the finished file.
+        self.dispatch_if(id, None, None, |rec, live| {
+            if rec.state != State::Downloading {
+                return None;
+            }
+            live.stopped = None;
+            Some(Event::AllBytes)
+        });
         let extract = self.update(id, |r, _| r.extract_audio).unwrap_or(false);
         if !extract && self.state_of(id) == Some(State::Verifying) {
             self.name_from_content(id);

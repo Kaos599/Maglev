@@ -3,6 +3,7 @@
  * The Kotlin twin is android/.../share/ShareClassify.kt. Both are tested against shareClassify.fixture.json.
  * Keep the two in step: same regexes, same order, same extension list.
  */
+import { joinLinks, linkAttachment, trimEnding } from './linkText.ts';
 
 export type ShareKind = 'magnet' | 'torrent_file' | 'file_link' | 'web_page' | 'none';
 
@@ -17,10 +18,8 @@ export interface ShareClass {
 }
 
 const MAGNET = /magnet:\?[^\s"'<>]+/i;
-const TORRENT_URL = /https?:\/\/[^\s"'<>]+\.torrent(?:\?[^\s"'<>]*)?/i;
 const WEB_URL = /https?:\/\/[^\s"'<>]+/i;
 const LOCAL_URI = /^(?:content|file):\/\/[^\s"'<>]+/i;
-const TRAILING = /[.,;:!?)\]}]+$/;
 const BTIH = /(?:^|[?&])xt=urn:btih:([a-z0-9]+)/i;
 const TORRENT_MIME = /^application\/x-(?:bittorrent|torrent)$/;
 const PAGE_MIME = /^(?:text\/html|application\/xhtml\+xml)$/;
@@ -85,6 +84,17 @@ function extensionOf(segment: string): string {
   return dot < 0 ? '' : segment.slice(dot + 1).toLowerCase();
 }
 
+/** The first link that names a .torrent: whole when a query follows the name or the link's file is that torrent, else up to the name. One pass over the text. */
+function torrentLink(text: string): string | null {
+  for (const [link] of text.matchAll(/https?:\/\/[^\s"'<>]+/gi)) {
+    const at = [...link.matchAll(/\.torrent/gi)].pop()?.index ?? -1;
+    if (at <= link.indexOf('//') + 2) continue;
+    const end = at + '.torrent'.length;
+    return '?&#'.includes(link[end] ?? ' ') || /\.torrent$/i.test(linkAttachment(link)?.name ?? '') ? link : link.slice(0, end);
+  }
+  return null;
+}
+
 function none(): ShareClass {
   return { kind: 'none', source: null, name: null, infoHash: null };
 }
@@ -94,7 +104,8 @@ function none(): ShareClass {
  * @param mime the type the sender declared, or null
  */
 export function classifyShare(text: string | null | undefined, mime?: string | null): ShareClass {
-  const t = (text ?? '').trim();
+  // A link with raw spaces is made one plain link first; everything below stops at a space.
+  const t = joinLinks(text ?? '').trim();
   if (!t) return none();
   const type = (mime ?? '').split(';')[0].trim().toLowerCase();
 
@@ -105,10 +116,11 @@ export function classifyShare(text: string | null | undefined, mime?: string | n
     if (hash) return { kind: 'magnet', source: magnet, name: magnetName(magnet), infoHash: hash };
   }
 
-  const torrentUrl = TORRENT_URL.exec(t)?.[0];
+  const torrentUrl = torrentLink(t);
   if (torrentUrl) {
-    const source = torrentUrl.replace(TRAILING, '');
-    const name = lastSegment(source).replace(/\.torrent$/i, '') || null;
+    const source = trimEnding(torrentUrl);
+    const seg = lastSegment(source);
+    const name = (/\.torrent$/i.test(seg) ? seg : linkAttachment(source)?.name ?? seg).replace(/\.torrent$/i, '') || null;
     return { kind: 'torrent_file', source, name, infoHash: null };
   }
 
@@ -122,14 +134,17 @@ export function classifyShare(text: string | null | undefined, mime?: string | n
     return none();
   }
 
-  const url = WEB_URL.exec(t)?.[0]?.replace(TRAILING, '');
+  const url = trimEnding(WEB_URL.exec(t)?.[0] ?? '');
   if (!url) return none();
   if (TORRENT_MIME.test(type)) return { kind: 'torrent_file', source: url, name: null, infoHash: null };
   if (PAGE_MIME.test(type)) return { kind: 'web_page', source: url, name: null, infoHash: null };
   const seg = lastSegment(url);
   const known = (FILE_EXTENSIONS as readonly string[]).includes(extensionOf(seg));
+  // A signed link says it answers with a file, and which one, whatever its path looks like.
+  const attached = linkAttachment(url);
+  const name = known ? seg : attached?.name ?? null;
   // A type a browser attaches to a download. Not text/: shared text arrives as text/plain, and that is not a file.
-  if (/^(?:application|video|audio|image|font|binary)\//.test(type)) return { kind: 'file_link', source: url, name: known ? seg : null, infoHash: null };
-  if (known) return { kind: 'file_link', source: url, name: seg, infoHash: null };
+  if (/^(?:application|video|audio|image|font|binary)\//.test(type)) return { kind: 'file_link', source: url, name, infoHash: null };
+  if (known || attached) return { kind: 'file_link', source: url, name, infoHash: null };
   return { kind: 'web_page', source: url, name: null, infoHash: null };
 }

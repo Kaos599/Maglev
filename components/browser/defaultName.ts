@@ -1,4 +1,5 @@
 // Default filename helpers for browser downloads and streams. Pure TypeScript so plain Node tests can import it.
+import { registrablePart } from '../../utils/browser/popups.ts';
 
 const URL_SCHEME = /^(?:https?|about|blob|data|file):/i;
 const BARE_URL_WITH_PATH = /^[a-z0-9-]+(?:\.[a-z0-9-]+)+\/\S*$/i;
@@ -12,7 +13,7 @@ const JUNK_TITLE_START = /^(?:just a moment|attention required|checking your bro
 const JUNK_TITLE_WORDS = new Set(['home', 'download', 'downloads', 'untitled', 'loading', 'redirecting']);
 
 // Extensions that name the server script that made the page, not the file's type.
-const SCRIPT_EXTS = new Set(['php', 'aspx', 'asp', 'jsp', 'cgi']);
+export const SCRIPT_EXTS = new Set(['php', 'aspx', 'asp', 'jsp', 'cgi']);
 
 const MIME_EXTS: Record<string, string> = {
   'application/pdf': '.pdf', 'application/zip': '.zip', 'application/x-7z-compressed': '.7z',
@@ -75,14 +76,15 @@ function splitExtension(name: string): { stem: string; ext: string } {
 
 /**
  * "Me at the zoo - YouTube" is "Me at the zoo": a tail after a dash or bar that is only the page's own site name is
- * cut, once. Any other tail ("Title - Season 2") stays, and so does a title that is nothing but the tail.
+ * cut, once. Any other tail ("Title - Season 2") stays, and so does a title that is nothing but the tail. Only the
+ * site's own name counts, not the rest of its address: "Queen - Live" on live.example.com is a title.
  */
 export function stripSiteSuffix(title: string, pageUrl?: string | null): string {
   const m = /^(.+?)\s+[-–—|·]\s+([^-–—|·]+)$/.exec(title.trim());
   if (!m) return title;
-  const labels = hostOf(pageUrl).split('.').slice(0, -1);
+  const [site, ...rest] = registrablePart(hostOf(pageUrl)).split('.');
   const tail = m[2].trim().toLowerCase().replace(/\s+/g, '');
-  return tail && labels.includes(tail) ? m[1].trim() : title;
+  return rest.length > 0 && !/^\d+$/.test(site) && tail === site ? m[1].trim() : title;
 }
 
 function cleanFileSegment(raw: string): string {
@@ -145,8 +147,17 @@ export function usablePlayerTitle(raw?: string | null): string {
     || /\.(?:m3u8|mpd)(?:[?#]|$)/i.test(title) ? '' : title;
 }
 
-/** Use the matched player's title before the document, probe or manifest fallback. */
-export function preferredStreamName(args: {
+/**
+ * Use the matched player's title before the document, probe or manifest fallback. The page's own site name is cut from
+ * the end, as it is for a file. The row in Files shows this same name. The manifest's own name is kept whole: a row's
+ * name can already be the result of this, and must not lose a second tail.
+ */
+export function preferredStreamName(args: StreamNameArgs): string {
+  const title = streamTitle(args);
+  return title ? stripSiteSuffix(title, args.itemPageUrl) : cleanFileSegment((args.itemName ?? '').trim().replace(/\.(?:m3u8|mpd)$/i, ''));
+}
+
+type StreamNameArgs = {
   playerTitle?: string | null;
   pageTitle?: string | null;
   pageUrl?: string | null;
@@ -154,7 +165,9 @@ export function preferredStreamName(args: {
   itemPageUrl?: string | null;
   probeTitle?: string | null;
   itemName?: string | null;
-}): string {
+};
+
+function streamTitle(args: StreamNameArgs): string {
   const player = usablePlayerTitle(args.playerTitle);
   if (player) return player;
   const fromItemPage = usablePageTitle(args.itemPageTitle, args.itemPageUrl);
@@ -163,10 +176,7 @@ export function preferredStreamName(args: {
     const fromPage = usablePageTitle(args.pageTitle, args.pageUrl);
     if (fromPage) return fromPage;
   }
-  const fromProbe = usablePageTitle(args.probeTitle, args.itemPageUrl);
-  if (fromProbe) return fromProbe;
-  const rawItem = (args.itemName ?? '').trim().replace(/\.(?:m3u8|mpd)$/i, '');
-  return cleanFileSegment(rawItem);
+  return usablePageTitle(args.probeTitle, args.itemPageUrl);
 }
 
 /**

@@ -10,7 +10,7 @@ use std::net::{Ipv4Addr, Ipv6Addr};
 use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -76,6 +76,7 @@ use crate::types::{
 };
 
 mod snapshot;
+mod news;
 mod add;
 mod control;
 mod trackers;
@@ -408,8 +409,30 @@ enum AddOutcome {
     Held,
 }
 
-#[derive(Serialize)]
+// Android's Pause all callers must be able to record a tap even during a metadata checkpoint.
+static HOST_TORRENT_PAUSE_EPOCH: AtomicU64 = AtomicU64::new(0);
+
+pub(crate) fn notify_torrent_pause_all(epoch: u64) {
+    HOST_TORRENT_PAUSE_EPOCH.fetch_max(epoch, Ordering::SeqCst);
+}
+
+fn torrent_pause_epoch() -> u64 {
+    HOST_TORRENT_PAUSE_EPOCH.load(Ordering::SeqCst)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(i32)]
+pub(crate) enum TorrentTicketFinish {
+    Failed = 0,
+    Published = 1,
+    PauseRequired = 2,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct AddResult {
+    /// Matching metadata repaired an existing row. Its saved folder and pause intent win.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub repaired: bool,
     pub id: String,
     pub info_hash: String,
     /// `files_foreign` when the torrent's folder holds its files from an earlier install: it waits for the
@@ -511,10 +534,17 @@ pub struct MaglevEngine {
     /// that polls `effective_config` does not decode a tens-of-MB list each time. Leaf lock: never held across I/O.
     blocklist_count_cache: Mutex<Option<BlocklistCountEntry>>,
     tick_lock: tokio::sync::Mutex<()>,
+    scheduler_resume_lock: tokio::sync::Mutex<()>,
+    #[cfg(test)]
+    before_scheduler_unpause: tokio::sync::Mutex<()>,
+    /// Counts overlapping adds by hash. Only the marker survives across session I/O.
+    admitting: Arc<Mutex<HashMap<String, usize>>>,
     last_save: Mutex<Instant>,
     stream: StreamServer,
     default_dir: PathBuf,
     peer_cache: Mutex<HashMap<String, (u64, u64, Instant)>>,
+    #[cfg(test)]
+    after_inspection: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     pending_tasks: Mutex<HashMap<String, JoinHandle<()>>>,
     tick_task: Mutex<Option<JoinHandle<()>>>,
     shutting_down: AtomicBool,
@@ -801,6 +831,10 @@ fn lost_while_closed_all(session_dir: &Path, meta: &MetaStore) -> Vec<(String, I
         let Ok(bytes) = std::fs::read(session_dir.join(format!("{id}.torrent"))) else { continue };
         let bitfield = std::fs::read(session_dir.join(format!("{id}.bitv"))).unwrap_or_default();
         let Ok(t) = librqbit::torrent_from_bytes(&bytes) else { continue };
+        // A swapped sidecar cannot tell us which of this row's files went missing.
+        if t.info_hash != hash {
+            continue;
+        }
         let Ok(info) = t.info.data.validate() else { continue };
         let num_pieces = info.iter_file_details_ext().map(|fd| fd.pieces.end).max().unwrap_or(0);
         let bitfield_ok = bitfield_complete(&bitfield, num_pieces);
@@ -946,6 +980,25 @@ impl MaglevEngine {
         session_dir: &str,
         default_download_dir: &str,
     ) -> Result<Arc<Self>, EngineError> {
+        Self::new_with_staging(config_json, session_dir, default_download_dir, crate::news::Staging::Direct)
+    }
+
+    pub(crate) fn new_with_staging(
+        config_json: &str,
+        session_dir: &str,
+        default_download_dir: &str,
+        staging: crate::news::Staging,
+    ) -> Result<Arc<Self>, EngineError> {
+        Self::new_with_periodic_tick(config_json, session_dir, default_download_dir, staging, true)
+    }
+
+    fn new_with_periodic_tick(
+        config_json: &str,
+        session_dir: &str,
+        default_download_dir: &str,
+        staging: crate::news::Staging,
+        periodic_tick: bool,
+    ) -> Result<Arc<Self>, EngineError> {
         let session_dir = PathBuf::from(session_dir);
         let default_dir = PathBuf::from(default_download_dir);
         std::fs::create_dir_all(&session_dir).map_err(|_| {
@@ -965,10 +1018,16 @@ impl MaglevEngine {
         // Boost's mobile data count lives next to the session; read before any download may spend from it.
         crate::boost::init(&session_dir);
         let mut meta = MetaStore::load(&session_dir);
+        // The record of a torrent that was removed just before Android closed Maglev: no run will ever come for it. With the
+        // list unreadable every torrent looks removed, so the records wait for a start that can read it.
+        if meta.was_read {
+            crate::takeover::forget_removed(&session_dir, |id| meta.contains(id));
+        }
         let priorities = PriorityStore::load(&session_dir);
         let limits = LimitsStore::load(&session_dir);
         let trackers = TrackerStore::load(&session_dir);
         let filehealth = HealthStore::load(&session_dir);
+        meta.news.baseline(&meta.data, &filehealth, &staging);
         let trimmed = config_json.trim();
         let mut config_warning: Option<String> = None;
         let cfg = if trimmed.is_empty() || trimmed == "null" {
@@ -993,7 +1052,11 @@ impl MaglevEngine {
         }
         // Files deleted while Maglev was closed: the torrent stops in Needs your choice, and librqbit is told
         // not to make the files again when it restores the session.
-        let mut hold: HashSet<Id20> = HashSet::new();
+        // Hold unfinished Android adds before librqbit can read their saved start intent.
+        let mut hold: HashSet<Id20> = meta.data.torrents.iter()
+            .filter(|(_, row)| row.host_ticket.is_some())
+            .filter_map(|(id, _)| Id20::from_str(id).ok())
+            .collect();
         let lost = lost_while_closed_all(&session_dir, &meta);
         for (id, hash, files) in &lost {
             hold.insert(*hash);
@@ -1038,10 +1101,21 @@ impl MaglevEngine {
         let _ = librqbit::try_increase_nofile_limit();
 
         let start = |c: &NativeConfig, ipv6: bool| {
-            runtime.block_on(Session::new_with_opts(
-                default_dir.clone(),
-                build_options(c, &session_dir, network_off, ipv6, &hold),
-            ))
+            let mut opts = build_options(c, &session_dir, network_off, ipv6, &hold);
+            let news = meta.news.clone();
+            let staging = staging.clone();
+            opts.maglev_verified = Some(Arc::new(move |hash, folder, restoring, recheck_key| {
+                let id = hash.as_string();
+                // Recheck reuses the saved numeric ID, so it can also carry the restore flag.
+                let checked = match recheck_key {
+                    Some(key) => news.bind_recheck(&id, key, &staging, folder),
+                    None if restoring => news.bind_restore(&id),
+                    None => None,
+                };
+                let downloaded = news.bind(&id, &staging, folder)?;
+                Some(librqbit::VerifiedCallbacks { downloaded, checked })
+            }));
+            runtime.block_on(Session::new_with_opts(default_dir.clone(), opts))
         };
         let mut ipv6 = true;
         let mut first = start(&cfg, true);
@@ -1085,6 +1159,18 @@ impl MaglevEngine {
             }
         };
 
+        // No Android caller remains to finish a ticket after the engine restarts.
+        let mut interrupted_add = false;
+        for row in meta.data.torrents.values_mut() {
+            if row.host_ticket.take().is_some() {
+                Self::mark_user_paused(row);
+                interrupted_add = true;
+            }
+        }
+        if interrupted_add {
+            meta.mark_dirty();
+        }
+
         let stream = runtime
             .block_on(StreamServer::start(session.clone()))
             .map_err(|_| {
@@ -1094,16 +1180,25 @@ impl MaglevEngine {
                 )
             })?;
 
-        let downloads = Downloads::new(
+        if session.has_deferred_restores() {
+            config_warning = Some(join_warnings(
+                config_warning.take(),
+                "Some torrents couldn’t load. Tap Retry or open the original .torrent file.".into(),
+            ));
+        }
+
+        let downloads = Downloads::build_with_staging(
             handle.clone(),
-            session.clone(),
+            Some(session.clone()),
             &session_dir,
             &default_dir,
             cfg.proxy_url.clone(),
             blocked.clone(),
+            staging,
         );
         downloads.set_max_active(cfg.max_active_downloads);
         downloads.set_sort_config(cfg.sort_by_type.clone());
+        downloads.sweep_type_folders();
 
         let debrid_host = Arc::new(EngineHost::new(downloads.clone()));
         let debrid_client = Arc::new(DebridClient::new(Arc::new(ReqwestTransport::new().map_err(|_| {
@@ -1131,10 +1226,16 @@ impl MaglevEngine {
             blocked: Mutex::new(blocked),
             blocklist_count_cache: Mutex::new(None),
             tick_lock: tokio::sync::Mutex::new(()),
+            scheduler_resume_lock: tokio::sync::Mutex::new(()),
+            #[cfg(test)]
+            before_scheduler_unpause: tokio::sync::Mutex::new(()),
+            admitting: Arc::default(),
             last_save: Mutex::new(Instant::now()),
             stream,
             default_dir,
             peer_cache: Mutex::new(HashMap::new()),
+            #[cfg(test)]
+            after_inspection: Mutex::new(None),
             pending_tasks: Mutex::new(HashMap::new()),
             tick_task: Mutex::new(None),
             shutting_down: AtomicBool::new(false),
@@ -1170,7 +1271,9 @@ impl MaglevEngine {
         engine.restore_limits();
         engine.restore_trackers();
         engine.resume_pending_adds();
-        engine.start_tick_loop();
+        if periodic_tick {
+            engine.start_tick_loop();
+        }
         // Apply queue and governance rules once before the first list call.
         let _ = engine.run(OP_TIMEOUT, engine.tick());
         Ok(engine)
@@ -1214,8 +1317,15 @@ impl MaglevEngine {
     }
 
     fn save_meta(&self) {
-        let mut m = self.meta.lock();
-        if let Err(e) = m.save() {
+        let mut meta = self.meta.lock();
+        if self.shutting_down.load(Ordering::SeqCst) {
+            return;
+        }
+        self.flush_meta(&mut meta);
+    }
+
+    fn flush_meta(&self, meta: &mut MetaStore) {
+        if let Err(e) = meta.save() {
             warn!("could not save maglev meta: {e}");
         }
         *self.last_save.lock() = Instant::now();
@@ -1238,7 +1348,6 @@ impl MaglevEngine {
         }
         self.stream.stop();
         self.downloads.shutdown();
-        self.save_meta();
         let rt = self.runtime.lock().take();
         if let Some(rt) = rt {
             // Session::stop pauses every torrent, cancels all tasks and waits a second for them to end.
@@ -1247,6 +1356,9 @@ impl MaglevEngine {
             });
             rt.shutdown_timeout(Duration::from_secs(3));
         }
+        // A write already holding meta can finish before this checkpoint. Late callers holding an old
+        // engine Arc see the shutdown flag under the same lock and cannot replace the next session's file.
+        self.flush_meta(&mut self.meta.lock());
         Ok(())
     }
 
@@ -1286,12 +1398,25 @@ impl MaglevEngine {
         self.downloads.finish_mux(id, ok, if message.is_empty() { None } else { Some(message) })
     }
 
+    /// Kotlin didn't try the join. The download fails with `message` and keeps its parts for Retry.
+    pub fn stop_mux(&self, id: &str, message: &str) -> Result<(), EngineError> {
+        self.downloads.stop_mux(id, message)
+    }
+
     /// Kotlin's progress of a sound conversion, in thousandths (negative = unknown).
     pub fn set_mux_progress(&self, id: &str, permille: i32) -> Result<(), EngineError> {
         self.downloads.set_mux_progress(id, permille)
     }
 
+    pub fn download_conflict(&self, url: &str, options_json: &str) -> Result<serde_json::Value, EngineError> {
+        self.downloads.download_conflict(url, options_json)
+    }
+
     pub fn add_download(&self, url: &str, options_json: &str) -> Result<AddedDownload, EngineError> {
+        // Interactive adds must surface even a waiting link for an explicit decision.
+        if serde_json::from_str::<serde_json::Value>(options_json).is_ok_and(|o| o["duplicate_action"].is_string()) {
+            return self.downloads.add(url, options_json);
+        }
         match self.downloads.add(url, options_json) {
             // The same link pasted again while that download waits for a new link (after a restart the saved link
             // has no signed query): nothing is added, and the caller gives that download the link (`refresh_download_url`).
@@ -1316,10 +1441,9 @@ impl MaglevEngine {
         self.downloads.resume(id)
     }
 
-    /// `nativeSetTargetFree`: the SAF target's free bytes in staging mode (-1 when not staging or when the target's
-    /// free space can't be read), so the resume admission reads the same smaller free space as Kotlin's storage guard.
-    pub fn set_target_free(&self, bytes: i64) {
-        self.downloads.set_target_free(bytes);
+    /// Update the default and bound target readings before resuming either kind of transfer.
+    pub fn set_target_free(&self, bytes: i64, picked: crate::http_dl::driver::TargetSpaces) {
+        self.downloads.set_target_snapshot(bytes, picked);
     }
 
     /// `nativeSetRetrying`: the link downloads Kotlin's AutoRetry has a retry scheduled for, so the resume admission
@@ -1411,11 +1535,11 @@ fn apply_meta_action(m: &mut TorrentMeta, expected_gen: u64, a: &Action) -> bool
             m.paused_by = Some(reason.clone());
             m.queued = false;
         }
-        Action::Queue { .. } => {
+        Action::Queue { .. } | Action::Resume { .. } => {
             m.paused_by = None;
             m.queued = true;
         }
-        Action::Park { .. } | Action::Resume { .. } => {
+        Action::Park { .. } => {
             m.paused_by = None;
             m.queued = false;
         }

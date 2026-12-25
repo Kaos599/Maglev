@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { getCookies, maglevEngine, sanitizeFileName, type DownloadOptions, type DownloadSnapshot, type UrlProbe } from 'maglev-engine';
 import { useTheme } from '../../context/ThemeContext';
+import { isEngineStopped } from '../../utils/addErrorNotice';
 import { useEngineActions, useEngineState } from '../../context/EngineContext';
 import { ThemeColors, spacing, type } from '../../constants/theme';
 import { formatBytes } from '../../constants/format';
@@ -9,7 +10,7 @@ import { haptic } from '../../constants/haptics';
 import { banners, foundTray, mobileDataLine, notices, queueCopy } from '../../constants/copy';
 import { probeErrorView } from '../../utils/downloadCopy';
 import { useDownloadAdmission } from '../../utils/useDownloadAdmission';
-import { duplicateNotice } from '../../utils/duplicateNotice';
+import { DuplicateChoices, ExistingAfterError, LookupRecovery, StoppedProbe, useDownloadConflict } from '../add/DuplicateChoices';
 import { NoSpaceBanner } from '../add/NoSpaceBanner';
 import { hostOf } from '../../utils/browserUrl';
 import { buildDownloadHeaders } from './downloadHeaders';
@@ -23,7 +24,7 @@ import { pageUrlOption } from './pageUrlOption';
 import { getBrowserPrefs } from '../../utils/prefs/browser';
 import { browserTag, statsOption } from '../../utils/stats/tag';
 import { foundMediaType, playlistKind, preferredFoundFileName } from './defaultName';
-import { isInstaller } from './foundFilter';
+import { warnsInstaller } from './foundFilter';
 import { RELINK, looksLikeSameFile, relinkOutcome } from '../transfers/relink';
 import { RelinkChoice } from '../transfers/RelinkChoice';
 import { partsSegments } from '../../utils/prefs/linkDownloads';
@@ -112,6 +113,7 @@ export function FoundDownloadSheet({
   /** The add in flight is Add to queue, so that button shows the wait and not Start. */
   const [queuedAdd, setQueuedAdd] = useState(false);
   const [name, setName] = useState('');
+  const [stoppedProbe, setStoppedProbe] = useState<unknown>(null);
   const [probe, setProbe] = useState<UrlProbe | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   /** The address is a device on the user's network: the error's button allows it instead of trying again. */
@@ -142,6 +144,7 @@ export function FoundDownloadSheet({
     startedRef.current = false;
     setPhase('probing');
     setProbe(null);
+    setStoppedProbe(null);
     setMessage(null);
     setNeedsAllow(false);
     setName(preferredFoundFileName({ pageTitle: target.pageTitle, itemName: target.name, pageUrl: target.pageUrl, mime: target.mime, video: target.video, titleFirst: getBrowserPrefs().nameFilesAfterPage }));
@@ -149,7 +152,8 @@ export function FoundDownloadSheet({
     setChoice(null);
     void (async () => {
       const headers = await downloadHeaders(target);
-      const res = await probeUrl(url, { headers, ...lanOption(url) });
+      if (mine !== token.current) return;
+      const res = await probeUrl(url, { headers, ...lanOption(url), passiveProbe: true });
       if (mine !== token.current) return;
       if (res.ok) {
         setProbe(res);
@@ -168,6 +172,11 @@ export function FoundDownloadSheet({
         setPhase('ready');
         return;
       }
+      if (isEngineStopped(res)) {
+        setStoppedProbe(res);
+        setPhase('error');
+        return;
+      }
       if ((res.code ?? '').toUpperCase() === 'IS_STREAM' && onStream) {
         onStream(target, playlistKind(target.mime, url) ?? 'hls', allowedUrl.current === url);
         return;
@@ -184,7 +193,7 @@ export function FoundDownloadSheet({
   const size = probe?.size ?? t?.size ?? null;
   const effectiveName = (name.trim() || probe?.name || t?.name || '').trim();
   // The check can learn the real name later than the browser did.
-  const installer = t?.installer === true || [probe?.name, effectiveName].some((n) => !!n && isInstaller({ ext: null, name: n }));
+  const installer = warnsInstaller(t?.installer, [probe?.name, effectiveName]);
   const sortEnabled = settings.storage.sortByType.enabled;
   const sortFolders = settings.storage.sortByType.folders;
 
@@ -215,6 +224,11 @@ export function FoundDownloadSheet({
     };
   }, [target, sortEnabled, sortFolders, effectiveName]);
 
+  const duplicate = useDownloadConflict(
+    phase === 'ready' && probe ? url ?? '' : '', sanitizeFileName(effectiveName),
+    saveOptions(save.target), probe?.contentType, target != null,
+  );
+
   // Every hook runs before the early return: the sheet renders with no target first, and a hook that only ran once a
   // file was tapped changed the hook count between renders, which React treats as a crash.
   if (!t) return null;
@@ -235,7 +249,7 @@ export function FoundDownloadSheet({
       if (!restart && relink.resume && d.state === 'paused') void resumeDownload(d.id);
       onClose();
       onRelinkDone?.(true);
-      afterSheetCloses(() => showNotice({ message: RELINK.updated, actionLabel: foundTray.view, onAction: () => onView?.(d.id) }, 5000));
+      afterSheetCloses(() => showNotice({ message: RELINK.updated, actionLabel: foundTray.view, onAction: () => onView?.(d.id), brief: true }));
       return;
     }
     haptic('fail');
@@ -259,7 +273,7 @@ export function FoundDownloadSheet({
   const adding = phase === 'adding';
 
   // `queued` adds the file paused ("Add to queue"): it waits on Transfers under Not started.
-  const start = async (queued = false) => {
+  const start = async (queued = false, decision: DownloadOptions = {}) => {
     if (startedRef.current) return;
     startedRef.current = true;
     // A closed or re-probed sheet bumps the token and resets the ref itself, so a stale start must leave both alone.
@@ -268,8 +282,7 @@ export function FoundDownloadSheet({
     setPhase('adding');
     setMessage(null);
     try {
-      const clean = sanitizeFileName(name.trim());
-      const edited = name.trim() !== '' && clean !== (probe?.name ?? t.name);
+      const clean = sanitizeFileName(effectiveName);
       const headers = await downloadHeaders(t);
       if (mine !== token.current) return;
       const res = await startDownload(t.url, {
@@ -278,7 +291,7 @@ export function FoundDownloadSheet({
         ...partsSegments(),
         ...pageUrlOption(t.pageUrl),
         ...statsOption(browserTag(getBrowserPrefs().privateBrowsing)),
-        ...(edited ? { name: clean } : {}),
+        name: clean, duplicateAction: 'check', duplicatePlan: duplicate.plan, duplicateMime: probe?.contentType, ...decision,
         ...saveOptions(save.target),
         ...(queued ? { paused: true, queued: true } : {}),
       });
@@ -288,13 +301,15 @@ export function FoundDownloadSheet({
         save.remember();
         // Close first: the sheet is a Modal (its own window), so a notice raised while it is still up is hidden under it.
         onClose();
-        if (queued) afterSheetCloses(() => showNotice({ message: queueCopy.added, actionLabel: foundTray.view, onAction: () => onView?.(res.id) }, 5000));
-        else afterSheetCloses(() => showNotice({ message: notices.browser.addedToTransfers, actionLabel: foundTray.view, onAction: () => onView?.(res.id) }, 5000));
+        if (queued) afterSheetCloses(() => showNotice({ message: queueCopy.added, actionLabel: foundTray.view, onAction: () => onView?.(res.id), brief: true, added: true }));
+        else afterSheetCloses(() => showNotice({ message: notices.browser.addedToTransfers, actionLabel: foundTray.view, onAction: () => onView?.(res.id), brief: true, added: true }));
         return;
       }
       if (res.code === 'DUPLICATE') {
-        onClose();
-        afterSheetCloses(() => showNotice(duplicateNotice(res.id)));
+        startedRef.current = false;
+        duplicate.recheck();
+        setMessage('Transfers changed. Check the file again.');
+        setPhase('ready');
         return;
       }
       haptic('fail');
@@ -350,12 +365,30 @@ export function FoundDownloadSheet({
           editable={phase === 'ready'}
           accessibilityLabel="File name"
         />
-        <Text style={styles.meta}>{phase === 'probing' ? 'Checking the file' : size != null ? formatBytes(size) : 'Size unknown'}</Text>
+        <Text style={styles.meta} accessibilityLiveRegion={duplicate.slow ? 'polite' : 'none'}>{phase === 'probing' ? 'Checking the file' : duplicate.slow ? 'Checking Transfers…' : size != null ? formatBytes(size) : 'Size unknown'}</Text>
         <SaveToCard save={save} disabled={adding} />
         {mobileNote ? <NoteRow text={mobileNote} /> : null}
         {installer ? <Banner tone="warning" title={banners.browser.installer.title} body={banners.browser.installer.body} /> : null}
         <NoSpaceBanner admission={space} leave={(go) => { dismiss(); afterSheetCloses(go); }} stay={relink != null} />
         {message ? <Banner tone="danger" title={message} /> : null}
+        {phase === 'error' && !stoppedProbe ? (
+          <ExistingAfterError url={t.url} name={sanitizeFileName(effectiveName)} target={saveOptions(save.target)}
+            onView={id => { dismiss(); afterSheetCloses(() => onView?.(id)); }} />
+        ) : null}
+        {phase === 'error' && stoppedProbe ? (
+          <View style={styles.actions}>
+            <StoppedProbe key={url} error={stoppedProbe} retry={() => setTries(n => n + 1)} />
+            <Button label="Cancel" variant="ghost" onPress={dismiss} />
+          </View>
+        ) : duplicate.recovery ? (
+          <LookupRecovery recovery={duplicate.recovery} checking={duplicate.checking} slow={duplicate.slow} onCancel={dismiss} />
+        ) : duplicate.hit ? (
+          <DuplicateChoices key={duplicate.hit.ticket} hit={duplicate.hit} request={duplicate.request} plan={duplicate.plan}
+            blocked={doesntFit || save.blocked} checking={duplicate.checking} slow={duplicate.slow} onRecheck={duplicate.recheck}
+            headers={async () => ({ headers: await downloadHeaders(t), ...lanOption(t.url), ...pageUrlOption(t.pageUrl) })}
+            onStart={decision => void start(false, decision)} onCancel={dismiss}
+            onView={id => { dismiss(); afterSheetCloses(() => onView?.(id)); }} />
+        ) : (
         <View style={styles.actions}>
           {/* Its own row: three buttons side by side would not fit at large text sizes. It sits above Start so Start is the lowest button. Not for a file that replaces a waiting download's link (that sheet is the one above). It downloads nothing, so a full phone still allows it. */}
           {phase === 'error' ? null : (
@@ -364,7 +397,7 @@ export function FoundDownloadSheet({
               variant="secondary"
               fullWidth
               loading={adding && queuedAdd}
-              disabled={(phase !== 'ready' && !(adding && queuedAdd)) || save.blocked || relinking}
+              disabled={(phase !== 'ready' && !(adding && queuedAdd)) || save.blocked || relinking || duplicate.slow} held={duplicate.checking}
               onPress={() => void start(true)}
             />
           )}
@@ -378,13 +411,14 @@ export function FoundDownloadSheet({
                 label="Start"
                 fullWidth
                 loading={adding && !queuedAdd}
-                disabled={(phase !== 'ready' && !(adding && !queuedAdd)) || doesntFit || save.blocked || relinking}
+                disabled={(phase !== 'ready' && !(adding && !queuedAdd)) || doesntFit || save.blocked || relinking || duplicate.slow} held={duplicate.checking}
                 onPress={() => void start()}
               />
             )}
             <Button label="Cancel" variant="ghost" fullWidth onPress={dismiss} disabled={adding || relinking} />
           </ButtonPair>
         </View>
+        )}
       </View>
     </FloatingSheet>
   );

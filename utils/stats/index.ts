@@ -14,6 +14,7 @@ import { createStatsStore, type StatsStore } from './store.ts';
 
 let storePromise: Promise<StatsStore> | null = null;
 let recorder: ReturnType<typeof createRecorder> | null = null;
+let recorderPromise: Promise<ReturnType<typeof createRecorder>> | null = null;
 let lastDownloads: DownloadSnapshot[] | null = null;
 let lastTorrents: Snapshot[] = [];
 const removedIds = new Set<string>();
@@ -61,6 +62,34 @@ export function getStatsStore(): Promise<StatsStore> {
 }
 
 /**
+ * The one recorder, made on first use. Snapshots keep arriving while the database opens, and two recorders would each
+ * count the same new bytes. A failed open is retried on the next call.
+ */
+function openRecorder(): Promise<ReturnType<typeof createRecorder>> {
+  if (!recorderPromise) {
+    recorderPromise = getStatsStore()
+      .then((store) => {
+        const made = createRecorder({
+          store,
+          prefs: getStatsPrefs,
+          origin: (kind, id, urlDisplay) => originTags.lookup(kind, id, urlDisplay),
+          now: () => Date.now(),
+          removed: removedIds,
+          startedOff: offCleared,
+        });
+        made.subscribeLive(() => liveListeners.forEach((l) => l()));
+        recorder = made;
+        return made;
+      })
+      .catch((e) => {
+        recorderPromise = null;
+        throw e;
+      });
+  }
+  return recorderPromise;
+}
+
+/**
  * Call with every engine telemetry or list result. `downloads` undefined means "same as last time"; until a downloads list has
  * been seen nothing is recorded, so a torrent-only event can never make every link download look cancelled.
  */
@@ -78,19 +107,8 @@ export async function recordSnapshot(torrents: readonly Snapshot[], downloads?: 
       }
       return;
     }
-    if (!recorder) {
-      const store = await getStatsStore();
-      recorder = createRecorder({
-        store,
-        prefs: getStatsPrefs,
-        origin: (kind, id, urlDisplay) => originTags.lookup(kind, id, urlDisplay),
-        now: () => Date.now(),
-        removed: removedIds,
-        startedOff: offCleared,
-      });
-      recorder.subscribeLive(() => liveListeners.forEach((l) => l()));
-    }
-    await recorder.onSnapshot(torrents, lastDownloads);
+    const downloadsNow = lastDownloads;
+    await (recorder ?? (await openRecorder())).onSnapshot(torrents, downloadsNow);
   } catch {
     // Stats never break the transfer list.
   }
@@ -106,10 +124,14 @@ export async function rollupIfDue(): Promise<void> {
   }
 }
 
-/** Starts the foreground rollup check. Returns the stop function. */
+/**
+ * Starts the foreground rollup check, and writes what is counted but not saved when the app goes to the background:
+ * Android may stop it there, and up to a minute of download time would be lost. Returns the stop function.
+ */
 export function watchRollup(): () => void {
   const sub = AppState.addEventListener('change', (next) => {
     if (next === 'active') void rollupIfDue();
+    else if (next === 'background') void recorder?.flush();
   });
   return () => sub.remove();
 }

@@ -8,6 +8,7 @@ import { PLAYLIST_COPY as C, linkBatchCopy as BC, quickShareCopy, signInCopy, wo
 import { Button, PressableScale, ProgressBar, type ButtonVariant } from '../ui';
 import { OPTIONS_COPY } from '../../utils/downloadOptions';
 import { addedCount, alreadyCount, blocksRetry, canTryWithAccount, isPlaylistUrl, reselectPost, needAccountCount, notAddedCount } from '../../utils/videoPlaylist';
+import { CARD_TOO_BIG_TEXT } from '../../utils/downloadCopy';
 import { isPostLink, videoSiteErrorMessage } from '../../utils/videoSites';
 import { isSignInCode } from '../../utils/signIn';
 import { openBrowser } from '../../utils/browser/openBrowser';
@@ -150,7 +151,8 @@ export function filterRows(rows: readonly WorkRow[], filter: TransferFilter, que
 
 function jobFix(j: VideoJob, router: ReturnType<typeof useRouter>): RowButton | null {
   const b = (label: string, onPress: () => void): RowButton => ({ label, onPress, variant: 'secondary' });
-  switch (j.action) {
+  // Jobs saved before the file limit had its own action can still say Try again.
+  switch (j.code === 'FILE_TOO_LARGE' ? 'storage' : j.action) {
     case 'open_browser':
       return b(quickShareCopy.video.openInBrowser, () => openBrowser(router, { url: j.url }));
     case 'open':
@@ -211,6 +213,10 @@ function jobRow(j: VideoJob, router: ReturnType<typeof useRouter>, work: VideoWo
   if (isSignInCode(j.code)) {
     const key = j.code === 'SIGN_IN_MISSING' && j.source === 'file' ? 'SIGN_IN_MISSING_FILE' : (j.code as string);
     line = (quickShareCopy.video.errorTitles as Record<string, string | undefined>)[key] ?? C.jobFailedTitle;
+  } else if (j.code === 'NO_SPACE') {
+    line = quickShareCopy.video.noSpaceTitle;
+  } else if (j.code === 'FILE_TOO_LARGE') {
+    line = CARD_TOO_BIG_TEXT;
   } else if (j.action === 'storage') {
     // A download folder the engine can't write to is not the video's fault: say what to fix instead.
     line = quickShareCopy.video.storageBody;

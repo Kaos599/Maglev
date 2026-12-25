@@ -12,9 +12,9 @@ use serde_json::{json, Value};
 use super::client::BoxFut;
 use super::errors::{DebridCode, DebridError};
 use super::jobs::{engine_error, now_ms, AddOptions, ChildState, DebridJobs, Host};
-use super::signin::{plan_name, Polled};
+use super::signin::{plan_name, Polled, SignIn};
 use super::tokens::Token;
-use super::{AccountInfo, Cached, Service};
+use super::{AccountInfo, Cached, Plan, Service};
 use crate::engine::MaglevEngine;
 use crate::error::{EngineError, ErrorCode};
 use crate::http_dl::machine::{DlError, State};
@@ -36,10 +36,12 @@ impl EngineHost {
 }
 
 impl Host for EngineHost {
-    fn start_child(&self, url: &str, job_id: &str, file_key: &str, name: &str, folder: &str, service: &str) -> Result<String, EngineError> {
-        let opts = json!({
+    #[allow(clippy::too_many_arguments)]
+    fn start_child(&self, url: &str, job_id: &str, file_key: &str, name: &str, folder: &str, subfolder: Option<&str>, service: &str) -> Result<String, EngineError> {
+        let mut opts = json!({
             "name": name,
             "folder": folder,
+            "debrid_subfolder": subfolder,
             "segments": PARTS,
             "secret_link": true,
             "debrid_job_id": job_id,
@@ -47,11 +49,17 @@ impl Host for EngineHost {
             // Named now, so a job forgotten before the download finishes still counts under its service.
             "stats": { "via": "debrid", "site": service },
         });
+        // Absent means use the user's setting. A torrent tree owns its layout.
+        if subfolder.is_some() {
+            opts["sort"] = json!(false);
+        }
         self.downloads.add(url, &opts.to_string()).map(|a| a.id)
     }
 
-    fn refresh_child<'a>(&'a self, download_id: &'a str, url: &'a str) -> BoxFut<'a, Result<(), EngineError>> {
-        Box::pin(async move { self.downloads.refresh_url(download_id, url, "{}").await })
+    fn refresh_child<'a>(
+        &'a self, download_id: &'a str, url: &'a str, current: &'a (dyn Fn() -> bool + Sync),
+    ) -> BoxFut<'a, Result<(), EngineError>> {
+        Box::pin(async move { self.downloads.refresh_url_if(download_id, url, "{}", current).await })
     }
 
     fn child_state(&self, id: &str) -> ChildState {
@@ -70,6 +78,10 @@ impl Host for EngineHost {
         }
     }
 
+    fn network_blocked(&self) -> bool {
+        self.downloads.network_blocked()
+    }
+
     fn children_of(&self, job_id: &str) -> Vec<(String, String)> {
         self.downloads.children_of_job(job_id)
     }
@@ -82,8 +94,9 @@ impl Host for EngineHost {
         self.downloads.expire_link(download_id)
     }
 
-    fn remove_child(&self, download_id: &str, delete_files: bool) {
-        let _ = self.downloads.remove(download_id, delete_files);
+    fn cancel_unfinished_child(&self, download_id: &str) -> Result<(), EngineError> {
+        // The driver checks completion under the same lock that commits the finished file.
+        self.downloads.cancel_unfinished(download_id)
     }
 
     fn hold_child(&self, download_id: &str) {
@@ -122,6 +135,16 @@ pub(crate) fn refuse_if_in_maglev(source: &str, is_known: impl Fn(&str) -> bool)
     Ok(())
 }
 
+/// Reject a malformed entry instead of silently accepting a partial file selection.
+pub(super) fn selection_keys(raw: &str) -> Result<Option<Vec<String>>, EngineError> {
+    match serde_json::from_str::<Value>(raw) {
+        Ok(Value::String(s)) if s == "all" => Ok(None),
+        Ok(v) => serde_json::from_value::<Vec<String>>(v).map(Some)
+            .map_err(|_| EngineError::new(ErrorCode::InvalidArgument, "Those files aren't valid")),
+        Err(_) => Err(EngineError::new(ErrorCode::InvalidArgument, "Those files aren't valid")),
+    }
+}
+
 #[derive(Deserialize, Default)]
 #[serde(default)]
 struct AddArgs {
@@ -135,14 +158,49 @@ fn service_of(s: &str) -> Result<Service, EngineError> {
     Service::parse(s).ok_or_else(|| EngineError::new(ErrorCode::InvalidArgument, "Unknown debrid service"))
 }
 
-fn account_json(a: &AccountInfo) -> Value {
+fn account_json(a: &AccountInfo, limits: super::AccountLimits) -> Value {
     json!({
         "account_id": a.account_id,
         "name": a.name,
         "plan": plan_name(a.plan),
         "premium_until": a.premium_until,
         "is_trial": a.is_trial,
+        "limit_used": limits.limit_used,
+        "booster_points": limits.booster_points,
     })
+}
+
+pub(super) async fn poll_candidate(signin: &SignIn, svc: Service) -> Result<Value, DebridError> {
+    Ok(match signin.poll(svc).await? {
+        Polled::Waiting => json!({ "state": "waiting" }),
+        Polled::Expired => json!({ "state": "expired" }),
+        Polled::Connected { key, account } => {
+            let mut v = account_json(&account, Default::default());
+            v["state"] = json!("connected");
+            v["key"] = json!(key);
+            v
+        }
+    })
+}
+
+pub(super) async fn check_candidate(signin: &SignIn, svc: Service, key: &str) -> Result<Value, DebridError> {
+    let (account, limits) = signin.check_key(svc, key).await?;
+    Ok(account_json(&account, limits))
+}
+
+#[test]
+fn premiumize_account_bridge_preserves_reported_zero_and_omits_secrets() {
+    let reply = super::http::HttpReply {
+        status: 200,
+        retry_after: None,
+        body: r#"{"status":"success","customer_id":"9","premium_until":99,"limit_used":0.42,"booster_points":0,"apikey":"ignored"}"#.into(),
+    };
+    let (info, limits) = super::premiumize::parse_account(&reply, 100).unwrap();
+    let view = account_json(&info, limits);
+    assert_eq!(view["plan"], "free");
+    assert_eq!(view["limit_used"], 0.42);
+    assert_eq!(view["booster_points"], 0.0);
+    assert!(view.get("apikey").is_none());
 }
 
 impl MaglevEngine {
@@ -154,9 +212,34 @@ impl MaglevEngine {
         &self.debrid
     }
 
-    /// `nativeSetDebridToken` once the engine runs: the key and the service's jobs change in one locked call.
-    pub fn debrid_set_token(&self, svc: Service, key: &str) {
-        self.debrid.set_token(svc, key);
+    pub fn debrid_forget_account(&self, svc: Service) {
+        self.debrid.forget_account(svc);
+    }
+
+    pub fn debrid_hold_account(&self, service: &str, held: bool) -> Result<(), EngineError> {
+        self.debrid.hold_account(service_of(service)?, held);
+        Ok(())
+    }
+
+    pub fn debrid_restore_account(&self, service: &str, key: &str, account_id: &str) -> Result<(), EngineError> {
+        self.debrid.restore_account(service_of(service)?, key, account_id)
+    }
+
+    pub fn debrid_commit_account(
+        &self, service: &str, key: &str, account_id: &str, plan: &str, save_credential: impl FnOnce() -> bool,
+    ) -> Result<(), EngineError> {
+        let svc = service_of(service)?;
+        let plan = match plan {
+            "free" => Plan::Free,
+            "paid" => Plan::Paid,
+            "unknown" => Plan::Unknown,
+            _ => return Err(EngineError::new(ErrorCode::InvalidArgument, "That debrid plan isn't valid")),
+        };
+        let key = key.trim();
+        if key.is_empty() {
+            return Err(EngineError::new(ErrorCode::InvalidArgument, "The service didn't send a key"));
+        }
+        self.debrid.commit_account(svc, key, account_id, plan, save_credential)
     }
 
     pub fn debrid_add(&self, source: &str, options_json: &str) -> Result<Value, EngineError> {
@@ -188,12 +271,12 @@ impl MaglevEngine {
 
     /// `files_json` is `"all"` or a list of file keys.
     pub fn debrid_choose_files(&self, id: &str, files_json: &str) -> Result<(), EngineError> {
-        let keys = match serde_json::from_str::<Value>(files_json) {
-            Ok(Value::String(s)) if s == "all" => None,
-            Ok(Value::Array(a)) => Some(a.into_iter().filter_map(|v| v.as_str().map(str::to_string)).collect()),
-            _ => return Err(EngineError::new(ErrorCode::InvalidArgument, "Those files aren't valid")),
-        };
-        self.debrid.choose_files(id, keys)
+        let keys = selection_keys(files_json)?;
+        // A finished job no longer excludes a direct torrent. Check again before reopening it.
+        if let Ok(source) = self.debrid.magnet(id) {
+            refuse_if_in_maglev(&source, |hash| Self::parse_id(hash).map(|(_, h)| self.is_known(hash, h)).unwrap_or(false))?;
+        }
+        self.run(Duration::from_secs(40), self.debrid.pick_files(id, keys, now_ms()))?
     }
 
     pub fn debrid_to_torrent(&self, id: &str) -> Result<Value, EngineError> {
@@ -204,7 +287,8 @@ impl MaglevEngine {
         self.run(Duration::from_secs(60), self.debrid.refresh_link(id, now_ms()))?
     }
 
-    /// "Does the service have it?" with no add. Only TorBox can say without adding; the others answer `unknown` with no call.
+    /// "Does the service have it?" with no add. TorBox and Premiumize can say without adding; the others answer
+    /// `unknown` with no call.
     pub fn debrid_check(&self, service: &str, source: &str) -> Result<Value, EngineError> {
         super::jobs::check_debrid_source(source)?;
         let svc = service_of(service)?;
@@ -234,9 +318,7 @@ impl MaglevEngine {
     }
 
     fn debrid_token(&self, svc: Service) -> Result<Token, EngineError> {
-        super::tokens::TOKENS
-            .get(svc)
-            .ok_or_else(|| engine_error(&DebridError::new(svc, DebridCode::SignIn, None, None)))
+        self.debrid.token(svc).ok_or_else(|| self.debrid.no_key_error(svc))
     }
 
     // ---- sign-in (Kotlin only) -------------------------------------------------------------------------------
@@ -255,19 +337,7 @@ impl MaglevEngine {
     /// The only answer that holds a key. Kotlin saves it and never forwards it.
     pub fn debrid_signin_poll(&self, service: &str) -> Result<Value, EngineError> {
         let svc = service_of(service)?;
-        Ok(match self.debrid_call(40, self.debrid_signin.poll(svc))? {
-            Polled::Waiting => json!({ "state": "waiting" }),
-            Polled::Expired => json!({ "state": "expired" }),
-            Polled::Connected { key, account } => {
-                self.debrid.note_account(svc, &account.account_id);
-                // Filed under the new key: it applies once the app saves that key, and never to the one held now.
-                self.debrid.note_plan(svc, &key, account.plan);
-                let mut v = account_json(&account);
-                v["state"] = json!("connected");
-                v["key"] = json!(key);
-                v
-            }
-        })
+        self.debrid_call(40, poll_candidate(&self.debrid_signin, svc))
     }
 
     pub fn debrid_signin_cancel(&self, service: &str) -> Result<(), EngineError> {
@@ -278,24 +348,18 @@ impl MaglevEngine {
     /// A pasted key. Not saved here; the answer holds no key.
     pub fn debrid_check_key(&self, service: &str, key: &str) -> Result<Value, EngineError> {
         let svc = service_of(service)?;
-        let a = self.debrid_call(40, self.debrid_signin.check_key(svc, key))?;
-        // The key is saved right after by the app; the plan it reported is what the next add is judged by, and only
-        // while that key is the one held.
-        self.debrid.note_plan(svc, key, a.plan);
-        Ok(account_json(&a))
+        self.debrid_call(40, check_candidate(&self.debrid_signin, svc, key))
     }
 
     /// The saved key's account, for the Settings page.
     pub fn debrid_account(&self, service: &str) -> Result<Value, EngineError> {
         let svc = service_of(service)?;
         let tok = self.debrid_token(svc)?;
-        match self.run(Duration::from_secs(40), self.debrid.client().account(svc, &tok))? {
-            Ok(a) => {
+        match self.run(Duration::from_secs(40), self.debrid.client().account_details(svc, &tok))? {
+            Ok((a, limits)) => {
                 self.debrid.note_account_for(svc, &tok, &a.account_id);
-                // Filed under the key the call used: a reply that comes back after a new sign-in can't set the new
-                // account's plan.
-                self.debrid.note_plan(svc, tok.expose(), a.plan);
-                Ok(account_json(&a))
+                self.debrid.note_plan_for(svc, &tok, a.plan);
+                Ok(account_json(&a, limits))
             }
             Err(e) => {
                 if e.code == DebridCode::SignIn {

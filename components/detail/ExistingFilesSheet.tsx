@@ -91,12 +91,13 @@ export function ExistingFilesSheet({ sheet, onClose, onButton, error, busy }: Pr
 /**
  * The same sheet for a file link or a video on its download's page, when a file with the wanted name is already in the
  * folder. Nothing changes until a button is pressed; Not now leaves the download held, and the page's card still says
- * "Already here · choose".
+ * "Already here · choose". Each new value of `asked` (the page's Choose button) shows it again.
  */
-export function ExistingDownloadSheet({ download: d }: { download: DownloadSnapshot }) {
+export function ExistingDownloadSheet({ download: d, asked }: { download: DownloadSnapshot; asked: number }) {
   const { showNotice } = useEngineActions();
   const [dismissed, setDismissed] = useState(false);
   const [busy, setBusy] = useState(false);
+  useEffect(() => setDismissed(false), [asked]);
   const e = d.existing;
   const sheet = useMemo(() => downloadSheet(d), [d]);
   if (!e || !sheet) return null;

@@ -134,7 +134,7 @@ jobs:
         # Accrescent APK set builds everything itself: main's CI doesn't build the app bundle.
         if: ${{ !inputs.accrescent }}
         continue-on-error: true
-        timeout-minutes: 50
+        timeout-minutes: 80
         shell: bash
         run: |
           set -uo pipefail
@@ -152,8 +152,9 @@ jobs:
 
           STATUS=$(gh run view "$RUN" --json status --jq .status)
           if [ "$STATUS" != "completed" ]; then
-            echo "CI run $RUN is $STATUS, waiting up to 40 minutes"
-            timeout 2400 gh run watch "$RUN" --interval 30 >/dev/null 2>&1 || true
+            # Longer than the Models job may take (60 minutes): it runs every model when main builds for itself.
+            echo "CI run $RUN is $STATUS, waiting up to 70 minutes"
+            timeout 4200 gh run watch "$RUN" --interval 30 >/dev/null 2>&1 || true
           fi
           read -r STATUS CONCLUSION < <(gh run view "$RUN" --json status,conclusion --jq '[.status, .conclusion] | join(" ")')
           if [ "$STATUS" != "completed" ] || [ "$CONCLUSION" != "success" ]; then
@@ -216,7 +217,8 @@ jobs:
     needs: reuse
     if: needs.reuse.outputs.found != 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    # The same limit as the Models job in ci.yml: the full set takes about 27 minutes.
+    timeout-minutes: 60
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7

@@ -14,15 +14,23 @@ object DebridAlerts {
     fun serviceName(wire: String?): String =
         wire?.let { DebridService.fromWire(it) }?.label ?: "Your debrid service"
 
-    /** The status line of a phase that needs the user, or null when nothing is asked of them. */
-    fun line(service: String?, phase: String?): String? {
+    /**
+     * The status line of a phase that needs the user, or null when nothing is asked of them. [onService]: the torrent
+     * already is on the account, in a copy Maglev leaves there. [code] is the error of a job that stopped.
+     */
+    fun line(service: String?, phase: String?, onService: Boolean = false, code: String? = null): String? {
         val n = serviceName(service)
         return when (phase) {
             "choose" -> "Ready on $n · Choose files"
-            "limit" -> "Your $n account is full"
+            "limit" -> if (code == "DEBRID_QUOTA") "You've used today's $n download allowance" else "Your $n account is full"
             "sign_in" -> "Sign in to $n again"
-            "failed" -> "$n couldn't fetch this"
-            "ask" -> "$n doesn't have this yet"
+            // The service did nothing wrong here: the copy belongs to an account this one can't be matched with.
+            "failed" -> when (code) {
+                "DEBRID_ACCOUNT_UNKNOWN" -> "Maglev can't tell which $n account this was sent with"
+                "DEBRID_OTHER_ACCOUNT" -> "This was sent with another $n account"
+                else -> "$n couldn't fetch this"
+            }
+            "ask" -> if (onService) "$n has this, but it isn't ready yet" else "$n doesn't have this yet"
             else -> null
         }
     }
@@ -39,7 +47,8 @@ object DebridAlerts {
         for (j in jobs) {
             val id = j["id"] as? String ?: continue
             val phase = j["phase"] as? String ?: continue
-            val text = line(j["service"] as? String, phase) ?: continue
+            val code = (j["error"] as? Map<*, *>)?.get("code") as? String
+            val text = line(j["service"] as? String, phase, j["on_service"] == true, code) ?: continue
             next[id] = phase
             if (announce && alerted[id] != phase) {
                 val name = (j["name"] as? String)?.takeIf { it.isNotBlank() } ?: "Torrent"

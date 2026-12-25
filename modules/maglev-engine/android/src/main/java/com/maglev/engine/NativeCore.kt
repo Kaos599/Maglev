@@ -1,13 +1,20 @@
 package com.maglev.engine
 
 import java.nio.ByteBuffer
+import java.util.function.BooleanSupplier
 
 /**
  * JNI holder. Symbols resolve to `Java_com_maglev_engine_NativeCore_<name>`.
- * Every call takes and returns UTF-8 JSON, except the bitfield buffer.
- * Call these only from a background dispatcher, never from the JS or main thread.
+ * Structured replies use UTF-8 JSON. Some calls return primitive results or fill a bitfield buffer.
+ * Use a background dispatcher for blocking calls. The Pause all epoch update can run on the tapping thread.
  */
 object NativeCore {
+    private const val TORRENT_TICKET_ABI_VERSION = 3
+
+    const val TICKET_FINISH_FAILED = 0
+    const val TICKET_FINISH_PUBLISHED = 1
+    const val TICKET_FINISH_PAUSE_REQUIRED = 2
+
     @JvmField
     val loaded: Boolean
 
@@ -19,9 +26,12 @@ object NativeCore {
         var err: String? = null
         try {
             System.loadLibrary("maglev_core")
-            // A stale .so with old symbols loads fine but throws here. That must read as unavailable.
-            nativeVersion()
-            ok = true
+            // Check before an add can create a ticket that this library cannot finish.
+            if (nativeTorrentTicketAbiVersion() == TORRENT_TICKET_ABI_VERSION) {
+                ok = true
+            } else {
+                err = "The downloader library is incompatible with this build"
+            }
         } catch (e: LinkageError) {
             err = e.message ?: "maglev_core could not be loaded"
         } catch (e: SecurityException) {
@@ -33,8 +43,17 @@ object NativeCore {
 
     @JvmStatic external fun nativeInit(configJson: String, sessionDir: String, defaultDownloadDir: String): String
     @JvmStatic external fun nativeShutdown(): String
-    /** Gives Rust a debrid key (empty string forgets it). Process-wide; works before nativeInit. */
-    @JvmStatic external fun nativeSetDebridToken(service: String, token: String): String
+    /** Whether this phone is low on memory: video streams then hold less of it. For the engine the next nativeInit starts. */
+    @JvmStatic external fun nativeSetLowMemory(low: Boolean): String
+    /** Forgets the debrid key and cancels its jobs. The token argument is empty. */
+    @JvmStatic external fun nativeSetDebridToken(service: String, token: String, validated: Boolean): String
+    @JvmStatic external fun nativeSuspendDebridSessions(): String
+    /** While held, the service's jobs wait for their key instead of asking for a sign-in. A commit or disconnect ends it. */
+    @JvmStatic external fun nativeHoldDebridAccount(service: String, held: Boolean): String
+    @JvmStatic external fun nativeRestoreDebridAccount(service: String, token: String, accountId: String): String
+    @JvmStatic external fun nativeCommitDebridAccount(
+        service: String, token: String, accountId: String, plan: String, saveCredential: BooleanSupplier,
+    ): String
     /** Whole links of downloads whose only secret is their query, `{"<id>": "<link>"}`, for the next restore of [sessionDir]. Before nativeInit. */
     @JvmStatic external fun nativeSetKeptLinks(sessionDir: String, linksJson: String): String
     /** `{gen}`, or `{gen, links}` when the set of whole links to keep changed since [since]. */
@@ -55,6 +74,17 @@ object NativeCore {
     @JvmStatic external fun nativeResolveActivity(infoHash: String): String
     @JvmStatic external fun nativeCancelResolve(infoHash: String): String
     @JvmStatic external fun nativeAddTorrent(source: String, optionsJson: String): String
+    @JvmStatic external fun nativeRecoverTorrentAdd(ticket: String): String
+    @JvmStatic private external fun nativeTorrentTicketAbiVersion(): Int
+
+    /** Fast path for a Pause all tap. Rust only advances a process-wide atomic. */
+    @JvmStatic external fun nativeNotifyTorrentPauseAll(epoch: Long)
+
+    @JvmStatic private external fun nativeFinishTorrentAddV3(ticket: String, pauseForAll: Boolean, abandon: Boolean): Int
+
+    @JvmStatic
+    fun nativeFinishTorrentAdd(ticket: String, pauseForAll: Boolean, abandon: Boolean): Int =
+        if (loaded) nativeFinishTorrentAddV3(ticket, pauseForAll, abandon) else TICKET_FINISH_FAILED
     /** Continue for a torrent held for another app's files. Blocks for the whole copy. [io] is a [com.maglev.engine.storage.Takeover.Io]. */
     @JvmStatic external fun nativeTakeOver(id: String, io: Any): String
     @JvmStatic external fun nativeCancelTakeOver(id: String): String
@@ -63,12 +93,16 @@ object NativeCore {
     /** Ids whose take-over Android cut short: `{value: [id]}`. */
     @JvmStatic external fun nativeTakeOversWaiting(): String
     @JvmStatic external fun nativeListTorrents(): String
+    /** Internal durable completion queue. These keys never cross the JS bridge. */
+    @JvmStatic external fun nativeNewsPending(): String
+    @JvmStatic external fun nativeNewsDelivered(key: String): String
+    @JvmStatic external fun nativeNewsAck(keysJson: String): String
     @JvmStatic external fun nativeGetDetail(id: String): String
     @JvmStatic external fun nativePause(id: String): String
     @JvmStatic external fun nativeResume(id: String): String
     @JvmStatic external fun nativeResumeAnyway(id: String): String
-    /** Free bytes of the SAF target in staging mode, or -1 when not staging; the resume admission reads it. */
-    @JvmStatic external fun nativeSetTargetFree(bytes: Long): String
+    /** Default SAF free bytes (-3 retains the last reading) and all measured one-off staging roots. */
+    @JvmStatic external fun nativeSetTargetFree(bytes: Long, pickedJson: String): String
     /** JSON array of the link download ids with an automatic retry scheduled; the resume admission counts only those errors. */
     @JvmStatic external fun nativeSetRetrying(idsJson: String): String
     /** [user]: the Recheck the user tapped (it answers missing files); false for Maglev's own check. */
@@ -108,6 +142,7 @@ object NativeCore {
     @JvmStatic external fun nativeProbeUrl(url: String, optionsJson: String, timeoutMs: Long): String
     /** Pull request builds only: the connection test's two requests (debug/ConnectionTest.kt). */
     @JvmStatic external fun nativeTestConnection(url: String, optionsJson: String, timeoutMs: Long): String
+    @JvmStatic external fun nativeDownloadConflict(url: String, optionsJson: String): String
     @JvmStatic external fun nativeAddDownload(url: String, optionsJson: String): String
     @JvmStatic external fun nativePauseDownload(id: String): String
     @JvmStatic external fun nativeResumeDownload(id: String): String
@@ -123,6 +158,8 @@ object NativeCore {
     // Stream downloads, HLS and DASH. `errorMessage` is "" when there is none.
     @JvmStatic external fun nativeProbeStream(url: String, optionsJson: String, timeoutMs: Long): String
     @JvmStatic external fun nativeFinishMux(id: String, ok: Boolean, errorMessage: String): String
+    /** The join or rewrap wasn't tried: the download fails with `message` and keeps every part for Retry. */
+    @JvmStatic external fun nativeStopMux(id: String, message: String): String
     /** Kotlin's progress of a sound conversion in thousandths, -1 unknown. The reply is ignored. */
     @JvmStatic external fun nativeMuxProgress(id: String, permille: Int): String
     // MP3 encoder (not JSON). Open returns a handle, 0 on failure and -1 when the storage is full. Encode and Finish return

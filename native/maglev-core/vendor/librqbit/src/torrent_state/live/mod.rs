@@ -2323,6 +2323,14 @@ impl TorrentStateLive {
                         }
                         g.get_pieces_mut()?
                             .mark_piece_hash_ok(chunk_info.piece_index);
+                        // MAGLEV PATCH: only a verified download of a selected piece
+                        // can earn a receipt. Never initialization, recheck or seeding.
+                        if let Some(hooks) = &state.shared.maglev_verified {
+                            let chunks = g.get_chunks()?;
+                            if chunks.is_finished() && chunks.get_selected_pieces()[chunk_info.piece_index.get_usize()] {
+                                (hooks.downloaded)();
+                            }
+                        }
                     }
 
                     // Global piece counters.

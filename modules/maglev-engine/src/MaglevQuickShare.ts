@@ -34,6 +34,18 @@ export function takePendingShare(startUp: boolean): string | null {
   }
 }
 
+/**
+ * Says the app saw the waiting link but can't open it yet, because the downloader is still starting. The link then has no
+ * age limit until a take, a drop or a newer link, so a slow start can't lose it.
+ */
+export function keepPendingShare(): void {
+  try {
+    Native?.keepPendingShare?.();
+  } catch {
+    // The link keeps its normal limit.
+  }
+}
+
 /** Clears the waiting link without reading it or marking it trusted. Nothing to do on web or in the mock. */
 export function dropPendingShare(): void {
   try {

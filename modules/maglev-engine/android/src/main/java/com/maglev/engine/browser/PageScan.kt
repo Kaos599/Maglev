@@ -1,6 +1,7 @@
 package com.maglev.engine.browser
 
 import android.webkit.JavascriptInterface
+import org.json.JSONArray
 import org.json.JSONObject
 
 /**
@@ -483,10 +484,18 @@ $after
 }
 
 /**
- * One message from [StreamSniff.SCRIPT]: a playlist the frame fetched ([url], [mime]), a `blob:` video ([blob]), or an
- * address the page lists as loaded by a video or audio element ([url], [media] says which).
+ * One message from [StreamSniff.SCRIPT]: a playlist the frame fetched ([url], [mime]), a `blob:` video ([blob]), an
+ * address the page lists as loaded by a video or audio element ([url], [media] says which), what the
+ * frame's players play now ([playing]), or the playlists that the one at [url] names ([names]).
  */
-data class SniffMessage(val url: String?, val mime: String?, val blob: Boolean, val media: String? = null)
+data class SniffMessage(
+    val url: String?,
+    val mime: String?,
+    val blob: Boolean,
+    val media: String? = null,
+    val playing: Playing? = null,
+    val names: Set<String>? = null,
+)
 
 /**
  * Finds the playlists a player fetches in any frame, by the type the server answered with. The WebView only shows
@@ -512,6 +521,14 @@ object StreamSniff {
     const val PAGE_OBJECT = "_mgq7Zk3x9"
     /** Playlists one frame reports at most. A player that refetches with new tokens can't flood the bridge. */
     const val MAX_PER_FRAME = 50
+    /** Currently playing direct media URLs one frame reports at most. */
+    const val MAX_PLAYING_URLS = 10
+
+    /** Room for the addresses of one playback report, below [MAX_MESSAGE_CHARS]. */
+    const val MAX_PLAYING_CHARS = 7 * 1024
+
+    /** A frame reports playback, and the tray hears of it, at most once in this time. */
+    const val PLAYING_WAIT_MS = 1000L
     /** Addresses one frame asks about when the WebView can't tell the response type itself. */
     const val MAX_PROBES = 40
     /** Probes in flight at once. The rest wait, so a page that fires many fetches can't open dozens of connections. */
@@ -519,12 +536,224 @@ object StreamSniff {
     /** A probe that has not answered by then is dropped, so a slow server can't hold a slot or a connection open. */
     const val PROBE_TIMEOUT_MS = 4000
     const val MAX_MESSAGE_CHARS = 8 * 1024
+    /** Qualities, sounds and subtitles taken from one main playlist at most. */
+    const val MAX_NAMES = 64
 
     /** The script for the isolated world. */
     val SCRIPT = script(WORLD_OBJECT)
 
     /** The same script for a WebView that has no isolated worlds. */
     val PAGE_SCRIPT = script(PAGE_OBJECT)
+
+    /**
+     * Which of the frame's players play, and the file or playlist each one holds. It reports after a player's event,
+     * never after a request: a request only helps to name what a new player holds, and that name then stays with the
+     * player's address. With a second media-source player in the frame it can't tell whose request it saw, so it says
+     * nothing for a player it has not named yet. It polls nothing and searches nothing.
+     */
+    private const val PLAYING_JS = """
+    playing = (function(){
+    var players = new Set(), started = new WeakMap(), told = '[[],[]]', waiting = false, timer = 0, lookedAt = -$PLAYING_WAIT_MS;
+    var lists = [], crowded = false, extra = new Set();
+    // One entry per media-source address: when it was first seen, the playlist it was named after, and the evidence.
+    var opened = new Map();
+    function addressOf(el){
+      // A camera or a worker's stream plays instead of any address the element still carries.
+      if (el.srcObject) return '';
+      var raw = el.currentSrc || (el.getAttribute && el.getAttribute('src')) || el.src || '';
+      var sources = !raw && el.querySelectorAll ? el.querySelectorAll('source') : [];
+      for (var i = 0; i < sources.length && !raw; i++) raw = sources[i].getAttribute('src');
+      try { return raw ? new URL(raw, document.baseURI).href : ''; } catch (e) { return ''; }
+    }
+    function isBlob(u){ return u.slice(0, 5) === 'blob:'; }
+    function plays(el, u){
+      return !el.paused && !el.ended && !el.error && (el.readyState >= 3 || started.get(el) === u);
+    }
+    function forget(el){
+      players.delete(el);
+      extra.delete(el);
+      ['pause', 'ended', 'emptied', 'error'].forEach(function(k){ el.removeEventListener(k, follow); });
+    }
+    /** A media source, whose address says nothing about what it plays. */
+    function isSource(el, u){ return isBlob(u) || !!el.srcObject; }
+    /** A paused file can be forgotten: it is followed again when it plays. A source still counts for telling players apart. */
+    function matters(el){
+      var u = addressOf(el);
+      return plays(el, u) || (isSource(el, u) && el.isConnected !== false);
+    }
+    function admit(el){
+      if (players.has(el)) return true;
+      if (players.size >= 32) players.forEach(function(p){ if (!matters(p)) forget(p); });
+      if (players.size >= 32) {
+        if (extra.size < 32) extra.add(el);
+        else crowded = true;
+        return false;
+      }
+      extra.delete(el);
+      players.add(el);
+      // A player taken off the page still pauses, but the document no longer hears it.
+      ['pause', 'ended', 'emptied', 'error'].forEach(function(k){ el.addEventListener(k, follow); });
+      return true;
+    }
+    function follow(ev){
+      var el = ev.target;
+      if (!ev.isTrusted || !el || (el.tagName !== 'VIDEO' && el.tagName !== 'AUDIO')) return;
+      var u = addressOf(el);
+      // A page can hold a wall of clips that never play.
+      if (!players.has(el) && !isSource(el, u) && ev.type !== 'play' && ev.type !== 'playing') return;
+      if (ev.type === 'playing') started.set(el, u);
+      if (!admit(el)) return;
+      if (isBlob(u) && !opened.has(u)) {
+        if (opened.size >= 50) opened.delete(opened.keys().next().value);
+        opened.set(u, { since: performance.now(), list: null, proof: null, mixed: false });
+      }
+      if (ev.type !== 'loadstart' && ev.type !== 'loadedmetadata') later();
+    }
+    /** The media sources the frame's players hold now. */
+    function sources(){
+      var held = [];
+      players.forEach(function(el){
+        var u = addressOf(el);
+        if (isSource(el, u) && (el.isConnected !== false || plays(el, u))) held.push(u);
+      });
+      return held;
+    }
+    /**
+     * Whether a segment can be one of this playlist's. Below a folder everything counts. A playlist at the root of its
+     * host has the whole host below it, so there only a numbered media file that carries the playlist's name does:
+     * /live.m3u8 owns /live0.ts and /live/12.ts, not /other0.ts. After a name that ends in a digit the number has to
+     * stand apart, or /cam12.m3u8 could prove /cam1.m3u8.
+     */
+    function ownsSegment(l, at){
+      if (l.dir) return at.indexOf(l.dir) === 0;
+      if (!l.stem || at.indexOf(l.stem) !== 0) return false;
+      var rest = at.slice(l.stem.length);
+      return /^[-_.\/]?\d+\.(?:ts|m4s|mp4|m4v|m4a|aac|cmf[av])$/i.test(rest) && (/^\D/.test(rest) || !/\d$/.test(l.stem));
+    }
+    function heard(u, t, start){
+      var p;
+      try { p = new URL(u); } catch (e) { return; }
+      var dash = t === 'application/dash+xml' || /\.mpd$/i.test(p.pathname);
+      var list = dash || !!TYPES[t] || /\.m3u8$/i.test(p.pathname);
+      if (!list && !lists.length) return;
+      var at = p.origin + p.pathname, full = at + p.search;
+      var owned = null;
+      if (!list) {
+        // A segment counts only when one playlist can own it.
+        var owners = lists.filter(function(l){ return l.at !== at && ownsSegment(l, at); });
+        if (owners.length === 1) owned = owners[0];
+      } else if (!dash) {
+        // An HLS playlist below another is taken for one of its qualities, but never below one at the root of a host.
+        // That is a guess, so the app marks nothing when the tray shows another film there.
+        owned = lists.filter(function(l){ return !l.dash && l.dir && l.at !== at && at.indexOf(l.dir) === 0; })[0];
+      }
+      if (list && !owned) {
+        var same = lists.findIndex(function(l){ return l.at === at; });
+        if (same >= 0 && lists[same].u === full) return;
+        if (same < 0 && lists.length >= 50) { crowded = true; return; }
+        // One path with a new query is the same playlist with a new token, so the newest address stands for it.
+        var root = p.pathname.lastIndexOf('/') <= 0, stem = at.replace(/\.(?:m3u8|mpd)$/i, '');
+        lists[same < 0 ? lists.length : same] = {
+          u: full, at: at, dash: dash,
+          dir: root ? '' : at.slice(0, at.lastIndexOf('/') + 1),
+          stem: root && stem.slice(-1) !== '/' ? stem : ''
+        };
+      } else if (!owned || start === undefined || !note(owned, start)) return;
+      if (waiting) later();
+    }
+    /** A request made after a player opened, under one playlist, says that player holds it. Two players make it a guess. */
+    function note(l, start){
+      var held = sources(), news = false;
+      held.forEach(function(u){
+        var o = opened.get(u);
+        if (!o || o.list || o.mixed || start < o.since) return;
+        if (held.length > 1 || (o.proof && o.proof.at !== l.at)) o.mixed = true;
+        // The first address stays: a page can fetch its next video from the same path.
+        else if (!o.proof) o.proof = l;
+        else return;
+        news = true;
+      });
+      return news;
+    }
+    function requested(e){
+      var u = e.name;
+      if (typeof u !== 'string' || u.length > 2048 || !/^https?:/i.test(u) || e.responseStatus >= 400) return;
+      // The script's own look at a playlist is no sign of a player. It marks the address first.
+      if (seen[u] || (e.initiatorType !== 'fetch' && e.initiatorType !== 'xmlhttprequest')) return;
+      heard(u, String(e.contentType || '').split(';')[0].trim().toLowerCase(), e.startTime);
+    }
+    function claimed(l){
+      var by = false;
+      opened.forEach(function(o){
+        var own = o.list || (o.mixed ? null : o.proof);
+        if (own && own.at === l.at) by = true;
+      });
+      return by;
+    }
+    /**
+     * The playlist a source is named after, decided once, when it first plays. Until then the page may fetch other
+     * playlists, and one that no source claims could be the one that plays: then there is no name. No mark is better
+     * than a mark on the wrong file.
+     */
+    function listOf(u, alone){
+      var o = opened.get(u);
+      if (!o) return null;
+      if (!o.list && alone && !crowded && !extra.size && o.proof && !o.mixed && lists.every(claimed)) o.list = o.proof;
+      return o.list;
+    }
+    /** A page can start and stop players as fast as it likes. Everything within one wait is one look at the players. */
+    function later(){
+      if (timer || !owner || detached) return;
+      timer = setTimeout(tellPlaying, Math.max(150, lookedAt + $PLAYING_WAIT_MS - performance.now()));
+    }
+    function tellPlaying(){
+      timer = 0;
+      if (!owner || detached) return;
+      lookedAt = performance.now();
+      waiting = false;
+      // Requests that ended just before the player's event may not have been handed over yet.
+      if (observer && observer.takeRecords) check(observer.takeRecords(), owner);
+      // Players over the limit get their turn when others are gone. A list, because admit puts them back when they don't fit.
+      Array.from(extra).forEach(function(el){
+        extra.delete(el);
+        if (matters(el)) admit(el);
+      });
+      var urls = [], streams = [], size = 0, alone = sources().length === 1;
+      players.forEach(function(el){
+        var u = addressOf(el), into = urls;
+        if (!plays(el, u)) return;
+        if (isBlob(u)) {
+          var l = listOf(u, alone);
+          if (!l) { waiting = true; return; }
+          u = l.u;
+          if (!l.dash) into = streams;
+        }
+        if (!/^https?:/i.test(u) || u.length > 2048 || into.indexOf(u) >= 0) return;
+        // The app refuses a message over MAX_MESSAGE_CHARS, so an address that does not fit is left out.
+        var room = stringify.call(J, u).length + 1;
+        if (urls.length + streams.length >= $MAX_PLAYING_URLS || size + room > $MAX_PLAYING_CHARS) return;
+        size += room;
+        into.push(u);
+      });
+      var now = stringify.call(J, [urls, streams]);
+      if (now === told) return;
+      told = now;
+      send({ t: 'p', n: owner, u: urls, s: streams });
+    }
+    ['loadstart', 'playing', 'pause', 'ended', 'emptied', 'error'].forEach(function(k){ document.addEventListener(k, follow, true); });
+    return {
+      follow: follow,
+      heard: heard,
+      requested: requested,
+      again: function(){
+        told = '[[],[]]';
+        if (players.size) later();
+      }
+    };
+    })();
+"""
+
+    private fun playing(obj: String) = if (obj == WORLD_OBJECT) PLAYING_JS else ""
 
     private fun script(obj: String) = """
 (function(){
@@ -538,6 +767,8 @@ object StreamSniff {
     try { delete window.$obj; } catch (e) {}
     try { if (window.$obj) window.$obj = undefined; } catch (e) {}
     var TYPES = { 'application/vnd.apple.mpegurl': 1, 'application/x-mpegurl': 1, 'audio/mpegurl': 1, 'audio/x-mpegurl': 1, 'application/dash+xml': 1 };
+    // Filled in by [PLAYING_JS], which only Maglev's own world gets.
+    var playing = null;
     var seen = {}, n = 0, probes = 0, blobSent = false;
     // Older WebViews (before Chrome 145) leave contentType off resource timing, so there the type is read from a
     // header-only fetch of the few requests that could be playlists (a script's own data fetches, not files with a known kind).
@@ -547,6 +778,8 @@ object StreamSniff {
     var owner = '', observer = null, detached = false, first = true, earlyBlob = false;
     function report(u, t, generation){
       if (!generation || generation !== owner) return;
+      if (playing && TYPES[t]) playing.heard(u, t);
+      if (TYPES[t] && t !== 'application/dash+xml') track(u);
       if (!TYPES[t] || reported[u] || n >= $MAX_PER_FRAME) return;
       reported[u] = true;
       n++;
@@ -560,14 +793,21 @@ object StreamSniff {
     var visit = 0, pending = '';
     var routeStart = null, styles = 0, pages = 0, xmls = 0;
     // Media a page plays from an element the scan cannot reach (never added to the page, or inside a web component).
-    var KNOWN = /\.(?:mp4|m4v|webm|mkv|mov|avi|ts|mp3|m4a|aac|flac|ogg|opus|wav|m3u8|mpd|jpe?g|png|gif|webp|avif|svg)$/i;
-    var played = {}, loads = 0;
+    // Which playlists belong together is written in the main one only: the order a page asks for them in proves nothing.
+    // Reads for that have eight places of their own, or a live player's many playlists would use up those of `reserved`.
+    var lists = [], listed = {}, total = 0, named = {}, reading = false, nameReads = 0;
+    var NOT_FILE = /\.(?:ts|m3u8|mpd|jpe?g|png|gif|webp|avif|svg)$/i;
+    var MEDIA = /\.(?:mp4|m4v|webm|mkv|mov|avi|mp3|m4a|aac|flac|ogg|opus|wav)$/i;
+    var played = {}, loads = 0, files = 0;
     // The browser lists a poster as loaded by the video too, so this is only a hint: the app checks it against the
-    // request it saw. An address with a known ending needs none, its request already said what it is.
+    // request it saw. A request already says what an address with a media ending is, but not that it is a whole file
+    // and no piece of a stream. Those have a cap of their own, so a wall of clips leaves room for the unnamed ones.
     function loaded(u, by, t, generation){
-      if (played[u] || loads >= $MAX_PER_FRAME || /^(?:image|text)\//.test(t) || KNOWN.test(u.split(/[?#]/)[0])) return;
+      var path = u.split(/[?#]/)[0], named = MEDIA.test(path);
+      if (played[u] || (named ? files : loads) >= $MAX_PER_FRAME || /^(?:image|text)\//.test(t) || NOT_FILE.test(path)) return;
       played[u] = true;
-      loads++;
+      if (named) files++;
+      else loads++;
       send({ t: by === 'audio' ? 'a' : 'v', u: u, n: generation });
     }
     function route(url){
@@ -589,10 +829,8 @@ object StreamSniff {
       if (e.initiatorType !== 'fetch' && e.initiatorType !== 'xmlhttprequest') return;
       if (e.decodedBodySize > 131072 || (e.responseStatus && e.responseStatus !== 200)) return;
       if (!/^(?:text\/(?:plain|css|html|javascript|xml)|application\/(?:javascript|octet-stream|xml)|image\/(?:jpeg|png))?$/.test(t)) return;
-      var url;
-      try { url = new URL(u); } catch (_) { return; }
-      if (url.protocol !== 'https:' || url.port || url.username || url.password ||
-          !/^[a-z0-9.-]+\.[a-z]{2,}$/i.test(url.hostname) || /\.(?:localhost|local|internal|lan|home|arpa)$/i.test(url.hostname)) return;
+      var url = publicUrl(u);
+      if (!url) return;
       if (/\.(?:m3u8|mpd|mp4|m4s|ts|aac|webm|vtt|srt|woff2?|ttf|otf)$/i.test(url.pathname)) return;
       // Leave room for later playlists even when a framework loads many scripts or images via fetch.
       if (/^(?:image\/|(?:application|text)\/javascript)/.test(t) || /\.(?:m?js|png|jpe?g|webp)$/i.test(url.pathname)) {
@@ -614,6 +852,100 @@ object StreamSniff {
       reserved++;
       candidates.push({ url: u, body: true });
       if (inspect) drain();
+    }
+    /** The address, when it is one an inspection may ask: public, encrypted and with nothing private in it. */
+    function publicUrl(u){
+      var url;
+      try { url = new URL(u); } catch (_) { return null; }
+      return url.protocol !== 'https:' || url.port || url.username || url.password ||
+        !/^[a-z0-9.-]+\.[a-z]{2,}$/i.test(url.hostname) || /\.(?:localhost|local|internal|lan|home|arpa)$/i.test(url.hostname) ? null : url;
+    }
+    /** The address a playlist is known by: without the directives a low-latency player adds to every reload. */
+    function plain(u){
+      var at = u.indexOf('?');
+      if (at < 0) return u;
+      var kept = u.slice(at + 1).split('&').filter(function(p){ return !/^_HLS_(?:msn|part|skip)(?:=|$)/i.test(p); });
+      return u.slice(0, at) + (kept.length ? '?' + kept.join('&') : '');
+    }
+    /** Only Maglev's own world reads playlists for what they name. What the page's world sends, the page could have made up. */
+    function track(u){
+      if (!playing || listed[plain(u)] || total >= $MAX_PER_FRAME) return;
+      listed[plain(u)] = true;
+      total++;
+      if (publicUrl(u)) lists.push(u);
+      read();
+    }
+    /**
+     * Reads the playlists in the order the page asked for them, one at a time: the main one mostly comes first, and
+     * then what it names needs no request. A playlist with no other beside it has nothing to be told apart from.
+     */
+    function read(){
+      if (!inspect || reading || total < 2 || typeof AbortController !== 'function' || typeof fetch !== 'function' || typeof TextDecoder !== 'function') return;
+      while (lists.length && nameReads < 8 && probes < $MAX_PROBES) {
+        var u = lists.shift();
+        if (named[plain(u)]) continue;
+        seen[u] = 1;
+        nameReads++;
+        probes++;
+        reading = true;
+        queue.push({ url: u, body: true, list: true });
+        pump();
+        return;
+      }
+    }
+    /** The start of a body, at most [max] bytes. [whole] tells whether that was all of it. */
+    async function start(r, max){
+      var reader = r.body.getReader(), prefix = new Uint8Array(max), used = 0, chunk = { done: false };
+      try {
+        while (used < max) {
+          chunk = await reader.read();
+          if (chunk.done || !chunk.value.length) break;
+          var part = chunk.value.subarray(0, max - used);
+          prefix.set(part, used);
+          used += part.length;
+        }
+        var range = r.status === 206 && /^bytes 0-(\d+)\/(\d+)$/i.exec(r.headers.get('content-range') || '');
+        var all = r.status !== 206 || (range && Number(range[1]) + 1 === used && Number(range[2]) === used);
+        return { text: new TextDecoder().decode(prefix.subarray(0, used)), whole: !!(chunk.done && all) };
+      } finally { reader.cancel().catch(function(){}); }
+    }
+    /** Tells the app which playlists the one at [u] names. A live playlist also points at its siblings, which counts for nothing. */
+    function names(u, body, generation){
+      if (!playing || generation !== owner || !/^#EXTM3U[ \t]*(?:\r?\n|$)/.test(body.text)) return;
+      var lines = body.text.split(/\r?\n/), found = [], next = false;
+      if (!body.whole) lines.pop();
+      function add(raw){
+        var url;
+        try { url = new URL(raw, u).href.split('#')[0]; } catch (e) { return; }
+        if (/^https?:/.test(url) && url.length <= 2048 && url !== u && found.length < $MAX_NAMES && found.indexOf(url) < 0) found.push(url);
+      }
+      lines.forEach(function(raw){
+        var line = raw.trim();
+        if (!line) return;
+        if (line[0] !== '#') {
+          if (next) add(line);
+          next = false;
+        } else if (/^#EXT-X-STREAM-INF:/.test(line)) next = true;
+        else if (/^#EXT-X-(?:MEDIA|I-FRAME-STREAM-INF):/.test(line)) {
+          var field = /([A-Z0-9-]+)=(?:"([^"]*)"|[^",]*)(?:,\s*|$)/y, pair;
+          field.lastIndex = line.indexOf(':') + 1;
+          while (field.lastIndex < line.length && (pair = field.exec(line))) if (pair[1] === 'URI' && pair[2]) add(pair[2]);
+        }
+      });
+      // The app refuses a message over MAX_MESSAGE_CHARS, and one address alone can take a quarter of that.
+      var part = [], base = stringify.call(J, u).length + 100, size = base;
+      found.forEach(function(url){
+        named[plain(url)] = true;
+        var room = stringify.call(J, url).length + 1;
+        if (part.length && size + room > $MAX_PLAYING_CHARS) {
+          send({ t: 'l', n: generation, u: u, l: part });
+          part = [];
+          size = base;
+        }
+        part.push(url);
+        size += room;
+      });
+      if (part.length) send({ t: 'l', n: generation, u: u, l: part });
     }
     function busy(url){
       return Array.from(active).some(function(f){ return f.url === url; });
@@ -652,91 +984,79 @@ object StreamSniff {
         } else break;
       }
     }
-    async function manifest(r){
-      if (!r.ok || !r.body || r.redirected) return '';
-      var reader = r.body.getReader(), prefix = new Uint8Array(4096), used = 0;
-      try {
-        while (used < prefix.length) {
-          var chunk = await reader.read();
-          if (chunk.done || !chunk.value.length) break;
-          var part = chunk.value.subarray(0, prefix.length - used);
-          prefix.set(part, used);
-          used += part.length;
-        }
-        var text = new TextDecoder().decode(prefix.subarray(0, used));
-        // A truncated prefix can end inside a URI. Only trust a complete line or a known end of body.
-        if (/^#EXTM3U[ \t]*\r?\n/.test(text)) {
-          var lines = text.split(/\r?\n/);
-          var range = r.status === 206 && /^bytes 0-(\d+)\/(\d+)$/i.exec(r.headers.get('content-range') || '');
-          var complete = r.status !== 206 || (range && Number(range[1]) + 1 === used && Number(range[2]) === used);
-          if (!chunk.done || !complete) lines.pop();
-          var duration = false, segment = false, variant = false;
-          for (var i = 1; i < lines.length; i++) {
-            var line = lines[i].trim();
-            if (!line) continue;
-            if (line[0] !== '#') {
-              if ((variant || (duration && segment)) && !/[<>\s]/.test(line)) return 'application/vnd.apple.mpegurl';
-              variant = segment = false;
-            } else if (/^#EXT-X-TARGETDURATION:[1-9]\d*$/.test(line)) duration = true;
-            else if (/^#EXTINF:\d+(?:\.\d+)?,/.test(line)) segment = true;
-            else if (/^#EXT-X-(?:I-FRAME-)?STREAM-INF:/.test(line)) {
-              // CODECS can contain commas. A bandwidth inside a quoted value is not an attribute.
-              var fields = line.slice(line.indexOf(':') + 1);
-              var field = /([A-Z0-9-]+)=("[^"]*"|[^",]+)(?:,|$)/y;
-              var rate = false, uri = false, parsed = 0, pair, names = new Set();
-              while (parsed < fields.length && (pair = field.exec(fields))) {
-                if (names.has(pair[1])) break;
-                names.add(pair[1]);
-                parsed = field.lastIndex;
-                if (pair[1] === 'BANDWIDTH') rate = /^[1-9]\d*$/.test(pair[2]);
-                if (pair[1] === 'URI') uri = /^"[^"<>\s]+"$/.test(pair[2]);
-              }
-              variant = rate && parsed === fields.length && !fields.endsWith(',');
-              if (line.indexOf('#EXT-X-I-FRAME-') === 0) {
-                if (variant && uri) return 'application/vnd.apple.mpegurl';
-                variant = false;
-              }
+    /** What the start of a response proves it to be, or ''. */
+    function manifest(body){
+      var text = body.text;
+      // A truncated prefix can end inside a URI. Only trust a complete line or a known end of body.
+      if (/^#EXTM3U[ \t]*\r?\n/.test(text)) {
+        var lines = text.split(/\r?\n/);
+        if (!body.whole) lines.pop();
+        var duration = false, segment = false, variant = false;
+        for (var i = 1; i < lines.length; i++) {
+          var line = lines[i].trim();
+          if (!line) continue;
+          if (line[0] !== '#') {
+            if ((variant || (duration && segment)) && !/[<>\s]/.test(line)) return 'application/vnd.apple.mpegurl';
+            variant = segment = false;
+          } else if (/^#EXT-X-TARGETDURATION:[1-9]\d*$/.test(line)) duration = true;
+          else if (/^#EXTINF:\d+(?:\.\d+)?,/.test(line)) segment = true;
+          else if (/^#EXT-X-(?:I-FRAME-)?STREAM-INF:/.test(line)) {
+            // CODECS can contain commas. A bandwidth inside a quoted value is not an attribute.
+            var fields = line.slice(line.indexOf(':') + 1);
+            var field = /([A-Z0-9-]+)=("[^"]*"|[^",]+)(?:,|$)/y;
+            var rate = false, uri = false, parsed = 0, pair, names = new Set();
+            while (parsed < fields.length && (pair = field.exec(fields))) {
+              if (names.has(pair[1])) break;
+              names.add(pair[1]);
+              parsed = field.lastIndex;
+              if (pair[1] === 'BANDWIDTH') rate = /^[1-9]\d*$/.test(pair[2]);
+              if (pair[1] === 'URI') uri = /^"[^"<>\s]+"$/.test(pair[2]);
+            }
+            variant = rate && parsed === fields.length && !fields.endsWith(',');
+            if (line.indexOf('#EXT-X-I-FRAME-') === 0) {
+              if (variant && uri) return 'application/vnd.apple.mpegurl';
+              variant = false;
             }
           }
         }
-        // Consume the root's complete attributes. An unrelated data-xmlns or a quoted example isn't evidence.
-        var root = /^\s*(?:<\?xml[^>]*>\s*)?<MPD((?:\s+[\w.:-]+\s*=\s*(?:"[^"<]*"|'[^'<]*'))*)\s*>/.exec(text);
-        if (root) {
-          var content = text.slice(root[0].length).replace(/<!--[\s\S]*?(?:-->|$)|<!\[CDATA\[[\s\S]*?(?:\]\]>|$)|<\?[\s\S]*?(?:\?>|$)/g, ' ');
-          // Inspect direct children only. A prefix can stop before the closing MPD tag.
-          function namespace(attributes) {
-            var attrs = /\s+([\w.:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g, attr, ns;
-            while ((attr = attrs.exec(attributes))) {
-              if (attr[1] === 'xmlns') {
-                if (ns !== undefined) return '';
-                ns = attr[2] === undefined ? attr[3] : attr[2];
-              }
+      }
+      // Consume the root's complete attributes. An unrelated data-xmlns or a quoted example isn't evidence.
+      var root = /^\s*(?:<\?xml[^>]*>\s*)?<MPD((?:\s+[\w.:-]+\s*=\s*(?:"[^"<]*"|'[^'<]*'))*)\s*>/.exec(text);
+      if (root) {
+        var content = text.slice(root[0].length).replace(/<!--[\s\S]*?(?:-->|$)|<!\[CDATA\[[\s\S]*?(?:\]\]>|$)|<\?[\s\S]*?(?:\?>|$)/g, ' ');
+        // Inspect direct children only. A prefix can stop before the closing MPD tag.
+        function namespace(attributes) {
+          var attrs = /\s+([\w.:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g, attr, ns;
+          while ((attr = attrs.exec(attributes))) {
+            if (attr[1] === 'xmlns') {
+              if (ns !== undefined) return '';
+              ns = attr[2] === undefined ? attr[3] : attr[2];
             }
-            return ns;
           }
-          var dash = 'urn:mpeg:dash:schema:mpd:2011';
-          if (namespace(root[1]) !== dash) return '';
-          var tags = /[^<]*<(\/?)([\w.:-]+)((?:\s+[\w.:-]+\s*=\s*(?:"[^"<]*"|'[^'<]*'))*)\s*(\/?)>/y;
-          var stack = [], tag;
-          while ((tag = tags.exec(content))) {
-            if (tag[1]) {
-              if (stack.pop() !== tag[2]) break;
-            } else {
-              if (!stack.length && tag[2] === 'Period') {
-                var ns = namespace(tag[3]);
-                if (ns === undefined || ns === dash) return 'application/dash+xml';
-              }
-              if (!tag[4]) stack.push(tag[2]);
+          return ns;
+        }
+        var dash = 'urn:mpeg:dash:schema:mpd:2011';
+        if (namespace(root[1]) !== dash) return '';
+        var tags = /[^<]*<(\/?)([\w.:-]+)((?:\s+[\w.:-]+\s*=\s*(?:"[^"<]*"|'[^'<]*'))*)\s*(\/?)>/y;
+        var stack = [], tag;
+        while ((tag = tags.exec(content))) {
+          if (tag[1]) {
+            if (stack.pop() !== tag[2]) break;
+          } else {
+            if (!stack.length && tag[2] === 'Period') {
+              var ns = namespace(tag[3]);
+              if (ns === undefined || ns === dash) return 'application/dash+xml';
             }
+            if (!tag[4]) stack.push(tag[2]);
           }
         }
-        return '';
-      } finally { reader.cancel().catch(function(){}); }
+      }
+      return '';
     }
     function run(job){
       var u = job.url;
       var generation = owner;
-      if (reported[u] || n >= $MAX_PER_FRAME) return;
+      if (!job.list && (reported[u] || n >= $MAX_PER_FRAME)) return;
       inFlight++;
       finish.url = u;
       finish.body = job.body;
@@ -750,6 +1070,9 @@ object StreamSniff {
         clearTimeout(timer);
         if (c) c.abort();
         inFlight--;
+        if (job.list) reading = false;
+        // After any job: a check may just have proved the second playlist, the one the first waits for.
+        read();
         if (inspect && candidates.length) drain();
         else pump();
       }
@@ -763,11 +1086,28 @@ object StreamSniff {
           options.credentials = 'omit';
           options.redirect = 'error';
           options.cache = 'force-cache';
-          options.headers.Range = 'bytes=0-4095';
+          // A main playlist with many sounds and subtitles is longer than what proves a playlist.
+          if (!job.list) options.headers.Range = 'bytes=0-4095';
         }
         fetch(u, options).then(function(r){
           if (done) return '';
-          return job.body ? manifest(r) : String(r.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+          if (!job.body) return String(r.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+          if (!r.ok || !r.body || r.redirected) return '';
+          return start(r, job.list ? 65536 : 4096).then(function(body){
+            if (done) return '';
+            if (job.list) {
+              names(u, body, generation);
+              return '';
+            }
+            var t = manifest(body);
+            // What it names is in the same text, unless the check ended too early to have all of it.
+            if (t === 'application/vnd.apple.mpegurl' && body.whole) {
+              if (!listed[plain(u)]) total++;
+              listed[plain(u)] = true;
+              names(u, body, generation);
+            }
+            return t;
+          });
         }).then(function(t){
           if (!done) report(u, t, generation);
           finish();
@@ -778,6 +1118,7 @@ object StreamSniff {
       if (owner !== generation) return;
       for (var i = 0; i < list.length; i++) {
         var e = list[i], u = e.name;
+        if (playing) playing.requested(e);
         if (typeof u !== 'string' || u.length > 2048 || !/^https?:/i.test(u) || reported[u]) continue;
         // A previous route's request can finish after the new observer starts.
         if (since && typeof e.startTime === 'number' && e.startTime < since) continue;
@@ -791,6 +1132,7 @@ object StreamSniff {
           continue;
         }
         if (seen[u] || (e.initiatorType !== 'fetch' && e.initiatorType !== 'xmlhttprequest')) continue;
+        if (/\.m3u8$/i.test(u.split(/[?#]/)[0]) && !(e.responseStatus >= 400)) track(u);
         if (!HAS_TYPE && !NOT_LIST.test(u.split(/[?#]/)[0])) {
           seen[u] = 1;
           probe(u);
@@ -871,7 +1213,7 @@ object StreamSniff {
       pendingHeaders = [];
       candidates = [];
       reserved = 0;
-      assets = styles = pages = xmls = loads = 0;
+      assets = styles = pages = xmls = loads = files = 0;
       inspect = false;
       active.forEach(function(finish){ finish(); });
       if (observer && observer.disconnect) observer.disconnect();
@@ -879,6 +1221,11 @@ object StreamSniff {
       seen = {};
       reported = {};
       played = {};
+      lists = [];
+      listed = {};
+      named = {};
+      total = nameReads = 0;
+      reading = false;
       blobSent = false;
       earlyBlob = false;
     }
@@ -900,6 +1247,7 @@ object StreamSniff {
         inspect = false;
         queue = queue.filter(function(job){ return !job.body; });
         active.forEach(function(finish){ if (finish.body) finish(); });
+        reading = false;
         return;
       }
       if (typeof generation === 'string' && generation.indexOf('history:') === 0) {
@@ -926,7 +1274,7 @@ object StreamSniff {
         pending = '';
       }
       if (typeof generation === 'string' && generation.indexOf('inspect:') === 0) {
-        if (owner && blobSent && generation === 'inspect:' + owner) { inspect = true; drain(); }
+        if (owner && blobSent && generation === 'inspect:' + owner) { inspect = true; drain(); read(); }
         return;
       }
       if (detached || typeof generation !== 'string' || !generation || generation === owner) return;
@@ -949,6 +1297,8 @@ object StreamSniff {
         }), generation);
       }
       if (pendingBlob) notifyBlob();
+      // A player goes on through an address change. The app forgot it, so this frame says so again.
+      if (playing) playing.again();
     };
     window.addEventListener('pagehide', function(event){
       if (!event.isTrusted || detached) return;
@@ -969,6 +1319,7 @@ object StreamSniff {
       send({ t: 'b', n: owner });
     }
     function media(ev){
+      if (playing) playing.follow(ev);
       var v = ev.target;
       if (detached || blobSent || !v || v.tagName !== 'VIDEO') return;
       if (!/^blob:/i.test(String(v.currentSrc || v.src || ''))) return;
@@ -977,6 +1328,7 @@ object StreamSniff {
     }
     document.addEventListener('loadedmetadata', media, true);
     document.addEventListener('play', media, true);
+    ${playing(obj)}
   } catch (e) {}
 })();
 """
@@ -993,6 +1345,18 @@ object StreamSniff {
                 if (url.length > PageScan.MAX_URL_CHARS || FoundClassifier.normalize(url) == null) return null
                 SniffMessage(url, null, false, if (o.optString("t") == "a") "audio" else "video")
             }
+            "p" -> {
+                val urls = o.optJSONArray("u") ?: return null
+                val streams = o.optJSONArray("s") ?: return null
+                if (urls.length() + streams.length() > MAX_PLAYING_URLS) return null
+                SniffMessage(null, null, false, playing = Playing(addresses(urls) ?: return null, addresses(streams) ?: return null))
+            }
+            "l" -> {
+                val url = o.optString("u", "")
+                val names = o.optJSONArray("l") ?: return null
+                if (url.length > PageScan.MAX_URL_CHARS || FoundClassifier.normalize(url) == null || names.length() > MAX_NAMES) return null
+                SniffMessage(url, null, false, names = addresses(names) ?: return null)
+            }
             "m" -> {
                 val url = o.optString("u", "")
                 val mime = o.optString("m", "")
@@ -1002,6 +1366,16 @@ object StreamSniff {
             }
             else -> null
         }
+    }
+
+    /** Null when something in [list] is not text. An address no row can have is left out. */
+    private fun addresses(list: JSONArray): Set<String>? {
+        val out = LinkedHashSet<String>()
+        for (i in 0 until list.length()) {
+            val raw = list.opt(i) as? String ?: return null
+            if (raw.length <= PageScan.MAX_URL_CHARS) FoundClassifier.normalize(raw)?.let { out.add(it) }
+        }
+        return out
     }
 
     /**

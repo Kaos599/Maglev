@@ -3,9 +3,10 @@ import { ChipGroup } from '../components/settings/SettingsParts';
 import { PartsRow } from '../components/add/PartsRow';
 import { DownloadParts, partsDecidedByFile, useLinkDownloadPrefs } from '../utils/prefs/linkDownloads';
 import { Image, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useRouter } from 'expo-router';
+import { useLinkParams } from '../utils/useLinkParams';
 import * as Clipboard from 'expo-clipboard';
-import { consumeTrustedShare, getLinkHeaders, maglevEngine, infoHashToMagnet, isDownloadLink, isShareOpen, isTorrentSource, normalizeIncoming, sanitizeFileName, type SignInMode, type SignInUse, type UrlProbe } from 'maglev-engine';
+import { consumeTrustedShare, getLinkHeaders, maglevEngine, infoHashToMagnet, isDownloadLink, isShareOpen, isTorrentSource, nameFromUrl, normalizeIncoming, sanitizeFileName, type SignInMode, type SignInUse, type UrlProbe } from 'maglev-engine';
 import { useTheme } from '../context/ThemeContext';
 import { useMaglevEngine } from '../context/EngineContext';
 import { ThemeColors, radius, spacing, type } from '../constants/theme';
@@ -19,6 +20,7 @@ import { openBugReport } from '../utils/update/reportBug';
 import { useDownloadAdmission } from '../utils/useDownloadAdmission';
 import { duplicateNotice } from '../utils/duplicateNotice';
 import { queuedNotice } from '../utils/queueNotice';
+import { DuplicateChoices, ExistingAfterError, LookupRecovery, StoppedProbe, useDownloadConflict } from '../components/add/DuplicateChoices';
 import { SaveToCard } from '../components/add/SaveToCard';
 import { useSaveTo } from '../components/add/useSaveTo';
 import { saveOptions } from '../utils/saveChoice';
@@ -98,7 +100,7 @@ export default function AddDownloadScreen() {
   const { fontScale } = useWindowDimensions();
   const stackExt = Number.isFinite(fontScale) && fontScale >= STACK_EXT_FONT_SCALE;
   const router = useRouter();
-  const params = useLocalSearchParams<{ url?: string; source?: string; from?: string; private?: string }>();
+  const params = useLinkParams<{ url?: string; source?: string; from?: string; private?: string }>();
   const { downloads, probeUrl, probeStream, startDownload, showNotice, onMeteredNetwork, restartEngine } = useMaglevEngine();
   const { settings } = useSettings();
   // The browser adds `private=1` when it hands a video over from private browsing: Stats then stores no site for it.
@@ -112,6 +114,7 @@ export default function AddDownloadScreen() {
   const [phase, setPhase] = useState<Phase>('input');
   const [message, setMessage] = useState<string | null>(null);
   const [errorView, setErrorView] = useState<ReturnType<typeof probeErrorView> | null>(null);
+  const [stoppedProbe, setStoppedProbe] = useState<unknown>(null);
   const [probe, setProbe] = useState<UrlProbe | null>(null);
   const [notAFile, setNotAFile] = useState(false);
   // The page has no video: the error shows its message with Back only.
@@ -198,6 +201,7 @@ export default function AddDownloadScreen() {
     startingRef.current = false;
     setMessage(null);
     setErrorView(null);
+    setStoppedProbe(null);
     setProbe(null);
     setSite(null);
     setPeek(null);
@@ -219,6 +223,7 @@ export default function AddDownloadScreen() {
   // `quiet` keeps the page's own "not a file" answer when the page isn't a video site, instead of an error of ours.
   // `fresh` skips the 10-minute read cache: Try again must really read again.
   const readSite = useCallback(async (input: string, mine: number, quiet: boolean, fresh = false, signIn?: SignInMode): Promise<boolean> => {
+    if (!quiet && !privateOpen) void maglevEngine.noteNewsUse('video');
     setPageRead(quiet);
     setPhase('reading');
     const readId = `add-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
@@ -266,8 +271,13 @@ export default function AddDownloadScreen() {
       // video's qualities, so it would end such a post on "no video". The read is cached, so that screen doesn't read again.
       // The person may have left while the read ran (a background job reading the same link still answers this call),
       // so a finished read must not open a screen over where they are now.
+      if (quiet && !privateOpen && info && (info.photos.length || info.options.length)) void maglevEngine.noteNewsUse('video');
       if (info && info.photos.length > 0) {
         if (leftRef.current) return true;
+        // This screen stays under the next one, and its read is over: Back finds the link field, not a bar that never ends.
+        setPageRead(false);
+        setPeek(null);
+        setPhase('input');
         // `from=add-link` vouches for the link (the user already tapped Get info), `account` keeps a sign-in choice this
         // read succeeded with, and `private` keeps the host out of Stats.
         router.push({
@@ -312,7 +322,7 @@ export default function AddDownloadScreen() {
     setErrorView({ body: videoSiteErrorMessage(res.code, res.details, isPostLink(input), isMusicLink(input)), primary: 'retry', ...(title ? { title } : {}) });
     setPhase('error');
     return true;
-  }, [router]);
+  }, [router, privateOpen]);
 
   const submit = useCallback(
     async (raw: string, allowLan = false, fresh = false, signIn?: SignInMode) => {
@@ -337,7 +347,7 @@ export default function AddDownloadScreen() {
       const cloudShare = isCloudShareLink(input);
       // A playlist link opens the picker instead of being read as one video.
       if (!cloudShare && isPlaylistUrl(input)) {
-        router.replace({ pathname: '/choose-videos', params: { url: input } });
+        router.replace({ pathname: '/choose-videos', params: { url: input, ...(privateOpen ? { private: '1' } : {}) } });
         return;
       }
       // A song on a music site (YouTube Music, SoundCloud, Bandcamp, Audiomack, JioSaavn) is chosen on Download options, which opens on Audio like
@@ -379,8 +389,9 @@ export default function AddDownloadScreen() {
       linkHeadersRef.current = Object.keys(linkHeaders).length ? { headers: linkHeaders } : {};
       const streamKind = streamKindOfLink(input);
       if (streamKind) {
-        const sp = await probeStream(input, { listStreamQualities: true, ...(allowLan ? { allowLan: true } : {}), ...linkHeadersRef.current });
+        const sp = await probeStream(input, { listStreamQualities: true, passiveProbe: true, ...(allowLan ? { allowLan: true } : {}), ...linkHeadersRef.current });
         if (mine !== token.current) return;
+        if (!sp.ok && isEngineStopped(sp)) { setStoppedProbe(sp); setPhase('error'); return; }
         if (sp.ok || (sp.code ?? '').toUpperCase().startsWith('STREAM_')) {
           setStreamItem({
             id: input, url: input, kind: 'video', mime: null, ext: streamKind === 'hls' ? 'm3u8' : 'mpd',
@@ -390,8 +401,9 @@ export default function AddDownloadScreen() {
           return;
         }
       }
-      const res = await probeUrl(input, { ...(allowLan ? { allowLan: true } : {}), ...linkHeadersRef.current });
+      const res = await probeUrl(input, { passiveProbe: true, ...(allowLan ? { allowLan: true } : {}), ...linkHeadersRef.current });
       if (mine !== token.current) return;
+      if (!res.ok && isEngineStopped(res)) { setStoppedProbe(res); setPhase('error'); return; }
       if (res.ok) {
         setProbe(res);
         setBaseName(splitName(res.name).base);
@@ -411,12 +423,14 @@ export default function AddDownloadScreen() {
       // A web page that isn't a known video site may still hold a video: try it before giving up. A 403 is the same
       // guess (many pages refuse a plain request) and so is a page; a busy server (429, 503) is left alone.
       // The engine reports a 403 as LINK_REFUSED (a 403 on a link with a login is AUTH_REQUIRED, which is not guessed).
+      // A link that has expired is no page either, so nothing is looked for behind it.
       const code = (res.code ?? '').toUpperCase();
-      const pageGuess = !cloudShare && (code === 'NOT_A_FILE' || code === 'LINK_REFUSED');
+      const view = probeErrorView(res.code, res.debugMessage, res.httpStatus, 'add', input);
+      const pageGuess = !cloudShare && !view.expired && (code === 'NOT_A_FILE' || code === 'LINK_REFUSED');
       if (pageGuess && (await readSite(input, mine, true, fresh, signIn))) return;
       if (mine !== token.current) return;
       setNotAFile((res.code ?? '').toUpperCase() === 'NOT_A_FILE');
-      setErrorView(probeErrorView(res.code, res.debugMessage, res.httpStatus));
+      setErrorView(view);
       setPhase('error');
     },
     [probeUrl, probeStream, router, readSite, resetState, privateOpen],
@@ -522,6 +536,14 @@ export default function AddDownloadScreen() {
   // Where this download goes. The card shows it and the add sends exactly that (`save.target`).
   const save = useSaveTo({ detectedFolder: previewFolder });
   const space = useDownloadAdmission(probe?.size ?? picked?.estBytes ?? null, phase === 'ready', { estimate: probe?.size == null, folder: save.target.folder });
+  const nameProblem = baseNameProblem(baseName);
+  const nameInvalid = nameProblem !== null;
+  const nameError = nameProblem === 'empty' ? 'Enter a file name.' : nameProblem === 'slash' ? "A file name can't contain a slash." : null;
+  const blockedProbe = phase === 'error' && errorView?.primary === 'blocked';
+  const duplicate = useDownloadConflict(
+    blockedProbe || (phase === 'ready' && probe && !site && !nameInvalid) ? urlRef.current : '',
+    blockedProbe ? nameFromUrl(urlRef.current) : fullName, saveOptions(save.target), probe?.contentType,
+  );
   const { doesntFit } = space;
   // A pick is for one link: the next one typed here starts from the settings again.
   const resetSave = save.select;
@@ -562,37 +584,31 @@ export default function AddDownloadScreen() {
     void submit(link);
   };
 
-  const nameProblem = baseNameProblem(baseName);
-  const nameInvalid = nameProblem !== null;
-  const nameError = nameProblem === 'empty' ? 'Enter a file name.' : nameProblem === 'slash' ? "A file name can't contain a slash." : null;
-  // The same link was downloaded before: say so, and still allow another copy.
   const spotlight = spotlightPage(urlRef.current, site);
-  const already = phase !== 'ready' && phase !== 'adding' ? null
-    : spotlight ? (privateOpen ? null : findFinishedSpotlight(urlRef.current, spotlight, downloads, !!picked?.audioOnly))
-    : findFinishedDownload(urlRef.current, downloads);
-  const alreadyNote = already ? <Banner tone="info" title={notices.addDownload.alreadyDownloaded} body={already.name} /> : null;
 
   // `queued` adds the link paused ("Add to queue"): nothing downloads until it is started from Transfers.
-  const start = async (fromError = false, queued = false) => {
+  const start = async (fromError = false, queued = false, decision: DownloadOptions = {}) => {
     if (startingRef.current) return;
+    const mine = token.current;
     startingRef.current = true;
     try {
       setQueuedAdd(queued);
       setPhase('adding');
       setAddError(null);
       setAddStopped(false);
-      const renamed = !fromError && probe && !nameInvalid && baseName.trim() + splitName(probe.name).ext !== probe.name
-        ? baseName.trim() + splitName(probe.name).ext
-        : null;
+      const renamed = !fromError && probe && !nameInvalid ? fullName : null;
       const res = await startDownload(urlRef.current, {
         ...statsOption({ via: shareHere() ? 'share' : 'link', ...(privateOpen ? { noSite: true } : {}) }),
         ...(allowLanRef.current ? { allowLan: true } : {}),
         ...linkHeadersRef.current,
-        ...(renamed ? { name: renamed } : {}),
+        duplicateAction: 'check', duplicatePlan: duplicate.plan, duplicateMime: probe?.contentType,
+        name: renamed ?? nameFromUrl(urlRef.current),
+        ...decision,
         ...saveOptions(save.target),
         segments: parts,
         ...(queued ? { paused: true, queued: true } : {}),
       });
+      if (mine !== token.current || leftRef.current) return;
       if (res.ok) {
         haptic('commit');
         save.remember();
@@ -605,13 +621,14 @@ export default function AddDownloadScreen() {
         }
         if (queued) showNotice(queuedNotice());
         else await settleMorph();
-        if (leftRef.current) return;
+        if (leftRef.current || mine !== token.current) return;
         router.dismissTo('/');
         return;
       }
       if (res.code === 'DUPLICATE') {
-        showNotice(duplicateNotice(res.id));
-        router.dismissTo('/');
+        duplicate.recheck();
+        setPhase(fromError ? 'error' : 'ready');
+        setAddError('Transfers changed. Check the file again.');
         return;
       }
       haptic('fail');
@@ -627,7 +644,7 @@ export default function AddDownloadScreen() {
       setAddError(reason || notices.inline.startDownloadFailed);
       setPhase('ready');
     } finally {
-      startingRef.current = false;
+      if (mine === token.current) startingRef.current = false;
     }
   };
 
@@ -773,9 +790,27 @@ export default function AddDownloadScreen() {
   }
 
   // ---------- Error ----------
+  if (phase === 'error' && stoppedProbe) {
+    return (
+      <Screen title="Add a link" onBack={close} scroll contentStyle={styles.content}>
+        <StoppedProbe error={stoppedProbe} retry={() => void submit(urlRef.current, allowLanRef.current, true)} />
+        <Button label="Back" variant="ghost" onPress={backToInput} />
+      </Screen>
+    );
+  }
   if (phase === 'error' && errorView?.primary === 'blocked') {
     return (
-      <Screen title="Add a link" onBack={close}>
+      <Screen title="Add a link" onBack={close} scroll contentStyle={styles.content}>
+        {duplicate.recovery ? (
+          <LookupRecovery recovery={duplicate.recovery} checking={duplicate.checking} slow={duplicate.slow} onCancel={close} />
+        ) : duplicate.hit ? (
+          <DuplicateChoices key={duplicate.hit.ticket} hit={{ ...duplicate.hit, resumable: false, replaceable: false }}
+            request={duplicate.request} plan={duplicate.plan} blocked={save.blocked} checking={duplicate.checking} slow={duplicate.slow} onRecheck={duplicate.recheck} unverified
+            headers={async () => ({})} onStart={decision => void start(true, false, decision)} onCancel={close}
+            onView={id => router.replace({ pathname: '/download/[id]', params: { id } })} />
+        ) : duplicate.checking ? (
+          <Text style={styles.meta} accessibilityLiveRegion="polite">Checking Transfers…</Text>
+        ) : (
         <EmptyBlock
           icon="warning"
           error
@@ -785,6 +820,10 @@ export default function AddDownloadScreen() {
           primary={{ label: 'Open settings', onPress: () => router.push('/settings/network') }}
           secondary={{ label: 'Add anyway', onPress: () => void start(true) }}
         />
+        )}
+        {(duplicate.checking || duplicate.recovery || duplicate.hit) ? (
+          <Button label="Open settings" variant="secondary" onPress={() => router.push('/settings/network')} />
+        ) : null}
       </Screen>
     );
   }
@@ -851,7 +890,11 @@ export default function AddDownloadScreen() {
   }
   if (phase === 'error') {
     return (
-      <Screen title="Add a link" onBack={close}>
+      <Screen title="Add a link" onBack={close} scroll contentStyle={styles.content}>
+        {!siteCode && !notAFile && isDownloadLink(urlRef.current) ? (
+          <ExistingAfterError url={urlRef.current} name={nameFromUrl(urlRef.current)} target={saveOptions(save.target)}
+            onView={id => router.replace({ pathname: '/download/[id]', params: { id } })} />
+        ) : null}
         <EmptyBlock
           icon="warning"
           error
@@ -880,12 +923,16 @@ export default function AddDownloadScreen() {
   if ((phase === 'ready' || phase === 'adding') && site && picked) {
     const adding = phase === 'adding';
     // A video shared from a playlist (`watch?v=…&list=…`): offer the whole list, from Choose videos.
+    // The same link was downloaded before: say so, and still allow another copy.
+    const already = spotlight
+      ? (privateOpen ? null : findFinishedSpotlight(urlRef.current, spotlight, downloads, picked.audioOnly))
+      : findFinishedDownload(urlRef.current, downloads);
     const fullPlaylistUrl = extractYouTubePlaylistUrl(urlRef.current);
     const mobileNote = mobileDataLine(onMeteredNetwork, settings.network.wifiOnly, picked.estBytes, picked.sizeExact);
     const siteExt = picked.ext ? `.${picked.ext}` : '';
     return (
       <Screen title="Add a link" onBack={close} scroll contentStyle={styles.content}>
-        {alreadyNote}
+        {already ? <Banner tone="info" title={notices.addDownload.alreadyDownloaded} body={already.name} /> : null}
         <View style={styles.nameField}>
           <TextField
             value={baseName}
@@ -907,7 +954,7 @@ export default function AddDownloadScreen() {
               label="Open full playlist"
               variant="secondary"
               disabled={adding}
-              onPress={() => router.replace({ pathname: '/choose-videos', params: { url: fullPlaylistUrl } })}
+              onPress={() => router.replace({ pathname: '/choose-videos', params: { url: fullPlaylistUrl, ...(privateOpen ? { private: '1' } : {}) } })}
             />
           </View>
         ) : null}
@@ -987,7 +1034,6 @@ export default function AddDownloadScreen() {
     const probeExt = splitName(probe.name).ext;
     return (
       <Screen title="Add a link" onBack={close} scroll contentStyle={styles.content}>
-        {alreadyNote}
         <View style={styles.nameField}>
           <TextField
             value={baseName}
@@ -1003,7 +1049,7 @@ export default function AddDownloadScreen() {
           />
           {stackExt && probeExt ? <Text style={styles.extBelow}>{`File extension: ${probeExt}`}</Text> : null}
         </View>
-        <Text style={styles.meta}>{size != null ? formatBytes(size) : 'Size unknown'}</Text>
+        <Text style={styles.meta} accessibilityLiveRegion={duplicate.slow ? 'polite' : 'none'}>{duplicate.slow ? 'Checking Transfers…' : size != null ? formatBytes(size) : 'Size unknown'}</Text>
         <Text style={styles.meta} numberOfLines={2}>{probe.urlDisplay}</Text>
         <Text style={styles.meta}>
           {probe.resumable ? 'You can pause and resume this one.' : "This server can't resume. It starts over if it stops."}
@@ -1014,25 +1060,29 @@ export default function AddDownloadScreen() {
         <PartsRow defaultParts={linkPrefs.downloadParts} picked={partsOverride} onPick={setPartsOverride} decided={partsDecidedByFile(probe)} disabled={adding} />
         {mobileNote ?<Banner tone="info" title={mobileNote} /> : null}
         <NoSpaceBanner admission={space} />
-        {addError ? (
-          addStopped ? (
-            <Banner
-              tone="danger"
-              title={empty.engineStopped.title}
-              body={addError}
-              actionLabel={START_ENGINE_LABEL}
-              onAction={() => void restartEngine().then((ok) => { if (ok) void start(false, queuedAdd); })}
-              actionBeside
-            />
-          ) : (
-            <Banner tone="danger" title={addError} />
-          )
-        ) : null}
+        {addError && !addStopped ? <Banner tone="danger" title={addError} /> : null}
+        {addStopped ? (
+          <StoppedProbe error={{ engineStopped: true }} reason={addError ?? undefined} retry={() => {
+            // Transfers may have changed while the downloader was off, so the file is checked again and Start is the user's.
+            setAddStopped(false);
+            setAddError(null);
+            duplicate.recheck();
+          }} onCancel={close} />
+        ) : duplicate.recovery ? (
+          <LookupRecovery recovery={duplicate.recovery} checking={duplicate.checking} slow={duplicate.slow} onCancel={close} />
+        ) : duplicate.hit ? (
+          <DuplicateChoices key={duplicate.hit.ticket} hit={duplicate.hit} request={duplicate.request} plan={duplicate.plan}
+            blocked={doesntFit || save.blocked || nameInvalid} checking={duplicate.checking} slow={duplicate.slow} onRecheck={duplicate.recheck}
+            headers={async () => ({ ...linkHeadersRef.current, allowLan: allowLanRef.current })}
+            onStart={decision => void start(false, false, decision)} onCancel={close}
+            onView={id => router.replace({ pathname: '/download/[id]', params: { id } })} />
+        ) : (
         <View style={styles.buttons}>
-          <Button label={queueCopy.addToQueue} variant="secondary" size="lg" fullWidth loading={adding && queuedAdd} disabled={(adding && !queuedAdd) || nameInvalid || save.blocked} onPress={() => void start(false, true)} />
-          <MorphButton label="Start" morphed={adding && !queuedAdd} disabled={doesntFit || nameInvalid || save.blocked || (adding && queuedAdd)} onPress={() => void start()} />
+          <Button label={queueCopy.addToQueue} variant="secondary" size="lg" fullWidth loading={adding && queuedAdd} disabled={(adding && !queuedAdd) || nameInvalid || save.blocked || duplicate.slow} held={duplicate.checking} onPress={() => void start(false, true)} />
+          <MorphButton label="Start" morphed={adding && !queuedAdd} disabled={doesntFit || nameInvalid || save.blocked || (adding && queuedAdd) || duplicate.slow} held={duplicate.checking} onPress={() => void start()} />
           <Button label="Cancel" variant="ghost" size="lg" fullWidth disabled={adding} onPress={close} />
         </View>
+        )}
       </Screen>
     );
   }

@@ -354,7 +354,7 @@ Open the download and tap Change beside Link. Paste a new link, or use Find it o
 
 ### Download through a debrid service
 
-Connect TorBox, AllDebrid, Real-Debrid or Offcloud, then pick Direct or Debrid when you add a torrent. It needs a paid plan with that service. Experimental.
+Connect TorBox, AllDebrid, Real-Debrid, Offcloud or Premiumize, then pick Direct or Debrid when you add a torrent. It needs a paid plan with that service. Experimental.
 
 **Where:** Settings › Debrid services
 

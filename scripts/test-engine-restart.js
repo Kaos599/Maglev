@@ -7,7 +7,10 @@
  *
  *   node scripts/test-engine-restart.js
  */
-const { register } = require('node:module');
+const { register, stripTypeScriptTypes } = require('node:module');
+const { readFileSync } = require('node:fs');
+const { join } = require('node:path');
+const { runInNewContext } = require('node:vm');
 
 let failed = 0;
 function check(name, ok, detail) {
@@ -33,9 +36,21 @@ const native = {
   },
   setGovernance: async () => ({ ok: true }),
   setGlobalLimits: async () => ({ ok: true }),
-  addTorrent: async () => {
-    calls.push({ m: 'addTorrent' });
+  addTorrent: async (source, options) => {
+    calls.push({ m: 'addTorrent', source, options });
     return running ? { ok: true, id: 'a', info_hash: 'h' } : { ok: false, code: 'NOT_INITIALIZED', message: "The download engine isn't running yet." };
+  },
+  probeUrl: async (_url, options) => {
+    calls.push({ m: 'probeUrl', options });
+    return running ? { ok: true, name: 'a.bin' } : { ok: false, code: 'NOT_INITIALIZED' };
+  },
+  probeStream: async (_url, options) => {
+    calls.push({ m: 'probeStream', options });
+    return running ? { ok: true } : { ok: false, code: 'NOT_INITIALIZED' };
+  },
+  downloadConflict: async () => {
+    calls.push({ m: 'downloadConflict' });
+    return running ? { ok: true, conflict: null, plan: "fresh" } : { ok: false, code: 'NOT_INITIALIZED' };
   },
   listTorrents: async () => {
     calls.push({ m: 'listTorrents' });
@@ -72,6 +87,287 @@ globalThis.__fake = { Platform: { OS: 'android' }, native };
     return b;
   };
 
+  // A restart must not submit a superseded key as a new attempt.
+  for (const action of ['replace', 'disconnect', 'cancel', 'other service']) {
+    const b = await fresh();
+    const init = native.init;
+    let release, started;
+    const restarting = new Promise(resolve => { started = resolve; });
+    native.init = () => new Promise(resolve => { release = resolve; started(); });
+    let attempts = 0;
+    native.debridSaveKey = async () => ++attempts === 1 ? { ok: false, code: 'NOT_INITIALIZED' } : { ok: true };
+    native.debridDisconnect = native.debridConnectCancel = async () => ({ ok: true });
+    const pending = b.debridSaveKey('premiumize', 'fixture-A', 'A');
+    await restarting;
+    if (action === 'replace') await b.debridSaveKey('premiumize', 'fixture-B', 'B');
+    else if (action === 'disconnect') await b.debridDisconnect('premiumize');
+    else await b.debridConnectCancel(action === 'cancel' ? 'premiumize' : 'offcloud', 'A');
+    release({ ok: true });
+    const result = await pending;
+    native.init = init;
+    check('pending paste across restart: ' + action, action === 'other service'
+      ? result.ok && attempts === 2
+      : result.code === 'CANCELLED' && attempts === (action === 'replace' ? 2 : 1));
+  }
+
+  for (const method of ['debridConnectStart', 'debridConnectPoll']) {
+    for (const action of ['cancel', 'disconnect', 'start', 'paste', 'other service']) {
+      const b = await fresh();
+      const init = native.init;
+      let release, started;
+      const restarting = new Promise(resolve => { started = resolve; });
+      native.init = () => new Promise(resolve => { release = resolve; started(); });
+      native.debridDisconnect = native.debridConnectCancel = async () => ({ ok: true });
+      native.debridConnectStart = native.debridSaveKey = async () => ({ ok: true });
+      if (method === 'debridConnectPoll') await b.debridConnectStart('torbox', 'A');
+      let attempts = 0;
+      native[method] = async () => ++attempts === 1 ? { ok: false, code: 'NOT_INITIALIZED' } : { ok: true };
+      const pending = b[method]('torbox', 'A');
+      await restarting;
+      if (action === 'start') await b.debridConnectStart('torbox', 'B');
+      else if (action === 'paste') await b.debridSaveKey('torbox', 'fixture', 'B');
+      else if (action === 'disconnect') await b.debridDisconnect('torbox');
+      else await b.debridConnectCancel(action === 'cancel' ? 'torbox' : 'alldebrid', 'A');
+      release({ ok: true });
+      const result = await pending;
+      native.init = init;
+      check(method + ' during restart: ' + action, action === 'other service'
+        ? result.ok && attempts === 2
+        : result.code === 'CANCELLED' && attempts === (action === 'start' && method === 'debridConnectStart' ? 2 : 1));
+    }
+  }
+
+  // A dismissal while the retry itself is waiting must suppress its late result too.
+  {
+    const b = await fresh();
+    let release, started;
+    const retrying = new Promise(resolve => { started = resolve; });
+    let attempts = 0;
+    native.debridConnectStart = async () => ({ ok: true });
+    native.debridConnectCancel = async () => ({ ok: true });
+    native.debridConnectPoll = async () => ++attempts === 1 ? { ok: false, code: 'NOT_INITIALIZED' }
+      : new Promise(resolve => { release = resolve; started(); });
+    await b.debridConnectStart('torbox', 'A');
+    const pending = b.debridConnectPoll('torbox', 'A');
+    await retrying;
+    await b.debridConnectCancel('torbox', 'A');
+    release({ ok: true, state: 'connected' });
+    check('late device poll retry cannot announce a cancelled connection', (await pending).code === 'CANCELLED');
+  }
+
+  {
+    const b = await fresh();
+    native.debridConnectStart = async () => ({ ok: true });
+    native.debridConnectCancel = async () => ({ ok: true });
+    let polls = 0;
+    native.debridConnectPoll = async () => { polls++; return { ok: true, state: 'waiting' }; };
+    await b.debridConnectStart('torbox', 'A');
+    await b.debridConnectCancel('torbox', 'A');
+    check('a poll after dismissal cannot create a new device attempt', (await b.debridConnectPoll('torbox', 'A')).code === 'CANCELLED' && polls === 0);
+    await b.debridConnectStart('torbox', 'B');
+    check('a new device attempt polls normally', (await b.debridConnectPoll('torbox', 'B')).ok && polls === 1);
+  }
+
+  {
+    const b = await fresh();
+    let polls = 0, cancels = 0;
+    native.debridConnectStart = async (service, attemptId) => ({ ok: true, userCode: attemptId });
+    native.debridConnectPoll = async (service, attemptId) => { polls++; return { ok: true, state: 'waiting', name: attemptId }; };
+    native.debridConnectCancel = async () => { cancels++; return { ok: true }; };
+    await b.debridConnectStart('torbox', 'A');
+    const started = await b.debridConnectStart('torbox', 'B');
+    check('a late poll from A cannot adopt replacement B', (await b.debridConnectPoll('torbox', 'A')).code === 'CANCELLED' && polls === 0);
+    check('a late cancel from A cannot retire replacement B', (await b.debridConnectCancel('torbox', 'A')).code === 'CANCELLED' && cancels === 0);
+    const current = await b.debridConnectPoll('torbox', 'B');
+    check('the originating ID reaches native Start and Poll', started.userCode === 'B' && current.name === 'B' && polls === 1);
+    check('cancel still reaches native for the current attempt', (await b.debridConnectCancel('torbox', 'B')).ok && cancels === 1);
+  }
+
+  {
+    const source = readFileSync(join(__dirname, '../components/settings/DebridAccountSheet.tsx'), 'utf8');
+    const hooks = source.slice(source.indexOf('  const [view,'), source.indexOf('  const copyCode ='));
+    const slots = [], effects = [], timers = [], starts = [], polls = [], cancels = [];
+    let at = 0, ids = 0, closed = 0, finishStart;
+    const slot = f => slots[at++] ??= f();
+    const memo = (f, deps) => {
+      const state = slot(() => ({}));
+      if (!state.deps || deps.some((v, i) => v !== state.deps[i])) {
+        state.value = f();
+        state.deps = deps;
+      }
+      return state.value;
+    };
+    const effect = (f, deps) => {
+      const state = slot(() => ({}));
+      memo(() => effects.push(() => { state.clean?.(); state.clean = f(); }), deps);
+    };
+    const renderHooks = runInNewContext(stripTypeScriptTypes(`(function (visible) {${hooks}\nreturn { start, close }; })`), {
+      useRef: current => slot(() => ({ current })),
+      useState: value => {
+        const state = slot(() => ({ value }));
+        return [state.value, next => { state.value = next; }];
+      },
+      useCallback: (f, deps) => memo(() => f, deps),
+      useMemo: memo,
+      useEffect: effect,
+      useLayoutEffect: effect,
+      setTimeout: f => { timers.push(f); return timers.length; },
+      clearTimeout() {}, // A timer already queued can still run.
+      randomUUID: () => String(++ids),
+      haptic() {}, showNotice() {}, onChanged() {}, onClose: () => { closed++; },
+      connected: false, name: 'TorBox', service: 'torbox', vpnOnly: false, DEFAULT_POLL_SEC: 5,
+      maglevEngine: {
+        debridConnectStart: async (_, id) => {
+          starts.push(id);
+          if (id === '3') return new Promise(resolve => { finishStart = resolve; });
+          return { ok: true, intervalSec: 1 };
+        },
+        debridConnectPoll: async (service, id) => { polls.push(id); return { ok: true, state: 'waiting' }; },
+        debridConnectCancel: async (service, id) => { cancels.push(id); return { ok: true }; },
+      },
+    });
+    const render = (visible = true) => {
+      at = 0;
+      const result = renderHooks(visible);
+      effects.splice(0).forEach(f => f());
+      return result;
+    };
+    await render().start();
+    const first = render();
+    const oldTimer = timers[0];
+    await first.start();
+    const current = render();
+    await oldTimer();
+    check('the old sheet timer does not dispatch after the replacement starts', polls.length === 0);
+    const before = cancels.length;
+    first.close();
+    check('the old sheet close callback leaves the replacement open', cancels.length === before && closed === 0);
+    await timers.at(-1)();
+    check('the current sheet timer sends the ID from its own Start', polls.length === 1 && polls[0] === '2');
+    current.close();
+    check('the current sheet close cancels its own Start', cancels.at(-1) === '2' && closed === 1);
+
+    render(false);
+    const startView = render();
+    const beforeStartCancel = cancels.length;
+    const beforeStartTimers = timers.length;
+    const pending = startView.start();
+    startView.close();
+    check('Close before device Start renders cancels its exact attempt and dismisses',
+      closed === 2 && cancels.length === beforeStartCancel + 1 && cancels.at(-1) === '3');
+    finishStart({ ok: true, intervalSec: 1 });
+    await pending;
+    render();
+    check('device Start success after early Close cannot schedule a poll', timers.length === beforeStartTimers);
+
+    render(false);
+    const queuedView = render();
+    const beforeQueuedStart = starts.length;
+    queuedView.close();
+    await queuedView.start();
+    check('queued device Start cannot dispatch after Close before the sheet hides', starts.length === beforeQueuedStart);
+    render(false);
+    render();
+    const beforeReopenedStart = starts.length;
+    await queuedView.start();
+    check('queued device Start cannot dispatch in a reopened sheet', starts.length === beforeReopenedStart);
+  }
+
+  for (const method of ['probeUrl', 'probeStream']) {
+    const b = await fresh();
+    running = false;
+    const url = 'https://files.test/a';
+    const result = await b[method](url, { passiveProbe: true, name: 'test' });
+    check(method + ' automatic probe leaves shutdown intact', !result.ok && result.code === 'NOT_INITIALIZED' &&
+      count(method) === 1 && !running && !inits().length);
+    check(method + ' consumes the policy flag before native', calls[0].options.name === 'test' && !('passiveProbe' in calls[0].options));
+    const explicit = await b[method](url, {});
+    check(method + ' deliberate user command keeps restart behavior', explicit.ok && running && inits().length === 1);
+  }
+
+  // A Found file arrives asynchronously. The restart prompt must precede any init.
+  {
+    const b = await fresh();
+    const url = 'https://files.test/auto.bin';
+    const { lookupRecovery } = await import('../utils/downloadDuplicate.ts');
+    const probe = async () => {
+      const result = await b.probeUrl(url, { passiveProbe: true });
+      return result.ok ? b.downloadConflict(url, { name: result.name }) : result;
+    };
+    running = false;
+    const stopped = await probe();
+    let retried;
+    const button = lookupRecovery(stopped, async () => (await b.restart(DEFAULT_SETTINGS)).ok, () => { retried = probe(); });
+    check('automatic entry stops after the first probe', button.stopped && calls.map(c => c.m).join() === 'probeUrl');
+    await button.onPress();
+    check('approved restart checks the URL and destination in order', (await retried)?.plan === 'fresh' &&
+      calls.filter(c => ['probeUrl', 'init', 'downloadConflict'].includes(c.m)).map(c => c.m).join() ===
+        'probeUrl,init,probeUrl,downloadConflict');
+  }
+
+  // A hidden transfer causes automatic rechecks even after Shut down.
+  {
+    const b = await fresh();
+    running = false;
+    const poll = () => b.downloadConflict('https://files.test/a', { name: 'a.bin' });
+    const first = await poll();
+    const second = await poll();
+    check('duplicate polling leaves a stopped engine stopped',
+      !first.ok && !second.ok && second.code === 'NOT_INITIALIZED' && count('downloadConflict') === 2 && !running && !inits().length);
+    const { lookupRecovery } = await import('../utils/downloadDuplicate.ts');
+    let after;
+    const button = lookupRecovery(second, async () => (await b.restart(DEFAULT_SETTINGS)).ok, () => { after = poll(); });
+    check('showing restart leaves the engine stopped', !running && !after && !inits().length);
+    await button.onPress();
+    check('explicit restart polls once for a fresh destination', (await after)?.plan === 'fresh' &&
+      count('downloadConflict') === 3 && running && inits().length === 1);
+  }
+
+  calls.length = 0;
+  {
+    const b = new MaglevEngineBridge();
+    const seen = [];
+    let enabled = false;
+    native.newsState = async () => ({ enabled, locked: false, channel_blocked: true });
+    native.setNewsEnabled = async value => { enabled = value; return native.newsState(); };
+    native.noteNewsUse = async kind => { seen.push(kind); };
+    native.newsReady = async (...args) => { seen.push(args); };
+    native.openNotificationSettings = async channel => { seen.push(channel); };
+    check('reminders start off', !(await b.newsState()).enabled);
+    const saved = await b.setNewsEnabled(true);
+    check('blocked channel keeps the native choice', saved.enabled && saved.channelBlocked);
+    await b.noteNewsUse('browser');
+    await b.newsReady('1.8', true, false, ['support']);
+    await b.openNotificationSettings('news');
+    check('reminders work before init with no restart', !inits().length && JSON.stringify(seen) === '["browser",["1.8",true,false,["support"]],"news"]');
+    native.openNotificationSettings = async () => ({ ok: false });
+    check('Android settings error is visible to the caller', await b.openNotificationSettings('news').then(() => false, () => true));
+    native.newsState = async () => ({ ok: false, enabled: false, locked: true, channelBlocked: false });
+    check('native error wins over lock flags', await b.newsState().then(() => false, () => true));
+    native.newsState = async () => ({ ok: false });
+    check('failed read never masquerades as off', await b.newsState().then(() => false, () => true));
+    delete native.setNewsEnabled;
+    check('missing native setter never reports success', await b.setNewsEnabled(false).then(() => false, () => true));
+    const { MaglevMockEngine } = await import('../modules/maglev-engine/src/MaglevMockEngine.ts');
+    const mock = new MaglevMockEngine();
+    check('mock needs explicit opt-in', !(await mock.newsState()).enabled && (await mock.setNewsEnabled(true)).enabled && !(await mock.setNewsEnabled(false)).enabled);
+  }
+
+  // Reminder reads and passive storage probes must both leave a stopped engine alone.
+  {
+    const b = await fresh();
+    running = false;
+    native.newsState = async () => ({ enabled: true, locked: false, channel_blocked: false });
+    const reminder = await b.newsState();
+    const probe = await b.probeUrl('https://files.test/stopped', { passiveProbe: true });
+    check('reminder read and passive storage probe do not restart a stopped engine',
+      reminder.enabled && !probe.ok && probe.code === 'NOT_INITIALIZED' && !running && inits().length === 0 && count('probeUrl') === 1);
+    const restarted = await b.restart(DEFAULT_SETTINGS);
+    const checked = await b.probeUrl('https://files.test/stopped', { passiveProbe: true });
+    check('explicit restart permits the later passive probe without an extra restart',
+      restarted.ok && checked.ok && running && inits().length === 1 && count('probeUrl') === 2);
+  }
+
   // (a) stopped engine: add restarts with lastConfig and succeeds
   {
     const b = await fresh();
@@ -81,6 +377,15 @@ globalThis.__fake = { Platform: { OS: 'android' }, native };
     check('a: init ran once with the last config', inits().length === 1 && JSON.stringify(inits()[0].cfg) === JSON.stringify(cfg), inits());
     check('a: add was tried twice (original, retry)', count('addTorrent') === 2, count('addTorrent'));
     check('a: later calls do not restart again', (await b.listTorrents()).ok && inits().length === 1);
+  }
+
+  {
+    const b = await fresh();
+    running = false;
+    await b.addTorrent('content://fixture', { repairInfoHash: 'saved' });
+    const attempts = calls.filter(c => c.m === 'addTorrent');
+    check('a repair stays bound to the preview hash across a native restart', attempts.length === 2 &&
+      attempts.every(c => c.source === 'content://fixture' && JSON.stringify(c.options) === '{"repair_info_hash":"saved"}'), attempts);
   }
 
   // (b) concurrent calls: one init
@@ -170,6 +475,8 @@ globalThis.__fake = { Platform: { OS: 'android' }, native };
     check('h: restart() after a failed boot brings the engine up', r.ok === true && b.engineStatus.kind === 'ready', { r, s: b.engineStatus });
   }
 
+  // Run the native handoff checks outside this test's fake module loader.
+  require('node:child_process').execFileSync(process.execPath, [require.resolve('./test-host-torrent-ticket')], { stdio: 'inherit' });
   console.log(failed ? `\n${failed} FAILED` : '\nall passed');
   process.exit(failed || process.exitCode ? 1 : 0);
 })();
@@ -193,12 +500,161 @@ globalThis.__fake = { Platform: { OS: 'android' }, native };
 {
   const fs = require('fs');
   const path = require('path');
-  const dir = path.join(__dirname, '../modules/maglev-engine/android/src/main/java/com/maglev/engine');
+  const main = path.join(__dirname, '../modules/maglev-engine/android/src/main');
+  const dir = path.join(main, 'java/com/maglev/engine');
   const host = fs.readFileSync(path.join(dir, 'EngineHost.kt'), 'utf8');
   const ok = (name, cond) => {
     if (!cond) { console.error(`  FAIL ${name}`); process.exitCode = 1; } else console.log(`  ok   ${name}`);
   };
   const fnBody = (src, sig) => { const i = src.indexOf(sig); return i < 0 ? '' : src.slice(i, src.indexOf('\n    }\n', i)); };
+  // Find a real Kotlin brace scope; braces in comments or strings must not extend admission.
+  const blockAt = (src, marker) => {
+    const start = src.indexOf(marker);
+    if (start < 0) return '';
+    const open = src.indexOf('{', start + marker.length);
+    if (open < 0) return '';
+    let depth = 0;
+    for (let i = open; i < src.length; i++) {
+      if (src.startsWith('//', i)) { const end = src.indexOf('\n', i); if (end < 0) return ''; i = end; continue; }
+      if (src.startsWith('/*', i)) { const end = src.indexOf('*/', i + 2); if (end < 0) return ''; i = end + 1; continue; }
+      if (src[i] === '"' || src[i] === "'") {
+        const q = src[i++];
+        while (i < src.length && src[i] !== q) { if (src[i] === '\\') i++; i++; }
+        continue;
+      }
+      if (src[i] === '{') depth++;
+      else if (src[i] === '}' && --depth === 0) return src.slice(start, i + 1);
+    }
+    return '';
+  };
+  ok('EngineHost has no unresolved merge markers', !/^(?:<<<<<<<|\|\|\|\|\|\|\||=======|>>>>>>>)/m.test(host));
+
+  // BusyRead.Safe: a start between the last idle read and handoff must interrupt the poll.
+  // NewsPolicyTest checks the epoch itself. Check every direct call, including duplicate entry points.
+  const files = fs.readdirSync(main, { recursive: true }).filter(file => file.endsWith('.kt'));
+  const hostFile = path.relative(main, path.join(dir, 'EngineHost.kt'));
+  ok('native admission invalidates the reminder sample around the engine call',
+    /internal fun admit\(block: \(\) -> String\) = admitting \{ call\(block\) \}/.test(host) &&
+    fnBody(host, 'fun <T> admitting(').includes('News.admitting(c, block)'));
+  const news = fs.readFileSync(path.join(dir, 'news/News.kt'), 'utf8');
+  const newsNotifications = fs.readFileSync(path.join(dir, 'news/NewsNotifications.kt'), 'utf8');
+  ok('work starts and the final notify call share the handoff gate',
+    /fun <T> admitting\(block: \(\) -> T\): T = track\(\{ synchronized\(handoffLock\) \{ enter\(\) \} \}, block\)/.test(news) &&
+    /return synchronized\(handoffLock\) \{\s*synchronized\(activityLock\) \{\s*if \(!stillIdle\(token\)\) return false\s*notifying = true\s*\}\s*try \{\s*notify\(\)/.test(news) &&
+    /synchronized\(activityLock\) \{\s*if \(notifying\) \{\s*if \(afterNotification != null\) deferredAdmission = afterNotification\s*return null\s*\}\s*enter\(\)/.test(news) &&
+    /return handOff \{ nm\.notify\(CHANNEL, ID, notification\) \}/.test(newsNotifications));
+  ok('only restrictive rule changes use the nonwaiting admission',
+    /else News\.restricting \{ call \{ NativeCore\.nativeSetTransfersAllowed\(false, reason\) \} \}/.test(host) &&
+    /fun <T> restricting\(block: \(\) -> T\): T = track\(::enter, block\)/.test(news));
+  ok('a reminder handoff validates the same idle epoch that reserved it',
+    /val idle = work\.idleToken\(\)/.test(news) &&
+    /NewsNotifications\.post\(c, id, kind\) \{ notify ->\s*state\.canHandOff[^\n]*&& work\.handOff\(idle, notify\)/.test(news));
+
+  const admissions = [
+    'Recheck', 'AddDebridTorrent', 'DebridJobAction', 'DebridChooseFiles', 'DebridToTorrent',
+    'DebridRefreshLink', 'SetIncludedFiles', 'SetFilePriorities', 'ResumeDownload', 'SetHealth',
+    'ApplyConfig', 'SetTransfersAllowed', 'AddTorrent', 'Resume', 'ResolveMetadata', 'MoveStorage',
+    'TakeOver', 'TakeOverDownload', 'ResolveFiles', 'RetryDownload', 'ResolveExistingDownload',
+    'ResumeAnyway', 'ResumeDownloadAnyway', 'AddDownload', 'RefreshDownloadUrl',
+    'Init', 'SetTargetFree', 'NetworkChanged',
+  ];
+  const seen = new Set();
+  const bypasses = [];
+  // These helpers guard more than one expression. Accept only their specific native calls.
+  const add = fnBody(host, 'fun addDownload(');
+  const guardedAdd = add.match(/val res = admitting \{[\s\S]*?\n        \}/)?.[0] || '';
+  const waiting = fnBody(host, 'private fun giveWaitingLink(');
+  const refresh = fnBody(host, 'fun refreshDownloadUrl(');
+  const exempt = fnBody(host, 'private fun resumeExempt(');
+  const effectiveConfig = fnBody(host, 'internal fun applyRunningConfig(');
+  const guardedConfig = /^internal fun applyRunningConfig\([^\n]*= admitting \{\s*synchronized\(this\) \{[\s\S]*?if \(!releaseInputsCurrent\(inputs\)\) return@synchronized rulesChanged\(\)\s*confirmedReleaseInputs = null\s*val reply = call \{ NativeCore\.nativeApplyConfig\(json\) \}/.test(effectiveConfig) ? effectiveConfig : '';
+  const localAdd = fnBody(host, 'private fun addLocalTorrent(');
+  const install = fnBody(host, 'fun install(): Map<String, Any?>');
+  const stagedImport = fnBody(host, 'private fun startStagedImport(');
+  const stagedSettle = stagedImport.slice(stagedImport.indexOf('scope.launch settle@'));
+  const stagedBlock = blockAt(stagedSettle, 'admitting ');
+  const stagedResume = /admitting \{\s*if \(!initialized \|\| shutdownEpoch\.get\(\) != epoch\) return@admitting\s*copying\.startRows\(transferTargets\(id\)\) \{\s*NotStarted\.held \{\s*val resumeEpoch = pauseAlls\.get\(\)[\s\S]*?val resumed = call \{ NativeCore\.nativeResume\(id\) \}/.test(stagedBlock) ? stagedBlock : '';
+  const selection = fnBody(host, 'private fun changeSelection(');
+  const selectionAdmission = blockAt(selection, 'val res = admitting ');
+  const selectionGuarded = /val res = admitting \{\s*withTorrentStart\(id\) \{\s*synchronized\(selectionLock\) \{[\s\S]*?val result = failure \?: call\(update\)/.test(selectionAdmission) &&
+    (selection.match(/call\(update\)/g) ?? []).length === 1;
+  const priorities = fnBody(host, 'fun setFilePriorities(');
+  const included = fnBody(host, 'fun setIncludedFiles(');
+  const resumeDownload = fnBody(host, 'fun resumeDownload(');
+  const move = blockAt(fnBody(host, 'fun moveStorage('), 'val res = admitting ');
+  const resolveFiles = fnBody(host, 'fun resolveFiles(');
+  const resolveOwned = fnBody(host, 'private fun resolveFilesOwned(');
+  const recheck = fnBody(host, 'fun recheckTorrent(');
+  const resumeTorrent = fnBody(host, 'fun resumeTorrent(');
+  const retryDownload = fnBody(host, 'fun retryDownload(');
+  const resolveExisting = blockAt(host, 'fun resolveExistingDownload(id: String, action: String) = admitting ');
+  const guardedResolveExisting = /= admitting \{\s*withDownloadStart\(id\) \{\s*clearedFirst\(DownloadNoticeModel\.keyOfDownload\(id\)\) \{ call \{ NativeCore\.nativeResolveExistingDownload\(id, action\) \} \}\s*\}\s*\}$/.test(resolveExisting) ? resolveExisting : '';
+  const guardedRetryBlock = blockAt(retryDownload, 'val res = admitting ');
+  const guardedRetry = /val res = admitting \{\s*withDownloadStart\(id\) \{\s*clearedFirst\(DownloadNoticeModel\.keyOfDownload\(id\)\) \{ hadMark ->\s*val retried = call \{ NativeCore\.nativeRetryDownload\(id, false\) \}\s*if \(hadMark && isOk\(retried\) && retried\["held"\] != true\) call \{ NativeCore\.nativeResumeDownload\(id\) \}/.test(guardedRetryBlock) ? guardedRetryBlock : '';
+  const again = blockAt(fnBody(host, 'private fun downloadAgain('), 'val res = admitting ');
+  const guardedAgain = /val res = admitting \{\s*withDownloadStart\(id\) \{\s*copying\.changeRows \{\s*preservePublication\(c, id, key\)\s*val retried = call \{ NativeCore\.nativeRetryDownload\(id, false\) \}\s*if \(isOk\(retried\)\) copying\.retire\(key, false\)/.test(again) ? again : '';
+  const setHealth = fnBody(host, 'fun setHealth(');
+  // Match the first call in this exact block, never another call elsewhere in EngineHost.
+  const firstCallIn = (block, call) => block.includes(call[0]) &&
+    host.indexOf(block) + block.indexOf(call[0]) === call.index;
+  let checked = 0;
+  for (const file of files) {
+    const source = fs.readFileSync(path.join(main, file), 'utf8');
+    for (const m of source.matchAll(/\bNativeCore\s*\.\s*native(\w+)\s*\(/g)) {
+      const name = m[1];
+      if (!admissions.includes(name)) continue;
+      const args = source.slice(m.index + m[0].length);
+      if (name === 'SetTransfersAllowed' && /^\s*false\s*,/.test(args)) continue;
+      checked++;
+      seen.add(name);
+      const before = source.slice(0, m.index);
+      if (/\bEngineHost\.admit\s*\{\s*$/.test(before)) continue;
+      if (file === hostFile) {
+        if (/\b(?:admit|admitIfReady)\s*\{\s*$/.test(before)) continue;
+        if (name === 'SetTransfersAllowed' &&
+            /\bcanSend\.admitIfReady\(afterNotification = \{\s*scope\.launch \{ evaluateGovernance\(force = false, retry = true\) \}\s*\}\) \{\s*$/.test(before)) continue;
+        if (name === 'ResumeAnyway' && /resumeExempt\(DownloadNoticeModel\.keyOfTorrent\(id\), id\) \{\s*$/.test(before) &&
+            /val res = admitting \{\s*when \{\s*torrentId != null -> withTorrentStart\(torrentId\) \{ freedAtStopRefusal\(torrentId\) \?: call\(block\) \}/.test(exempt)) continue;
+        if (name === 'ResumeDownloadAnyway' && /resumeExempt\(DownloadNoticeModel\.keyOfDownload\(id\), downloadId = id\) \{\s*$/.test(before) &&
+            /val res = admitting \{\s*when \{\s*torrentId != null -> [^\n]+\s*downloadId != null -> withDownloadStart\(downloadId\) \{ call\(block\) \}/.test(exempt)) continue;
+        if (name === 'TakeOver' && /val res = admitting \{\s*withTorrentStart\(id\) \{ call \{\s*$/.test(before)) continue;
+        if (name === 'TakeOverDownload' && /val res = admitting \{\s*copying\.startRows\(transferTargets\(id, download = true\) \+ copyTargets\(folder, tree\.toString\(\)\)\) \{\s*call \{\s*$/.test(before)) continue;
+        if (name === 'ResolveFiles' && firstCallIn(resolveOwned, m) &&
+            (host.match(/\bresolveFilesOwned\(/g) ?? []).length === 2 &&
+            /return admitting \{\s*copying\.startRows\(transferTargets\(id\) \+ extra\) \{ resolveFilesOwned\(id, action, indices, dir\) \} \?: cleanupBusy\(\)/.test(resolveFiles)) continue;
+        if (name === 'ResolveExistingDownload' && firstCallIn(guardedResolveExisting, m)) continue;
+        if (name === 'RefreshDownloadUrl' &&
+            (/val res = admitting \{\s*withDownloadStart\(id\) \{ call \{\s*$/.test(before) ||
+            /return admitting \{\s*val target = \(opts\["folder"\] as\? String\)\?\.let \{ copyTargets\(it\) \}\.orEmpty\(\)\s*copying\.startRows\(transferTargets\(id, download = true\) \+ target\) \{\s*call \{\s*$/.test(before))) continue;
+        if (name === 'AddDownload' && firstCallIn(guardedAdd, m)) continue;
+        if (name === 'ApplyConfig' && firstCallIn(guardedConfig, m)) continue;
+        if (name === 'AddTorrent' && /admitting \{\s*val targets = if \(repair && expected != null\) transferTargets\(expected\)\s*else copyTargets\(opts\["output_folder"\] as\? String, tree\)\s*copying\.startRows\(targets\) \{ install\(\) \} \?: cleanupBusy\(\)/.test(localAdd) &&
+            (localAdd.match(/\binstall\(\)/g) ?? []).length === 2 && firstCallIn(install, m)) continue;
+        if (name === 'Resume' && firstCallIn(stagedResume, m)) continue;
+        if (name === 'SetFilePriorities' && selectionGuarded &&
+            /return changeSelection\(id, priorities\) \{ NativeCore\.nativeSetFilePriorities\(id, json\) \}/.test(priorities) && firstCallIn(priorities, m)) continue;
+        if (name === 'SetIncludedFiles' && selectionGuarded &&
+            /changeSelection\(id, emptyList\(\), indices\.toSet\(\)\) \{ NativeCore\.nativeSetIncludedFiles\(id, Json\.toJson\(indices\)\) \}/.test(included) && firstCallIn(included, m)) continue;
+        if (name === 'SetHealth' && /else News\.restricting \{ call \{\s*$/.test(before) &&
+            /if \(tag\.isBlank\(\)\) \{\s*val canRelease = \{ releaseInputsCurrent\(confirmedReleaseInputs\) \}\s*withTorrentStart\(id\) \{\s*canRelease\.admitIfReady \{ NativeCore\.nativeSetHealth\(id, tag\) \} \?: rulesChanged\(\)\s*\}\s*\} else if \(tag\.all \{ it\.isWhitespace\(\) \|\| it == '\\u0085' \}\) \{[\s\S]*?return setHealth\(id, ""\)\s*\} else News\.restricting \{ call \{ NativeCore\.nativeSetHealth\(id, tag\) \}/.test(setHealth) &&
+            m.index >= host.indexOf(setHealth) && m.index < host.indexOf(setHealth) + setHealth.length) continue;
+        if (name === 'ResumeDownload' && /return admitting \{\s*withDownloadStart\(id\) \{ clearedFirst\(key\) \{ call \{ NativeCore\.nativeResumeDownload\(id\) \} \} \}/.test(resumeDownload) && firstCallIn(resumeDownload, m)) continue;
+        if (name === 'MoveStorage' && /val res = admitting \{\s*copying\.startRows\(transferTargets\(id\) \+ copyTargets\(dest\)\) \{ call \{ NativeCore\.nativeMoveStorage\(id, dest\) \} \}\s*\?: cleanupBusy\(\)/.test(move) && firstCallIn(move, m)) continue;
+        if (name === 'Recheck' && /= admitting \{\s*withTorrentStart\(id\) \{\s*stagedImportBusy\(id, userRecheck = true\) \?: call \{ NativeCore\.nativeRecheck\(id, true\) \}/.test(recheck) && firstCallIn(recheck, m)) continue;
+        if (name === 'Resume' && /return admitting \{\s*withTorrentStart\(id\) \{\s*freedAtStopRefusal\(id\) \?: clearedFirst\(key\) \{ call \{ NativeCore\.nativeResume\(id\) \} \}\s*\}\s*\}/.test(resumeTorrent) && firstCallIn(resumeTorrent, m)) continue;
+        if (name === 'RetryDownload' && firstCallIn(guardedAgain, m)) continue;
+        if ((name === 'RetryDownload' || name === 'ResumeDownload') && firstCallIn(guardedRetry, m)) continue;
+        if (name === 'RefreshDownloadUrl') {
+          if (guardedAdd.includes('giveWaitingLink(') && firstCallIn(waiting, m)) continue;
+          if (refresh.includes('admitting { refresh() }') && firstCallIn(refresh, m)) continue;
+        }
+      }
+      bypasses.push(file + ':' + before.split('\n').length + ' native' + name);
+    }
+  }
+  const missing = admissions.filter(name => !seen.has(name));
+  ok(missing.length ? 'missing admissions: ' + missing.join(', ') : 'scanned ' + files.length + ' production Kotlin files', !missing.length);
+  ok(bypasses.length ? 'admission bypass: ' + bypasses.join(', ') : 'guarded ' + checked + ' native admission calls', !bypasses.length);
 
   const head = fnBody(host, 'fun headlessStart(');
   ok('headlessStart runs its body under synchronized(lifecycleLock)', /synchronized\(lifecycleLock\)\s*\{\s*headlessStartLocked\(/.test(head));
@@ -267,8 +723,26 @@ globalThis.__fake = { Platform: { OS: 'android' }, native };
     /val waiting = st == "needs_link"\s*\n\s*if \(st in setOf\("downloading", "queued", "resolving"\) \|\| heldByRule \|\| waiting\)/.test(pauseAllSrc) &&
     /failed\+\+\s*\} else if \(waiting\) \{[\s\S]{0,300}if \(d\["keeps_pause"\] != true && !NotStarted\.waits\(marks, key, d\)\) stopped\.add\(key\)\s*\} else if/.test(pauseAllSrc) &&
     !/if \(!byYou\)/.test(pauseAllSrc));
+  // Android can close Maglev between Rust's add and the mark, or before the mark is on disk. Rust saves `queued` with the
+  // row, so the start puts the mark back, before anything can read the list.
+  const notStarted = fs.readFileSync(path.join(dir, 'service/NotStarted.kt'), 'utf8');
+  const rustAdd = fs.readFileSync(path.join(__dirname, '../native/maglev-core/src/http_dl/driver/actions.rs'), 'utf8');
+  ok('a file added with Add to queue stays Not started when Maglev is closed before its mark is saved',
+    /val queued = takeQueued\(opts\)\s*\n(\s*\/\/[^\n]*\n)*\s*if \(queued\) opts\["queued"\] = true/.test(fnBody(host, 'fun addDownload(')) &&
+    start.indexOf('nativeInit(') > 0 && start.indexOf('nativeInit(') < start.indexOf('NotStarted.repair(') &&
+    start.indexOf('NotStarted.repair(') < start.indexOf('initialized = true') &&
+    /row\["added_queued"\] == true/.test(notStarted) &&
+    /queued: opts\.queued/.test(rustAdd) && /"added_queued": r\.queued/.test(rustAdd));
+  const downloadResumes = fnBody(host, 'fun resumeAll(').split('for (d in downloadRows)')[1] ?? '';
+  ok('Resume all clears a waiting link’s bulk mark on success without counting it as started',
+    /val key = DownloadNoticeModel\.keyOfDownload\(id\)\s*if \(only != null && key !in only\) continue\s*val waiting = keepsPause\(d\)/.test(downloadResumes) &&
+    /if \(!paused && !waiting\) continue[\s\S]*?val res = copying\.startRows\(transferTargets\(id, download = true\)\) \{\s*canResume\.admitIfReady \{ NativeCore\.nativeResumeDownload\(id\) \} \?: rulesChanged\(\)\s*\} \?: cleanupBusy\(\)\s*if \(hostPauseAll\.completeResume\(key, res\) && !waiting\)/.test(downloadResumes) &&
+    /val canResume = \{ pauseAlls\.get\(\) == pausesAtResume && !stopping\.get\(\) \}/.test(fnBody(host, 'fun resumeAll(')) &&
+    /private fun keepsPause\(d: Map<String, Any\?>\): Boolean = d\["state"\] == "needs_link" && d\["keeps_pause"\] == true/.test(host));
   ok('Resume all clears the mark of a download waiting for its link, and only what Pause all stopped from the notification',
-    /\} else if \(keepsPause\(d\)\) \{[\s\S]{0,400}if \(only != null && DownloadNoticeModel\.keyOfDownload\(id\) !in only\) continue\s*\n\s*call \{ NativeCore\.nativeResumeDownload\(id\) \}/.test(fnBody(host, 'fun resumeAll(')) &&
+    /val key = DownloadNoticeModel\.keyOfDownload\(id\)\s*if \(only != null && key !in only\) continue\s*val waiting = keepsPause\(d\)/.test(downloadResumes) &&
+    /if \(!paused && !waiting\) continue[\s\S]*?val res = copying\.startRows\(transferTargets\(id, download = true\)\) \{\s*canResume\.admitIfReady \{ NativeCore\.nativeResumeDownload\(id\) \} \?: rulesChanged\(\)\s*\} \?: cleanupBusy\(\)[\s\S]*?hostPauseAll\.completeResume\(key, res\)/.test(downloadResumes) &&
+    /val canResume = \{ pauseAlls\.get\(\) == pausesAtResume && !stopping\.get\(\) \}/.test(fnBody(host, 'fun resumeAll(')) &&
     /private fun keepsPause\(d: Map<String, Any\?>\): Boolean = d\["state"\] == "needs_link" && d\["keeps_pause"\] == true/.test(host));
   const stopTap = fnBody(host, 'fun shutdownFromNotification(');
   const resumeTap = fnBody(host, 'fun resumeAllFromNotification(');
@@ -316,7 +790,7 @@ globalThis.__fake = { Platform: { OS: 'android' }, native };
     /if \(stopping\.get\(\) \|\| pauseAlls\.get\(\) != pauseAllsBefore\) \{\s*stopped = true\s*break/.test(startQueuedSrc) &&
     /val res = if \(torrent\) resumeTorrent\(id\) else resumeDownload\(id\)/.test(startQueuedSrc) && !startQueuedSrc.includes('lifecycleLock') &&
     /private fun shutdownAndExit\(userStop: Boolean = false\) \{\s*scope\.launch/.test(host) &&
-    /if \(byYou\) pauseAlls\.incrementAndGet\(\)/.test(pauseAllSrc) &&
+    /if \(byYou\) pauseAllRequested\(\)/.test(pauseAllSrc) &&
     /val res = pauseAll\(byYou = false\)/.test(pending) &&
     /pauseAllRequested\(\)\s*c\?\.let \{\s*prefs\(it\)\.edit\(\)\.putBoolean\(KEY_STOP_PENDING, true\)\.putBoolean\(KEY_USER_PAUSED_ALL, true\)/.test(exit));
   ok('tapping Tap to download starts Maglev again after Stop Maglev',

@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { FlatList, Image, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
+import { useFocusEffect, useRouter } from 'expo-router';
+import { useLinkParams } from '../utils/useLinkParams';
 import { consumeTrustedShare, maglevEngine, sanitizeFileName, type SignInMode, type SignInUse } from 'maglev-engine';
 import { useTheme } from '../context/ThemeContext';
 import { findFinishedSpotlight, spotlightPage } from '../utils/alreadyDownloaded';
@@ -67,7 +68,7 @@ const dotExt = (ext: string) => (ext ? `.${ext}` : '');
  * this download only.
  */
 export default function DownloadOptionsScreen() {
-  const params = useLocalSearchParams<{ url?: string; holder?: string; since?: string; signInTicket?: string; from?: string; account?: string; fresh?: string; private?: string }>();
+  const params = useLinkParams<{ url?: string; holder?: string; since?: string; signInTicket?: string; from?: string; account?: string; fresh?: string; private?: string }>();
   const router = useRouter();
   const url = typeof params.url === 'string' ? params.url.trim() : '';
   const ticket = typeof params.signInTicket === 'string' ? params.signInTicket.trim() : '';
@@ -314,6 +315,7 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fre
         if (id) void maglevEngine.videoSitesCancel(id);
       }, limit);
       if (mode) accountModeRef.current = mode;
+      if (!quiet && !privateOpen) void maglevEngine.noteNewsUse('video');
       const res = await maglevEngine.videoSitesOptions(url, readId, takeOver, fresh, takeOver ? since : null, accountModeRef.current ?? undefined);
       if (mine !== token.current) return;
       dropLimit();
@@ -349,7 +351,7 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fre
       }
       // A playlist goes to Choose videos: its picker has its own quality row.
       if (parsed?._type === 'playlist') {
-        router.replace({ pathname: '/choose-videos', params: { url } });
+        router.replace({ pathname: '/choose-videos', params: { url, ...(privateOpen ? { private: '1' } : {}) } });
         return;
       }
       // The probe started when the screen opened, so this wait is over long before a read is.
@@ -413,7 +415,7 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fre
     },
     // Refs carry what changes between renders (the typed name, the subtitle settings); a changed value must not restart a read.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [url, since, router, cancelRead],
+    [url, since, router, cancelRead, privateOpen],
   );
 
   // Back from the sign-in tab with a sign-in Maglev just recorded: read once more with your account, so the person lands
@@ -436,7 +438,7 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fre
     setItemOff([]);
     setPreview(null);
     if (isPlaylistUrl(url)) {
-      router.replace({ pathname: '/choose-videos', params: { url } });
+      router.replace({ pathname: '/choose-videos', params: { url, ...(privateOpen ? { private: '1' } : {}) } });
       return;
     }
     let alive = true;
@@ -686,6 +688,7 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fre
         return;
       }
       haptic('fail');
+      save.noteAddFailure(res.code);
       const stopped = isEngineStopped(res);
       setAddStopped(stopped);
       setAddError(stopped ? engineStoppedBody(res) : startFailureText(res));

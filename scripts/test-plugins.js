@@ -39,11 +39,42 @@ assert(applyKeepRules('').includes('com.maglev.engine'));
   for (const part of [full, cloud, transfer]) {
     assert(part.includes('<exclude domain="sharedpref" path="SecureStore.xml"/>'), 'keep SecureStore on this device');
   }
+  // The preference files of the site icons name sites the user opened, so no rule set may let them into a backup. The
+  // names come from the Kotlin that writes the files, so a rename there fails here.
+  const icons = require('fs').readFileSync(
+    require('path').join(__dirname, '..', 'modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/SiteIcons.kt'), 'utf8');
+  for (const name of ['PREFS', 'TONES']) {
+    const file = new RegExp(`const val ${name} = "([^"]+)"`).exec(icons)?.[1];
+    assert(file, `SiteIcons.kt names its ${name} file`);
+    for (const [rules, part] of Object.entries({ full, cloud, transfer })) {
+      assert(part.includes(`<exclude domain="sharedpref" path="${file}.xml"/>`), `${rules} backup excludes ${file}.xml`);
+    }
+  }
   const app = applyBackupAttributes({ $: { 'android:allowBackup': 'true' } });
   assert.strictEqual(app.$['android:fullBackupContent'], '@xml/maglev_backup_rules');
   assert.strictEqual(app.$['android:dataExtractionRules'], '@xml/maglev_data_extraction_rules');
   assert.strictEqual(app.$['android:allowBackup'], 'true', 'unrelated attributes kept');
   assert.deepStrictEqual(applyBackupAttributes(app), app, 'attributes not idempotent');
+}
+
+// --- GWP-ASan off (its stack walker crashes on Hermes's compiler stack) ---
+let gwpAsanCheck; // runs the real manifest step, which is async, so the last line waits for it
+{
+  const withBackupRules = require('../plugins/withBackupRules');
+  const run = async (attrs) => {
+    const config = withBackupRules({ name: 'x', slug: 'x' });
+    const modResults = { manifest: { application: [{ $: attrs }] } };
+    const out = await config.mods.android.manifest({ ...config, modRequest: {}, modResults });
+    return out.modResults.manifest.application[0].$;
+  };
+  gwpAsanCheck = (async () => {
+    for (const attrs of [{ 'android:label': 'Maglev' }, { 'android:label': 'Maglev', 'android:gwpAsanMode': 'default' }]) {
+      const $ = await run(attrs);
+      assert.strictEqual($['android:gwpAsanMode'], 'never', 'the generated manifest turns GWP-ASan off');
+      assert.strictEqual($['android:label'], 'Maglev', 'unrelated attributes kept');
+      assert.strictEqual($['android:fullBackupContent'], '@xml/maglev_backup_rules', 'backup rules still applied');
+    }
+  })();
 }
 
 // --- share intents (ACTION_SEND / SEND_MULTIPLE) ---
@@ -103,4 +134,4 @@ assert(applyKeepRules('').includes('com.maglev.engine'));
   assert.throws(() => applyReleaseSigning('dependencies {}'), /android \{/);
   assert(require('../app.json').expo.plugins.includes('./plugins/withReleaseSigning.js'), 'registered');
 }
-console.log('test-plugins: all assertions passed');
+gwpAsanCheck.then(() => console.log('test-plugins: all assertions passed'));

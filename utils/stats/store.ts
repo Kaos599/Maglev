@@ -397,6 +397,9 @@ export function createStatsStore(db: StatsDb, _prefs: () => StatsPrefs) {
       .map(toRecord)
       .filter((r) => dayKey(r.finishedAt * 1000, tz).slice(0, 7) === month);
     if (rows.length === 0) return 0;
+    // Monthly source counts combine private and ordinary downloads. Keep only
+    // the ordinary-use bit locally, in the transaction that removes the rows.
+    if (rows.some(r => r.via === 'video' && r.noSite === 0)) await writeMeta(t, 'public_video_use', '1');
     const tot = { downloaded: 0, uploaded: 0, wifi: 0, mobile: 0, active: 0, retried: 0 };
     for (const r of rows) {
       tot.downloaded += r.sessionBytes;
@@ -705,6 +708,11 @@ export function createStatsStore(db: StatsDb, _prefs: () => StatsPrefs) {
     bumpGen: () => {
       generation++;
     },
+    // Older folds and restored totals cannot establish whether a video was private.
+    hasVideoUse: async () => (await db.all(
+      `SELECT 1 FROM stats_meta WHERE key = 'public_video_use' AND value = '1'
+       UNION ALL SELECT 1 FROM stats WHERE via = 'video' AND no_site = 0 LIMIT 1`,
+    )).length > 0,
     listRecords,
     listDaily,
     listMonthly,

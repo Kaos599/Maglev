@@ -434,6 +434,92 @@ pub struct Space {
 /// (utils/admission.ts). See handbook/engine-boundary.md, "Free space and admission".
 pub const RESERVE_BYTES: u64 = 200 * 1024 * 1024;
 
+/// Is `folder` on a removable card (an SD card or a USB drive): `/storage/<volume id>/…` other than the phone's own
+/// storage (`/storage/emulated`, `/storage/self`), or `/mnt/media_rw/<volume id>/…`. Cards use FAT32 or exFAT, which
+/// can't leave a gap in a file empty: setting the full size at once writes zeros over the whole file before the first
+/// byte arrives (half an hour for 50 GB, with the row at 0 B/s), and a part that writes far ahead fills the gap before
+/// it with zeros the same way. So on a card a download is written in order, over one connection, and never sized
+/// ahead. FAT32's 4 GB limit then shows at the first write past it (EFBIG), with the same "bigger than the card's
+/// format allows" message.
+pub fn on_removable_card(folder: &std::path::Path) -> bool {
+    use std::path::Component;
+    let mut parts = folder.components();
+    if parts.next() != Some(Component::RootDir) {
+        return false;
+    }
+    let mut next = || match parts.next() {
+        Some(Component::Normal(s)) => s.to_str(),
+        _ => None,
+    };
+    match (next(), next(), next()) {
+        (Some("storage"), Some(volume), _) => volume != "emulated" && volume != "self",
+        (Some("mnt"), Some("media_rw"), Some(_)) => true,
+        _ => false,
+    }
+}
+
+/// Is `folder` on a removable card that isn't there now? Android takes the card's own folder away with it.
+pub fn card_is_out(folder: &std::path::Path) -> bool {
+    let depth = if folder.starts_with("/mnt/media_rw") { 4 } else { 3 };
+    on_removable_card(folder) && !folder.components().take(depth).collect::<std::path::PathBuf>().is_dir()
+}
+
+/// The biggest file FAT32 can hold: 4 GiB less one byte.
+pub const FAT32_MAX_FILE: u64 = u32::MAX as u64;
+
+/// Is the removable card holding `folder` formatted FAT (FAT32), read from the mount table (`/proc/self/mounts`)?
+/// An app reaches the card through a FUSE mount at `/storage/<id>`, so the folder's own file system type says
+/// nothing; the card's real file system is the `/mnt/media_rw/<id>` line for the same volume. exFAT, NTFS and
+/// anything not found are not FAT.
+pub fn card_is_fat(folder: &std::path::Path, mounts: &str) -> bool {
+    card_fs_type(folder, mounts).is_some_and(is_fat_type)
+}
+
+/// Samsung’s sdfat driver can also mount exFAT. Only reject a large file on a known FAT volume.
+pub fn is_fat_type(kind: &str) -> bool {
+    matches!(kind, "vfat" | "msdos" | "fat")
+}
+
+/// File system types a card is known to have that are not FAT, so only an unknown one is worth a log line.
+pub fn is_known_card_type(kind: &str) -> bool {
+    is_fat_type(kind) || matches!(kind, "exfat" | "texfat" | "ntfs" | "ntfs3" | "fuseblk" | "ext4" | "f2fs")
+}
+
+/// The real file system type of the removable card holding `folder`, from the mount table: the
+/// `/mnt/media_rw/<id>` line (or a `/storage/<id>` line that is not the FUSE view). None when not on a card or
+/// not found.
+pub fn card_fs_type<'a>(folder: &std::path::Path, mounts: &'a str) -> Option<&'a str> {
+    use std::path::Component;
+    if !on_removable_card(folder) {
+        return None;
+    }
+    let mut parts = folder.components().skip(1).filter_map(|c| match c {
+        Component::Normal(s) => s.to_str(),
+        _ => None,
+    });
+    let volume = match (parts.next(), parts.next(), parts.next()) {
+        (Some("storage"), Some(v), _) => v,
+        (Some("mnt"), Some("media_rw"), Some(v)) => v,
+        _ => return None,
+    };
+    let real = format!("/mnt/media_rw/{volume}");
+    let shown = format!("/storage/{volume}");
+    mounts.lines().find_map(|line| {
+        let mut f = line.split_whitespace();
+        let (_, at, kind) = (f.next(), f.next(), f.next());
+        match (at, kind) {
+            (Some(a), Some(k)) if (a == real || a == shown) && k != "fuse" && k != "sdcardfs" => Some(k),
+            _ => None,
+        }
+    })
+}
+
+/// A file of `size` bytes can never be written to a FAT32 card: it stops at 4 GiB less one byte, so the download is
+/// refused before it starts, not after 4 GB. `card_fat` from [`card_is_fat`].
+pub fn too_big_for_card(size: u64, card_fat: bool) -> bool {
+    card_fat && size > FAT32_MAX_FILE
+}
+
 /// Does the rest of the file fit with the 200 MB floor left over? `free` of `None` (unknown) says yes.
 /// With an unknown `size` only the floor is checked. Only for writes already under way (the size becoming known,
 /// preallocating, flushing an unknown size): starting again after a pause goes through [`resume_fits_space`].
@@ -1380,6 +1466,53 @@ mod tests {
         assert!(overruns(5, 6, Some(10)));
         assert!(overruns(10, 1, Some(10)));
         assert!(!overruns(u64::MAX, 1, None));
+    }
+
+    #[test]
+    fn removable_cards_are_told_from_phone_storage() {
+        use std::path::Path;
+        assert!(on_removable_card(Path::new("/storage/1234-ABCD/Download/Maglev")));
+        assert!(on_removable_card(Path::new("/storage/1234-ABCD")));
+        assert!(on_removable_card(Path::new("/mnt/media_rw/1234-ABCD/Movies")));
+        assert!(!on_removable_card(Path::new("/storage/emulated/0/Download/Maglev")));
+        assert!(!on_removable_card(Path::new("/storage/emulated/0/Android/data/com.maglev/files/Download/Staging")));
+        assert!(!on_removable_card(Path::new("/storage/self/primary/Download")));
+        assert!(!on_removable_card(Path::new("/sdcard/Download")));
+        assert!(!on_removable_card(Path::new("/data/user/0/com.maglev/files")));
+        assert!(!on_removable_card(Path::new("/storage")));
+        assert!(!on_removable_card(Path::new("/mnt/media_rw")));
+        assert!(!on_removable_card(Path::new("storage/1234-ABCD/x")));
+    }
+
+    #[test]
+    fn fat32_cards_refuse_files_over_4_gb() {
+        use std::path::Path;
+        let mounts = "\
+/dev/block/vold/public:7,425 /mnt/media_rw/6BB2-130E vfat rw,dirsync,nosuid,nodev,noexec,noatime 0 0
+/dev/fuse /storage/6BB2-130E fuse rw,lazytime,nosuid,nodev,noexec,noatime 0 0
+/dev/block/vold/public:8,1 /mnt/media_rw/1A2B-3C4D exfat rw,dirsync,nosuid,nodev,noexec,noatime 0 0
+/dev/fuse /storage/1A2B-3C4D fuse rw,lazytime,nosuid,nodev,noexec,noatime 0 0
+/dev/block/dm-5 /data ext4 rw,lazytime 0 0
+";
+        // The card is seen through FUSE at /storage/<id>; its real type is on the /mnt/media_rw/<id> line.
+        assert!(card_is_fat(Path::new("/storage/6BB2-130E/Download/Maglev"), mounts));
+        assert!(card_is_fat(Path::new("/mnt/media_rw/6BB2-130E/Movies"), mounts));
+        // exFAT, a card not in the table, and the phone's own storage are not FAT.
+        assert!(!card_is_fat(Path::new("/storage/1A2B-3C4D/Download"), mounts));
+        assert!(!card_is_fat(Path::new("/storage/9999-0000/Download"), mounts));
+        assert!(!card_is_fat(Path::new("/storage/emulated/0/Download"), mounts));
+        assert!(!card_is_fat(Path::new("/storage/6BB2-130"), mounts));
+        assert!(!card_is_fat(Path::new("/storage/6BB2-130E/x"), ""));
+        // The driver name alone cannot distinguish FAT32 from exFAT.
+        let own = "/dev/block/vold/public:179,65 /mnt/media_rw/0F0E-1A2B sdfat rw 0 0\n/dev/fuse /storage/0F0E-1A2B fuse rw 0 0\n";
+        assert!(!card_is_fat(Path::new("/storage/0F0E-1A2B/Download"), own));
+        assert_eq!(card_fs_type(Path::new("/storage/1A2B-3C4D/Download"), mounts), Some("exfat"));
+        assert_eq!(card_fs_type(Path::new("/storage/9999-0000/Download"), mounts), None);
+        assert!(is_known_card_type("exfat") && !is_known_card_type("weirdfs"));
+        // FAT32 holds 4 GiB less one byte; exFAT anything.
+        assert!(!too_big_for_card(FAT32_MAX_FILE, true));
+        assert!(too_big_for_card(FAT32_MAX_FILE + 1, true));
+        assert!(!too_big_for_card(10 * FAT32_MAX_FILE, false));
     }
 
     #[test]

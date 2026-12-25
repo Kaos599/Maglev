@@ -3,9 +3,10 @@
  * reported (page, found list, blocked count, ...), the address each view loaded when it mounted, the pop-up prompts,
  * and who owns the native views. View refs are not here; they stay per screen instance.
  */
-import type { BrowserBlockedPageEvent, BrowserLoadErrorEvent, BrowserPageEvent, FoundItem } from 'maglev-engine';
+import type { BrowserBlockedPageEvent, BrowserLoadErrorEvent, BrowserPageEvent, BrowserPlayingMediaEvent, FoundItem } from 'maglev-engine';
 import { emptyPopups, type PopupsState } from './popups.ts';
 import type { FoundHintState } from './hardening.ts';
+import { newFilesView, type FilesView } from '../../components/browser/foundList.ts';
 
 import type { BlockedRedirect } from './blockedRedirects.ts';
 
@@ -13,8 +14,14 @@ import type { BlockedRedirect } from './blockedRedirects.ts';
 export type TabData = {
   page: BrowserPageEvent | null;
   found: FoundItem[];
+  /** What the page's players play now. It belongs to the document it names. */
+  playing: BrowserPlayingMediaEvent | null;
   // Remove and Clear only hide ids: the view keeps its tracker, so a re-requested file stays hidden.
   dismissed: ReadonlySet<string>;
+  /** Files a batch could not add because their device is not allowed yet: link to the device's name. */
+  refusedDevices?: Readonly<Record<string, string>>;
+  /** The Files list's filters, search and ticks. */
+  files: FilesView;
   blocked: number;
   crashed: boolean;
   refused: 'ssl' | 'local' | null;
@@ -32,7 +39,7 @@ export type TabData = {
   loadRetrying: boolean;
 };
 
-const newTabData = (): TabData => ({ page: null, found: [], dismissed: new Set(), blocked: 0, crashed: false, refused: null, lastUrl: '', notes: new Set(), hint: 'idle', blockedPage: null, loadError: null, loadRetrying: false });
+const newTabData = (): TabData => ({ page: null, found: [], playing: null, dismissed: new Set(), files: newFilesView(), blocked: 0, crashed: false, refused: null, lastUrl: '', notes: new Set(), hint: 'idle', blockedPage: null, loadError: null, loadRetrying: false });
 
 export const tabData = new Map<string, TabData>();
 /** The address each view loaded when it mounted. It never follows the page. */
@@ -70,6 +77,27 @@ export function subscribeTabData(fn: () => void): () => void {
   listeners.add(fn);
   return () => {
     listeners.delete(fn);
+  };
+}
+
+// ---- the Files list: a tick or a typed letter draws only the list, not the whole browser screen ----
+
+const NO_FILES: FilesView = newFilesView();
+const filesListeners = new Set<() => void>();
+
+export const getFilesView = (id: string): FilesView => tabData.get(id)?.files ?? NO_FILES;
+export function updateFilesView(id: string, change: Partial<FilesView>): void {
+  const d = tabData.get(id);
+  if (!d) return;
+  d.files = { ...d.files, ...change };
+  filesListeners.forEach((l) => l());
+}
+export function subscribeFilesView(fn: () => void): () => void {
+  const stop = subscribeTabData(fn);
+  filesListeners.add(fn);
+  return () => {
+    stop();
+    filesListeners.delete(fn);
   };
 }
 

@@ -158,12 +158,13 @@ pub fn is_file_health_tag(tag: &str) -> bool {
     tag == HEALTH_FILES_CHANGED || tag == HEALTH_FILES_MISSING
 }
 
-/// The end of a Recheck, once librqbit has checked every piece. The health tag goes, and
-/// so does the pause it left behind (`paused_by` set to a file health tag), so the planner may start the
-/// torrent. A pause by the user or a seed limit stays. Returns true when the caller must take the file
-/// snapshot now: every piece is valid (`finished`), so the files on disk are the finished torrent. With bad
-/// pieces the torrent downloads them again and the tick takes the snapshot when it finishes.
+/// Once librqbit has checked every piece, clear only a file check's hold and its pause.
+/// Verification cannot lift a storage refusal. A fresh space check must do that.
+/// A finished torrent needs a snapshot even when another hold keeps it paused.
 pub fn settle_recheck(m: &mut TorrentMeta, finished: bool) -> bool {
+    if !scan_owns(m.health.as_deref()) {
+        return finished;
+    }
     m.health = None;
     m.lost_files.clear();
     m.missing.clear();
@@ -588,6 +589,43 @@ mod tests {
         store.set("abc", &stamps);
         assert!(store.has("abc"));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn recheck_keeps_a_recovered_torrent_held_until_storage_admission() {
+        use crate::scheduler::HEALTH_STORAGE_FULL;
+
+        // retry_saved found too little room before the user's Recheck re-added the torrent.
+        let mut m = TorrentMeta::default();
+        m.health = Some(HEALTH_STORAGE_FULL.to_string());
+        m.paused_by = m.health.clone();
+        m.queued = false;
+        assert!(!start_missing_recheck(&mut m));
+        m.queued = m.paused_by.is_none();
+        assert!(!settle_recheck(&mut m, false));
+        assert_eq!(m.health.as_deref(), Some(HEALTH_STORAGE_FULL));
+        assert_eq!(m.paused_by.as_deref(), Some(HEALTH_STORAGE_FULL));
+        assert!(!m.queued);
+    }
+
+    #[test]
+    fn recheck_respects_other_health_owners_at_settlement() {
+        for tag in crate::scheduler::HEALTH_TAGS {
+            if is_file_health_tag(tag) {
+                continue;
+            }
+            for finished in [false, true] {
+                let mut m = TorrentMeta::default();
+                m.paused_by = Some(HEALTH_FILES_CHANGED.to_string());
+                m.queued = false;
+                // Another hold arrived while the pieces were being checked.
+                m.health = Some(tag.to_string());
+                assert_eq!(settle_recheck(&mut m, finished), finished);
+                assert_eq!(m.health.as_deref(), Some(tag));
+                assert_eq!(m.paused_by.as_deref(), Some(HEALTH_FILES_CHANGED));
+                assert!(!m.queued);
+            }
+        }
     }
 
     #[test]

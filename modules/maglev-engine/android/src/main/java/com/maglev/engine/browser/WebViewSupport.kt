@@ -196,12 +196,28 @@ object WebViewSupport {
      */
     fun restartApp(c: Context, activity: android.app.Activity?): Boolean {
         if (restartState(c) != "ready") return false
+        if (!openFresh(c, activity)) return false
+        Runtime.getRuntime().exit(0)
+        return true
+    }
+
+    /**
+     * Main thread. The same new start when the engine never answered its first one. A hung start holds the engine's
+     * lock, so nothing is asked of the engine here, and the process is killed rather than exited: an exit handler could
+     * wait for the same hung call. What is saved comes back as after any process death. Returns only on refusal.
+     */
+    fun restartStalledStart(c: Context, activity: android.app.Activity?): Boolean {
+        if (!openFresh(c, activity)) return false
+        android.os.Process.killProcess(android.os.Process.myPid())
+        return true
+    }
+
+    private fun openFresh(c: Context, activity: android.app.Activity?): Boolean {
         val launch = c.packageManager.getLaunchIntentForPackage(c.packageName)?.component ?: return false
         com.maglev.engine.EngineHost.stopService()
         val intent = Intent.makeRestartActivityTask(launch)
         (activity ?: c).startActivity(intent)
         activity?.finishAffinity()
-        Runtime.getRuntime().exit(0)
         return true
     }
 
@@ -382,7 +398,8 @@ object WebViewSupport {
     /**
      * True on a phone where loading the browser's filter engine at every start costs too much memory: Android calls it
      * a low-RAM device, or it has under 2.25 GB: a 2 GB phone. Phones sold as 3 GB report about 2.7 to 2.9 GB and load
-     * it at start. There the engine loads when the browser first opens.
+     * it at start. There the engine loads when the browser first opens, and video streams hold less in memory
+     * (`nativeSetLowMemory`).
      */
     fun lowMemory(c: Context): Boolean = try {
         val am = c.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager

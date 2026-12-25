@@ -18,6 +18,7 @@ import com.maglev.engine.browser.WebViewSupport
 import com.maglev.engine.debrid.debridFunctions
 import com.maglev.engine.feeds.FeedScheduler
 import com.maglev.engine.network.NetworkWatcher
+import com.maglev.engine.news.News
 import com.maglev.engine.permissions.PermissionHelper
 import com.maglev.engine.schedule.ScheduleManager
 import com.maglev.engine.share.TrustedShare
@@ -75,8 +76,8 @@ class MaglevEngineModule : Module() {
     private val context: Context?
         get() = appContext.reactContext?.applicationContext
 
-    /** Runs [block] on the serialized engine thread and resolves the camelCased result. */
-    private fun engine(promise: Promise, block: () -> Map<String, Any?>) {
+    /** Starts [block] on the serialized engine thread and resolves the camelCased result. */
+    private fun engine(promise: Promise, block: suspend () -> Map<String, Any?>) {
         EngineHost.scope.launch {
             val result = try {
                 block()
@@ -221,7 +222,7 @@ class MaglevEngineModule : Module() {
     override fun definition() = ModuleDefinition {
         Name("MaglevEngine")
 
-        Events("onTelemetry", "onTorrentCompleted", "onNotificationAction", "onStorageStatus", "onUpdateProgress", "onUpdateResult", "onBlocksChanged", "onNetworkChanged", "onFilterStatus", "onWebViewChanged")
+        Events("onTelemetry", "onTorrentCompleted", "onNotificationAction", "onStorageStatus", "onFilesLeft", "onUpdateProgress", "onUpdateResult", "onBlocksChanged", "onNetworkChanged", "onFilterStatus", "onWebViewChanged")
 
         // Network changes are pushed only while JS listens for them.
         OnStartObserving("onNetworkChanged") {
@@ -359,6 +360,9 @@ class MaglevEngineModule : Module() {
         AsyncFunction("resolveFreshStreamLink") { frameUrl: String, foundUrl: String, userAgent: String, cookie: String?, referer: String?, timeoutMs: Double, promise: Promise ->
             resolveFreshStreamLink(promise, frameUrl, foundUrl, userAgent, cookie, referer, timeoutMs.toLong())
         }
+        AsyncFunction("downloadConflict") { url: String, options: Map<String, Any?>, promise: Promise ->
+            io(promise) { EngineHost.downloadConflict(url, options) }
+        }
         AsyncFunction("addDownload") { url: String, options: Map<String, Any?>?, promise: Promise ->
             io(promise) { EngineHost.addDownload(url, options ?: emptyMap()) }
         }
@@ -394,6 +398,10 @@ class MaglevEngineModule : Module() {
         }
         AsyncFunction("shareDownload") { id: String, promise: Promise ->
             engine(promise) { EngineHost.shareDownload(id) }
+        }
+        // A rename on the same drive, or a copy of up to a few GB when it is refused: off the main thread.
+        AsyncFunction("moveToPhoneStorage") { id: String, promise: Promise ->
+            io(promise) { EngineHost.moveToPhoneStorage(id) }
         }
         debridFunctions { context }
     }
@@ -436,7 +444,7 @@ class MaglevEngineModule : Module() {
             native(promise) { NativeCore.nativeGetDetail(id) }
         }
         AsyncFunction("pause") { id: String, promise: Promise ->
-            engine(promise) { EngineHost.call { NativeCore.nativePause(id) }.also { EngineHost.pollNow() } }
+            engine(promise) { EngineHost.pauseTorrent(id) }
         }
         AsyncFunction("resume") { id: String, promise: Promise ->
             engine(promise) { EngineHost.resumeTorrent(id) }
@@ -445,7 +453,7 @@ class MaglevEngineModule : Module() {
             engine(promise) { EngineHost.resumeAnyway(id) }
         }
         AsyncFunction("recheck") { id: String, promise: Promise ->
-            io(promise) { EngineHost.call { NativeCore.nativeRecheck(id, true) } }
+            io(promise) { EngineHost.recheckTorrent(id) }
         }
         AsyncFunction("pauseAll") { promise: Promise ->
             // Counted on this thread: queued on the engine thread it would wait behind a Start all that is still going.
@@ -471,7 +479,7 @@ class MaglevEngineModule : Module() {
             io(promise) { EngineHost.deleteTorrent(id, deleteFiles) }
         }
         AsyncFunction("setIncludedFiles") { id: String, indices: List<Int>, promise: Promise ->
-            native(promise) { NativeCore.nativeSetIncludedFiles(id, Json.toJson(indices)) }
+            io(promise) { EngineHost.setIncludedFiles(id, indices) }
         }
         AsyncFunction("setFilePriorities") { id: String, priorities: List<Map<String, Any?>>, promise: Promise ->
             io(promise) { EngineHost.setFilePriorities(id, priorities) }
@@ -527,7 +535,7 @@ class MaglevEngineModule : Module() {
             engine(promise) { EngineHost.setGlobalLimits(down.toLong(), up.toLong()) }
         }
         AsyncFunction("applyConfig") { config: Map<String, Any?>, promise: Promise ->
-            native(promise) { NativeCore.nativeApplyConfig(Json.toJson(Json.snakeify(config))) }
+            engine(promise) { EngineHost.applyConfig(config) }
         }
         AsyncFunction("getEffectiveConfig") { promise: Promise ->
             native(promise) { NativeCore.nativeGetEffectiveConfig() }
@@ -739,9 +747,26 @@ class MaglevEngineModule : Module() {
             promise.resolve(off)
         }
 
+        // These calls must also work when the transfer engine has stopped.
+        AsyncFunction("newsState") { promise: Promise ->
+            promise.resolve(context?.let { News.newsState(it) })
+        }
+        AsyncFunction("setNewsEnabled") { enabled: Boolean, promise: Promise ->
+            promise.resolve(context?.let { News.setNewsEnabled(it, enabled) })
+        }
+        AsyncFunction("noteNewsUse") { kind: String, promise: Promise ->
+            context?.let { News.noteNewsUse(it, kind) }
+            promise.resolve(null)
+        }
+        AsyncFunction("newsReady") { version: String, hasNotes: Boolean, knownHistory: Boolean, used: List<String>, promise: Promise ->
+            context?.let { News.newsReady(it, version, hasNotes, knownHistory, used) }
+            promise.resolve(null)
+        }
         AsyncFunction("openNotificationSettings") { channel: String?, promise: Promise ->
             val c = context
-            val err = if (c == null) "Module is not attached" else if (channel == "problems") {
+            val err = if (c == null) "Module is not attached" else if (channel == "news") {
+                News.openSettings(c)
+            } else if (channel == "problems") {
                 // "problems" names what the screen asks about; those notices now live on Needs you. With Maglev's
                 // notifications off as a whole, a channel page can't turn them on, so the app's own page opens.
                 if (!androidx.core.app.NotificationManagerCompat.from(c).areNotificationsEnabled()) Notifications.openAppSettings(c)
@@ -812,6 +837,21 @@ class MaglevEngineModule : Module() {
                     }
                     if (!started) promise.resolve(mapOf("ok" to false, "code" to "FAILED"))
                 }
+            }
+        }
+
+        // Ends this process and opens Maglev again when the engine's start never answered (WebViewSupport.restartStalledStart).
+        // Resolves false when the restart couldn't start. Not queued behind the engine, which is what hangs.
+        AsyncFunction("restartStalledStart") { promise: Promise ->
+            val c = context
+            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                val started = c != null && try {
+                    WebViewSupport.restartStalledStart(c, appContext.currentActivity)
+                } catch (t: Throwable) {
+                    android.util.Log.w("MaglevEngine", "restart of a stalled start failed: ${t.javaClass.simpleName}")
+                    false
+                }
+                promise.resolve(started)
             }
         }
 
@@ -976,7 +1016,7 @@ class MaglevEngineModule : Module() {
         }
 
         View(MaglevBrowserView::class) {
-            Events("onPage", "onFound", "onBlockedCount", "onHttpAuth", "onDownloadRequest", "onMagnet", "onRefused", "onCrashed", "onPageNote",
+            Events("onPage", "onFound", "onPlayingMedia", "onBlockedCount", "onHttpAuth", "onDownloadRequest", "onMagnet", "onRefused", "onCrashed", "onPageNote",
                 "onNewWindow", "onPopupRequest", "onPopupBlocked", "onLongPress", "onFindResult", "onMediaHit",
                 "onReloadState", "onBlockedPage", "onLoadError", "onNoWebView")
 
@@ -1606,14 +1646,25 @@ class MaglevEngineModule : Module() {
         }
         // Probing touches the disk, so leave the main thread.
         EngineHost.scope.launch {
-            val persisted = SafStorageManager.takePersistablePermission(c, tree)
+            val persisted = SafStorageManager.takePersistablePermission(c, tree) &&
+                runCatching { SafStorageManager.hasPersistedPermission(c, tree) }.getOrDefault(false)
             val path = SafStorageManager.treeToPosixPath(tree)
             val direct = path != null && StorageManager.probeWritable(File(path))
+            // A temporary grant can disappear before the staged file is ready to copy.
+            if (saves && !direct && !persisted) {
+                promise.resolve(mapOf("cancelled" to true, "permissionPersisted" to false))
+                return@launch
+            }
             val mode = if (direct) "direct" else "staging"
             val name = SafStorageManager.displayName(c, tree)
             if (saves) StorageManager.saveCustomFolder(c, tree.toString(), if (direct) path else null, mode, name)
             // Picking a folder, even the same one again, is how a copy that failed gets tried again.
+            val stagingPath = if (!saves && !direct && persisted) {
+                try { StorageManager.bindPicked(c, tree) } catch (_: Exception) { null }
+            } else null
             if (saves) EngineHost.forgetCopyNoAutoRetry()
+            // Settings can restore the same persisted grant used by a one-off copy.
+            if (persisted && (saves || direct || stagingPath != null)) EngineHost.retryPickedCopies(tree.toString())
             if (saves) com.maglev.engine.storage.GalleryHide.apply(c) // the folder changed: re-check the .nomedia
             promise.resolve(
                 linkedMapOf(
@@ -1623,6 +1674,7 @@ class MaglevEngineModule : Module() {
                     "mode" to mode,
                     "path" to (if (direct) path else null),
                     "permissionPersisted" to persisted,
+                    "stagingPath" to stagingPath,
                 ),
             )
             if (saves) EngineHost.emitStorageStatus(probeTypes = true)

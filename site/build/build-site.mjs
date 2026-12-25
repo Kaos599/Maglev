@@ -390,13 +390,13 @@ const header = (base, home, { compare = true, compareHref = COMPARE, current = '
     <nav class="links" aria-label="${esc(t(strings, 'chrome.nav.main'))}">
       ${links.map(a).join('\n      ')}
     </nav>
-    <details class="menu">
+    <details class="menu" name="header">
       <summary aria-label="${esc(t(strings, 'chrome.menu'))}">${icon('more')}<span>${esc(t(strings, 'chrome.menu'))}</span></summary>
       <nav aria-label="${esc(t(strings, 'chrome.menu'))}">
         ${menuLinks.map(a).join('\n        ')}
       </nav>
     </details>
-    <details class="lang-menu">
+    <details class="lang-menu" name="header">
       <summary aria-label="${esc(langLabel)}: ${esc(t(strings, 'chrome.language'))}">${esc(langLabel)}${icon('chevron-down', 'px')}</summary>
       <nav aria-label="${esc(t(strings, 'chrome.language'))}">
         ${langLinks.join('\n        ')}

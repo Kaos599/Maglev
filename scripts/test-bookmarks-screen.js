@@ -84,6 +84,8 @@ const sheetSrc = read('components/browser/BookmarkSheet.tsx');
 const picker = read('components/browser/FolderPicker.tsx');
 const icon = read('components/browser/SiteIcon.tsx');
 check('the sheet picks a folder, defaulting to none', /<FolderPicker selected=\{folder\}/.test(sheetSrc) && /useState\(''\)/.test(sheetSrc) && /createFolder\(/.test(picker));
+check('Save keeps a new folder whose name is still in the field, and stays open when the name is refused', /pending=\{typedFolder\}/.test(sheetSrc) && /typedFolder\.current \? typedFolder\.current\(\) : folder;\s*if \(into === null\) return;/.test(sheetSrc) && /\{ folder: into \}/.test(sheetSrc) && /pending\.current = adding && name\.trim\(\) \? create : null/.test(picker));
+check('New folder is offered once: in the bar, or in the menu where there is no bar', /const folderBar = /.test(screen) && /\{folderBar \? null : \(\s*<ListRow\s+icon="folder"\s+title=\{F\.newFolder\}/.test(screen) && /\) : folderBar \? \(/.test(screen));
 check('saving from the page menu stays one tap, with the folder offered after', /addWithNotice\(pageUrl, pageTitle, showNotice, \{ onChooseFolder/.test(read('app/browser.tsx')));
 check('Back leaves the selection, then the folder, then the screen', /hardwareBackPress/.test(screen) && /if \(selecting\)[\s\S]{0,120}if \(current\)[\s\S]{0,120}return false/.test(screen));
 check('folders list with a count, rename, delete with Undo, and Move to', /F\.pages\(item\.count\)/.test(screen) && /F\.rename/.test(screen) && /restoreFolder\(removed\)/.test(screen) && /moveToFolder\(ids, folder\)/.test(screen));

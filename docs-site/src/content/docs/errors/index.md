@@ -11,7 +11,7 @@ Every message Maglev can show, grouped by where it happened. Each entry has the 
 - [Links and files](/maglev/docs/errors/links-and-files): direct file links, cloud share links, streams.
 - [Torrents](/maglev/docs/errors/torrents): magnet links, `.torrent` files, trackers.
 - [Storage](/maglev/docs/errors/storage): free space, SD cards, folders, permissions.
-- [Debrid](/maglev/docs/errors/debrid): TorBox, AllDebrid, Real-Debrid and Offcloud jobs.
+- [Debrid](/maglev/docs/errors/debrid): TorBox, AllDebrid, Real-Debrid, Offcloud and Premiumize jobs.
 - [App startup](/maglev/docs/errors/app): the downloader did not start.
 
 ## Find your message

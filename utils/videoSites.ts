@@ -449,6 +449,7 @@ export function videoJobAction(code: string | undefined): VideoJobStep {
       return 'show';
     case 'PERMISSION':
     case 'DISK_FULL':
+    case 'FILE_TOO_LARGE':
       return 'storage';
   }
   const { primary, secondary } = videoSiteErrorAction(code);

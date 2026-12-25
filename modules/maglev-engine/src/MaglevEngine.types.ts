@@ -138,6 +138,12 @@ export interface TorrentTelemetry {
   sortFallback?: boolean;
   /** True on a finished torrent whose move into the chosen folder failed. The files wait in app storage and the move is tried again. */
   copyFailed?: boolean;
+  /** With `copyFailed`: `too_big` when a file is over 4 GB and the card's format (FAT32) can't hold it (not tried again), `card_full` when the SD card is full. */
+  copyFailedReason?: 'too_big' | 'card_full';
+  /** True on a finished torrent still in app storage whose move into the chosen folder has not landed yet. */
+  copyPending?: boolean;
+  /** Bound copy destination. Null for an unknown volume, absent on direct writes. */
+  copyTargetPath?: string | null;
   /** Where the add came from, as the app tagged it. Absent on items added before the tag existed. */
   stats?: StatsTag | null;
 }
@@ -241,6 +247,7 @@ export type DebridCode =
   | 'DEBRID_NETWORK_REFUSED'
   | 'DEBRID_GONE'
   | 'DEBRID_OTHER_ACCOUNT'
+  | 'DEBRID_ACCOUNT_UNKNOWN'
   | 'DEBRID_UNKNOWN';
 
 export type EngineErrorCode =
@@ -506,6 +513,8 @@ export interface MetadataFile {
 }
 
 export interface Metadata {
+  /** Matching local metadata can restore an existing deferred torrent. */
+  canRepair?: true;
   infoHash: string;
   name: string;
   totalBytes: number;
@@ -609,6 +618,12 @@ export interface Snapshot {
   sortFallback?: boolean;
   /** True on a finished torrent whose move into the chosen folder failed. The files wait in app storage and the move is tried again. */
   copyFailed?: boolean;
+  /** With `copyFailed`: `too_big` when a file is over 4 GB and the card's format (FAT32) can't hold it (not tried again), `card_full` when the SD card is full. */
+  copyFailedReason?: 'too_big' | 'card_full';
+  /** True on a finished torrent still in app storage whose move into the chosen folder has not landed yet. */
+  copyPending?: boolean;
+  /** Bound copy destination. Null for an unknown volume, absent on direct writes. */
+  copyTargetPath?: string | null;
   /** Where the add came from, as the app tagged it. Absent on items added before the tag existed. */
   stats?: StatsTag | null;
 }
@@ -721,6 +736,8 @@ export interface Detail {
 }
 
 export interface AddTorrentOptions {
+  /** Restore only this deferred row. A changed file or missing row must fail. */
+  repairInfoHash?: string;
   onlyFiles?: number[] | null;
   paused?: boolean;
   /** Add to queue: adds it paused and marks it `notStarted` until it is started. Kotlin reads it, Rust never sees it. */
@@ -756,6 +773,8 @@ export interface FreeSpace {
   stagingRoot?: string | null;
   /** Staging mode only: the chosen folder as a plain path, where finished files are copied to, or null when it can't be told. */
   targetPath?: string | null;
+  /** True when the folder files end up in (the chosen folder when staged) is on a FAT32 SD card, which can't hold a file over 4 GB. */
+  fatCard?: boolean;
 }
 
 export interface NetworkState {
@@ -782,6 +801,13 @@ export interface BoostStatus {
 }
 
 /** Pushed whenever the default network changes while a listener is attached. Same meaning as {@link NetworkState}. */
+/** Files a removal left in the picked folder, because Maglev couldn't confirm it saved them or couldn't delete them. */
+export interface FilesLeftEvent {
+  count: number;
+  /** The folder's display name. */
+  folder: string;
+}
+
 export interface NetworkChangeEvent {
   connected: boolean;
   metered: boolean;
@@ -905,6 +931,10 @@ export interface DownloadSnapshot {
   secretLink?: boolean;
   /** The debrid job that owns this download. Absent or null for an ordinary download. */
   debridJobId?: string | null;
+  /** Destination receipt after a job leaves history. Does not enable remote actions. */
+  debridBatchId?: string | null;
+  /** Relative torrent directory persisted for staged copies and Open folder. */
+  debridSubfolder?: string | null;
   name: string;
   state: DownloadState;
   /** Why a `paused` download is stopped: `user`, `storage_full`, or a governance tag. */
@@ -915,7 +945,7 @@ export interface DownloadSnapshot {
   allowedAnyway?: boolean;
   /** The page a browser download was found on, or null. Saved without the query keys that look like a secret. */
   pageUrl?: string | null;
-  /** The mark the batch queue saved with this download (`<batchId>:<entryId>`), or null for any other add. */
+  /** The mark the add carried (`DownloadOptions.origin`), or null. */
   origin?: string | null;
   /** Started from a video-site read (see handbook/engine-boundary.md). Absent or false on downloads from before the field. */
   fromRead?: boolean;
@@ -981,8 +1011,21 @@ export interface DownloadSnapshot {
   fileMissing?: boolean;
   /** True on a `finished` download whose move into the chosen folder failed. The file waits in app storage and the move is tried again. */
   copyFailed?: boolean;
+  /**
+   * With `copyFailed`, when the card is the reason: `too_big`, the file is over 4 GB and the card's format (FAT32) can't
+   * hold it (not tried again in that folder); `card_full`, the SD card is full (tried again). Absent for any other failure.
+   */
+  copyFailedReason?: 'too_big' | 'card_full';
   /** True on a `finished` download still in app storage whose move into the chosen folder has not landed yet. Show Finishing, not Done. */
   copyPending?: boolean;
+  /** Bound copy destination. Null for an unknown volume, absent on direct writes. */
+  copyTargetPath?: string | null;
+  /** Fraction written in the current copy pass for Finishing. Absent until known. */
+  copyProgress?: number;
+  /** Fraction of the copy that can reduce its reservation. Zero keeps the full reservation. */
+  copyAdmissionProgress?: number;
+  /** Process-local identity of the copy attempt that owns this progress and destination. */
+  copyAttempt?: number;
   /** Seconds spent downloading and then joining separate video and audio parts (not paused, queued or waiting). 0 for items from before 0.26: show "—". */
   activeSecs?: number;
   /** Unix seconds when the item first finished. 0 until then. */
@@ -1009,22 +1052,33 @@ export interface DownloadSnapshot {
 // Debrid services (TorBox, AllDebrid, Real-Debrid, Offcloud). Contract: handbook/engine-boundary.md "Debrid services".
 // ---------------------------------------------------------------------------
 
-/** All four are labelled Experimental in the app, and each needs a paid plan with that service. */
-export type DebridService = 'torbox' | 'alldebrid' | 'realdebrid' | 'offcloud';
+/** All five are labelled Experimental in the app, and each needs a paid plan with that service. */
+export type DebridService = 'torbox' | 'alldebrid' | 'realdebrid' | 'offcloud' | 'premiumize';
 
-/** `sign_in`: the service refused the saved key, so the account needs "Sign in again". */
-export type DebridAccountStatus = 'ok' | 'sign_in';
+/**
+ * `sign_in`: the service refused the saved key, so the account needs "Sign in again". `checking`: an older version saved
+ * the key without its account, and Maglev is asking the service about it. Nothing can be sent there until it answers.
+ */
+export type DebridAccountStatus = 'ok' | 'checking' | 'sign_in';
 
 /** One entry of `debridAccounts()`. Never holds a key. */
 export interface DebridAccount {
   service: DebridService;
   connected: boolean;
   state: DebridAccountStatus;
+  /**
+   * While `checking`: the error code of an answer that settled nothing, such as `DEBRID_CONFIRM` or
+   * `DEBRID_NETWORK_REFUSED`. Waiting alone may not end such a check. Null or absent while the service has not answered.
+   */
+  checkError?: string | null;
   /** The account's user name, or null when not connected or the service did not say. */
   name: string | null;
   plan: 'free' | 'paid' | 'unknown';
   /** Unix seconds when premium ends, or null when unknown or not applicable. */
   premiumUntil: number | null;
+  /** Premiumize fair-use fraction consumed and remaining booster points, when reported. */
+  limitUsed?: number | null;
+  boosterPoints?: number | null;
   isTrial: boolean;
 }
 
@@ -1033,6 +1087,9 @@ export interface DebridAccountState {
   service: DebridService;
   state: DebridAccountStatus;
 }
+
+/** A unique screen-generated ID shared by one sign-in submission and its callbacks. */
+export type DebridSignInId = string;
 
 /** What `debridConnectStart` answers: show `userCode`, open `verifyUrl`, then poll every `intervalSec`. */
 export interface DebridConnectStart {
@@ -1103,17 +1160,27 @@ export interface DebridJob {
   error: DebridJobError | null;
   /** Epoch ms of the next automatic try, or null. */
   retryAtMs: number | null;
+  /** The torrent was sent but the service did not answer, or holds it in its queue: epoch ms at which Maglev looks for it. Null or absent otherwise. */
+  addCheckAtMs?: number | null;
+  /** Stopped or removed while the request was still out. Nothing more can be done until the service answers. */
+  waitingForAnswer?: boolean;
+  /** The torrent is, or may be, on the service now. Absent from an older engine. */
+  onService?: boolean;
   /** A copy Maglev could not remove from the service. */
   privateDiscovery?: boolean;
   stillOnService: boolean;
   /** Maglev put the copy on the service, so Remove takes it off again. False for a torrent that was already there. Absent from an older engine. */
   addedByMaglev?: boolean;
+  /** The saved copy accepts more file keys. Absent on older engines. */
+  canAddFiles?: boolean;
+  /** A local cancellation must leave this retained copy alone. */
+  retainedSelection?: boolean;
   /** Unix seconds. */
   addedAt: number;
 }
 
 /**
- * `fetch` approves a torrent the service doesn't have; `resend` is only for a job whose copy is gone; `forget` takes a
+ * `fetch` approves a torrent the service doesn't have; `resend` is only for a job whose copy is gone or can't be used by this account; `forget` takes a
  * finished or stopped-for-good job out of the list (only a job that is over); `magnet` answers `{ magnet }` for Copy magnet link.
  */
 export type DebridJobAction = 'fetch' | 'retry' | 'cancel' | 'resend' | 'forget' | 'magnet';
@@ -1187,11 +1254,28 @@ export interface VideoTags {
   thumbnail?: string;
 }
 
+export interface DownloadConflict {
+  id?: string | null;
+  name: string;
+  state: DownloadState | 'file' | 'staging';
+  ticket: string;
+  resumable: boolean;
+  replaceable: boolean;
+}
+
 export interface DownloadOptions {
   /** Only the interactive quality sheet requests alternate HLS playlist probes. */
   listStreamQualities?: boolean;
   /** Only for stream probes from an ordinary browser tab. Kotlin consumes this before JNI. */
   mediaDiagnostics?: boolean;
+  /** Plain-file decisions. Tickets live only for this prompt. */
+  duplicateAction?: 'check' | 'keep' | 'replace';
+  duplicateTicket?: string;
+  duplicatePlan?: string;
+  /** Automatic probes must leave a stopped engine stopped until the restart button is pressed. */
+  passiveProbe?: boolean;
+  duplicateMime?: string | null;
+  openTicket?: string;
   name?: string | null;
   folder?: string | null;
   paused?: boolean;
@@ -1222,7 +1306,8 @@ export interface DownloadOptions {
    */
   pageUrl?: string;
   /**
-   * A mark the engine saves with the download and returns as `origin` in the list. The batch queue sets `<batchId>:<entryId>`.
+   * A mark the engine saves with the download and returns as `origin` in the list. The batch queue sets `<batchId>:<entryId>`,
+   * files ticked in the browser get `files:<batch>:<file id>` (utils/browser/batchJournal.ts).
    * One photo or video of a post saved alone sets the entry id by itself.
    */
   origin?: string;
@@ -1336,13 +1421,15 @@ export interface StorageStatus {
   fallback: boolean;
   /** The chosen folder can't be reached: its permission is gone or the folder itself was deleted. */
   safLost: boolean;
+  /** The folder provider did not answer in time. No access verdict is available. */
+  safUnverified?: boolean;
   /** Why the latest move of a finished file into the chosen folder failed. Absent while nothing is failing. */
   copyError?: string;
   typeFolders?: TypeFolderHealth[];
 }
 
 /** `path` is the plain folder path when Maglev can write there directly, null when the folder is staged. */
-export type PickFolderResult = ({ ok?: true; path?: string | null } & DownloadFolder) | { cancelled: true };
+export type PickFolderResult = ({ ok?: true; path?: string | null; permissionPersisted?: boolean; stagingPath?: string | null } & DownloadFolder) | { cancelled: true; permissionPersisted?: false };
 
 export type NotificationPermission = 'granted' | 'denied' | 'undetermined';
 export interface NativePermissionStatus {
@@ -1435,6 +1522,13 @@ export type EngineStatus =
 
 export type Unsubscribe = () => void;
 
+export type NewsUse = 'browser' | 'video' | 'watches' | 'community' | 'support' | 'notes';
+export interface NewsState {
+  enabled: boolean;
+  locked: boolean;
+  channelBlocked: boolean;
+}
+
 /** The native engine API. Every method resolves a Result envelope. */
 export interface MaglevEngineApi {
   // Engine
@@ -1451,7 +1545,7 @@ export interface MaglevEngineApi {
    * `needsChoice: 'files_foreign'` when the torrent's folder holds its files from an earlier install: nothing was opened
    * or created, and the torrent waits in Needs your choice.
    */
-  addTorrent(source: string, options: AddTorrentOptions): Promise<EngineResult<{ id: string; infoHash: string; needsChoice?: 'files_foreign'; holdReason?: 'longer'; existing?: ExistingFiles }>>;
+  addTorrent(source: string, options: AddTorrentOptions): Promise<EngineResult<{ id: string; infoHash: string; repaired?: true; needsChoice?: 'files_foreign'; holdReason?: 'longer'; existing?: ExistingFiles }>>;
   listTorrents(): Promise<
     EngineResult<{ torrents: Snapshot[]; downloads?: DownloadSnapshot[]; debridJobs?: DebridJob[]; debridAccounts?: DebridAccountState[] }>
   >;
@@ -1528,8 +1622,12 @@ export interface MaglevEngineApi {
   /** Free space where downloads go, or on the volume of `folder` (a folder picked for one download) when given. */
   getFreeSpace(folder?: string | null): Promise<EngineResult<FreeSpace>>;
   openLiveUpdateSettings(): Promise<void>;
-  /** Opens the Android notification settings for the "Completed" or "Problems" channel (or the app page below API 26). */
-  openNotificationSettings(channel?: 'completed' | 'problems'): Promise<void>;
+  newsState(): Promise<NewsState>;
+  setNewsEnabled(enabled: boolean): Promise<NewsState>;
+  noteNewsUse(kind: NewsUse): Promise<void>;
+  newsReady(version: string, hasNotes: boolean, knownHistory: boolean, used: NewsUse[]): Promise<void>;
+  /** Opens the Android notification settings for the selected channel (or the app page below API 26). */
+  openNotificationSettings(channel?: 'completed' | 'problems' | 'news'): Promise<void>;
   setGlobalLimits(down: number, up: number): Promise<EngineResult>;
   applyConfig(config: NativeConfig): Promise<EngineResult<{ restartRequired: boolean }>>;
   getEffectiveConfig(): Promise<EngineResult<EffectiveConfig>>;
@@ -1671,6 +1769,7 @@ export interface MaglevEngineApi {
   /** Fires with the full list whenever it changes. Returns an unsubscribe function. */
   addBlocksListener(listener: (blocks: ActiveBlock[]) => void): () => void;
   // URL downloads
+  downloadConflict(url: string, options: DownloadOptions): Promise<EngineResult<{ conflict: DownloadConflict | null; plan?: string }>>;
   probeUrl(url: string, options: DownloadOptions, timeoutMs: number): Promise<EngineResult<UrlProbe>>;
   /** Errors: STREAM_PROTECTED, STREAM_LIVE, STREAM_UNSUPPORTED, plus the probeUrl ones. */
   probeStream(url: string, options: DownloadOptions, timeoutMs: number): Promise<EngineResult<StreamProbe>>;
@@ -1832,6 +1931,13 @@ export interface MaglevEngineApi {
   openDownload(id: string): Promise<EngineResult>;
   /** Opens the share sheet for a finished download. NOT_FOUND, INVALID_STATE (not finished). */
   shareDownload(id: string): Promise<EngineResult>;
+  /**
+   * A finished download or torrent whose copy into the picked folder is too big for the card's format
+   * (`copyFailedReason: 'too_big'`): moves it from app storage into Download/Maglev on the phone. `folder` is where it went,
+   * `name` the file's name there. NOT_FOUND, INVALID_STATE (not finished), UNSUPPORTED (Download/Maglev can't be written),
+   * INTERNAL (the move failed; the file stays in Maglev).
+   */
+  moveToPhoneStorage(id: string): Promise<EngineResult<{ folder: string; name?: string }>>;
   /** Whether the phone is online and on mobile data. Cheap: reads the active network. */
   getNetworkState(): Promise<EngineResult<NetworkState>>;
   /** What Boost is doing. A plain object, never an envelope; poll it while the Transfers screen is open. */
@@ -1852,12 +1958,12 @@ export interface MaglevEngineApi {
   /** Every service, connected or not. */
   debridAccounts(): Promise<EngineResult<{ accounts: DebridAccount[] }>>;
   /** Sign-in by device code (TorBox, Real-Debrid) or PIN (AllDebrid). Offcloud has none: its key is pasted. Errors: DEBRID_UNAVAILABLE, DEBRID_NETWORK_REFUSED, NETWORK. */
-  debridConnectStart(service: DebridService): Promise<EngineResult<DebridConnectStart>>;
+  debridConnectStart(service: DebridService, attemptId: DebridSignInId): Promise<EngineResult<DebridConnectStart>>;
   /** Kotlin saves the key when the user approved; the answer never holds it. */
-  debridConnectPoll(service: DebridService): Promise<EngineResult<{ state: DebridConnectState; name?: string | null }>>;
-  debridConnectCancel(service: DebridService): Promise<EngineResult>;
+  debridConnectPoll(service: DebridService, attemptId: DebridSignInId): Promise<EngineResult<{ state: DebridConnectState; name?: string | null }>>;
+  debridConnectCancel(service: DebridService, attemptId: DebridSignInId): Promise<EngineResult>;
   /** A pasted key: kept only when the service accepts it. DEBRID_SIGN_IN when it refuses. */
-  debridSaveKey(service: DebridService, key: string): Promise<EngineResult<{ name: string | null }>>;
+  debridSaveKey(service: DebridService, key: string, attemptId: DebridSignInId): Promise<EngineResult<{ name: string | null }>>;
   /** Forgets the key and stops that service's jobs. */
   debridDisconnect(service: DebridService): Promise<EngineResult>;
   /** Asks the service about the saved key. A refused key still answers ok, with `account.state` of `sign_in`. */
@@ -1878,6 +1984,8 @@ export interface MaglevEngineApi {
   onTorrentCompleted(listener: (event: TorrentCompletedEvent) => void): Unsubscribe;
   onNotificationAction(listener: (event: NotificationActionEvent) => void): Unsubscribe;
   onStorageStatus(listener: (event: StorageStatus) => void): Unsubscribe;
+  /** After a removal with its files, only when some stayed. */
+  onFilesLeft(listener: (event: FilesLeftEvent) => void): Unsubscribe;
   /** Online/offline and Wi-Fi/mobile-data changes. Native watches the network only while a listener is attached. */
   onNetworkChanged(listener: (event: NetworkChangeEvent) => void): Unsubscribe;
   onUpdateProgress(listener: (event: UpdateProgressEvent) => void): Unsubscribe;

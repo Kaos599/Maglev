@@ -197,9 +197,9 @@ pub async fn fetch_vec(ctx: &ReqCtx, url: &str, range: Option<(u64, u64)>, cap: 
     fetch_vec_in(ctx, url, range, cap, None).await
 }
 
-/// One segment of a track, its memory counted in the track's `budget` as `seq`. The body is read only once the
-/// budget has room for all of it: the size the reply states, else `cap`, the most it may be. The caller releases
-/// `seq` once the bytes are written.
+/// One segment of a track, its memory counted in the track's `budget` as `seq`. The body is read only while the budget
+/// has room for it: for the size the reply states, else for `UNKNOWN_SEGMENT_BYTES`, and then for more as more of it
+/// comes. The caller releases `seq` once the bytes are written.
 pub async fn fetch_segment(
     ctx: &ReqCtx,
     url: &str,
@@ -225,19 +225,30 @@ async fn fetch_vec_in(
     if promised.map(|p| p > cap).unwrap_or(false) {
         return Err(too_big());
     }
-    // With no stated size the whole `cap` is taken and allocated at once: the bytes counted are then the most the
-    // body can grow to, and the buffer is never reallocated (a doubling `Vec` could hold more than it counts). Pages
-    // never written are not resident.
     let size = promised.unwrap_or(cap);
     let cap = if budget.is_some() { size } else { cap };
+    // What the budget counts for this body. Never less than what is in memory.
+    let mut counted = promised.unwrap_or(super::UNKNOWN_SEGMENT_BYTES).min(cap);
     if let Some((b, seq)) = budget {
-        b.take(seq, size).await;
+        b.take(seq, counted).await;
     }
+    // With no stated size there is room for the largest body at once: a `Vec` that grows holds its bytes twice while it
+    // moves. Pages never written are not resident. Where a phone has no such piece of address space left (32-bit), it
+    // grows after all.
     let reserve = if budget.is_some() { size } else { promised.unwrap_or(0).min(cap) };
-    let mut out: Vec<u8> = Vec::with_capacity(reserve as usize);
+    let mut out: Vec<u8> = Vec::new();
+    let _ = out.try_reserve_exact(reserve as usize);
     while let Some(chunk) = resp.chunk().await.map_err(FetchFail::Body)? {
         if (out.len() + chunk.len()) as u64 > cap {
             return Err(too_big());
+        }
+        if let Some((b, seq)) = budget {
+            let now = (out.len() + chunk.len()) as u64;
+            if now > counted {
+                b.take(seq, now).await;
+                counted = now;
+            }
+            b.came(seq, chunk.len() as u64);
         }
         out.extend_from_slice(&chunk);
     }
@@ -250,6 +261,26 @@ async fn fetch_vec_in(
         }
     }
     Ok(out)
+}
+
+/// `len` bytes from `from` of a file that must be exactly `total` long. `RangeIgnored` when the server can't send a range
+/// or doesn't say how long the file is; `Short` when it is another length.
+pub async fn fetch_slice(ctx: &ReqCtx, url: &str, total: u64, from: u64, len: u64) -> Result<Vec<u8>, FetchFail> {
+    let mut resp = open(ctx, url, Some((from, len))).await?;
+    let cr = resp.headers().get(CONTENT_RANGE).and_then(|v| v.to_str().ok());
+    match cr.and_then(super::super::rules::parse_content_range) {
+        Some((_, _, Some(t))) if t == total => {}
+        Some((_, _, Some(_))) => return Err(FetchFail::Short),
+        _ => return Err(FetchFail::RangeIgnored),
+    }
+    let mut out: Vec<u8> = Vec::with_capacity(len as usize);
+    while let Some(chunk) = resp.chunk().await.map_err(FetchFail::Body)? {
+        if (out.len() + chunk.len()) as u64 > len {
+            return Err(FetchFail::TooBig);
+        }
+        out.extend_from_slice(&chunk);
+    }
+    if out.len() as u64 == len { Ok(out) } else { Err(FetchFail::Short) }
 }
 
 /// A playlist as text (at most 2 MB) and the link it ended up at after redirects.

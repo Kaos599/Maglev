@@ -103,6 +103,8 @@ export default function DownloadScreen() {
   const subtitleAvail = useSubtitleAvailability();
 
   const [moreOpen, setMoreOpen] = useState(false);
+  // Counts taps on Choose, which brings back the "already here" sheet after Not now.
+  const [asked, setAsked] = useState(0);
   const moreRef = useRef<any>(null);
   const [removeStep, setRemoveStep] = useState<RemoveStep>('closed');
   const [limitOpen, setLimitOpen] = useState(false);
@@ -583,7 +585,7 @@ export default function DownloadScreen() {
             variant={i === 0 && !(problem && a.kind === 'restart') ? 'primary' : 'secondary'}
             size={finished && i === 0 ? 'lg' : undefined}
             fullWidth
-            onPress={() => (a.kind === 'remove' ? removeNow(false) : actions.run(d, a))}
+            onPress={() => (a.kind === 'remove' ? removeNow(false) : a.kind === 'chooseExisting' ? setAsked((n) => n + 1) : actions.run(d, a))}
           />
         ))}
         {fileThere ? (
@@ -676,7 +678,7 @@ export default function DownloadScreen() {
       </View>
 
       {/* A file already in the folder: the answer comes before anything is fetched. */}
-      {d.existing ? <ExistingDownloadSheet download={d} /> : null}
+      {d.existing ? <ExistingDownloadSheet download={d} asked={asked} /> : null}
 
       {/* Change link: one sheet for the whole job, so the page never grows. */}
       <ChangeLinkSheet

@@ -8,6 +8,14 @@
 // profiles. Without the exclusion a sign-in made in Maglev's browser would go to the user's cloud backup.
 // - Android 6-11 reads android:fullBackupContent; Android 12+ reads android:dataExtractionRules (cloud + device transfer).
 // Docs: https://developer.android.com/identity/data/autobackup
+//
+// It also turns GWP-ASan off, on the same <application> node. Android 14+ switches this memory checker on for about 1%
+// of launches unless the manifest says otherwise. On each sampled free() it walks the stack by frame pointers, and
+// trusts any address below the top of the thread's own stack. Hermes compiles JS on a separate stack, and its x86_64
+// library is built without frame pointers, so the walk can follow a stray value into a guard page and end the app
+// within seconds of starting. No Hermes release fixes that yet: https://github.com/facebook/hermes/issues/2225
+// The cost is losing Android's reports of real memory errors from that 1%. Remove this once Hermes is fixed.
+// Docs: https://developer.android.com/ndk/guides/gwp-asan
 const FULL_BACKUP = '@xml/maglev_backup_rules';
 const DATA_EXTRACTION = '@xml/maglev_data_extraction_rules';
 
@@ -21,6 +29,10 @@ const EXCLUDES = [
   '<exclude domain="sharedpref" path="maglev_debrid.xml"/>',
   // Whole links of downloads whose only secret is their query (links/KeptLinkStore.kt): encrypted the same way.
   '<exclude domain="sharedpref" path="maglev_links.xml"/>',
+  // The sites bookmarked or opened often, and the colour of each site's icon (browser/SiteIcons.kt). The icons
+  // themselves are in `no_backup`.
+  '<exclude domain="sharedpref" path="maglev.siteicons.xml"/>',
+  '<exclude domain="sharedpref" path="maglev.siteicon-tones.xml"/>',
   '<exclude domain="root" path="app_webview/"/>',
 ];
 
@@ -45,12 +57,20 @@ function applyBackupAttributes(app) {
   return app;
 }
 
+/** Pure transform for the <application> manifest node. Idempotent. */
+function applyGwpAsanOff(app) {
+  app.$ = app.$ || {};
+  app.$['android:gwpAsanMode'] = 'never';
+  return app;
+}
+
 function withBackupRules(config) {
   const { withAndroidManifest, withDangerousMod } = require('expo/config-plugins');
   const fs = require('fs');
   const path = require('path');
   config = withAndroidManifest(config, (c) => {
     applyBackupAttributes(c.modResults.manifest.application[0]);
+    applyGwpAsanOff(c.modResults.manifest.application[0]);
     return c;
   });
   config = withDangerousMod(config, [
