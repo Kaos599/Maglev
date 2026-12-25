@@ -951,6 +951,23 @@ def first_run(run):
     p.see('Get started', 120)
     run.check(True, 'the first screen shows', 'cold start %s ms' % ms)
     pid = p.pid()
+    walk_setup(run, False)
+    p.shot('transfers after setup')
+    run.check(p.pid() == pid, 'one process from the first screen to Transfers', '%s, then %s' % (pid, p.pid()))
+    p.sh('am force-stop ' + PKG)
+    p.launch()
+    first = p.see(re.compile('^(Get started|Transfers)$'), 90)
+    p.shot('second start')
+    run.check(first.matches('Transfers'), 'the second start goes straight to Transfers')
+    up = p.wait(lambda: ((p.state() or {}).get('transfers') or {}).get('engine') == 'up', 60, 'running engine in the state dump')
+    run.check(up, 'the engine runs')
+    run.part('reminders left alone', reminders_after_setup, False)
+    run.part('reminders turned on', setup_with_reminders)
+
+
+def walk_setup(run, remind):
+    """Every page of first-run setup, from Get started to Transfers. remind: whether reminders are turned on there."""
+    p = run.phone
     p.see('Download almost any link')
     p.tap('Get started')
     if p.api >= 33:
@@ -966,23 +983,37 @@ def first_run(run):
     p.see('Download on mobile data?')
     p.tap('Continue')
     p.see('Want occasional reminders?')
-    # A button until 1.8, then a switch that starts off, above Continue.
+    # Two buttons until 1.8, then a switch that starts off, above Continue.
     how = p.see(re.compile('^(Keep off|Occasional reminders)$'))
     if how.matches('Keep off'):
-        p.tap('Keep off')
+        p.tap('Turn on reminders' if remind else 'Keep off')
     else:
-        run.check(not p.wait(lambda: switch_now(p, 'Occasional reminders'), 20, 'switch for reminders').checked, 'the reminders switch starts off')
+        switch = p.wait(lambda: switch_now(p, 'Occasional reminders'), 20, 'switch for reminders')
+        run.check(not switch.checked, 'setup: the reminders switch is off at first')
+        if remind:
+            turn(p, 'Occasional reminders', True)
+        p.shot('reminders ' + ('on' if remind else 'untouched'))
         p.tap('Continue')
     p.see('Transfers', 40)
-    p.shot('transfers after setup')
-    run.check(p.pid() == pid, 'one process from the first screen to Transfers', '%s, then %s' % (pid, p.pid()))
+
+
+def reminders_after_setup(run, on):
+    """What setup saved, as Settings says it after a restart."""
+    p = run.phone
     p.sh('am force-stop ' + PKG)
+    p.ready()
+    p.action('open', {'route': '/settings/notifications'}, must=False)
+    run.check(the_switch(p, 'Reminders').checked == on, 'after setup %s reminders are %s' % (('with the switch turned on', 'on') if on else ('with Continue alone', 'off')))
+    p.shot('reminders in Settings')
+
+
+def setup_with_reminders(run):
+    p = run.phone
+    p.sh('pm clear ' + PKG)
     p.launch()
-    first = p.see(re.compile('^(Get started|Transfers)$'), 90)
-    p.shot('second start')
-    run.check(first.matches('Transfers'), 'the second start goes straight to Transfers')
-    up = p.wait(lambda: ((p.state() or {}).get('transfers') or {}).get('engine') == 'up', 60, 'running engine in the state dump')
-    run.check(up, 'the engine runs')
+    p.see('Get started', 120)
+    walk_setup(run, True)
+    reminders_after_setup(run, True)
 
 
 def pause_kill_resume(run):
