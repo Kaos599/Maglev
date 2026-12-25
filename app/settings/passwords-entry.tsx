@@ -21,6 +21,7 @@ import type { PasswordRow } from '../../utils/passwords/types';
 import { useNewest } from '../../utils/passwords/useNewest';
 import { usePasswordsList } from '../../utils/passwords/usePasswords';
 import { useSecret } from '../../utils/passwords/useSecret';
+import { onWindowFocus } from '../../utils/passwords/windowFocus';
 
 type Edit = { ticket: string; username: string; password: string | null };
 
@@ -173,7 +174,14 @@ function EditEntry({ start, row, onRead, onClose }: { start: Edit; row: Password
     const sub = AppState.addEventListener('change', (s) => {
       if (s !== 'active' && !saving.current) empty();
     });
-    return () => sub.remove();
+    // The recent apps keep Maglev "active". The notification shade looks the same, so what was typed stays.
+    const stop = onWindowFocus((focused) => {
+      if (!focused && !touched.current) setTyped(null);
+    });
+    return () => {
+      sub.remove();
+      stop();
+    };
   }, []);
   const help = row.lost ? c.entry.lost : cleared ? c.entry.cleared : c.entry.unchanged;
   // TalkBack reads the line only with the focus on the box, and nothing it is given while Maglev is behind is heard.

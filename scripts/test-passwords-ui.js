@@ -98,6 +98,16 @@ function check(name, fn) {
   const BUSY = { ok: false, code: 'PW_BUSY' };
 
   console.log('typing, leaving and trying again');
+  await later('the recent apps take the saved password out of the Edit box, but not what was typed', async () => {
+    const p = await edit([]);
+    p.app.lookAway();
+    assert.deepEqual([p.box().value, p.box().placeholder, p.box().help], ['', copy.dots, copy.entry.unchanged]);
+    p.box().onChangeText('new-1');
+    p.app.lookAway();
+    assert.deepEqual([p.box().value, p.box().help], ['new-1', copy.entry.unchanged]);
+    await p.tap(copy.save);
+    assert.deepEqual(p.sent, [{ username: 'anna', password: 'new-1' }]);
+  });
   await later('the Edit box that was emptied looks empty, and TalkBack hears why once Maglev is back', async () => {
     const p = await edit([]);
     assert.equal(p.box().value, 'saved-1');
