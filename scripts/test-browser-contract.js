@@ -759,6 +759,14 @@ check('Maglev\'s own password boxes reach the phone\'s password app only for a s
   assert(view.includes('"inCharge" to whoIsInCharge().id'));
 });
 
+check('what is inside PasswordBox stays where React Native puts it', () => {
+  // Expo's base view is a horizontal LinearLayout, and React Native lays out a new view after its children. Left alone it
+  // then puts them side by side, so only the first one is on the screen: no name and no password box under the address.
+  const box = stripKotlinComments(read(`${BROWSER}/passwords/PasswordBoxView.kt`));
+  assert(/override fun onLayout\([^)]*\)\s*(\{\s*\}|= Unit)/.test(box), 'onLayout leaves the children alone');
+  assert(/override fun onMeasure\([^)]*\)/.test(box) && !box.includes('super.onMeasure'), 'onMeasure does not measure the children again');
+});
+
 check('Maglev is no password app itself: the test one stays in scripts/device', () => {
   const app = [`${ENGINE}/android`, 'plugins', 'app.json'].flatMap(function files(p) {
     const at = path.join(ROOT, p);
