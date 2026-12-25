@@ -1909,6 +1909,8 @@ export interface MaglevEngineApi {
   videoWorkList(): Promise<EngineResult<{ queues: VideoQueue[]; jobs: VideoJob[]; held?: boolean }>>;
   /** Forgets a finished queue or a failed job. A running queue or a waiting job answers `INVALID_STATE`. */
   videoWorkDismiss(id: string): Promise<EngineResult<{}>>;
+  /** Takes a finished queue's notification down and keeps the queue: Done on a list with entries that wait. */
+  videoWorkSeen(id: string): Promise<EngineResult<{}>>;
   /**
    * Resume on a queue or job Stop Maglev left `paused`: carries on that one only, and the others stay held. With no id,
    * every held item carries on, as Resume all does.

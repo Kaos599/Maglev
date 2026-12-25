@@ -826,6 +826,8 @@ object FilterStore {
         val future = try {
             pool.submit<String> {
                 try {
+                    // Saved before the compile, so one that takes Maglev down is counted (the model is QuickFixStop.tla).
+                    if (kind == "quickFix") ListsUpdater.markQuickFixRun(c, true)
                     NativeCore.nativeFiltersCompile(e, specs.toString(), out.path)
                 } finally {
                     synchronized(lock) {
@@ -852,7 +854,8 @@ object FilterStore {
             if (limit == null) future.get() else future.get(limit, TimeUnit.MILLISECONDS)
         } catch (_: TimeoutException) {
             Log.w(TAG, "the $kind compile ran over its budget of $limit ms")
-            // The compile keeps going in Rust; once it ends, whatever it kept is freed and its files deleted.
+            // The compile keeps going in Rust; once it ends, whatever it kept is freed and its files deleted. A quick
+            // fix stays counted, then too: it was too slow, and until it ends it can still take Maglev down.
             pool.execute {
                 try {
                     future.get()
@@ -864,11 +867,14 @@ object FilterStore {
             compileFailed(e, staged.isNotEmpty(), canary = false, overBudget = true)
             return "failed"
         } catch (t: Throwable) {
+            if (kind == "quickFix") ListsUpdater.markQuickFixRun(c, false)
             Log.w(TAG, "the $kind compile failed: ${t.message}")
             staging.deleteRecursively()
             compileFailed(e, staged.isNotEmpty(), canary = false)
             return "failed"
         }
+        // Rust answered in time. A refused text or a failed canary is an answer too: this phone can do the work.
+        if (kind == "quickFix") ListsUpdater.markQuickFixRun(c, false)
         val r = JSONObject(answer)
         if (!r.optBoolean("ok")) {
             val code = r.optString("code")
@@ -1602,13 +1608,7 @@ object FilterStore {
         }
         emit()
         val w = synchronized(lock) { want }
-        // Counted before the compile and cleared after it: one that takes Maglev down stays counted.
-        if (kind == "quickFix") ListsUpdater.markQuickFixRun(c, true)
-        val ended = try {
-            runCompile(e, kind, floor = false, base = base, staged = staged, wantIds = w, count = staged.keys - (base?.have ?: emptySet()))
-        } finally {
-            if (kind == "quickFix") ListsUpdater.markQuickFixRun(c, false)
-        }
+        val ended = runCompile(e, kind, floor = false, base = base, staged = staged, wantIds = w, count = staged.keys - (base?.have ?: emptySet()))
         when (ended) {
             "live" -> o.live = true
             "stale" -> o.stale = true

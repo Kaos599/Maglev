@@ -759,7 +759,7 @@ export default function AddDownloadScreen() {
           const line = signInLine(await passwordsApi.passwordSignInDownload(res.id, savedEntry));
           if (line) showNotice({ message: line }, 6000);
           if (!own()) return;
-          router.replace({ pathname: '/download/[id]', params: { id: res.id } });
+          leave(() => router.replace({ pathname: '/download/[id]', params: { id: res.id } }));
           return;
         }
         // A queued link asks for subtitles when it is started, not now.

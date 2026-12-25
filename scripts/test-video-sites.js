@@ -2354,9 +2354,9 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
     check('a list stopped for a missing account: Try again counts only what runs without one', PL.failedCount(stopped.entries, stopped.stoppedWhy) === 0 && PL.failedCount([...stopped.entries, { result: 'timeout' }], stopped.stoppedWhy) === 1 && PL.failedCount(stopped.entries) === 1);
     // Transfers clears old rows by itself, but never one with entries that wait.
     {
-      const ts = require('typescript'), VW = {};
+      const ts = require('typescript'), VW = {}, copyModule = await import('../constants/copy.ts');
       require('node:vm').runInNewContext(ts.transpileModule(read('components/transfers/useVideoWork.ts'), { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS } }).outputText,
-        { exports: VW, require: (id) => (id === '../../utils/videoPlaylist' ? PL : {}) });
+        { exports: VW, require: (id) => (id === '../../utils/videoPlaylist' ? PL : id === '../../constants/copy' ? copyModule : {}) });
       const list = (id, createdAt, q) => ({ ...q, id, createdAt, total: q.entries.length, noticeShowing: false });
       const newer = list('newer', 3000, { state: 'done', entries: [{ id: 'x', result: 'added' }, { id: 'y', result: 'failed', code: 'SITE_FAILED' }] });
       const old = { rate: list('rate', 1000, limited), account: list('account', 1100, stopped), resumed: list('resumed', 1200, { ...limited, state: 'stopped' }), full: list('full', 1300, { ...limited, state: 'full' }) };
@@ -2364,7 +2364,34 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
       check('a stopped list with entries that wait stays after a restart and when a newer list ends', VW.staleQueueIds([...Object.values(old), newer], all, 9e9).join() === 'newer', VW.staleQueueIds([...Object.values(old), newer], all, 9e9));
       const plain = list('plain', 1000, { ...limited, entries: limited.entries.slice(0, 2) });
       check('a list with nothing left waiting is still cleared', VW.staleQueueIds([plain, newer], new Set(), 9e9).join() === 'plain' && VW.staleQueueIds([plain], all, 9e9).join() === 'plain');
-      check('Done on the list closes it and keeps what waits', /const done = async[\s\S]{0,260}if \(!queue \|\| waitingCount\(queue\) === 0\) await maglevEngine\.videoWorkDismiss\(id\);\s*onClose\(\);/.test(read('app/choose-videos.tsx')));
+      const screen = read('app/choose-videos.tsx');
+      check('Done on the list closes it, keeps what waits and takes its notification down', /const done = async[\s\S]{0,260}if \(queue && keepsWaiting\(queue\)\) await maglevEngine\.videoWorkSeen\(id\);\s*else await maglevEngine\.videoWorkDismiss\(id\);\s*onClose\(\);/.test(screen)
+        && /AsyncFunction\("videoWorkSeen"\)[\s\S]{0,120}VideoNotices\.cancel\(it, id\)/.test(read(`${ktDir}MaglevEngineModule.kt`)));
+      check('the screen of a list that Done keeps can remove it', /keepsWaiting\(queue\) && !queuePaused\(queue\) \? <Button label=\{workRowCopy\.remove\}/.test(screen));
+      check('a list Stop Maglev paused is still running for the engine, so its screen offers no Remove', VW.queuePaused({ ...old.rate, state: 'paused' }) && ['done', 'stopped', 'full'].every((state) => !VW.queuePaused({ ...old.rate, state })));
+      check('a Remove the engine refuses does not close the screen as if it had worked', /const remove = async[\s\S]{0,200}const res = await maglevEngine\.videoWorkDismiss\(id\);\s*if \(res\.ok\) return onClose\(\);[^;]*setBusy\(false\);\s*reload\.current\(\);/.test(screen));
+      // A list from a private tab leaves no title or link behind: it goes as a finished list does.
+      const hidden = { ...old.rate, noSite: true };
+      check('a list from a private tab is not kept for what waits', !PL.keepsWaiting(hidden) && PL.unreachedCount(hidden) === 3 && VW.staleQueueIds([hidden], all, 9e9).join() === 'rate' && VW.staleQueueIds([{ ...hidden, createdAt: 1 }, newer], new Set(), 9e9).join() === 'rate');
+      // Saved by position before posts had links of their own: only Choose again is left, so nothing waits.
+      const byPlace = list('place', 1000, { ...limited, quality: 'photo', pageUrl: 'https://www.pinterest.com/pin/1/', entries: limited.entries.map((e, i) => ({ ...e, id: `photo-${i + 1}`, kind: 'photo' })) });
+      check('an old list nothing can go on with is not kept and does not say Waiting', PL.waitingCount(byPlace) === 0 && !PL.keepsWaiting(byPlace) && VW.staleQueueIds([byPlace], new Set(['place']), 9e9).join() === 'place'
+        && /reopen && item\.result === 'listStopped' \? signInCopy\.queueListStopped/.test(screen));
+      // The reason holds only while the entry that gave it still has it, and only for a list that ended by itself.
+      const why = (q) => VW.listStoppedLine(q), bare = copyModule.signInCopy.queueListStopped;
+      check('a stopped list says why', why(limited) === 'The list stopped. pinterest.com is limiting your account or connection for now.' && why({ ...stopped, listStoppedSite: 'pinterest.com' }) === "The list stopped. Maglev isn't signed in to pinterest.com.");
+      for (const [what, q] of [['a rate limit', limited], ['a missing account', { ...stopped, listStoppedSite: 'pinterest.com' }]]) {
+        const inNow = { ...q, entries: q.entries.map((e) => (e.result === 'failed' ? { ...e, result: 'added', code: null } : e)) };
+        check('once the entry that failed on ' + what + ' went in, the list no longer gives that reason', why(inNow) === bare, why(inNow));
+        for (const state of ['running', 'stopped', 'full']) check('a list in the state ' + state + ' gives no reason of its own, after ' + what, why({ ...q, state }) === null, why({ ...q, state }));
+      }
+      const disk = [{ id: 'a', result: 'added' }, { id: 'b', result: 'no_space' }, { id: 'c', result: 'listStopped' }, { id: 'd', result: 'failed', code: 'SITE_BLOCKS_READER' }];
+      const { noRoomLeft } = await import('../components/transfers/freeSpace.ts'), GB = 1024 ** 3, MB = 1024 ** 2, phone = { totalBytes: 128 * GB };
+      check('storage still full: known when what is free is no more than the reserve, on the phone or on the card it saves to',
+        noRoomLeft({ ...phone, freeBytes: 0 }) && noRoomLeft({ ...phone, freeBytes: GB }) && noRoomLeft({ ...phone, freeBytes: 50 * GB, targetFreeBytes: 100 * MB }) && noRoomLeft({ totalBytes: 16 * GB, freeBytes: 500 * MB }));
+      check('storage no longer full, or not known: Try again goes on', !noRoomLeft({ ...phone, freeBytes: GB + 1 }) && !noRoomLeft({ ...phone, freeBytes: -1 }) && !noRoomLeft(null) && !noRoomLeft({ ...phone, freeBytes: 50 * GB, targetFreeBytes: null }));
+      check('Try again on a full disk says so before it starts a new list', /if \(queue\.state === 'full'\) \{\s*const space = await maglevEngine\.getFreeSpace\(queue\.folder \?\? null\)[\s\S]{0,120}noRoomLeft\(space\)[\s\S]{0,160}return;[\s\S]*?videoQueueStart\(/.test(read('app/choose-videos.tsx')));
+      check('storage full: Try again starts over with every entry that is not in', PL.retryableEntries(disk, 'full').map((e) => e.id).join() === 'b,c', PL.retryableEntries(disk, 'full'));
     }
     // The notice of a stopped list says why with the same sentences as the list itself.
     {

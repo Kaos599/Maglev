@@ -1384,6 +1384,14 @@ class MaglevEngineModule : Module() {
             videoWork(promise) { com.maglev.engine.videosites.VideoWork.resumeHeld(it, id) }
         }
 
+        // Done on a list that stays for the entries that wait in it: only its notification goes.
+        AsyncFunction("videoWorkSeen") { id: String, promise: Promise ->
+            videoWork(promise) {
+                com.maglev.engine.videosites.VideoNotices.cancel(it, id)
+                mapOf("ok" to true)
+            }
+        }
+
         AsyncFunction("videoWorkDismiss") { id: String, promise: Promise ->
             videoWork(promise) {
                 val r = com.maglev.engine.videosites.VideoWork.dismiss(it, id)

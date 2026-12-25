@@ -68,7 +68,7 @@ object ListsUpdater {
     /** "Update lists automatically": on until JS says otherwise. Lists that arrive without a tap follow it too. */
     fun autoOn(context: Context): Boolean = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(AUTO, true)
 
-    /** Update now was tapped: the daily job and the quick-fix check may run again. */
+    /** Update now was tapped (the update Maglev makes by itself is no tap): the daily job and the quick-fix check may run again. */
     fun clearKilled(context: Context) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putInt(KILLS, 0).putInt(QUICK_FIX_KILLS, 0).apply()
     }
@@ -103,7 +103,7 @@ object ListsUpdater {
     internal fun quickFixHoldReason(context: Context): String? {
         resetKilledOnAppUpdate(context)
         val p = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        if (p.getInt(QUICK_FIX_KILLS, 0) >= MAX_KILLED) return "two quick-fix compiles in a row never finished"
+        if (p.getInt(QUICK_FIX_KILLS, 0) >= MAX_KILLED) return "two quick-fix compiles in a row didn't end in time"
         return null
     }
 
@@ -115,7 +115,10 @@ object ListsUpdater {
         p.edit().putInt(KILLS, if (running) p.getInt(KILLS, 0) + 1 else 0).commit()
     }
 
-    /** The same for the compile of a quick-fix check. */
+    /**
+     * The same for a compile of the quick-fix check, but only an answer in time clears it: one that ran out of time stays
+     * counted, since Rust can't stop it and it would take as long the next time.
+     */
     internal fun markQuickFixRun(context: Context, running: Boolean) {
         val p = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         p.edit().putInt(QUICK_FIX_KILLS, if (running) p.getInt(QUICK_FIX_KILLS, 0) + 1 else 0).commit()
