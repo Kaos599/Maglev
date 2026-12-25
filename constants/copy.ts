@@ -1882,8 +1882,7 @@ export const longNameCopy = {
 
 export const remindersCopy = {
   title: 'Want occasional reminders?',
-  enable: 'Turn on reminders',
-  skip: 'Keep off',
+  choose: 'Occasional reminders',
   body: 'Tips, updates and ways to support Maglev. At most once every 14 days. Download alerts stay the same.',
   stop: 'Choose “Not now” twice in a row to stop reminders for good.',
   locked: 'Off · Locked. You chose “Not now” twice. Reminders have stopped for good.',
