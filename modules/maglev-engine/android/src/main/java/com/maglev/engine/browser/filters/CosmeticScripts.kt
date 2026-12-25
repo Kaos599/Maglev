@@ -10,7 +10,8 @@ package com.maglev.engine.browser.filters
  *  - the hider ([HIDER_BODY]): the generic hider and the procedural filter runner. It runs in an isolated world when
  *    the WebView has one, so the page can't tamper with it, and otherwise inside [start], in the page's world.
  *  - [isolated]: the isolated world's entry, which asks for its data through `maglevHider.postMessage` and gets the
- *    answer on `onmessage`. The answer carries the styles only when [start] got none, and then this world puts them in.
+ *    answer on `onmessage`. The answer carries the styles only when [start] got none, or in a blank
+ *    frame, where it may not have run. Then this world puts them in.
  *
  * Every page-facing name is short and inside a function: the page can see the bridge object either way.
  */

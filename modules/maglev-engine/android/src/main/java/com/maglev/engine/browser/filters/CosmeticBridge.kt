@@ -388,10 +388,7 @@ class CosmeticBridge(
          * was never looked up: its sockets must still be asked about there. The page's world has the scriptlets themselves, so
          * it doesn't get the calls the isolated world runs.
          */
-        internal fun startReply(a: UrlAnswer): String = when {
-            a.notYet -> CHECKS_ONLY
-            else -> a.start ?: withoutCalls(a.json)
-        }
+        internal fun startReply(a: UrlAnswer): String = if (a.notYet) CHECKS_ONLY else a.start ?: withoutCalls(a.json)
 
         /**
          * [reply] as the start script gets it. Every blank frame of a page asks for the same one again, up to 256 KB of it, so
@@ -549,9 +546,10 @@ internal class ReplyCaches {
 }
 
 /**
- * The addresses whose styles the start script put in, and whether the page's policy stopped the scriptlets there. A frame can't be told from another one with the same address, so one
- * that got nothing counts for all of them until the engine changes, and an address nobody noted, or one that fell out past
- * [max], counts as not given: styles that arrive twice do no harm, and styles that never arrive leave the page as it was.
+ * The addresses whose styles the start script put in, and whether the page's policy stopped the scriptlets there. A frame
+ * can't be told from another one with the same address, so one that got nothing counts for all of them until the engine
+ * changes, and an address nobody noted, or one that fell out past [max], counts as not given: styles that arrive twice do no
+ * harm, and styles that never arrive leave the page as it was.
  * Pure Kotlin, for the JVM tests.
  */
 internal class GivenStyles(private val max: Int) {
