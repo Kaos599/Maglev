@@ -577,6 +577,7 @@ async function main() {
   // ---- Wiring -------------------------------------------------------------------------------
   const screen = read('app/settings/backup.tsx');
   check('screen reads copy from constants/copy.ts', /backupCopy/.test(screen));
+  check('the restore confirm is Cancel then a filled red button that ignores a tap in its first half second', /<ButtonPair>\s*<Button\s+label=\{step\.confirming[\s\S]*?variant=\{step\.confirming \? 'dangerFilled' : 'primary'\}\s+guardKey=\{step\.confirming \? 'confirm' : undefined\}[\s\S]*?label="Cancel" variant="secondary"/.test(screen));
   check('screen has no raw colours', !/#[0-9a-fA-F]{3,8}\b/.test(screen));
   check('copy says secrets are never saved', /never saved/.test(read('constants/copy.ts')));
 
