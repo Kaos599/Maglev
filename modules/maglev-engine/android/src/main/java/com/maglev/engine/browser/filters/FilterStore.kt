@@ -158,6 +158,8 @@ object FilterStore {
     private var rustCompiles = 0
     private var want: Set<String> = emptySet()
     private var downloading: Set<String> = emptySet()
+    /** The lists the running fetch job still asks for or has staged (the model's `todo` and `staged`), so [comingLocked] can tell. */
+    private var fetching: Set<String> = emptySet()
     /**
      * A first download that didn't work: `download` (a host didn't answer), `refused` (its text failed a check) or
      * `load` (the engine refused to compile with it: the list itself, never a timeout or a file error). `load` is
@@ -422,8 +424,7 @@ object FilterStore {
                     // PageTimeOut with an engine in use.
                     Log.w(TAG, "a page waited one budget for $jobKind; giving the change up")
                     giveUpLocked()
-                    revertLocked()
-                    idleLocked()
+                    undoLocked()
                     gaveUp = true
                     break
                 }
@@ -636,6 +637,17 @@ object FilterStore {
         }
     }
 
+    /**
+     * A compile beside the engine in use ended with nothing (the model's Undo). A rebuild for a switch had cancelled any
+     * download or compile of a missing list, so that starts again now. A download or an update that failed itself doesn't:
+     * it would only fail again.
+     */
+    private fun undoLocked() {
+        val rebuild = jobKind == "rebuild"
+        revertLocked()
+        if (rebuild) afterLiveLocked() else idleLocked()
+    }
+
     // endregion
 
     // region Jobs
@@ -653,6 +665,7 @@ object FilterStore {
         jobKind = ""
         jobFloor = false
         want = emptySet()
+        fetching = emptySet()
     }
 
     /** When a job ends without a swap: rebuild if a switch left the engine behind (the model's EndJob). */
@@ -672,6 +685,7 @@ object FilterStore {
         jobKind = kind
         jobFloor = floor && staged.isEmpty()
         if (jobFloor) floorFailed = false
+        fetching = emptySet()
         want = enabled intersect have
         val wantNow = want
         pool.execute { runCompile(e, kind, floor, base, staged, wantNow) }
@@ -905,8 +919,7 @@ object FilterStore {
                         giveUpLocked()
                         floorOrHoldLocked(floor && staged.isEmpty())
                     } else {
-                        revertLocked()
-                        idleLocked()
+                        undoLocked()
                     }
                     lock.notifyAll()
                     return@synchronized
@@ -919,8 +932,7 @@ object FilterStore {
                         giveUpLocked()
                         floorOrHoldLocked(floor && staged.isEmpty())
                     } else {
-                        revertLocked()
-                        idleLocked()
+                        undoLocked()
                     }
                     lock.notifyAll()
                     return@synchronized
@@ -1067,8 +1079,7 @@ object FilterStore {
                             Log.w(TAG, "the compile with $notLoaded didn't finish; tried again later")
                         }
                     }
-                    revertLocked()
-                    idleLocked()
+                    undoLocked()
                     if (hadStaged) endJobLocked()
                 }
             }
@@ -1134,6 +1145,7 @@ object FilterStore {
             job = "fetch"
             jobKind = "update"
             // The lists set aside come after it, on their own.
+            fetching = enabled - kept.keys
             epoch to (enabled - kept.keys)
         }
         emit()
@@ -1195,6 +1207,7 @@ object FilterStore {
             if (due.isEmpty()) return
             job = "fetch"
             jobKind = "quickFix"
+            fetching = due
             epoch to due
         }
         emit()
@@ -1277,6 +1290,7 @@ object FilterStore {
         jobKind = kind
         jobFloor = false
         want = emptySet()
+        fetching = ids
         // Taking a list from the APK or from the texts set aside is no download: its row doesn't say "Downloading".
         val remote = ids - local - setAside
         downloading = downloading + remote
@@ -1324,12 +1338,18 @@ object FilterStore {
         File(staging, "lists").mkdirs()
         val base = synchronized(lock) { active }
         val staged = LinkedHashMap<String, Staged>()
+        val left = ids.toMutableSet()
         for (id in ids) {
-            if (synchronized(lock) { e != epoch }) {
+            val current = synchronized(lock) {
+                if (e == epoch) fetching = left + staged.keys
+                e == epoch
+            }
+            if (!current) {
                 o.stale = true
                 staging.deleteRecursively()
                 return o
             }
+            left.remove(id)
             val list = listDef(id) ?: continue
             val old = base?.lists?.get(id)
             val oldFile = base?.text(id)?.takeIf { old != null && it.isFile }
@@ -1440,6 +1460,7 @@ object FilterStore {
             } else {
                 job = "compile"
                 jobFloor = false
+                fetching = emptySet()
                 jobStagedIds = staged.keys.toSet()
                 want = enabled intersect ((base?.have ?: emptySet()) + staged.keys)
                 runCompileHere = true
@@ -1652,6 +1673,17 @@ object FilterStore {
 
     fun status(): Map<String, Any?> = synchronized(lock) { statusLocked() }
 
+    /**
+     * An engine with [id] in it is on its way (the model's Coming): the first one, or the running job's. A rebuild for a
+     * switch counts for every list, as what it cancelled starts again right after it ([afterLiveLocked], [undoLocked]).
+     */
+    private fun comingLocked(id: String): Boolean = when {
+        active == null -> true
+        job == "idle" -> false
+        job == "fetch" -> id in fetching
+        else -> jobKind == "rebuild" || id in want
+    }
+
     private fun statusLocked(): Map<String, Any?> {
         val a = active
         val state = when {
@@ -1675,10 +1707,11 @@ object FilterStore {
                 "updatedAt" to m?.updatedAt?.toDouble(),
                 "rules" to m?.rules?.toDouble(),
                 "downloading" to (id in downloading),
-                "failed" to when (id) {
-                    in failedFirst -> failedFirst[id]
-                    in waiting -> "waiting"
-                    in failedUpdate -> "update"
+                "failed" to when {
+                    id in failedFirst -> failedFirst[id]
+                    // Its text is on the phone, but a row with rules and a time would say that it blocks.
+                    id in waiting || (id in kept && id in enabled && a?.lists?.containsKey(id) != true && !comingLocked(id)) -> "waiting"
+                    id in failedUpdate -> "update"
                     else -> null
                 },
             )
