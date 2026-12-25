@@ -1062,3 +1062,25 @@ async fn a_whole_link_from_an_old_list_is_the_downloads_own_also_with_a_cookie()
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_link_you_gave_starts_the_tries_with_a_session_again() {
+    let dir = tmpdir("tries");
+    let (port, _, asks) = changing_site(Duration::ZERO).await;
+    let link = |token: &str| format!("http://127.0.0.1:{port}/a.bin?token={token}");
+    let d = opened(&dir);
+    let id = d.add(&link("One"), r#"{"segments":1}"#).unwrap().id;
+    wait_for(&d, &id, State::NeedsLink).await;
+    // Three noes to the first link. The sign-in moved from the site's page to a prompt meanwhile.
+    d.update(&id, |r, _| {
+        r.session_tries = 3;
+        r.asks_password = false;
+    });
+    assert_eq!(offers(&d, &id).0, json!("over"));
+    d.refresh_url(&id, &link("Two"), "{}").await.unwrap();
+    // A check comes in front. The site has said nothing yet about the new link with a session.
+    *asks.lock() = Asks::ClosedCheck;
+    assert_eq!(d.sign_in_asking(&id).await.unwrap_err().code, ErrorCode::SiteCheck);
+    assert_eq!((stopped_by(&d), offers(&d, &id).0), (json!("SITE_CHECK"), json!("open")));
+    let _ = std::fs::remove_dir_all(&dir);
+}
