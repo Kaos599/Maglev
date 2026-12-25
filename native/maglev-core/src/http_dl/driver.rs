@@ -43,7 +43,7 @@ use super::rules::{
     backoff_delay, backups_to_delete, bare_resume_holds, classify_probe, fits, has_secret_query, holds_secret, is_secret_key, judge_get, overruns, same_but_fresh, same_but_secrets, Pacer,
     is_lan_host, overlap_slices, parse_content_range, slot_free, stall_floor, waiting_for_server, Headers, LanScope, ProbeInfo, ProbeVerdict, Reply, StallCheck,
     resume_room, Admitted, Space, StallClock, SPEED_QUIET, on_removable_card, card_is_out, card_fs_type, is_fat_type, is_known_card_type, too_big_for_card,
-    parse_retry_after,
+    parse_retry_after, OVERLAP_SLICE,
 };
 use super::sidecar::{complete_ranges, final_path, part_path, safe_url, sidecar_path, Segment, Sidecar};
 pub use super::cookies::HostCookie;
@@ -754,9 +754,10 @@ fn lost_query(r: &DlRecord) -> bool {
 
 /// Can another file be told from the one of this download, before the link to it is taken? Its ETag or date is compared with
 /// the link's. Without one the size is, and slices of the bytes on disk are (`bytes_prove`), which needs a server that sends
-/// them. The size alone proves nothing.
+/// them. The size alone proves nothing, and neither do a few kilobytes: files of one kind often begin alike. Below one whole
+/// slice little is lost by adding the download again.
 fn knows_file(r: &DlRecord) -> bool {
-    r.validator.is_some() || (r.held > 0 && r.resumable && r.size.is_some())
+    r.validator.is_some() || (r.held >= OVERLAP_SLICE && r.resumable && r.size.is_some())
 }
 
 /// Is `url` refused only because nothing tells the file of this download (`given_link`)? Then its site's next link would be
@@ -1490,7 +1491,8 @@ enum Compared {
     Same,
     /// It leads to a file of another size, or with other bytes.
     Differs,
-    /// They can't be compared: the server sends no ranges, or the part file is gone. That doesn't make it another file.
+    /// They can't be compared: the server sends no ranges, the part file is gone, or it holds too little to prove anything.
+    /// That doesn't make it another file.
     Unknown,
 }
 
@@ -1578,6 +1580,9 @@ impl Downloads {
             }
             if matches!((r.size, info.size), (Some(saved), Some(now)) if saved != now) {
                 return Err(Compared::Differs);
+            }
+            if !knows_file(r) {
+                return Err(Compared::Unknown);
             }
             OverlapPlan::for_link(r, l, info, true).ok_or(Compared::Unknown)
         });
