@@ -3732,7 +3732,7 @@ def found_large_text(run):
             picture(run, 's-large-text-%d' % count, 'the Found button at 200 percent text on a page with %d files' % count)
             if box:
                 check_tag(run, what, box, True, 1.6)
-                covered = dots(raw_screen(p), (box[0], box[1] + 14 * dp_of(p), box[2], box[3]), SIGN_COLOURS['finished'])
+                covered = dots(raw_screen(p), (box[0], box[1] + 14 * dp_of(p), box[2], box[3]), TAG_COLOUR)
                 run.check(not covered, what + ': the number stays above the sign', covered[:3])
     finally:
         p.sh('settings put system font_scale 1.0')
