@@ -701,9 +701,13 @@ check('HTTP sign-in belongs to the active browser tab and consumes a matching ch
   const answer = view.slice(view.indexOf('fun answerHttpAuth'), view.indexOf('private fun browserClient'));
   assert(/it.id == id[\s\S]*pendingAuth = null[\s\S]*handler.proceed/.test(answer));
   assert(/httpAuth\.submit\(request\.url\)[\s\S]*handler.proceed/.test(answer));
+  // The unlock takes time, so the request is looked at again right before the answer goes out.
+  assert(/pendingAuth !== request[\s\S]*pendingAuth = null[\s\S]*httpAuth\.submit/.test(answer), 'a prompt that is gone by now is not answered');
   // Maglev may be behind another app when the page commits. A tab change has already reported false by then.
-  assert(/httpAuth\.submit\(request\.url\) \{ promise\.resolve\(it && !destroyed\) \}/.test(answer), 'a sign-in accepted in the background is saved');
-  assert(!answer.includes('promise.resolve(true)'), 'submitting is not acceptance');
+  assert(/httpAuth\.submit\(request\.url\) \{ accepted\.complete\(it && !destroyed\) \}/.test(answer), 'a sign-in accepted in the background is saved');
+  assert(!/accepted\.complete\(true\)|"accepted" to true/.test(answer), 'submitting is not acceptance');
+  assert(/val keep = save && !privateMode/.test(answer), 'a private tab saves nothing');
+  assert(mod.includes('AsyncFunction("answerHttpAuthSaved")') && !/onHttpAuth\([^\n]*password/i.test(answer), 'a saved answer never passes through JavaScript');
   assert(challenge.includes('finishHttpAuth(null, false)'), 'a retry rejects the previous attempt');
   const httpErrors = view.match(/override fun onReceivedHttpError\([\s\S]*?\n        \}/g) || [];
   assert.strictEqual(httpErrors.length, 1, 'one HTTP error callback handles both paths');
@@ -765,6 +769,12 @@ check('a sign-in is answered only when no other site is still running in the tab
   assert(!link.includes('httpAuth.requested()'), 'a jump that is refused later must not count as a navigation');
 });
 
+check('a failed load ends the answer that went to it, so an older failure cannot', () => {
+  const error = view.slice(view.indexOf('override fun onReceivedError'), view.indexOf('override fun onPageStarted'));
+  const settles = error.indexOf('finishHttpAuth(failed, false)');
+  assert(settles > 0 && settles < error.indexOf('!pageCallbacks.owns(failed)'), 'also when a jump already named the next address');
+});
+
 check('a refused sign-in is asked again once, whichever of finish and commit comes last', () => {
   const http = view.match(/override fun onReceivedHttpError\([\s\S]*?\n        \}/)[0];
   assert(/statusCode == 401 && httpAuth\.answered401\(request\.url\.toString\(\)\)\) endTryIfCommitted\(/.test(http));
@@ -774,7 +784,7 @@ check('a refused sign-in is asked again once, whichever of finish and commit com
   const finished = view.split('override fun onPageFinished(')[1].split('override fun doUpdateVisitedHistory(')[0];
   assert(/val retry = httpAuth\.finished\(url, mainRequestUrl\)[\s\S]*askAgain\(retry\)\s*\}\s*$/.test(finished));
   const committed = view.split('override fun doUpdateVisitedHistory(')[1].split('private fun updateVisitedHistory(')[0];
-  assert(/val retry = if \(currentView\(view\)\) httpAuth\.committed\(url, mainRequestUrl, !loadFailed && sslRefusedUrl == null\) else null[\s\S]*askAgain\(retry\)/.test(committed));
+  assert(/val retry = if \(currentView\(view\)\) httpAuth\.committed\(url, mainRequestUrl, !HttpAuthRules\.sameAddress\(sslRefusedUrl, url\)\) else null[\s\S]*askAgain\(retry\)/.test(committed));
   // The 401 page can show after the second load began.
   const shown = view.split('override fun onPageCommitVisible(')[1].split('override fun onPageFinished(')[0];
   assert(!/httpAuth\.(ended|committed|finished)\(/.test(shown), 'the late callback ends nothing');
