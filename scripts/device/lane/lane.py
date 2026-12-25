@@ -2864,9 +2864,17 @@ def file_facts(p, name):
 
 def at_transfers(p):
     """Maglev on Transfers, from whatever screen the part before left open."""
-    if p.pid():
-        p.action('open', {'route': '/'}, must=False)
-    p.ready()
+    if not p.pid():
+        p.launch()
+    p.action('open', {'route': '/'}, must=False)
+    where_it_opened(p, 60)
+
+
+def where_it_opened(p, seconds):
+    """The route Maglev is on, from its own dump: Android 8 can't read a screen on which a running download changes the
+    row every second."""
+    route = p.wait(lambda: route_of(p), seconds, 'screen of Maglev')
+    return p.wait(lambda: route_of(p) if route_of(p).startswith('/(tabs)') else None, 20, 'Transfers') if 'onboarding' not in route else route
 
 
 def add_by_action(run, f):
@@ -2946,9 +2954,9 @@ def update_from_old(run):
     except Failed:
         run.note('Maglev did not run until it was opened')
     p.launch()
-    first = p.see(re.compile('^(Get started|Transfers)$'), 120)
+    first = where_it_opened(p, 120)
     picture(run, 'r-0-first-screen-after', 'the first screen after the update')
-    if not run.check(first.matches('Transfers'), 'setup is not shown again'):
+    if not run.check(first.startswith('/(tabs)'), 'setup is not shown again', first):
         return
     for name, work in (('rows', rows_after), ('settings, bookmark and feed', settings_after), ('browser', browser_after), ('new settings', new_settings_after)):
         run.part(name + ' after the update', work, had)
