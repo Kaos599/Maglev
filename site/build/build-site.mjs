@@ -216,9 +216,9 @@ const icon = (name, cls = 'px') => {
   return `<svg class="${cls}" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="${ICONS[name]}"/></svg>`;
 };
 
-const TITLE = 'Maglev APK: Official Free Download Manager (No Ads, No Mod)';
+const TITLE = 'Maglev APK: Official Download Manager (Open Source, No Ads)';
 const DESC =
-  'Official Maglev APK — free, open-source (GPL-3.0) download manager for videos, files & torrents on Android 7+. No ads, no account, no mod needed.';
+  'Official Maglev APK from GitHub — free, open-source (GPL-3.0) downloader for videos, files & torrents on Android 7+. No ads, no account, SHA-256 verified.';
 /** Alt text for the mark when it stands alone. The nav link keeps alt="" because the word Maglev is written beside it. */
 const MARK_ALT = 'Maglev logo, a pixel maglev train';
 const OG_ALT = 'The Maglev pixel train logo next to the words: Download almost any link. One small app.';
@@ -470,24 +470,11 @@ function indexLd() {
       },
       PERSON,
       {
-        '@type': ['SoftwareApplication', 'MobileApplication'],
-        '@id': `${SITE_URL}#app`,
-        name: 'Maglev',
-        alternateName: ['Maglev app', 'Maglev APK', 'Maglev download manager', 'Maglev torrent client'],
-        description:
-          'Official Maglev APK — free, open-source (GPL-3.0) download manager and torrent client for Android 7+. No ads, no analytics, no account, no mod needed.',
-        url: SITE_URL,
-        applicationCategory: 'UtilitiesApplication',
-        applicationSubCategory: 'Download manager',
-        operatingSystem: 'Android 7.0 or later',
+        ...APP_NODE,
+        description: DESC,
         softwareVersion: VERSION,
         datePublished: PUBLISHED,
         dateModified: UPDATED,
-        offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD' },
-        isAccessibleForFree: true,
-        license: LICENSE_URL,
-        downloadUrl: RELEASES,
-        installUrl: OBTAINIUM,
         releaseNotes: `${SITE_URL}/docs/changelog`,
         softwareHelp: { '@type': 'WebPage', name: 'Maglev Docs', url: `${SITE_URL}/docs` },
         identifier: { '@type': 'PropertyValue', propertyID: 'APK Signing Certificate SHA-256', value: FINGERPRINT },
@@ -500,10 +487,8 @@ function indexLd() {
           'Optional debrid integration (TorBox, AllDebrid, Real-Debrid, Offcloud)',
           'Open source under GPL-3.0 with no ads, no analytics and no account required',
         ],
-        sameAs: [REPO, 'https://www.reddit.com/r/MaglevDownloader/'],
         image: { '@type': 'ImageObject', url: abs('assets/icon-512.png'), width: 512, height: 512, caption: 'The Maglev app icon: a pixel maglev train on a deep teal tile' },
         screenshot: C.screens.map((s) => ({ '@type': 'ImageObject', url: abs(`assets/screens/${s.id}-1080.webp`), width: 1080, height: 2400, caption: s.title, description: s.description })),
-        author: PERSON_REF,
       },
       { '@type': 'SiteNavigationElement', '@id': `${SITE_URL}#nav-docs`, name: 'Docs', url: `${SITE_URL}/docs` },
     ],
@@ -1080,7 +1065,7 @@ function guidePage(g) {
         description: g.description,
         isPartOf: { '@id': `${SITE_URL}#website` },
         about: { '@id': `${SITE_URL}#app` },
-        datePublished: UPDATED,
+        datePublished: PUBLISHED,
         dateModified: UPDATED,
         author: PERSON_REF,
         breadcrumb: { '@id': `${url}#breadcrumb` },
@@ -1406,7 +1391,7 @@ function localizedGuidePage(meta, pl, g, cmp) {
         inLanguage: meta.hreflang,
         isPartOf: { '@id': `${SITE_URL}#website` },
         about: { '@id': `${SITE_URL}#app` },
-        datePublished: UPDATED,
+        datePublished: PUBLISHED,
         dateModified: UPDATED,
         author: PERSON_REF,
         breadcrumb: { '@id': `${url}#breadcrumb` },
