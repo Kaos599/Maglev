@@ -354,7 +354,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     private val cosmetic = CosmeticBridge(
         page = {
             val page = pageState
-            BridgePage(page.host, page.scheme, page.privatePage, ::loadingHosts) { host -> blockingOn(host, page.exemptSite) }
+            BridgePage(page.host, page.scheme, page.privatePage, ::loadingHosts, noPage = page.docUrl == null) { host -> blockingOn(host, page.exemptSite) }
         },
         // Never called for a private page.
         onTruncated = { kind, size, cap -> if (prBuild) Log.i(FILTERS_TAG, "cosmetic dropped $kind: $size > $cap") },

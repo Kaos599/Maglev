@@ -285,6 +285,22 @@ class CosmeticBridgeTest {
         assertFalse(CosmeticBridge.isOn(blank, top = false, ownHost = "ads.example"))
     }
 
+    // A new tab holds no page until the page's start reaches the view, and the page's first frames can ask before that. "Off"
+    // would leave them without checks for good: nobody asks a second time after that answer.
+    @Test fun aFrameThatAsksBeforeTheViewHoldsAPageIsToAskAgain() {
+        fun tab(noPage: Boolean, mainSwitch: Boolean = true) =
+            BridgePage(null, "https", privatePage = false, noPage = noPage) { mainSwitch }
+        assertTrue(CosmeticBridge.tooEarly(tab(noPage = true), top = false, ownHost = "ads.example"))
+        assertTrue("a page reached in a way nobody reported", CosmeticBridge.tooEarly(tab(noPage = true), top = true, ownHost = null))
+        assertFalse("its own site is known", CosmeticBridge.tooEarly(tab(noPage = true), top = true, ownHost = "shop.example"))
+        assertFalse("about:blank is a page", CosmeticBridge.tooEarly(tab(noPage = false), top = false, ownHost = "ads.example"))
+        assertFalse("blocking is off everywhere", CosmeticBridge.tooEarly(tab(noPage = true, mainSwitch = false), top = false, ownHost = "ads.example"))
+        // A data: frame then too. A top page like that never gets anything, so it need not ask again.
+        assertTrue(CosmeticBridge.noAddress(tab(noPage = true), top = false).notYet)
+        assertFalse(CosmeticBridge.noAddress(tab(noPage = false), top = false).notYet)
+        assertFalse(CosmeticBridge.noAddress(tab(noPage = true), top = true).notYet)
+    }
+
     // A data: frame belongs to no site. It gets no rules, but its sockets are checked, and not when blocking is off.
     @Test fun aFrameWithNoAddressGetsOnlyItsChecks() {
         fun page(blocking: Boolean) = BridgePage("shop.example", "https", privatePage = false) { blocking }

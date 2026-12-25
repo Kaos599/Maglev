@@ -165,12 +165,13 @@ class CosmeticBridge(
         val asker = page()
         if (scheme != "http" && scheme != "https") return noAddress(asker, top)
         // WebView names the top frame for the isolated world. In the page's world any frame can say it is the one.
-        val on = isOn(asker, top, if (bucket == LookupBucket.WORLD) uri.host else asker.topHost(uri.host))
+        val own = if (bucket == LookupBucket.WORLD) uri.host else asker.topHost(uri.host)
+        val on = isOn(asker, top, own)
         val key = keyOf(uri)
         val serial = FilterStore.engineSerial
         val cache = caches.of(asker.privatePage)
         // Only a lookup is charged, to the host the address names.
-        val reply = if (on) cache.get(serial, key) ?: lookUp(address, uri.host.orEmpty(), bucket, asker, cache, serial, key) else EMPTY
+        val reply = if (on) cache.get(serial, key) ?: lookUp(address, uri.host.orEmpty(), bucket, asker, cache, serial, key) else if (tooEarly(asker, top, own)) null else EMPTY
         if (bucket == LookupBucket.URL) cache.given.note(serial, key, reply != null && reply != EMPTY)
         return UrlAnswer(
             reply ?: EMPTY,
@@ -367,7 +368,19 @@ class CosmeticBridge(
          * rules, but its sockets, beacons and frames are still asked about. A top page like that gets nothing.
          */
         internal fun noAddress(asker: BridgePage, top: Boolean): UrlAnswer =
-            UrlAnswer(if (isOn(asker, top, ownHost = null)) CHECKS_ONLY else EMPTY, stylesGiven = false, notYet = false)
+            UrlAnswer(
+                if (isOn(asker, top, ownHost = null)) CHECKS_ONLY else EMPTY,
+                stylesGiven = false,
+                notYet = !top && tooEarly(asker, top = false, ownHost = null),
+            )
+
+        /**
+         * Whether a frame asks while nobody can say if blocking is on for it: the view of a new tab holds no page until the
+         * page's start reaches it. "Off" would be for good, since nobody asks again after that. A socket wrapped too early does
+         * no harm, because each one is judged by the page as it is then.
+         */
+        internal fun tooEarly(asker: BridgePage, top: Boolean, ownHost: String?): Boolean =
+            asker.noPage && (if (top) ownHost else asker.host) == null && asker.blocking(null)
 
         /**
          * What the start script gets for [a]. A page can spend the allowance itself and then open an address of its own that
@@ -414,7 +427,8 @@ class CosmeticBridge(
 
 /**
  * The answer for one address. [stylesGiven]: the start script got it too, from the same engine. [notYet]: [json] is empty
- * only because nothing could be looked up at that moment. [scriptsRefused]: the page's policy let none of its scriptlets run.
+ * only because nothing could be looked up at that moment: no allowance left, no engine, or no page in the view.
+ * [scriptsRefused]: the page's policy let none of its scriptlets run.
  */
 internal class UrlAnswer(
     val json: String,
@@ -437,6 +451,8 @@ class BridgePage(
     val privatePage: Boolean,
     /** The hosts of the addresses a main-frame load is on its way to, or came from. Asked for only by [topHost]. */
     private val loading: () -> List<String> = { emptyList() },
+    /** The view holds no page yet, or none any more. A page that is `about:blank` itself has no [host] either, but is one. */
+    val noPage: Boolean = false,
     val blocking: (host: String?) -> Boolean,
 ) {
     /**

@@ -761,7 +761,7 @@ check('bridge methods are capped per host and ignore a caller-supplied page', ()
   assert(/fun hiddenIds\([^)]*\): String = answerIds\(classes, ids, exceptions, fromWorld = false\)/.test(bridge) && /"ids" -> \{[\s\S]{0,300}?fromWorld = true/.test(bridge), 'the isolated world\'s class and id questions are not counted with the page\'s');
   // Any frame can say it is the top one and name any site: believed, the answer would tell whether that site is in Allowed sites.
   // Whom to believe is BridgePage.topHost, run by CosmeticBridgeTest.
-  assert(/val on = isOn\(asker, top, if \(bucket == LookupBucket\.WORLD\) uri\.host else asker\.topHost\(uri\.host\)\)/.test(bridge), 'only the isolated world, where WebView names the top frame, is taken at its word');
+  assert(/val own = if \(bucket == LookupBucket\.WORLD\) uri\.host else asker\.topHost\(uri\.host\)\s*val on = isOn\(asker, top, own\)/.test(bridge), 'only the isolated world, where WebView names the top frame, is taken at its word');
   assert.strictEqual((bridge.match(/isOn\(/g) || []).length, 3, 'nothing else judges a frame: answerUrl and noAddress ask isOn, and noAddress names no host');
   assert(/if \(bucket == LookupBucket\.URL\) cache\.given\.note\(/.test(bridge), 'every answer to a start script is noted, an empty one too');
   const scripts = read(`${BROWSER}/filters/CosmeticScripts.kt`);
@@ -774,7 +774,7 @@ check('page state snapshot, profile-scoped SW, and private-mode diagnostic guard
   const moves = [...view.matchAll(/\bpageState = (?!PageState\(\)\n)([^\n]*)/g)].map((m) => m[1]);
   assert(moves.length >= 9 && moves.every((m) => /^(pageState|prevState)\.(shows|starts|exempted|privateChanged|newWebView|forgotten)\(/.test(m)), `the view builds no page state by hand: ${moves.join(' | ')}`);
   assert(!/pageState\.copy\(|private data class PageState/.test(view), 'the view changes no page state by hand');
-  assert(/page = \{\s*val page = pageState\s*BridgePage\(page\.host, page\.scheme, page\.privatePage, ::loadingHosts\) \{ host -> blockingOn\(host, page\.exemptSite\) \}\s*\}/.test(view), 'the bridge gets host, scheme, exemption and private state of one page');
+  assert(/page = \{\s*val page = pageState\s*BridgePage\(page\.host, page\.scheme, page\.privatePage, ::loadingHosts, noPage = page\.docUrl == null\) \{ host -> blockingOn\(host, page\.exemptSite\) \}\s*\}/.test(view), 'the bridge gets host, scheme, exemption and private state of one page');
   // The start script can run before the view has moved to its page. Without both addresses that page would be judged as the last one.
   assert(/private fun loadingHosts\(\): List<String> =\s*listOfNotNull\(mainRequestUrl, navigationUrl\)/.test(view) && /@Volatile private var navigationUrl/.test(view), 'and the address a load is on its way to, asked for by Maglev or by the page');
   const body = (name) => (new RegExp(`\\n( *)(?:private |override )*fun ${name}\\([\\s\\S]*?\\n\\1\\}\\n`).exec(view) || [''])[0];
@@ -1131,7 +1131,7 @@ check('both worlds send that address, and Maglev takes the rules from it alone',
   const bridge = stripKotlinComments(read(`${BROWSER}/filters/CosmeticBridge.kt`));
   const answer = /fun answerUrl\([\s\S]*?\n    \}\n/.exec(bridge)[0];
   assert(/if \(scheme != "http" && scheme != "https"\) return noAddress\(asker, top\)/.test(answer), 'a frame with no web address is not looked up');
-  assert(/val on = isOn\(asker, top, /.test(answer) && /val reply = if \(on\) cache\.get\([^\n]* else EMPTY/.test(answer), 'nothing is looked up while blocking is off');
+  assert(/val on = isOn\(asker, top, /.test(answer) && /val reply = if \(on\) cache\.get\([^\n]* else if \(tooEarly\(asker, top, own\)\) null else EMPTY\n/.test(answer), 'nothing is looked up while blocking is off, or while the view holds no page');
   assert(/lookUp\(address, uri\.host\.orEmpty\(\)/.test(answer) && /FilterStore\.cosmetic\(url\)/.test(bridge), 'the rules are those of the address that was sent');
   assert(!/asker\.host/.test(answer), 'the page the view shows says nothing about whose rules a frame gets');
   assert(/CHECKS_ONLY = """\{"css":\[\],"procedural":\[\],"exceptions":\[\],"generichide":true\}"""/.test(bridge), 'the safety-only reply has generichide true and no css or script');
