@@ -1574,14 +1574,22 @@ def on_the_card(run, volume, uuid):
     p.ready()
     p.add_link(run.server.url(f))
     run.sent(f, 5 * MB, 60)
+    pid = p.pid()
     p.sh('sm unmount ' + volume, timeout=90)
     p.step('card pulled')
     f.rate = 6 * MB
     time.sleep(20)  # long enough for the download to end, or stop, with no card
     p.shot('card gone')
+    if p.pid() != pid:
+        # Android ends every app that has a file open on a card that goes out. The person opens Maglev again.
+        run.note('Android closed Maglev with the card')
+        p.ready()
+        time.sleep(5)
+        p.shot('opened with the card gone')
     d = p.row(name=f.name)
     run.note('with the card out: %s' % brief(d))
     run.check(d and card_sha(f) != f.sha256(), 'the download stays in the list with the card out')
+    run.check(not d or d.get('errorCode') != 'ALL_FILES_ACCESS_OFF', 'a missing card is not called a missing access', brief(d))
     p.sh('sm mount ' + volume, timeout=90)
     p.step('card back')
     d = p.row(name=f.name)
