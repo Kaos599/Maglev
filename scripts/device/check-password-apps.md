@@ -28,14 +28,19 @@ The report folder holds the results, a screenshot of each check that did not pas
 why Android asked it or not, and why a process ended. That log has the number of characters of a password, never the password.
 
 A check fails when Maglev's process ended on the way, also when everything else in it went well, and says what Android
-remembers as the reason.
+remembers about that very process. The processes WebView makes for Maglev end with it, and are in the same list.
 
 What the script does about a slow, new emulator, so that a failure is about the app:
 
+- It answers "Wait" when Android says that another app hangs, such as the emulator's home screen, and prints that. When
+  Android says so about Maglev, the check fails.
 - It taps a suggestion only once Android hands taps to it. Android makes the window before it draws it, and a tap in between
   lands on the page. A person can't tap what isn't there yet.
 - It types letter by letter. `input text` sends a word as key presses at once, and some get lost.
 - It stops Google's settings from being fetched during the run (Android 12 and later). Android ends every open suggestion when they arrive.
+- Android 8 puts the cursor into the small sign-in box by itself, so there the suggestion can open before any tap. The script
+  then goes straight to the suggestion.
+- It keeps a WebView older than 116 away from the fonts of Google's services, see "Still open".
 - On Android 8 a dump of the screen leaves out the "save" question, so the script finds its window and taps where the Save
   button is. The save has to reach the test app either way.
 
@@ -65,6 +70,14 @@ own store until the run ends.
   its next load.
 
 ## Still open
+
+**Android can end Maglev on a phone with an old WebView.** Before version 116 WebView opens fonts from Google's services for
+every page process and [doesn't let go of them](https://chromium.googlesource.com/chromium/src/+/refs/tags/109.0.5414.123/content/public/android/java/src/org/chromium/content/browser/font/AndroidFontLookupImpl.java)
+([mended in 116](https://chromium.googlesource.com/chromium/src/+/refs/tags/116.0.5845.163/content/public/android/java/src/org/chromium/content/browser/font/AndroidFontLookupImpl.java)).
+When those services restart, for example after an update, Android ends every app that holds something of theirs: reason 12,
+"depends on provider com.google.android.gms/.fonts.provider.FontsProvider". It was seen once on the Android 13 emulator with
+WebView 109. No app can catch that, and an update of WebView ends it. The script switches those fonts off on such a WebView,
+so these checks don't show it.
 
 **A page with a frame from another address.** In Android's WebView a frame from another site, such as an advert, can be
 offered the password of the page around it ([Chromium report](https://issues.chromium.org/issues/447660351), closed without a

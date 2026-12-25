@@ -125,6 +125,19 @@ let webView = 0;
 
 /** What uiautomator said instead of a screen, for the message of a check that failed. */
 let unread = '';
+/**
+ * Android's question about an app that hangs lies over every app. A new emulator's home screen can hang before this script
+ * switches such questions off. It gets "Wait". One about Maglev is a failure and stays.
+ */
+async function answerHang(now) {
+  const waitButton = now.find((n) => n.id === 'android:id/aerr_wait');
+  if (!waitButton) return false;
+  const about = now.filter((n) => n.app === waitButton.app).map((n) => n.text).filter(Boolean).join(' | ');
+  must(!/maglev/i.test(about), `Android says that Maglev hangs (${about})`);
+  console.log(`Answered Wait: ${about}`);
+  await press(waitButton);
+  return true;
+}
 /** What is on screen, or null when it could not be read: that is not the same as an empty screen. */
 async function screen() {
   const file = '/data/local/tmp/password-apps.xml';
@@ -134,11 +147,14 @@ async function screen() {
     return null;
   }
   unread = '';
-  return [...raw.matchAll(/<node ([^>]*)>/g)].map(([, node]) => {
+  const now = [...raw.matchAll(/<node ([^>]*)>/g)].map(([, node]) => {
     const get = (name) => (new RegExp(`(?:^| )${name}="([^"]*)"`).exec(node)?.[1] ?? '').replace(/&amp;/g, '&');
     const [left, top, right, bottom] = (get('bounds').match(/-?\d+/g) ?? [0, 0, 0, 0]).map(Number);
     return { text: get('text'), label: get('content-desc'), id: get('resource-id'), kind: get('class'), app: get('package'), on: get('checked') === 'true', cursor: get('focused') === 'true', left, top, right, bottom };
   });
+  if (!(await answerHang(now))) return now;
+  unread = 'a question about another app that hangs lay over it';
+  return null;
 }
 const says = (words) => (n) => words.test(n.text) || words.test(n.label);
 const typedIn = (n) => /EditText/.test(n.kind);
@@ -262,11 +278,16 @@ async function trustInStore(tls) {
 
 let pid = '';
 const processOf = () => shell(`pidof ${APP}; true`);
-/** Fails when Maglev is no longer the process the check began with. Android 11 and later remember why it ended. */
+/** Why this process of Maglev ended, as Android 11 and later remember it. WebView's helper processes are in the same list. */
+async function exitReason(id) {
+  const record = await until(5, async () => (await shell(`dumpsys activity exit-info ${APP}`)).split('ApplicationExitInfo #').find((r) => r.includes(` pid=${id} `)));
+  return record && [/ (reason=.*?) status=/, / description=(.*?) state=/].map((part) => part.exec(record)?.[1]).filter(Boolean).join(': ');
+}
+/** Fails when Maglev is no longer the process the check began with. */
 async function stillRunning() {
   if (!pid || (await processOf()) === pid) return;
-  const why = api >= 30 ? /reason=[^\n]*/.exec(await shell(`dumpsys activity exit-info ${APP}`))?.[0].trim() : null;
-  throw new Error(`Maglev closed by itself (${why ?? 'the reason is in log.txt, if Android gave one'})`);
+  const why = api >= 30 ? await exitReason(pid) : null;
+  throw new Error(`Maglev closed by itself (${why || 'the reason is in log.txt, if Android gave one'})`);
 }
 
 /** adb drops the line while it starts again as root, and refuses that while the emulator is still coming up. */
@@ -433,13 +454,18 @@ async function phoneInCharge() {
   });
   await check('phone', "the phone's app fills in the small sign-in box", async () => {
     const visit = await open('/box');
-    const box = await wait('the small box', nameOfSmallBox, 40);
-    must(!(await readScreen()).some(says(/^Save sign-in$/)), 'Maglev offers to save too');
-    await press(box);
-    const line = await asked(false).catch((e) => { throw new Error(`${e.message}${box.cursor ? '; the name box had the cursor before the tap' : ''}`); });
+    // Android 8 puts the cursor into the first box of a new window, so the suggestion can open with the small box. The
+    // screen can't be read under it, and there is nothing to tap first.
+    const early = () => api < 28 && aboutPasswords('fill').length > 0;
+    let box = null;
+    await until(40, async () => early() || (box = (await screen())?.find(nameOfSmallBox)));
+    must(box || early(), `the small box did not show${unread ? ` (uiautomator: ${unread})` : ''}`);
+    if (box) await press(box);
+    const line = await asked(false).catch((e) => { throw new Error(`${e.message}${box?.cursor ? '; the name box had the cursor before the tap' : ''}`); });
     must(line.includes('localhost'), `it was not told the address: ${line}`);
     await press(await suggestion());
     await wait('the name in the small box', (n) => nameOfSmallBox(n) && n.text === FILLED[NAME], 15);
+    must(!(await readScreen()).some(says(/^Save sign-in$/)), 'Maglev offers to save too');
     await press(await wait('the Sign in button', says(/^Sign in$/)));
     must(await until(20, () => visit.letIn), 'the site was not sent the right name and password');
     await wait('the page behind the box', says(/^Box signed in$/));
@@ -493,7 +519,12 @@ async function main() {
     // WebView on an emulator reads extra switches from this file, and this one accepts a certificate by its key.
     // https://chromium.googlesource.com/chromium/src/+/main/android_webview/docs/commandline-flags.md
     const spki = crypto.createHash('sha256').update(new crypto.X509Certificate(tls.cert).publicKey.export({ type: 'spki', format: 'der' })).digest('base64');
-    await shell(`echo '_ --ignore-certificate-errors-spki-list=${spki}' > ${flags} && chmod 644 ${flags}`);
+    const version = /Current WebView package[^\n]*\(\S+, ([\d.]+)\)/.exec(await shell('dumpsys webviewupdate'))?.[1];
+    webView = Number(version?.split('.')[0] ?? 0);
+    // Before 116 WebView keeps hold of the fonts of Google's services, and Android then ends Maglev whenever those restart,
+    // as they do on a new emulator: https://chromium.googlesource.com/chromium/src/+/refs/tags/109.0.5414.123/content/public/android/java/src/org/chromium/content/browser/font/AndroidFontLookupImpl.java
+    const noFonts = webView < 116 ? ' --disable-features=AndroidDownloadableFontsMatching' : '';
+    await shell(`echo '_ --ignore-certificate-errors-spki-list=${spki}${noFonts}' > ${flags} && chmod 644 ${flags}`);
     if (api < 28) {
       undo.push(`umount ${STORE}`);
       await trustInStore(tls);
@@ -509,8 +540,6 @@ async function main() {
     // Android then logs why it asks a password app or not. It writes how long a value is, never the value.
     await shell('cmd autofill set log_level verbose; true');
     followLog();
-    const version = /Current WebView package[^\n]*\(\S+, ([\d.]+)\)/.exec(await shell('dumpsys webviewupdate'))?.[1];
-    webView = Number(version?.split('.')[0] ?? 0);
     console.log(`Android ${await shell('getprop ro.build.version.release')}, WebView ${version ?? 'unknown'}`);
     await phoneInCharge();
     await maglevInCharge();

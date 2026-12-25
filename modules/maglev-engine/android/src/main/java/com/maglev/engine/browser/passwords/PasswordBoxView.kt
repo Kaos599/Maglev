@@ -6,6 +6,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.view.View
+import android.view.ViewGroup
 import android.view.ViewStructure
 import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
@@ -67,6 +68,26 @@ class PasswordBoxView(context: Context, appContext: AppContext) : ExpoView(conte
     override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
         super.onWindowFocusChanged(hasWindowFocus)
         onWindowFocus(mapOf("focused" to hasWindowFocus))
+        if (hasWindowFocus && site != null && onAndroid8) nameScreen()
+    }
+
+    /**
+     * Android 8 tells the phone's password app only about windows that say which screen (activity) they belong to
+     * (WindowManagerGlobal.getRootViews), and finds the boxes to fill in the same way. It notes that in a copy of a
+     * dialog's settings (Dialog.show). React Native changes the settings right after it opened the dialog, and the
+     * originals, which say nothing, take the copy's place: the app heard of a sign-in with no boxes. Android 9 makes no
+     * copy. This runs before the boxes hear of the focus, which is when Android asks the app
+     * (https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-8.0.0_r36/core/java/android/app/Dialog.java).
+     */
+    private fun nameScreen() {
+        val params = rootView.layoutParams as? WindowManager.LayoutParams ?: return
+        if (params.token == null) params.token = appContext.currentActivity?.window?.attributes?.token
+    }
+
+    /** Android 8 describes nothing of a view that wasn't laid out in its window, see [requestChildFocus]. */
+    private fun layOutInPlace(view: View) {
+        if (!view.isLaidOut) view.layout(view.left, view.top, view.right, view.bottom)
+        if (view is ViewGroup) for (i in 0 until view.childCount) layOutInPlace(view.getChildAt(i))
     }
 
     /**
@@ -136,6 +157,7 @@ class PasswordBoxView(context: Context, appContext: AppContext) : ExpoView(conte
 
     override fun dispatchProvideAutofillStructure(structure: ViewStructure, flags: Int) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        if (site != null && onAndroid8) layOutInPlace(this)
         if (site != null) {
             super.dispatchProvideAutofillStructure(structure, flags)
         } else {
@@ -157,5 +179,8 @@ class PasswordBoxView(context: Context, appContext: AppContext) : ExpoView(conte
         val later = Handler(Looper.getMainLooper())
 
         const val DOTS_DRAWN_MS = 100L
+
+        /** 8.0 and 8.1. */
+        val onAndroid8 = Build.VERSION.SDK_INT in Build.VERSION_CODES.O..Build.VERSION_CODES.O_MR1
     }
 }
