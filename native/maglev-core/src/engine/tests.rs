@@ -3454,7 +3454,13 @@ fn the_tick_loop_runs_both_passes_through_off_workers() {
     let body = &src[start..start + src[start..].find("\n    }\n").expect("its end")];
     let flat: String = body.split_whitespace().collect::<Vec<_>>().join(" ");
     assert!(flat.contains("off_workers(&handle, move || async move { e.tick().await })"), "the governance pass: {flat}");
-    assert!(flat.contains("off_workers(&handle, move || async move { e.scan_file_health().await; })"), "the file health scan: {flat}");
+    // The notes of torrents that were moving on are looked at first, on the same thread.
+    assert!(
+        flat.contains("off_workers(&handle, move || async move { e.settle_move_ons(); e.scan_file_health().await; })"),
+        "the file health scan: {flat}"
+    );
+    // Two passes, and nothing of the engine is called outside them.
+    assert_eq!((flat.matches("off_workers(").count(), flat.matches(" e.").count()), (2, 3), "a pass on the workers: {flat}");
     assert!(!flat.contains("tokio::spawn"), "a pass spawned on the workers: {flat}");
 }
 
