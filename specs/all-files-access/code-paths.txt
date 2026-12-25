@@ -9,3 +9,8 @@ native/maglev-core/src/http_dl/driver/govern.rs
 native/maglev-core/src/engine/health.rs
 native/maglev-core/src/engine/move_on.rs
 modules/maglev-engine/android/src/main/java/com/maglev/engine/EngineHost.kt
+native/maglev-core/src/http_dl/driver/dispatch.rs
+native/maglev-core/src/http_dl/driver/duplicates.rs
+native/maglev-core/src/http_dl/driver/publication.rs
+native/maglev-core/src/engine/add.rs
+native/maglev-core/src/engine/gate.rs

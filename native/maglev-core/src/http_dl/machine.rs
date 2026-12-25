@@ -187,6 +187,9 @@ pub enum Event {
     /// Extra: Android refuses new files in the folder until the person allows access to all files. The bytes stay, and
     /// the download goes on by itself once the folder opens again.
     AccessOff,
+    /// Extra: the SD card or USB drive of the folder is out, whatever error said so. The bytes stay, and the download goes
+    /// on by itself once the card is back.
+    CardOut,
     /// Extra: EFBIG, the file system cannot hold a file this big.
     FileTooLarge,
     /// Extra: the transfer was too slow or silent for too long. `attempts` is the number of stall retries made.
@@ -363,8 +366,10 @@ pub fn step(state: State, event: Event) -> (State, Vec<Effect>) {
         (S::Downloading, E::Enospc) => (S::Paused(PauseReason::Storage), vec![Effect::FlushSidecar]),
         (S::Downloading, E::Eacces) => (S::Error(DlError::Permission), vec![]),
         (S::Downloading, E::StorageGone) => (S::Error(DlError::StorageUnavailable), vec![Effect::KeepPart]),
-        (S::Downloading, E::AccessOff) => (S::Paused(PauseReason::Storage), vec![Effect::FlushSidecar]),
-        (S::Resolving | S::Verifying, E::AccessOff) => (S::Paused(PauseReason::Storage), vec![Effect::KeepPart]),
+        (S::Downloading, E::AccessOff | E::CardOut) => (S::Paused(PauseReason::Storage), vec![Effect::FlushSidecar]),
+        (S::Resolving | S::Verifying, E::AccessOff | E::CardOut) => (S::Paused(PauseReason::Storage), vec![Effect::KeepPart]),
+        // A write can fail in the moment before the card's folder is gone too, and that looks like any other failure.
+        (S::Error(DlError::StorageUnavailable | DlError::Permission), E::CardOut) => (S::Paused(PauseReason::Storage), vec![]),
         (S::Downloading, E::FileTooLarge) => (S::Error(DlError::FileTooLarge), vec![]),
         (S::Downloading, E::LocalRedirect) => (S::Error(DlError::LocalRedirect), vec![]),
         (S::Downloading, E::LanAddress) => (S::Error(DlError::LanAddress), vec![]),
@@ -869,6 +874,10 @@ mod tests {
         let waits = S::Paused(PauseReason::Storage);
         assert_eq!(step(S::Downloading, E::AccessOff), (waits, vec![F::FlushSidecar]));
         assert_eq!(step(S::Verifying, E::AccessOff), (waits, vec![F::KeepPart]));
+        assert_eq!(step(S::Downloading, E::CardOut), (waits, vec![F::FlushSidecar]));
+        assert_eq!(step(S::Resolving, E::CardOut), (waits, vec![F::KeepPart]));
+        assert_eq!(step(S::Error(DlError::Permission), E::CardOut), (waits, vec![]));
+        assert_eq!(step(S::Paused(PauseReason::User), E::CardOut), (S::Paused(PauseReason::User), vec![]));
         assert_eq!(step(waits, E::GovClear(PauseReason::Storage)), (S::Queued, vec![]));
         assert_eq!(DlError::FileTooLarge.as_str(), "FILE_TOO_LARGE");
     }

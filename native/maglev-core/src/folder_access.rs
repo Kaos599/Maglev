@@ -139,6 +139,37 @@ pub(crate) mod tests {
         }
     }
 
+    static CARDS: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+
+    pub(crate) fn card_root(folder: &Path) -> Option<PathBuf> {
+        CARDS.lock().iter().find(|root| folder.starts_with(root)).cloned()
+    }
+
+    /// A folder that stands for a card: pulled out, its own folder is gone with everything in it.
+    pub(crate) struct Card(PathBuf);
+
+    impl Card {
+        pub(crate) fn new(dir: &Path) -> Self {
+            std::fs::create_dir_all(dir).unwrap();
+            CARDS.lock().push(dir.to_path_buf());
+            Card(dir.to_path_buf())
+        }
+
+        pub(crate) fn pull(&self) {
+            std::fs::rename(&self.0, self.0.with_extension("out")).unwrap();
+        }
+
+        pub(crate) fn put_back(&self) {
+            std::fs::rename(self.0.with_extension("out"), &self.0).unwrap();
+        }
+    }
+
+    impl Drop for Card {
+        fn drop(&mut self) {
+            CARDS.lock().retain(|root| *root != self.0);
+        }
+    }
+
     #[test]
     fn a_card_that_is_out_does_not_wait_for_the_access() {
         assert!(needs_access(Path::new("/storage/0A1B-2C3D/Films")));

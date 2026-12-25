@@ -3347,6 +3347,50 @@ fn a_link_stays_in_the_list_while_android_refuses_to_delete_its_file() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+// Pulling the card out makes a write fail in one of several ways, by the moment. The download waits for the card, says so,
+// and goes on by itself when the card is back.
+#[test]
+fn a_link_waits_for_its_card() {
+    let (rt, dir) = (rt(), tmp("card-out"));
+    let card = crate::folder_access::tests::Card::new(&dir.join("card"));
+    let folder = dir.join("card/Films");
+    std::fs::create_dir_all(&folder).unwrap();
+    let d = manager(&rt, &dir, &["wifi_only"]);
+    let failures = [
+        ("dl_refused", State::Downloading, Event::Eacces),
+        ("dl_gone", State::Downloading, Event::StorageGone),
+        ("dl_cut", State::Downloading, Event::Transient { attempts: MAX_ATTEMPTS }),
+        ("dl_join", State::Verifying, Event::MuxFailed),
+    ];
+    for (id, state, _) in failures {
+        put(&d, id, state, |r| r.folder = folder.to_string_lossy().into_owned());
+    }
+    // Failed while the card's folder was still there.
+    put(&d, "dl_early", State::Downloading, |r| r.folder = folder.to_string_lossy().into_owned());
+    d.dispatch("dl_early", Event::StorageGone);
+    assert_eq!(d.state_of("dl_early"), Some(State::Error(DlError::StorageUnavailable)));
+    card.pull();
+    for (id, _, ev) in failures {
+        d.dispatch(id, ev);
+    }
+    // The drive that is left has room, which says nothing about the card.
+    d.govern();
+    d.govern();
+    for id in ["dl_refused", "dl_gone", "dl_cut", "dl_join", "dl_early"] {
+        assert_eq!(d.state_of(id), Some(State::Paused(PauseReason::Storage)), "{id}");
+        assert_eq!(tag_of(&d, id).as_deref(), Some("storage_unavailable"), "{id}");
+        assert!(d.inner.lock().records[id].error.is_none(), "{id}: a missing card is no missing access and no failure");
+    }
+    card.put_back();
+    // Wi-Fi only holds what is let go here, so nothing downloads.
+    d.govern();
+    for id in ["dl_refused", "dl_gone", "dl_cut", "dl_join", "dl_early"] {
+        assert_eq!(d.state_of(id), Some(State::Paused(PauseReason::Network)), "{id}");
+    }
+    drop(card);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 // Android can take the access to a folder away while a download writes there: files that are there can still be read and
 // written, a new one is refused. The download waits for the access and goes on by itself, it never fails.
 #[test]

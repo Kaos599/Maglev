@@ -125,6 +125,10 @@ impl Downloads {
                         pass.step(&f.id, None, |_| Some(Event::Transient { attempts: MAX_ATTEMPTS }));
                     }
                 }
+                // It failed while the card was going. It waits for the card like the others.
+                State::Error(DlError::StorageUnavailable | DlError::Permission) if card_is_out(Path::new(&f.folder)) => {
+                    pass.step(&f.id, None, |_| Some(Event::CardOut));
+                }
                 State::Paused(r) if r != PauseReason::User && r != PauseReason::Storage => {
                     let mine = effective_blocked(f.allowed, &blocked);
                     let still = f.tag.as_ref().map(|t| mine.contains(t)).unwrap_or(false);
@@ -208,8 +212,10 @@ impl Downloads {
                 let target = self.download_target(f.delivery_tree.as_deref());
                 let others = self.bound_debt(folder, writers.iter(), target.as_ref());
                 let closed = f.no_access && crate::folder_access::must_wait_lately(folder);
+                // Without the card the figures are those of the drive that its folder's name is on.
                 if self.state_of(&f.id) == Some(State::Paused(PauseReason::Storage))
                     && !closed
+                    && !card_is_out(folder)
                     && !self.resume_bound(folder, f.size, f.held, others, false, target.as_ref()).held
                 {
                     pass.step(&f.id, None, |_| Some(Event::GovClear(PauseReason::Storage)));

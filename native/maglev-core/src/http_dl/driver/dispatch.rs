@@ -554,15 +554,17 @@ impl Downloads {
         let ev = prepare(rec, live)?;
         // The access can go at any moment: a refused open, rename or write then holds the download and doesn't fail it.
         // The list is locked here, so a folder tried a moment ago is not tried again.
-        let ev = if matches!(ev, Event::Eacces | Event::StorageGone | Event::MuxFailed) && crate::folder_access::must_wait_lately(Path::new(&rec.folder)) {
-            Event::AccessOff
-        } else {
-            ev
+        let folder = Path::new(&rec.folder);
+        let ev = match ev {
+            // With the card out the same write fails as refused, as missing or with an error of its own, by the moment.
+            Event::Eacces | Event::StorageGone | Event::MuxFailed | Event::Transient { .. } if card_is_out(folder) => Event::CardOut,
+            Event::Eacces | Event::StorageGone | Event::MuxFailed if crate::folder_access::must_wait_lately(folder) => Event::AccessOff,
+            ev => ev,
         };
         live.sidecar_changed();
         let before = rec.state;
         let (next, effects) = step(before, ev);
-        if waits_for_access(rec) && next != before {
+        if (waits_for_access(rec) || ev == Event::CardOut) && next != before {
             rec.error = None;
         }
         rec.state = next;

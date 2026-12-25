@@ -46,6 +46,25 @@ stateDiagram-v2
 | `StayOn.cfg` | Stayed on the saved file after the person changed it. | `TheirFile` breaks: the torrent downloads its own bytes over their change. |
 | `AllFiles.cfg` | The design. | All rules hold. |
 
+`Wait.tla` is one download whose folder can close, because the access is off or the card is out. It covers what `AllFiles.tla` leaves out: an add while the folder is closed, a card that goes while Maglev lives on, and a file that another app puts at the name meanwhile.
+
+| Config | What the design did | Result |
+|---|---|---|
+| `WaitRefuse.cfg` | Refused a new download while the folder was closed. | `NoLostRow` breaks: the download is nowhere. |
+| `WaitFail.cfg` | Took the refused write as a failure. | `NoError` breaks: a card pulled out ends the download. |
+| `WaitBlind.cfg` | Went on without a look at the folder. | `AsksFirst` breaks: it writes into a file that turned up. |
+| `WaitStay.cfg` | Left held downloads to the person. | `Returns` breaks. |
+| `Wait.cfg` | The design. | All rules hold. |
+
+| Action | Code |
+|---|---|
+| `Add`, for a link | `reserve_sorted_dir` in `http_dl/driver/duplicates.rs`, which adds it without a test write while the card is out. |
+| `Write`, for a link | `step_unsaved` in `http_dl/driver/dispatch.rs`: `Event::CardOut` and `Event::AccessOff` pause the link for storage. |
+| `Release`, for a link | `govern.rs`, which lets nothing go while the card is out. The part file is judged by `whose` in `publication.rs` before it is opened. |
+| `Add`, for a torrent | `install_resolved` in `engine/add.rs`, which saves it as a pending add (`hold_for_folder`) and opens no file. |
+| `Release`, for a torrent | `set_health` in `engine/health.rs`. A pending add runs the whole add with its look at the folder. A torrent that had its files asks through `run_gates` in `engine/gate.rs` when some of them changed. |
+| `Start`, for a torrent | The hold in `MaglevEngine::new` (`engine.rs`). |
+
 | Action | Code |
 |---|---|
 | `Grant`, `Revoke` | Android's page. `AllFilesAccess.kt` reads the answer. Android ends the app when the access is taken away. |
