@@ -690,6 +690,16 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
     check('Download before the server answered: the job asks it once when the read found no video',
       /askFile = reading && host\.asking\(\)/.test(card) && /if \(askFile\) j\.put\("askFile", true\)/.test(jobs) &&
       /private fun addKnownFile\(c: Context, id: String\): Boolean \{\s*askForFile\(c, id\)/.test(jobs) && /QuickShareAdd\.askServer\(url, ASK_MS, mayBePage = false\) as\? QuickShareAdd\.Answer\.File/.test(jobs));
+    const named = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/share/QuickShareAdd.kt').match(/internal fun addNamed\([\s\S]*?return opts\n/)?.[0] ?? '';
+    check('a job keeps from the tap on whether private browsing was open, and its file never gets the normal session then',
+      /val noSession = \(file != null \|\| askFile\) && LinkSignIn\.heldBack\(app\)\s*host\.render\(\)\s*worker\.execute/.test(card) && /askFile = askFile, noSession = noSession,/.test(card) &&
+      /rememberFile\(j, file, askFile, noSession\)/.test(jobs) && /noSession = noSessionOf\(j\) \{ LinkSignIn\.heldBack\(c\) \}/.test(jobs) && !/remove\("noSession"\)/.test(jobs) &&
+      /if \(noSession\) emptyMap<String, Any\?>\(\) else signIn\(\)/.test(named) && /if \(noSession\) opts\["privateTab"\] = true/.test(named) && !/heldBack|heldMark|signInOptions/.test(named));
+    check('a batch keeps the same from its start on, also for a file added after its page was read',
+      /LinkSignIn\.headersFor\(c, url, q\.optBoolean\("noSession", false\)\)/.test(batch) && /instead = \{ addProbed\(c, q, e, probe, signIn, iterSnap\) \}/.test(batch) &&
+      /private fun addProbed\([\s\S]*?batchExtra\(q, qid, eid\)\)\s*opts\.putAll\(signIn\)/.test(batch));
+    check('More options says that the file it hands on came from private browsing',
+      /val filePrivate = file && LinkSignIn\.heldBack\(app\)/.test(card) && /\(if \(file\) "&file=1" else ""\) \+ \(if \(filePrivate\) "&filePrivate=1" else ""\)/.test(card));
     check('an engine that gives no answer is no answer of the server', (act.match(/QuickShareAdd\.noAnswer\(may\)/g) ?? []).length === 1 && !/else \{\s*QuickShareAdd\.Answer\.Failed\s*\}/.test(act));
   }
   check('the host list is generated from constants/videoHosts.json', read('constants/videoHosts.generated.ts') === require('./gen-video-hosts.js').render());

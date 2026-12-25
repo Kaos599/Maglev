@@ -1,11 +1,21 @@
 package com.maglev.engine.share
 
+import com.maglev.engine.videosites.VideoJobs
+import com.maglev.engine.videosites.WorkStore
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 
 class QuietReaderTest {
+    @get:Rule val disk = TemporaryFolder()
+
     private val probes = mapOf(
         "NOT_A_FILE" to QuickShareAdd.Answer.Page,
         "LINK_REFUSED" to QuickShareAdd.Answer.Forbidden,
@@ -91,6 +101,38 @@ class QuietReaderTest {
         for (no in listOf(QuickShareAdd.Answer.Failed, QuickShareAdd.Answer.Busy, QuickShareAdd.Answer.Expired)) {
             assertEquals(listOf(server, server, server), shown(no))
         }
+    }
+
+    /** What was true at the tap, read back from disk as after a restart, when private browsing has changed since. */
+    @Test fun aJobKeepsWhetherItsFileMayUseTheNormalSession() {
+        val info = QuickShareAdd.Info("episode", 10L, null, null)
+        val dir = disk.newFolder()
+        for ((id, file, ask) in listOf(Triple("job-known", info, false), Triple("job-asks", null, true))) {
+            for (held in listOf(true, false)) {
+                val job = JSONObject().put("id", id).put("kind", "job").put("state", "reading")
+                VideoJobs.rememberFile(job, file, askFile = ask, noSession = held)
+                WorkStore().save(dir, job)
+                val restored = checkNotNull(WorkStore().load(dir, id))
+                assertEquals(id, held, VideoJobs.noSessionOf(restored) { !held })
+            }
+        }
+        // Saved by a version that didn't keep it: what is true now decides.
+        for (now in listOf(true, false)) assertEquals(now, VideoJobs.noSessionOf(JSONObject().put("askFile", true)) { now })
+        val plain = JSONObject()
+        VideoJobs.rememberFile(plain, null, askFile = false, noSession = true)
+        assertEquals("a job with no file to add keeps nothing about it", 0, plain.length())
+    }
+
+    @Test fun aFileOfAPrivateJobNeverAsksForTheNormalSession() {
+        val held = QuickShareAdd.namedOptions("episode.mp4", paused = true, noSession = true) { fail("the normal session was asked"); emptyMap() }
+        assertEquals(true, held["privateTab"])
+        assertFalse("headers" in held)
+        assertEquals(listOf("episode.mp4", true, true), listOf(held["name"], held["paused"], held["queued"]))
+        val cookie = mapOf("Cookie" to "a=1")
+        val normal = QuickShareAdd.namedOptions("", paused = false, noSession = false) { cookie }
+        assertEquals(cookie, normal["headers"])
+        for (key in listOf("privateTab", "name", "paused", "queued")) assertNull(key, normal[key])
+        assertFalse("headers" in QuickShareAdd.namedOptions("", paused = false, noSession = false) { emptyMap() })
     }
 
     @Test fun unknownAndNoVideoRepliesKeepThePageFallback() {

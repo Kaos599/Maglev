@@ -9,6 +9,7 @@ import com.maglev.engine.NativeCore
 import com.maglev.engine.news.News
 import com.maglev.engine.service.BackgroundStart
 import com.maglev.engine.service.MaglevTorrentService
+import com.maglev.engine.share.LinkSignIn
 import com.maglev.engine.share.QuickShareAdd
 import com.maglev.engine.share.QuickSharePrefs
 import com.maglev.engine.share.QuickVideoFlow
@@ -63,12 +64,13 @@ object VideoJobs {
      * is Download anyway on a card that showed "Not enough space": the job skips its own space check, and keeps that
      * across a retry or a restart because it is saved with the job. [file] is a file the server named while the card still
      * read the page: it is saved with the job too, and added when the read finds no video or sound. [askFile]: the server
-     * hadn't answered the card by the tap, so the job asks it before it ends without a video.
+     * hadn't answered the card by the tap, so the job asks it before it ends without a video. [noSession]: private browsing
+     * held the browser's sign-in back at the tap ([com.maglev.engine.share.LinkSignIn.heldBack]), so that file never gets it.
      */
     fun create(
         c: Context, url: String, title: String?, quality: String, cardHolder: String?, answer: String?, readAt: Long?,
         signIn: String? = null, anyway: Boolean = false, queued: Boolean = false, videoOnly: Boolean = false, audioOnly: Boolean = false,
-        file: QuickShareAdd.Info? = null, askFile: Boolean = false,
+        file: QuickShareAdd.Info? = null, askFile: Boolean = false, noSession: Boolean = false,
     ): String? {
         val id = VideoWork.newId("job")
         val now = System.currentTimeMillis()
@@ -95,8 +97,7 @@ object VideoJobs {
         // Quality alone cannot distinguish Video from a share submitted before the post was read.
         if (videoOnly) j.put("videoOnly", true)
         if (audioOnly) j.put("audioOnly", true)
-        if (file != null) j.put("file", JSONObject().put("name", file.name ?: ""))
-        if (askFile) j.put("askFile", true)
+        rememberFile(j, file, askFile, noSession)
         capturePostVideo(j, answer)
         if (state == "adding") j.put("answer", answer).put("readAt", readAt)
         // A stale answer is read again past the 10-minute read cache.
@@ -113,6 +114,20 @@ object VideoJobs {
         kick(c, id)
         return id
     }
+
+    /**
+     * Saves with job [j] the file it may end on, and whether private browsing was open at the tap: the private tab may be
+     * closed, or Maglev started again, before the read ends. A job with no such file keeps nothing about it.
+     */
+    internal fun rememberFile(j: JSONObject, file: QuickShareAdd.Info?, askFile: Boolean, noSession: Boolean) {
+        if (file == null && !askFile) return
+        if (file != null) j.put("file", JSONObject().put("name", file.name ?: ""))
+        if (askFile) j.put("askFile", true)
+        j.put("noSession", noSession)
+    }
+
+    /** What [rememberFile] saved. A job from a version that didn't save it goes by what is true [now]. */
+    internal fun noSessionOf(j: JSONObject, now: () -> Boolean): Boolean = if (j.has("noSession")) j.optBoolean("noSession") else now()
 
     /** What [createDirect] did with a share. */
     sealed class Direct {
@@ -633,7 +648,9 @@ object VideoJobs {
         // Stop Maglev holds the job as it is, also when it may still have to ask.
         if (EngineHost.videoAddHeld(c, id)) return true
         if (file == null) return false
-        val res = QuickShareAdd.addNamed(c, j.getString("url"), file.optString("name"), paused = j.optBoolean("queued"))
+        val res = QuickShareAdd.addNamed(
+            c, j.getString("url"), file.optString("name"), paused = j.optBoolean("queued"), noSession = noSessionOf(j) { LinkSignIn.heldBack(c) },
+        )
         val code = res["code"] as? String
         if (res["ok"] == true || code == DUPLICATE) {
             // Posted before the delete, under the lock Cancel deletes under, so a cancelled job gets no notice.

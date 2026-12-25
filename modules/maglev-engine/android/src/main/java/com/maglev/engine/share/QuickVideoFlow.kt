@@ -433,10 +433,12 @@ class QuickVideoFlow(
         val audioOnly = pickedKind == Kind.AUDIO
         val file = if (reading) host.knownFile() else null
         val askFile = reading && host.asking()
+        // At the tap: the private tab may be gone by the time the job adds the file.
+        val noSession = (file != null || askFile) && LinkSignIn.heldBack(app)
         host.render()
         worker.execute {
             val id = VideoJobs.create(
-                app, link, title, q, cardHolder, answer, at, anyway = anyway, queued = queued, videoOnly = videoOnly, audioOnly = audioOnly, file = file, askFile = askFile,
+                app, link, title, q, cardHolder, answer, at, anyway = anyway, queued = queued, videoOnly = videoOnly, audioOnly = audioOnly, file = file, askFile = askFile, noSession = noSession,
             )
             ui.post {
                 if (id != null) {
@@ -495,11 +497,13 @@ class QuickVideoFlow(
      * the screen takes over (`maglev://download-options?url=&holder=`), so the read is never read twice and never
      * left running. If the screen never takes it, the 3-minute limit lets the read go. A finished read waits in the
      * read cache with its time, which the screen checks for age. A file the server named meanwhile goes along as `file=1`:
-     * the screen ends on it when the read finds no video.
+     * the screen ends on it when the read finds no video, as a private link (`filePrivate=1`) when private browsing held the
+     * browser's sign-in back at this tap.
      */
     fun moreOptions() {
         if (leaving || phase !in ACTION_PHASES) return
         val file = (phase == Phase.READING || phase == Phase.SLOW) && host.knownFile() != null
+        val filePrivate = file && LinkSignIn.heldBack(app)
         leaving = true
         clocks(false)
         var held: String? = null
@@ -513,7 +517,7 @@ class QuickVideoFlow(
         }
         holder = null
         readId = 0
-        host.launch("maglev://download-options?url=" + Uri.encode(url) + (held?.let { "&holder=" + Uri.encode(it) + "&since=" + readStartedAt } ?: "") + (if (file) "&file=1" else ""), url)
+        host.launch("maglev://download-options?url=" + Uri.encode(url) + (held?.let { "&holder=" + Uri.encode(it) + "&since=" + readStartedAt } ?: "") + (if (file) "&file=1" else "") + (if (filePrivate) "&filePrivate=1" else ""), url)
     }
 
     /** `YouChooseVideos`: a playlist always opens the picker. */

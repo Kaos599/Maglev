@@ -340,15 +340,22 @@ object QuickShareAdd {
 
     /**
      * Adds a file the server named to the card, for a Download tapped while the card still looked for a video on the page
-     * ([com.maglev.engine.videosites.VideoJobs]). It carries the browser's sign-in for the link, as any tap on Download does.
+     * ([com.maglev.engine.videosites.VideoJobs]). It carries the browser's sign-in for the link, as any tap on Download does,
+     * unless [noSession]: private browsing held it back at the tap, which may be long over.
      */
-    internal fun addNamed(c: Context, url: String, name: String, paused: Boolean): Map<String, Any?> {
-        val opts = LinkedHashMap<String, Any?>(signInOptions(c, url))
-        opts.putAll(heldMark(c))
+    internal fun addNamed(c: Context, url: String, name: String, paused: Boolean, noSession: Boolean): Map<String, Any?> =
+        EngineHost.addDownload(url, namedOptions(name, paused, noSession) { LinkSignIn.headersFor(c, url, privateNow = false) })
+
+    /** With [noSession] the download is marked as private, and the normal session ([signIn]) isn't even read. */
+    internal fun namedOptions(name: String, paused: Boolean, noSession: Boolean, signIn: () -> Map<String, Any?>): Map<String, Any?> {
+        val opts = LinkedHashMap<String, Any?>()
+        val headers = if (noSession) emptyMap<String, Any?>() else signIn()
+        if (headers.isNotEmpty()) opts["headers"] = headers
+        if (noSession) opts["privateTab"] = true
         opts["stats"] = mapOf("via" to "share")
         if (name.isNotEmpty()) opts["name"] = name
         if (paused) { opts["paused"] = true; opts["queued"] = true }
-        return EngineHost.addDownload(url, opts)
+        return opts
     }
 
     /** A link shared while private browsing holds the sign-in back never gets the normal session later either. */

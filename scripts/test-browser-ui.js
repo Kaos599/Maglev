@@ -294,12 +294,12 @@ async function main() {
     const shared = { ...await import('../utils/videoSites.ts'), ...await import('../utils/linkRecognised.ts'), ...await import('../utils/downloadOptions.ts') };
     const names = [...new Set([...code.matchAll(/\bset[A-Z]\w+/g)].map((m) => m[0]))];
     const one = JSON.parse(read('scripts/fixtures/video-sites/one-address.json')).tmz.read;
-    const run = async (answer, file, quiet = false) => {
+    const run = async (answer, file, quiet = false, privateOpen = false, filePrivate = false) => {
       const s = { phase: null, code: null };
       const ref = (current) => ({ current });
       const start = vm.runInNewContext(code + '\n;startRead', { ...shared, ...Object.fromEntries(names.map((n) => [n, () => {}])),
         setPhase: (p) => { s.phase = p; }, setErrorCode: (c) => { s.code = c; }, setTimeout: () => 0, clearTimeout() {}, Date, Math, JSON, Array, Promise,
-        url: 'https://www.lego.com/en-us/videos/themes/club/x', since: null, privateOpen: false, file, router: { replace: (to) => { s.to = to; } },
+        url: 'https://www.lego.com/en-us/videos/themes/club/x', since: null, privateOpen, file, filePrivate, router: { replace: (to) => { s.to = to; } },
         useCallback: (f) => f, cancelRead() {}, dropLimit() {}, token: ref(0), readIdRef: ref(null), limitTimer: ref(null), addingRef: ref(false), refreshingRef: ref(false),
         accountModeRef: ref(null), startAfterReadRef: ref(false), queuedAfterReadRef: ref(false), previousTiles: ref(null), nameTouchedRef: ref(false),
         modeRef: ref({ mode: 'video', touched: false }), subtitleSettingsRef: ref({}), videoPrefs: { soundLanguage: 'original', streamQuality: '720p' },
@@ -317,6 +317,10 @@ async function main() {
       const none = await run(answer, false);
       check(`and with no file it ends as before after ${what}`, none.to?.pathname !== '/add-download', JSON.stringify(none));
     }
+    const noVideo = { ok: false, code: 'SITE_NO_VIDEO' };
+    const [normal, tapped, tab] = [await run(noVideo, true), await run(noVideo, true, false, false, true), await run(noVideo, true, false, true)];
+    check('a file from private browsing opens Add a link as private, whatever is open by then', normal.to?.params.private === undefined && tapped.to?.params.private === '1' && tab.to?.params.private === '1', JSON.stringify([normal, tapped, tab]));
+    check('Download options takes that from the card', /filePrivate=\{params\.filePrivate === '1'\}/.test(opts));
     const found = await run(ok(one), true);
     check('More options shows a video that was found, file or not', !found.to && found.phase === 'open', JSON.stringify(found));
     const behind = await run({ ok: false, code: 'SITE_FAILED' }, true, true);
