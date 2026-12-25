@@ -1446,6 +1446,21 @@ def card_folder(p):
     use_folder(p, picker, lane)
 
 
+def press_until(p, want, picker, done, tries=4):
+    """Android 11's picker now and then ignores a tap that goes down and up in the same moment: press like a finger, and
+    again until the picker answers. done tells that it did."""
+    for n in range(tries):
+        node = p.wait(lambda: p.find(want, package=picker), 25, label_of(want) + ' in the picker')
+        shot = p.shot('press ' + label_of(want))
+        p.sh('input swipe %d %d %d %d 90' % (node.middle * 2))
+        p.step('press %r in the picker, try %d' % (label_of(want), n + 1), screen=shot)
+        try:
+            return p.wait(done, 8, 'an answer of the picker')
+        except Failed:
+            pass
+    raise Failed('the picker ignored %r %d times' % (label_of(want), tries))
+
+
 def use_folder(p, picker, lane):
     """The picker is about to show the folder lane: takes it, and allows Maglev to use it."""
     use = re.compile(r'(?i)^(use this folder|select|allow access.*)$')
@@ -6144,6 +6159,9 @@ def pick_file(p, name):
         p.tap(re.compile('^Show roots$'), package=picker)
         p.tap(re.compile('^Downloads?$'), package=picker)
         p.wait(lambda: p.find(file, package=picker), 30, 'the file in Downloads')
+    if p.api >= 30:
+        press_until(p, file, picker, lambda: p.front() == PKG)
+        return
     p.tap(file, package=picker)
     p.wait(lambda: p.front() == PKG, 25, 'return to Maglev')
 
@@ -6255,7 +6273,11 @@ def pick_own_folder(p, name):
         own = [p.sh('getprop ro.product.model').strip(), p.sh('settings get global device_name').strip(), 'Internal storage']
         p.tap(re.compile('^(%s)$' % '|'.join(map(re.escape, filter(None, own)))), package=picker)
         p.wait(lambda: p.find(lane, package=picker), 30, 'the folder ' + name)
-    p.tap(lane, package=picker)
+    if p.api >= 30:
+        # Android doesn't let an app have the top of the storage, so the button can be tapped only inside the folder.
+        press_until(p, lane, picker, lambda: p.find(re.compile(r'(?i)^use this folder$'), package=picker))
+    else:
+        p.tap(lane, package=picker)
     use_folder(p, picker, lane)
 
 
