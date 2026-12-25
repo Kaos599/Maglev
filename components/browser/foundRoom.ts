@@ -4,6 +4,9 @@ const TWO_ROWS_DP = 112;
 const HEADER_GAIN_DP = 50;
 /** "Add to queue" on a row of its own above the other buttons, gap included, in dp at the default text size, rounded up. */
 const QUEUE_ROW_DP = 64;
+/** One reason under "Why?", and the button that opens them, in dp at the default text size. */
+const REASON_DP = 24;
+const WHY_DP = 44;
 /** Rows the list keeps when that row is there: with fewer it is not worth its room. */
 const THREE_ROWS_DP = 168;
 
@@ -37,4 +40,13 @@ export function tooTight({ body, top, height, fontScale }: FoundRoom, was: boole
 export function queueFits({ body, top, fontScale }: Omit<FoundRoom, 'height'>, shown: boolean): boolean {
   const scale = Math.max(1, fontScale);
   return body - top + (shown ? QUEUE_ROW_DP * scale : 0) - QUEUE_ROW_DP * scale >= THREE_ROWS_DP * scale;
+}
+
+/**
+ * The most the open reasons may take above the rows, in dp. Past it they scroll, so the list keeps two rows; two
+ * reasons can always be read.
+ */
+export function reasonsRoom({ body, top, fontScale }: Omit<FoundRoom, 'height'>): number {
+  const scale = Math.max(1, fontScale);
+  return Math.max(2 * REASON_DP * scale, body - top - (WHY_DP + TWO_ROWS_DP) * scale);
 }
