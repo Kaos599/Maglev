@@ -1668,20 +1668,6 @@ impl MaglevEngine {
                             false,
                         ),
                     )??;
-                    let old = current.to_string_lossy().into_owned();
-                    self.meta.lock().update(&id, |m| {
-                        m.old_folder = Some(old);
-                        if is_mismatch && m.health.as_deref() == Some(HEALTH_FILES_MISMATCH) {
-                            m.health = None;
-                        }
-                        m.mismatch.clear();
-                        m.kept_aside.clear();
-                        m.ready = None;
-                        if m.paused_by.as_deref() == Some(HEALTH_FILES_MISMATCH) {
-                            m.paused_by = None;
-                            m.queued = true;
-                        }
-                    });
                 }
                 self.set_meta_health(&id, None);
             }
@@ -1753,8 +1739,7 @@ impl MaglevEngine {
                         }),
                     )??;
                     // Another app's file a take-over left was kept out of the torrent; now that it is gone it downloads.
-                    let given: Vec<usize> = set.iter().copied().collect();
-                    if !self.take_files(&id, &h, &given)?.is_empty() {
+                    if !self.take_files(&id, &h, &set)?.is_empty() {
                         return Err(files_busy());
                     }
                     let only: Option<HashSet<usize>> = h.only_files().map(|o| o.into_iter().collect());

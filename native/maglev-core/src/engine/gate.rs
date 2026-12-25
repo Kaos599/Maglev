@@ -38,6 +38,15 @@ pub(super) fn judge_gate(
     v
 }
 
+/// Adds files to what a torrent has to be asked about. A gate that is still open keeps its files: dropped, they would be
+/// written over without a question.
+pub(super) fn add_to_gate(m: &mut TorrentMeta, files: &[u32]) {
+    m.gate.extend_from_slice(files);
+    m.gate.sort_unstable();
+    m.gate.dedup();
+    m.ready = None;
+}
+
 /// By torrent: the gate that is looked at, and the verdict once there is one.
 pub(super) type GateLooks = Arc<Mutex<HashMap<String, (Vec<u32>, Option<GateVerdict>)>>>;
 

@@ -174,3 +174,74 @@ fn a_torrent_without_a_record_keeps_every_skipped_file_that_may_be_the_persons()
     assert_eq!(record, [2].into_iter().collect());
     t.end();
 }
+
+// Remove file deletes Maglev's copy. What the person puts at the name afterwards is theirs.
+#[test]
+fn a_file_put_where_a_removed_one_was_is_the_persons() {
+    let t = Added::new("skipped-removed", &[("a.bin", bytes_of(1)), ("b.bin", bytes_of(2))], &[0, 1]);
+    t.engine.remove_files(&t.id, "[1]").unwrap();
+    assert!(t.handle().maglev_not_ours().contains(&1));
+    assert!(!t.dir.join("b.bin").exists());
+    std::fs::write(t.dir.join("b.bin"), vec![9; LEN]).unwrap();
+    t.engine.delete(&t.id, true).unwrap();
+    assert_eq!(t.read("b.bin"), vec![9; LEN]);
+    assert!(!t.dir.join("a.bin").exists());
+    t.end();
+}
+
+#[test]
+fn a_second_tick_keeps_the_question_about_the_first_file() {
+    let there = [("a.bin", bytes_of(1)), ("b.bin", vec![9; LEN]), ("c.bin", vec![8; LEN])];
+    let t = Added::new("skipped-two-ticks", &there, &[0]);
+    t.engine.set_included_files(&t.id, "[0,1]").unwrap();
+    // As it is while the first check still goes on.
+    t.engine.meta.lock().update(&t.id, |m| {
+        m.gate = vec![1];
+        m.mismatch.clear();
+        m.health = None;
+    });
+    t.engine.set_included_files(&t.id, "[0,1,2]").unwrap();
+    t.judged();
+    assert_eq!(t.engine.meta.lock().get(&t.id).unwrap().mismatch, vec![1, 2]);
+    assert_eq!((t.read("b.bin"), t.read("c.bin")), (vec![9; LEN], vec![8; LEN]));
+    t.end();
+}
+
+#[test]
+fn a_different_file_in_the_picked_folder_is_asked_about() {
+    let t = Added::new("skipped-folder", &[("a.bin", bytes_of(1))], &[0]);
+    let other = t.base.join("other");
+    std::fs::create_dir_all(other.join("Show")).unwrap();
+    for (name, n) in [("a.bin", 9), ("b.bin", 8)] {
+        std::fs::write(other.join("Show").join(name), vec![n; LEN]).unwrap();
+    }
+    t.engine.resolve_files(&t.id, "folder", "[]", other.to_str().unwrap()).unwrap();
+    t.judged();
+    {
+        let meta = t.engine.meta.lock();
+        let m = meta.get(&t.id).unwrap();
+        assert_eq!((m.health.as_deref(), &m.mismatch), (Some(HEALTH_FILES_MISMATCH), &vec![0]));
+    }
+    t.engine.delete(&t.id, true).unwrap();
+    assert_eq!(std::fs::read(other.join("Show/a.bin")).unwrap(), vec![9; LEN]);
+    assert_eq!(std::fs::read(other.join("Show/b.bin")).unwrap(), vec![8; LEN]);
+    t.end();
+}
+
+#[test]
+fn without_a_readable_record_every_skipped_file_is_the_persons() {
+    for broken in [false, true] {
+        let t = Added::new(&format!("skipped-unread-{broken}"), &[("a.bin", bytes_of(1)), ("b.bin", vec![9; LEN])], &[0]);
+        let record = t.kept().join("files.json");
+        std::fs::remove_file(&record).unwrap();
+        if broken {
+            std::fs::write(&record, "[1,").unwrap();
+        }
+        t.engine.recheck(&t.id, true).unwrap();
+        t.judged();
+        assert_eq!(t.handle().maglev_not_ours(), [1, 2].into_iter().collect());
+        t.engine.delete(&t.id, true).unwrap();
+        assert_eq!(t.read("b.bin"), vec![9; LEN]);
+        t.end();
+    }
+}

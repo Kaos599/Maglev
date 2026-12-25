@@ -30,8 +30,18 @@ fn surely_ours(path: &Path, len: u64, head: u64, tail: u64, added_at: i64) -> bo
         || (m.len() == len && on_disk > 0 && on_disk <= edges + SLACK && edges + 2 * SLACK < len)
 }
 
+/// Whether this is a folder in Maglev's own storage, where it keeps files until they are copied to a picked folder.
+fn own_staging(folder: &Path) -> bool {
+    let app = folder.starts_with("/data") || folder.to_string_lossy().contains("/Android/data/");
+    app && folder.ancestors().any(|p| p.ends_with("files/Download/Staging") || p.ends_with("files/Staging"))
+}
+
 /// Gives every saved torrent without a record one, before librqbit opens a file, and drops the records of torrents that
-/// are gone.
+/// are gone. One in a closed folder gets none yet: its files can't be told apart now, and without a record all of them
+/// count as the person's (`NotOurs::open`).
+///
+/// A partly downloaded file with holes in it stays out of `surely_ours` on purpose. Another torrent app that goes on with
+/// the same torrent in the same folder leaves exactly such a file. In Maglev's own folder no other app puts files.
 pub(super) fn recover(session_dir: &Path, meta: &MetaStore) {
     let raw = match std::fs::read(session_dir.join("session.json")) {
         Ok(raw) => raw,
@@ -52,7 +62,10 @@ pub(super) fn recover(session_dir: &Path, meta: &MetaStore) {
         let layout = std::fs::read(session_dir.join(format!("{id}.torrent"))).ok().and_then(|b| Layout::from_torrent(&b));
         let (Some(layout), Some(folder)) = (layout, row["output_folder"].as_str()) else { continue };
         let folder = Path::new(folder);
-        let closed = crate::folder_access::must_wait(folder);
+        if crate::folder_access::must_wait(folder) {
+            continue;
+        }
+        let staged = own_staging(folder);
         let added_at = meta.get(&id).map_or(0, |m| m.added_at);
         let piece = layout.piece_len;
         let files = layout.files.iter().enumerate().filter(|(_, f)| !f.padding).map(|(i, _)| i);
@@ -63,7 +76,7 @@ pub(super) fn recover(session_dir: &Path, meta: &MetaStore) {
                 let end = f.offset + f.len;
                 let head = ((piece - f.offset % piece) % piece).min(f.len);
                 let tail = (end % piece).min(f.len);
-                closed || !surely_ours(&folder.join(&f.rel), f.len, head, tail, added_at)
+                !staged && !surely_ours(&folder.join(&f.rel), f.len, head, tail, added_at)
             })
             .collect();
         if let Err(e) = write_record(&dir, &record) {
@@ -88,10 +101,14 @@ impl MaglevEngine {
         files
     }
 
-    /// Whether ticking `included` wants a file that Maglev never took and that is there now. It has to be checked, and
-    /// asked about when it matches nothing, as at an add. Refused when a file can't be opened for writing.
-    pub(super) fn wants_a_file_that_is_there(&self, h: &Handle20, included: &HashSet<usize>) -> Result<bool, EngineError> {
-        let wanted: Vec<usize> = h.maglev_not_ours().into_iter().filter(|i| included.contains(i)).collect();
+    /// Makes the files of `included` that Maglev never took, with no lock held, so that taking them is short. True when one
+    /// of them is there already. It has to be checked then, and asked about when it matches nothing, as at an add. Refused
+    /// when such a file can't be opened for writing, and when nothing could be made or taken now.
+    pub(super) fn make_files(&self, h: &Handle20, included: &HashSet<usize>) -> Result<bool, EngineError> {
+        let wanted: std::collections::BTreeSet<usize> = h.maglev_not_ours().into_iter().filter(|i| included.contains(i)).collect();
+        if wanted.is_empty() {
+            return Ok(false);
+        }
         let folder = h.output_folder().to_path_buf();
         let there: Vec<String> = h
             .with_metadata(|m| {
@@ -106,35 +123,123 @@ impl MaglevEngine {
         if foreign_file_in(&folder, &there, &can_open_for_write) {
             return Err(foreign_folder_error());
         }
-        Ok(!there.is_empty())
+        if there.len() < wanted.len() {
+            // A torrent that only reads its files would never fill it.
+            super::move_on::folder_is_read_only(h)?;
+            // librqbit takes no other selection during its check, unless the torrent is added again for one that is there.
+            if there.is_empty() && matches!(rq_state(&h.stats()), RqState::Initializing { .. }) {
+                return Err(EngineError::internal("Couldn't change the file selection right now. Try again in a moment."));
+            }
+        }
+        match h.maglev_make_files(&wanted) {
+            Ok(taken) => Ok(!taken.is_empty()),
+            Err(e) => {
+                h.maglev_unmake_files();
+                Err(make_error(h, &e))
+            }
+        }
     }
 
     /// The files of `included` that Maglev never took become its own. One that isn't there is made. Returns the ones that
-    /// are there: they have to be checked before anything is written, so the caller holds the torrent back.
-    pub(super) fn take_files(&self, id: &str, h: &Handle20, included: &[usize]) -> Result<Vec<u32>, EngineError> {
-        let mut there = std::collections::BTreeSet::new();
-        for i in h.maglev_not_ours().into_iter().filter(|i| included.contains(i)) {
-            let taken = h.maglev_take_file(i).map_err(|e| {
-                let (code, message) = classify_runtime_error(&format!("{e:#}"));
-                crate::folder_access::refusal(h.output_folder(), EngineError::new(code, message))
-            })?;
-            if !taken {
-                there.insert(i);
-            }
-        }
-        if there.is_empty() {
+    /// are there: they are asked about with whatever the torrent is asked about already, once they were checked.
+    pub(super) fn take_files(&self, id: &str, h: &Handle20, included: &HashSet<usize>) -> Result<Vec<u32>, EngineError> {
+        let wanted: std::collections::BTreeSet<usize> = h.maglev_not_ours().into_iter().filter(|i| included.contains(i)).collect();
+        if wanted.is_empty() {
             return Ok(Vec::new());
         }
+        let there = h.maglev_take_files(&wanted).map_err(|e| make_error(h, &e))?;
         let gate: Vec<u32> = there.iter().map(|i| *i as u32).collect();
-        // Saved before the record lets them go: after a stop in between they are still asked about.
-        self.meta.lock().update(id, |m| {
-            m.gate = gate.clone();
-            m.ready = None;
-        });
-        self.save_meta();
-        h.maglev_take_as_they_are(&there)
-            .map_err(|_| EngineError::internal("Couldn't add those files back right now. Try again in a moment."))?;
+        self.take_and_ask(id, h, &gate)?;
         Ok(gate)
+    }
+
+    /// Files that are there and wanted become Maglev's, and none of them is written before it was judged.
+    pub(super) fn take_and_ask(&self, id: &str, h: &Handle20, there: &[u32]) -> Result<(), EngineError> {
+        if there.is_empty() {
+            return Ok(());
+        }
+        // Saved before the record lets them go: after a stop in between they are still asked about.
+        self.meta.lock().update(id, |m| super::gate::add_to_gate(m, there));
+        self.save_meta();
+        h.maglev_take_as_they_are(&there.iter().map(|i| *i as usize).collect())
+            .map_err(|_| EngineError::internal("Couldn't add those files back right now. Try again in a moment."))
+    }
+
+    /// The torrent is about to go to another folder. Nothing there is Maglev's: what isn't wanted stays the person's, and
+    /// what is wanted and there is checked and asked about, as at an add. A wanted file that isn't there is taken only once
+    /// the torrent is saved with the new folder (`settle_elsewhere`), because until then its name is one in the old folder.
+    pub(super) fn look_elsewhere(
+        &self, id: &str, h: &Handle20, folder: &Path, wanted: &HashSet<usize>,
+    ) -> Result<Elsewhere, EngineError> {
+        let files: Vec<(u32, String, u64, bool)> = h
+            .with_metadata(|m| {
+                let real = m.file_infos.iter().enumerate().filter(|(_, f)| !f.attrs.padding);
+                real.map(|(i, f)| (i as u32, f.relative_filename.to_string_lossy().into_owned(), f.len, wanted.contains(&i))).collect()
+            })
+            .map_err(|_| EngineError::not_found())?;
+        let left = files.iter().filter(|f| !f.3).map(|f| f.0 as usize).collect();
+        if let Err(e) = h.maglev_leave_files(&left) {
+            // Without a record every skipped file counts as the person's.
+            warn!("could not save which files of {id} were skipped: {e:#}");
+        }
+        let looked: Vec<(u32, String, u64)> = files.into_iter().filter(|f| f.3).map(|f| (f.0, f.1, f.2)).collect();
+        let (_, there) = existing_in(folder, &looked, &can_open_for_write);
+        let before = self.meta.lock().get(id).map(|m| m.gate.clone()).unwrap_or_default();
+        let not_ours = h.maglev_not_ours();
+        let other = Elsewhere { taken: there.iter().map(|i| *i as usize).filter(|i| not_ours.contains(i)).collect(), there, before };
+        self.take_and_ask(id, h, &other.there).inspect_err(|_| self.stay_here(id, h, &other))?;
+        Ok(other)
+    }
+
+    /// The other folder didn't work out.
+    pub(super) fn stay_here(&self, id: &str, h: &Handle20, other: &Elsewhere) {
+        if let Err(e) = h.maglev_leave_files(&other.taken) {
+            warn!("could not save which files of {id} were skipped: {e:#}");
+        }
+        self.meta.lock().update(id, |m| m.gate.clone_from(&other.before));
+        self.save_meta();
+    }
+
+    /// The torrent has its new folder. What was open about the files in the old one goes, together with their folder. The
+    /// caller holds the tick lock, so the new question can't have been judged yet.
+    pub(super) fn settle_elsewhere(
+        &self, id: &str, old: &Handle20, new: &Handle20, other: Elsewhere, wanted: &HashSet<usize>,
+    ) -> Result<(), EngineError> {
+        self.meta.lock().update(id, |m| {
+            m.gate = other.there;
+            m.old_folder = Some(old.output_folder().to_string_lossy().into_owned());
+            m.mismatch.clear();
+            m.kept_aside.clear();
+            m.ready = None;
+            if m.health.as_deref() == Some(HEALTH_FILES_MISMATCH) {
+                m.health = None;
+            }
+            if m.paused_by.as_deref() == Some(HEALTH_FILES_MISMATCH) {
+                m.paused_by = None;
+                m.queued = true;
+            }
+        });
+        // One that turned up since the look is asked about too.
+        self.take_files(id, new, wanted)?;
+        Ok(())
+    }
+
+    /// These files are not wanted any more and gone from the folder, so what comes to have their names is the person's.
+    /// `files` with the ones that are still there is fine: those stay as they are.
+    pub(super) fn leave_gone_files(&self, id: &str, h: &Handle20, files: impl Iterator<Item = usize>) {
+        let folder = h.output_folder().to_path_buf();
+        let Some(only) = h.only_files() else { return };
+        let gone = |p: PathBuf| std::fs::symlink_metadata(p).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound);
+        let left: std::collections::BTreeSet<usize> = h
+            .with_metadata(|m| {
+                files
+                    .filter(|i| !only.contains(i) && m.file_infos.get(*i).is_some_and(|f| !f.attrs.padding && gone(folder.join(&f.relative_filename))))
+                    .collect()
+            })
+            .unwrap_or_default();
+        if let Err(e) = h.maglev_leave_files(&left) {
+            warn!("could not save which files of {id} are gone: {e:#}");
+        }
     }
 
     /// The torrent is gone for good, and so is what it kept of its skipped files.
@@ -143,4 +248,19 @@ impl MaglevEngine {
             warn!("could not delete the kept pieces of a removed torrent: {e}");
         }
     }
+}
+
+/// What `look_elsewhere` found and changed.
+pub(super) struct Elsewhere {
+    /// Wanted files that are there.
+    there: Vec<u32>,
+    /// The ones of them that weren't Maglev's.
+    taken: std::collections::BTreeSet<usize>,
+    /// What was asked about in the old folder.
+    before: Vec<u32>,
+}
+
+fn make_error(h: &Handle20, e: &anyhow::Error) -> EngineError {
+    let (code, message) = classify_runtime_error(&format!("{e:#}"));
+    crate::folder_access::refusal(h.output_folder(), EngineError::new(code, message))
 }

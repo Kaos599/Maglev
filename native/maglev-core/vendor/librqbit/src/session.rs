@@ -1799,7 +1799,11 @@ impl Session {
             let metadata = Arc::new(metadata);
             // MAGLEV PATCH (hunk 36)
             let not_ours_dir = self.persistence.as_ref().and_then(|p| p.maglev_not_ours_dir(&info_hash));
-            let not_ours = Arc::new(crate::maglev_not_ours::NotOurs::open(not_ours_dir, opts.not_ours)?);
+            let not_ours = Arc::new(crate::maglev_not_ours::NotOurs::open(not_ours_dir, opts.not_ours, || {
+                let skipped = |i: &usize| only_files.as_ref().is_some_and(|only| !only.contains(i));
+                let files = metadata.file_infos.iter().enumerate().filter(|(_, f)| !f.attrs.padding);
+                files.map(|(i, _)| i).filter(skipped).collect()
+            })?);
             let minfo = Arc::new(ManagedTorrentShared {
                 id,
                 span,

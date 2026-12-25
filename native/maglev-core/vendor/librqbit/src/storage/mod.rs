@@ -187,6 +187,11 @@ pub trait TorrentStorage: Send + Sync {
         false
     }
 
+    /// MAGLEV PATCH (hunk 36): the pieces some bytes are kept of, apart from the files.
+    fn maglev_kept_pieces(&self) -> std::collections::BTreeSet<u64> {
+        Default::default()
+    }
+
     /// MAGLEV PATCH (hunk 36): reads the file at the name of one that isn't Maglev's.
     fn maglev_read_theirs(&self, _file_id: usize, _offset: u64, _buf: &mut [u8]) -> anyhow::Result<()> {
         anyhow::bail!("not supported")
@@ -253,6 +258,10 @@ impl<U: TorrentStorage + ?Sized> TorrentStorage for Box<U> {
     // MAGLEV PATCH (hunk 36)
     fn maglev_not_ours(&self, file_id: usize) -> bool {
         (**self).maglev_not_ours(file_id)
+    }
+
+    fn maglev_kept_pieces(&self) -> std::collections::BTreeSet<u64> {
+        (**self).maglev_kept_pieces()
     }
 
     fn maglev_read_theirs(&self, file_id: usize, offset: u64, buf: &mut [u8]) -> anyhow::Result<()> {

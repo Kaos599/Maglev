@@ -88,7 +88,7 @@ impl TorrentStateInitializing {
         bitv_factory: &dyn BitVFactory,
         have_pieces: Option<Box<dyn BitV>>,
     ) -> Option<Box<dyn BitV>> {
-        let hp = have_pieces?;
+        let mut hp = have_pieces?;
         let actual = hp.as_bytes().len();
         let expected = self.metadata.lengths().piece_bitfield_bytes();
         if actual != expected {
@@ -98,6 +98,26 @@ impl TorrentStateInitializing {
                 "the bitfield loaded isn't of correct length, ignoring it, will do full check"
             );
             return None;
+        }
+
+        // MAGLEV PATCH (hunk 36): such a piece only loses its own claim. The rest of the saved list stays, so the torrent
+        // isn't read whole for it.
+        let have = BF::from_boxed_slice(hp.as_bytes().to_vec().into_boxed_slice());
+        let unproven = self
+            .shared
+            .spawner
+            .block_in_place_with_semaphore(|| {
+                crate::file_ops::FileOps::new(&self.metadata.info, &self.files, &self.metadata.file_infos)
+                    .maglev_unproven(&have)
+            })
+            .await;
+        if !unproven.is_empty() {
+            for piece in &unproven {
+                hp.as_slice_mut().set(*piece, false);
+            }
+            if let Err(e) = hp.flush(true) {
+                warn!("could not save which pieces are there: {e:#}");
+            }
         }
 
         let is_broken = self

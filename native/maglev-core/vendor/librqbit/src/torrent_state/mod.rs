@@ -292,14 +292,34 @@ impl ManagedTorrent {
         self.shared.not_ours.leave(files)
     }
 
-    /// MAGLEV PATCH (hunk 36): makes a file Maglev's and creates it. False when a file is there already.
-    pub fn maglev_take_file(&self, file: usize) -> anyhow::Result<bool> {
+    /// MAGLEV PATCH (hunk 36): makes files that aren't Maglev's yet, so that `maglev_take_files` is short. Returns the ones
+    /// that are there already.
+    pub fn maglev_make_files(&self, files: &std::collections::BTreeSet<usize>) -> anyhow::Result<std::collections::BTreeSet<usize>> {
+        let (wanted, piece_len) = self.maglev_places(files)?;
+        self.shared.not_ours.make(&wanted, piece_len)
+    }
+
+    /// MAGLEV PATCH (hunk 36): deletes what `maglev_make_files` made and nobody took.
+    pub fn maglev_unmake_files(&self) {
+        self.shared.not_ours.unmake()
+    }
+
+    /// MAGLEV PATCH (hunk 36): makes files Maglev's and creates them. Returns the ones that are there already, which stay
+    /// as they are.
+    pub fn maglev_take_files(&self, files: &std::collections::BTreeSet<usize>) -> anyhow::Result<std::collections::BTreeSet<usize>> {
+        let (wanted, piece_len) = self.maglev_places(files)?;
+        self.shared.not_ours.take(&wanted, piece_len)
+    }
+
+    fn maglev_places(&self, files: &std::collections::BTreeSet<usize>) -> anyhow::Result<(Vec<crate::maglev_not_ours::Place>, u64)> {
         let metadata = self.metadata.load();
         let metadata = metadata.as_ref().context("torrent is not resolved")?;
-        let fi = metadata.file_infos.get(file).context("no such file")?;
-        let path = self.shared.options.output_folder.join(&fi.relative_filename);
-        let piece_len = u64::from(metadata.lengths().default_piece_length());
-        self.shared.not_ours.take(file, &path, piece_len, fi.offset_in_torrent, fi.len)
+        let places = files.iter().map(|i| {
+            let fi = metadata.file_infos.get(*i).context("no such file")?;
+            let path = self.shared.options.output_folder.join(&fi.relative_filename);
+            Ok(crate::maglev_not_ours::Place { file: *i, path, start: fi.offset_in_torrent, len: fi.len })
+        });
+        Ok((places.collect::<anyhow::Result<_>>()?, metadata.lengths().default_piece_length().into()))
     }
 
     /// MAGLEV PATCH (hunk 36): these files are there and the user wants them. They count as Maglev's from now on; the
