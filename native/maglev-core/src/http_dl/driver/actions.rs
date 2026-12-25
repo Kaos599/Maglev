@@ -138,6 +138,7 @@ impl Downloads {
                 down_limit_bps: opts.down_limit_bps.unwrap_or(0),
                 segments: opts.segments.unwrap_or(1),
                 start_paused: opts.paused && reason.is_none(),
+                queued: opts.queued,
                 allow_lan: opts.allow_lan,
                 page_url,
                 // Only meaningful with a page to read again; without one there is nothing to mark.
@@ -260,6 +261,12 @@ impl Downloads {
         Event::UserPause
     }
 
+    /// You started it, so a later start of Maglev must not mark it Not started again. The save that follows the start
+    /// writes this too. Android closing Maglev before that save also undoes the start, and then the mark is right.
+    pub(super) fn started_by_hand(&self, id: &str) {
+        self.update(id, |r, _| r.queued = false);
+    }
+
     /// "Resume anyway": exempt the download from the rule tags, then resume it.
     /// `held` when the resume admission held it as Storage full for room.
     pub fn resume_anyway(self: &Arc<Self>, id: &str) -> Result<Admitted, EngineError> {
@@ -274,6 +281,7 @@ impl Downloads {
     /// `held` when the resume admission held it as Storage full for room, so the app can say why it didn't start.
     pub fn resume(self: &Arc<Self>, id: &str) -> Result<Admitted, EngineError> {
         self.state_of(id).ok_or_else(EngineError::not_found)?;
+        self.started_by_hand(id);
         // A wait for its link that keeps a pause (`resume_paused`, from Pause all, Stop Maglev or a pause before the
         // restart that lost its link): Resume takes the mark away and saves that, so the link it takes next runs it.
         // Nothing runs before that link. Under the lock `refresh_url` reads the mark in, so a link either finds it or not.
@@ -350,6 +358,9 @@ impl Downloads {
         let State::Error(e) = s else {
             return Err(EngineError::new(ErrorCode::InvalidState, "Only a failed download can be retried"));
         };
+        if !auto {
+            self.started_by_hand(id);
+        }
         // A failed join runs the join again; nothing is fetched.
         if e == DlError::MuxFailed {
             self.dispatch(id, Event::RetryMux);
@@ -614,6 +625,9 @@ impl Downloads {
         }
         if self.network_blocked() {
             return Err(EngineError::new(ErrorCode::Blocked, BLOCKED_MSG));
+        }
+        if opts.start {
+            self.started_by_hand(id);
         }
         if is_stream {
             // A stream's segment list can't be compared while paused; it takes a new link when it needs one.
@@ -1051,6 +1065,7 @@ impl Downloads {
                     "page_url": r.page_url,
                     "from_read": r.from_read,
                     "origin": r.origin,
+                    "added_queued": r.queued,
                     "sound": r.sound,
                     "stats": r.stats,
                     "size": r.size,

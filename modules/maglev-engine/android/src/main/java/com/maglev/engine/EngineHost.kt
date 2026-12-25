@@ -622,6 +622,9 @@ object EngineHost {
         DebridAccounts.handTokensToEngine(c)
 
         startWarning = (res["config_warning"] as? String)?.takeIf { it.isNotEmpty() }
+        // Before anything else can read the list: Resume all and Pause all go by these marks.
+        val restored = call { NativeCore.nativeListTorrents() }
+        if (isOk(restored)) NotStarted.repair(c, Json.list(restored["downloads"]))
         newsUnknown()
         synchronized(this) {
             if (!restoreGlobalLimits()) return Json.failure("INTERNAL", "Couldn't read the saved speed limits")
@@ -2981,8 +2984,8 @@ object EngineHost {
         }
 
     /**
-     * Takes `queued` (Add to queue) out of an add's options: the engine doesn't know it. Such an add is always paused,
-     * also when the caller forgot to say so.
+     * Takes `queued` (Add to queue) out of an add's options: the engine doesn't know it for a torrent. Such an add is
+     * always paused, also when the caller forgot to say so.
      */
     private fun takeQueued(opts: MutableMap<String, Any?>): Boolean {
         val queued = opts.remove("queued") == true
@@ -5224,6 +5227,8 @@ object EngineHost {
         val c = requireCtx()
         val opts = LinkedHashMap(Json.snakeify(options) as Map<String, Any?>)
         val queued = takeQueued(opts)
+        // Saved with the row, so a start puts back a mark that Android closed Maglev too early to save (NotStarted.repair).
+        if (queued) opts["queued"] = true
         val rawFolder = opts["folder"] as? String
         if (c != null && !rawFolder.isNullOrBlank() && !StorageManager.pickedWritable(c, rawFolder)) {
             return Json.failure("STORAGE_UNAVAILABLE", "Pick the folder again.")

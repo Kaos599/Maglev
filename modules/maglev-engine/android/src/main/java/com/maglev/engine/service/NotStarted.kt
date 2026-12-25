@@ -9,8 +9,9 @@ import com.maglev.engine.util.Json
  * which a Pause all on a row still waiting its turn looks exactly like, so the mark is kept here: the keys (`t:<id>`,
  * `d:<id>`) in SharedPreferences, put on the list rows as `not_started`.
  *
- * It is set after an add that asked for it, and cleared when the item is started by hand or removed. Maglev dying
- * between the add and the save leaves an ordinary paused row, which is safe: nothing starts by itself.
+ * It is set after an add that asked for it, and cleared when the item is started by hand or removed. Android can close
+ * Maglev between the add and the save. For a link download the engine saves `queued` with the row, and [repair] puts the
+ * mark back at the next start. A torrent is an ordinary paused row then, which is safe: nothing starts by itself.
  *
  * Adds, taps and the poll run on different threads, so every read and write of the set holds [lock].
  *
@@ -68,6 +69,24 @@ object NotStarted {
             val now = load(c)
             val next = if (queued) now + key else now - key
             if (next != now) save(c, next)
+        }
+    }
+
+    /** The link downloads the engine saved as added with Add to queue and never started, whose mark isn't in [marks]. */
+    internal fun missingMarks(marks: Set<String>, downloads: List<Map<String, Any?>>): Set<String> =
+        downloads.filter { row -> row["added_queued"] == true && !hasRun(row) }
+            .mapNotNull { row -> (row["id"] as? String)?.let(DownloadNoticeModel::keyOfDownload) }
+            .toSet() - marks
+
+    /**
+     * Once at every start, before anything else reads the list: marks again what was added with Add to queue just before
+     * Android closed Maglev, when the engine had saved the row and the mark was not on disk yet.
+     */
+    fun repair(c: Context, downloads: List<Map<String, Any?>>) {
+        synchronized(lock) {
+            val now = load(c)
+            val missing = missingMarks(now, downloads)
+            if (missing.isNotEmpty()) save(c, now + missing)
         }
     }
 

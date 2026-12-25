@@ -721,6 +721,16 @@ globalThis.__fake = { Platform: { OS: 'android' }, native };
     /val waiting = st == "needs_link"\s*\n\s*if \(st in setOf\("downloading", "queued", "resolving"\) \|\| heldByRule \|\| waiting\)/.test(pauseAllSrc) &&
     /failed\+\+\s*\} else if \(waiting\) \{[\s\S]{0,300}if \(d\["keeps_pause"\] != true && !NotStarted\.waits\(marks, key, d\)\) stopped\.add\(key\)\s*\} else if/.test(pauseAllSrc) &&
     !/if \(!byYou\)/.test(pauseAllSrc));
+  // Android can close Maglev between Rust's add and the mark, or before the mark is on disk. Rust saves `queued` with the
+  // row, so the start puts the mark back, before anything can read the list.
+  const notStarted = fs.readFileSync(path.join(dir, 'service/NotStarted.kt'), 'utf8');
+  const rustAdd = fs.readFileSync(path.join(__dirname, '../native/maglev-core/src/http_dl/driver/actions.rs'), 'utf8');
+  ok('a file added with Add to queue stays Not started when Maglev is closed before its mark is saved',
+    /val queued = takeQueued\(opts\)\s*\n(\s*\/\/[^\n]*\n)*\s*if \(queued\) opts\["queued"\] = true/.test(fnBody(host, 'fun addDownload(')) &&
+    start.indexOf('nativeInit(') > 0 && start.indexOf('nativeInit(') < start.indexOf('NotStarted.repair(') &&
+    start.indexOf('NotStarted.repair(') < start.indexOf('initialized = true') &&
+    /row\["added_queued"\] == true/.test(notStarted) &&
+    /queued: opts\.queued/.test(rustAdd) && /"added_queued": r\.queued/.test(rustAdd));
   const downloadResumes = fnBody(host, 'fun resumeAll(').split('for (d in downloadRows)')[1] ?? '';
   ok('Resume all clears a waiting link’s bulk mark on success without counting it as started',
     /val key = DownloadNoticeModel\.keyOfDownload\(id\)\s*if \(only != null && key !in only\) continue\s*val waiting = keepsPause\(d\)/.test(downloadResumes) &&

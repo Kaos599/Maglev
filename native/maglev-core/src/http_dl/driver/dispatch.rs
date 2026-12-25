@@ -599,6 +599,7 @@ impl Downloads {
             rec.resume_paused = false;
         }
         if next == State::Downloading && before != State::Downloading {
+            rec.queued = false;
             live.bps = 0;
         }
         if next != State::Downloading {

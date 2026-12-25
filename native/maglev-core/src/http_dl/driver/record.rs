@@ -81,6 +81,10 @@ pub struct DlRecord {
     /// Mobile data refused this download (the server answered a mobile part differently): Boost never tries it again.
     pub boost_off: bool,
     pub start_paused: bool,
+    /// Added with Add to queue and not started since. Android keeps the Not started mark itself, a moment after the add,
+    /// and can close Maglev before it is on disk. This is saved with the row, so the next start puts the mark back.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub queued: bool,
     pub status: Option<u16>,
     pub error: Option<DlErrInfo>,
     pub notice: Option<String>,
@@ -242,6 +246,7 @@ impl Default for DlRecord {
             split_off: false,
             boost_off: false,
             start_paused: false,
+            queued: false,
             status: None,
             error: None,
             notice: None,

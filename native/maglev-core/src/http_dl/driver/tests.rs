@@ -2147,6 +2147,31 @@ fn restore_keeps_the_hold_of_an_item_whose_first_check_failed() {
 }
 
 #[test]
+fn a_download_added_to_the_queue_is_saved_as_queued_until_it_is_started() {
+    let (rt, dir) = (rt(), tmp("added_queued"));
+    // Wi-Fi only without Wi-Fi: nothing is asked of the network.
+    let blocked = ["wifi_only"];
+    let d = manager(&rt, &dir, &blocked);
+    let queued = d.add("https://x.test/a.bin", r#"{"paused":true,"queued":true}"#).unwrap().id;
+    let paused = d.add("https://x.test/b.bin", r#"{"paused":true}"#).unwrap().id;
+    let shown = |d: &Arc<Downloads>, id: &str| {
+        d.snapshots().into_iter().find(|r| r["id"] == id).map(|r| r["added_queued"] == true)
+    };
+    drop(d);
+    // Maglev was closed right after the add, before Android wrote its own mark.
+    let d = manager(&rt, &dir, &blocked);
+    assert_eq!(d.state_of(&queued), Some(State::Paused(PauseReason::User)));
+    assert_eq!(shown(&d, &queued), Some(true));
+    assert_eq!(shown(&d, &paused), Some(false), "a plain paused add is not one");
+    d.resume(&queued).unwrap();
+    assert_eq!(shown(&d, &queued), Some(false));
+    drop(d);
+    let d = manager(&rt, &dir, &blocked);
+    assert_eq!(shown(&d, &queued), Some(false), "a start by hand is for good");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn a_rule_during_the_first_check_pauses_by_you_and_drops_the_hold() {
     let (rt, dir) = (rt(), tmp("rule_first_check"));
     let d = manager(&rt, &dir, &["wifi_only"]);

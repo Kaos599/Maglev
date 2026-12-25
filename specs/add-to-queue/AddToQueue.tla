@@ -8,7 +8,10 @@
    One step here is one lock or one write in the code. A Rust step and the save
    that follows it are one step, because Maglev closing between them leaves the
    disk as it was before the step. A change Rust does not save by itself is in
-   memory only until some other save writes the list (ListSaved). *)
+   memory only until some other save writes the list (ListSaved).
+
+   With markRepaired the engine saves "added with Add to queue" with a link
+   download, and the next start marks it again when the mark was lost. *)
 
 EXTENDS FiniteSets
 
@@ -33,7 +36,8 @@ AllFixes == {
   "relinkKeepsMark", \* ...and its Not started mark stays; added plainly, the mark goes on disk before Rust starts it
   "relinkPlainStarts", \* a waiting download that still holds its start_paused hold and is given its link plainly starts: the hold goes
   "relinkMarkStarts", \* one you had paused before the restart that lost its link (resume_paused), given its link plainly, starts too
-  "relinkOverHeld" }  \* the same link that sent the file whole with nothing to prove it, added again with Add to queue, starts over paused
+  "relinkOverHeld", \* the same link that sent the file whole with nothing to prove it, added again with Add to queue, starts over paused
+  "markRepaired" }  \* a link download is saved as queued with its add, and a start marks it again when its mark was lost
 
 VARIABLES
   \* Rust. The state is saved with every change to it.
@@ -42,6 +46,8 @@ VARIABLES
                \* "needsLinkMarked" (the same, and you had paused it before that restart: resume_paused, saved)
   hold,        \* start_paused: the first link check must end paused
   holdDisk,    \* start_paused in the saved list
+  owed,        \* queued: added with Add to queue and not started since. Links only, and only with markRepaired
+  owedDisk,    \* queued in the saved list
   moved,       \* it has moved bytes (session_bytes)
   movedDisk,   \* the same in the saved list
   check,       \* a link check that found the hold and is pausing the item: "no", "found" or "holdOff"
@@ -68,11 +74,11 @@ VARIABLES
   startedHidden, \* Start all started a row you had removed (hidden, Undo open) since you tapped it
   relinkRan    \* a link added again with Add to queue started the download that waited for it
 
-rust == <<st, hold, holdDisk, moved, movedDisk, check>>
+rust == <<st, hold, holdDisk, owed, owedDisk, moved, movedDisk, check>>
 world == <<rule, room, loaded>>
 kotlin == <<marks, marksDisk, adding, removing, ctl, poll, startAll>>
 story == <<queued, by, ran, lost, tookMarked, wentOn, startedHidden, relinkRan>>
-vars == <<st, hold, holdDisk, moved, movedDisk, check, rule, room, loaded,
+vars == <<st, hold, holdDisk, owed, owedDisk, moved, movedDisk, check, rule, room, loaded,
           marks, marksDisk, adding, removing, ctl, poll, startAll, queued, by, ran, lost, tookMarked, wentOn, startedHidden,
           relinkRan>>
 
@@ -88,6 +94,7 @@ Held == {"pausedRule", "pausedStorage"}
 TypeOK ==
   /\ st \in [Items -> {"none", "gone", "error", "pausedYou", "needsLink", "needsLinkMarked", "stuck"} \cup Working \cup Held]
   /\ hold \in [Items -> BOOLEAN] /\ holdDisk \in [Items -> BOOLEAN]
+  /\ owed \in [Items -> BOOLEAN] /\ owedDisk \in [Items -> BOOLEAN]
   /\ moved \in [Items -> BOOLEAN] /\ movedDisk \in [Items -> BOOLEAN]
   /\ check \in [Items -> {"no", "found", "holdOff"}]
   /\ rule \in BOOLEAN /\ room \in BOOLEAN /\ loaded \in BOOLEAN
@@ -106,6 +113,7 @@ TypeOK ==
 Init ==
   /\ st = [i \in Items |-> "none"]
   /\ hold = [i \in Items |-> FALSE] /\ holdDisk = hold
+  /\ owed = [i \in Items |-> FALSE] /\ owedDisk = owed
   /\ moved = [i \in Items |-> FALSE] /\ movedDisk = moved
   /\ check = [i \in Items |-> "no"]
   /\ rule = FALSE /\ room = TRUE /\ loaded = TRUE
@@ -122,8 +130,12 @@ Init ==
 SameList(i, j) == (i \in Links) = (j \in Links)
 Saves(i) ==
   /\ holdDisk' = [j \in Items |-> IF SameList(i, j) THEN hold'[j] ELSE holdDisk[j]]
+  /\ owedDisk' = [j \in Items |-> IF SameList(i, j) THEN owed'[j] ELSE owedDisk[j]]
   /\ movedDisk' = [j \in Items |-> IF SameList(i, j) THEN moved'[j] ELSE movedDisk[j]]
-NoSave == UNCHANGED <<holdDisk, movedDisk>>
+NoSave == UNCHANGED <<holdDisk, owedDisk, movedDisk>>
+
+\* Started by hand, or running: a later start of Maglev must not mark it again. In memory until the next save.
+OwedEnds(i) == owed' = [owed EXCEPT ![i] = FALSE]
 
 There(i) == st[i] \notin {"none", "gone"}
 InList(i) == There(i) /\ (i \in Links \/ loaded)
@@ -156,6 +168,7 @@ AddNative(i, q) ==
                              ELSE IF rule THEN (IF q THEN "pausedYou" ELSE "pausedRule")
                              ELSE "checking"]
   /\ hold' = [hold EXCEPT ![i] = q /\ i \in Links /\ ~rule]
+  /\ owed' = [owed EXCEPT ![i] = q /\ i \in Links /\ "markRepaired" \in FIXES]
   /\ moved' = [moved EXCEPT ![i] = FALSE]
   /\ Saves(i)
   /\ adding' = [adding EXCEPT ![i] = IF q THEN "queued" ELSE "plain"]
@@ -181,6 +194,7 @@ ClearMarkNow(i) == marks' = marks \ {i} /\ marksDisk' = marks'   \* the fix: com
 RustRemoves(i) ==
   /\ st' = [st EXCEPT ![i] = IF i \in Links THEN "gone" ELSE "none"]
   /\ hold' = [hold EXCEPT ![i] = FALSE]
+  /\ OwedEnds(i)
   /\ moved' = [moved EXCEPT ![i] = FALSE]
   /\ Saves(i)
   /\ queued' = [queued EXCEPT ![i] = FALSE]
@@ -223,7 +237,7 @@ CheckEnds(i) ==
                    /\ UNCHANGED hold
        ELSE /\ st' = [st EXCEPT ![i] = IF room THEN "queued" ELSE "pausedStorage"]
             /\ UNCHANGED <<hold, check>>
-  /\ UNCHANGED moved
+  /\ UNCHANGED <<owed, moved>>
   /\ Saves(i)
   /\ UNCHANGED <<world, kotlin, story>>
 
@@ -232,7 +246,7 @@ CheckEnds(i) ==
 CheckWantsLink(i) ==
   /\ i \in Links /\ st[i] = "checking" /\ check[i] = "no" /\ hold[i]
   /\ st' = [st EXCEPT ![i] = "needsLink"]
-  /\ UNCHANGED <<hold, moved, check>>
+  /\ UNCHANGED <<hold, owed, moved, check>>
   /\ Saves(i)
   /\ UNCHANGED <<world, kotlin, story>>
 
@@ -242,13 +256,13 @@ CheckDropsHold(i) ==
   /\ check' = [check EXCEPT ![i] = "holdOff"]
   /\ hold' = [hold EXCEPT ![i] = FALSE]
   /\ NoSave
-  /\ UNCHANGED <<st, moved, world, kotlin, story>>
+  /\ UNCHANGED <<st, owed, moved, world, kotlin, story>>
 
 CheckPauses(i) ==
   /\ check[i] = "holdOff"
   /\ check' = [check EXCEPT ![i] = "no"]
   /\ st' = [st EXCEPT ![i] = IF @ \in Working \cup Held THEN "pausedYou" ELSE @]
-  /\ UNCHANGED <<hold, moved>>
+  /\ UNCHANGED <<hold, owed, moved>>
   /\ Saves(i)
   /\ UNCHANGED <<world, kotlin, story>>
 
@@ -256,7 +270,7 @@ CheckPauses(i) ==
 CheckFails(i) ==
   /\ st[i] = "checking" /\ check[i] = "no"
   /\ st' = [st EXCEPT ![i] = "error"]
-  /\ UNCHANGED <<hold, moved, check>>
+  /\ UNCHANGED <<hold, owed, moved, check>>
   /\ Saves(i)
   /\ UNCHANGED <<world, kotlin, story>>
 
@@ -274,21 +288,21 @@ PauseFor(i, why) ==
 RuleBlocks(i) ==
   /\ rule /\ st[i] \in Working
   /\ PauseFor(i, "pausedRule")
-  /\ UNCHANGED <<moved, check>>
+  /\ UNCHANGED <<owed, moved, check>>
   /\ Saves(i)
   /\ UNCHANGED <<world, kotlin, story>>
 
 RuleClears(i) ==
   /\ ~rule /\ st[i] = "pausedRule"
   /\ st' = [st EXCEPT ![i] = IF room THEN "queued" ELSE "pausedStorage"]
-  /\ UNCHANGED <<hold, moved, check>>
+  /\ UNCHANGED <<hold, owed, moved, check>>
   /\ Saves(i)
   /\ UNCHANGED <<world, kotlin, story>>
 
 StorageClears(i) ==
   /\ room /\ st[i] = "pausedStorage"
   /\ st' = [st EXCEPT ![i] = "queued"]
-  /\ UNCHANGED <<hold, moved, check>>
+  /\ UNCHANGED <<hold, owed, moved, check>>
   /\ Saves(i)
   /\ UNCHANGED <<world, kotlin, story>>
 
@@ -297,6 +311,7 @@ QueueStarts(i) ==
   /\ st[i] = "queued" /\ ~rule /\ check[i] = "no"
   /\ i \in Torrents => loaded
   /\ st' = [st EXCEPT ![i] = "running"]
+  /\ OwedEnds(i)
   /\ UNCHANGED <<hold, moved, check>>
   /\ Saves(i)
   /\ UNCHANGED <<world, kotlin, story>>
@@ -306,12 +321,12 @@ BytesArrive(i) ==
   /\ moved' = [moved EXCEPT ![i] = TRUE]
   /\ ran' = [ran EXCEPT ![i] = queued[i]]
   /\ NoSave
-  /\ UNCHANGED <<st, hold, check, world, kotlin, queued, by, lost, tookMarked, wentOn, startedHidden, relinkRan>>
+  /\ UNCHANGED <<st, hold, owed, check, world, kotlin, queued, by, lost, tookMarked, wentOn, startedHidden, relinkRan>>
 
 \* Another item's change, or the save every 30 seconds, writes the list with what is in memory now.
 ListSaved(i) ==
-  /\ hold[i] # holdDisk[i] \/ moved[i] # movedDisk[i]
-  /\ UNCHANGED <<hold, moved>>
+  /\ hold[i] # holdDisk[i] \/ owed[i] # owedDisk[i] \/ moved[i] # movedDisk[i]
+  /\ UNCHANGED <<hold, owed, moved>>
   /\ Saves(i)
   /\ UNCHANGED <<st, check, world, kotlin, story>>
 
@@ -327,11 +342,13 @@ ResumeNative(i, who) ==
   /\ check[i] = "no"
   /\ IF InList(i) /\ st[i] = "needsLinkMarked"
        THEN /\ st' = [st EXCEPT ![i] = "needsLink"]
+            /\ OwedEnds(i)
             /\ UNCHANGED <<hold, moved, by>>
             /\ Saves(i)
      ELSE IF ~InList(i) \/ st[i] \in {"error", "running"} \cup Waiting
-       THEN UNCHANGED <<st, hold, holdDisk, moved, movedDisk, by>>
+       THEN OwedEnds(i) /\ UNCHANGED <<st, hold, holdDisk, owedDisk, moved, movedDisk, by>>
        ELSE /\ StartedBy(i, who)
+            /\ OwedEnds(i)
             /\ UNCHANGED moved
             /\ IF st[i] \in {"checking", "queued"}
                  THEN hold' = [hold EXCEPT ![i] = FALSE] /\ UNCHANGED st /\ NoSave
@@ -394,7 +411,8 @@ StartGoesOn(i) ==
   /\ UNCHANGED <<world, adding, removing, poll, startAll, queued, ran, lost, tookMarked, wentOn, startedHidden, relinkRan>>
 
 \* Rust's retry of a failed item. The hold stays, so a queued add's new check ends paused too.
-RetryNative(i) ==
+RetryNative(i, byHand) ==
+  /\ IF byHand THEN OwedEnds(i) ELSE UNCHANGED owed
   /\ IF rule \/ ~room THEN PauseFor(i, IF rule THEN "pausedRule" ELSE "pausedStorage")
      ELSE st' = [st EXCEPT ![i] = "checking"] /\ UNCHANGED hold
   /\ UNCHANGED <<moved, check>>
@@ -409,7 +427,7 @@ YouRetry(i) ==
             /\ StartedBy(i, "hand")
             /\ ctl' = [op |-> "retry", todo |-> {i}, half |-> i \in marks]
             /\ UNCHANGED rust
-       ELSE /\ RetryNative(i)
+       ELSE /\ RetryNative(i, TRUE)
             /\ StartedBy(i, "hand")
             /\ ctl' = [op |-> "retryClear", todo |-> {i}, half |-> rule \/ room]
             /\ UNCHANGED <<marks, marksDisk>>
@@ -422,7 +440,7 @@ RetryGoesOn(i) ==
         /\ ctl' = IF i \in marks /\ ctl.half THEN [Idle EXCEPT !.op = "retryResume", !.todo = {i}] ELSE Idle
         /\ UNCHANGED <<rust, by>>
      \/ /\ ctl.op = "retry"
-        /\ IF st[i] = "error" THEN RetryNative(i) ELSE UNCHANGED rust
+        /\ IF st[i] = "error" THEN RetryNative(i, TRUE) ELSE UNCHANGED rust
         /\ UNCHANGED by
         /\ ctl' = IF ctl.half THEN [Idle EXCEPT !.op = "retryResume", !.todo = {i}] ELSE Idle
         /\ UNCHANGED <<marks, marksDisk>>
@@ -454,6 +472,7 @@ RelinkNative(i, q, over) ==
                              ELSE IF ~q /\ st[i] = "needsLinkMarked" /\ "relinkMarkStarts" \notin FIXES THEN "stuck"
                              ELSE "queued"]
   /\ hold' = [hold EXCEPT ![i] = FALSE]
+  /\ IF q THEN UNCHANGED owed ELSE OwedEnds(i)
   /\ UNCHANGED moved
   /\ Saves(i)
 
@@ -472,7 +491,7 @@ RelinkTap(i, q, over) ==
               ELSE /\ ClearMarkNow(i)
                    /\ StartedBy(i, "hand")
                    /\ adding' = [adding EXCEPT ![i] = "relinkRust"]
-                   /\ UNCHANGED <<st, hold, holdDisk, movedDisk>>
+                   /\ UNCHANGED <<st, hold, holdDisk, owed, owedDisk, movedDisk>>
        ELSE /\ RelinkNative(i, q, over)
             /\ IF q THEN UNCHANGED by ELSE StartedBy(i, "hand")
             /\ adding' = [adding EXCEPT ![i] = IF q THEN "relinkClearQ" ELSE "relinkClear"]
@@ -484,16 +503,16 @@ YouRelink(i, q) == \E over \in IF moved[i] THEN BOOLEAN ELSE {FALSE} : RelinkTap
 
 RelinkGoesOn(i) ==
   /\ \/ /\ adding[i] = "relinkRust"
-        /\ IF st[i] \in Waiting THEN RelinkNative(i, FALSE, FALSE) ELSE UNCHANGED <<st, hold, holdDisk, movedDisk>>
+        /\ IF st[i] \in Waiting THEN RelinkNative(i, FALSE, FALSE) ELSE UNCHANGED <<st, hold, holdDisk, owed, owedDisk, movedDisk>>
         /\ adding' = [adding EXCEPT ![i] = "no"]
         /\ UNCHANGED <<marks, marksDisk>>
      \/ /\ adding[i] \in {"relinkClear", "relinkClearQ"}
         /\ ClearMark(i)
         /\ adding' = [adding EXCEPT ![i] = IF @ = "relinkClearQ" THEN "relinkPause" ELSE "no"]
-        /\ UNCHANGED <<st, hold, holdDisk, movedDisk>>
+        /\ UNCHANGED <<st, hold, holdDisk, owed, owedDisk, movedDisk>>
      \/ /\ adding[i] = "relinkPause"
         /\ st' = [st EXCEPT ![i] = IF @ \in Working \cup Held THEN "pausedYou" ELSE @]
-        /\ UNCHANGED <<hold, moved>>
+        /\ UNCHANGED <<hold, owed, moved>>
         /\ Saves(i)
         /\ adding' = [adding EXCEPT ![i] = "no"]
         /\ UNCHANGED <<marks, marksDisk>>
@@ -502,7 +521,7 @@ RelinkGoesOn(i) ==
 \* AutoRetryWorker -> autoRetryDownload: one call, and nobody tapped anything. It waits while a rule is on.
 AutoRetry(i) ==
   /\ ctl = Idle /\ st[i] = "error" /\ ~rule
-  /\ RetryNative(i)
+  /\ RetryNative(i, FALSE)
   /\ UNCHANGED <<world, kotlin, story>>
 
 CanPause(i) == InList(i) /\ st[i] \in Working \cup Held
@@ -529,7 +548,7 @@ YouPauseAll(inApp) ==
 \* A link download first loses its hold, in memory, and is paused in the next lock.
 PauseGoesOn(i) ==
   /\ ctl.op = "pause" /\ i \in ctl.todo
-  /\ UNCHANGED moved
+  /\ UNCHANGED <<owed, moved>>
   /\ IF i \in Links /\ ~ctl.half /\ CanPause(i) /\ "pauseInOneLock" \notin FIXES
        THEN /\ hold' = [hold EXCEPT ![i] = FALSE]
             /\ ctl' = [ctl EXCEPT !.todo = {i}, !.half = TRUE]
@@ -588,20 +607,25 @@ MarksWritten ==
 \* dropped from every item, also from one whose check had failed. A link download whose link needed what lived in memory
 \* only (a signed query, a cookie) waits for that link again (SecretsLost), unless it is in error. One you had paused
 \* keeps the pause as a saved mark while it waits (resume_paused).
+\* Then, before anything reads the list, NotStarted.repair marks what Rust saved as queued and nothing started. It is part
+\* of this step: Maglev closing before the marks are written finds them owed again at the next start.
+Repaired(i) == There(i) /\ owedDisk[i] /\ ~movedDisk[i]
+
 MaglevRestarts ==
   /\ \E expired \in SUBSET {i \in Links : st[i] \in Working \cup Held \cup {"pausedYou"}} :
        st' = [i \in Items |-> IF i \in expired THEN (IF st[i] = "pausedYou" THEN "needsLinkMarked" ELSE "needsLink")
                               ELSE IF st[i] \in Working THEN (IF holdDisk[i] THEN "pausedYou" ELSE "queued") ELSE st[i]]
   /\ hold' = [i \in Items |-> "holdKept" \in FIXES /\ holdDisk[i] /\ st[i] = "error"]
   /\ holdDisk' = hold'
+  /\ owed' = owedDisk /\ UNCHANGED owedDisk
   /\ moved' = movedDisk /\ UNCHANGED movedDisk
   /\ check' = [i \in Items |-> "no"]
   /\ loaded' = FALSE
-  /\ marks' = marksDisk /\ UNCHANGED marksDisk
+  /\ marks' = marksDisk \cup {i \in Items : Repaired(i)} /\ UNCHANGED marksDisk
   /\ adding' = [i \in Items |-> "no"] /\ removing' = [i \in Items |-> "no"]
   /\ ctl' = Idle /\ poll' = NoPoll /\ startAll' = NoStartAll
   /\ lost' = [i \in Items |-> lost[i] \/ (/\ There(i) /\ queued[i] /\ by[i] = "nobody"
-                                          /\ i \notin marksDisk
+                                          /\ i \notin marksDisk /\ ~Repaired(i)
                                           /\ (i \in marks \/ adding[i] = "queued" \/ removing[i] = "rust"))]
   /\ UNCHANGED <<rule, room, queued, by, ran, tookMarked, wentOn, startedHidden, relinkRan>>
 
@@ -630,13 +654,18 @@ Spec == Init /\ [][Next]_vars
 NeverStartsByItself ==
   \A i \in Items : (queued[i] /\ st[i] = "running") => by[i] # "nobody"
 
-\* Only its own Resume, Try again or Start all starts it. The one exception is an item whose mark was lost because
+\* Only its own Resume, Try again or Start all starts it. The one exception is a torrent whose mark was lost because
 \* Maglev closed during the add: that is an ordinary paused item, so Resume all starts it.
 QueuedWaitsForYou ==
   \A i \in Items : (queued[i] /\ st[i] = "running" /\ ~lost[i]) => by[i] = "hand"
 
 \* Resume all never starts an item that is marked and waits.
 ResumeAllSkipsMarked == ~tookMarked
+
+\* A link download added with Add to queue stays under Not started until you start or remove it, wherever Android closes
+\* Maglev: between Rust's add and the mark, or before the mark is on disk.
+QueuedLinkKeepsMark ==
+  \A i \in Links : (There(i) /\ queued[i] /\ by[i] = "nobody" /\ adding[i] = "no" /\ removing[i] = "no") => i \in marks
 
 \* What the list shows as Not started was added with Add to queue and has moved no bytes since. While an add is still
 \* between its two writes, a mark left from an earlier item may show; the second write drops it.
