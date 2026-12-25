@@ -2292,8 +2292,8 @@ export const PLAYLIST_COPY = {
     timeout: 'Took too long',
     no_space: 'Not added: storage full',
     stopped: 'Not added: you stopped',
-    /** An entry that never ran because the list stopped itself. The queue card's line is `signInCopy.queueListStoppedLine`. */
-    listStopped: 'The list stopped',
+    /** An entry that never ran because the list stopped itself: it has not failed, and Resume goes on with it. Why is said once, above the list (`signInCopy.queueListStoppedLine`). */
+    listStopped: 'Waiting',
     waiting: 'Waiting',
     reading: 'Reading…',
     adding: 'Adding…',

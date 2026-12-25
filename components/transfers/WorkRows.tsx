@@ -7,7 +7,7 @@ import { ThemeColors, radius, spacing, type } from '../../constants/theme';
 import { PLAYLIST_COPY as C, linkBatchCopy as BC, quickShareCopy, signInCopy, videoReadErrorTitle, workRowCopy } from '../../constants/copy';
 import { Button, PressableScale, ProgressBar, type ButtonVariant } from '../ui';
 import { OPTIONS_COPY } from '../../utils/downloadOptions';
-import { addedCount, alreadyCount, blocksRetry, canTryWithAccount, isPlaylistUrl, reselectPost, needAccountCount, notAddedCount } from '../../utils/videoPlaylist';
+import { addedCount, alreadyCount, canTryWithAccount, failedCount, isPlaylistUrl, reselectPost, needAccountCount, notAddedCount, unreachedCount } from '../../utils/videoPlaylist';
 import { CARD_TOO_BIG_TEXT } from '../../utils/downloadCopy';
 import { isMusicLink, isPostLink, linkKind, videoSiteErrorMessage } from '../../utils/videoSites';
 import { isSignInCode } from '../../utils/signIn';
@@ -90,7 +90,8 @@ export function useWorkRows(work: VideoWork): WorkRow[] {
       const name = q.title || (q.batch ? workRowCopy.links : C.title);
       let line: string;
       const extra: string[] = [];
-      let failedCount = 0;
+      let failures = 0;
+      let unreached = 0;
       if (q.batch) {
         const c = q.counts;
         const failed = (c?.failed ?? 0) + (c?.timeout ?? 0);
@@ -114,14 +115,15 @@ export function useWorkRows(work: VideoWork): WorkRow[] {
         if (retryRefused[q.id]) extra.push(signInCopy.queueRetryFailed);
         // Only the videos that failed or took too long: the ones the list never reached are not counted as failed.
         // A site that blocks the reader isn't counted: Try again would only meet the same block.
-        failedCount = q.entries.filter((e) => (e.result === 'failed' || e.result === 'timeout') && !blocksRetry(e.code)).length;
+        failures = failedCount(q.entries);
+        unreached = unreachedCount(q);
       }
       // Only a finished list runs its failed videos again where it is; a stopped or full one is started over from its screen.
       const reopen = reselectPost(q);
       if (reopen) extra.push(C.oldSelection);
-      const canRetryFailed = !reopen && !q.batch && q.state === 'done' && failedCount > 0;
+      const canRetryFailed = !reopen && !q.batch && q.state === 'done' && failures + unreached > 0;
       const buttons: RowButton[] = [];
-      if (canRetryFailed) buttons.push({ label: C.tryAgainFailed(failedCount), variant: 'secondary', onPress: () => void work.retryFailed(q.id) });
+      if (canRetryFailed) buttons.push({ label: unreached > 0 ? workRowCopy.resume : C.tryAgainFailed(failures), variant: 'secondary', onPress: () => void work.retryFailed(q.id) });
       if (!reopen && canTryWithAccount(q)) buttons.push({ label: signInCopy.queueTryWithAccount, variant: 'secondary', onPress: () => void work.tryWithAccount(q.id) });
       if (buttons.length === 0) buttons.push({ label: C.showDetails, variant: 'secondary', onPress: () => openQueue(q.id) });
       // Remove would forget the saved batch that Undo needs, so it waits for the window to end.

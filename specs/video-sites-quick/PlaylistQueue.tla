@@ -250,15 +250,24 @@ YouRetryWithAccount(s) ==
   /\ UNCHANGED <<picker, picked, preexisting, current, readProc, removing, hangs, tx, adds, disk, pausedFull,
                  fullAdds, wifi, alive, deaths, removedOther, held, started>>
 
-\* Try again on a queue that is done (videoQueueRetryFailed): the entries whose read failed or took too long, and the
-\* ones the list stopped itself before reaching, go back to waiting in the same queue, and it runs again. One failed entry
-\* can run alone. Entries that were added keep their result, so nothing is added twice. A site's reason to stop is cleared
+\* What Try again on a queue that is done may run: what failed or took too long, and what its site stopped before its
+\* turn, whatever the reason. Those never failed, and if the site still refuses, the first read stops the rest again. The
+\* rejected "restLeftBehind" design leaves them out after a rate limit, so once the one entry that failed is in, nothing
+\* runs the others any more.
+RunsAgain ==
+  {e \in Entries : \/ result[e] \in {"readFailed", "tooLong"}
+                   \/ result[e] = "listStopped" /\ (DESIGN # "restLeftBehind" \/ stoppedSites[SiteOf(e)] # "other")}
+
+\* Try again on a queue that is done (videoQueueRetryFailed), which says Resume when its site stopped some: the entries
+\* in RunsAgain go back to waiting in the same queue, and it runs again. The rest of a list that stopped for want of an
+\* account runs here only with the account, else through YouRetryWithAccount, so a tap may run a part of them. One failed
+\* entry can run alone. Entries that were added keep their result, so nothing is added twice. A site's reason to stop is cleared
 \* only when none of its entries is left stopped (a stopped entry always has a reason, `ListStoppedNeverAdded`).
 YouRetryFailed(again) ==
   /\ alive
   /\ queue = "done"
   /\ again # {}
-  /\ \A e \in again : result[e] \in {"readFailed", "tooLong", "listStopped"}
+  /\ again \subseteq RunsAgain
   /\ result' = [e \in Entries |-> IF e \in again THEN "waiting" ELSE result[e]]
   /\ stoppedSites' = [s \in Sites |->
         IF \E e \in Entries \ again : result[e] = "listStopped" /\ SiteOf(e) = s THEN stoppedSites[s] ELSE "none"]
@@ -675,6 +684,10 @@ ListStoppedNeverAdded == \A e \in Entries : result[e] = "listStopped" => tx[e] #
 \* site, or one that isn't a video, is never "listStopped".
 OtherSitesUnaffected ==
   \A e \in Entries : result[e] = "listStopped" => Kind(e) = "video" /\ stoppedSites[SiteOf(e)] # "none"
+
+\* What a list never reached can always go on: no entry its site stopped is left with no tap that runs it.
+RestCanGoOn ==
+  queue = "done" => \A e \in Entries : result[e] = "listStopped" => e \in RunsAgain
 
 \* Undo never removes a download the queue didn't add: not one that was in
 \* Transfers before, not one added from elsewhere, also after a kill at

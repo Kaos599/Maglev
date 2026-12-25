@@ -8,7 +8,7 @@ import { useTheme } from '../context/ThemeContext';
 import { useEngineActions } from '../context/EngineContext';
 import { ThemeColors, radius, spacing, touch, type } from '../constants/theme';
 import { haptic } from '../constants/haptics';
-import { PLAYLIST_COPY as C, playlistCopy, linkBatchCopy as BC, signInCopy, videoReadErrorTitle } from '../constants/copy';
+import { PLAYLIST_COPY as C, playlistCopy, linkBatchCopy as BC, signInCopy, videoReadErrorTitle, workRowCopy } from '../constants/copy';
 import { readerStartHelp, videoSitesCopy } from '../constants/selfUpdateCopy';
 import { ArrivalSlide, useArrival } from '../components/ui/ArrivalSlide';
 import { Button, ButtonPair, EmptyBlock, ListRow, MorphButton, PressableScale, ProgressBar, Screen, Sheet, TextField, Toggle, useMorphSettle, useNarrowText } from '../components/ui';
@@ -21,7 +21,7 @@ import { isMusicLink, isPostLink, isVideoSiteErrorCode, videoSiteErrorAction, vi
 import { openBrowser } from '../utils/browser/openBrowser';
 import {
   PLAYLIST_QUALITIES, addedCount, alreadyCount, buildVideoPlaylistInfo, canTryWithAccount, defaultPlaylistQuality, needAccountCount, entryResultLabel, formatPlaylistDuration,
-  blocksRetry, notAddedCount, reselectPost, playlistNumber, rangeIndexes, retryableEntries, type PlaylistQuality, type VideoPlaylistEntry,
+  blocksRetry, failedCount, notAddedCount, reselectPost, playlistNumber, rangeIndexes, retryableEntries, unreachedCount, type PlaylistQuality, type VideoPlaylistEntry,
 } from '../utils/videoPlaylist';
 import { batchDone, listStoppedLine } from '../components/transfers/useVideoWork';
 
@@ -679,7 +679,9 @@ function QueueView({ id, onClose }: { id: string; onClose: () => void }) {
   const stoppedLine = isBatch ? (sites.length ? sites.map((site) => BC.siteStopped(site)).join(' ') : null) : listStoppedLine(queue);
   // A batch's Try again would start a playlist queue, so only a playlist queue offers it.
   const reopen = settled ? reselectPost(queue) : null;
-  const retryable = isBatch || reopen ? 0 : retryableEntries(queue.entries, queue.state).length;
+  // What a finished list's site stopped before its turn has not failed: one tap on Resume goes on with all of it.
+  const unreached = reopen ? 0 : unreachedCount(queue);
+  const retryable = isBatch || reopen ? 0 : queue.state === 'done' ? failedCount(queue.entries) + unreached : retryableEntries(queue.entries, queue.state).length;
   const batchFailed = (queue.counts?.failed ?? 0) + (queue.counts?.timeout ?? 0);
   const requested = queue.total + (queue.omittedVideos ?? 0);
   const headline = isBatch
@@ -734,7 +736,7 @@ function QueueView({ id, onClose }: { id: string; onClose: () => void }) {
         <View style={styles.bottom}>
           {reopen ? <Button label={C.chooseAgain} variant="secondary" size="lg" fullWidth disabled={busy} onPress={() => router.push({ pathname: '/download-options', params: reopen })} /> : null}
           {!reopen && canTryWithAccount(queue) ? <Button label={signInCopy.queueTryWithAccount} variant="secondary" size="lg" fullWidth disabled={busy} onPress={() => void tryWithAccount()} /> : null}
-          {retryable > 0 ? <Button label={queue.state === 'done' ? C.tryAgainFailed(retryable) : C.tryAgain} variant="secondary" size="lg" fullWidth disabled={busy} onPress={() => void retry()} /> : null}
+          {retryable > 0 ? <Button label={queue.state !== 'done' ? C.tryAgain : unreached > 0 ? workRowCopy.resume : C.tryAgainFailed(retryable)} variant="secondary" size="lg" fullWidth disabled={busy} onPress={() => void retry()} /> : null}
           <Button label={C.done} size="lg" fullWidth disabled={busy} onPress={() => void done()} />
         </View>
       ) : null}

@@ -818,8 +818,28 @@ class VideoSitesTest {
             assertEquals(VideoSites.FAILED, VideoSites.classify("ERROR: [$tag] x: HTTP Error 403: Forbidden", linkSite = site).code)
             assertEquals(VideoSites.FAILED, VideoSites.classify("ERROR: [$tag] x: HTTP Error 429: Too Many Requests", linkSite = site).code)
         }
-        // A pin.it link is Pinterest's own short link, which the plain reader follows.
-        assertEquals(VideoSites.MAY_NEED_LOGIN, VideoSites.classify("ERROR: [generic] x: HTTP Error 404: Not Found", linkSite = "pinterest.com", shortPin = true).code)
+        // The site's own short and share links are opened by the plain reader, whose line holds the end of the link it was given.
+        fun plain(id: String, code: Int, site: String, link: String) =
+            VideoSites.classify("ERROR: [generic] $id: Unable to download webpage: HTTP Error $code: Refused (caused by <HTTPError $code: Refused>)", linkSite = site, link = link)
+        assertEquals(VideoSites.MAY_NEED_LOGIN, plain("x", 404, "pinterest.com", "https://pin.it/x").code)
+        for (link in listOf("https://www.reddit.com/r/pics/s/aB3", "https://redd.it/aB3", "https://www.reddit.com/u/someone/s/aB3/")) {
+            assertEquals(VideoSites.MAY_NEED_LOGIN, plain("aB3", 403, "reddit.com", link).code)
+            assertEquals("reddit.com", plain("aB3", 403, "reddit.com", link).site)
+            assertEquals(VideoSites.RATE_LIMITED, plain("aB3", 429, "reddit.com", link).code)
+        }
+        assertEquals(VideoSites.RATE_LIMITED, plain("aB3?share_id=a b", 429, "reddit.com", "https://www.reddit.com/r/pics/s/aB3?share_id=a%20b").code)
+        // An outside page that such a link leads to has a line of its own.
+        assertEquals(VideoSites.FAILED, plain("clip", 404, "pinterest.com", "https://pin.it/x").code)
+        assertEquals(VideoSites.FAILED, plain("clip", 403, "reddit.com", "https://www.reddit.com/r/pics/s/aB3").code)
+        // A board has a reader of its own, and one yt-dlp adds later is told by its name.
+        for (tag in listOf("PinterestCollection", "PinterestSomethingNew")) {
+            fun board(code: Int) = VideoSites.classify("ERROR: [$tag] no-such-board: Unable to download JSON metadata: HTTP Error $code: Not Found", linkSite = "pinterest.com")
+            for (code in listOf(403, 404)) assertEquals(VideoSites.MAY_NEED_LOGIN, board(code).code)
+            assertEquals(VideoSites.RATE_LIMITED, board(429).code)
+            assertEquals("pinterest.com", board(429).site)
+        }
+        // yt-dlp puts no name before a crash on an empty answer.
+        assertEquals(VideoSites.MAY_NEED_LOGIN, VideoSites.classify("ERROR: 'NoneType' object is not subscriptable", linkSite = "pinterest.com").code)
         // With an account, "not found" means the pin is gone; only a refusal is about the account.
         val pinAccount = VideoSites.AccountUse("pinterest.com", SignInSource.BROWSER, emptyList())
         for (gone in listOf(pin, "ERROR: [Pinterest] 12: 'NoneType' object is not subscriptable")) {
@@ -997,6 +1017,34 @@ class VideoSitesTest {
         assertEquals(VideoSites.RATE_LIMITED, BatchRules.guessStoppedBy("youtube.com", VideoSites.RATE_LIMITED))
         assertNull(BatchRules.guessStoppedBy("youtube.com", ""))
         assertNull(BatchRules.guessStoppedBy("", VideoSites.RATE_LIMITED))
+    }
+
+    /** What a list never reached goes on whatever stopped it; only a missing account keeps it for its own button. */
+    @Test fun theRestOfAStoppedListGoesOn() {
+        assertTrue(BatchRules.restGoesOn("other", withAccount = false))
+        assertTrue(BatchRules.restGoesOn("account", withAccount = true))
+        assertFalse(BatchRules.restGoesOn("account", withAccount = false))
+    }
+
+    /** yt-dlp's other readers of a site name that site; a reader of another site never does. */
+    @Test fun everyReaderOfASiteNamesIt() {
+        for ((tag, site) in listOf(
+            "PinterestCollection" to "pinterest.com", "vm.tiktok" to "tiktok.com", "Bilibili category extractor" to "bilibili.com", "BiliBiliBangumi" to "bilibili.com",
+            "nicovideo:search" to "nicovideo.jp", "SoundcloudEmbed" to "soundcloud.com", "youtube:tab" to "youtube.com",
+        )) {
+            assertEquals(site, SignInSites.siteForExtractor(tag))
+            assertEquals(site, VideoSites.classify("ERROR: [$tag] x: HTTP Error 429: Too Many Requests").site)
+        }
+        for (tag in listOf("generic", "VKPlay", "NiconicoChannelPlus", "web.archive:youtube")) assertNull(SignInSites.siteForExtractor(tag))
+    }
+
+    /** A request waits for the connection and then for the answer: both together stay inside the lookup's limit. */
+    @Test fun aShortPhotoLookupKeepsItsLimit() {
+        val stop = PhotoReader.Stop()
+        stop.begin(6_000)
+        assertTrue(stop.wait() in 1..3_000)
+        stop.begin()
+        assertEquals(15_000, stop.wait())
     }
 
     @Test fun batchCountsAndUndoTargets() {

@@ -410,7 +410,7 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
     const pqSrc = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/PlaylistQueue.kt');
     const rowsSrc = read('components/transfers/WorkRows.tsx');
     check('the bulk retry in Kotlin and the Transfers row count skip songs the site blocked',
-      /val again = list\.filter \{ x ->[\s\S]{0,300}if \(x\.optString\("code"\) == VideoSites\.BLOCKS_READER\) return@filter false/.test(pqSrc) && /failedCount = q\.entries\.filter\(\(e\) => \(e\.result === 'failed' \|\| e\.result === 'timeout'\) && !blocksRetry\(e\.code\)\)/.test(rowsSrc));
+      /val again = list\.filter \{ x ->[\s\S]{0,300}if \(x\.optString\("code"\) == VideoSites\.BLOCKS_READER\) return@filter false/.test(pqSrc) && /failures = failedCount\(q\.entries\)/.test(rowsSrc) && PLb.failedCount(blockedQueue) === 2);
   }
   for (const code of ['SITE_NOT_SUPPORTED', 'SITE_NO_VIDEO', 'SITE_FAILED', 'VIDEO_SITES_UNAVAILABLE', 'SITE_STREAM_ONLY', 'SITE_PROTECTED', 'SITE_UNAVAILABLE', 'SITE_UPCOMING', 'STREAM_LIVE', 'PLAYLIST_EMPTY', 'SITE_SNAPCHAT_DOWN', 'SITE_SNAPCHAT_STORY', 'SITE_BLOCKS_READER', 'SITE_READER_FAILED', 'SITE_JS_ENGINE_FAILED']) {
     check(`kotlin message for ${code} matches the app copy`, kt.includes(JSON.stringify(M[code]).slice(1, -1)));
@@ -790,9 +790,10 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
           && /TOO_MANY in m && errorSite != null/.test(vs2) && vs2.indexOf('TOO_MANY in m') < vs2.indexOf('m.contains("--cookies") -> signIn'));
       check('a photo lookup told "too many requests" says that, not that the photos are closed to Maglev',
         /if \(code == 429\) stop\?\.limited = true/.test(pr) && (vs2.match(/read\.photoStop\.limited\) throw tooMany\(/g) || []).length === 2);
-      check('a refusal from a page a post links to is not blamed on the post site: only its own reader, or [generic] on a pin.it link',
-        /val errorSite = extractorSite\(errors\) \?: linkSite\?\.takeUnless \{ it in POSTS_THAT_LINK_OUT && !\(shortPin && tagOf\(errors\) == "generic"\) \}/.test(vs2)
-          && vs2.includes('classify(t.message, acct?.use, SignInSites.siteOf(read.url), VideoHosts.hostOf(read.url) == "pin.it")'));
+      check('a refusal from a page a post links to is not blamed on the post site: only its own reader, or the plain reader opening the shared link itself',
+        /val errorSite = extractorSite\(errors\) \?: linkSite\?\.takeIf \{ it !in POSTS_THAT_LINK_OUT \|\| answeredItself\(errors, it, link\) \}/.test(vs2)
+          && /if \(tag != "generic"\) return SignInSites\.readsSite\(tag, site\)[\s\S]{0,200}it\.startsWith\("ERROR: \[generic\] \$id: "\)/.test(vs2)
+          && vs2.includes('classify(t.message, acct?.use, SignInSites.siteOf(read.url), read.url)'));
       check('a removed pin read with your account is unavailable, not an account matter',
         /errorSite == "pinterest\.com" && PIN_GONE\.containsMatchIn\(m\) -> failed\(VIDEO_UNAVAILABLE/.test(vs2));
       check('the extra look for a pin\'s other pictures gives a finished read up to a few seconds, not the whole photo limit',
@@ -2299,6 +2300,41 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
   const stopped = { state: 'done', listStoppedBy: 'SIGN_IN_MISSING', stoppedWhy: 'account', entries: [{ id: 'a', result: 'failed', code: 'SIGN_IN_MISSING' }, ...[2, 3, 4].map((n) => ({ id: `e${n}`, result: 'listStopped' })), { id: 'ok', result: 'added' }] };
   check('queue retry: a list that stopped itself retries its stopped entries too, not only the failed one', PL.retryableEntries(stopped.entries).length === 4);
   check('queue retry: Try these with my account shows for a list stopped for a missing account, not for another stop', PL.canTryWithAccount(stopped) && !PL.canTryWithAccount({ ...stopped, stoppedWhy: 'other' }) && !PL.canTryWithAccount({ ...stopped, state: 'running' }));
+  {
+    // A list a site stopped: what it never reached has not failed, and one tap goes on with all of it.
+    const pinEntry = (n, more) => ({ id: `p${n}`, title: 'Pin', url: `https://www.pinterest.com/pin/${n}/`, ...more });
+    const limited = { state: 'done', listStoppedBy: 'SITE_RATE_LIMITED', listStoppedSite: 'pinterest.com', stoppedWhy: 'other',
+      entries: [pinEntry(1, { result: 'added' }), pinEntry(2, { result: 'failed', code: 'SITE_RATE_LIMITED', site: 'pinterest.com' }), ...[3, 4, 5].map((n) => pinEntry(n, { result: 'listStopped' }))] };
+    check('a stopped list: entries never tried are not counted as failed', PL.notAddedCount(limited.entries) === 1 && PL.failedCount(limited.entries) === 1);
+    check('a stopped list: everything it never reached can go on, also after a rate limit', PL.unreachedCount(limited) === 3 && PL.retryableEntries(limited.entries, 'done').length === 4);
+    check('a list stopped for a missing account goes on through Try these with my account', PL.unreachedCount(stopped) === 0 && PL.unreachedCount({ ...limited, batch: true }) === 0 && PL.unreachedCount({ ...limited, state: 'running' }) === 0);
+    const words = (await import('../constants/copy.ts'));
+    check('a stopped list: an entry never tried says Waiting', PL.entryResultLabel(limited.entries[2], words.PLAYLIST_COPY.results) === 'Waiting');
+    const resumes = /unreachedCount\((q|queue)\)[\s\S]*?unreached > 0 \? workRowCopy\.resume : C\.tryAgainFailed\(/;
+    check('a stopped list: the button says Resume on its screen and in Transfers, and counts only what failed otherwise', resumes.test(read('app/choose-videos.tsx')) && resumes.test(read('components/transfers/WorkRows.tsx')));
+    const again = read(`${ktDir}videosites/PlaylistQueue.kt`).split('private fun retryFailedLocked(')[1].slice(0, 4000);
+    check('a stopped list: Kotlin runs what was never reached whatever stopped it, but leaves a missing account to its own button', /else r == "listStopped" && BatchRules\.restGoesOn\(why, withAccount\)/.test(again)
+      && /fun restGoesOn\(why: String, withAccount: Boolean\): Boolean = withAccount \|\| why != "account"/.test(read(`${ktDir}videosites/PlaylistQueue.kt`)));
+    // Each row names its own site and says post or song, as every other screen does.
+    const row = (code, url, more) => PL.entryResultLabel({ result: 'failed', code, url, ...more }, words.PLAYLIST_COPY.results);
+    const pinUrl = 'https://www.pinterest.com/pin/1/';
+    check('a row names the site that limits it, not YouTube', row('SITE_RATE_LIMITED', pinUrl, { site: 'pinterest.com' }) === 'pinterest.com is limiting your account or connection for now. Try again later.'
+      && row('SITE_RATE_LIMITED', 'https://youtu.be/a', { site: 'youtube.com' }).startsWith('YouTube is limiting') && row('SITE_RATE_LIMITED', 'https://youtu.be/a').startsWith('YouTube is limiting')
+      && PL.entryResultLabel({ result: 'failed', code: 'SITE_RATE_LIMITED', url: 'https://www.reddit.com/r/a/comments/1/b/', site: 'reddit.com', kind: 'video' }, words.linkBatchCopy.results, words.linkBatchCopy.failedByKind).startsWith('reddit.com is limiting'));
+    check('a row about a post or a song never says video', row('SITE_FAILED', pinUrl) === "Couldn't read this post. Try again." && row('SITE_FAILED', 'https://soundcloud.com/a/b') === "Couldn't read this song. Try again."
+      && row('SITE_NEEDS_LOGIN', pinUrl, { site: 'pinterest.com' }) === 'pinterest.com only shows this post to people who are signed in.'
+      && row('SITE_SIGN_IN_REFUSED', pinUrl, { site: 'pinterest.com' }).startsWith("Your pinterest.com account can't see this post.")
+      && row('SITE_FAILED', 'https://vimeo.com/1') === "Couldn't read this video. Try again.");
+    // yt-dlp's own names for the readers of the sites an account belongs to (its extractor list, 2026.8.19; the part before ":").
+    const names = JSON.parse(read('scripts/fixtures/video-sites/ytdlp-extractors.json'));
+    const table = read(`${ktDir}videosites/signin/SignInSites.kt`).split('val EXTRACTORS')[1].split('const val YOUTUBE')[0];
+    const known = Object.fromEntries([...table.matchAll(/"([\w.]+)" to\s+"([^"]+)"/g)].flatMap(([, site, list]) => list.split(', ').map((n) => [n, site])));
+    for (const [site, list] of Object.entries(names.sites)) {
+      const missing = list.filter((n) => known[n.split(':')[0].toLowerCase()] !== site);
+      check(`every yt-dlp reader of ${site} names it`, missing.length === 0, missing);
+    }
+    check('a reader of another site is never named as one of these', names.others.every((n) => !known[n.split(':')[0].toLowerCase()]));
+  }
   // Own names: the edge-case block above already holds the Kotlin queue and the whole screen.
   const chooseScreen = read('app/choose-videos.tsx');
   const queueView = chooseScreen.slice(chooseScreen.indexOf('function QueueView'));

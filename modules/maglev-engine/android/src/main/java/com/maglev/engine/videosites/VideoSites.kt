@@ -1023,7 +1023,7 @@ object VideoSites {
         } catch (t: Throwable) {
             if (logRun) logFirstEngineRun(t.message, acct)
             if (read.killing) throw VideoSitesException(CANCELLED, "Stopped.")
-            val e = classify(t.message, acct?.use, SignInSites.siteOf(read.url), VideoHosts.hostOf(read.url) == "pin.it")
+            val e = classify(t.message, acct?.use, SignInSites.siteOf(read.url), read.url)
             // No network is the phone's problem, not the site's, and not the age of the built-in copy.
             if (e.code == FAILED && isOffline(context)) throw VideoSitesException(NETWORK, "Connect to the internet, then try again.")
             if (e.code == FAILED) {
@@ -1412,7 +1412,8 @@ object VideoSites {
 
     // region errors
 
-    private val EXTRACTOR_TAG = Regex("""\[([A-Za-z0-9:_-]+)]""")
+    /** A few names hold a dot or a space (`vm.tiktok`, `Bilibili category extractor`). */
+    private val EXTRACTOR_TAG = Regex("""\[([A-Za-z0-9:._ -]+)]""")
 
     /** The lines of [text] that start with [prefix] (yt-dlp's `ERROR:` and `WARNING:` lines), trimmed at the start. */
     private fun linesOf(text: String?, prefix: String): List<String> =
@@ -1431,12 +1432,13 @@ object VideoSites {
      * Maps yt-dlp's error text to an app error code (spec: How Kotlin tells them apart). The text is scrubbed of the
      * cookies [use] sent first, then only its `ERROR:` lines are read (the whole text when it has none, a crash with no
      * yt-dlp line); its `WARNING:` lines only say whether YouTube rotated the account cookies. [use] is null for a read
-     * without your account; [linkSite] is the link's site, the answer for a sign-in error whose extractor isn't known.
+     * without your account; [linkSite] is the link's site, the answer for a sign-in error whose extractor isn't known, and
+     * [link] the link itself, which tells its own refusal from that of a page it leads to.
      *
      * Unavailable is checked before the bare login words ("private video" is not a sign-in), but after yt-dlp's own
      * `--cookies` hint, so a private video offers your sign-in.
      */
-    fun classify(message: String?, use: AccountUse? = null, linkSite: String? = null, shortPin: Boolean = false): VideoSitesException {
+    fun classify(message: String?, use: AccountUse? = null, linkSite: String? = null, link: String? = null): VideoSitesException {
         val text = if (use != null) SignInRedact.scrub(message, use.cookies) else (message ?: "")
         val errorLines = linesOf(text, "ERROR:")
         val errors = if (errorLines.isEmpty()) listOf(text) else errorLines
@@ -1444,7 +1446,7 @@ object VideoSites {
         val stale = use != null && use.site == SignInSites.YOUTUBE && rotated(text)
         fun failed(code: String, msg: String) = VideoSitesException(code, msg, use?.site, null, stale)
         // A post site's reader hands an outside link on: what that page answers is not the post site refusing.
-        val errorSite = extractorSite(errors) ?: linkSite?.takeUnless { it in POSTS_THAT_LINK_OUT && !(shortPin && tagOf(errors) == "generic") }
+        val errorSite = extractorSite(errors) ?: linkSite?.takeIf { it !in POSTS_THAT_LINK_OUT || answeredItself(errors, it, link) }
         fun signIn(hint: (String) -> Boolean): VideoSitesException {
             val asking = errors.firstOrNull { hint(it.lowercase()) } ?: errors.first()
             val site = extractorSite(listOf(asking)) ?: extractorSite(errors) ?: linkSite
@@ -1541,6 +1543,27 @@ object VideoSites {
     /** The reader named first in [errors], lower case and without its part after `:`, or null when no line names one. */
     private fun tagOf(errors: List<String>): String? =
         errors.firstNotNullOfOrNull { EXTRACTOR_TAG.find(it.removePrefix("ERROR:"))?.groupValues?.get(1) }?.substringBefore(':')?.lowercase()
+
+    /**
+     * Whether [errors] is the answer of post site [site] and not of a page its post links to, when no known reader is named.
+     * A line that names no reader is a crash in the post site's own. The plain reader (`generic`) opens links the site's own
+     * reader doesn't know, such as pin.it, redd.it and Reddit's `/s/` share links, and an outside page too: its line then
+     * holds the end of the address it was given, which is [link]'s own only for the first.
+     */
+    private fun answeredItself(errors: List<String>, site: String, link: String?): Boolean {
+        val tag = tagOf(errors) ?: return true
+        if (tag != "generic") return SignInSites.readsSite(tag, site)
+        val id = plainReaderId(link ?: return false)
+        return errors.any { it.startsWith("ERROR: [generic] $id: ") }
+    }
+
+    /** What yt-dlp's plain reader calls [url]: its last part, decoded, without a file ending (`_generic_id`). */
+    private fun plainReaderId(url: String): String {
+        val last = url.trim().trimEnd('/').substringAfterLast('/')
+        val dot = last.lastIndexOf('.')
+        val name = if (last.take(maxOf(dot, 0)).any { it != '.' }) last.take(dot) else last
+        return try { java.net.URLDecoder.decode(name.replace("+", "%2B"), "UTF-8") } catch (_: IllegalArgumentException) { name }
+    }
 
     /** [RATE_LIMITED] for [site], in yt-dlp's read or a photo lookup. A list stops on it rather than asking for every entry. */
     private fun tooMany(site: String, stale: Boolean = false) = VideoSitesException(
