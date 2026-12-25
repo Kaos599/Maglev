@@ -203,11 +203,12 @@ object FilterStore {
 
     /**
      * A page finished loading in the browser: from the first one on, [deferredUpdate] may start, and the quick fixes are
-     * checked when they are due. Safe from any thread, and cheap enough for every page.
+     * checked when they are due. [blocking]: Block ads is on in the page's view; with it off, no page would use a newer
+     * fix, and building every list again would be for nothing. Safe from any thread, and cheap enough for every page.
      */
-    fun pageFinished() {
+    fun pageFinished(blocking: Boolean) {
         firstPage.countDown()
-        quickFixesSoon()
+        if (blocking) quickFixesSoon()
     }
 
     /**
