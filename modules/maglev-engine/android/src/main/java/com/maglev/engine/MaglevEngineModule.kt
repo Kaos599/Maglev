@@ -302,6 +302,8 @@ class MaglevEngineModule : Module() {
         siteCheckFunctions()
         subtitleFunctions()
         browserFunctions()
+        // After the browser view: the first view registered is the module's default one.
+        passwordBoxFunctions { appContext.currentActivity }
         updateFunctions()
         boostFunctions()
         governanceFunctions()
