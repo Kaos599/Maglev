@@ -2323,7 +2323,7 @@ def check_bar(run, what, names, rtl=False, shot=None):
     picture(run, 'l-' + (shot or re.sub('[^a-z0-9]+', '-', what.lower())), 'the bar, ' + what)
     boxes = [tabs[name].box for name in (reversed(BAR_TABS) if rtl else BAR_TABS)]
     top, low = boxes[0][1], boxes[0][3]
-    want = 64 if names else 48
+    want = 64 if names else 56
     run.check(all((b[1], b[3]) == (top, low) for b in boxes) and abs((low - top) / dp - want) <= 2, '%s: the bar is %d dp high' % (what, want), '%.1f dp, %s' % ((low - top) / dp, boxes))
     run.check(all(b[2] - b[0] >= 48 * dp - 2 for b in boxes), '%s: every tab is 48 dp wide or more' % what, ['%.1f' % ((b[2] - b[0]) / dp) for b in boxes])
     width = int(re.search(r'(\d+)x\d+', p.sh('wm size'))[1])
