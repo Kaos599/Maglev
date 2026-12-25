@@ -1,6 +1,7 @@
 package com.maglev.engine
 
 import android.content.Context
+import com.maglev.engine.browser.passwords.DownloadSignIn
 import com.maglev.engine.browser.passwords.InCharge
 import com.maglev.engine.browser.passwords.PasswordCharge
 import com.maglev.engine.browser.passwords.PasswordDesk
@@ -67,7 +68,9 @@ internal fun ModuleDefinitionBuilder.passwordListFunctions(context: () -> Contex
     AsyncFunction("passwordsClear") { promise: Promise -> reply(context(), promise) { clear() } }
 }
 
-/** Asking to save, filling in, sign-in boxes and files. */
+private val PasswordDesk.downloads get() = DownloadSignIn(this, EngineHost.downloadSite)
+
+/** Asking to save, filling in, sign-in boxes, downloads and files. */
 internal fun ModuleDefinitionBuilder.passwordUseFunctions(context: () -> Context?) {
     AsyncFunction("passwordOffer") { promise: Promise -> reply(context(), promise) { mapOf("offer" to offer()) } }
     AsyncFunction("passwordOfferSeen") { offerId: String, promise: Promise -> reply(context(), promise) { offerSeen(offerId); null } }
@@ -91,6 +94,13 @@ internal fun ModuleDefinitionBuilder.passwordUseFunctions(context: () -> Context
                 "inCharge" to now["inCharge"],
             )
         }
+    }
+    AsyncFunction("passwordsForDownload") { id: String, promise: Promise -> reply(context(), promise) { downloads.names(id) } }
+    AsyncFunction("passwordsForLink") { url: String, options: Map<String, Any?>, promise: Promise ->
+        reply(context(), promise) { downloads.namesForLink(url, options) }
+    }
+    AsyncFunction("passwordSignInDownload") { id: String, entryId: String, promise: Promise ->
+        reply(context(), promise) { downloads.signIn(id, entryId) }
     }
     AsyncFunction("passwordsImportOpen") { uri: String, promise: Promise -> reply(context(), promise) { importOpen(uri) } }
     AsyncFunction("passwordsImportApply") { importId: String, differs: String, promise: Promise ->

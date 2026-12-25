@@ -21,6 +21,8 @@ export interface EmptyBlockProps {
   /** Tints the icon with the danger color for error states. */
   error?: boolean;
   testID?: string;
+  /** Goes between the text and the buttons. */
+  children?: React.ReactNode;
 }
 
 /** Whole pixels the tile and copy rise through on entrance. */
@@ -32,7 +34,7 @@ const RISE = 6;
  * overlapping 176 ms steps. It plays once per mount, never loops, and is skipped under reduce
  * motion. At rest both offsets are exactly 0 px.
  */
-export function EmptyBlock({ icon, title, body, primary, secondary, error, testID }: EmptyBlockProps) {
+export function EmptyBlock({ icon, title, body, primary, secondary, error, testID, children }: EmptyBlockProps) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const reduce = useReduceMotion();
@@ -60,6 +62,7 @@ export function EmptyBlock({ icon, title, body, primary, secondary, error, testI
           {title}
         </Text>
         {body ? <Text style={styles.body}>{body}</Text> : null}
+        {children}
         {primary || secondary ? (
           <View style={styles.actions}>
             {primary ? <Button label={primary.label} icon={primary.icon} onPress={primary.onPress} /> : null}

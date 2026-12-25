@@ -1,11 +1,14 @@
 # The code this model stands for (from README.md, "Actions and the code they stand for").
 # A pull request that changes one of these gets a warning naming this model: check the action table still holds.
+app/add-download.tsx
 app/download/[id].tsx
 components/browser/FoundDownload.tsx
 components/browser/useRelinkHandOff.ts
+components/passwords/SavedSignIn.tsx
 components/transfers/RelinkChoice.tsx
 components/transfers/useVideoSiteRefresh.ts
 modules/maglev-engine/android/src/main/java/com/maglev/engine/EngineHost.kt
+modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/passwords/DownloadSignIn.kt
 modules/maglev-engine/android/src/main/java/com/maglev/engine/links/KeptLinkStore.kt
 native/maglev-core/src/http_dl/driver.rs
 native/maglev-core/src/http_dl/driver/actions.rs
@@ -14,10 +17,13 @@ native/maglev-core/src/http_dl/driver/files.rs
 native/maglev-core/src/http_dl/driver/manager.rs
 native/maglev-core/src/http_dl/driver/publication.rs
 native/maglev-core/src/http_dl/driver/segments.rs
+native/maglev-core/src/http_dl/driver/sign_in.rs
 native/maglev-core/src/http_dl/driver/stream_run.rs
 native/maglev-core/src/http_dl/driver/transfer.rs
 native/maglev-core/src/http_dl/machine.rs
+native/maglev-core/src/http_dl/redirect.rs
 native/maglev-core/src/http_dl/rules.rs
+native/maglev-core/src/http_dl/sign_in.rs
 native/maglev-core/src/moves.rs
 utils/browser/openBrowser.ts
 utils/downloadCopy.ts

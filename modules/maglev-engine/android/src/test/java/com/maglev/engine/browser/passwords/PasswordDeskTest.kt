@@ -418,6 +418,35 @@ class PasswordDeskTest {
         assertEquals("one", desk.openForSignIn(id, "$shop/file", "Media").password.text())
     }
 
+    @Test fun aDownloadIsOfferedOnlyTheVeryAddressAndArea() = run {
+        assertFalse(desk.hasForDownloads())
+        val id = saved(realm = "Media")
+        saved(name = "ben", realm = "Admin")
+        saved(name = "cleo")
+        assertTrue(desk.hasForDownloads())
+        assertEquals(listOf(mapOf("id" to id, "username" to "anna")), desk.namesForDownload("$shop/file", "Media"))
+        assertTrue(desk.namesForDownload("https://www.shop.example/file", "Media").isEmpty())
+        assertTrue(desk.namesForDownload("http://shop.example/file", "Media").isEmpty())
+        charge = InCharge.PHONE
+        assertTrue(desk.namesForDownload("$shop/file", "Media").isEmpty())
+        assertFalse(desk.hasForDownloads())
+        charge = InCharge.MAGLEV
+        crypto.removeScreenLock()
+        assertTrue(desk.namesForDownload("$shop/file", "Media").isEmpty())
+        assertFalse(desk.hasForDownloads())
+    }
+
+    @Test fun aDownloadOpensOnlyTheVeryAddressAndArea() = run {
+        val id = saved(realm = "Media")
+        assertEquals(PwCode.OTHER_ADDRESS, code { desk.openForDownload(id, "https://www.shop.example/file", "Media") })
+        assertEquals(PwCode.OTHER_ADDRESS, code { desk.openForDownload(id, "$shop/file", "Admin") })
+        assertEquals(PwCode.OTHER_ADDRESS, code { desk.openForDownload(id, "$shop/file", "") })
+        assertEquals(PwCode.NOT_SECURE, code { desk.openForDownload(id, "http://shop.example/file", "Media") })
+        assertEquals(0, asks)
+        assertEquals("one", desk.openForDownload(id, "$shop/file", "Media").password.text())
+        assertEquals(listOf(UnlockFor.SIGN_IN_DOWNLOAD), whys)
+    }
+
     @Test fun aYesFromAnotherAreaDropsNoPreviousPassword() = run {
         val id = saved(realm = "Media")
         saved("two", realm = "Media")

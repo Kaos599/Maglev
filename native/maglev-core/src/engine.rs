@@ -1484,6 +1484,31 @@ impl MaglevEngine {
         self.run(Duration::from_secs(60), self.downloads.refresh_url(id, url, options_json))?
     }
 
+    /// Who asks for the sign-in a waiting download needs (`specs/link-downloads/SignIn.tla`).
+    pub fn download_sign_in_asking(&self, id: &str) -> Result<Option<crate::http_dl::sign_in::Asking>, EngineError> {
+        self.run(Duration::from_secs(60), self.downloads.sign_in_asking(id))?
+    }
+
+    /// Answers it once with a saved password.
+    pub fn download_sign_in(
+        &self,
+        id: &str,
+        at: &crate::http_dl::sign_in::Asking,
+        username: &str,
+        password: &str,
+    ) -> Result<crate::http_dl::driver::SignedIn, EngineError> {
+        self.run(Duration::from_secs(60), self.downloads.sign_in(id, at, username, password))?
+    }
+
+    /// Who asks for a sign-in at a link that isn't a download yet. Nothing is stored.
+    pub fn link_sign_in_asking(
+        &self,
+        url: &str,
+        options_json: &str,
+    ) -> Result<Option<crate::http_dl::sign_in::Asking>, EngineError> {
+        self.run(Duration::from_secs(60), self.downloads.link_sign_in_asking(url, options_json))?
+    }
+
     /// The whole links the phone should keep, for Kotlin's encrypted store (`nativeKeptLinks`).
     pub fn kept_links(&self, since: i64) -> serde_json::Value {
         self.downloads.kept_links_since(since)

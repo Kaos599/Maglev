@@ -1,4 +1,5 @@
 import { Platform, requireOptionalNativeModule } from 'expo-modules-core';
+import type { DownloadOptions } from './MaglevEngine.types';
 
 // Maglev's own saved passwords (handbook/engine-boundary.md, "Saved passwords"). Native side: PasswordModulePart.kt.
 // Every call resolves. A failure's text is one of the fixed lines there and never an exception's own message. Only the
@@ -57,6 +58,8 @@ export type PasswordRow = {
   usedAt: number | null;
 };
 export type PasswordFillName = { id: string; username: string; origin: string; realm: string | null; lost: boolean };
+/** A saved name of the very address and area that ask for a download's sign-in. */
+export type PasswordDownloadName = { id: string; username: string };
 /**
  * A sign-in box of the page has the focus and this site has something saved. Names only, never a password. fillId stands
  * for one tab, one document and one box; null when the box lost the focus or the page went away.
@@ -124,6 +127,14 @@ export const passwordFill = (fillId: string, entryId: string, otherAddress = fal
   callNative('passwordFill', fillId, entryId, otherAddress);
 export const passwordsForSite = (origin: string) =>
   callNative<{ names: PasswordFillName[]; canSave: boolean; inCharge: PasswordCharge }>('passwordsForSite', origin);
+
+/** The saved names that can answer the site of a waiting download. Asks the site, so it can take a while. */
+export const passwordsForDownload = (id: string) => callNative<{ names: PasswordDownloadName[] }>('passwordsForDownload', id);
+/** The same for a link that isn't a download yet, with the options it was looked up with. */
+export const passwordsForLink = (url: string, options: Pick<DownloadOptions, 'allowLan' | 'headers'>) =>
+  callNative<{ names: PasswordDownloadName[] }>('passwordsForLink', url, options);
+/** The unlock, then one try. A failure can also carry a code of the engine, without a text. */
+export const passwordSignInDownload = (id: string, entryId: string) => callNative('passwordSignInDownload', id, entryId);
 
 export const passwordsImportOpen = (uri: string) => callNative<PasswordImportPreview>('passwordsImportOpen', uri);
 export const passwordsImportApply = (importId: string, differs: PasswordImportDiffers) =>

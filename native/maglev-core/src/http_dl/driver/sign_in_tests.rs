@@ -1,0 +1,204 @@
+//! A waiting download and a saved password (`driver/sign_in.rs`, model `specs/link-downloads/SignIn.tla`). The test site
+//! speaks plain http, so the password is made with `SignIn::any_scheme`; the address rules are tested in
+//! `http_dl/sign_in_tests.rs`.
+
+use super::*;
+use crate::http_dl::sign_in::Asking;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpListener;
+
+/// "ann:secret".
+const GOOD: &str = "Basic YW5uOnNlY3JldA==";
+const FILE: &[u8] = b"the whole file";
+
+type Seen = Arc<Mutex<Vec<Option<String>>>>;
+
+/// One file behind a Basic sign-in. Logs the `Authorization` of each request, and takes `wait` to check one.
+async fn site(wait: Duration) -> (u16, Seen) {
+    let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = l.local_addr().unwrap().port();
+    let seen = Seen::default();
+    let log = seen.clone();
+    tokio::spawn(async move {
+        while let Ok((mut sock, _)) = l.accept().await {
+            let log = log.clone();
+            tokio::spawn(async move {
+                let mut buf = Vec::new();
+                let mut chunk = [0u8; 2048];
+                while !buf.windows(4).any(|w| w == b"\r\n\r\n") {
+                    match sock.read(&mut chunk).await {
+                        Ok(n) if n > 0 => buf.extend_from_slice(&chunk[..n]),
+                        _ => return,
+                    }
+                }
+                let head = String::from_utf8_lossy(&buf).into_owned();
+                let field = |name: &str| {
+                    head.lines().find_map(|l| {
+                        let (k, v) = l.split_once(':')?;
+                        k.eq_ignore_ascii_case(name).then(|| v.trim().to_string())
+                    })
+                };
+                let auth = field("authorization");
+                log.lock().push(auth.clone());
+                if auth.is_some() {
+                    tokio::time::sleep(wait).await;
+                }
+                let kind = "Content-Type: application/octet-stream\r\nAccept-Ranges: bytes\r\nETag: \"v1\"\r\nConnection: close";
+                let (head, body) = if auth.as_deref() != Some(GOOD) {
+                    ("HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: Basic realm=\"Media\"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_string(), &FILE[..0])
+                } else if field("range").as_deref() == Some("bytes=0-0") {
+                    (format!("HTTP/1.1 206 Partial Content\r\nContent-Length: 1\r\nContent-Range: bytes 0-0/{}\r\n{kind}\r\n\r\n", FILE.len()), &FILE[..1])
+                } else {
+                    (format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\n{kind}\r\n\r\n", FILE.len()), FILE)
+                };
+                let _ = sock.write_all(head.as_bytes()).await;
+                let _ = sock.write_all(body).await;
+                let _ = sock.shutdown().await;
+            });
+        }
+    });
+    (port, seen)
+}
+
+fn tmpdir(tag: &str) -> PathBuf {
+    let d = std::env::temp_dir().join(format!("maglev-dl-sign-in-{}-{tag}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    d
+}
+
+async fn wait_for(d: &Arc<Downloads>, id: &str, state: State) {
+    let t0 = Instant::now();
+    while d.state_of(id) != Some(state) {
+        assert!(t0.elapsed() < Duration::from_secs(30), "still {:?}", d.state_of(id));
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+}
+
+/// A download the site has just asked for a sign-in.
+async fn waiting(port: u16, dir: &Path, options: &str) -> (Arc<Downloads>, String) {
+    let d = Downloads::build(tokio::runtime::Handle::current(), None, dir, dir, None, Vec::new());
+    let id = d.add(&format!("http://127.0.0.1:{port}/a.bin"), options).unwrap().id;
+    wait_for(&d, &id, State::NeedsLink).await;
+    assert_eq!(d.snapshots()[0]["error"]["code"], "AUTH_REQUIRED");
+    assert_eq!(d.snapshots()[0]["error"]["http_status"], 401);
+    (d, id)
+}
+
+async fn answer(d: &Arc<Downloads>, id: &str, port: u16, password: &str) -> Result<SignedIn, EngineError> {
+    let client = d.client_for_id(id).unwrap();
+    let with = SignIn::any_scheme(&client, &format!("http://127.0.0.1:{port}"), "Media", "ann", password);
+    d.sign_in_with(id, &client, Arc::new(with)).await
+}
+
+fn holds_one(d: &Arc<Downloads>, id: &str) -> bool {
+    d.update(id, |_, l| l.sign_in.is_some()).unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_waiting_download_goes_on_once_the_site_takes_the_password() {
+    let dir = tmpdir("ok");
+    let (port, _) = site(Duration::ZERO).await;
+    let (d, id) = waiting(port, &dir, r#"{"segments":1}"#).await;
+    assert_eq!(answer(&d, &id, port, "secret").await.unwrap(), SignedIn { private: false });
+    wait_for(&d, &id, State::Finished).await;
+    assert_eq!(std::fs::read(dir.join("a.bin")).unwrap(), FILE);
+    assert!(!holds_one(&d, &id), "a finished download holds no password");
+    // Neither the list nor anything Maglev wrote down has it.
+    d.save();
+    let mut texts = vec![Value::from(d.snapshots()).to_string()];
+    for f in std::fs::read_dir(&dir).unwrap().flatten().filter(|f| f.path().is_file()) {
+        texts.push(String::from_utf8_lossy(&std::fs::read(f.path()).unwrap()).into_owned());
+    }
+    assert!(texts.iter().all(|t| !t.contains("secret") && !t.contains("YW5u")));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_refused_password_reaches_the_site_once_and_changes_nothing() {
+    let dir = tmpdir("wrong");
+    let (port, seen) = site(Duration::ZERO).await;
+    let (d, id) = waiting(port, &dir, r#"{"segments":1}"#).await;
+    let shown = || (d.snapshots()[0]["state"].clone(), d.snapshots()[0]["error"].clone());
+    let before = shown();
+    let e = answer(&d, &id, port, "wrong").await.unwrap_err();
+    assert_eq!(e.code, ErrorCode::AuthRequired);
+    assert_eq!(shown(), before);
+    assert!(!holds_one(&d, &id));
+    assert_eq!(seen.lock().iter().flatten().count(), 1);
+    // The next tap is a new unlock, and may bring the right one.
+    answer(&d, &id, port, "secret").await.unwrap();
+    wait_for(&d, &id, State::Finished).await;
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_download_removed_while_the_site_checks_gets_nothing() {
+    let dir = tmpdir("removed");
+    let (port, seen) = site(Duration::from_millis(600)).await;
+    let (d, id) = waiting(port, &dir, r#"{"segments":1}"#).await;
+    let (me, of) = (d.clone(), id.clone());
+    let sending = tokio::spawn(async move { answer(&me, &of, port, "secret").await });
+    let t0 = Instant::now();
+    while seen.lock().iter().flatten().count() == 0 {
+        assert!(t0.elapsed() < Duration::from_secs(10));
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    d.remove(&id, true).unwrap();
+    assert_eq!(sending.await.unwrap().unwrap_err().code, ErrorCode::NotFound);
+    assert!(d.snapshots().is_empty());
+    assert!(!dir.join("a.bin").exists());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn only_a_download_that_waits_for_a_sign_in_takes_one() {
+    let dir = tmpdir("state");
+    let (port, seen) = site(Duration::ZERO).await;
+    let (d, id) = waiting(port, &dir, r#"{"segments":1}"#).await;
+    let at = Asking { origin: format!("http://127.0.0.1:{port}"), realm: "Media".into() };
+    let plain = d.sign_in(&id, &at, "ann", "secret").await.unwrap_err();
+    assert_eq!(plain.code, ErrorCode::InvalidArgument, "an address without encryption never gets one");
+    assert_eq!(seen.lock().iter().flatten().count(), 0);
+    answer(&d, &id, port, "secret").await.unwrap();
+    wait_for(&d, &id, State::Finished).await;
+    assert_eq!(d.sign_in(&id, &at, "ann", "secret").await.unwrap_err().code, ErrorCode::InvalidState);
+    assert_eq!(d.sign_in_asking(&id).await.unwrap_err().code, ErrorCode::InvalidState);
+    assert_eq!(d.sign_in_asking("no-such-id").await.unwrap_err().code, ErrorCode::NotFound);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_download_added_a_moment_ago_is_asked_about_after_its_first_check() {
+    let dir = tmpdir("just-added");
+    let (port, seen) = site(Duration::ZERO).await;
+    let d = Downloads::build(tokio::runtime::Handle::current(), None, &dir, &dir, None, Vec::new());
+    let id = d.add(&format!("http://127.0.0.1:{port}/a.bin"), r#"{"segments":1}"#).unwrap().id;
+    // Not "it doesn't wait for a sign-in". Nobody to name here, because the test site has no encryption.
+    assert_eq!(d.sign_in_asking(&id).await.unwrap(), None);
+    assert_eq!(d.state_of(&id), Some(State::NeedsLink));
+    assert_eq!(seen.lock().iter().flatten().count(), 0);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_link_can_be_asked_about_before_it_is_a_download() {
+    let dir = tmpdir("link");
+    let (port, seen) = site(Duration::ZERO).await;
+    let d = Downloads::build(tokio::runtime::Handle::current(), None, &dir, &dir, None, Vec::new());
+    // The link's own name and password stay out of the question.
+    let link = format!("http://bob:x@127.0.0.1:{port}/a.bin");
+    assert_eq!(d.link_sign_in_asking(&link, "{}").await.unwrap(), None);
+    assert_eq!(seen.lock().clone(), [None]);
+    assert!(d.snapshots().is_empty());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_download_from_private_browsing_says_so_with_the_answer() {
+    let dir = tmpdir("private");
+    let (port, _) = site(Duration::ZERO).await;
+    let (d, id) = waiting(port, &dir, r#"{"segments":1,"stats":{"no_site":true}}"#).await;
+    assert_eq!(answer(&d, &id, port, "secret").await.unwrap(), SignedIn { private: true });
+    let _ = std::fs::remove_dir_all(&dir);
+}

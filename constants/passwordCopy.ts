@@ -176,6 +176,12 @@ export const passwordCopy = {
     notSaved: "Signed in, but the password wasn't saved.",
   },
 
+  /** A download whose site wants a sign-in. Its rows use `box.saved`. */
+  download: {
+    signingIn: 'Signing in',
+    refused: 'The site refused that password. Check it in Saved passwords.',
+  },
+
   import: {
     title: 'Import passwords',
     from: 'Where do they come from?',

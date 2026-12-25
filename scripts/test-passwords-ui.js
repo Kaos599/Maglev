@@ -21,7 +21,8 @@ function check(name, fn) {
 }
 
 (async () => {
-  const { failure } = await import('../utils/passwords/errors.ts');
+  const { failure, signInLine } = await import('../utils/passwords/errors.ts');
+  const { waitsForSignIn } = await import('../utils/downloadCopy.ts');
   const { accountLine, chargeLine, importCount, leftOutLines, searchRows, splitNames, offerAnswer, importFacts } = await import('../utils/passwords/logic.ts');
   const { hostText } = await import('../utils/passwords/logic.ts');
   const { passwordCopy: copy } = await import('../constants/passwordCopy.ts');
@@ -313,6 +314,42 @@ function check(name, fn) {
     const ts = read('modules/maglev-engine/src/MaglevBrowser.tsx');
     for (const name of ['answerHttpAuth', 'answerHttpAuthSaved']) assert(new RegExp(`${name}: \\([^)]*\\) => answered\\(`).test(ts), name);
     assert(/const answered = [\s\S]{0,200}\.catch\(\(\) => NOT_ANSWERED\)/.test(ts));
+  });
+
+  console.log('downloads that need a sign-in');
+  const waiting = (more = {}) => ({ state: 'needs_link', error: { code: 'AUTH_REQUIRED', message: '', httpStatus: 401 }, ...more });
+  check('only a file whose site answered 401 is offered a saved name', () => {
+    assert(waitsForSignIn(waiting()));
+    assert(!waitsForSignIn(waiting({ state: 'paused' })));
+    assert(!waitsForSignIn(waiting({ error: { code: 'AUTH_REQUIRED', message: '', httpStatus: 403 } })));
+    assert(!waitsForSignIn(waiting({ error: { code: 'LINK_REFUSED', message: '', httpStatus: 401 } })));
+    assert(!waitsForSignIn(waiting({ error: null })));
+    assert(!waitsForSignIn(waiting({ stream: {} })) && !waitsForSignIn(waiting({ secretLink: true })) && !waitsForSignIn(waiting({ debridJobId: 'j' })), 'a stream and a debrid link have a sign-in of their own');
+  });
+  check('a refusal is one short line, a closed prompt says nothing, and no engine text gets through', () => {
+    assert.equal(signInLine({ ok: true }), null);
+    for (const code of ['AUTH_REQUIRED', 'LINK_REFUSED']) assert.equal(signInLine({ ok: false, code, message: 'nas said no' }), copy.download.refused);
+    assert(copy.download.refused.length <= 70);
+    assert.equal(signInLine({ ok: false, code: 'PW_UNLOCK_CANCELLED' }), null);
+    assert.equal(signInLine({ ok: false, code: 'PW_KEY_LOST' }), copy.entry.lost);
+    for (const code of ['BLOCKED', 'FILE_CHANGED', 'NETWORK', 'INVALID_STATE']) {
+      const line = signInLine({ ok: false, code, message: 'raw engine text' });
+      assert(line && !/raw/.test(line), code);
+    }
+  });
+  check("the download's page and Add a link show the same rows, and nothing without a name", () => {
+    const rows = read('components/passwords/SavedSignIn.tsx');
+    const page = read('app/download/[id].tsx');
+    const add = read('app/add-download.tsx');
+    assert(/if \(!names\.length\) return null;/.test(rows) && /<ListRow[\s\S]{0,200}c\.box\.saved/.test(rows));
+    assert(/\{waitsForSignIn\(d\) \?\s+\(?\s*<SavedSignIn/.test(page), 'the page');
+    assert(page.indexOf('<SavedSignIn') > page.indexOf('problem.body') && page.indexOf('<SavedSignIn') < page.indexOf('<LinkFields'), 'between why it stopped and the link');
+    assert(/code === 'AUTH_REQUIRED' && res\.httpStatus === 401/.test(add) && /<SavedSignIn/.test(add), 'Add a link');
+  });
+  check('no reply about a download has a field for a password, and Kotlin wipes its copy whatever happens', () => {
+    const ts = read('modules/maglev-engine/src/MaglevPasswords.ts');
+    for (const name of ['passwordsForDownload', 'passwordsForLink', 'passwordSignInDownload']) assert(!/password: string/.test(ts.split(`export const ${name} =`)[1].split(';')[0]), name);
+    assert(/finally \{\s+signIn\.password\.wipe\(\)/.test(read('modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/passwords/DownloadSignIn.kt')));
   });
 
   console.log('import');

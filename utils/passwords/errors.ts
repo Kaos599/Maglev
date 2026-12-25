@@ -1,5 +1,6 @@
+import { RELINK } from '../../constants/copy.ts';
 import { passwordCopy as c } from '../../constants/passwordCopy.ts';
-import type { PasswordFailure } from './types.ts';
+import type { PasswordFailure, Reply } from './types.ts';
 
 /** What the button next to the text does. The screen that shows it decides how. */
 export type FailureAction = 'settings' | 'edit' | 'retry' | 'retryOrDelete' | 'open' | 'import' | 'pickFile' | 'pickFolder';
@@ -60,4 +61,20 @@ export function failure(reply: PasswordFailure): Failure | null {
   if (!line) return { text: c.unknownError };
   const [text, action, label] = line;
   return { text: reply.message || text, action, label: label ?? (action && LABEL[action]) };
+}
+
+/** The one line after a saved name was tapped for a download. Null: it goes on, or the person closed the prompt. */
+export function signInLine(reply: Reply): string | null {
+  if (reply.ok) return null;
+  switch (reply.code) {
+    case 'AUTH_REQUIRED':
+    case 'LINK_REFUSED':
+      return c.download.refused;
+    case 'BLOCKED':
+      return RELINK.blocked;
+    case 'FILE_CHANGED':
+      return RELINK.differentFile;
+    default:
+      return failure(reply)?.text ?? null;
+  }
 }

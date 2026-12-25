@@ -23,6 +23,9 @@ import { useDownloadAdmission } from '../utils/useDownloadAdmission';
 import { duplicateNotice } from '../utils/duplicateNotice';
 import { queuedNotice } from '../utils/queueNotice';
 import { DuplicateChoices, ExistingAfterError, LookupRecovery, StoppedProbe, useDownloadConflict } from '../components/add/DuplicateChoices';
+import { SavedSignIn, type SignInLink } from '../components/passwords/SavedSignIn';
+import { passwordsApi } from '../utils/passwords/bridge';
+import { signInLine } from '../utils/passwords/errors';
 import { SaveToCard } from '../components/add/SaveToCard';
 import { useSaveTo } from '../components/add/useSaveTo';
 import { saveOptions } from '../utils/saveChoice';
@@ -127,6 +130,8 @@ export default function AddDownloadScreen() {
   const [phase, setPhase] = useState<Phase>('input');
   const [message, setMessage] = useState<string | null>(null);
   const [errorView, setErrorView] = useState<ReturnType<typeof probeErrorView> | null>(null);
+  /** The link of `view`, whose site wants a sign-in that a saved password may answer. */
+  const [signInLink, setSignInLink] = useState<{ view: ReturnType<typeof probeErrorView>; link: SignInLink } | null>(null);
   const [stoppedProbe, setStoppedProbe] = useState<unknown>(null);
   const [probe, setProbe] = useState<UrlProbe | null>(null);
   const [notAFile, setNotAFile] = useState(false);
@@ -459,6 +464,9 @@ export default function AddDownloadScreen() {
       if (mine !== token.current) return;
       setNotAFile((res.code ?? '').toUpperCase() === 'NOT_A_FILE');
       setErrorView(view);
+      if (code === 'AUTH_REQUIRED' && res.httpStatus === 401) {
+        setSignInLink({ view, link: { url: input, options: { ...(allowLan ? { allowLan: true } : {}), ...linkHeadersRef.current } } });
+      }
       setPhase('error');
     },
     [probeUrl, probeStream, router, readSite, resetState, privateOpen],
@@ -617,13 +625,15 @@ export default function AddDownloadScreen() {
   const spotlight = spotlightPage(urlRef.current, site);
 
   // `queued` adds the link paused ("Add to queue"): nothing downloads until it is started from Transfers.
-  const start = async (fromError = false, queued = false, decision: DownloadOptions = {}) => {
+  // `savedEntry` is a saved password for a link whose site wants a sign-in. Only a download can take one, so the link is
+  // added first, and its own page shows what came of it.
+  const start = async (fromError = false, queued = false, decision: DownloadOptions = {}, savedEntry: string | null = null) => {
     if (startingRef.current) return;
     const mine = token.current;
     startingRef.current = true;
     try {
       setQueuedAdd(queued);
-      setPhase('adding');
+      if (!savedEntry) setPhase('adding');
       setAddError(null);
       setAddStopped(false);
       const renamed = !fromError && probe && !nameInvalid ? fullName : null;
@@ -643,6 +653,13 @@ export default function AddDownloadScreen() {
       if (res.ok) {
         haptic('commit');
         save.remember();
+        if (savedEntry) {
+          const line = signInLine(await passwordsApi.passwordSignInDownload(res.id, savedEntry));
+          if (leftRef.current || mine !== token.current) return;
+          if (line) showNotice({ message: line }, 6000);
+          router.replace({ pathname: '/download/[id]', params: { id: res.id } });
+          return;
+        }
         // A queued link asks for subtitles when it is started, not now.
         if (probe && subs.show && !queued) {
           const ask = buildAsk({ infoHash: '', key: `d:${res.id}`, name: renamed ?? probe.name, sizeBytes: probe.size ?? undefined });
@@ -957,7 +974,11 @@ export default function AddDownloadScreen() {
               ? { label: 'Paste another link', onPress: () => { setText(''); void handlePaste(); } }
               : { label: 'Back', onPress: backToInput }
           }
-        />
+        >
+          {signInLink && signInLink.view === errorView ? (
+            <SavedSignIn from={signInLink.link} onPick={async (entryId) => { await start(true, false, {}, entryId); return null; }} />
+          ) : null}
+        </EmptyBlock>
       </Screen>
     );
   }

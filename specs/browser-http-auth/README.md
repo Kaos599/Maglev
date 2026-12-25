@@ -98,4 +98,4 @@ The first scenario, with a local test server, is in [scripts/device/check-http-s
 11. Sign in at a plain HTTP address, then in a private tab. In both, open Clear this site's data. The dialog must say that you may stay signed in until you restart Maglev, and must not mention saved sign-ins.
 12. Sign in without Save, clear cookies and site data, then open the protected page without restarting. Expect a prompt on a current WebView.
 
-These checks cover WebView authentication. The separate download engine does not receive the password.
+These checks cover the browser. A download goes through the engine, which gets nothing from the browser's sign-in. When a site refuses a file with a 401, its card can offer a saved name of its own, after a tap and an unlock: [SignIn.tla](../link-downloads/README.md#a-site-that-asks-for-a-name-and-password-signintla). Video streams and share links can't use a saved password yet.
