@@ -162,16 +162,23 @@ object VideoSiteInfo {
     /** The long side, in pixels, that is enough to show a picture whole on a phone. Sites stop at 1024, 1080 or 1200, and any of these will do. */
     private const val WHOLE_SIDE = 1000
 
+    /** The short side, in pixels, that is enough for a cut-out: it fills the width of a phone's screen. */
+    private const val CUT_WIDTH = 900
+
     /**
      * The size to show [best] whole with: the smallest of [smaller] that is long enough, else the longest. A size with another
      * shape is a cut-out, such as Instagram's squares, and only counts when there is nothing else: Reddit cuts every size of a
-     * picture taller than twice its width. Then the longest of the nearest shape is taken, since a tall picture is shown as
-     * wide as the screen and the width is what a long side says least about. A size with a side missing never counts.
+     * picture taller than twice its width. Then the smallest of the nearest shape that is wide enough is taken, else the
+     * largest: a tall picture is shown as wide as the screen, and a long side says least about that. Not simply the largest,
+     * which as a PNG can be too heavy to load. A size with a side missing never counts.
      */
     private fun wholeOf(best: PhotoSize, smaller: List<PhotoSize>): String? {
         val known = smaller.filter { it.w > 0 && it.h > 0 && best.w > 0 && best.h > 0 }
         val near = known.minByOrNull { stretch(it, best) } ?: return null
-        if (!sameShape(near, best)) return known.filter { sameShape(it, near) }.maxByOrNull { it.side }?.url
+        if (!sameShape(near, best)) {
+            val cut = known.filter { sameShape(it, near) }.sortedBy { it.side }
+            return (cut.firstOrNull { minOf(it.w, it.h) >= CUT_WIDTH } ?: cut.last()).url
+        }
         val uncut = known.filter { sameShape(it, best) }.sortedBy { it.side }
         return (uncut.firstOrNull { it.side >= WHOLE_SIDE } ?: uncut.lastOrNull())?.url
     }

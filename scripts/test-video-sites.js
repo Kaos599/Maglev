@@ -1117,7 +1117,7 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
       flow.includes('pictureSize(bounds.outWidth, bounds.outHeight, box)') && /private fun showWhole[\s\S]*?tile\.whole\?\.let \{ link ->\s*PreviewCell<Bitmap>\(link/.test(picker) && !picker.includes('identity') &&
       /if \(shape == Shape\.PAGE\) tile\.whole else tile\.preview/.test(picker) && tilesOf.includes('photoPreview(it.url, it.preview)') && tilesOf.includes('photoPreview(it.url, it.whole)'));
     check('kotlin: with no size of the original\'s shape, the longest of the nearest shape is shown, not the list thumbnail',
-      /val near = known\.minByOrNull[^\n]*\?: return null\s*if \(!sameShape\(near, best\)\) return known\.filter \{ sameShape\(it, near\) \}\.maxByOrNull \{ it\.side \}\?\.url/.test(read(`${KT}videosites/VideoSiteInfo.kt`)));
+      /val near = known\.minByOrNull[^\n]*\?: return null\s*if \(!sameShape\(near, best\)\) \{\s*val cut = known\.filter \{ sameShape\(it, near\) \}\.sortedBy \{ it\.side \}\s*return \(cut\.firstOrNull \{ minOf\(it\.w, it\.h\) >= CUT_WIDTH \} \?: cut\.last\(\)\)\.url/.test(read(`${KT}videosites/VideoSiteInfo.kt`)));
     check('kotlin card: the row of small pictures does not wait for the large ones beside the page in the middle',
       /listOfNotNull\(whole\) \+ pages\.take\(1\) \+ outwards\(small, at\) \+ pages\.drop\(1\)/.test(read(`${KT}share/PostPreviews.kt`)));
     {
