@@ -61,4 +61,5 @@ stateDiagram-v2
 - The poll that comes every 1 or 5 seconds anyway. It would repair a lost change, a few seconds late, and so hide that `DropsLast` loses it.
 - The background, where a list goes out at most every 5 seconds. One held back there leaves with the next poll that is due.
 - A poll reads the list and hands it over in one step. In the app `listTorrents` can answer between the two, so the screen can show the older list until the next poll, as it always could.
+- A new listener and Kotlin's reset are one step here. In the app Expo runs `OnStartObserving` a moment after the listener is there, on a queue of its own. A list sent in between still waits when the reset lets the next one go, so for that moment two can wait, once for each time a listener starts. A list sent before the listener holds the later ones back until then. Both end by themselves.
 - Other events (`onTorrentCompleted`, `onStorageStatus`). They are small and are all sent.
