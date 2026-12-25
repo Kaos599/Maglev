@@ -161,7 +161,7 @@ object CosmeticScripts {
         else if (act.type === 'remove') e.remove();
         else if (act.type === 'style') applyStyle(e, act.arg);
         else if (act.type === 'remove-attr') e.removeAttribute(act.arg);
-        else if (act.type === 'remove-class') e.classList.remove(act.arg);
+        else if (act.type === 'remove-class') { if (e.classList.contains(act.arg)) e.classList.remove(act.arg); }
       }
     }
     // A run that is slow backs off, so a heavy page isn't made heavier by the filters.

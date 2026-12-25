@@ -887,6 +887,17 @@ check('the hider leaves out a name no list has, so that it cannot push a whole q
   assert.deepStrictEqual(log.asked, [{ classes: ['ad'], ids: ['banner'], exceptions: [] }]);
 });
 
+check('injected :remove-class() writes nothing once the class is gone', () => {
+  // A browser writes the attribute even for a class that isn't there, and the hider watches it: the filters would never rest.
+  let writes = 0;
+  const names = ['ads-not-loaded', 'page'];
+  const classList = { contains: (c) => names.includes(c), remove: (c) => { writes++; if (names.includes(c)) names.splice(names.indexOf(c), 1); } };
+  const filter = JSON.stringify({ selector: [{ type: 'css-selector', arg: 'body' }], action: { type: 'remove-class', arg: 'ads-not-loaded' } });
+  const run = hidden({ generichide: true, procedural: [filter, filter] }, [{ nodeType: 1, id: '', classList }]);
+  assert.deepStrictEqual([names, writes], [['page'], 1]);
+  assert.strictEqual(run.asked.length, 0);
+});
+
 // The isolated world's script, put together from its strings and run against a Maglev that gives the answers in turn.
 function isolatedWorld(answers, href = 'https://shop.test/a') {
   const src = read(`${BROWSER}/filters/CosmeticScripts.kt`);
