@@ -817,9 +817,11 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
      * Private browsing: stop reading the page cache, and keep this view's cookies out of the Default profile.
      *
      * On a WebView with profiles the view's WebView gets its own `private-<n>` profile before anything touches it
-     * (`WebViewCompat.setProfile` throws after a navigation or `evaluateJavascript`, and can't be undone), so a view that has
-     * already shown a page is rebuilt in the right profile and loads its current address again. Without profiles, or when
-     * `setProfile` threw, the view counts on the on-disk marker instead (`PrivateMarker`), set before any page loads.
+     * (`WebViewCompat.setProfile` throws after a navigation or `evaluateJavascript`, and can't be undone). The first WebView
+     * was set up before this view knew that it is private, so a new one takes its place, and a view that has already shown a
+     * page loads its current address again. The address to load and every other prop are this view's own and stay. Without
+     * profiles, or when `setProfile` threw, the view counts on the on-disk marker instead (`PrivateMarker`), set before any
+     * page loads.
      * https://developer.android.com/reference/androidx/webkit/WebViewCompat#setProfile(android.webkit.WebView,java.lang.String)
      */
     fun setPrivateMode(value: Boolean) {
@@ -833,19 +835,17 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         privateFallbackHosts.clear()
         if (destroyed) return
         if (value) {
-            if (restoreTried || webView.url != null) {
-                rebuildForPrivacy()
-            } else {
-                applyPrivate(webView)
-                // configureWebView watched the Default profile before this; the private profile needs its own check.
-                watchServiceWorkers(webView, profileName)
-            }
+            // Never setProfile on the WebView that is there: it numbers the start scripts anew, and a script this view then
+            // takes off by its old handle is another one, or none.
+            if (restoreTried || webView.url != null) rebuildForPrivacy() else swapWebView(webView)
         } else {
             val hadProfile = profileName != null
             emptyPrivateCache()
             releasePrivacy()
             if (hadProfile) rebuildForPrivacy()
         }
+        // The rebuild can fail, and then this view has no WebView.
+        if (destroyed) return
         if (value) documentSession = privateSession
         webView.settings.cacheMode = if (value) WebSettings.LOAD_NO_CACHE else WebSettings.LOAD_DEFAULT
     }
@@ -1953,7 +1953,10 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         failedHttpsPending.clear()
         fallbackHttpPending = null
         failedTryKey = null
-        if (!active) webView.onPause()
+        // A hidden view that has not shown its first page yet loads it before it is paused.
+        if (!active) {
+            if (firstLoadDone) webView.onPause() else applyActive()
+        }
         loading = false
         progress = 0
     }
