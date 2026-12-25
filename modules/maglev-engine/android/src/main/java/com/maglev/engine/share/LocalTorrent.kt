@@ -15,3 +15,13 @@ internal fun readableTorrentPath(path: String?): String? {
         null
     }
 }
+
+/** Check the actual copy or path that the engine will open, not a grant it no longer needs. */
+internal fun needsTorrentRepick(source: String?, localTorrent: String?, canOpen: () -> Boolean): Boolean {
+    if (source == null) return false
+    if (source.startsWith("file://", ignoreCase = true) || source.startsWith("content://", ignoreCase = true)) {
+        if (localTorrent != null) return readableTorrentPath(localTorrent) == null
+        return !canOpen()
+    }
+    return false
+}

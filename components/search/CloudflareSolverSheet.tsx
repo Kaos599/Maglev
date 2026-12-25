@@ -1,17 +1,14 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AccessibilityInfo, Modal, StyleSheet, Text, View, findNodeHandle } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import React, { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { StyleSheet, Text, View } from 'react-native';
 import { WebView } from 'react-native-webview';
 import type { WebViewMessageEvent } from 'react-native-webview';
 import { clearCookies, getCookies, useWebViewAvailable } from 'maglev-engine';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, spacing, type } from '../../constants/theme';
-import { Button } from '../ui';
-import { useReduceMotion } from '../motion/useReduceMotion';
+import { Button, ButtonPair, Sheet } from '../ui';
 import { noWebView } from '../../constants/copy';
 import { clearanceValue, hostOf, isCheckPageTitle, solveVerdict } from '../../utils/search/challenge';
 import { setClearance } from '../../utils/search/clearance';
-import { focusTarget, overlayOpened, recentlyPressed, returnFocusTo } from '../../utils/lastPressed';
 
 /** The WebView gives up after this long. */
 const SOLVE_TIMEOUT_MS = 60_000;
@@ -49,61 +46,40 @@ export function CloudflareSolverSheet({
    * Where TalkBack focus goes once the check is gone, read at that moment: the screen's control for it, or what it falls
    * back to when that control left (a Fix line gone once every source passed). Without it, the control pressed to open it.
    */
-  returnFocusRef?: React.RefObject<any>;
+  returnFocusRef?: React.RefObject<any> | null;
 }) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
-  const insets = useSafeAreaInsets();
-  // The native slide is the system's, not ours: with reduce motion on it has to be turned off here.
-  const reduceMotion = useReduceMotion();
   const [timedOut, setTimedOut] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const ua = useRef<string | null>(null);
-  const done = useRef(false);
+  const active = useRef<object | null>(null);
   const lastUrl = useRef(solverUrl);
   const before = useRef<string | null>(null);
   const onCheckPage = useRef<boolean | null>(null);
-  const [ready, setReady] = useState(false);
+  const [ready, setReady] = useState<object | null>(null);
   // No working WebView on this phone: the check can't be shown, so the sheet says why instead of mounting one.
   const hasWebView = useWebViewAvailable();
 
-  // TalkBack focus goes to the title once the window is up, and again when the check moves on to the next source, so
-  // the new "Check <name>" is read. When the check closes (Close, back, a pass, the end of a run of checks), this hands
-  // focus back with the same late retries as every other overlay, since Android moves focus after the window goes.
-  const titleRef = useRef<any>(null);
-  const returnRef = useRef(returnFocusRef);
-  returnRef.current = returnFocusRef;
-  const shown = useRef(false);
-  const focusTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const focusTitle = useCallback(() => {
-    shown.current = true;
-    if (focusTimer.current) clearTimeout(focusTimer.current);
-    focusTimer.current = setTimeout(() => {
-      const tag = titleRef.current ? findNodeHandle(titleRef.current) : null;
-      if (tag) AccessibilityInfo.setAccessibilityFocus(tag);
-    }, 100);
-  }, []);
-  useEffect(() => {
-    if (!visible) {
-      shown.current = false;
-      return;
-    }
-    const opener = recentlyPressed();
-    const overlay = overlayOpened();
-    return () => returnFocusTo(focusTarget(returnRef.current, opener), overlay);
-  }, [visible]);
-  useEffect(() => {
-    if (visible && shown.current) focusTitle();
-  }, [providerName, visible, focusTitle]);
-  useEffect(() => () => {
-    if (focusTimer.current) clearTimeout(focusTimer.current);
-  }, []);
+  // A queued event or pending read must still belong to this opening and this try.
+  const session = useMemo(() => ({}), [visible, attempt, solverUrl, providerName, hasWebView]);
+  const close = useCallback(() => {
+    if (active.current !== session) return;
+    active.current = null;
+    onClose();
+  }, [onClose, session]);
+
+  const retry = () => {
+    if (active.current !== session) return;
+    active.current = null;
+    setAttempt((n) => n + 1);
+  };
 
   const check = useCallback(
     async (url: string) => {
-      if (done.current) return;
+      if (active.current !== session) return;
       const cookies = await getCookies(url);
-      if (done.current) return;
+      if (active.current !== session) return;
       const why = solveVerdict(cookies, before.current, onCheckPage.current);
       if (!why) {
         log(`staying open: clearance ${clearanceValue(cookies) ? (clearanceValue(cookies) === before.current ? 'is the old one' : 'found, page still checking') : 'not set yet'}`);
@@ -111,47 +87,56 @@ export function CloudflareSolverSheet({
       }
       if (!ua.current) return; // the message handler retries once the User-Agent arrives
       log(`closing: ${why}`);
-      done.current = true;
+      active.current = null;
       setClearance(hostOf(solverUrl), ua.current);
       onSolved();
     },
-    [solverUrl, onSolved],
+    [session, solverUrl, onSolved],
   );
 
-  useEffect(() => {
-    // Nothing to load or time without a WebView: the sheet shows its line and Close only.
-    if (!visible || !hasWebView) return;
-    done.current = false;
+  useLayoutEffect(() => {
+    if (!visible) return;
+    active.current = session;
+    // The no-WebView message still needs a working Close button.
+    if (!hasWebView) return () => { active.current = null; };
     ua.current = null;
     onCheckPage.current = null;
     lastUrl.current = solverUrl;
     setTimedOut(false);
-    setReady(false);
+    setReady(null);
     let alive = true;
+    const current = () => alive && active.current === session;
     void (async () => {
-      before.current = clearanceValue(await getCookies(solverUrl));
+      const initial = await getCookies(solverUrl);
+      if (!current()) return;
+      before.current = clearanceValue(initial);
       if (before.current) {
         // Whatever clearance is there was refused (the sheet only opens after a new check), so drop it before loading.
         await clearCookies([solverUrl]);
-        if (clearanceValue(await getCookies(solverUrl)) === null) before.current = null;
+        if (!current()) return;
+        const remaining = await getCookies(solverUrl);
+        if (!current()) return;
+        if (clearanceValue(remaining) === null) before.current = null;
         log('removed an old clearance before loading');
       }
-      if (alive) setReady(true);
+      setReady(session);
     })();
     const t = setTimeout(() => {
-      if (!done.current) {
+      if (current()) {
         log('timed out');
         setTimedOut(true);
       }
     }, SOLVE_TIMEOUT_MS);
     return () => {
+      active.current = null;
       alive = false;
       clearTimeout(t);
     };
-  }, [visible, attempt, solverUrl, hasWebView]);
+  }, [visible, session, solverUrl, hasWebView]);
 
   const onMessage = useCallback(
     (e: WebViewMessageEvent) => {
+      if (active.current !== session) return;
       try {
         const m = JSON.parse(e.nativeEvent.data);
         if (typeof m?.ua === 'string' && m.ua) {
@@ -163,60 +148,62 @@ export function CloudflareSolverSheet({
         // Not our message.
       }
     },
-    [check],
+    [check, session],
   );
 
   return (
-    <Modal visible={visible} animationType={reduceMotion ? 'none' : 'slide'} onRequestClose={onClose} onShow={focusTitle} statusBarTranslucent navigationBarTranslucent>
-      <View style={[styles.root, { paddingTop: insets.top, paddingBottom: Math.max(insets.bottom, spacing.md) }]} accessibilityViewIsModal>
-        <View style={styles.head}>
-          <Text ref={titleRef} style={styles.title} accessibilityRole="header">
-            {`Check ${providerName}`}
-          </Text>
-          {hasWebView ? <Text style={styles.caption}>Cloudflare is checking that you're a person. If a box appears, tick it.</Text> : null}
-        </View>
-        <View style={styles.web}>
-          {!hasWebView ? (
-            <Text style={styles.noWebView}>{noWebView.solver}</Text>
-          ) : visible && ready ? (
-            <WebView
-              key={attempt}
-              source={{ uri: solverUrl }}
-              injectedJavaScript={READ_PAGE}
-              onMessage={onMessage}
-              onLoadEnd={(e: { nativeEvent: { url?: string } }) => {
-                lastUrl.current = e.nativeEvent.url || solverUrl;
-              }}
-              javaScriptEnabled
-              domStorageEnabled
-              thirdPartyCookiesEnabled
-              setSupportMultipleWindows={false}
-              style={styles.webview}
-            />
-          ) : null}
-        </View>
+    <Sheet
+      variant="full"
+      visible={visible}
+      onClose={close}
+      title={`Check ${providerName}`}
+      subtitle={hasWebView ? "Cloudflare is checking that you're a person. If a box appears, tick it." : undefined}
+      returnFocusRef={returnFocusRef}
+      testID="cloudflare-solver-sheet"
+      footer={
         <View style={styles.foot}>
           {timedOut && hasWebView ? <Text style={styles.error}>Didn't finish. Try again or close.</Text> : null}
-          <View style={styles.actions}>
-            {timedOut && hasWebView ? <Button label="Try again" variant="secondary" onPress={() => setAttempt((n) => n + 1)} /> : null}
-            <Button label="Close" variant={!hasWebView ? 'primary' : timedOut ? 'ghost' : 'secondary'} onPress={onClose} />
-          </View>
+          {timedOut && hasWebView ? (
+            <ButtonPair>
+              <Button label="Try again" variant="secondary" onPress={retry} />
+              <Button label="Close" variant="ghost" onPress={close} />
+            </ButtonPair>
+          ) : (
+            <Button label="Close" variant={!hasWebView ? 'primary' : 'secondary'} onPress={close} />
+          )}
         </View>
+      }
+    >
+      <View style={styles.web}>
+        {!hasWebView ? (
+          <Text style={styles.noWebView}>{noWebView.solver}</Text>
+        ) : visible && ready === session ? (
+          <WebView
+            key={attempt}
+            source={{ uri: solverUrl }}
+            injectedJavaScript={READ_PAGE}
+            onMessage={onMessage}
+            onLoadEnd={(e: { nativeEvent: { url?: string } }) => {
+              if (active.current === session) lastUrl.current = e.nativeEvent.url || solverUrl;
+            }}
+            nestedScrollEnabled
+            javaScriptEnabled
+            domStorageEnabled
+            thirdPartyCookiesEnabled
+            setSupportMultipleWindows={false}
+            style={styles.webview}
+          />
+        ) : null}
       </View>
-    </Modal>
+    </Sheet>
   );
 }
 
 const makeStyles = (c: ThemeColors) =>
   StyleSheet.create({
-    root: { flex: 1, backgroundColor: c.bg },
-    head: { paddingHorizontal: spacing.lg, paddingVertical: spacing.md, gap: spacing.xs },
-    title: { ...type.heading, fontSize: type.size.xl, color: c.text },
-    caption: { ...type.body, fontSize: type.size.md, color: c.textMuted },
-    web: { flex: 1, borderTopWidth: 1, borderBottomWidth: 1, borderColor: c.border },
+    web: { flexGrow: 1, borderTopWidth: 1, borderBottomWidth: 1, borderColor: c.border },
     webview: { flex: 1, backgroundColor: c.bg },
     noWebView: { ...type.body, fontSize: type.size.md, color: c.textMuted, padding: spacing.lg },
-    foot: { paddingHorizontal: spacing.lg, paddingTop: spacing.md, gap: spacing.sm },
+    foot: { gap: spacing.sm },
     error: { ...type.body, fontSize: type.size.md, color: c.danger },
-    actions: { flexDirection: 'row', gap: spacing.sm, justifyContent: 'flex-end' },
   });

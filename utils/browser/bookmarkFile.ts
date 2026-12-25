@@ -1,15 +1,17 @@
 /**
  * Bookmarks as a file: reads the Netscape bookmark HTML that Chrome, Firefox, Edge, Brave, Vivaldi, Opera, DuckDuckGo
  * and Safari export, and writes the same format back. Pure functions, no DOM: the file is scanned once, so work stays
- * linear in its size however broken it is. Folders are flattened (their names are ignored) and links keep file order.
+ * linear in its size however broken it is. Maglev has one level of folders, so a link keeps the name of its innermost
+ * folder. Links keep file order.
  */
-import { normalizeUrl, type Bookmark } from './bookmarks.ts';
+import { cleanFolderName, folderOf, normalizeUrl, type Bookmark } from './bookmarks.ts';
 
 /** One link read from a file. `addedAt` is milliseconds, or null when the file had no usable date. */
 export interface FileLink {
   url: string;
   title: string;
   addedAt: number | null;
+  folder?: string;
 }
 
 export type ParsedBookmarkFile =
@@ -165,6 +167,9 @@ export function parseBookmarkFile(html: string, now: number = Date.now()): Parse
   let depth = 0;
   let skipDepth = -1;
   let readingListNext = false;
+  // One entry per open <dl>: the folder its links belong to. A <dl> without a heading keeps its parent's.
+  const open: string[] = [];
+  let heading = '';
   while ((m = re.exec(text))) {
     const kind = m[1][0].toLowerCase();
     if (kind === 'h') {
@@ -172,18 +177,26 @@ export function parseBookmarkFile(html: string, now: number = Date.now()): Parse
       const win = text.slice(m.index, m.index + 512);
       const gt = win.indexOf('>');
       readingListNext = /\sid\s*=\s*["']?com\.apple\.readinglist/i.test(gt < 0 ? win : win.slice(0, gt));
-      if (gt >= 0) re.lastIndex = m.index + gt + 1;
+      if (gt >= 0) {
+        re.lastIndex = m.index + gt + 1;
+        const name = win.slice(gt + 1);
+        const end = name.indexOf('<');
+        heading = cleanFolderName(decodeEntities(end < 0 ? name : name.slice(0, end)).replace(HIDDEN_CHARS, ''));
+      }
       continue;
     }
     if (kind === 'd') {
       depth++;
       if (readingListNext) skipDepth = depth;
       readingListNext = false;
+      open.push(heading || open[open.length - 1] || '');
+      heading = '';
       continue;
     }
     if (kind === '/') {
       if (depth === skipDepth) skipDepth = -1;
       if (depth > 0) depth--;
+      open.pop();
       continue;
     }
     const attrs: Record<string, string> = {};
@@ -214,7 +227,8 @@ export function parseBookmarkFile(html: string, now: number = Date.now()): Parse
     const close = text.indexOf('<', tagEnd);
     const rawTitle = text.slice(tagEnd, close < 0 ? Math.min(text.length, tagEnd + TITLE_MAX * 4) : Math.min(close, tagEnd + TITLE_MAX * 4));
     const title = decodeEntities(rawTitle).replace(/\s+/g, ' ').replace(HIDDEN_CHARS, '').trim().slice(0, TITLE_MAX);
-    links.push({ url: href, title, addedAt: parseAddDate(attrs.add_date, now) });
+    const folder = open[open.length - 1];
+    links.push({ url: href, title, addedAt: parseAddDate(attrs.add_date, now), ...(folder ? { folder } : {}) });
   }
   if (!marked && !(sawLink && /<dt[\s>]/i.test(text))) return { kind: 'notBookmarks' };
   return { kind: 'links', links, skipped, truncated };
@@ -223,16 +237,28 @@ export function parseBookmarkFile(html: string, now: number = Date.now()): Parse
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 
 /**
- * The whole list as Netscape bookmark HTML, in list order, flat, with ADD_DATE in seconds. Addresses are written exactly
+ * The whole list as Netscape bookmark HTML: each folder with its bookmarks, then the top level, each in list order,
+ * with ADD_DATE in seconds. Addresses are written exactly
  * as saved, like Chrome's export: the file is meant to be imported elsewhere, where a link stripped of its login or
  * query parameters would no longer open the page. (Backups scrub secrets because they are restored here, not read elsewhere.)
  */
-export function bookmarksToHtml(list: readonly Bookmark[]): string {
-  const rows = list.map((b) => {
+export function bookmarksToHtml(list: readonly Bookmark[], folders: readonly string[] = []): string {
+  const row = (b: Bookmark, indent: string) => {
     const secs = Math.floor(b.addedAt / 1000);
     const date = secs > 0 ? ` ADD_DATE="${secs}"` : '';
-    return `    <DT><A HREF="${esc(b.url)}"${date}>${esc(b.title)}</A>`;
-  });
+    return `${indent}<DT><A HREF="${esc(b.url)}"${date}>${esc(b.title)}</A>`;
+  };
+  const inFolder = new Map<string, string[]>(folders.map((f) => [f, []]));
+  const top: string[] = [];
+  for (const b of list) {
+    const folder = folderOf(b, folders);
+    if (folder) inFolder.get(folder)?.push(row(b, '        '));
+    else top.push(row(b, '    '));
+  }
+  const rows = [
+    ...[...inFolder].flatMap(([name, links]) => [`    <DT><H3>${esc(name)}</H3>`, '    <DL><p>', ...links, '    </DL><p>']),
+    ...top,
+  ];
   return [
     '<!DOCTYPE NETSCAPE-Bookmark-file-1>',
     '<!-- This is an automatically generated file. It will be read and overwritten. DO NOT EDIT! -->',

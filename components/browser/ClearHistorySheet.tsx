@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
-import { clearBrowserData, clearTabStates } from 'maglev-engine';
+import { clearBrowserData, clearSiteIcons, clearTabStates } from 'maglev-engine';
 import { useTheme } from '../../context/ThemeContext';
 import { useEngineActions } from '../../context/EngineContext';
 import { ThemeColors, radius, spacing, type } from '../../constants/theme';
@@ -11,6 +11,7 @@ import { Banner, Button, ButtonPair, ListRow, PressableScale, Sheet } from '../u
 import { clearHistoryRange } from '../../utils/history';
 import { clearSiteChecks } from '../../utils/prefs/search';
 import { savedSignIns } from '../../utils/browser/savedSignIns';
+import { forgetSiteIcons } from '../../utils/browser/siteIcons';
 
 export type ClearRange = 'hour' | 'today' | 'week' | 'all';
 export type ClearMode = 'range' | 'browsing-data';
@@ -72,6 +73,11 @@ export function ClearHistorySheet({ visible, mode, onClose }: { visible: boolean
           await clearHistoryRange('all');
           await clearTabStates();
         }
+      }
+      // Saved site icons say where the person has been. They come back as pages are opened again.
+      if (mode !== 'range' || range === 'all') {
+        await clearSiteIcons();
+        forgetSiteIcons();
       }
     } catch {
       haptic('fail');

@@ -40,6 +40,68 @@ const PROPS = ['url', 'adBlock', 'allowAdsHosts', 'desktopMode'];
 const MODULE_FUNCTIONS = ['clearBrowserData'];
 const FILTER_FUNCTIONS = ['filtersConfigure', 'filtersStatus', 'filtersUpdateNow'];
 
+check('desktop request identity is ready before a UA-triggered restart', () => {
+  const helper = stripKotlinComments(read(BROWSER + '/BrowserDesktop.kt'));
+  assert(/setUserAgentMetadata\(settings, hints\)[\s\S]*settings.userAgentString = agent/.test(helper));
+  assert(/currentUserAgent = browserDesktop.agent\(desktopMode\)\s*browserDesktop.applyTo\(w, desktopMode, currentUserAgent\)/.test(view));
+  assert(helper.includes('if (desktop) desktopHints(original) else original'));
+});
+
+check('shared desktop preference reconciles current and stale documents without racing navigation', () => {
+  assert(read('app/browser.tsx').includes('desktopMode={desktop}'));
+  assert(read('components/browser/TabWebView.tsx').includes('desktopMode={desktopMode}'));
+  assert(view.includes('navigationPending = value != null'));
+  const failure = view.split('override fun onReceivedError')[1].split('override fun onPageStarted')[0];
+  assert.match(failure, /if \(!pageCallbacks\.owns\(failed\) && !pageCallbacks\.matchesRedirect\([^\n]+\)\) return[\s\S]*?scanAfterLoad = false\s+navigationPending = false/);
+  assert(view.includes('if (matchesNavigation(url)) navigationPending = false'));
+  assert(view.includes('FoundClassifier.navigationAddress(url) == FoundClassifier.navigationAddress(expected)'));
+  assert(view.includes('if (loading || navigationPending || webView.url != null) applyViewport(webView)'));
+  assert(view.includes('val idle = !loading && !navigationPending && webView.progress == 100'));
+  assert.match(view, /applyViewport\(webView\)\s*applyDesktopMode\(webView\)\s*if \(queuedTraversal == pageCallbacks\.generation\) return\s+if \(idle && historyMode\.canReload\(webView\.copyBackForwardList\(\)\.currentIndex, webView\.url\)\) reloadMainFrame/);
+  assert(/stopLoading\(\)\s*applyViewport\(webView\)/.test(view));
+  assert(/fun injectScripts\(view: WebView\)\s*\{\s*applyViewport\(view\)/.test(view));
+  assert(view.includes('if (desktopMode) BrowserDesktop.VIEWPORT else BrowserDesktop.RESTORE'));
+});
+
+check('Back and Forward settle on matching history commits without a page finish', () => {
+  for (const method of ['goBack', 'goForward']) {
+    const body = view.split('fun ' + method + '() {')[1].split('\n    }')[0];
+    assert.match(body, /expectMain\(backForward\.getItemAtIndex.*\?\.url\)\s+traversalMode = documentMode\s+.*webView\.go/);
+  }
+  assert.match(view, /private fun expectMain\(url: String\?\)\s*\{\s*navigationUrl = url\s+synchronized\(tracker\) \{\s*pageCallbacks\.begin\(url\)\s+mainRequests\.expect\(url\)\s*\}/);
+  const history = view.split('override fun doUpdateVisitedHistory')[1].split('if (loading)')[0];
+  assert.match(history, /\{\s*if \(!currentView\(view\)\) return\s+if \(!pageCallbacks\.history\(url, view\.url\)\) return\s+(?:\/\/[^\n]*\s+)*if \(!isReload && matchesNavigation\(url\)\) settleTraversal\(view\)/);
+});
+
+check('only a settled traversal with a changed identity can request one reload', () => {
+  const settle = view.split('private fun settleTraversal')[1].split('\n    }')[0];
+  assert.match(settle, /navigationPending = false\s+val served = traversalMode \?: return\s+traversalMode = null/);
+  assert(settle.includes('served == desktopMode'));
+  assert.match(settle, /mainHandler\.post[\s\S]*currentView\(view\)[\s\S]*generation == pageCallbacks\.generation[\s\S]*served != desktopMode[\s\S]*!loading && !navigationPending[\s\S]*historyMode\.canReload\(view\.copyBackForwardList\(\)\.currentIndex, view\.url\)[\s\S]*reloadMainFrame\(\)/);
+  assert.match(view, /field = value\s+traversalMode = null/);
+  assert.match(view, /if \(!pageCallbacks\.start\(url\)\) return\s+documentMode = desktopMode\s+traversalMode = null/);
+});
+
+check('cached desktop history uses the destination entry and waits for a visible, untouched page', () => {
+  for (const step of ['- steps', '+ 1']) {
+    assert(view.includes('historyMode.begin(backForward.currentIndex ' + step + ')'));
+  }
+  const finish = view.split('override fun onPageFinished')[1].split('override fun doUpdateVisitedHistory')[0];
+  assert.match(finish, /acceptDocument[\s\S]*injectScripts\(view\)\s+if \(!loadFailed\) finishHistoryMode\(view, url\)/);
+  assert.match(view, /historyOwner = historyMode.owner[\s\S]*historyMode.request\(url, request.method, historyOwner\)/);
+  assert(view.includes('historyMode.touch()'));
+  const correction = view.split('private fun finishHistoryMode')[1].split('private fun reloadMainFrame')[0];
+  const [reload, fit] = correction.split('val fit = historyMode.readyFit ?: return');
+  assert.match(reload, /if \(settled\(\) && historyMode\.dispatch\([^\n]+\)\) \{\s+reloadMainFrame\(historyCorrection = true\)/);
+  assert.match(fit, /view\.postVisualStateCallback[\s\S]*if \(!settled\(\) \|\| !historyMode\.canFit\(fit,[^\n]+ return\s+view\.evaluateJavascript\("window\.visualViewport && window\.visualViewport\.width \/ window\.innerWidth"\)/);
+  assert.match(fit, /if \(!settled\(\) \|\| !historyMode\.consumeFit\(fit,[^\n]+ return@evaluateJavascript[\s\S]*view\.zoomBy\(factor\)/);
+  assert.doesNotMatch(fit, /\b(?:reloadMainFrame|reload|loadMain|loadUrl|postUrl)\s*\(/);
+});
+
+check('only a matching finish from the current WebView settles navigation', () => {
+  assert.match(view, /override fun onPageFinished\(view: WebView, url: String\?\) \{\s*if \(!currentView\(view\)\) return\s+if \(!acceptDocument\(view, url\)\) return\s+if \(!loadFailed\) pageCallbacks\.commit\(\)\s+navigationPending = false/);
+});
+
 check('view is registered in MaglevEngineModule', () => {
   assert(/View\(MaglevBrowserView::class\)\s*\{/.test(mod), 'View(MaglevBrowserView::class) missing');
   assert(/class MaglevBrowserView\([^)]*\)\s*:\s*ExpoView\(/.test(view), 'MaglevBrowserView must extend ExpoView');
@@ -612,14 +674,16 @@ check('HTTP sign-in belongs to the active browser tab and consumes a matching ch
   assert(mod.includes('"onHttpAuth"') && mod.includes('AsyncFunction("answerHttpAuth")'));
   assert(ts.includes('httpAuthEnabled={!!onHttpAuth}'));
   const challenge = view.slice(view.indexOf('override fun onReceivedHttpAuthRequest'), view.indexOf('override fun shouldInterceptRequest'));
-  assert(challenge.includes('!active') && challenge.includes('view !== webView') && challenge.includes('!authNavigation'));
+  assert(challenge.includes('!currentView(view)') && challenge.includes('!active') && challenge.includes('view !== webView') && challenge.includes('!authNavigation'));
   assert(challenge.includes('site.equals(host, ignoreCase = true)') && challenge.includes('handler.useHttpAuthUsernamePassword()'));
   const answer = view.slice(view.indexOf('fun answerHttpAuth'), view.indexOf('private fun browserClient'));
   assert(/it.id == id[\s\S]*pendingAuth = null[\s\S]*handler.proceed/.test(answer));
   assert(/submittedAuth = request.url to promise[\s\S]*handler.proceed/.test(answer));
   assert(!answer.includes('promise.resolve(true)'), 'submitting is not acceptance');
   assert(challenge.includes('finishHttpAuth(null, false)'), 'a retry rejects the previous attempt');
-  assert(/onReceivedHttpError[\s\S]{0,240}finishHttpAuth\(request.url.toString\(\), false\)/.test(view));
+  const httpErrors = view.match(/override fun onReceivedHttpError\([\s\S]*?\n        \}/g) || [];
+  assert.strictEqual(httpErrors.length, 1, 'one HTTP error callback handles both paths');
+  assert(/if \(!request\.isForMainFrame\) return\s+if \(!currentView\(view\)\) return\s+finishHttpAuth\(request.url.toString\(\), false\)\s+archiveHandoff.reject/.test(httpErrors[0]));
   assert(/onPageCommitVisible\(view:[\s\S]{0,250}finishHttpAuth\(url, !loadFailed/.test(view));
   assert(/fun tearDown[^{]+\{\s*cancelHttpAuth\(\)/.test(view));
   assert(/active = value\s+if \(!value\) cancelHttpAuth\(\)/.test(view));

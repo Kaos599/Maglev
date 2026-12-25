@@ -5,13 +5,14 @@
 import { PROVIDERS } from './providers/index.ts';
 import { createTorznabProvider } from './providers/torznab.ts';
 import { ProviderError } from './http.ts';
-import { withTorrentSource } from './magnet.ts';
+import { normalizeInfoHash, privateFileSource, withTorrentSource } from './magnet.ts';
 import { pausedFor, recordFailure, recordSuccess } from './health.ts';
 import { CATEGORY_ORDER } from './types.ts';
 import { decodeEntities } from './text.ts';
 import { looksAdult } from './adultName.ts';
 import { missingTokens, titleTokens } from './match.ts';
 import { applyListOverrides, listDisabled } from '../lists/store.ts';
+import { validateTrackerUrl } from '../../modules/maglev-engine/src/trackerUrl.ts';
 import type { Category, MergedResult, SearchProvider, SearchResult, SearchUpdate, SortKey, SourceStatus } from './types.ts';
 
 export { PROVIDERS, createTorznabProvider };
@@ -60,22 +61,219 @@ function lookup(id: string, extra?: SearchProvider[]): SearchProvider | undefine
   return builtIn ? applyListOverrides(builtIn) : extra?.find((p) => p.id === id);
 }
 
+/** Only shipped endpoints qualify, including a fallback that may be tried after the first mirror fails. */
+function isPublicProvider(provider: SearchProvider, mirrorOverride?: string): boolean {
+  const builtIn = PROVIDERS.find((p) => p.id === provider.id);
+  if (!builtIn || provider.method === 'torznab' || mirrorOverride || !provider.mirrors.length) return false;
+  const shipped = new Set(builtIn.mirrors.map((mirror) => mirror.replace(/\/+$/, '')));
+  return provider.mirrors.every((mirror) => shipped.has(mirror.replace(/\/+$/, '')));
+}
+
+const NO_PRIVATE_SOURCE = "The indexer didn't supply a private tracker or a .torrent link. Try another result.";
+
+function knownResult<T extends SearchResult>(row: T): T {
+  if (row.trackerPolicy === 'private') {
+    if (!row.magnet && !row.torrentUrl) throw new ProviderError('parse', NO_PRIVATE_SOURCE);
+    return row;
+  }
+  return row.torrentUrl && row.magnet ? { ...row, magnet: withTorrentSource(row.magnet, row.torrentUrl) } : row;
+}
+
+function sameResultSource(current: SearchResult, requested: SearchResult): boolean {
+  return current.infoHash === requested.infoHash && current.providerId === requested.providerId &&
+    current.magnet === requested.magnet && current.torrentUrl === requested.torrentUrl &&
+    current.directUrl === requested.directUrl && current.detailUrl === requested.detailUrl;
+}
+
+/** A private or unclassified row with the only source Add may use for it. */
+function restrictedResult<T extends SearchResult>(row: T): T {
+  const magnet = row.trackerPolicy === 'private' ? privateAddSource(row) : unknownAddMagnet(row);
+  return { ...row, magnet, torrentUrl: undefined };
+}
+
+/**
+ * The private or unclassified row, shown or hidden, of a torrent this source names. A row whose magnet sits on a detail
+ * page has a stand-in key until that page is read, so merging by key never sees that the two are one torrent. Every
+ * torrent link that Add, Share or Copy lets out of Search is checked here by its real hash, right before it goes.
+ */
+function restrictedCopyOf(source: SearchResult, updates: readonly (SearchUpdate | null)[]): MergedResult | undefined {
+  const named = new Set([normalizeInfoHash(source.infoHash), ...magnetHashes(source.magnet)]);
+  named.delete(null);
+  return updates
+    .flatMap((update) => [...(update?.results ?? []), ...(update?.hiddenPrivateResults ?? [])])
+    .filter((row) => restrictedTrackerPolicy(row) &&
+      [normalizeInfoHash(row.infoHash), ...magnetHashes(row.magnet)].some((hash) => named.has(hash)))
+    .sort((a, b) => magnetRank(b) - magnetRank(a))[0];
+}
+
+/**
+ * Check the current winner immediately before dispatching Add after an async read. `updates` are the results at the tap
+ * and the ones now: a restricted copy of the torrent in either supplies the source, the newest one when they are equal.
+ */
+export function selectResolvedResult<T extends SearchResult>(
+  ready: T, current: T | undefined, requested: T, ...updates: [SearchUpdate | null, ...(SearchUpdate | null)[]]
+): T | MergedResult {
+  const selected = currentSource(ready, current, requested);
+  const restricted = restrictedCopyOf(selected, [...updates].reverse());
+  return restricted ? restrictedResult(restricted) : selected;
+}
+
+function currentSource<T extends SearchResult>(ready: T, current: T | undefined, requested: T): T {
+  if (current && restrictedTrackerPolicy(current)) return restrictedResult(current);
+  if (restrictedTrackerPolicy(requested)) {
+    throw new ProviderError('cancelled', 'The search result changed. Try again.');
+  }
+  if (current && sameResultSource(current, requested)) return ready;
+  if (current?.magnet || current?.directUrl) return knownResult(current);
+  throw new ProviderError('cancelled', 'The search result changed. Try again.');
+}
+
+function restrictedTrackerPolicy(row: Pick<SearchResult, 'trackerPolicy'>): boolean {
+  return row.trackerPolicy === 'private' || row.trackerPolicy === 'unknown';
+}
+
+export function canShareSearchResult(update: SearchUpdate | null, row: SearchResult | undefined): row is SearchResult {
+  return !!row && !restrictedTrackerPolicy(row) && update?.publicSources?.includes(row.providerId) === true;
+}
+
+/** Every info hash a magnet names, in order. Null stands for a part that can't be read. */
+function magnetHashes(magnet: string): (string | null)[] {
+  const hashes: (string | null)[] = [];
+  if (!/^magnet:\?/i.test(magnet)) return hashes;
+  for (const pair of magnet.slice(8).split('#', 1)[0].replace(/[\t\r\n]/g, '').split('&')) {
+    const separator = pair.indexOf('=');
+    if (separator < 0) continue;
+    try {
+      if (!/^xt(?:\.[0-9]+)?$/i.test(decodeURIComponent(pair.slice(0, separator)))) continue;
+      const topic = decodeURIComponent(pair.slice(separator + 1));
+      if (!/^urn:btih:/i.test(topic)) continue;
+      hashes.push(normalizeInfoHash(topic.slice(9)));
+    } catch {
+      hashes.push(null);
+    }
+  }
+  return hashes;
+}
+
+/** The one hash a magnet names, or null when it names none, several, or can't be read whole. */
+function verifiedMagnetHash(magnet: string): string | null {
+  const [hash = null, ...rest] = magnetHashes(magnet);
+  return rest.every((other) => other === hash) ? hash : null;
+}
+
+function matchingHash(row: SearchResult): string {
+  const hash = verifiedMagnetHash(row.magnet);
+  if (!hash || hash !== normalizeInfoHash(row.infoHash)) {
+    throw new ProviderError('parse', 'The indexer supplied a mismatched magnet. Try another result.');
+  }
+  return hash;
+}
+
+/**
+ * The indexer said nothing about privacy, so the magnet works like any other and keeps every tracker. The mark holds back
+ * sharing and cloud services until the torrent's own private flag is known. A feed cannot set or clear it.
+ */
+function unknownAddMagnet(row: SearchResult): string {
+  matchingHash(row);
+  const kept = row.magnet.split('#', 1)[0].slice(8).split('&').filter((pair) => {
+    try {
+      return !/^x\.maglev\./i.test(decodeURIComponent(pair.split('=', 1)[0]));
+    } catch {
+      return true;
+    }
+  });
+  return withTorrentSource(`magnet:?${kept.join('&')}&x.maglev.private=unknown`, row.torrentUrl);
+}
+
+/** The result's own tracker, or its own .torrent file when it has none. Never public discovery. */
+function privateAddSource(row: SearchResult): string {
+  if (row.magnet) {
+    const hash = matchingHash(row);
+    // The indexer parser normalizes tracker keys to tr. Keep the first valid spelling, including the passkey.
+    for (const pair of row.magnet.slice(8).split('#', 1)[0].split('&')) {
+      if (!/^tr=/i.test(pair)) continue;
+      let tracker: string;
+      try {
+        tracker = decodeURIComponent(pair.slice(3).replace(/\+/g, ' '));
+      } catch {
+        continue;
+      }
+      if (tracker === tracker.trim() && validateTrackerUrl(tracker).ok) {
+        return `magnet:?xt=urn:btih:${hash}&tr=${encodeURIComponent(tracker)}&x.maglev.private=1`;
+      }
+    }
+  } else if (row.torrentUrl) {
+    const hash = normalizeInfoHash(row.infoHash);
+    if (hash) return privateFileSource(row.torrentUrl, hash);
+  }
+  throw new ProviderError('parse', NO_PRIVATE_SOURCE);
+}
+
+function publicDirectLink(row: SearchResult): string | null {
+  const url = row.directUrl;
+  if (!url) return null;
+  if (row.providerId === 'gutenberg') {
+    const [, id] = /^gutenberg:(\d+)$/.exec(row.infoHash) ?? [];
+    return id && url === `https://www.gutenberg.org/ebooks/${id}.epub3.images` ? url : null;
+  }
+  // LibriVox publishes ZIPs in these public Internet Archive routes.
+  if (row.providerId !== 'librivox') return null;
+  const archive = /^https:\/\/archive\.org\/(compress|download)\/([A-Za-z0-9][\w.-]*)\/([^?#]+)$/.exec(url);
+  if (!archive) return null;
+  const [, route, item, file] = archive;
+  if (route === 'compress') {
+    return ['64KBPS', '128KBPS'].some((format) => file === `formats=${format}%20MP3&file=/${item}.zip`) ? url : null;
+  }
+  return ['.zip', '_64kb_mp3.zip', '_128kb_mp3.zip'].some((suffix) => file === item + suffix) ? url : null;
+}
+
+/** Export a public identifier or a verified public file URL, never the private source assembled for Add. */
+export function selectSearchShareLink(
+  ready: SearchResult, current: SearchResult | undefined, requested: SearchResult, update: SearchUpdate | null,
+): string | null {
+  if (!canShareSearchResult(update, requested) || !canShareSearchResult(update, current)) return null;
+  const selected = sameResultSource(current, requested) ? ready : current;
+  if (selected.providerId !== current.providerId || !canShareSearchResult(update, selected)) return null;
+  if (restrictedCopyOf(selected, [update])) return null;
+  if (selected.directUrl && !selected.magnet) return publicDirectLink(selected);
+  const hash = verifiedMagnetHash(selected.magnet);
+  const expected = normalizeInfoHash(current.infoHash) ?? normalizeInfoHash(selected.infoHash);
+  return hash && hash === expected ? `magnet:?xt=urn:btih:${hash}` : null;
+}
+
 /**
  * Gives a result its real magnet and info hash before it is added. Rows that already have a magnet pass through.
  * Throws a ProviderError (for example 'challenge' when the site wants its check again).
  */
 export async function resolveResult<T extends SearchResult>(r: T, signal: AbortSignal, extra?: SearchProvider[], mirrorOverride?: Record<string, string>): Promise<T> {
-  if (r.directUrl && !r.magnet) return r; // a direct file has nothing to resolve
-  if (r.magnet) return r.torrentUrl ? { ...r, magnet: withTorrentSource(r.magnet, r.torrentUrl) } : r;
+  if (r.trackerPolicy === 'private' || r.magnet) return knownResult(r);
+  if (r.directUrl) return r; // a direct file has nothing to resolve
   const p = lookup(r.providerId, extra);
   if (!p?.resolveMagnet) throw new ProviderError('parse', 'No magnet link for this result');
   const { magnet, infoHash } = await p.resolveMagnet(r, signal, mirrorOverride?.[r.providerId] || undefined);
   return { ...r, magnet, infoHash };
 }
 
+/** Resolve a Share preview only through the currently effective shipped provider endpoints. */
+export async function resolveSearchShareResult<T extends SearchResult>(r: T, signal: AbortSignal): Promise<T | null> {
+  const provider = lookup(r.providerId);
+  if (!provider?.resolveMagnet || !r.detailUrl || !isPublicProvider(provider)) return null;
+  let detail: URL;
+  try {
+    detail = new URL(r.detailUrl);
+  } catch {
+    return null;
+  }
+  if (detail.username || detail.password ||
+      !provider.mirrors.some((mirror) => new URL(mirror).origin === detail.origin)) return null;
+  const { magnet, infoHash } = await provider.resolveMagnet(r, signal);
+  return { ...r, magnet, infoHash };
+}
+
 /** Where Add sends a direct-file result: the link flow. Null for a magnet result. */
-export function directAddRoute(r: Pick<SearchResult, 'directUrl'>): { pathname: '/add-download'; params: { source: string } } | null {
-  return r.directUrl && /^https:\/\//i.test(r.directUrl) ? { pathname: '/add-download', params: { source: r.directUrl } } : null;
+export function directAddRoute(r: Pick<SearchResult, 'directUrl' | 'trackerPolicy'>): { pathname: '/add-download'; params: { source: string } } | null {
+  return !restrictedTrackerPolicy(r) && r.directUrl && /^https:\/\//i.test(r.directUrl)
+    ? { pathname: '/add-download', params: { source: r.directUrl } } : null;
 }
 
 function effectiveCategories(p: SearchProvider, prefs: Pick<ProviderPrefs, 'useFor' | 'adult'>): Category[] {
@@ -129,6 +327,23 @@ function priorityOf(priority: readonly string[]): (id: string) => number {
   return (id) => at.get(id) ?? Number.MAX_SAFE_INTEGER;
 }
 
+/** Never splice a tracker or metadata source from another row into an indexer magnet.
+ * Choose privacy first, then a tracked magnet, then a private row's own .torrent file, then the usual seed and provider order. */
+function magnetRank(row: SearchResult): number {
+  const scope = row.trackerPolicy === 'private' ? 3 : row.trackerPolicy === 'unknown' ? 2 : row.trackerPolicy === 'supplied' ? 1 : 0;
+  const own = /(?:^magnet:\?|&)tr=/i.test(row.magnet) ? 2 : row.trackerPolicy === 'private' && row.torrentUrl ? 1 : 0;
+  return scope * 3 + own;
+}
+
+function sourceSeeders(row: SearchResult | MergedResult): number | undefined {
+  return 'winnerSeeders' in row ? row.winnerSeeders ?? undefined : row.seeders;
+}
+
+function compareSources(a: SearchResult, b: SearchResult, prio: (id: string) => number): number {
+  return magnetRank(b) - magnetRank(a) || rank(sourceSeeders(b)) - rank(sourceSeeders(a)) ||
+    prio(a.providerId) - prio(b.providerId);
+}
+
 export function mergeResults(rows: SearchResult[], priority: string[]): MergedResult[] {
   const prio = priorityOf(priority);
   const groups = new Map<string, SearchResult[]>();
@@ -141,7 +356,7 @@ export function mergeResults(rows: SearchResult[], priority: string[]): MergedRe
   }
   const out: MergedResult[] = [];
   for (const g of groups.values()) {
-    const ordered = g.slice().sort((a, b) => rank(b.seeders) - rank(a.seeders) || prio(a.providerId) - prio(b.providerId));
+    const ordered = g.slice().sort((a, b) => compareSources(a, b, prio));
     const best = ordered[0];
     const sources = Array.from(new Set(g.slice().sort((a, b) => prio(a.providerId) - prio(b.providerId)).map((r) => r.providerId)));
     const seeds = g.map((r) => r.seeders).filter((n): n is number => n !== undefined);
@@ -149,12 +364,13 @@ export function mergeResults(rows: SearchResult[], priority: string[]): MergedRe
     const dates = g.map((r) => r.publishedAt).filter((n): n is number => n !== undefined);
     out.push({
       ...best,
+      winnerSeeders: sourceSeeders(best) ?? null,
       seeders: seeds.length ? Math.max(...seeds) : undefined,
       leechers: leech.length ? Math.max(...leech) : undefined,
       publishedAt: dates.length ? Math.min(...dates) : undefined,
       sizeBytes: best.sizeBytes ?? g.find((r) => r.sizeBytes !== undefined)?.sizeBytes,
       // The winning row may lack the .torrent link another source gave for the same hash.
-      torrentUrl: best.torrentUrl ?? ordered.find((r) => r.torrentUrl)?.torrentUrl,
+      torrentUrl: best.trackerPolicy ? best.torrentUrl : best.torrentUrl ?? ordered.find((r) => r.torrentUrl)?.torrentUrl,
       sources,
     });
   }
@@ -168,23 +384,61 @@ export function mergeInto(existing: MergedResult[], rows: SearchResult[], priori
   for (const r of rows) {
     const m = byHash.get(r.infoHash);
     if (!m) {
-      byHash.set(r.infoHash, { ...r, sources: [r.providerId] });
+      byHash.set(r.infoHash, { ...r, winnerSeeders: sourceSeeders(r) ?? null, sources: [r.providerId] });
       continue;
     }
     const pick = (a?: number, b?: number, f: (x: number, y: number) => number = Math.max) => (a === undefined ? b : b === undefined ? a : f(a, b));
     const sources = Array.from(new Set([...m.sources, r.providerId])).sort((a, b) => prio(a) - prio(b));
-    const better = rank(r.seeders) > rank(m.seeders);
+    const best = compareSources(r, m, prio) < 0 ? r : m;
     byHash.set(r.infoHash, {
-      ...(better ? r : m),
+      ...best,
+      winnerSeeders: sourceSeeders(best) ?? null,
       seeders: pick(m.seeders, r.seeders),
       leechers: pick(m.leechers, r.leechers),
       publishedAt: pick(m.publishedAt, r.publishedAt, Math.min),
       sizeBytes: m.sizeBytes ?? r.sizeBytes,
-      torrentUrl: m.torrentUrl ?? r.torrentUrl,
+      torrentUrl: best.trackerPolicy ? best.torrentUrl : m.torrentUrl ?? r.torrentUrl,
       sources,
     });
   }
   return Array.from(byHash.values());
+}
+
+function visibleResults(merged: MergedResult[], hideDead: boolean): Pick<SearchUpdate, 'results' | 'hiddenPrivateResults'> {
+  if (!hideDead) return { results: merged, hiddenPrivateResults: undefined };
+  return {
+    results: merged.filter((r) => r.seeders !== 0),
+    hiddenPrivateResults: merged.filter((r) => r.seeders === 0 && restrictedTrackerPolicy(r)),
+  };
+}
+
+export function mergeSearchUpdate(update: SearchUpdate, late: SearchResult[], priority: string[], hideDead: boolean): SearchUpdate {
+  const merged = mergeInto([...update.results, ...(update.hiddenPrivateResults ?? [])], late, priority);
+  return { ...update, ...visibleResults(merged, hideDead) };
+}
+
+/** Overlay retries onto the original stream. A later original snapshot never contains those outcomes itself. */
+export function applySearchRetries(
+  original: SearchUpdate, retries: ReadonlyMap<string, RunOutcome>, priority: string[], hideDead: boolean,
+): SearchUpdate {
+  if (!retries.size) return original;
+  const late = Array.from(retries.values()).flatMap((outcome) => outcome.results);
+  return {
+    ...mergeSearchUpdate(original, late, priority, hideDead),
+    publicSources: original.publicSources?.filter((id) => retries.get(id)?.publicSource !== false),
+    publicOnly: original.publicOnly && Array.from(retries.values()).every((outcome) => outcome.publicSource),
+    sources: original.sources.map((source) => retries.get(source.providerId)?.status ?? source),
+  };
+}
+
+export function canPrefetchSearch(update: SearchUpdate | null): boolean {
+  return !!update?.publicOnly && !update.hiddenPrivateResults?.length && !update.results.some(restrictedTrackerPolicy);
+}
+
+/** Only Search's speculative reader uses this gate. Add still resolves the selected source on demand. */
+export function searchPrefetchSource(update: SearchUpdate | null, row: SearchResult | undefined): string | null {
+  if (!canPrefetchSearch(update) || !row?.magnet || restrictedTrackerPolicy(row)) return null;
+  return withTorrentSource(row.magnet, row.torrentUrl);
 }
 
 /** How well a name covers the query words: 0 has every word, 1 lacks one word of a 3+ word query, 2 is the rest. */
@@ -228,17 +482,20 @@ interface RunArgs {
   cancel?: AbortSignal;
 }
 
-interface RunOutcome {
+export interface RunOutcome {
   status: SourceStatus;
   results: SearchResult[];
+  publicSource: boolean;
 }
 
 async function runProvider(a: RunArgs): Promise<RunOutcome> {
   const { provider: p } = a;
   const started = Date.now();
+  const publicSource = isPublicProvider(p, a.mirrorOverride);
   const finish = (state: SourceStatus['state'], results: SearchResult[], message?: string): RunOutcome => ({
     status: { providerId: p.id, state, count: results.length, ms: Date.now() - started, message },
     results,
+    publicSource,
   });
 
   const left = pausedFor(p.id);
@@ -299,7 +556,8 @@ async function runProvider(a: RunArgs): Promise<RunOutcome> {
     let rows = await Promise.race([work, gate]);
     // A source's own movies or tv label wins over the name check, so a film called "xXx" stays.
     if (a.hideAdult) rows = rows.filter((r) => r.category === 'movies' || r.category === 'tv' || (r.category !== 'adult' && !looksAdult(r.name)));
-    if (a.hideDead) rows = rows.filter((r) => r.seeders !== 0);
+    // A zero-seed restricted row still carries the scope of any duplicate that another source reported.
+    if (a.hideDead) rows = rows.filter((r) => r.seeders !== 0 || restrictedTrackerPolicy(r));
     recordSuccess(p.id);
     return finish(rows.length ? 'done' : 'empty', rows);
   } catch (e) {
@@ -331,6 +589,9 @@ async function runProvider(a: RunArgs): Promise<RunOutcome> {
  */
 export async function searchAll(q: string, category: Category, opts: SearchOptions): Promise<SearchUpdate> {
   const providers = eligibleProviders(category, opts);
+  // Derive this from the requested sources, before any reply or Cloudflare check can settle.
+  const publicSources = providers.filter((p) => isPublicProvider(p, opts.mirrorOverride?.[p.id])).map((p) => p.id);
+  const publicOnly = publicSources.length > 0 && publicSources.length === providers.length;
   const limit = opts.limit ?? 50;
   const waitMs = (opts.waitSeconds ?? 8) * 1000;
   // Adult rows show in All only when asked for; the Adult chip always shows them while adult is on.
@@ -344,11 +605,18 @@ export async function searchAll(q: string, category: Category, opts: SearchOptio
 
   // Results are merged and sorted only for someone who reads them: the final update, or a listener that shows them.
   const streamResults = opts.streamResults ?? true;
-  const snapshot = (done: boolean): SearchUpdate => ({
-    results: done || streamResults ? sortResults(mergeResults(providers.flatMap((p) => rows.get(p.id) ?? []), opts.enabled), opts.sort, q) : [],
-    sources: providers.map((p) => ({ ...statuses.get(p.id)! })),
-    done,
-  });
+  const snapshot = (done: boolean): SearchUpdate => {
+    const merged = done || streamResults ? mergeResults(providers.flatMap((p) => rows.get(p.id) ?? []), opts.enabled) : [];
+    const visible = visibleResults(merged, hideDead);
+    return {
+      ...visible,
+      publicOnly,
+      publicSources,
+      results: sortResults(visible.results, opts.sort, q),
+      sources: providers.map((p) => ({ ...statuses.get(p.id)! })),
+      done,
+    };
+  };
   const listening = typeof opts.onUpdate === 'function';
   const emit = (u: SearchUpdate) => {
     try {
@@ -409,7 +677,7 @@ export async function rerunProvider(
   q: string,
   category: Category,
   opts: RerunOptions,
-): Promise<{ status: SourceStatus; results: SearchResult[] } | null> {
+): Promise<RunOutcome | null> {
   const p = lookup(id, opts.extraProviders);
   if (!p || !q.trim()) return null;
   return runProvider({

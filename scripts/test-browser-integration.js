@@ -27,7 +27,7 @@ const copy = read('constants/copy.ts');
 check('a blank tab mounts StartPage', /<StartPage[\s\S]{0,300}privateMode=\{prefs\.privateBrowsing\}/.test(scr) && /\{!hasPage \? \(\s*<StartPage/.test(scr));
 check('StartPage opens a new tab or the current one', /o\?\.newTab\) openTabChecked\(\{ url \}\)[\s\S]{0,40}else go\(url\)/.test(scr));
 check('RecentHistory is gone', !fs.existsSync(path.join(root, 'components/browser/RecentHistory.tsx')) && !/RecentHistory/.test(scr));
-check('the page menu has the bookmark action in its icon row (save, or edit when saved)', /key: 'bookmark'[\s\S]*?addWithNotice\(pageUrl, pageTitle, showNotice\)/.test(scr) && /afterSheetCloses\(\(\) => setBookmarkEditOpen\(true\)\)/.test(scr));
+check('the page menu has the bookmark action in its icon row (save, or edit when saved)', /key: 'bookmark'[\s\S]*?addWithNotice\(pageUrl, pageTitle, showNotice,/.test(scr) && /afterSheetCloses\(\(\) => setBookmarkEditOpen\(true\)\)/.test(scr));
 check('the bookmark action sits in the icon row, before the page-only rows', /key: 'bookmark'[\s\S]*?\{hasPage \? \(/.test(scr));
 
 // ---- media long press ----

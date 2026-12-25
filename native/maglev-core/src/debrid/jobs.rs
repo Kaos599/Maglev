@@ -209,6 +209,14 @@ fn sign_in_error(service: Service) -> EngineError {
     engine_error(&DebridError::new(service, DebridCode::SignIn, None, None))
 }
 
+/// Check before reducing a magnet to its hash or sending it to a service.
+pub(crate) fn check_debrid_source(source: &str) -> Result<(), EngineError> {
+    if crate::source::restricted_magnet(source) {
+        return Err(EngineError::new(ErrorCode::InvalidSource, "This link can only be downloaded directly."));
+    }
+    Ok(())
+}
+
 /// One folder or file name that any file system takes: no separators, no control characters, none of the characters
 /// Android's shared storage refuses, and at most 255 bytes.
 fn clean_segment(s: &str) -> String {
@@ -434,6 +442,7 @@ impl DebridJobs {
 
     /// Offered only while a key is held. One torrent is one job: the same hash twice answers `DUPLICATE`.
     pub fn add(&self, source: &str, svc: Service, opts: AddOptions, now_secs: i64) -> Result<String, EngineError> {
+        check_debrid_source(source)?;
         if !self.tokens.has(svc) {
             return Err(sign_in_error(svc));
         }
@@ -595,6 +604,7 @@ impl DebridJobs {
     /// The magnet link of a job, for "Copy magnet link".
     pub fn magnet(&self, id: &str) -> Result<String, EngineError> {
         let j = self.get(id).ok_or_else(EngineError::not_found)?;
+        check_debrid_source(&j.source)?;
         if j.source.trim_start().to_ascii_lowercase().starts_with("magnet:") {
             Ok(j.source)
         } else {
@@ -926,6 +936,28 @@ impl DebridJobs {
         }
         let _busy = Busy(&self.busy, id.to_string());
         let Some(job) = self.get(id) else { return };
+        if check_debrid_source(&job.source).is_err() {
+            if job.phase == Phase::Cancelling {
+                self.step_remove(&job, now_ms).await;
+                return;
+            }
+            // Old saved jobs may predate admission checks. Keep the record and any remote copy, but never
+            // look up its hash, send its source, or dispatch another service operation.
+            self.with(id, |j, _| {
+                if !j.phase.is_over() {
+                    j.phase = Phase::Failed;
+                    j.error = Some(JobError {
+                        code: "INVALID_SOURCE".into(),
+                        message: "This link can only be downloaded directly.".into(),
+                        http_status: None,
+                        service_code: None,
+                    });
+                    j.still_on_service |= j.sent || j.service_id.is_some();
+                    j.retry_at_ms = None;
+                }
+            });
+            return;
+        }
         if job.retry_at_ms.map(|t| t > now_ms).unwrap_or(false) {
             return;
         }
@@ -1546,6 +1578,11 @@ impl DebridJobs {
                 }
             }
         }
+        // A lookup by hash would disclose the restricted source even during cleanup.
+        if check_debrid_source(&job.source).is_err() {
+            self.apply(&job.id, Event::RemoveSkipped);
+            return;
+        }
         let Some(tok) = self.token(job.service) else {
             self.apply(&job.id, Event::RemoveSkipped);
             return;
@@ -1684,6 +1721,7 @@ impl DebridJobs {
                     "total_size": j.total_size,
                     "error": j.error.as_ref().map(|e| json!({ "code": e.code, "message": e.message })),
                     "retry_at_ms": j.retry_at_ms,
+                    "private_discovery": crate::source::restricted_magnet(&j.source),
                     "still_on_service": j.still_on_service,
                     "added_by_maglev": j.added_by_maglev,
                     "added_at": j.added_at,
@@ -1906,6 +1944,40 @@ mod tests {
         static CLOCK: AtomicI64 = AtomicI64::new(1_000_000);
         for _ in 0..n {
             r.jobs.tick(CLOCK.fetch_add(700_000, Ordering::SeqCst)).await;
+        }
+    }
+
+    #[tokio::test]
+    async fn restricted_sources_cannot_be_admitted_or_dispatched_after_restore() {
+        for marker in ["1", "unknown"] {
+            let r = rig(&format!("restricted-{marker}"));
+            r.jobs.set_token(Service::TorBox, KEY);
+            let source = format!("{MAGNET}&x.maglev.private={marker}");
+            let error = r.jobs.add(&source, Service::TorBox, AddOptions::default(), 100).unwrap_err();
+            assert_eq!(error.code, ErrorCode::InvalidSource);
+            assert!(r.jobs.inner.lock().jobs.is_empty());
+            assert!(r.net.log.lock().is_empty());
+            assert!(super::check_debrid_source(&source).is_err());
+            assert!(super::check_debrid_source(MAGNET).is_ok());
+
+            for (i, phase) in [Phase::Checking, Phase::Adding, Phase::Cloud, Phase::Ready, Phase::Cancelling].into_iter().enumerate() {
+                let id = format!("saved-{i}");
+                let mut job = Job::new(id, Service::TorBox, source.clone(), HASH.into(), 100);
+                job.phase = phase;
+                job.sent = true;
+                r.jobs.insert_for_test(job);
+            }
+            let restarted = rig_in(r.dir.clone(), Settings::default());
+            restarted.jobs.set_token(Service::TorBox, KEY);
+            assert_eq!(restarted.jobs.magnet("saved-0").unwrap_err().code, ErrorCode::InvalidSource);
+            assert_eq!(restarted.jobs.snapshots(1)[0]["private_discovery"], true);
+            ticks(&restarted, 2).await;
+            assert!(restarted.net.log.lock().is_empty());
+            let saved = restarted.jobs.inner.lock();
+            assert_eq!(saved.jobs.len(), 5);
+            assert_eq!(saved.jobs["saved-4"].phase, Phase::Cancelled);
+            assert!(saved.jobs.values().filter(|j| j.id != "saved-4").all(|j| j.phase == Phase::Failed));
+            assert!(saved.jobs.values().all(|j| j.still_on_service));
         }
     }
 

@@ -760,7 +760,7 @@ impl TorrentStateLive {
     /// data now. Private torrents (a private tracker may read a second address as account sharing) and finished ones
     /// never get one, nor does a session whose peers go through a user proxy.
     fn maglev_mobile_slot(&self, addr: SocketAddr, ipv4_only: bool) -> Option<OutgoingSlot> {
-        if self.metadata.info.info().private || self.is_finished() || self.shared.connector.maglev_has_proxy() {
+        if self.shared.is_private(&self.metadata) || self.is_finished() || self.shared.connector.maglev_has_proxy() {
             return None;
         }
         let line = crate::maglev_mobile::line()?;
@@ -1387,7 +1387,7 @@ impl PeerConnectionHandler for &'_ PeerHandler {
                 if self.maglev_mobile {
                     // MAGLEV PATCH: metadata is upload too; nothing is sent over mobile data.
                     trace!("ignoring a metadata request from a peer on mobile data");
-                } else if self.state.metadata.info.info().private {
+                } else if self.state.shared.is_private(&self.state.metadata) {
                     warn!(
                         id = self.state.shared.id,
                         info_hash = ?self.state.shared.info_hash,
@@ -1402,7 +1402,7 @@ impl PeerConnectionHandler for &'_ PeerHandler {
                 }
             }
             Message::Extended(ExtendedMessage::UtPex(pex)) => {
-                if self.state.metadata.info.info().private {
+                if self.state.shared.is_private(&self.state.metadata) {
                     warn!(
                         id = self.state.shared.id,
                         info_hash = ?self.state.shared.info_hash,
@@ -1506,7 +1506,7 @@ impl PeerConnectionHandler for &'_ PeerHandler {
         }
 
         // MAGLEV PATCH: peers on mobile data are not sent PEX: mobile data carries downloads only.
-        if !self.state.metadata.info.info().private && hs.m.ut_pex.is_some() && !self.maglev_mobile {
+        if !self.state.shared.is_private(&self.state.metadata) && hs.m.ut_pex.is_some() && !self.maglev_mobile {
             spawn_with_cancel(
                 debug_span!(
                     parent: self.state.shared.span.clone(),
@@ -1565,6 +1565,9 @@ impl PeerConnectionHandler for &'_ PeerHandler {
         &self,
         handshake: &mut ExtendedHandshake<ByteBuf>,
     ) -> anyhow::Result<()> {
+        if self.state.shared.is_private(&self.state.metadata) {
+            handshake.m.ut_pex = Some(0);
+        }
         // MAGLEV PATCH: a peer on mobile data is not offered metadata, so it does not ask for any. Id 0 is how
         // BEP 10 says "not supported" (the `m` dictionary can't leave a key out).
         if self.maglev_mobile {

@@ -21,7 +21,7 @@ import type {
 } from '../../modules/maglev-engine/src/MaglevEngine.types.ts';
 import { ADMISSION_RESERVE_BYTES, admissionFree, admit, pendingNeedOf } from '../admission.ts';
 import type { AdmissionOutcome } from '../admission.ts';
-import { buildMagnet, infoHashFromMagnet, normalizeInfoHash, withTorrentSource } from '../search/magnet.ts';
+import { buildMagnet, privateMagnet, infoHashFromMagnet, normalizeInfoHash, withTorrentSource } from '../search/magnet.ts';
 import { browseArgsFromQuery, collapseWorks, filterForBrowse, orderBrowse, workKey } from '../search/browse.ts';
 import type { BrowseKind, BrowseOrder, BrowsePeriod } from '../search/browse.ts';
 import { riskySources } from '../search/safety.ts';
@@ -307,6 +307,7 @@ const DETAIL_FILES_SHOWN = 8;
 
 const STALE_CARD = 'This card is no longer valid. Ask me again.';
 const LINK_MISMATCH = "The source's link doesn't match this result, so Maglev won't use it.";
+const USE_SEARCH_FOR_RESULT = 'Open Search to add this result.';
 
 interface Stored {
   hash: string;
@@ -416,6 +417,8 @@ export function planStepId(cardId: string, index: number): string {
 export function createToolRunner(deps: ToolRunnerDeps): ToolRunner {
   const registry = new HandleRegistry();
   const results = new Map<string, Stored>();
+  // A later restricted duplicate retires older links and cards for this hash for the rest of the chat.
+  const searchOnlyHashes = new Set<string>();
   const cards = new Map<string, CardRecord>();
   /** Engine calls of confirmed actions that have not returned yet, by card and step. */
   const inflight = new Map<string, Promise<ExecuteResult>>();
@@ -536,6 +539,20 @@ export function createToolRunner(deps: ToolRunnerDeps): ToolRunner {
     return results.get(value) ?? null;
   }
 
+  const hashKey = (hash: string): string => normalizeInfoHash(hash) ?? hash;
+
+  function needsSearch(row: MergedResult, realHash?: string): boolean {
+    return row.trackerPolicy === 'private' || row.trackerPolicy === 'unknown' ||
+      privateMagnet(row.magnet) ||
+      searchOnlyHashes.has(hashKey(row.infoHash)) || (realHash !== undefined && searchOnlyHashes.has(realHash));
+  }
+
+  function rememberSearchOnly(update: SearchUpdate): void {
+    for (const row of [...update.results, ...(update.hiddenPrivateResults ?? [])]) {
+      if (needsSearch(row)) searchOnlyHashes.add(hashKey(row.infoHash));
+    }
+  }
+
   function refFor(value: unknown): TransferRef | null {
     let v: unknown = value;
     if (typeof v === 'string' && HandleRegistry.isHandle(v)) v = registry.resolve(v, 'transfer');
@@ -638,9 +655,12 @@ export function createToolRunner(deps: ToolRunnerDeps): ToolRunner {
 
   /** Reports each source that fails as its own progress line, once. Returns the onUpdate listener. */
   function watchSources(ctx: ToolRunContext, names: (id: string) => string, progressText?: string): (u: SearchUpdate) => void {
+    const startEpoch = epoch;
     const failedSeen = new Set<string>();
     const answeredSeen = new Set<string>();
     return (u: SearchUpdate): void => {
+      if (ctx.signal.aborted || startEpoch !== epoch) return;
+      rememberSearchOnly(u);
       // Live line on the main step: "Knaben answered · 12 of 28 sources". Real counts from the search only.
       if (progressText !== undefined) {
         let latest: string | undefined;
@@ -692,11 +712,14 @@ export function createToolRunner(deps: ToolRunnerDeps): ToolRunner {
     };
 
     for (const r of shown) {
-      const prev = results.get(r.id);
+      const previous = results.get(r.id);
+      const restricted = needsSearch(r.result, previous?.realHash);
+      if (restricted) searchOnlyHashes.add(hashKey(r.id));
+      const prev = restricted ? undefined : previous;
       results.set(r.id, {
         hash: r.id,
         merged: r.result,
-        magnet: prev?.magnet || r.result.magnet || '',
+        magnet: restricted ? '' : prev?.magnet || r.result.magnet || '',
         parsed: r.parsed,
         query: o.queryOf(r),
         profile,
@@ -828,6 +851,7 @@ export function createToolRunner(deps: ToolRunnerDeps): ToolRunner {
     const names = (id: string): string => clean(prefs.providers.get(id)?.name ?? id, 40);
     const progressText = `Searching: ${queryText}`;
     ctx.progress(progressText, 'running');
+    const startEpoch = epoch;
     const onUpdate = watchSources(ctx, names, progressText);
 
     let update: SearchUpdate;
@@ -838,12 +862,14 @@ export function createToolRunner(deps: ToolRunnerDeps): ToolRunner {
       ctx.progress(progressText, 'failed');
       return fail('search_failed', "Search didn't work. Check the connection and try again.");
     }
+    if (ctx.signal.aborted || startEpoch !== epoch) throw new CancelledError();
+    rememberSearchOnly(update);
     ctx.progress(progressText, 'done');
 
     // The model's free text becomes title, year, season and episode here, not in the model.
     const parsedQuery = parseQuery(queryText);
     const stopped = (): void => {
-      if (ctx.signal.aborted) throw new CancelledError();
+      if (ctx.signal.aborted || startEpoch !== epoch) throw new CancelledError();
     };
     stopped();
     const space = await readSpace();
@@ -949,6 +975,7 @@ export function createToolRunner(deps: ToolRunnerDeps): ToolRunner {
     const packCounts = new Map<string, number>();
     for (const r of rows) {
       const st = results.get(r.infoHash);
+      if (needsSearch(r, st?.realHash)) continue;
       if (st?.safety) safety.set(r.infoHash, st.safety);
       if (st?.episodeCount !== undefined) packCounts.set(r.infoHash, st.episodeCount);
     }
@@ -975,6 +1002,7 @@ export function createToolRunner(deps: ToolRunnerDeps): ToolRunner {
     const names = (id: string): string => clean(prefs.providers.get(id)?.name ?? id, 40);
     const progressText = `Looking at ${order === 'new' ? 'new' : 'popular'} ${KIND_TEXT[kind]} ${PERIOD_TEXT[period]}`;
     ctx.progress(progressText, 'running');
+    const startEpoch = epoch;
     const onUpdate = watchSources(ctx, names, progressText);
 
     let update: SearchUpdate;
@@ -985,11 +1013,14 @@ export function createToolRunner(deps: ToolRunnerDeps): ToolRunner {
       ctx.progress(progressText, 'failed');
       return fail('search_failed', "Couldn't list them. Check the connection and try again.");
     }
+    if (ctx.signal.aborted || startEpoch !== epoch) throw new CancelledError();
+    rememberSearchOnly(update);
     ctx.progress(progressText, 'done');
 
     const now = deps.now();
     const space = await readSpace();
     const support = await deps.playbackSupport().catch(() => null);
+    if (ctx.signal.aborted || startEpoch !== epoch) throw new CancelledError();
     const named = update.results
       .filter((r) => r.seeders === undefined || r.seeders >= 1)
       .map((r) => ({ ...r, name: clean(r.name, MESSAGE_MAX) }));
@@ -1064,9 +1095,15 @@ export function createToolRunner(deps: ToolRunnerDeps): ToolRunner {
   async function getResultDetails(args: Data, ctx: ToolRunContext): Promise<ToolRunOutput> {
     const stored = storedFor(args.result_id);
     if (!stored) return fail('bad_args', 'That result is not in this chat. Search again.');
+    const startEpoch = epoch;
     const handle = registry.issue('result', stored.hash);
     const resolveFiles = args.resolve_files !== false;
     const lookText = `Looking inside ${handle}`;
+    const openSearchForResult = (): ToolRunOutput => ({
+      ...fail('source_error', USE_SEARCH_FOR_RESULT),
+      link: openScreen({ screen: 'search', query: stored.query.title }).link,
+    });
+    if (needsSearch(stored.merged, stored.realHash)) return openSearchForResult();
     ctx.progress(lookText, 'running');
 
     if (stored.merged.directUrl && !stored.merged.magnet) return fail('source_error', 'This result is a plain file, not a torrent, so it can\'t be opened here. Add it from Search.');
@@ -1084,6 +1121,11 @@ export function createToolRunner(deps: ToolRunnerDeps): ToolRunner {
     if (!stored.magnet) {
       try {
         const resolved = await raceAbort(deps.resolveResult(stored.merged, ctx.signal), ctx.signal);
+        if (startEpoch !== epoch) throw new CancelledError();
+        if (needsSearch(stored.merged, stored.realHash) || needsSearch(resolved)) {
+          searchOnlyHashes.add(hashKey(stored.hash));
+          return openSearchForResult();
+        }
         // A resolved magnet must name the hash the source says it resolved to.
         const claimed = infoHashFromMagnet(resolved.magnet);
         if (!claimed || claimed !== normalizeInfoHash(resolved.infoHash)) {
@@ -1100,6 +1142,7 @@ export function createToolRunner(deps: ToolRunnerDeps): ToolRunner {
       }
     }
     if (!stored.magnet) return fail('source_error', "This result has no link, so it can't be opened.");
+    if (needsSearch(stored.merged, stored.realHash)) return openSearchForResult();
 
     if (resolveFiles && !stored.files) {
       const cancelHash = stored.realHash ?? stored.merged.infoHash;
@@ -1115,6 +1158,8 @@ export function createToolRunner(deps: ToolRunnerDeps): ToolRunner {
         if (e instanceof CancelledError || ctx.signal.aborted) throw new CancelledError();
         return fail('engine_error', plainEngineError('INTERNAL'));
       }
+      if (startEpoch !== epoch) throw new CancelledError();
+      if (needsSearch(stored.merged, stored.realHash)) return openSearchForResult();
       if (!res.ok) {
         ctx.progress(lookText, 'failed');
         if (res.code === 'CANCELLED') throw new CancelledError();
@@ -1148,6 +1193,8 @@ export function createToolRunner(deps: ToolRunnerDeps): ToolRunner {
     ctx.progress('Checking space', 'running');
     const space = await readSpace();
     const support = await deps.playbackSupport().catch(() => null);
+    if (startEpoch !== epoch) throw new CancelledError();
+    if (needsSearch(stored.merged, stored.realHash)) return openSearchForResult();
     ctx.progress('Checking space', 'done');
 
     const files = stored.files;
@@ -1581,6 +1628,7 @@ export function createToolRunner(deps: ToolRunnerDeps): ToolRunner {
   async function buildAdd(args: Data, space: Space, pendingAdds: number): Promise<Built | { error: string }> {
     const stored = storedFor(args.result_id);
     if (!stored) return { error: 'That result is not in this chat. Search again.' };
+    if (needsSearch(stored.merged, stored.realHash)) return { error: USE_SEARCH_FOR_RESULT };
     const handle = registry.issue('result', stored.hash);
     const files = stored.files;
     if (!files || !stored.magnet) return { error: `Look inside ${handle} first with get_result_details, then propose it.` };
@@ -1962,6 +2010,7 @@ export function createToolRunner(deps: ToolRunnerDeps): ToolRunner {
     switch (a.kind) {
       case 'add': {
         const stored = results.get(a.hash);
+        if (stored && needsSearch(stored.merged, stored.realHash)) return USE_SEARCH_FOR_RESULT;
         if (!stored || !stored.files || !stored.magnet) return 'That result is no longer available. Ask me to search again.';
         if (!verifiedMagnet(stored)) return LINK_MISMATCH;
         const can = canPropose({ safety: stored.safety, flags: stored.ranked?.flags });
@@ -2044,6 +2093,7 @@ export function createToolRunner(deps: ToolRunnerDeps): ToolRunner {
       case 'add': {
         const stored = results.get(a.hash);
         if (!stored) return failed('NOT_FOUND');
+        if (needsSearch(stored.merged, stored.realHash)) return { ok: false, code: 'BAD_SOURCE', message: USE_SEARCH_FOR_RESULT };
         const source = verifiedMagnet(stored);
         if (!source) return { ok: false, code: 'BAD_SOURCE', message: LINK_MISMATCH };
         const files = stored.files ?? [];
@@ -2176,6 +2226,7 @@ export function createToolRunner(deps: ToolRunnerDeps): ToolRunner {
    * the verified hash (or, before the result is opened, from the hash the result is keyed by).
    */
   function verifiedMagnet(stored: Stored): string | null {
+    if (needsSearch(stored.merged, stored.realHash)) return null;
     const expected = stored.realHash ?? normalizeInfoHash(stored.hash);
     if (!stored.magnet || !expected) return null;
     if (infoHashFromMagnet(stored.magnet) !== expected) return null;
@@ -2191,6 +2242,7 @@ export function createToolRunner(deps: ToolRunnerDeps): ToolRunner {
   function reset(): void {
     epoch += 1;
     results.clear();
+    searchOnlyHashes.clear();
     cards.clear();
     inflight.clear();
     registry.clear();

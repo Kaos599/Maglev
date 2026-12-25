@@ -128,7 +128,7 @@ export default function DebridScreen() {
   }, [job, picked, busy, showNotice]);
 
   const copyMagnet = useCallback(async () => {
-    if (!job) return;
+    if (!job || job.privateDiscovery) return;
     setMoreOpen(false);
     const magnet = await actions.magnet(job.id);
     if (!magnet) {
@@ -342,7 +342,7 @@ export default function DebridScreen() {
 
       <Sheet visible={moreOpen} onClose={() => setMoreOpen(false)} title={job.name || 'Torrent'} returnFocusRef={moreRef}>
         {choosing ? <ListRow title={copy.chooseTitle} icon="file" onPress={() => setMoreOpen(false)} /> : null}
-        <ListRow title={copy.copyMagnet} icon="magnet" onPress={() => void copyMagnet()} />
+        {!job.privateDiscovery && <ListRow title={copy.copyMagnet} icon="magnet" onPress={() => void copyMagnet()} />}
         <ListRow
           title={debridActionLabel('remove', svc)}
           icon="trash"

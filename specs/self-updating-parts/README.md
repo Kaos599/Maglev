@@ -7,7 +7,7 @@ If nobody ships a Maglev release for months, installed apps keep working. Video 
 - **yt-dlp** comes from yt-dlp's own GitHub release files. Maglev checks each download against the release's `SHA2-256SUMS`, swaps it in only when no video is being read, runs it once, and puts the previous copy back if it doesn't run on the app's Python.
 - **The ad block list** comes from its upstream addresses once a day, in a WorkManager job that runs with Maglev closed. A list that fails a check, or arrives cut short, never replaces the one in use. "Updated 3 h ago" is the time the list passed its checks, written inside the list file, never a file's modification time (which gave "Updated 57 y ago" after a restore).
 
-Two models, one folder:
+Three models share this folder.
 
 ```bash
 node scripts/check-models.js specs/self-updating-parts
@@ -27,13 +27,15 @@ stateDiagram-v2
   state "Swapped, test run going, reads wait" as Swapped
   [*] --> Idle: Maglev starts (puts yt-dlp.prev back if a test run never finished)
   Idle --> Checked: daily job, Check now, or Update now
+  Checked --> Idle: matching bytes, test the installed reader
   Checked --> Downloaded: download
   Downloaded --> Verified: SHA-256 matches SHA2-256SUMS
   Downloaded --> Idle: mismatch, download deleted
   Verified --> Kept: no read running (write lock)
   Kept --> Swapped: one rename
   Swapped --> Idle: --version runs, yt-dlp.prev deleted
-  Swapped --> Idle: --version fails, yt-dlp.prev renamed back
+  Swapped --> Restored: --version fails, yt-dlp.prev renamed back
+  Restored --> Idle: test restored reader or report cancellation
   Swapped --> [*]: Android closes Maglev (next start rolls back)
 ```
 
@@ -51,6 +53,21 @@ stateDiagram-v2
   Checked --> InUse: one atomic write of the domains and the time
 ```
 
+### Reader startup and Check now
+
+`YtDlpUpdate` assumes the built-in copy runs. `ReaderCheck` separately allows the interpreter to fail for every file, including a previously working installation. It follows one check and one waiter. The two ticks represent time before and at the caller deadline. Settings and Add bound a manual check at four minutes. Add gets failure details with the update result. Settings may read history within the same deadline. Weak fairness of the timer or return assumes the caller gets scheduled. The worker may stall forever. Timing out never releases a worker’s swap lock or cancels its rollback.
+
+| Action | Implementation and checks |
+|---|---|
+| Choose | `VideoSites.updateLocked` compares the checksum. It can probe the installed reader, install a new one, or fail without any probe. If restoring the old file fails, keep the backup. Under the read lock, refuse to run the reader until startup can restore it. Startup restoration enters the restore path through `verifyRecovery` after library initialization. |
+| Probe | `YtDlpInstall.testRun` runs the real interpreter with `--version`. `afterRestore` checks a failed release against the previous reader under the same write lock. Cancellation skips another launch and never marks the release. A failed installed probe clears the checked designation. Settings gives conditional instructions for moving Maglev itself to internal storage. |
+| Probe after a failed launch | A wrapped process start error sets `launchFailed`. `YtDlpInstall.afterRestore` still verifies the previous reader. Success returns STOPPED so `VideoSites.updateLocked` leaves the release eligible. Failure returns UNAVAILABLE with startup guidance. `YtDlpInstallTest` checks both outcomes and a genuine nonzero exit. |
+| Report | Settings reads saved history for its subtitle only. The notice uses the current worker outcome. |
+| Direct | Add uses the current update reply without fetching history. A read maps a failed interpreter launch to retry before considering JavaScript. This pure classification is checked by `ReaderFailureTest` using the pinned library exception and real process failures. |
+| Tick, Return | `CheckWait.await` bounds the caller even while the worker waits behind a daily check. Manual callers share that worker. `VideoSiteUpdates` also bounds bridge dispatch and report retrieval. `YtDlpInstallTest` checks timeouts, cancellation, version identity and sharing. `scripts/test-video-sites.js` runs the Settings and Add callbacks with stalled and late replies. The Settings notice never attributes a saved rollback to this tap. |
+
+The check proves execution at probe time only. It cannot prove a website works, that a process obeys a stop request, or that Android allows moving an app. On a disposable test installation check the app storage location, try Check now, move the app to internal storage if offered, check again and retry a permitted video. Keep the download folder unchanged.
+
 ## Rules
 
 | Rule | In plain words |
@@ -67,7 +84,18 @@ stateDiagram-v2
 
 | Design | What it did | Result |
 |---|---|---|
-| `YtDlpUpdate.cfg` | Shipped: checksum, keep `yt-dlp.prev`, swap and test-run under the write lock, roll back on failure and at start-up. | All rules hold in all 68 reachable states. |
+| ReaderStartup.cfg | Two callers wait for process-wide initialization or one shared page read. Stop removes an individual holder, Poll observes its departure, and Start delivers the result only to current holders. The separate QuickCard model covers killing the last holder’s page read. Each cancelled caller can stop waiting even when verification stalls. Only the waiter is released. | Independent, CanDetach and Released. |
+| KillStartup.cfg | Cancel shared verification with a single read. | Independent breaks in two steps. |
+| BlockStartup.cfg | Hold a cancelled caller until startup completes. | CanDetach breaks in one step. |
+| `ReaderCheck.cfg` | Require execution and release the waiter by its deadline. | `Execution`, `FreshNotice`, `Bounded`, `Retryable` and `Released` hold in 85 states. |
+| `BlameLaunch.cfg` | Mark the release bad after the interpreter failed to start and the previous reader ran. | `Retryable` breaks in 3 steps. |
+| `OldReport.cfg` | Announce a historical rollback for a failed check. | `FreshNotice` breaks in 3 steps. |
+| `StalledReport.cfg` | Exclude the report from the deadline. | `Bounded` breaks in 4 steps. |
+| `HashOnly.cfg` | Trust matching bytes after a failed launch. | `Execution` breaks in 2 steps. |
+| `UntestedRestore.cfg` | Trust the restored file despite a failed launch. | `Execution` breaks in 2 steps. |
+| `EndlessCheck.cfg` | Leave the caller waiting when the deadline expires. | `Bounded` breaks in 2 steps. |
+| `YtDlpUpdate.cfg` | Shipped: checksum, keep `yt-dlp.prev`, swap and test-run under the write lock, roll back on failure and at start-up. | All rules hold in all 71 reachable states. |
+| `IgnoreBackup.cfg` | A failed rollback leaves the rejected reader in place. Let a read run while its backup still exists. | `ReadsRunAWorkingCopy` breaks in 8 steps. |
 | `TodayUnverified.cfg` | Maglev 1.0: the library's `updateYoutubeDL` installs the download without checking it. | `NeverRunUnverified` breaks in 6 steps: Maglev gets ready, finds a newer release, the download arrives damaged, the library deletes the old copy and copies the damaged one in, and you open a video link. |
 | `TodayHalfSwap.cfg` | Maglev 1.0: the library deletes the yt-dlp folder, then copies the new file in. | `NoReadSeesHalfSwap` breaks in 5 steps: you open a video link, the daily job finds and downloads a release, and deletes the file the read is running. |
 | `TodayNoRollback.cfg` | Maglev 1.0: nothing keeps the copy in use. | `AlwaysAWorkingCopy` breaks in 4 steps: the folder is deleted before the new copy is in place. If Android closes Maglev here, the library puts back its built-in copy, a year behind the sites. |
@@ -87,12 +115,12 @@ stateDiagram-v2
 |---|---|
 | `MaglevGetsReady` | `KT/videosites/VideoSites.kt` `ensureInit`: `YtDlpInstall.recover` (renames `yt-dlp.prev` back, deletes `yt-dlp.new`) under the write lock, then `YoutubeDL.init`, which copies the built-in copy only when the path is empty. |
 | `ReadStarts`, `ReadEnds` | `VideoSites.resolve`: `YtDlpInstall.reading { YoutubeDL.execute(...) }` (read lock). |
-| `CheckFindsNewer` | `VideoSites.update` → `YtDlpRelease.latest` (the redirect of `releases/latest/download/SHA2-256SUMS` names the tag; the sums file gives the `yt-dlp` hash), compared with `YtDlpInstall.runningSha256`. Equal: `current`. A hash that already failed its test run (`badSha`, with its reason in `badReason`): skipped by the background check (a timeout gets one more automatic try, counted in `badTries`), then tried again only by Check now (`manual`). Callers: `VideoSitesUpdateWorker` (daily and "soon"), the module's `videoSitesUpdate` (Check now, the card's Update, the add screen's Update now). |
+| `CheckFindsNewer` | `VideoSites.update` → `YtDlpRelease.latest` (the redirect of `releases/latest/download/SHA2-256SUMS` names the tag; the sums file gives the `yt-dlp` hash), compared with `YtDlpInstall.runningSha256`. Equal bytes require a successful installed probe before reporting `current`. A hash that already failed its test run (`badSha`, with its reason in `badReason`): skipped by the background check (a timeout gets one more automatic try, counted in `badTries`), then tried again only by Check now (`manual`). Callers: `VideoSitesUpdateWorker` (daily and "soon"), the module's `videoSitesUpdate` (Check now, the card's Update, the add screen's Update now). |
 | `Download` | `YtDlpRelease.download` into `yt-dlp.new` in the same folder, with connect and read timeouts, a size cap and a free-space check, synced to disk. |
 | `ChecksumChecked` | `VideoSites.update`: `got != latest.sha256` deletes the download. |
 | `KeepPrevious` | `YtDlpInstall.install`: `writeLock().tryLock(2 min)`, then the copy in use is copied to `yt-dlp.prev.tmp`, synced, renamed to `yt-dlp.prev`. |
 | `Swap` | `YtDlpInstall.install`: `Os.rename(yt-dlp.new, yt-dlp)`. |
-| `TestRunPasses`, `TestRunFailsRollBack` | `YtDlpInstall.testRun` (`yt-dlp --version` through `YoutubeDL.execute`, stopped after 60 s with `destroyProcessById`; must print the version read from the zip). Pass: delete `yt-dlp.prev`, record `installedSha`. Fail (an error or a timeout): rename `yt-dlp.prev` back, record `badSha` with `badReason`, `badKind` and `badTries`; a later pass clears them. A run that ends for a reason that isn't the release's (a cancel Maglev didn't cause, the process not starting, out of memory) rolls back too but records nothing. |
+| `TestRunPasses`, `TestRunFailsRollBack` | `YtDlpInstall.testRun` (`yt-dlp --version` through `YoutubeDL.execute`, stop requested after 60 s with `destroyProcessById`; must print the version read from the zip). Pass: delete `yt-dlp.prev`, record `installedSha`. Fail (an error or a timeout): rename `yt-dlp.prev` back and test it. Only after it runs, record `badSha` with `badReason`, `badKind` and `badTries`; a later pass clears them. A run that ends for a reason that isn't the release's (a cancel Maglev didn't cause, the process not starting, out of memory) rolls back without marking the release. |
 | `TodayDeletesOld`, `TodayCopiesNew` | Rejected design: youtubedl-android 0.18.1 `YoutubeDLUpdater.update` (`FileUtils.deleteDirectory`, then `FileUtils.copyFile`). No longer called. |
 | `Fetch` | From 1.4 the ad list is the browser's filter lists, modelled in [`filter-lists`](../filter-lists/) and kept by `KT/browser/filters/FilterStore.kt`, which keeps both rules here (a refused copy never replaces the one in use; the time is written with the text, at the swap). The rows below describe 1.3 and older. `KT/lists/ListsUpdateWorker.kt` (daily, unmetered, Maglev closed) and the app's own check (`utils/lists/index.ts` `updateAdList`, `runListCheck`) → `KT/browser/BlocklistStore.kt` `update` → `fetchOrMirror` (a raw.githubusercontent.com address falls back to its jsDelivr copy). |
 | `Check` | `BlocklistStore.update`: `BlocklistParser.requireEnough` and the size caps (as before), and the new rule: same addresses and under half the domains of the list in use throws `LIST_INVALID`. The signed sources file: `utils/lists/check.ts` (signature, schema, serial), unchanged. |
@@ -114,6 +142,6 @@ stateDiagram-v2
 
 1. **Fresh install on mobile data.** Install, turn Wi-Fi off, keep "Update on mobile data" off. Share a YouTube link. If the read fails, the add screen says video support still runs the version that came with the app and offers **Update now**. Tap it: it downloads over mobile data (you asked), then reads the link. Settings › Updates › Video site reader shows the new version and "checked just now". Before tapping, `adb shell run-as com.maglev ls files/../no_backup/youtubedl-android/yt-dlp/` shows only `yt-dlp`, and no mobile data is used by the background job.
 2. **Kill during a swap.** Put the built-in copy back so the next check downloads: `adb shell run-as com.maglev rm no_backup/youtubedl-android/yt-dlp/yt-dlp no_backup/maglev-video-sites.json`, open a video link once (the library copies its built-in copy in), then tap Settings › Updates › Video site reader › Check now and run `adb shell am kill com.maglev` a few seconds later; repeat with different delays. Reopen and read a video link: it works, with the old copy or the new one. `adb shell run-as com.maglev ls no_backup/youtubedl-android/yt-dlp/` shows only `yt-dlp`.
-3. **A broken yt-dlp rolls back.** Leave the state a kill during a failed test run would leave: `adb shell run-as com.maglev sh -c 'cd no_backup/youtubedl-android/yt-dlp && cp yt-dlp yt-dlp.prev && echo broken > yt-dlp'`, then `adb shell am force-stop com.maglev`. Reopen and read a video link: it works, `ls` shows no `yt-dlp.prev`, and `adb logcat -s MaglevVideoSites` shows "start-up: put the previous yt-dlp back". The rollback after a failed test run is the same rename, logged as "the new yt-dlp failed its test run; the previous one is back"; a real release that fails on the app's Python can't be produced on cue, so that line is checked in the log when it happens.
+3. **A broken yt-dlp rolls back.** Leave the state a kill during a failed test run would leave: `adb shell run-as com.maglev sh -c 'cd no_backup/youtubedl-android/yt-dlp && cp yt-dlp yt-dlp.prev && echo broken > yt-dlp'`, then `adb shell am force-stop com.maglev`. Reopen and read a video link: it works, `ls` shows no `yt-dlp.prev`, and `adb logcat -s MaglevVideoSites` shows "start-up: put the previous yt-dlp back". The rollback after a failed test run is the same rename, logged as "yt-dlp test run failed"; a real release that fails on the app's Python can't be produced on cue, so that line is checked in the log when it happens.
 4. **Lists update with the app closed.** Turn on "Update lists automatically", swipe Maglev away, stay on Wi-Fi. `adb shell dumpsys jobscheduler | grep -A3 maglev` lists the job; force it with `adb shell cmd jobscheduler run -f com.maglev <job id>`, or wait a day. Open Settings › Updates: the ad list says "updated" with the time the job ran, and `adb logcat -s MaglevLists` shows "background list check".
 5. **"Updated" time is right.** After step 4, `adb shell run-as com.maglev head -2 files/browser/blocklist.txt` shows `# updated-at: <ms>` matching the Settings line. Then `adb shell run-as com.maglev touch -t 197001010000 files/browser/blocklist.txt`, kill and reopen: Settings still shows the same time, not "57 y ago".

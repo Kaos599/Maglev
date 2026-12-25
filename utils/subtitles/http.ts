@@ -5,7 +5,7 @@
  */
 import { ProviderError, USER_AGENT, httpText } from '../search/http.ts';
 import { isCloudflareChallenge } from '../search/challenge.ts';
-import { guardedFetch } from '../guardedFetch.ts';
+import { guardedFetch, readCapped, stoppable } from '../guardedFetch.ts';
 import { archiveKind, decodeSubtitleText, decodeUtf8Strict, detectFormat, hasSubtitleCues } from './payload.ts';
 import type { SubFormat, SubtitlePayload } from './types.ts';
 
@@ -71,11 +71,12 @@ export async function httpBytes(url: string, opts: BytesOptions): Promise<BytesR
   const max = opts.maxBytes ?? DEFAULT_MAX;
   let res: Response;
   let bytes: Uint8Array;
+  const request = stoppable(opts.signal);
   try {
-    res = await guardedFetch(url, { method: opts.method ?? 'GET', signal: opts.signal, headers, body: opts.body, credentials: 'omit' });
-    const declared = Number(res.headers.get('content-length'));
-    if (Number.isFinite(declared) && declared > max) throw new ProviderError('parse', 'The file is too large');
-    bytes = new Uint8Array(await res.arrayBuffer());
+    res = await guardedFetch(url, { method: opts.method ?? 'GET', signal: request.signal, headers, body: opts.body, credentials: 'omit' });
+    const read = await readCapped(res, max, request.stop);
+    if (!read) throw new ProviderError('parse', 'The file is too large');
+    bytes = read;
   } catch (e) {
     if (e instanceof ProviderError) throw e;
     if (opts.signal.aborted) throw new ProviderError('cancelled', 'Canceled');
@@ -96,7 +97,6 @@ export async function httpBytes(url: string, opts: BytesOptions): Promise<BytesR
     throw new ProviderError('http', res.status === 503 ? 'Down for maintenance' : 'Not answering right now', res.status);
   }
   if (!res.ok) throw new ProviderError('http', `HTTP ${res.status}`, res.status);
-  if (bytes.length > max) throw new ProviderError('parse', 'The file is too large');
   return { status: res.status, bytes, contentType };
 }
 

@@ -33,6 +33,17 @@ check('input label is "Link" and the help names videos, pages, files and torrent
 check('placeholder is not a magnet URI', !/placeholder="magnet:/.test(addTorrent) && /placeholder="Paste a link"/.test(addTorrent));
 check('Open .torrent file is kept', addTorrent.includes('Open .torrent file'));
 
+const blocked = addDownload.split("errorView?.primary === 'blocked'")[1]?.split('</Screen>')[0];
+check('blocked link pushes the typed Network route so Back returns to Add a link',
+  blocked?.includes("label: 'Open settings', onPress: () => router.push('/settings/network')")
+  && read('app', 'settings', 'network.tsx').includes('<SettingsPage title="Network">')
+  && read('components', 'settings', 'SettingsParts.tsx').includes('onBack={() => router.back()}'));
+
+check('Add anyway submits the original blocked link without reusing a stale probe name',
+  blocked?.includes("label: 'Add anyway', onPress: () => void start(true)")
+  && addDownload.includes('const renamed = !fromError && probe')
+  && addDownload.includes('await startDownload(urlRef.current, {'));
+
 const saveToCard = read('components', 'add', 'SaveToCard.tsx');
 const useSaveTo = read('components', 'add', 'useSaveTo.ts');
 check('add-download has a Save to card', /<SaveToCard/.test(addDownload) && /title: 'Save to'/.test(read('constants', 'copy.ts')));
@@ -112,6 +123,18 @@ async function finder() {
   const { buildQueueEntries, isSafeShareId } = await import('../utils/linkBatch.ts');
   const entries = buildQueueEntries(extractLinks('0123456789abcdef0123456789abcdef01234567\nhttps://e.com/a.torrent\nmagnet:?xt=urn:btih:89abcdef0123456789abcdef0123456789abcdef\nhttps://www.youtube.com/watch?v=x\nhttps://e.com/s.m3u8\nhttps://e.com/f.zip\nhttps://e.com/r\nhttps://www.youtube.com/playlist?list=PL590L5WQmH8fJ54F369BLDSqIwcs-TCfs\nftp://x/y'));
   check('entries: a hash goes as a magnet, a .torrent link as a torrent', entries[0].kind === 'torrent' && entries[0].url === 'magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567' && entries[1].kind === 'torrent' && entries[1].url === 'https://e.com/a.torrent');
+  // A private search result's file link keeps its restriction and hash after the "#". They must reach the add from this list too.
+  const { privateFileSource } = await import('../utils/search/magnet.ts');
+  const privateHash = '89abcdef0123456789abcdef0123456789abcdef';
+  const marked = privateFileSource('https://indexer.example/download?id=7', privateHash);
+  const markedVideo = privateFileSource('https://www.youtube.com/watch?v=x', privateHash);
+  const pasted = extractLinks(`https://e.com/f.zip\nhttps://indexer.example/download?id=7\n${marked}\n${markedVideo}`);
+  check('a private file link in a list is a torrent, whatever its address looks like', pasted.map((l) => l.kind).join(',') === 'file,torrent_file,torrent_file', JSON.stringify(pasted));
+  check('a private file link keeps its restriction, also when the same address is listed without it', JSON.stringify(buildQueueEntries(pasted).slice(1)) === JSON.stringify([{ kind: 'torrent', url: marked }, { kind: 'torrent', url: markedVideo }]), JSON.stringify(buildQueueEntries(pasted)));
+  const trackerOnly = /TRACKER_ONLY = Regex\("(.+)", RegexOption\.IGNORE_CASE\)/.exec(queueKt);
+  const trackerOnlyRe = trackerOnly ? new RegExp(trackerOnly[1].replace(/\\\\/g, '\\'), 'i') : /$^/;
+  check('batch: the queue reads the hash out of a private file link and out of nothing else', trackerOnlyRe.exec(marked)?.[1] === privateHash && !trackerOnlyRe.test('https://e.com/a.torrent') && !trackerOnlyRe.test(marked.slice(0, -1)) && !trackerOnlyRe.test(marked.replace('=1&', '=0&')));
+  check('batch: a private file link is added tracker-only, and only the file its hash names', /opts\["trackerOnlyHash"\] = it/.test(queueKt) && /addTorrentEntry\([^\n]*trackerOnlyHash = wanted\)/.test(queueKt) && /wanted != null && fetched != wanted/.test(queueKt));
   check('entries: the other kinds go as they are and unaddable kinds are left out', entries.map((e) => e.kind).join(',') === 'torrent,torrent,torrent,video,stream,file,link');
   const many = Array.from({ length: 534 }, (_, i) => ({ url: `https://example.com/f${i}.zip`, key: `k${i}`, kind: 'file' }));
   const named = buildQueueEntries([{ url: 'https://e.com/f.zip', key: 'k', kind: 'file' }, { url: 'https://e.com/g.zip', key: 'g', kind: 'file' }], (l) => (l.key === 'k' ? '  f.zip ' : ''));
