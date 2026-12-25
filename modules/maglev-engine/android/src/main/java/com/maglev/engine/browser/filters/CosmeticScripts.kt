@@ -472,13 +472,15 @@ object CosmeticScripts {
      */
     private const val BLANK_FRAMES = """
   function tendBlankFrames(rules, ask) {
-    var watched = new WeakSet(), dressed = new WeakSet();
+    var watched = new WeakSet(), dressed = new WeakSet(), styles = null;
     function dress(doc) {
       var root = doc.documentElement;
       if (!root || dressed.has(root)) return;
       dressed.add(root);
       rules(function (m) {
-        if (m.css && m.css.length) addSheet(rulesOf(m.css), doc);
+        // The same for every frame, and up to 4000 selectors long.
+        if (styles === null) styles = rulesOf(m.css || []);
+        addSheet(styles, doc);
         if ((m.procedural && m.procedural.length) || m.generichide === false) {
           Hider({ sheet: function (css) { addSheet(css, doc); }, ask: ask }, m, doc);
         }
