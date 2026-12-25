@@ -2978,6 +2978,177 @@ mod tests {
         tokio::join!(one("503 Service Unavailable\r\ncf-mitigated: challenge"), one("403 Forbidden\r\ncf-mitigated: challenge"));
     }
 
+    /// What `serve_one_open` counts.
+    #[derive(Default)]
+    struct OneOpen {
+        /// Connections that are open now, idle ones too.
+        open: AtomicUsize,
+        /// Parts sent whole.
+        sent: AtomicUsize,
+        /// Only one connection is allowed from here on.
+        strict: std::sync::atomic::AtomicBool,
+    }
+
+    /// A server that keeps its connections open between requests. Once it is strict, a request gets a 404 while any other
+    /// connection is open, also an idle one. Without `tail`, the first and the last of four parts are served, and only then
+    /// do the two between them get a 404; the first request for one byte makes it strict. With `tail`, the first of two parts
+    /// comes slowly, and the tail taken from it breaks off after 256 KiB, which makes it strict.
+    async fn serve_one_open(data: Arc<Vec<u8>>, tail: bool) -> u16 {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let st = Arc::new(OneOpen::default());
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut sock, _)) = listener.accept().await else { return };
+                let (data, st) = (data.clone(), st.clone());
+                tokio::spawn(async move {
+                    st.open.fetch_add(1, Ordering::SeqCst);
+                    let _ = answer_while_open(&mut sock, &data, tail, &st).await;
+                    drop(sock);
+                    st.open.fetch_sub(1, Ordering::SeqCst);
+                });
+            }
+        });
+        port
+    }
+
+    async fn answer_while_open(sock: &mut TcpStream, data: &[u8], tail: bool, st: &OneOpen) -> std::io::Result<()> {
+        let plan = plan_split(data.len() as u64, if tail { 2 } else { 4 });
+        loop {
+            let mut head = Vec::new();
+            while !head.ends_with(b"\r\n\r\n") {
+                head.push(sock.read_u8().await?);
+            }
+            let head = String::from_utf8_lossy(&head).to_ascii_lowercase();
+            let range = head.lines().find_map(|l| l.strip_prefix("range: bytes=")?.split_once('-'));
+            // An open range is one plain connection, which neither case may end in.
+            let Some((a, b)) = range.and_then(|(a, b)| Some((a.parse::<u64>().ok()?, b.parse::<u64>().ok()?))) else {
+                return Ok(());
+            };
+            if !tail && a == b && a > 0 {
+                st.strict.store(true, Ordering::SeqCst);
+            }
+            let strict = st.strict.load(Ordering::SeqCst);
+            let refuse = if strict {
+                // Time to see which connections the client has closed.
+                tokio::time::sleep(Duration::from_millis(300)).await;
+                st.open.load(Ordering::SeqCst) > 1
+            } else if !tail && (a == plan[1].start || a == plan[2].start) {
+                while st.sent.load(Ordering::SeqCst) < 2 {
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+                // Time for the client to write the last bytes of both.
+                tokio::time::sleep(Duration::from_millis(500)).await;
+                true
+            } else {
+                false
+            };
+            if refuse {
+                sock.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n").await?;
+                continue;
+            }
+            let breaks = tail && !strict && a > 0 && b == plan[0].end;
+            let answer = format!(
+                "HTTP/1.1 206 Partial Content\r\nContent-Length: {}\r\nContent-Type: application/octet-stream\r\nAccept-Ranges: bytes\r\nETag: {ETAG}\r\nContent-Range: bytes {a}-{b}/{}\r\n\r\n",
+                b - a + 1,
+                data.len()
+            );
+            sock.write_all(answer.as_bytes()).await?;
+            for (i, piece) in data[a as usize..=b as usize].chunks(64 * 1024).enumerate() {
+                if breaks && i == 4 {
+                    st.strict.store(true, Ordering::SeqCst);
+                    return Ok(());
+                }
+                sock.write_all(piece).await?;
+                if tail && a == 0 && b > 0 {
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                }
+            }
+            if b > a {
+                st.sent.fetch_add(1, Ordering::SeqCst);
+            }
+        }
+    }
+
+    /// A server that allows one connection may count the idle ones of the parts that are done. They are closed before the one
+    /// byte is asked for alone, the parts then go on over the connection that got it, and a tail that was refused is asked
+    /// for again with none of them open. Otherwise a download that one connection gets would stop here.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn no_idle_connection_stays_open_beside_a_request_alone() {
+        let one = |tail: bool| async move {
+            let dir = tmpdir(&format!("one-open-{tail}"));
+            let data = Arc::new(sample(16 * 1024 * 1024 + 5));
+            let port = serve_one_open(data.clone(), tail).await;
+            let d = manager(&dir);
+            let options = if tail { r#"{"segments":2}"# } else { r#"{"segments":4}"# };
+            d.add(&format!("http://127.0.0.1:{port}/big.bin"), options).unwrap();
+            wait_for(&d, "finished").await;
+            assert_eq!(std::fs::read(dir.join("big.bin")).unwrap(), *data, "tail: {tail}");
+            assert!(d.inner.lock().records.values().all(|r| !r.split_off), "tail: {tail}: ended the split");
+            let _ = std::fs::remove_dir_all(&dir);
+        };
+        tokio::join!(one(false), one(true));
+    }
+
+    /// YouTube's media servers slow one long request down. Once a refused part leaves one connection, each part is asked for
+    /// in the pieces a plain connection uses, one after the other.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_refused_part_of_a_youtube_file_goes_on_in_pieces() {
+        let dir = tmpdir("midway-pieces");
+        // Four parts of 10 MiB: a whole piece and a shorter one each.
+        let data = Arc::new(sample(40 * 1024 * 1024));
+        let (port, stats) = serve(data.clone(), Mode::Midway { line: "403 Forbidden", alone: &[], again: 0 }).await;
+        let d = manager(&dir);
+        let host = "googlevideo.com";
+        // The name leads to the test server.
+        let here = std::net::SocketAddr::from(([127, 0, 0, 1], port));
+        let client = reqwest::Client::builder().no_proxy().resolve(host, here).build().unwrap();
+        d.clients.lock().insert((None, LanScope::for_host(host, false, &[])), Client::plain(client));
+        d.add(&format!("http://{host}:{port}/videoplayback"), r#"{"segments":4,"name":"big.bin"}"#).unwrap();
+        wait_for(&d, "finished").await;
+        assert_eq!(std::fs::read(dir.join("big.bin")).unwrap(), *data);
+        assert_eq!(stats.alone.lock().len(), 1);
+        let plan = plan_split(data.len() as u64, 4);
+        let mut want: Vec<(u64, u64)> = plan.iter().map(|s| (s.start, s.end)).collect();
+        for s in &plan[1..3] {
+            want.push((s.start, s.start + PART_CHUNK - 1));
+            want.push((s.start + PART_CHUNK, s.end));
+        }
+        want.sort();
+        assert_eq!(part_ranges(&stats), want);
+        assert!(d.inner.lock().records.values().all(|r| !r.split_off), "ended the split");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The link of a video-site read runs out, and some sites then answer 404. The app reads the page again only for a
+    /// download that waits for a link, so this one waits, and the fresh link goes on from every part.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_404_on_a_video_site_download_waits_for_a_fresh_link_with_every_byte() {
+        let dir = tmpdir("read-gone");
+        let data = Arc::new(sample(BIG));
+        let (port, stats) = serve(data.clone(), Mode::Midway { line: "404 Not Found", alone: &[404], again: 0 }).await;
+        let d = manager(&dir);
+        let url = format!("http://127.0.0.1:{port}/big.bin");
+        let id = d.add(&url, r#"{"segments":4,"page_url":"https://site.test/p","from_read":true}"#).unwrap().id;
+        let snap = wait_for(&d, "needs_link").await;
+        assert_eq!((snap["error"]["code"].as_str(), snap["error"]["http_status"].as_u64()), (Some("LINK_EXPIRED"), Some(404)), "{snap}");
+        assert_two_parts_saved(&dir, &data, &snap, "read");
+
+        let before = stats.ranges.lock().len();
+        d.refresh_url(&id, &url, r#"{"from_read":true}"#).await.unwrap();
+        wait_for(&d, "finished").await;
+        assert_eq!(std::fs::read(dir.join("big.bin")).unwrap(), *data);
+        let plan = plan_split(BIG as u64, 4);
+        // Besides the parts, a new link is only asked for short slices to compare.
+        let long = |r: &&String| r.split_once('-').is_some_and(|(a, b)| b.parse::<u64>().map_or(true, |b| b - a.parse::<u64>().unwrap() > MIN_PART_BYTES));
+        let mut asked: Vec<String> = stats.ranges.lock()[before..].iter().filter(long).cloned().collect();
+        asked.sort();
+        let mut missing: Vec<String> = plan[1..3].iter().map(|s| format!("{}-{}", s.start, s.end)).collect();
+        missing.sort();
+        assert_eq!(asked, missing, "saved bytes were fetched again");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// Only three 403s in a row mean the link. The one byte asked for alone was served in between, so a refusal after it, as
     /// while the server still counts an old connection, is the first again.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -3987,17 +4158,26 @@ mod tests {
 
     /// The same with a link that has run out for good: the download waits for a new link with every byte it has,
     /// still split, so the new link only has to bring the rest of the tail. A file that is gone (404) ends it with that
-    /// error, as over one connection, and with the same bytes kept.
+    /// error, as over one connection, and with the same bytes kept, unless a video-site page can give a fresh link.
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn a_taken_tail_that_stays_refused_waits_for_a_new_link_with_every_byte() {
-        let one = |status: u16| async move {
-            let dir = tmpdir(&format!("tail-expired-{status}"));
+        let one = |status: u16, from_read: bool| async move {
+            let dir = tmpdir(&format!("tail-expired-{status}-{from_read}"));
             let data = Arc::new(sample(16 * 1024 * 1024 + 5));
             let total = data.len() as u64;
             let (port, stats) = serve(data.clone(), Mode::TailBreaks(status, usize::MAX)).await;
             let d = manager(&dir);
-            d.add(&format!("http://127.0.0.1:{port}/big.bin"), r#"{"segments":2}"#).unwrap();
-            let snap = wait_for(&d, if status == 404 { "error" } else { "needs_link" }).await;
+            let options = if from_read {
+                r#"{"segments":2,"page_url":"https://site.test/p","from_read":true}"#
+            } else {
+                r#"{"segments":2}"#
+            };
+            d.add(&format!("http://127.0.0.1:{port}/big.bin"), options).unwrap();
+            let snap = wait_for(&d, if status == 404 && !from_read { "error" } else { "needs_link" }).await;
+            if from_read {
+                // The code that makes the app read the page again.
+                assert_eq!(snap["error"]["code"].as_str(), Some("LINK_EXPIRED"), "{snap}");
+            }
             // A web page has no status of its own to show.
             if status != 200 {
                 assert_eq!(snap["error"]["http_status"].as_u64(), Some(u64::from(status)), "{snap}");
@@ -4017,7 +4197,7 @@ mod tests {
             }
             let _ = std::fs::remove_dir_all(&dir);
         };
-        tokio::join!(one(403), one(404), one(410), one(200));
+        tokio::join!(one(403, false), one(404, false), one(410, false), one(200, false), one(404, true));
     }
 
     /// A taken tail is asked for beside the last other part, and the check it gets is read only once that part is done. It may
