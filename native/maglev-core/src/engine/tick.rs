@@ -477,8 +477,16 @@ impl MaglevEngine {
                 if m.health.is_none() && is_access_stop(&stats, h.output_folder()) {
                     hold_for_access(m);
                 }
+                let asks = super::move_on::waits_for_answer(h, &stats);
+                if asks && m.health.is_none() {
+                    m.health = Some(HEALTH_FILES_CHANGED.to_string());
+                    m.queued = false;
+                }
                 let errored = m.last_error.is_some()
-                    || (rq == RqState::Error && m.health.as_deref() != Some(HEALTH_STORAGE_FULL) && !waits_for_access(m));
+                    || (rq == RqState::Error
+                        && m.health.as_deref() != Some(HEALTH_STORAGE_FULL)
+                        && !waits_for_access(m)
+                        && !asks);
                 // Kept in step with the settings every pass, so librqbit refuses upload the moment it finishes.
                 h.set_maglev_no_seed(stops_when_done(m.stop_when_done, cfg.stop_when_done));
                 if matches!(rq, RqState::Live | RqState::Paused) {

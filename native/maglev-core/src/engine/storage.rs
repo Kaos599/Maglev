@@ -1,5 +1,6 @@
 //! Moving a torrent's files to another folder.
 
+use super::move_on::{execute_copies, remove_copies};
 use super::*;
 
 impl MaglevEngine {
@@ -205,13 +206,24 @@ impl MaglevEngine {
             }
         }
         let only_files = job.only_files.clone();
+        // Files that may be the person's stay where they are, and the torrent goes on with copies of its own.
+        let stay = self.find(job.hash).is_some_and(|h| h.maglev_read_only());
+        let undo = |done: &[crate::relocate::FileMove]| {
+            if stay {
+                remove_copies(done);
+            } else {
+                rollback(done);
+            }
+        };
 
-        let done = match execute_moves(&job.moves, &job.progress) {
+        let moved =
+            if stay { execute_copies(&job.moves, &job.progress) } else { execute_moves(&job.moves, &job.progress) };
+        let done = match moved {
             Ok(done) => done,
             Err(fail) => {
                 warn!("move stopped: {}", fail.error);
                 let (code, message) = move_error(&fail.error);
-                rollback(&fail.done);
+                undo(&fail.done);
                 remove_empty_dirs(&job.new_folder, &job.rels, job.own_folder);
                 return Err(EngineError::new(code, message));
             }
@@ -226,7 +238,7 @@ impl MaglevEngine {
                     Some((true, EngineError::new(code, message)))
                 }
                 Ok(()) => match self
-                    .readd_at(&job.id, job.torrent_bytes.clone(), only_files.clone(), new, None)
+                    .readd_at(&job.id, job.torrent_bytes.clone(), only_files.clone(), new, None, false)
                     .await
                 {
                     Ok(()) => None,
@@ -235,7 +247,7 @@ impl MaglevEngine {
             }
         };
         if let Some((delete_failed, err)) = swap_err {
-            rollback(&done);
+            undo(&done);
             remove_empty_dirs(&job.new_folder, &job.rels, job.own_folder);
             if delete_failed {
                 return Err(err);
@@ -243,7 +255,7 @@ impl MaglevEngine {
             {
                 let _tick = self.tick_lock.lock().await;
                 if let Err(back) = self
-                    .readd_at(&job.id, job.torrent_bytes.clone(), only_files, old, None)
+                    .readd_at(&job.id, job.torrent_bytes.clone(), only_files, old, None, stay)
                     .await
                 {
                     warn!("could not add the torrent back after a failed move: {back}");
@@ -259,7 +271,9 @@ impl MaglevEngine {
             return Err(EngineError::new(code, message));
         }
         // The files are at the new folder and the torrent points there. Tidy up the old one.
-        remove_empty_dirs(&job.old_folder, &job.rels, job.own_folder);
+        if !stay {
+            remove_empty_dirs(&job.old_folder, &job.rels, job.own_folder);
+        }
         Ok(())
     }
 }

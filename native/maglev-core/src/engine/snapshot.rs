@@ -436,6 +436,7 @@ impl MaglevEngine {
                         trackers: vec![],
                         piece_count: 0,
                         piece_length: 0,
+                        keeps_files: false,
                     });
                 }
                 let m = meta.get(&id).ok_or_else(EngineError::not_found)?;
@@ -448,6 +449,7 @@ impl MaglevEngine {
                         trackers: vec![],
                         piece_count: 0,
                         piece_length: 0,
+                        keeps_files: false,
                     });
                 }
                 let p = m.pending.as_ref().ok_or_else(EngineError::not_found)?;
@@ -460,6 +462,7 @@ impl MaglevEngine {
                     trackers: vec![],
                     piece_count: 0,
                     piece_length: 0,
+                    keeps_files: false,
                 });
             }
         };
@@ -606,6 +609,7 @@ impl MaglevEngine {
             trackers,
             piece_count,
             piece_length,
+            keeps_files: h.maglev_read_only(),
         })
     }
 

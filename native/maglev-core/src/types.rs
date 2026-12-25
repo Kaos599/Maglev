@@ -234,6 +234,8 @@ pub struct Detail {
     pub trackers: Vec<TrackerDetail>,
     pub piece_count: u32,
     pub piece_length: u32,
+    /// The files are only read: removing the torrent with its files leaves them on the phone.
+    pub keeps_files: bool,
 }
 
 // Only omission means an ordinary add. Explicit null is a malformed confirmation.

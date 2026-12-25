@@ -261,7 +261,7 @@ impl MaglevEngine {
         changed
     }
 
-    async fn scan_one(&self, id: &str, h: &Handle20) -> bool {
+    pub(super) async fn scan_one(&self, id: &str, h: &Handle20) -> bool {
         if self.moves.lock().contains_key(id) {
             return false;
         }
@@ -277,7 +277,9 @@ impl MaglevEngine {
         let Some((probes, states)) = self.judge_files(id, h, &stats) else {
             return false;
         };
-        let found = rollup(&states);
+        // The stamps can't say this: they are dropped once the torrent isn't whole any more.
+        let short = super::move_on::waits_for_answer(h, &stats).then_some(HEALTH_FILES_CHANGED);
+        let found = rollup(&states).or(short);
         // Without the access a file can look gone that is still there, and no new one can be made. That is no reason to
         // give up its bytes, so the torrent waits and is looked at again once the folder opens.
         if found == Some(HEALTH_FILES_MISSING) && crate::folder_access::must_wait_lately(h.output_folder()) {

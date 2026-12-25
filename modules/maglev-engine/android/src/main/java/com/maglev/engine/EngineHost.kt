@@ -3489,7 +3489,7 @@ object EngineHost {
         val detail = call { NativeCore.nativeGetDetail(id) }
         if (!isOk(detail)) return null
         val folder = (detail["snapshot"] as? Map<*, *>)?.get("output_folder") as? String ?: return null
-        if (!StorageManager.isStagingPath(c, folder)) return null
+        if (!StorageManager.isStagingPath(c, folder) && detail["keeps_files"] != true) return null
         val names = StorageManager.copyNames(c, id, folder)
         val tree = StorageManager.copiedFilesTree(c, id) ?: names.tree?.takeIf { StorageManager.wasCopiedIn(c, id, it) } ?: return null
         val paths = StorageManager.copiedFiles(c, id)?.values?.toList()
@@ -3625,7 +3625,10 @@ object EngineHost {
         }
     }
 
-    private data class MoveOnPlan(val saved: String, val proofs: List<SafStorageManager.TorrentDocumentProof>)
+    /** [proofs] is empty for files an earlier version saved, which nothing proves to be Maglev's. */
+    private data class MoveOnPlan(val saved: String, val proofs: List<SafStorageManager.TorrentDocumentProof>) {
+        val unproven get() = proofs.isEmpty()
+    }
 
     /** One saved copy is read at a time: it can be many gigabytes. */
     private val movingOn = java.util.concurrent.atomic.AtomicBoolean(false)
@@ -3669,9 +3672,9 @@ object EngineHost {
     }
 
     /**
-     * Where the saved files are, when all of them are files Maglev made, unchanged since, with the torrent's own names, and
-     * no other torrent uses one. A file the person already had has no proof. Once the torrent writes in that folder itself,
-     * Remove with files would delete it.
+     * Where the saved files are, with the torrent's own names, when no other torrent uses one. Either all of them are proven
+     * to be made by Maglev and unchanged since, or an earlier version saved them all and kept no proofs. The engine then
+     * looks at their dates, and only ever reads them. A file this version found there already is the person's: it stays out.
      */
     private fun moveOnPlan(c: Context, id: String, tree: String): MoveOnPlan? {
         val root = SafStorageManager.treeToPosixPath(Uri.parse(tree)) ?: return null
@@ -3682,7 +3685,8 @@ object EngineHost {
         val written = StorageManager.copiedFilesIn(c, id, tree) ?: return null
         val below = StorageManager.savedFolder(rels, written) ?: return null
         val receipts = torrentCopyProofs(c, id)
-        val proofs = rels.map { rel ->
+        val unproven = receipts.isEmpty() && id !in unconfirmedTorrentProofRetirements
+        val proofs = if (unproven) emptyList() else rels.map { rel ->
             receipts[TorrentPublicationKey(tree, rel)]?.takeIf { it.path == written[rel] }?.proof ?: return null
         }
         val saved = if (below.isEmpty()) File(root) else File(root, below)
@@ -3695,14 +3699,14 @@ object EngineHost {
         fun again(ms: Long) { moveOnWait[id] = SystemClock.elapsedRealtime() + ms }
         val plan = moveOnPlan(c, id, tree) ?: return again(MOVE_ON_REFUSED_MS)
         // Nothing is held while it reads. What it saw is checked again before anything changes.
-        val read = call { NativeCore.nativeCheckSaved(id, plan.saved) }
+        val read = call { NativeCore.nativeCheckSaved(id, plan.saved, plan.unproven) }
         if (read["result"] != "whole") return again(if (read["result"] == "differs") MOVE_ON_REFUSED_MS else MOVE_ON_AGAIN_MS)
         val lease = copying.changeRows {
             if (mayMoveOn(c, id, folder, tree)) copying.reserveCleanup(null, copyTargets(folder, tree) + "row:$id") else null
         } ?: return again(MOVE_ON_AGAIN_MS)
         try {
             if (moveOnPlan(c, id, tree) != plan) return again(MOVE_ON_REFUSED_MS)
-            val moved = call { NativeCore.nativeShareFromSaved(id, plan.saved) }
+            val moved = call { NativeCore.nativeShareFromSaved(id, plan.saved, plan.unproven) }
             again(if (isOk(moved)) MOVE_ON_AGAIN_MS else MOVE_ON_REFUSED_MS)
             Log.i(TAG, "moving on to the saved copy: ${moved["result"] ?: moved["code"]}")
         } finally {
@@ -3860,6 +3864,11 @@ object EngineHost {
                 reportFilesLeft(c, tree, paths)
             }
             emitStorageStatus()
+        } else if (isOk(res) && c != null && located["keeps_files"] == true) {
+            savedCopies(c, id)?.let { (tree, _) ->
+                val names = StorageManager.copiedFilesIn(c, id, tree).orEmpty()
+                reportFilesLeft(c, tree, rels.map { names[it] ?: it })
+            }
         }
         pollNow()
         return res

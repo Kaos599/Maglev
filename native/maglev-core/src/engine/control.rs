@@ -24,7 +24,7 @@ fn delete_needs_access(some_gone: bool) -> EngineError {
 /// `only`: the files to delete, all of them without it.
 fn delete_from_closed_folder(h: &Handle20, only: Option<&HashSet<usize>>) -> Result<(), EngineError> {
     let folder = h.output_folder().to_path_buf();
-    if !crate::folder_access::must_wait(&folder) {
+    if h.maglev_read_only() || !crate::folder_access::must_wait(&folder) {
         return Ok(());
     }
     let files: Vec<PathBuf> = h
@@ -529,10 +529,14 @@ impl MaglevEngine {
         only_files: Option<Vec<usize>>,
         folder: String,
         recheck_key: Option<String>,
+        read_only_files: bool,
     ) -> Result<(), EngineError> {
         // The file may not say it is private, so the restriction has to come from the torrent's record.
         let private = self.meta.lock().get(id).is_some_and(|m| m.private_discovery);
-        let opts = Self::readd_options(&bytes, only_files, folder, recheck_key, private);
+        let opts = AddTorrentOptions {
+            read_only_files,
+            ..Self::readd_options(&bytes, only_files, folder, recheck_key, private)
+        };
         match self.session.add_torrent(AddTorrent::from_bytes(bytes), Some(opts)).await {
             Ok(AddTorrentResponse::Added(_, new_handle)) => {
                 self.apply_readd_settings(id, &new_handle);
@@ -638,6 +642,7 @@ impl MaglevEngine {
             .map_err(|_| EngineError::internal("This torrent has no info to check yet"))?;
         let only_files = only_files_override.or_else(|| h.only_files());
         let picked = folder.is_some();
+        let read_only_files = h.maglev_read_only() && folder.as_deref().is_none_or(|f| Path::new(f) == h.output_folder());
         let folder = folder.unwrap_or_else(|| h.output_folder().to_string_lossy().into_owned());
         // The add below sets every included file to the torrent's length before checking a piece, so a longer
         // file of the same name would lose its end. Refused before the torrent is forgotten, so it stays as it was.
@@ -698,6 +703,7 @@ impl MaglevEngine {
             let opts = AddTorrentOptions {
                 preferred_id: Some(h.id()),
                 restore_hash: Some(hash),
+                read_only_files,
                 ..Self::readd_options(&bytes, only_files, folder, recheck_key, private)
             };
             let added = self.session.add_torrent(AddTorrent::from_bytes(bytes), Some(opts)).await
@@ -1007,6 +1013,28 @@ impl MaglevEngine {
     /// `nativeRemoveFiles`: the files stop downloading, their data is deleted
     /// from disk and the pieces that overlap them lose their have bits. Returns the verified bytes freed.
     ///
+    /// Remove files, for files that are only read: they are skipped and stay on the phone. Their pieces are kept too, since
+    /// one they share with a file that goes on being shared could not be written again.
+    fn untick_only(
+        &self, id: &str, h: &Handle20, remove: &HashSet<usize>, valid: &[usize],
+    ) -> Result<serde_json::Value, EngineError> {
+        let only: Option<HashSet<usize>> = h.only_files().map(|o| o.into_iter().collect());
+        let left: HashSet<usize> = valid
+            .iter()
+            .copied()
+            .filter(|i| !remove.contains(i) && only.as_ref().is_none_or(|o| o.contains(i)))
+            .collect();
+        self.run(DELETE_TIMEOUT, async {
+            let _tick = self.tick_lock.lock().await;
+            self.reject_if_moving(id)?;
+            self.session.update_only_files(h, &left).await.map_err(|_| {
+                EngineError::internal("Couldn't skip those files right now. Try again in a moment.")
+            })
+        })??;
+        let _ = self.run(OP_TIMEOUT, self.tick_soon());
+        Ok(serde_json::json!({ "freed_bytes": 0 }))
+    }
+
     /// librqbit can only rewrite the chunk tracker and delete files safely while the torrent is paused, so a
     /// live torrent is paused first and started again afterwards. The tick lock is held for the whole round
     /// trip, as in `reannounce`, so the governance pass never sees the torrent paused. `paused_by`, `queued`
@@ -1032,6 +1060,9 @@ impl MaglevEngine {
             .map_err(|_| EngineError::not_found())?;
         // Nothing is changed until the whole request has been checked.
         let remove = plan_removal(&indices, &valid)?;
+        if h.maglev_read_only() {
+            return self.untick_only(&id, &h, &remove, &valid);
+        }
         // What the files take on disk now. A skipped file can hold preallocated bytes that no verified
         // piece accounts for, and "Freed" should count them.
         let folder = h.output_folder().to_path_buf();
@@ -1292,7 +1323,7 @@ mod resume_tests {
             assert!(first.is_pending());
             let wrote_early = engine.filehealth.lock().has(&id);
             engine.session.delete(TorrentIdOrHash::Hash(hash), false).await.unwrap();
-            engine.readd_at(&id, bytes.into(), None, folder.to_string_lossy().into_owned(), None).await.unwrap();
+            engine.readd_at(&id, bytes.into(), None, folder.to_string_lossy().into_owned(), None, false).await.unwrap();
             drop(tick);
             let current = engine.find(hash).unwrap();
             assert!(!Arc::ptr_eq(&old, &current));

@@ -1399,6 +1399,7 @@ impl MaglevEngine {
             }
             "again" => {
                 let indices = parse_indices()?;
+                super::move_on::folder_is_read_only(&h)?;
                 let set = self.valid_file_set(&h, &indices)?;
                 self.run(DELETE_TIMEOUT, self.with_paused(&id, &h, || h.forget_files_data(&set)))??;
                 // Progress went down on purpose; the snapshot of those files is stale.
@@ -1553,6 +1554,7 @@ impl MaglevEngine {
                         })
                     })??;
                 } else {
+                    super::move_on::folder_is_read_only(&h)?;
                     // The torrent forgets what it held of them and lets go of the files; the old bytes are then deleted
                     // here, so nothing of the file that matched nothing is left to be mistaken for a download.
                     let folder = h.output_folder().to_path_buf();

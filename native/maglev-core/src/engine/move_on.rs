@@ -5,6 +5,7 @@
 //! saved files are looked at once more, are the first files deleted. Where anything is not sure, both copies stay.
 
 use super::*;
+use crate::relocate::{copy_file_chunked, FileMove, MoveFailure};
 use crate::takeover::{claim, claim_key, piece_ok, Layout, Source as PieceSource};
 use serde::Deserialize;
 use std::io;
@@ -58,6 +59,9 @@ struct Note {
     saved: PathBuf,
     /// The staged folder was made for this torrent alone.
     own_folder: bool,
+    /// Nothing proves that Maglev made the saved files. The torrent then only reads them, for good.
+    #[serde(default)]
+    unproven: bool,
     files: Vec<SavedFile>,
 }
 
@@ -149,6 +153,9 @@ pub(super) fn recover(session_dir: &Path) {
         }
         let Some(staged) = note.staged.to_str() else { continue };
         row["output_folder"] = staged.into();
+        if let Some(row) = row.as_object_mut() {
+            row.remove("read_only_files");
+        }
         // Without its record of pieces the first copy is read whole before anything is taken for granted.
         match std::fs::remove_file(session_dir.join(format!("{id}.bitv"))) {
             Err(e) if e.kind() != io::ErrorKind::NotFound => return,
@@ -188,6 +195,34 @@ pub enum MoveOnResult {
 #[derive(Debug, Clone, Copy, Serialize)]
 pub struct MoveOnAnswer {
     pub result: MoveOnResult,
+}
+
+/// Whether the files may be taken for a torrent that finished at `finished_at` without a proof that Maglev made them. An
+/// earlier version recorded a file the person already had like one it wrote itself. Its copies were written after the
+/// torrent finished, and a file it found there was older. A time that is unknown or in the future says nothing.
+fn written_after(files: &[SavedFile], finished_at: i64, now: i64) -> bool {
+    finished_at > 0 && files.iter().all(|f| f.look.mtime.0 > finished_at && f.look.mtime.0 <= now)
+}
+
+/// The torrent only reads its files and can't share them as they are now: a piece doesn't match any more. It needs the
+/// person's answer then, since a download would write over a file that may be theirs.
+pub(super) fn waits_for_answer(h: &Handle20, stats: &TorrentStats) -> bool {
+    h.maglev_read_only()
+        && match rq_state(stats) {
+            RqState::Live | RqState::Paused => !real_finished(h, stats) && !nothing_selected(h),
+            RqState::Error => {
+                stats.error.as_deref().is_some_and(|e| e.contains(librqbit::storage::filesystem::READ_ONLY_FILES))
+            }
+            _ => false,
+        }
+}
+
+/// The folder has files Maglev may not write over, so a new download needs another one.
+pub(super) fn folder_is_read_only(h: &Handle20) -> Result<(), EngineError> {
+    if h.maglev_read_only() {
+        return Err(EngineError::new(ErrorCode::Permission, "That folder holds the old files. Pick a different folder."));
+    }
+    Ok(())
 }
 
 /// Two folders that hold one another, however they are spelled.
@@ -308,12 +343,21 @@ impl MaglevEngine {
         if whole { MoveOnResult::Whole } else { MoveOnResult::Differs }
     }
 
+    fn may_take_unproven(&self, id: &str, files: &[SavedFile]) -> bool {
+        let finished_at = self.meta.lock().get(id).map_or(0, |m| m.timing.finished_at);
+        written_after(files, finished_at, now_secs())
+    }
+
     /// `nativeCheckSaved`: reads every piece of the torrent's copy in `folder` back. Nothing is changed. Blocking, and long for
-    /// a big torrent.
-    pub fn check_saved(&self, id: &str, folder: &str) -> Result<MoveOnAnswer, EngineError> {
+    /// a big torrent. `unproven`: nothing proves that Maglev made these files (see `written_after`).
+    pub fn check_saved(&self, id: &str, folder: &str, unproven: bool) -> Result<MoveOnAnswer, EngineError> {
         let (id, hash) = Self::parse_id(id)?;
         let h = self.find(hash).ok_or_else(EngineError::not_found)?;
         let result = match self.move_on_plan(&id, &h, h.output_folder(), Path::new(folder)) {
+            // Asked first: a file of the person is not even read.
+            Some(plan) if unproven && !plan.looks().is_some_and(|files| self.may_take_unproven(&id, &files)) => {
+                MoveOnResult::Differs
+            }
             Some(plan) => self.read_saved(&id, &plan),
             None => MoveOnResult::Later,
         };
@@ -397,7 +441,11 @@ impl MaglevEngine {
             EngineError::new(code, message)
         })?;
         let mut failed = None;
-        for (to, whole) in [(folder, read.is_some()), (old.as_path(), false)] {
+        let places = [
+            (folder, read.is_some(), read.is_some_and(|note| note.unproven)),
+            (old.as_path(), false, h.maglev_read_only()),
+        ];
+        for (to, whole, read_only_files) in places {
             if whole {
                 self.write_full_bitfield(id, pieces);
             } else {
@@ -408,6 +456,7 @@ impl MaglevEngine {
                 restore_hash: Some(hash),
                 // A file deleted at this moment is found missing. It is never made again.
                 keep_missing_files: true,
+                read_only_files,
                 ..Self::readd_options(&bytes, h.only_files(), to.to_string_lossy().into_owned(), None, private)
             };
             match self.session.add_torrent(AddTorrent::from_bytes(bytes.clone()), Some(opts)).await {
@@ -456,12 +505,13 @@ impl MaglevEngine {
     }
 
     /// `nativeShareFromSaved`: after `check_saved` said `whole`, shares from `folder` and frees the first copy.
-    pub fn share_from_saved(self: &Arc<Self>, id: &str, folder: &str) -> Result<MoveOnAnswer, EngineError> {
+    /// `unproven` files are only read from then on, and stay when the torrent is removed with its files.
+    pub fn share_from_saved(self: &Arc<Self>, id: &str, folder: &str, unproven: bool) -> Result<MoveOnAnswer, EngineError> {
         let (id, hash) = Self::parse_id(id)?;
         let h = self.find(hash).ok_or_else(EngineError::not_found)?;
         let later = Ok(MoveOnAnswer { result: MoveOnResult::Later });
         let Some(plan) = self.move_on_plan(&id, &h, h.output_folder(), Path::new(folder)) else { return later };
-        let Some(note) = self.note_for(&id, &plan, stream_active()) else { return later };
+        let Some(note) = self.note_for(&id, &plan, unproven, stream_active()) else { return later };
         let Some(_moving) = self.mark_moving_on(&id, &h) else { return later };
         let Some(_claim) = self.claim_both(&plan) else { return later };
         if !crate::http_dl::driver::free_space(&self.session_dir).is_some_and(|free| free >= SWITCH_ROOM) {
@@ -486,12 +536,16 @@ impl MaglevEngine {
 
     /// The note for a saved copy that this run of Maglev read whole and that still looks the same. None while a video plays,
     /// while another download uses one of the files, and when the first copy is not whole or is the same file.
-    fn note_for(&self, id: &str, plan: &Plan, playing: bool) -> Option<Note> {
+    fn note_for(&self, id: &str, plan: &Plan, unproven: bool, playing: bool) -> Option<Note> {
         let read = self.saved_reads.lock().get(id).filter(|r| r.whole && r.saved == plan.saved).cloned()?;
         if playing || plan.looks().as_ref() != Some(&read.files) || self.others_use(id, plan) {
             return None;
         }
-        let note = Note { staged: plan.staged.clone(), saved: plan.saved.clone(), own_folder: plan.own_folder, files: read.files };
+        if unproven && !self.may_take_unproven(id, &read.files) {
+            return None;
+        }
+        let (staged, saved) = (plan.staged.clone(), plan.saved.clone());
+        let note = Note { staged, saved, own_folder: plan.own_folder, unproven, files: read.files };
         let two_files = note.files.iter().all(|f| {
             Look::at(&note.staged.join(&f.rel)).is_ok_and(|s| s.size == f.look.size && (s.dev, s.ino) != (f.look.dev, f.look.ino))
         });
@@ -655,6 +709,32 @@ fn delete_first_files(note: &Note, may: impl Fn(&SavedFile, &Look) -> bool) -> b
     all
 }
 
+/// `execute_moves` for files that must stay where they are: each is copied. After a failure the copies are gone again.
+pub(super) fn execute_copies(moves: &[FileMove], progress: &MoveProgress) -> Result<Vec<FileMove>, MoveFailure> {
+    let mut done: Vec<FileMove> = Vec::with_capacity(moves.len());
+    for m in moves {
+        if !m.from.is_file() {
+            continue;
+        }
+        let parent = m.to.parent().map_or(Ok(()), std::fs::create_dir_all);
+        if let Err(error) = parent.and_then(|_| copy_file_chunked(&m.from, &m.to, progress)) {
+            remove_copies(&done);
+            return Err(MoveFailure { error, done: Vec::new() });
+        }
+        done.push(m.clone());
+    }
+    Ok(done)
+}
+
+/// Deletes what `execute_copies` made. The files they were made from are where they were.
+pub(super) fn remove_copies(done: &[FileMove]) {
+    for m in done {
+        if let Err(e) = std::fs::remove_file(&m.to) {
+            warn!("could not delete a copy: {e}");
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -669,6 +749,7 @@ mod tests {
         id: String,
         staged: PathBuf,
         saved: PathBuf,
+        unproven: bool,
     }
 
     impl Fixture {
@@ -681,7 +762,23 @@ mod tests {
             for name in NAMES {
                 std::fs::copy(staged.join(name), saved.join(name)).unwrap();
             }
-            Fixture { engine, base, id, staged, saved }
+            Fixture { engine, base, id, staged, saved, unproven: false }
+        }
+
+        /// The saved files have no proof, and the torrent finished `secs` seconds ago.
+        fn unproven(&mut self, secs: i64) {
+            self.unproven = true;
+            self.engine.meta.lock().update(&self.id, |m| m.timing.finished_at = now_secs() - secs).unwrap();
+        }
+
+        /// The saved file was last changed `secs` seconds ago.
+        fn changed(&self, name: &str, secs: i64) {
+            let at = std::time::UNIX_EPOCH + Duration::from_secs((now_secs() - secs) as u64);
+            std::fs::OpenOptions::new().write(true).open(self.saved.join(name)).unwrap().set_modified(at).unwrap();
+        }
+
+        fn health(&self) -> Option<String> {
+            self.engine.meta.lock().get(&self.id).and_then(|m| m.health.clone())
         }
 
         fn handle(&self) -> Handle20 {
@@ -691,14 +788,14 @@ mod tests {
         }
 
         fn check(&self) -> MoveOnResult {
-            self.engine.check_saved(&self.id, self.saved.to_str().unwrap()).unwrap().result
+            self.engine.check_saved(&self.id, self.saved.to_str().unwrap(), self.unproven).unwrap().result
         }
 
         /// A video another test plays at this moment counts for the whole process, so "later" is asked again.
         fn share(&self) -> MoveOnResult {
             let deadline = Instant::now() + Duration::from_secs(60);
             loop {
-                let result = self.engine.share_from_saved(&self.id, self.saved.to_str().unwrap()).unwrap().result;
+                let result = self.engine.share_from_saved(&self.id, self.saved.to_str().unwrap(), self.unproven).unwrap().result;
                 if result != MoveOnResult::Later || Instant::now() > deadline {
                     return result;
                 }
@@ -712,7 +809,7 @@ mod tests {
 
         fn note(&self) -> Note {
             assert_eq!(self.check(), MoveOnResult::Whole);
-            self.engine.note_for(&self.id, &self.plan().unwrap(), false).unwrap()
+            self.engine.note_for(&self.id, &self.plan().unwrap(), self.unproven, false).unwrap()
         }
 
         /// As far as the switch, with nothing after it.
@@ -766,7 +863,7 @@ mod tests {
     fn a_finished_torrent_moves_on_and_its_first_copy_is_freed() {
         let mut f = Fixture::new("move-on");
         std::fs::write(f.staged.join("b.srt"), b"added by hand").unwrap();
-        assert_eq!(f.engine.share_from_saved(&f.id, f.saved.to_str().unwrap()).unwrap().result, MoveOnResult::Later, "not read yet");
+        assert_eq!(f.engine.share_from_saved(&f.id, f.saved.to_str().unwrap(), f.unproven).unwrap().result, MoveOnResult::Later, "not read yet");
         assert_eq!(f.check(), MoveOnResult::Whole);
         assert!(Fixture::whole(&f.staged), "reading changes nothing");
         assert_eq!(f.share(), MoveOnResult::Moved);
@@ -792,7 +889,7 @@ mod tests {
             spoil(&f.saved.join("b.bin"));
             let theirs = std::fs::read(f.saved.join("b.bin")).ok();
             assert_eq!(f.check(), MoveOnResult::Differs, "{name}");
-            let answer = f.engine.share_from_saved(&f.id, f.saved.to_str().unwrap()).unwrap().result;
+            let answer = f.engine.share_from_saved(&f.id, f.saved.to_str().unwrap(), f.unproven).unwrap().result;
             assert_eq!(answer, MoveOnResult::Later, "{name}");
             // And the same after it was read whole.
             for (n, file) in NAMES.iter().enumerate() {
@@ -800,7 +897,7 @@ mod tests {
             }
             assert_eq!(f.check(), MoveOnResult::Whole, "{name}: a mended copy is read again");
             spoil(&f.saved.join("b.bin"));
-            let answer = f.engine.share_from_saved(&f.id, f.saved.to_str().unwrap()).unwrap().result;
+            let answer = f.engine.share_from_saved(&f.id, f.saved.to_str().unwrap(), f.unproven).unwrap().result;
             assert_eq!(answer, MoveOnResult::Later, "{name}");
             assert_eq!(std::fs::read(f.saved.join("b.bin")).ok(), theirs, "{name}");
             f.shares_from(&f.staged);
@@ -814,19 +911,19 @@ mod tests {
         let f = Fixture::new("move-on-uses");
         assert_eq!(f.check(), MoveOnResult::Whole);
         let plan = f.plan().unwrap();
-        assert!(f.engine.note_for(&f.id, &plan, true).is_none(), "a video plays");
+        assert!(f.engine.note_for(&f.id, &plan, false, true).is_none(), "a video plays");
 
         // The first folder under another name is one copy, not two.
         let link = f.base.join("link");
         std::os::unix::fs::symlink(&f.staged, &link).unwrap();
-        assert_eq!(f.engine.check_saved(&f.id, link.to_str().unwrap()).unwrap().result, MoveOnResult::Later);
+        assert_eq!(f.engine.check_saved(&f.id, link.to_str().unwrap(), false).unwrap().result, MoveOnResult::Later);
         let hard = f.base.join("hard");
         std::fs::create_dir_all(&hard).unwrap();
         for name in NAMES {
             std::fs::hard_link(f.staged.join(name), hard.join(name)).unwrap();
         }
-        assert_eq!(f.engine.check_saved(&f.id, hard.to_str().unwrap()).unwrap().result, MoveOnResult::Whole);
-        assert_eq!(f.engine.share_from_saved(&f.id, hard.to_str().unwrap()).unwrap().result, MoveOnResult::Later);
+        assert_eq!(f.engine.check_saved(&f.id, hard.to_str().unwrap(), false).unwrap().result, MoveOnResult::Whole);
+        assert_eq!(f.engine.share_from_saved(&f.id, hard.to_str().unwrap(), false).unwrap().result, MoveOnResult::Later);
 
         // A second torrent has the same files in the picked folder.
         assert_eq!(f.check(), MoveOnResult::Whole);
@@ -838,7 +935,7 @@ mod tests {
         let opts = serde_json::json!({ "output_folder": f.saved.parent().unwrap(), "sort": false, "paused": true }).to_string();
         let second = f.engine.add_torrent(&file.to_string_lossy(), &opts).unwrap().id;
         assert!(f.engine.others_use(&f.id, &plan));
-        assert_eq!(f.engine.share_from_saved(&f.id, f.saved.to_str().unwrap()).unwrap().result, MoveOnResult::Later);
+        assert_eq!(f.engine.share_from_saved(&f.id, f.saved.to_str().unwrap(), f.unproven).unwrap().result, MoveOnResult::Later);
         f.engine.delete(&second, false).unwrap();
 
         // A skipped file was never saved, and a piece can reach into it.
@@ -855,7 +952,7 @@ mod tests {
         let shared = Shared::new(&f.saved);
         if shared.close() {
             assert_eq!(f.check(), MoveOnResult::Later);
-            assert_eq!(f.engine.share_from_saved(&f.id, f.saved.to_str().unwrap()).unwrap().result, MoveOnResult::Later);
+            assert_eq!(f.engine.share_from_saved(&f.id, f.saved.to_str().unwrap(), f.unproven).unwrap().result, MoveOnResult::Later);
         }
         shared.open();
         drop(shared);
@@ -863,7 +960,7 @@ mod tests {
         std::fs::write(notes_dir(&f.engine.session_dir), b"").unwrap();
         assert_eq!(f.check(), MoveOnResult::Whole);
         let deadline = Instant::now() + Duration::from_secs(60);
-        while f.engine.share_from_saved(&f.id, f.saved.to_str().unwrap()).is_ok() {
+        while f.engine.share_from_saved(&f.id, f.saved.to_str().unwrap(), f.unproven).is_ok() {
             assert!(Instant::now() < deadline);
             std::thread::sleep(Duration::from_millis(200));
         }
@@ -887,6 +984,9 @@ mod tests {
     fn a_stop_after_the_switch_or_in_the_middle_of_freeing_is_finished_later() {
         for freed in [0, 1, 3] {
             let mut f = Fixture::new(&format!("move-on-stop-switch-{freed}"));
+            if freed == 1 {
+                f.unproven(100);
+            }
             f.switched();
             for name in &NAMES[..freed] {
                 std::fs::remove_file(f.staged.join(name)).unwrap();
@@ -895,6 +995,7 @@ mod tests {
             f.until("the first copy is freed", || !f.noted());
             assert!(!f.staged.exists());
             f.shares_from(&f.saved);
+            assert_eq!(f.handle().maglev_read_only(), f.unproven);
             f.end();
         }
     }
@@ -903,6 +1004,9 @@ mod tests {
     fn a_saved_file_changed_after_the_switch_sends_the_torrent_back() {
         for (name, closed) in [("edited", true), ("gone", true), ("edited", false), ("gone", false)] {
             let mut f = Fixture::new(&format!("move-on-back-{name}-{closed}"));
+            if name == "edited" {
+                f.unproven(100);
+            }
             f.switched();
             let spoil = |p: PathBuf| if name == "gone" { std::fs::remove_file(p).unwrap() } else { std::fs::write(p, vec![9; 16_384]).unwrap() };
             if closed {
@@ -916,6 +1020,7 @@ mod tests {
             }
             assert!(!f.noted());
             f.shares_from(&f.staged);
+            assert!(!f.handle().maglev_read_only(), "its own copy can be written again");
             let theirs = std::fs::read(f.saved.join("b.bin")).ok();
             assert_eq!(theirs, (name == "edited").then(|| vec![9; 16_384]), "their file is left as they left it");
             f.end();
@@ -942,6 +1047,95 @@ mod tests {
         std::fs::write(f.saved.join("c.bin"), vec![9; 16_384]).unwrap();
         assert!(!delete_first_files(&note, |file, now| file.look == *now));
         assert!(f.staged.join("b.bin").exists() && f.staged.join("c.bin").exists());
+        f.end();
+    }
+
+    // An earlier version recorded a file the person already had like one it wrote. Only the date tells them apart.
+    #[test]
+    fn files_without_proof_older_than_the_finish_are_not_taken() {
+        // Seconds since the torrent finished, and since one of the three files was changed.
+        for (name, finished, changed) in
+            [("theirs", 100, 200), ("same second", 100, 100), ("unknown", now_secs(), 50), ("future", -1000, 50), ("file from the future", 100, -1000)]
+        {
+            let mut f = Fixture::new("move-on-older");
+            f.changed("a.bin", 50);
+            f.changed("b.bin", changed);
+            f.changed("c.bin", 50);
+            // The bytes match, so only the missing proof can be the reason.
+            assert_eq!(f.check(), MoveOnResult::Whole, "{name}");
+            // Once more in the switch itself: the finish can't be taken from an answer about proven files.
+            f.unproven(finished);
+            assert!(f.engine.note_for(&f.id, &f.plan().unwrap(), true, false).is_none(), "{name}");
+            assert_eq!(f.check(), MoveOnResult::Differs, "{name}");
+            assert_eq!(f.engine.share_from_saved(&f.id, f.saved.to_str().unwrap(), true).unwrap().result, MoveOnResult::Later, "{name}");
+            f.shares_from(&f.staged);
+            assert!(Fixture::whole(&f.saved) && !f.noted(), "{name}");
+            f.end();
+        }
+    }
+
+    // A copy of an earlier version, or the person's own file saved again with the same bytes after the torrent finished.
+    // Nothing tells which, so it is shared and never written or deleted.
+    #[test]
+    fn files_taken_without_proof_stay_when_the_torrent_is_removed_with_its_files() {
+        for restart in [false, true] {
+            let mut f = Fixture::new(&format!("move-on-unproven-{restart}"));
+            f.unproven(100);
+            assert_eq!(f.check(), MoveOnResult::Whole);
+            assert_eq!(f.share(), MoveOnResult::Moved);
+            assert!(!f.staged.exists(), "the space is back");
+            if restart {
+                f.restart();
+            }
+            f.shares_from(&f.saved);
+            assert!(f.handle().maglev_read_only() && f.engine.detail(&f.id).unwrap().keeps_files);
+            assert_eq!(f.engine.remove_files(&f.id, "[1]").unwrap()["freed_bytes"], 0);
+            assert!(Fixture::whole(&f.saved));
+            f.engine.delete(&f.id, true).unwrap();
+            assert!(Fixture::whole(&f.saved), "they stay, as they did before the torrent moved on");
+            f.end();
+        }
+    }
+
+    #[test]
+    fn files_taken_without_proof_are_never_written_when_they_changed() {
+        let mut f = Fixture::new("move-on-unproven-changed");
+        f.unproven(100);
+        assert_eq!(f.check(), MoveOnResult::Whole);
+        assert_eq!(f.share(), MoveOnResult::Moved);
+        std::fs::write(f.saved.join("b.bin"), vec![9; 16_384]).unwrap();
+        f.engine.recheck(&f.id, true).unwrap();
+        f.until("the torrent asks", || {
+            f.engine.run(OP_TIMEOUT, f.engine.tick_soon()).unwrap();
+            f.health().as_deref() == Some(HEALTH_FILES_CHANGED)
+        });
+        assert!(f.handle().maglev_read_only());
+        // Looking at the files again must not let it go while a piece is missing.
+        let h = f.handle();
+        f.engine.run(OP_TIMEOUT, f.engine.scan_one(&f.id, &h)).unwrap();
+        assert_eq!(f.health().as_deref(), Some(HEALTH_FILES_CHANGED));
+        assert!(f.engine.resume(&f.id).is_err());
+        assert_eq!(f.engine.resolve_files(&f.id, "again", "[1]", "").unwrap_err().code, ErrorCode::Permission);
+        assert_eq!(std::fs::read(f.saved.join("b.bin")).unwrap(), vec![9; 16_384]);
+        f.engine.delete(&f.id, true).unwrap();
+        assert_eq!(std::fs::read(f.saved.join("b.bin")).unwrap(), vec![9; 16_384]);
+        assert!(f.saved.join("a.bin").exists() && f.saved.join("c.bin").exists());
+        f.end();
+    }
+
+    #[test]
+    fn files_taken_without_proof_are_copied_when_the_torrent_is_moved() {
+        let mut f = Fixture::new("move-on-unproven-move");
+        f.unproven(100);
+        assert_eq!(f.check(), MoveOnResult::Whole);
+        assert_eq!(f.share(), MoveOnResult::Moved);
+        let dest = f.base.join("elsewhere");
+        std::fs::create_dir_all(&dest).unwrap();
+        f.engine.move_storage(&f.id, dest.to_str().unwrap()).unwrap();
+        f.until("the move ends", || f.engine.moves.lock().is_empty());
+        let h = f.handle();
+        assert!(h.output_folder().starts_with(&dest) && !h.maglev_read_only(), "the new copy is Maglev's own");
+        assert!(Fixture::whole(h.output_folder()) && Fixture::whole(&f.saved));
         f.end();
     }
 

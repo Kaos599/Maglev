@@ -780,9 +780,10 @@ pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeCheckSaved(
     _class: JClass,
     id: JString,
     folder: JString,
+    unproven: jboolean,
 ) -> jstring {
     let out = match (read_str(&mut env, &id), read_str(&mut env, &folder)) {
-        (Some(id), Some(folder)) => guarded(|| with_engine(|e| result_envelope(e.check_saved(&id, &folder)))),
+        (Some(id), Some(folder)) => guarded(|| with_engine(|e| result_envelope(e.check_saved(&id, &folder, unproven != 0)))),
         _ => bad_argument(),
     };
     reply(&mut env, &out)
@@ -794,9 +795,10 @@ pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeShareFromSaved(
     _class: JClass,
     id: JString,
     folder: JString,
+    unproven: jboolean,
 ) -> jstring {
     let out = match (read_str(&mut env, &id), read_str(&mut env, &folder)) {
-        (Some(id), Some(folder)) => guarded(|| with_engine(|e| result_envelope(e.share_from_saved(&id, &folder)))),
+        (Some(id), Some(folder)) => guarded(|| with_engine(|e| result_envelope(e.share_from_saved(&id, &folder, unproven != 0)))),
         _ => bad_argument(),
     };
     reply(&mut env, &out)

@@ -136,8 +136,8 @@ object NativeCore {
     @JvmStatic external fun nativeSetTorrentStopWhenDone(id: String, json: String): String
     @JvmStatic external fun nativeMoveStorage(id: String, destDir: String): String
     /** Reads the whole saved copy, which takes minutes for a big torrent. Never call it on the control thread. */
-    @JvmStatic external fun nativeCheckSaved(id: String, folder: String): String
-    @JvmStatic external fun nativeShareFromSaved(id: String, folder: String): String
+    @JvmStatic external fun nativeCheckSaved(id: String, folder: String, unproven: Boolean): String
+    @JvmStatic external fun nativeShareFromSaved(id: String, folder: String, unproven: Boolean): String
     @JvmStatic external fun nativeSetHealth(id: String, tag: String): String
     @JvmStatic external fun nativeReleaseToHealth(id: String): String
     @JvmStatic external fun nativeScanFileHealth(): String
