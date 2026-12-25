@@ -87,6 +87,8 @@ export interface SheetProps {
 }
 
 const MAX_NAME = 120;
+/** Milliseconds, a few frames: the scroll bar has been switched on by then and can be shown. */
+const AFTER_BAR_IS_ON = 50;
 /** One line of title, and with it two of subtitle, at the default text size, in the font style with the tallest lines. */
 const STEADY_TITLE_DP = 26;
 const STEADY_TEXT_DP = STEADY_TITLE_DP + 2 * 17;
@@ -227,9 +229,12 @@ function SheetContent({
     flashBar();
     sendOpened();
   }, [sendOpened, flashBar]);
-  // Rows that arrive after the sheet opened can make it overflow later.
+  // Rows that arrive after the sheet opened can make it overflow later. Android runs a command before the props of the
+  // same frame, so a flash sent at once would meet a bar that is still off.
   useEffect(() => {
-    if (overflows) flashBar();
+    if (!overflows) return undefined;
+    const t = setTimeout(flashBar, AFTER_BAR_IS_ON);
+    return () => clearTimeout(t);
   }, [overflows, flashBar]);
   const markWindowShown = useCallback(() => {
     windowShown.current = true;
