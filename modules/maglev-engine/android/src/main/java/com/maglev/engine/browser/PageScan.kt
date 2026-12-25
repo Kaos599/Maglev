@@ -99,6 +99,9 @@ ${sources(max = 500, scanExtra = "      if (m.mediaKeys) eme();", after = "    v
   // Script text rarely changes: one WeakMap keeps a rescan from regexing the same bundles every second.
   var titled = {}, typed = {}, live = {}, forceReport = false, scriptKeys = new WeakMap(), collecting = null;
   var scriptsSeen = new WeakMap(), budget = 200000;
+  // Set while a search result inside a web component is read. [eyes] watches the page, [eyed] says for which components.
+  var inside = false, eyes = null, eyed = new WeakSet(), roots = [];
+  var WATCH = { childList: true, subtree: true, attributes: true, attributeFilter: ['src', 'href', 'srcset', 'data-src', 'data-video-src', 'content', 'title', 'hidden', 'data-maglev-hid', 'data-lazy-src'].concat(DATA) };
   var FILE = /\.(pdf|epub|mobi|djvu|docx?|xlsx?|pptx?|od[tsp]|txt|rtf|csv|md|zip|rar|7z|tar|gz|bz2|xz|iso|apk|exe|msi|dmg|bat|cmd|scr|torrent|srt|vtt|ass|mp4|m4v|webm|mkv|mov|avi|mp3|m4a|aac|flac|ogg|opus|wav|m3u8|mpd)([?#]|${'$'})/i;
   $post
   function abs(u){ try { return new URL(u, document.baseURI).href; } catch (e) { return ''; } }
@@ -106,7 +109,7 @@ ${sources(max = 500, scanExtra = "      if (m.mediaKeys) eme();", after = "    v
   $PLAYER_TITLE_JS
   function push(list, u, t, w, h, nm, embed, pt, mime){
     if (!u || typeof u !== 'string') return;
-    if (/^blob:/i.test(u)) { if (t === 'video' || t === 'audio') blobSeen = true; return; }
+    if (/^blob:/i.test(u)) { if (!inside && (t === 'video' || t === 'audio')) blobSeen = true; return; }
     if (/^data:/i.test(u)) return;
     // A frame declares media only: its images and file links are the page's own scan's to read.
     if ($frame && t !== 'video' && t !== 'audio' && t !== 'meta-video') return;
@@ -176,6 +179,20 @@ ${sources(max = 500, scanExtra = "      if (m.mediaKeys) eme();", after = "    v
       return c || (!code ? all : /5c/i.test(code) ? '' : String.fromCharCode(parseInt(code, 16)));
     });
   }
+  // Some pages keep an address in base64 until play. It is one when the text decodes to a whole address of a video or
+  // playlist: a page or a picture in base64 is of no use here. Quoted, so [addresses] reads it like any other.
+  function decoded(s){
+    var out = '', found = 0, tries = 0, at = -1, m, u;
+    while (found < 10 && tries++ < 200 && (at = s.indexOf('aHR0c', at + 1)) >= 0) {
+      m = /^[\w+\/-]{16,2800}/.exec(plain(s.slice(at, at + 3000)));
+      if (!m) continue;
+      try { u = atob(m[0].replace(/-/g, '+').replace(/_/g, '/')); } catch (e) { continue; }
+      if (!/^https?:\/\/[^"'\s<>{}\\\x00-\x1f\x7f-\xff]+$/i.test(u) || !/\.(?:m3u8|mpd|mp4|webm)(?:[?#]|$)/i.test(u)) continue;
+      out += '\n\0\n"' + u + '"';
+      found++;
+    }
+    return out;
+  }
   // A long script is mostly not about the video. Keep the text around each media address or playlist type, so it
   // costs the text budget no more than a short script does.
   function around(s){
@@ -203,7 +220,7 @@ ${sources(max = 500, scanExtra = "      if (m.mediaKeys) eme();", after = "    v
     if (!saved || saved.raw !== txt) {
       var part = txt.slice(0, Math.max(20000, look));
       look -= part.length;
-      saved = { raw: txt, near: around(part) };
+      saved = { raw: txt, near: (decoded(part) + '\n\0\n' + around(part)).replace(/^\s*\0\s*|\s*\0\s*${'$'}/g, '') };
       longText.set(el, saved);
     }
     return saved.near;
@@ -220,6 +237,7 @@ ${sources(max = 500, scanExtra = "      if (m.mediaKeys) eme();", after = "    v
       push(list, u, 'video', 0, 0, null, undefined, undefined, /dash/i.test(type) ? 'application/dash+xml' : 'application/vnd.apple.mpegurl');
     }
     txt = plain(txt);
+    txt += decoded(txt);
     // An address with no ending counts only when its own entry says it is a playlist, or the player whose source or
     // sources hold that entry does. One pass over the braces and the quoted values: a brace inside a value is text
     // unless the value is JSON. Comments are skipped in short pieces, so text that only looks like one costs little.
@@ -267,6 +285,35 @@ ${sources(max = 500, scanExtra = "      if (m.mediaKeys) eme();", after = "    v
   function describes(el){
     return el.getAttribute('data-maglev-hid') === null && !hiddenAd(el, '') && !(el.closest && el.closest('a[href],[data-maglev-hid]'));
   }
+  // An open web component keeps its player out of the document's own searches, and no search finds the component. So the
+  // first 4,000 elements of the page are asked one by one, for at most 20 components, those inside a component included.
+  // One that is blocked, or sits in a link and so previews another page, is left alone.
+  function components(){
+    var out = [], from = [document], left = 4000, i, j, els, r;
+    for (i = 0; i < from.length; i++) {
+      els = i ? from[i].querySelectorAll('*') : document.getElementsByTagName ? document.getElementsByTagName('*') : [];
+      for (j = 0; left > 0 && out.length < 20 && els[j]; j++) {
+        left--;
+        // In the page's own world a page can put anything under this name.
+        try { r = els[j].shadowRoot; if (!r || r.nodeType !== 11 || !describes(els[j])) continue; } catch (e) { continue; }
+        out.push(r);
+        from.push(r);
+        if (eyes && !eyed.has(r)) { eyed.add(r); eyes.observe(r, WATCH); }
+      }
+    }
+    return out;
+  }
+  // What the document and its open components hold for [sel], the document's own first: [read] gets each one.
+  function each(sel, max, read){
+    var n = 0, i, j, els;
+    for (i = -1; i < roots.length; i++) {
+      els = (i < 0 ? document : roots[i]).querySelectorAll(sel);
+      inside = i >= 0;
+      // A clip inside a link previews what the link opens.
+      for (j = 0; j < els.length && n < max; j++, n++) if (!inside || !els[j].closest || !els[j].closest('a[href]')) read(els[j]);
+    }
+    inside = false;
+  }
   // A card that links to another page of this site previews that page. A player may link to its maker or to help, and
   // the fallback text inside a video element is never shown.
   function previews(el){
@@ -308,30 +355,28 @@ ${sources(max = 500, scanExtra = "      if (m.mediaKeys) eme();", after = "    v
       live = {};
       if (window.innerWidth < 2 || window.innerHeight < 2) { finishFrame([]); return; }
     }
-    var list = [], i, j, els, m, t, ss, txt, scripts;
-    els = document.querySelectorAll('video,audio');
-    for (i = 0; i < els.length; i++) {
-      m = els[i]; t = m.tagName.toLowerCase();
+    var list = [], i, els, m, t, txt, scripts;
+    roots = components();
+    each('video,audio', Infinity, function(m){
+      var t = m.tagName.toLowerCase(), ss, j;
 $scanExtra
       declared(list, m, m.currentSrc, t); declared(list, m, m.getAttribute('src'), t);
       ss = m.querySelectorAll('source');
       for (j = 0; j < ss.length; j++) declared(list, ss[j], ss[j].getAttribute('src'), t);
-    }
+    });
     els = document.querySelectorAll('meta[property="og:video"],meta[property="og:video:url"],meta[property="og:video:secure_url"]');
     for (i = 0; i < els.length; i++) push(list, els[i].getAttribute('content'), 'meta-video');
     els = document.querySelectorAll('meta[name="twitter:player:stream"]');
     for (i = 0; i < els.length; i++) push(list, els[i].getAttribute('content'), 'meta-video');
     // Lazy players keep the real address in a data attribute until they start.
-    els = document.querySelectorAll('video[data-src],audio[data-src],source[data-src],video[data-video-src],source[data-video-src]');
-    for (i = 0; i < els.length && i < 100; i++) {
-      t = els[i].tagName.toLowerCase();
-      declared(list, els[i], els[i].getAttribute('data-src'), t === 'audio' ? 'audio' : 'video');
-      declared(list, els[i], els[i].getAttribute('data-video-src'), 'video');
-    }
+    each('video[data-src],audio[data-src],source[data-src],video[data-video-src],source[data-video-src]', 100, function(m){
+      declared(list, m, m.getAttribute('data-src'), m.tagName.toLowerCase() === 'audio' ? 'audio' : 'video');
+      declared(list, m, m.getAttribute('data-video-src'), 'video');
+    });
     // Structured data, inline scripts and player settings share one text budget per document, in that order.
     els = Array.prototype.slice.call(document.querySelectorAll('script'));
     scripts = els.length;
-    els = els.concat(Array.prototype.slice.call(document.querySelectorAll('[' + DATA.join('],[') + ']'), 0, 60));
+    each('[' + DATA.join('],[') + ']', 60, function(m){ els.push(m); });
     for (i = 0; i < els.length && ($frame || budget > 0 || revisit); i++) {
       if (i < scripts && els[i].getAttribute('src')) continue;
       txt = i < scripts ? els[i].textContent || '' : settings(els[i]);
@@ -365,12 +410,11 @@ $scanExtra
       if ($frame) { scriptKeys.set(els[i], collecting); collecting = null; }
     }
     revisit = false;
-    els = document.querySelectorAll('iframe[src],embed[src]');
-    for (i = 0; i < els.length && i < 50; i++) {
-      if (els[i].getAttribute('data-maglev-hid') !== null || els[i].offsetWidth < 2 || els[i].offsetHeight < 2) continue;
-      m = embedPage(els[i].getAttribute('src'));
-      if (m) push(list, m, 'video', 0, 0, els[i].getAttribute('title'), abs(els[i].getAttribute('src')));
-    }
+    each('iframe[src],embed[src]', 50, function(m){
+      if (m.getAttribute('data-maglev-hid') !== null || m.offsetWidth < 2 || m.offsetHeight < 2) return;
+      var page = embedPage(m.getAttribute('src'));
+      if (page) push(list, page, 'video', 0, 0, m.getAttribute('title'), abs(m.getAttribute('src')));
+    });
     // Some pages load the player only after a tap or a scroll and keep its address until then. It can have no size yet.
     els = document.querySelectorAll('iframe[data-src],iframe[data-lazy-src],div[data-src]');
     for (i = 0; i < els.length && i < 50; i++) {
@@ -404,7 +448,7 @@ $after
   }
   function watch(){
     try {
-      if (document.documentElement) new MutationObserver(schedule).observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['src', 'href', 'srcset', 'data-src', 'data-video-src', 'content', 'title', 'hidden', 'data-maglev-hid', 'data-lazy-src'].concat(DATA) });
+      if (document.documentElement) { eyes = new MutationObserver(schedule); eyes.observe(document.documentElement, WATCH); }
     } catch (e) {}
   }
   try {
@@ -792,6 +836,11 @@ object StreamSniff {
     // A history update reaches this frame before Android can return its next binding.
     var visit = 0, pending = '';
     var routeStart = null, styles = 0, pages = 0, xmls = 0;
+    // Whole files a script loads for a player: how many were looked at, and whether one turned out to be a piece.
+    var wholes = 0, pieced = false;
+    // The addresses the page's own timing list names and whether each was answered, so one the app offers can be told to
+    // be a worker's. Pictures are left out: the app offers none.
+    var asked = new Map(), offers = 0;
     // Media a page plays from an element the scan cannot reach (never added to the page, or inside a web component).
     // Which playlists belong together is written in the main one only: the order a page asks for them in proves nothing.
     // Reads for that have eight places of their own, or a live player's many playlists would use up those of `reserved`.
@@ -823,10 +872,32 @@ object StreamSniff {
         release();
       });
     }
+    /** Whether one more address may be read: eight for a page, within the frame's forty requests. */
+    function room(){
+      return n < $MAX_PER_FRAME && reserved < 8 && probes < $MAX_PROBES && typeof AbortController === 'function' &&
+        typeof fetch === 'function' && typeof TextDecoder === 'function';
+    }
+    /**
+     * A script can feed a player a whole film and its sound, or load one as a blob, from addresses with no ending. The
+     * type of the reply, or its size when the type says nothing, makes it worth a look. Pieces of a stream look the
+     * same from here, so there are three looks for a page, and none once it has a playlist or a look found a piece.
+     */
+    function wholeFile(e, u, t){
+      var size = e.decodedBodySize || 0, path = u.split(/[?#]/)[0];
+      if (pieced || wholes >= 3 || n || total || (e.responseStatus && e.responseStatus !== 200 && e.responseStatus !== 206)) return;
+      if (/^(?:video|audio)\/(?!mp2t|iso\.segment)/.test(t) ? size && size <= 131072 : size <= 131072 || (t && !/^(?:application|binary)\/octet-stream$/.test(t))) return;
+      if (/\.[a-z][a-z0-9]{1,4}$/i.test(path) && !/\.(?:php|aspx?|jsp|cgi|bin|dat)$/i.test(path)) return;
+      if (!publicUrl(u)) return;
+      seen[u] = 1;
+      reserved++;
+      wholes++;
+      candidates.push({ url: u, body: true, file: true, type: t, size: size });
+      if (inspect) drain();
+    }
     function remember(e, u, t){
-      if (n >= $MAX_PER_FRAME || reserved >= 8 || probes >= $MAX_PROBES || typeof AbortController !== 'function' ||
-          typeof fetch !== 'function' || typeof TextDecoder !== 'function') return;
+      if (!room()) return;
       if (e.initiatorType !== 'fetch' && e.initiatorType !== 'xmlhttprequest') return;
+      wholeFile(e, u, t);
       if (e.decodedBodySize > 131072 || (e.responseStatus && e.responseStatus !== 200)) return;
       if (!/^(?:text\/(?:plain|css|html|javascript|xml)|application\/(?:javascript|octet-stream|xml)|image\/(?:jpeg|png))?$/.test(t)) return;
       var url = publicUrl(u);
@@ -852,6 +923,35 @@ object StreamSniff {
       reserved++;
       candidates.push({ url: u, body: true });
       if (inspect) drain();
+    }
+    /** A playlist by its address alone, or ''. */
+    function listType(u){
+      var end = /\.(m3u8|mpd)$/i.exec(u.split(/[?#]/)[0]);
+      return !end ? '' : end[1].toLowerCase() === 'mpd' ? 'application/dash+xml' : 'application/vnd.apple.mpegurl';
+    }
+    /**
+     * Requests the app saw and can't place: a web worker's, or a service worker's own. The page has no list of those.
+     * One the page did ask for itself was judged already, unless its ending says playlist and a service worker hid it
+     * from the app. The others get the same look as a disguised playlist, four for a page and out of the same eight.
+     */
+    function offered(text){
+      var urls;
+      try { urls = J.parse(text); } catch (e) { return; }
+      if (!Array.isArray(urls)) return;
+      if (observer && observer.takeRecords) check(observer.takeRecords(), owner);
+      urls.slice(0, 24).forEach(function(u){
+        if (typeof u !== 'string' || u.length > 2048 || reported[u] || !publicUrl(u)) return;
+        if (asked.has(u)) {
+          if (asked.get(u)) report(u, listType(u), owner);
+          return;
+        }
+        if (seen[u] || offers >= 4 || asked.size >= 2000 || !room()) return;
+        seen[u] = 1;
+        reserved++;
+        offers++;
+        candidates.push({ url: u, body: true });
+      });
+      drain();
     }
     /** The address, when it is one an inspection may ask: public, encrypted and with nothing private in it. */
     function publicUrl(u){
@@ -906,7 +1006,7 @@ object StreamSniff {
         }
         var range = r.status === 206 && /^bytes 0-(\d+)\/(\d+)$/i.exec(r.headers.get('content-range') || '');
         var all = r.status !== 206 || (range && Number(range[1]) + 1 === used && Number(range[2]) === used);
-        return { text: new TextDecoder().decode(prefix.subarray(0, used)), whole: !!(chunk.done && all) };
+        return { text: new TextDecoder().decode(prefix.subarray(0, used)), whole: !!(chunk.done && all), bytes: prefix.subarray(0, used) };
       } finally { reader.cancel().catch(function(){}); }
     }
     /** Tells the app which playlists the one at [u] names. A live playlist also points at its siblings, which counts for nothing. */
@@ -983,6 +1083,40 @@ object StreamSniff {
           run({ url: url, body: false });
         } else break;
       }
+    }
+    /**
+     * The type a film or song names itself by in its first bytes. '' for anything else, a protected film included, and
+     * null for a piece of a stream.
+     */
+    function fileType(bytes, t){
+      var s = new TextDecoder('latin1').decode(bytes), kind = s.slice(4, 8), sound = /^audio\//.test(t), end;
+      if (/^(?:styp|moof|sidx|emsg|prft)$/.test(kind) || (bytes[0] === 71 && bytes[188] === 71) || /^\x1f\x43\xb6\x75/.test(s)) return null;
+      if (kind === 'ftyp') {
+        end = bytes[0] * 16777216 + bytes[1] * 65536 + bytes[2] * 256 + bytes[3];
+        if (/moof/.test(s.slice(end + 4, end + 8))) return null;
+        if (!/^(?:moov|mdat|free|skip|wide|uuid|pdin|sidx)$/.test(s.slice(end + 4, end + 8)) || /^M4P|^(?:avif|avis|heic|heix|mif1|msf1)/.test(s.slice(8, 12)) || /pssh|encv|enca/.test(s)) return '';
+        return sound || /^M4[AB]/.test(s.slice(8, 12)) ? 'audio/mp4' : /^qt/.test(s.slice(8, 12)) ? 'video/quicktime' : 'video/mp4';
+      }
+      if (/^\x1a\x45\xdf\xa3/.test(s)) return /webm/.test(s.slice(0, 80)) ? (sound ? 'audio/webm' : 'video/webm') : /matroska/.test(s.slice(0, 80)) ? 'video/x-matroska' : '';
+      // The pieces of a sound-only stream start with a tag of their own.
+      if (/^ID3/.test(s)) return /com\.apple\.streaming/.test(s) ? null : !t || /^audio\/mp(?:eg|3)$/.test(t) ? 'audio/mpeg' : '';
+      if (bytes[0] === 255 && (bytes[1] & 230) === 226 && /^audio\/mp(?:eg|3)$/.test(t)) return 'audio/mpeg';
+      if (/^fLaC/.test(s)) return 'audio/flac';
+      if (/^OggS/.test(s)) return sound || /OpusHead|vorbis/.test(s.slice(0, 80)) ? 'audio/ogg' : '';
+      return /^RIFF[\s\S]{4}WAVE/.test(s) ? 'audio/wav' : '';
+    }
+    /** The start of a stream is a file by its bytes too, but a very short one. The app judges one whose size nobody tells. */
+    function tellFile(job, r, body, generation){
+      if (generation !== owner || n || total) return;
+      var m = fileType(body.bytes, job.type);
+      if (m === null) {
+        pieced = true;
+        candidates = candidates.filter(function(j){ return !j.file; });
+        queue = queue.filter(function(j){ return !j.file; });
+      }
+      var part = /\/(\d+)$/.exec(r.headers.get('content-range') || '');
+      var size = job.size || Number(part ? part[1] : r.status === 200 ? r.headers.get('content-length') : 0) || 0;
+      if (m && (!size || size > 131072)) send({ t: 'f', u: job.url, m: m, z: size, n: generation });
     }
     /** What the start of a response proves it to be, or ''. */
     function manifest(body){
@@ -1099,6 +1233,10 @@ object StreamSniff {
               names(u, body, generation);
               return '';
             }
+            if (job.file) {
+              tellFile(job, r, body, generation);
+              return '';
+            }
             var t = manifest(body);
             // What it names is in the same text, unless the check ended too early to have all of it.
             if (t === 'application/vnd.apple.mpegurl' && body.whole) {
@@ -1119,6 +1257,7 @@ object StreamSniff {
       for (var i = 0; i < list.length; i++) {
         var e = list[i], u = e.name;
         if (playing) playing.requested(e);
+        if (playing && typeof u === 'string' && e.initiatorType !== 'img' && asked.size < 2000) asked.set(u, !(e.responseStatus >= 400));
         if (typeof u !== 'string' || u.length > 2048 || !/^https?:/i.test(u) || reported[u]) continue;
         // A previous route's request can finish after the new observer starts.
         if (since && typeof e.startTime === 'number' && e.startTime < since) continue;
@@ -1132,6 +1271,11 @@ object StreamSniff {
           continue;
         }
         if (seen[u] || (e.initiatorType !== 'fetch' && e.initiatorType !== 'xmlhttprequest')) continue;
+        // What a service worker answered never passes the app as a request of the page, so the ending is told from here.
+        if (e.workerStart > 0 && listType(u) && !(e.responseStatus >= 400)) {
+          report(u, listType(u), generation);
+          continue;
+        }
         if (/\.m3u8$/i.test(u.split(/[?#]/)[0]) && !(e.responseStatus >= 400)) track(u);
         if (!HAS_TYPE && !NOT_LIST.test(u.split(/[?#]/)[0])) {
           seen[u] = 1;
@@ -1213,7 +1357,9 @@ object StreamSniff {
       pendingHeaders = [];
       candidates = [];
       reserved = 0;
-      assets = styles = pages = xmls = loads = files = 0;
+      assets = styles = pages = xmls = loads = files = wholes = offers = 0;
+      pieced = false;
+      asked.clear();
       inspect = false;
       active.forEach(function(finish){ finish(); });
       if (observer && observer.disconnect) observer.disconnect();
@@ -1241,6 +1387,12 @@ object StreamSniff {
         if (detached || !owner || '$obj' !== '$PAGE_OBJECT' || window === window.top || generation.indexOf(prefix) !== 0) return;
         var grant = generation.slice(prefix.length);
         if (grant.length === 36 && /^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}/i.test(grant)) declare(grant);
+        return;
+      }
+      if (generation.indexOf('offer:') === 0) {
+        var mine = 'offer:' + owner + ':';
+        // Never in the page's own world: there the page could watch what another worker of its site asked for.
+        if (owner && inspect && '$obj' !== '$PAGE_OBJECT' && generation.indexOf(mine) === 0) offered(generation.slice(mine.length));
         return;
       }
       if (owner && generation === 'suspend:' + owner) {

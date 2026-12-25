@@ -303,7 +303,7 @@ async function main() {
           capture: () => observer, started: () => started, peak: () => peak, feed };
       };
       // Modern resource timing can be present and still describe a playlist as CSS or plain text.
-      const masked = async (objName, beforePlay, afterPlay, response, changePage = false, legacy = false) => {
+      const masked = async (objName, beforePlay, afterPlay, response, changePage = false, legacy = false, after = null) => {
         const sent = [], calls = [], events = {};
         let observe;
         class Observer { constructor(cb) { observe = cb; } observe() {} disconnect() {} }
@@ -354,8 +354,8 @@ async function main() {
           return { hits: sent.filter(m => m.t === 'm') };
         }
         channel.onmessage({ data: 'one' });
-        const feed = list => observe({ getEntries: () => list.map(([name, contentType, initiatorType = 'xmlhttprequest', startTime]) =>
-          ({ name, contentType, initiatorType, startTime, responseStatus: 200 })) });
+        const feed = list => observe({ getEntries: () => list.map(([name, contentType, initiatorType = 'xmlhttprequest', startTime, more]) =>
+          ({ name, contentType, initiatorType, startTime, responseStatus: 200, ...more })) });
         if (changePage === 'before') channel.onmessage({ data: 'two' });
         feed(beforePlay);
         check('only the existing header check can run before a blob appears', calls.length === (legacy ? Math.min(3, beforePlay.length) : 0) && calls.every(c => !c.init.headers.Range && c.init.headers.Accept.startsWith('application/vnd.apple.mpegurl')));
@@ -401,6 +401,10 @@ async function main() {
         }
         if (changePage === true) channel.onmessage({ data: 'two' });
         await new Promise(r => setTimeout(r, 25));
+        if (after) {
+          after({ feed, say: data => channel.onmessage({ data }) });
+          await new Promise(r => setTimeout(r, 25));
+        }
         return { calls, sent, hits: sent.filter(m => m.t === 'm') };
       };
       for (const world of ['maglevSniff', '_mgq7Zk3x9']) {
@@ -560,6 +564,81 @@ async function main() {
           const secret = await masked(world, [['http://cdn.test/v/a.m3u8', M3U8, 'fetch'], ['https://192.168.1.4/a.m3u8', M3U8, 'fetch'], ['https://cdn.test:8443/a.m3u8', M3U8, 'fetch']], [], body);
           check(world + ' only a public https address is read', !secret.calls.length);
         }
+        {
+          // A script can feed a player whole files, or load one as a blob, from addresses with no ending.
+          const ascii = (...parts) => Uint8Array.from(parts.flatMap(p => (typeof p === 'string' ? [...p].map(c => c.charCodeAt(0)) : p)));
+          const box = (type, size, body = '') => [[0, 0, size >> 8, size & 255], type, body, Array(Math.max(0, size - 8 - body.length)).fill(0)];
+          const film = ascii(...box('ftyp', 24, 'isom'), ...box('moov', 900, 'mvhd trak hdlr vide'));
+          const song = ascii(...box('ftyp', 24, 'M4A '), ...box('moov', 900, 'mvhd trak hdlr soun'));
+          const piece = ascii(...box('styp', 24, 'msdh'), ...box('sidx', 44), ...box('moof', 300));
+          const webm = ascii([0x1a, 0x45, 0xdf, 0xa3, 0x9f], 'B.webm');
+          const answer = (bytes, total = 5e6) => () => new Response(bytes, { status: 206, headers: { 'Content-Range': 'bytes 0-' + (bytes.length - 1) + '/' + total } });
+          const big = { decodedBodySize: 900000 };
+          const load = (name, type = 'video/mp4', more = big) => ['https://cdn.test/' + name, type, 'fetch', undefined, more];
+          const files = r => r.sent.filter(m => m.t === 'f');
+          const both = await masked(world, [], [load('rawn/9v'), load('rawn/9a', 'audio/mp4')], u => answer(u.endsWith('9a') ? song : film)());
+          check(world + ' finds the picture and the sound a script feeds the player', files(both).map(m => m.u + ' ' + m.m + ' ' + m.z + ' ' + m.n).join() ===
+            'https://cdn.test/rawn/9v video/mp4 900000 one,https://cdn.test/rawn/9a audio/mp4 900000 one', JSON.stringify(files(both)));
+          check(world + ' looks at a file the way it looks at a playlist: a few bytes, no cookies, no redirect',
+            both.calls.length === 2 && both.calls.every(({ init }) => init.headers.Range === 'bytes=0-4095' && init.credentials === 'omit' && init.redirect === 'error'));
+          const early = await masked(world, [load('file/551')], [], answer(film));
+          check(world + ' finds a whole file loaded before it became a blob', files(early).length === 1);
+          for (const [bytes, type, expected] of [[webm, 'video/webm', 'video/webm'], [webm, 'audio/webm', 'audio/webm'], [ascii('ID3', Array(40).fill(0)), 'audio/mpeg', 'audio/mpeg'],
+            [ascii('fLaC', Array(40).fill(0)), '', 'audio/flac'], [film, 'application/octet-stream', 'video/mp4'], [film, '', 'video/mp4']]) {
+            const r = await masked(world, [], [load('get/1', type)], answer(bytes));
+            check(world + ' names a file by its bytes: ' + expected + ' sent as ' + (type || 'nothing'), files(r)[0]?.m === expected, JSON.stringify(files(r)));
+          }
+          const locked = ascii(...box('ftyp', 24, 'isom'), ...box('moov', 900, 'mvhd trak encv pssh'));
+          const picture = ascii(...box('ftyp', 24, 'avif'), ...box('meta', 200));
+          const stamp = ascii('ID3', Array(8).fill(0), 'PRIV com.apple.streaming.transportStreamTimestamp', Array(40).fill(0));
+          for (const [what, bytes] of [['a protected film', locked], ['a picture', picture], ['a piece of a sound stream', stamp], ['a page', ascii('<!doctype html><title>x</title>')], ['a stream piece', piece]]) {
+            const r = await masked(world, [], [load('get/1')], answer(bytes));
+            check(world + ' ' + what + ' is no file', !files(r).length && r.calls.length === 1);
+          }
+          const init = await masked(world, [], [load('i', 'video/mp4', { decodedBodySize: 1200 }), load('j', 'video/mp4', {})], answer(film, 1200));
+          check(world + ' the short start of a stream is no file, whoever tells its size', !files(init).length && init.calls.length === 1);
+          const unknown = await masked(world, [], [load('j', 'video/mp4', {})], () => new Response(film, { status: 206 }));
+          check(world + ' leaves a file of unknown size to the app', files(unknown)[0]?.z === 0);
+          const seg = await masked(world, [], [load('s/one')], answer(piece), false, false, ({ feed }) => feed(Array.from({ length: 9 }, (_, i) => load('t/' + i))));
+          check(world + ' the first stream piece ends the looks for files', seg.calls.length === 1 && !files(seg).length, seg.calls.length);
+          const wall = await masked(world, [], Array.from({ length: 9 }, (_, i) => load('w/' + i)), answer(film));
+          check(world + ' looks at three files of a page at most', wall.calls.length === 3 && files(wall).length === 3);
+          const list = '#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=600000\nv.txt\n';
+          const room = await masked(world, [], [...Array.from({ length: 9 }, (_, i) => load('w/' + i)), txt], u => (u === txt[0] ? list : answer(film)()));
+          check(world + ' looks at files leave room for a playlist', room.hits.length === 1 && room.calls.length <= 8);
+          const streamed = await masked(world, [['https://cdn.test/list', 'application/vnd.apple.mpegurl', 'fetch']], [load('s/1'), load('s/2')], answer(film));
+          check(world + ' with a playlist on the page nothing is taken for a file', !files(streamed).length && !streamed.calls.length);
+          const named = await masked(world, [], [load('a.mp4'), load('b.m4s'), load('c.ts', 'video/mp2t'), load('d.wasm', ''), load('e', 'application/json'), load('f', 'video/mp4', { ...big, responseStatus: 404 })], answer(film));
+          check(world + ' an ending, another type or an error is no reason to look', !named.calls.length);
+          const quiet = await masked(world, [load('file/551')], [], answer(film), 'hide');
+          check(world + ' hiding the tab stops a look at a file', quiet.hidden === 1 && quiet.calls.length === 2 && quiet.calls[0].init.signal.aborted && quiet.calls[1].url.endsWith('/overflow.txt'));
+          const old = await masked(world, [], [load('file/551')], answer(film), true);
+          check(world + ' a file of the page before is dropped', !files(old).length);
+        }
+        {
+          // What a worker fetched is in no list the page keeps. The app offers it, and the first bytes decide.
+          const own = world === 'maglevSniff', list = '#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=600000\nv.txt\n', at = 'https://cdn.test/w/';
+          const offer = (...names) => 'offer:one:' + JSON.stringify(names.map(n => at + n));
+          const hidden = await masked(world, [], [], () => list, false, false, ({ say }) => say(offer('list?w=1')));
+          check(world + ' proves a playlist a worker fetched', own
+            ? hidden.hits.length === 1 && hidden.hits[0].u === at + 'list?w=1' && hidden.calls[0].init.headers.Range === 'bytes=0-4095' && hidden.calls[0].init.credentials === 'omit'
+            : !hidden.calls.length && !hidden.hits.length);
+          const known = await masked(world, [], [[at + 'api', 'application/json', 'fetch'], [at + 'app', 'text/javascript', 'script']], () => list, false, false, ({ say }) => say(offer('api', 'app')));
+          check(world + ' never asks again for what the page itself asked for', !known.calls.length);
+          const flood = await masked(world, [], [], () => '{}', false, false, ({ say }) => { say(offer(...Array.from({ length: 12 }, (_, i) => 'x' + i))); say(offer('late')); });
+          check(world + ' looks at four offered addresses of a page at most', flood.calls.length === (own ? 4 : 0));
+          const stale = await masked(world, [], [], () => list, false, false, ({ say }) => { say('offer:two:' + JSON.stringify([at + 'a'])); say('offer:one:{'); say('offer:one:[1,null,"http://cdn.test/a","https://192.168.1.4/a","file:///a"]'); });
+          check(world + ' an offer for another page, junk and private addresses are ignored', !stale.calls.length);
+          const hide = await masked(world, [], [], () => list, false, false, ({ say }) => { say('suspend:one'); say(offer('list')); });
+          check(world + ' an offer in a hidden tab reads nothing', !hide.calls.length);
+          const worked = await masked(world, [], [[at + 'v.m3u8', 'text/plain', 'fetch', undefined, { workerStart: 5 }], [at + 'v.m3u8', 'text/plain', 'fetch', undefined, { workerStart: 9 }], [at + 'm.mpd?a=1', '', 'xmlhttprequest', undefined, { workerStart: 5 }]], () => list);
+          check(world + ' a playlist the site\'s service worker answered for is reported by its ending', !worked.calls.length &&
+            worked.hits.map(m => m.u + ' ' + m.m).join() === at + 'v.m3u8 application/vnd.apple.mpegurl,' + at + 'm.mpd?a=1 application/dash+xml', JSON.stringify(worked.hits));
+          const direct = await masked(world, [], [[at + 'v.m3u8', 'text/plain', 'fetch']], () => list, false, false, ({ say }) => say(offer('v.m3u8')));
+          check(world + ' and by the app\'s word when the page can\'t tell', direct.hits.length === (own ? 1 : 0) && !direct.calls.length);
+          const failed = await masked(world, [], [[at + 'v.m3u8', 'text/plain', 'fetch', undefined, { workerStart: 5, responseStatus: 404 }]], () => list, false, false, ({ say }) => say(offer('v.m3u8')));
+          check(world + ' a refused playlist is not reported', !failed.hits.length);
+        }
         const legacy = await masked(world, [txt], [], checkBody, false, true);
         check(world + ' a WebView missing timing types recognizes a mislabeled text playlist', legacy.hits.length === 1);
         const stale = await masked(world, [css], [], checkBody, true);
@@ -716,18 +795,18 @@ async function main() {
       getAttribute: (k) => (k in attrs ? attrs[k] : null),
       querySelectorAll: () => [],
     });
-    const run = (objName = 'maglevFrameScan', { mainFrame = false, width = 800, height = 600, page = 'https://blog.test/post', selectors = {}, images = [] } = {}) => {
-      const sent = [];
+    const run = (objName = 'maglevFrameScan', { mainFrame = false, width = 800, height = 600, page = 'https://blog.test/post', selectors = {}, images = [], elements = [] } = {}) => {
+      const sent = [], watched = [];
       const events = {}, pending = [];
       const win = { innerWidth: width, innerHeight: height, addEventListener(k, cb) { events[k] = cb; } };
       win[objName] = { postMessage: (m) => sent.push(JSON.parse(m)) };
       win.top = mainFrame ? win : {};
-      const doc = { baseURI: page, documentElement: null, images, addEventListener() {}, querySelectorAll: (s) => selectors[s] ?? [] };
+      const doc = { baseURI: page, documentElement: elements.length ? {} : null, images, addEventListener() {}, querySelectorAll: (s) => selectors[s] ?? [], getElementsByTagName: () => elements };
       new Function('window', 'document', 'MutationObserver', 'setTimeout', assemble(objName))(
-        win, doc, class { observe() {} }, fn => pending.push(fn));
+        win, doc, class { observe(node) { watched.push(node); } }, fn => pending.push(fn));
       const bind = nonce => win[objName].onmessage?.({ data: nonce });
       if (sent[0]?.ready) { sent.shift(); bind('docA'); }
-      return { win, sent, bind, fire: (event, detail) => events[event]?.(detail), rescan: () => { events.resize(); pending.splice(0).forEach(fn => fn()); } };
+      return { win, sent, bind, watched, fire: (event, detail) => events[event]?.(detail), rescan: () => { events.resize(); pending.splice(0).forEach(fn => fn()); } };
     };
     const items = (r) => r.sent.flatMap((m) => m.items);
     const video = (attrs) => el('video', attrs);
@@ -1226,6 +1305,46 @@ async function main() {
     });
     check('a frame declares media only, never its images or file links', items(quiet).length === 0);
 
+    {
+      // An open web component keeps its player out of the document's own searches.
+      const component = (selectors, { attrs = {}, inside = [], link = null } = {}) => {
+        const host = { ...el('film-player', attrs), closest: (s) => (s.includes('a[href]') && link ? link : null) };
+        host.shadowRoot = { nodeType: 11, host, querySelectorAll: (s) => (s === '*' ? inside : selectors[s] ?? []) };
+        return host;
+      };
+      const urls = (r) => items(r).map((i) => i.u).join();
+      const clip = (src) => ({ 'video,audio': [video({ src, preload: 'none' })] });
+      const shadow = component(clip('https://cdn.test/media/Zt4mWq81'));
+      const open = run('maglevFrameScan', { elements: [el('p'), shadow] });
+      check('a player in an open component is found before play', urls(open) === 'https://cdn.test/media/Zt4mWq81', urls(open));
+      check('the component is watched for a later source, once', open.watched.filter((n) => n === shadow.shadowRoot).length === 1 && (open.rescan(), open.watched.filter((n) => n === shadow.shadowRoot).length === 1));
+      const nested = run('maglevFrameScan', { elements: [component({}, { inside: [component({ 'video[data-src],audio[data-src],source[data-src],video[data-video-src],source[data-video-src]': [video({ 'data-src': '/deep.mp4' })] })] })] });
+      check('a component inside a component counts too', urls(nested) === 'https://blog.test/deep.mp4', urls(nested));
+      const lite = run('maglevFrameScan', { elements: [component({ 'iframe[src],embed[src]': [{ ...el('iframe', { src: 'https://www.youtube.com/embed/abcdefghijk' }), offsetWidth: 400, offsetHeight: 300 }] })] });
+      check('so does a known embed in a component', urls(lite) === 'https://www.youtube.com/watch?v=abcdefghijk', urls(lite));
+      const quiet = run('maglevFrameScan', { elements: [component(clip('/blocked.mp4'), { attrs: { 'data-maglev-hid': '' } }), component(clip('/card.mp4'), { link: {} }),
+        { ...el('x-odd'), shadowRoot: { nodeType: 1 } }, { ...el('x-bad'), get shadowRoot() { throw new Error('no'); } }] });
+      check('a blocked component, a card that links elsewhere and a fake one add nothing', items(quiet).length === 0);
+      const inner = { ...video({ src: '/preview.mp4' }), closest: (s) => (s.includes('a[href]') ? {} : null) };
+      check('a clip inside a link of a component is a preview', items(run('maglevFrameScan', { elements: [component({ 'video,audio': [inner] })] })).length === 0);
+      const many = run('maglevFrameScan', { elements: Array.from({ length: 60 }, (_, i) => component(clip('/c' + i + '.mp4'))) });
+      check('twenty components are read at most', items(many).length === 20, items(many).length);
+      const far = run('maglevFrameScan', { elements: [...Array.from({ length: 4000 }, () => el('p')), component(clip('/far.mp4'))] });
+      check('a very long page is searched up to a limit', items(far).length === 0);
+    }
+    {
+      // Some pages keep the address of their stream in base64 until play.
+      const b64 = (s) => Buffer.from(s).toString('base64');
+      const from = (text) => items(run('maglevFrameScan', { selectors: { script: [el('script', {}, text)] } })).map((i) => i.u).join();
+      const stream = 'https://cdn.test/v/cmaf/master.m3u8?token=a%2Fb~c&e=1';
+      check('a base64 address in a script is found before play', from('window.enc = "' + b64(stream) + '"') === stream, from('window.enc = "' + b64(stream) + '"'));
+      check('with no padding, with escaped slashes and in the form links use', [b64(stream).replace(/=+$/, ''), b64(stream).replace(/\//g, '\\/'), b64(stream).replace(/\+/g, '-').replace(/\//g, '_')].every((t) => from('x("' + t + '")') === stream));
+      check('an http address counts too', from("a='" + b64('http://cdn.test/a.mp4') + "'") === 'http://cdn.test/a.mp4');
+      check('a page, a picture, broken text and an address with quotes stay out', from([b64('https://cdn.test/watch/77'), b64('https://cdn.test/a.jpg'), 'aHR0cHM6Ly9' + '%%%', b64('https://cdn.test/"onx".mp4'), b64('https://cdn.test/{id}.mp4')].map((t) => 'p("' + t + '");').join('')) === '');
+      check('found deep in a long script', from('/*' + 'lorem ipsum '.repeat(9000) + '*/ q("' + b64(stream) + '");' + 'dolor sit '.repeat(9000)) === stream);
+      const flood = from(Array.from({ length: 200 }, (_, i) => '"' + b64('https://cdn.test/f' + i + '.mp4') + '"').join(','));
+      check('ten a script at most', flood.split(',').length === 10, flood.split(',').length);
+    }
     const plain = run('maglevFrameScan', { selectors: { 'video,audio': [video({ src: '/movie.mp4', preload: 'none' })] } });
     check('basic discovery needs no playback or quality lookup', items(plain)[0]?.u === 'https://blog.test/movie.mp4');
     const duplicate = run('maglevFrameScan', { selectors: {
