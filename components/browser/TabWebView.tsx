@@ -237,8 +237,8 @@ export const TabWebView = React.memo(function TabWebView({ id, url, urlSource, r
       style={styles.fill}
       {...boundHandlers}
     />
-    {auth && active && auth.privateMode === !!privateMode ? (
-      <HttpAuthDialog key={auth.id} request={auth} browser={ref} close={closeAuth} />
+    {auth && auth.privateMode === !!privateMode ? (
+      <HttpAuthDialog key={auth.id} visible={active} request={auth} browser={ref} close={closeAuth} />
     ) : null}
     </PageSlot>
   );

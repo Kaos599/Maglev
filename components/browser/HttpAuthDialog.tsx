@@ -9,12 +9,24 @@ import { Button, ButtonPair, Dialog, ListRow, TextField, Toggle } from '../ui';
 
 type Challenge = Exclude<BrowserHttpAuthEvent, { cancelled: true }>;
 
-function Note({ children }: { children: React.ReactNode }) {
+/** `alert` is spoken when it appears. `lines` caps text the site wrote. */
+function Note({ children, alert = false, lines }: { children: React.ReactNode; alert?: boolean; lines?: number }) {
   const { colors } = useTheme();
-  return <Text style={{ ...type.body, fontSize: type.size.md, color: colors.textMuted }}>{children}</Text>;
+  return (
+    <Text
+      numberOfLines={lines}
+      accessibilityRole={alert ? 'alert' : undefined}
+      accessibilityLiveRegion={alert ? 'assertive' : 'none'}
+      style={{ ...type.body, fontSize: type.size.md, color: colors.textMuted }}
+    >
+      {children}
+    </Text>
+  );
 }
 
-function LoginForm({ site, initial, warning, onClose, submit, remove }: {
+function LoginForm({ visible = true, site, initial, warning, onClose, submit, remove }: {
+  /** False while Maglev is behind another app. The typed text stays. */
+  visible?: boolean;
   site: Login | Challenge;
   initial?: Login;
   warning?: string;
@@ -44,7 +56,9 @@ function LoginForm({ site, initial, warning, onClose, submit, remove }: {
   };
   return (
     <Dialog
-      visible
+      visible={visible}
+      // The prompt opens by itself, so there is no control to go back to.
+      returnFocusRef={initial ? undefined : null}
       title={confirm ? 'Remove sign-in?' : initial ? 'Edit sign-in' : 'Sign in'}
       onClose={() => { if (!busy) onClose(); }}
       actions={
@@ -60,10 +74,10 @@ function LoginForm({ site, initial, warning, onClose, submit, remove }: {
     >
       <View style={{ gap: spacing.sm }}>
         <Note>{origin}</Note>
-        {realm ? <Note>Area: {realm}</Note> : null}
+        {realm ? <Note lines={2}>Area: {realm}</Note> : null}
         {confirm ? <Note>Maglev will forget this password. The site may keep you signed in until you restart the app.</Note> : (
           <>
-            {warning ? <Note>{warning}</Note> : null}
+            {warning ? <Note alert>{warning}</Note> : null}
             {!origin.startsWith('https://') ? <Note>This connection is not secure. Others may see your password.</Note> : null}
             <TextField label="Username" value={username} onChangeText={setUsername} autoCapitalize="none" autoCorrect={false}
               autoComplete="off" error={invalid ? "Use a username without a colon." : undefined} />
@@ -74,13 +88,14 @@ function LoginForm({ site, initial, warning, onClose, submit, remove }: {
             ) : null}
           </>
         )}
-        {error ? <Note>{error}</Note> : null}
+        {error ? <Note alert>{error}</Note> : null}
       </View>
     </Dialog>
   );
 }
 
-export function HttpAuthDialog({ request, browser, close }: {
+export function HttpAuthDialog({ visible, request, browser, close }: {
+  visible: boolean;
   request: Challenge;
   browser: React.RefObject<MaglevBrowserRef | null>;
   close(): void;
@@ -88,6 +103,7 @@ export function HttpAuthDialog({ request, browser, close }: {
   const [prompt, setPrompt] = useState(false);
   const [failed, setFailed] = useState(false);
   useEffect(() => {
+    if (!visible || prompt) return;
     let live = true;
     logins.lookup(request).then(async (saved) => {
       if (!live) return;
@@ -101,11 +117,12 @@ export function HttpAuthDialog({ request, browser, close }: {
       }
     });
     return () => { live = false; };
-  }, [request, browser, close]);
+  }, [request, browser, close, visible, prompt]);
 
   if (!prompt) return null;
   return (
     <LoginForm
+      visible={visible}
       site={request}
       warning={failed ? "Couldn't read saved sign-ins." : !request.reuse ? 'The site rejected that sign-in. Try again.' : undefined}
       onClose={() => {

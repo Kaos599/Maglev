@@ -112,8 +112,21 @@ async function checkHttpAuth() {
   check('a delete failure reaches the caller and the next clear can retry', true);
 }
 
+function checkHttpAuthScreens() {
+  const dialog = read('components/browser/HttpAuthDialog.tsx');
+  const tab = read('components/browser/TabWebView.tsx');
+  const copy = read('constants/copy.ts');
+  check('a prompt hidden by another app keeps what was typed', /\{auth && auth\.privateMode === !!privateMode \? \(\s*<HttpAuthDialog[^>]*visible=\{active\}/.test(tab) &&
+    /<Dialog\s+visible=\{visible\}/.test(dialog) && /if \(!visible \|\| prompt\) return;/.test(dialog));
+  check('TalkBack hears a rejected sign-in and a failed save', /<Note alert>\{warning\}/.test(dialog) && /<Note alert>\{error\}/.test(dialog) &&
+    /accessibilityRole=\{alert \? 'alert' : undefined\}[\s\S]*accessibilityLiveRegion=\{alert \? 'assertive' : 'none'\}/.test(dialog));
+  check('a site cannot fill the dialog with its realm', /<Note lines=\{2\}>Area: \{realm\}<\/Note>/.test(dialog) && /numberOfLines=\{lines\}/.test(dialog));
+  check('the site clear says that a sign-in may last until a restart', /clearSiteSignIns: '[^']*until you restart Maglev\.'/.test(copy));
+}
+
 async function main() {
   await checkHttpAuth();
+  checkHttpAuthScreens();
   const u = await import('../utils/browserUrl.ts');
   const prefs = await import('../utils/prefs/browser.ts');
   const f = await import('../components/browser/foundFilter.ts');

@@ -598,7 +598,7 @@ export const browserTabs = {
     clearSiteRow: "Clear this site's data",
     clearSiteTitle: "Clear this site's data?",
     clearSiteBody: (host: string) => `You'll be signed out of ${host}.`,
-    clearSiteSignIns: ' This also removes saved sign-ins for this site.',
+    clearSiteSignIns: ' This also removes saved sign-ins for this site. If it asked you to sign in before showing the page, you may stay signed in until you restart Maglev.',
     clearSiteAction: 'Clear',
     clearSiteDone: "Cleared this site's data",
   },
