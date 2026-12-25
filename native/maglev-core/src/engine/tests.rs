@@ -4948,6 +4948,145 @@ fn a_torrent_loaded_after_its_card_is_back_asks_about_deleted_files_and_says_wha
     }
 }
 
+fn start_again(base: &Path) -> Arc<MaglevEngine> {
+    let cfg = r#"{"listen_port":0,"enable_upnp":false,"enable_dht":false,"enable_lsd":false}"#;
+    let engine = MaglevEngine::new(cfg, base.join("session").to_str().unwrap(), base.join("dl").to_str().unwrap()).unwrap();
+    engine.set_transfers_allowed(true, STARTUP_HOLD).unwrap();
+    engine
+}
+
+/// Stops Maglev, lets `change` work on the saved rows, and starts it with the card out.
+fn start_without_the_card(
+    engine: Arc<MaglevEngine>, base: &Path, card: &crate::folder_access::tests::Card, id: &str, change: impl FnOnce(&mut TorrentMeta),
+) -> Arc<MaglevEngine> {
+    engine.run(OP_TIMEOUT, engine.tick()).unwrap();
+    engine.shutdown().unwrap();
+    drop(engine);
+    let session = base.join("session");
+    let mut saved = MetaStore::load(&session);
+    saved.update(id, change).unwrap();
+    saved.save().unwrap();
+    card.pull();
+    let engine = start_again(base);
+    until_row(&engine, id, "waits", |r| r["health"] == HEALTH_STORAGE_UNAVAILABLE);
+    engine
+}
+
+// A check deletes the saved record of checked pieces. When Maglev ends in the middle of one, the list of files to ask
+// about is all that is left, and loading the torrent keeps it.
+#[test]
+fn a_check_that_was_cut_off_still_asks_about_the_files_it_was_for() {
+    let (engine, base, card, id, show) = on_a_card("card-gate-kept");
+    std::fs::write(show.join("b.bin"), vec![99u8; 16_384]).unwrap();
+    let record = base.join("session").join(format!("{id}.bitv"));
+    let engine = start_without_the_card(engine, &base, &card, &id, |m| {
+        std::fs::remove_file(&record).unwrap();
+        m.gate = vec![1];
+    });
+    card.put_back();
+    engine.set_health(&id, "").unwrap();
+    until_row(&engine, &id, "asks", |r| r["health"] == HEALTH_FILES_MISMATCH);
+    assert_eq!(engine.meta.lock().get(&id).unwrap().mismatch, vec![1]);
+    assert_eq!(std::fs::read(show.join("b.bin")).unwrap(), vec![99u8; 16_384]);
+    engine.shutdown().unwrap();
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+// The card is pulled out, so there is no list of its files. Somebody puts a file at the name of one that has no checked
+// piece yet, of exactly the right length: with Maglev running, and across a start.
+#[test]
+fn a_file_put_at_an_unfinished_name_while_the_card_was_out_is_asked_about() {
+    for restart in [false, true] {
+        let (mut engine, base, card, id, show) = on_a_card(if restart { "card-put-start" } else { "card-put" });
+        if restart {
+            engine = start_without_the_card(engine, &base, &card, &id, |_| {});
+        } else {
+            card.pull();
+            stop_with_an_error(&engine, &id);
+            engine.set_health(&id, HEALTH_STORAGE_UNAVAILABLE).unwrap();
+        }
+        std::thread::sleep(Duration::from_millis(50));
+        card.put_back();
+        std::fs::write(show.join("c.bin"), vec![99u8; 16_384]).unwrap();
+        engine.set_health(&id, "").unwrap();
+        until_row(&engine, &id, "asks", |r| r["health"] == HEALTH_FILES_MISMATCH);
+        assert_eq!(engine.meta.lock().get(&id).unwrap().mismatch, vec![2]);
+        assert_eq!(std::fs::read(show.join("c.bin")).unwrap(), vec![99u8; 16_384]);
+        engine.shutdown().unwrap();
+        let _ = std::fs::remove_dir_all(&base);
+    }
+}
+
+// A card can refuse the first load. The row says what is wrong, the torrent goes on waiting, and a film that was deleted
+// meanwhile is still asked about at the next one.
+#[test]
+fn a_load_that_the_card_refuses_keeps_the_wait_and_its_questions() {
+    let (engine, base, card, id, show) = on_a_card("card-load-fails");
+    let engine = start_without_the_card(engine, &base, &card, &id, |_| {});
+    card.put_back();
+    let _ = std::fs::remove_file(show.join("b.bin"));
+    std::fs::create_dir(show.join("b.bin")).unwrap();
+    assert!(engine.set_health(&id, "").is_err());
+    until_row(&engine, &id, "says so", |r| r["state"] == "ERROR" && r["error"]["code"] == "INTERNAL");
+    assert!(engine.meta.lock().get(&id).is_some_and(waits_for_storage), "it still waits");
+    std::fs::remove_dir(show.join("b.bin")).unwrap();
+    std::fs::remove_file(show.join("a.bin")).unwrap();
+    assert_eq!(engine.resume(&id).unwrap_err().code, ErrorCode::FilesMissing);
+    until_row(&engine, &id, "asks", |r| r["health"] == HEALTH_FILES_MISSING);
+    assert!(!show.join("a.bin").exists(), "never made again without an answer");
+    engine.shutdown().unwrap();
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+// Retry on a torrent that an error stopped reads its files first, stopped. Nothing is written before the verdict.
+#[test]
+fn retry_never_runs_a_torrent_before_its_files_are_judged() {
+    let (engine, base, _card, id, show) = on_a_card("card-retry-gate");
+    std::fs::write(show.join("b.bin"), vec![99u8; 16_384]).unwrap();
+    stop_with_an_error(&engine, &id);
+    engine.meta.lock().update(&id, |m| m.gate = vec![1]);
+    engine.resume(&id).unwrap();
+    let h = engine.find(MaglevEngine::parse_id(&id).unwrap().1).unwrap();
+    engine.run(OP_TIMEOUT, h.wait_until_initialized()).unwrap().unwrap();
+    assert_ne!(rq_state(&h.stats()), RqState::Live);
+    until_row(&engine, &id, "asks", |r| r["health"] == HEALTH_FILES_MISMATCH);
+    engine.shutdown().unwrap();
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+// A file that is too long stops the reading. Once it is gone, Retry still asks about the other ones.
+#[test]
+fn a_longer_file_does_not_hide_the_other_questions() {
+    let (engine, base, card, id, show) = on_a_card("card-longer-then");
+    card.pull();
+    stop_with_an_error(&engine, &id);
+    engine.set_health(&id, HEALTH_STORAGE_UNAVAILABLE).unwrap();
+    std::thread::sleep(Duration::from_millis(50));
+    card.put_back();
+    std::fs::write(show.join("a.bin"), vec![1u8; 20_000]).unwrap();
+    std::fs::write(show.join("b.bin"), vec![99u8; 16_384]).unwrap();
+    assert_eq!(engine.set_health(&id, "").unwrap_err().code, ErrorCode::Permission);
+    assert_eq!(engine.resume(&id).unwrap_err().code, ErrorCode::Permission, "still too long");
+    std::fs::write(show.join("a.bin"), vec![1u8; 16_384]).unwrap();
+    engine.resume(&id).unwrap();
+    until_row(&engine, &id, "asks", |r| r["health"] == HEALTH_FILES_MISMATCH);
+    assert_eq!(engine.meta.lock().get(&id).unwrap().mismatch, vec![1]);
+    engine.shutdown().unwrap();
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+// A torrent that says something else when Maglev starts with the card out waits like the others, and says it again after.
+#[test]
+fn a_torrent_with_another_tag_waits_for_its_card_and_keeps_the_tag() {
+    let (engine, base, card, id, _) = on_a_card("card-other-tag");
+    let engine = start_without_the_card(engine, &base, &card, &id, |m| m.health = Some(HEALTH_NO_PEERS.into()));
+    card.put_back();
+    engine.set_health(&id, "").unwrap();
+    until_row(&engine, &id, "says it again", |r| r["health"] == HEALTH_NO_PEERS && r["error"].is_null() && r["progress_bytes"] == 16_384);
+    engine.shutdown().unwrap();
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 // Android 11 doesn't open a file again that Maglev made while it had the access, in Download either.
 #[test]
 fn a_torrent_whose_own_files_are_refused_waits_for_the_access() {
