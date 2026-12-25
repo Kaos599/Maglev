@@ -1738,7 +1738,7 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
           },
           React: { createElement: (type, props, ...children) => ({ type, props, children }) },
           Screen: 'Screen', EmptyBlock: 'EmptyBlock', ExistingAfterError: 'ExistingAfterError', styles: {},
-          SavedSignIn: 'SavedSignIn', signInLink: null, // these pages are refused for other reasons than a sign-in
+          SavedSignIn: 'SavedSignIn', signInLink: null, signsInHere: false, // these pages are refused for other reasons than a sign-in
           nameFromUrl: () => null, saveOptions: () => ({}), save: {}, close() {}, backToInput() { backs++; },
         });
         await add.submit(page);
