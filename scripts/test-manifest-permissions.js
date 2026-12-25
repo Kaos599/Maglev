@@ -59,6 +59,16 @@ assert.strictEqual(names.length, SELF_UPDATE.length, 'withSelfUpdate adds exactl
 assert.strictEqual(selfUpdate.addSelfUpdatePermissions(manifest)['uses-permission'].length, SELF_UPDATE.length, 'plugin is idempotent');
 assert((require(path.join('..', 'app.json')).expo.plugins || []).includes('./plugins/withSelfUpdate.js'), 'app.json must register ./plugins/withSelfUpdate.js');
 
+// All files access: added by plugins/withAllFilesAccess.js alone, so a Play build can leave it out with one variable.
+const allFiles = require(path.join('..', 'plugins', 'withAllFilesAccess.js'));
+const ALL_FILES = 'android.permission.MANAGE_EXTERNAL_STORAGE';
+const added = (env) => (allFiles.addAllFilesAccess({}, env)['uses-permission'] || []).map((p) => p.$['android:name']);
+assert.deepStrictEqual(added({}), [ALL_FILES], 'withAllFilesAccess adds exactly one permission');
+assert.deepStrictEqual(added({ MAGLEV_ALL_FILES_ACCESS: '0' }), [], 'a Play build leaves all files access out');
+const twice = allFiles.addAllFilesAccess(allFiles.addAllFilesAccess({}, {}), {});
+assert.strictEqual(twice['uses-permission'].length, 1, 'withAllFilesAccess is idempotent');
+assert((require(path.join('..', 'app.json')).expo.plugins || []).includes('./plugins/withAllFilesAccess.js'), 'app.json must register ./plugins/withAllFilesAccess.js');
+
 // React Native 0.88 only listens for Back through OnBackInvokedDispatcher on Android 16 (ReactActivity checks
 // isAtLeastTargetSdk36), so with predictive back on, Back closes the app on Android 13-15 (facebook/react-native #58407).
 // Turn it on again only once ReactActivity registers its callback on API 33+.

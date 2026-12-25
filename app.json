@@ -226,7 +226,8 @@
       "./plugins/withCleartextLan.js",
       "./plugins/withReleaseSigning.js",
       "./plugins/withPrBuild.js",
-      "./plugins/withSelfUpdate.js"
+      "./plugins/withSelfUpdate.js",
+      "./plugins/withAllFilesAccess.js"
     ],
     "experiments": {
       "typedRoutes": true
