@@ -6210,6 +6210,22 @@ mod tests {
         assert!(!only_job(&r).still_on_service);
     }
 
+    // A copy added only to look is still on the account when Maglev closes. The saved sign-in is enough to remove it.
+    #[tokio::test]
+    async fn a_look_only_copy_comes_off_after_a_restart_without_a_new_sign_in() {
+        let old = saved_restore_job("drop-restart", Some("u1"), Phase::Dropping);
+        let r = rig_in(old.dir, Settings::default());
+        r.jobs.tick(1_000).await;
+        assert_eq!(only_job(&r).phase, Phase::Dropping);
+        r.jobs.restore_account(Service::TorBox, KEY, "u1").unwrap();
+        assert_eq!(only_job(&r).phase, Phase::Dropping);
+        r.net.on("torbox.controltorrent", TB_OK);
+        r.jobs.tick(2_000).await;
+        assert_eq!(r.net.count("torbox.controltorrent"), 1);
+        assert_eq!(only_job(&r).phase, Phase::Ask);
+        assert!(only_job(&r).service_id.is_none());
+    }
+
     #[tokio::test]
     async fn cold_cleanup_without_a_key_eventually_reports_the_kept_copy() {
         let r = restart_cleaning("clean-missing-key");
