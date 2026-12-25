@@ -9,7 +9,7 @@ import { useScreenReader } from '../ui/useScreenReader';
 import { splitSmall } from './foundFilter';
 import { fileTypeOf, listFiles, lookupsLeft, notForSelectAll, type FilesView, type HeldOrder, type Lookup } from './foundList';
 import { foundRowName } from './foundRowText';
-import { lookUpSize, sizeSettled, useKnownFiles } from './useFoundSize';
+import { lookUpSize, restLeft, sizeSettled, useKnownFiles } from './useFoundSize';
 
 /** How long the first sizes get before the list is sorted by them. */
 const SETTLE_MS = 1500;
@@ -101,19 +101,27 @@ export function useFoundList({ visible, items: live, view, transfers, userAgent 
   useEffect(() => {
     if (!visible) return;
     let on = true;
-    const queue = lookupsLeft(items, sizeSettled, asked, plan);
-    const work = async () => {
-      for (let item = queue.shift(); on && item; item = queue.shift()) {
-        const { id } = item;
-        await lookUpSize(item, userAgent, probeStream, () => {
-          if (on) asked.add(id);
-          return on;
-        });
-      }
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const askAll = async () => {
+      const queue = lookupsLeft(items, sizeSettled, asked, plan);
+      const work = async () => {
+        for (let item = queue.shift(); on && item; item = queue.shift()) {
+          const { id } = item;
+          await lookUpSize(item, userAgent, probeStream, () => {
+            if (on) asked.add(id);
+            return on;
+          });
+        }
+      };
+      await Promise.all(Array.from({ length: BACKGROUND }, work));
+      // A server that asked for a break is asked again when it is over.
+      const waits = on ? items.map(restLeft).filter((ms) => ms > 0) : [];
+      if (waits.length) timer = setTimeout(() => void askAll(), Math.min(...waits));
     };
-    for (let i = 0; i < BACKGROUND; i++) void work();
+    void askAll();
     return () => {
       on = false;
+      clearTimeout(timer);
     };
   }, [visible, items, asked, plan, userAgent, probeStream]);
   // Sizes a limit still waits for.

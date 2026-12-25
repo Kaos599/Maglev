@@ -8,6 +8,9 @@ import { hostOf, isOwnNetworkHost } from './ownNetwork.ts';
 
 /** How long one size request may take before it counts as unknown. */
 export const PROBE_TIMEOUT_MS = 6000;
+/** How long a server that answers "too many requests" is left alone when it doesn't say, and at most. */
+export const REST_MS = 60_000;
+export const REST_MAX_MS = 10 * 60_000;
 /** How many size requests run at once. */
 export const PROBE_CONCURRENCY = 3;
 const CACHE_LIMIT = 600;
@@ -31,6 +34,32 @@ const positive = (v: string | null | undefined): number | null => {
   return Number.isFinite(n) && n > 0 ? n : null;
 };
 
+/**
+ * How long a 429 or 503 answer asks to be left alone: its Retry-After, in seconds or as a date. One that is missing,
+ * unreadable or already over gives REST_MS. Null for any other answer.
+ */
+export function restAfter(res: { status: number; headers: { get(name: string): string | null } }, now: number = Date.now()): number | null {
+  if (res.status !== 429 && res.status !== 503) return null;
+  const after = (res.headers.get('retry-after') ?? '').trim();
+  const ms = /^\d+$/.test(after) ? Number(after) * 1000 : /[a-z]/i.test(after) ? Date.parse(after) - now : 0;
+  return ms > 0 ? Math.min(ms, REST_MAX_MS) : REST_MS;
+}
+
+/** The servers that asked for a break, by host, until it is over. */
+export function createHostRests(now: () => number = Date.now) {
+  const until = new Map<string, number>();
+  return {
+    rest(url: string, ms: number): void {
+      const host = hostOf(url);
+      until.set(host, Math.max(until.get(host) ?? 0, now() + ms));
+    },
+    /** Milliseconds left of the break, 0 when there is none. */
+    left(url: string): number {
+      return Math.max(0, (until.get(hostOf(url)) ?? 0) - now());
+    },
+  };
+}
+
 /** A web page's type: a link answered with one is a page that only looks like a file by its address. */
 export function isPageType(contentType: string | null | undefined): boolean {
   return /^\s*(?:text\/html|application\/xhtml\+xml)\b/i.test(contentType ?? '');
@@ -38,19 +67,22 @@ export function isPageType(contentType: string | null | undefined): boolean {
 
 /**
  * The size from a HEAD request, else the total in Content-Range of a `bytes=0-0` GET, and whether the answer was a web
- * page (a wiki page named "File:Clip.webm" answers with HTML). Size null when unknown.
+ * page (a wiki page named "File:Clip.webm" answers with HTML). Size null when unknown. `restMs` when the server asked
+ * for a break instead: it gets no second request, and should get no other until then.
  */
 export async function fetchFileInfo(
   url: string,
   headers: Record<string, string>,
   fetchImpl: FetchLike = fetch as unknown as FetchLike,
   timeoutMs: number = PROBE_TIMEOUT_MS,
-): Promise<{ size: number | null; page: boolean }> {
+): Promise<{ size: number | null; page: boolean; restMs?: number }> {
   const ctl = new AbortController();
   const timer = setTimeout(() => ctl.abort(), timeoutMs);
   try {
     try {
       const head = await fetchImpl(url, { method: 'HEAD', headers, signal: ctl.signal });
+      const restMs = restAfter(head);
+      if (restMs !== null) return { size: null, page: false, restMs };
       if (head.ok) {
         const n = positive(head.headers.get('content-length'));
         const page = isPageType(head.headers.get('content-type'));
@@ -60,6 +92,8 @@ export async function fetchFileInfo(
       if (ctl.signal.aborted) return { size: null, page: false };
     }
     const res = await fetchImpl(url, { method: 'GET', headers: { ...headers, Range: 'bytes=0-0' }, signal: ctl.signal });
+    const restMs = restAfter(res);
+    if (restMs !== null) return { size: null, page: false, restMs };
     const page = res.ok && isPageType(res.headers.get('content-type'));
     if (res.status === 206) return { size: positive(/\/(\d+)\s*$/.exec(res.headers.get('content-range') ?? '')?.[1]), page };
     // A 200 ignored the range: its Content-Length is the whole file.
@@ -94,8 +128,9 @@ export function streamEstimate(variants: readonly Pick<StreamVariant, 'estBytes'
 
 export interface SizeProber {
   /**
-   * Runs `task` for `key` once: later calls share its answer, cached for good (an unknown answer too). A call still
-   * queued when nobody `wanted`s it any more never starts, and resolves undefined.
+   * Runs `task` for `key` once: later calls share its answer, cached for good (an unknown answer too, but not
+   * undefined: that is no answer, and the next call asks again). A call still queued when nobody `wanted`s it any more never
+   * starts, and resolves undefined.
    */
   run<T>(key: string, task: () => Promise<T>, wanted?: () => boolean): Promise<T>;
   /** Forgets the answers that found no size, so they are asked again. */
@@ -193,8 +228,10 @@ export function createSizeProber({ concurrency = PROBE_CONCURRENCY, timeoutMs = 
           if (born !== era || !askers.some((ask) => ask())) return undefined as T;
           const value = await Promise.race([task(), new Promise<null>((r) => setTimeout(() => r(null), timeoutMs))]);
           if (born !== era) return undefined as T;
-          if (cache.size >= limit) cache.delete(cache.keys().next().value as string);
-          cache.set(key, value);
+          if (value !== undefined) {
+            if (cache.size >= limit) cache.delete(cache.keys().next().value as string);
+            cache.set(key, value);
+          }
           changed();
           return value as T;
         } catch {

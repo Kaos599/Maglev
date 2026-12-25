@@ -1456,6 +1456,58 @@ async function main() {
     check('an unknown answer is cached too (no hammering a server that will not say)', n === 0);
   }
 
+  console.log('a server that asks for a break');
+  {
+    const seen = [];
+    const answers = (status, h = {}) => async (url, init) => { seen.push(init.method); return resp(status, h); };
+    for (const status of [429, 503]) {
+      seen.length = 0;
+      const info = await s.fetchFileInfo('https://busy.test/a.mp4', {}, answers(status, { 'retry-after': '30' }));
+      check(status + ' to HEAD is not followed by a GET', seen.join() === 'HEAD' && info.size === null && info.page === false && info.restMs === 30_000, seen.join() + ' ' + info.restMs);
+    }
+    const onGet = await s.fetchFileInfo('https://busy.test/a.mp4', {}, async (url, init) => (init.method === 'HEAD' ? resp(405) : resp(429)));
+    check('a 429 to the ranged GET asks for a break too', onGet.size === null && onGet.restMs === s.REST_MS);
+    check('other refusals ask for none', (await s.fetchFileInfo('https://busy.test/a.mp4', {}, answers(404, { 'retry-after': '30' }))).restMs === undefined);
+    const now = Date.parse('2030-01-01T00:00:00Z');
+    const wait = (after) => s.restAfter(resp(429, after === undefined ? {} : { 'retry-after': after }), now);
+    check('Retry-After can be a date', wait('Tue, 01 Jan 2030 00:02:00 GMT') === 120_000, wait('Tue, 01 Jan 2030 00:02:00 GMT'));
+    check('missing, unreadable, zero or past: the usual break', [undefined, 'soon', '0', '-5', 'Tue, 01 Jan 2019 00:00:00 GMT'].every((v) => wait(v) === s.REST_MS) && s.REST_MS >= 10_000);
+    check('a huge one is cut', wait('999999999') === s.REST_MAX_MS && wait('Tue, 01 Jan 2080 00:00:00 GMT') === s.REST_MAX_MS && s.REST_MAX_MS > s.REST_MS && s.REST_MAX_MS <= 3_600_000);
+
+    // The lookups of the Files list, with the real request rules, a clock moved by hand and one busy server.
+    const ts = require('typescript');
+    const js = ts.transpileModule(read('components/browser/useFoundSize.ts'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
+    const asks = [];
+    let clock = 0, busy = true;
+    const net = async (url, init) => { asks.push(init.method + ' ' + url); return busy && url.includes('busy.test') ? resp(429, { 'retry-after': '30' }) : resp(200, { 'content-length': '500' }); };
+    const modules = {
+      react: {},
+      '../../utils/videoSites': { isVideoSiteUrl: () => false, isEmbeddedVideoPage: () => false },
+      '../../utils/foundSize': { ...s, createHostRests: () => s.createHostRests(() => clock), fetchFileInfo: (url, headers) => s.fetchFileInfo(url, headers, net) },
+      './FoundDownload': { downloadHeaders: async () => ({}) },
+      './foundFilter': f,
+    };
+    const lib = {};
+    new Function('require', 'exports', js)((name) => modules[name], lib);
+    const file = (id, host) => mk(id, { url: 'https://' + host + '/' + id + '.mp4', size: null });
+    const [a, b2, other, live] = [file('a', 'busy.test'), file('b', 'busy.test'), file('c', 'cdn.test'), mk('l', { url: 'https://busy.test/l.m3u8', stream: 'hls', ext: 'm3u8', size: null })];
+    let wants = 0, probes = 0;
+    const look = (i) => lib.lookUpSize(i, 'ua', async () => { probes++; return { ok: true }; }, () => { wants++; return true; });
+    await look(a);
+    check('one refusal stops every lookup at that server', (await look(b2)) === undefined && (await look(live)) === undefined && asks.join() === 'HEAD https://busy.test/a.mp4' && probes === 0, asks.join());
+    check('and they do not count as asked', wants === 1, wants);
+    check('other servers are still asked', (await look(other))?.size === 500);
+    check('nobody waits for those sizes meanwhile', lib.sizeSettled(a) && lib.sizeSettled(b2) && lib.restLeft(b2) === 30_000 && lib.restLeft(other) === 0);
+    clock = 30_000;
+    busy = false;
+    check('after the break the sizes are missing again, the refused one too', !lib.sizeSettled(a) && !lib.sizeSettled(b2) && lib.restLeft(a) === 0);
+    check('and are asked for', (await look(a))?.size === 500 && (await look(b2))?.size === 500);
+    busy = true;
+    await look(file('d', 'busy.test'));
+    lib.clearFoundSizes();
+    check('the end of private browsing forgets which server that was', lib.restLeft(file('e', 'busy.test')) === 0);
+  }
+
   console.log('stream estimate');
   const v = (o) => ({ id: 'x', height: null, width: null, bandwidth: 0, codecs: null, estBytes: null, audio: 'muxed', ...o });
   check('largest quality estimate, flagged as an estimate', JSON.stringify(s.streamEstimate([v({ height: 480, estBytes: 100 }), v({ height: 1080, estBytes: 900 })])) === JSON.stringify({ bytes: 900, height: 1080 }));

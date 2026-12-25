@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { DownloadOptions, FoundItem, StreamProbe } from 'maglev-engine';
 import { isEmbeddedVideoPage, isVideoSiteUrl } from '../../utils/videoSites';
-import { createSizeProber, fetchFileInfo, isProbeable, streamEstimate } from '../../utils/foundSize';
+import { createHostRests, createSizeProber, fetchFileInfo, isProbeable, streamEstimate } from '../../utils/foundSize';
 import { downloadHeaders } from './FoundDownload';
 import { listedFound } from './foundFilter';
 
@@ -20,6 +20,8 @@ type ProbeStream = (url: string, options?: Pick<DownloadOptions, 'headers'>) => 
 
 // One prober for the whole app: sizes are cached per address, three requests at a time.
 const prober = createSizeProber();
+// Servers that asked for a break get no lookup until it is over, from no row and from no list.
+let rests = createHostRests();
 
 const UNKNOWN: FoundSize = { size: null, estimate: false, height: null };
 
@@ -32,19 +34,36 @@ function askable(item: FoundItem): boolean {
   return !item.provisional && !(item.size != null && item.size > 0) && isProbeable(item.url) && !isVideoSiteUrl(item.url) && !isEmbeddedVideoPage(item.url);
 }
 
-/** True once there is nothing left to wait for: the size is known, was asked for without an answer, or can't be asked. */
+const missing = (item: FoundItem): boolean => askable(item) && prober.peek(sizeKey(item)) === undefined;
+
+/**
+ * True when there is nothing to wait for now: the size is known, was asked for without an answer, can't be asked, or its
+ * server asked for a break.
+ */
 export function sizeSettled(item: FoundItem): boolean {
-  return !askable(item) || prober.peek(sizeKey(item)) !== undefined;
+  return !missing(item) || rests.left(item.url) > 0;
+}
+
+/** How long until a size that is still missing may be asked for, because its server asked for a break. Mostly 0. */
+export function restLeft(item: FoundItem): number {
+  return missing(item) ? rests.left(item.url) : 0;
 }
 
 /** "Scan again": asks again for the files whose size nobody would tell. */
 export const forgetUnknownSizes = (): void => prober.forgetUnknown();
 /** The end of private browsing: forgets every address. */
-export const clearFoundSizes = (): void => prober.clear();
+export const clearFoundSizes = (): void => {
+  prober.clear();
+  rests = createHostRests();
+};
 
-/** Asks for a size once: a HEAD (or ranged GET) for a direct file, or the stream probe for HLS and DASH. */
+/**
+ * Asks for a size once: a HEAD (or ranged GET) for a direct file, or the stream probe for HLS and DASH. Undefined when
+ * the server asked for a break: see restLeft.
+ */
 export function lookUpSize(item: FoundItem, userAgent: string, probeStream: ProbeStream, wanted: () => boolean): Promise<FoundSize | undefined> {
-  return prober.run<FoundSize>(
+  const resting = rests;
+  return prober.run<FoundSize | undefined>(
     sizeKey(item),
     async () => {
       const headers = await downloadHeaders({ url: item.url, pageUrl: item.pageUrl, referer: item.referer, noReferer: item.noReferer, userAgent: item.userAgent || userAgent });
@@ -56,9 +75,13 @@ export function lookUpSize(item: FoundItem, userAgent: string, probeStream: Prob
       // A plain fetch takes string headers only: the per-host cookie list is for the engine's stream requests.
       const { Cookies: _perHost, ...plain } = headers;
       const info = await fetchFileInfo(item.url, plain as Record<string, string>);
+      if (info.restMs) {
+        resting.rest(item.url, info.restMs);
+        return undefined;
+      }
       return { size: info.size, estimate: false, height: null, page: info.page };
     },
-    wanted,
+    () => resting.left(item.url) === 0 && wanted(),
   );
 }
 
@@ -76,9 +99,18 @@ export function useFoundSize(item: FoundItem, userAgent: string, probeStream: Pr
   useEffect(() => {
     if (!ask) return;
     let live = true;
-    void lookUpSize(latest.current, userAgent, probeStream, () => live).then((v) => live && setFound(v ?? UNKNOWN));
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const look = async () => {
+      const v = await lookUpSize(latest.current, userAgent, probeStream, () => live);
+      if (!live) return;
+      setFound(v ?? UNKNOWN);
+      const wait = v ? 0 : restLeft(latest.current);
+      if (wait > 0) timer = setTimeout(() => void look(), wait);
+    };
+    void look();
     return () => {
       live = false;
+      clearTimeout(timer);
     };
   }, [key, ask, userAgent, probeStream]);
 

@@ -215,7 +215,7 @@ async function timedSort() {
     './foundRowText': await import('../components/browser/foundRowText.ts'),
     './foundList': l,
   };
-  const open = (items, { reader = false, metered = false } = {}) => {
+  const open = (items, { reader = false, metered = false, lookUpSize = () => new Promise(() => {}), restLeft = () => 0 } = {}) => {
     const sizes = new Map();
     const timers = new Map();
     const slots = [];
@@ -228,7 +228,7 @@ async function timedSort() {
       useRef: (first) => slot(() => ({ current: first })),
       useMemo,
       useCallback: (fn, deps) => useMemo(() => fn, deps),
-      useEffect: (run, deps) => { const s = slot(() => ({})); if (!same(s.deps, deps)) { s.deps = deps; effects.push(() => { s.stop?.(); s.stop = run() || undefined; }); } },
+      useEffect: (run, deps) => { const s = slot(() => ({})); if (!same(s.deps, deps)) effects.push(() => { s.deps = deps; s.stop?.(); s.stop = run() || undefined; }); },
     };
     const learn = () => { known = { sizeOf: (i) => i.size ?? sizes.get(i.id) ?? null, pageOf: () => false }; };
     learn();
@@ -241,7 +241,7 @@ async function timedSort() {
       '../../context/EngineContext': { useEngineActions: () => actions, useEngineState: () => ({ onMeteredNetwork: metered }) },
       '../../utils/prefs/browser': { useBrowserPrefs: () => [{ filesSort: 'largest', hideSmallFiles: false, nameFilesAfterPage: false }] },
       '../ui/useScreenReader': { useScreenReader: () => reader },
-      './useFoundSize': { useKnownFiles: () => known, sizeSettled: (i) => i.size != null || sizes.has(i.id), lookUpSize: () => new Promise(() => {}) },
+      './useFoundSize': { useKnownFiles: () => known, sizeSettled: (i) => i.size != null || sizes.has(i.id) || restLeft(i) > 0, lookUpSize, restLeft },
     };
     const out = {};
     new Function('require', 'exports', 'setTimeout', 'clearTimeout', code)((name) => modules[name], out,
@@ -324,6 +324,26 @@ async function timedSort() {
     s.learn({ c: 3 * MB });
     s.set({ visible: true });
     check('the next opening sorts afresh', s.order() === 'c,b,a,d', s.order());
+  }
+  {
+    const asked = [];
+    let rest = 0;
+    const s = open(four, { restLeft: () => rest, lookUpSize: async (i) => { if (!rest) { asked.push(i.id); rest = 30000; } } });
+    const settle = () => new Promise((r) => setImmediate(r));
+    await settle();
+    check('a server that asks for a break gets no more background lookups', asked.join() === 'a', asked.join());
+    s.wait(29000);
+    await settle();
+    check('not before the break is over', asked.length === 1);
+    rest = 0;
+    s.wait(1000);
+    await settle();
+    check('then the lookups go on by themselves', asked.length === 2, asked.join());
+    s.set({ visible: false });
+    rest = 0;
+    s.wait(60000);
+    await settle();
+    check('a closed list asks for nothing', asked.length === 2, asked.join());
   }
   {
     const s = open([mk('film', { size: 9 * MB }), mk('clip'), mk('pic', { kind: 'image', ext: 'jpg' })], { metered: true });
