@@ -1,13 +1,14 @@
 // Maglev's own rules for a pasted link, as far as they run without a phone.
 //
 // Real code, imported: which links are video pages or playlists, the share links, and the quality list
-// (utils/videoSites.ts). The Kotlin steps between them (trim, checkReadable, classify) run for real in
+// (utils/videoSites.ts), and whether the page is read after the file check (utils/readerSites.ts). The Kotlin steps between them (trim, checkReadable, classify) run for real in
 // SiteSupportVerdictTest.kt. Copied here, because it lives in Rust or in a screen: the "checked as a file" answer
 // (classify_probe in native/maglev-core/src/http_dl/rules.rs), the options of a read (videoOnce and runRequest in
 // VideoSites.kt) and the 20 s a screen gives a site that isn't on the list (PAGE_READ_MS in app/add-download.tsx).
 import { buildVideoSiteInfo, defaultVideoOption, isMusicLink, isVideoLink, vkVideoLink } from '../../utils/videoSites.ts';
 import { isPlaylistUrl } from '../../utils/videoPlaylist.ts';
 import { isCloudShareLink } from '../../utils/linkRecognised.ts';
+import { afterCheck, mayBeReaderPage } from '../../utils/readerSites.ts';
 import { streamKindOfLink } from '../../components/browser/streamChoice.ts';
 
 export const PAGE_READ_MS = 20_000;
@@ -66,13 +67,27 @@ export function fileAnswer(status, contentType, cfMitigated, start, url) {
   return `status ${status}`;
 }
 
-/** The answers after which Add a link reads the page for a video (app/add-download.tsx, pageGuess). */
-export const READS_PAGE_AFTER = ['page', 'refused', 'check'];
+const CODES = { page: 'NOT_A_FILE', refused: 'LINK_REFUSED', check: 'SITE_CHECK', auth: 'AUTH_REQUIRED', stream: 'IS_STREAM', 'no answer': 'NETWORK' };
 
-/** The entry of a several-video page that Kotlin's trim keeps. Only to pick the address to try. */
-function firstEntry(raw) {
-  if (raw.formats || !Array.isArray(raw.entries)) return raw;
-  const entry = raw.entries.find((e) => e?.formats?.length) ?? raw.entries[0];
+/** Whether Add a link reads the page after this answer of the file check: the app's own rule (utils/readerSites.ts). */
+export function readsPageAfter(asFile, contentType, url) {
+  const answer = asFile === 'file' ? { ok: true, contentType }
+    : asFile.startsWith('status ') ? { ok: false, code: 'HTTP_STATUS', httpStatus: Number(asFile.slice(7)) }
+      : { ok: false, code: CODES[asFile] };
+  return afterCheck(answer, mayBeReaderPage(url)) === 'page';
+}
+
+/** One plain address becomes a list of one, as Kotlin's trim does it (formatsOf in VideoSites.kt). */
+function withFormats(item) {
+  if (!item || item.formats || item.entries || !item.url || !['', 'video'].includes(item._type ?? '')) return item;
+  return { ...item, formats: [{ ...item, format_id: item.format_id ?? '0' }] };
+}
+
+/** The entry of a several-video page that Kotlin's trim keeps, with its formats. Only to pick the address to try. */
+export function firstEntry(raw) {
+  if (raw.formats || !Array.isArray(raw.entries)) return withFormats(raw);
+  const entries = raw.entries.map(withFormats);
+  const entry = entries.find((e) => e?.formats?.length) ?? entries[0];
   return entry ? { ...entry, extractor_key: entry.extractor_key ?? raw.extractor_key } : raw;
 }
 

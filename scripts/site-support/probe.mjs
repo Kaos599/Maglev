@@ -8,7 +8,7 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { chosenOption, fileAnswer, mediaInfo, readUrl, READS_PAGE_AFTER, routeOf, ytdlpOptions } from './rules.mjs';
+import { chosenOption, fileAnswer, firstEntry, mediaInfo, readsPageAfter, readUrl, routeOf, ytdlpOptions } from './rules.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const PLUGINS = path.join(HERE, '../../modules/maglev-engine/android/src/main/assets/yt-dlp-plugins');
@@ -112,6 +112,7 @@ async function one(site, i) {
     const h = await head(url, { 'User-Agent': 'Maglev', 'Accept-Encoding': 'identity' }, 'bytes=0-0');
     row.asFile = h.status ? fileAnswer(h.status, h.type, h.cf, h.start, h.url) : 'no answer';
     row.asFileDetail = h.detail;
+    row.readsPage = readsPageAfter(row.asFile, h.type, site.url);
   }
 
   const read = await run(url);
@@ -120,7 +121,7 @@ async function one(site, i) {
   row.error = read.err.split('\n').filter((l) => l.startsWith('ERROR:')).join('\n').slice(0, 600)
     || (read.raw ? '' : read.err.slice(-600));
   row.read = !!read.raw;
-  const readsPage = !row.asFile || READS_PAGE_AFTER.includes(row.asFile);
+  const readsPage = !row.asFile || row.readsPage;
   fs.writeFileSync(path.join(outDir, 'dumps', `${shard}-${i}.json`), JSON.stringify({
     id: `${shard}-${i}`, site: site.site, url, ok: !!read.raw, stderr: read.err, raw: read.raw ? forDump(read.raw) : null,
   }));
@@ -135,7 +136,7 @@ async function one(site, i) {
       const option = chosenOption(info);
       const part = option?.video ?? (info.photos[0] ? { url: info.photos[0].url, headers: {} } : null);
       if (part) {
-        const cookie = read.raw.formats?.find((f) => f.url === part.url)?.cookies;
+        const cookie = firstEntry(read.raw).formats?.find((f) => f.url === part.url)?.cookies;
         const headers = { ...part.headers, ...(cookie ? { Cookie: cookieHeader(cookie) } : {}) };
         row.maglevAddress = part.url === own?.url ? row.ytdlpAddress : slim(await head(part.url, headers));
         row.fetchedUrl = part.url;

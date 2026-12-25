@@ -3,7 +3,7 @@
 //   node report.mjs <sites.json> <folder with probe-*.json> <verdicts.jsonl> <out folder>
 import fs from 'node:fs';
 import path from 'node:path';
-import { chosenOption, mediaInfo, PAGE_READ_MS, READS_PAGE_AFTER } from './rules.mjs';
+import { chosenOption, mediaInfo, PAGE_READ_MS } from './rules.mjs';
 
 const [listFile, probeDir, verdictFile, outDir] = process.argv.slice(2);
 const list = JSON.parse(fs.readFileSync(listFile, 'utf8'));
@@ -67,7 +67,7 @@ function maglev(row) {
   if (row.route === 'share') return { ok: null, reason: 'a share link: Maglev reads it without yt-dlp, not tested' };
   if (row.route === 'playlist') return { ok: null, reason: 'a playlist link: the playlist picker, not tested' };
   if (row.testError) return { ok: null, reason: 'the test itself failed' };
-  if (row.asFile && !READS_PAGE_AFTER.includes(row.asFile)) {
+  if (row.asFile && !row.readsPage) {
     if (row.asFile === 'stream') return { ok: true, note: 'a stream link: the stream sheet, not run' };
     if (row.asFile === 'file') {
       return /^\d+ (video|audio|image|application\/octet)/.test(row.asFileDetail ?? '')

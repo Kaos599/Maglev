@@ -41,6 +41,20 @@ jobs:
           mv yt-dlp plan/
           YTDLP_NO_LAZY_EXTRACTORS=1 PYTHONPATH=plan/yt-dlp python scripts/site-support/make-list.py \
             refresh scripts/site-support/sites.json plan/sites.json
+      # Sites named in only.json are the whole run. An empty list there runs every site.
+      - name: Keep the sites asked for
+        run: |
+          node -e '
+            const fs = require("fs");
+            const only = JSON.parse(fs.readFileSync("scripts/site-support/only.json", "utf8"));
+            const list = JSON.parse(fs.readFileSync("plan/sites.json", "utf8"));
+            if (only.length) {
+              const missing = only.filter((s) => !list.sites.some((x) => x.site === s));
+              list.sites = list.sites.filter((x) => only.includes(x.site));
+              console.log(list.sites.length + " of " + only.length + " sites. Not in this list: " + (missing.join(", ") || "none"));
+              if (!list.sites.length) process.exit(1);
+              fs.writeFileSync("plan/sites.json", JSON.stringify(list));
+            }'
       - id: shards
         run: echo "shards=$(node -p 'JSON.stringify([...Array(+process.env.SHARDS).keys()])')" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v7
