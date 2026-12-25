@@ -230,9 +230,12 @@ impl MaglevEngine {
         let folder = h.output_folder().to_path_buf();
         let Some(only) = h.only_files() else { return };
         let gone = |p: PathBuf| std::fs::symlink_metadata(p).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound);
+        let files: Vec<usize> = files.collect();
         let left: std::collections::BTreeSet<usize> = h
             .with_metadata(|m| {
                 files
+                    .iter()
+                    .copied()
                     .filter(|i| !only.contains(i) && m.file_infos.get(*i).is_some_and(|f| !f.attrs.padding && gone(folder.join(&f.relative_filename))))
                     .collect()
             })
@@ -260,7 +263,7 @@ pub(super) struct Elsewhere {
     before: Vec<u32>,
 }
 
-fn make_error(h: &Handle20, e: &anyhow::Error) -> EngineError {
+fn make_error(h: &Handle20, e: &impl std::fmt::Display) -> EngineError {
     let (code, message) = classify_runtime_error(&format!("{e:#}"));
     crate::folder_access::refusal(h.output_folder(), EngineError::new(code, message))
 }
