@@ -114,6 +114,8 @@ class VideoSiteInfoTest {
         check("1024-683", "240-160", "Pinterest", 240 to 160, 1024 to 683, 1600 to 1067, 3000 to 2000)
         // Reddit cuts a tall picture at twice its width in every size, so a phone's screenshot has none of its own shape.
         check("960-1920", "216-432", "Reddit", 108 to 216, 216 to 432, 320 to 640, 640 to 1280, 960 to 1920, 1080 to 2340)
+        // 1080 by 2160 would do as well, but as a PNG it can be heavier than the card loads.
+        check("960-1920", "216-432", "Reddit", 216 to 432, 640 to 1280, 960 to 1920, 1080 to 2160, 1440 to 3120)
         // Only squares, or squares and something further off.
         check("1080-1080", "150-150", "Instagram", 150 to 150, 1080 to 1080, 1080 to 1350)
         check("640-640", "150-150", "Instagram", 150 to 150, 640 to 640, 800 to 200, 1080 to 1350)
