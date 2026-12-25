@@ -6,6 +6,7 @@ internal enum class Saved { NOTHING, SAME, OTHER_PASSWORD }
 /**
  * Asks the password store. It answers from its keyed fingerprint of each password, so looking at a file needs no unlock.
  * An entry whose password is lost counts as [Saved.NOTHING]: there is nothing to overwrite, and the file brings it back.
+ * So does the same password with a key that may open nothing any more.
  */
 internal fun interface SavedLookup {
     fun look(login: FileLogin): Saved

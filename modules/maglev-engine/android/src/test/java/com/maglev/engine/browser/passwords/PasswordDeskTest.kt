@@ -250,6 +250,22 @@ class PasswordDeskTest {
         assertTrue(vault.entry(id).worked)
     }
 
+    /** Taking it for saved would leave it with a key that may open nothing any more. */
+    @Test fun aSignInOnAPageSavesTheSamePasswordAgainWhenItsKeyMayOpenNothing() = run {
+        val id = saved()
+        val reasons = listOf<(String) -> Unit>({ crypto.fromOldAndroid += it }, { crypto.states[it] = KeyState.UNKNOWN })
+        for (reason in reasons) {
+            val key = crypto.states.keys.single()
+            reason(key)
+            signedIn()
+            assertNull(desk.offer())
+            assertFalse(key in crypto.states)
+            assertEquals("one", desk.show(id)["password"])
+            assertTrue(vault.entry(id).worked)
+            assertFalse(vault.entry(id).hasPrevious)
+        }
+    }
+
     @Test fun savingANewSignInAsksNothingAndChangingOneAsks() = run {
         signedIn()
         assertEquals("saved", desk.offerAnswer(offerId(), "save", null, null)["result"])

@@ -260,7 +260,12 @@ internal class PasswordVault(
     /** What importing [found] would do now, and the revision that holds for. */
     fun preview(found: PasswordFile.Read): Pair<Long, ImportPreview> = read { d, lost ->
         val rows = d.rows.associateBy { it.account.key }
-        d.rev to ImportPreview.of(found) { login -> look(d, rows[account(login).key], lost, Secret(login.password)) }
+        d.rev to ImportPreview.of(found) { login ->
+            val row = rows[account(login).key]
+            val saved = look(d, row, lost, Secret(login.password))
+            // The file can be the only copy that still opens, so one that isn't saved for sure is written again.
+            if (saved == Saved.SAME && row != null && !lost.opens(row.current)) Saved.NOTHING else saved
+        }
     }
 
     /** One write: all of it or nothing. Null when something changed since [rev]: look again first. */
@@ -283,9 +288,10 @@ internal class PasswordVault(
             val before = rows[account.key]
             val made = change(d, sealer, lost, account, before, Secret(login.password), BY_IMPORT, login.earlier.map { Secret(it) })
             rows[account.key] = made
-            undo += UndoRow(made.id, made.rev, before)
+            // The same password with a new key is no change to undo, and the old one may not open any more.
+            if (look(d, before, lost, Secret(login.password)) != Saved.SAME) undo += UndoRow(made.id, made.rev, before)
         }
-        write(d.with(rows = rows.values.toList(), undo = ImportUndo(now(), undo)).sealedBy(sealer))
+        write(d.with(rows = rows.values.toList(), undo = undo.ifEmpty { null }?.let { ImportUndo(now(), it) }).sealedBy(sealer))
         done
     }
 
@@ -299,7 +305,7 @@ internal class PasswordVault(
 
     // Inside. Everything below runs under the lock.
 
-    private inline fun <T> read(block: (Doc, (Sealed) -> Boolean) -> T): T = synchronized(lock) {
+    private inline fun <T> read(block: (Doc, Lost) -> T): T = synchronized(lock) {
         val d = load()
         val asked = lost(d)
         val answer = block(d, asked)
@@ -374,6 +380,13 @@ internal class PasswordVault(
             return id in d.lostKeys || states.getOrPut(id) { crypto.keyState(id) }.erased
         }
 
+        /** Not lost, and its key can be relied on: it gives a clear answer, and one that proves something. */
+        fun opens(sealed: Sealed): Boolean {
+            if (invoke(sealed)) return false
+            val id = d.wraps.getValue(sealed.wrap).keyId
+            return states[id] != KeyState.UNKNOWN && !crypto.mayBeDead(id)
+        }
+
         /** What Android has said for good since. */
         fun forGood(): Set<String> = states.filterValues { it == KeyState.LOST }.keys
     }
@@ -389,9 +402,8 @@ internal class PasswordVault(
         else -> Saved.OTHER_PASSWORD
     }
 
-    /** Not when its key can be dead: then the same password is saved again, with a key that surely works. */
-    private fun isSaved(d: Doc, row: Row, lost: (Sealed) -> Boolean, password: Secret) =
-        look(d, row, lost, password) == Saved.SAME && !crypto.mayBeDead(d.wraps.getValue(row.current.wrap).keyId)
+    /** Not when its key can't be relied on: then the same password is saved again, with a key that surely works. */
+    private fun isSaved(d: Doc, row: Row, lost: Lost, password: Secret) = look(d, row, lost, password) == Saved.SAME && lost.opens(row.current)
 
     private fun ended(ticket: Ticket, account: Account) =
         ticket.epoch < endedAt.get() || ticket.epoch < (removedAt[account.key] ?: 0L)

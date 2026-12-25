@@ -624,7 +624,7 @@ The prompt says what it is for, so that nobody unlocks for one thing and gets an
   "accounts": [ { "id": "p_9f2c…", "username": "anna@example.org" } ] }   // the site's saved sign-ins when the form had no name box: the person picks one (entryId) or types a name. Empty otherwise
 ```
 
-An offer lives in Kotlin's memory only. It ends when it is answered, after the second page change once it was seen, after 2 minutes with Maglev on screen (time in the mail app for a code doesn't count), when passwords are cleared, when the choice of who is in charge changes, and when Android closes Maglev. Closing its tab does not end it. One that arrives as the browser closes waits in memory until the browser opens again. There is never one from a private tab, an http page, a frame, a page with a certificate error, a site on the never list, or for a password that is already saved.
+An offer lives in Kotlin's memory only. It ends when it is answered, after the second page change once it was seen, after 2 minutes with Maglev on screen (time in the mail app for a code doesn't count), when passwords are cleared, when the choice of who is in charge changes, and when Android closes Maglev. Closing its tab does not end it. One that arrives as the browser closes waits in memory until the browser opens again. There is never one from a private tab, an http page, a frame, a page with a certificate error, a site on the never list, or for a password that is already saved. One that is, with a key that may open nothing any more, is saved again with a new key.
 
 **Filling in**
 
@@ -694,7 +694,7 @@ The password lives in Rust's memory for that download only (`Live::sign_in`). It
 ```jsonc
 // ImportPreview. Every list stops at 500 rows, since a file can have a hundred thousand; the counts are the whole
 { "ok": true, "importId": "i_3",
-  "new": 112,              // also an entry whose saved password is lost: the file brings it back
+  "new": 112,              // also an entry whose saved password is lost, or is the same and has a key that may open nothing any more: the file brings it back
   "same": 9,
   "differs": [ { "origin": "https://shop.example.org", "username": "anna@example.org", "realm": null } ],   // in Maglev with another password
   "differsCount": 1,

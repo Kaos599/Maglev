@@ -527,6 +527,24 @@ class PasswordVaultTest {
         assertEquals("one", word(id))
     }
 
+    /** "Already in Maglev" would offer to delete the file, and nothing may open the saved one any more. */
+    @Test fun anImportSavesTheSamePasswordAgainWhenItsKeyMayOpenNothing() {
+        val id = save("one").id
+        val reasons = listOf<(String) -> Unit>({ crypto.fromOldAndroid += it }, { crypto.states[it] = KeyState.UNKNOWN })
+        for (reason in reasons) {
+            val key = crypto.states.keys.single()
+            reason(key)
+            val done = import(false, login("one"))!!
+            assertEquals(listOf(1, 0), listOf(done.added, done.same))
+            assertNull("an undo would bring back the one that may not open", vault.summary().undo)
+            assertEquals("nothing needs the old key any more", 1, crypto.states.size)
+            assertFalse(key in crypto.states)
+            assertEquals("one", word(id))
+            assertFalse(vault.entry(id).hasPrevious)
+        }
+        assertEquals(1, import(false, login("one"))!!.same)
+    }
+
     @Test fun undoingAnImportSurvivesARestartAndLeavesLaterChangesAlone() {
         val id = save("one").id
         val cleo = save("c1", Account(shop, null, "cleo")).id
