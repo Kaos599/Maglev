@@ -643,6 +643,14 @@ export function needsNewLink(d: DownloadSnapshot): boolean {
   return d.state === 'needs_link' || (d.state === 'error' && ['authRequired', 'linkRefused'].includes(errorKind(d.error?.code, d.error?.httpStatus)));
 }
 
+/**
+ * True when a saved password may answer the site of this download: it asked with a 401 for one plain file. A video stream
+ * and a debrid file have a sign-in of their own.
+ */
+export function waitsForSignIn(d: Pick<DownloadSnapshot, 'state' | 'error' | 'stream' | 'secretLink' | 'debridJobId'>): boolean {
+  return d.state === 'needs_link' && d.error?.code === 'AUTH_REQUIRED' && d.error.httpStatus === 401 && !d.stream && !d.secretLink && !d.debridJobId;
+}
+
 /** What to tell the user when "Allow this device" fails. */
 export function allowDeviceFailureText(code: string | undefined, message?: string): string {
   const c = (code ?? '').toUpperCase();

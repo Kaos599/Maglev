@@ -138,6 +138,13 @@ export const mockPasswords: PasswordsApi & { addListener<K extends keyof Passwor
     return r && r.host !== 'shop.example.org' && !other ? fail('PW_OTHER_ADDRESS', { savedFor: r.origin, fillOn: 'https://shop.example.org' }) : ok();
   },
   passwordsForSite: async (origin) => ok({ names: rows.filter((r) => r.origin === origin).map(({ id, origin: from, username, realm, lost }) => ({ id, origin: from, username, realm, lost })), canSave: origin.startsWith('https://'), inCharge: status.inCharge }),
+  // The engine's stand-in keeps such a download waiting, so the site's no is the answer to look at.
+  passwordsForDownload: async () => ok({ names: rows.filter((r) => r.realm === 'Media').map(({ id, username }) => ({ id, username })) }),
+  passwordsForLink: async () => ok({ names: rows.filter((r) => r.realm === 'Media').map(({ id, username }) => ({ id, username })) }),
+  passwordSignInDownload: async () => {
+    await wait();
+    return fail('AUTH_REQUIRED');
+  },
   passwordsImportOpen: async () => {
     await wait();
     return ok({

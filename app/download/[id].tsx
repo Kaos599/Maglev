@@ -31,6 +31,7 @@ import {
   removeCopy,
   shownLink,
   sourceHost,
+  waitsForSignIn,
 } from '../../utils/downloadCopy';
 import { friendlyPath, formatLimit } from '../../components/settings/SettingsParts';
 import { useFollowToggle } from '../../utils/useFollowToggle';
@@ -44,6 +45,9 @@ import { WhyStuck } from '../../components/detail/WhyStuck';
 import { useFlowClock } from '../../components/transfers/useStatusOpts';
 import { useSettings } from '../../context/SettingsContext';
 import { WhyHeld } from '../../components/transfers/WhyHeld';
+import { SavedSignIn } from '../../components/passwords/SavedSignIn';
+import { passwordsApi } from '../../utils/passwords/bridge';
+import { signInLine } from '../../utils/passwords/errors';
 import { TimeRows } from '../../components/detail/TimeRows';
 import { DownloadStats, OneConnectionNote } from '../../components/transfers/DownloadStats';
 import { useDownloadActions } from '../../components/transfers/useDownloadActions';
@@ -559,6 +563,9 @@ export default function DownloadScreen() {
               <Text style={styles.whyBody}>{problem.body}</Text>
             </View>
           </View>
+          {waitsForSignIn(d) ? (
+            <SavedSignIn from={d.id} onPick={async (entryId) => signInLine(await passwordsApi.passwordSignInDownload(d.id, entryId))} />
+          ) : null}
           <View style={styles.linkBox}>
             <LinkFields
               value={link}
