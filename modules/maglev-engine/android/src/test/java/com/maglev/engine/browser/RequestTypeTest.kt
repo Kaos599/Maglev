@@ -35,6 +35,36 @@ class RequestTypeTest {
         assertFalse(isFetch("https://www.shop.example/part", mapOf("Accept" to "text/html", "Sec-Fetch-Dest" to "object")))
     }
 
+    private fun mayBeScript(url: String, headers: Map<String, String>?, method: String = "GET") =
+        RequestType.mayBeScript(RequestType.candidates(false, headers, url), headers, method)
+
+    @Test fun aBlockedRequestThatMayBeAScriptCanGetAScriptsStandIn() {
+        assertTrue(mayBeScript("https://ads.example/loader", mapOf("Accept" to "*/*")))
+        assertTrue(mayBeScript("https://ads.example/loader", null))
+        // WebView's own X-Requested-With names the app, not an XHR.
+        assertTrue(mayBeScript("https://ads.example/loader", mapOf("Accept" to "*/*", "X-Requested-With" to "com.maglev")))
+    }
+
+    // A player or a JSON call that gets JavaScript with a 200 takes it for an answer; the failure is what it can handle.
+    @Test fun aRequestThatIsSurelyNoScriptGetsNoStandIn() {
+        val star = mapOf("Accept" to "*/*")
+        assertFalse(mayBeScript("https://ads.example/v.mp4", star))
+        assertFalse(mayBeScript("https://ads.example/stream", star + ("Range" to "bytes=0-")))
+        assertFalse(mayBeScript("https://ads.example/api", star + ("X-Requested-With" to "XMLHttpRequest")))
+        assertFalse(mayBeScript("https://ads.example/api", mapOf("Accept" to "application/json")))
+        assertFalse(mayBeScript("https://ads.example/part", mapOf("Accept" to "text/html")))
+        assertFalse(mayBeScript("https://ads.example/api", star + ("Sec-Fetch-Dest" to "empty")))
+        assertFalse(mayBeScript("https://ads.example/api", star + ("Sec-Fetch-Mode" to "cors")))
+        assertFalse(mayBeScript("https://ads.example/app.webmanifest", star + ("Sec-Fetch-Dest" to "manifest")))
+        // A beacon is a POST with no telling header.
+        assertFalse(mayBeScript("https://ads.example/collect", star, method = "POST"))
+    }
+
+    // Its own type already finds the stand-in, so it is not looked up twice.
+    @Test fun aSureScriptNeedsNoSecondLook() {
+        assertFalse(mayBeScript("https://ads.example/ads.js", mapOf("Accept" to "*/*")))
+    }
+
     @Test fun aPlayersRequestIsNotAFetch() {
         assertFalse(isFetch("https://cdn.shop.example/v.mp4", mapOf("Accept" to "*/*")))
         assertFalse(isFetch("https://cdn.shop.example/stream", mapOf("Accept" to "*/*", "Range" to "bytes=0-")))

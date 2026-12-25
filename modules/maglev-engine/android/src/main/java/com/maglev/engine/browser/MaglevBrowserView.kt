@@ -4152,15 +4152,11 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             }
             // A `$redirect` rule answers with its resource (a stub the page waits for, served as a 200); any other block fails.
             // The block may come from any candidate type (an XHR-only redirect rule on a request guessed as other or XHR),
-            // so the replacement is looked up for each; a type that doesn't block has none. Once blocked, extensionless
-            // script loads guessed as `other`/`xmlhttprequest` also try a redirect-only `script` lookup so a harmless stub
-            // replaces ERR_FAILED without widening `RequestType.candidates()`.
+            // so the replacement is looked up for each; a type that doesn't block has none. A script with no ending in its
+            // address isn't guessed as one, so for a request that may be a script its stand-in is looked up too. Only the
+            // replacement: whether to block was decided above, by the types themselves.
             val stub = types.firstNotNullOfOrNull { RedirectResponse.responseFor(url, from, it, method) }
-                ?: if ("script" !in types && ("other" in types || "xmlhttprequest" in types)) {
-                    RedirectResponse.responseFor(url, from, "script", method)
-                } else {
-                    null
-                }
+                ?: if (RequestType.mayBeScript(types, headers, method)) RedirectResponse.responseFor(url, from, "script", method) else null
             if (!privateTab) logBlocked(if (stub != null) "redirect" else "list", types, url, from, host)
             return stub ?: failedLoad(headers)
         }
