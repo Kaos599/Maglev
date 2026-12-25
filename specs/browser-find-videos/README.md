@@ -53,7 +53,8 @@ protected: an MP4 whose `moov` box, or a WebM whose track list, is not in those 
 The first piece of a stream can carry the same start as a whole file. So a row needs more than 128 KB, and a size that
 its bytes agree with. Without that (a fragmented MP4, a WebM or WAV of another length than it states, an MP3 with no tag,
 an Ogg file, a size nobody told) it counts only when the player asked for everything (`Range: bytes=0-`). A piece found
-later takes the other rows back. Once the page plays something protected, no such file is listed. FileAlone and
+later takes the other rows back. Once the page plays something protected (an `encrypted` event, or a player
+that holds keys), all of them go and no more are listed. Asking which protection the phone has does not count. FileAlone and
 PieceAlone in [ManifestEvidence](ManifestEvidence.tla) cover the order.
 
 What a service worker answers never passes the app as a request of the page. The page's own list shows it, with a

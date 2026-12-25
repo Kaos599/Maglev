@@ -2319,8 +2319,10 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         }
         if (report.eme) mainHandler.post {
             if (!destroyed && page == nonce) {
-                lockedSeen = true
-                takeBack(scripted.keys.toSet())
+                if (report.locked) {
+                    lockedSeen = true
+                    takeBack(scripted.keys.toSet())
+                }
                 onPageNote(mapOf("note" to "drm"))
             }
         }

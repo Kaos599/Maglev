@@ -12,7 +12,7 @@ import org.json.JSONObject
 data class ScanEntry(val url: String, val type: String, val width: Int, val height: Int, val name: String? = null, val embedUrl: String? = null, val slot: Int = 0, val playerTitle: String? = null, val mime: String? = null)
 
 /** What one report from the page holds. */
-data class ScanReport(val entries: List<ScanEntry>, val eme: Boolean, val blob: Boolean, val userAgent: String? = null)
+data class ScanReport(val entries: List<ScanEntry>, val eme: Boolean, val blob: Boolean, val userAgent: String? = null, val locked: Boolean = false)
 
 // Use the same title rules before either scanner gives an item its first usable name.
 private const val PLAYER_TITLE_JS = """
@@ -63,11 +63,14 @@ object PageScan {
   if (!B) return;
   if (window.__maglevN === N) { if (window.__maglevScanNow) window.__maglevScanNow(false); return; }
   window.__maglevN = N;
-  var emeSent = false;
+  var emeSent = false, lockSent = false;
+  // Many players ask which protection the phone has before they load anything, so asking brings the note and no more.
   function eme(){ if (emeSent) return; emeSent = true; post({ items: [], eme: true }); }
+  // Protected media really plays here: the browser met encrypted data, or a player holds keys.
+  function lock(){ if (lockSent) return; lockSent = emeSent = true; post({ items: [], eme: true, locked: true }); }
   // The UA this page was served to, reported once per page load. Frames of the page share it.
   setTimeout(function(){ try { post({ items: [], ua: navigator.userAgent }); } catch (e) {} }, 0);
-${sources(max = 500, scanExtra = "      if (m.mediaKeys) eme();", after = "    var blob = blobSeen && !blobSent;\n    if (blob) blobSent = true;\n    if (list.length || blob) post({ items: list, blob: blob });")}
+${sources(max = 500, scanExtra = "      if (m.mediaKeys) lock();", after = "    var blob = blobSeen && !blobSent;\n    if (blob) blobSent = true;\n    if (list.length || blob) post({ items: list, blob: blob });")}
   try {
     var nav = navigator, orig = nav.requestMediaKeySystemAccess;
     if (orig && !orig.__mg) {
@@ -76,7 +79,7 @@ ${sources(max = 500, scanExtra = "      if (m.mediaKeys) eme();", after = "    v
       nav.requestMediaKeySystemAccess = w;
     }
   } catch (e) {}
-  try { document.addEventListener('encrypted', eme, true); } catch (e) {}
+  try { document.addEventListener('encrypted', lock, true); } catch (e) {}
   window.__maglevScanNow = function(reset){ if (reset) { sent = {}; titled = {}; typed = {}; count = 0; budget = 200000; look = 2000000; scriptsSeen = new WeakMap(); longText = new WeakMap(); } if (timer) { clearTimeout(timer); timer = 0; } scan(); };
   scan();
 })();
@@ -478,7 +481,7 @@ $after
         val address = o.opt("documentUrl") as? String ?: return null
         if (expectedUrl.isNullOrEmpty() || address.substringBefore('#') != expectedUrl.substringBefore('#')) return null
         val ua = o.optString("ua", "").trim().takeIf { it.isNotEmpty() && it.length <= MAX_UA_CHARS }
-        return ScanReport(entriesOf(o), o.optBoolean("eme", false), o.optBoolean("blob", false), ua)
+        return ScanReport(entriesOf(o), o.optBoolean("eme", false), o.optBoolean("blob", false), ua, o.optBoolean("locked", false))
     }
 
     /** The items of one report object, each field checked and capped. Shared by the main-frame and frame reports. */

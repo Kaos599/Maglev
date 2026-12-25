@@ -924,6 +924,14 @@ class FoundClassifierTest {
         assertFalse(StreamSniff.parse("""{"n":"A","t":"b"}""", "A")!!.piece)
     }
 
+    @Test fun askingAboutProtectionIsNoProtectedPlayback() {
+        val page = "https://site.test/w"
+        fun report(fields: String) = PageScan.parse("""{"n":"A","documentUrl":"$page","items":[],$fields}""", "A", page)!!
+        assertTrue(report(""""eme":true""").eme)
+        assertFalse(report(""""eme":true""").locked)
+        assertTrue(report(""""eme":true,"locked":true""").locked)
+    }
+
     @Test fun aRequestThatSentSomethingIsNoGet() {
         val h = RecentRequestHeaders()
         h.put("https://cdn.test/a", null, "UA", byGet = false)

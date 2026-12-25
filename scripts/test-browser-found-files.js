@@ -1380,7 +1380,7 @@ async function main() {
       const mainSources = unescape(sourcesTpl)
         .replace(/\$max/g, '500')
         .replace('$post', 'function post(o){ try { o.n = N; B.report(JSON.stringify(o)); } catch (e) {} }')
-        .replace('$scanExtra', '      if (m.mediaKeys) eme();')
+        .replace('$scanExtra', () => /sources\(max = 500, scanExtra = "([^"]*)"/.exec(scanKt)[1])
         .replace('$after', '    var blob = blobSeen && !blobSent;\n    if (blob) blobSent = true;\n    if (list.length || blob) post({ items: list, blob: blob });')
         .replace(/\$frame/g, 'false');
       const mainJs = unescape(mainTpl).replace(/\$nonce/g, 'n1').replace(/^\$\{sources\(max = 500.*\)\}$/m, () => mainSources);
@@ -1392,6 +1392,24 @@ async function main() {
         querySelectorAll: (s) => (s === 'video,audio' ? [video({ src: 'https://cdn.test/main.mp4' })] : []),
       };
       new Function('window', 'document', 'MutationObserver', 'setTimeout', mainJs)(win, doc, class { observe() {} }, () => 0);
+      {
+        // Asking which protection the phone has is no protected playback: many players ask before they load anything.
+        const page = (videos = []) => {
+          const told = [], heard = {}, nav = { requestMediaKeySystemAccess: () => 'answer' };
+          const own = { MaglevScan: { report: (m) => told.push(JSON.parse(m)) }, addEventListener() {} };
+          const at = { ...doc, addEventListener: (k, cb) => { heard[k] = cb; }, querySelectorAll: (s) => (s === 'video,audio' ? videos : []) };
+          new Function('window', 'document', 'navigator', 'MutationObserver', 'setTimeout', mainJs)(own, at, nav, class { observe() {} }, () => 0);
+          return { told, nav, heard };
+        };
+        const asks = page();
+        check('a page that asks about protection gets its answer and only the note', asks.nav.requestMediaKeySystemAccess('com.widevine.alpha', []) === 'answer' &&
+          asks.told.length === 1 && asks.told[0].eme === true && !asks.told[0].locked, JSON.stringify(asks.told));
+        asks.heard.encrypted({});
+        asks.heard.encrypted({});
+        check('protected playback after that is told once', asks.told.length === 2 && asks.told[1].locked === true && asks.told[1].eme === true, JSON.stringify(asks.told));
+        const keyed = page([{ ...video({ src: 'https://cdn.test/k.mp4' }), mediaKeys: {} }]);
+        check('so is a player that holds keys', keyed.told.filter((m) => m.locked && m.eme).length === 1, JSON.stringify(keyed.told));
+      }
       check('the main-frame scan reports through its nonce bridge', reports.length === 1 && reports[0].n === 'n1' && reports[0].items[0].u === 'https://cdn.test/main.mp4');
       // Without isolated injection the parent can rediscover only its own media.
       const root = 'http://127.0.0.1:8080/';
@@ -1435,7 +1453,7 @@ async function main() {
       /FilterStore.check\(referer, curUrl, "subdocument"/.test(viewKt) && /e.embedUrl/.test(viewKt));
     {
       const body = (name) => new RegExp('\\n( +)private fun ' + name + '\\([\\s\\S]*?\\n\\1\\}\\n').exec(viewKt)?.[0] ?? '';
-      check('a protected page and a request that sent something list no file', /if \(streamFound \|\| lockedSeen\) return/.test(body('onWholeFile')) && /if \(!seen\.byGet/.test(body('onWholeFile')) && /if \(report\.eme\)[\s\S]{0,120}lockedSeen = true/.test(viewKt));
+      check('a protected page and a request that sent something list no file', /if \(streamFound \|\| lockedSeen\) return/.test(body('onWholeFile')) && /if \(!seen\.byGet/.test(body('onWholeFile')) && /if \(report\.locked\) \{\s+lockedSeen = true\s+takeBack\(scripted\.keys\.toSet\(\)\)/.test(viewKt) && (viewKt.match(/lockedSeen = true/g) ?? []).length === 1);
       const branches = [...(scanKt.split('fun parse(data: String?, documentId: String)')[1]?.split('private fun addresses')[0] ?? '').matchAll(/^ +((?:"\w", )*"\w") -> /gm)].flatMap((m) => m[1].match(/\w/g));
       const letters = [...new Set([...scanKt.matchAll(/send\(\{ t: ([^,]+),/g)].flatMap((m) => m[1].match(/'\w'/g)).map((l) => l[1]))];
       check('every message of a frame has a letter of its own that the app reads', letters.length >= 7 && new Set(branches).size === branches.length && letters.every((l) => branches.includes(l)), letters.join() + ' read as ' + branches.join());
