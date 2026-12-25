@@ -35,7 +35,7 @@ With several downloads the first of these that is true shows: failed, downloadin
 
 | Rule | In plain words |
 |---|---|
-| `FailureStays` | A failure you have not opened the list on shows whenever its page is in front: after another page, another tab or a blank tab, and for a second failure of the same download. |
+| `FailureStays` | A failure you have not opened the list on shows whenever its page is in front: after another page, another tab, a blank tab or a closed browser, and for a second failure of the same download. |
 | `WarningIsNews` | A warning always stands for a failure of this run that you have not opened the list on. A failure of an earlier day never warns, and undoing a removal does not bring back one you were shown. |
 | `CheckIsNews` | A check always stands for a download that finished a moment ago, never for one that was finished when Maglev opened, or one whose removal you undo. |
 | `CheckEnds` | The check never stays. |
@@ -52,6 +52,7 @@ With several downloads the first of these that is true shows: failed, downloadin
 | `MarksOld.cfg` | The first list the app hears counted as news. | `WarningIsNews` breaks: yesterday's failures warn on the first page. |
 | `StateOnly.cfg` | No memory: any failed download of the page warns. | `WarningIsNews` breaks: the warning never goes while the download is in Transfers. |
 | `UndoIsNew.cfg` | A download removed in Transfers was not heard any more while Undo was up. | `WarningIsNews` breaks: Undo brings it back as a new one, and a failure you were shown warns again. |
+| `CloseForgets.cfg` | Closing the browser forgot the page of every download. | `FailureStays` breaks for a video of another site's page: with the Browser tab hidden its Start closes the browser, and nothing else ties it to the page. |
 | `NotListening.cfg` | The shipped design with nobody listening. | `FailureStays` breaks. This is a gap that is left: see "What the model leaves out". |
 
 ## Actions and the code they stand for
@@ -64,6 +65,7 @@ With several downloads the first of these that is true shows: failed, downloadin
 | `AppHears` | `components/browser/FoundWatcher.tsx`, then `hear` and `hearDownloads` |
 | `YouOpenList` | `FoundWatcher.tsx` when the list opens, then `foundListOpened` and `openFound` |
 | `YouChangePage` | The address `app/browser.tsx` gives the button and the watcher. Nothing is forgotten. |
+| `YouCloseBrowser` | The clean-up when the last browser screen goes, in `app/browser.tsx`, then `forgetStartedPages`. It drops only what a private session noted. |
 | `CheckTimesOut` | The timer in `foundButtonMarks.ts`, then `endChecks` |
 | `Sign` | `foundCounts` and `foundSign`, read by `components/browser/useFoundButton.ts` |
 
@@ -77,5 +79,5 @@ With several downloads the first of these that is true shows: failed, downloadin
 - Playlists and posts with several files. The queue starts each file by itself later, and the app is not told which download came of it. The button follows one only when the engine saved the page in front with it.
 - Android closing Maglev. The memory is not saved, so a failure from before is found in Transfers, not on the button.
 - What the line shows. The percent is worked out from the list each time (`foundPercent`), and there is no line while a size is unknown.
-- Private browsing. A page is remembered in memory only, and until the private session ends: `noteStarted` keeps nothing for a download that was still being added then.
+- Private browsing. A page is remembered in memory only, and one from a private tab only until the private session ends, which closing the browser does too: `forgetStartedPages` drops it, and `noteStarted` keeps nothing for a download that was still being added then. `scripts/test-page-url-sent.js` checks both.
 - Files of the page. The number comes from the list of found files, whatever the downloads do.
