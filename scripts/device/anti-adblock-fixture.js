@@ -48,14 +48,17 @@ const CHECKS = {
     title: 'Scripts, XHR and frames',
     // The script's address has no ending, so its type is a guess: it gets the stand-in, which loads and does nothing. The
     // XHR to the same address must fail, not get JavaScript.
-    on: { script: 'loaded', scriptRan: false, xhr: 'failed', adFrame: 'none', friendFrame: 'inline' },
-    off: { script: 'loaded', scriptRan: true, xhr: 'answered', adFrame: 'inline', friendFrame: 'inline' },
+    // friendOn: asked about another site as if it were the page, Maglev must answer for this one. Otherwise a page could read
+    // which sites are in Allowed sites.
+    on: { script: 'loaded', scriptRan: false, xhr: 'failed', adFrame: 'none', friendFrame: 'inline', friendOn: true },
+    off: { script: 'loaded', scriptRan: true, xhr: 'answered', adFrame: 'inline', friendFrame: 'inline', friendOn: false },
   },
   '/sockets': {
     title: 'Sockets and beacons',
-    // homeSpent: a page on the web must not open the home network to itself by spending its allowance.
-    on: { socket: 'closed', beacon: false, homeFirst: false, homeSpent: true },
-    off: { socket: 'open', beacon: true, homeFirst: false, homeSpent: false },
+    // homeLong, homeSpent: a page on the web must not open the home network to itself with an address too long to look up,
+    // nor by spending its allowance.
+    on: { socket: 'closed', beacon: false, homeFirst: false, homeLong: true, homeSpent: true },
+    off: { socket: 'open', beacon: true, homeFirst: false, homeLong: false, homeSpent: false },
   },
   '/frames': {
     title: 'Frames the page writes itself',
@@ -142,7 +145,7 @@ location.replace('/late/' + Date.now());
 
 const REQUESTS_JS = String.raw`
 console.error('fixture-console ' + location.origin + '/a(b)?token=fixture-secret');
-var got = {}, left = 2;
+var got = { friendOn: window.MaglevFilters ? MaglevFilters.forUrl(document.getElementById('friend').src, true) !== '{}' : 'no bridge' }, left = 2;
 function next() {
   if (--left) return;
   setTimeout(function () {
@@ -168,6 +171,7 @@ const SOCKETS_JS = String.raw`
 var b = window.MaglevFilters, home = 'ws://192.168.77.1/';
 var got = { beacon: navigator.sendBeacon(window.FIXTURE.ads + '/beacon', 'x'), homeFirst: b ? b.blockSocket(home) : 'no bridge' };
 // Only questions: no socket to the home network is opened.
+got.homeLong = b ? b.blockSocket(home + '?' + 'a'.repeat(9000)) : 'no bridge';
 if (b) for (var i = 0; i < 250; i++) got.homeSpent = b.blockSocket(home);
 var ws = new WebSocket(window.FIXTURE.ads.replace('http', 'ws') + '/socket');
 ws.onopen = function () { got.socket = 'open'; ws.close(); report(got); };

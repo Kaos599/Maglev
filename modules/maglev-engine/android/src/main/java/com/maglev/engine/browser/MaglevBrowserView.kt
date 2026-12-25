@@ -218,6 +218,8 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         java.util.Collections.newSetFromMap(java.util.concurrent.ConcurrentHashMap<String, Boolean>())
     private var pendingUrl: String? = null
     private var requestedUrl: String? = null
+    /** The page a crash took. Reload opens it, since the new WebView has no address. Null once the tab has another page. */
+    private var crashedUrl: String? = null
     private var firstReferrer: String? = null
     /** The first load has gone out with the referrer: the next load of any kind, and the end of this one, drop it. */
     private var referrerSent = false
@@ -251,7 +253,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     private var redirectAllowPairs: Set<Pair<String, String>> = emptySet()
     private val pageCallbacks = PageCallbacks()
     // A server hop can arrive before WebView's visible URL changes. Keep the last main-frame request for its source.
-    private var navigationUrl: String? = null
+    @Volatile private var navigationUrl: String? = null
         set(value) {
             field = value
             traversalMode = null
@@ -352,7 +354,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     private val cosmetic = CosmeticBridge(
         page = {
             val page = pageState
-            BridgePage(page.host, page.scheme, page.privatePage) { host -> blockingOn(host, page.exemptSite) }
+            BridgePage(page.host, page.scheme, page.privatePage, ::loadingHosts) { host -> blockingOn(host, page.exemptSite) }
         },
         // Never called for a private page.
         onTruncated = { kind, size, cap -> if (prBuild) Log.i(FILTERS_TAG, "cosmetic dropped $kind: $size > $cap") },
@@ -545,6 +547,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     fun setUrl(url: String) {
         if (url == requestedUrl) return
         requestedUrl = url
+        crashedUrl = null
         pendingUrl = url
     }
 
@@ -1244,7 +1247,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             beginReload()
             reloadMainFrame()
         } else {
-            requestedUrl?.let {
+            (crashedUrl ?: requestedUrl)?.let {
                 beginReload()
                 loadRequested(it)
             }
@@ -1835,6 +1838,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     /** The renderer died: build a fresh WebView. It stays blank until the screen asks for a reload. */
     private fun recreateAfterCrash(dead: WebView) {
         if (destroyed || dead !== webView) return
+        crashedUrl = PageState.toReopen(curUrl, crashedUrl)
         if (!swapWebView(dead)) return
         onCrashed(emptyMap())
         emitPage()
@@ -3074,6 +3078,10 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         return true
     }
 
+    /** Where a main-frame load is going: the last address requested or redirected to, and the last one Maglev asked for. */
+    private fun loadingHosts(): List<String> =
+        listOfNotNull(mainRequestUrl, navigationUrl).mapNotNull { Uri.parse(FoundClassifier.navigationAddress(it)).host?.lowercase() }
+
     private fun currentView(view: WebView) = view === requestView && !destroyed && !pageForgotten
 
     private fun browserClient() = object : WebViewClient() {
@@ -3477,6 +3485,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             if (typedLoad && url != null) typedUrls += typedKey(url)
             // A print screen still open for the last page must not save this one under its name.
             saving?.pageGone()
+            crashedUrl = null
             // A new load ends the last refusal; its own certificate error, if any, comes after this.
             sslRefusedUrl = null
             val freshLoad = !redirectInFlight

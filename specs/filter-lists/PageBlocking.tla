@@ -18,8 +18,8 @@
      "Reload without blocking" in the page menu: this visit only. It is kept
        for the tab while you stay on the site and ends when the tab goes to
        another site, turns private or stops being private, or when you tap
-       "Turn it back on". A page that crashes doesn't end it: the reload after
-       a crash shows the page as you had it.
+       "Turn it back on". A page that crashes doesn't end it: Reload opens
+       the page that crashed, the way you had it.
    Turning either one reloads the page, and so does an exemption that ends
    while its page is on screen.
 
@@ -31,13 +31,16 @@
    wrapped sockets and beacons, and those are its part of Maglev here. More
    nesting adds nothing: each blank frame goes by the one above it.
 
-   Two sites are enough to see an exemption end when the tab leaves.
+   Two sites are enough to see an exemption end when the tab leaves, and a
+   tab that has gone on from the site it was opened with.
 
    One race is left out. The on or off of a frame that isn't the top one is
    read from the page the view holds, and that moves on the UI thread, so a
    frame that asks at once can still be judged by the switch of the page
-   before. The model reads the switch at once and lets only the view's site
-   lag ("shown"), to show that no frame's rules may depend on it. *)
+   before. So can a top page reached by a redirect WebView didn't report: any
+   frame can say it is the top one, so only an address that is known to be
+   loading counts. The model reads the switch at once and lets only the view's
+   site lag ("shown"), to show that no frame's rules may depend on it. *)
 
 CONSTANT
   DESIGN      \* "startScript" (PageBlocking.cfg) or a rejected design named by its .cfg
@@ -45,6 +48,7 @@ CONSTANT
 Frames == {"top", "ad", "blank", "adBlank", "data"}
 Sites  == {"a", "b"}
 Rules  == Sites \cup {"ads", "none"}   \* a site's rules, the ad server's own, or none
+First  == "a"   \* the site of the address the tab was opened with
 
 VARIABLES
   siteOn,     \* "Blocking on this site" for each site, as the site sheet shows it
@@ -54,7 +58,7 @@ VARIABLES
   site,       \* the site of the top page in the tab
   topOpaque,  \* TRUE when the top document is about:blank or data: ("site" is then the one before it)
   shown,      \* the site the view holds for its page, or "none"; it follows the page a moment later
-  nav,        \* "none" or "loading": a page is open
+  nav,        \* "none", "loading": a page is open, or "crashed": its process died and the tab is blank
   pageOn,     \* whether blocking was on when this page started
   doc,        \* each frame's document: "none" (not created) or "ready" (its scripts may run)
   rules,      \* whose rules each frame was given
@@ -72,7 +76,7 @@ TypeOK ==
   /\ asked \in Sites \cup {"none"}
   /\ topOpaque \in BOOLEAN /\ shown \in Sites \cup {"none"}
   /\ pageOn \in BOOLEAN
-  /\ nav \in {"none", "loading"}
+  /\ nav \in {"none", "loading", "crashed"}
   /\ doc \in [Frames -> {"none", "ready"}]
   /\ rules \in [Frames -> Rules]
   /\ filt \subseteq Frames /\ pending \subseteq Frames /\ ran \subseteq Frames /\ early \subseteq Frames
@@ -270,19 +274,35 @@ PrivateChanges ==
   /\ UNCHANGED <<siteOn, sheetOff, site, topOpaque, shown>>
 
 \* The page's process dies and the tab stays blank until it loads again
-\* (Navigate). The visit isn't over: you asked to see this site without
-\* blocking and haven't left it. "crashForgets" starts over with blocking on.
+\* (Reload, or Navigate). The visit isn't over: you asked to see this site
+\* without blocking and haven't left it. "crashForgets" starts over with
+\* blocking on.
 Crash ==
   /\ nav = "loading"
-  /\ nav' = "none"
+  /\ nav' = "crashed"
   /\ exempt' = IF DESIGN = "crashForgets" THEN "none" ELSE exempt
   /\ shown' = "none"
   /\ UNCHANGED <<siteOn, sheetOff, asked, site, topOpaque, pageOn, doc, rules, filt, pending, ran, early, blocked>>
 
+\* Reload on a tab whose page crashed. The new WebView has no address, so the
+\* tab must have kept the one of that page. An opaque page has no web address
+\* to keep, so there the address the tab was opened with loads.
+\* "reloadsFirst" always opens that one. You asked for no other site, so
+\* `asked` stays.
+Reload ==
+  /\ nav = "crashed"
+  /\ LET s  == IF DESIGN = "reloadsFirst" \/ topOpaque THEN First ELSE site
+         ex == IF exempt = s THEN exempt ELSE "none"
+     IN /\ site' = s
+        /\ exempt' = ex
+        /\ NewPage(Blocking(s, siteOn, ex))
+  /\ topOpaque' = FALSE
+  /\ UNCHANGED <<siteOn, sheetOff, asked, shown>>
+
 \* The tab is closed or goes back to the start page: its view goes, and the
 \* visit with it.
 Leave ==
-  /\ nav = "loading"
+  /\ nav # "none"
   /\ nav' = "none"
   /\ exempt' = "none"
   /\ asked' = "none"
@@ -292,7 +312,7 @@ Leave ==
 Next ==
   \/ \E s \in Sites : Navigate(s)
   \/ NavigateOpaque \/ ViewMoves \/ InjectLate \/ FlipSite \/ ReloadWithout \/ EndExemption
-  \/ PrivateChanges \/ Crash \/ Leave
+  \/ PrivateChanges \/ Crash \/ Reload \/ Leave
   \/ \E f \in Frames : DocCreated(f) \/ ReplyArrives(f) \/ PageScript(f) \/ AdRequest(f)
 
 Spec == Init /\ [][Next]_vars
@@ -333,4 +353,8 @@ OneVisitOnly ==
 \* doesn't take it away, and a tab that turns private or normal doesn't bring
 \* it along.
 ExemptAsAsked == exempt = asked
+
+\* Reload after a crash shows the site that crashed, however the tab got there.
+\* An opaque page is no site. It isn't opened again as the site before it.
+ReloadStays == [][(Reload /\ ~topOpaque) => site' = site]_vars
 =============================================================================

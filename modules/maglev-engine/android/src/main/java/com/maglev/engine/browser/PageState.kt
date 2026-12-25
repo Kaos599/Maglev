@@ -42,4 +42,16 @@ internal data class PageState(
 
     /** The tab has no page any more, and no visit. */
     fun forgotten(): PageState = PageState(privatePage = privatePage)
+
+    companion object {
+        /**
+         * The address Reload opens once the page at [shown] has crashed, or null for the tab's own. An empty [shown] is a view
+         * still blank from the last crash, so what was kept then ([before]) stays.
+         */
+        fun toReopen(shown: String, before: String?): String? = when {
+            shown.isEmpty() -> before
+            shown.startsWith("https://", ignoreCase = true) || shown.startsWith("http://", ignoreCase = true) -> shown
+            else -> null
+        }
+    }
 }

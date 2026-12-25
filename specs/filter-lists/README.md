@@ -76,7 +76,8 @@ stateDiagram-v2
   Running --> Nav: new navigation, the site switch, or Reload without blocking (reload)
   Off --> Nav: new navigation (another site ends the exemption), the site switch, or Turn it back on (reload)
   Off --> Nav: the tab turns private or stops being private (the exemption ends, reload)
-  Off --> Off: the page crashes and loads again (the exemption stays)
+  Off --> Off: the page crashes, and Reload opens it again (the exemption stays)
+  Running --> Nav: the page crashes, and Reload opens it again
 ```
 
 ## Rules
@@ -110,6 +111,7 @@ The two properties are about what happens eventually, so `FilterLists.cfg` check
 | `PageFollowsSwitch` | The page on screen runs with what the site switch and this visit's exemption say. An `about:blank` or `data:` page has neither, so its requests are checked. |
 | `OneVisitOnly` | "Reload without blocking" never changes the site switch (only you do, in Site settings), and never follows the tab to another site. |
 | `ExemptAsAsked` | Blocking is skipped for the visit you asked for and no other. A page that crashes and loads again keeps it, a tab that turns private or stops being private ends it. |
+| `ReloadStays` (property) | Reload after a crash opens the site that crashed, not the one the tab was opened with. An `about:blank` or `data:` page is no site and has no address to open again: there the tab's first address loads. |
 | `TypeOK` | As above. |
 
 Decisions in the rules:
@@ -139,7 +141,7 @@ Decisions in the rules:
 | `NoTries.cfg` | No count of tries at start. | `EngineComes` breaks: a compile at start that takes the process down runs again at every start, and the browser never gets an engine. |
 | `NoCap.cfg` | This pull request's code before the cap: a switch gives up the running compile, which keeps going in Rust, and starts the next one at once. | `TwoCompilesAtMost` breaks in 7 steps: the first engine is built, and three quick switches leave two given-up compiles running beside the third. |
 | `NoEpoch.cfg` | No epoch on jobs: a job given up for a switch still renames its generation in and swaps its engine when it ends. | `SwitchesHold` breaks in 8 steps: you switch a list off and on quickly, the second rebuild goes live, then the first one (built with the list off) finishes and replaces it. The daily update racing a switch breaks it the same way. |
-| `PageBlocking.cfg` | A document-start script in every frame asks Maglev synchronously and puts the CSS and scriptlets in before it returns. The answer follows the top page's switch and this visit's exemption. Flipping either reloads the page. A tab that turns private or stops being private ends the exemption, a crash doesn't. | A blank frame goes by its parent's address. All rules hold in all 16,716 reachable states. |
+| `PageBlocking.cfg` | A document-start script in every frame asks Maglev synchronously and puts the CSS and scriptlets in before it returns. A blank frame goes by its parent's address. The answer follows the top page's switch and this visit's exemption. Flipping either reloads the page. A tab that turns private or stops being private ends the exemption, a crash doesn't, and Reload then opens the page that crashed. | All rules and the property hold in all 20,260 reachable states. |
 | `OnPageStarted.cfg` | Today: one fixed stylesheet through `evaluateJavascript` from `onPageStarted`, top frame only. | `ScriptletsFirst` breaks in 3 steps: a page opens, its document is created, and its first script runs before `onPageStarted` gets to inject. The ad iframe never gets anything. |
 | `AsyncReply.cfg` | The start script asks through `addWebMessageListener`, and the answer arrives by message. | `ScriptletsFirst` breaks in 3 steps: a page opens, the start script posts its question, and the page's first script runs before the answer is back. |
 | `FrameOrigin.cfg` | Each frame asks with its own address. | `OffMeansOff` breaks in 4 steps: you switch the site off, open it, and the ad iframe, judged by the ad server's address, gets scriptlets. |
@@ -149,6 +151,7 @@ Decisions in the rules:
 | `SiteOffOnReload.cfg` | This page's first draft: "Reload without blocking" turns the site switch off. | `OneVisitOnly` breaks in 2 steps: a page opens and you reload it without blocking; the site is now off for good, though you never touched its switch. |
 | `KeepAcrossPrivate.cfg` | "Reload without blocking" stays with a tab that turns private or stops being private. | `ExemptAsAsked` breaks in 3 steps: a page opens, you reload it without blocking, and the tab turns private with blocking still off for the site. |
 | `CrashForgets.cfg` | A page that crashes ends the exemption, because the tab gets a new WebView with an empty page state. | `ExemptAsAsked` breaks in 3 steps: a page opens, you reload it without blocking, and it crashes. The reload blocks again on a site you had just let through. |
+| `ReloadsFirst.cfg` | After a crash the new WebView has no address, so Reload opens the one the tab was opened with. | `ReloadStays` breaks in 3 steps: a tab opened on one site goes to another, the page crashes, and Reload opens the first site. An exemption for the second site ends there too. |
 
 ### From the earlier model
 
@@ -188,14 +191,15 @@ An earlier draft model for the same feature (`specs/adblock-lists/` on the `spec
 | `Navigate` | `MaglevBrowserView` `onPageStarted` and `shouldInterceptRequest`: the view reads the site switch (`blockingOn`) and the tab's exemption for the new top page; another site (`RegistrableHost.sameSite`) clears the exemption (`PageState.shows`). |
 | `NavigateOpaque` | The same with an address that has no host: `PageState.host` is null. The network check blocks as on any page (`BlockSwitches.blocks`), and the top page and every frame in it get `{}` from `CosmeticBridge.answerUrl`. |
 | `ViewMoves` | `onPageStarted`, on the UI thread: `PageState.starts`. |
-| `DocCreated` | The start script (`CosmeticScripts.start`) asks `MaglevFilters.forUrl` with `frameAddress()`: the frame's own address, or for a blank frame the address of the page around it. `CosmeticBridge.answerUrl` takes the rules from that address, and from the view only whether blocking is on. A frame with no web address to go by gets `CHECKS_ONLY`. |
+| `DocCreated` | The start script (`CosmeticScripts.start`) runs in every frame through `addDocumentStartJavaScript` and asks `MaglevFilters.forUrl` with `frameAddress()`: the frame's own address, or for a blank frame the address of the page around it. `CosmeticBridge.answerUrl` takes the rules from that address, and from the view only whether blocking is on. A frame with no web address to go by gets `CHECKS_ONLY`. A WebView without document-start scripts gets it late, from `onPageStarted`, in the top frame only: `ScriptletsFirst` is not met there. |
 | `PageScript` | No code: the page's own scripts. |
 | `AdRequest` | `shouldInterceptRequest` calls `FilterStore.check` (`nativeFiltersCheck`) with the top page as the source. |
 | `FlipSite` | "Blocking on this site" in the ⋮ menu (saved; Allowed sites), then a reload once the new value has reached the view. |
 | `ReloadWithout`, `EndExemption` | "Reload without blocking" and "Reload with blocking" in the ⋮ menu, or "Turn it back on" on the note: `setVisitExempt`, then `reload()`. |
 | `InjectLate`, `ReplyArrives` | Rejected designs only. |
 | `PrivateChanges` | `setPrivateMode` with `PageState.privateChanged`. The page loads again in a new WebView (`rebuildForPrivacy`). Where a page stays (leaving private browsing on a WebView without profiles), it is reloaded only when an exemption ended; without one the switch it runs with is still the right one. |
-| `Crash` | `onRenderProcessGone`, then `swapWebView` with `PageState.newWebView`. A new WebView for another look (`setAppDark`) takes the same way. |
+| `Crash` | `onRenderProcessGone`, then `swapWebView` with `PageState.newWebView`. A new WebView for another look (`setAppDark`) takes the same way. The address of the page is kept first (`PageState.toReopen`). |
+| `Reload` | Reload on the "This page stopped working" screen: `reload` loads the kept address, since the new WebView has none. |
 | `Leave` | `forgetPage` (`PageState.forgotten`), or the tab's view is dropped. |
 
 ## Out of scope
@@ -227,4 +231,5 @@ The design page lists every test for phase 1 on a real phone. These are the ones
 7. **One visit** (`SiteOffOnReload`). "Reload without blocking" on a site, follow a link to another site (blocked), come back (blocked). Allowed sites is still empty.
 8. **A switch that can't build** (`NoTimeOut`). A debug build with a tiny compile budget: switch a list on and open a page. The switch goes back with "Couldn't apply that change", and the page opens within the budget, blocked.
 9. **Killed at start** (`NoTries`). A debug build with a 5 s artificial compile: delete `engine.bin`, start, `am kill` during the compile, twice. The third start uses the APK's texts, and pages block.
-10. **Switch during an update** (`NoEpoch`). The same debug build: Update now, then switch EasyList off while it compiles. After both end, an EasyList ad loads, and the generation on disk has EasyList off.
+10. **Reload after a crash** (`CrashForgets`, `ReloadsFirst`). Open a site, follow a link to another one, "Reload without blocking", and end the page's process (`scripts/device/README.md` has the command). Reload opens the second site, still without blocking.
+11. **Switch during an update** (`NoEpoch`). The same debug build: Update now, then switch EasyList off while it compiles. After both end, an EasyList ad loads, and the generation on disk has EasyList off.

@@ -23,18 +23,20 @@ import org.json.JSONObject
  * one and talk through [onWorldMessage]; otherwise they run inside the start script and call [hiddenIds].
  *
  * Whether a frame gets anything is judged by the page the WebView shows, never by the frame's own address
- * (`FrameOrigin`): the top frame by its own address (it is the page), any other frame by [BridgePage.host]. Whose rules it
- * gets is the other way round. They are those of the address the frame sends, because the page the view shows can still be
- * the one before, and is not the site a frame inside an ad belongs to (`RightRules`). Each question reads [page] once, so
- * it never mixes two pages. [BridgePage.blocking] is the same switch the network check uses, so a site in Allowed sites,
- * an exempt visit and the main switch all give an empty answer (`OffMeansOff`).
+ * (`FrameOrigin`): the top frame by its own address (it is the page), any other frame by [BridgePage.host]. A caller in the
+ * page's world only says that it is the top frame, so its address counts only for a page that is being loaded
+ * ([BridgePage.topHost]). Whose rules a frame gets is the other way round. They are those of the address it sends, because the
+ * page the view shows can still be the one before, and is not the site a frame inside an ad belongs to (`RightRules`). Each
+ * question reads [page] once, so it never mixes two pages. [BridgePage.blocking] is the same switch the network check uses, so
+ * a site in Allowed sites, an exempt visit and the main switch all give an empty answer (`OffMeansOff`).
  *
  * Answers carry only public list data and are kept per tab ([ReplyCaches]), private pages apart from the others. The
  * addresses asked for are not public: a page can call [forUrl] with any address and time the answer, so it must not
  * share a cache with another tab. Caps keep one page from making this expensive: sizes, the cache's total size, and
  * engine lookups per window. Only a lookup costs: an answer from the cache is free. Lookups are counted per host across
  * four separate buckets (`URL` for [forUrl], `WORLD` for the isolated world, `FRAME` for [blockFrame], and `NETWORK` for
- * [blockSocket]/[blockBeacon]), so flooding one surface cannot starve another. When a bucket is spent, a socket or beacon is
+ * [blockSocket]/[blockBeacon]), so flooding one surface cannot starve another. The class and id questions are counted the
+ * same way, the isolated world's apart from the page's ([answerIds]). When a bucket is spent, a socket or beacon is
  * blocked (`true`) and a frame is left alone (`false`). Only a page on the home network keeps its sockets to the home
  * network then ([spentFallback]).
  *
@@ -49,9 +51,10 @@ class CosmeticBridge(
     @Volatile var startScriptActive = false
         private set
 
-    /** Engine lookups per host in three separate buckets; the least recently used host goes first past [MAX_HOSTS]. */
+    /** Engine lookups per host in four separate buckets; the least recently used host goes first past [MAX_HOSTS]. */
     private val budget = HostBudget(MAX_HOSTS, MAX_URL_CALLS, WINDOW_MS)
     private val idCalls = Window(MAX_ID_CALLS, WINDOW_MS)
+    private val worldIdCalls = Window(MAX_ID_CALLS, WINDOW_MS)
     private val caches = ReplyCaches()
 
     /**
@@ -96,7 +99,7 @@ class CosmeticBridge(
 
     /** The generic selectors for the classes and ids a page has. `{}` when nothing applies. */
     @JavascriptInterface
-    fun hiddenIds(classes: String?, ids: String?, exceptions: String?): String = answerIds(classes, ids, exceptions)
+    fun hiddenIds(classes: String?, ids: String?, exceptions: String?): String = answerIds(classes, ids, exceptions, fromWorld = false)
 
     /**
      * Whether a `$websocket` rule blocks [url], asked by the page's wrapped `WebSocket` before it connects. Judged by the
@@ -128,14 +131,14 @@ class CosmeticBridge(
         bucket: LookupBucket,
         whenSpent: Boolean,
     ): Boolean {
-        if (url == null || url.length > MAX_URL_CHARS) return false
+        if (url == null) return false
         val uri = try { Uri.parse(url) } catch (_: Exception) { return false }
         if (uri.scheme?.lowercase() !in schemes) return false
         val asker = page()
         val site = asker.host
         if (site == null || !asker.blocking(site)) return false
         val host = uri.host.orEmpty()
-        if (!takeLookup(bucket, host)) return spentFallback(site, host, whenSpent)
+        if (url.length > MAX_ASK_CHARS || !takeLookup(bucket, host)) return spentFallback(site, host, whenSpent)
         val source = "${asker.scheme}://$site/"
         if (FilterStore.check(url, source, type, method) != 1) return false
         // A frame answered by a $redirect stub (such as an empty frame resource) should not be collapsed.
@@ -145,17 +148,18 @@ class CosmeticBridge(
 
     /** The answer for [url] to the start script or a page (`URL`), or to the isolated world (`WORLD`), as [bucket] says. */
     internal fun answerUrl(url: String?, top: Boolean, bucket: LookupBucket): UrlAnswer {
-        if (url == null || url.length > MAX_URL_CHARS) return UrlAnswer.NONE
-        val uri = try { Uri.parse(url) } catch (_: Exception) { return UrlAnswer.NONE }
+        val address = shortAddress(url ?: return UrlAnswer.NONE)
+        val uri = try { Uri.parse(address) } catch (_: Exception) { return UrlAnswer.NONE }
         val scheme = uri.scheme?.lowercase()
         val asker = page()
         if (scheme != "http" && scheme != "https") return noAddress(asker, top)
-        val on = isOn(asker, top, uri.host)
+        // WebView names the top frame for the isolated world. In the page's world any frame can say it is the one.
+        val on = isOn(asker, top, if (bucket == LookupBucket.WORLD) uri.host else asker.topHost(uri.host))
         val key = "$scheme://${uri.authority}${uri.path.orEmpty()}"
         val serial = FilterStore.engineSerial
         val cache = caches.of(asker.privatePage)
         // Only a lookup is charged, to the host the address names.
-        val reply = if (on) cache.get(serial, key) ?: lookUp(url, uri.host.orEmpty(), bucket, asker, cache, serial, key) else EMPTY
+        val reply = if (on) cache.get(serial, key) ?: lookUp(address, uri.host.orEmpty(), bucket, asker, cache, serial, key) else EMPTY
         if (bucket == LookupBucket.URL) cache.given.note(serial, key, reply != null && reply != EMPTY)
         return UrlAnswer(reply ?: EMPTY, stylesGiven = cache.given.has(serial, key), notYet = reply == null)
     }
@@ -180,10 +184,14 @@ class CosmeticBridge(
 
     private fun takeLookup(bucket: LookupBucket, host: String): Boolean = budget.take(bucket, host)
 
-    internal fun answerIds(classes: String?, ids: String?, exceptions: String?): String {
+    /**
+     * [fromWorld]: the isolated world asks. It has an allowance of its own, because the hider never asks for a name twice:
+     * a page that spent a shared one would keep its ads for the whole visit.
+     */
+    internal fun answerIds(classes: String?, ids: String?, exceptions: String?, fromWorld: Boolean): String {
         if (classes == null || ids == null || exceptions == null) return EMPTY
         if (classes.length > MAX_ARG_CHARS || ids.length > MAX_ARG_CHARS || exceptions.length > MAX_ARG_CHARS) return EMPTY
-        if (!idCalls.take()) return EMPTY
+        if (!(if (fromWorld) worldIdCalls else idCalls).take()) return EMPTY
         // The hider only exists on a page that got a non-empty answer, but a page can call this directly.
         val asker = page()
         if (asker.host == null || !asker.blocking(asker.host)) return EMPTY
@@ -219,7 +227,7 @@ class CosmeticBridge(
             }
             "ids" -> {
                 val a = JSONObject(
-                    answerIds(m.optJSONArray("classes")?.toString(), m.optJSONArray("ids")?.toString(), m.optJSONArray("exceptions")?.toString()),
+                    answerIds(m.optJSONArray("classes")?.toString(), m.optJSONArray("ids")?.toString(), m.optJSONArray("exceptions")?.toString(), fromWorld = true),
                 )
                 reply.postMessage(a.put("t", "ids").put("n", m.optInt("n")).toString())
             }
@@ -286,7 +294,10 @@ class CosmeticBridge(
         const val MAX_PROCEDURAL = 2000
         const val MAX_REPLY_CHARS = 256 * 1024
         const val MAX_ARG_CHARS = 64 * 1024
+        /** A page's or frame's own address. A longer one is cut ([shortAddress]). */
         const val MAX_URL_CHARS = 2048
+        /** A socket's, beacon's or frame's address. Higher, because a real socket can carry a long token in its query. */
+        const val MAX_ASK_CHARS = 8192
         const val MAX_SCRIPT_CHARS = 192 * 1024
         const val MAX_SCRIPT_CALLS = 64
         /** The scriptlets `runIsolatedCalls` in [CosmeticScripts] has a copy of, by their function's name. None needs trust. */
@@ -297,9 +308,23 @@ class CosmeticBridge(
         const val WINDOW_MS = 10_000L
 
         /**
-         * The answer once the allowance for [host] is spent: [whenSpent], except that a [page] on the home network keeps its
-         * sockets and beacons to the home network. A page on the web doesn't: it can spend the allowance itself, WebView
-         * never shows a socket to the network check, and the lists block such pages from looking for ports on the phone.
+         * [url], or the part of it the rules go by when it is over [MAX_URL_CHARS]: without its query, or only the site when
+         * the path is that long too. A page can't be left without its rules for having a long address.
+         */
+        internal fun shortAddress(url: String): String {
+            if (url.length <= MAX_URL_CHARS) return url
+            val path = url.substringBefore('#').substringBefore('?')
+            if (path.length <= MAX_URL_CHARS) return path
+            val scheme = path.substringBefore("://", "")
+            val site = path.substringAfter("://", "").substringBefore('/').substringAfterLast('@')
+            return if (site.isEmpty()) path.take(MAX_URL_CHARS) else "$scheme://$site/"
+        }
+
+        /**
+         * The answer once the allowance for [host] is spent, or for an address too long to look up: [whenSpent], except that a
+         * [page] on the home network keeps its sockets and beacons to the home network. A page on the web doesn't: it can
+         * spend the allowance and write the address itself, WebView never shows a socket to the network check, and the lists
+         * block such pages from looking for ports on the phone.
          */
         internal fun spentFallback(page: String, host: String, whenSpent: Boolean): Boolean =
             whenSpent && !(LocalHost.isLanHost(page) && LocalHost.isLanHost(host))
@@ -364,8 +389,20 @@ class BridgePage(
     val host: String?,
     val scheme: String,
     val privatePage: Boolean,
+    /** The hosts of the addresses a main-frame load is on its way to, or came from. Asked for only by [topHost]. */
+    private val loading: () -> List<String> = { emptyList() },
     val blocking: (host: String?) -> Boolean,
-)
+) {
+    /**
+     * The host a caller is judged by that says it is the top frame, at [claimed]. The start script can ask before the view has
+     * moved to its page, so a site that is being loaded is believed. Any other is not: every frame can call the bridge, and
+     * the answer would tell it which sites are in Allowed sites, and link a private tab to a normal one by them.
+     */
+    internal fun topHost(claimed: String?): String? {
+        val own = claimed?.lowercase()
+        return if (own != null && own != host && own in loading()) own else host
+    }
+}
 
 internal enum class LookupBucket {
     URL,

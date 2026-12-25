@@ -657,9 +657,18 @@ check('injected WebSocket wrapper: an allowed socket is the real constructor\'s 
   const s = new p.window.WebSocket('wss://ok.test/live');
   assert.strictEqual(s.url, 'wss://ok.test/live');
   assert.deepStrictEqual(p.log.sockets, ['wss://ok.test/live']);
-  const t = new p.window.WebSocket('/rel');
-  assert.strictEqual(p.log.asked.length, 1, 'only wss: addresses are asked about');
-  assert.strictEqual(t.url, '/rel', 'passed through untouched');
+  const t = new p.window.WebSocket('ftp://ok.test/');
+  assert.strictEqual(p.log.asked.length, 1, 'only web and socket addresses are asked about');
+  assert.strictEqual(t.url, 'ftp://ok.test/', 'passed through untouched');
+});
+
+check('injected WebSocket wrapper: an http: or relative address is asked about as the socket it opens', () => {
+  const p = fakePage({ blockSocket: (u) => u.startsWith('ws://127.0.0.1:5900/') });
+  p.run('SOCKETS');
+  new p.window.WebSocket('http://127.0.0.1:5900/');
+  new p.window.WebSocket('/rel');
+  assert.deepStrictEqual(p.log.asked, [['socket', 'ws://127.0.0.1:5900/'], ['socket', 'wss://page.test/rel']]);
+  assert.deepStrictEqual(p.log.sockets, ['ws://127.0.0.1:1/', '/rel'], 'an allowed one is passed through untouched');
 });
 
 check('injected sendBeacon wrapper: blocked returns false, allowed goes through', () => {
@@ -724,7 +733,10 @@ check('bridge methods are capped per host and ignore a caller-supplied page', ()
     assert(new RegExp(`fun ${m}\\(url: String\\?\\): Boolean`).test(bridge), `${m} takes only the address`);
   }
   // What a spent allowance answers for a page and a host is CosmeticBridgeTest's.
-  assert(/takeLookup\(bucket, host\)\) return spentFallback\(site, host, whenSpent\)/.test(bridge), 'a spent allowance is judged with the page the view shows');
+  assert(/if \(url\.length > MAX_ASK_CHARS \|\| !takeLookup\(bucket, host\)\) return spentFallback\(site, host, whenSpent\)/.test(bridge), 'a spent allowance and an address too long to look up are judged with the page the view shows');
+  // Any other answer to a long address would let a page past the lists by making its addresses longer.
+  assert.strictEqual((bridge.match(/url\.length/g) || []).length, 2, 'the length of an address is read in askNetwork and shortAddress only');
+  assert(/val address = shortAddress\(url \?: return UrlAnswer\.NONE\)/.test(bridge) && /lookUp\(address, /.test(bridge), 'a page with a long address of its own is looked up by a shorter one');
   assert(/forUrl[\s\S]*LookupBucket\.URL/.test(bridge) && /answerUrl[\s\S]*LookupBucket\.URL/.test(bridge), 'forUrl uses URL bucket');
   assert(/blockSocket[^\n]*LookupBucket\.NETWORK[^\n]*whenSpent = true/.test(bridge) && /blockBeacon[^\n]*LookupBucket\.NETWORK[^\n]*whenSpent = true/.test(bridge), 'sockets and beacons share NETWORK bucket and fail closed');
   assert(/blockFrame[^\n]*LookupBucket\.FRAME[^\n]*whenSpent = false/.test(bridge), 'frames use FRAME bucket and stay alone when spent');
@@ -745,6 +757,12 @@ check('bridge methods are capped per host and ignore a caller-supplied page', ()
   const gate = start.indexOf("typeof r.generichide !== 'boolean') return");
   assert(gate > 0 && gate < start.indexOf('append(SOCKETS)') && gate < start.indexOf('append(FRAMES)'), 'an answer with generichide is what gets sockets and frames wrapped');
   assert(/answerUrl\(m\.optString\("url"\), isMainFrame, LookupBucket\.WORLD\)\s*reply\.postMessage\(worldReply\(a, startScriptActive\)/.test(bridge), 'the isolated world has an allowance no page can spend');
+  // A question the hider gets no answer to is never asked again, so a page that spent this would stay unhidden for the visit.
+  assert(/fun hiddenIds\([^)]*\): String = answerIds\(classes, ids, exceptions, fromWorld = false\)/.test(bridge) && /"ids" -> \{[\s\S]{0,300}?fromWorld = true/.test(bridge), 'the isolated world\'s class and id questions are not counted with the page\'s');
+  // Any frame can say it is the top one and name any site: believed, the answer would tell whether that site is in Allowed sites.
+  // Whom to believe is BridgePage.topHost, run by CosmeticBridgeTest.
+  assert(/val on = isOn\(asker, top, if \(bucket == LookupBucket\.WORLD\) uri\.host else asker\.topHost\(uri\.host\)\)/.test(bridge), 'only the isolated world, where WebView names the top frame, is taken at its word');
+  assert.strictEqual((bridge.match(/isOn\(/g) || []).length, 3, 'nothing else judges a frame: answerUrl and noAddress ask isOn, and noAddress names no host');
   assert(/if \(bucket == LookupBucket\.URL\) cache\.given\.note\(/.test(bridge), 'every answer to a start script is noted, an empty one too');
   const scripts = read(`${BROWSER}/filters/CosmeticScripts.kt`);
   assert(!scripts.includes("e.style.cssText += ';' + act.arg"), 'procedural :style() does not append infinitely');
@@ -756,11 +774,17 @@ check('page state snapshot, profile-scoped SW, and private-mode diagnostic guard
   const moves = [...view.matchAll(/\bpageState = (?!PageState\(\)\n)([^\n]*)/g)].map((m) => m[1]);
   assert(moves.length >= 9 && moves.every((m) => /^(pageState|prevState)\.(shows|starts|exempted|privateChanged|newWebView|forgotten)\(/.test(m)), `the view builds no page state by hand: ${moves.join(' | ')}`);
   assert(!/pageState\.copy\(|private data class PageState/.test(view), 'the view changes no page state by hand');
-  assert(/page = \{\s*val page = pageState\s*BridgePage\(page\.host, page\.scheme, page\.privatePage\) \{ host -> blockingOn\(host, page\.exemptSite\) \}\s*\}/.test(view), 'the bridge gets host, scheme, exemption and private state of one page');
+  assert(/page = \{\s*val page = pageState\s*BridgePage\(page\.host, page\.scheme, page\.privatePage, ::loadingHosts\) \{ host -> blockingOn\(host, page\.exemptSite\) \}\s*\}/.test(view), 'the bridge gets host, scheme, exemption and private state of one page');
+  // The start script can run before the view has moved to its page. Without both addresses that page would be judged as the last one.
+  assert(/private fun loadingHosts\(\): List<String> =\s*listOfNotNull\(mainRequestUrl, navigationUrl\)/.test(view) && /@Volatile private var navigationUrl/.test(view), 'and the address a load is on its way to, asked for by Maglev or by the page');
   const body = (name) => (new RegExp(`\\n( *)(?:private |override )*fun ${name}\\([\\s\\S]*?\\n\\1\\}\\n`).exec(view) || [''])[0];
   assert(/pageState = pageState\.privateChanged\(value\)/.test(body('setPrivateMode')), 'a private change ends the exemption');
   assert(/if \(exemptionEnded && !rebuilt\) reload\(\)/.test(body('setPrivateMode')), 'a page that stays is loaded again once its exemption ended');
   assert(/pageState = pageState\.newWebView\(\)/.test(body('swapWebView')), 'a crash keeps the exemption');
+  // The new WebView reports an empty address at once, so the old one's is read before the swap. Which address it is, is PageStateTest's.
+  assert(/crashedUrl = PageState\.toReopen\(curUrl, crashedUrl\)\s*if \(!swapWebView\(dead\)\) return/.test(body('recreateAfterCrash')), 'a crash keeps the address of the page');
+  assert(/if \(webView\.url != null\)[\s\S]*else \{\s*\(crashedUrl \?: requestedUrl\)\?\.let/.test(body('reload')), 'Reload opens the page that crashed, not the address the tab was opened with');
+  assert(/crashedUrl = null/.test(body('setUrl')) && /crashedUrl = null/.test(body('onPageStarted')), 'until the tab gets another page');
   assert(/pageState = pageState\.starts\(pageHost, url, privateMode\)/.test(body('onPageStarted')), 'a page start takes the tab\'s private setting');
   assert(/pageState = pageState\.shows\(/.test(body('acceptDocument')) && /prevState\.shows\(/.test(body('updateVisitedHistory')), 'a commit and a history change end the exemption on another site');
   // false makes WebView write the message and the page's address to the log by itself, in every build.
@@ -842,8 +866,41 @@ check('injected :style() writes a style once, also when the browser spells the v
   assert.strictEqual(styled('top: 1px; color: red', 'top: 1px').writes, 0, 'another order is no other style');
 });
 
+// The hider, run on a page with these elements. The timers run in turn, up to `turns` of them.
+function hidden(r, elements, turns = 6) {
+  const log = { asked: [], timers: [], observers: [] };
+  const root = { nodeType: 1, id: '', classList: [], querySelectorAll: () => elements };
+  const body = /private const val HIDER_BODY = """([\s\S]*?)"""/.exec(read(`${BROWSER}/filters/CosmeticScripts.kt`));
+  assert(body, 'HIDER_BODY missing');
+  vm.runInContext(`(function () { ${body[1]}\nHider(host, r); })()`, vm.createContext({
+    r, host: { ask: (kind, payload) => log.asked.push(JSON.parse(JSON.stringify(payload))), sheet: () => {} },
+    document: { documentElement: root, readyState: 'complete', querySelectorAll: () => elements },
+    setTimeout: (f) => log.timers.push(f), clearTimeout: () => {},
+    MutationObserver: class { constructor(cb) { log.observers.push(cb); } observe() {} disconnect() {} },
+  }));
+  for (let i = 0; i < turns && log.timers.length; i++) log.timers.shift()();
+  return log;
+}
+
+check('the hider leaves out a name no list has, so that it cannot push a whole question over its cap', () => {
+  const el = (id, ...names) => ({ nodeType: 1, id, classList: names });
+  const log = hidden({ generichide: false }, [el('x'.repeat(70000), 'ad', 'y'.repeat(70000)), el('banner', 'z'.repeat(129))]);
+  assert.deepStrictEqual(log.asked, [{ classes: ['ad'], ids: ['banner'], exceptions: [] }]);
+});
+
+check('injected :remove-class() writes nothing once the class is gone', () => {
+  // A browser writes the attribute even for a class that isn't there, and the hider watches it: the filters would never rest.
+  let writes = 0;
+  const names = ['ads-not-loaded', 'page'];
+  const classList = { contains: (c) => names.includes(c), remove: (c) => { writes++; if (names.includes(c)) names.splice(names.indexOf(c), 1); } };
+  const filter = JSON.stringify({ selector: [{ type: 'css-selector', arg: 'body' }], action: { type: 'remove-class', arg: 'ads-not-loaded' } });
+  const run = hidden({ generichide: true, procedural: [filter, filter] }, [{ nodeType: 1, id: '', classList }]);
+  assert.deepStrictEqual([names, writes], [['page'], 1]);
+  assert.strictEqual(run.asked.length, 0);
+});
+
 // The isolated world's script, put together from its strings and run against a Maglev that gives the answers in turn.
-function isolatedWorld(answers, { callsThrow = false } = {}) {
+function isolatedWorld(answers, { callsThrow = false, address = 'https://shop.test/a' } = {}) {
   const src = read(`${BROWSER}/filters/CosmeticScripts.kt`);
   const body = /fun isolated\(\)[\s\S]*?append\(\s*"""([\s\S]*?)"""/.exec(src);
   assert(body && !body[1].includes('$'), 'isolated() missing, or a $ that Kotlin would read as a template');
@@ -855,7 +912,7 @@ function isolatedWorld(answers, { callsThrow = false } = {}) {
     },
   };
   vm.runInContext(`(function () { ${body[1]} })()`, vm.createContext({
-    h, JSON, frameAddress: () => 'https://shop.test/a',
+    h, JSON, frameAddress: () => address,
     setTimeout: (f, ms) => { log.waits.push(ms); f(); },
     addSheet: (css) => log.sheets.push(css), rulesOf: (list) => list.join(','),
     Hider: (host, r) => { log.hiders.push(r); log.order.push('hider'); },
@@ -870,6 +927,13 @@ check('the isolated world puts in the styles it is sent, and only those', () => 
   assert.deepStrictEqual(isolatedWorld([{ generichide: false }]).sheets, [], 'the page has them already');
   assert.strictEqual(isolatedWorld([{ generichide: false }]).hiders.length, 1, 'the hider starts either way');
   assert.deepStrictEqual(isolatedWorld([{}]), { asked: [{ t: 'init', url: 'https://shop.test/a' }], sheets: [], hiders: [], waits: [], calls: [], order: [] }, 'blocking off: asked once, nothing done');
+});
+
+check('the isolated world sends no more of its address than Maglev reads', () => {
+  const limit = Number(/MAX_URL_CHARS = (\d+)/.exec(read(`${BROWSER}/filters/CosmeticBridge.kt`))[1]);
+  const long = 'https://shop.test/a?next=' + 'x'.repeat(300000);
+  const [sent] = isolatedWorld([{}], { address: long }).asked;
+  assert(long.startsWith(sent.url) && sent.url.length > limit && sent.url.length < 10000, 'still longer than the limit, so that both worlds are looked up by the same address');
 });
 
 check('the isolated world asks again when Maglev has no answer yet, past the allowance\'s window, and then stops', () => {
@@ -1005,8 +1069,8 @@ check('both worlds send that address, and Maglev takes the rules from it alone',
   const bridge = stripKotlinComments(read(`${BROWSER}/filters/CosmeticBridge.kt`));
   const answer = /fun answerUrl\([\s\S]*?\n    \}\n/.exec(bridge)[0];
   assert(/if \(scheme != "http" && scheme != "https"\) return noAddress\(asker, top\)/.test(answer), 'a frame with no web address is not looked up');
-  assert(/val on = isOn\(asker, top, uri\.host\)/.test(answer) && /val reply = if \(on\) cache\.get\([^\n]* else EMPTY/.test(answer), 'nothing is looked up while blocking is off');
-  assert(/lookUp\(url, uri\.host\.orEmpty\(\)/.test(answer) && /FilterStore\.cosmetic\(url\)/.test(bridge), 'the rules are those of the address that was sent');
+  assert(/val on = isOn\(asker, top, /.test(answer) && /val reply = if \(on\) cache\.get\([^\n]* else EMPTY/.test(answer), 'nothing is looked up while blocking is off');
+  assert(/lookUp\(address, uri\.host\.orEmpty\(\)/.test(answer) && /FilterStore\.cosmetic\(url\)/.test(bridge), 'the rules are those of the address that was sent');
   assert(!/asker\.host/.test(answer), 'the page the view shows says nothing about whose rules a frame gets');
   assert(/CHECKS_ONLY = """\{"css":\[\],"procedural":\[\],"exceptions":\[\],"generichide":true\}"""/.test(bridge), 'the safety-only reply has generichide true and no css or script');
   assert(/MAX_SCRIPT_CALLS/.test(bridge) && /out\.put\("script_calls", calls\)/.test(bridge), 'structured script_calls are forwarded within caps');

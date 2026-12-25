@@ -76,6 +76,37 @@ class CosmeticBridgeTest {
         assertFalse(CosmeticBridge.spentFallback("shop.example", "127.0.0.1", whenSpent = false))
     }
 
+    // Long sign-in and advert links: the page still gets its rules, by the part of the address they go by.
+    @Test fun aLongAddressIsLookedUpWithoutItsQuery() {
+        val page = "https://shop.example/sign-in"
+        assertEquals("$page?a=b#c", CosmeticBridge.shortAddress("$page?a=b#c"))
+        assertEquals(page, CosmeticBridge.shortAddress("$page?next=" + "x".repeat(3000)))
+        assertEquals(page, CosmeticBridge.shortAddress("$page#" + "x".repeat(3000)))
+        assertEquals("https://shop.example/", CosmeticBridge.shortAddress("https://shop.example/" + "x".repeat(3000) + "?a=b"))
+        assertEquals("http://shop.example:8080/", CosmeticBridge.shortAddress("http://" + "u".repeat(3000) + "@shop.example:8080/a"))
+        assertTrue(CosmeticBridge.shortAddress("data:text/html," + "x".repeat(3000)).startsWith("data:"))
+    }
+
+    private fun pageLoading(host: String?, vararg loading: String) =
+        BridgePage(host, "https", privatePage = false, loading = { loading.toList() }) { it != "allowed.example" }
+
+    // An ad frame can call itself the top one and name any site. The answer must not say whether that site is switched off.
+    @Test fun aFrameThatSaysItIsTheTopOneLearnsNothingAboutOtherSites() {
+        val page = pageLoading("shop.example", "shop.example")
+        assertEquals("shop.example", page.topHost("allowed.example"))
+        assertEquals("shop.example", page.topHost("news.example"))
+        assertEquals("shop.example", page.topHost(null))
+        // A tab with no page yet, or on about:blank.
+        assertNull(pageLoading(null).topHost("allowed.example"))
+    }
+
+    // The start script of a new page can ask before the view has moved to it, and before a redirect has reached the view.
+    @Test fun aPageStillLoadingIsJudgedByItsOwnSite() {
+        assertEquals("allowed.example", pageLoading("shop.example", "short.example", "allowed.example").topHost("allowed.example"))
+        assertEquals("news.example", pageLoading(null, "news.example").topHost("News.Example"))
+        assertEquals("shop.example", pageLoading("shop.example", "news.example").topHost("shop.example"))
+    }
+
     // The page can change while a question is answered. Read twice, it could take one page's host and the next one's switch.
     @Test fun aQuestionReadsThePageOnce() {
         var reads = 0
@@ -93,6 +124,19 @@ class CosmeticBridgeTest {
         assertTrue(budget.take(LookupBucket.URL, "shop.example"))
         assertFalse(budget.take(LookupBucket.URL, "shop.example"))
         assertTrue(budget.take(LookupBucket.WORLD, "shop.example"))
+    }
+
+    // The page is read only for a question that is within its allowance, so the reads count those.
+    @Test fun aPageCannotSpendTheIsolatedWorldsClassAndIdQuestions() {
+        var reads = 0
+        val bridge = CosmeticBridge(page = {
+            reads++
+            BridgePage("shop.example", "https", privatePage = false) { false }
+        })
+        repeat(CosmeticBridge.MAX_ID_CALLS + 5) { bridge.hiddenIds("[]", "[]", "[]") }
+        assertEquals(CosmeticBridge.MAX_ID_CALLS, reads)
+        bridge.answerIds("[]", "[]", "[]", fromWorld = true)
+        assertEquals(CosmeticBridge.MAX_ID_CALLS + 1, reads)
     }
 
     private val address = "https://clinic.example/results"
