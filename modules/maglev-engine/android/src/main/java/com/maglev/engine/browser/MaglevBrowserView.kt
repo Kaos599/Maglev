@@ -117,7 +117,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     // Headers of recent page requests, for playlists found later by their response type (StreamSniff).
     private val recentHeaders = RecentRequestHeaders()
     private val tracker = FoundTracker(askedAt = { recentHeaders.get(it)?.asked })
-    // Numbers the page's requests, so Files can tell a main playlist from its qualities whatever is recognised first.
+    // Numbers the page's requests, so Found can tell a main playlist from its qualities whatever is recognised first.
     private val requestsSeen = AtomicLong()
     // The WebView field still points at the retired renderer while its replacement is built.
     @Volatile private var requestView: WebView? = null
@@ -1959,7 +1959,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
      *
      * Why the page world is acceptable: a page there can send the listener fake messages. Every message goes through
      * the same checks as before (size, address, response type, per-page cap), and each one only adds a row to the
-     * Files tray of that page, for an address the page could already list through its own scan. The row belongs to
+     * Found list of that page, for an address the page could already list through its own scan. The row belongs to
      * the current page, never to another tab, since the listener belongs to this WebView.
      */
     private fun installStreamSniff(w: WebView) {
@@ -2349,7 +2349,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             loading = false
             emitPage()
         }
-        // A download counts as asked for when the user typed or tapped to get it. Otherwise it only joins the Files list.
+        // A download counts as asked for when the user typed or tapped to get it. Otherwise it only joins the Found list.
         // The tap vouches for the same document for 30 s (and while its load is in flight).
         // Only a download of the typed address (or where its server redirects led) is the typed file: older WebViews
         // report a page start before a load turns into a download, so the flag can't be cleared on page start, and a

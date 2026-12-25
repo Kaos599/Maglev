@@ -43,7 +43,7 @@ python3 -m http.server 18873 --bind 127.0.0.1 --directory "$work/web"
 1. Type `http://127.0.0.1:18873/` in the PR browser. Leave playback idle.
    On a legacy WebView open Found and scan again. Expect one playlist and no
    playlist or segment requests in the terminal before selecting it.
-2. Close Files and remove the player. The unconfirmed row should disappear.
+2. Close Found and remove the player. The unconfirmed row should disappear.
    Reload the page and select the playlist. Check the suggested name for
    “Episode 2” and save the file. Record the actual path from Transfers.
 3. Stop the server with Ctrl+C. Set `saved` to the path on the emulator.

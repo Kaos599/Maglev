@@ -200,9 +200,9 @@ browser-gpc:
   default: On
 browser-files-button:
   summary: Shows a download button over web pages, with the number of files the
-    page has. Its sign shows how the downloads you started from the page are
-    doing. Hold and drag it to move it, or choose its place; Found is always in
-    the page's ⋮ menu too.
+    page has. Its sign shows how the files and videos you started from the page
+    are doing, not torrents. Hold and drag it to move it, or choose its place;
+    Found is always in the page's ⋮ menu too.
   default: On
 browser-files-button-place:
   summary: Puts the Found button at the top, middle or bottom of the left or right
