@@ -43,7 +43,8 @@ stateDiagram-v2
 | `Write` | The engine writing to the folder it was given. |
 | `Copy`, `Check` | The copy into the picked folder and its size check (`SafStorageManager.kt`, `EngineHost.kt`). |
 | `Start` | `folder_access.rs`, called by `MaglevEngine::new` before a torrent's files are opened. |
-| `Release` | `StorageHealthDriver.recheckMounts`, which asks `folderMounted`. |
+| `Start`, for a link | `folder_is_closed` in `http_dl/rules.rs`, asked before the part file is opened or judged. |
+| `Release` | `StorageHealthDriver.recheckMounts`, which asks `folderMounted`. A held link is tried again as after a missing card. |
 | `Eject`, `Insert` | `StorageHealthDriver.onMedia`. |
 | `MoveOn`, `Free` | Not built. A staged torrent keeps its first copy as before, until it stops sharing. |
 
