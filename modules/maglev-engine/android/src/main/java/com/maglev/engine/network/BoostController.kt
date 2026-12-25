@@ -196,8 +196,11 @@ internal class BoostHeat {
         }
     }
 
-    /** CRITICAL means Android has nothing left to turn down, so it counts whatever the battery says. */
-    val hot: Boolean get() = status >= THERMAL_CRITICAL || (if (reading != null) batteryHot else statusHot)
+    /**
+     * CRITICAL means Android has nothing left to turn down, so it counts whatever the battery says. SEVERE counts only
+     * while there is no reading, and a reading that goes missing says nothing about having cooled.
+     */
+    val hot: Boolean get() = status >= THERMAL_CRITICAL || batteryHot || (reading == null && statusHot)
 
     /** Whole degrees to show, only while the battery is a reason for the pause: "hot (30°C)" would not explain anything. */
     val celsius: Int? get() = reading?.takeIf { batteryHot }?.let { (it + 5) / 10 }
