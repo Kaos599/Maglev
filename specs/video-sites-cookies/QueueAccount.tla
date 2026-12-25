@@ -94,7 +94,7 @@ Allowed == listed \/ grant \/ (DESIGN = "savedOn" /\ flag)
 YouStart(yes) ==
   /\ alive /\ queue = "none" /\ pend = "none"
   /\ ok' = (ok \/ yes)
-  /\ IF yes /\ DESIGN \in {"shipped", "checkOnce"}
+  /\ IF yes /\ DESIGN \in {"shipped", "checkOnce", "switchRevokes", "switchUnlists"}
        THEN /\ grant' = TRUE /\ queue' = "half" /\ pend' = "queue"
             /\ UNCHANGED flag
        ELSE IF yes /\ DESIGN = "grantAfterQueue"
