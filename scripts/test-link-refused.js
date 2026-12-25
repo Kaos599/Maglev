@@ -121,9 +121,9 @@ async function main() {
   check('retryable give-back codes are exactly the passing ones', JSON.stringify(codes) === JSON.stringify(['BLOCKED', 'ENGINE_UNAVAILABLE', 'INTERNAL', 'NETWORK', 'NOT_INITIALIZED', 'TIMEOUT']), codes.join(','));
   check('only a busy server (429, 503) retries an HTTP status', /RETRYABLE_HTTP = setOf\(429, 503\)/.test(kept) && /code == "HTTP_STATUS" && httpStatus in RETRYABLE_HTTP/.test(kept));
   check('anything else is settled', /if \(code != null && retryable\(code, httpStatus\)\)[\s\S]{0,200}\} else \{\s*retry -= id/.test(kept));
-  check('a new link is saved with the next key while the ones before it can not be read, however many, and none is ever replaced',
-    /for \(n in 1 until MOST_KEYS\) \{\s*try \{\s*return n to key\(n\)\s*\} catch \(_: KeyStoreException\) \{[^}]*\} catch \(_: UnrecoverableKeyException\) \{/.test(kept) &&
-    /firstUsable \{ secretKey\(c, it\) \}/.test(kept) && !/obtainForSave|deleteEntry/.test(kept));
+  check('a new link is saved with the next key while the ones before it can not be read or do not seal, however many, and none is ever replaced',
+    /for \(n in 1 until MOST_KEYS\) \{\s*try \{\s*return n to key\(n\)\s*\} catch \(_: KeyStoreException\) \{[^}]*\} catch \(_: UnrecoverableKeyException\) \{[^}]*\} catch \(_: InvalidKeyException\) \{/.test(kept) &&
+    /firstUsable \{ n ->[^}]*secretKey\(c, n\)\.also \{ encrypt\(it, ""\) \}/.test(kept) && !/obtainForSave|deleteEntry/.test(kept));
   check('the give-back reports its code and status', /KeptLinkStore\.afterGiveBack\(id, code, status\?\.toInt\(\)\)/.test(read(KT + 'EngineHost.kt')));
 
   if (failed) {
