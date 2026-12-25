@@ -143,8 +143,8 @@ impl Downloads {
                 page_url,
                 // Only meaningful with a page to read again; without one there is nothing to mark.
                 from_read,
-                private_tab: opts.private_tab,
                 photo_suffix: opts.photo_suffix && from_read,
+                private_tab: opts.private_tab,
                 origin: Some(clip_text(opts.origin.as_deref(), 200)).filter(|o| !o.is_empty()),
                 sound: opts.sound,
                 stats: opts.stats.clone().and_then(StatsTag::cleaned),

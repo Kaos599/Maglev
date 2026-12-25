@@ -1134,6 +1134,8 @@ impl NewLinkBind<'_> {
             || rec.secret_link;
         rec.link_login = self.auth.is_some();
         rec.link_cut = false;
+        // A link found in a private tab marks the download. The mark never comes off: its page was a private one.
+        rec.private_tab |= self.opts.private_tab;
         if !self.opts.session {
             rec.session_tries = 0;
         }

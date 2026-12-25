@@ -224,6 +224,23 @@ async fn another_file_is_never_written_after_the_saved_bytes() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_same_cookies_in_another_order_are_the_same_session() {
+    let dir = tmpdir("order");
+    let (port, st) = site(SIGN_IN).await;
+    let d = engine(&dir);
+    let id = d.add(&format!("http://127.0.0.1:{port}/a.bin"), r#"{"segments":1,"page_url":"https://page.test/files"}"#).unwrap().id;
+    wait_state(&d, "needs_link").await;
+    let one = r#"{"host":"127.0.0.1","cookie":"a=1","host_only":true}"#;
+    let two = r#"{"host":"127.0.0.1","cookie":"b=2","host_only":true}"#;
+    let jar = |x: &str, y: &str| format!(r#"{{"session":true,"headers":{{"Cookies":[{x},{y}]}}}}"#);
+    assert_eq!(d.refresh_url(&id, "", &jar(one, two)).await.unwrap_err().code, ErrorCode::AuthRequired);
+    let hits = st.hits.load(SeqCst);
+    assert_eq!(d.refresh_url(&id, "", &jar(two, one)).await.unwrap_err().code, ErrorCode::InvalidState);
+    assert_eq!(st.hits.load(SeqCst), hits);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_download_from_a_private_tab_never_takes_a_session() {
     let dir = tmpdir("private");
     let (port, st) = site(CHECK).await;

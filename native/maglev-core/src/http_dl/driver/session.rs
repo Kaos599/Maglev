@@ -69,6 +69,11 @@ fn progress(r: &DlRecord) -> u64 {
     r.held + r.stream.as_ref().map_or(0, |s| s.segments_done as u64)
 }
 
+/// The same cookies, in whatever order the browser lists them.
+fn same_jar(a: &[HostCookie], b: &[HostCookie]) -> bool {
+    a.len() == b.len() && a.iter().all(|c| b.contains(c)) && b.iter().all(|c| a.contains(c))
+}
+
 /// Tries since the last saved byte: new bytes start the count again.
 fn tries(r: &DlRecord) -> u8 {
     if progress(r) > r.session_held { 0 } else { r.session_tries }
@@ -137,12 +142,16 @@ impl Downloads {
                 if session_wait(r) != Some("open") {
                     return None;
                 }
-                h.referer = h.referer.take().or_else(|| l.referer.clone());
-                h.origin = h.origin.take().or_else(|| l.origin.clone());
-                h.retry_origin = h.retry_origin.take().or_else(|| l.retry_origin.clone());
+                // What the browser sent when it found the file stays: a player inside the page has its own referer, and
+                // the app now knows the page alone. After a restart nothing is left of it, and the page's has to do.
+                if l.user_agent.is_some() {
+                    h.referer = l.referer.clone();
+                    h.origin = l.origin.clone();
+                    h.retry_origin = l.retry_origin.clone();
+                }
                 h.user_agent = h.user_agent.take().or_else(|| l.user_agent.clone());
                 let jar = h.host_cookies();
-                if l.cookie == h.cookie && l.host_cookies == jar && l.user_agent == h.user_agent {
+                if l.cookie == h.cookie && same_jar(&l.host_cookies, &jar) && l.user_agent == h.user_agent {
                     return None;
                 }
                 (l.cookie, l.host_cookies, l.user_agent) = (h.cookie.clone(), jar, h.user_agent.clone());
