@@ -25,6 +25,13 @@ internal data class PageState(
     /** A load starts in a tab whose private setting is [privateTab]. */
     fun starts(host: String?, url: String?, privateTab: Boolean): PageState = shows(host, url).copy(privatePage = privateTab)
 
+    /**
+     * What a question that comes now is judged by, while the page at [url] on [host] is the one WebView asked for last. A new
+     * WebView holds no page until the page's start reaches the view on the main thread, and a quick page has asked for its
+     * scripts and frames by then. No other page can be asking there, so that one counts already.
+     */
+    fun whileLoading(host: String?, url: String): PageState = if (docUrl == null) shows(host, url) else this
+
     /** You asked for this visit to [site] without blocking, or for blocking again (null). */
     fun exempted(site: String?): PageState = copy(exemptSite = site)
 

@@ -209,8 +209,8 @@ class CosmeticBridge(
     /**
      * [fromWorld]: the isolated world asks. It has an allowance of its own: a page that spent a shared one could hold back the
      * hiding for as long as it likes. The [top] frame there has one more to itself, so its ad frames can't hold it back
-     * either; all others share theirs. Past it the answer is [ASK_AGAIN] and nothing is looked up; the hider then waits for a
-     * new window (specs/filter-lists/HiderQuestions.tla).
+     * either; all others share theirs, with the blank frames the page's own script asks for. Past it the answer is
+     * [ASK_AGAIN] and nothing is looked up; the hider then waits for a new window (specs/filter-lists/HiderQuestions.tla).
      */
     internal fun answerIds(classes: String?, ids: String?, exceptions: String?, fromWorld: Boolean, top: Boolean = false): String {
         if (classes == null || ids == null || exceptions == null) return EMPTY
@@ -233,7 +233,7 @@ class CosmeticBridge(
         return JSONObject().put("selectors", out).toString()
     }
 
-    /** The isolated world's questions: `{t:"init", url, borrowed}` and `{t:"ids", n, classes, ids, exceptions}`. */
+    /** The isolated world's questions: `{t:"init", url, borrowed}` and `{t:"ids", n, classes, ids, exceptions, frame}`. */
     private fun onWorldMessage(
         view: WebView,
         message: WebMessageCompat,
@@ -251,8 +251,9 @@ class CosmeticBridge(
                 reply.postMessage(worldReply(a, startScriptActive, m.optBoolean("borrowed")).toString())
             }
             "ids" -> {
+                // frame: the page's script asks for a blank frame in it, so it counts with the frames.
                 val a = JSONObject(
-                    answerIds(m.optJSONArray("classes")?.toString(), m.optJSONArray("ids")?.toString(), m.optJSONArray("exceptions")?.toString(), fromWorld = true, top = isMainFrame),
+                    answerIds(m.optJSONArray("classes")?.toString(), m.optJSONArray("ids")?.toString(), m.optJSONArray("exceptions")?.toString(), fromWorld = true, top = isMainFrame && !m.optBoolean("frame")),
                 )
                 reply.postMessage(a.put("t", "ids").put("n", m.optInt("n")).toString())
             }
@@ -379,8 +380,8 @@ class CosmeticBridge(
             )
 
         /**
-         * Whether a frame asks while nobody can say if blocking is on for it: the view of a new tab holds no page until the
-         * page's start reaches it. "Off" would be for good, since nobody asks again after that. A socket wrapped too early does
+         * Whether a frame asks while nobody can say if blocking is on for it: the view of a new tab holds no page, and
+         * WebView hasn't said which one it loads. "Off" would be for good, since nobody asks again after that. A socket wrapped too early does
          * no harm, because each one is judged by the page as it is then.
          */
         internal fun tooEarly(asker: BridgePage, top: Boolean, ownHost: String?): Boolean =
@@ -468,7 +469,7 @@ class BridgePage(
     val privatePage: Boolean,
     /** The hosts of the addresses a main-frame load is on its way to, or came from. Asked for only by [topHost]. */
     private val loading: () -> List<String> = { emptyList() },
-    /** The view holds no page yet, or none any more. A page that is `about:blank` itself has no [host] either, but is one. */
+    /** The view holds no page, and none is being loaded that WebView told of. A page that is `about:blank` itself has no [host] either, but is one. */
     val noPage: Boolean = false,
     val blocking: (host: String?) -> Boolean,
 ) {

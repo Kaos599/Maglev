@@ -27,9 +27,10 @@
 CONSTANT
   DESIGN      \* "chosen" (FrameWorlds.cfg) or a rejected design named by its .cfg
 
-\* "page": the document with the address. "blank": a blank frame in it.
-\* "still": a blank frame with a sandbox that lets no script run. The start
-\* script doesn't run there either, but an isolated world does.
+\* "page": the document with the address. "blank": a blank frame in it that the
+\* start script reaches (srcdoc). "still": one that it doesn't reach: a sandbox
+\* lets no script run, or the frame still has the empty document it began with.
+\* There the isolated world of the page asks for it, as for any borrowed address.
 Frames == {"page", "blank", "still"}
 Own    == {"page"}
 Runs   == {"page", "blank"}   \* frames where the start script runs

@@ -881,7 +881,7 @@ check('bridge methods are capped per host and ignore a caller-supplied page', ()
   // A page that spent this could hold back the hiding for as long as it likes.
   assert(/fun hiddenIds\([^)]*\): String = answerIds\(classes, ids, exceptions, fromWorld = false\)/.test(bridge) && /"ids" -> \{[\s\S]{0,300}?fromWorld = true/.test(bridge), 'the isolated world\'s class and id questions are not counted with the page\'s');
   // The page and its ad frames sharing one, a page full of ads could keep its own new ones on screen.
-  assert(/"ids" -> \{[\s\S]{0,300}?fromWorld = true, top = isMainFrame\)/.test(bridge), 'WebView says which class and id questions are the page\'s own');
+  assert(/"ids" -> \{[\s\S]{0,300}?fromWorld = true, top = isMainFrame && !m\.optBoolean\("frame"\)\)/.test(bridge), 'WebView says which class and id questions come from the page, and its script which of those are for a blank frame');
   // Any frame can say it is the top one and name any site: believed, the answer would tell whether that site is in Allowed sites.
   // Whom to believe is BridgePage.topHost, run by CosmeticBridgeTest.
   assert(/val own = if \(bucket == LookupBucket\.WORLD\) uri\.host else asker\.topHost\(uri\.host\)\s*val on = isOn\(asker, top, own\)/.test(bridge), 'only the isolated world, where WebView names the top frame, is taken at its word');
@@ -899,7 +899,7 @@ check('page state snapshot, profile-scoped SW, and private-mode diagnostic guard
   const moves = [...view.matchAll(/\bpageState = (?!PageState\(\)\n)([^\n]*)/g)].map((m) => m[1]);
   assert(moves.length >= 9 && moves.every((m) => /^(pageState|prevState)\.(shows|starts|exempted|privateChanged|newWebView|forgotten)\(/.test(m)), `the view builds no page state by hand: ${moves.join(' | ')}`);
   assert(!/pageState\.copy\(|private data class PageState/.test(view), 'the view changes no page state by hand');
-  assert(/page = \{\s*val page = pageState\s*BridgePage\(page\.host, page\.scheme, page\.privatePage, ::loadingHosts, noPage = page\.docUrl == null\) \{ host -> blockingOn\(host, page\.exemptSite\) \}\s*\}/.test(view), 'the bridge gets host, scheme, exemption and private state of one page');
+  assert(/page = \{\s*val page = askingPage\(\)\s*BridgePage\(page\.host, page\.scheme, page\.privatePage, ::loadingHosts, noPage = page\.docUrl == null\) \{ host -> blockingOn\(host, page\.exemptSite\) \}\s*\}/.test(view), 'the bridge gets host, scheme, exemption and private state of one page');
   // The start script can run before the view has moved to its page. Without both addresses that page would be judged as the last one.
   assert(/private fun loadingHosts\(\): List<String> =\s*listOfNotNull\(mainRequestUrl, navigationUrl\)/.test(view) && /@Volatile private var navigationUrl/.test(view), 'and the address a load is on its way to, asked for by Maglev or by the page');
   const body = (name) => (new RegExp(`\\n( *)(?:private |override )*fun ${name}\\([\\s\\S]*?\\n\\1\\}\\n`).exec(view) || [''])[0];
@@ -918,6 +918,11 @@ check('page state snapshot, profile-scoped SW, and private-mode diagnostic guard
   assert(/page error: \$\{ConsoleText\.withoutQueries\(msg\)\}/.test(body('onConsoleMessage')) && !/m\.sourceId\(/.test(view), 'an address in a message loses its query');
   assert(/if \(prBuild && !fromPrivate\(\)\) Log\.i\(FILE_TAG, line\)/.test(view) && /if \(!prBuild \|\| fromPrivate\(\)\) return/.test(body('traceFileHook')), 'nor does what is noted about its files');
   assert(/blockingOn\(page, snap\.exemptSite\), frame, privateTab = snap\.privatePage\)/.test(view), 'a request\'s switch, exemption and private state come from one page');
+  // A new tab's page can ask for its scripts and frames before its start reaches the view. Judged without a page, an ad was
+  // blocked on a site that is switched off, and looked like the page's own to the rules for other sites.
+  assert(/val snap = if \(visit != null\) pageState else askingPage\(\)/.test(view), 'a request of a page that is not in the view yet is judged by that page');
+  assert(/return page\.whileLoading\(Uri\.parse\(url\)\.host\?\.lowercase\(\), url\)/.test(body('askingPage')) && /val url = mainRequestUrl \?: return page/.test(body('askingPage')), 'which is the one WebView asked for last');
+  assert(/mainRequestUrl = null/.test(body('adoptWebView')), 'and never one of the WebView before');
   assert(/cosmetic\.dropPrivate\(\)/.test(body('tearDown')), 'what private pages asked for goes with their WebView');
   assert(/if \(privateDocument && !privateMode\) cosmetic\.dropPrivate\(\)[\s\S]*?pageState = pageState\.starts\(/.test(body('onPageStarted')), 'and with the private page itself where the WebView stays');
   assert(/if \(!privateTab\) logBlocked\(/.test(view), 'private tabs never call logBlocked');
@@ -1013,9 +1018,27 @@ check('the hider leaves out a name no list has, so that it cannot push a whole q
   assert.deepStrictEqual(log.asked, [{ classes: ['ad'], ids: ['banner'], exceptions: [] }]);
 });
 
+// Gives `p` a clock: what it sets a timer for runs when runTo gets there.
+function onClock(p) {
+  Object.assign(p, { timers: [], now: 0 });
+  p.setTimeout = (f, ms) => { const t = { at: p.now + ms, f }; p.timers.push(t); return t; };
+  p.clearTimeout = (t) => { p.timers = p.timers.filter((x) => x !== t); };
+  p.runTo = (end) => {
+    for (;;) {
+      const next = p.timers.filter((t) => t.at <= end).sort((a, b) => a.at - b.at)[0];
+      if (!next) break;
+      p.timers = p.timers.filter((t) => t !== next);
+      p.now = next.at;
+      next.f();
+    }
+    p.now = end;
+  };
+  return p;
+}
+
 // The hider of one frame on a clock, with a Maglev that answers `room()` questions and says "again" to the rest.
 function askingHider(names, { room, late = true }) {
-  const p = { asked: [], sheets: [], timers: [], now: 0 };
+  const p = onClock({ asked: [], sheets: [] });
   let notice = null;
   const root = { nodeType: 1, id: '', classList: names, querySelectorAll: () => [] };
   const reply = (f) => (late ? p.timers.push({ at: p.now + 1, f }) : f());
@@ -1027,21 +1050,11 @@ function askingHider(names, { room, late = true }) {
     },
     rulesOf: (list) => list,
     document: { documentElement: root, readyState: 'complete', querySelectorAll: () => [] },
-    setTimeout: (f, ms) => { const t = { at: p.now + ms, f }; p.timers.push(t); return t; },
-    clearTimeout: (t) => { p.timers = p.timers.filter((x) => x !== t); },
+    setTimeout: p.setTimeout,
+    clearTimeout: p.clearTimeout,
     MutationObserver: class { constructor(cb) { notice = cb; } observe() {} disconnect() {} },
   });
   p.shows = (...classes) => notice([{ type: 'attributes', target: { nodeType: 1, id: '', classList: classes } }]);
-  p.runTo = (end) => {
-    for (;;) {
-      const next = p.timers.filter((t) => t.at <= end).sort((a, b) => a.at - b.at)[0];
-      if (!next) break;
-      p.timers = p.timers.filter((t) => t !== next);
-      p.now = next.at;
-      next.f();
-    }
-    p.now = end;
-  };
   return p;
 }
 const WINDOW = Number(/WINDOW_MS = ([\d_]+)L/.exec(read(`${BROWSER}/filters/CosmeticBridge.kt`))[1].replace(/_/g, ''));
@@ -1094,7 +1107,7 @@ function isolatedWorld(answers, { callsThrow = false, address = 'https://shop.te
   vm.runInContext(`(function () { ${body[1]} })()`, vm.createContext({
     h, JSON, frameAddress: () => address, location: { href },
     setTimeout: (f, ms) => { log.waits.push(ms); f(); },
-    addSheet: (css) => log.sheets.push(css), rulesOf: (list) => list.join(','),
+    addSheet: (css) => log.sheets.push(css), rulesOf: (list) => list.join(','), tendBlankFrames: () => {},
     Hider: (host, r) => { log.hiders.push(r); log.order.push('hider'); },
     runIsolatedCalls: (calls) => { log.order.push('calls'); if (callsThrow) throw new Error('storage'); log.calls.push(JSON.parse(JSON.stringify(calls))); },
   }));
@@ -1644,6 +1657,141 @@ check('both scripts, put together, work in a sandboxed frame that may not have s
   assert.deepStrictEqual(page.asked, [['https://shop.test/', false]]);
   assert.deepStrictEqual(page.sheets, ['.site-ad{display:none!important}']);
   assert(page.wrapped(), 'its sockets are checked');
+});
+
+// A page with frames in it as the isolated world of the page around sees them. Each frame is {src, sandbox, srcdoc, doc}.
+// With `ids`, which answers a question about classes, it runs on a clock.
+function pageWithFrames(frames, answer, ids, url = 'https://shop.test/a') {
+  const p = { asked: [], sheets: [], observers: [], loads: [] };
+  if (ids) onClock(p);
+  const root = (inner = [], names = []) => ({ nodeType: 1, localName: 'html', id: '', classList: names, querySelectorAll: (sel) => (sel === 'iframe' ? inner : []) });
+  p.docOf = (name, address, inner, names) => ({
+    URL: address, readyState: 'complete', documentElement: root(inner, names), adoptedStyleSheets: [], addEventListener() {}, removeEventListener() {}, querySelectorAll: () => [], root,
+    defaultView: { CSSStyleSheet: class { replaceSync(css) { p.sheets.push([name, css]); } } },
+  });
+  p.frame = ({ doc = null, sandbox = null, ...attrs }) => ({
+    nodeType: 1, localName: 'iframe', id: '', classList: [], querySelectorAll: () => [], contentDocument: doc, sandbox: { contains: (t) => sandbox.split(' ').includes(t) },
+    hasAttribute: (k) => (k === 'sandbox' ? sandbox !== null : k in attrs), getAttribute: (k) => (k in attrs ? attrs[k] : null),
+  });
+  const win = frameWindow({ href: url, origin: 'https://shop.test' });
+  runWhole(win, assembled('isolated'), () => {
+    win.document = p.docOf('page', url, frames(p));
+    win.document.addEventListener = (t, f) => { if (t === 'load') p.loads.push(f); };
+    win.CSSStyleSheet = win.document.defaultView.CSSStyleSheet;
+    win.MutationObserver = class { constructor(cb) { this.cb = cb; } observe(on) { p.observers.push({ on, cb: this.cb }); } disconnect() {} };
+    if (ids) Object.assign(win, { setTimeout: p.setTimeout, clearTimeout: p.clearTimeout });
+    const h = { postMessage(text) {
+      const m = JSON.parse(text);
+      if (m.t === 'init') p.asked.push(m);
+      else if (ids) { p.setTimeout(() => h.onmessage({ data: JSON.stringify({ t: 'ids', n: m.n, ...ids(m) }) }), 1); return; }
+      h.onmessage({ data: JSON.stringify(m.t === 'init' ? { t: 'init', ...answer(m) } : { t: 'ids', n: m.n, selectors: [] }) });
+    } };
+    win.maglevHider = h;
+  });
+  p.shows = (...classes) => p.observers.filter((o) => o.on === win.document.documentElement).forEach((o) => o.cb([{ type: 'attributes', target: { nodeType: 1, id: '', classList: classes } }]));
+  p.styled = () => p.sheets.map(([name]) => name).sort();
+  return p;
+}
+const siteRules = (m) => ({ generichide: true, ...(m.borrowed ? { css: ['.ad'] } : {}) });
+
+check('the isolated world of the page hides ads in the blank frames no script of Maglev reaches', () => {
+  // WebView sends its scripts to a new frame by a message, and the empty document a frame begins with is there before it.
+  const p = pageWithFrames((q) => [
+    q.frame({ doc: q.docOf('blank', 'about:blank') }),
+    q.frame({ doc: q.docOf('written', 'https://shop.test/a') }),
+    q.frame({ src: 'about:blank?x', doc: q.docOf('query', 'about:blank?x') }),
+    q.frame({ srcdoc: '', sandbox: 'allow-same-origin', doc: q.docOf('still', 'about:srcdoc') }),
+    q.frame({ doc: q.docOf('outer', 'about:blank', [q.frame({ doc: q.docOf('inner', 'about:blank') })]) }),
+  ], siteRules);
+  assert.deepStrictEqual(p.styled(), ['blank', 'inner', 'outer', 'query', 'still', 'written']);
+  assert.deepStrictEqual(p.asked.map((m) => [m.url, m.borrowed]), [['https://shop.test/a', false], ['https://shop.test/a', true]], 'one question for all of them');
+});
+
+check('a written frame is found on a page whose address has a fragment', () => {
+  // document.open() gives the frame the page's address without it.
+  for (const url of ['https://shop.test/a#top', 'https://shop.test/a#/list?x=1']) {
+    const p = pageWithFrames((q) => [
+      q.frame({ doc: q.docOf('written', 'https://shop.test/a') }),
+      q.frame({ doc: q.docOf('moved', 'https://shop.test/a#ad') }),
+      q.frame({ doc: q.docOf('another page', 'https://shop.test/b#top') }),
+    ], siteRules, undefined, url);
+    assert.deepStrictEqual(p.styled(), ['moved', 'written'], url);
+  }
+});
+
+check('a frame that has Maglev\'s scripts, or that the page may not read, is left alone', () => {
+  const p = pageWithFrames((q) => [
+    q.frame({ srcdoc: '', doc: q.docOf('srcdoc', 'about:srcdoc') }),
+    q.frame({ srcdoc: '', sandbox: 'allow-same-origin allow-scripts', doc: q.docOf('boxed', 'about:srcdoc') }),
+    q.frame({ src: '/own.html', doc: q.docOf('own', 'https://shop.test/own.html') }),
+    q.frame({ src: 'https://ads.test/frame', doc: q.docOf('not loaded yet', 'about:blank') }),
+    q.frame({ src: 'https://ads.test/frame' }),
+  ], siteRules);
+  assert.deepStrictEqual([p.styled(), p.asked.length], [[], 1], 'and nothing is asked for them');
+  const off = pageWithFrames((q) => [q.frame({ doc: q.docOf('blank', 'about:blank') })], () => ({}));
+  assert.deepStrictEqual([off.styled(), off.observers.length], [[], 0], 'blocking off');
+});
+
+check('a blank frame that comes later, or is written anew, gets its styles too', () => {
+  const p = pageWithFrames(() => [], siteRules);
+  const doc = p.docOf('late', 'about:blank');
+  const late = p.frame({ doc });
+  p.observers.filter((o) => o.on.URL === 'https://shop.test/a').forEach((o) => o.cb([{ type: 'childList', addedNodes: [late] }]));
+  assert.deepStrictEqual(p.styled(), ['late']);
+  doc.documentElement = doc.root();
+  p.observers.filter((o) => o.on === doc).forEach((o) => o.cb([{ type: 'childList', addedNodes: [doc.documentElement] }]));
+  assert.deepStrictEqual(p.styled(), ['late', 'late'], 'document.open() made another root');
+  late.contentDocument = p.docOf('loaded', 'about:blank?x');
+  p.loads.forEach((f) => f({ target: late }));
+  assert.deepStrictEqual(p.styled(), ['late', 'late', 'loaded']);
+});
+
+check('a frame that is loaded again inside a written frame is still seen', () => {
+  // document.open() takes every listener off the document, those of an isolated world too.
+  const p = pageWithFrames(() => [], siteRules);
+  const doc = p.docOf('outer', 'about:blank'), loads = new Set();
+  doc.addEventListener = (type, f) => { if (type === 'load') loads.add(f); };
+  const changed = (on, added) => p.observers.filter((o) => o.on === on).forEach((o) => o.cb([{ type: 'childList', addedNodes: [added] }]));
+  changed(p.observers.find((o) => o.on.URL === 'https://shop.test/a').on, p.frame({ doc }));
+  assert.strictEqual(loads.size, 1);
+  loads.clear();
+  const inner = p.frame({ src: 'about:blank?x' });
+  doc.documentElement = doc.root([inner]);
+  changed(doc, doc.documentElement);
+  inner.contentDocument = p.docOf('inner', 'about:blank?x');
+  loads.forEach((f) => f({ target: inner }));
+  assert.deepStrictEqual(p.styled(), ['inner', 'outer', 'outer']);
+});
+
+check('hundreds of blank frames share the allowance of the frames, and the page keeps its own', () => {
+  const bridge = read(`${BROWSER}/filters/CosmeticBridge.kt`);
+  const max = Number(/MAX_ID_CALLS = (\d+)/.exec(bridge)[1]);
+  // The bridge's own words for whose question it is. The script is the top frame's, so WebView says that of all it sends.
+  const ofPage = /"ids" -> \{[\s\S]{0,400}?fromWorld = true, top = (.+)\),\n/.exec(bridge)[1];
+  const used = {}, asked = [];
+  const p = pageWithFrames(
+    (q) => Array.from({ length: 300 }, (_, i) => q.frame({ doc: q.docOf(`frame${i}`, 'about:blank', [], [`ad${i}`]) })),
+    () => ({ generichide: false }),
+    (m) => {
+      const kind = vm.runInNewContext(ofPage, { isMainFrame: true, m: { optBoolean: (k) => m[k] === true } }) ? 'page' : 'frames';
+      if (!used[kind] || p.now - used[kind].start > WINDOW) used[kind] = { start: p.now, n: 0 };
+      const again = ++used[kind].n > max;
+      asked.push({ at: p.now, kind, again, classes: m.classes });
+      return again ? { again } : { selectors: m.classes.map((c) => `.${c}`) };
+    },
+  );
+  p.runTo(1000);
+  p.shows('new-ad');
+  p.runTo(2000);
+  assert(p.sheets.some(([name, css]) => name === 'page' && css.startsWith('.new-ad{')), 'a new ad on the page itself goes at once');
+  assert.deepStrictEqual(asked.filter((q) => q.kind === 'page').map((q) => q.classes), [['new-ad']], 'only that one is the page\'s own question');
+  assert.strictEqual(asked.filter((q) => !q.again).length, max + 1, 'the frames get no more than their allowance');
+  p.runTo(4 * WINDOW);
+  assert.strictEqual(new Set(p.styled()).size, 301, 'every frame gets its turn');
+  for (let i = 0; i < 300; i++) {
+    const times = asked.filter((q) => q.classes.includes(`ad${i}`)).map((q) => q.at);
+    assert(times.every((at, k) => !k || at - times[k - 1] > WINDOW), 'and is refused at most once in a window');
+  }
 });
 
 check('both worlds tell the hider when Maglev had no room for its question', () => {
