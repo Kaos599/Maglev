@@ -56,7 +56,7 @@
 
 Needs Android 7.0 or later. Not sure which one? Take the first. You can also see [all releases](https://github.com/Kaos599/Maglev/releases) or let [harshdayal.dev/maglev](https://harshdayal.dev/maglev) pick for your phone.
 
-> Official free GPL-3.0 APK built by GitHub Actions — **no ads, no analytics, no account**. Check the SHA-256 signature below.
+> Official free GPL-3.0 APK built by GitHub Actions — **no ads, no analytics, no account**. To check your file, open **Verify APK signature and SHA-256 checksums** below.
 
 | APK | For | Link |
 | --- | --- | --- |
