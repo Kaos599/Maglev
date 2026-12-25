@@ -6391,9 +6391,24 @@ def guarded(run, what, name):
     run.check(count <= 2, what + ': a screenshot of it is blank', '%d colours' % count)
 
 
-def stains(before, after):
+def on_the_card(data, box, margin):
+    """Where a box of Maglev's page is on its card among the recent apps, or None when no card as wide and as high as a
+    small screen is found. The card is as far as the page's own colour goes in the middle of the picture."""
+    width, height, head = raw_size(data)
+    point = lambda x, y: data[head + (y * width + x) * 4:head + (y * width + x) * 4 + 3]
+    page = point(width // 2, height // 2)
+    across = [x for x in range(width) if point(x, height // 2) == page]
+    down = [y for y in range(height) if point(width // 2, y) == page]
+    wide, high = (across[-1] - across[0] + 1) / width, (down[-1] - down[0] + 1) / height
+    if not 0.4 < wide < 0.95 or abs(wide - high) > 0.01:
+        return None
+    return (across[0] + (box[0] - margin) * wide, down[0] + (box[1] - margin) * high,
+            across[0] + (box[2] + margin) * wide, down[0] + (box[3] + margin) * high)
+
+
+def stains(before, after, but=()):
     """The points in which two pictures differ, and how much of them has one colour in the second one. A blank card is one
-    colour; letters that were not there before are not."""
+    colour; letters that were not there before are not. but: boxes of the picture that are not looked at."""
     width, height = struct.unpack('<II', before[:8])
     if before[:8] != after[:8] or len(before) != len(after):
         raise Failed('two pictures of different size')
@@ -6403,6 +6418,8 @@ def stains(before, after):
         if a == b:
             continue
         for x in range(0, width * 4, 12):
+            if any(left <= x // 4 <= right and top <= y <= low for left, top, right, low in but):
+                continue
             if any(abs(a[x + i] - b[x + i]) > 24 for i in range(3)):
                 tone = tuple(v // 16 for v in b[x:x + 3])
                 tally[tone] = tally.get(tone, 0) + 1
@@ -6507,6 +6524,7 @@ def not_in_recent_apps(run, site):
     for name, text in (('first', 'the first look at the recent apps'), ('dots', 'the recent apps with the page of a password, never shown')):
         open_entry(p, row)
         time.sleep(3)
+        buttons_at, hidden = [p.see(label).box for label in ('Go back', 'Edit')], p.see('Password, hidden').box
         before = recent_apps(run, 'z-recent-' + name, text)
         p.launch()
     for name, home in (('straight to the recent apps', False), ('home first', True)):
@@ -6528,7 +6546,12 @@ def not_in_recent_apps(run, site):
         elif live:
             run.check('Hide password' not in buttons, 'behind the recent apps the page has its dots back, ' + name, buttons[:12])
         if raw_size(after)[2] in (12, 16):
-            count, one = stains(before, after)
+            # On the live card the keys of the PIN leave the ring of the keyboard's focus round the back arrow, and the lower
+            # edge of Edit can be drawn a line or two higher. Only the places of these two buttons are left out, with 6 dp for
+            # the ring, and never one that reaches the height of the password.
+            more = 6 * dp_of(p)
+            clear = [b for b in buttons_at if b[3] + more < hidden[1] or b[1] - more > hidden[3]] if live else []
+            count, one = stains(before, after, [b for b in (on_the_card(before, b, more) for b in clear) if b])
             run.check(count < 60 or one > 0.95, 'the recent apps show no password, ' + name, '%d points differ from the picture with dots, %d percent of them in one colour' % (count, one * 100))
         else:
             seen_from_outside(run, 'z-recent-outside-' + ('home' if home else 'straight'), 'the recent apps as the person sees them, taken outside the phone')
