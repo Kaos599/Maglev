@@ -84,32 +84,38 @@ Which key seals a link is a model of its own, `KeptKey.tla`. A Keystore key that
 
 A site can stop a download to check for a person, to ask for a sign-in, or by sending a web page in place of the file. Maglev passes no check and signs in nowhere. The download waits with its bytes, and its page has **Open page** or **Sign in**: that opens the page it came from in Maglev's browser, you do what the site asks, and the waiting download goes on with the session the site gave you.
 
-- **When it asks**: when a page has loaded in that tab, Maglev reads the browser's session for the link's site. If it differs from the one the download last used, the same link is asked once with it. Rust claims the try, notes the session and counts it in one step under the download list's lock, before the network is asked, so two tabs or two page loads never try one session twice.
-- **When it stops**: after three tries without a new byte, or as soon as the page is closed. After three the download says the site still says no and offers only a new link. New bytes or a new link start the count again.
+- **When it asks**: when a page has loaded in that tab, Maglev reads the browser's session. If the cookies the link's own site gets differ from the ones it last said no to, the same link is asked once. Cookies of other sites on the page are no reason to ask. Rust claims the one try that may be on its way under the download list's lock, before the network is asked, so two page loads never try one session twice.
+- **What counts**: only the site's own no. With no network, a network your rules hold back or a busy server, nothing was learned about the session, so nothing is counted and the next page load may ask again (not before the time a busy server names).
+- **When it stops**: after three noes without a new byte, or as soon as the page is closed. After three the download says the site still says no. New bytes or a new link start the count again. A sign-in can take more pages than that, so opening the page again yourself (**Find it on the page**) allows one more ask, once the site's cookies have changed since its last no.
 - **What it never does**: it never writes after a file that isn't the same one (the size and ETag check is the one a pasted link gets), never drops saved bytes, and never sends a normal session with a download started in a private tab, nor takes a private tab's.
-- **A real web page** still ends as `NOT_A_FILE`: at once for a link you pasted, and for one the browser found as a file when the third try gets a page with nothing saved. Before that, the page may be the sign-in form you are still on.
+- **A web page in place of the file** still ends a link you pasted at once as `NOT_A_FILE` when nothing is saved, and a stream you pasted also later on: there is no page to look at. A link the browser found as a file waits for you, on one connection or several, because the page may be a sign-in. The answer to a session never ends a download, whatever it is: a page, or another file than the bytes saved.
 - **Naming the check** (`cf-mitigated: challenge`, or a known check page's marks) only picks the words and the button. The steps are the same for a plain refusal.
 
 | Rule | Meaning |
 |---|---|
-| `OneTryPerChange` | One session is tried once. |
-| `ThreeAtMost` | Three tries at most since the last saved byte or new link. |
+| `OneTryPerChange` | A session the site said no to is not asked again, except once when you open the page again. |
+| `ThreeAtMost` | Three noes at most since the last saved byte or new link, and one more for each time you opened the page again. |
+| `OnlyNoCounts` | A try the site never answered is not counted. |
 | `SessionsApart` | A normal session never goes with a private download, and a private tab starts no try. |
-| `ClosedPageWaits` | With the page closed nothing is tried. |
-| `RealPageEnds` | A link that is a web page, with nothing saved, ends when the last try got the page. |
+| `ClosedPageWaits` | With the page closed nothing is tried, and every try follows a page load. |
+| `FoundPageWaits` | A page in place of a file the browser found leaves you **Open page**, however many connections there were. |
+| `SessionNeverEnds` | The answer to a session never ends a download. |
+| `StillPossible` | A session the site would take can be asked, at the latest after you opened the page again. |
+| `YourLinkStays` | A late answer never brings back a link you replaced. |
 | `BytesKept` | Saved bytes are never dropped, and another file is never written after them. |
 
-Designs tried: `CheckEveryLoad`, `CheckNoLimit`, `CheckPageEnds`, `CheckPageWaits`, `CheckAnyJar`, `CheckAsksClosed` and `CheckTakesAny` each break the rule their `.cfg` names.
+Designs tried: `CheckEveryLoad`, `CheckWholeJar`, `CheckNoLimit`, `CheckCountsFirst`, `CheckNoReopen`, `CheckLastEnds`, `CheckOtherEnds`, `CheckPartsExpire`, `CheckLateLink`, `CheckPageEnds`, `CheckAnyJar`, `CheckAsksClosed`, `CheckAsksAgain` and `CheckTakesAny` each break the rule their `.cfg` names.
 
 | Action | Code |
 |---|---|
-| `SiteStops`, `PageAnswers` | `driver/session.rs` `wait_for_you` and `page_waits`, from `driver/transfer.rs` and the probe arms (`ProbeFail::Check`, a page for a link the browser found); `driver/stream_run.rs` for a stream's playlist and pieces. `rec.wait_for` picks `SITE_CHECK` or `PAGE_INSTEAD` |
+| `SiteStops`, `PageInstead` | `driver/session.rs` `wait_for_you` and `page_waits`, from `driver/transfer.rs` (one connection, several, and the check of the saved bytes) and the probe arms (`ProbeFail::Check`, a page for a link the browser found); `driver/stream_run.rs` for a stream's playlist and pieces. `rec.wait_for` picks `SITE_CHECK` or `PAGE_INSTEAD` |
 | `YouOpenPage`, `YouClosePage` | `app/download/[id].tsx` opens the browser with `relink=<id>` and `session=1`; `components/browser/useSessionHandOff.ts` ends with the hand-off of `useRelinkHandOff.ts` |
-| `SessionChanges`, `AskBegins` | `useSessionHandOff.ts` after a page load, then `driver/session.rs` `claim_session`: still waiting, a changed session, under three tries, counted and saved |
-| `AskEnds` | `driver/actions.rs` `refresh_url_if` with `options.session`, then `driver/session.rs` `session_refused` for an answer that is not the file |
+| `SessionChanges`, `OtherCookieChanges`, `PageLoads` | the browser; `utils/browser/sessionHandOff.ts` `sessionKey` and `driver/session.rs` `sent_to` leave out cookies the link's site never gets |
+| `AskBegins` | `useSessionHandOff.ts` after a page load, then `driver/session.rs` `claim_session`: still waiting, no try on its way, and a changed session or a page opened again |
+| `AskEnds`, `AskLost` | `driver/actions.rs` `refresh_url_if` with `options.session` (`SaysYes`, only while the link is still the one asked), then `driver/session.rs` `session_refused`: the site's no is counted and saved, anything else changes nothing |
 | `Write` | `driver/session.rs` `tries`: more saved than at the last try starts the count again |
 
-Left out: a cookie that changes by itself on every page can use up the three tries before you are done. The download then says so, and **Find it on the page** still works. A session kept only in page storage never reaches the download.
+Left out: a cookie of the link's own site that changes on every page can still use up the three tries, and the one more, before you are done. Opening the page again helps once you are. After a restart Maglev has forgotten that the page was opened before, unless a no was counted. A session kept only in page storage never reaches the download.
 
 ### The part file and its final name (`PartIdentity.tla`, `OlderPart.tla`, `PublishName.tla`)
 
