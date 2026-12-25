@@ -964,6 +964,10 @@ export const tabsCopy = {
     moveUp: (name: string) => `Move ${name} up`,
     moveDown: (name: string) => `Move ${name} down`,
   },
+  showNames: {
+    title: 'Show tab names',
+    subtitle: 'When off, the bar shows icons only and is lower.',
+  },
   alwaysShown: 'Always shown',
   assistantNote: 'Turn the Assistant on in Settings to add its tab here.',
   names: {
