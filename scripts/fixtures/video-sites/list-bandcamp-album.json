@@ -1,0 +1,31 @@
+{
+  "_type": "playlist",
+  "uploader_id": "exampleartist",
+  "id": "example-album",
+  "title": "Example Album",
+  "description": null,
+  "entries": [
+    {
+      "ie_key": "Bandcamp",
+      "id": "1353101989",
+      "title": "Opening",
+      "_type": "url",
+      "url": "https://exampleartist.bandcamp.com/track/opening"
+    },
+    {
+      "ie_key": "Bandcamp",
+      "id": "38097443",
+      "title": "Second Song",
+      "_type": "url",
+      "url": "https://exampleartist.bandcamp.com/track/second-song"
+    }
+  ],
+  "webpage_url": "https://exampleartist.bandcamp.com/album/example-album",
+  "original_url": "https://exampleartist.bandcamp.com/album/example-album",
+  "webpage_url_basename": "example-album",
+  "webpage_url_domain": "exampleartist.bandcamp.com",
+  "extractor": "Bandcamp:album",
+  "extractor_key": "BandcampAlbum",
+  "release_year": null,
+  "playlist_count": 2
+}
