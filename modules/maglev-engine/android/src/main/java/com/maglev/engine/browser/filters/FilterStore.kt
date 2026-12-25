@@ -1520,15 +1520,20 @@ object FilterStore {
 
     private fun readHold(p: SharedPreferences, id: String): ListChange.Hold? {
         val shrunk = p.getLong("shrinkSince.$id", 0L)
-        if (shrunk != 0L) return ListChange.Hold(ListChange.Verdict.SHRUNK, shrunk)
-        val cap = p.getLong("capSince.$id", 0L)
-        return if (cap != 0L) ListChange.Hold(ListChange.Verdict.OVER_CAP, cap) else null
+        val since = if (shrunk != 0L) shrunk else p.getLong("capSince.$id", 0L)
+        if (since == 0L) return null
+        // Saved by a version that didn't note the last answer: its start is the only one known.
+        val seen = p.getLong("holdSeen.$id", since)
+        return ListChange.Hold(if (shrunk != 0L) ListChange.Verdict.SHRUNK else ListChange.Verdict.OVER_CAP, since, seen)
     }
 
     /** Saves the one change being held for [id], or that there is none. */
     private fun saveHold(p: SharedPreferences, id: String, hold: ListChange.Hold?) {
-        val ed = p.edit().remove("shrinkSince.$id").remove("capSince.$id")
-        if (hold != null) ed.putLong(if (hold.verdict == ListChange.Verdict.SHRUNK) "shrinkSince.$id" else "capSince.$id", hold.since)
+        val ed = p.edit().remove("shrinkSince.$id").remove("capSince.$id").remove("holdSeen.$id")
+        if (hold != null) {
+            ed.putLong(if (hold.verdict == ListChange.Verdict.SHRUNK) "shrinkSince.$id" else "capSince.$id", hold.since)
+            ed.putLong("holdSeen.$id", hold.seen)
+        }
         ed.apply()
     }
 

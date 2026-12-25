@@ -45,12 +45,25 @@ internal object ListChange {
     /** Whether a fallback copy can't be older than the copy in use, by the time that one went live ([updatedAt]). */
     fun fallbackFits(now: Long, updatedAt: Long?): Boolean = updatedAt == null || updatedAt > now || now - updatedAt >= FALLBACK_AGE_MS
 
-    /** A change being held: what is wrong with it, and since when the host has served one like it. */
-    class Hold(val verdict: Verdict, val since: Long)
+    /**
+     * The longest time between two answers that still counts as served without a break. The lists are asked for once a
+     * day, so one missed day is no break.
+     */
+    const val MAX_GAP_MS = 2 * 24 * 60 * 60 * 1000L
 
-    /** The hold after the host served a change of this [verdict] again. Another kind of change starts its own wait. */
+    /** A change being held: what is wrong with it, since when the host has served one like it, and when it last did. */
+    class Hold(val verdict: Verdict, val since: Long, val seen: Long)
+
+    /**
+     * The hold after the host served a change of this [verdict] again. Another kind of change starts its own wait, and so
+     * does a gap over [MAX_GAP_MS], or a start in the future (the phone's clock was ahead), which would never be over.
+     */
     fun hold(before: Hold?, verdict: Verdict, now: Long): Hold =
-        if (before != null && before.verdict == verdict) before else Hold(verdict, now)
+        if (before != null && before.verdict == verdict && before.since <= now && now - before.seen in 0..MAX_GAP_MS) {
+            Hold(verdict, before.since, now)
+        } else {
+            Hold(verdict, now, now)
+        }
 
     fun waitedOut(hold: Hold, now: Long): Boolean = now - hold.since >= GRACE_MS
 
