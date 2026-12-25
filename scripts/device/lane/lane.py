@@ -327,6 +327,16 @@ class Node:
         return False
 
 
+# "Files, 3 found" up to Maglev 1.7, "Found, 3 files, 1 downloading" after it.
+FILES_BUTTON = re.compile(r'^(?:Files, (\d+) found|Found, (?:no|(\d+)) files?\b)')
+
+
+def files_in(label):
+    """The number of files the button's label says, or None for another label."""
+    m = FILES_BUTTON.search(label)
+    return m and int(m[1] or m[2] or 0)
+
+
 class Phone:
     def __init__(self, out, adb='adb'):
         self.out, self.adb_path = out, adb
@@ -778,9 +788,10 @@ class Phone:
         self.wait(loaded, 60, 'page with %d files' % files)
 
     def files_button(self):
-        """The label of the button that opens the Files list. A page with a playing video can keep uiautomator from
-        reading the screen; then the label comes from the app's own list of buttons."""
-        label = re.compile(r'^Files, \d+ found')
+        """The label of the button that opens the list of files, which was called Files and is Found since 1.8. A page with
+        a playing video can keep uiautomator from reading the screen; then the label comes from the app's own list of
+        buttons."""
+        label = FILES_BUTTON
 
         def look():
             node = self.find(label)
@@ -954,7 +965,13 @@ def first_run(run):
     p.see('Download on mobile data?')
     p.tap('Continue')
     p.see('Want occasional reminders?')
-    p.tap('Keep off')
+    # A button until 1.8, then a switch that starts off, above Continue.
+    how = p.see(re.compile('^(Keep off|Occasional reminders)$'))
+    if how.matches('Keep off'):
+        p.tap('Keep off')
+    else:
+        run.check(not p.wait(lambda: switch_now(p, 'Occasional reminders'), 20, 'switch for reminders').checked, 'the reminders switch starts off')
+        p.tap('Continue')
     p.see('Transfers', 40)
     p.shot('transfers after setup')
     run.check(p.pid() == pid, 'one process from the first screen to Transfers', '%s, then %s' % (pid, p.pid()))
@@ -1055,9 +1072,9 @@ def start_over_with_new_link(run, turn, seconds):
     p.tap(re.compile(r'^Link, .*Change the link\.$'))
     p.type_into('Paste a new link to the same file', s.url(new))
     p.sh('input keyevent KEYCODE_ENTER')
-    p.see('Start over with this link', 40)
+    over = p.see(re.compile('^Start over( with this link)?$'), 40)  # the short one since 1.8
     started = time.time()
-    p.tap('Start over with this link')
+    p.tap(over.text or over.desc)
     pause_after_start_over(run, new, download_id, started, seconds)
     d = p.wait_row(lambda d: d['state'] == 'finished', 90, 'finished ' + new.name, id=download_id)
     run.check_file(new, d['name'])
@@ -2404,12 +2421,12 @@ def open_by_name(run, page, count):
 
     def all_found():
         label[0] = p.files_button()
-        return re.match(r'Files, %d found' % count, label[0])
+        return files_in(label[0]) == count
     try:
         p.wait(all_found, 60, 'Files button that says %d' % count)
     except Failed as e:
         raise Failed('%s; it says %r' % (e, label[0]))
-    run.check(True, 'the Files button says %d found' % count, label[0])
+    run.check(True, 'the button says %d found' % count, label[0])
     p.tap(label[0])
 
 
