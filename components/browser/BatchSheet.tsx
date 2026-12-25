@@ -1,45 +1,93 @@
-import React, { useEffect, useMemo, useRef } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
-import type { FoundItem } from 'maglev-engine';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { AccessibilityInfo, StyleSheet, Text, View } from 'react-native';
+import { sanitizeFileName, type FoundItem } from 'maglev-engine';
 import { useTheme } from '../../context/ThemeContext';
-import { useEngineState } from '../../context/EngineContext';
+import { useEngineActions, useEngineState } from '../../context/EngineContext';
 import { useSettings } from '../../context/SettingsContext';
-import { ThemeColors, spacing, type } from '../../constants/theme';
+import { ThemeColors, spacing, touch, type } from '../../constants/theme';
 import { formatBytes } from '../../constants/format';
 import { banners, foundTray, mobileDataLine, queueCopy, sortByTypeCopy } from '../../constants/copy';
 import { useDownloadAdmission } from '../../utils/useDownloadAdmission';
+import { useBrowserPrefs } from '../../utils/prefs/browser';
 import { NoSpaceBanner } from '../add/NoSpaceBanner';
 import { friendlySavePath, rootFolderLeaf } from '../../utils/sortDestination';
-import { Banner, Button, ButtonPair } from '../ui';
+import { PixelIcon } from '../PixelIcon';
+import { Banner, Button, ButtonPair, PressableScale, TextField } from '../ui';
 import { FloatingSheet, NoteRow, afterSheetCloses } from './FloatingSheet';
-import { batchTotals } from './foundBatch';
-import { isInstaller } from './foundFilter';
+import { CHECK_LIMIT_MS, askServer, batchGate, batchTotals, namesToSend, savedBatchName, typeUnknown, type ServerFile } from './foundBatch';
+import { downloadHeaders } from './FoundDownload';
+import { isInstaller, warnsInstaller } from './foundFilter';
 import { knownSizeOf } from './useFoundSize';
 
 /**
  * The confirm step for several files. One free-space check covers the summed known sizes. Sizes that are not
- * known are counted and named, never guessed. Each file then goes through the single-download path.
+ * known are counted and named, never guessed. Each file can be renamed inline, then goes through the single-download path.
  */
-export function BatchSheet({ items, onClose, onStart }: { items: FoundItem[] | null; onClose: () => void; onStart: (items: FoundItem[], queued: boolean) => void }) {
+export function BatchSheet({
+  items,
+  page,
+  onClose,
+  onStart,
+}: {
+  items: FoundItem[] | null;
+  page?: { url?: string; title?: string; userAgent?: string } | null;
+  onClose: () => void;
+  onStart: (items: FoundItem[], queued: boolean, names: Record<string, string>) => void;
+}) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const { onMeteredNetwork, defaultStoragePath, storageStatus } = useEngineState();
   const { settings } = useSettings();
+  const [browserPrefs] = useBrowserPrefs();
   const rootLeaf = rootFolderLeaf(friendlySavePath(settings.downloadFolder?.displayName ?? storageStatus?.path ?? defaultStoragePath));
   const last = useRef<FoundItem[]>([]);
   if (items) last.current = items;
   const list = items ?? last.current;
   // Set synchronously on Start or Add to queue so a second tap in the same frame cannot start the batch twice; a reopened sheet starts fresh.
   const startedRef = useRef(false);
+  const [customNames, setCustomNames] = useState<Record<string, string>>({});
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [server, setServer] = useState<Record<string, ServerFile | null>>({});
+  const open = useRef(false);
+  const [waitedMs, setWaitedMs] = useState(0);
+  const { probeUrl } = useEngineActions();
   useEffect(() => {
-    if (items) startedRef.current = false;
-  }, [items]);
+    setEditingId(null);
+    if (!items) return;
+    startedRef.current = false;
+    setCustomNames({});
+    setServer({});
+    setWaitedMs(0);
+    const limit = setTimeout(() => setWaitedMs(CHECK_LIMIT_MS), CHECK_LIMIT_MS);
+    // The queue names each file from what the server says, so the rows ask the same question, a few at a time.
+    let live = true;
+    open.current = true;
+    void askServer(
+      // The files Start waits for are asked about first.
+      [...items].sort((a, b) => Number(typeUnknown(b, b.name)) - Number(typeUnknown(a, a.name))),
+      (item) => downloadHeaders({ url: item.url, pageUrl: item.pageUrl || page?.url || '', referer: item.referer, noReferer: item.noReferer, userAgent: item.userAgent || page?.userAgent || '' }),
+      probeUrl,
+      () => live && open.current,
+      (id, file) => setServer((prev) => ({ ...prev, [id]: file })),
+    );
+    return () => {
+      live = false;
+      clearTimeout(limit);
+    };
+    // The page is read once, when the sheet opens: it must not ask again each time the page reports something new.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [items, probeUrl]);
+  const shown = (item: FoundItem, names: Record<string, string> = customNames) =>
+    savedBatchName(item, server[item.id], names, page, browserPrefs.nameFilesAfterPage, sanitizeFileName);
   // `queued` adds every file paused: they wait on Transfers under Not started.
   const start = (queued: boolean) => {
     if (startedRef.current) return;
     startedRef.current = true;
+    open.current = false;
+    // Each row is sent as it reads on screen.
+    const finalNames = namesToSend(list, customNames, (item) => shown(item));
     try {
-      onStart(list, queued);
+      onStart(list, queued, finalNames);
       onClose();
     } catch (e) {
       // A throw from the caller must not leave the buttons dead.
@@ -50,26 +98,95 @@ export function BatchSheet({ items, onClose, onStart }: { items: FoundItem[] | n
   const totals = useMemo(() => batchTotals(list, knownSizeOf), [list]);
   const space = useDownloadAdmission(totals.knownBytes, items != null);
   const { doesntFit } = space;
-  const installers = list.some((i) => isInstaller(i));
+  // Only the server may know that a file of unknown type is an installer, so Start waits a short while for those.
+  // A typed name doesn't say what the file is, so the row's own name is judged.
+  const gate = batchGate(list, (i) => shown(i, {}), server, waitedMs);
+  const wasHeld = useRef(false);
+  useEffect(() => {
+    if (items && wasHeld.current && !gate.held && !doesntFit) AccessibilityInfo.announceForAccessibility(foundTray.startReady);
+    wasHeld.current = !!items && gate.held;
+  }, [items, gate.held, doesntFit]);
+  const installers = list.some((i) => warnsInstaller(isInstaller(i) || isInstaller({ ext: null, name: '', mime: server[i.id]?.contentType }), [server[i.id]?.name, shown(i)]));
   const mobileNote = mobileDataLine(onMeteredNetwork, settings.network.wifiOnly, totals.unknownCount > 0 ? null : totals.knownBytes);
 
+  const actions = (
+    <View style={styles.actions}>
+      {/* Its own row: three buttons side by side would not fit at large text sizes. It downloads nothing, so a full phone still allows it. */}
+      <Button label={queueCopy.addToQueue} variant="secondary" fullWidth disabled={list.length === 0 || gate.held} onPress={() => start(true)} />
+      <ButtonPair>
+        <Button label="Start" fullWidth disabled={doesntFit || list.length === 0 || gate.held} onPress={() => start(false)} />
+        <Button label="Cancel" variant="ghost" fullWidth onPress={onClose} />
+      </ButtonPair>
+    </View>
+  );
+
   return (
-    <FloatingSheet visible={items != null} onClose={onClose} title={foundTray.batchTitle(list.length)}>
+    <FloatingSheet visible={items != null} onClose={onClose} title={foundTray.batchTitle(list.length)} footer={actions}>
       <View style={styles.body}>
         <Text style={styles.meta}>{totals.knownCount > 0 ? foundTray.batchKnown(formatBytes(totals.knownBytes)) : 'Size unknown'}</Text>
+        {installers ? <Banner tone="warning" title={banners.browser.installer.title} body={banners.browser.installer.body} /> : null}
+        {list.length > 0 ? (
+          <View style={styles.list}>
+            {list.map((item, idx) => {
+              const rawCustom = customNames[item.id];
+              const shownName = shown(item);
+              const size = knownSizeOf(item);
+              const editing = editingId === item.id;
+              return (
+                <View key={item.id} style={[styles.row, idx > 0 && styles.rowBorder]}>
+                  {editing ? (
+                    <>
+                      <View style={styles.editField}>
+                        <TextField
+                          onSurface
+                          value={rawCustom ?? shown(item, {})}
+                          onChangeText={(text) => setCustomNames((prev) => ({ ...prev, [item.id]: text }))}
+                          mono
+                          size="md"
+                          autoFocus
+                          returnKeyType="done"
+                          onSubmitEditing={() => setEditingId(null)}
+                          accessibilityLabel={foundTray.nameField(item.name)}
+                        />
+                      </View>
+                      <PressableScale
+                        style={styles.iconBtn}
+                        feedback="sink"
+                        accessibilityRole="button"
+                        accessibilityLabel={foundTray.doneRenaming}
+                        onPress={() => setEditingId(null)}
+                      >
+                        <PixelIcon name="check" size={20} color={colors.accentText} />
+                      </PressableScale>
+                    </>
+                  ) : (
+                    <>
+                      <View style={styles.rowText}>
+                        <Text style={styles.fileName} numberOfLines={2}>{shownName}</Text>
+                        {size != null ? <Text style={styles.fileSize}>{formatBytes(size)}</Text> : null}
+                      </View>
+                      <PressableScale
+                        style={styles.iconBtn}
+                        feedback="sink"
+                        accessibilityRole="button"
+                        accessibilityLabel={foundTray.renameFile(shownName)}
+                        onPress={() => setEditingId(item.id)}
+                      >
+                        <PixelIcon name="pencil" size={20} color={colors.textMuted} />
+                      </PressableScale>
+                    </>
+                  )}
+                </View>
+              );
+            })}
+          </View>
+        ) : null}
         {settings.storage.sortByType.enabled ? <NoteRow text={sortByTypeCopy.preview.batchSaveTo(rootLeaf)} /> : null}
         {totals.unknownCount > 0 && totals.knownCount > 0 ? <NoteRow text={foundTray.unknownSizes(totals.unknownCount)} /> : null}
         {mobileNote ? <NoteRow text={mobileNote} /> : null}
-        {installers ? <Banner tone="warning" title={banners.browser.installer.title} body={banners.browser.installer.body} /> : null}
+        {gate.held ? <NoteRow text={foundTray.checking} /> : null}
+        {gate.unchecked > 0 ? <NoteRow text={foundTray.unchecked(gate.unchecked)} /> : null}
         <NoSpaceBanner admission={space} leave={(go) => { onClose(); afterSheetCloses(go); }} />
-        <View style={styles.actions}>
-          {/* Its own row: three buttons side by side would not fit at large text sizes. It downloads nothing, so a full phone still allows it. */}
-          <Button label={queueCopy.addToQueue} variant="secondary" fullWidth disabled={list.length === 0} onPress={() => start(true)} />
-          <ButtonPair>
-            <Button label="Start" fullWidth disabled={doesntFit || list.length === 0} onPress={() => start(false)} />
-            <Button label="Cancel" variant="ghost" fullWidth onPress={onClose} />
-          </ButtonPair>
-        </View>
       </View>
     </FloatingSheet>
   );
@@ -79,5 +196,13 @@ const makeStyles = (c: ThemeColors) =>
   StyleSheet.create({
     body: { gap: spacing.sm },
     meta: { ...type.mono, fontSize: type.size.sm, color: c.textMuted },
-    actions: { marginTop: spacing.md, gap: spacing.sm },
+    list: { marginTop: spacing.xs },
+    row: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, paddingVertical: spacing.xs, minHeight: touch.min },
+    rowBorder: { borderTopWidth: 1, borderTopColor: c.border },
+    rowText: { flex: 1, minWidth: 0, gap: 2 },
+    fileName: { ...type.mono, fontSize: type.size.sm, color: c.text },
+    fileSize: { ...type.mono, fontSize: type.size.xs, color: c.textMuted },
+    editField: { flex: 1, minWidth: 0 },
+    iconBtn: { width: touch.min, height: touch.min, alignItems: 'center', justifyContent: 'center' },
+    actions: { gap: spacing.sm },
   });

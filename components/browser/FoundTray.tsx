@@ -41,6 +41,7 @@ function Row({
   onRemove,
   onTest,
   inTransfers = false,
+  device,
   selecting = false,
   checked = false,
   small = false,
@@ -53,6 +54,8 @@ function Row({
   item: FoundItem;
   /** The file is already a download in Transfers: the row says so and a tap opens it. */
   inTransfers?: boolean;
+  /** The device on the network this file is on, when a batch could not add it for that reason. */
+  device?: string;
   userAgent: string;
   onPress: () => void;
   onLongPress: () => void;
@@ -97,7 +100,7 @@ function Row({
         onLongPress={onLongPress}
         disabled={unavailable}
         accessibilityRole="button"
-        accessibilityLabel={`${shownName}, ${meta}${small ? `, ${foundTray.smallTag}` : ''}${inTransfers ? `, ${foundTray.inTransfers}` : ''}`}
+        accessibilityLabel={`${shownName}, ${meta}${small ? `, ${foundTray.smallTag}` : ''}${inTransfers ? `, ${foundTray.inTransfers}` : ''}${device ? `, ${foundTray.needsOk(device)}` : ''}`}
         accessibilityHint={selecting ? undefined : 'Long-press to select several files'}
         accessibilityState={selecting ? (unavailable ? { disabled: true } : { checked }) : undefined}
         style={[styles.row, unavailable && styles.rowUnavailable]}
@@ -120,6 +123,7 @@ function Row({
             {meta}
           </Text>
           {inTransfers ? <Text style={styles.tag}>{foundTray.inTransfers}</Text> : null}
+          {device ? <Text style={styles.tag}>{foundTray.needsOk(device)}</Text> : null}
           {small ? <Text style={styles.tag}>{foundTray.smallTag}</Text> : null}
           {installer ? (
             <Text style={styles.warning}>
@@ -161,6 +165,8 @@ function Row({
 export interface FoundTrayProps {
   visible: boolean;
   items: readonly FoundItem[];
+  /** Links a batch could not add because their device is not allowed yet, with the device's name. */
+  refused?: Readonly<Record<string, string>>;
   onClose: () => void;
   /** A file row was tapped. */
   onPick: (item: FoundItem) => void;
@@ -186,6 +192,7 @@ export interface FoundTrayProps {
 interface FoundListProps {
   items: readonly FoundItem[];
   shown: readonly FoundItem[];
+  refused?: Readonly<Record<string, string>>;
   picked: ReadonlySet<string> | null;
   setPicked: React.Dispatch<React.SetStateAction<ReadonlySet<string> | null>>;
   selecting: boolean;
@@ -204,6 +211,7 @@ interface FoundListProps {
 function FoundList({
   items,
   shown,
+  refused,
   picked,
   setPicked,
   selecting,
@@ -218,7 +226,7 @@ function FoundList({
 }: FoundListProps) {
   const { downloads } = useEngineTelemetry();
   const transfers = useMemo(() => matchTransfers(items, downloads), [items, downloads]);
-  const extraData = useMemo(() => ({ picked, transfers, smallIds }), [picked, transfers, smallIds]);
+  const extraData = useMemo(() => ({ picked, transfers, smallIds, refused }), [picked, transfers, smallIds, refused]);
   return (
     <FlatList
       data={shown}
@@ -234,6 +242,7 @@ function FoundList({
           item={item}
           userAgent={userAgent}
           inTransfers={transfers.has(item.id)}
+          device={transfers.has(item.id) ? undefined : refused?.[item.url]}
           selecting={selecting}
           checked={picked?.has(item.id) ?? false}
           small={smallIds.has(item.id)}
@@ -259,7 +268,7 @@ function FoundList({
 }
 
 /** The files the page loaded or links to, filtered by kind. Tap a row to download it. */
-export function FoundTray({ visible, items, onClose, onPick, onPickStream, onRemove, onClear, onScanAgain, onDownloadSelected, undo = null, onUndo, onOpenTransfer, userAgent = '' }: FoundTrayProps) {
+export function FoundTray({ visible, items, refused, onClose, onPick, onPickStream, onRemove, onClear, onScanAgain, onDownloadSelected, undo = null, onUndo, onOpenTransfer, userAgent = '' }: FoundTrayProps) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const { showNotice } = useEngineActions();
@@ -435,6 +444,7 @@ export function FoundTray({ visible, items, onClose, onPick, onPickStream, onRem
               <FoundList
                 items={items}
                 shown={shown}
+                refused={refused}
                 picked={picked}
                 setPicked={setPicked}
                 selecting={selecting}

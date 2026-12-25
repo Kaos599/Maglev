@@ -59,13 +59,14 @@ import { useSiteIcons } from '../utils/browser/siteIcons';
 import { randomUUID } from 'expo-crypto';
 import { earlyCandidate, scheduleEarlyRead, videoPick } from '../utils/browser/earlyRead';
 import { StreamSheet } from '../components/browser/StreamSheet';
-import { foundMediaType, isSameUrl, playlistKind, preferredFoundFileName } from '../components/browser/defaultName';
+import { isSameUrl, playlistKind } from '../components/browser/defaultName';
 import { isTorrentDownload } from '../components/browser/torrentLink';
 import { fetchTorrentToCache, removeCachedTorrent } from '../components/browser/torrentFile';
 import { FoundDownloadSheet, downloadHeaders, type DownloadTarget } from '../components/browser/FoundDownload';
 import { RelinkDownloadsWatcher, useRelinkHandOff } from '../components/browser/useRelinkHandOff';
 import { BatchSheet } from '../components/browser/BatchSheet';
-import { runBatch } from '../components/browser/foundBatch';
+import { ALLOW_DEVICE_LABEL, allowDeviceText } from '../utils/downloadCopy';
+import { noteRefused, queueNaming, runAllowingDevice } from '../components/browser/foundBatch';
 import { startFound } from '../components/browser/startFound';
 import { noteBlockedTotal } from '../utils/stats/blocker';
 import { browserTag, statsOption } from '../utils/stats/tag';
@@ -1005,6 +1006,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
           d.found = pruneToPage(d.found, e.url, previousId, e.documentId);
           // Only a real move forgets what was cleared. A #fragment change (a player that rewrites it) is the same page.
           if (movedDocument) d.dismissed = new Set();
+          if (movedDocument) d.refusedDevices = undefined;
         }
         // A title that arrives after a file was found names that file's page, never another one.
         if (e.loading === false && e.title) d.found = fillPageTitle(d.found, e.url, e.title);
@@ -1309,39 +1311,45 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
 
   // Each file goes through the single-download path. One failure never stops the rest; Retry runs the failed ones.
   const runBatchFor = useCallback(
-    async (items: FoundItem[], queued: boolean) => {
-      // A file of "Download all" is named after its page like a single one. Files of one page share the title, and the
-      // engine numbers a name that is already taken, so they stay apart.
-      const batchName = (item: FoundItem, probe: { name: string; contentType?: string | null }) => {
-        if (!getBrowserPrefs().nameFilesAfterPage || item.stream) return undefined;
-        const pageUrl = item.pageUrl || page?.url || '';
-        const name = preferredFoundFileName({
-          pageTitle: item.pageTitle || (item.pageUrl && isSameUrl(item.pageUrl, page?.url) ? page?.title ?? '' : ''),
-          itemName: item.name, probeName: probe.name, pageUrl,
-          mime: foundMediaType(probe.contentType, item.mime), video: item.kind === 'video', titleFirst: true,
-        });
-        return name && name !== (probe.name || item.name) ? sanitizeFileName(name) : undefined;
-      };
+    async (items: FoundItem[], queued: boolean, names: Record<string, string>, allowed: readonly string[] = []) => {
+      // `names` is what the sheet showed. A file it had no full name for is named after its page like a single one.
+      // Files of one page share the title, and the engine numbers a name that is already taken, so they stay apart.
+      const batchPage = { url: page?.url, title: page?.title };
       const deps = { headersFor: downloadHeaders, probeUrl, startDownload };
       const userAgent = page?.userAgent ?? '';
-      const result = await runBatch(items, (item) =>
-        startFound(
+      const result = await runAllowingDevice(items, allowed, (item, allowLan) => {
+        const naming = queueNaming(item, names, batchPage, getBrowserPrefs().nameFilesAfterPage, sanitizeFileName);
+        return startFound(
           deps,
           { url: item.url, pageUrl: item.pageUrl || page?.url || '', userAgent: item.userAgent || userAgent, referer: item.referer, noReferer: item.noReferer },
-          { ...statsOption(browserTag(getBrowserPrefs().privateBrowsing)), ...(queued ? { paused: true, queued: true } : {}) },
-          (probe) => batchName(item, probe),
-        ),
-      );
+          { ...statsOption(browserTag(getBrowserPrefs().privateBrowsing)), ...(queued ? { paused: true, queued: true } : {}), ...(allowLan ? { allowLan: true } : {}) },
+          naming.suggest,
+          naming.ifSlow,
+        );
+      });
       haptic(result.failed.length === 0 ? 'commit' : 'fail');
+      const done = notices.browser.batchDone(result.added, result.duplicate, result.failed.length, queued);
+      // The notice goes away by itself: the Files list keeps saying why these files were not added.
+      if (tabData.has(activeId)) patch(activeId, (d) => void (d.refusedDevices = noteRefused(d.refusedDevices, items, result.refused)));
+      // Devices on the network are asked about one at a time, as for a single file. A tap allows that one for the rest
+      // of this batch and tries every failed file again.
+      const ask = result.deviceToAllow;
+      const question = ask ? [done, allowDeviceText(ask.name)].join(' ') : done;
       showNotice(
-        {
-          message: notices.browser.batchDone(result.added, result.duplicate, result.failed.length, queued),
-          ...(result.failed.length > 0 ? { actionLabel: 'Retry', onAction: () => void runBatchFor(result.failed, queued) } : {}),
-        },
-        result.failed.length > 0 ? 8000 : 5000,
+        ask
+          ? {
+              message: question,
+              actionLabel: ALLOW_DEVICE_LABEL,
+              onAction: () => void runBatchFor(result.failed, queued, names, [...allowed, ask.address]),
+            }
+          : {
+              message: done,
+              ...(result.failed.length > 0 ? { actionLabel: 'Retry', onAction: () => void runBatchFor(result.failed, queued, names, allowed) } : {}),
+            },
+        ask ? 12000 : result.failed.length > 0 ? 8000 : 5000,
       );
     },
-    [page?.url, page?.title, page?.userAgent, probeUrl, startDownload, showNotice],
+    [activeId, patch, page?.url, page?.title, page?.userAgent, probeUrl, startDownload, showNotice],
   );
 
   // Only a deliberate tray selection can enable probe diagnostics. A delayed handoff has no tab consent.
@@ -1938,8 +1946,8 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
       {isOwner && activeSignInSite ? <SignInBar privateOn={prefs.privateBrowsing} busy={signInBusy} onDone={() => void finishSignIn(activeSignInSite)} /> : null}
       </View>
 
-      <FoundTray key={page?.documentId ?? activeId} visible={trayOpen} items={found} userAgent={page?.userAgent ?? ''} onRemove={removeOne} onClear={clearAll} onOpenTransfer={openTransfer} onScanAgain={scanAgain} onDownloadSelected={(items) => { setTrayOpen(false); setBatchItems(items); }} undo={undo} onUndo={undoDismiss} onClose={() => setTrayOpen(false)} onPick={pickFile} onPickStream={(item) => { setTrayOpen(false); pickTrayStream(item); }} />
-      <BatchSheet items={batchItems} onClose={() => setBatchItems(null)} onStart={(items, queued) => void runBatchFor(items, queued)} />
+      <FoundTray key={page?.documentId ?? activeId} visible={trayOpen} items={found} refused={data.refusedDevices} userAgent={page?.userAgent ?? ''} onRemove={removeOne} onClear={clearAll} onOpenTransfer={openTransfer} onScanAgain={scanAgain} onDownloadSelected={(items) => { setTrayOpen(false); setBatchItems(items); }} undo={undo} onUndo={undoDismiss} onClose={() => setTrayOpen(false)} onPick={pickFile} onPickStream={(item) => { setTrayOpen(false); pickTrayStream(item); }} />
+      <BatchSheet items={batchItems} page={page ? { url: page.url, title: page.title, userAgent: page.userAgent } : null} onClose={() => setBatchItems(null)} onStart={(items, queued, names) => void runBatchFor(items, queued, names)} />
       <FoundDownloadSheet target={target} onClose={() => setTarget(null)} onStream={(t, kind, allowLan) => { setTarget(null); openStreamFor(t.url, kind, { pageUrl: t.pageUrl, pageTitle: t.pageTitle ?? '', referer: t.referer, noReferer: t.noReferer, userAgent: t.userAgent, allowLan }); }} onView={openTransfer} relink={relink.target} onRelinkDone={relink.end} />
 
       <StreamSheet
