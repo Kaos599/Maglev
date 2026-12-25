@@ -351,8 +351,11 @@ async fn a_check_for_a_person_gets_no_password() {
     let id = d.add(&format!("http://127.0.0.1:{port}/a.bin"), r#"{"segments":1}"#).unwrap().id;
     wait_for(&d, &id, State::NeedsLink).await;
     assert_eq!(d.snapshots()[0]["error"]["code"], "SITE_CHECK");
-    assert_eq!(d.sign_in_asking(&id).await.unwrap_err().code, ErrorCode::InvalidState);
-    assert_eq!(answer(&d, &id, port, PASSWORD).await.unwrap_err().code, ErrorCode::InvalidState);
+    // Add a link: the first probe met the check before the tap could ask. The tap says so, and the site hears nothing more.
+    let before = seen.lock().len();
+    assert_eq!(d.sign_in_asking(&id).await.unwrap_err().code, ErrorCode::SiteCheck);
+    assert_eq!(answer(&d, &id, port, PASSWORD).await.unwrap_err().code, ErrorCode::SiteCheck);
+    assert_eq!(seen.lock().len(), before, "nothing was sent");
     assert_eq!(seen.lock().iter().flatten().count(), 0);
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -404,7 +407,9 @@ async fn a_check_in_front_of_the_sign_in_offers_the_page_of_the_site() {
             }
             assert_eq!(stopped_by(&d), "SITE_CHECK", "{tag}");
             assert_eq!(offers(&d, &id), (json!("open"), false), "{tag}");
-            assert_eq!(d.sign_in_asking(&id).await.unwrap_err().code, ErrorCode::InvalidState, "it waits for no sign-in now");
+            let before = seen.lock().len();
+            assert_eq!(d.sign_in_asking(&id).await.unwrap_err().code, ErrorCode::SiteCheck, "{tag}");
+            assert_eq!(seen.lock().len(), before, "{tag}: it waits for no sign-in now, so nobody is asked");
             assert_eq!(seen.lock().iter().flatten().count(), 0, "{tag}");
             // You did the check on the page: the session it gave gets the file.
             *asks.lock() = Asks::Nobody;
@@ -455,6 +460,124 @@ async fn a_check_leaves_the_sign_in_of_a_download_that_no_session_can_go_with() 
             wait_for(&d, &id, State::Finished).await;
             let _ = std::fs::remove_dir_all(&dir);
         }
+    }
+}
+
+/// How often the site got the saved password.
+fn sent(seen: &Seen) -> usize {
+    seen.lock().iter().flatten().filter(|a| a.as_str() == GOOD).count()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_check_met_while_it_runs_with_a_saved_password_leaves_the_sign_in() {
+    for (tag, now) in [("run-403", Asks::ClosedCheck), ("run-401", Asks::Check), ("run-page", Asks::MarkedCheck)] {
+        // Met by the look at the link, or by the request for the file.
+        for named in [false, true] {
+            let dir = tmpdir(tag);
+            let (port, seen, asks) = changing_site(Duration::ZERO).await;
+            let (d, id) = waiting(port, &dir, r#"{"segments":1,"private_tab":true}"#).await;
+            // It takes the password and stays paused, so the check is there before its next request.
+            d.update(&id, |r, _| r.resume_paused = true);
+            answer(&d, &id, port, PASSWORD).await.unwrap();
+            wait_for(&d, &id, State::Paused(PauseReason::User)).await;
+            assert!(holds_one(&d, &id), "{tag}");
+            if named {
+                d.update(&id, |r, _| r.name = "a.bin".to_string());
+            }
+            *asks.lock() = now;
+            let before = sent(&seen);
+            d.resume(&id).unwrap();
+            wait_for(&d, &id, State::NeedsLink).await;
+            assert_eq!(sent(&seen), before, "{tag}: no password for a check");
+            assert!(!holds_one(&d, &id), "{tag}");
+            let error = d.snapshots()[0]["error"].clone();
+            assert_eq!((error["code"].clone(), error["http_status"].clone()), (json!("AUTH_REQUIRED"), json!(401)), "{tag}");
+            assert_eq!(offers(&d, &id).0, Value::Null, "{tag}: no session of the browser");
+            let session = r#"{"session":true,"session_tap":true,"session_open":"one","headers":{"Cookie":"sid=1"}}"#;
+            assert_eq!(d.refresh_url(&id, "", session).await.unwrap_err().code, ErrorCode::InvalidState, "{tag}");
+            // The check stays for a while: the question says so, and changes nothing.
+            assert_eq!(d.sign_in_asking(&id).await.unwrap_err().code, ErrorCode::SiteCheck, "{tag}");
+            assert_eq!(stopped_by(&d), "AUTH_REQUIRED", "{tag}");
+            let asked = seen.lock().len();
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            assert_eq!(seen.lock().len(), asked, "{tag}: it asks nobody by itself");
+            *asks.lock() = Asks::Area("Media");
+            assert_eq!(d.sign_in_asking(&id).await.unwrap(), None, "{tag}");
+            answer(&d, &id, port, PASSWORD).await.unwrap();
+            wait_for(&d, &id, State::Finished).await;
+            assert_eq!(std::fs::read(dir.join("a.bin")).unwrap(), FILE, "{tag}");
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_check_met_while_it_runs_still_offers_the_page_where_that_is_a_way_on() {
+    let dir = tmpdir("run-page-way");
+    let (port, _, asks) = changing_site(Duration::ZERO).await;
+    let (d, id) = waiting(port, &dir, r#"{"segments":1}"#).await;
+    d.update(&id, |r, _| r.resume_paused = true);
+    answer(&d, &id, port, PASSWORD).await.unwrap();
+    wait_for(&d, &id, State::Paused(PauseReason::User)).await;
+    *asks.lock() = Asks::ClosedCheck;
+    d.resume(&id).unwrap();
+    wait_for(&d, &id, State::NeedsLink).await;
+    assert_eq!(stopped_by(&d), "SITE_CHECK");
+    assert_eq!(offers(&d, &id).0, json!("open"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_check_met_first_gives_way_to_the_sign_in_with_the_same_link() {
+    // From a private tab, and with a user name of its own in the link.
+    for (tag, own, options) in [("first-private", "", r#"{"segments":1,"private_tab":true}"#), ("first-name", "bob:x@", r#"{"segments":1}"#)] {
+        let dir = tmpdir(tag);
+        let (port, seen, asks) = changing_site(Duration::ZERO).await;
+        *asks.lock() = Asks::ClosedCheck;
+        let d = Downloads::build(tokio::runtime::Handle::current(), None, &dir, &dir, None, Vec::new());
+        let link = format!("http://{own}127.0.0.1:{port}/a.bin");
+        let id = d.add(&link, options).unwrap().id;
+        wait_for(&d, &id, State::NeedsLink).await;
+        assert_eq!((stopped_by(&d), offers(&d, &id)), (json!("SITE_CHECK"), (Value::Null, false)), "{tag}");
+        // The check is still there.
+        assert_eq!(d.refresh_url(&id, &link, "{}").await.unwrap_err().code, ErrorCode::SiteCheck, "{tag}");
+        assert_eq!(stopped_by(&d), "SITE_CHECK", "{tag}");
+        *asks.lock() = Asks::Area("Media");
+        // Another link says nothing about this one.
+        assert_eq!(d.refresh_url(&id, &format!("{link}?b"), "{}").await.unwrap_err().code, ErrorCode::AuthRequired, "{tag}");
+        assert_eq!(stopped_by(&d), "SITE_CHECK", "{tag}");
+        assert_eq!(d.refresh_url(&id, &link, "{}").await.unwrap_err().code, ErrorCode::AuthRequired, "{tag}");
+        assert_eq!((stopped_by(&d), d.snapshots()[0]["error"]["http_status"].clone()), (json!("AUTH_REQUIRED"), json!(401)), "{tag}");
+        assert_eq!(offers(&d, &id), (Value::Null, true), "{tag}");
+        assert_eq!(sent(&seen), 0, "{tag}");
+        assert_eq!(d.sign_in_asking(&id).await.unwrap(), None, "{tag}");
+        answer(&d, &id, port, PASSWORD).await.unwrap();
+        wait_for(&d, &id, State::Finished).await;
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_same_link_changes_no_wait_that_has_a_way_on_of_its_own() {
+    // One that the site's page can help, and one from a video-site read, which gets a fresh link.
+    for (tag, options, waits) in [
+        ("way-page", r#"{"segments":1}"#, "SITE_CHECK"),
+        ("way-read", r#"{"segments":1,"private_tab":true,"from_read":true,"page_url":"https://video.test/v/1"}"#, "LINK_REFUSED"),
+    ] {
+        let dir = tmpdir(tag);
+        let (port, _, asks) = changing_site(Duration::ZERO).await;
+        *asks.lock() = Asks::ClosedCheck;
+        let d = Downloads::build(tokio::runtime::Handle::current(), None, &dir, &dir, None, Vec::new());
+        let link = format!("http://127.0.0.1:{port}/a.bin");
+        let id = d.add(&link, options).unwrap().id;
+        wait_for(&d, &id, State::NeedsLink).await;
+        let shown = || (d.snapshots()[0]["error"].clone(), offers(&d, &id));
+        let before = shown();
+        assert_eq!(before.0["code"], waits, "{tag}");
+        *asks.lock() = Asks::Area("Media");
+        assert_eq!(d.refresh_url(&id, &link, "{}").await.unwrap_err().code, ErrorCode::AuthRequired, "{tag}");
+        assert_eq!(shown(), before, "{tag}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
 
