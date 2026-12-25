@@ -2,7 +2,7 @@
  * Pure helpers for the browser screens. No React, no native modules,
  * so scripts/test-browser-ui.js runs them directly.
  */
-import { linkFromApp, typedLink } from '../modules/maglev-engine/src/linkText.ts';
+import { linkFromApp, trimUnseen, typedLink } from '../modules/maglev-engine/src/linkText.ts';
 
 export type SearchEngine = 'duckduckgo' | 'google' | 'bing' | 'brave';
 export const SEARCH_ENGINES: readonly SearchEngine[] = ['duckduckgo', 'google', 'bing', 'brave'];
@@ -134,8 +134,8 @@ const LOCAL_LIKE = /^(?:localhost|\d{1,3}(?:\.\d{1,3}){3})(?::|\/|\?|#|$)/i;
 
 /**
  * What the user typed in the address bar. A web link loads as is, a magnet link goes to Add torrent,
- * a bare host gets a scheme, and anything else becomes a search on the chosen engine. Text that begins with a web link
- * opens that link, raw spaces and all: it may hold an access key, so it never goes to an engine (`typedLink`).
+ * a bare host gets a scheme, and anything else becomes a search on the chosen engine. Text that begins with a web link,
+ * or holds one with a query, opens that link: it may hold an access key, so it never goes to an engine (`typedLink`).
  * Only http and https load. Other schemes (javascript:, file:, intent:) turn into a search.
  *
  * `httpsFirst` is the "Try https first" setting. When it is on, a bare host gets `http://`: the view tries https first
@@ -149,7 +149,7 @@ export function toBrowserUrl(
   customs: readonly CustomEngine[] = [],
   httpsFirst = false,
 ): BrowserTarget {
-  const t = (text ?? '').trim();
+  const t = trimUnseen(text ?? '');
   if (!t) return { kind: 'empty' };
   if (/^magnet:/i.test(t)) return { kind: 'magnet', uri: t };
   if (/^https?:\/\/[^\s/?#]+\S*$/i.test(t)) return { kind: 'url', url: t };

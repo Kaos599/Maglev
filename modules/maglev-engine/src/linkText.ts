@@ -170,19 +170,60 @@ export function joinLinks(text: string): string {
 
 const WEB_LINK = /^https?:\/\/([^\s/?#]+)([^\s]*)/i;
 
+/** Spaces, and the marks nobody sees that chat apps and copied right-to-left text put around a link. */
+const UNSEEN = /[\s\u{ad}\u{200b}-\u{200f}\u{202a}-\u{202e}\u{2060}-\u{2069}\u{feff}]/u;
+const CLOSERS: Readonly<Record<string, string>> = { '<': '>', '"': '"', "'": "'", '`': '`', '“': '”', '‘': '’', '«': '»', '(': ')', '[': ']', '{': '}' };
+
+/** The text without spaces and unseen marks at its ends. By index, like every trim here: a pattern would be slow on a long run. */
+export function trimUnseen(text: string): string {
+  let from = 0;
+  let to = text.length;
+  while (from < to && UNSEEN.test(text[from])) from++;
+  while (to > from && UNSEEN.test(text[to - 1])) to--;
+  return text.slice(from, to);
+}
+
+/** The text without the characters of `chars` at its end. */
+export function trimEnding(text: string, chars = '.,;:!?)]}'): string {
+  let to = text.length;
+  while (to > 0 && chars.includes(text[to - 1])) to--;
+  return text.slice(0, to);
+}
+
+/** A link as it stands in a sentence: up to the quote or bracket that closes it, without the full stop after it. */
+function inSentence(link: string, opener: string): string {
+  const closer = CLOSERS[opener] ?? '';
+  let url = link;
+  // A round or square bracket can be part of a link, so only the last one closes it.
+  const bracket = closer !== '' && ')]}'.includes(closer);
+  if (closer && !bracket && url.includes(closer)) url = url.slice(0, url.indexOf(closer));
+  url = trimEnding(trimUnseen(url), '.,;:!?');
+  return bracket && url.endsWith(closer) ? trimEnding(url.slice(0, -1), '.,;:!?') : url;
+}
+
+/** A query, a password or a part after `#` can hold a key. */
+const MAY_HOLD_KEY = /^https?:\/\/(?:[^/?#]*@|[^?#]*[?#].)/i;
+
 /**
  * The link in text typed or pasted into the address bar, or null when the text is not one. Text that begins with a link
- * opens that link: it may carry an access key, so it never goes to a search engine. The one exception is a bare site
- * with words after it ("https://example.org is this site down"), which is a question and gives nothing away.
+ * opens that link, also in quotes or brackets: it may carry an access key, so it never goes to a search engine. For the
+ * same reason a link that may hold a key opens from the middle of a sentence. What is left is a question and gives
+ * nothing away: a bare site with words after it ("https://example.org is this site down"), or words before a plain link.
  */
 export function typedLink(text: string): string | null {
-  const joined = joinLinks((text ?? '').trim());
-  const m = WEB_LINK.exec(joined);
-  if (!m) return null;
-  if (m[0].length === joined.length) return joined;
-  const rest = joined.slice(m[0].length);
-  if ((m[2] === '' || m[2] === '/') && !m[1].includes('@') && !/https?:\/\//i.test(rest)) return null;
-  return m[0].replace(/[.,;:!?]+$/, '');
+  const joined = joinLinks(trimUnseen(text ?? ''));
+  const links = [...joined.matchAll(/https?:\/\/[^\s/?#]+[^\s]*/gi)];
+  if (links.length === 0) return null;
+  const [first] = links;
+  if (first[0].length === joined.length) return joined;
+  const written = (m: RegExpExecArray): string => inSentence(m[0], trimUnseen(joined.slice(Math.max(0, m.index - 8), m.index)).slice(-1));
+  const before = trimUnseen(joined.slice(0, first.index));
+  // "https://me:123 456@host" reads as a port and words, but may be a password.
+  const holdsKey = (url: string): boolean => MAY_HOLD_KEY.test(url) || (/:\d+$/.test(url) && joined.includes('@'));
+  if (before !== '' && !(before.length === 1 && before in CLOSERS)) return links.map(written).find(holdsKey) ?? null;
+  const url = written(first);
+  const alone = first.index + first[0].length === joined.length;
+  return alone || links.length > 1 || holdsKey(url) || !/^https?:\/\/[^/?#]+\/?$/i.test(url) ? url : null;
 }
 
 /** A link another app handed over as a link: all of it is the link, whatever is in it. Null when it is no web link. */
