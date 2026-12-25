@@ -147,7 +147,8 @@ pub(super) fn answer_error(f: ProbeFail, session: bool) -> EngineError {
     e
 }
 
-/// Where a download stands with the browser's session. Memory only, like the session itself.
+/// Where a download stands with the browser's session. Memory only, like the session itself. A saved password's question and
+/// try keep to the busy time as well.
 #[derive(Default)]
 pub(super) struct SessionAsks {
     /// One try is on the network.
@@ -319,6 +320,21 @@ impl Downloads {
             })
         })
         .unwrap_or_else(|| Err(EngineError::not_found()))
+    }
+
+    /// The error of an answer to a saved password's question or try. A busy server is left alone from then on, for as long as
+    /// after a try with a session.
+    pub(super) fn note_busy(&self, id: &str, url: &str, f: ProbeFail) -> EngineError {
+        let mut out = answer_error(f, true);
+        self.update(id, |r, l| {
+            let wait = wait_after(&out, r.allow_lan);
+            out.retry_after_secs = wait.map(|w| w.as_secs());
+            // A link you gave meanwhile has its own wait.
+            if let Some(wait) = wait.filter(|_| r.state == State::NeedsLink && r.url == url) {
+                l.session.not_before = Some(Instant::now() + wait);
+            }
+        });
+        out
     }
 
     /// The answer was not the file. The download goes on waiting with its bytes, whatever came. Only the site's own no is

@@ -27,13 +27,17 @@ pub struct SignedIn {
 }
 
 /// The status at `url`, after any redirect, and who asks there. One small request without a password. A check that a person
-/// is there comes back as `ProbeFail::Check`: it can name the area too, and takes no password.
+/// is there comes back as `ProbeFail::Check`: it can name the area too, and takes no password. A busy server says nothing
+/// about who asks and comes back as `ProbeFail::Status`.
 async fn who_asks(client: &Client, url: &str, hdrs: &LinkHeaders) -> Result<(u16, Option<Asking>), ProbeFail> {
     let first = hdrs.apply(client.get(url).header(ACCEPT_ENCODING, "identity").header(RANGE, "bytes=0-0"), url);
     let mut resp = send_following(client, first, &hdrs.picker(url)).await.map_err(|_| ProbeFail::Net)?;
     let status = resp.status().as_u16();
     if is_check(&mut resp).await {
         return Err(ProbeFail::Check(status));
+    }
+    if matches!(status, 408 | 429 | 500..=599) {
+        return Err(ProbeFail::Status(status, parse_retry_after(read_headers(resp.headers()).retry_after.as_deref())));
     }
     Ok((status, if status == 401 { asking(resp.url(), resp.headers()) } else { None }))
 }
@@ -59,7 +63,7 @@ impl Downloads {
                 self.now_a_check(id, &url, s);
                 return Ok(None);
             }
-            said => said.map_err(probe_error)?,
+            said => said.map_err(|why| self.note_busy(id, &url, why))?,
         };
         if status == 401 {
             // A list from before this was noted can't say that the site asks for a password itself. The page would offer
@@ -89,7 +93,7 @@ impl Downloads {
         let (client, _) = self.scoped_client(clean.as_str(), opts.allow_lan).await?;
         let hdrs = LinkHeaders::from_options(&opts.headers.unwrap_or_default());
         match who_asks(&client, clean.as_str(), &hdrs).await {
-            Err(ProbeFail::Check(_)) => Ok(None),
+            Err(ProbeFail::Check(_) | ProbeFail::Status(..)) => Ok(None),
             said => Ok(said.map_err(probe_error)?.1),
         }
     }
@@ -117,7 +121,7 @@ impl Downloads {
             ProbeFail::Auth(_) | ProbeFail::Refused(_) if proof != Proof::Refused => {
                 EngineError::new(ErrorCode::InvalidState, NOT_REFUSED)
             }
-            why => probe_error(why),
+            why => self.note_busy(id, &url, why),
         })?;
 
         // Where the download stopped may still be on its way to the disk. Everything below goes by that record.
