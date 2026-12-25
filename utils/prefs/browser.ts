@@ -256,8 +256,9 @@ function normalizeSiteList(v: unknown): string[] {
 /**
  * Default lists that earlier 1.4 builds shipped without. Prefs saved by those builds have no `builtInApplied`; they get
  * these switched on once, and every other default is taken as already seen, so a list the user turned off stays off.
+ * `hagezi-pro` moved to optional (off for fresh installs); existing installs that already have it in `filterLists` keep it.
  */
-const ADDED_AFTER_TRACKING: readonly string[] = ['hagezi-pro', 'maglev-fixes', 'anti-adblock'];
+const ADDED_AFTER_TRACKING: readonly string[] = ['maglev-fixes', 'anti-adblock'];
 
 /**
  * The mark `builtInApplied` keeps for a default list. Maglev fixes has its own: builds before it loaded from the APK

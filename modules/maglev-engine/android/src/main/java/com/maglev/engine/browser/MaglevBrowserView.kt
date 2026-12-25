@@ -3556,7 +3556,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             loading = false
             progress = 100
             loadedOnce = true
-            FilterStore.pageFinished()
+            FilterStore.pageFinished(adBlock)
             if (referrerSent) firstReferrer = null
             endTryIfCommitted(url)
             if (!firstLoadDone) {

@@ -282,12 +282,14 @@ class MaglevEngineModule : Module() {
         OnActivityEntersForeground {
             AppUpdater.inForeground = true
             EngineHost.onForeground()
+            FilterStore.onScreen()
         }
 
         // The launcher icon switch waits until the app is out of sight.
         OnActivityEntersBackground {
             AppUpdater.inForeground = false
             EngineHost.onBackground()
+            FilterStore.leftScreen()
             context?.let { AppIconManager.applyPending(it) }
         }
 

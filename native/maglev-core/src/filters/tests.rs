@@ -433,7 +433,6 @@ fn bundled_lists_compile_and_pass_the_canaries() {
         "ubo-unbreak",
         "ubo-quick-fixes",
         "anti-adblock",
-        "hagezi-pro",
     ];
     let texts: Vec<String> = ids
         .iter()

@@ -392,9 +392,10 @@ check('filter lists: functions, https only, atomic generations, 10 MB cap, 30 s 
   // The load marks outlive the process and a switch of another list; only switching that list on again clears one.
   assert(/putString\("loadFailed"/.test(store) && /getString\("loadFailed"/.test(store) && /if \(why == "load"\) id !in switchedOn else id in next/.test(store), 'load marks are saved and cleared only by switching that list on');
   // A list's compile that didn't finish is counted when it starts, saved at once (Android may close Maglev during it),
-  // and after LIST_TRIES its download waits a day, so the every-start loop can't come back.
+  // and after two of them its download waits, longer each time, so the every-start loop can't come back.
   assert(/count = staged\.keys - \(base\?\.have/.test(store) && /countTriesLocked\(count\)\s+rustCompiles\+\+/.test(store) && /saveMarksLocked\(now = true\)/.test(store) && /if \(now\) ed\.commit\(\)/.test(store), 'a download compile is counted as it starts');
-  assert(/\(retry\[it\]\?\.after \?: 0L\) > now/.test(store) && /Retry\(t, if \(t >= LIST_TRIES\) now \+ DAY_MS else 0L\)/.test(store), 'after its tries a list waits a day');
+  const aside = stripKotlinComments(read(`${BROWSER}/filters/SetAside.kt`));
+  assert(/!SetAside\.due\(retry\[it\], now\)/.test(store) && /associateWith \{ [^\n]*SetAside\.counted\(retry\[it\], now\)/.test(store) && /if \(n < TRIES\) 0L else now \+ waitMs\(n\)/.test(aside) && /const val TRIES = 2\b/.test(aside) && /LONGEST_WAIT_DAYS = 30L/.test(aside), 'after its tries a list waits a day, then longer');
   // At most two compiles run in Rust at once, given-up ones included (each holds every list's rules): a run of switches
   // can't pile them up. A rebuild waits the page's budget for a slot, a download or update first waits (capped) for
   // every given-up one, and the count starts and ends around the native call. The model is specs/filter-lists
@@ -416,11 +417,123 @@ check('filter lists: functions, https only, atomic generations, 10 MB cap, 30 s 
   assert(/failed === 'load'/.test(read('app/settings/browser-blocklists.tsx')) && /l\.failed === 'load' && autoThisRun\.has/.test(read('utils/filters/index.ts')), 'the row shows it and Maglev does not switch it on again at every start');
 });
 
-check('the APK carries the ten filter lists, nine fetched at build time, one copied from the repo', () => {
+check('the APK carries the nine filter lists, eight fetched at build time, one copied from the repo', () => {
   const script = read('scripts/build-filter-lists.js');
-  for (const id of ['easylist', 'easyprivacy', 'ubo-filters', 'ubo-privacy', 'ubo-badware', 'ubo-unbreak', 'ubo-quick-fixes', 'anti-adblock', 'hagezi-pro', 'maglev-fixes']) {
+  for (const id of ['easylist', 'easyprivacy', 'ubo-filters', 'ubo-privacy', 'ubo-badware', 'ubo-unbreak', 'ubo-quick-fixes', 'anti-adblock', 'maglev-fixes']) {
     assert(script.includes(`id: '${id}'`), `${id} not fetched`);
   }
+  assert(!script.includes("id: 'hagezi-pro'"), 'hagezi-pro is optional and not bundled in the APK');
+  const catalog = read(`${ENGINE}/android/src/main/java/com/maglev/engine/browser/filters/FilterCatalog.kt`);
+  assert(/FilterList\("hagezi-pro"[^\n]*,\s*false,/.test(catalog), 'hagezi-pro has bundled = false in FilterCatalog.kt');
+  assert(/reasonOrder[^=]*=\s*listOf\([^\n]*"hagezi-pro"/.test(catalog), 'hagezi-pro stays in reasonOrder for existing installs');
+  assert(/FilterList\("ubo-quick-fixes"[^\n]*fastRefresh = true/.test(catalog), 'ubo-quick-fixes uses fastRefresh');
+  // About 40% of what the list holds, on the phone and in the build: a copy cut short is refused, and never ships.
+  const floors = [/FilterList\("ubo-quick-fixes"[^\n]*\), (\d+), fastRefresh/.exec(catalog), /id: 'ubo-quick-fixes'[^\n]*min: (\d+)/.exec(script)].map((m) => Number(m?.[1]));
+  assert(floors.every((n) => n >= 200), `a quick fixes list under 200 rules is refused, got ${floors}`);
+  const store = read(`${ENGINE}/android/src/main/java/com/maglev/engine/browser/filters/FilterStore.kt`);
+  assert(/filterKeys \{ id -> FilterCatalog\.builtIn\(id\)\?\.fastRefresh != true \}/.test(store), 'deferredUpdate excludes fastRefresh lists');
+  // A fallback copy, or an answer that changes nothing, leaves the lists' own times old: the last run has a time of its
+  // own, or a 2 GB phone asks for every list again at each start.
+  assert(/if \(!outcome\.stale && outcome\.reached\)[^\n]*putLong\("checkedAt", System\.currentTimeMillis\(\)\)/.test(store) && /val f = FilterFetch\.fetch\([^\n]*\n\s+o\.reached = true/.test(store) && /listOfNotNull\(newest, checked\)\.any \{ it <= now && now - it < DAY_MS \}/.test(store), 'a run that got answers counts for a day');
+  assert(/jobKind = "quickFix"/.test(store), 'the quick-fix check is a job of its own kind');
+  // After the APK's texts took over at start, the other lists that are on are fetched right away, as after any start:
+  // the wait after two unfinished tries is what ends a loop of compiles that kill Maglev. Left out, their rows would say on, with nothing under it.
+  const live = (/private fun afterLiveLocked\(\) \{[\s\S]*?\n    \}\n/.exec(store) || [''])[0];
+  assert(/val missing = enabled - a\.have/.test(live) && (live.match(/idleLocked\(\)/g) || []).length === 1, 'every engine that goes live fetches the lists it misses');
+  // The 8-hour check of the quick fixes: a finished page starts it, because with Maglev closed no engine is loaded and a
+  // timer would start the process for nothing.
+  const bare = stripKotlinComments(store);
+  const fn = (name) => (new RegExp(`fun ${name}\\([\\s\\S]*?\\n    \\}\\n`).exec(bare) || [''])[0];
+  const worker = stripKotlinComments(read(`${ENGINE}/android/src/main/java/com/maglev/engine/lists/ListsUpdateWorker.kt`));
+  assert((worker.match(/PeriodicWorkRequest\.Builder\(/g) || []).length === 1 && /1, TimeUnit\.DAYS/.test(worker), 'the daily job is the only timer for the lists');
+  assert(/FilterStore\.pageFinished\(adBlock\)/.test(view) && /firstPage\.countDown\(\)\s+if \(blocking\) quickFixesSoon\(\)/.test(fn('pageFinished')) && /checkQuickFixes\(c\)/.test(fn('quickFixesSoon')), 'a finished page starts the check, when Block ads is on');
+  const quick = fn('checkQuickFixes');
+  for (const [gate, why] of [
+    [/lowMemory\(c\) \|\| !ListsUpdater\.autoOn\(c\)\) return/, 'not on a 2 GB phone, nor with "Update lists automatically" off'],
+    [/batteryLow\(c\) ->/, 'not on a low battery'],
+    [/isActiveNetworkMetered ->/, 'not on a metered link'],
+    [/BrowserGovernance\.blockedReason\(c\) \?: ListsUpdater\.quickFixHoldReason\(c\)/, 'not against Wi-Fi only or VPN only, nor after two compiles that never finished'],
+    [/active == null \|\| job != "idle"\) return/, 'only beside an engine in use, with nothing else running'],
+  ]) assert(gate.test(quick) && quick.search(gate) < quick.indexOf('runFetch('), `the quick-fix check runs ${why}`);
+  assert(/fastRefresh == true/.test(fn('quickFixesDueLocked')) && /QuickFixes\.due\(/.test(fn('quickFixesDueLocked')) && /quickFixesDueLocked\(c\)/.test(quick), 'only the fast lists, and only when they are due');
+  const fetched = fn('runFetch');
+  assert(/if \(kind == "quickFix" && !checked\.changed\) \{\s+target\.delete\(\)\s+continue/.test(fetched), 'the same rules under a new date rebuild nothing');
+  assert(/if \(kind == "quickFix"\) ListsUpdater\.markQuickFixRun\(c, true\)/.test(fetched) && /finally \{\s+if \(kind == "quickFix"\) ListsUpdater\.markQuickFixRun\(c, false\)/.test(fetched) && !/markRun\(/.test(fetched + quick), 'its killed compiles are counted, and never against the daily job');
+  // A daily run that failed leaves "Couldn't update" on the row. It goes once the host has answered the 8-hour check, and
+  // that check, which says nothing in Settings, never puts it there.
+  assert(/if \(!fallback\) \{\s+noteAnswered\(c, list\)\s+o\.answered\.add\(id\)/.test(fetched) && /if \(kind == "quickFix"\) failedUpdate = failedUpdate - \(o\.answered - o\.refused - staged\.keys\)/.test(fetched), 'an answered check of the quick fixes ends "Couldn\'t update"');
+  assert(/if \(jobKind != "quickFix"\) failedUpdate = failedUpdate \+ \(jobStagedIds/.test(fn('compileFailed')), 'a quick fix that fails a canary marks no row');
+  // The fallback's copy is one to two days old, so it must not put back a list that went live since, nor look new.
+  assert(/fallback = kind != "quickFix"/.test(fetched) && /if \(list\.pinnedFirst \|\| !fallback\) throw e/.test(read(`${ENGINE}/android/src/main/java/com/maglev/engine/browser/filters/FilterFetch.kt`)), 'the 8-hour check never asks for the fallback copy');
+  assert(/if \(fallback && !ListChange\.fallbackFits\(now, old\?\.updatedAt\)\) \{\s+o\.failed\.add\(id\)\s+FilterFetch\.hostOf\(list\.url\)\?\.let \{ o\.failedHosts\.add\(it\) \}\s+continue\s+\}/.test(fetched) && fetched.indexOf('fallbackFits(') < fetched.indexOf('writeText('), 'a fallback copy never replaces one that went live since it was made, and the update says the host didn\'t answer');
+  assert(/if \(!fallback\) \{\s+noteAnswered\(c, list\)/.test(fetched) && /at = if \(fallback\) now - ListChange\.FALLBACK_AGE_MS else null/.test(fetched) && /m\.copy\(updatedAt = it\.at \?: now\)/.test(bare), 'a fallback copy is no answer of the host, and is not shown as just updated');
+  // An app update with another engine format compiles the stored texts at start. When that takes over a page's wait, the
+  // APK's texts take over; a list the APK doesn't carry must keep its text then and come back with no request. The
+  // compile at start keeps the page's 10 s: a page would wait for a longer one.
+  assert(/kind == "quickFix" -> BACKGROUND_BUDGET_MS\s+else -> BUDGET_MS/.test(bare), 'the compile at start keeps the limit of a page');
+  const swapped = fn('swap');
+  assert(/if \(a == null && floor && staged\.isEmpty\(\)\) keepTextsLocked\(c\)/.test(swapped) && swapped.indexOf('keepTextsLocked(') < swapped.indexOf('promote('), 'the texts only the old lists have are set aside before the APK\'s take over');
+  assert(/dropKeptLocked\(promoted\.have\)/.test(swapped) && swapped.indexOf('dropKeptLocked(') > swapped.indexOf('active = promoted'), 'a text set aside goes once its list is live again');
+  const start = fn('startFetchLocked');
+  assert(/if \(held\) local \+ setAside else all\) - later/.test(start) && /\(all - local\)\.filter/.test(start) && /ids - local - setAside/.test(start), 'it needs no network, says no Downloading, and its unfinished compiles are counted');
+  assert(/if \(old == null && kind == "download"\) synchronized\(lock\) \{ kept\[id\] \}/.test(fetched) && fetched.indexOf('kept[id]') < fetched.indexOf('FilterFetch.fetch(') && /Staged\(aside, at = aside\.updatedAt\)/.test(fetched), 'it is taken before any request, with its own time');
+  assert(/kept = readKept\(c\)/.test(fn('loadKeptLocked')) && /loadKeptLocked\(c\)\s+dropKeptLocked\(kept\.keys - enabled\)/.test(fn('startUp')) && /dropKeptLocked\(before - next\)/.test(fn('applySwitches')), 'it outlives the process, and goes with its switch');
+  assert(/a\?\.lists\?\.get\(id\) \?: kept\[id\]/.test(fn('statusLocked')), 'its row does not say it is missing');
+  // Such a list was in use before, so nobody just switched it on: a compile that is too slow or finds no space must not
+  // switch it off, whoever gives the change up. Every way to give one up goes through revertLocked, and it leaves the
+  // kept lists on by name, also when the text itself was lost.
+  assert(/enabled = a\.engine \+ \(enabled - \(a\.have \+ \(want - kept\.keys\)\)\)/.test(fn('revertLocked')), 'a list set aside at start is never switched off by Maglev');
+  assert(/private var kept: Map<String, Meta\?>/.test(bare) && /o\.isNull\(id\) \|\| !File\(keptDir\(c\), "\$id\.txt"\)\.isFile\) null/.test(bare), 'a list whose text was lost is still known as one that was in use');
+  assert(/loadKeptLocked\(c\)/.test(fn('startUp')) && /loadKeptLocked\(c\)/.test(fn('keepTextsLocked')), 'the lists set aside earlier are read before new ones are added');
+  const failedCompile = fn('compileFailed');
+  assert(/val aside = notLoaded intersect kept\.keys/.test(failedCompile) && /failedFirst \+ \(notLoaded - aside\)\.associateWith \{ "load" \}/.test(failedCompile) && /asideRefusedLocked\(aside\)/.test(failedCompile) && /ids\.associateWith \{ SetAside\.refused\(retry\[it\], now\) \}/.test(fn('asideRefusedLocked')), 'one the engine refuses waits a day and stays on');
+  assert(/ids\.singleOrNull\(\)\?\.let \{ loseTextLocked\(it\) \}/.test(fn('asideRefusedLocked')) && /asideRefusedLocked\(aside\)/.test(fetched) && (bare.match(/loseTextLocked\(it\)/g) || []).length === 1, 'the text it refused is not tried again, and no other list set aside loses its text for it');
+  // One list too big for the phone fails every compile it is part of, so which ones go together, and when, is one pure
+  // function (SetAsideTest runs it); here only that nothing starts them without it.
+  const tryAside = fn('startAsideLocked');
+  assert(/val next = SetAside\.next\(/.test(tryAside) && /startFetchLocked\("download", next,/.test(tryAside) && (bare.match(/SetAside\.next\(/g) || []).length === 1 && /batteryLow = batteryLow\(c\)/.test(tryAside) && /mayDownload = mayDownloadAside\(asked = false\)/.test(tryAside) && /isActiveNetworkMetered/.test(fn('metered')) && /metered\(c\)/.test(fn('mayDownloadAside')), 'the lists set aside are chosen in one place, with the battery and the link');
+  assert(/- failedFirst\.keys - tried/.test(tryAside) && /startAsideLocked\(tried \+ ids\)/.test(start), 'when one fails the next gets its turn, and none is tried twice in a row');
+  assert(/kind == "download" && ended == "canary" && e == epoch/.test(fetched), 'a compile that ran out of time or space is no verdict on the file');
+  // Its row shows rules only while it is in the engine or on its way into it. A rebuild for a switch cancels its compile, so
+  // when that rebuild fails, or a page stops waiting for it, the compile starts again.
+  assert(/private fun undoLocked\(\) \{\s+val rebuild = jobKind == "rebuild"\s+revertLocked\(\)\s+if \(rebuild\) afterLiveLocked\(\) else idleLocked\(\)/.test(bare) && (bare.match(/revertLocked\(\)/g) || []).length === 2 && [fn('awaitPage'), failedCompile].every((s) => /undoLocked\(\)/.test(s)) && (swapped.match(/undoLocked\(\)/g) || []).length === 2, 'what a failed rebuild cancelled starts again, whichever way it failed');
+  assert(/id in waiting \|\| \(id in kept && id in enabled && a\?\.lists\?\.containsKey\(id\) != true && !comingLocked\(id\)\) -> "waiting"/.test(fn('statusLocked')) && fn('statusLocked').indexOf('-> "waiting"') < fn('statusLocked').indexOf('-> "update"'), 'a list set aside that nothing is compiling says it waits');
+  const coming = (/private fun comingLocked\([\s\S]*?\n    \}\n/.exec(bare) || [''])[0];
+  assert(/active == null -> true/.test(coming) && /job == "idle" -> false/.test(coming) && /job == "fetch" -> id in fetching/.test(coming) && /else -> jobKind == "rebuild" \|\| id in want/.test(coming), 'only the job that brings a list counts');
+  // Its text is moved, not copied: that needs no space and no time under the lock pages wait on, and one text that can't be
+  // moved loses only itself. The lists are named first, so Android can close Maglev at any step without one forgotten.
+  const keep = fn('keepTextsLocked');
+  assert(!/linkOrCopy|copyTo/.test(keep) && /!gen\.text\(it\)\.renameTo\(File\(keptDir\(c\), "\$it\.txt"\)\)/.test(keep) && keep.indexOf('saveKeptLocked(') < keep.indexOf('renameTo('), 'the texts are moved after their lists are named');
+  // Before it is used it must be the text that passed its checks. When it only can't be put in the staging folder (a full
+  // disk), it stays for the next try; a damaged one is downloaded, by the rules of a download.
+  assert(/sha256\(it\) \} == aside\.sha/.test(fetched) && fetched.indexOf('== aside.sha') < fetched.indexOf('Staged(aside'), 'a text set aside is checked before it is compiled');
+  assert(/target\.delete\(\)\s+synchronized\(lock\) \{ if \(id in kept\) waiting = waiting \+ id \}/.test(fetched) && /synchronized\(lock\) \{ loseTextLocked\(id\) \}\s+if \(!mayDownloadAside\(byHand\)\)/.test(fetched) && /runFetch\(e, ids, kind, user, byHand = user \|\| again\)/.test(start), 'a full disk keeps the text, a damaged one is downloaded, by one tap of Update now');
+  // What nothing uses any more goes: files the manifest doesn't name, a text whose list the loaded engine has, and the
+  // generation before, which at start is not the one in use.
+  assert(/listFiles\(\)\?\.forEach \{ if \(it\.name !in named\) it\.delete\(\) \}/.test(fn('loadKeptLocked')) && /dropKeptLocked\(gen\.have\)\s+afterLiveLocked\(\)/.test(fn('startUp')) && /it\.name\.startsWith\("gen-"\) && it != promoted\.dir\) it\.deleteRecursively\(\)/.test(swapped), 'left-over texts are deleted');
+  // Staying on, it would fail the daily update every day if it were compiled together with it.
+  assert(/epoch to \(enabled - kept\.keys\)/.test(bare) && /failedFirst = failedFirst - kept\.keys\s+if \(byHand\) asked = kept\.keys/.test(fn('retryAsideLocked')) && (fn('update').match(/retryAsideLocked\(byHand = !background\)/g) || []).length === 1 && /startAsideLocked\(\)/.test(fn('update')) && /val others = missing - kept\.keys/.test(live), 'an update leaves it out, and it is tried on its own afterwards');
+  // An update waits for the job that runs, then goes before the lists set aside. On a 2 GB phone the daily one waits the
+  // same way, or a try that takes two minutes to fail would take its place at every start.
+  const turn = fn('awaitTurnLocked');
+  assert(/updatesWaiting\+\+/.test(turn) && /finally \{\s+updatesWaiting--/.test(turn) && /budget = 2 \* BACKGROUND_BUDGET_MS \+ 3 \* BUDGET_MS/.test(turn) && /if \(!awaitTurnLocked\(\)\)/.test(fn('update')) && /if \(!awaitTurnLocked\(\)\) return/.test(fn('deferredUpdate')) && /job != "idle" \|\| updatesWaiting > 0/.test(tryAside), 'a list set aside never takes the turn of an update');
+  // Update now can't say "Up to date" beside a list that is on and blocks nothing; and it tries those lists even when
+  // Wi-Fi only or VPN only forbids the update, as a text on the phone needs no request.
+  assert(/unused\.isNotEmpty\(\) -> mapOf\("kind" to "waiting", "lists" to unused\.toList\(\)/.test(fn('resultOf')) && fn('resultOf').indexOf('"waiting"') < fn('resultOf').indexOf('"upToDate"') && /resultOf\(outcome, enabled - \(active\?\.have \?: emptySet\(\)\)\)/.test(fn('update')), 'lists that are on and not in use are not up to date');
+  assert(/if \(!background\) synchronized\(lock\) \{\s+retryAsideLocked\(byHand = true\)\s+startAsideLocked\(\)/.test(fn('update')), 'a blocked Update now still tries the texts on the phone');
+  // Leaving Maglev in the middle of a compile lets Android stop it, which is not the list's fault.
+  assert(/mayStop = !keptRunning\(c\)/.test(tryAside) && /NoticeGate\.appInFront\(c\) \|\| MaglevTorrentService\.instance\?\.isForeground == true/.test(fn('keptRunning')) && /SetAside\.cutOff\(/.test(fn('cutOffLocked')) && /cutOffLocked\(\)/.test(fn('leftScreen')) && /== false\) cutOffLocked\(\)/.test(fn('countTriesLocked')) && /MaglevTorrentService\.instance\?\.isForeground == true\) return/.test(fn('leftScreen')), 'a try Android cut off is not counted');
+  assert(/OnActivityEntersForeground \{[^}]*FilterStore\.onScreen\(\)/.test(mod) && /OnActivityEntersBackground \{[^}]*FilterStore\.leftScreen\(\)/.test(mod) && /startAsideLocked\(\)/.test(fn('onScreen')), 'coming back on screen gives the lists set aside a turn');
+  // Three days in a row: both ways a host says the copy in use is current end the wait of a held change, so one short
+  // answer now and another next week is not three days of the same answer.
+  const fetchJob = (/private fun runFetch\([\s\S]*?\n    \}\n/.exec(store) || [''])[0];
+  assert((fetchJob.match(/noLongerHeld\(/g) || []).length === 2 && /if \(f\.text == null\) noLongerHeld\([^\n]*\n\s+val text = f\.text \?: continue/.test(fetchJob) && /sha == old\.sha\) \{\s+noLongerHeld\(/.test(fetchJob), 'a host that serves the copy in use again ends the wait of a held change');
+  assert(/putLong\("holdSeen\.\$id", hold\.seen\)/.test(fn('saveHold')) && /getLong\("holdSeen\.\$id"/.test(fn('readHold')), 'the last such answer is saved, so two of them a week apart are not three days in a row');
+  const lists = read(`${ENGINE}/android/src/main/java/com/maglev/engine/browser/filters/ListChange.kt`);
+  assert(/old\.fromApk && rules \* 4 < old\.rules \* 3/.test(lists), 'a first update of the quick fixes that drops over a quarter is held');
+  assert(/before\.since <= now/.test(lists) && /now - before\.seen in 0\.\.MAX_GAP_MS/.test(lists), 'a wait goes on only from a time that has been, after no longer than a gap of two days');
+  const checks = (/private fun checkList\([\s\S]*?\n    \}\n/.exec(store) || [''])[0];
+  assert(/rules > old\.rules && wholeAgain\(c, list, file\)/.test(checks), 'a cut quick fixes list that is whole again is not held');
   assert(read('.gitignore').includes('modules/maglev-engine/android/src/main/assets/filters/'), 'the fetched lists are not committed');
   assert(read('.github/workflows/ci.yml').includes('node scripts/build-filter-lists.js'), 'CI fetches them');
 });

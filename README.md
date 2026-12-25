@@ -261,7 +261,7 @@ Thanks also to everyone who reports bugs, tests new builds and suggests ideas in
 - [Pixelarticons](https://github.com/halfmage/pixelarticons) (MIT) for icons
 - [adblock-rust](https://github.com/brave/adblock-rust) (MPL-2.0) for the browser's filter engine
 - [EasyList and EasyPrivacy](https://easylist.to/) (GPL-3.0) and [uBlock Origin's lists](https://github.com/uBlockOrigin/uAssets) (GPL-3.0), bundled by `node scripts/build-filter-lists.js`
-- [HaGeZi's DNS blocklists](https://github.com/hagezi/dns-blocklists) (GPL-3.0), the Multi Pro list, bundled by the same script
+- [HaGeZi's DNS blocklists](https://github.com/hagezi/dns-blocklists) (GPL-3.0), the Multi Pro list, which the app downloads when you turn it on
 - [StevenBlack/hosts](https://github.com/StevenBlack/hosts) (MIT), an optional filter list, off by default
 
 ## Licence

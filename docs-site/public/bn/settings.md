@@ -162,7 +162,7 @@ Maglev-এর **Settings** ট্যাবের উপরের সার্চ
 | uBlock Origin quick fixes | Built in | অন্য তালিকা যে সাইটগুলো নষ্ট করে সেখানে একই দিনের ফিক্স প্রয়োগ করে। ডিফল্ট: On। |
 | Adblock Warning Removal List | Built in | কিছু সাইটের “বিজ্ঞাপন ব্লকার বন্ধ করুন” দেয়াল সরিয়ে দেয়। ডিফল্ট: On। |
 | Maglev fixes | Built in | অন্য তালিকা যে সাইন-ইন পপ-আপ আর "ইন-অ্যাপে খুলুন" ব্যানার মিস করে তা ধরে। ডিফল্ট: On। |
-| HaGeZi Pro: trackers and telemetry | Built in | DNS ব্লকার যা ধরে এমন ট্র্যাকিং, টেলিমেট্রি আর বিজ্ঞাপন সার্ভার ব্লক করে। ডিফল্ট: On। |
+| HaGeZi Pro: trackers and telemetry | Built in | DNS ব্লকার যা ধরে এমন ট্র্যাকিং, টেলিমেট্রি আর বিজ্ঞাপন সার্ভার ব্লক করে। ডিফল্ট: Off। বিল্ট-ইন তালিকার বাইরে বাড়তি কভারেজ চাইলে এটি চালু করুন। |
 | StevenBlack hosts | Built in | বিজ্ঞাপন ও ম্যালওয়্যার ঠিকানার একটি বড় hosts তালিকা যোগ করে। ডিফল্ট: Off। বিল্ট-ইন তালিকার বাইরে বাড়তি কভারেজ চাইলে এটি চালু করুন। |
 | Malware | Malware | প্রতারণা, ফিশিং আর ক্ষতিকর ডাউনলোড ছড়ানো সাইটের জন্য uBlock Origin তালিকার Malware দল। |
 | Multipurpose | Multipurpose | বিজ্ঞাপন ও ট্র্যাকিং সার্ভার ব্লক করা সাধারণ hosts তালিকার Multipurpose দল। |

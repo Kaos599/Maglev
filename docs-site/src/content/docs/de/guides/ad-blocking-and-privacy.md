@@ -11,7 +11,7 @@ Maglevs Browser blockiert Werbung, Tracker und Pop-ups mit Brave's Blockier-Engi
 
 Werbeblockierung ist standardmäßig an. Öffne **Einstellungen → Browser → Filterlisten**, um zu sehen, was aktiv ist:
 
-- **Eingebaute** Listen wie EasyList, EasyPrivacy, uBlock-Origin-Filter, Schutz vor Schadsoftware, Unbreak-Fixes, Maglev-Fixes und HaGeZis Tracker- und Telemetrieliste.
+- **Eingebaute** Listen wie EasyList, EasyPrivacy, uBlock-Origin-Filter, Schutz vor Schadsoftware, Unbreak-Fixes und Maglev-Fixes.
 - Gruppen für **Malware**, **Multipurpose**, **Annoyances** und **Regions**. Eine Liste, die du einschaltest, wird dann auf dein Handy geladen.
 - **Liste hinzufügen** für eine Listeadresse, die du selbst gefunden hast, und **Jetzt aktualisieren**, um alles zu erneuern.
 

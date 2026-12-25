@@ -4,3 +4,4 @@ modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/PageState.
 modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/filters/CosmeticBridge.kt
 modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/filters/CosmeticScripts.kt
 modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/filters/FilterStore.kt
+modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/filters/SetAside.kt

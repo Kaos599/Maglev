@@ -8,7 +8,7 @@ O navegador do Maglev bloqueia anúncios, rastreadores e pop-ups com o motor de 
 
 O bloqueio de anúncios vem ativado por padrão. Abra **Settings → Browser → Filter lists** para ver o que está ligado:
 
-- Listas **Built in**, como EasyList, EasyPrivacy, filtros do uBlock Origin, proteção contra badware, correções unbreak, correções do Maglev e a lista de rastreadores e telemetria do HaGeZi.
+- Listas **Built in**, como EasyList, EasyPrivacy, filtros do uBlock Origin, proteção contra badware, correções unbreak e correções do Maglev.
 - Grupos para **Malware**, **Multipurpose**, **Annoyances** e **Regions**. Uma lista que você ativar é baixada para o seu celular.
 - **Add list address** para uma lista que você mesmo encontrou, e **Update now** para atualizar tudo.
 

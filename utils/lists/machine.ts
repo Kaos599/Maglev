@@ -5,9 +5,9 @@
  *   sources: Idle -> Checking -> Verifying -> Applied(changed n) | Unchanged | Rejected(signature|schema|serial)
  *                                            | Failed(network|http|blocked)
  *   ad list: Idle -> Downloading -> Updated(domains) | NotModified | Failed(network|http|blocked|invalid)
- *                                 | Skipped (no browser to block for, or the run waits for it)
+ *                                 | Skipped (no browser to block for, the run waits for it, or a list that is on isn't in use yet)
  *                  Idle -> Skipped (automatic check on a metered link)
- *            A Skipped from a manual check carries reason 'noBrowser', which the lists screen words.
+ *            A Skipped from a manual check with no browser carries reason 'noBrowser', which the lists screen words.
  */
 
 export const CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000;
