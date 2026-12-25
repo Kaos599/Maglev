@@ -278,9 +278,10 @@ internal class PasswordVault(
         if (d.rev != rev) return null
         val choice = preview.choose(replace)
         val kept = if (replace) 0 else preview.differs.size
-        val done = Imported(choice.add.size, choice.replace.size, kept, preview.same.size, choice.keepFileFirst)
+        var keepFile = choice.keepFileFirst
+        fun done() = Imported(choice.add.size, choice.replace.size, kept, preview.same.size, keepFile)
         val logins = choice.add + choice.replace
-        if (logins.isEmpty()) return done
+        if (logins.isEmpty()) return done()
         val lost = lost(d)
         val sealer = Sealer(d)
         val rows = LinkedHashMap<List<String?>, Row>()
@@ -294,9 +295,11 @@ internal class PasswordVault(
             rows[account.key] = made
             // The same password with a new key is no change to undo, and the old one may not open any more.
             if (look(d, before, lost, Secret(login.password)) != Saved.SAME) undo += UndoRow(made.id, made.rev, before)
+            // The entry's own previous passwords come first, and there may be no room for all of the file's.
+            else if (login.earlier.isNotEmpty()) keepFile = true
         }
         write(d.with(rows = rows.values.toList(), undo = undo.ifEmpty { null }?.let { ImportUndo(now(), it) }).sealedBy(sealer))
-        done
+        done()
     }
 
     /** One write. A row that changed after the import stays as it is. */
@@ -474,7 +477,8 @@ internal class PasswordVault(
         val current = sealer.seal(id, password)
         val had = (if (before == null) emptyList() else listOf(before.current) + before.older) + earlier.map { sealer.seal(id, it) }
         val older = had.filter { it.print != current.print }.groupBy { it.print }.values
-            .map { same -> same.firstOrNull { it.wrap == sealer.wrapId || !lost(it) } ?: same.first() }
+            // The copy sealed now surely opens. The key of an older one can be dead while it doesn't count as lost.
+            .map { same -> same.firstOrNull { it.wrap == sealer.wrapId } ?: same.firstOrNull { !lost(it) } ?: same.first() }
             .take(MAX_OLDER)
         return Row(
             id = id, origin = before?.origin ?: account.origin, realm = account.realm, username = account.username,

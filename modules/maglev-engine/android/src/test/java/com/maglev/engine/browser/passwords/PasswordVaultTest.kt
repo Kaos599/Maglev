@@ -545,6 +545,22 @@ class PasswordVaultTest {
         assertEquals(1, import(false, login("one"))!!.same)
     }
 
+    /** The old copy may open nothing any more, and the page offers to delete the file next. */
+    @Test fun anImportTakesTheFilesCopyOfAPreviousPasswordToo() {
+        save("old")
+        val id = save("new").id
+        val key = crypto.states.keys.single()
+        crypto.fromOldAndroid += key
+        crypto.alwaysAsks += key
+        val done = import(false, login("old", line = 1), login("new", line = 2))!!
+        assertEquals(listOf(1, 0), listOf(done.added, done.same))
+        assertTrue("there is not room for every previous one", done.keepFileFirst)
+        assertFalse("nothing needs the old key any more", key in crypto.states)
+        assertEquals("new", word(id))
+        vault.restorePrevious(id)
+        assertEquals("old", word(id))
+    }
+
     @Test fun undoingAnImportSurvivesARestartAndLeavesLaterChangesAlone() {
         val id = save("one").id
         val cleo = save("c1", Account(shop, null, "cleo")).id
