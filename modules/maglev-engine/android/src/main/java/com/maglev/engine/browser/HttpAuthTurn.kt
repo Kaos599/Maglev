@@ -7,7 +7,8 @@ package com.maglev.engine.browser
  *
  * WebView's order, from Chromium's AwWebContentsObserver.java: a 401 page that commits gives doUpdateVisitedHistory,
  * and onPageFinished comes after it when the 401 has a body and before it when it has none. onPageCommitVisible waits
- * for the page to be drawn, so it can arrive after the next load has begun. specs/browser-http-auth models this.
+ * for the page to be drawn, so it can arrive after the next load has begun, or never. onPageStarted comes right before
+ * the commit. specs/browser-http-auth models this.
  */
 internal class HttpAuthTurn {
     /** A refused GET address, with what the person's navigation was, so that loading it again is still theirs. */
@@ -16,7 +17,10 @@ internal class HttpAuthTurn {
         internal var finished = false
     }
 
-    private class Submitted(val url: String, val report: (Boolean) -> Unit)
+    private class Submitted(val url: String, val report: (Boolean) -> Unit) {
+        /** onPageStarted came after the answer was sent. */
+        var started = false
+    }
 
     // From the request until the page commits. After that a request on the same host belongs to the page.
     @Volatile private var loading = false
@@ -53,11 +57,19 @@ internal class HttpAuthTurn {
         return true
     }
 
-    /** doUpdateVisitedHistory. The address to load again when this was the last callback to wait for. */
-    fun committed(url: String?, main: String?): Retry? {
+    /**
+     * doUpdateVisitedHistory. A page that is [loaded] without an error behind a sent answer is the site letting the
+     * person in. Returns the address to load again when this was the last callback to wait for.
+     */
+    fun committed(url: String?, main: String?, loaded: Boolean): Retry? {
         if (url == null) return null
         page = url
         ended(url, main)
+        // Not compared with [main]: a script on this page may already have sent the tab elsewhere.
+        submitted?.takeIf { it.started && HttpAuthRules.sameAddress(it.url, url) }?.let {
+            submitted = null
+            it.report(loaded)
+        }
         return takeRetry()
     }
 
@@ -79,6 +91,28 @@ internal class HttpAuthTurn {
     /** The person's answer went to the site. [report] gets true once the site has let them in, false otherwise. */
     fun submit(url: String, report: (Boolean) -> Unit) {
         submitted = Submitted(url, report)
+    }
+
+    /**
+     * onPageStarted. A page on screen that changes its own history also gives doUpdateVisitedHistory, but never this, so
+     * the 401 page that is still there can't pass for the page behind the sign-in.
+     */
+    fun started(url: String?) {
+        submitted?.takeIf { HttpAuthRules.sameAddress(it.url, url) }?.started = true
+    }
+
+    /**
+     * A page goes elsewhere by itself. WebView says so at once but posts the callbacks of that page, so its commit can
+     * still be on the way. Post the result behind them: it gives the save up when no commit came.
+     */
+    fun jumped(): () -> Unit {
+        val left = submitted
+        return {
+            if (left != null && submitted === left) {
+                submitted = null
+                left.report(false)
+            }
+        }
     }
 
     /** The load of [url] was [accepted] or not. A null [url] ends whatever waits. */

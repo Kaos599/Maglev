@@ -106,7 +106,12 @@ function checkHttpAuthScreens() {
   check('TalkBack hears a rejected sign-in and a failed save', /<Note alert>\{warning\}/.test(dialog) && /<Note alert>\{error\}/.test(dialog) &&
     /accessibilityRole=\{alert \? 'alert' : undefined\}[\s\S]*accessibilityLiveRegion=\{alert \? 'assertive' : 'none'\}/.test(dialog));
   check('a site cannot fill the dialog with its realm', /<Note lines=\{2\}>Area: \{realm\}<\/Note>/.test(dialog) && /numberOfLines=\{lines\}/.test(dialog));
-  check('the site clear says that a sign-in may last until a restart', /clearSiteSignIns: '[^']*until you restart Maglev\.'/.test(copy));
+  // WebView holds a sign-in on plain http and in a private tab too. Only an https page outside private browsing can have a saved one.
+  const site = read('app/browser.tsx');
+  check('the site clear says on every page that a sign-in may last until a restart', /clearSiteLive: '[^']*until you restart Maglev\.'/.test(copy) &&
+    /clearSiteBody\(pageHost\)\}\s*\{browserTabs\.thisPage\.clearSiteLive\}\s*\{\(!prefs\.privateBrowsing \|\| activeSignInSite\) && page\?\.url\.startsWith\('https:\/\/'\) \? browserTabs\.thisPage\.clearSiteSignIns : null\}/.test(site));
+  // A WebView without DELETE_BROWSING_DATA keeps them when the cookies go.
+  check('Clear browsing data does not promise to end every sign-in', /dataSubtitle: '[^']*may stay signed in until you restart Maglev\./.test(copy));
   // Clearing cookies can't delete a saved sign-in, or stop on a store it can't read, when it never opens the store.
   const users = [];
   const walk = (dir) => {

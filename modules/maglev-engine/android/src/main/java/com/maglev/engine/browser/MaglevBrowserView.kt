@@ -2786,9 +2786,15 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
 
     private fun finishHttpAuth(url: String?, accepted: Boolean) = httpAuth.settle(url, accepted, mainRequestUrl)
 
-    private fun cancelHttpAuth() {
+    /** [jump]: the page goes elsewhere by itself, perhaps before WebView's callbacks said that it had committed. */
+    private fun cancelHttpAuth(jump: Boolean = false) {
         httpAuth.dropped()
-        finishHttpAuth(null, false)
+        if (jump) {
+            val giveUp = httpAuth.jumped()
+            mainHandler.post { giveUp() }
+        } else {
+            finishHttpAuth(null, false)
+        }
         val request = pendingAuth ?: return
         pendingAuth = null
         request.handler.cancel()
@@ -2968,7 +2974,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
                 // Sub-frames: only web pages load; anything else is refused, but never reported as a refusal of the page.
                 return scheme != "http" && scheme != "https" && uri.toString() != "about:blank"
             }
-            if (!request.isRedirect || !httpAuth.carry(uri.toString())) cancelHttpAuth()
+            if (!request.isRedirect || !httpAuth.carry(uri.toString())) cancelHttpAuth(jump = !request.isRedirect)
             archiveHandoff.clear()
             redirectInFlight = request.isRedirect
             redirectTarget = if (request.isRedirect) uri.toString() else null
@@ -3216,6 +3222,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
 
         override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
             if (!currentView(view)) return
+            httpAuth.started(url)
             if (!pageCallbacks.start(url)) return
             documentMode = desktopMode
             traversalMode = null
@@ -3315,7 +3322,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         }
 
         override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) {
-            val retry = if (currentView(view)) httpAuth.committed(url, mainRequestUrl) else null
+            val retry = if (currentView(view)) httpAuth.committed(url, mainRequestUrl, !loadFailed && sslRefusedUrl == null) else null
             updateVisitedHistory(view, url, isReload)
             // The attachment request may own the navigation slot even though the old document stayed visible.
             if (currentView(view) && !isReload && url != null) offerInterruptedDownload(view, url)

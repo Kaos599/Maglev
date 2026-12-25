@@ -687,6 +687,8 @@ check('HTTP sign-in belongs to the active browser tab and consumes a matching ch
   const httpErrors = view.match(/override fun onReceivedHttpError\([\s\S]*?\n        \}/g) || [];
   assert.strictEqual(httpErrors.length, 1, 'one HTTP error callback handles both paths');
   assert(/if \(!request\.isForMainFrame\) return\s+if \(!currentView\(view\)\) return\s+finishHttpAuth\(request.url.toString\(\), false\)\s+archiveHandoff.reject/.test(httpErrors[0]));
+  // The commit needs no drawn frame: a page that jumps at once, or one behind another app, is accepted too.
+  assert(/override fun onPageStarted\([^\n]*\n\s*if \(!currentView\(view\)\) return\s+httpAuth\.started\(url\)/.test(view));
   assert(/onPageCommitVisible\(view:[\s\S]{0,250}httpAuth\.shown\(url, mainRequestUrl, !loadFailed && sslRefusedUrl == null\)/.test(view));
   assert(/fun tearDown[^{]+\{\s*cancelHttpAuth\(\)/.test(view));
   assert(/active = value\s+if \(!value && AppUpdater\.inForeground\) cancelHttpAuth\(\)/.test(view));
@@ -720,7 +722,7 @@ check('a refused sign-in is asked again once, whichever of finish and commit com
   const finished = view.split('override fun onPageFinished(')[1].split('override fun doUpdateVisitedHistory(')[0];
   assert(/val retry = httpAuth\.finished\(url, mainRequestUrl\)[\s\S]*askAgain\(retry\)\s*\}\s*$/.test(finished));
   const committed = view.split('override fun doUpdateVisitedHistory(')[1].split('private fun updateVisitedHistory(')[0];
-  assert(/val retry = if \(currentView\(view\)\) httpAuth\.committed\(url, mainRequestUrl\) else null[\s\S]*askAgain\(retry\)/.test(committed));
+  assert(/val retry = if \(currentView\(view\)\) httpAuth\.committed\(url, mainRequestUrl, !loadFailed && sslRefusedUrl == null\) else null[\s\S]*askAgain\(retry\)/.test(committed));
   // The 401 page can show after the second load began.
   const shown = view.split('override fun onPageCommitVisible(')[1].split('override fun onPageFinished(')[0];
   assert(!/httpAuth\.(ended|committed|finished)\(/.test(shown), 'the late callback ends nothing');
@@ -728,7 +730,10 @@ check('a refused sign-in is asked again once, whichever of finish and commit com
 
 check('a redirect on the same origin keeps the save waiting, and addresses compare without their fragment', () => {
   const link = view.slice(view.indexOf('override fun shouldOverrideUrlLoading'), view.indexOf('override fun onReceivedError'));
-  assert(/if \(!request\.isRedirect \|\| !httpAuth\.carry\(uri\.toString\(\)\)\) cancelHttpAuth\(\)/.test(link));
+  assert(/if \(!request\.isRedirect \|\| !httpAuth\.carry\(uri\.toString\(\)\)\) cancelHttpAuth\(jump = !request\.isRedirect\)/.test(link));
+  const cancel = view.slice(view.indexOf('private fun cancelHttpAuth('), view.indexOf('private fun askAgain'));
+  assert(/val giveUp = httpAuth\.jumped\(\)\s+mainHandler\.post \{ giveUp\(\) \}/.test(cancel), 'a jump can overtake the commit of its own page');
+  assert(/\} else \{\s*finishHttpAuth\(null, false\)/.test(cancel), 'everything else gives the save up at once');
   const carry = turn.slice(turn.indexOf('fun carry('), turn.indexOf('fun shown('));
   assert(carry.includes('!HttpAuthRules.sameOrigin(from.url, target)) return false'));
   assert(!/url [!=]= mainRequestUrl/.test(view), 'mainRequestUrl is compared through sameAddress');
