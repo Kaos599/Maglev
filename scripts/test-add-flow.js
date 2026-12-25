@@ -202,6 +202,7 @@ async function recognised() {
 
 // Run the screen's resolve and add handlers with controlled native answers.
 async function repairFlow() {
+  const { addErrorNotice, addErrorSnackbar } = await import('../utils/addErrorNotice.ts');
   const { privateFileHash } = await import('../utils/search/magnet.ts');
   const preview = addTorrent.slice(addTorrent.indexOf('const adding = phase'), addTorrent.indexOf('const boxState ='));
   check('repair offers the same engine restart action as a new add',
@@ -248,7 +249,7 @@ async function repairFlow() {
     const inputs = {
       useCallback: f => f, useEffect: f => f(), invalidateStart: noop, startAttempt: { current: 0 },
       ownsAddRoute: () => focused && !leftRef.current, token: { current: 0 }, sourceRef: {}, setMessage: noop, setAddStopped: noop,
-      navigation: { isFocused: () => focused }, leaveScreen: go => { if (focused) go(); },
+      navigation: { isFocused: () => focused }, inFront: () => focused, goAway: go => { if (focused) go(); }, addErrorNotice, addErrorSnackbar,
       failAdd: () => 'stopped', restartEngine: () => { events.push('restart'); return restarting; },
       setFileUnreadable: noop, setAddError: noop, setQueuedAdd: noop, setPhase: phase => events.push(phase),
       takePrefetchedMetadata: () => null, waitForPrefetchCancellation: () => null, privateFileHash, RESOLVE_TIMEOUT_MS: 10, maglevEngine: { resolveMetadata: async () => meta },
@@ -318,6 +319,7 @@ async function repairFlow() {
 
 // Exercise the combined screen's real Start handler with a stale probe and both duplicate decisions.
 async function startNowExitFlow() {
+  const { addErrorNotice, addErrorSnackbar } = await import('../utils/addErrorNotice.ts');
   const { stripTypeScriptTypes } = require('node:module');
   const handler = addTorrent.slice(addTorrent.indexOf('  const startNow = async'), addTorrent.indexOf('  latestAdd.current ='));
   const closeHandler = addTorrent.slice(addTorrent.indexOf('  const leave = useCallback('), addTorrent.indexOf('  const finishAdded ='));
@@ -339,11 +341,11 @@ async function startNowExitFlow() {
       startGeneration: 0, startAttempt: { current: 0 }, ownsAddRoute: () => focused && !leftRef.current,
       leftRef, setStarting: noop,
       useCallback: f => f, useEffect: f => f(),
-      navigation: { isFocused: () => focused }, leaveScreen: go => { if (focused) go(); },
+      navigation: { isFocused: () => focused }, inFront: () => focused, goAway: go => { if (focused) go(); }, addErrorNotice, addErrorSnackbar,
       maglevEngine: { cancelResolve: () => { events.push('cancel'); return cancel.promise; } },
       token: { current: 0 }, saveOptions: () => ({}), save: { target: {}, remember: noop, noteAddFailure: noop },
       shareStats: () => ({}), addTorrent: () => { events.push('add'); return add.promise; },
-      haptic: noop, showNotice: noop, notices: { addTorrent: { addedWaiting: 'added', addFailed: 'failed' } },
+      haptic: noop, showNotice: n => events.push(n.message === 'added' ? 'says added' : 'says failed'), notices: { addTorrent: { addedWaiting: 'added', addFailed: 'failed' } },
       router: { replace: () => events.push('navigate'), canGoBack: () => true, back: () => events.push('back') }, showDuplicate: () => events.push('duplicate'),
       setAddError: noop, setPhase: noop, failAdd: () => 'failed',
     };
@@ -366,6 +368,8 @@ async function startNowExitFlow() {
       count('add') === (['before', 'duringCancel', 'systemBack', 'cancelFailure'].includes(mode) ? 0 : 1) &&
       count('navigate') === (['open', 'double'].includes(mode) ? 1 : 0) && count('duplicate') === 0 &&
       count('cancel') === (mode === 'before' ? 0 : 1));
+    check(mode + ' says how a Start now that went out ended',
+      count('says added') === (['open', 'double'].includes(mode) ? 1 : 0) && count('says failed') === (['addFailure', 'addThrow'].includes(mode) ? 1 : 0));
   }
 }
 
@@ -381,7 +385,7 @@ async function startNowGenerationFlow() {
     const promise = new Promise((yes, no) => { resolve = yes; reject = no; });
     return { promise, resolve, reject };
   };
-  for (const mode of ['retained', 'replaceCancel', 'replaceAdd', 'blurCancel', 'blurAdd', 'blurFailure', 'retry', 'retryAfterCancelBlur', 'retryAfterAddBlur']) {
+  for (const mode of ['retained', 'replaceCancel', 'replaceAdd', 'replaceFailure', 'blurCancel', 'blurAdd', 'blurFailure', 'retry', 'retryAfterCancelBlur', 'retryAfterAddBlur']) {
     const cancel = deferred(), add = deferred(), events = [];
     const noop = () => {};
     let focused = true;
@@ -389,7 +393,7 @@ async function startNowGenerationFlow() {
       token: { current: 1 }, startAttempt: { current: 0 }, ownsAddRoute: () => focused,
       lastAdd: {}, latestAdd: {}, sourceRef: { current: 'magnet:A' },
       parseSource: () => ({ infoHash: 'hash' }), starting: false, startingRef: { current: false },
-      leftRef: { current: false }, setStarting: noop, leave: () => { events.push('leave'); return true; }, leaveScreen: go => go(),
+      leftRef: { current: false }, setStarting: noop, leave: () => { events.push('leave'); return true; }, inFront: () => focused, goAway: go => go(), sayAddFailed: () => events.push('says failed'),
       maglevEngine: { cancelResolve: () => { events.push('cancel'); return cancel.promise; } },
       saveOptions: () => ({}), save: { target: {}, remember: noop, noteAddFailure: () => events.push('failure') },
       shareStats: () => ({}), addTorrent: source => { events.push('add:' + source); return add.promise; },
@@ -417,12 +421,17 @@ async function startNowGenerationFlow() {
     if (mode === 'blurCancel' || mode === 'retryAfterCancelBlur') blur();
     cancel.resolve();
     await Promise.resolve();
-    if (mode === 'replaceAdd') replace();
+    if (mode === 'replaceAdd' || mode === 'replaceFailure') replace();
     if (['blurAdd', 'blurFailure', 'retryAfterAddBlur'].includes(mode)) blur();
-    add.resolve(mode === 'blurFailure' ? { ok: false, code: 'DUPLICATE' } : { ok: true });
+    add.resolve(mode === 'blurFailure' || mode === 'replaceFailure' ? { ok: false, code: 'DUPLICATE' } : { ok: true });
     await pending;
     if (mode.startsWith('retryAfter')) await make()();
-    const stale = ['retained', 'replaceCancel', 'replaceAdd', 'blurCancel', 'blurAdd', 'blurFailure'].includes(mode);
+    const stale = ['retained', 'replaceCancel', 'replaceAdd', 'replaceFailure', 'blurCancel'].includes(mode);
+    const count = event => events.filter(e => e === event).length;
+    // Once the add is out, a screen that came and went over this one doesn't call it off: its answer still ends the wait.
+    if (mode === 'blurAdd') check('blurAdd closes the screen and says it was added', ['leave', 'navigate', 'notice'].every(e => count(e) === 1) && count('add:magnet:A') === 1);
+    if (mode === 'blurFailure') check('blurFailure shows its answer on the screen and stays', count('duplicate') === 1 && !count('leave') && !count('navigate') && !count('notice'));
+    if (mode === 'replaceFailure') check('replaceFailure is told although another magnet has the screen', count('says failed') === 1);
     check(mode + ' ignores stale Start now work',
       (!stale || !events.some(e => ['leave', 'navigate', 'notice', 'failure', 'error', 'phase', 'duplicate'].includes(e))) &&
       (!['retained', 'replaceCancel', 'blurCancel'].includes(mode) || !events.some(e => e.startsWith('add:'))) &&
@@ -435,6 +444,7 @@ async function startNowGenerationFlow() {
 
 // The router commits a route before React delivers passive focus effects. Keep those steps separate.
 async function startNowRouterFlow() {
+  const { addErrorNotice, addErrorSnackbar } = await import('../utils/addErrorNotice.ts');
   const { privateFileHash } = await import('../utils/search/magnet.ts');
   const { stripTypeScriptTypes } = require('node:module');
   const { StackRouter } = require('../node_modules/expo-router/build/react-navigation/routers/StackRouter');
@@ -498,8 +508,14 @@ async function startNowRouterFlow() {
       useEffect: f => { const cleanup = f(); if (cleanup) passiveCleanups.push(cleanup); },
       useLayoutEffect: f => { layoutEffects.push(f); layoutCleanups.push(f()); },
       navigation: { isFocused, getState: () => state }, setSending: noop,
-      // No link comes in here. test-share-while-adding.js runs the real one with links.
-      useLeaveScreen: () => ({ leave: go => { if (isFocused()) go(); } }),
+      // The same choice as the real one, without its wait. test-share-while-adding.js runs the real one with links.
+      useLeaveScreen: () => ({ inFront: isFocused, leave: go => {
+        const own = state.routes.find(r => r.key === route.key);
+        if (own?.params.source !== route.params.source) return;
+        if (isFocused()) go();
+        else actions.push({ type: 'POP', payload: { count: 1 }, source: route.key, target: state.key });
+      } }),
+      addErrorNotice, addErrorSnackbar,
       router: { canGoBack: () => state.index > 0, back: () => actions.push(back),
         replace: () => actions.push({ type: 'REPLACE', payload: { name: 'transfers' } }) },
       token: { current: 0 }, sourceRef: { current: 'A' }, startingRef: { current: false },
@@ -587,6 +603,7 @@ async function startNowRouterFlow() {
   await app.submitAs(pending, success);
   app.flush();
   check('push keeps the new route when the old add replies before blur delivery', app.top().name === 'repick');
+  check('and the finished Add torrent goes from under it', app.stack().join(',') === 'transfers,browser,repick');
 
   app = fixture();
   pending = app.start();
@@ -600,19 +617,39 @@ async function startNowRouterFlow() {
   check('submitted add cannot navigate a fresh opening after Back and unmount',
     app.top().name === 'add-torrent' && app.actions.length === 0);
 
+  const hideAndReveal = () => {
+    app.push('repick');
+    app.push('repick');
+    app.hide();
+    app.dispatch(back);
+    app.dispatch(back);
+    app.reveal();
+  };
+  app = fixture();
+  pending = app.start();
+  hideAndReveal();
+  app.cancels[0].reply();
+  await app.submitAs(pending, success);
+  check('a Start now that was not out before the stack hid its Activity adds nothing after reveal',
+    app.top().name === 'add-torrent' && app.adds.length === 0 && app.actions.length === 0);
+
   app = fixture();
   pending = app.start();
   app.cancels[0].reply();
   await Promise.resolve();
-  app.push('repick');
-  app.push('repick');
-  app.hide();
-  app.dispatch(back);
-  app.dispatch(back);
-  app.reveal();
+  hideAndReveal();
   await app.submitAs(pending, success);
-  check('an add started before the stack hid its Activity cannot navigate after reveal',
-    app.top().name === 'add-torrent' && app.actions.length === 0);
+  app.flush();
+  check('an add that was out before the stack hid its Activity closes only its own screen after reveal',
+    app.stack().join(',') === 'transfers,browser,transfers');
+
+  app = fixture();
+  pending = app.start();
+  app.cancels[0].reply();
+  await Promise.resolve();
+  hideAndReveal();
+  await app.submitAs(pending, { ok: false, code: 'ENGINE_UNAVAILABLE' });
+  check('one that fails leaves the screen open', app.top().name === 'add-torrent' && app.actions.length === 0);
   const explicit = app.start();
   app.cancels[1]?.reply();
   await Promise.resolve();
@@ -686,7 +723,7 @@ async function blockedStartFlow() {
       allowLanRef: { current: false }, linkHeadersRef: { current: {} }, duplicate: { plan: 'plan', recheck: noop },
       nameFromUrl: url => { named.push(url); return 'new.bin'; }, saveOptions: () => ({}), save: { target: {}, remember: noop }, parts: 1,
       haptic: noop, subs: { show: false }, showNotice: noop, queuedNotice: noop, settleMorph: async () => {},
-      router: { dismissTo: noop }, leave: go => go(),
+      router: { dismissTo: noop }, leave: go => go(), inFront: () => true,
     };
     const start = new Function(...Object.keys(inputs), code + '\nreturn start;')(...Object.values(inputs));
     await start(true, false, decision);
