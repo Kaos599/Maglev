@@ -125,7 +125,7 @@ object VideoNotices {
     /**
      * The queue's result. Everything in: "Added all 8 links." on Finished, silent, gone after 10 s, under the one shared
      * [ID_ADDED]. Something to fix: "Added 22 of 24. 2 couldn't be downloaded." on Needs you with Show details, until
-     * handled. While Transfers is on screen the confirmation is not posted (the toast says it), and the progress goes.
+     * handled. A list its site stopped says so and why under it. While Transfers is on screen the confirmation is not posted (the toast says it), and the progress goes.
      */
     fun queueEnded(c: Context, q: JSONObject) {
         val id = q.optString("id")
@@ -152,7 +152,10 @@ object VideoNotices {
             .setCategory(if (allAdded) NotificationCompat.CATEGORY_STATUS else NotificationCompat.CATEGORY_ERROR)
             .setContentIntent(open(c, queueRoute(id), nid))
             .addAction(0, "Show details", open(c, queueRoute(id), nid + 1))
-        if (counts.omittedVideos > 0) b.setStyle(NotificationCompat.BigTextStyle().bigText(result))
+        val stopped = QueueText.stoppedLine(q)
+        if (stopped != null) b.setContentText(stopped)
+        val long = listOfNotNull(result.takeIf { counts.omittedVideos > 0 }, stopped)
+        if (long.isNotEmpty()) b.setStyle(NotificationCompat.BigTextStyle().bigText(long.joinToString("\n")))
         // A confirmation is not work: it goes by itself, quietly, and a later batch's takes its place.
         if (allAdded) b.setSilent(true).setTimeoutAfter(ADDED_TIMEOUT_MS)
         post(c, nid, b.build())
@@ -214,8 +217,11 @@ object VideoNotices {
 
 /** The queue's words, kept apart from Android so a JVM test can read them. */
 object QueueText {
-    /** [added]: what the queue added; [already]: entries that were in Maglev before (not added, not missing either). */
-    data class Counts(val total: Int, val added: Int, val notAdded: Int, val already: Int = 0, val omittedVideos: Int = 0, val photos: Int = 0)
+    /**
+     * [added]: what the queue added; [already]: entries that were in Maglev before (not added, not missing either);
+     * [unreached]: entries the list stopped itself before trying, which have not failed and are not in [notAdded].
+     */
+    data class Counts(val total: Int, val added: Int, val notAdded: Int, val already: Int = 0, val omittedVideos: Int = 0, val photos: Int = 0, val unreached: Int = 0)
 
     fun progress(at: Int, total: Int) = "Adding $at of $total…"
 
@@ -224,14 +230,37 @@ object QueueText {
         var added = 0
         var already = 0
         var photos = 0
+        var unreached = 0
         for (i in 0 until arr.length()) {
             if (q.optString("quality") == "photo" || arr.optJSONObject(i)?.optString("kind") == "photo") photos++
             when (arr.optJSONObject(i)?.optString("result")) {
                 "added" -> added++
                 "duplicate" -> already++
+                "listStopped" -> unreached++
             }
         }
-        return Counts(arr.length(), added, arr.length() - added - already, already, q.optInt("omittedVideos", 0), photos)
+        return Counts(arr.length(), added, arr.length() - added - already - unreached, already, q.optInt("omittedVideos", 0), photos, unreached)
+    }
+
+    /**
+     * Why a list stopped itself, in the words its screen and Transfers use (`listStoppedLine`), so the entries the result
+     * leaves out are explained. Null for a list that didn't, and for a batch, whose sites stop one by one.
+     */
+    fun stoppedLine(q: JSONObject): String? {
+        val by = q.optString("listStoppedBy")
+        if (by.isEmpty() || q.optBoolean("batch")) return null
+        val site = q.optString("listStoppedSite").ifEmpty { null }
+        val why = when (by) {
+            "SIGN_IN_MISSING" -> site?.let { "Maglev isn't signed in to $site." }
+            "SITE_RATE_LIMITED" ->
+                if (site != null && site != "youtube.com") "$site is limiting your account or connection for now."
+                else "YouTube is limiting your account for up to an hour."
+            "SIGN_IN_PRIVATE" -> "Private browsing is on."
+            "SIGN_IN_FILE_UNREADABLE" -> "Import your cookies file again."
+            "SIGN_IN_BROWSER_UNSUPPORTED" -> "Maglev's browser can't share its sign-in on this phone."
+            else -> null
+        }
+        return if (why == null) "The list stopped" else "The list stopped. $why"
     }
 
     /**
@@ -252,12 +281,16 @@ object QueueText {
         return when {
             state == "full" -> "Storage full. Added ${n.added} of ${n.total}.$alreadyLine"
             state == "stopped" -> "Stopped. Added ${n.added} of ${n.total}.$alreadyLine"
-            batch -> if (n.notAdded == 0) {
+            // A batch can't go on with the links a site stopped, so they count as not added.
+            batch -> if (n.notAdded + n.unreached == 0) {
                 if (n.total == 1) "Added 1 link." else "Added all ${n.total} links."
             } else {
-                val couldnt = if (n.notAdded == 1) "1 couldn't be added." else "${n.notAdded} couldn't be added."
+                val left = n.notAdded + n.unreached
+                val couldnt = if (left == 1) "1 couldn't be added." else "$left couldn't be added."
                 "Added ${n.added + n.already} of ${n.total}. $couldnt"
             }
+            // Nothing failed, but the list stopped before the end: only how far it got.
+            n.notAdded == 0 && n.unreached > 0 -> "Added ${n.added} of ${n.total}.$alreadyLine"
             n.already > 0 -> {
                 val couldnt = if (n.notAdded == 0) "" else " ${n.notAdded} couldn't be downloaded."
                 "Added ${n.added} of ${n.total}.$alreadyLine$couldnt"
@@ -282,8 +315,8 @@ object QueueText {
     /**
      * True when the result only confirms the adds: at least one thing was queued and everything got in. "Storage full"
      * and "Stopped" are never a plain confirmation, even when nothing failed: the user needs to see why the queue
-     * ended. A failed entry, a timeout or a stopped site also leaves [Counts.notAdded] above zero.
+     * ended. A failed entry or a timeout leaves [Counts.notAdded] above zero, and a stopped site [Counts.unreached].
      */
     fun allAdded(state: String, n: Counts): Boolean =
-        n.total > 0 && n.omittedVideos == 0 && n.notAdded == 0 && state != "full" && state != "stopped"
+        n.total > 0 && n.omittedVideos == 0 && n.notAdded == 0 && n.unreached == 0 && state != "full" && state != "stopped"
 }

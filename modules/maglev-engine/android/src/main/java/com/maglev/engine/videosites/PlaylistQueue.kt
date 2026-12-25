@@ -342,10 +342,10 @@ object PlaylistQueue {
      * `videoQueueRetryFailed` (`YouRetryFailed`): Try again on a playlist queue that is done. Under [VideoWork.lock] the entries
      * that failed or took too long (only [entryId] when one is named, and then only an entry that failed or took too long) go
      * back to waiting and the queue runs again; the entries that were added stay as they are, so nothing is read or added twice.
-     * Without [entryId] the entries the list stopped itself before reaching run again too, unless it stopped for a reason a
-     * retry can't fix (a rate limit and the like: then only the failed and timed out ones run). Entries that need your account
-     * run again only when the queue was started with it (its grant is written again first); otherwise they are left to
-     * Try these with my account. `INVALID_STATE` for a batch, a queue that isn't done or has nothing to run. A queue that is
+     * Without [entryId] the entries the list stopped itself before reaching run too, whatever stopped it: they never failed,
+     * and if the site still limits you the first read stops the list again. Entries that need your account, and the rest of a
+     * list that stopped for want of one, run again only when the queue was started with it (its grant is written again
+     * first); otherwise they are left to Try these with my account. `INVALID_STATE` for a batch, a queue that isn't done or has nothing to run. A queue that is
      * already running again (a second tap) answers ok. A stopped or full queue is started over from the screen instead.
      * One retry at a time ([retryLock]), like the retry with your account.
      */
@@ -387,8 +387,8 @@ object PlaylistQueue {
                     val needsAccount = r == "failed" && x.optString("code") in NEEDS_ACCOUNT
                     if (entryId != null) x.optString("id") == entryId && (r == "failed" || r == "timeout")
                     else if (r == "failed" || r == "timeout") withAccount || !needsAccount
-                    // Entries the list never reached run again unless the stop is one a retry can't fix.
-                    else r == "listStopped" && why != "other" && (withAccount || why != "account")
+                    // The entries the list never reached go on with the rest.
+                    else r == "listStopped" && BatchRules.restGoesOn(why, withAccount)
                 }
                 if (again.isEmpty()) return@synchronized false
                 for (x in again) {
@@ -1258,7 +1258,8 @@ object PlaylistQueue {
     /**
      * A file link or a link of unknown kind: probed, then added with the probe's name; a page that isn't a file is read
      * quietly. A page of a site the reader knows is read too when the probe gives an error, no answer, or JSON or a script
-     * ([ReaderSites]); when the page holds nothing, what the probe said stands: its error, or the file.
+     * ([ReaderSites]); when the page holds nothing, what the probe said stands: its error, or the file. A paywall, a missing
+     * page and a busy server are never read.
      */
     private fun runFile(c: Context, q: JSONObject, e: JSONObject, iterSnap: Map<String, Any?>) {
         val qid = q.getString("id")
@@ -1289,7 +1290,7 @@ object PlaylistQueue {
             }
             return
         }
-        if (readFirst) runVideo(c, q, e, quiet = true, iterSnap = iterSnap, instead = { addProbed(c, q, e, probe, signIn, iterSnap) })
+        if (readFirst) runVideo(c, q, e, quiet = true, iterSnap = iterSnap, instead = { addProbed(c, q, e, probe, signIn, iterSnap) }, file = true)
         else addProbed(c, q, e, probe, signIn, iterSnap)
     }
 
@@ -1392,9 +1393,10 @@ object PlaylistQueue {
      * A video page. For a playlist entry or a batch's video: read with the 90 s limit, pick by quality, check space, mark
      * `adding`, add under the lock. [quiet] is a batch link that was not a file and is read as a guess (20 s): a page with
      * no video there ends as `NOT_A_FILE_NO_VIDEO`, not as the page's own error, or with [instead] when the caller has
-     * something else to do with a link whose page holds nothing.
+     * something else to do with a link whose page holds nothing. [file]: the probe named a file, so [instead] adds it unless a
+     * video or sound is really found; a refusal or an error of the reader doesn't fail the entry or stop its site.
      */
-    private fun runVideo(c: Context, q: JSONObject, e: JSONObject, quiet: Boolean, iterSnap: Map<String, Any?>, instead: (() -> Unit)? = null) {
+    private fun runVideo(c: Context, q: JSONObject, e: JSONObject, quiet: Boolean, iterSnap: Map<String, Any?>, instead: (() -> Unit)? = null, file: Boolean = false) {
         val qid = q.getString("id")
         val eid = e.getString("id")
         val url = e.getString("url")
@@ -1444,9 +1446,9 @@ object PlaylistQueue {
             VideoSites.read(c, readUrl, holder, failedCopy, null, q.optString("signIn", VideoSites.SIGN_IN_AUTO), qid)
         } catch (x: VideoSites.VideoSitesException) {
             when {
-                timedOut.get() -> if (instead != null) nothing = true else update(c, qid, eid, settled = true) { _, y -> y.put("result", "timeout") }
-                x.code == VideoSites.CANCELLED -> Unit // Stop adding: the entry already says so
-                instead != null && !BatchRules.provesVideo(x.code) -> nothing = true
+                x.code == VideoSites.CANCELLED && !timedOut.get() -> Unit // Stop adding: the entry already says so
+                instead != null && (file || timedOut.get() || !BatchRules.provesVideo(x.code)) -> nothing = true
+                timedOut.get() -> update(c, qid, eid, settled = true) { _, y -> y.put("result", "timeout") }
                 // A guess at a page that isn't a known video site: any answer that doesn't prove a video is there is "no video".
                 quiet && !BatchRules.provesVideo(x.code) -> update(c, qid, eid, settled = true) { _, y -> y.put("result", "failed").put("code", "NOT_A_FILE_NO_VIDEO") }
                 x.code in STOPS_LIST -> if (batch) stopSite(c, qid, eid, x.code, x.site, x.source) else stopItself(c, qid, eid, x.code, x.site, x.source)
@@ -1486,7 +1488,7 @@ object PlaylistQueue {
         val option = if (quality == "audio") null else info?.let { VideoSiteInfo.pick(it, quality) }
         if (info == null || (audio == null && option == null)) {
             val noVideo = quiet && (info == null || info.options.isEmpty())
-            if (noVideo && instead != null) { instead(); return }
+            if (instead != null && (file || noVideo)) { instead(); return }
             update(c, qid, eid, settled = true) { _, y -> y.put("result", "failed").put("code", if (noVideo) "NOT_A_FILE_NO_VIDEO" else "SITE_NO_FORMAT") }
             return
         }
@@ -1905,6 +1907,12 @@ internal object BatchRules {
      * limit error carries no site, so the entry's own link decides. Empty when the link has no host.
      */
     fun siteOf(url: String?): String = SignInSites.siteOf(url) ?: VideoHosts.hostOf(url) ?: ""
+
+    /**
+     * Whether Try again (Resume) on a list that stopped itself runs what it never reached. [why] is its `stoppedWhy`; only a
+     * missing account holds the rest back, for Try these with my account, unless this run has the account ([withAccount]).
+     */
+    fun restGoesOn(why: String, withAccount: Boolean): Boolean = withAccount || why != "account"
 
     /** Does a stop on [stoppedSite] stop entry of [kind] on [entrySite]? Only video pages on the same site. */
     fun stoppedBy(kind: String, entrySite: String, stoppedSite: String): Boolean = kind == "video" && entrySite == stoppedSite

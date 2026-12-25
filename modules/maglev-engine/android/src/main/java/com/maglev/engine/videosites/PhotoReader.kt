@@ -78,8 +78,11 @@ object PhotoReader {
             deadline = System.nanoTime() + ms * 1_000_000
         }
 
-        /** The longest one request may still wait, so a short limit holds for a stalled answer too. */
-        internal fun wait(): Int = ((deadline - System.nanoTime()) / 1_000_000).coerceIn(1L, TIMEOUT_MS.toLong()).toInt()
+        /**
+         * The longest one wait of a request may take. A request waits twice, for the connection and for the answer, so each
+         * gets half of what is left, and a short limit holds for a site that stalls at both. (Looking the name up has no limit.)
+         */
+        internal fun wait(): Int = ((deadline - System.nanoTime()) / 2_000_000).coerceIn(1L, TIMEOUT_MS.toLong()).toInt()
 
         internal fun over(): Boolean = stopped || System.nanoTime() > deadline
 

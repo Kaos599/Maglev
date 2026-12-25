@@ -24,6 +24,16 @@ object ReaderSites {
     private val ENDING = Regex("\\.([a-z0-9]{1,5})$", RegexOption.IGNORE_CASE)
     private val DATA_TYPE = Regex("^(?:application|text)/(?:[\\w.-]+\\+)?(?:json|javascript|x-javascript|ecmascript)\\s*(?:;|$)", RegexOption.IGNORE_CASE)
 
+    private val MOBILE = Regex("^(?:www|m|mobile)\\.")
+
+    /**
+     * What the server itself says no with, or that there is nothing here. It is said at once and never followed by a read: a
+     * sign-in (401), a paywall (402), a proxy that wants a password (407), a page that is gone (404, 410), too many asks
+     * (429), a page closed for legal reasons (451) and a busy server (503). A 403 is not among them, because it doesn't say
+     * why: many sites refuse the plain check and give the reader's own request the page. utils/readerSites.ts says more.
+     */
+    private val SAID_NO = setOf(401, 402, 404, 407, 410, 429, 451, 503)
+
     /** Empty when the asset can't be read: links then keep the answer of the check. */
     private fun sites(context: Context): Set<String> {
         cached?.let { return it }
@@ -48,21 +58,29 @@ object ReaderSites {
         return ending.any { it.isLetter() } && !PAGE_ENDING.matches(ending)
     }
 
-    private fun knows(sites: Set<String>, url: String): Boolean {
-        val labels = VideoHosts.hostOf(url)?.split('.') ?: return false
-        return labels.indices.any { labels.drop(it).joinToString(".") in sites }
+    /**
+     * The link's host is one whose pages the reader takes: a listed video site, a host in the list, or any host under a
+     * `*.` entry. A company's other hosts (its mail, its accounts, its file store) never count: a link there is often
+     * private or signed, and must not be asked for a second time.
+     */
+    internal fun knows(sites: Set<String>, hosts: List<VideoHosts.Host>, url: String): Boolean {
+        val host = VideoHosts.hostOf(url) ?: return false
+        val listed = host.replace(MOBILE, "")
+        if (hosts.any { it.host == listed } || host.removePrefix("www.") in sites) return true
+        val labels = host.split('.')
+        return (1 until labels.size).any { "*." + labels.drop(it).joinToString(".") in sites }
     }
 
     /** The link may be a page of a site the reader knows. A cloud share link and an address that names a file never are. */
     internal fun mayBePage(sites: Set<String>, hosts: List<VideoHosts.Host>, url: String): Boolean =
-        (VideoHosts.siteOf(hosts, url) != null || knows(sites, url)) && !ShareHosts.isShareLink(url) && !namesFile(url)
+        knows(sites, hosts, url) && !ShareHosts.isShareLink(url) && !namesFile(url)
 
     fun mayBePage(context: Context, url: String): Boolean = mayBePage(sites(context), VideoHosts.all(context), url)
 
     /**
-     * What a `probeUrl` answer leads to. A web page and a refusal lead to a read for any link. An error, no answer, and
-     * JSON or a script lead there only when [mayBePage]; when the page then holds nothing, the answer is shown after all.
-     * A busy server (429, 503) and a sign-in (401) are always final.
+     * What a `probeUrl` answer leads to. A web page and a refusal without a reason lead to a read for any link. Another
+     * error, no answer, and JSON or a script lead there only when [mayBePage]. Only a video or sound really found replaces a
+     * file; any other answer is shown when the page holds nothing.
      */
     fun afterCheck(probe: Map<String, Any?>, mayBePage: Boolean): Then {
         if (probe["ok"] == true) return if (mayBePage && DATA_TYPE.containsMatchIn((probe["content_type"] as? String ?: "").trim())) Then.PAGE else Then.FILE
@@ -72,6 +90,6 @@ object ReaderSites {
         // INTERNAL is what the check says when its own time ran out.
         if (code == "NETWORK" || code == "INTERNAL") return Then.PAGE
         val status = (probe["http_status"] as? Number)?.toInt() ?: 0
-        return if (code == "HTTP_STATUS" && status !in setOf(401, 429, 503)) Then.PAGE else Then.FINAL
+        return if (code == "HTTP_STATUS" && status !in SAID_NO) Then.PAGE else Then.FINAL
     }
 }

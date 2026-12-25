@@ -175,7 +175,7 @@ object QuickShareAdd {
         object Failed : Answer()
         /**
          * A link that may be a page of a site the reader knows ([ReaderSites]), where the server gave an error, no answer,
-         * or JSON or a script. It gets a quiet read; [instead] stands when the page holds nothing.
+         * or JSON or a script. It gets a quiet read; [instead] stands when the page holds nothing ([shownOf]).
          */
         data class Unclear(val instead: Answer) : Answer()
         /**
@@ -208,6 +208,26 @@ object QuickShareAdd {
         if (url.isEmpty() || timeoutMs <= 0) return Answer.Failed
         val probe = EngineHost.probeUrl(url, emptyMap(), timeoutMs)
         return unclear(answerFor(url, probe), probe, mayBePage)
+    }
+
+    /** How the read of the page stands: still running, over with nothing to say, or over with a refusal or an error of the reader (or pictures only). */
+    enum class PageRead { RUNNING, EMPTY, REFUSED }
+
+    /** What the card shows: the read (running, or how it ended), what the server [said], or still "Checking". */
+    enum class Shown { READ, SERVER, WAIT }
+
+    /**
+     * Which of the two answers the card shows until the read finds a video or sound (specs/video-sites-quick/FileCheck.tla).
+     * [said] is null while the server hasn't answered: how the read ended is not shown then, because a file may still
+     * come. Nothing the reader says ever replaces a file.
+     */
+    internal fun shownOf(said: Answer?, read: PageRead): Shown = when {
+        said == null -> if (read == PageRead.RUNNING) Shown.READ else Shown.WAIT
+        said == Answer.Page || said == Answer.Forbidden -> Shown.READ
+        said !is Answer.Unclear -> Shown.SERVER
+        read == PageRead.RUNNING -> Shown.READ
+        read == PageRead.REFUSED && said.instead !is Answer.File -> Shown.READ
+        else -> Shown.SERVER
     }
 
     /** [answer], or [Answer.Unclear] around it when [ReaderSites.afterCheck] says the page is read before it stands. */
@@ -310,6 +330,19 @@ object QuickShareAdd {
         val mib = 1024L * 1024
         val shortfall = (out.need - out.budget).coerceAtLeast(1L)
         return LowSpace((shortfall + mib - 1) / mib * mib, pending > 0)
+    }
+
+    /**
+     * Adds a file the server named to the card, for a Download tapped while the card still looked for a video on the page
+     * ([com.maglev.engine.videosites.VideoJobs]). It carries the browser's sign-in for the link, as any tap on Download does.
+     */
+    internal fun addNamed(c: Context, url: String, name: String, paused: Boolean): Map<String, Any?> {
+        val opts = LinkedHashMap<String, Any?>(signInOptions(c, url))
+        opts.putAll(heldMark(c))
+        opts["stats"] = mapOf("via" to "share")
+        if (name.isNotEmpty()) opts["name"] = name
+        if (paused) { opts["paused"] = true; opts["queued"] = true }
+        return EngineHost.addDownload(url, opts)
     }
 
     /** A link shared while private browsing holds the sign-in back never gets the normal session later either. */
