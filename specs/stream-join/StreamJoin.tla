@@ -24,7 +24,9 @@
 
    A join that keeps closing Maglev is not started again: Maglev stops, keeps
    what was downloaded and says so (JoinTries.tla says when). Here that can
-   happen before any try, and must leave every file ready for Try again.
+   happen before any try, and must leave every file ready for Try again. A
+   remux that runs out of memory stops the same way: the stream itself may be
+   fine, so its bytes don't become a .ts for good.
 
    One download is enough: the joins of two downloads use different files and
    never touch each other's. *)
@@ -36,7 +38,8 @@ CONSTANTS
 VARIABLES
   app,      \* "up" or "closed"
   engine,   \* the engine's record, saved on disk: "finishing", "done", "keptTs", "failed"
-            \* or "stopped" (failed too, but nothing was tried: Maglev gave up before writing)
+            \* or "stopped" (failed too, but nothing says the input is at fault: Maglev gave up
+            \* before writing, or a remux ran out of memory)
   parts,    \* the downloaded input(s) in the save folder: "present" or "gone"
   work,     \* the output file in the app's own storage: "none", "partial" or "complete"
   destTmp,  \* the temporary name in the save folder (<name>.mux.tmp): "none", "partial" or "complete"
@@ -238,6 +241,22 @@ JoinFails ==
             /\ job' = "idle"
   /\ UNCHANGED <<app, parts, route, mode, hasSound, tsName, ts>>
 
+\* A remux runs out of memory. The job deletes what it wrote, and the engine
+\* keeps the input instead of making a .ts of it: with fewer joins running it
+\* may well work. Maglev does this once and then lets JoinFails keep the .ts, so
+\* a stream that never fits is not stuck; both are allowed at any time here.
+RemuxRunsOutOfMemory ==
+  /\ app = "up"
+  /\ mode = "remux"
+  /\ job \in {"claimed", "muxing", "copying", "placing"}
+  /\ parts = "present"
+  /\ work' = "none"
+  /\ destTmp' = "none"
+  /\ final' = IF DESIGN = "muxIntoFinal" THEN "none" ELSE final
+  /\ engine' = "stopped"
+  /\ job' = "idle"
+  /\ UNCHANGED <<app, parts, route, mode, hasSound, tsName, ts>>
+
 \* keep_as_ts, first step: the engine chooses the .ts name and saves the list
 \* while the download still waits. A name saved by an earlier try is reused.
 EngineSavesTsName ==
@@ -328,6 +347,7 @@ Next ==
   \/ RenameIntoPlace
   \/ EngineHearsDone
   \/ JoinFails
+  \/ RemuxRunsOutOfMemory
   \/ EngineSavesTsName
   \/ EngineRenamesToTs
   \/ EngineSavesKeptTs
@@ -376,6 +396,6 @@ DoneHasNoTs == engine = "done" => ts = "none"
 \* A failed join or audio copy always has what it needs for Try again.
 FailedKeepsParts == (engine = "failed" /\ mode # "remux") => parts = "present"
 
-\* When Maglev gave up, everything downloaded is still there, a remux's too, and no .ts was made of it.
+\* When Maglev gave up or a remux ran out of memory, everything downloaded is still there, a remux's too, and no .ts was made of it.
 StoppedKeepsParts == engine = "stopped" => (parts = "present" /\ ts = "none")
 =============================================================================

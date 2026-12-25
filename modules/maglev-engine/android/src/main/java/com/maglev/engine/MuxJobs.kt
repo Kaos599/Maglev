@@ -139,6 +139,9 @@ internal class JoinTries(
     private val ended = lock.newCondition()
     private var marks: JoinMarks? = null
 
+    /** Rewraps that ran out of memory since Maglev started. */
+    private val withoutMemory = HashSet<String>()
+
     private fun marks(): JoinMarks {
         marks?.let { return it }
         val left = load() ?: return JoinMarks()
@@ -191,6 +194,9 @@ internal class JoinTries(
         }
     }
 
+    /** True the first time [id] runs out of memory, until Maglev starts again. Try again doesn't change it. */
+    fun firstWithoutMemory(id: String): Boolean = lock.withLock { withoutMemory.add(id) }
+
     /** Forgets suspects that no longer wait for a join, so a download that went another way never holds up the others. */
     fun keepOnly(waiting: Set<String>): Unit = lock.withLock {
         val m = marks()
@@ -241,7 +247,8 @@ internal object MuxRunner {
      *   output is deleted instead, since nobody owns the part any more.
      * - Every try is marked in [tries] before it touches a file. A conversion waits in line first, so [convert] marks its
      *   own when its turn comes. A try that is refused there goes to [notTried] (`nativeStopMux`) instead of [finish], so
-     *   a rewrap keeps its download for Retry and doesn't become a `.ts` over something that may pass.
+     *   a rewrap keeps its download for Retry and doesn't become a `.ts` over something that may pass. Neither does one that
+     *   runs out of memory, the first time: when it happens again the stream is what needs that much, and the `.ts` is kept.
      */
     fun run(
         job: MuxJob,
@@ -260,6 +267,7 @@ internal object MuxRunner {
         var createdNow = false
         var moved = false
         var refused = false
+        var later = false
         try {
             if (out.isFile && out.length() > 0) {
                 ok = true
@@ -299,6 +307,7 @@ internal object MuxRunner {
         } catch (e: StreamMuxer.MuxException) {
             message = e.message
             refused = e is JoinNotTried
+            later = job.remux && e is StreamMuxer.NoMemory && tries?.firstWithoutMemory(job.id) == true
         } catch (_: Throwable) {
             // Anything the platform threw: plain words for the person, the detail was logged where it happened.
             message = when (job.convert?.format) {
@@ -307,7 +316,7 @@ internal object MuxRunner {
                 else -> StreamMuxer.failedMessage(job.extractAudio)
             }
         }
-        val told = if (refused) notTried(job.id, message ?: "") else finish(job.id, ok, message ?: "")
+        val told = if (refused || later) notTried(job.id, message ?: "") else finish(job.id, ok, message ?: "")
         // A refusal the engine didn't take is refused again at the next poll, so its count stays.
         if (told || !refused) tries?.end(job.id)
         if (told) return if (ok) MuxOutcome.JOINED else MuxOutcome.FAILED_REPORTED

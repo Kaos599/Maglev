@@ -63,6 +63,13 @@ android {
     }
 }
 
+// CI keeps the log of a failed run, not the test report: print a failed test's message, not only its line.
+tasks.withType(Test).configureEach {
+    testLogging {
+        exceptionFormat = "full"
+    }
+}
+
 dependencies {
     implementation project(':expo-modules-core')
     implementation "org.jetbrains.kotlin:kotlin-stdlib-jdk8:1.9.23"
