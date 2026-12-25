@@ -440,6 +440,18 @@ check('the APK carries the nine filter lists, eight fetched at build time, one c
   assert(/fallback = kind != "quickFix"/.test(fetched) && /if \(list\.pinnedFirst \|\| !fallback\) throw e/.test(read(`${ENGINE}/android/src/main/java/com/maglev/engine/browser/filters/FilterFetch.kt`)), 'the 8-hour check never asks for the fallback copy');
   assert(/if \(fallback && !ListChange\.fallbackFits\(now, old\?\.updatedAt\)\) continue/.test(fetched) && fetched.indexOf('fallbackFits(') < fetched.indexOf('writeText('), 'a fallback copy never replaces one that went live since it was made');
   assert(/if \(!fallback\) \{\s+noteAnswered\(c, list\)/.test(fetched) && /at = if \(fallback\) now - ListChange\.FALLBACK_AGE_MS else null/.test(fetched) && /m\.copy\(updatedAt = it\.at \?: now\)/.test(bare), 'a fallback copy is no answer of the host, and is not shown as just updated');
+  // An app update with another engine format compiles the stored texts at start. When that takes over a page's wait, the
+  // APK's texts take over; a list the APK doesn't carry must keep its text then and come back with no request. The
+  // compile at start keeps the page's 10 s: a page would wait for a longer one.
+  assert(/kind == "quickFix" -> BACKGROUND_BUDGET_MS\s+else -> BUDGET_MS/.test(bare), 'the compile at start keeps the limit of a page');
+  const swapped = fn('swap');
+  assert(/if \(a == null && floor && staged\.isEmpty\(\)\) keepTextsLocked\(c\)/.test(swapped) && swapped.indexOf('keepTextsLocked(') < swapped.indexOf('promote('), 'the texts only the old lists have are set aside before the APK\'s take over');
+  assert(/dropKeptLocked\(promoted\.have\)/.test(swapped) && swapped.indexOf('dropKeptLocked(') > swapped.indexOf('active = promoted'), 'a text set aside goes once its list is live again');
+  const start = fn('startFetchLocked');
+  assert(/if \(held\) local \+ setAside else all\) - later/.test(start) && /\(all - local\)\.filter/.test(start) && /ids - local - setAside/.test(start), 'it needs no network, says no Downloading, and its unfinished compiles are counted');
+  assert(/if \(old == null && kind == "download"\) synchronized\(lock\) \{ kept\[id\] \}/.test(fetched) && fetched.indexOf('kept[id]') < fetched.indexOf('FilterFetch.fetch(') && /Staged\(aside, at = aside\.updatedAt\)/.test(fetched), 'it is taken before any request, with its own time');
+  assert(/kept = readKept\(c\)/.test(fn('startUp')) && /dropKeptLocked\(before - next\)/.test(fn('applySwitches')), 'it outlives the process, and goes with its switch');
+  assert(/a\?\.lists\?\.get\(id\) \?: kept\[id\]/.test(fn('statusLocked')), 'its row does not say it is missing');
   // Three days in a row: both ways a host says the copy in use is current end the wait of a held change, so one short
   // answer now and another next week is not three days of the same answer.
   const fetchJob = (/private fun runFetch\([\s\S]*?\n    \}\n/.exec(store) || [''])[0];
