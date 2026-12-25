@@ -326,6 +326,8 @@ object FilterStore {
                     active = gen
                     engineSerial++
                     writeTries(c, 0)
+                    // Android closed Maglev between the swap that brought these lists back and this.
+                    dropKeptLocked(gen.have)
                     afterLiveLocked()
                     lock.notifyAll()
                     loaded = true
@@ -937,7 +939,6 @@ object FilterStore {
                     lock.notifyAll()
                     return@synchronized
                 }
-                val old = active
                 active = promoted
                 dropKeptLocked(promoted.have)
                 engineSerial++
@@ -949,7 +950,8 @@ object FilterStore {
                 retry = retry - staged.keys
                 counted = null
                 if (marked) saveMarksLocked()
-                if (old != null && old.dir != promoted.dir) old.dir.deleteRecursively()
+                // By name: at start the generation before is not the one in use.
+                root(c).listFiles()?.forEach { if (it.name.startsWith("gen-") && it != promoted.dir) it.deleteRecursively() }
                 if (behind) {
                     // Switched during the first compile: that engine is live, now build the switches.
                     startCompileLocked("rebuild", floor = false, base = promoted)
@@ -1011,7 +1013,6 @@ object FilterStore {
      */
     private fun startAsideLocked(again: Boolean = false) {
         val a = active ?: return
-        if (again) failedFirst = failedFirst - kept.keys
         val ids = (kept.keys intersect enabled) - a.have - failedFirst.keys
         if (job == "idle" && ids.isNotEmpty()) startFetchLocked("download", ids, user = false, again = again)
     }
@@ -1159,6 +1160,8 @@ object FilterStore {
         val result = resultOf(outcome)
         synchronized(lock) {
             if (!outcome.stale) lastUpdate = result
+            // A row that says "tries again with the next update" means this one.
+            failedFirst = failedFirst - kept.keys
             startAsideLocked(again = !background)
         }
         emit()
@@ -1355,15 +1358,32 @@ object FilterStore {
             val oldFile = base?.text(id)?.takeIf { old != null && it.isFile }
             val aside = if (old == null && kind == "download") synchronized(lock) { kept[id] } else null
             if (aside != null) {
-                // It passed its checks when it was downloaded, and nothing newer came: its "Updated" time stays.
-                try {
-                    linkOrCopy(File(keptDir(c), "$id.txt"), File(File(staging, "lists"), "$id.txt"))
-                    staged[id] = Staged(aside, at = aside.updatedAt)
-                } catch (t: Throwable) {
-                    Log.w(TAG, "$id: the text set aside can't be read (${t.message}); downloaded at the next start")
-                    synchronized(lock) { dropKeptLocked(setOf(id)) }
+                val text = File(keptDir(c), "$id.txt")
+                val whole = try {
+                    text.inputStream().use { sha256(it) } == aside.sha
+                } catch (_: Exception) {
+                    false
                 }
-                continue
+                if (whole) {
+                    // It passed its checks when it was downloaded, and nothing newer came: its "Updated" time stays.
+                    val target = File(File(staging, "lists"), "$id.txt")
+                    try {
+                        linkOrCopy(text, target)
+                        staged[id] = Staged(aside, at = aside.updatedAt)
+                    } catch (t: Throwable) {
+                        // The phone's storage is full, say. The text is fine, so it stays for the next try.
+                        Log.w(TAG, "$id: the text set aside can't be staged (${t.message}); tried again later")
+                        target.delete()
+                        synchronized(lock) { if (id in kept) waiting = waiting + id }
+                    }
+                    continue
+                }
+                Log.w(TAG, "$id: the text set aside is damaged; it needs a download")
+                synchronized(lock) { loseTextLocked(id) }
+                if (downloadHeld(user)) {
+                    synchronized(lock) { if (id in kept) waiting = waiting + id }
+                    continue
+                }
             }
             if (fromApk(list, old)) {
                 // The APK's copy, which CI compiled and ran the canaries on: no network, no download error, no checks.
@@ -1857,35 +1877,36 @@ object FilterStore {
         emptyMap()
     }
 
-    /** Reads [kept], once per process: at start, or before that when a page already had the APK's texts compiled. */
+    /**
+     * Reads [kept], once per process: at start, or before that when a page already had the APK's texts compiled. Files
+     * the manifest doesn't name are left over, and go.
+     */
     private fun loadKeptLocked(c: Context) {
         if (keptRead) return
         keptRead = true
         kept = readKept(c)
+        val named = kept.keys.map { "$it.txt" } + "manifest.json"
+        keptDir(c).listFiles()?.forEach { if (it.name !in named) it.delete() }
     }
 
     /**
      * The APK's texts are about to become the generation in use, and the stored one goes: sets the texts of its
      * switched-on lists aside that the APK has no copy of. Without this, a phone too slow to compile everything within a
      * page's wait after an app update has to download them again, and has nothing while it is offline.
+     *
+     * The lists are named first and the texts then moved, so each text is whole in one of the two places however Android
+     * closes Maglev, and [startUp] finds it. A move needs no space, and no time while pages wait for [lock].
      */
     private fun keepTextsLocked(c: Context) {
         loadKeptLocked(c)
         val gen = readCurrent(root(c)) ?: return
         val ids = (enabled intersect gen.have) - FilterCatalog.bundledIds
         if (ids.isEmpty()) return
-        try {
-            keptDir(c).mkdirs()
-            for (id in ids) {
-                val dest = File(keptDir(c), "$id.txt")
-                dest.delete()
-                linkOrCopy(gen.text(id), dest)
-            }
-            saveKeptLocked(c, kept + ids.associateWith { gen.lists.getValue(it) })
-            Log.i(TAG, "texts set aside: $ids")
-        } catch (t: Throwable) {
-            Log.w(TAG, "couldn't set the texts of $ids aside: ${t.message}")
-        }
+        // With no space even for the names, the texts stay where they are: a start that finds them unnamed deletes them.
+        if (!saveKeptLocked(c, kept + ids.associateWith { gen.lists.getValue(it) })) return
+        val lost = ids.filter { !gen.text(it).renameTo(File(keptDir(c), "$it.txt")) }
+        if (lost.isNotEmpty()) saveKeptLocked(c, kept + lost.associateWith { null })
+        Log.i(TAG, "texts set aside: $ids, lost: $lost")
     }
 
     private fun dropKeptLocked(ids: Set<String>) {
@@ -1904,14 +1925,17 @@ object FilterStore {
         File(keptDir(c), "$id.txt").delete()
     }
 
-    private fun saveKeptLocked(c: Context, next: Map<String, Meta?>) {
+    /** False when the manifest couldn't be written: then only this process knows. */
+    private fun saveKeptLocked(c: Context, next: Map<String, Meta?>): Boolean {
         kept = next
-        try {
+        return try {
             val o = JSONObject()
             for ((id, m) in next) o.put(id, m?.toJson() ?: JSONObject.NULL)
             writeAtomic(File(keptDir(c), "manifest.json"), o.toString().toByteArray())
+            true
         } catch (t: Throwable) {
             Log.w(TAG, "couldn't save which texts are set aside: ${t.message}")
+            false
         }
     }
 

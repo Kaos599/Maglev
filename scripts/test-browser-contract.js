@@ -484,7 +484,7 @@ check('the APK carries the nine filter lists, eight fetched at build time, one c
   // generation before, which at start is not the one in use.
   assert(/listFiles\(\)\?\.forEach \{ if \(it\.name !in named\) it\.delete\(\) \}/.test(fn('loadKeptLocked')) && /dropKeptLocked\(gen\.have\)\s+afterLiveLocked\(\)/.test(fn('startUp')) && /it\.name\.startsWith\("gen-"\) && it != promoted\.dir\) it\.deleteRecursively\(\)/.test(swapped), 'left-over texts are deleted');
   // Staying on, it would fail the daily update every day if it were compiled together with it.
-  assert(/epoch to \(enabled - kept\.keys\)/.test(bare) && /startAsideLocked\(again = !background\)/.test(bare) && /val others = missing - kept\.keys/.test(live) && /startAsideLocked\(\)/.test(start), 'an update leaves it out, and it is tried on its own afterwards');
+  assert(/epoch to \(enabled - kept\.keys\)/.test(bare) && /failedFirst = failedFirst - kept\.keys\s+startAsideLocked\(again = !background\)/.test(bare) && /val others = missing - kept\.keys/.test(live) && /startAsideLocked\(\)/.test(start), 'an update leaves it out, and it is tried on its own afterwards');
   // Three days in a row: both ways a host says the copy in use is current end the wait of a held change, so one short
   // answer now and another next week is not three days of the same answer.
   const fetchJob = (/private fun runFetch\([\s\S]*?\n    \}\n/.exec(store) || [''])[0];
