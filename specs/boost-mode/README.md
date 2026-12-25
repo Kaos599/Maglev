@@ -108,12 +108,12 @@ stateDiagram-v2
   Free --> Asking: a part has more than 4 s left
   Asking --> Own: exactly that range is answered, and the slow part has not reached it
   Asking --> Free: the slow part got there first
-  Asking --> Free: refused (429, 503), so fewer connections from now on
+  Asking --> Free: refused (429, 503), so fewer connections until its Retry-After is over
   Asking --> Free: any other answer or none, so no more tails in this run
   Own --> Free: the tail is written
-  Own --> Aside: its connection breaks and the server does not give the range again
+  Own --> Aside: its connection breaks and the server does not give the range again, whatever it sends
   Aside --> Own: the other parts are done, so it is asked for again
-  Aside --> [*]: still refused, so the download waits for a new link with all it has
+  Aside --> [*]: still not given, so it is judged like any part, and the download keeps all it has
 ```
 
 | Rule | In plain words |
@@ -122,23 +122,27 @@ stateDiagram-v2
 | `OwnerWrites` | A byte is only written by the part that owns it at that moment. A task that lost its tail can't write into it late, and no byte is being written by two. |
 | `NoHoles` | What the layout or the resume file calls written is in the file, also after a pause or a kill at any moment. |
 | `UnderLimits` | A taker counts as a connection: never more than the setting, nor than the server took. |
-| `FailedTakeoverIsFree` | A tail the server did not give, or gave once and then no more, never ends the split or drops a byte while another connection is at work or a part waits for one. |
+| `FailedTakeoverIsFree` | A tail the server did not give, or gave once and then no more, never ends the split, drops a byte or stops the download while another connection is at work or a part waits for one. |
+| `RestsOnlyWhenRefusedAlone` | The server is left alone for its `Retry-After` only when it refused the download itself, with no other connection open. A refused extra connection never keeps the next part waiting for a connection the server does give. |
 | `FinishedIsWhole` | A finished download has every byte. |
 
 | Design | What it did | Result |
 |---|---|---|
 | `PartTakeover.cfg` | Ask first. Move the tail in one step under the layout's lock once the answer is that range, never past what the slow part has claimed for the write it has under way. A tail whose connection breaks and that is not given again waits until the other parts are done. | All rules hold with a file of four blocks, three connections and one kill. |
 | `TakeoverIgnoresClaim.cfg` | Move the tail when the slow part has not *written* it yet, whatever it is writing. | `OwnerWrites` breaks in 8 steps: the slow part claims a block, the tail that starts with it changes hands, and the block lands in a range that is no longer its own. |
-| `TakeoverCutsFirst.cfg` | Cut the slow part first, then ask for the tail like for any waiting part. | `FailedTakeoverIsFree` breaks in 5 steps: the server stops giving ranges (a link that ran out), the tail is cut off, its request gets something else, and a download that needed no further request loses its split and its bytes. |
+| `TakeoverCutsFirst.cfg` | Cut the slow part first, then ask for the tail like for any waiting part. | `FailedTakeoverIsFree` breaks in 4 steps: both parts start, the tail is cut off, its request gets a web page, and a download that needed no further request stops. With a server that stopped giving ranges it loses its split and its bytes one step later. |
 | `TailEndsSplit.cfg` | A taken tail is a part like any other from then on. | `FailedTakeoverIsFree` breaks in 7 steps: both parts start, a taker asks and gets the tail, its connection breaks, the link runs out, and the refused tail ends the split and drops what the running parts have. |
+| `TailStopsRun.cfg` | A taken tail that is refused waits for the others, but any other bad answer to it stops the download like it does for any part. | `FailedTakeoverIsFree` breaks in 6 steps: both parts start, a taker asks and gets the tail, its connection breaks, and the next request for the tail gets a web page, a 404 or no answer after every try. |
+| `RestForAnyRefusal.cfg` | A `Retry-After` counts for the whole download, whichever connection was refused. | `RestsOnlyWhenRefusedAlone` breaks in 2 steps: one part starts and the next is refused. When the first is done, nothing starts for as long as the server told the second one to wait. |
 
 | Action | Code (`native/maglev-core/src/http_dl/driver/segments.rs`) |
 |---|---|
 | `PartStarts`, `PartEnds`, `ConnectionBreaks` | `run_parts` and `segment_loop`: a waiting part gets a free connection; the task ends when its position passes the end the part has *now*. A broken connection asks again in place, which is the same two steps. |
 | `PartRefused`, `TakerRefused`, `RoomAgain` | `Room`: `refused` and `one_more`. The waits between tries only delay a step the model has. |
-| `PartAnsweredOddly` | `SegEnd::Fallback`, then `fall_back` once every task has ended. For a taken tail `SegEnd::TailOdd`, and only when no other part is left. |
-| `TailSetAside`, `AsideAgain` | `SegEnd::TailOdd` in `run_parts`: `PartsShared::is_taken` knows the tails, and the part goes to the `aside` list until no task runs and no part waits. |
-| `TailWaitsForLink` | `run_parts`: the last tail, still answered 401 or 403 after a few tries, ends in `Event::Auth`: the download waits for a new link and stays split. |
+| `resting`, `RestEnds` | `Room::refused` says whether the server refused the download itself: no other Wi-Fi connection is open, and none brought bytes since the refused request was sent. `run_parts` then starts nothing on Wi-Fi before `resume_at`. |
+| `PartAnsweredOddly` | `SegEnd::Fallback`, then `fall_back` once every task has ended. For a taken tail only when no other part is left. |
+| `PartStopsTheRun` | `SegEnd::Page`, `SegEnd::Expired`, `SegEnd::Exhausted` and a refused redirect: every task ends and the layout is kept. For a taken tail only when no other part is left; there a 401, 403, 404 or 410 is asked for a few times more and then ends in `Event::Auth`, so the download waits for a new link and stays split. |
+| `TailSetAside`, `AsideAgain` | `run_parts`, for any end that would end the split or stop the download: `PartsShared::is_taken` knows the tails, and the part goes to the `aside` list until no task runs and no part waits. |
 | `PartClaims` | `PartsShared::claim`, called by the task before every write, under the layout's lock. |
 | `WriteLands` | The write itself, then `publish` under the same lock. |
 | `TakerAsks` | `run_parts`, every 250 ms: `tail_keep` picks the cut, `spawn_task` starts the taker with a `Takeover`. |
@@ -146,7 +150,7 @@ stateDiagram-v2
 | `TakerGivesUp` | `NotTaken::Late` and `NotTaken::Odd`, also after 10 s without an answer. |
 | `Flush` | `flush_parts`: a snapshot under the lock, then the sync, then the resume file. |
 | `NetworkChanges` | `Outcome::Stalled`: every task ends before a part starts again. |
-| `YouPause`, `AndroidKillsMaglev`, `RunStarts` | The transfer task is dropped with its tasks; the next run reads the resume file (`choose_parts`). |
+| `YouPause`, `AndroidKillsMaglev`, `RunStarts` | The transfer task is dropped with its tasks, and with it what `Room` knew about the server; the next run reads the resume file (`choose_parts`). A change to another network is both steps at once (`Downloads::network_changed`). |
 | `Finishes` | `Outcome::AllDone`. |
 
 It leaves out how big a tail is and which part loses it (speed, not safety), the parts on mobile data (`BoostMode.tla`; only a Wi-Fi part is cut this way), and a download that starts a new run while a write of the old one is still landing: that write puts the same bytes of the same file in the same place.
