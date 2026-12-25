@@ -344,7 +344,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     @Volatile private var privateDocument = false
     // The private session this view is in now (its profile's name or the marker's), and the one its page was loaded in. A
     // download asks for the cookies of the page's session, also when the setting changed after the page was loaded.
-    private var privateSession: String? = null
+    @Volatile private var privateSession: String? = null
     @Volatile private var documentSession: String? = null
     private val sniffers = mutableMapOf<JavaScriptReplyProxy, Boolean>()
     // Retain issued slots until the document changes. Replacing iframes cannot replenish this budget.
@@ -732,6 +732,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             }
         } else {
             val hadProfile = profileName != null
+            emptyPrivateCache()
             releasePrivacy()
             if (hadProfile) rebuildForPrivacy()
         }
@@ -752,7 +753,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
                 return
             } catch (t: Throwable) {
                 Log.w(PRIVACY_TAG, "setProfile failed again: ${t.javaClass.simpleName}")
-                // The name goes along so the last view out deletes the profile the failed call may have created.
+                // The name goes along so the last view out empties the profile the failed call may have used.
                 PrivateProfiles.viewClosed(kept)
                 profileName = null
                 privateSession = null
@@ -780,6 +781,19 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
                 Log.w(PRIVACY_TAG, "private marker not written: ${t.javaClass.simpleName}")
                 privateRefused = true
             }
+        }
+    }
+
+    /**
+     * While the last private WebView is still there: its page cache goes. On a WebView without `DELETE_BROWSING_DATA` this is
+     * the only call that reaches the cache of a profile (`PrivateProfiles.empty` does the rest once the page is gone).
+     */
+    private fun emptyPrivateCache() {
+        if (profileName == null || !PrivateProfiles.isLastView()) return
+        try {
+            webView.clearCache(true)
+        } catch (t: Throwable) {
+            Log.w(PRIVACY_TAG, "private cache not cleared: ${t.javaClass.simpleName}")
         }
     }
 
@@ -1482,9 +1496,10 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         fileJobs.abortAll()
         for (c in captures.toList()) destroyCapture(c)
         exitFullscreen()
+        emptyPrivateCache()
         tearDown(webView)
-        // After the WebView is gone: the profile's folder is deleted at the next start, and the last private view on a
-        // phone without profiles starts the cleanup that signs the browser out.
+        // After the WebView is gone: the last private view has its session's profile emptied (its folder is deleted at the
+        // next start) or, on a phone without profiles, starts the cleanup that signs the browser out.
         releasePrivacy()
     }
 
@@ -3472,7 +3487,9 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         val asked = requestsSeen.incrementAndGet()
         val c = FoundClassifier.classifyNetwork(url, accept, hasRange, hlsSeen)
         val session = pageSession()
-        if (!mainFrame && !loadFailed && (session != null || !fromPrivate()) && MediaHosts.isMedia(url, hasRange, c?.kind)) {
+        // A private page can outlive its session when the setting goes off; that session's addresses are forgotten by then.
+        val listed = if (session == null) !fromPrivate() else session == privateSession
+        if (!mainFrame && !loadFailed && listed && MediaHosts.isMedia(url, hasRange, c?.kind)) {
             MediaHosts.note(curUrl, url, others = !blockThirdPartyCookies, session = session)
         }
         if (c == null) {

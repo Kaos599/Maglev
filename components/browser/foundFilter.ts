@@ -48,8 +48,9 @@ export function selectStream(item: FoundItem, tab: string, page: LivePage | null
   return {
     ...item,
     // Kept with the stream: the sheet can outlive the page, and private browsing can end while it is open.
-    private: item.private === true || page?.private === true,
-    session: item.session ?? page?.session,
+    // A stream that says which tab it came from is not asked again: `page` can be another tab's by now.
+    private: item.private === undefined ? page?.private === true : item.private,
+    session: item.private === undefined ? page?.session : item.session,
     selectedTab: tab,
     selectedDocument: showing ? page.documentId : undefined,
     diagnosticTab,

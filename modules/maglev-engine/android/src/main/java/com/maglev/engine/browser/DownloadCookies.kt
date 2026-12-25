@@ -48,22 +48,23 @@ object DownloadCookies {
 
     /**
      * The same for a file of a private tab, from the jar of its own private [session] and no other. That session must be
-     * open before the read and still be open after it. `closed: true` with no cookies says that it isn't; the caller must
-     * not ask the normal jar instead.
+     * open before the read and still be open after it. `closed: true` with no cookies says that it isn't, and
+     * `unreadable: true` that it is open but its jar can't be read. The caller must not ask the normal jar instead.
      */
     fun readPrivate(urls: List<String>, page: String?, session: String): Map<String, Any?> {
-        val cm = jarOf(session) ?: return closed()
+        if (!sessionOpen(session)) return closed()
         val got = try {
             val media = mediaOf(page, MediaHosts.seenOn(page, session))
-            if (SignInCookies.browserSupported()) scoped(cm, urls, media) else plain(cm, urls, media)
+            jarOf(session)?.let { if (SignInCookies.browserSupported()) scoped(it, urls, media) else plain(it, urls, media) } ?: unreadable()
         } catch (_: Throwable) {
-            answer("", emptyList())
+            unreadable()
         }
         return if (sessionOpen(session)) got else closed()
     }
 
     /** True while the private session [session] is open. */
-    fun sessionOpen(session: String): Boolean = jarOf(session) != null
+    fun sessionOpen(session: String): Boolean =
+        if (PrivateProfiles.isPrivateName(session)) PrivateProfiles.isLive(session) else PrivateMarker.isOpen(session)
 
     /** The jar of an open private session: its profile's, or the one jar of a phone without profiles. */
     private fun jarOf(session: String): CookieManager? = when {
@@ -73,6 +74,8 @@ object DownloadCookies {
     }
 
     private fun closed(): Map<String, Any?> = answer("", emptyList()) + ("closed" to true)
+
+    private fun unreadable(): Map<String, Any?> = answer("", emptyList()) + ("unreadable" to true)
 
     /** [cm]'s cookies with their scope. [media]: see [mediaOf]. */
     private fun scoped(cm: CookieManager, urls: List<String>, media: Map<String, Boolean>): Map<String, Any?> {
