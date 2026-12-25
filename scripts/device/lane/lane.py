@@ -2948,6 +2948,9 @@ def settings_and_first_file(run, had):
     state = settings_in_use(p)
     wrong = {k: setting(state, k) for k, v in CHOSEN.items() if setting(state, k) != v}
     run.check(not wrong, 'before the update: the settings were changed', wrong)
+    # The version alone does not say it: a later build carries 1.7 too until its own release is named.
+    newer = [k for k in NEW_SETTINGS if setting(state, k) is not None]
+    run.check(not newer, 'the old build has none of the settings that came after 1.7', newer)
     had['done'] = f = s.add('lane-r-done.bin', 3 * MB)
     add_by_action(run, f)
     p.wait_row(lambda d: d['state'] == 'finished', 60, 'finished ' + f.name, name=f.name)
