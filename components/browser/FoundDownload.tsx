@@ -235,7 +235,7 @@ export function FoundDownloadSheet({
       if (!restart && relink.resume && d.state === 'paused') void resumeDownload(d.id);
       onClose();
       onRelinkDone?.(true);
-      afterSheetCloses(() => showNotice({ message: RELINK.updated, actionLabel: foundTray.view, onAction: () => onView?.(d.id) }, 5000));
+      afterSheetCloses(() => showNotice({ message: RELINK.updated, actionLabel: foundTray.view, onAction: () => onView?.(d.id), brief: true }));
       return;
     }
     haptic('fail');
@@ -288,8 +288,8 @@ export function FoundDownloadSheet({
         save.remember();
         // Close first: the sheet is a Modal (its own window), so a notice raised while it is still up is hidden under it.
         onClose();
-        if (queued) afterSheetCloses(() => showNotice({ message: queueCopy.added, actionLabel: foundTray.view, onAction: () => onView?.(res.id) }, 5000));
-        else afterSheetCloses(() => showNotice({ message: notices.browser.addedToTransfers, actionLabel: foundTray.view, onAction: () => onView?.(res.id) }, 5000));
+        if (queued) afterSheetCloses(() => showNotice({ message: queueCopy.added, actionLabel: foundTray.view, onAction: () => onView?.(res.id), brief: true }));
+        else afterSheetCloses(() => showNotice({ message: notices.browser.addedToTransfers, actionLabel: foundTray.view, onAction: () => onView?.(res.id), brief: true }));
         return;
       }
       if (res.code === 'DUPLICATE') {
