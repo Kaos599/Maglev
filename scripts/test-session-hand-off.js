@@ -34,6 +34,7 @@ function rig(H, over = {}) {
     onTaken: () => { r.done++; },
     onNo: () => { r.noes++; },
     onTap: (t) => { r.taps.push(t); },
+    ready: () => r.before,
     later: (ms, fn) => { const t = { ms, fn, off: false }; r.timers.push(t); return () => { t.off = true; }; },
   });
   r.tap = async () => { r.h.tap(); await tick(); };
@@ -196,7 +197,7 @@ async function main() {
   await r.tap(); await r.tap();
   check('a tap during another try waits for its answer', r.asked.length === 1 && eq(r.taps, ['asking']));
   await r.answer(REFUSED);
-  check('and is then one request', r.asked.length === 2 && r.tapped[1]);
+  check('and is then one try', r.asked.length === 2 && r.tapped[1]);
   r = rig(H);
   await r.load('page-1');
   await r.tap();
@@ -205,11 +206,60 @@ async function main() {
   r = rig(H);
   await r.tap();
   await r.answer(BUSY(24));
-  check('a busy site: the strip hears how long, and nothing is asked by itself after a tap', eq(r.taps[1], { wait: 24 }) && r.timers.length === 0);
+  check('a busy site: the strip hears how long', eq(r.taps[1], { wait: 24 }) && r.timers.length === 1 && r.timers[0].ms === 24000);
+  await r.pass();
+  check('and when that time is over the words go, with nothing asked by itself after a tap', r.taps.length === 3 && r.taps[2] === null && r.asked.length === 1);
+  r = rig(H);
+  await r.tap();
+  await r.answer(BUSY(24));
+  await r.tap();
+  check('a new tap takes the old words along', r.timers[0].off && eq(r.taps[2], 'asking'));
+  await r.answer(BUSY(9));
+  r.h.close();
+  check('closed: no words are due either', r.timers.every((t) => t.off));
+  r = rig(H);
+  await r.tap();
+  await r.answer(BUSY(24));
+  await r.load('page-1');
+  await r.answer(REFUSED);
+  check('a later no by itself ends them too', r.noes === 1 && r.timers[0].off);
+
+  console.log('a try from before the page was opened again');
+  let free;
+  r = rig(H, { before: new Promise((ok) => { free = ok; }) });
+  await r.load('page-1');
+  await r.tap();
+  check('a look and a tap wait for its answer, with the button busy', r.asked.length === 0 && r.reads === 0 && eq(r.taps, ['asking']));
+  r.jar = { ...r.jar, Cookie: 'signed=1' };
+  free(); await tick();
+  check('then the look asks with the session of now', r.asked.length === 1 && r.asked[0].Cookie === 'signed=1');
+  await r.answer(REFUSED);
+  check('and the tap gets its own try and its answer', r.asked.length === 2 && r.tapped[1]);
+  await r.answer(REFUSED);
+  check('told to the strip', eq(r.taps, ['asking', 'no']));
+  let end;
+  const sent = H.sendAsk('d1', () => new Promise((ok) => { end = ok; }));
+  let over = false;
+  void H.askEnded('d1').then(() => { over = true; });
+  let other = false;
+  void H.askEnded('d2').then(() => { other = true; });
+  await tick();
+  check('a try belongs to its download', !over && other);
+  end({ ok: true }); await tick();
+  check('it is over with its answer, which still reaches the one who asked', over && (await sent).ok);
+  await H.sendAsk('d1', () => Promise.reject(new Error('x'))).catch(() => undefined);
+  let failedOver = false;
+  void H.askEnded('d1').then(() => { failedOver = true; });
+  await tick();
+  check('also when it fails', failedOver);
   r = rig(H);
   await r.tap();
   await r.answer({ ok: false, code: 'NETWORK' });
   check('no network is told as what it is', eq(r.taps[1], { failed: 'NETWORK' }));
+  r = rig(H);
+  await r.tap();
+  await r.answer({ ok: false, code: 'LOCAL_REDIRECT', debugMessage: 'It led to a device.' });
+  check('an answer with no time to wait keeps its own words', eq(r.taps[1], { failed: 'LOCAL_REDIRECT', message: 'It led to a device.' }));
   r = rig(H, { view: { state: 'needs_link', sessionWait: 'open', tabPrivate: true } });
   await r.tap();
   check('a private tab: a tap reads and asks nothing', r.reads === 0 && r.asked.length === 0 && r.taps.length === 0);
@@ -398,13 +448,15 @@ async function main() {
   check('too soon: it says how long, in words', sessionCopy.stripWait(1) === "The site can't answer yet. Try again in 1 second." && sessionCopy.stripWait(24).endsWith('in 24 seconds.') && sessionCopy.stripWait(91).endsWith('in 2 minutes.') && sessionCopy.stripWait(600).endsWith('in 10 minutes.') && /sessionCopy\.stripWait\(/.test(strip));
   check('and after the last no what still helps there', /'over'\) return sessionCopy\.stripOver/.test(strip) && /Tap the file/.test(sessionCopy.stripOver) && !/open the page/i.test(sessionCopy.stripOver));
   const tabs = read('components/browser/useTabs.ts');
-  check('ads, pop-ups and other sites\' cookies are let through where a sign-in can be, and no longer once the site only refuses', /adBlock=\{prefs\.adBlock && !isOpenedUp\(t\.id\)\}/.test(br) && /blockThirdPartyCookies=\{prefs\.blockThirdPartyCookies && !isOpenedUp\(t\.id\)\}/.test(br)
+  check('ads, pop-ups and other sites\' cookies are let through where a sign-in can be, as long as the download waits: a refusal half way through a sign-in changes nothing on the open page', /adBlock=\{prefs\.adBlock && !isOpenedUp\(t\.id\)\}/.test(br) && /blockThirdPartyCookies=\{prefs\.blockThirdPartyCookies && !isOpenedUp\(t\.id\)\}/.test(br)
     && /e\.gesture && isOpenedUp\(id\)\) \{\s+const r = tabs\.openFromTab/.test(br) && /e\.kind === 'window' && e\.gesture && isOpenedUp\(id\)/.test(br)
     && /openSession\(sessionId, hostOf\(t\.url\), t\.url, opensUp\(params\.why\)\)/.test(br) && /return !!t && !t\.asSet;/.test(tabs)
     && /child: true, download, asSet \}/.test(tabs)
-    && /if \(!opensUp\(sessionWhy\(d\)\)\) keepOwnSettings\(d\.id\)/.test(hook) && /function keepOwnSettings\(download: string\)[\s\S]{0,300}t\.download === download && !t\.asSet[\s\S]{0,120}asSet: true/.test(tabs));
+    && /if \(phase === 'taken' \|\| phase === 'stopped'\) \{\s+h\.ask\.close\(\);\s+keepOwnSettings\(d\.id\);\s+\}/.test(hook) && (hook.match(/keepOwnSettings\(/g) ?? []).length === 1 && /function keepOwnSettings\(download: string\)[\s\S]{0,300}t\.download === download && !t\.asSet[\s\S]{0,120}asSet: true/.test(tabs));
   check('the tab stays a normal one either way', /privateMode=\{prefs\.privateBrowsing && !signInForTab\(t\.id\)\}/.test(br));
-  check('no timers but the one look after a busy site', !/setTimeout|setInterval/.test(read('utils/browser/sessionHandOff.ts')) && !/setInterval/.test(hook) && (hook.match(/setTimeout/g) ?? []).length === 1 && /later: \(ms, look\) => \{\s+const t = setTimeout\(look, ms\);\s+return \(\) => clearTimeout\(t\);/.test(hook));
+  check('a try from before the page was opened again is waited for', /ready: \(\) => askEnded\(downloadId\)/.test(hook) && /sendAsk\(downloadId, \(\) => refreshDownloadUrl\(/.test(hook));
+  check('a tap that never reached the site keeps the words the engine has for it', /onTapFailed\(step\.failed, step\.message\)/.test(hook) && /probeErrorView\(code, message, null, 'sheet'\)\.body/.test(br));
+  check('no timers but those after a busy site: the one look, and its words', !/setTimeout|setInterval/.test(read('utils/browser/sessionHandOff.ts')) && !/setInterval/.test(hook) && (hook.match(/setTimeout/g) ?? []).length === 1 && /later: \(ms, look\) => \{\s+const t = setTimeout\(look, ms\);\s+return \(\) => clearTimeout\(t\);/.test(hook));
   check('a finished load in a tab is looked at', /if \(e\.loading === false && e\.url && !e\.loadFailed\) session\.looked\(id, e\.documentId\)/.test(br));
   check('and a download that starts in it', /onDownloadRequest: \(id, e\) => \{[\s\S]{0,200}session\.looked\(id\)/.test(br));
   check('the tab is a normal one', /function openSession[\s\S]{0,900}private: false/.test(read('components/browser/useTabs.ts')));

@@ -373,7 +373,7 @@ fn only_an_answer_about_the_link_is_a_no() {
         assert!(session::is_a_no(&e(code)), "{code:?}");
     }
     // A Wi-Fi with a sign-in page sends every plain link to an address of its own: the link's site said nothing.
-    for code in [ErrorCode::Network, ErrorCode::Blocked, ErrorCode::ShareQuota, ErrorCode::InvalidState, ErrorCode::LocalRedirect] {
+    for code in [ErrorCode::Network, ErrorCode::Blocked, ErrorCode::ShareQuota, ErrorCode::InvalidState, ErrorCode::LocalRedirect, ErrorCode::LanAddress] {
         assert!(!session::is_a_no(&e(code)), "{code:?}");
     }
     assert!(session::is_a_no(&EngineError::http_status(404, "")));
@@ -384,14 +384,20 @@ fn only_an_answer_about_the_link_is_a_no() {
 
 #[test]
 fn how_long_a_link_is_left_alone() {
-    let wait = |e: EngineError, named| session::wait_after(&EngineError { retry_after_secs: named, ..e }).map(|w| w.as_secs());
+    let wait = |e: EngineError, named| session::wait_after(&EngineError { retry_after_secs: named, ..e }, false).map(|w| w.as_secs());
+    let own = |e: EngineError| session::wait_after(&e, true).map(|w| w.as_secs());
     let status = |s| EngineError::http_status(s, "");
     let code = |c| EngineError::new(c, "");
     assert_eq!(wait(status(503), None), Some(30));
     assert_eq!(wait(status(429), Some(90)), Some(90));
     assert_eq!(wait(status(429), Some(0)), Some(5), "a named 0 is no reason to ask at every load");
     assert_eq!(wait(code(ErrorCode::ShareQuota), None), Some(30));
-    assert_eq!(wait(code(ErrorCode::LocalRedirect), None), Some(30));
+    // A Wi-Fi's sign-in page answers for the site: by a redirect, or with an address of its own for every name.
+    for c in [ErrorCode::LocalRedirect, ErrorCode::LanAddress] {
+        assert_eq!(wait(code(c), None), Some(30), "{c:?}");
+        assert_eq!(own(code(c)), None, "{c:?}: your own server sent it, and no wait changes that");
+    }
+    assert_eq!(own(status(503)), Some(30));
     for e in [status(404), code(ErrorCode::Network), code(ErrorCode::Blocked), code(ErrorCode::SiteCheck)] {
         assert_eq!(wait(e.clone(), None), None, "{e}");
     }
@@ -410,7 +416,7 @@ async fn a_tap_asks_once_with_the_same_cookies_and_after_the_last_no() {
     for n in 1..=4 {
         let hits = st.hits.load(SeqCst);
         assert_eq!(ask(tapped("one", "old")).await, ErrorCode::AuthRequired, "{n}");
-        assert_eq!(st.hits.load(SeqCst), hits + 1, "one tap is one request");
+        assert_eq!(st.hits.load(SeqCst), hits + 1, "one tap is one try");
         assert_eq!(wait(), "open");
     }
     assert_eq!(ask(session_from("one", "old")).await, ErrorCode::InvalidState, "by itself it still isn't asked");
