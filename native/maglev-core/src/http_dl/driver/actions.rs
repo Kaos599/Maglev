@@ -665,14 +665,23 @@ impl Downloads {
             // Equal bytes vouch for a link with no ETag or date: it resumes with a plain Range (no validator).
             rec.resumable = reply.info.resumable || (overlap == Some(true) && link_can_continue(&reply.info));
             rec.parts_ok = reply.ranges_ok;
-            if let Some(p) = plan.as_ref().filter(|_| synced) {
+            if let Some(p) = plan.as_ref().filter(|_| overlap == Some(true)) {
                 // A resume trusts the record on disk only when its validator is the link's own (or both have none), so
                 // the bytes the overlap vouched for are recorded under the new validator, split layout and all.
-                let folder = PathBuf::from(&rec.folder);
-                let mut sc = Sidecar::new(&reply.final_url, &rec.name, rec.size, rec.validator.clone()).with_origin(sidecar_origin(rec));
-                sc.segments = p.segments.clone();
+                let path = sidecar_path(Path::new(&rec.folder), &rec.name);
+                // When the sync failed, the record on disk is taken over instead: it claims fewer of those same bytes,
+                // all on storage. Left with the old validator, it would send the next resume back to 0.
+                let segments = if synced {
+                    Some(p.segments.clone())
+                } else {
+                    Sidecar::load(&path).filter(|old| old.validator == p.validator && old.total == p.size).map(|old| old.segments)
+                };
                 live.stopped = None;
-                let _ = sc.save(&sidecar_path(&folder, &rec.name));
+                if let Some(segments) = segments {
+                    let mut sc = Sidecar::new(&reply.final_url, &rec.name, rec.size, rec.validator.clone()).with_origin(sidecar_origin(rec));
+                    sc.segments = segments;
+                    let _ = sc.save(&path);
+                }
             }
             Some(Event::NewLink { matches: true })
         });
