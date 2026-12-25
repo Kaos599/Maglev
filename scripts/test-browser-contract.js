@@ -374,7 +374,9 @@ check('filter lists: functions, https only, atomic generations, 10 MB cap, 30 s 
   assert(/putString\("loadFailed"/.test(store) && /getString\("loadFailed"/.test(store) && /if \(why == "load"\) id !in switchedOn else id in next/.test(store), 'load marks are saved and cleared only by switching that list on');
   // A list's compile that didn't finish is counted when it starts, saved at once (Android may close Maglev during it),
   // and after two of them its download waits, longer each time, so the every-start loop can't come back.
-  assert(/count = staged\.keys - \(base\?\.have/.test(store) && /countTriesLocked\(count\)\s+rustCompiles\+\+/.test(store) && /saveMarksLocked\(now = true\)/.test(store) && /if \(now\) ed\.commit\(\)/.test(store), 'a download compile is counted as it starts');
+  assert(/count = staged\.keys - \(base\?\.have/.test(store) && /!countTriesLocked\(count\) -> "unsaved"\s+else -> \{\s+rustCompiles\+\+/.test(store) && /saveMarksLocked\(now = true\)/.test(store) && /if \(now\) ed\.commit\(\)/.test(store), 'a download compile is counted as it starts');
+  // On a full disk the count can't be saved. A compile that then closed Maglev would run again at every start.
+  assert(/return if \(now\) ed\.commit\(\)/.test(store) && /if \(!saveMarksLocked\(now = true\)\) return false/.test(store) && /if \(gate == "full" \|\| gate == "unsaved"\) \{[\s\S]*?compileFailed\([^\n]*\n\s+return "failed"/.test(store), 'a compile whose try could not be saved does not start');
   const aside = stripKotlinComments(read(`${BROWSER}/filters/SetAside.kt`));
   assert(/!SetAside\.due\(retry\[it\], now\)/.test(store) && /associateWith \{ [^\n]*SetAside\.counted\(retry\[it\], now\)/.test(store) && /if \(n < TRIES\) 0L else now \+ waitMs\(n\)/.test(aside) && /const val TRIES = 2\b/.test(aside) && /LONGEST_WAIT_DAYS = 30L/.test(aside), 'after its tries a list waits a day, then longer');
   // At most two compiles run in Rust at once, given-up ones included (each holds every list's rules): a run of switches
@@ -504,6 +506,12 @@ check('the APK carries the nine filter lists, eight fetched at build time, one c
   assert(/if \(!background\) synchronized\(lock\) \{\s+retryAsideLocked\(byHand = true\)\s+startAsideLocked\(\)/.test(fn('update')), 'a blocked Update now still tries the texts on the phone');
   // Leaving Maglev in the middle of a compile lets Android stop it, which is not the list's fault.
   assert(/mayStop = !keptRunning\(c\)/.test(tryAside) && /NoticeGate\.appInFront\(c\) \|\| MaglevTorrentService\.instance\?\.isForeground == true/.test(fn('keptRunning')) && /SetAside\.cutOff\(/.test(fn('cutOffLocked')) && /cutOffLocked\(\)/.test(fn('leftScreen')) && /== false\) cutOffLocked\(\)/.test(fn('countTriesLocked')) && /MaglevTorrentService\.instance\?\.isForeground == true\) return/.test(fn('leftScreen')), 'a try Android cut off is not counted');
+  // A compile that ended, well or not, is no longer one that leaving Maglev can cut off.
+  assert(/return "behind"/.test(fn('swap')) && /counted = null/.test(fn('swap')) && fn('swap').indexOf('return "behind"') < fn('swap').indexOf('counted = null') && fn('swap').indexOf('counted = null') < fn('swap').indexOf('promote('), 'a swap that fails ends the try too');
+  // The lock is held while an engine loads, so the main thread never waits for it here.
+  assert(/pool\.execute \{ synchronized\(lock\) \{ cutOffLocked\(\) \} \}/.test(fn('leftScreen')), 'leaving Maglev does not hold up the main thread');
+  // Update now may come before the engine is loaded, and the lists set aside with it.
+  assert(/loadKeptLocked\(it\)/.test(fn('retryAsideLocked')) && fn('retryAsideLocked').indexOf('loadKeptLocked(') < fn('retryAsideLocked').indexOf('asked = kept.keys'), 'Update now knows the lists set aside before the engine is loaded');
   assert(/OnActivityEntersForeground \{[^}]*FilterStore\.onScreen\(\)/.test(mod) && /OnActivityEntersBackground \{[^}]*FilterStore\.leftScreen\(\)/.test(mod) && /startAsideLocked\(\)/.test(fn('onScreen')), 'coming back on screen gives the lists set aside a turn');
   // Three days in a row: both ways a host says the copy in use is current end the wait of a held change, so one short
   // answer now and another next week is not three days of the same answer.

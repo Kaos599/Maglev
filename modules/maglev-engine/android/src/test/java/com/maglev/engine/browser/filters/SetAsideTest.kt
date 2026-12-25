@@ -110,8 +110,43 @@ class SetAsideTest {
     @Test fun aCutOffTryIsNotCounted() {
         assertEquals(Tries(0, now + hour), SetAside.cutOff(null, now))
         assertEquals(Tries(1, now + hour), SetAside.cutOff(Tries(1, 0L), now))
-        // It neither sends the lists one at a time nor makes the wait longer.
-        assertEquals(setOf("a", "b"), next(aside("a", SetAside.cutOff(null, now)), aside("b"), at = now + hour))
+        // From then on the lists go one at a time: whoever left may never stay for a compile of all of them.
+        val cut = SetAside.cutOff(null, now)
+        assertEquals(setOf("small"), next(aside("big", cut, 200_000), aside("small", cut, 900), at = now + hour))
+    }
+
+    @Test fun aCutOffTryKeepsALongerWait() {
+        // Update now went past the wait of 30 days; leaving during that compile doesn't bring the next one forward.
+        val waits = Tries(7, now + 30 * day)
+        assertEquals(waits, SetAside.cutOff(waits, now))
+        assertEquals(Tries(3, now + hour), SetAside.cutOff(Tries(3, now - day), now))
+        // One saved while the phone's clock was ahead is no wait, so the hour holds.
+        assertEquals(Tries(3, now + hour), SetAside.cutOff(Tries(3, now + 300 * day), now))
+    }
+
+    @Test fun aListThatFitsComesBackWhenEveryVisitIsShort() {
+        // Three visits of 90 seconds a day. A compile with "big" in it is cut off every time; "small" alone takes 20.
+        var tries = mapOf<String, Tries?>("big" to null, "small" to null)
+        val rules = mapOf("big" to 200_000, "small" to 900)
+        var backAtVisit = 0
+        for (visit in 1..270) {
+            val at = now + visit * 8 * hour
+            var secondsLeft = 90
+            while (secondsLeft > 0) {
+                val job = SetAside.next(tries.map { (id, t) -> aside(id, t, rules[id]) }, at, fine)
+                if (job.isEmpty()) break
+                if ("big" in job) {
+                    tries = tries + job.associateWith { SetAside.cutOff(tries[it], at) }
+                    secondsLeft = 0
+                } else {
+                    tries = tries - job
+                    secondsLeft -= 20
+                    backAtVisit = visit
+                }
+            }
+        }
+        assertEquals(setOf("big"), tries.keys)
+        assertEquals(2, backAtVisit)
     }
 
     @Test fun aRefusedListWaitsAtLeastADayAndIsTriedAlone() {
