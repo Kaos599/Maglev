@@ -894,8 +894,9 @@ class MaglevEngineModule : Module() {
         // CookieManager.setCookie(url, value): "Any existing cookie with the same host, path and name will be replaced";
         // an already-expired value (Max-Age=0) is how the Chromium jar deletes. getCookie(url) only returns cookies that
         // match that URL (host-only cookies of www.site.com are NOT returned for https://site.com/), so callers pass
-        // each host they care about. Per name this expires the host-only form and the Domain=.host form, each at "/" and
-        // at every directory of the URL's own path, with Secure set so __Secure-/__Host- cookies are accepted.
+        // each host they care about, and a page's own path for the cookies set below "/". Where the WebView tells how a cookie
+        // was set, exactly that one is expired. Otherwise, per name, the host-only form and the Domain=.host form go, each at
+        // "/" and at every step of the URL's own path, with Secure set so __Secure-/__Host- cookies are accepted.
         // https://developer.android.com/reference/android/webkit/CookieManager#setCookie(java.lang.String,%20java.lang.String)
         // [session]: the private session of a private tab's page. Then only that session's jar is touched, and the answer is
         // {removed}, with closed: true once it is over and unreadable: true when its jar can't be reached.
@@ -928,19 +929,19 @@ class MaglevEngineModule : Module() {
         }
     }
 
-    /** `clearCookies`, the page-path pass: also reaches cookies on the directories of each link's own path. */
+    /**
+     * `clearCookies`, the page-path pass: also reaches cookies set for a path of each link, on an address without a name too.
+     * What a link can see of a host that is not in [urls] stays.
+     */
     private fun expireByPath(cm: android.webkit.CookieManager, urls: List<String>): Int {
         var removed = 0
+        val hosts = urls.mapNotNull { Uri.parse(it).host?.lowercase() }.toSet()
         for (url in urls) {
             val parsed = Uri.parse(url)
             val host = parsed.host ?: continue
+            removed += SignInCookies.expireSeenBy(cm, url, host, hosts)
             val names = cm.getCookie(url)?.split(";")?.map { it.substringBefore("=").trim() }?.filter { it.isNotEmpty() }?.distinct() ?: continue
-            val paths = linkedSetOf("/")
-            var dir = ""
-            for (seg in (parsed.path ?: "").split("/").filter { it.isNotEmpty() }.dropLast(1)) {
-                dir += "/$seg"
-                paths.add(dir)
-            }
+            val paths = SignInCookies.cookiePaths(parsed.encodedPath ?: "")
             for (name in names) {
                 for (path in paths) {
                     cm.setCookie(url, "$name=; Max-Age=0; Path=$path; Secure")

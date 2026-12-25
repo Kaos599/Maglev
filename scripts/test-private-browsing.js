@@ -26,6 +26,8 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
   // ---- pure host logic ----
   const ph = require(path.join(root, 'utils/browser/privateHosts.ts'));
   check('hostOf strips scheme, port and path but keeps www', ph.hostOf('https://www.Example.com:8080/a?b#c') === 'www.example.com');
+  check('hostOf keeps an IPv6 address whole, with its brackets', ph.hostOf('http://[FD00::12]:8080/admin') === '[fd00::12]' && ph.hostOf('https://u:p@[fd00::12]/') === '[fd00::12]' && ph.hostOf('[fd00::12]') === '[fd00::12]', ph.hostOf('http://[fd00::12]:8080/admin'));
+  check('hostsToWipe skips IPv6 addresses', ph.hostsToWipe(['http://[fd00::12]/', 'http://[::ffff:10.0.0.1]/'], []).length === 0);
   check('hostOf ignores non-web addresses', ['about:blank', 'data:text/html,x', 'magnet:?xt=1', 'file:///a', ''].every((u) => ph.hostOf(u) === ''));
   check('hostsToWipe adds parent domains', same(ph.hostsToWipe(['https://a.b.example.com/x'], []).sort(), ['a.b.example.com', 'b.example.com', 'example.com']));
   check('hostsToWipe keeps the www host itself and its parent', same(ph.hostsToWipe(['https://www.site.com/'], []).sort(), ['site.com', 'www.site.com']));
@@ -36,6 +38,32 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
     same([...toClear('https://www.site.com/x', [])].sort(), ['site.com', 'www.site.com']), JSON.stringify(toClear('http://10.0.2.2:8799/a', [])));
   check('clearing one site leaves a host of Search alone, also one without a name', toClear('http://192.168.1.2/', ['http://192.168.1.2:9117/api']).length === 0 && toClear('https://nyaa.si/', ['nyaa.si']).length === 0 &&
     toClear('about:blank', []).length === 0);
+  check('clearing one site covers an IPv6 address, and leaves the one Search uses alone', same(toClear('http://[fd00::12]:8080/a', []), ['[fd00::12]']) && toClear('http://[fd00::12]:8080/a', ['http://[fd00::12]:9117/api']).length === 0, JSON.stringify(toClear('http://[fd00::12]:8080/a', [])));
+  {
+    // "Clear this site's data" in a normal tab.
+    const clearSite = ph.clearNormalSite ?? (async () => 'missing');
+    const asked = [];
+    const looked = [];
+    const site = (left, keep = []) => ({ clearCookies: async (urls) => { asked.push(urls); return 1; }, keepHosts: () => keep, cookiesLeft: async (u) => { looked.push(u); return left; } });
+    check('the page\'s own path is asked too, on its own host only', (await clearSite('https://www.site.com/admin/login?next=1#top', site(false))) === 'cleared' &&
+      same([...(asked[0] ?? [])].sort(), ['https://site.com/', 'https://www.site.com/', 'https://www.site.com/admin/login']) && same(looked, ['https://www.site.com/admin/login']), JSON.stringify([asked, looked]));
+    asked.length = 0;
+    await clearSite('http://192.168.1.1:8080/admin/login', site(false));
+    await clearSite('http://[fd00::12]:8080/admin/', site(false));
+    await clearSite('http://nas?x=/y', site(false));
+    check('a router\'s path is asked without its port, by name, number or IPv6 address',
+      same(asked, [['https://192.168.1.1/', 'https://192.168.1.1/admin/login'], ['https://[fd00::12]/', 'https://[fd00::12]/admin/'], ['https://nas/']]), JSON.stringify(asked));
+    asked.length = looked.length = 0;
+    check('a cookie that stayed is never called cleared', (await clearSite('https://www.site.com/', site(true))) === 'kept');
+    check('the site is cleared twice at most', asked.length === 2 && same(asked[0], asked[1]) && looked.length === 2, JSON.stringify([asked, looked]));
+    asked.length = 0;
+    const answersOf = [true, false];
+    check('a cookie the open page wrote meanwhile goes too, and the site is then called cleared',
+      (await clearSite('https://www.site.com/', { ...site(), cookiesLeft: async () => answersOf.shift() })) === 'cleared' && asked.length === 2 && answersOf.length === 0, JSON.stringify(asked));
+    asked.length = 0;
+    check('a host kept for Search is never called cleared, and nothing of it is', (await clearSite('http://192.168.1.2:8080/', site(false, ['http://192.168.1.2:9117/api']))) === 'kept' && asked.length === 0);
+    check('a clear that fails is never called cleared', (await clearSite('https://site.com/', { ...site(false), clearCookies: async () => { throw new Error('x'); } })) === 'kept');
+  }
   const kept = ph.hostsToWipe(['https://nyaa.si/', 'https://www.nyaa.si/x', 'https://cdn.nyaa.si/', 'https://www.other.org/'], ['nyaa.si']);
   check('search hosts and their subdomains are never wiped', same(kept.sort(), ['other.org', 'www.other.org']), kept.join(','));
   check('a parent of a search host is not wiped either', same(ph.hostsToWipe(['https://x.example.com/'], ['mirror.example.com']), ['x.example.com']));
@@ -430,21 +458,35 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
     // "Clear this site's data" in a private tab signs that session out and no other (specs/private-download-cookies, ClearSite).
     {
       const calls = [];
-      const answers = (res) => ({ clearCookies: async (...a) => { calls.push(a); return res; }, keepHosts: () => ['site.test'] });
+      const left = [];
+      const answers = (res, stays = false) => ({ clearCookies: async (...a) => { calls.push(a); return res; }, keepHosts: () => ['site.test'], cookiesLeft: async (...a) => { left.push(a); return stays; } });
       const clear = ph.clearPrivateSite ?? (async () => 'missing');
       const page = 'https://www.site.test/account?x=1';
       check('a private tab clears the site in its own session, a site Search uses too',
         (await clear(page, 'private-1-x-2', answers({ removed: 2 }))) === 'cleared' && calls.length === 1 && calls[0][1] === 'private-1-x-2' &&
-        same([...(calls[0]?.[0] ?? [])].sort(), ['https://site.test/', 'https://www.site.test/']), JSON.stringify(calls));
+        same([...(calls[0]?.[0] ?? [])].sort(), ['https://site.test/', 'https://www.site.test/', 'https://www.site.test/account']) &&
+        same(left, [['https://www.site.test/account', 'private-1-x-2']]), JSON.stringify([calls, left]));
       calls.length = 0;
-      await clear(page, 'marker-4', answers({ removed: 0 }));
-      check('without profiles the private tab uses the one jar, where a site Search uses is left alone', same(calls, [[[], 'marker-4']]), JSON.stringify(calls));
+      check('a cookie that stayed in a private session is never called cleared', (await clear(page, 'private-1-x-2', answers({ removed: 2 }, true))) === 'kept');
+      check('a private session is cleared twice at most, both times in its own jar', calls.length === 2 && same(calls[0], calls[1]) && calls[1][1] === 'private-1-x-2', JSON.stringify(calls));
+      // The page writes a cookie during the first clear. `second` is what the second one answers.
+      const again = (second) => {
+        const said = [{ removed: 2 }, second];
+        const stays = [true, false];
+        return { ...answers(), clearCookies: async () => said.shift(), cookiesLeft: async () => stays.shift() };
+      };
+      check('a cookie the open private page wrote meanwhile goes too', (await clear(page, 'private-1-x-2', again({ removed: 1 }))) === 'cleared');
+      check('a private session that closes before the second clear is said to be over', (await clear(page, 'private-1-x-2', again({ removed: 0, closed: true }))) === 'closed');
+      check('a jar that can\'t be reached for the second clear leaves the site not cleared', (await clear(page, 'private-1-x-2', again({ removed: 0, unreadable: true }))) === 'kept');
+      calls.length = 0;
+      const heldBack = await clear(page, 'marker-4', answers({ removed: 0 }));
+      check('without profiles the private tab uses the one jar, where a site Search uses is left alone and not called cleared', same(calls, [[[], 'marker-4']]) && heldBack === 'kept', JSON.stringify([calls, heldBack]));
       calls.length = 0;
       await clear('http://192.168.1.1/admin', 'private-1-x-2', answers({ removed: 1 }));
-      check('an address without a name is cleared in a private session too', same(calls, [[['https://192.168.1.1/'], 'private-1-x-2']]), JSON.stringify(calls));
+      check('an address without a name is cleared in a private session too', same(calls, [[['https://192.168.1.1/', 'https://192.168.1.1/admin'], 'private-1-x-2']]), JSON.stringify(calls));
       calls.length = 0;
       await clear('http://192.168.1.1/admin', 'marker-4', answers({ removed: 1 }));
-      check('an address without a name is cleared without profiles too', same(calls, [[['https://192.168.1.1/'], 'marker-4']]), JSON.stringify(calls));
+      check('an address without a name is cleared without profiles too', same(calls, [[['https://192.168.1.1/', 'https://192.168.1.1/admin'], 'marker-4']]), JSON.stringify(calls));
       check('a private session that closed meanwhile is said to be over', (await clear(page, 'private-1-x-2', answers({ removed: 0, closed: true }))) === 'closed');
       check('a jar that can\'t be reached is never called cleared', (await clear(page, 'private-1-x-2', answers({ removed: 0, unreadable: true }))) === 'failed' &&
         (await clear(page, 'private-1-x-2', { ...answers(null), clearCookies: async () => { throw new Error('x'); } })) === 'failed');
@@ -457,7 +499,7 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
           ts.transpileModule(read('modules/maglev-engine/src/MaglevCookies.ts'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText,
           { module: mod, exports: mod.exports, require: () => ({ Platform: { OS: 'android' }, requireOptionalNativeModule: () => native }) },
         );
-        return { clearPrivateCookies: async () => ({}), ...mod.exports };
+        return { clearPrivateCookies: async () => ({}), cookiesLeft: async () => 'missing', ...mod.exports };
       };
       const sent = [];
       const kept = bridge({ clearCookies: async (...a) => { sent.push(a); return a[1] ? { removed: 1 } : 3; } });
@@ -468,9 +510,17 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
       check('a call that fails says that nothing was cleared',
         (await Promise.all(lost.map((b) => b.clearPrivateCookies(['https://a.test/'], 'private-1-x-2')))).every((r) => r.unreadable === true && r.removed === 0));
 
+      const jar = (cookie, more) => bridge({ getCookies: async (...a) => { sent.push(a); return cookie; }, getDownloadCookies: async (...a) => { sent.push(a); return { cookie, cookies: [], ...more }; } });
+      sent.length = 0;
+      check('what is left is read from the jar that was cleared', (await jar('a=1').cookiesLeft('https://a.test/x')) === true && (await jar('').cookiesLeft('https://a.test/x')) === false &&
+        (await jar('a=1').cookiesLeft('https://a.test/x', 'private-1-x-2')) === true && (await jar('').cookiesLeft('https://a.test/x', 'private-1-x-2')) === false &&
+        same(sent, [['https://a.test/x'], ['https://a.test/x'], [['https://a.test/x'], null, 'private-1-x-2'], [['https://a.test/x'], null, 'private-1-x-2']]), JSON.stringify(sent));
+      check('a jar that can\'t be read counts as not empty, and a session that is over has none', (await jar('', { unreadable: true }).cookiesLeft('https://a.test/', 'private-1-x-2')) === true &&
+        (await jar('', { closed: true }).cookiesLeft('https://a.test/', 'private-1-x-2')) === false && (await bridge(null).cookiesLeft('https://a.test/')) === true && (await bridge(null).cookiesLeft('https://a.test/', 'private-1-x-2')) === true);
+
       const clearing = /const clearSiteData = useCallback\([\s\S]*?\n  \}, \[/.exec(br)?.[0] ?? '';
       check('the screen clears a private tab through its session, and the storage only while the tab is still in it',
-        /if \(tabIsPrivate\(id\)\) \{[\s\S]*?clearPrivateSite\(url, session, \{ clearCookies: clearPrivateCookies, keepHosts \}\)[\s\S]*?getBrowserPrefs\(\)\.privateBrowsing && getData\(id\)\.page\?\.session === session[\s\S]*?clearSiteEnded : [\s\S]*?clearSiteFailed[\s\S]*?return;[\s\S]*?\} else \{[\s\S]*?clearCookies\(targets\)[\s\S]*?clearSiteStorage\(\)/.test(clearing));
+        /if \(tabIsPrivate\(id\)\) \{[\s\S]*?clearPrivateSite\(url, session, \{ clearCookies: clearPrivateCookies, keepHosts, cookiesLeft \}\)[\s\S]*?getBrowserPrefs\(\)\.privateBrowsing && getData\(id\)\.page\?\.session === session[\s\S]*?clearSiteEnded : [\s\S]*?clearSiteFailed[\s\S]*?return;[\s\S]*?\} else \{[\s\S]*?clearNormalSite\(url, \{ clearCookies, keepHosts, cookiesLeft \}\)[\s\S]*?clearSiteStorage\(\)/.test(clearing));
       check('Kotlin: a private profile is cleared in its own jar, without the record of your normal sign-in',
         /if \(PrivateProfiles\.isPrivateName\(session\)\) SignInCookies\.expireIn\(jar, hosts\) \+ expireByPath\(jar, urls\) else normal\(\)/.test(kt2) &&
         !/SignInStore|cookieManager\(\)/.test(/fun expireIn\([\s\S]*?\n    \}\n/.exec(read('modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/signin/SignInCookies.kt'))?.[0] ?? 'SignInStore'));

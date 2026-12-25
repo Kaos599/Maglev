@@ -13,6 +13,7 @@ import * as Clipboard from 'expo-clipboard';
 import {
   clearCookies,
   clearPrivateCookies,
+  cookiesLeft,
   getCookies,
   getDownloadCookies,
   nameFromUrl,
@@ -97,7 +98,7 @@ import { playingIds } from '../components/browser/nowPlaying';
 import { getBrowserPrefs, updateBrowserPrefs, useBrowserPrefs } from '../utils/prefs/browser';
 import { tabStore } from '../utils/browser/tabStore';
 import { beforeSiteChoice, endPrivateSiteChoices, keepHosts, privateSession } from '../utils/browser/privateSession';
-import { clearPrivateSite, hostsToClear } from '../utils/browser/privateHosts';
+import { clearNormalSite, clearPrivateSite } from '../utils/browser/privateHosts';
 import { buildMediaMenu, hasMenu, parseMediaHit, type MediaHit } from '../utils/browser/mediaHit';
 import { flushTabs, recordVisit } from '../utils/history';
 import { isEmbeddedVideoPage, isReadableSiteUrl, isVideoPageUrl, videoSiteName } from '../utils/videoSites';
@@ -1474,36 +1475,37 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // "Clear this site's data". Cookies of the host and its parent domains (Search's hosts are left alone), then
+  // "Clear this site's data". Cookies of the host, the page's path and its parent domains (Search's hosts are left alone), then
   // local and session storage in the page, then a reload. In a private tab only that private session is cleared
   // (specs/private-download-cookies, ClearSite).
   const clearSiteData = useCallback(async () => {
     setClearSiteOpen(false);
     const id = activeIdRef.current;
     const url = getData(id).page?.url ?? '';
+    let done: Awaited<ReturnType<typeof clearPrivateSite>>;
     if (tabIsPrivate(id)) {
       const session = getData(id).page?.session;
-      const done = await clearPrivateSite(url, session, { clearCookies: clearPrivateCookies, keepHosts });
+      done = await clearPrivateSite(url, session, { clearCookies: clearPrivateCookies, keepHosts, cookiesLeft });
       // Private browsing can close meanwhile, and the tab then shows a page of your normal session.
       const stillThere = getBrowserPrefs().privateBrowsing && getData(id).page?.session === session;
-      if (done !== 'cleared' || !stillThere) {
+      if (done === 'closed' || done === 'failed' || !stillThere) {
         showNotice({ message: done !== 'failed' ? browserTabs.thisPage.clearSiteEnded : browserTabs.thisPage.clearSiteFailed }, 3000);
         return;
       }
     } else {
-      const targets = hostsToClear(url, keepHosts()).map((h) => `https://${h}/`);
-      try {
-        if (targets.length > 0) await clearCookies(targets);
-      } catch {
-        // Best effort: storage and reload still run.
-      }
+      done = await clearNormalSite(url, { clearCookies, keepHosts, cookiesLeft });
     }
+    // Also when a cookie stayed: what can go goes, and the page shows how the site sees you now.
     try {
       await view(id)?.clearSiteStorage();
     } catch {
       // VIEW_GONE: the page is already closed.
     }
     view(id)?.reload();
+    if (done !== 'cleared') {
+      showNotice({ message: browserTabs.thisPage.clearSiteFailed }, 3000);
+      return;
+    }
     haptic('done');
     showNotice({ message: browserTabs.thisPage.clearSiteDone }, 3000);
   }, [view, showNotice]);

@@ -283,6 +283,19 @@ check('service workers go through the same block check, in every profile, withou
   assert(view.includes('liveViews.add(this)') && view.includes('liveViews.remove(this)'), 'views join and leave the set');
 });
 
+check('a WebView gets its private profile before it is set up, never after', () => {
+  // On a WebView that is set up already, setProfile numbers its start scripts anew, and a kept handle takes off another one.
+  assert.strictEqual((view.match(/\bfun applyPrivate\(/g) || []).length, 1);
+  assert.strictEqual((view.match(/\bapplyPrivate\(/g) || []).length, 3, 'called where a WebView is set up, and where there are no profiles');
+  assert(/private fun configureWebView\(w: WebView\) \{\s*(?:\/\/[^\n]*\s*)*if \(privateMode\) applyPrivate\(w\)/.test(view), 'first thing in configureWebView');
+  const set = /fun setPrivateMode\([\s\S]*?\n    \}\n/.exec(view);
+  // Without profiles applyPrivate only writes the marker, which a WebView that is set up can take: no second one is built for it.
+  assert(set && /when \{\s*restoreTried \|\| webView\.url != null -> rebuildForPrivacy\(\)\s*PrivateProfiles\.supportedAfterBuild\(\) -> swapWebView\(webView\)\s*(?:\/\/[^\n]*\s*)*else -> applyPrivate\(webView\)\s*\}/.test(set[0]), 'a new tab gets a new WebView where there are profiles, a loaded one its page again');
+  assert(/if \(destroyed\) return\s+if \(value\) documentSession = privateSession/.test(set[0]), 'nothing touches a WebView whose rebuild failed');
+  // A tab opened in the background is hidden while its WebView is swapped, and a paused WebView may not load its page.
+  assert(/if \(!active\) \{\s*if \(firstLoadDone\) webView\.onPause\(\) else applyActive\(\)\s*\}/.test(view), 'a hidden tab still loads its first page');
+});
+
 check('scheme, magnet and local-network rules', () => {
   assert(/"magnet"/.test(view) && view.includes('request.hasGesture()'), 'magnet only on a gesture');
   assert(view.includes('LocalHost.isLanHost'), 'LAN rule');

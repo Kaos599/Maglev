@@ -74,6 +74,20 @@ export async function clearCookies(urls: string[]): Promise<number> {
   }
 }
 
+/**
+ * True when the jar still holds a cookie for `url`, or can't say. With a `session` the jar of that private session is asked and
+ * no other; once it is over nothing of it is left.
+ */
+export async function cookiesLeft(url: string, session?: string): Promise<boolean> {
+  try {
+    if (!session) return (await Native.getCookies(url)) !== '';
+    const jar: JarCookies = await Native.getDownloadCookies([url], null, session);
+    return jar.closed !== true && (jar.unreadable === true || jar.cookie !== '');
+  } catch {
+    return true;
+  }
+}
+
 /** `closed`: that private session is over. `unreadable`: its jar could not be reached. Either way nothing was cleared. */
 export type ClearedCookies = { removed: number; closed?: boolean; unreadable?: boolean };
 
