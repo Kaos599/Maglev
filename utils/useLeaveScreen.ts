@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef } from 'react';
 import { unstable_useIsNavigating as useIsNavigating, useNavigation, useRoute } from 'expo-router';
 import { linksArrived } from './linkArrivals';
+import { useUnreadFailure } from './useUnreadFailure';
 
 /** How long a link may take to reach the router. Not every link does, and no screen may wait for one of those for good. */
 const LINK_MS = 1000;
@@ -40,9 +41,10 @@ interface Closing {
  * they saw. A screen that stays gets its new link from its own effect; `stays` undoes what closing has set.
  *
  * `inFront()` is false when what this screen says will not be read: it is closing, another screen is over it, or a link is
- * on its way to it.
+ * on its way to it. With Maglev itself in the back it is true, as the words wait on the screen; `say` then tells them if
+ * a new link takes the screen before the person has read them.
  */
-export function useLeaveScreen(): { leave: (go: () => void, stays?: () => void) => void; inFront: () => boolean } {
+export function useLeaveScreen(): { leave: (go: () => void, stays?: () => void) => void; inFront: (say?: () => void) => boolean } {
   const navigation = useNavigation();
   const { key, params } = useRoute();
   // True from the moment the router is asked for something until the screens have changed.
@@ -53,6 +55,7 @@ export function useLeaveScreen(): { leave: (go: () => void, stays?: () => void) 
   const landed = useRef(linksArrived());
   const inHand = useRef(landed.current);
   const closing = useRef<Closing | null>(null);
+  const keepUnread = useUnreadFailure(openedFor(params));
   useEffect(() => {
     busy.current = navigating;
     if (navigating) {
@@ -68,6 +71,7 @@ export function useLeaveScreen(): { leave: (go: () => void, stays?: () => void) 
   const leave = useCallback(
     (go: () => void, stays?: () => void) => {
       const link = openedFor(params);
+      keepUnread(null);
       // Asked twice, it closes once: the second close would take the screen behind this one.
       if (closing.current?.link === link) return;
       closing.current?.drop();
@@ -119,10 +123,17 @@ export function useLeaveScreen(): { leave: (go: () => void, stays?: () => void) 
       lookLater();
       look();
     },
-    [navigation, key, params, settled],
+    [navigation, key, params, settled, keepUnread],
   );
 
-  const inFront = useCallback(() => !closing.current && settled() && navigation.isFocused(), [navigation, settled]);
+  const inFront = useCallback(
+    (say?: () => void) => {
+      if (closing.current || !settled() || !navigation.isFocused()) return false;
+      if (say) keepUnread(say);
+      return true;
+    },
+    [navigation, settled, keepUnread],
+  );
 
   return { leave, inFront };
 }

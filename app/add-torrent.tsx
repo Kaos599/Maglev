@@ -362,7 +362,8 @@ export default function AddTorrentScreen() {
         });
       } catch {
         const failed = debridCopy.sendFailed(DEBRID_NAMES[service]);
-        if (!own() || !inFront()) showNotice({ message: failed, error: true });
+        const say = () => showNotice({ message: failed, error: true });
+        if (!own() || !inFront(say)) say();
         if (!own()) return;
         setSending(false);
         setAddError(failed);
@@ -379,10 +380,9 @@ export default function AddTorrentScreen() {
         goAway(() => router.replace('/'));
         return;
       }
-      if (!own() || !inFront()) {
-        if (res.code === 'DUPLICATE') sayAddFailed(res);
-        else showNotice({ message: debridCopy.sendFailed(DEBRID_NAMES[service]), error: true });
-      }
+      const say = () =>
+        res.code === 'DUPLICATE' ? sayAddFailed(res) : showNotice({ message: debridCopy.sendFailed(DEBRID_NAMES[service]), error: true });
+      if (!own() || !inFront(say)) say();
       if (!own()) return;
       setSending(false);
       if (res.code === 'DUPLICATE') {
@@ -873,7 +873,7 @@ export default function AddTorrentScreen() {
         ...shareStats(),
       });
     } catch (e) {
-      if (!own() || !inFront()) sayAddFailed(e);
+      if (!own() || !inFront(() => sayAddFailed(e))) sayAddFailed(e);
       if (!own()) return;
       setAddError(e instanceof Error ? e.message : notices.addTorrent.addFailed);
       setPhase(meta ? 'preview' : 'timeout');
@@ -911,7 +911,7 @@ export default function AddTorrentScreen() {
       finishAdded(res.id);
       return;
     }
-    if (!own() || !inFront()) sayAddFailed(res);
+    if (!own() || !inFront(() => sayAddFailed(res))) sayAddFailed(res);
     if (!own()) return;
     if (res.code === 'DUPLICATE') {
       showDuplicate(res.id ?? null);
@@ -956,7 +956,7 @@ export default function AddTorrentScreen() {
         ...shareStats(),
       });
     } catch (e) {
-      if (!own() || !inFront()) sayAddFailed(e);
+      if (!own() || !inFront(() => sayAddFailed(e))) sayAddFailed(e);
       if (!own()) return;
       startingRef.current = false;
       setStarting(false);
@@ -972,7 +972,7 @@ export default function AddTorrentScreen() {
       goAway(() => router.replace('/'));
       return;
     }
-    if (!own() || !inFront()) sayAddFailed(res);
+    if (!own() || !inFront(() => sayAddFailed(res))) sayAddFailed(res);
     if (!own()) return;
     startingRef.current = false;
     setStarting(false);

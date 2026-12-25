@@ -634,7 +634,8 @@ export default function AddDownloadScreen() {
         if (own()) leave(() => router.dismissTo('/'));
         return;
       }
-      if (!own() || !inFront()) showNotice(startFailedNotice(res));
+      const say = () => showNotice(startFailedNotice(res));
+      if (!own() || !inFront(say)) say();
       if (!own()) return;
       if (res.code === 'DUPLICATE') {
         duplicate.recheck();
@@ -728,7 +729,8 @@ export default function AddDownloadScreen() {
         return;
       }
       const own = mine === token.current && !leftRef.current;
-      if (res.code === 'DUPLICATE' || !own || !inFront()) showNotice(startFailedNotice(res));
+      const say = () => showNotice(startFailedNotice(res));
+      if (res.code === 'DUPLICATE' || !own || !inFront(say)) say();
       // Another link has taken this screen: what is on it now is not this video's to change.
       if (!own) return;
       if (res.code === 'DUPLICATE') {

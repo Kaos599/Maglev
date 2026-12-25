@@ -522,7 +522,8 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fre
 
   /** Another link has taken the screen, or the person has left it: only the app's notice can still say the add failed. */
   const sayIfUnseen = (res: Parameters<typeof startFailedNotice>[0]) => {
-    if (leftRef.current || !inFront()) showNotice(startFailedNotice(res));
+    const say = () => showNotice(startFailedNotice(res));
+    if (leftRef.current || !inFront(say)) say();
   };
 
   /**

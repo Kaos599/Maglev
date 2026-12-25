@@ -310,7 +310,8 @@ function PickerView({ url, privateOpen, onClose, leave, inFront }: { url: string
     if (!res.ok) {
       const why = isVideoSiteErrorCode(res.code) ? videoSiteErrorMessage(res.code, res.details) : C.startFailed;
       haptic('fail');
-      if (mine !== token.current || !inFront()) showNotice({ message: why, error: true });
+      const say = () => showNotice({ message: why, error: true });
+      if (mine !== token.current || !inFront(say)) say();
       if (mine !== token.current) return;
       startingRef.current = false;
       setStarting(false);

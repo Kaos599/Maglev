@@ -14,6 +14,7 @@ import { useDownloadAdmission } from '../../utils/useDownloadAdmission';
 import { duplicateNotice } from '../../utils/duplicateNotice';
 import { queuedNotice, toTransfers } from '../../utils/queueNotice';
 import { startFailedNotice } from '../../utils/startFailedNotice';
+import { useUnreadFailure } from '../../utils/useUnreadFailure';
 import { NoSpaceBanner } from '../add/NoSpaceBanner';
 import { hostOf } from '../../utils/browserUrl';
 import { Banner, Button, LoadingDots, MorphButton, RadioCard, TextField, useMorphSettle } from '../ui';
@@ -98,6 +99,7 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
 
   const url = item?.url ?? null;
   const referer = item?.referer ?? null;
+  const keepUnread = useUnreadFailure(url);
   useLayoutEffect(() => {
     if (!url || !item) {
       // Closed: nothing is ready any more, so the space check stops reading until a stream is tapped again. A probe
@@ -229,6 +231,7 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
     if (!selection) return;
     if (startedRef.current) return;
     startedRef.current = true;
+    keepUnread(null);
     // A closed or re-probed sheet bumps the token and resets the ref itself, so a stale start must leave both alone.
     const mine = token.current;
     setQueuedAdd(queued);
@@ -277,7 +280,9 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
       haptic('fail');
       save.noteAddFailure(res.code);
       // A screen a shared link opened covers this one and may take it along when it closes.
-      if (!navigation.isFocused()) showNotice(startFailedNotice(res));
+      const say = () => showNotice(startFailedNotice(res));
+      if (navigation.isFocused()) keepUnread(say);
+      else say();
       setMessage(res.debugMessage || notices.inline.startDownloadFailed);
       startedRef.current = false;
       setPhase('ready');
