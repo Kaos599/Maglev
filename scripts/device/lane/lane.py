@@ -46,6 +46,29 @@ def most_memory(log):
     return max((int(n) for n in re.findall(r' I \S*com\.maglev\.pr\s*: .*GC freed.* free, (\d+)MB/', log)), default=0)
 
 
+def raw_size(data):
+    """Width and height of a raw screencap, and how many bytes come before its points: 12, and 16 since Android 9. Any
+    other number means that the picture is not whole."""
+    width, height = struct.unpack('<II', data[:8]) if len(data) > 16 else (0, 0)
+    return width, height, len(data) - width * height * 4
+
+
+def crash_lines(log):
+    """Lines that say Maglev itself crashed or hung. Android 10 also writes a dump of a process that lives on, when
+    something in it closes a file it does not own: that dump has signal 35, which kills nothing (bionic's fdsan, "warn
+    once"). A dump with any other signal, or with none to be read, is a crash."""
+    name, lines, found = re.escape(PKG), log.split('\n'), []
+    for at, line in enumerate(lines):
+        if re.search(r'AndroidRuntime.*Process: %s\b|ANR in %s\b' % (name, name), line):
+            found.append(line)
+        elif re.search(r'>>> %s\b' % name, line):
+            writer = re.match(r'\S+ \S+ +(\d+) ', line)
+            signal = next((m[1] for m in (re.match(r'\S+ \S+ +%s .*: signal (\d+) \(' % (writer[1] if writer else '-'), later) for later in lines[at + 1:at + 60]) if m), '')
+            if signal != '35':
+                found.append(line)
+    return found
+
+
 # ---- the file server
 
 def file_bytes(seed, offset, length):
@@ -461,8 +484,7 @@ class Phone:
         with open(self.logcat_path, 'rb') as f:
             f.seek(offset)
             text = f.read().decode('utf-8', 'replace')
-        name = re.escape(PKG)
-        return re.findall(r'.*(?:AndroidRuntime.*Process: %s\b|>>> %s\b|ANR in %s\b).*' % (name, name, name), text)
+        return crash_lines(text)
 
     def save_hang(self, key):
         """Android's own record of a hang: what every thread was doing. Gives how many files were kept."""
@@ -485,20 +507,31 @@ class Phone:
             f.write(data)
         return name
 
+    def raw_screen(self, *command):
+        """A raw screencap, or the one this command prints. Android 7.0 now and then hands over fewer bytes than the
+        picture has, so one that is not whole is asked for again."""
+        for _ in range(6):
+            data = self.adb('exec-out', *(command or ('screencap',)))
+            if raw_size(data)[2] in (12, 16):
+                break
+            self.step('a picture came with %d bytes, so it is read again' % len(data))
+            time.sleep(0.5)
+        return data
+
     def pixel(self, x, y, data=None):
         """Red, green and blue of one point of the screen, 0 to 255 each. data: a raw screencap taken before."""
-        data = data or self.adb('exec-out', 'screencap')
-        width, height = struct.unpack('<II', data[:8]) if len(data) > 16 else (0, 0)
-        head = len(data) - width * height * 4  # Android 9 added a field to the 12 bytes in front
+        data = data or self.raw_screen()
+        width, height, head = raw_size(data)
         if head not in (12, 16) or not (0 <= x < width and 0 <= y < height):
             raise Failed('no pixel at %d, %d: the picture has %d bytes for %d by %d' % (x, y, len(data), width, height))
         at = head + (y * width + x) * 4
         return tuple(data[at:at + 3])
 
-    def nodes(self):
-        """What is on screen now, or None when uiautomator could not read it (never an old dump)."""
+    def nodes(self, heard=False):
+        """What is on screen now, or None when uiautomator could not read it (never an old dump). heard: without what the
+        app hides from a screen reader, which a plain dump lists too."""
         path = '/data/local/tmp/lane-ui.xml'
-        return self.read_dump(self.sh('rm -f %s; uiautomator dump %s >/dev/null 2>&1; cat %s' % (path, path, path), timeout=45))
+        return self.read_dump(self.sh('rm -f %s; uiautomator dump %s %s >/dev/null 2>&1; cat %s' % (path, '--compressed' if heard else '', path, path), timeout=45))
 
     def tap_and_read(self, node, lead, label):
         """Taps and reads the screen in one go, for a message that is gone after 2.5 seconds. The reading starts first,
@@ -839,9 +872,17 @@ class Phone:
             return node
         return self.wait(look, seconds, '%r in %s' % (label_of(want), package))
 
+    def webview(self):
+        """Package and version of the WebView in use, as the log says it when an app loads one, or None."""
+        got = re.findall(r'WebViewFactory[^\n]*?: Loading (\S+) version (\S+)', self.sh('logcat -d -s WebViewFactory'))
+        return got[-1] if got else None
+
     def webview_marks_playing(self):
         """True when this image's WebView has the feature Maglev needs to know what a page plays, False when it has not,
         None when the script could not look."""
+        got = self.webview()
+        if got and re.match(r'\d+\.', got[1]) and int(got[1].split('.')[0]) <= 133:
+            return False  # JS_INJECTION_IN_FRAME_AND_WORLD is not in the sources of WebView 133 yet
         path = re.search(r'path: (\S+)|\((com\S*webview), ', self.sh('dumpsys webviewupdate'))
         apk = path and self.sh('pm path ' + path[2]).splitlines() if path and path[2] else None
         apk = apk and apk[0].partition(':')[2]
@@ -2620,7 +2661,7 @@ def show_and_check(run, button, row, name, what):
     node, path = p.see(button), '/data/local/tmp/lane-look'
     p.sh('input tap %d %d; sleep 0.7; screencap {0}; screencap -p {0}.png'.format(path) % node.middle)
     p.step('tap %r and look at once' % label_of(button))
-    raw = p.adb('exec-out', 'cat', path)
+    raw = p.raw_screen('cat', path)
     picture(run, name, 'right after a tap on %r: a tint behind the new rows' % (node.desc or node.text), data=p.adb('exec-out', 'cat', path + '.png'))
     new = p.see(row, 20)
     run.check(True, '%s: Show leads to a row that is called New' % what, new.desc)
@@ -3337,8 +3378,7 @@ SIGN_COLOURS = {'failed': (0xFF, 0x4D, 0x79), 'downloading': (0x00, 0xE5, 0xFF),
 
 def dots(data, box, colour, step=1):
     """The points of this colour in a part of a raw screencap, as (x, y)."""
-    width, height = struct.unpack('<II', data[:8]) if len(data) > 16 else (0, 0)
-    head = len(data) - width * height * 4
+    width, height, head = raw_size(data)
     if head not in (12, 16):
         raise Failed('no picture of the screen: %d bytes for %d by %d' % (len(data), width, height))
     left, top, right, low = max(int(box[0]), 0), max(int(box[1]), 0), min(int(box[2]), width), min(int(box[3]), height)
@@ -3354,7 +3394,7 @@ def dp_of(p):
 
 
 def raw_screen(p):
-    return p.adb('exec-out', 'screencap')
+    return p.raw_screen()
 
 
 def sign_in(data, box, dp):
@@ -3485,7 +3525,8 @@ def found_number(run):
             continue
         dp = dp_of(p)
         run.check(all(abs(n / dp - 48) <= 1 for n in (box[2] - box[0], box[3] - box[1])), '%s: the button is 48 dp wide and high' % words, box)
-        loose = [n.text for n in p.nodes() or [] if re.fullmatch(r'\d+\+?', n.text) and n.box[0] >= box[0] - 9 * dp and n.box[3] <= box[3] + 2]
+        heard = p.wait(lambda: (lambda nodes: p.find(FILES_BUTTON, nodes) and nodes)(p.nodes(heard=True)), 20, 'Found button for a screen reader')
+        loose = [n.text for n in heard if re.fullmatch(r'\d+\+?', n.text) and n.box[0] >= box[0] - 9 * dp and n.box[3] <= box[3] + 2]
         run.check(not loose, '%s: a screen reader hears no loose number' % words, loose)
         wide[count] = check_tag(run, words, box, count > 0)
     if wide.get(3) and wide.get(120):
@@ -3614,12 +3655,13 @@ def found_all_images(run):
     def image(name, side):
         data = noise_png(side, name)
         return s.url(s.add('lane-s-%s.png' % name, len(data), data=data, kind='image/png'))
-    big, small, back = image('big', 240), [image('small-%d' % n, 48) for n in range(1, 6)], image('back', 64)
-    page = '<!doctype html><title>Lane images</title><img src="%s"><p>%s<div style="width:200px;height:90px;background-image:url(%s)"></div>' % (big, ''.join('<img src="%s"> ' % u for u in small), back)
+    # Two large ones: a list with one file has no Sort and filter (FoundTray), as there is nothing to sort.
+    big, small, back = [image('big-%d' % n, 240) for n in (1, 2)], [image('small-%d' % n, 48) for n in range(1, 6)], image('back', 64)
+    page = '<!doctype html><title>Lane images</title>%s<p>%s<div style="width:200px;height:90px;background-image:url(%s)"></div>' % (''.join('<img src="%s"> ' % u for u in big), ''.join('<img src="%s"> ' % u for u in small), back)
     clean_start(p)
     s.pages['/lane-s-images.html'] = ('text/html', page.encode())
-    p.open_page(s.base + '/lane-s-images.html', 1)
-    found_says(run, 'at first only the large picture is counted', '1 file', 'found')
+    p.open_page(s.base + '/lane-s-images.html', 2)
+    found_says(run, 'at first only the large pictures are counted', '2 files', 'found')
 
     def switch(on):
         word = 'on' if on else 'off'
@@ -3631,9 +3673,9 @@ def found_all_images(run):
         picture(run, 's-all-images-' + word, 'the list with All images turned ' + word, settle=3)
         p.sh('input keyevent KEYCODE_BACK')
     switch(True)
-    found_says(run, 'All images: five small pictures and one background come too', '7 files', 'found')
+    found_says(run, 'All images: five small pictures and one background come too', '8 files', 'found')
     switch(False)
-    found_says(run, 'All images off: they go again', '1 file', 'found')
+    found_says(run, 'All images off: they go again', '2 files', 'found')
 
 
 def hold_and_drag(p, start, end):
@@ -3739,7 +3781,8 @@ class CheckSite:
         self.asked = []         # every request for the file while the site is shut: time, status, whether it had a good session
         self.waiting = self.most_waiting = 0
         self.lock = threading.Lock()
-        self.f = run.server.add('lane-v-%s.bin' % name, 40 * MB, rate=400 * KB)
+        # Found lists links by their ending (FoundClassifier), and .bin is not one of those.
+        self.f = run.server.add('lane-v-%s.zip' % name, 40 * MB, rate=400 * KB, kind='application/zip')
         self.f.gate = self.gate
         self.path = '/lane-v/%s.html' % name
         self.url = run.server.base + self.path
@@ -4076,13 +4119,13 @@ def ads_at_a_refusal(run):
 
 # ---- the page menu, links to apps and media a page hides, since 1.8
 
-def tap_middle(p, done, what):
+def tap_middle(p, done, what, seconds=5):
     """Taps the middle of the screen until done() is true: a page of the test is one link from edge to edge."""
     width, height = (int(n) for n in re.search(r'(\d+)x(\d+)', p.sh('wm size')).groups())
     for _ in range(6):
         p.sh('input tap %d %d' % (width // 2, height // 2))
         try:
-            return p.wait(done, 5, what, every=0.3)
+            return p.wait(done, seconds, what, every=0.3)
         except Failed:
             pass
     raise Failed('no %s after six taps on the page' % what)
@@ -4129,6 +4172,16 @@ def print_screen(run):
     return said
 
 
+def save_to_pdf(p, screen):
+    """Taps Save to PDF on Android's print screen. A phone that never printed says "Select a printer" there; the button
+    shows only once Save as PDF is picked in that list."""
+    button = re.compile('(?i)^save to pdf$')
+    if not p.find(button, package=screen):
+        p.tap(re.compile('^Select a printer$'), package=screen)
+        p.tap(re.compile('(?i)^save as pdf$'), package=screen)
+    p.tap(button, package=screen)
+
+
 def page_as_pdf(run):
     p = run.phone
     if not p.build_says("Opens Android's print screen."):
@@ -4149,7 +4202,7 @@ def page_as_pdf(run):
     time.sleep(2)
     print_screen(run)
     run.check(True, 'the same page opens the print screen a second time')
-    p.tap(re.compile(r'(?i)^save (to|as) pdf$'), package=None)
+    save_to_pdf(p, screen)
     files = p.wait(lambda: p.front() not in ('', PKG, screen) and p.front(), 30, 'screen to choose a place')
     field = p.wait(lambda: next((n for n in p.nodes() or [] if 'EditText' in n.kind and n.text), None), 30, 'field with the file name')
     run.check(field.text == title + '.pdf', 'the file is named after the page', field.text)
@@ -4167,7 +4220,10 @@ def page_as_pdf(run):
 
 
 def private_page_as_pdf(run):
-    """The page's title must not get into Android's print queue. The same look at a normal tab shows that it can be seen there."""
+    """A private page's print job is called Web page, so the queue and the notifications don't show its title. The document
+    inside the job keeps the title, since the print screen suggests it as the file name (savePage in
+    handbook/engine-boundary.md), and Android 9 and newer list that name in the same dump: only the labels of the jobs
+    count here. The same look at a normal tab shows that they can be read."""
     p = run.phone
     if not p.build_says("Opens Android's print screen."):
         raise Skipped('this build has no Save as PDF')
@@ -4182,10 +4238,10 @@ def private_page_as_pdf(run):
         p.wait(lambda: run.server.hits[before:], 60, 'request for the page')
         time.sleep(4)
         print_screen(run)
-        said = p.sh('dumpsys print')
+        jobs = re.findall(r'\blabel(?:: |=)([^,\n]*)', p.sh('dumpsys print'))
         picture(run, 't-print-%s' % ('private' if private else 'normal'), "Android's print screen for a page of a %s tab" % ('private' if private else 'normal'))
         p.sh('input keyevent KEYCODE_BACK')
-        return title in said, 'Web page' in said
+        return any(title in job for job in jobs), any(job.strip() == 'Web page' for job in jobs)
     try:
         if not queue(False)[0]:
             raise Skipped("this Android's print queue can't be read")
@@ -4198,15 +4254,19 @@ def private_page_as_pdf(run):
 
 
 def app_card(run, name, target):
-    """A page with a link that the server sends on to an app. Taps it and gives the card that asks."""
+    """A page with a link to an app. Taps it and gives the card that asks. The link names the app itself: a tap does not
+    count for where a server sends it on to, and an app nobody tapped for is stopped without a question
+    (PopupRules.decide)."""
     p, s = run.phone, run.server
-    page, go = '/lane-t/%s.html' % name, '/lane-t/%s/go' % name
-    s.pages[page] = ('text/html', one_link('Lane ' + name, go, 'Open the app'))
-    s.routes[go] = lambda h, query: (302, [('Location', target), ('Cache-Control', 'no-store')], b'')
+    page = '/lane-t/%s.html' % name
+    s.pages[page] = ('text/html', one_link('Lane ' + name, target, 'Open the app'))
     clean_start(p)
     p.open_page(s.base + page, 0)
-    tap_middle(p, lambda: any(path == go for path, _ in s.hits), 'request for the link')
-    run.check(p.offered('This link wants to open another app', 30), name + ': Maglev asks before a link opens another app')
+    try:
+        card = tap_middle(p, lambda: p.find('This link wants to open another app'), 'question about another app', 15)
+    except Failed:
+        card = None
+    run.check(card, name + ': Maglev asks before a link opens another app')
     run.check(p.front() == PKG, name + ': no app opened before the answer', p.front())
     picture(run, 't-' + name, 'the card for a link that leads to another app')
     time.sleep(1)  # its buttons ignore a finger for half a second
@@ -4243,6 +4303,7 @@ def video_for_another_app(run):
     with server_from_outside(run) as base:
         clean_start(p)
         p.action('open', {'route': '/download-options', 'params': {'url': base + path}}, must=False)
+        p.tap('Read this video', 60)  # the page names the site and reads nothing before this
         button = re.compile('^Open in another app$')
         found = p.offered(button, 150)
         picture(run, 't-video-failed', 'a video that could not be read, with Open in another app')
@@ -4352,12 +4413,17 @@ def cookies_and_sign_ins(run):
     port = run.server.base.rsplit(':', 1)[1]
     p.adb('reverse', 'tcp:' + port, 'tcp:' + port)
     try:
-        for name, work in (('cookies from other sites', other_sites_cookies), ('private browsing', private_cookies), ("Clear this site's data", clear_the_site),
-                           ('sign-in from another site', sign_in_from_another_site), ('leaving before the sign-in', leave_before_the_sign_in)):
-            run.part(name, work)
+        for name, work, *args in (('cookies from other sites', other_sites_cookies), ('private browsing', private_cookies), ("Clear this site's data", clear_the_site),
+                           ('sign-in from another site', to_outside, sign_in_from_another_site), ('leaving before the sign-in', to_outside, leave_before_the_sign_in)):
+            run.part(name, work, *args)
     finally:
         p.adb('reverse', '--remove', 'tcp:' + port)
         p.sh('am force-stop ' + PKG)
+
+
+def to_outside(run, work):
+    with server_from_outside(run) as there:
+        work(run, there)
 
 
 def other_sites_cookies(run):
@@ -4394,6 +4460,7 @@ def other_sites_cookies(run):
 
 def private_cookies(run):
     p, jar = run.phone, Jar(run)
+    log_from = os.path.getsize(p.logcat_path)
     clean_start(p)
     p.action('set_setting', {'key': 'browser.privateBrowsing', 'value': False})
     jar.visit()
@@ -4405,6 +4472,8 @@ def private_cookies(run):
         first = jar.visit()
         # A WebView without profiles has one store of cookies for all tabs; Maglev can only empty it afterwards.
         apart = first != normal
+        # Maglev then treats the tab like one of a WebView without stores of its own, which the cookies alone don't show.
+        run.check(not p.log_since(log_from, 'setProfile failed'), 'WebView never refused a private tab its own store')
         if not apart:
             run.note("this image's WebView has one store of cookies, so a private tab starts with the normal ones and closing it signs you out everywhere")
         private = jar.visit()
@@ -4434,7 +4503,7 @@ def clear_the_site(run):
     before, hits = len(jar.sent), len(s.hits)
     p.tap('More')
     p.tap(re.compile('^Site settings'))
-    p.see('Clear data for this site')
+    p.scroll_to('Clear data for this site', PKG)  # below the edge of a small screen
     picture(run, 'u-site-settings', 'Site settings')
     p.tap('Clear data for this site')
     p.see("Clear this site's data?")
@@ -4452,11 +4521,12 @@ class Library:
     """A site that asks for a sign-in before it shows a page. The name and password are those of http-sign-in-server.js."""
     USER, WORD = 'reader', 'pass'
 
-    def __init__(self, run, wait=0):
+    def __init__(self, run, there, wait=0):
+        """there: the address of the server the link leads to. A page can't send Maglev to an address of the own network or
+        of the phone itself (mainFrameRefusal, "local"), so it has to be one from outside."""
         self.asked, self.wait = [], wait
-        port = run.server.base.rsplit(':', 1)[1]
         run.server.routes['/lane-u/library'] = self.answer
-        run.server.pages['/lane-u/links.html'] = ('text/html', one_link('Lane links', NEAR % port + '/lane-u/library', 'Library'))
+        run.server.pages['/lane-u/links.html'] = ('text/html', one_link('Lane links', there + '/lane-u/library', 'Library'))
 
     def answer(self, h, query):
         sent = h.headers.get('Authorization')
@@ -4477,11 +4547,11 @@ def fill_sign_in(p, password):
     p.tap(re.compile('^Sign in$'))
 
 
-def sign_in_from_another_site(run):
+def sign_in_from_another_site(run, there):
     p, area = run.phone, re.compile('^Area: Library')
     if not p.build_says('This connection is not secure. Others may see your password.'):
         raise Skipped('this build does not ask for a sign-in')
-    lib, asked = Library(run), 0
+    lib, asked = Library(run, there), 0
     for n in range(1, 6):
         clean_start(p)  # WebView remembers a sign-in until the app stops
         p.open_page(run.server.base + '/lane-u/links.html', 0)
@@ -4507,11 +4577,11 @@ def sign_in_from_another_site(run):
     run.note('not tested: saving a sign-in, which Maglev offers over https only')
 
 
-def leave_before_the_sign_in(run):
+def leave_before_the_sign_in(run, there):
     p, area = run.phone, re.compile('^Area: Library')
     if not p.build_says('This connection is not secure. Others may see your password.'):
         raise Skipped('this build does not ask for a sign-in')
-    lib = Library(run, wait=6)
+    lib = Library(run, there, wait=6)
     clean_start(p)
     p.open_page(run.server.base + '/lane-u/links.html', 0)
     tap_middle(p, lambda: lib.asked, 'request for the library')
@@ -6142,6 +6212,8 @@ def run_all(phone, server, ids, out, end_by, apk):
             gone = 'this emulator started without its memory setting, so every app got 16 MB only'
             run.note('%s; it says nothing about Maglev. Failed on it: %s; crashes: %d' % (gone, [c for c in run.checks if not c['ok']], len(crashes)))
             run.checks, crashes = [], []
+        if phone.log_since(log_from, 'signal 35 (<debuggerd signal>)'):
+            run.note('Android wrote a dump of a process that lives on (signal 35: a file closed by code that does not own it); logcat.txt has it')
         used = phone.most_memory_since(log_from)
         if used:
             run.note('at most %d MB of Java memory in use' % used)
