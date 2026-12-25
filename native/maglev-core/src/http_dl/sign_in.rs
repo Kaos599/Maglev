@@ -13,6 +13,7 @@
 //! sensitive), `Request::{headers, headers_mut, url}`, `Response::{status, headers}`.
 
 use std::fmt;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use reqwest::header::{HeaderMap, HeaderValue, AUTHORIZATION, WWW_AUTHENTICATE};
 use reqwest::{Request, Response, Url};
@@ -42,6 +43,7 @@ pub struct SignIn {
     realm: String,
     header: HeaderValue,
     turn: Mutex<Proof>,
+    worked: AtomicBool,
 }
 
 impl fmt::Debug for SignIn {
@@ -67,12 +69,18 @@ impl SignIn {
         let origin = url.origin().ascii_serialization();
         let made = client.get(url).basic_auth(username, Some(password)).build().ok()?;
         let header = made.headers().get(AUTHORIZATION)?.clone();
-        Some(SignIn { origin, realm: realm.to_string(), header, turn: Mutex::new(Proof::Untried) })
+        Some(SignIn { origin, realm: realm.to_string(), header, turn: Mutex::new(Proof::Untried), worked: AtomicBool::new(false) })
     }
 
     /// What the site has said so far. `Untried` also when it answered without asking for this password.
     pub async fn proof(&self) -> Proof {
         *self.turn.lock().await
+    }
+
+    /// Has the site taken it at least once? A 401 after that ends it (`answer`), but doesn't make it a wrong password: a link
+    /// can be good for a few requests only, and a site can limit how often one signs in.
+    pub fn has_worked(&self) -> bool {
+        self.worked.load(Ordering::Relaxed)
     }
 
     /// Is this the server and the area the password is saved for?
@@ -104,6 +112,9 @@ impl SignIn {
             (s, _) if s < 400 => Proof::Works,
             (_, before) => before,
         };
+        if *proof == Proof::Works {
+            self.worked.store(true, Ordering::Relaxed);
+        }
         Ok(Some(answered))
     }
 }

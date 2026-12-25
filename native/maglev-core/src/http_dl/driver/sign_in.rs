@@ -143,7 +143,11 @@ impl Downloads {
         let _ = tokio::task::spawn_blocking(move || me.save_stop(&of)).await;
         let bytes = match self.bytes_prove(id, client, &url, None, &hdrs, &reply.info).await {
             Ok(said) => said,
-            Err(why) => return Err(told(why, sign_in.proof().await)),
+            // What the site took once in this call was a good password, whatever it says to a later request.
+            Err(why) => {
+                let proof = if sign_in.has_worked() { Proof::Works } else { sign_in.proof().await };
+                return Err(told(why, proof));
+            }
         };
 
         // The password and the step in one lock, and only while the download still waits with this link: it can have been
