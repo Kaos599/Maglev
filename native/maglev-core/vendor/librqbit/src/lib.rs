@@ -64,6 +64,8 @@ mod listen;
 pub mod maglev_diag;
 /// MAGLEV PATCH: extra download-only peers over mobile data (Boost).
 pub mod maglev_mobile;
+/// MAGLEV PATCH: the TLS provider, and the builder every HTTP client starts from.
+pub mod maglev_tls;
 mod merge_streams;
 /// MAGLEV PATCH: peer connection encryption (Message Stream Encryption).
 pub mod mse;

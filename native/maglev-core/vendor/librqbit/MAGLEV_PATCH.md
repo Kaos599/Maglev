@@ -473,6 +473,32 @@ client (https trackers, the default web seed client, blocklist loads) would offe
 Cloudflare sites refuse an HTTP/2 client that isn't a browser, and this client has no way back to HTTP/1.1, so it stays
 on HTTP/1.1 as before the feature was on.
 
+## TLS through ring (hunks R1-R3)
+
+Why: reqwest's `rustls` feature brings aws-lc. On Linux before 3.17 there is no getrandom(2), and aws-lc's random source
+then sleeps, 250 ms at a time, until the kernel reports 256 bits of entropy (aws-lc-sys 0.47.0,
+`aws-lc/crypto/rand_extra/urandom.c:353-374`). On those kernels /dev/urandom refills itself from the same pool whenever it
+holds 192 bits and leaves 128 (`xfer_secondary_pool` and `account` in drivers/char/random.c), so 256 may never come. On an
+Android 7.0 emulator with a 3.10 kernel the pool stayed between 158 and 186 and the first https request was never sent.
+ring reads through the getrandom crate, which waits until /dev/random is readable. That takes 64 bits, and it is asked
+once per process.
+
+R1. `src/maglev_tls.rs` (new, `pub mod maglev_tls` in `src/lib.rs`): `client_builder()` installs ring as the process's
+    provider once and returns `reqwest::Client::builder()`. On 32-bit ARM it puts ChaCha20-Poly1305 before AES-GCM, because
+    ring 0.17 has no AES instructions there (`src/cpu/arm/linux.rs`) and aws-lc does.
+R2. `Cargo.toml`: `rust-tls` selects `reqwest/rustls-no-provider` and the new optional dependency `rustls` with `ring`.
+    `sha1w/sha1-ring` stays: in spite of its name it is aws-lc, which hashes with the processor's SHA-1 instructions and
+    asks for no random bytes. ring's SHA-1 is plain Rust.
+R3. `src/session.rs` (`Session::new_with_opts`, both builders), `src/http_api_client.rs` and the ignored test in
+    `src/ip_ranges.rs` start from `maglev_tls::client_builder()`; without a provider reqwest panics in `build()`. The
+    session's client is built before port forwarding starts, because `librqbit-upnp` makes a client of its own.
+
+What changes for a server: the same nine cipher suites and TLS 1.2 and 1.3 as before. No longer offered:
+X25519MLKEM768 key exchange (it was offered last), and signatures by P-521 or ML-DSA keys.
+
+Checks: `C-ENG-TLS` in `scripts/test-p3-reality-contracts.js`. The tests in `src/maglev_tls.rs` run like the ones above
+(`cargo test -p librqbit --lib -- maglev_tls`).
+
 ## Save the bitfield when a torrent pauses (hunk 31)
 
 Why: the have-pieces bitfield is written to `<sessionDir>/<hash>.bitv` only after every `FLUSH_BITV_EVERY_BYTES` of completed pieces and when a

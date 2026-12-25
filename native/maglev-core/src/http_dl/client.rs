@@ -80,7 +80,7 @@ impl Client {
     #[cfg(test)]
     #[allow(clippy::new_without_default)]
     pub fn new() -> Client {
-        Client::plain(reqwest::Client::new())
+        Client::plain(librqbit::maglev_tls::client_builder().build().unwrap())
     }
 
     /// A client whose two protocols `build` makes (`Proto::H1` must be HTTP/1.1 only).

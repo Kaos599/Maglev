@@ -52,8 +52,10 @@ postgres = [
     "home",
 ]
 prometheus = ["metrics-exporter-prometheus"]
+# MAGLEV PATCH: TLS through ring (src/maglev_tls.rs). "sha1-ring" is aws-lc in spite of its name.
 rust-tls = [
-    "reqwest/rustls",
+    "reqwest/rustls-no-provider",
+    "dep:rustls",
     "sha1w/sha1-ring",
     "librqbit-core/sha1-ring",
 ]
@@ -260,6 +262,17 @@ default-features = false
 
 [dependencies.rlimit]
 version = "0.11"
+
+# MAGLEV PATCH: names the crypto provider for reqwest (src/maglev_tls.rs).
+[dependencies.rustls]
+version = "0.23"
+features = [
+    "ring",
+    "std",
+    "tls12",
+]
+optional = true
+default-features = false
 
 [dependencies.serde]
 version = "1"

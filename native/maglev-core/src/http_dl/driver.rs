@@ -9,7 +9,7 @@
 //! API verified against reqwest 0.13 (docs.rs/reqwest/0.13): `Client::builder`, `ClientBuilder::{redirect,
 //! connect_timeout, read_timeout, user_agent, proxy}`, `redirect::Policy::custom`, `redirect::Attempt::{url,
 //! stop, error}`, `RequestBuilder::{header, basic_auth, send}`, `Response::{status, headers, url,
-//! chunk}`. `chunk()` needs no cargo feature, so only the `rustls` feature that librqbit already turns on is used.
+//! chunk}`. `chunk()` needs no cargo feature, so only the TLS feature that librqbit already turns on is used.
 
 use std::collections::{BTreeMap, HashMap};
 use std::fs::{File, OpenOptions};
@@ -1682,7 +1682,7 @@ fn build_one(proxy: Option<&str>, scope: LanScope, loopback_direct: bool, proto:
         }
         attempt.stop()
     });
-    let mut b = reqwest::Client::builder()
+    let mut b = librqbit::maglev_tls::client_builder()
         .redirect(policy)
         .connect_timeout(Duration::from_secs(15))
         .read_timeout(Duration::from_secs(45))
