@@ -497,7 +497,8 @@ async function main() {
     check('the count under the title can wrap and unwrap without moving the rows', /\bsteadyHeader\b/.test(tray) && /steadyHeader \?/.test(sheet));
     check('chips and the line are there from the first file, so a second file or type pushes nothing down', /\{some \? <FoundChips /.test(tray) && !/list\.types\.length > 1/.test(tray) && /: some\s*\? \{\s*text: orderText/.test(tray));
     check('late marks stand in the size line, not in a line of their own that would push the next rows', /<Text style=\{styles\.meta\}>\s*\{alone \? foundTray\.streamAlone : meta\.text\}/.test(rowSrc) && /styles\.mark/.test(rowSrc) && !/\{small \? <Text style=\{styles\.tag\}/.test(rowSrc));
-    check('the size slider stays where it is when a limit brings more under it', /\bfixedHeight\b/.test(filterSheet) && /readout: \{[^}]*flex: 1/.test(filterSheet));
+    check('the size slider stays where it is when a limit brings more under it', /\bfixedHeight\b/.test(filterSheet));
+    check('the size above the slider keeps to one line at any text size, so dragging never moves the slider', /style=\{styles\.readout\} numberOfLines=\{1\} adjustsFontSizeToFit/.test(filterSheet) && /\{narrow \? null : customSize\}[\s\S]*<RangeSlider[\s\S]*\{narrow \? customSize : null\}/.test(filterSheet));
   }
   check('hidden files found by name can be shown with one tap, and the search stays', /list\.hiddenNamed > 0/.test(tray) && /filters: \{ \.\.\.NO_FILTERS, query: filters\.query \}, showSmall: true/.test(tray));
   check('each opening filters by the downloads there are now, not those of the last opening', /onChange\(matches, !told\.current\)/.test(rows) && /if \(opened\) list\.sortNow\(\)/.test(tray));
