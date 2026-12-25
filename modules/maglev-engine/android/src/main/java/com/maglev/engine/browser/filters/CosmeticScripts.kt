@@ -506,10 +506,12 @@ object CosmeticScripts {
         }
       }
       new MutationObserver(function (list) {
-        if (doc !== document) dress(doc);
+        // document.open() takes the listeners off as well. Adding one that is still there does nothing.
+        if (doc !== document) { doc.addEventListener('load', onLoad, true); dress(doc); }
         for (var i = 0; i < list.length; i++) for (var j = 0; j < list[i].addedNodes.length; j++) sweep(list[i].addedNodes[j]);
       }).observe(doc, { childList: true, subtree: true });
-      doc.addEventListener('load', function (e) { if (e.target && e.target.localName === 'iframe') look(e.target, mute); }, true);
+      function onLoad(e) { if (e.target && e.target.localName === 'iframe') look(e.target, mute); }
+      doc.addEventListener('load', onLoad, true);
       if (doc !== document) dress(doc);
       if (doc.documentElement) sweep(doc.documentElement);
     }
