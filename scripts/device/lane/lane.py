@@ -46,6 +46,22 @@ def most_memory(log):
     return max((int(n) for n in re.findall(r' I \S*com\.maglev\.pr\s*: .*GC freed.* free, (\d+)MB/', log)), default=0)
 
 
+def crash_lines(log):
+    """Lines that say Maglev itself crashed or hung. Android 10 also writes a dump of a process that lives on, when
+    something in it closes a file it does not own: that dump has signal 35, which kills nothing (bionic's fdsan, "warn
+    once"). A dump with any other signal, or with none to be read, is a crash."""
+    name, lines, found = re.escape(PKG), log.split('\n'), []
+    for at, line in enumerate(lines):
+        if re.search(r'AndroidRuntime.*Process: %s\b|ANR in %s\b' % (name, name), line):
+            found.append(line)
+        elif re.search(r'>>> %s\b' % name, line):
+            writer = re.match(r'\S+ \S+ +(\d+) ', line)
+            signal = next((m[1] for m in (re.match(r'\S+ \S+ +%s .*: signal (\d+) \(' % (writer[1] if writer else '-'), later) for later in lines[at + 1:at + 60]) if m), '')
+            if signal != '35':
+                found.append(line)
+    return found
+
+
 # ---- the file server
 
 def file_bytes(seed, offset, length):
@@ -461,8 +477,7 @@ class Phone:
         with open(self.logcat_path, 'rb') as f:
             f.seek(offset)
             text = f.read().decode('utf-8', 'replace')
-        name = re.escape(PKG)
-        return re.findall(r'.*(?:AndroidRuntime.*Process: %s\b|>>> %s\b|ANR in %s\b).*' % (name, name, name), text)
+        return crash_lines(text)
 
     def save_hang(self, key):
         """Android's own record of a hang: what every thread was doing. Gives how many files were kept."""
@@ -4662,6 +4677,8 @@ def run_all(phone, server, ids, out, end_by, apk):
             gone = 'this emulator started without its memory setting, so every app got 16 MB only'
             run.note('%s; it says nothing about Maglev. Failed on it: %s; crashes: %d' % (gone, [c for c in run.checks if not c['ok']], len(crashes)))
             run.checks, crashes = [], []
+        if phone.log_since(log_from, 'signal 35 (<debuggerd signal>)'):
+            run.note('Android wrote a dump of a process that lives on (signal 35: a file closed by code that does not own it); logcat.txt has it')
         used = phone.most_memory_since(log_from)
         if used:
             run.note('at most %d MB of Java memory in use' % used)
