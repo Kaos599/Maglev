@@ -214,6 +214,14 @@ object StorageManager {
             }
         }
 
+    /** Free bytes for the copies of ordinary staged downloads. They go to the chosen folder, also when that is written directly now. */
+    internal fun stagedFree(bindings: Map<String, *>, measure: (String) -> Long?): Long? =
+        (bindings[KEY_URI] as? String)?.let { measure(it) ?: -2L }
+
+    /** [stagedFree] for a download in [folder]; null when it is not an ordinary staged one. */
+    fun stagedTargetFree(context: Context, folder: String): Long? =
+        if (isStagingPath(context, folder)) stagedFree(prefs(context).all) { pickedVolumeFree(android.net.Uri.parse(it)) } else null
+
     /** A tree grant identifies a folder. Only the drive identifies shared free space. */
     internal fun targetDrives(root: String, bindings: Map<String, *>, resolve: (String) -> String?): Map<String, String> =
         buildMap {
@@ -290,7 +298,8 @@ object StorageManager {
         }
         val (published, reopened) = copyReceipts(bindings) { SafStorageManager.treeToPosixPath(android.net.Uri.parse(it)) }
         val (expandedFree, rejected) = copySpace(root, bindings) { pickedFree(context, it) }
-        return mapOf("free" to free, "drives" to drives, "staging" to root,
+        val copies = stagedFree(bindings) { tree -> pickedVolumeFree(android.net.Uri.parse(tree)) }
+        return listOfNotNull(copies?.let { "staging_free" to it }).toMap() + mapOf("free" to free, "drives" to drives, "staging" to root,
             "reopened_free" to expandedFree, "rejected" to rejected.toList(),
             "published" to published.toList(), "reopened" to reopened)
     }

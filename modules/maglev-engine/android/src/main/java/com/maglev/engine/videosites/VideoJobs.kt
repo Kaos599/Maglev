@@ -709,7 +709,7 @@ object VideoJobs {
     private const val FILE_TOO_LARGE = "FILE_TOO_LARGE"
     private const val DUPLICATE = "DUPLICATE"
     /** The engine's answers to an add when the download folder can't be written: the job says to pick it again. */
-    private val STORAGE_CODES = setOf("PERMISSION", "DISK_FULL")
+    private val STORAGE_CODES = setOf("PERMISSION", "DISK_FULL", com.maglev.engine.service.StorageHealth.ACCESS_OFF)
 
     private fun playlist(c: Context, id: String) = fail(c, id, PLAYLIST)
 

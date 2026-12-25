@@ -93,6 +93,15 @@ class SafCopyTempTest {
         assertEquals(mapOf("/phone/Staging/.picked/a" to 80L, "/phone/Staging/.picked/b" to 0L), figures)
     }
 
+    @Test fun stagedDownloadsKeepTheRoomForTheirCopyInADirectFolder() {
+        for (mode in listOf("staging", "direct")) {
+            val prefs = mapOf("tree_uri" to "/storage/emulated/0/Torrents", "tree_mode" to mode)
+            assertEquals(7L, StorageManager.stagedFree(prefs) { 7L })
+            assertEquals(-2L, StorageManager.stagedFree(prefs) { null })
+        }
+        assertEquals(null, StorageManager.stagedFree(emptyMap<String, Any>()) { 7L })
+    }
+
     @Test fun restartMeasuresTheConfirmedLinkTreeAfterSwitchingOrClearingSettings() {
         val original = "/storage/A/original"
         val key = DownloadTree.key(original)

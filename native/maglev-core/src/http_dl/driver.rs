@@ -600,6 +600,10 @@ pub struct TargetSpaces {
     drives: HashMap<String, String>,
     #[serde(default)]
     staging: Option<PathBuf>,
+    /// Free bytes where the ordinary staged downloads are copied to, with the same marks as the default's figure. They
+    /// keep that copy when the download folder itself is written directly by now.
+    #[serde(default)]
+    staging_free: Option<i64>,
     #[serde(default)]
     published: std::collections::HashSet<String>,
     #[serde(default)]

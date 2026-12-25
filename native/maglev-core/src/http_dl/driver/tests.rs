@@ -1578,6 +1578,42 @@ fn confirmed_links_charge_active_and_unpublished_copy_debt_to_their_own_drive() 
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+// The picked folder is written directly by now, but what was staged before still has to be copied there. Its own Resume has
+// to find room for that copy, or it stops at the end with the phone full.
+#[test]
+fn a_staged_download_needs_room_for_its_copy_once_the_folder_is_written_directly() {
+    let (rt, dir) = (rt(), tmp("staged_resume_after_direct"));
+    let staging = dir.join("Staging");
+    for (free, drive, figure, held) in [
+        // On the phone: 1 GiB to download and 3 GiB to copy.
+        (3, "internal", 3 * GIB as i64, true),
+        (6, "internal", 6 * GIB as i64, false),
+        // On a card only the copy counts there.
+        (3, "0a1b-2c3d", 2 * GIB as i64, true),
+        (3, "0a1b-2c3d", 5 * GIB as i64, false),
+        (3, "0a1b-2c3d", TARGET_UNKNOWN, true),
+        (3, "", TARGET_NOT_STAGING, false),
+    ] {
+        // The engine can have started before or after the folder became a direct one.
+        for default in [staging.as_path(), Path::new("/storage/emulated/0/Torrents")] {
+            let d = Downloads::build(rt.handle().clone(), None, &dir, default, None, tags(&[]));
+            *d.space_test.lock() = Some(Space { free: free * GIB, total: 64 * GIB });
+            let mut targets = TargetSpaces { staging: Some(staging.clone()), staging_free: Some(figure), ..Default::default() };
+            if !drive.is_empty() {
+                targets.drives.insert(String::new(), drive.into());
+            }
+            d.set_target_snapshot(TARGET_NOT_STAGING, targets);
+            put(&d, "dl_staged", State::Paused(PauseReason::User), |r| {
+                r.folder = staging.join("Films").to_string_lossy().into_owned();
+                r.size = Some(3 * GIB);
+                r.held = 2 * GIB;
+            });
+            assert_eq!(d.resume_admission("dl_staged").held, held, "{free} GiB, {drive} {figure}, {default:?}");
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn legacy_staged_writer_owes_a_copy_after_switching_to_direct_on_the_same_drive() {
     let (rt, dir) = (rt(), tmp("legacy_staged_debt"));

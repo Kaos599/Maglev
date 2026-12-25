@@ -145,19 +145,26 @@ impl Downloads {
     }
 
     fn target_figure(&self, folder: &Path) -> Option<i64> {
-        Some(if let Some(root) = Self::picked_root(folder) {
-            self.targets.lock().free.get(root.to_string_lossy().as_ref()).copied().unwrap_or(TARGET_UNKNOWN)
-        } else if folder.starts_with(&self.default_dir) {
-            self.target_free.load(Ordering::SeqCst)
-        } else {
-            return None;
-        })
+        let targets = self.targets.lock();
+        if let Some(root) = Self::picked_root(folder) {
+            return Some(targets.free.get(root.to_string_lossy().as_ref()).copied().unwrap_or(TARGET_UNKNOWN));
+        }
+        self.staged_figure(folder, &targets)
+    }
+
+    /// The figure of the copy that ordinary staged downloads still owe. Without one of its own it is the default's.
+    fn staged_figure(&self, folder: &Path, targets: &TargetSpaces) -> Option<i64> {
+        let staged = targets.staging.as_ref().is_some_and(|root| folder.starts_with(root));
+        targets
+            .staging_free
+            .filter(|_| staged)
+            .or_else(|| folder.starts_with(&self.default_dir).then(|| self.target_free.load(Ordering::SeqCst)))
     }
 
     fn copy_drive<'a>(&self, folder: &Path, targets: &'a TargetSpaces) -> Option<&'a str> {
         let key = if let Some(root) = Self::picked_root(folder) {
             root.to_str()?
-        } else if folder.starts_with(&self.default_dir) && self.target_free.load(Ordering::SeqCst) >= 0 {
+        } else if self.staged_figure(folder, targets).is_some_and(|free| free >= 0) {
             ""
         } else {
             return None;

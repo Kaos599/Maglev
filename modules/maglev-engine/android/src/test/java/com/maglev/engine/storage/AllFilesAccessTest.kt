@@ -33,6 +33,15 @@ class AllFilesAccessTest {
         assertFalse("Android 10 has no such access", AllFilesAccess.closed(torrents, 29, false) { error("no need to try") })
     }
 
+    @Test fun aFailedFileCallNeverEndsTheAppAndABugStillShows() {
+        for (e in listOf(SecurityException("no access"), java.io.FileNotFoundException("EPERM"), RuntimeException(java.io.IOException("x")))) {
+            assertTrue("$e", AllFilesAccess.isFileFailure(e))
+        }
+        for (e in listOf(NullPointerException(), IllegalStateException("bug"), OutOfMemoryError())) {
+            assertFalse("$e", AllFilesAccess.isFileFailure(e))
+        }
+    }
+
     @Test fun aReadOnlyOrFullCardIsNotAClosedFolder() {
         assertTrue(AllFilesAccess.isRefusal(1) && AllFilesAccess.isRefusal(13))
         for (errno in listOf(30, 28, 5, 2)) assertFalse("errno $errno", AllFilesAccess.isRefusal(errno))
