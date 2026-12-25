@@ -5,7 +5,7 @@ sidebar:
   order: 4
 ---
 
-Maglev asks only for permissions a downloader needs. Most are normal permissions, which Android grants at install without a prompt. You see a prompt only for notifications (Android 13 and newer), storage (Android 10 and older), and the battery exemption when you tap **Allow** during first launch.
+Maglev asks only for permissions a downloader needs. Most are normal permissions, which Android grants at install without a prompt. You are asked only for notifications (Android 13 and newer), access to all files (Android 11 and newer), storage (Android 10 and older), and the battery exemption when you tap **Allow** during first launch. Access to all files is the only one Maglev does not go on without.
 
 ## What Maglev declares
 
@@ -22,6 +22,7 @@ Maglev asks only for permissions a downloader needs. Most are normal permissions
 | `POST_NOTIFICATIONS` | Shows download progress, finished notices and the service notification. On Android 13 and newer, Android asks before Maglev can post them. |
 | `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS` | Opens the battery settings screen from first launch, so you can let Maglev keep running. Android shows its own confirmation. |
 | `WRITE_EXTERNAL_STORAGE` | Saves finished files into Download/Maglev on Android 10 and older. It is limited to those versions, so newer Android does not ask for it. |
+| All files access (MANAGE_EXTERNAL_STORAGE) | Saves downloads straight into the folder you choose on Android 11 and newer. Without it Android lets an app write only in a few folders. You turn it on with a switch in Android's settings, and Maglev asks again when it is off. |
 
 The engine module also declares two normal permissions: `RECEIVE_BOOT_COMPLETED`, to restart unfinished downloads after a reboot or an app update, and `POST_PROMOTED_NOTIFICATIONS`, so the download notification can appear as a Live Update on Android 16 and newer.
 

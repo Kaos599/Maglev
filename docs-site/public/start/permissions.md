@@ -2,21 +2,23 @@
 
 _See what Maglev's first-launch permission screens ask for on Android, what happens if you allow or skip each one, and where to change them later._
 
-When you open Maglev for the first time, a few short screens set up notifications, the download folder, background running, mobile data and optional reminders. You can accept each one or move on, and every choice can be changed later.
+When you open Maglev for the first time, a few short screens set up notifications, access to all files, the download folder, background running, mobile data and optional reminders. On Android 11 and newer Maglev needs access to all files and does not go on without it. You can accept or skip everything else, and every choice can be changed later.
 
 ## The steps, in order
 
-1. **Welcome.** **Get started** moves to the next step. **Skip setup** finishes setup at once and keeps the default settings.
+1. **Welcome.** **Get started** moves to the next step. **Skip setup** finishes setup at once and keeps the default settings. Maglev still asks for access to all files after it.
 
 2. **Notifications** (Android 13 and newer only). Maglev asks to notify you when a download finishes and to show its progress. **Allow** opens Android's notification prompt. **Not now** moves on without it. On Android 12 and older this step is not shown, because those versions have no notification permission to ask for.
 
-3. **Download folder.** The screen shows where finished files go, `Download/Maglev` by default. **Use this folder** keeps it. **Choose another…** opens Android's folder picker. **Skip** keeps the current folder. On Android 10 and older, **Use this folder** also asks for storage access, because saving into a public folder needs it. If you refuse, the step shows a warning and stays open. If the folder you pick cannot be written to directly, Maglev copies each file into it when the file finishes, and the screen says so.
+3. **Allow access to all files** (Android 11 and newer only). Maglev saves downloads straight into your folder, and Android needs this access for that. **Open settings** opens Android's page with the switch. Turn it on and go back to Maglev, and setup goes on by itself. This step has no skip. It is not shown when the access is already on, or on a phone where Android has no page for it.
 
-4. **Keep running.** Android may stop downloads to save battery. **Allow** opens Android's battery settings with a request to exempt Maglev, so downloads can keep going in the background. **Skip** leaves the setting as it is.
+4. **Download folder.** The screen shows where finished files go, `Download/Maglev` by default. **Use this folder** keeps it. **Choose another…** opens Android's folder picker. **Skip** keeps the current folder. On Android 10 and older, **Use this folder** also asks for storage access, because saving into a public folder needs it. If you refuse, the step shows a warning and stays open. If the folder you pick cannot be written to directly, Maglev copies each file into it when the file finishes, and the screen says so.
 
-5. **Mobile data.** Choose **Wi-Fi only** or **Wi-Fi and mobile data**, then tap **Continue**. **Wi-Fi and mobile data** is selected at first. **Wi-Fi only** makes downloads wait until you are on Wi-Fi. **Continue** opens the reminders screen.
+5. **Keep running.** Android may stop downloads to save battery. **Allow** opens Android's battery settings with a request to exempt Maglev, so downloads can keep going in the background. **Skip** leaves the setting as it is.
 
-6. **Want occasional reminders?** Choose **Keep off** or **Turn on reminders** to finish setup. Reminders offer tips, updates and ways to support Maglev at most once every 14 days. Download alerts stay the same. If you choose **Not now** on two reminders in a row, reminders stop for good on this installation.
+6. **Mobile data.** Choose **Wi-Fi only** or **Wi-Fi and mobile data**, then tap **Continue**. **Wi-Fi and mobile data** is selected at first. **Wi-Fi only** makes downloads wait until you are on Wi-Fi. **Continue** opens the reminders screen.
+
+7. **Want occasional reminders?** Choose **Keep off** or **Turn on reminders** to finish setup. Reminders offer tips, updates and ways to support Maglev at most once every 14 days. Download alerts stay the same. If you choose **Not now** on two reminders in a row, reminders stop for good on this installation.
 
 ## What the screens look like
 
@@ -37,9 +39,20 @@ When you open Maglev for the first time, a few short screens set up notification
 - Keep running: nothing changes, and Android may stop downloads while the phone is idle.
 - **Skip setup** on Welcome: all defaults apply, including downloads over mobile data.
 
+## If access to all files is off
+
+This also applies when you update from an older version of Maglev, and when you turn the access off later.
+
+- Maglev opens on **Allow access to all files** and goes on by itself once the access is on.
+- Android closes Maglev when you turn the access off. Files you already saved stay where they are.
+- Downloads that need the access wait and say **Maglev needs access to all files**. They go on from where they stopped once it is back.
+- A link you share to Maglev meanwhile waits too. It opens once the access is on.
+- You can still open an update of Maglev from its notification.
+
 ## Change a choice later
 
 - Notifications: Android Settings → Apps → Maglev → Notifications.
+- Access to all files on Android 11 and newer: Android Settings → Apps → Special app access → All files access → Maglev. The exact path depends on your phone.
 - Battery: Android Settings → Apps → Maglev → Battery, then allow unrestricted background use. The exact label depends on your Android version.
 - Download folder: in Maglev, Settings → Storage.
 - Mobile data: in Maglev, Settings → Network → Wi-Fi only.
