@@ -43,6 +43,26 @@ assert(applyKeepRules('').includes('com.maglev.engine'));
   assert.deepStrictEqual(applyBackupAttributes(app), app, 'attributes not idempotent');
 }
 
+// --- GWP-ASan off (its stack walker crashes on Hermes's compiler stack) ---
+let gwpAsanCheck; // runs the real manifest step, which is async, so the last line waits for it
+{
+  const withBackupRules = require('../plugins/withBackupRules');
+  const run = async (attrs) => {
+    const config = withBackupRules({ name: 'x', slug: 'x' });
+    const modResults = { manifest: { application: [{ $: attrs }] } };
+    const out = await config.mods.android.manifest({ ...config, modRequest: {}, modResults });
+    return out.modResults.manifest.application[0].$;
+  };
+  gwpAsanCheck = (async () => {
+    for (const attrs of [{ 'android:label': 'Maglev' }, { 'android:label': 'Maglev', 'android:gwpAsanMode': 'default' }]) {
+      const $ = await run(attrs);
+      assert.strictEqual($['android:gwpAsanMode'], 'never', 'the generated manifest turns GWP-ASan off');
+      assert.strictEqual($['android:label'], 'Maglev', 'unrelated attributes kept');
+      assert.strictEqual($['android:fullBackupContent'], '@xml/maglev_backup_rules', 'backup rules still applied');
+    }
+  })();
+}
+
 // --- share intents (ACTION_SEND / SEND_MULTIPLE) ---
 {
   const { applyMainActivity, KOTLIN } = require('../plugins/withShareIntents');
@@ -100,4 +120,4 @@ assert(applyKeepRules('').includes('com.maglev.engine'));
   assert.throws(() => applyReleaseSigning('dependencies {}'), /android \{/);
   assert(require('../app.json').expo.plugins.includes('./plugins/withReleaseSigning.js'), 'registered');
 }
-console.log('test-plugins: all assertions passed');
+gwpAsanCheck.then(() => console.log('test-plugins: all assertions passed'));
