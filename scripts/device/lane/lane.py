@@ -1029,6 +1029,37 @@ class Run:
             json.dump(p.state(), f, indent=1)
         p.sh('am force-stop ' + PKG)
 
+    def no_files(self, name, before):
+        """Files that should have come did not. Keeps what tells why, before anything closes the app: Maglev's own rows,
+        twice, since a row that waits for good looks like a slow one at first; what lies in the folder; and what the threads
+        of the app wait for, with the random numbers Android has ready: encryption can wait for those without an end or an
+        error on an old kernel, and then no log says a word."""
+        p = self.phone
+        p.shot('no files ' + name)
+
+        def rows():
+            t = (p.state() or {}).get('transfers')
+            if not t:
+                return 'no answer to the state dump'
+            return 'engine %s, %s' % (t.get('engine') or t, [dict(brief(r), name=r.get('name')) for r in (t.get('downloads') or []) + (t.get('torrents') or [])])
+        first, pool = rows(), []
+        for _ in range(8):
+            pool.append(p.sh('cat /proc/sys/kernel/random/entropy_avail').strip()[-60:])
+            time.sleep(1)
+        state = p.state() or {}
+        self.note('%s: Maglev says %s, and 8 s later %s' % (name, first, rows()))
+        self.note('%s: queues %s, network %s' % (name, state.get('queues'), state.get('network')))
+        self.note('%s: new in the folder: %s' % (name, p.sizes(sorted(set(p.saved('*')) - before)) or 'nothing'))
+        self.note('%s: kernel %s, bits of randomness ready: %s' % (name, p.sh('uname -r').strip()[-60:], ' '.join(pool)))
+        pid = p.pid()
+        # Per thread its name, the place in the kernel it sleeps at and the system call it is in.
+        look = 'for t in /proc/%s/task/*; do echo "$(cat $t/comm) | $(cat $t/wchan) | $(cat $t/syscall)"; done' % pid
+        file = os.path.join(p.out, 'no-files-' + re.sub(r'[^A-Za-z0-9]+', '-', name))
+        with open(file + '-threads.txt', 'w') as f:
+            f.write(p.sh('su 0 sh -c ' + shlex.quote(look)) if pid else 'Maglev is not running\n')
+        with open(file + '-state.json', 'w') as f:
+            json.dump(state, f, indent=1)
+
     def sent(self, served, count, seconds):
         """Waits until the server has sent this much of a file and gives its row. Only a moment to act at: the server
         counts every byte itself, whatever the app says about its progress."""
@@ -6676,7 +6707,7 @@ def two_of_four(run, files):
     try:
         p.wait(lambda: both(new()), 180, 'the two files', every=5)
     except Failed:
-        pass
+        run.no_files('two of four', before)
     time.sleep(15)  # a third one would come after them
     got = new()
     run.check(len(got) == 2, 'exactly two files were saved', got)
