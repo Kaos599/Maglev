@@ -24,7 +24,8 @@ const RULES = [
   '! Rules of scripts/device/anti-adblock-fixture.js',
   '||' + ADS + '^',
   '||' + ADS + '^$websocket',
-  '||' + ADS + '/tag^$script,redirect=noop.js',
+  // The addresses here have a port, and ||name/path wants the path right after the name.
+  '||' + ADS + '^*/tag^$script,redirect=noop.js',
   SHOP + '##.fixture-banner',
   SHOP + '##.fixture-styled:style(opacity: 0.5; margin: 0 0)',
   FRIEND + '##.fixture-friend',
@@ -272,13 +273,17 @@ setTimeout(function () {
 }, 20000);
 `;
 
+// The first load only clears the item the rule writes: with blocking on, every page of the site leaves it behind.
 const STORAGE_JS = String.raw`
+if (!location.search) { localStorage.removeItem('fixture-safe'); location.replace(location.pathname + '?go'); }
+else {
 localStorage.setItem('fixture-old-2', '1');
 setTimeout(function () {
   report({ safe: localStorage.getItem('fixture-safe'), kept: localStorage.getItem('fixture-old-2') });
   localStorage.removeItem('fixture-safe');
   localStorage.removeItem('fixture-old-2');
 }, 2500);
+}
 `;
 
 const STRICT_HTML = '<div class="fixture-lock fixture-blur" data-fixture-lock="1">text</div>';

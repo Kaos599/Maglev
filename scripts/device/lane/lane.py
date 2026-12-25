@@ -7500,9 +7500,9 @@ def ad_blocking(run):
 
 
 def on_off_on(run, site, pages):
-    p = run.phone
     pages = pages or ('/requests',)  # always the last one: its tab holds the page the switch is tapped on
-    clean_start(p)
+    # Done again after Maglev was killed, the part would find its own last page open: two tabs of one site share its storage.
+    quiet_start(run)
     for path in pages:
         held_to(run, site, path, visit(run, ad_page(path)), 'BLOCKING ON', 'blocking on')
         if path == '/frames':
