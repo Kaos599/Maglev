@@ -7187,7 +7187,9 @@ mod tests {
             ticks(&r, 1).await;
             let j = only_job(&r);
             assert_eq!((j.phase, j.service_id.as_deref(), j.added_by_maglev), (Phase::Cloud, Some("77"), true), "{svc:?}");
-            assert_eq!(r.net.log.lock().len(), 1, "{svc:?}");
+            for endpoint in ["realdebrid.torrents", "realdebrid.add_magnet", "alldebrid.magnet_upload"] {
+                assert_eq!(r.net.count(endpoint), 0, "{svc:?}");
+            }
         }
         // Deleted there: the lookup by hash decides, and another create is right.
         let r = failed(Service::RealDebrid);
