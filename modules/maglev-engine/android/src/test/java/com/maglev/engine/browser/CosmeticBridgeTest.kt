@@ -75,6 +75,17 @@ class CosmeticBridgeTest {
         assertFalse(CosmeticBridge.spentFallback("shop.example", "127.0.0.1", whenSpent = false))
     }
 
+    // Long sign-in and advert links: the page still gets its rules, by the part of the address they go by.
+    @Test fun aLongAddressIsLookedUpWithoutItsQuery() {
+        val page = "https://shop.example/sign-in"
+        assertEquals("$page?a=b#c", CosmeticBridge.shortAddress("$page?a=b#c"))
+        assertEquals(page, CosmeticBridge.shortAddress("$page?next=" + "x".repeat(3000)))
+        assertEquals(page, CosmeticBridge.shortAddress("$page#" + "x".repeat(3000)))
+        assertEquals("https://shop.example/", CosmeticBridge.shortAddress("https://shop.example/" + "x".repeat(3000) + "?a=b"))
+        assertEquals("http://shop.example:8080/", CosmeticBridge.shortAddress("http://" + "u".repeat(3000) + "@shop.example:8080/a"))
+        assertTrue(CosmeticBridge.shortAddress("data:text/html," + "x".repeat(3000)).startsWith("data:"))
+    }
+
     // The page can change while a question is answered. Read twice, it could take one page's host and the next one's switch.
     @Test fun aQuestionReadsThePageOnce() {
         var reads = 0

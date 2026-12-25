@@ -128,14 +128,14 @@ class CosmeticBridge(
         bucket: LookupBucket,
         whenSpent: Boolean,
     ): Boolean {
-        if (url == null || url.length > MAX_URL_CHARS) return false
+        if (url == null) return false
         val uri = try { Uri.parse(url) } catch (_: Exception) { return false }
         if (uri.scheme?.lowercase() !in schemes) return false
         val asker = page()
         val site = asker.host
         if (site == null || !asker.blocking(site)) return false
         val host = uri.host.orEmpty()
-        if (!takeLookup(bucket, host)) return spentFallback(site, host, whenSpent)
+        if (url.length > MAX_ASK_CHARS || !takeLookup(bucket, host)) return spentFallback(site, host, whenSpent)
         val source = "${asker.scheme}://$site/"
         if (FilterStore.check(url, source, type, method) != 1) return false
         // A frame answered by a $redirect stub (such as an empty frame resource) should not be collapsed.
@@ -145,8 +145,8 @@ class CosmeticBridge(
 
     /** The answer for [url] to the start script or a page (`URL`), or to the isolated world (`WORLD`), as [bucket] says. */
     internal fun answerUrl(url: String?, top: Boolean, bucket: LookupBucket): UrlAnswer {
-        if (url == null || url.length > MAX_URL_CHARS) return UrlAnswer.NONE
-        val uri = try { Uri.parse(url) } catch (_: Exception) { return UrlAnswer.NONE }
+        val address = shortAddress(url ?: return UrlAnswer.NONE)
+        val uri = try { Uri.parse(address) } catch (_: Exception) { return UrlAnswer.NONE }
         val scheme = uri.scheme?.lowercase()
         if (scheme != "http" && scheme != "https") return UrlAnswer.NONE
         // The top frame is the page; any other frame is judged by the page the WebView shows.
@@ -157,7 +157,7 @@ class CosmeticBridge(
         val serial = FilterStore.engineSerial
         val cache = caches.of(asker.privatePage)
         // Only a lookup is charged, to the host the address names.
-        val reply = if (on) cache.get(serial, key) ?: lookUp(url, uri.host.orEmpty(), bucket, asker, cache, serial, key) else EMPTY
+        val reply = if (on) cache.get(serial, key) ?: lookUp(address, uri.host.orEmpty(), bucket, asker, cache, serial, key) else EMPTY
         if (bucket == LookupBucket.URL) cache.given.note(serial, key, reply != null && reply != EMPTY)
         return UrlAnswer(reply ?: EMPTY, stylesGiven = cache.given.has(serial, key), notYet = reply == null)
     }
@@ -275,7 +275,10 @@ class CosmeticBridge(
         const val MAX_PROCEDURAL = 2000
         const val MAX_REPLY_CHARS = 256 * 1024
         const val MAX_ARG_CHARS = 64 * 1024
+        /** A page's or frame's own address. A longer one is cut ([shortAddress]). */
         const val MAX_URL_CHARS = 2048
+        /** A socket's, beacon's or frame's address. Higher, because a real socket can carry a long token in its query. */
+        const val MAX_ASK_CHARS = 8192
         const val MAX_SCRIPT_CHARS = 192 * 1024
         /** Engine lookups per host per bucket per window: a cached answer costs nothing. */
         const val MAX_URL_CALLS = 200
@@ -283,9 +286,23 @@ class CosmeticBridge(
         const val WINDOW_MS = 10_000L
 
         /**
-         * The answer once the allowance for [host] is spent: [whenSpent], except that a [page] on the home network keeps its
-         * sockets and beacons to the home network. A page on the web doesn't: it can spend the allowance itself, WebView
-         * never shows a socket to the network check, and the lists block such pages from looking for ports on the phone.
+         * [url], or the part of it the rules go by when it is over [MAX_URL_CHARS]: without its query, or only the site when
+         * the path is that long too. A page can't be left without its rules for having a long address.
+         */
+        internal fun shortAddress(url: String): String {
+            if (url.length <= MAX_URL_CHARS) return url
+            val path = url.substringBefore('#').substringBefore('?')
+            if (path.length <= MAX_URL_CHARS) return path
+            val scheme = path.substringBefore("://", "")
+            val site = path.substringAfter("://", "").substringBefore('/').substringAfterLast('@')
+            return if (site.isEmpty()) path.take(MAX_URL_CHARS) else "$scheme://$site/"
+        }
+
+        /**
+         * The answer once the allowance for [host] is spent, or for an address too long to look up: [whenSpent], except that a
+         * [page] on the home network keeps its sockets and beacons to the home network. A page on the web doesn't: it can
+         * spend the allowance and write the address itself, WebView never shows a socket to the network check, and the lists
+         * block such pages from looking for ports on the phone.
          */
         internal fun spentFallback(page: String, host: String, whenSpent: Boolean): Boolean =
             whenSpent && !(LocalHost.isLanHost(page) && LocalHost.isLanHost(host))

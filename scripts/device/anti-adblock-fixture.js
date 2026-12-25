@@ -46,9 +46,10 @@ const CHECKS = {
   },
   '/sockets': {
     title: 'Sockets and beacons',
-    // homeSpent: a page on the web must not open the home network to itself by spending its allowance.
-    on: { socket: 'closed', beacon: false, homeFirst: false, homeSpent: true },
-    off: { socket: 'open', beacon: true, homeFirst: false, homeSpent: false },
+    // homeLong, homeSpent: a page on the web must not open the home network to itself with an address too long to look up,
+    // nor by spending its allowance.
+    on: { socket: 'closed', beacon: false, homeFirst: false, homeLong: true, homeSpent: true },
+    off: { socket: 'open', beacon: true, homeFirst: false, homeLong: false, homeSpent: false },
   },
   '/worker': { title: 'Service worker', on: { worker: 'failed' }, off: { worker: 'answered' } },
 };
@@ -144,6 +145,7 @@ const SOCKETS_JS = String.raw`
 var b = window.MaglevFilters, home = 'ws://192.168.77.1/';
 var got = { beacon: navigator.sendBeacon(window.FIXTURE.ads + '/beacon', 'x'), homeFirst: b ? b.blockSocket(home) : 'no bridge' };
 // Only questions: no socket to the home network is opened.
+got.homeLong = b ? b.blockSocket(home + '?' + 'a'.repeat(9000)) : 'no bridge';
 if (b) for (var i = 0; i < 250; i++) got.homeSpent = b.blockSocket(home);
 var ws = new WebSocket(window.FIXTURE.ads.replace('http', 'ws') + '/socket');
 ws.onopen = function () { got.socket = 'open'; ws.close(); report(got); };

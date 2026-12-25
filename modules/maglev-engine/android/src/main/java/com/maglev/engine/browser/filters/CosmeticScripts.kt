@@ -28,14 +28,15 @@ object CosmeticScripts {
   function Hider(host, r) {
     var exceptions = r.exceptions || [];
     var seenC = {}, seenI = {}, newC = [], newI = [], gTimer = 0;
-    var BATCH = 400;
+    // The longest name in the lists is half as long. A page could use one to push a whole batch over the cap on a question.
+    var BATCH = 400, NAME = 128;
     // Generic hider: the class and id names the page has, asked for in batches.
     function note(el) {
       if (el.nodeType !== 1) return;
       var id = el.id;
-      if (id && typeof id === 'string' && !seenI[id]) { seenI[id] = 1; newI.push(id); }
+      if (id && typeof id === 'string' && id.length <= NAME && !seenI[id]) { seenI[id] = 1; newI.push(id); }
       var cl = el.classList;
-      if (cl) for (var i = 0; i < cl.length; i++) { var c = cl[i]; if (!seenC[c]) { seenC[c] = 1; newC.push(c); } }
+      if (cl) for (var i = 0; i < cl.length; i++) { var c = cl[i]; if (c.length <= NAME && !seenC[c]) { seenC[c] = 1; newC.push(c); } }
     }
     function scan(root) {
       note(root);
@@ -260,7 +261,8 @@ object CosmeticScripts {
         window.WebSocket = new Proxy(NativeSocket, {
           construct: function (target, args, newTarget) {
             var asked = null, blocked = false;
-            try { asked = String(new URL(String(args[0]), document.baseURI)); } catch (e) {}
+            // A newer WebView also takes http: and relative addresses and opens them as sockets.
+            try { asked = String(new URL(String(args[0]), document.baseURI)).replace(/^http/i, 'ws'); } catch (e) {}
             if (asked !== null && /^wss?:/i.test(asked)) {
               try { blocked = b.blockSocket(asked); } catch (e) {}
             }
@@ -412,6 +414,8 @@ object CosmeticScripts {
         var cb = waiting[m.n]; delete waiting[m.n]; cb(m.selectors || []);
       }
     };
+    // Longer than the part Maglev looks a page up by, and far below what a message may hold.
+    page = page.slice(0, 4096);
     init();
 """
         )

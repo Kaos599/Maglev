@@ -657,9 +657,18 @@ check('injected WebSocket wrapper: an allowed socket is the real constructor\'s 
   const s = new p.window.WebSocket('wss://ok.test/live');
   assert.strictEqual(s.url, 'wss://ok.test/live');
   assert.deepStrictEqual(p.log.sockets, ['wss://ok.test/live']);
-  const t = new p.window.WebSocket('/rel');
-  assert.strictEqual(p.log.asked.length, 1, 'only wss: addresses are asked about');
-  assert.strictEqual(t.url, '/rel', 'passed through untouched');
+  const t = new p.window.WebSocket('ftp://ok.test/');
+  assert.strictEqual(p.log.asked.length, 1, 'only web and socket addresses are asked about');
+  assert.strictEqual(t.url, 'ftp://ok.test/', 'passed through untouched');
+});
+
+check('injected WebSocket wrapper: an http: or relative address is asked about as the socket it opens', () => {
+  const p = fakePage({ blockSocket: (u) => u.startsWith('ws://127.0.0.1:5900/') });
+  p.run('SOCKETS');
+  new p.window.WebSocket('http://127.0.0.1:5900/');
+  new p.window.WebSocket('/rel');
+  assert.deepStrictEqual(p.log.asked, [['socket', 'ws://127.0.0.1:5900/'], ['socket', 'wss://page.test/rel']]);
+  assert.deepStrictEqual(p.log.sockets, ['ws://127.0.0.1:1/', '/rel'], 'an allowed one is passed through untouched');
 });
 
 check('injected sendBeacon wrapper: blocked returns false, allowed goes through', () => {
@@ -724,7 +733,10 @@ check('bridge methods are capped per host and ignore a caller-supplied page', ()
     assert(new RegExp(`fun ${m}\\(url: String\\?\\): Boolean`).test(bridge), `${m} takes only the address`);
   }
   // What a spent allowance answers for a page and a host is CosmeticBridgeTest's.
-  assert(/takeLookup\(bucket, host\)\) return spentFallback\(site, host, whenSpent\)/.test(bridge), 'a spent allowance is judged with the page the view shows');
+  assert(/if \(url\.length > MAX_ASK_CHARS \|\| !takeLookup\(bucket, host\)\) return spentFallback\(site, host, whenSpent\)/.test(bridge), 'a spent allowance and an address too long to look up are judged with the page the view shows');
+  // Any other answer to a long address would let a page past the lists by making its addresses longer.
+  assert.strictEqual((bridge.match(/url\.length/g) || []).length, 2, 'the length of an address is read in askNetwork and shortAddress only');
+  assert(/val address = shortAddress\(url \?: return UrlAnswer\.NONE\)/.test(bridge) && /lookUp\(address, /.test(bridge), 'a page with a long address of its own is looked up by a shorter one');
   assert(/forUrl[\s\S]*LookupBucket\.URL/.test(bridge) && /answerUrl[\s\S]*LookupBucket\.URL/.test(bridge), 'forUrl uses URL bucket');
   assert(/blockSocket[^\n]*LookupBucket\.NETWORK[^\n]*whenSpent = true/.test(bridge) && /blockBeacon[^\n]*LookupBucket\.NETWORK[^\n]*whenSpent = true/.test(bridge), 'sockets and beacons share NETWORK bucket and fail closed');
   assert(/blockFrame[^\n]*LookupBucket\.FRAME[^\n]*whenSpent = false/.test(bridge), 'frames use FRAME bucket and stay alone when spent');
@@ -844,8 +856,30 @@ check('injected :style() writes a style once, also when the browser spells the v
   assert.strictEqual(styled('top: 1px; color: red', 'top: 1px').writes, 0, 'another order is no other style');
 });
 
+// The hider, run on a page with these elements. The timers run in turn, up to `turns` of them.
+function hidden(r, elements, turns = 6) {
+  const log = { asked: [], timers: [], observers: [] };
+  const root = { nodeType: 1, id: '', classList: [], querySelectorAll: () => elements };
+  const body = /private const val HIDER_BODY = """([\s\S]*?)"""/.exec(read(`${BROWSER}/filters/CosmeticScripts.kt`));
+  assert(body, 'HIDER_BODY missing');
+  vm.runInContext(`(function () { ${body[1]}\nHider(host, r); })()`, vm.createContext({
+    r, host: { ask: (kind, payload) => log.asked.push(JSON.parse(JSON.stringify(payload))), sheet: () => {} },
+    document: { documentElement: root, readyState: 'complete', querySelectorAll: () => elements },
+    setTimeout: (f) => log.timers.push(f), clearTimeout: () => {},
+    MutationObserver: class { constructor(cb) { log.observers.push(cb); } observe() {} disconnect() {} },
+  }));
+  for (let i = 0; i < turns && log.timers.length; i++) log.timers.shift()();
+  return log;
+}
+
+check('the hider leaves out a name no list has, so that it cannot push a whole question over its cap', () => {
+  const el = (id, ...names) => ({ nodeType: 1, id, classList: names });
+  const log = hidden({ generichide: false }, [el('x'.repeat(70000), 'ad', 'y'.repeat(70000)), el('banner', 'z'.repeat(129))]);
+  assert.deepStrictEqual(log.asked, [{ classes: ['ad'], ids: ['banner'], exceptions: [] }]);
+});
+
 // The isolated world's script, put together from its strings and run against a Maglev that gives the answers in turn.
-function isolatedWorld(answers) {
+function isolatedWorld(answers, href = 'https://shop.test/a') {
   const src = read(`${BROWSER}/filters/CosmeticScripts.kt`);
   const body = /fun isolated\(\)[\s\S]*?append\(\s*"""([\s\S]*?)"""/.exec(src);
   assert(body && !body[1].includes('$'), 'isolated() missing, or a $ that Kotlin would read as a template');
@@ -857,7 +891,7 @@ function isolatedWorld(answers) {
     },
   };
   vm.runInContext(`(function () { ${body[1]} })()`, vm.createContext({
-    h, JSON, location: { href: 'https://shop.test/a' },
+    h, JSON, location: { href },
     setTimeout: (f, ms) => { log.waits.push(ms); f(); },
     addSheet: (css) => log.sheets.push(css), rulesOf: (list) => list.join(','),
     Hider: (host, r) => log.hiders.push(r),
@@ -871,6 +905,13 @@ check('the isolated world puts in the styles it is sent, and only those', () => 
   assert.deepStrictEqual(isolatedWorld([{ generichide: false }]).sheets, [], 'the page has them already');
   assert.strictEqual(isolatedWorld([{ generichide: false }]).hiders.length, 1, 'the hider starts either way');
   assert.deepStrictEqual(isolatedWorld([{}]), { asked: [{ t: 'init', url: 'https://shop.test/a' }], sheets: [], hiders: [], waits: [] }, 'blocking off: asked once, nothing done');
+});
+
+check('the isolated world sends no more of its address than Maglev reads', () => {
+  const limit = Number(/MAX_URL_CHARS = (\d+)/.exec(read(`${BROWSER}/filters/CosmeticBridge.kt`))[1]);
+  const long = 'https://shop.test/a?next=' + 'x'.repeat(300000);
+  const [sent] = isolatedWorld([{}], long).asked;
+  assert(long.startsWith(sent.url) && sent.url.length > limit && sent.url.length < 10000, 'still longer than the limit, so that both worlds are looked up by the same address');
 });
 
 check('the isolated world asks again when Maglev has no answer yet, past the allowance\'s window, and then stops', () => {
