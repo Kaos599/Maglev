@@ -720,10 +720,15 @@ check('bridge methods are capped per host and ignore a caller-supplied page', ()
     assert(new RegExp(`fun ${m}\\(url: String\\?\\): Boolean`).test(bridge), `${m} takes only the address`);
   }
   // What a spent allowance answers for a page and a host is CosmeticBridgeTest's.
-  assert(/takeLookup\(bucket, host\)\) return spentFallback\(page, host, whenSpent\)/.test(bridge), 'a spent allowance is judged with the page the view shows');
+  assert(/takeLookup\(bucket, host\)\) return spentFallback\(site, host, whenSpent\)/.test(bridge), 'a spent allowance is judged with the page the view shows');
   assert(/forUrl[\s\S]*LookupBucket\.URL/.test(bridge) && /answerUrl[\s\S]*LookupBucket\.URL/.test(bridge), 'forUrl uses URL bucket');
   assert(/blockSocket[^\n]*LookupBucket\.NETWORK[^\n]*whenSpent = true/.test(bridge) && /blockBeacon[^\n]*LookupBucket\.NETWORK[^\n]*whenSpent = true/.test(bridge), 'sockets and beacons share NETWORK bucket and fail closed');
   assert(/blockFrame[^\n]*LookupBucket\.FRAME[^\n]*whenSpent = false/.test(bridge), 'frames use FRAME bucket and stay alone when spent');
+  // A page can change between two reads, so a question reads it once and is judged by that one value throughout.
+  for (const q of ['askNetwork', 'answerUrl', 'answerIds']) {
+    const fn = new RegExp(`fun ${q}\\([\\s\\S]*?\\n    \\}\\n`).exec(bridge);
+    assert(fn && (fn[0].match(/\bpage\(\)/g) || []).length === 1, `${q} reads the page once`);
+  }
   assert(/type == "subdocument" && FilterStore\.redirectFor\(url, source, type, method\) != null\) return false/.test(bridge), 'blockFrame leaves frames with a redirect stub alone');
   assert(/internal val sharedCache = CosmeticCache\(CACHE_SIZE, MAX_CACHE_CHARS\)/.test(bridge), 'cosmetic cache is shared process-wide');
   assert(/if \(startScriptActive\) a\.remove\("css"\)/.test(bridge), 'isolated init omits css only when start script succeeded');
@@ -741,6 +746,7 @@ check('page state snapshot, profile-scoped SW, and private-mode diagnostic guard
   const moves = [...view.matchAll(/\bpageState = (?!PageState\(\)\n)([^\n]*)/g)].map((m) => m[1]);
   assert(moves.length >= 9 && moves.every((m) => /^(pageState|prevState)\.(shows|starts|exempted|privateChanged|newWebView|forgotten)\(/.test(m)), `the view builds no page state by hand: ${moves.join(' | ')}`);
   assert(!/pageState\.copy\(|private data class PageState/.test(view), 'the view changes no page state by hand');
+  assert(/page = \{\s*val page = pageState\s*BridgePage\(page\.host, page\.scheme, page\.privatePage\) \{ host -> blockingOn\(host, page\.exemptSite\) \}\s*\}/.test(view), 'the bridge gets host, scheme, exemption and private state of one page');
   const body = (name) => (new RegExp(`\\n( *)(?:private |override )*fun ${name}\\([\\s\\S]*?\\n\\1\\}\\n`).exec(view) || [''])[0];
   assert(/pageState = pageState\.privateChanged\(value\)/.test(body('setPrivateMode')), 'a private change ends the exemption');
   assert(/if \(exemptionEnded && !rebuilt\) reload\(\)/.test(body('setPrivateMode')), 'a page that stays is loaded again once its exemption ended');
@@ -749,7 +755,7 @@ check('page state snapshot, profile-scoped SW, and private-mode diagnostic guard
   assert(/pageState = pageState\.shows\(/.test(body('acceptDocument')) && /prevState\.shows\(/.test(body('updateVisitedHistory')), 'a commit and a history change end the exemption on another site');
   assert(/liveViews\.filter \{ !it\.destroyed && it\.swProfileName == profile \}/.test(view), 'ServiceWorkerClient isolates profiles');
   assert(/onConsoleMessage[\s\S]{0,160}if \(prBuild && !privateMode && !privateDocument &&/.test(view), 'onConsoleMessage skips private tabs');
-  assert(/privateTab = privateMode \|\| privateDocument/.test(view), 'blockedAnswer receives private state from shouldInterceptRequest');
+  assert(/blockingOn\(page, snap\.exemptSite\), frame, privateTab = snap\.privatePage\)/.test(view), 'a request\'s switch, exemption and private state come from one page');
   assert(/privateTab = profile != DEFAULT_PROFILE \|\| views\.any \{ it\.privateMode \|\| it\.privateDocument \}/.test(view), 'blockedAnswer receives private state from serviceWorkerAnswer');
   assert(/if \(!privateTab\) logBlocked\(/.test(view), 'private tabs never call logBlocked');
   assert(/LinkedHashMap<Pair<String, String>, String>/.test(view) && /blockListsSerial != serial/.test(view), 'blockLists LRU is keyed by (host, path) and cleared on engineSerial change');

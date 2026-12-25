@@ -1,5 +1,6 @@
 package com.maglev.engine.browser
 
+import com.maglev.engine.browser.filters.BridgePage
 import com.maglev.engine.browser.filters.CosmeticBridge
 import com.maglev.engine.browser.filters.CosmeticCache
 import com.maglev.engine.browser.filters.HostBudget
@@ -68,6 +69,17 @@ class CosmeticBridgeTest {
     @Test fun aFrameIsLeftAloneWhenTheAllowanceIsSpent() {
         assertFalse(CosmeticBridge.spentFallback("shop.example", "ads.example", whenSpent = false))
         assertFalse(CosmeticBridge.spentFallback("shop.example", "127.0.0.1", whenSpent = false))
+    }
+
+    // The page can change while a question is answered. Read twice, it could take one page's host and the next one's switch.
+    @Test fun aQuestionReadsThePageOnce() {
+        var reads = 0
+        val bridge = CosmeticBridge(page = {
+            reads++
+            BridgePage("shop.example", "https", privatePage = false) { false }
+        })
+        assertEquals(CosmeticBridge.EMPTY, bridge.hiddenIds("[]", "[]", "[]"))
+        assertEquals(1, reads)
     }
 
     @Test fun cacheSeparatesSerialsAndIgnoresStaleWrites() {

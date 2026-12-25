@@ -1,5 +1,6 @@
 package com.maglev.engine.browser
 
+import com.maglev.engine.browser.filters.BridgePage
 import com.maglev.engine.browser.filters.CosmeticBridge
 import com.maglev.engine.browser.filters.CosmeticScripts
 import com.maglev.engine.browser.filters.FilterStore
@@ -349,14 +350,12 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     private val pageHost: String? get() = pageState.host
     // Element hiding for this view. It reads the same switch the network check does (`blockingOn`), and the page the view shows.
     private val cosmetic = CosmeticBridge(
-        blockingFor = { host -> blockingOn(host) },
-        pageHost = { pageState.host },
-        pageScheme = { pageState.scheme },
-        onTruncated = { kind, size, cap ->
-            if (prBuild && !privateMode && !privateDocument) {
-                Log.i(FILTERS_TAG, "cosmetic dropped $kind: $size > $cap")
-            }
+        page = {
+            val page = pageState
+            BridgePage(page.host, page.scheme, page.privatePage) { host -> blockingOn(host, page.exemptSite) }
         },
+        // Never called for a private page.
+        onTruncated = { kind, size, cap -> if (prBuild) Log.i(FILTERS_TAG, "cosmetic dropped $kind: $size > $cap") },
     )
     @Volatile private var curUrl: String = ""
     // URL of the current document, kept to tell a same-document navigation (pushState) from a fragment change.
@@ -3163,7 +3162,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
                 val page = pageHost
                 val source = snap.docUrl ?: page?.let { "https://$it/" } ?: url
                 val frame = frameSource(request.requestHeaders, page)
-                val blocked = blockedAnswer(url, host, page, source, request.requestHeaders, request.method ?: "GET", blockingOn(page, snap.exemptSite), frame, privateTab = privateMode || privateDocument)
+                val blocked = blockedAnswer(url, host, page, source, request.requestHeaders, request.method ?: "GET", blockingOn(page, snap.exemptSite), frame, privateTab = snap.privatePage)
                 if (blocked != null) {
                     blockedPage.incrementAndGet()
                     blockedTotal.incrementAndGet()

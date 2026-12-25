@@ -23,8 +23,8 @@ import org.json.JSONObject
  * one and talk through [onWorldMessage]; otherwise they run inside the start script and call [hiddenIds].
  *
  * Every answer is judged by the page the WebView shows, never by the frame's own address (`FrameOrigin`): the top
- * frame by its own address (it is the page), any other frame by [pageHost]. [blockingFor] is the same switch the
- * network check uses, so a site in Allowed sites, an exempt visit and the main switch all give an empty answer
+ * frame by its own address (it is the page), any other frame by [BridgePage.host]. Each question reads [page] once, so
+ * it never mixes two pages. [BridgePage.blocking] is the same switch the network check uses, so a site in Allowed sites, an exempt visit and the main switch all give an empty answer
  * (`OffMeansOff`).
  *
  * Answers carry only public list data and are kept in a shared process-wide [CosmeticCache] LRU keyed by
@@ -36,9 +36,7 @@ import org.json.JSONObject
  * (`false`). Only a page on the home network keeps its sockets to the home network then ([spentFallback]).
  */
 class CosmeticBridge(
-    private val blockingFor: (host: String?) -> Boolean,
-    private val pageHost: () -> String?,
-    private val pageScheme: () -> String? = { "https" },
+    private val page: () -> BridgePage,
     private val onTruncated: ((kind: String, size: Int, cap: Int) -> Unit)? = null,
 ) {
     /** True once [install] registered the start script; false means the caller runs it from `onPageStarted`. */
@@ -120,12 +118,12 @@ class CosmeticBridge(
         if (url == null || url.length > MAX_URL_CHARS) return false
         val uri = try { Uri.parse(url) } catch (_: Exception) { return false }
         if (uri.scheme?.lowercase() !in schemes) return false
-        val page = pageHost()
-        if (page == null || !blockingFor(page)) return false
+        val asker = page()
+        val site = asker.host
+        if (site == null || !asker.blocking(site)) return false
         val host = uri.host.orEmpty()
-        if (!takeLookup(bucket, host)) return spentFallback(page, host, whenSpent)
-        val scheme = pageScheme()?.lowercase()?.takeIf { it == "http" || it == "https" } ?: "https"
-        val source = "$scheme://$page/"
+        if (!takeLookup(bucket, host)) return spentFallback(site, host, whenSpent)
+        val source = "${asker.scheme}://$site/"
         if (FilterStore.check(url, source, type, method) != 1) return false
         // A frame answered by a $redirect stub (such as an empty frame resource) should not be collapsed.
         if (type == "subdocument" && FilterStore.redirectFor(url, source, type, method) != null) return false
@@ -138,15 +136,16 @@ class CosmeticBridge(
         val scheme = uri.scheme?.lowercase()
         if (scheme != "http" && scheme != "https") return EMPTY
         // The top frame is the page; any other frame is judged by the page the WebView shows.
-        val host = if (top) uri.host else pageHost()
-        if (host == null || !blockingFor(host)) return EMPTY
+        val asker = page()
+        val host = if (top) uri.host else asker.host
+        if (host == null || !asker.blocking(host)) return EMPTY
         val key = "$scheme://${uri.authority}${uri.path.orEmpty()}"
         val serial = FilterStore.engineSerial
         sharedCache.get(serial, key)?.let { return it }
         // Only a lookup is charged, to the host the address names in the URL bucket.
         if (!takeLookup(LookupBucket.URL, uri.host.orEmpty())) return EMPTY
         val raw = FilterStore.cosmetic(url) ?: return EMPTY
-        val reply = shape(raw)
+        val reply = shape(raw, asker)
         // The engine moved while this answer was built: it belongs to the old one, so it isn't kept.
         if (FilterStore.engineSerial == serial) sharedCache.put(serial, key, reply)
         return reply
@@ -159,8 +158,8 @@ class CosmeticBridge(
         if (classes.length > MAX_ARG_CHARS || ids.length > MAX_ARG_CHARS || exceptions.length > MAX_ARG_CHARS) return EMPTY
         if (!idCalls.take()) return EMPTY
         // The hider only exists on a page that got a non-empty answer, but a page can call this directly.
-        val host = pageHost()
-        if (host == null || !blockingFor(host)) return EMPTY
+        val asker = page()
+        if (asker.host == null || !asker.blocking(asker.host)) return EMPTY
         val r = FilterStore.hiddenIds(classes, ids, exceptions) ?: return EMPTY
         val out = JSONArray()
         var chars = 0
@@ -203,7 +202,7 @@ class CosmeticBridge(
     }
 
     /** The engine's answer cut to the caps, as the JSON the scripts read. */
-    private fun shape(raw: JSONObject): String {
+    private fun shape(raw: JSONObject, asker: BridgePage): String {
         val out = JSONObject()
         out.put("css", capped(raw.optJSONArray("hide"), MAX_SELECTORS))
         out.put("procedural", capped(raw.optJSONArray("procedural"), MAX_PROCEDURAL))
@@ -213,12 +212,12 @@ class CosmeticBridge(
         val script = raw.optString("script")
         if (script.isNotEmpty()) {
             if (script.length <= MAX_SCRIPT_CHARS) out.put("script", script)
-            else onTruncated?.invoke("script", script.length, MAX_SCRIPT_CHARS)
+            else if (!asker.privatePage) onTruncated?.invoke("script", script.length, MAX_SCRIPT_CHARS)
         }
         val s = out.toString()
         // Over the size cap: send nothing rather than half a list that hides the wrong things.
         if (s.length > MAX_REPLY_CHARS) {
-            onTruncated?.invoke("reply", s.length, MAX_REPLY_CHARS)
+            if (!asker.privatePage) onTruncated?.invoke("reply", s.length, MAX_REPLY_CHARS)
             return EMPTY
         }
         return s
@@ -260,6 +259,17 @@ class CosmeticBridge(
             whenSpent && !(LocalHost.isLanHost(page) && LocalHost.isLanHost(host))
     }
 }
+
+/**
+ * The page one question is judged by, taken in one go: its [host] and [scheme], whether it is private, and the switch
+ * ([blocking]) with the visit's exemption as it was then.
+ */
+class BridgePage(
+    val host: String?,
+    val scheme: String,
+    val privatePage: Boolean,
+    val blocking: (host: String?) -> Boolean,
+)
 
 internal enum class LookupBucket {
     URL,
