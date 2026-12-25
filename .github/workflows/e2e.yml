@@ -10,7 +10,7 @@ on:
         description: 'CI run id to take the apks artifact from'
         required: true
       scenarios:
-        description: 'Scenarios to run, in this order (a to k, see scripts/device/lane/lane.py)'
+        description: 'Scenarios to run, in this order (a to k and n, see scripts/device/lane/lane.py)'
         required: false
         default: 'a,b,c'
       newest:

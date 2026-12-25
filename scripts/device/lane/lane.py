@@ -72,6 +72,9 @@ class Served:
         self.drop = drop              # percent of the first answer at each offset that is sent before a reset
         self.status = status          # answer every request with this status (403)
         self.no_length = False        # 200 from the start with no length and no ETag: nothing proves the file
+        self.query = None             # the decoded query a request must carry, like a signed link's; any other gets 403
+        self.attachment = ''          # the Content-Disposition header
+        self.refused = []             # the queries that got that 403
         self.cuts = 0                 # raised by cut(): every open connection is reset
         self.requests = []
         self.seen = set()
@@ -165,6 +168,13 @@ class Server:
             h.end_headers()
             self.note({'t': time.time(), 'path': path, 'status': f.status if f else 404})
             return
+        if f.query is not None and urllib.parse.unquote_plus(query) != f.query:
+            f.refused.append(query)
+            h.send_response(403)
+            h.send_header('Content-Length', '0')
+            h.end_headers()
+            self.note({'t': time.time(), 'path': path, 'query': query, 'status': 403})
+            return
         # One view of the file for the whole answer, even if a scenario changes it meanwhile.
         seed, size, etag, no_length, cuts = f.seed, f.size, f.etag, f.no_length, f.cuts
         ranged = f.ranges and not no_length
@@ -191,6 +201,8 @@ class Server:
                 time.sleep(f.delay)
             h.send_response(status)
             h.send_header('Content-Type', f.kind)
+            if f.attachment:
+                h.send_header('Content-Disposition', f.attachment)
             if no_length:
                 h.send_header('Connection', 'close')
                 h.close_connection = True
@@ -224,6 +236,29 @@ class Server:
             h.close_connection = True
         finally:
             self.note(record)
+
+
+class SearchTrap:
+    """A port only Maglev's own search engine setting names, so any connection to it means that Maglev searched. It never
+    answers: a search address has to be https, and the connection alone says enough."""
+
+    def __init__(self, host, bind='127.0.0.1'):
+        self.times = []
+        self.sock = socket.create_server((bind, 0))
+        self.address = 'https://%s:%d/search?q=%%s' % (host, self.sock.getsockname()[1])
+        threading.Thread(target=self.listen, daemon=True).start()
+
+    def listen(self):
+        while True:
+            try:
+                connection = self.sock.accept()[0]
+            except OSError:
+                return
+            self.times.append(time.time())
+            connection.close()
+
+    def since(self, t0):
+        return [t for t in list(self.times) if t >= t0]
 
 
 # ---- the emulator
@@ -426,7 +461,9 @@ class Phone:
             if clear:
                 self.sh('input keyevent KEYCODE_MOVE_END')
                 self.sh('input keyevent ' + ' '.join(['KEYCODE_DEL'] * clear))
-            self.sh('input text ' + shlex.quote(text))
+            # `input` turns "%s" into a space, so the two characters go in one after the other.
+            for part in re.split('(?<=%)(?=s)', text):
+                self.sh('input text ' + shlex.quote(part))
             try:
                 self.wait(lambda: any('EditText' in n.kind and n.text == text for n in self.nodes() or []), 12, 'typed text')
                 self.step('typed ' + text)
@@ -1559,8 +1596,118 @@ def private_trackers(run):
     run.check(asked(0) == {'/announce-one'}, 'no other tracker was ever asked', sorted(asked(0)))
 
 
+# ---- a link with a raw space in it
+
+SPACED_NAME = 'Some-File-1.0'
+CARD = PKG + '/com.maglev.engine.share.QuickShareActivity'
+OPEN_WITH = PKG + '/com.maglev.OpenWebLink'
+
+
+def links_with_a_space(run):
+    """A download link with a raw space ends on a download card, never at the search engine"""
+    p = run.phone
+    trap = SearchTrap('10.0.2.2')
+    plain_start(p)
+    search_at_the_trap(run, trap)
+    view, send = ('-a', 'android.intent.action.VIEW'), ('-a', 'android.intent.action.SEND', '-t', 'text/plain', '--es', 'android.intent.extra.TEXT')
+    ways = (
+        ('view', 'asset', 'Download', lambda link: hand_over(p, CARD, *view, '-d', link)),
+        # As Firefox hands a download to another app.
+        ('view-with-a-type', 'asset', 'Download', lambda link: hand_over(p, CARD, *view, '-c', 'android.intent.category.BROWSABLE', '-t', 'application/octet-stream', '-d', link)),
+        # Open with, from a chat app. Only a file's address gets the card there, so this one ends in .apk.
+        ('open-with', 'asset.apk', 'Download', lambda link: hand_over(p, OPEN_WITH, *view, '-d', link)),
+        ('share', 'asset', 'Download', lambda link: hand_over(p, CARD, *send, link)),
+        ('share-in-a-sentence', 'asset', 'Download', lambda link: hand_over(p, CARD, *send, 'Get it here: ' + link)),
+        ('address-bar', 'asset', 'Start', lambda link: type_an_address(p, link)),
+        ('add-a-link', 'asset', 'Start', lambda link: type_in_add_a_link(p, link)),
+    )
+    for way in ways:
+        run.part('link with a space, ' + way[0], one_link_with_a_space, trap, *way)
+
+
+def search_at_the_trap(run, trap):
+    """Makes the trap Maglev's search engine and proves with one search that it catches them. Nothing else of the scenario
+    runs before that, so no real search engine is ever asked."""
+    p = run.phone
+    p.action('open', {'route': '/settings/browser-general'})
+    p.tap('Add search engine')
+    p.see(re.compile('^Search address'))
+    p.type_into(re.compile('^Name'), 'Lane')
+    p.type_into(re.compile('^Search address'), trap.address)
+    picture(run, 'n-search-engine', 'the search engine of this test, before Save')
+    p.tap('Save')
+
+    def chosen():
+        # The dump names a built-in engine and leaves an added one out.
+        prefs = ((p.state() or {}).get('appSettings') or {}).get('browser') or {}
+        return 'httpsFirst' in prefs and 'searchEngine' not in prefs
+    p.wait(chosen, 30, 'search engine of this test in the settings')
+    t0 = time.time()
+    type_an_address(p, 'lane words')
+    run.check(p.wait(lambda: trap.since(t0), 60, 'search caught by this test'), 'words in the address bar go to the search engine of this test')
+    picture(run, 'n-search', 'the address bar after a search for two words')
+
+
+def hand_over(p, target, *args):
+    said = p.sh('am start -n ' + ' '.join(map(shlex.quote, (target, *args))))
+    if 'Error' in said:
+        raise Failed('am start: ' + said.strip()[-300:])
+    p.step('handed over to ' + target.rsplit('.', 1)[1])
+
+
+def type_an_address(p, text):
+    p.action('open', {'route': '/browse'}, must=False)
+    p.tap(re.compile('^Address, '))
+    p.type_into(re.compile('^Address$'), text)
+    p.shot('typed in the address bar')
+    p.sh('input keyevent KEYCODE_ENTER')
+
+
+def type_in_add_a_link(p, link):
+    p.action('open', {'route': '/add-download'})
+    p.type_into(re.compile('^Link$'), link)
+    p.shot('typed in Add a link')
+    p.tap('Get info')
+
+
+def one_link_with_a_space(run, trap, way, last, button, give):
+    p, s = run.phone, run.server
+    f = s.add(last, MB, folder='lane-n/%s/' % way)
+    # The server knows only the whole link, as with a signed one, so a link cut at the space gets no file.
+    f.query = 'rscd=attachment; filename=%s.apk' % SPACED_NAME
+    f.attachment = 'attachment; filename=%s.apk' % SPACED_NAME
+    plain_start(p)
+    t0 = time.time()
+    give(s.url(f) + '?' + f.query)
+    named = re.compile(re.escape(SPACED_NAME))
+    nodes, tries = [], 0
+
+    def card():
+        nonlocal nodes, tries
+        nodes = p.nodes() or []
+        # A slow start of the engine can outlast the card's own wait; a link it can't read says the same again.
+        again = p.find('Try again', nodes)
+        if again and tries < 2:
+            tries += 1
+            p.sh('input tap %d %d' % again.middle)
+            p.step('Try again on the card')
+        return p.find(button, nodes) and p.find(named, nodes)
+    try:
+        p.wait(card, 75, 'download card with %s and %s' % (SPACED_NAME, button))
+        run.check(True, '%s: it ends on a download card with the file\'s name' % way)
+    except Failed:
+        shown = [n.text or n.desc for n in nodes if n.package == PKG and (n.text or n.desc)]
+        run.check(False, '%s: it ends on a download card with the file\'s name' % way, 'on screen: %s' % shown[:15])
+    picture(run, 'n-' + way, 'a link with a raw space, handed over by: ' + way.replace('-', ' '))
+    run.check(f.requests, '%s: the server was asked for the whole link' % way, 'refused with these queries: %s' % f.refused[:3])
+    run.check(not trap.since(t0), '%s: nothing went to the search engine' % way, '%d connections' % len(trap.since(t0)))
+    run.check(not p.saved(SPACED_NAME + '*'), '%s: nothing is saved before a tap' % way)
+    p.sh('input keyevent KEYCODE_BACK')
+
+
 SCENARIOS = {'a': first_run, 'b': pause_kill_resume, 'c': start_over_ignoring_ranges, 'd': keep_both, 'e': reboot_in_the_middle,
-             'f': open_folder, 'g': sd_card, 'h': large_text, 'i': browser_media, 'j': private_trackers, 'k': pictures}
+             'f': open_folder, 'g': sd_card, 'h': large_text, 'i': browser_media, 'j': private_trackers, 'k': pictures,
+             'n': links_with_a_space}
 
 
 # ---- running them
