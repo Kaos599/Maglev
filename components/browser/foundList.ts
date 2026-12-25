@@ -6,7 +6,8 @@ import type { FoundItem } from '../../modules/maglev-engine/src/MaglevBrowser';
 import { foundTray } from '../../constants/copy.ts';
 import { hasSizeFilter, sizeLabel, type SizeFilter } from '../search/sizeRange.ts';
 import { stableOrder } from '../search/stableOrder.ts';
-import { BATCH_CAP, selectAllIds } from './foundBatch.ts';
+import { formatBytes } from '../../constants/format.ts';
+import { BATCH_CAP, batchTotals, selectAllIds } from './foundBatch.ts';
 import { foundFormat, isInstaller } from './foundFilter.ts';
 
 export type FileType = 'video' | 'audio' | 'image' | 'subtitle' | 'document' | 'archive' | 'app' | 'other';
@@ -91,6 +92,34 @@ export function passes(item: FoundItem, f: FileFilters, ctx: FilterContext): boo
   return fitsSize(item, f, ctx.sizeOf);
 }
 
+/** What one tab's Files list remembers. It ends with the page and is never saved. */
+export interface FilesView {
+  filters: FileFilters;
+  /** "Show 3 small" was tapped. */
+  showSmall: boolean;
+  searching: boolean;
+  /** The ticked ids. Null: not selecting. */
+  picked: ReadonlySet<string> | null;
+  /** Files a batch started here, so the next Select all takes the ones after them. */
+  started: ReadonlySet<string>;
+  /** Files whose size was asked for in the background, for SORT_LOOKUP_CAP. Changed in place: no screen shows it. */
+  asked: Set<string>;
+}
+
+export const newFilesView = (): FilesView => ({ filters: NO_FILTERS, showSmall: false, searching: false, picked: null, started: new Set(), asked: new Set() });
+
+/** A batch started: its files that did not fail need no second round, and none of them stays ticked. */
+export function afterBatch(view: FilesView, items: readonly FoundItem[], failed: readonly FoundItem[] | null): FilesView {
+  const ids = new Set(items.map((i) => i.id));
+  const left = view.picked && [...view.picked].filter((id) => !ids.has(id));
+  const bad = new Set(failed?.map((i) => i.id));
+  return {
+    ...view,
+    picked: left?.length ? new Set(left) : null,
+    started: failed ? new Set([...view.started, ...[...ids].filter((id) => !bad.has(id))]) : view.started,
+  };
+}
+
 /** The filters set in Sort and filter, for its badge. Type chips and search are on the list itself. */
 export function filterCount(f: FileFilters): number {
   return Number(hasSizeFilter(f.size)) + Number(f.formats.size > 0) + Number(f.hideInTransfers);
@@ -128,6 +157,22 @@ export function noMatchText(f: FileFilters): string {
   const types = TYPE_ORDER.filter((t) => f.types.has(t)).map((t) => foundTray.typePlural[t]);
   const size = hasSizeFilter(f.size) ? sizeLabel(f.size).replace(/^[OU]/, (c) => c.toLowerCase()) : '';
   return foundTray.noneOf(types.join(' or '), size, [...f.formats].join(' or '));
+}
+
+/** The line under "Select files": how many are ticked, how many of them the filters hide, and their size. */
+export function selectedText(picked: readonly FoundItem[], hidden: number, sizeOf: SizeOf): string {
+  const n = picked.length;
+  if (n === 0) return foundTray.tapToSelect;
+  const t = batchTotals(picked, sizeOf);
+  const count = [foundTray.selectedLabel(n), n >= BATCH_CAP ? foundTray.selectedCap : '', hidden > 0 ? foundTray.selectedHidden(hidden) : ''].filter(Boolean).join(', ');
+  if (t.knownCount === 0) return `${count} · ${foundTray.sizeUnknown}`;
+  return `${count} · ${formatBytes(t.knownBytes)}${t.unknownCount > 0 ? `, ${foundTray.plusUnknown}` : ''}`;
+}
+
+/** The line under the chips while no other message needs it: the order, then the filters. */
+export function orderText(sort: FileSort, f: FileFilters): string {
+  const size = hasSizeFilter(f.size) ? sizeLabel(f.size).replace(/^[OU]/, (c) => c.toLowerCase()) : '';
+  return [foundTray.sortLines[sort], size, [...f.formats].join(', '), f.hideInTransfers ? foundTray.notInTransfers : ''].filter(Boolean).join(' · ');
 }
 
 /** What Select all leaves out, on top of streams and installers. */
@@ -168,6 +213,70 @@ export function holdOrder(held: HeldOrder | null, ranked: readonly string[]): He
     view,
     stale: view.some((id, i) => ranked[i] !== id),
     fresh: ranked.filter((id) => !held.sorted.has(id)).length,
+  };
+}
+
+export interface FileList {
+  held: HeldOrder;
+  /** The files the list is about: all but the small ones that are hidden. */
+  base: FoundItem[];
+  /** The rows, in order. */
+  shown: FoundItem[];
+  /** Files of each type that the other filters let through, and all of them together. */
+  counts: ReadonlyMap<FileType, number>;
+  all: number;
+  /** The types there are, for the chips. A chosen type stays, so it can be switched off. */
+  types: FileType[];
+  /** Small files that are listed: the person asked for them, or their size came after they were listed. */
+  smallListed: ReadonlySet<string>;
+  /** Listed files whose size came later and does not fit the size limit. */
+  outside: ReadonlySet<string>;
+  /** How many more rows "Show small" would give. */
+  smallHidden: number;
+}
+
+/**
+ * The rows and the numbers around them. `tiny` are the files known to be small. A file that `held` has placed stays
+ * listed whatever its size turns out to be: a row must not vanish under a finger, and a screen reader would lose its place.
+ */
+export function listFiles(o: {
+  items: readonly FoundItem[];
+  tiny: readonly FoundItem[];
+  filters: FileFilters;
+  sort: FileSort;
+  hideSmall: boolean;
+  showSmall: boolean;
+  ctx: FilterContext;
+  held: HeldOrder | null;
+}): FileList {
+  const { items, filters, ctx } = o;
+  // An emptied list has nothing on screen to keep still.
+  const before = o.held?.view.length ? o.held : null;
+  const placed = new Set(before?.order);
+  const small = new Set(o.tiny.map((i) => i.id));
+  const hidden = (i: FoundItem) => o.hideSmall && !o.showSmall && small.has(i.id) && !placed.has(i.id);
+  const base = items.filter((i) => !hidden(i));
+  const rows = base.filter((i) => placed.has(i.id) || passes(i, filters, ctx));
+  const held = holdOrder(before, sortFiles(rows, o.sort, ctx.sizeOf, ctx.nameOf).map((i) => i.id));
+  const byId = new Map(rows.map((i) => [i.id, i]));
+  const counts = new Map<FileType, number>();
+  let all = 0;
+  const present = new Set(filters.types);
+  const anyType = { ...filters, types: NO_FILTERS.types };
+  for (const i of base) {
+    const type = fileTypeOf(i);
+    present.add(type);
+    if (!placed.has(i.id) && !passes(i, anyType, ctx)) continue;
+    all++;
+    counts.set(type, (counts.get(type) ?? 0) + 1);
+  }
+  return {
+    held, base, counts, all,
+    shown: held.view.flatMap((id) => byId.get(id) ?? []),
+    types: TYPE_ORDER.filter((t) => present.has(t)),
+    smallListed: new Set(o.hideSmall ? rows.filter((i) => small.has(i.id)).map((i) => i.id) : []),
+    outside: new Set(rows.filter((i) => !fitsSize(i, filters, ctx.sizeOf)).map((i) => i.id)),
+    smallHidden: items.filter((i) => hidden(i) && passes(i, filters, ctx)).length,
   };
 }
 
