@@ -18,19 +18,21 @@
      "Reload without blocking" in the page menu: this visit only. It is kept
        for the tab while you stay on the site and ends when the tab goes to
        another site, turns private or stops being private, or when you tap
-       "Turn it back on". A page that crashes doesn't end it: the reload after
-       a crash shows the page as you had it.
+       "Turn it back on". A page that crashes doesn't end it: Reload opens
+       the page that crashed, the way you had it.
    Turning either one reloads the page, and so does an exemption that ends
    while its page is on screen.
 
    Two frames are enough: the top document and one iframe from an ad server.
-   Two sites are enough to see an exemption end when the tab leaves. *)
+   Two sites are enough to see an exemption end when the tab leaves, and a
+   tab that has gone on from the site it was opened with. *)
 
 CONSTANT
   DESIGN      \* "startScript" (PageBlocking.cfg) or a rejected design named by its .cfg
 
 Frames == {"top", "ad"}
 Sites  == {"a", "b"}
+First  == "a"   \* the site of the address the tab was opened with
 
 VARIABLES
   siteOn,     \* "Blocking on this site" for each site, as the site sheet shows it
@@ -38,7 +40,7 @@ VARIABLES
   exempt,     \* the site this tab skips blocking for on this visit, or "none"
   asked,      \* ghost: the site you asked to see without blocking, while that visit lasts, or "none"
   site,       \* the site of the top page in the tab
-  nav,        \* "none" or "loading": a page is open
+  nav,        \* "none", "loading": a page is open, or "crashed": its process died and the tab is blank
   pageOn,     \* whether blocking was on when this page started
   doc,        \* each frame's document: "none" (not created) or "ready" (its scripts may run)
   filt,       \* frames where Maglev's CSS and scriptlets are in place
@@ -54,7 +56,7 @@ TypeOK ==
   /\ exempt \in Sites \cup {"none"} /\ site \in Sites
   /\ asked \in Sites \cup {"none"}
   /\ pageOn \in BOOLEAN
-  /\ nav \in {"none", "loading"}
+  /\ nav \in {"none", "loading", "crashed"}
   /\ doc \in [Frames -> {"none", "ready"}]
   /\ filt \subseteq Frames /\ pending \subseteq Frames /\ ran \subseteq Frames /\ early \subseteq Frames
   /\ blocked \in BOOLEAN
@@ -201,18 +203,31 @@ PrivateChanges ==
   /\ UNCHANGED <<siteOn, sheetOff, site>>
 
 \* The page's process dies and the tab stays blank until it loads again
-\* (Navigate). The visit isn't over: you asked to see this site without
-\* blocking and haven't left it. "crashForgets" starts over with blocking on.
+\* (Reload, or Navigate). The visit isn't over: you asked to see this site
+\* without blocking and haven't left it. "crashForgets" starts over with
+\* blocking on.
 Crash ==
   /\ nav = "loading"
-  /\ nav' = "none"
+  /\ nav' = "crashed"
   /\ exempt' = IF DESIGN = "crashForgets" THEN "none" ELSE exempt
   /\ UNCHANGED <<siteOn, sheetOff, asked, site, pageOn, doc, filt, pending, ran, early, blocked>>
+
+\* Reload on a tab whose page crashed. The new WebView has no address, so the
+\* tab must have kept the one of that page. "reloadsFirst" opens the address
+\* the tab was opened with. You asked for no other site, so `asked` stays.
+Reload ==
+  /\ nav = "crashed"
+  /\ LET s  == IF DESIGN = "reloadsFirst" THEN First ELSE site
+         ex == IF exempt = s THEN exempt ELSE "none"
+     IN /\ site' = s
+        /\ exempt' = ex
+        /\ NewPage(Blocking(s, siteOn, ex))
+  /\ UNCHANGED <<siteOn, sheetOff, asked>>
 
 \* The tab is closed or goes back to the start page: its view goes, and the
 \* visit with it.
 Leave ==
-  /\ nav = "loading"
+  /\ nav # "none"
   /\ nav' = "none"
   /\ exempt' = "none"
   /\ asked' = "none"
@@ -221,7 +236,7 @@ Leave ==
 Next ==
   \/ \E s \in Sites : Navigate(s)
   \/ InjectLate \/ FlipSite \/ ReloadWithout \/ EndExemption
-  \/ PrivateChanges \/ Crash \/ Leave
+  \/ PrivateChanges \/ Crash \/ Reload \/ Leave
   \/ \E f \in Frames : DocCreated(f) \/ ReplyArrives(f) \/ PageScript(f) \/ AdRequest(f)
 
 Spec == Init /\ [][Next]_vars
@@ -250,4 +265,7 @@ OneVisitOnly ==
 \* doesn't take it away, and a tab that turns private or normal doesn't bring
 \* it along.
 ExemptAsAsked == exempt = asked
+
+\* Reload after a crash shows the site that crashed, however the tab got there.
+ReloadStays == [][Reload => site' = site]_vars
 =============================================================================
