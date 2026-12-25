@@ -527,10 +527,11 @@ class Phone:
         at = head + (y * width + x) * 4
         return tuple(data[at:at + 3])
 
-    def nodes(self):
-        """What is on screen now, or None when uiautomator could not read it (never an old dump)."""
+    def nodes(self, heard=False):
+        """What is on screen now, or None when uiautomator could not read it (never an old dump). heard: without what the
+        app hides from a screen reader, which a plain dump lists too."""
         path = '/data/local/tmp/lane-ui.xml'
-        return self.read_dump(self.sh('rm -f %s; uiautomator dump %s >/dev/null 2>&1; cat %s' % (path, path, path), timeout=45))
+        return self.read_dump(self.sh('rm -f %s; uiautomator dump %s %s >/dev/null 2>&1; cat %s' % (path, '--compressed' if heard else '', path, path), timeout=45))
 
     def tap_and_read(self, node, lead, label):
         """Taps and reads the screen in one go, for a message that is gone after 2.5 seconds. The reading starts first,
@@ -3524,7 +3525,8 @@ def found_number(run):
             continue
         dp = dp_of(p)
         run.check(all(abs(n / dp - 48) <= 1 for n in (box[2] - box[0], box[3] - box[1])), '%s: the button is 48 dp wide and high' % words, box)
-        loose = [n.text for n in p.nodes() or [] if re.fullmatch(r'\d+\+?', n.text) and n.box[0] >= box[0] - 9 * dp and n.box[3] <= box[3] + 2]
+        heard = p.wait(lambda: (lambda nodes: p.find(FILES_BUTTON, nodes) and nodes)(p.nodes(heard=True)), 20, 'Found button for a screen reader')
+        loose = [n.text for n in heard if re.fullmatch(r'\d+\+?', n.text) and n.box[0] >= box[0] - 9 * dp and n.box[3] <= box[3] + 2]
         run.check(not loose, '%s: a screen reader hears no loose number' % words, loose)
         wide[count] = check_tag(run, words, box, count > 0)
     if wide.get(3) and wide.get(120):
