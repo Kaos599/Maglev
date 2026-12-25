@@ -63,7 +63,10 @@ export function failure(reply: PasswordFailure): Failure | null {
   return { text: reply.message || text, action, label: label ?? (action && LABEL[action]) };
 }
 
-/** The one line after a saved name was tapped for a download. Null: it goes on, or the person closed the prompt. */
+/**
+ * The one line after a saved name was tapped for a download. Null: it goes on, or the person closed the prompt. The first two
+ * codes come only for a password that the site got and refused, so nobody is sent to check a good one.
+ */
 export function signInLine(reply: Reply): string | null {
   if (reply.ok) return null;
   switch (reply.code) {
@@ -73,7 +76,7 @@ export function signInLine(reply: Reply): string | null {
     case 'BLOCKED':
       return RELINK.blocked;
     case 'FILE_CHANGED':
-      return RELINK.differentFile;
+      return c.download.otherFile;
     default:
       return failure(reply)?.text ?? null;
   }

@@ -180,6 +180,7 @@ export const passwordCopy = {
   download: {
     signingIn: 'Signing in',
     refused: 'The site refused that password. Check it in Saved passwords.',
+    otherFile: 'The site has a different file there now.',
   },
 
   import: {
