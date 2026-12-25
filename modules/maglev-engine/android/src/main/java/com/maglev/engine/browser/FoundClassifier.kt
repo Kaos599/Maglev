@@ -173,8 +173,8 @@ object FoundClassifier {
 
     /**
      * A request the WebView made. Video, audio and streams only: images are not taken from
-     * the network. `.ts` counts only when no HLS playlist has been seen on this page ([hlsSeen]), because then it is a
-     * segment. When the path has no known extension, an `Accept` that names video/ or audio/ on a ranged request
+     * the network. A numbered `.ts` counts only when no HLS playlist has been seen on this page ([hlsSeen]), because then
+     * it is a segment, wherever it is served from. When the path has no known extension, an `Accept` that names video/ or audio/ on a ranged request
      * decides ([accept], [hasRange]).
      */
     fun classifyNetwork(url: String, accept: String? = null, hasRange: Boolean = false, hlsSeen: Boolean = false): Classified? {
@@ -183,7 +183,7 @@ object FoundClassifier {
         val c = byExtension(ext)
         if (c != null) {
             if (c.kind != "video" && c.kind != "audio") return null
-            if (ext == "ts" && hlsSeen) return null
+            if (ext == "ts" && hlsSeen && StreamPieces.isNumbered(url)) return null
             return c
         }
         if (hasRange && accept != null) {
@@ -297,6 +297,73 @@ object FoundClassifier {
 }
 
 /**
+ * Tells the pieces of a stream (init files, segments) from files of their own. The playlist itself is never read, so a
+ * piece needs both its place, at or below the folder of a stream asked for earlier, and the look of one. Anything else
+ * stays a file: a row too many is better than a file nobody can reach.
+ */
+internal object StreamPieces {
+    /** Where an address is served from, and its last path segment without the ending. */
+    private class Place(val origin: String, val dir: String, val stem: String)
+
+    private val digits = Regex("\\d+")
+    private val initWord = Regex("(?:^|[^a-z])init(?![a-z])")
+    private val pieceWord = Regex("(?:^|[^a-z])(?:seg|segment|frag|fragment|chunk)(?![a-z])")
+    private const val MAX_RUNS = 6
+
+    private fun place(url: String): Place? {
+        val key = FoundClassifier.streamKey(url) ?: return null
+        val path = key.indexOf('/', key.indexOf("://") + 3)
+        val file = key.substringAfterLast('/')
+        return Place(key.substring(0, path), key.substring(path, key.length - file.length), file.substringBeforeLast('.').lowercase())
+    }
+
+    fun isNumbered(url: String): Boolean = place(url)?.stem?.any { it.isDigit() } == true
+
+    /** The name says it: an init file, or a numbered segment. */
+    private fun named(stem: String): Boolean =
+        initWord.containsMatchIn(stem) || (stem.any { it.isDigit() } && pieceWord.containsMatchIn(stem))
+
+    /**
+     * Each number in the name as a pair: the address with that number blanked, and the number. Two pieces of one stream
+     * share the first and count on in the second, while 720.mp4 and 1080.mp4 don't.
+     */
+    private fun runs(place: Place, ext: String?): List<Pair<String, Long>> = digits.findAll(place.stem).take(MAX_RUNS).mapNotNull { m ->
+        m.value.toLongOrNull()?.let { "${place.origin}${place.dir}${place.stem.replaceRange(m.range, "#")}.$ext" to it }
+    }.toList()
+
+    private fun claims(stream: FoundItem, at: Place, file: FoundItem, below: Place): Boolean {
+        val asked = file.asked ?: return false
+        if (stream.pageUrl != file.pageUrl || (stream.asked ?: 0L) >= asked || at.origin != below.origin) return false
+        // A playlist at the top of a server would otherwise claim everything on it.
+        return if (at.dir == "/") below.dir == "/" else below.dir.startsWith(at.dir)
+    }
+
+    /**
+     * The ids among [items] that are pieces of a stream there. [own] holds the ids known to be files of their own.
+     * [counted] keeps the numberings seen counting on, so the last piece left of a long run is still one.
+     */
+    fun of(items: Collection<FoundItem>, own: Set<String>, counted: MutableSet<String>): Set<String> {
+        val streams = items.filter { it.stream != null }.mapNotNull { s -> place(s.url)?.let { s to it } }
+        if (streams.isEmpty()) return emptySet()
+        val files = items.filter { it.stream == null && it.asked != null && it.id !in own && (it.kind == "video" || it.kind == "audio") }
+            .mapNotNull { f -> place(f.url)?.let { f to it } }
+        val numbers = HashMap<String, MutableSet<Long>>()
+        val runsOf = files.associate { (f, p) -> f.id to runs(p, f.ext) }
+        for (run in runsOf.values.flatten()) {
+            val seen = numbers.getOrPut(run.first) { hashSetOf() }
+            if (run.second - 1 in seen || run.second + 1 in seen) counted.add(run.first)
+            seen.add(run.second)
+        }
+        return files.filter { (f, p) ->
+            val run = runsOf.getValue(f.id).any { it.first in counted }
+            val claimed = streams.any { (s, at) -> claims(s, at, f, p) }
+            if (f.ext == "ts") claimed || (run && streams.any { (s, _) -> s.stream == "hls" && (s.asked ?: 0L) < (f.asked ?: 0L) })
+            else claimed && (run || named(p.stem))
+        }.mapTo(hashSetOf()) { it.first.id }
+    }
+}
+
+/**
  * Per page load: dedupes by id, keeps [FoundClassifier.MAX_ITEMS] (streams first, then the newest files), and hands out
  * only items not yet sent. Thread-safe (network callbacks arrive on WebView's threads, the page scan on the main thread).
  *
@@ -316,6 +383,11 @@ class FoundTracker(
     private val removed = mutableSetOf<String>()
     // What the app's list holds. Only a row it holds needs withdrawing.
     private val sent = mutableSetOf<String>()
+    // Files the page itself names or a media element loaded: never a piece of a stream.
+    private val own = mutableSetOf<String>()
+    // Pieces of a stream, kept out of the list. Worked out again for every batch, so they return if their stream goes.
+    private val pieces = mutableSetOf<String>()
+    private val counted = mutableSetOf<String>()
     // UAs seen on each item's own requests, in arrival order. The item's candidate list is built from these.
     private val requestUas = HashMap<String, List<String>>()
     private var frameUa: String? = null
@@ -353,6 +425,7 @@ class FoundTracker(
         val item = if (hit.asked != null) hit else hit.copy(asked = askedAt(hit.url))
         if (item.source == "network" && item.stream != null) requestedStreams.add(item.id)
         val prev = items[item.id]
+        val returns = (item.source != "network" || frame != null) && own.add(item.id) && item.id in pieces
         val owners = frameOwners[item.id]
         if (frame == null) frameOwners.remove(item.id)
         else if (prev == null || owners != null) {
@@ -379,7 +452,7 @@ class FoundTracker(
             val asked = listOfNotNull(prev.asked, item.asked).minOrNull()
             if (!promote && provisional == prev.provisional && playerTitle == prev.playerTitle &&
                 nextNoReferer == prev.noReferer && nextReferer == prev.referer && asked == prev.asked &&
-                list == prev.userAgents && nextUserAgent == prev.userAgent) return false
+                list == prev.userAgents && nextUserAgent == prev.userAgent) return returns
             val base = if (promote) prev.copy(kind = item.kind, ext = item.ext, stream = item.stream, mime = item.mime ?: prev.mime, source = item.source) else prev
             val merged = base.copy(
                 provisional = provisional, playerTitle = playerTitle, noReferer = nextNoReferer,
@@ -400,17 +473,37 @@ class FoundTracker(
     }
 
     /**
-     * A main playlist is found before the hundreds of pictures a long page goes on to load. Dropping it as the oldest
-     * would leave one of its qualities in its place, so files go first.
+     * A main playlist is found before the hundreds of pictures or pieces a long page goes on to load. Dropping it as the
+     * oldest would leave one of its qualities in its place, so pieces go first, then files.
      */
     private fun makeRoom() {
-        val id = (items.values.firstOrNull { it.stream == null } ?: items.values.first()).id
+        val id = pieces.firstOrNull() ?: (items.values.firstOrNull { it.stream == null } ?: items.values.first()).id
         items.remove(id)
+        own.remove(id)
+        pieces.remove(id)
         requestedStreams.remove(id)
         frameOwners.remove(id)
         requestUas.remove(id)
         pending.removeAll { it.id == id }
         if (sent.remove(id)) removed.add(id)
+    }
+
+    /** A video or audio element loaded this address by itself, so it is a whole file. True when a row returns. */
+    @Synchronized
+    fun loadedAlone(url: String): Boolean {
+        val id = FoundClassifier.normalize(url)?.let(FoundClassifier::idOf) ?: return false
+        return id in items && own.add(id) && id in pieces
+    }
+
+    /** Takes the pieces of the page's streams out of the next batch, and out of the list if they were sent before. */
+    private fun sortOutPieces() {
+        val now = StreamPieces.of(items.values, own, counted)
+        val back = pieces.filter { it !in now }
+        pieces.clear()
+        pieces.addAll(now)
+        pending.removeAll { it.id in now }
+        for (id in now) if (sent.remove(id)) removed.add(id)
+        for (id in back) items[id]?.let { if (pending.none { p -> p.id == id }) pending.add(it) }
     }
 
     /** Withdraw a row only after the last frame and slot that declared it have gone. */
@@ -427,6 +520,8 @@ class FoundTracker(
                 items.remove(id)
                 requestUas.remove(id)
                 sent.remove(id)
+                own.remove(id)
+                pieces.remove(id)
                 gone.add(id)
             } else {
                 val current = items.getValue(id)
@@ -449,9 +544,10 @@ class FoundTracker(
     @Synchronized
     fun drainRemoved(): List<String> = removed.toList().also { removed.clear() }
 
-    /** The items added since the last call, oldest first. */
+    /** The items added since the last call, oldest first. Call it before [drainRemoved]: it finds what to withdraw. */
     @Synchronized
     fun drain(): List<FoundItem> {
+        sortOutPieces()
         if (pending.isEmpty()) return emptyList()
         val out = ArrayList(pending)
         pending.clear()
@@ -484,6 +580,9 @@ class FoundTracker(
         frameOwners.clear()
         removed.clear()
         sent.clear()
+        pieces.clear()
+        counted.clear()
+        own.retainAll(items.keys)
         pending.clear()
         pending.addAll(items.values)
         return pending.isNotEmpty()

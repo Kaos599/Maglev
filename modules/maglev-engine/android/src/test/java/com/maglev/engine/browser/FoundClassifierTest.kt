@@ -537,6 +537,104 @@ class FoundClassifierTest {
         assertEquals(listOf("main.m3u8", "v4.mp4", "v5.mp4"), t.snapshot().map { x -> x.name })
     }
 
+    private fun request(url: String, asked: Long, kind: String = "video", source: String = "network") = FoundClassifier.item(
+        url, Classified(kind, FoundClassifier.extensionOf(url), null, false), source, "https://e.com/", "P", asked = asked,
+    )!!
+
+    private fun listed(hits: List<FoundItem>, flushEach: Boolean): Set<String> {
+        val t = FoundTracker()
+        val rows = linkedSetOf<String>()
+        val flush = {
+            val added = t.drain()
+            rows.removeAll(t.drainRemoved().toSet())
+            rows.addAll(added.map { x -> x.id })
+        }
+        for (hit in hits) { t.add(hit); if (flushEach) flush() }
+        flush()
+        return hits.filter { x -> x.id in rows }.map { x -> x.name }.toSet()
+    }
+
+    private fun <A> orders(all: List<A>): List<List<A>> =
+        if (all.size < 2) listOf(all) else all.flatMap { x -> orders(all - x).map { rest -> listOf(x) + rest } }
+
+    @Test fun piecesFoldIntoTheirStreamInAnyOrderOfArrival() {
+        val v = "https://cdn.test/v"
+        val hits = listOf(
+            playlist("list", 1, "stream-sniff"), request("$v/hi-init.mp4", 2), request("$v/hi0.mp4", 3),
+            request("$v/hi1.mp4", 4), request("$v/a/seg-3-a1.aac", 5, "audio"),
+        )
+        for (order in orders(hits)) for (each in listOf(true, false)) {
+            assertEquals(order.map { x -> x.name }.toString(), setOf("list"), listed(order, each))
+        }
+    }
+
+    @Test fun aRealFileBesideAStreamIsStillOffered() {
+        val v = "https://cdn.test/v"
+        val stream = playlist("master.m3u8", 5)
+        val cases = listOf(
+            "a plain name" to request("$v/making-of.mp4", 9),
+            "one number" to request("$v/harbour-2024.mp4", 9),
+            "asked for before the stream" to request("$v/seg1.mp4", 2),
+            "another folder" to request("https://cdn.test/w/seg1.mp4", 9),
+            "another server" to request("https://files.test/v/seg1.mp4", 9),
+            "a segment the page links to" to request("$v/seg1.mp4", 9, source = "page"),
+            "another page" to request("$v/seg1.mp4", 9).copy(pageUrl = "https://e.com/2"),
+        )
+        for ((what, file) in cases) for (order in orders(listOf(stream, file))) {
+            assertEquals(what, setOf(stream.name, file.name), listed(order, true))
+        }
+        val qualities = listOf(request("$v/720.mp4", 9), request("$v/1080.mp4", 10))
+        assertEquals("two qualities don't count on", setOf("master.m3u8", "720.mp4", "1080.mp4"), listed(listOf(stream) + qualities, true))
+        val root = playlist("x", 1).copy(id = "root", url = "https://cdn.test/live.m3u8", name = "live.m3u8")
+        assertEquals("a playlist at the top claims only the top", setOf("live.m3u8", "seg1.mp4"), listed(listOf(root, request("$v/seg1.mp4", 9)), true))
+    }
+
+    @Test fun aStandaloneTransportStreamOrFragmentIsOfferedWhenNoPlaylistClaimsIt() {
+        val ts = "https://files.test/tv/match-7.ts"
+        assertNotNull(net(ts))
+        assertEquals(setOf("match-7.ts"), listed(listOf(request(ts, 3)), true))
+        assertEquals("asked for before a playlist elsewhere", setOf("match-7.ts", "master.m3u8"), listed(listOf(request(ts, 3), playlist("master.m3u8", 5)), true))
+        assertNotNull("a plain name is no segment", net("https://files.test/tv/match.ts", hls = true))
+        assertEquals(setOf("clip.m4s"), listed(listOf(request("https://files.test/tv/clip.m4s", 3)), true))
+        assertEquals(setOf("master.m3u8", "clip.m4s"), listed(listOf(playlist("master.m3u8", 1), request("https://cdn.test/v/clip.m4s", 3)), true))
+        val pieces = listOf(request("https://s1.test/x/12.ts", 6), request("https://s1.test/x/13.ts", 7))
+        assertEquals("segments from another server", setOf("master.m3u8"), listed(pieces + playlist("master.m3u8", 5), true))
+    }
+
+    @Test fun aPieceReturnsWhenItsStreamGoesOrItProvesToBeAFile() {
+        val t = FoundTracker()
+        val piece = request("https://cdn.test/v/seg1.mp4", 9)
+        t.add(playlist("film.m3u8", null, "page"), "frame", 1)
+        t.add(piece)
+        assertEquals(listOf("film.m3u8"), t.drain().map { x -> x.name })
+        assertTrue(t.reconcile("frame", emptySet()))
+        assertEquals(listOf("seg1.mp4"), t.drain().map { x -> x.name })
+        t.drainRemoved()
+        t.add(playlist("film.m3u8", 4))
+        t.drain()
+        assertEquals(listOf(piece.id), t.drainRemoved())
+        assertTrue("a media element plays it by itself", t.loadedAlone(piece.url))
+        assertEquals(listOf("seg1.mp4"), t.drain().map { x -> x.name })
+        assertFalse(t.loadedAlone(piece.url))
+        assertFalse("an address the page made up", t.loadedAlone("https://cdn.test/v/none.mp4"))
+    }
+
+    @Test fun aLongFilmNeverPushesItsOwnPlaylistOut() {
+        val t = FoundTracker(cap = 10)
+        val sent = linkedSetOf<String>()
+        t.add(playlist("master.m3u8", 1))
+        t.add(request("https://cdn.test/w/film.mp4", 2))
+        for (i in 1..200) {
+            t.add(request("https://cdn.test/v/hi$i.mp4", 2L + i))
+            if (i % 3 == 0) { sent.addAll(t.drain().map { x -> x.name }); sent.removeAll(t.drainRemoved().toSet()) }
+        }
+        t.drain()
+        assertEquals(setOf("master.m3u8", "film.mp4"), sent)
+        t.clear()
+        t.add(request("https://cdn.test/v/hi201.mp4", 300))
+        assertEquals("the next page starts clean", listOf("hi201.mp4"), t.drain().map { x -> x.name })
+    }
+
     @Test fun rescanKeepsOnlyResidentNetworkPlaylistsEvenIfTheFrameReportedFirst() {
         val tracker = FoundTracker(cap = 2)
         val url = "https://cdn.example/master.mpd"

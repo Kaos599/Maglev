@@ -2230,6 +2230,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
      * request Maglev saw decides: a blocked request, a poster (no Range header) or an address the page made up has none.
      */
     private fun onMediaLoaded(url: String, media: String) {
+        if (tracker.loadedAlone(url)) scheduleFlush()
         val seen = recentHeaders.getRanged(url) ?: return
         val c = FoundClassifier.classifyLoaded(url, media, hlsSeen) ?: return
         val ua = seen.userAgent ?: currentUserAgent.takeIf { it.isNotEmpty() }
@@ -2237,7 +2238,8 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         tracker.setPageUserAgents(null, currentUserAgent)
         // The page lists a load once, so Scan again needs its own copy.
         synchronized(sniffed) { if (sniffed.size < MAX_SNIFFED) sniffed.add(item) }
-        if (tracker.add(item)) scheduleFlush()
+        val added = tracker.add(item)
+        if (tracker.loadedAlone(url) || added) scheduleFlush()
     }
 
     private fun onScanReport(json: String) {
