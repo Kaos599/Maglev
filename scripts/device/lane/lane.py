@@ -5771,9 +5771,15 @@ def copy_it(run, site):
     p = run.phone
     has_word(run, site, row_of(site, ADA), 'hand', 'Copy gives the saved password')
     open_entry(p, row_of(site, ADA))
+    if p.api >= 33:
+        # A name is no secret and has no mark: this shows that the check below can fail, and that it looks at a new copy.
+        p.tap('Copy username')
+        run.check(p.wait(lambda: sensitive_mark(p) is False, 20, 'copied name without a mark in the clipboard', every=0.5), 'a copied name is in the clipboard without the mark for secrets')
     p.tap('Copy password')
     unlock(run)
     picture(run, 'y-copied', 'right after Copy: Android 13 and newer must not show the password in its preview', settle=0)
+    if p.api >= 33:
+        run.check(p.wait(lambda: sensitive_mark(p), 20, 'mark for secrets on the copied password', every=0.5), 'a copied password carries the mark that keeps it out of previews and the clipboard history')
 
 
 def edit_it(run, site):
@@ -6085,10 +6091,35 @@ def packed(p, folder):
         raise Failed('%s could not be read: %s, %d bytes' % (folder, e, len(data)))
 
 
+def sensitive_mark(p):
+    """Whether what is in the clipboard carries Android's mark for something no preview, history or log may show. None when
+    Android gives no answer. Asks for the description of the clip, which has no word of the text in it, as the shell, which
+    may read the clipboard in the background (ClipboardService.clipboardAccessAllowed). Call 5 of IClipboard, from Android
+    13 on, takes the package and the user; from 14 on also a tag, here none, and the device."""
+    plain, tagged = 'i32 0', 'i32 -1 i32 0 i32 0'
+    for rest in ((plain, tagged) if p.api < 34 else (tagged, plain)):
+        said = p.sh('service call clipboard 5 s16 com.android.shell ' + rest)
+        # Rows of numbers as they lie in memory, each row followed by its letters in quotes.
+        numbers = [int(n, 16) for row in said.splitlines() for n in re.findall(r'\b[0-9a-f]{8}\b', row.partition("'")[0])]
+        if numbers[:2] == [0, 1]:  # no error, and there is a description
+            data = struct.pack('<%dI' % len(numbers), *numbers)
+            name = 'android.content.extra.IS_SENSITIVE'
+            # The name, its end, then "a truth value" and "true".
+            return any(re.search(re.escape(name.encode(kind)) + rb'\0{1,8}\x09\0\0\0\x01\0\0\0', data) for kind in ('utf-16-le', 'utf-8'))
+    return None
+
+
+KEYBOARD_TAG, KEYBOARD_API = 'AutoPasteSuggestionHelper', 34
+
+
 def from_the_keyboard(p, log, words):
-    """The lines the phone's own keyboard wrote about a word that was copied before, and the log without them. Gboard on
-    Android 14 logs what it finds in the clipboard, and a copy that no keyboard can read could not be pasted. Whose line it
-    is comes from the number of the process, which Android tells at each start."""
+    """The lines the phone's own keyboard wrote about the clipboard with a word that was copied before, and the log without
+    them. Gboard on Android 14 logs the items of the clipboard when it can't suggest them, and a copy that
+    no keyboard can read could not be pasted. Seen there under one tag only, so any other line with a password
+    counts, the keyboard's too: it may have learned the word from a box. Whose line it is comes from the number of the
+    process, which Android tells at each start."""
+    if p.api != KEYBOARD_API:
+        return [], log
     keyboard = p.sh('settings get secure default_input_method').partition('/')[0].strip().encode()
     raws = {key: set(disguises(word).values()) for key, word in words.items()}
     owners, theirs, rest, at = {}, [], [], 0
@@ -6100,7 +6131,7 @@ def from_the_keyboard(p, log, words):
             owners.clear()  # after a restart of Android the old numbers belong to others
         held = [key for key, forms in raws.items() if any(raw in line for raw in forms)]
         if held:
-            writer = re.match(rb'\S+ \S+\s+(\d+)\s', line)
+            writer = re.match(rb'\S+ \S+\s+(\d+)\s+\d+ [A-Z] %s\s*: .*\bClip items are \[ClipItem\{' % KEYBOARD_TAG.encode(), line)
             known = bool(keyboard and writer) and owners.get(writer[1]) == keyboard and all(p.copied.get(key, len(log)) <= at for key in held)
         else:
             known = False
@@ -6125,7 +6156,7 @@ def traces(run, when, keys):
     bad = find_words(log, asked)
     known, rest = from_the_keyboard(p, log, asked) if bad else ([], log)
     if known:
-        run.note("%s: the phone's own keyboard wrote a copied password into Android's log, %d times. It reads the clipboard by itself, and Maglev can't keep it from that" % (when, len(known)))
+        run.note("%s: the phone's own keyboard wrote a copied password into Android's log, %d times, under the tag %s. It reads the clipboard by itself, and Maglev can't keep it from that" % (when, len(known), KEYBOARD_TAG))
         bad = find_words(rest, asked)
     lines = [line[:60].decode('utf-8', 'replace') for line in rest.splitlines() if find_words(line, asked)] if bad else []
     run.check(not bad, when + ': no password in the whole log', '%s %s' % (bad, lines[:5]))
