@@ -21,7 +21,6 @@ import android.view.accessibility.AccessibilityManager
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
-import android.widget.ScrollView
 import android.widget.TextView
 import androidx.core.graphics.ColorUtils
 import androidx.core.view.ViewCompat
@@ -70,6 +69,11 @@ enum class Icon(val path: String) {
     QUEUE("M10 5h12v2H10zm0 4h8v2h-8zm0 4h12v2H10zm0 4h8v2h-8zm-4-6H4V9h2v2ZM4 9H2V7h2v2Zm4 0H6V7h2v2ZM6 7H4V5h2v2Zm-2 6h2v2H4zm0 4h2v2H4zm-2 0v-2h2v2zm4 0v-2h2v2z"),
     CLOCK("M6 2h12v2H6zM2 6h2v12H2zm18 0h2v12h-2zm-2-2h2v2h-2zM4 4h2v2H4zm2 18h12v-2H6zm12-2h2v-2h-2zM4 20h2v-2H4zm7-14h2v7h-2zm2 7h2v2h-2zm2 2h2v2h-2z"),
     LOCK("M5 8h14v2H5zm0 12h14v2H5zM3 10h2v10H3zm16 0h2v10h-2zM7 4h2v4H7zm2-2h6v2H9zm6 2h2v4h-2z"),
+    /** Pixelarticons "check", "close", "grid-3x2" and "file-image": the picture picker's tick, close and view buttons. */
+    CHECK("M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"),
+    CLOSE("M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"),
+    GRID("M4 2h16v2H4zm0 18h16v2H4zM2 4h2v16H2zm18 0h2v16h-2zM4 11h16v2H4zM8 4h2v16H8zm6 0h2v16h-2z"),
+    IMAGE("M4 2h16v2H4zm0 18h16v2H4zM2 4h2v16H2zm18 0h2v16h-2zm-4 8h2v2h-2zm-2 2h2v2h-2zm4 0h2v2h-2zm-8 0h2v2h-2zm2 2h2v2h-2zm2 2h2v2h-2zM20 16h2v2h-2zM8 16h2v2H8zm-2 2h2v2H6zM8 6h2v2H8zM6 8h2v2H6zm2 2h2v2H8zm2-2h2v2h-2z"),
     WARNING("M2 10h2v2H2zm0 4h2v-2H2zm20-4h-2v2h2zm0 4h-2v-2h2zM4 8h2v2H4zm0 8h2v-2H4zm16-8h-2v2h2zm0 8h-2v-2h2zM6 6h2v2H6zm0 12h2v-2H6zM18 6h-2v2h2zm0 12h-2v-2h2zM8 4h2v2H8zm0 16h2v-2H8zm8-16h-2v2h2zm0 16h-2v-2h2zM10 2h2v2h-2zm0 20h2v-2h-2zm4-20h-2v2h2zm0 20h-2v-2h2zm-3-5h2v-2h-2zm0-4h2V7h-2z"),
 }
 
@@ -198,6 +202,7 @@ class QuickShareCard(
     private lateinit var headerTag: TextView
     private val card = LinearLayout(context)
     private val body = LinearLayout(context)
+    private val scroll = CardScroll(context)
     /** Holds the last row, under the part that scrolls. */
     private val footer = FrameLayout(context)
     /** What each button place shows and when it took over from another one (0 for the first). The main button is place 0, the rest count upwards. */
@@ -216,22 +221,26 @@ class QuickShareCard(
             setStroke(dp(1), palette.border)
             cornerRadii = floatArrayOf(dp(16).toFloat(), dp(16).toFloat(), dp(16).toFloat(), dp(16).toFloat(), 0f, 0f, 0f, 0f)
         }
-        val side = dp(16)
-        card.setPadding(side, dp(8), side, side)
+        // The margin belongs to the three parts, not to the card, so a row of pictures can run to the card's edge.
+        val side = dp(CARD_SIDE)
+        card.setPadding(0, dp(8), 0, side)
         root.addView(card, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM))
         // Edge to edge (Android 15+): keep the buttons clear of the navigation bar.
         ViewCompat.setOnApplyWindowInsetsListener(root) { _, insets ->
             val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
-            card.setPadding(side + bars.left, dp(8), side + bars.right, side + bars.bottom)
+            card.setPadding(bars.left, dp(8), bars.right, side + bars.bottom)
             root.setPadding(0, bars.top, 0, 0) // a card as tall as the screen ends under the status bar
             insets
         }
         body.orientation = LinearLayout.VERTICAL
-        card.addView(header())
+        body.setPadding(side, 0, side, 0)
+        body.clipToPadding = false
+        fun within() = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { setMargins(side, 0, side, 0) }
+        card.addView(header(), within())
         // Only as tall as its content; on a small screen or with large text it gives way and scrolls, so the last row stays.
-        val scroll = ScrollView(context).apply { addView(body) }
+        scroll.addView(body)
         card.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        card.addView(footer, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        card.addView(footer, within())
         card.alpha = 0f
         card.translationY = dp(48).toFloat()
         root.post { card.animate().alpha(1f).translationY(0f).setDuration(160).start() }
@@ -279,6 +288,7 @@ class QuickShareCard(
     /** Draws [s]. Call on the main thread. */
     fun render(s: CardState) {
         plainHeader()
+        forgetPicker()
         body.removeAllViews()
         val top = LinearLayout(context)
         top.orientation = LinearLayout.HORIZONTAL
@@ -337,6 +347,27 @@ class QuickShareCard(
 
     // region video card
 
+    /** The picture picker on the card, kept over a redraw of the same post so its place, pictures and scroll stay. */
+    private var picker: PostPicker? = null
+
+    private fun forgetPicker() {
+        picker = null
+        scroll.pictures = null
+    }
+
+    private fun addPicker(choices: PostChoices): PostPicker {
+        val view = picker?.takeIf { it.shows(choices) } ?: PostPicker(context, palette, choices, reduceMotion())
+        picker = view
+        scroll.pictures = view.pictures
+        // Out over the body's margin on both sides, to the card's edges.
+        body.addView(view, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            topMargin = dp(12)
+            marginStart = -dp(CARD_SIDE)
+            marginEnd = -dp(CARD_SIDE)
+        })
+        return view
+    }
+
     private var picture: AspectFrame? = null
     private var pictureBitmap: Bitmap? = null
     private var bar: View? = null
@@ -350,6 +381,7 @@ class QuickShareCard(
         headerLabel.setPadding(0, 0, 0, 0)
         headerTag.visibility = View.VISIBLE
         body.removeAllViews()
+        if (v.post == null) forgetPicker()
         val n = v.notice
         if (n != null && v.title == null) {
             // An error replaces the card: the reason, then its way out.
@@ -363,10 +395,12 @@ class QuickShareCard(
             }
             if (v.segment.isNotEmpty()) gap(segmentView(v.segment))
             v.post?.let { choices ->
-                gap(PostPicker(context, palette, choices) { enabled ->
+                val pictures = addPicker(choices)
+                pictures.onPicked = { enabled ->
                     download?.isEnabled = enabled
                     download?.alpha = if (enabled) 1f else 0.5f
-                })
+                }
+                pictures.setReady(choices.enabled)
             }
             if (v.bar) gap(barView(), dp(3))
             n?.let { gap(noticeView(it)) }
