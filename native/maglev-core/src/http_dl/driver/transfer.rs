@@ -898,6 +898,8 @@ impl Downloads {
             side.stage(&path).map_err(failed)
         };
         let zero = stage(&next)?;
+        // The way back saves a position too, so its bytes are put on storage first. A card that can't do that takes no new file.
+        file.sync_data().map_err(failed)?;
         let rollback = stage(&row)?;
         #[cfg(test)]
         self.restart_gap();
