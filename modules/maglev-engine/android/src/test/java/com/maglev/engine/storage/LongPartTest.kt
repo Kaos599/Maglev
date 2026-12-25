@@ -2,6 +2,7 @@ package com.maglev.engine.storage
 
 import androidx.media3.common.DataReader
 import androidx.media3.common.Format
+import androidx.media3.common.util.ParsableByteArray
 import androidx.media3.extractor.DefaultExtractorInput
 import androidx.media3.extractor.DiscardingTrackOutput
 import androidx.media3.extractor.Extractor
@@ -180,6 +181,8 @@ internal object OpenLongParts {
     }
 
     @JvmStatic fun main(args: Array<String>) {
+        // Off on a phone. Left unset, Media3 asks for the phone's build name, and there is none in this process.
+        ParsableByteArray.setShouldEnforceLimitOnLegacyMethods(false)
         repeat(48) { restOfTheApp.add(ByteArray(MB.toInt())) }
         for (path in args) {
             val f = File(path)
