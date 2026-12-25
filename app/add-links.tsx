@@ -9,7 +9,7 @@ import { useEngineActions, useEngineFact, useEngineState, type EngineTelemetryVa
 import { ThemeColors, spacing, touch, type } from '../constants/theme';
 import { haptic } from '../constants/haptics';
 import { PLAYLIST_COPY, empty, linkBatchCopy as C, mobileDataCountLine, notices } from '../constants/copy';
-import { ArrivalSlide, useArrival } from '../components/ui/ArrivalSlide';
+import { ArrivalSlide, useArrivalClock } from '../components/ui/ArrivalSlide';
 import { Banner, Button, ButtonPair, Chip, EmptyBlock, MorphButton, PressableScale, Screen, SelectionRow, Sheet, useMorphSettle, useNarrowText } from '../components/ui';
 import { SaveToCard, SaveBlockedBanner } from '../components/add/SaveToCard';
 import { useSaveTo } from '../components/add/useSaveTo';
@@ -227,7 +227,7 @@ export default function AddLinksScreen() {
   };
 
   // The rows slide in as the list arrives, like the files of a torrent.
-  const arriving = useArrival(rows.length > 0);
+  const arriving = useArrivalClock(rows.length > 0);
   const cantAdd = rows.filter((r) => !r.canTick).length;
   const inTransfers = rows.filter((r) => r.have).length;
   const shown = rows.filter((r) => (filter === 'all' ? true : filter === 'ticked' ? tickedNow.has(r.link.key) : !tickedNow.has(r.link.key)));
@@ -287,7 +287,7 @@ export default function AddLinksScreen() {
       const title = `${nameOf(item.link)}${item.link.times > 1 ? `  ${item.link.times}×` : ''}`;
       const label = `${nameOf(item.link)}, ${item.line}`;
       return (
-        <ArrivalSlide index={arriving ? index : undefined}>
+        <ArrivalSlide index={arriving() ? index : undefined}>
           <SelectionRow
             checked={on}
             disabled={!item.canTick}

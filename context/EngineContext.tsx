@@ -431,7 +431,10 @@ export function useEngineFactWhile<T extends string | number | boolean>(active: 
   return useSyncExternalStore(telemetryStore.subscribe, get, get);
 }
 
-/** The rows at this moment, for a check that runs on a tap or after a wait: rows kept from a render can be old by then. */
+/**
+ * The newest rows the screens have, for a check that runs on a tap or after a wait: rows kept from a render can be old by
+ * then. While Maglev is in the background they stop changing, so what another app adds shows only after coming back.
+ */
 export function newestEngineRows(): EngineTelemetryValue {
   return telemetryStore.get();
 }

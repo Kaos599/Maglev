@@ -136,7 +136,7 @@ function createApp({ stubs = {}, engine = {}, params = {}, sheets = [] } = {}) {
   const ui = new Proxy({}, { get: (_t, k) => (typeof k !== 'string' || k === 'then' ? undefined : k === '__esModule' ? true : k === 'useMorphSettle' ? () => async () => {} : k === 'useNarrowText' ? () => false : k === 'useBottomBarPadding' ? () => 0 : /^use[A-Z]/.test(k) ? () => undefined : /^[A-Z][A-Z_]+$/.test(k) ? [] : primitive(k)) });
   const local = {
     'components/ui/index': ui,
-    'components/ui/ArrivalSlide': { ArrivalSlide: (p) => p.children, useArrival: () => false },
+    'components/ui/ArrivalSlide': { ArrivalSlide: (p) => p.children, useArrival: () => false, useArrivalClock: () => () => false },
     'components/PixelIcon': { PixelIcon: () => null },
     'components/assistant/useKeyboardInset': { useKeyboardInset: () => ({ ref: { current: null }, inset: 0 }) },
     ...stubs,
