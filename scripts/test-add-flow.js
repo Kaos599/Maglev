@@ -197,7 +197,7 @@ async function recognised() {
   const addLink = read('app/add-download.tsx');
   const toPhotos = addLink.slice(addLink.indexOf('if (info && info.photos.length > 0) {'), addLink.indexOf('if (info && info.options.length > 0) {'));
   check('Back from a photo post finds the link field, not a read that ended', /setPhase\('input'\);[\s\S]*router\.push\(/.test(toPhotos));
-  check('Back during the button settle is not followed by a jump to Transfers', /await settleMorph\(\);\s*if \(leftRef\.current\) return;/.test(read('app/add-download.tsx')) && /await settleMorph\(\);\s*if \(leftRef\.current\) return;/.test(read('app/download-options.tsx')));
+  check('Back during the button settle is not followed by a jump to Transfers', /await settleMorph\(\);\s*(?:\/\/[^\n]*\n\s*)?if \(leftRef\.current(?: \|\| mine !== token\.current)?\) return;/.test(read('app/add-download.tsx')) && /await settleMorph\(\);\s*if \(leftRef\.current\) return;/.test(read('app/download-options.tsx')));
 }
 
 // Run the screen's resolve and add handlers with controlled native answers.

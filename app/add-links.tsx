@@ -288,7 +288,7 @@ export default function AddLinksScreen() {
     saveRef.current.remember();
     // The button has become the bar: let it finish before the screen goes.
     await settleMorph();
-    if (leftRef.current) return;
+    if (leftRef.current || mine !== taken.current) return;
     // No toast: the batch's row in Transfers says it is adding, with Stop adding and the one Undo.
     leave(() => router.dismissTo('/'));
   }, [adding, pickedRows, chosen, prefs.audioFormat, prefs.audioQuality, prefs.mp3Bitrate, paused, router, settleMorph, leave, inFront, showNotice]);

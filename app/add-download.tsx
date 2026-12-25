@@ -796,7 +796,8 @@ export default function AddDownloadScreen() {
         save.remember();
         if (queued) showNotice(queuedNotice());
         else await settleMorph();
-        if (leftRef.current) return;
+        // Another link on this screen has a failure or a close of its own to keep.
+        if (leftRef.current || mine !== token.current) return;
         leave(() => router.dismissTo('/'));
         return;
       }

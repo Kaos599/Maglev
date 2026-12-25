@@ -378,6 +378,38 @@ if (require.main === module) (async () => {
       check('  and the first one failing does not free its button', s.busy());
       await s.app.unmount();
     }
+    {
+      const s = await open(first, engine);
+      await s.start();
+      await s.share(same);
+      await s.land();
+      await s.start();
+      await s.phone('background');
+      s.adds.reverse();
+      await s.added({ ok: false, code: 'DISK_FULL' });
+      await s.added();
+      await s.app.run(() => new Promise((done) => realTimeout(done, 300)));
+      await s.share(other);
+      await s.land();
+      await s.settle();
+      check('the first add ending well later does not swallow that the second one failed', s.told.filter((m) => /^Couldn't/.test(m)).length === 1, s.told);
+      await s.app.unmount();
+    }
+    {
+      const s = await open(first, engine);
+      await s.start();
+      await s.phone('background');
+      await s.added({ ok: false, code: 'DISK_FULL' });
+      s.shareNothing();
+      await s.phone('active');
+      await s.settle();
+      await s.settle();
+      await s.share(same);
+      await s.land();
+      await s.settle();
+      check('a failure read after a link that changed nothing is not said again', s.told.length === 0, s.told);
+      await s.app.unmount();
+    }
     const s = await open(first, engine);
     await s.start();
     await s.share(first.name === 'add-links' ? `maglev://add-links?file=${own}` : own);
