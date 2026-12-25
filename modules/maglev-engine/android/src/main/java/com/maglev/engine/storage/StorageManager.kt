@@ -871,7 +871,8 @@ object StorageManager {
         return false
     }
 
-    private fun copiedUriKey(id: String) = "copied_uri:$id"
+    private const val COPIED_URI_PREFIX = "copied_uri:"
+    private fun copiedUriKey(id: String) = COPIED_URI_PREFIX + id
     private fun copiedPrefixKey(id: String) = "copied_prefix:$id"
 
     /** The document Maglev created in the user's tree for a link download, so Delete file removes exactly it. */
@@ -1157,6 +1158,49 @@ object StorageManager {
             val folder = try { SafStorageManager.treeToPosixPath(android.net.Uri.parse(it)) } catch (_: Exception) { null }
             folder?.trimEnd('/') ?: it
         }
+
+    /**
+     * The full paths of what every other download than [id] has saved in picked folders, by the engine's id. Found there or
+     * made there counts the same: that download has no other copy. [root] is a tree's path and [document] a document's, null
+     * where files have none (a cloud folder), which the engine never writes to or deletes from.
+     */
+    internal fun savedElsewhere(
+        saved: Map<String, *>, id: String, linkPrefix: String, root: (String) -> String?, document: (String) -> String?,
+    ): Map<String, List<String>> {
+        val finished = (saved[KEY_COPIED] as? Set<*>).orEmpty().filterIsInstance<String>()
+        val out = LinkedHashMap<String, MutableList<String>>()
+        fun add(owner: String, path: String?) {
+            val other = owner.removePrefix(linkPrefix)
+            if (other != id && path != null) out.getOrPut(other) { ArrayList() }.add(path)
+        }
+        for ((key, raw) in saved) {
+            if (raw !is String) continue
+            if (key.startsWith(MOVED_PREFIX)) add(key.removePrefix(MOVED_PREFIX), raw)
+            if (key.startsWith(COPIED_URI_PREFIX)) add(key.removePrefix(COPIED_URI_PREFIX), document(raw))
+            if (!key.startsWith(KEY_COPIED_FILES)) continue
+            val owner = key.removePrefix(KEY_COPIED_FILES)
+            val files = try { org.json.JSONObject(raw) } catch (_: Exception) { continue }
+            // A record from before trees were saved can be of any folder its torrent was copied to.
+            val trees = (saved[KEY_COPIED_FILES_TREE + owner] as? String)?.let { listOf(it) }
+                ?: finished.filter { it.startsWith("$owner|") }.map { it.substringAfterLast('|') }
+            for (tree in trees) {
+                val folder = root(tree)?.trimEnd('/') ?: continue
+                for (rel in files.keys()) add(owner, "$folder/${files.optString(rel)}")
+            }
+        }
+        return out
+    }
+
+    /** [savedElsewhere] as the engine takes it. */
+    fun savedElsewhere(context: Context, id: String, linkPrefix: String): String {
+        val primary = Environment.getExternalStorageDirectory().absolutePath
+        val all = savedElsewhere(
+            prefs(context).all, id, linkPrefix,
+            root = { try { SafStorageManager.treeToPosixPath(android.net.Uri.parse(it)) } catch (_: Exception) { null } },
+            document = { SafStorageManager.documentToPosixPath(android.net.Uri.parse(it), primary) },
+        )
+        return org.json.JSONObject(all.mapValues { org.json.JSONArray(it.value) }).toString()
+    }
 
     /** Drops the saved names of files the user removed from a torrent, so it no longer counts as using them. */
     fun forgetCopiedFiles(context: Context, id: String, rels: Collection<String>) {

@@ -58,6 +58,7 @@ impl MaglevEngine {
                 if passes % FILE_SCAN_EVERY_PASSES == 0 && !me.scanning.load(Ordering::SeqCst) {
                     let e = me.clone();
                     drop(off_workers(&handle, move || async move {
+                        e.settle_move_ons();
                         e.scan_file_health().await;
                     }));
                 }
@@ -184,7 +185,7 @@ impl MaglevEngine {
                     || m.health.as_deref() == Some(HEALTH_STORAGE_FULL)
             })
             .unwrap_or(false);
-        if held {
+        if held || self.unsettled.lock().contains(id) {
             self.ensure_paused(h).await;
         }
     }
@@ -429,7 +430,8 @@ impl MaglevEngine {
                 // is not running and start it (it would then sit "downloading" nothing), and librqbit's own
                 // "finished" would make it a seed. So it is kept paused and out of the plan, and the plan sees
                 // it again once a file is ticked.
-                if nothing_selected(h) {
+                // Nor does a torrent run whose saved copy is still to be read again (`unsettled`).
+                if nothing_selected(h) || self.unsettled.lock().contains(&id) {
                     parked.push(h.clone());
                     by_id.insert(id, h.clone());
                     continue;
@@ -481,8 +483,16 @@ impl MaglevEngine {
                 if m.health.is_none() && rq == RqState::Error && crate::http_dl::rules::card_is_out(h.output_folder()) {
                     hold_for_storage(m, Shut::Card);
                 }
+                let asks = super::move_on::waits_for_answer(h, &stats);
+                if asks && m.health.is_none() {
+                    m.health = Some(HEALTH_FILES_CHANGED.to_string());
+                    m.queued = false;
+                }
                 let errored = m.last_error.is_some()
-                    || (rq == RqState::Error && m.health.as_deref() != Some(HEALTH_STORAGE_FULL) && !waits_for_storage(m));
+                    || (rq == RqState::Error
+                        && m.health.as_deref() != Some(HEALTH_STORAGE_FULL)
+                        && !waits_for_storage(m)
+                        && !asks);
                 // Kept in step with the settings every pass, so librqbit refuses upload the moment it finishes.
                 h.set_maglev_no_seed(stops_when_done(m.stop_when_done, cfg.stop_when_done));
                 if matches!(rq, RqState::Live | RqState::Paused) {

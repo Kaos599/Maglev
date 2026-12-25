@@ -87,6 +87,8 @@ mod health;
 mod gate;
 mod takeover;
 mod move_on;
+mod shared_files;
+pub(crate) use shared_files::{parse_saved_elsewhere, SavedElsewhere};
 
 pub use takeover::{ProviderIo, TakeoverEnd};
 
@@ -327,6 +329,10 @@ struct MoveJob {
     own_folder: bool,
     rels: Vec<PathBuf>,
     moves: Vec<crate::relocate::FileMove>,
+    /// The files stay where they are and are copied.
+    copy: bool,
+    /// How the torrent used its old folder, for when the move fails.
+    read_only: bool,
     progress: Arc<MoveProgress>,
 }
 
@@ -579,6 +585,11 @@ pub struct MaglevEngine {
     saved_reads: Mutex<HashMap<String, move_on::SavedRead>>,
     /// True while a thread goes on with what a stop left of moving on.
     settling: AtomicBool,
+    /// Torrents that point at their saved copy while their first one is still there. They don't run until the saved copy
+    /// was read again, since a download would write over what the person changed in it.
+    unsettled: Mutex<HashSet<String>>,
+    /// When a saved copy that couldn't be read may be read again.
+    read_waits: Mutex<HashMap<String, Instant>>,
     /// Downloads from http(s) links, persisted in `maglev-downloads.json`.
     downloads: Arc<Downloads>,
     /// Torrents sent to a debrid service, persisted in `maglev-debrid.json`.
@@ -1175,7 +1186,7 @@ impl MaglevEngine {
             .filter_map(|(id, _)| Id20::from_str(id).ok())
             .collect();
         // Before any look at the files: a torrent that was moving on is put back where its files are whole.
-        move_on::recover(&session_dir);
+        let unsettled = move_on::recover(&session_dir);
         // A folder Android no longer lets Maglev write in, or a card that is out: the files can look gone, so these
         // torrents wait before the check for deleted files and are not counted by it. Kotlin lets them go once the
         // folder works again.
@@ -1404,6 +1415,8 @@ impl MaglevEngine {
             scanning: AtomicBool::new(false),
             saved_reads: Mutex::new(HashMap::new()),
             settling: AtomicBool::new(false),
+            unsettled: Mutex::new(unsettled),
+            read_waits: Mutex::new(HashMap::new()),
             downloads,
             debrid,
             debrid_signin: SignIn::new(debrid_client),
@@ -1632,8 +1645,15 @@ impl MaglevEngine {
         if auto { self.downloads.retry_auto(id) } else { self.downloads.retry(id) }
     }
 
-    pub fn remove_download(&self, id: &str, delete_files: bool) -> Result<(), EngineError> {
-        self.downloads.remove(id, delete_files)
+    /// Removes a link download. Its finished file stays when another download needs it. `saved`: see `SavedElsewhere`.
+    pub fn remove_download(&self, id: &str, delete_files: bool, saved: &SavedElsewhere) -> Result<(), EngineError> {
+        let finished_file = || {
+            let links = self.downloads.snapshots();
+            let d = links.iter().find(|d| d["id"] == id && d["state"] == "finished")?;
+            Some(Path::new(d["folder"].as_str()?).join(d["name"].as_str().filter(|n| !n.is_empty())?))
+        };
+        let shared = delete_files && finished_file().is_some_and(|f| !self.used_elsewhere(id, &[f], saved).is_empty());
+        self.downloads.remove(id, delete_files && !shared)
     }
 
     /// Cancel from a download's own notification: never touches a download that has already finished.

@@ -14,7 +14,7 @@ use jni::sys::{jboolean, jint, jlong, jstring};
 use jni::JNIEnv;
 use parking_lot::Mutex;
 
-use crate::engine::{notify_torrent_pause_all, MaglevEngine, TorrentTicketFinish};
+use crate::engine::{notify_torrent_pause_all, parse_saved_elsewhere, MaglevEngine, TorrentTicketFinish};
 use crate::error::{ok_empty, ok_envelope, panic_envelope, result_envelope, EngineError};
 use crate::mp3::{Mp3Encoder, Mp3Error, Mp3Spec};
 use crate::mp4_tags::{Mp4TagError, Mp4Tags};
@@ -529,12 +529,13 @@ pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeDelete(
     _class: JClass,
     id: JString,
     delete_files: jboolean,
+    saved_elsewhere: JString,
 ) -> jstring {
-    let out = match read_str(&mut env, &id) {
-        Some(id) => guarded(|| {
-            with_engine(|e| result_envelope(e.delete(&id, delete_files != 0)))
+    let out = match (read_str(&mut env, &id), read_str(&mut env, &saved_elsewhere)) {
+        (Some(id), Some(saved)) => guarded(|| {
+            with_engine(|e| result_envelope(parse_saved_elsewhere(&saved).and_then(|saved| e.delete_unshared(&id, delete_files != 0, &saved))))
         }),
-        None => bad_argument(),
+        _ => bad_argument(),
     };
     reply(&mut env, &out)
 }
@@ -577,10 +578,11 @@ pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeRemoveFiles(
     _class: JClass,
     id: JString,
     indices_json: JString,
+    saved_elsewhere: JString,
 ) -> jstring {
-    let out = match (read_str(&mut env, &id), read_str(&mut env, &indices_json)) {
-        (Some(id), Some(ix)) => guarded(|| {
-            with_engine(|e| result_envelope(e.remove_files(&id, &ix)))
+    let out = match (read_str(&mut env, &id), read_str(&mut env, &indices_json), read_str(&mut env, &saved_elsewhere)) {
+        (Some(id), Some(ix), Some(saved)) => guarded(|| {
+            with_engine(|e| result_envelope(parse_saved_elsewhere(&saved).and_then(|saved| e.remove_unshared_files(&id, &ix, &saved))))
         }),
         _ => bad_argument(),
     };
@@ -625,10 +627,11 @@ pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeMoveStorage(
     _class: JClass,
     id: JString,
     dest_dir: JString,
+    saved_elsewhere: JString,
 ) -> jstring {
-    let out = match (read_str(&mut env, &id), read_str(&mut env, &dest_dir)) {
-        (Some(id), Some(dest)) => guarded(|| {
-            with_engine(|e| result_envelope(e.move_storage(&id, &dest)))
+    let out = match (read_str(&mut env, &id), read_str(&mut env, &dest_dir), read_str(&mut env, &saved_elsewhere)) {
+        (Some(id), Some(dest), Some(saved)) => guarded(|| {
+            with_engine(|e| result_envelope(parse_saved_elsewhere(&saved).and_then(|saved| e.move_unshared(&id, &dest, &saved))))
         }),
         _ => bad_argument(),
     };
@@ -775,14 +778,32 @@ pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeScanFileHealth(
 }
 
 #[no_mangle]
+pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeFilesInUse(
+    mut env: JNIEnv,
+    _class: JClass,
+    id: JString,
+    paths_json: JString,
+    saved_elsewhere: JString,
+) -> jstring {
+    let out = match (read_str(&mut env, &id), read_str(&mut env, &paths_json), read_str(&mut env, &saved_elsewhere)) {
+        (Some(id), Some(paths), Some(saved)) => {
+            guarded(|| with_engine(|e| result_envelope(e.files_in_use(&id, &paths, &saved))))
+        }
+        _ => bad_argument(),
+    };
+    reply(&mut env, &out)
+}
+
+#[no_mangle]
 pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeCheckSaved(
     mut env: JNIEnv,
     _class: JClass,
     id: JString,
     folder: JString,
+    unproven: jboolean,
 ) -> jstring {
     let out = match (read_str(&mut env, &id), read_str(&mut env, &folder)) {
-        (Some(id), Some(folder)) => guarded(|| with_engine(|e| result_envelope(e.check_saved(&id, &folder)))),
+        (Some(id), Some(folder)) => guarded(|| with_engine(|e| result_envelope(e.check_saved(&id, &folder, unproven != 0)))),
         _ => bad_argument(),
     };
     reply(&mut env, &out)
@@ -794,9 +815,10 @@ pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeShareFromSaved(
     _class: JClass,
     id: JString,
     folder: JString,
+    unproven: jboolean,
 ) -> jstring {
     let out = match (read_str(&mut env, &id), read_str(&mut env, &folder)) {
-        (Some(id), Some(folder)) => guarded(|| with_engine(|e| result_envelope(e.share_from_saved(&id, &folder)))),
+        (Some(id), Some(folder)) => guarded(|| with_engine(|e| result_envelope(e.share_from_saved(&id, &folder, unproven != 0)))),
         _ => bad_argument(),
     };
     reply(&mut env, &out)
@@ -823,16 +845,22 @@ pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeResolveFiles(
     action: JString,
     indices_json: JString,
     dir: JString,
+    saved_elsewhere: JString,
 ) -> jstring {
     let args = (
         read_str(&mut env, &id),
         read_str(&mut env, &action),
         read_str(&mut env, &indices_json),
         read_str(&mut env, &dir),
+        read_str(&mut env, &saved_elsewhere),
     );
     let out = match args {
-        (Some(id), Some(action), Some(ix), Some(dir)) => guarded(|| {
-            with_engine(|e| result_envelope(e.resolve_files(&id, &action, &ix, &dir)))
+        (Some(id), Some(action), Some(ix), Some(dir), Some(saved)) => guarded(|| {
+            with_engine(|e| {
+                result_envelope(
+                    parse_saved_elsewhere(&saved).and_then(|saved| e.resolve_unshared_files(&id, &action, &ix, &dir, &saved)),
+                )
+            })
         }),
         _ => bad_argument(),
     };
@@ -1182,12 +1210,13 @@ pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeRemoveDownload(
     _class: JClass,
     id: JString,
     delete_files: jboolean,
+    saved_elsewhere: JString,
 ) -> jstring {
-    let out = match read_str(&mut env, &id) {
-        Some(id) => guarded(|| {
-            with_engine(|e| result_envelope(e.remove_download(&id, delete_files != 0)))
+    let out = match (read_str(&mut env, &id), read_str(&mut env, &saved_elsewhere)) {
+        (Some(id), Some(saved)) => guarded(|| {
+            with_engine(|e| result_envelope(parse_saved_elsewhere(&saved).and_then(|saved| e.remove_download(&id, delete_files != 0, &saved))))
         }),
-        None => bad_argument(),
+        _ => bad_argument(),
     };
     reply(&mut env, &out)
 }

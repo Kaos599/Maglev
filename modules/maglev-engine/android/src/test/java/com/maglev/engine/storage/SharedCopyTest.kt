@@ -50,6 +50,27 @@ class SharedCopyTest {
         assertEquals("second", users(finished, card, "a.mkv").getValue("a.mkv").single().id)
     }
 
+    // The first torrent moved on and shares from the folder itself. The second then finished, found the same file there and
+    // took it as saved, with no proof and no second file. Removing the first with its files asks for these paths.
+    @Test fun theEngineIsToldWhatEveryOtherDownloadSaved() {
+        val cloud = "content://cloud/tree/films"
+        val saved = record("first", card, """{"a.mkv":"Films/a.mkv"}""") +
+            record("second", card, """{"a.mkv":"Films/a.mkv"}""") +
+            record("cloudy", cloud, """{"a.mkv":"a.mkv"}""") +
+            record("old", null, """{"b.mkv":"b.mkv"}""") + ("copied_ids" to setOf("old|/staging|$inner")) +
+            record("broken", card, "{broken") +
+            mapOf("copied_uri:dl:link" to "content://provider/document/c", "moved_to:dl:moved" to "/storage/card/d.mp4", "other" to 1)
+        fun asked(id: String) = StorageManager.savedElsewhere(saved, id, "dl:", { roots[it] }) { "/storage/card/c.mp4" }
+        val expected = mapOf(
+            "second" to listOf("/storage/card/Films/a.mkv"),
+            "old" to listOf("/storage/card/Movies/b.mkv"),
+            "link" to listOf("/storage/card/c.mp4"),
+            "moved" to listOf("/storage/card/d.mp4"),
+        )
+        assertEquals(expected, asked("first"))
+        assertEquals(setOf("first", "second", "old", "moved"), asked("link").keys)
+    }
+
     @Test fun aBrokenRecordIsSkipped() {
         val saved = record("second", card, "{broken") + record("third", card, """{"a.mkv":"a.mkv"}""")
         assertEquals("third", users(saved, card, "a.mkv").getValue("a.mkv").single().id)

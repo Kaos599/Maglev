@@ -110,10 +110,10 @@ object NativeCore {
     @JvmStatic external fun nativeSetRetrying(idsJson: String): String
     /** [user]: the Recheck the user tapped (it answers missing files); false for Maglev's own check. */
     @JvmStatic external fun nativeRecheck(id: String, user: Boolean): String
-    @JvmStatic external fun nativeDelete(id: String, deleteFiles: Boolean): String
+    @JvmStatic external fun nativeDelete(id: String, deleteFiles: Boolean, savedElsewhere: String): String
     @JvmStatic external fun nativeSetIncludedFiles(id: String, indicesJson: String): String
     @JvmStatic external fun nativeSetFilePriorities(id: String, json: String): String
-    @JvmStatic external fun nativeRemoveFiles(id: String, indicesJson: String): String
+    @JvmStatic external fun nativeRemoveFiles(id: String, indicesJson: String, savedElsewhere: String): String
     @JvmStatic external fun nativeReannounce(id: String): String
     @JvmStatic external fun nativeAddTrackers(id: String, urlsJson: String): String
     @JvmStatic external fun nativeRemoveTracker(id: String, url: String): String
@@ -134,15 +134,16 @@ object NativeCore {
     @JvmStatic external fun nativeGetPieceBitfield(id: String, out: ByteBuffer): Int
     @JvmStatic external fun nativeSetTorrentLimits(id: String, json: String): String
     @JvmStatic external fun nativeSetTorrentStopWhenDone(id: String, json: String): String
-    @JvmStatic external fun nativeMoveStorage(id: String, destDir: String): String
+    @JvmStatic external fun nativeMoveStorage(id: String, destDir: String, savedElsewhere: String): String
     /** Reads the whole saved copy, which takes minutes for a big torrent. Never call it on the control thread. */
-    @JvmStatic external fun nativeCheckSaved(id: String, folder: String): String
-    @JvmStatic external fun nativeShareFromSaved(id: String, folder: String): String
+    @JvmStatic external fun nativeFilesInUse(id: String, pathsJson: String, savedElsewhere: String): String
+    @JvmStatic external fun nativeCheckSaved(id: String, folder: String, unproven: Boolean): String
+    @JvmStatic external fun nativeShareFromSaved(id: String, folder: String, unproven: Boolean): String
     @JvmStatic external fun nativeSetHealth(id: String, tag: String): String
     @JvmStatic external fun nativeReleaseToHealth(id: String): String
     @JvmStatic external fun nativeScanFileHealth(): String
     @JvmStatic external fun nativeFileHealth(id: String): String
-    @JvmStatic external fun nativeResolveFiles(id: String, action: String, indicesJson: String, dir: String): String
+    @JvmStatic external fun nativeResolveFiles(id: String, action: String, indicesJson: String, dir: String, savedElsewhere: String): String
     @JvmStatic external fun nativeStreamUrl(id: String, fileIndex: Int): String
     // URL downloads
     @JvmStatic external fun nativeProbeUrl(url: String, optionsJson: String, timeoutMs: Long): String
@@ -155,7 +156,7 @@ object NativeCore {
     @JvmStatic external fun nativeResumeDownloadAnyway(id: String): String
     @JvmStatic external fun nativeResolveExistingDownload(id: String, action: String): String
     @JvmStatic external fun nativeRetryDownload(id: String, auto: Boolean): String
-    @JvmStatic external fun nativeRemoveDownload(id: String, deleteFiles: Boolean): String
+    @JvmStatic external fun nativeRemoveDownload(id: String, deleteFiles: Boolean, savedElsewhere: String): String
     /** Removes an unfinished download with its partial file; refuses one that has finished. */
     @JvmStatic external fun nativeCancelDownload(id: String): String
     @JvmStatic external fun nativeRefreshDownloadUrl(id: String, url: String, optionsJson: String): String

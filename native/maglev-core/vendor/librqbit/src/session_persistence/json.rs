@@ -245,6 +245,7 @@ impl JsonSessionPersistenceStore {
             web_seeds: Some(torrent.web_seed_urls()),
             disable_web_seeds: torrent.web_seeds_disabled_for_torrent(),
             private_discovery: torrent.shared().options.private_discovery, // MAGLEV PATCH
+            read_only_files: torrent.shared().options.read_only_files, // MAGLEV PATCH (hunk 35)
             output_folder: torrent.shared().options.output_folder.clone(),
         };
 

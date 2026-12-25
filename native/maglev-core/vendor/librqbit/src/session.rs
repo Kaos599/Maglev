@@ -314,6 +314,10 @@ pub struct AddTorrentOptions {
     /// only its supplied tracker, and the restriction is saved with the torrent.
     #[serde(default)]
     pub private_discovery: bool,
+    /// MAGLEV PATCH (hunk 35): the files are shared as they are and never made, written, cut or deleted, also not when the
+    /// torrent is removed with its files. Saved with the torrent.
+    #[serde(default)]
+    pub read_only_files: bool,
     /// The output folder for the torrent. If not set, the session's default one will be used.
     pub output_folder: Option<String>,
     /// Sub-folder within session's default output folder. Will error if "output_folder" if also set.
@@ -1805,6 +1809,7 @@ impl Session {
                     allow_overwrite: opts.overwrite,
                     keep_missing_files: opts.keep_missing_files, // MAGLEV PATCH (hunk 27)
                     private_discovery: opts.private_discovery, // MAGLEV PATCH
+                    read_only_files: opts.read_only_files, // MAGLEV PATCH (hunk 35)
                     output_folder,
                     ratelimits: opts.ratelimits,
                     initial_peers: opts.initial_peers.clone().unwrap_or_default(),

@@ -3943,7 +3943,7 @@ fn startup_restore_same_hash_move_rejects_old_handle() {
     engine.run(OP_TIMEOUT, async {
         let _tick = engine.tick_lock.lock().await;
         engine.session.delete(TorrentIdOrHash::Hash(hash), false).await.unwrap();
-        engine.readd_at(&id, bytes, Some(vec![]), folder.clone(), None).await.unwrap();
+        engine.readd_at(&id, bytes, Some(vec![]), folder.clone(), None, false).await.unwrap();
     }).unwrap();
     let new = engine.find(hash).unwrap();
     assert_eq!(old.id(), new.id());
