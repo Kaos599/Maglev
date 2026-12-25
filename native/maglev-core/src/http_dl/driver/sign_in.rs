@@ -7,6 +7,7 @@
 //! Add a link has no download yet when the site asks. It names the address by link (`link_sign_in_asking`), adds the
 //! download after the tap, and goes on as above once that download waits.
 
+use super::actions::storage_error;
 use super::*;
 use crate::http_dl::sign_in::{asking, Asking};
 

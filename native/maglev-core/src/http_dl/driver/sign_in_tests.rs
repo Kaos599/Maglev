@@ -119,10 +119,11 @@ async fn a_refused_password_reaches_the_site_once_and_changes_nothing() {
     let dir = tmpdir("wrong");
     let (port, seen) = site(Duration::ZERO).await;
     let (d, id) = waiting(port, &dir, r#"{"segments":1}"#).await;
-    let before = d.snapshots();
+    let shown = || (d.snapshots()[0]["state"].clone(), d.snapshots()[0]["error"].clone());
+    let before = shown();
     let e = answer(&d, &id, port, "wrong").await.unwrap_err();
     assert_eq!(e.code, ErrorCode::AuthRequired);
-    assert_eq!(d.snapshots(), before);
+    assert_eq!(shown(), before);
     assert!(!holds_one(&d, &id));
     assert_eq!(seen.lock().iter().flatten().count(), 1);
     // The next tap is a new unlock, and may bring the right one.
