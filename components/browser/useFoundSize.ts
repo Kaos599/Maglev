@@ -49,8 +49,13 @@ export function restLeft(item: FoundItem): number {
   return missing(item) ? rests.left(item.url) : 0;
 }
 
+// Goes up with each Scan again, so rows that stay on screen ask again too.
+let askRound = 0;
+export const useAskRound = (): number => useSyncExternalStore(prober.subscribe, () => askRound, () => askRound);
+
 /** "Scan again": asks again for the files whose size nobody would tell, also at servers that only refused. */
 export const forgetUnknownSizes = (): void => {
+  askRound++;
   rests.forget();
   prober.forgetUnknown();
 };
@@ -100,9 +105,12 @@ export function useFoundSize(item: FoundItem, userAgent: string, probeStream: Pr
   const [found, setFound] = useState<FoundSize | null>(() => (ask ? prober.peek<FoundSize>(key) ?? null : null));
   const latest = useRef(item);
   latest.current = item;
+  const round = useAskRound();
 
   useEffect(() => {
     if (!ask) return;
+    // A size that is known stays; "Size unknown" turns back into waiting for an answer.
+    setFound(prober.peek<FoundSize>(key) ?? null);
     let live = true;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const look = async () => {
@@ -117,7 +125,7 @@ export function useFoundSize(item: FoundItem, userAgent: string, probeStream: Pr
       live = false;
       clearTimeout(timer);
     };
-  }, [key, ask, userAgent, probeStream]);
+  }, [key, ask, round, userAgent, probeStream]);
 
   if (item.size != null && item.size > 0) return { size: item.size, estimate: false, height: null, pending: false };
   if (!ask) return { ...UNKNOWN, pending: item.provisional === true };

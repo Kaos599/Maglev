@@ -140,13 +140,15 @@ export const notices = {
     linkCopied: 'Link copied.',
     linkCopyFailed: "Couldn't copy the link.",
     addedToTransfers: 'Added to Transfers.',
+    /** The app was closed while a big batch was still being added. */
+    batchUnfinished: (n: number) => `${n} ${n === 1 ? 'file was' : 'files were'} not added before Maglev closed.`,
     /** The summary after a batch. `duplicate` is files already in Transfers. `queued`: the batch was added with Add to queue. */
     batchDone: (added: string | number, duplicate: string | number, failed: string | number, queued = false) => {
       const a = Number(added);
       const d = Number(duplicate);
       const f = Number(failed);
       if (a === 0 && d === 0) return `Couldn't add ${f} ${f === 1 ? 'file' : 'files'}.`;
-      return [a > 0 ? (queued ? `Added ${a} to queue.` : `Added ${a}.`) : '', d > 0 ? `${d} already in Transfers.` : '', f > 0 ? `${f} failed.` : ''].filter(Boolean).join(' ');
+      return [a > 0 ? (queued ? `${a} ${a === 1 ? 'file' : 'files'} added to the queue.` : `Added ${a}.`) : '', d > 0 ? `${d} already in Transfers.` : '', f > 0 ? `${f} failed.` : ''].filter(Boolean).join(' ');
     },
     adsAllowed: (site: string | number) => `Blocking off on ${toName(site)}.`,
     adsBlocked: (site: string | number) => `Blocking on for ${toName(site)}.`,
@@ -673,6 +675,8 @@ export const foundTray = {
   /** Read out after "Move to the other side", with the side the button now sits on. */
   buttonMoved: (side: 'left' | 'right') => `Files button moved to the ${side}`,
   count: (n: string | number) => `${n} found on this page`,
+  /** The page has reached the most files one list holds. Older files made room. */
+  countFull: (n: string | number, most: number) => `${n} found · the list is full at ${most}`,
   hideSmall: 'Hide small files',
   countWithSmall: (n: string | number, small: string | number) => `${n} found on this page · ${small} small shown`,
   countOf: (k: number, n: number) => `${k} of ${n} files`,
@@ -691,8 +695,8 @@ export const foundTray = {
   types: { all: 'All', video: 'Video', audio: 'Audio', image: 'Image', subtitle: 'Subtitle', document: 'Document', archive: 'Archive', app: 'App', other: 'Other' },
   typePlural: { video: 'videos', audio: 'audio files', image: 'images', subtitle: 'subtitles', document: 'documents', archive: 'archives', app: 'apps', other: 'other files' },
   typeSpoken: (label: string, n: number) => `${label}, ${n} ${n === 1 ? 'file' : 'files'}`,
-  sorts: { largest: 'Largest', newest: 'Newest', name: 'Name' },
-  sortLines: { largest: 'Largest first', newest: 'Newest found', name: 'By name' },
+  sorts: { largest: 'Largest', newest: 'Newest', name: 'Name', found: 'Order found' },
+  sortLines: { largest: 'Largest first', newest: 'Newest found', name: 'By name', found: 'In the order found' },
   searchButton: 'Search files',
   closeSearch: 'Close search',
   searchLabel: 'Filter files by name',
@@ -727,7 +731,13 @@ export const foundTray = {
   newFiles: (n: number) => `${n} new ${n === 1 ? 'file' : 'files'}`,
   sortAgain: 'Sort again',
   looking: 'Looking for files',
-  missing: 'Missing a file?',
+  /** On a row found since the list was opened, or by the last Scan again. */
+  newTag: 'New',
+  /** After Scan again, in the line under the chips. */
+  foundNew: (n: number) => `${n} new ${n === 1 ? 'file' : 'files'} found.`,
+  nothingNew: 'Nothing new found.',
+  show: 'Show',
+  shownCleared: 'Filters cleared to show the new file.',
   holdHint: 'Long-press to select several files',
   streamAlone: 'Download this one on its own',
   streamAloneSpoken: "can't be selected, download it on its own",
@@ -747,14 +757,32 @@ export const foundTray = {
   cancelSelect: 'Cancel',
   downloadN: (n: string | number) => `Download (${n})`,
   copyLink: 'Copy link',
-  copyLinks: (n: number) => `Copy ${n} links`,
-  linksCopied: (n: number) => `${n} links copied`,
+  copyLinks: 'Copy links',
+  copyLinksSpoken: (n: number) => `Copy ${n} links`,
+  copied: 'Copied',
+  linksCopied: (n: number) => (n === 1 ? 'Link copied' : `${n} links copied`),
+  copyFailed: "Couldn't copy",
+  removeTicked: 'Remove',
+  removeTickedSpoken: (n: number) => `Remove ${n} ${n === 1 ? 'file' : 'files'} from the list`,
+  /** Select all left files out. A tap on it opens the reasons. */
+  leftOut: (n: number) => `${n} left out. Why?`,
+  leftOutOpen: (n: number) => `${n} left out. Hide`,
+  leftWhy: {
+    stream: (n: number) => (n === 1 ? '1 stream. Download it on its own.' : `${n} streams. Download each one on its own.`),
+    app: (n: number) => (n === 1 ? '1 app. Tick it yourself if you trust the site.' : `${n} apps. Tick them yourself if you trust the site.`),
+    transfers: (n: number) => `${n} already in Transfers.`,
+    unknown: (n: number) => `${n} of unknown size, and a size limit is on.`,
+    outside: (n: number) => `${n} outside your size.`,
+    small: (n: number) => `${n} small ${n === 1 ? 'file' : 'files'}.`,
+  },
+  /** Button on "38 files were not added before Maglev closed." */
+  addMissing: (n: number) => (n === 1 ? 'Add it' : 'Add them'),
+  addingToQueue: (n: number) => `Adding ${n} ${n === 1 ? 'file' : 'files'} to the queue.`,
   tapToSelect: 'Tap the files you want',
   /** The same with large text or a low window, where it has one line. */
   tapShort: 'Tap files',
   selectedLabel: (n: string | number) => `${n} selected`,
   selectedHidden: (n: number) => `${n} not shown`,
-  selectedCap: 'the most at once',
   /** The size of the ticked files when some of them have no known size. */
   overSize: (size: string) => `over ${size}`,
   batchTitle: (n: string | number) => `Download ${n} files`,
@@ -767,9 +795,10 @@ export const foundTray = {
   startReady: 'Start is ready.',
   unchecked: (n: string | number) => (Number(n) === 1 ? "Couldn't check 1 file. It may be an app." : `Couldn't check ${n} files. They may be apps.`),
   scanAgain: 'Scan again',
-  scanAgainLabel: 'Forget this list and scan the page again',
+  scanAgainLabel: 'Scan the page again for more files',
   undo: 'Undo',
   removed: (name: string | number) => `Removed ${name}.`,
+  removedMany: (n: number) => `Removed ${n} ${n === 1 ? 'file' : 'files'}.`,
   cleared: (n: string | number) => `Cleared ${n} files.`,
 } as const;
 

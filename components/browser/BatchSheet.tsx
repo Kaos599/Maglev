@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { AccessibilityInfo, StyleSheet, Text, View } from 'react-native';
+import { AccessibilityInfo, FlatList, StyleSheet, Text, View } from 'react-native';
 import { sanitizeFileName, type FoundItem } from 'maglev-engine';
 import { useTheme } from '../../context/ThemeContext';
 import { useEngineActions, useEngineState } from '../../context/EngineContext';
@@ -18,7 +18,7 @@ import { NoSpaceBanner } from '../add/NoSpaceBanner';
 import { PixelIcon } from '../PixelIcon';
 import { Banner, Button, ButtonPair, PressableScale, TextField } from '../ui';
 import { FloatingSheet, NoteRow, afterSheetCloses } from './FloatingSheet';
-import { CHECK_LIMIT_MS, askServer, batchGate, batchTotals, namesToSend, pinnedReason, savedBatchName, typeUnknown, type ServerFile } from './foundBatch';
+import { CHECK_LIMIT_MS, askServer, batchGate, batchTotals, filesToAsk, namesToSend, pinnedReason, savedBatchName, type ServerFile } from './foundBatch';
 import { downloadHeaders } from './FoundDownload';
 import { isInstaller, warnsInstaller } from './foundFilter';
 import { knownSizeOf } from './useFoundSize';
@@ -73,18 +73,29 @@ export function BatchSheet({
     const limit = setTimeout(() => setWaitedMs(CHECK_LIMIT_MS), CHECK_LIMIT_MS);
     // The queue names each file from what the server says, so the rows ask the same question, a few at a time.
     let live = true;
+    let came: Record<string, ServerFile | null> = {};
+    let draw: ReturnType<typeof setTimeout> | undefined;
     open.current = true;
     void askServer(
-      // The files Start waits for are asked about first.
-      [...items].sort((a, b) => Number(typeUnknown(b, b.name)) - Number(typeUnknown(a, a.name))),
+      filesToAsk(items),
       (item) => downloadHeaders({ url: item.url, pageUrl: item.pageUrl || page?.url || '', referer: item.referer, noReferer: item.noReferer, userAgent: item.userAgent || page?.userAgent || '' }),
       probeUrl,
       () => live && open.current,
-      (id, file) => setServer((prev) => ({ ...prev, [id]: file })),
+      (id, file) => {
+        // Answers that come close together are drawn once.
+        came[id] = file;
+        draw ??= setTimeout(() => {
+          draw = undefined;
+          const batch = came;
+          came = {};
+          setServer((prev) => ({ ...prev, ...batch }));
+        }, 100);
+      },
     );
     return () => {
       live = false;
       clearTimeout(limit);
+      clearTimeout(draw);
     };
     // The page is read once, when the sheet opens: it must not ask again each time the page reports something new.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -137,6 +148,59 @@ export function BatchSheet({
     : pinned === 'mobile' ? mobileNote
     : null;
 
+  const renderRow = ({ item, index }: { item: FoundItem; index: number }) => {
+    const rawCustom = customNames[item.id];
+    const shownName = shown(item);
+    const size = knownSizeOf(item);
+    const editing = editingId === item.id;
+    return (
+      <View style={[styles.row, index > 0 && styles.rowBorder]}>
+        {editing ? (
+          <>
+            <View style={styles.editField}>
+              <TextField
+                onSurface
+                value={rawCustom ?? shown(item, {})}
+                onChangeText={(text) => setCustomNames((prev) => ({ ...prev, [item.id]: text }))}
+                mono
+                size="md"
+                autoFocus
+                returnKeyType="done"
+                onSubmitEditing={() => setEditingId(null)}
+                accessibilityLabel={foundTray.nameField(item.name)}
+              />
+            </View>
+            <PressableScale
+              style={styles.iconBtn}
+              feedback="sink"
+              accessibilityRole="button"
+              accessibilityLabel={foundTray.doneRenaming}
+              onPress={() => setEditingId(null)}
+            >
+              <PixelIcon name="check" size={20} color={colors.accentText} />
+            </PressableScale>
+          </>
+        ) : (
+          <>
+            <View style={styles.rowText}>
+              <Text style={styles.fileName} numberOfLines={2}>{shownName}</Text>
+              {size != null ? <Text style={styles.fileSize}>{formatBytes(size)}</Text> : null}
+            </View>
+            <PressableScale
+              style={styles.iconBtn}
+              feedback="sink"
+              accessibilityRole="button"
+              accessibilityLabel={foundTray.renameFile(shownName)}
+              onPress={() => setEditingId(item.id)}
+            >
+              <PixelIcon name="pencil" size={20} color={colors.textMuted} />
+            </PressableScale>
+          </>
+        )}
+      </View>
+    );
+  };
+
   const actions = (
     <View style={styles.actions}>
       {pinnedText ? <NoteRow warn={pinned === 'folder' || pinned === 'space' || pinned === 'installer'} text={pinnedText} /> : null}
@@ -150,73 +214,33 @@ export function BatchSheet({
   );
 
   return (
-    <FloatingSheet visible={items != null} onClose={onClose} title={foundTray.batchTitle(list.length)} footer={actions}>
-      <View style={styles.body}>
-        <Text style={styles.meta}>{totals.knownCount > 0 ? foundTray.batchKnown(formatBytes(totals.knownBytes)) : 'Size unknown'}</Text>
-        {installers && pinned !== 'installer' ? <Banner tone="warning" title={banners.browser.installer.title} body={banners.browser.installer.body} /> : null}
-        {list.length > 0 ? (
-          <View style={styles.list}>
-            {list.map((item, idx) => {
-              const rawCustom = customNames[item.id];
-              const shownName = shown(item);
-              const size = knownSizeOf(item);
-              const editing = editingId === item.id;
-              return (
-                <View key={item.id} style={[styles.row, idx > 0 && styles.rowBorder]}>
-                  {editing ? (
-                    <>
-                      <View style={styles.editField}>
-                        <TextField
-                          onSurface
-                          value={rawCustom ?? shown(item, {})}
-                          onChangeText={(text) => setCustomNames((prev) => ({ ...prev, [item.id]: text }))}
-                          mono
-                          size="md"
-                          autoFocus
-                          returnKeyType="done"
-                          onSubmitEditing={() => setEditingId(null)}
-                          accessibilityLabel={foundTray.nameField(item.name)}
-                        />
-                      </View>
-                      <PressableScale
-                        style={styles.iconBtn}
-                        feedback="sink"
-                        accessibilityRole="button"
-                        accessibilityLabel={foundTray.doneRenaming}
-                        onPress={() => setEditingId(null)}
-                      >
-                        <PixelIcon name="check" size={20} color={colors.accentText} />
-                      </PressableScale>
-                    </>
-                  ) : (
-                    <>
-                      <View style={styles.rowText}>
-                        <Text style={styles.fileName} numberOfLines={2}>{shownName}</Text>
-                        {size != null ? <Text style={styles.fileSize}>{formatBytes(size)}</Text> : null}
-                      </View>
-                      <PressableScale
-                        style={styles.iconBtn}
-                        feedback="sink"
-                        accessibilityRole="button"
-                        accessibilityLabel={foundTray.renameFile(shownName)}
-                        onPress={() => setEditingId(item.id)}
-                      >
-                        <PixelIcon name="pencil" size={20} color={colors.textMuted} />
-                      </PressableScale>
-                    </>
-                  )}
-                </View>
-              );
-            })}
+    <FloatingSheet visible={items != null} onClose={onClose} title={foundTray.batchTitle(list.length)} footer={actions} scroll={false}>
+      {/* Only the rows near the screen are drawn: a batch can have hundreds. */}
+      <FlatList
+        data={list}
+        renderItem={renderRow}
+        keyExtractor={(i) => i.id}
+        style={styles.list}
+        initialNumToRender={8}
+        windowSize={5}
+        keyboardShouldPersistTaps="handled"
+        ListHeaderComponent={
+          <View style={styles.head}>
+            <Text style={styles.meta}>{totals.knownCount > 0 ? foundTray.batchKnown(formatBytes(totals.knownBytes)) : 'Size unknown'}</Text>
+            {installers && pinned !== 'installer' ? <Banner tone="warning" title={banners.browser.installer.title} body={banners.browser.installer.body} /> : null}
           </View>
-        ) : null}
-        <SaveToCard save={save} />
-        {totals.unknownCount > 0 && totals.knownCount > 0 ? <NoteRow text={foundTray.unknownSizes(totals.unknownCount)} /> : null}
-        {mobileNote && pinned !== 'mobile' ? <NoteRow text={mobileNote} /> : null}
-        {gate.held && pinned !== 'checking' ? <NoteRow text={foundTray.checking} /> : null}
-        {gate.unchecked > 0 && pinned !== 'unchecked' ? <NoteRow text={foundTray.unchecked(gate.unchecked)} /> : null}
-        <NoSpaceBanner admission={space} leave={(go) => { onClose(); afterSheetCloses(go); }} />
-      </View>
+        }
+        ListFooterComponent={
+          <View style={styles.body}>
+            <SaveToCard save={save} />
+            {totals.unknownCount > 0 && totals.knownCount > 0 ? <NoteRow text={foundTray.unknownSizes(totals.unknownCount)} /> : null}
+            {mobileNote && pinned !== 'mobile' ? <NoteRow text={mobileNote} /> : null}
+            {gate.held && pinned !== 'checking' ? <NoteRow text={foundTray.checking} /> : null}
+            {gate.unchecked > 0 && pinned !== 'unchecked' ? <NoteRow text={foundTray.unchecked(gate.unchecked)} /> : null}
+            <NoSpaceBanner admission={space} leave={(go) => { onClose(); afterSheetCloses(go); }} />
+          </View>
+        }
+      />
     </FloatingSheet>
   );
 }
@@ -225,7 +249,8 @@ const makeStyles = (c: ThemeColors) =>
   StyleSheet.create({
     body: { gap: spacing.sm },
     meta: { ...type.mono, fontSize: type.size.sm, color: c.textMuted },
-    list: { marginTop: spacing.xs },
+    head: { gap: spacing.sm, paddingBottom: spacing.xs },
+    list: { flexGrow: 0, flexShrink: 1 },
     row: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, paddingVertical: spacing.xs, minHeight: touch.min },
     rowBorder: { borderTopWidth: 1, borderTopColor: c.border },
     rowText: { flex: 1, minWidth: 0, gap: 2 },

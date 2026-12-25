@@ -77,6 +77,11 @@ export interface SheetProps {
    * - `full`: full viewport height with header drag dismissal isolated from body gestures.
    */
   variant?: 'docked' | 'floating' | 'full';
+  /**
+   * The subtitle gets a line of its own under the title and its buttons, the full width of the sheet. For a header with
+   * so many buttons that a subtitle beside them would be squeezed.
+   */
+  wideSubtitle?: boolean;
   /** Pinned below the body. In a scrolling full sheet the actions scroll into reach if the header and footer overflow. */
   footer?: React.ReactNode;
 }
@@ -136,6 +141,7 @@ function SheetContent({
   stableHeight,
   fixedHeight = false,
   steadyHeader,
+  wideSubtitle = false,
   tight = false,
   hideTitle,
   headerActions,
@@ -415,14 +421,14 @@ function SheetContent({
         ) : (
           <>
             <View style={styles.grabber} />
-            <View style={[headerActions ? styles.titleRow : undefined, tight && styles.titleRowTight]}>
+            <View style={[headerActions ? styles.titleRow : undefined, (tight || wideSubtitle) && styles.titleRowTight]}>
               <View
-                style={[headerActions ? styles.titleText : undefined, tight && styles.titleTextTight, steadyHeader ? { minHeight: Math.ceil((tight ? STEADY_TITLE_DP : STEADY_TEXT_DP) * fontScale) + spacing.xs } : undefined]}
+                style={[headerActions ? styles.titleText : undefined, (tight || wideSubtitle) && styles.titleTextTight, steadyHeader ? { minHeight: Math.ceil((tight || wideSubtitle ? STEADY_TITLE_DP : STEADY_TEXT_DP) * fontScale) + spacing.xs } : undefined]}
               >
                 <Text ref={titleRef} style={styles.title} accessibilityRole="header" {...(steadyHeader ? fitLines(1) : null)}>
                   {title}
                 </Text>
-                {subtitle ? (
+                {subtitle && !wideSubtitle ? (
                   subtitleBreakAnywhere ? (
                     // "simple" fills each line before wrapping; the default balances lines, which leaves them half empty.
                     <Text style={styles.subtitle} numberOfLines={3} ellipsizeMode="middle" textBreakStrategy="simple" accessibilityLabel={subtitle}>
@@ -435,6 +441,12 @@ function SheetContent({
               </View>
               {headerActions}
             </View>
+            {wideSubtitle && !tight ? (
+              // Its room is kept while it is empty, and it has two lines only with large text, so nothing under it moves.
+              <View style={{ minHeight: Math.ceil(17 * (fontScale > 1.15 ? 2 : 1) * fontScale) + spacing.xs }}>
+                {subtitle ? <Text style={styles.subtitle} {...fitLines(fontScale > 1.15 ? 2 : 1)}>{subtitle}</Text> : null}
+              </View>
+            ) : null}
           </>
         )}
       </View>

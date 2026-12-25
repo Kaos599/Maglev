@@ -31,16 +31,55 @@ async function main() {
   console.log('Select all');
   const mixed = [item('a'), apk, hls, item('b'), dash];
   check('Select all skips streams and installers', b.selectAllIds(mixed).join() === 'a,b');
-  check('Select all stops at the cap', b.selectAllIds(many(40)).length === 25 && b.BATCH_CAP === 25);
+  check('Select all takes every file, 500 too', b.selectAllIds(many(500)).length === 500);
   check('Select all keeps list order', b.selectAllIds(many(30)).slice(0, 3).join() === 'f0,f1,f2');
 
   console.log('toggle');
   const t1 = b.toggleSelected(new Set(), 'a');
   check('ticks an id', t1.has('a'));
   check('unticks it again', !b.toggleSelected(t1, 'a').has('a'));
-  const full = new Set(many(25).map((i) => i.id));
-  check('refuses the 26th', b.toggleSelected(full, 'extra') === full || b.toggleSelected(full, 'extra').size === 25);
-  check('still allows unticking at the cap', !b.toggleSelected(full, 'f0').has('f0'));
+  check('ticks a 26th', b.toggleSelected(new Set(many(25).map((i) => i.id)), 'extra').size === 26);
+  {
+    let now = 0, most = 0;
+    const seen = [];
+    const run = await b.runBatch(many(500), async (i) => {
+      most = Math.max(most, ++now);
+      await null;
+      now--;
+      seen.push(i.id);
+      if (i.id === 'f250') throw new Error('stopped');
+      return i.id === 'f100' ? { ok: false, code: 'DUPLICATE' } : i.id === 'f300' ? { ok: false, code: 'NETWORK' } : { ok: true };
+    });
+    check('500 files: every one is tried once, three at a time', new Set(seen).size === 500 && seen.length === 500 && most === 3, most);
+    check('500 files: every one is in the result, and two failures stop nothing', run.added === 497 && run.duplicate === 1 && run.failed.map((i) => i.id).join() === 'f250,f300');
+    const odd = Array.from({ length: 40 }, (_, i) => item('u' + i, { kind: 'other', ext: null, mime: null, name: 'get', url: 'https://a.test/get?i=' + i }));
+    const ask = b.filesToAsk([...many(100), ...odd]);
+    check('a big batch asks about the files of unknown type first, then a few for their names', ask.length === 65 && ask.slice(0, 40).every((i) => i.name === 'get'));
+    const name = (i) => i.name;
+    check('Add to queue goes straight in for plain files, and opens the sheet for an app or an unknown type', !b.needsBatchSheet(many(30), name) && b.needsBatchSheet([...many(3), apk], name) && b.needsBatchSheet([odd[0]], name));
+  }
+  {
+    const { createBatchJournal } = await import('../utils/browser/batchJournal.ts');
+    const kept = new Map();
+    const store = { getItemSync: (k) => kept.get(k) ?? null, setItemSync: (k, v) => void kept.set(k, v), removeItemSync: (k) => void kept.delete(k) };
+    const plan = { queued: true, names: {}, to: { sort: false }, page: {}, nameFilesAfterPage: false };
+    const files = many(60);
+    const one = createBatchJournal(store).begin(files, plan, false);
+    files.slice(0, 25).forEach((f) => one.added(f));
+    // The app is closed here.
+    const later = createBatchJournal(store);
+    const [saved] = later.earlier();
+    check('a closed app leaves behind every file that was not added', files.slice(25).every((f) => saved.items.some((i) => i.id === f.id)) && saved.left === saved.items.length && saved.left < 60, saved.left);
+    const mine = later.begin(many(5), plan, false);
+    check('a batch of this run is not called unfinished', later.earlier().length === 1);
+    later.forgetEarlier();
+    mine.end();
+    check('a finished batch leaves nothing', kept.size === 0);
+    createBatchJournal(store).begin(files, plan, true);
+    check('a private tab leaves only a number', createBatchJournal(store).earlier()[0].left === 60 && ![...kept.values()].join().includes('http'));
+    kept.set('browser.batch.v1', '{broken');
+    check('a broken note is read as nothing', createBatchJournal(store).earlier().length === 0);
+  }
   check('allSelected is true only for every batchable row', b.allSelected(new Set(['a', 'b']), mixed) && !b.allSelected(new Set(['a']), mixed));
 
   console.log('totals');
@@ -71,8 +110,7 @@ async function main() {
   check('DUPLICATE is counted apart from failures', r2.duplicate === 1);
   check('added counts only the ones that went in', r2.added === 2);
   check('failed items come back for Retry, in order', r2.failed.map((i) => i.id).join() === 'f1,f2');
-  const r3 = await b.runBatch(many(30), startOk);
-  check('a batch over the cap only runs the first 25', r3.added === 25);
+  check('a batch has no limit of its own', (await b.runBatch(many(30), startOk)).added === 30);
   let live = 0, peak = 0;
   await b.runBatch(many(10), async () => { live++; peak = Math.max(peak, live); await new Promise((r) => setTimeout(r, 5)); live--; return { ok: true }; });
   check('runs a few at a time, not all at once', peak > 1 && peak <= 3, `peak ${peak}`);
@@ -429,14 +467,18 @@ async function main() {
     // The browser's own batch add, run with one answer for every file, then whatever its Retry does.
     const { transpileModule, ScriptTarget } = require('typescript');
     const src = read('app/browser.tsx');
-    const body = src.slice(src.indexOf('  const runBatchFor = useCallback('), src.indexOf('  // Only a deliberate tray selection'));
+    const body = src.slice(src.indexOf('  const runBatchFor = useCallback('), src.indexOf('  // Straight from the ticked rows to the queue'));
+    const batchDeps = {
+      runAllowingDevice: b.runAllowingDevice, foundTray: copy.foundTray, endNote() {}, openTransfers() {}, setTrayOpen() {},
+      batchJournal: { begin: () => ({ added() {}, end() {} }) },
+    };
     const tryBatch = async (code) => {
       const seen = { starts: 0, remembered: 0, sheet: null, names: null, notice: null };
       const deps = {
         useCallback: (f) => f, page: null, downloadHeaders: null, probeUrl: null, startDownload: null, getBrowserPrefs: () => ({}), sanitizeFileName: clean,
-        runAllowingDevice: b.runAllowingDevice, queueNaming: () => ({}), startFound: async () => { seen.starts++; return code ? { ok: false, code } : { ok: true }; },
+        ...batchDeps, say: (n) => { seen.notice = n; }, startBatchFile: async () => { seen.starts++; return code ? { ok: false, code } : { ok: true }; },
         statsOption: () => ({}), browserTag: () => '', haptic() {}, notices: copy.notices, tabData: new Map(), activeId: 't', patch() {}, noteRefused: b.noteRefused,
-        allowDeviceText: () => '', ALLOW_DEVICE_LABEL: 'Allow', showNotice: (n) => { seen.notice = n; },
+        allowDeviceText: () => '', ALLOW_DEVICE_LABEL: 'Allow',
         screenUp: { current: true }, setRetryNames: (n) => { seen.names = n; }, setRetryAllowed: (a) => { seen.allowed = a; }, setBatchItems: (i) => { seen.sheet = i; },
       };
       const run = new Function(...Object.keys(deps), transpileModule(body, { compilerOptions: { target: ScriptTarget.ES2022 } }).outputText + '\nreturn runBatchFor;')(...Object.values(deps));
@@ -452,14 +494,14 @@ async function main() {
       const tab = { files: newFilesView() };
       const deps = {
         useCallback: (f) => f, page: null, downloadHeaders: null, probeUrl: null, startDownload: null, getBrowserPrefs: () => ({}), sanitizeFileName: clean,
-        runAllowingDevice: b.runAllowingDevice, queueNaming: () => ({}), statsOption: () => ({}), browserTag: () => '', haptic() {}, notices: copy.notices,
-        startFound: async () => {
+        ...batchDeps, say() {}, statsOption: () => ({}), browserTag: () => '', haptic() {}, notices: copy.notices,
+        startBatchFile: async () => {
           // What the screen does when a tab shows another page.
           if (leave) Object.assign(tab, { files: newFilesView(), refusedDevices: undefined });
           return { ok: false, code: 'LAN_ADDRESS' };
         },
         tabData: new Map([['t', tab]]), activeId: 't', patch: (_, change) => change(tab), updateFilesView: (_, files) => { tab.files = files; },
-        noteRefused: b.noteRefused, afterBatch, allowDeviceText: () => '', ALLOW_DEVICE_LABEL: 'Allow', showNotice() {},
+        noteRefused: b.noteRefused, afterBatch, allowDeviceText: () => '', ALLOW_DEVICE_LABEL: 'Allow',
       };
       await new Function(...Object.keys(deps), transpileModule(body, { compilerOptions: { target: ScriptTarget.ES2022 } }).outputText + '\nreturn runBatchFor;')(...Object.values(deps))([nas], false, {}, {});
       return tab.refusedDevices;
@@ -471,7 +513,7 @@ async function main() {
     const refused = await tryBatch('PERMISSION');
     check('a refused folder is not remembered', refused.remembered === 0, refused.remembered);
     check('its Retry opens the sheet again to choose, with the names kept', refused.starts === 2 && refused.sheet?.length === 2 && refused.names?.f0 === 'mine.pdf', refused);
-    check('and the devices already allowed', JSON.stringify(refused.allowed) === '["nas.test:8080"]' && /setRetryNames\(undefined\); setRetryAllowed\(NO_DEVICES\); setBatchItems\(items\)/.test(src) && /runBatchFor\(items, queued, names, to, retryAllowed, accepted\)/.test(src), refused.allowed);
+    check('and the devices already allowed', JSON.stringify(refused.allowed) === '["nas.test:8080"]' && /setRetryNames\(undefined\);\s*setRetryAllowed\(NO_DEVICES\);\s*setBatchItems\(items\)/.test(src) && /runBatchFor\(items, queued, names, to, retryAllowed, accepted\)/.test(src), refused.allowed);
     const offline = await tryBatch('NETWORK');
     check('another failure is not remembered and Retry runs again', offline.remembered === 0 && offline.starts === 4 && offline.sheet === null, offline);
   }
@@ -491,7 +533,7 @@ async function main() {
     check(`${code} still stops the download`, !got.res.ok && got.calls.length === 0);
   }
   check('the words are the engine\'s own', read('native/maglev-core/src/engine.rs').includes('"' + slow.debugMessage + '"') && read('components/browser/startFound.ts').includes("'" + slow.debugMessage + "'"));
-  check('the queue names files with the sheet\'s names', /queueNaming\(item, names, /.test(read('app/browser.tsx')) && /naming\.suggest,\s*naming\.ifSlow,/.test(read('app/browser.tsx')));
+  check('the queue names files with the sheet\'s names', /startBatchFile\(deps, plan, item, allowLan, sanitizeFileName\)/.test(read('app/browser.tsx')) && /queueNaming\(item, plan\.names, /.test(read('components/browser/startBatch.ts')) && /naming\.suggest,\s*naming\.ifSlow,/.test(read('components/browser/startBatch.ts')));
 
   console.log('a batch from devices on your network');
   const nas = [1, 2, 3].map((n) => item(`n${n}`, { url: `http://nas.test:8080/f${n}.pdf` }));
@@ -549,7 +591,7 @@ async function main() {
   check('one notice: the summary, the reason and the button', /\[done, allowDeviceText\(ask\.name\)\]/.test(scr8) && /message: question,/.test(scr8) && /actionLabel: ALLOW_DEVICE_LABEL/.test(scr8));
   check('the tap adds that device to the ones allowed for the batch', /runBatchFor\(result\.failed, queued, names, to, \[\.\.\.allowed, ask\.address\], accepted\)/.test(scr8));
   // The Files list clears what was allowed before it opens the sheet; only a Retry of the same batch hands it on.
-  check('a new batch starts with nothing allowed', /onDownloadSelected=\{\(items\) => \{ setTrayOpen\(false\); setRetryNames\(undefined\); setRetryAllowed\(NO_DEVICES\); setBatchItems\(items\); \}\}/.test(scr8) && (scr8.match(/setBatchItems\((?!null)/g) ?? []).length === 2 && /const NO_DEVICES: readonly string\[\] = \[\];/.test(scr8) && /allowed: readonly string\[\] = \[\]/.test(scr8));
+  check('a new batch starts with nothing allowed', /onDownloadSelected=\{openBatch\}/.test(scr8) && (scr8.match(/setBatchItems\((?!null)/g) ?? []).length === 2 && /const NO_DEVICES: readonly string\[\] = \[\];/.test(scr8) && /allowed: readonly string\[\] = \[\]/.test(scr8));
 
   console.log('the reason once the question is gone');
   check('each refused file comes back with its device', first.refused[nas[0].url] === 'nas.test:8080' && first.refused[other.url] === 'box.test' && !(web.url in first.refused) && !(down.url in first.refused), JSON.stringify(first.refused));
@@ -572,11 +614,11 @@ async function main() {
   check('the batch sheet checks space once for the summed size', /useDownloadAdmission\(/.test(sheet) && /batchTotals\(/.test(sheet));
   check('the batch sheet says when sizes are unknown', /foundTray\.unknownSizes|batch\.unknown/.test(sheet));
   check('the batch sheet warns about installers', /banners\.browser\.installer/.test(sheet) && /warnsInstaller\(/.test(sheet));
-  check('the installer warning in the sheet comes before the list, where Start can\'t hide it', sheet.indexOf("installers && pinned !== 'installer'") > 0 && sheet.indexOf("installers && pinned !== 'installer'") < sheet.indexOf('list.map((item, idx)'));
-  check('each item goes through probeUrl then addDownload', /startFound\(/.test(scr) && /probeUrl/.test(read('components/browser/startFound.ts')) && /startDownload/.test(read('components/browser/startFound.ts')));
+  check('the installer warning in the sheet comes before the list, where Start can\'t hide it', sheet.indexOf("installers && pinned !== 'installer'") > 0 && sheet.indexOf("installers && pinned !== 'installer'") < sheet.indexOf('ListFooterComponent'));
+  check('each item goes through probeUrl then addDownload', /startFound\(/.test(read('components/browser/startBatch.ts')) && /probeUrl/.test(read('components/browser/startFound.ts')) && /startDownload/.test(read('components/browser/startFound.ts')));
   check('the summary notice offers Retry for failures', /batchDone\(/.test(scr) && /actionLabel:\s*['"]Retry['"]/.test(scr));
   check('the batch sheet has a pencil rename button and inline TextField', /name="pencil"/.test(sheet) && /<TextField\b/.test(sheet) && /name="check"/.test(sheet));
-  check('the sheet is the only scroller: no list scrolls inside it', !/ScrollView|FlatList/.test(sheet));
+  check('the list is the only scroller, and draws only the rows near the screen', /<FlatList/.test(sheet) && !/ScrollView/.test(sheet) && /scroll=\{false\}/.test(sheet));
   check('the card hands its pinned part to the sheet', /footer=\{footer\}/.test(read('components/browser/FloatingSheet.tsx')));
   check('the batch sheet asks the server for names and sends what it shows', /askServer\(/.test(sheet) && /probeUrl,/.test(sheet) && /savedBatchName\(/.test(sheet) && /onStart\(list,\s*queued,\s*finalNames,\s*saveOptions\(save\.target\),\s*save\.remember\)/.test(sheet));
   check('browser forwards page and custom names into runBatchFor', /<BatchSheet\b[^>]*page=/.test(scr) && /onStart=\{\(items,\s*queued,\s*names,\s*to,\s*accepted\)\s*=>\s*void runBatchFor\(items,\s*queued,\s*names,\s*to,\s*retryAllowed,\s*accepted\)\}/.test(scr));
@@ -584,7 +626,7 @@ async function main() {
   check('a pick is for one batch only', /saveRef\.current\.select\(null\)/.test(sheet));
   check('a folder that can\'t be written holds Start and Add to queue', (sheet.match(/disabled=\{[^}]*save\.blocked/g) ?? []).length === 2);
   check('Start stays pinned under the card, reachable with large text', /<FloatingSheet[^\n]*footer=\{/.test(sheet));
-  check('each file of the batch goes where the card said', /\{ \.\.\.to, \.\.\.statsOption\(/.test(scr));
+  check('each file of the batch goes where the card said', /\{ \.\.\.plan\.to, /.test(read('components/browser/startBatch.ts')) && /queued, names, to,/.test(scr));
   check('Retry keeps the names of the sheet', /runBatchFor\(result\.failed,\s*queued,\s*names,\s*to,\s*allowed,\s*accepted\)/.test(scr));
 }
 

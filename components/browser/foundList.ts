@@ -7,7 +7,7 @@ import { foundTray } from '../../constants/copy.ts';
 import { hasSizeFilter, sizeLabel, type SizeFilter } from '../search/sizeRange.ts';
 import { stableOrder } from '../search/stableOrder.ts';
 import { formatBytes } from '../../constants/format.ts';
-import { BATCH_CAP, batchTotals, selectAllIds } from './foundBatch.ts';
+import { batchTotals, selectAllIds } from './foundBatch.ts';
 import { foundFormat, isInstaller } from './foundFilter.ts';
 
 export type FileType = 'video' | 'audio' | 'image' | 'subtitle' | 'document' | 'archive' | 'app' | 'other';
@@ -31,7 +31,8 @@ export function fileTypeOf(item: Pick<FoundItem, 'kind' | 'ext' | 'name' | 'mime
   return item.kind;
 }
 
-export type FileSort = 'largest' | 'newest' | 'name';
+/** "found" is the order the files were found in. The scan knows no places on the page: requests and links arrive mixed. */
+export type FileSort = 'largest' | 'newest' | 'name' | 'found';
 
 type SizeOf = (item: FoundItem) => number | null | undefined;
 
@@ -49,6 +50,7 @@ const PLACE = { unknownVideo: 0, known: 1, asking: 2, later: 3, unknown: 4 } as 
  * would push the measured ones off the screen while the answers come in. Ties: newest found first.
  */
 export function sortFiles(items: readonly FoundItem[], sort: FileSort, sizeOf: SizeOf, nameOf: (item: FoundItem) => string, lookup: LookupOf = () => 'done'): FoundItem[] {
+  if (sort === 'found') return [...items];
   const placeOf = (item: FoundItem, size: number): number => {
     if (size > 0) return PLACE.known;
     const state = lookup(item);
@@ -109,6 +111,19 @@ export function passes(item: FoundItem, f: FileFilters, ctx: FilterContext): boo
   return fitsSize(item, f, ctx.sizeOf);
 }
 
+/** `f` without the filters that hide `item`. The others stay as they are. */
+export function clearHiding(item: FoundItem, f: FileFilters, ctx: FilterContext): FileFilters {
+  const alone = (part: Partial<FileFilters>) => !passes(item, { ...NO_FILTERS, ...part }, ctx);
+  return {
+    ...f,
+    ...(alone({ types: f.types }) ? { types: NO_FILTERS.types } : {}),
+    ...(alone({ size: f.size, unknownSize: f.unknownSize }) ? { size: NO_FILTERS.size, unknownSize: true } : {}),
+    ...(alone({ formats: f.formats }) ? { formats: NO_FILTERS.formats } : {}),
+    ...(alone({ hideInTransfers: f.hideInTransfers }) ? { hideInTransfers: false } : {}),
+    ...(alone({ query: f.query }) ? { query: '' } : {}),
+  };
+}
+
 /** What one tab's Files list remembers. It ends with the page and is never saved. */
 export interface FilesView {
   filters: FileFilters;
@@ -117,7 +132,7 @@ export interface FilesView {
   searching: boolean;
   /** The ticked ids. Null: not selecting. */
   picked: ReadonlySet<string> | null;
-  /** Files a batch started here, so the next Select all takes the ones after them. */
+  /** Files a batch took from here, so the next Select all leaves them out. */
   started: ReadonlySet<string>;
   /** Files whose size was asked for in the background, for SORT_LOOKUP_CAP. Changed in place: no screen shows it. */
   asked: Set<string>;
@@ -125,7 +140,10 @@ export interface FilesView {
 
 export const newFilesView = (): FilesView => ({ filters: NO_FILTERS, showSmall: false, searching: false, picked: null, started: new Set(), asked: new Set() });
 
-/** A batch started: its files that did not fail need no second round, and none of them stays ticked. */
+/**
+ * A batch starts (`failed` null) or is over. None of its files stays ticked, and none is picked again by Select all,
+ * also while a long batch is still being added. The ones that failed can be picked again.
+ */
 export function afterBatch(view: FilesView, items: readonly FoundItem[], failed: readonly FoundItem[] | null): FilesView {
   const ids = new Set(items.map((i) => i.id));
   const left = view.picked && [...view.picked].filter((id) => !ids.has(id));
@@ -133,7 +151,7 @@ export function afterBatch(view: FilesView, items: readonly FoundItem[], failed:
   return {
     ...view,
     picked: left?.length ? new Set(left) : null,
-    started: failed ? new Set([...view.started, ...[...ids].filter((id) => !bad.has(id))]) : view.started,
+    started: new Set([...view.started, ...ids].filter((id) => !bad.has(id))),
   };
 }
 
@@ -181,7 +199,7 @@ export function selectedText(picked: readonly FoundItem[], hidden: number, sizeO
   const n = picked.length;
   if (n === 0) return foundTray.tapToSelect;
   const t = batchTotals(picked, sizeOf);
-  const count = [foundTray.selectedLabel(n), n >= BATCH_CAP ? foundTray.selectedCap : '', hidden > 0 ? foundTray.selectedHidden(hidden) : ''].filter(Boolean).join(', ');
+  const count = [foundTray.selectedLabel(n), hidden > 0 ? foundTray.selectedHidden(hidden) : ''].filter(Boolean).join(', ');
   if (t.knownCount === 0) return `${count} · ${foundTray.sizeUnknown}`;
   const size = formatBytes(t.knownBytes);
   return `${count} · ${t.unknownCount > 0 ? foundTray.overSize(size) : size}`;
@@ -193,14 +211,42 @@ export function orderText(sort: FileSort, f: FileFilters): string {
   return [foundTray.sortLines[sort], size, [...f.formats].join(', '), f.hideInTransfers ? foundTray.notInTransfers : ''].filter(Boolean).join(' · ');
 }
 
-/** What Select all leaves out, on top of streams and installers. */
-export function notForSelectAll(inTransfers: (item: FoundItem) => boolean, sizeOf: SizeOf, sizeLimited: boolean): (item: FoundItem) => boolean {
-  return (item) => inTransfers(item) || (sizeLimited && !((sizeOf(item) ?? 0) > 0));
+export type LeftOut = 'stream' | 'app' | 'transfers' | 'unknown' | 'outside' | 'small';
+const LEFT_ORDER: readonly LeftOut[] = ['stream', 'app', 'transfers', 'unknown', 'outside', 'small'];
+
+export interface LeftOutContext {
+  inTransfers: (item: FoundItem) => boolean;
+  sizeOf: SizeOf;
+  sizeLimited: boolean;
+  /** Rows that stay listed although their late size no longer fits the size limit, or makes them small. */
+  outside?: ReadonlySet<string>;
+  small?: ReadonlySet<string>;
+}
+
+/** Why Select all leaves a file out, or null when it takes it. */
+export function whyLeftOut(item: FoundItem, c: LeftOutContext): LeftOut | null {
+  if (item.stream) return 'stream';
+  if (isInstaller(item)) return 'app';
+  if (c.inTransfers(item)) return 'transfers';
+  if (c.sizeLimited && !((c.sizeOf(item) ?? 0) > 0)) return 'unknown';
+  if (c.outside?.has(item.id)) return 'outside';
+  return c.small?.has(item.id) ? 'small' : null;
+}
+
+/** The files Select all left out, counted by reason. One the person ticked by hand is not left out. */
+export function leftOut(shown: readonly FoundItem[], picked: ReadonlySet<string>, why: (item: FoundItem) => LeftOut | null): { total: number; reasons: { why: LeftOut; n: number }[] } {
+  const n = new Map<LeftOut, number>();
+  for (const item of shown) {
+    const reason = picked.has(item.id) ? null : why(item);
+    if (reason) n.set(reason, (n.get(reason) ?? 0) + 1);
+  }
+  const reasons = LEFT_ORDER.filter((w) => n.has(w)).map((w) => ({ why: w, n: n.get(w)! }));
+  return { total: reasons.reduce((t, r) => t + r.n, 0), reasons };
 }
 
 /** The ticks after Select all. */
 export function selectMore(shown: readonly FoundItem[], picked: ReadonlySet<string>, skip: (item: FoundItem) => boolean): Set<string> {
-  return new Set(selectAllIds(shown, BATCH_CAP, picked, skip));
+  return new Set(selectAllIds(shown, picked, skip));
 }
 
 export interface HeldOrder {
@@ -212,8 +258,6 @@ export interface HeldOrder {
   view: readonly string[];
   /** The order has moved on since the last sort: offer to sort again. */
   stale: boolean;
-  /** How many files arrived since the last sort. */
-  fresh: number;
   /** What the list held before it was emptied, so Undo of "Clear all" finds the old places. */
   emptied?: Pick<HeldOrder, 'order' | 'sorted'>;
 }
@@ -237,7 +281,7 @@ function heldFor(held: HeldOrder | null, ids: ReadonlySet<string>): { before: He
  * afresh. A late size moves nothing, and a new file goes after the rows already there, never above them.
  */
 export function holdOrder(held: HeldOrder | null, ranked: readonly string[]): HeldOrder {
-  if (!held) return { order: ranked, sorted: new Set(ranked), view: ranked, stale: false, fresh: 0 };
+  if (!held) return { order: ranked, sorted: new Set(ranked), view: ranked, stale: false };
   const view = stableOrder(held.order, ranked, held.order.length, (id) => id);
   const placed = new Set(held.order);
   const added = view.filter((id) => !placed.has(id));
@@ -246,7 +290,6 @@ export function holdOrder(held: HeldOrder | null, ranked: readonly string[]): He
     sorted: held.sorted,
     view,
     stale: view.some((id, i) => ranked[i] !== id),
-    fresh: ranked.filter((id) => !held.sorted.has(id)).length,
   };
 }
 

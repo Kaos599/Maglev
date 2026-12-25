@@ -1,6 +1,6 @@
 import React, { memo, useEffect, useMemo, useState } from 'react';
-import { I18nManager, Image, StyleSheet, Text, View } from 'react-native';
-import Animated, { Easing, cancelAnimation, useAnimatedStyle, useSharedValue, withRepeat, withSequence, withTiming } from 'react-native-reanimated';
+import { I18nManager, Image, StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native';
+import Animated, { Easing, cancelAnimation, useAnimatedStyle, useSharedValue, withRepeat, withSequence, withTiming, type SharedValue } from 'react-native-reanimated';
 import type { FoundItem } from 'maglev-engine';
 import { useTheme } from '../../context/ThemeContext';
 import { useEngineActions } from '../../context/EngineContext';
@@ -87,6 +87,12 @@ const barStyles = StyleSheet.create({
   bar: { width: 3, height: 16, borderRadius: 1 },
 });
 
+/** Shows which row Show led to. It holds, fades once and is gone (FoundTray). */
+function RowTint({ value, style }: { value: SharedValue<number>; style: StyleProp<ViewStyle> }) {
+  const fade = useAnimatedStyle(() => ({ opacity: value.value }));
+  return <Animated.View pointerEvents="none" style={[style, fade]} />;
+}
+
 export interface FoundRowProps {
   item: FoundItem;
   /** The name the file will get. */
@@ -107,6 +113,10 @@ export interface FoundRowProps {
   small: boolean;
   /** Its size came after it was listed, and does not fit the size limit. */
   outside: boolean;
+  /** Found by the last Scan again, or since the list was opened. */
+  fresh: boolean;
+  /** Set for a moment after Show: how strong the tint behind the row is, from 1 down to 0. */
+  tint?: SharedValue<number>;
   onPress: (item: FoundItem) => void;
   onLongPress: (item: FoundItem) => void;
   onRemove: (item: FoundItem) => void;
@@ -117,7 +127,7 @@ export interface FoundRowProps {
 }
 
 /** One file. Drawn again only when something it shows changes, so a tick or a new size redraws one row. */
-export const FoundRow = memo(function FoundRow({ item, name, userAgent, inTransfers, device, playing, moving, selecting, checked, small, outside, onPress, onLongPress, onRemove, onTest, onNode }: FoundRowProps) {
+export const FoundRow = memo(function FoundRow({ item, name, userAgent, inTransfers, device, playing, moving, selecting, checked, small, outside, fresh, tint, onPress, onLongPress, onRemove, onTest, onNode }: FoundRowProps) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const { probeStream } = useEngineActions();
@@ -128,8 +138,11 @@ export const FoundRow = memo(function FoundRow({ item, name, userAgent, inTransf
   const alone = selecting && !canSelect(item);
   const meta = foundRowMeta(item, useFoundSize(item, userAgent, probeStream), I18nManager.isRTL);
   const node = useMemo(() => (n: unknown) => onNode(item.id, n), [onNode, item.id]);
+  // One line for both words, so a new file that is added changes the word and moves no row.
+  const tag = inTransfers ? foundTray.inTransfers : fresh ? foundTray.newTag : null;
   const spoken = [
     name,
+    fresh && !inTransfers && foundTray.newTag,
     meta.spoken,
     inTransfers && foundTray.inTransfers,
     playing && foundTray.playing,
@@ -141,6 +154,7 @@ export const FoundRow = memo(function FoundRow({ item, name, userAgent, inTransf
   ].filter(Boolean).join(', ');
   return (
     <View style={styles.rowWrap}>
+      {tint ? <RowTint value={tint} style={styles.tint} /> : null}
       <PressableScale
         pressableRef={node}
         onPress={() => onPress(item)}
@@ -177,7 +191,7 @@ export const FoundRow = memo(function FoundRow({ item, name, userAgent, inTransf
             {small ? <Text style={styles.mark}> · {foundTray.smallTag}</Text> : null}
             {outside ? <Text style={styles.mark}> · {foundTray.outsideSize}</Text> : null}
           </Text>
-          {inTransfers ? <Text style={styles.tag}>{foundTray.inTransfers}</Text> : null}
+          {tag ? <Text style={styles.tag}>{tag}</Text> : null}
           {device ? <Text style={styles.tag}>{foundTray.needsOk(device)}</Text> : null}
           {installer ? (
             <Text style={styles.warning}>
@@ -219,6 +233,8 @@ export const FoundRow = memo(function FoundRow({ item, name, userAgent, inTransf
 const makeStyles = (c: ThemeColors) =>
   StyleSheet.create({
     rowWrap: { flexDirection: 'row', alignItems: 'center' },
+    // The same tint as a selected chip.
+    tint: { ...StyleSheet.absoluteFill, borderRadius: radius.md, backgroundColor: c.selBg },
     rowMain: { flex: 1, minWidth: touch.min },
     row: { minHeight: 56, flexDirection: 'row', alignItems: 'center', gap: spacing.md, paddingVertical: spacing.sm },
     remove: { width: touch.min, height: touch.min, alignItems: 'center', justifyContent: 'center' },

@@ -7,10 +7,9 @@ import type { FoundItem } from '../../modules/maglev-engine/src/MaglevBrowser';
 import { fileKind } from '../../utils/fileKind.ts';
 import { KNOWN_EXT } from '../../utils/assistant/releaseName.ts';
 import { foundMediaType, isSameUrl, mediaName, preferredFoundFileName, SCRIPT_EXTS } from './defaultName.ts';
-import { isInstaller } from './foundFilter.ts';
+import { isInstaller, warnsInstaller } from './foundFilter.ts';
 
-/** The most files one batch starts. Keeps the admission check and the notifications sane. */
-export const BATCH_CAP = 25;
+/** Files being checked and added at once. The rest of a batch waits, and then waits its turn in the engine's queue. */
 const CONCURRENCY = 3;
 
 /** True for a plain file: not a stream and not an installer. Only these are picked by Select all. */
@@ -24,34 +23,25 @@ export function canSelect(item: Pick<FoundItem, 'stream'>): boolean {
 }
 
 /**
- * Ids after Select all: what is ticked already, then the batchable rows in list order until the cap. `skip` leaves out
- * rows the list knows more about (already in Transfers, say), so a second round gives the next ones.
+ * Ids after Select all: what is ticked already, then the batchable rows in list order. `skip` leaves out rows the list
+ * knows more about (already in Transfers, say). There is no limit of its own: a page lists 500 files at most.
  */
-export function selectAllIds(
-  items: readonly FoundItem[], cap: number = BATCH_CAP, picked: ReadonlySet<string> = new Set(), skip: (item: FoundItem) => boolean = () => false,
-): string[] {
+export function selectAllIds(items: readonly FoundItem[], picked: ReadonlySet<string> = new Set(), skip: (item: FoundItem) => boolean = () => false): string[] {
   const ids = new Set(picked);
-  for (const item of items) {
-    if (ids.size >= cap) break;
-    if (isBatchable(item) && !skip(item)) ids.add(item.id);
-  }
+  for (const item of items) if (isBatchable(item) && !skip(item)) ids.add(item.id);
   return [...ids];
 }
 
 /** True when Select all has nothing left to add. */
 export function allSelected(selected: ReadonlySet<string>, items: readonly FoundItem[], skip?: (item: FoundItem) => boolean): boolean {
-  return selected.size > 0 && selectAllIds(items, BATCH_CAP, selected, skip).length === selected.size;
+  return selected.size > 0 && selectAllIds(items, selected, skip).length === selected.size;
 }
 
-/** Ticks or unticks one id. Ticking past the cap changes nothing. Returns a new set when it changes. */
-export function toggleSelected(selected: ReadonlySet<string>, id: string, cap: number = BATCH_CAP): ReadonlySet<string> {
-  if (selected.has(id)) {
-    const next = new Set(selected);
-    next.delete(id);
-    return next;
-  }
-  if (selected.size >= cap) return selected;
-  return new Set(selected).add(id);
+/** Ticks or unticks one id. Returns a new set. */
+export function toggleSelected(selected: ReadonlySet<string>, id: string): ReadonlySet<string> {
+  const next = new Set(selected);
+  if (!next.delete(id)) next.add(id);
+  return next;
 }
 
 export interface BatchTotals {
@@ -89,10 +79,9 @@ export interface BatchResult {
 
 /**
  * Starts each item through `startOne` (the single-download path), a few at a time. One failing item, or a throw,
- * never stops the others. Only the first BATCH_CAP items run.
+ * never stops the others, and every item ends up in the result.
  */
-export async function runBatch(items: readonly FoundItem[], startOne: (item: FoundItem) => Promise<StartOutcome>): Promise<BatchResult> {
-  const list = items.slice(0, BATCH_CAP);
+export async function runBatch(list: readonly FoundItem[], startOne: (item: FoundItem) => Promise<StartOutcome>): Promise<BatchResult> {
   const outcomes: ('added' | 'duplicate' | 'failed')[] = new Array(list.length);
   let next = 0;
   let folderRefused = false;
@@ -293,6 +282,28 @@ export function pinnedReason(s: { blocked: boolean; doesntFit: boolean; held: bo
   if (s.installers) return 'installer';
   if (s.unchecked > 0) return 'unchecked';
   return s.mobile ? 'mobile' : null;
+}
+
+/** Files of a big batch whose names the sheet asks the server for. The others keep the name the page gave them. */
+const NAMES_TO_ASK = 25;
+
+/**
+ * The files the batch sheet asks the server about: first those Start waits for, because only the server knows whether
+ * they are apps, then a few more for their names. Every file is checked once again when it is added, so asking about
+ * all of a big batch here would double the requests.
+ */
+export function filesToAsk(items: readonly FoundItem[]): FoundItem[] {
+  const unknown = items.filter((i) => typeUnknown(i, i.name));
+  const rest = items.filter((i) => !typeUnknown(i, i.name));
+  return [...unknown, ...rest.slice(0, NAMES_TO_ASK)];
+}
+
+/**
+ * Whether ticked files can go straight to the queue. An app needs its warning read, and a file nobody knows the type
+ * of may be one, so those open the batch sheet, which shows the warning and asks the server.
+ */
+export function needsBatchSheet(items: readonly FoundItem[], nameOf: (item: FoundItem) => string): boolean {
+  return items.some((i) => warnsInstaller(isInstaller(i), [i.name, nameOf(i)]) || typeUnknown(i, nameOf(i)));
 }
 
 /** The longest the whole sheet holds Start for the server's answers, counted from opening. */

@@ -296,7 +296,7 @@ export function normalizeBrowserPrefs(raw: unknown): BrowserPrefs {
     filterAutoApplied: [...new Set(strings(o.filterAutoApplied))],
     desktopMode: o.desktopMode === true,
     hideSmallFiles: o.hideSmallFiles !== false,
-    filesSort: o.filesSort === 'newest' || o.filesSort === 'name' ? o.filesSort : 'largest',
+    filesSort: o.filesSort === 'newest' || o.filesSort === 'name' || o.filesSort === 'found' ? o.filesSort : 'largest',
     nameFilesAfterPage: o.nameFilesAfterPage !== false,
     showFilesButton: o.showFilesButton !== false,
     sayFilesFound: o.sayFilesFound !== false,

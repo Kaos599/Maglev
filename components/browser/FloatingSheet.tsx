@@ -21,6 +21,8 @@ export interface FloatingSheetProps {
    * (not from a press), or whose opener leaves the screen: focus then goes nowhere in particular.
    */
   returnFocusRef?: React.RefObject<any> | null;
+  /** Pass false when the content is a list that scrolls by itself. */
+  scroll?: boolean;
 }
 
 /**
@@ -37,6 +39,7 @@ export function FloatingSheet({
   testID,
   footer,
   returnFocusRef,
+  scroll = true,
 }: FloatingSheetProps) {
   return (
     <Sheet
@@ -48,6 +51,7 @@ export function FloatingSheet({
       testID={testID}
       footer={footer}
       returnFocusRef={returnFocusRef}
+      scroll={scroll}
     >
       {children}
     </Sheet>

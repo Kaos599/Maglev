@@ -94,19 +94,23 @@ async function filesListRules() {
   for (const n of [0, 1, 25, 26, 500]) {
     const list = many(n);
     const first = l.selectMore(list, new Set(), () => false);
-    check(`${n} files: takes the first ${Math.min(n, 25)}`, first.size === Math.min(n, 25) && [...first].join() === ids(list.slice(0, 25)));
+    check(`${n} files: takes all of them, in list order`, [...first].join() === ids(list));
     check(`${n} files: then says so`, allSelected(first, list) === (n > 0));
   }
   {
-    const list = many(60, (i) => ({ kind: 'image', ext: 'jpg', size: 2 * MB }));
-    const first = l.selectMore(list, new Set(), () => false);
-    const second = l.selectMore(list, new Set(), (i) => first.has(i.id));
-    check('two rounds give 50 different files', new Set([...first, ...second]).size === 50);
     const odd = [mk('hls', { stream: 'hls' }), mk('apk', { ext: 'apk', kind: 'other', mime: null }), mk('sent'), mk('unk'), mk('ok', { size: MB })];
     check('leaves out streams, installers, files in Transfers', [...l.selectMore(odd, new Set(), (i) => i.id === 'sent')].join() === 'unk,ok');
-    check('keeps hand ticks and fills up to 25', l.selectMore(many(40), new Set(['f39']), () => false).size === 25);
+    check('keeps hand ticks', l.selectMore(odd, new Set(['apk']), () => false).has('apk'));
+    {
+      const why = (i) => l.whyLeftOut(i, { inTransfers: (x) => x.id === 'sent', sizeOf, sizeLimited: true });
+      const left = l.leftOut(odd, new Set(['ok']), why);
+      check('says how many it left out, by reason', left.total === 4 && left.reasons.map((r) => r.why + r.n).join() === 'stream1,app1,transfers1,unknown1', JSON.stringify(left));
+      check('an app ticked by hand is not left out', l.leftOut(odd, new Set(['ok', 'apk']), why).total === 3);
+      const began = l.afterBatch({ ...l.newFilesView(), picked: new Set(['ok']) }, [odd[4]], null);
+      check('files of a batch that is still being added are not picked again, the failed ones are', began.picked === null && began.started.has('ok') && !l.afterBatch(began, [odd[4]], [odd[4]]).started.has('ok'));
+    }
     const sent = new Set();
-    check('a size limit leaves out unknown sizes', [...l.selectMore(odd, sent, l.notForSelectAll((i) => i.id === 'sent', sizeOf, true))].join() === 'ok');
+    check('a size limit leaves out unknown sizes', [...l.selectMore(odd, sent, (i) => l.whyLeftOut(i, { inTransfers: (x) => x.id === 'sent', sizeOf, sizeLimited: true }) !== null)].join() === 'ok');
   }
 
   console.log('late sizes and new files');
@@ -115,12 +119,12 @@ async function filesListRules() {
     const order = (items) => l.sortFiles(items, 'largest', (i) => sizes.get(i.id) ?? null, nameOf).map((i) => i.id);
     const items = ['a', 'b', 'c'].map((id) => mk(id, { kind: 'document' }));
     let held = l.holdOrder(null, order(items));
-    check('opening takes the ranked order', held.view.join() === 'a,b,c' && !held.stale && held.fresh === 0);
+    check('opening takes the ranked order', held.view.join() === 'a,b,c' && !held.stale);
     sizes.set('c', 10);
     held = l.holdOrder(held, order(items));
-    check('a late size moves nothing and asks to sort again', held.view.join() === 'a,b,c' && held.stale && held.fresh === 0);
+    check('a late size moves nothing and asks to sort again', held.view.join() === 'a,b,c' && held.stale);
     held = l.holdOrder(held, order([...items, mk('d', { kind: 'document' }), mk('e')]));
-    check('new files go after the rows already there', held.view.slice(0, 3).join() === 'a,b,c' && held.view.length === 5 && held.fresh === 2);
+    check('new files go after the rows already there', held.view.slice(0, 3).join() === 'a,b,c' && held.view.length === 5);
     held = l.holdOrder(held, order(items.slice(1)));
     check('a removed row drops out', held.view.join() === 'b,c');
     held = l.holdOrder(held, order(items));
@@ -241,7 +245,7 @@ async function timedSort() {
       '../../context/EngineContext': { useEngineActions: () => actions, useEngineState: () => ({ onMeteredNetwork: metered }) },
       '../../utils/prefs/browser': { useBrowserPrefs: () => [{ filesSort: 'largest', hideSmallFiles: false, nameFilesAfterPage: false }] },
       '../ui/useScreenReader': { useScreenReader: () => reader },
-      './useFoundSize': { useKnownFiles: () => known, sizeSettled: (i) => i.size != null || sizes.has(i.id) || restLeft(i) > 0, lookUpSize, restLeft },
+      './useFoundSize': { useKnownFiles: () => known, useAskRound: () => 0, sizeSettled: (i) => i.size != null || sizes.has(i.id) || restLeft(i) > 0, lookUpSize, restLeft },
     };
     const out = {};
     new Function('require', 'exports', 'setTimeout', 'clearTimeout', code)((name) => modules[name], out,
@@ -312,6 +316,32 @@ async function timedSort() {
     s.learn({ b: 2 * MB, c: 3 * MB });
     s.wait(1500);
     check('with a screen reader on no row moves by itself', s.order() === 'a,b,c,d' && s.list().stale, s.order());
+  }
+  {
+    const s = open(four);
+    s.wait(1500);
+    const listedNew = () => [...s.list().newIds].sort().join();
+    check('nothing is new when the list opens', listedNew() === '' && s.list().unseen.size === 0);
+    s.list().noteScan();
+    s.set({ items: [...four, mk('e'), mk('f')] });
+    check('Scan again: the list, its order and the new files after it', s.order() === 'a,b,c,d,e,f' && listedNew() === 'e,f' && s.list().unseen.size === 2, s.order());
+    s.list().noteShown(new Set(['e', 'f']));
+    s.set({});
+    check('Show led to them: they stay marked, and the button is gone', listedNew() === 'e,f' && s.list().unseen.size === 0);
+    s.set({ items: [...four, mk('e'), mk('f'), mk('g')] });
+    check('a file the page adds by itself is new in the same way', listedNew() === 'e,f,g' && [...s.list().unseen].join() === 'g');
+    s.list().noteScan();
+    s.set({});
+    check('the next Scan again takes the marks away', listedNew() === '');
+    s.view({ filters: { ...l.NO_FILTERS, types: new Set(['audio']) } });
+    s.set({ items: [...four, mk('e'), mk('f'), mk('g'), mk('h')] });
+    check('a new file that a filter hides is still told', [...s.list().unseen].join() === 'h' && s.order() === '');
+    const cleared = l.clearHiding(mk('h'), { ...l.NO_FILTERS, types: new Set(['audio']), formats: new Set(['MP4']), query: '' }, s.list().filterContext);
+    check('Show clears only what hides it', cleared.types.size === 0 && cleared.formats.size === 1);
+    s.set({ visible: false });
+    s.set({ visible: true });
+    s.wait(1500);
+    check('closing the list takes the marks away', listedNew() === '');
   }
   {
     const s = open([]);
@@ -428,9 +458,9 @@ async function main() {
       const empty = listOf([], { held: listOf(twenty).held });
       const one = listOf([news], { held: empty.held });
       const back = listOf([...twenty, news], { held: one.held });
-      check('Clear all, a new file, then Undo: the old rows are back in place and only the new one is new', one.held.fresh === 0 && back.held.fresh === 1 && idsOf(back) === [...twenty.map((i) => i.id), 'news'].join(), `${back.held.fresh} ${idsOf(back)}`);
+      check('Clear all, a new file, then Undo: the old rows are back in place and only the new one is new', idsOf(back) === [...twenty.map((i) => i.id), 'news'].join(), idsOf(back));
       const twice = listOf([...twenty, news], { held: listOf([], { held: one.held }).held });
-      check('and the same after a second Clear all', idsOf(twice) === [...twenty.map((i) => i.id), 'news'].join() && twice.held.fresh === 1, `${twice.held.fresh} ${idsOf(twice)}`);
+      check('and the same after a second Clear all', idsOf(twice) === [...twenty.map((i) => i.id), 'news'].join(), idsOf(twice));
     }
     {
       const find = (query, over = {}) => listOf(files, { tiny: [icon], filters: { ...l.NO_FILTERS, query, ...over } });
@@ -452,11 +482,12 @@ async function main() {
     check('count and total', l.selectedText([a, b], 0, size) === '2 selected · 8.0 MB', l.selectedText([a, b], 0, size));
     check('ticked files a filter hides are said', l.selectedText([a, b], 1, size) === '2 selected, 1 not shown · 8.0 MB');
     check('unknown sizes are not left out in silence', l.selectedText([a, u], 0, size) === '2 selected · over 3.0 MB' && l.selectedText([u], 0, size) === '1 selected · Size unknown');
-    check('25 is the most, and the line says so', /^25 selected, the most at once · /.test(l.selectedText(Array.from({ length: 25 }, () => a), 0, size)));
+    check('no limit is spoken of', /^25 selected · /.test(l.selectedText(Array.from({ length: 25 }, () => a), 0, size)));
+    check('the order files were found in', l.sortFiles([b, a, u], 'found', size, (i) => i.name).map((i) => i.id).join() === [b, a, u].map((i) => i.id).join() && l.orderText('found', l.NO_FILTERS) === 'In the order found');
     check('the order and the filters in one line', l.orderText('largest', l.NO_FILTERS) === 'Largest first' && l.orderText('name', { ...l.NO_FILTERS, size: { minBytes: MB }, formats: new Set(['MP4']), hideInTransfers: true }) === 'By name · over 1 MB · MP4 · not in Transfers', l.orderText('name', { ...l.NO_FILTERS, size: { minBytes: MB }, formats: new Set(['MP4']), hideInTransfers: true }));
     const view = { ...l.newFilesView(), picked: new Set(['a', 'b', 'u']) };
     const sent = l.afterBatch(view, [a, b], null);
-    check('Start unticks only what it takes', [...sent.picked].join() === 'u' && sent.started.size === 0);
+    check('Start unticks only what it takes', [...sent.picked].join() === 'u' && [...sent.started].join() === 'a,b');
     const done = l.afterBatch(sent, [a, b], [b]);
     check('what was added is remembered for the next Select all, what failed is not', [...done.started].join() === 'a');
     check('ticks end when nothing is left of them', l.afterBatch({ ...view, picked: new Set(['a']) }, [a], null).picked === null);
