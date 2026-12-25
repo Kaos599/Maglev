@@ -6217,11 +6217,13 @@ def not_in_recent_apps(run, site):
             p.sh('input keyevent KEYCODE_HOME')
             time.sleep(3)
         after = recent_apps(run, 'z-recent-' + ('home' if home else 'straight'), 'the recent apps right after a password was on screen, %s: blank or dots' % name)
-        # Newer Android keeps the app running as its card there. A dump tells what is on it even where a picture is refused.
-        buttons = ((p.state() or {}).get('ui') or {}).get('buttons')
-        if buttons is None:
+        # Straight from the app, Android 14 and newer keep it running as its card there, and the person sees the page itself
+        # while a picture of it may be black. So Maglev is asked what is on it. Elsewhere it stands still behind a blank card.
+        live = p.api >= 34 and not home
+        buttons = ((p.state() or {}).get('ui') or {}).get('buttons') if live else None
+        if live and buttons is None:
             run.note('what Maglev had on its page behind the recent apps could not be read, %s: only the picture was checked' % name)
-        else:
+        elif live:
             run.check('Hide password' not in buttons, 'behind the recent apps the page has its dots back, ' + name, buttons[:12])
         if raw_size(after)[2] in (12, 16):
             count, one = stains(before, after)
