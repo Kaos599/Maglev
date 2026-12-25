@@ -1785,6 +1785,7 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
       late({ ok: true, status: 'updated' });
       await settle();
       check('leaving Choose videos during an update starts no read', listReads.length === 1 && !timers.size);
+      list.phase = 'error';
       listButtons().secondary.onPress();
       check('Back on that card closes Choose videos', wentBack === 1);
     }
