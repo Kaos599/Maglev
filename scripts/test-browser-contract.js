@@ -415,6 +415,10 @@ check('the APK carries the nine filter lists, eight fetched at build time, one c
   assert(/jobKind = "quickFix"/.test(store) && /skipMissingDownloads/.test(store), 'quickFix jobKind and floorFallback download skip exist');
   const worker = read(`${ENGINE}/android/src/main/java/com/maglev/engine/lists/ListsUpdateWorker.kt`);
   assert(/killedQuickFixRuns/.test(worker) && /UNIQUE_QUICK_FIX/.test(worker), 'quick-fix worker uses a separate kill counter and unique name');
+  // Three days in a row: both ways a host says the copy in use is current end the wait of a held change, so one short
+  // answer now and another next week is not three days of the same answer.
+  const fetchJob = (/private fun runFetch\([\s\S]*?\n    \}\n/.exec(store) || [''])[0];
+  assert((fetchJob.match(/noLongerHeld\(/g) || []).length === 2 && /if \(text == null\) \{\s+noLongerHeld\(/.test(fetchJob) && /sha == old\.sha\) \{\s+noLongerHeld\(/.test(fetchJob), 'a host that serves the copy in use again ends the wait of a held change');
   assert(read('.gitignore').includes('modules/maglev-engine/android/src/main/assets/filters/'), 'the fetched lists are not committed');
   assert(read('.github/workflows/ci.yml').includes('node scripts/build-filter-lists.js'), 'CI fetches them');
 });

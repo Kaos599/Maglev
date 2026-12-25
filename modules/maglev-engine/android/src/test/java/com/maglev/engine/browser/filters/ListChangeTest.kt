@@ -54,6 +54,23 @@ class ListChangeTest {
         assertEquals(Verdict.FITS, ListChange.judge(true, 300, 300, 0, null))
     }
 
+    @Test fun aHeldChangeIsTakenAfterThreeDaysOfTheSameKind() {
+        val day = 24 * 60 * 60 * 1000L
+        val first = ListChange.hold(null, Verdict.SHRUNK, 10 * day)
+        assertFalse(ListChange.waitedOut(first, 10 * day))
+        val later = ListChange.hold(first, Verdict.SHRUNK, 12 * day)
+        assertFalse(ListChange.waitedOut(later, 13 * day - 1))
+        assertTrue(ListChange.waitedOut(later, 13 * day))
+    }
+
+    @Test fun aListCutShortDoesNotInheritTheWaitOfAnotherChange() {
+        val day = 24 * 60 * 60 * 1000L
+        val rewrite = ListChange.hold(null, Verdict.OVER_CAP, 10 * day)
+        val cut = ListChange.hold(rewrite, Verdict.SHRUNK, 13 * day)
+        assertFalse(ListChange.waitedOut(cut, 13 * day))
+        assertTrue(ListChange.waitedOut(cut, 16 * day))
+    }
+
     @Test fun theQuickFixesFloorIsCloseToWhatTheListHolds() {
         assertTrue(FilterCatalog.builtIn("ubo-quick-fixes")!!.floor >= 200)
         assertFalse(FilterCatalog.builtIn("ubo-quick-fixes")!!.floor > 274)
