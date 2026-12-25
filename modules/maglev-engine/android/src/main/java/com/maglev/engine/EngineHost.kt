@@ -5751,7 +5751,8 @@ object EngineHost {
 
     /** What saved passwords need of the downloader (browser/passwords/DownloadSignIn.kt). */
     internal val downloadSite: DownloadSite = object : DownloadSite {
-        override fun asking(id: String) = call { NativeCore.nativeDownloadSignInAsking(id) }
+        /** The answer can change what the download offers (`sessionWait`), so the list goes out again at once. */
+        override fun asking(id: String) = call { NativeCore.nativeDownloadSignInAsking(id) }.also { pollNow() }
 
         override fun linkAsking(url: String, options: Map<String, Any?>) =
             call { NativeCore.nativeLinkSignInAsking(url, Json.toJson(Json.snakeify(options))) }

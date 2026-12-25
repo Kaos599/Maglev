@@ -26,11 +26,12 @@ pub struct SignedIn {
     pub taken: bool,
 }
 
-/// Who asks at `url`, after any redirect. One small request without a password.
-async fn who_asks(client: &Client, url: &str, hdrs: &LinkHeaders) -> Result<Option<Asking>, EngineError> {
+/// The status at `url`, after any redirect, and who asks there. One small request without a password.
+async fn who_asks(client: &Client, url: &str, hdrs: &LinkHeaders) -> Result<(u16, Option<Asking>), EngineError> {
     let first = hdrs.apply(client.get(url).header(ACCEPT_ENCODING, "identity").header(RANGE, "bytes=0-0"), url);
     let resp = send_following(client, first, &hdrs.picker(url)).await.map_err(|_| probe_error(ProbeFail::Net))?;
-    Ok(if resp.status().as_u16() == 401 { asking(resp.url(), resp.headers()) } else { None })
+    let status = resp.status().as_u16();
+    Ok((status, if status == 401 { asking(resp.url(), resp.headers()) } else { None }))
 }
 
 impl Downloads {
@@ -43,7 +44,19 @@ impl Downloads {
         }
         let (url, hdrs) = self.waits_for_sign_in(id)?;
         let client = self.sign_in_client(id).await?;
-        who_asks(&client, &url, &hdrs).await
+        let (status, asker) = who_asks(&client, &url, &hdrs).await?;
+        if status == 401 {
+            // A list from before this was noted can't say that the site asks for a password itself. The page would offer
+            // Sign in, which does nothing for such a site, beside the saved name.
+            let changed = self.update(id, |r, l| {
+                let asks = l.asked_password.get();
+                r.state == State::NeedsLink && r.url == url && std::mem::replace(&mut r.asks_password, asks) != asks
+            });
+            if changed == Some(true) {
+                self.save();
+            }
+        }
+        Ok(asker)
     }
 
     /// The same for a link that isn't a download yet, with the options of its `probe_url`. A share link has a sign-in of
@@ -58,7 +71,8 @@ impl Downloads {
             return Err(EngineError::new(ErrorCode::Blocked, BLOCKED_MSG));
         }
         let (client, _) = self.scoped_client(clean.as_str(), opts.allow_lan).await?;
-        who_asks(&client, clean.as_str(), &LinkHeaders::from_options(&opts.headers.unwrap_or_default())).await
+        let hdrs = LinkHeaders::from_options(&opts.headers.unwrap_or_default());
+        Ok(who_asks(&client, clean.as_str(), &hdrs).await?.1)
     }
 
     /// Tries the password and goes on with the download. `AUTH_REQUIRED` or `LINK_REFUSED`: the site got it and refused
@@ -96,7 +110,8 @@ impl Downloads {
             if rec.state != State::NeedsLink || rec.url != url {
                 return None;
             }
-            private = rec.stats.as_ref().is_some_and(|s| s.no_site);
+            // A link found in a private tab marks a download that was added outside one, too.
+            private = rec.private_tab || rec.stats.as_ref().is_some_and(|s| s.no_site);
             same = link_matches(rec.size, rec.validator.as_deref(), &reply.info);
             if same {
                 // As for a new link: a part nothing can be told about is never continued.
@@ -112,6 +127,7 @@ impl Downloads {
                 live.direct = None;
                 live.attempts = 0;
                 live.denied = 0;
+                live.session.done();
                 rec.link_login = false;
                 rec.status = None;
                 // Paused while it waited: it takes the sign-in and stays paused.
@@ -141,18 +157,23 @@ impl Downloads {
     }
 
     /// The link and headers of a download whose site answered 401. A stream and a share link have a sign-in of their own.
+    /// A 401 that is a check for a person takes no password, and a busy server is left alone for as long as it asked.
     fn waits_for_sign_in(&self, id: &str) -> Result<(String, LinkHeaders), EngineError> {
         let found = self
             .update(id, |r, l| {
-                let asked = r.state == State::NeedsLink && r.error.as_ref().and_then(|e| e.http_status) == Some(401);
-                (asked && r.stream.is_none() && !r.secret_link && share_link::recognise(&r.url).is_none())
-                    .then(|| (r.url.clone(), LinkHeaders::from_live(l)))
+                let asked = r.state == State::NeedsLink
+                    && r.error.as_ref().is_some_and(|e| e.code == "AUTH_REQUIRED" && e.http_status == Some(401));
+                if !asked || r.stream.is_some() || r.secret_link || share_link::recognise(&r.url).is_some() {
+                    return Err(EngineError::new(ErrorCode::InvalidState, NOT_WAITING));
+                }
+                l.session.left_alone()?;
+                Ok((r.url.clone(), LinkHeaders::from_live(l)))
             })
             .ok_or_else(EngineError::not_found)?;
         if self.network_blocked() {
             return Err(EngineError::new(ErrorCode::Blocked, BLOCKED_MSG));
         }
-        found.ok_or_else(|| EngineError::new(ErrorCode::InvalidState, NOT_WAITING))
+        found
     }
 
     /// The download's own client (proxy, address guard), its allowed host pinned as for its transfer.

@@ -24,6 +24,10 @@ enum Asks {
     Nobody,
     /// 403, without asking for anything.
     Closed,
+    /// 401 for "Media" from a check that a person is there.
+    Check,
+    /// Too busy to answer anyone.
+    Busy,
 }
 
 /// One file behind a Basic sign-in for "Media". Logs the `Authorization` of each request, and takes `wait` to check one.
@@ -70,6 +74,8 @@ async fn changing_site(wait: Duration) -> (u16, Seen, Arc<Mutex<Asks>>) {
                     Asks::Area("Media") if auth.as_deref() == Some(GOOD) => None,
                     Asks::Area(area) => Some(format!("401 Unauthorized\r\nWWW-Authenticate: Basic realm=\"{area}\"")),
                     Asks::Closed => Some("403 Forbidden".to_string()),
+                    Asks::Check => Some("401 Unauthorized\r\nWWW-Authenticate: Basic realm=\"Media\"\r\ncf-mitigated: challenge".to_string()),
+                    Asks::Busy => Some("503 Service Unavailable\r\nRetry-After: 60".to_string()),
                 };
                 let (head, body) = if let Some(refusal) = refusal {
                     (format!("HTTP/1.1 {refusal}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"), &FILE[..0])
@@ -271,6 +277,80 @@ async fn a_download_from_private_browsing_says_so_with_the_answer() {
     let dir = tmpdir("private");
     let (port, _) = site(Duration::ZERO).await;
     let (d, id) = waiting(port, &dir, r#"{"segments":1,"stats":{"no_site":true}}"#).await;
+    assert_eq!(answer(&d, &id, port, PASSWORD).await.unwrap(), json!({ "private": true, "taken": true }));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// What the snapshot says about the browser's session, and what the record keeps of the prompt.
+fn offers(d: &Arc<Downloads>, id: &str) -> (Value, bool) {
+    (d.snapshots()[0]["session_wait"].clone(), d.update(id, |r, _| r.asks_password).unwrap())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_taken_password_ends_what_the_site_asked_for() {
+    let dir = tmpdir("asked-ends");
+    let (port, _) = site(Duration::ZERO).await;
+    let (d, id) = waiting(port, &dir, r#"{"segments":1}"#).await;
+    assert_eq!(offers(&d, &id), (Value::Null, true), "no Sign in beside the saved name");
+    assert_eq!(answer(&d, &id, port, "wrong").await.unwrap_err().code, ErrorCode::AuthRequired);
+    assert_eq!(offers(&d, &id), (Value::Null, true));
+    answer(&d, &id, port, PASSWORD).await.unwrap();
+    assert!(!offers(&d, &id).1);
+    wait_for(&d, &id, State::Finished).await;
+    assert_eq!(offers(&d, &id), (Value::Null, false));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn looking_for_a_saved_name_takes_away_a_sign_in_that_would_not_help() {
+    let dir = tmpdir("asked-late");
+    let (port, _) = site(Duration::ZERO).await;
+    let (d, id) = waiting(port, &dir, r#"{"segments":1}"#).await;
+    // As a list from before the prompt was noted.
+    d.update(&id, |r, _| r.asks_password = false);
+    assert_eq!(offers(&d, &id), (json!("open"), false));
+    d.sign_in_asking(&id).await.unwrap();
+    assert_eq!(offers(&d, &id), (Value::Null, true));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_busy_server_is_not_asked_for_a_name_before_its_time_is_over() {
+    let dir = tmpdir("busy");
+    let (port, seen, asks) = changing_site(Duration::ZERO).await;
+    let (d, id) = waiting(port, &dir, r#"{"segments":1}"#).await;
+    d.update(&id, |r, _| r.asks_password = false);
+    *asks.lock() = Asks::Busy;
+    let tap = r#"{"session":true,"session_tap":true,"session_open":"one","headers":{"Cookie":"sid=1"}}"#;
+    assert_eq!(d.refresh_url(&id, "", tap).await.unwrap_err().code, ErrorCode::HttpStatus);
+    let before = seen.lock().len();
+    let e = d.sign_in_asking(&id).await.unwrap_err();
+    assert_eq!((e.code, e.http_status), (ErrorCode::HttpStatus, Some(503)));
+    assert!(e.retry_after_secs.is_some_and(|s| s > 30));
+    assert_eq!(seen.lock().len(), before);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_check_for_a_person_gets_no_password() {
+    let dir = tmpdir("check");
+    let (port, seen, asks) = changing_site(Duration::ZERO).await;
+    *asks.lock() = Asks::Check;
+    let d = Downloads::build(tokio::runtime::Handle::current(), None, &dir, &dir, None, Vec::new());
+    let id = d.add(&format!("http://127.0.0.1:{port}/a.bin"), r#"{"segments":1}"#).unwrap().id;
+    wait_for(&d, &id, State::NeedsLink).await;
+    assert_eq!(d.snapshots()[0]["error"]["code"], "SITE_CHECK");
+    assert_eq!(d.sign_in_asking(&id).await.unwrap_err().code, ErrorCode::InvalidState);
+    assert_eq!(answer(&d, &id, port, PASSWORD).await.unwrap_err().code, ErrorCode::InvalidState);
+    assert_eq!(seen.lock().iter().flatten().count(), 0);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_download_marked_by_a_private_tab_says_so_with_the_answer() {
+    let dir = tmpdir("private-link");
+    let (port, _) = site(Duration::ZERO).await;
+    let (d, id) = waiting(port, &dir, r#"{"segments":1,"private_tab":true}"#).await;
     assert_eq!(answer(&d, &id, port, PASSWORD).await.unwrap(), json!({ "private": true, "taken": true }));
     let _ = std::fs::remove_dir_all(&dir);
 }

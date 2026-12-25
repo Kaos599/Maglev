@@ -152,6 +152,16 @@ pub(super) struct SessionAsks {
 }
 
 impl SessionAsks {
+    /// An error while a busy server wants to be left alone, with the time left.
+    pub(super) fn left_alone(&self) -> Result<(), EngineError> {
+        let left = self.not_before.map_or(Duration::ZERO, |t| t.saturating_duration_since(Instant::now()));
+        if left.is_zero() {
+            return Ok(());
+        }
+        let secs = left.as_secs_f64().ceil() as u64;
+        Err(EngineError { retry_after_secs: Some(secs), ..EngineError::http_status(503, BUSY_PROBE_COPY) })
+    }
+
     /// The download took a link or a session: what was allowed for the last wait is gone.
     pub(super) fn done(&mut self) {
         self.more = false;
@@ -287,11 +297,7 @@ impl Downloads {
             if !tap && !(if over { changed && more } else { changed || more }) {
                 return Err(not_now());
             }
-            let left = l.session.not_before.map_or(Duration::ZERO, |t| t.saturating_duration_since(Instant::now()));
-            if !left.is_zero() {
-                let secs = left.as_secs_f64().ceil() as u64;
-                return Err(EngineError { retry_after_secs: Some(secs), ..EngineError::http_status(503, BUSY_PROBE_COPY) });
-            }
+            l.session.left_alone()?;
             l.session.asking = true;
             Ok(Asked {
                 url: r.url.clone(),
