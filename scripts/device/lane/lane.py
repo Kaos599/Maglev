@@ -5234,9 +5234,30 @@ def give_authority(p, paper, names):
     p.sh('am force-stop ' + PKG)
 
 
-def trust(run, site):
-    """Makes this emulator take the site's certificate and find its names. Nothing of it survives a restart of Android."""
+def no_webview(p):
+    """Whether Android itself found no WebView it can load, as on the plain image of Android 8.0. No page opens there."""
+    if webview_in_use(p):
+        return False
+    if 'Current WebView package is null' in p.sh('dumpsys webviewupdate'):
+        return True
+    with open(p.logcat_path, 'rb') as f:  # said once, while Android starts
+        return b'Could not find a loadable WebView package' in f.read()
+
+
+def trust(run, site, pages=True):
+    """Makes this emulator take the site's certificate and find its names. Nothing of it survives a restart of Android.
+    pages: False for a scenario that has parts without a web page. It goes on without a WebView, and site.pages says so."""
     p = run.phone
+    site.pages = not no_webview(p)
+    if not site.pages:
+        p.ready()
+        p.action('open', {'route': '/browse'}, must=False)
+        run.check(p.offered("The browser can't open", 30), 'without a WebView the browser says that it cannot open')
+        picture(run, 'no-webview', 'the browser on an Android without a WebView')
+        if pages:
+            raise Skipped('this image has no WebView that Android can load, so no page opens')
+        run.note('this image has no WebView that Android can load, so nothing that needs a page was tested')
+        return
     give_authority(p, site.paper, (SHOP, TWIN, ELSEWHERE))
     p.ready()
     try:
@@ -5578,8 +5599,9 @@ def works_in_pages(run):
 
 
 @contextlib.contextmanager
-def passwords_ready(run):
-    """A phone with a PIN and no password app, Maglev past its first-run setup, and the site. Puts everything back."""
+def passwords_ready(run, pages=True):
+    """A phone with a PIN and no password app, Maglev past its first-run setup, and the site. Puts everything back.
+    pages: see trust."""
     p = run.phone
     if not p.build_says('Ask to save passwords'):
         raise Skipped('this build saves no passwords')
@@ -5590,7 +5612,7 @@ def passwords_ready(run):
     try:
         set_lock(p, True)
         site = SignInSite()
-        trust(run, site)
+        trust(run, site, pages)
         yield site
     finally:
         if p.locked:
@@ -5897,9 +5919,9 @@ def has_word(run, site, row, key, rule):
 def saved_passwords_page(run):
     """The Saved passwords page: list, search, show, copy, edit, add, delete, previous, import with undo, export, who is in charge, no screen lock"""
     p = run.phone
-    with passwords_ready(run) as site:
-        works = works_in_pages(run)
-        if not works:
+    with passwords_ready(run, pages=False) as site:
+        works = site.pages and works_in_pages(run)
+        if site.pages and not works:
             run.note("this image's WebView is too old for Maglev to save or fill in pages, so here only its own pages count")
         for name, work, *args in (('add by hand', add_and_refuse), ('search', search_rows), ('show', show_and_hide), ('copy', copy_it), ('edit', edit_it),
                                   ('previous password', previous_one), ('delete', delete_one), ('import from Chrome', import_chrome),
@@ -6190,11 +6212,12 @@ def who_is_in_charge(run, site, works):
             raise Skipped('Android did not take %s as the password app' % found[0])
         run.check(True, "a phone's password app stays in charge until somebody picks Maglev", said)
         picture(run, 'y-charge-phone', "who saves and fills: the phone's password app")
-        sign_in_by_hand(run, site, BO, WORD['second'])
-        quiet(run, "with the phone's app in charge Maglev asks nothing")
-        doc = look_at(run, site, '/one')
-        tap_in_page(run, site, doc, 'word')
-        offers(run, 'and offers no names', [])
+        if site.pages:
+            sign_in_by_hand(run, site, BO, WORD['second'])
+            quiet(run, "with the phone's app in charge Maglev asks nothing")
+            doc = look_at(run, site, '/one')
+            tap_in_page(run, site, doc, 'word')
+            offers(run, 'and offers no names', [])
         passwords_page(p)
         p.tap(re.compile(r'^Maglev\. '))
         p.wait(lambda: p.see(CHARGE).text.startswith('Maglev asks'), 20, 'Maglev in charge')
@@ -6223,8 +6246,9 @@ def no_screen_lock(run, site, works):
     run.check(p.offered(re.compile("^Your phone has no screen lock, so Maglev can't keep passwords safe"), 10), 'adding a password is refused with the reason')
     run.check(saved_rows(p) == now, 'and nothing is saved')
     site.right[EVE] = WORD['elsewhere']
-    sign_in_by_hand(run, site, EVE, WORD['elsewhere'], ELSEWHERE)
-    quiet(run, 'without a screen lock a sign-in brings no question')
+    if site.pages:
+        sign_in_by_hand(run, site, EVE, WORD['elsewhere'], ELSEWHERE)
+        quiet(run, 'without a screen lock a sign-in brings no question')
     set_lock(p, True)
     p.sh('am force-stop ' + PKG)
     passwords_page(p)
