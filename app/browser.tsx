@@ -31,7 +31,7 @@ import { PixelIcon } from '../components/PixelIcon';
 import { Banner, Button, ButtonPair, Dialog, EmptyBlock, IconActionRow, IconButton, ListRow, PressableScale, ProgressBar, Sheet, TextField, type TextFieldRef, Toggle } from '../components/ui';
 import { ActiveDownloadChip } from '../components/browser/ActiveDownloadChip';
 import { FoundTray } from '../components/browser/FoundTray';
-import { FilesButton } from '../components/browser/FilesButton';
+import { FilesButton, announceFound } from '../components/browser/FilesButton';
 import { PageSlot, TabWebView, type PageSlotName, type TabHandlers } from '../components/browser/TabWebView';
 import { TabPlaceholder } from '../components/browser/TabPlaceholder';
 import { NoWebView } from '../components/browser/NoWebView';
@@ -101,7 +101,7 @@ import {
   tabDataVersion,
   type TabData,
 } from '../utils/browser/tabData';
-import { DOWNLOAD_HELD_ACTION, DOWNLOAD_HELD_NOTICE, FOUND_HINT_MS, foundHintDue, foundHintText, foundNoteOn, opensSaveSheet } from '../utils/browser/hardening';
+import { DOWNLOAD_HELD_ACTION, DOWNLOAD_HELD_NOTICE, FOUND_HINT_MS, foundHintDue, foundHintText, foundNote, opensSaveSheet } from '../utils/browser/hardening';
 import { hostAllowed, type PopupRequest, type PopupsState } from '../utils/browser/popups';
 import { hostOf, isAllowedHost, noticeAllowed, siteKey, toBrowserUrl, toggleAllowedHost } from '../utils/browserUrl';
 import { recordPopupBlockStored } from '../utils/browser/popupLog';
@@ -414,17 +414,23 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
   const [target, setTarget] = useState<DownloadTarget | null>(null);
   const [batchItems, setBatchItems] = useState<FoundItem[] | null>(null);
   const [streamItem, setStreamItem] = useState<SelectedStream | null>(null);
-  // A one-line "Maglev found N files" note, once per page, until the tray opens or a few seconds pass. Only with the Files
-  // button hidden: the button already shows the count.
-  const noteOn = foundNoteOn(prefs);
+  // A one-line "Maglev found N files" note, once per page, until the tray opens or a few seconds pass. With the
+  // Files button on screen, which shows the count, screen readers hear the sentence and nothing is drawn.
+  const note = foundNote(prefs);
   const [hintTab, setHintTab] = useState<string | null>(null);
-  const hintShown = noteOn && hintTab === activeId && data.hint === 'shown' && foundCount > 0 && !trayOpen;
+  const hintShown = note === 'shown' && hintTab === activeId && data.hint === 'shown' && foundCount > 0 && !trayOpen;
   const pageLoading = page?.loading === true;
   useEffect(() => {
-    if (!noteOn || !hasPage || !foundHintDue(foundCount, data.hint, trayOpen, pageLoading)) return;
+    if (!note || !hasPage || !foundHintDue(foundCount, data.hint, trayOpen, pageLoading)) return;
+    if (note === 'spoken') {
+      if (!showPages) return;
+      announceFound(foundCount);
+      patch(activeId, (d) => void (d.hint = 'done'));
+      return;
+    }
     patch(activeId, (d) => void (d.hint = 'shown'));
     setHintTab(activeId);
-  }, [noteOn, hasPage, foundCount, data.hint, trayOpen, pageLoading, activeId, patch]);
+  }, [note, showPages, hasPage, foundCount, data.hint, trayOpen, pageLoading, activeId, patch]);
   useEffect(() => {
     if (trayOpen && data.hint !== 'done') patch(activeId, (d) => void (d.hint = 'done'));
   }, [trayOpen, data.hint, activeId, patch]);

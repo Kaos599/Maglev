@@ -184,10 +184,10 @@ check('hint: due once, with files, tray closed', h.foundHintDue(2, 'idle', false
 check('hint: waits until the page has loaded, so it never counts only the first file or two', !h.foundHintDue(1, 'idle', false, true) && h.foundHintDue(46, 'idle', false, false));
 check('hint: copy is plain', h.foundHintText(1) === 'Maglev found 1 file on this page' && h.foundHintText(4) === 'Maglev found 4 files on this page' && h.FOUND_HINT_MS <= 8000);
 
-// ---- the found-files note never repeats the count the Files button shows ----
-const noteOn = h.foundNoteOn ?? (() => true);
-check('note: never while the Files button is on screen with its count, whatever the switch says', !noteOn({ showFilesButton: true, sayFilesFound: true }) && !noteOn({ showFilesButton: true, sayFilesFound: false }));
-check('note: with the button hidden it shows unless it is turned off', noteOn({ showFilesButton: false, sayFilesFound: true }) && !noteOn({ showFilesButton: false, sayFilesFound: false }));
+// ---- the found-files note: spoken with the Files button on screen, shown with it hidden ----
+const foundNote = h.foundNote ?? (() => undefined);
+check('note: with the Files button on screen it is only spoken, whatever the switch says', foundNote({ showFilesButton: true, sayFilesFound: true }) === 'spoken' && foundNote({ showFilesButton: true, sayFilesFound: false }) === 'spoken');
+check('note: with the button hidden it shows, and the switch turns it off', foundNote({ showFilesButton: false, sayFilesFound: true }) === 'shown' && foundNote({ showFilesButton: false, sayFilesFound: false }) === null);
 
 // ---- Kotlin and screen wiring (source checks) ----
 const strip = (s) => s.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
@@ -254,7 +254,8 @@ check('kotlin: fallback hosts live for the app session (companion set)', /privat
 check('kotlin: the crash rebuild resets history and the upgrade', /history\.clear\(\)[\s\S]{0,80}upgrade = null/.test(view));
 check('screen: an untapped download does not open the save sheet', /if \(!opensSaveSheet\(e\.tapped\)\) \{[\s\S]{0,400}DOWNLOAD_HELD_NOTICE[\s\S]{0,200}return;/.test(screen));
 check('screen: the hint shows once per page and ends with the tray or a timer', /foundHintDue\(foundCount, data\.hint, trayOpen, pageLoading\)/.test(screen) && /const pageLoading = page\?\.loading === true/.test(screen) && /FOUND_HINT_MS/.test(screen) && /d\.hint = 'idle'/.test(screen));
-check('screen: the note asks the live settings before it starts and while it shows', /const noteOn = foundNoteOn\(prefs\)/.test(screen) && /const hintShown = noteOn && /.test(screen) && /if \(!noteOn \|\| !hasPage \|\| !foundHintDue\(/.test(screen) && /\}, \[noteOn, hasPage, foundCount, data\.hint/.test(screen));
+check('screen: the note asks the live settings before it starts and while it shows', /const note = foundNote\(prefs\)/.test(screen) && /const hintShown = note === 'shown' && /.test(screen) && /if \(!note \|\| !hasPage \|\| !foundHintDue\(/.test(screen) && /\}, \[note, showPages, hasPage, foundCount, data\.hint/.test(screen));
+check('screen: the spoken note says the same sentence once per page, only with the page in front', /if \(note === 'spoken'\) \{\s*if \(!showPages\) return;\s*announceFound\(foundCount\);\s*patch\(activeId, \(d\) => void \(d\.hint = 'done'\)\);\s*return;/.test(screen) && /announceFound = \(count: number\) => AccessibilityInfo\.announceForAccessibility\(foundHintText\(count\)\)/.test(read('components/browser/FilesButton.tsx')));
 check('event type has tapped', /tapped: boolean;/.test(read('modules/maglev-engine/src/MaglevBrowser.tsx')));
 const browserPrefs = read('utils/prefs/browser.ts');
 const browserProps = read('modules/maglev-engine/src/MaglevBrowser.tsx');

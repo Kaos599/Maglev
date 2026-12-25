@@ -9,7 +9,11 @@ import { haptic } from '../../constants/haptics';
 import { foundTray } from '../../constants/copy';
 import { Button } from '../ui';
 import { useMotion } from '../ui/useMotion';
+import { foundHintText } from '../../utils/browser/hardening';
 import { clampPoint, otherSide, pointToSpot, spotToPoint, type FilesButtonSpot, type Size } from '../../utils/browser/filesButton';
+
+/** The count appearing on the button is silent, so screen readers are told how many files were found. */
+export const announceFound = (count: number) => AccessibilityInfo.announceForAccessibility(foundHintText(count));
 
 export interface FilesButtonProps {
   /** "Files · 3". */

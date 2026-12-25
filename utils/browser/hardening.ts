@@ -146,9 +146,10 @@ export const foundHintDue = (count: number, state: FoundHintState, trayOpen: boo
   count > 0 && state === 'idle' && !trayOpen && !loading;
 
 /**
- * Settings let the note show. With the Files button on screen its count says the same thing, so the note is only for people
- * who hid the button, and Say when files are found turns it off for them too.
+ * How the note is given. With the Files button on screen its count says the same thing to the eye, so the note is only
+ * spoken, for screen readers. With the button hidden it shows, unless Say when files are found is off.
  */
-export const foundNoteOn = (p: { showFilesButton: boolean; sayFilesFound: boolean }): boolean => !p.showFilesButton && p.sayFilesFound;
+export const foundNote = (p: { showFilesButton: boolean; sayFilesFound: boolean }): 'spoken' | 'shown' | null =>
+  p.showFilesButton ? 'spoken' : p.sayFilesFound ? 'shown' : null;
 
 export const foundHintText = (count: number): string => `Maglev found ${count} ${count === 1 ? 'file' : 'files'} on this page`;
