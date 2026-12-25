@@ -8,6 +8,7 @@ These models check the parts that move between states:
 
 - **The lists and the engine** (`FilterLists.tla`): the lists that ship in the APK, the daily update, the compile, the canaries, the swap, a compile that fails or runs out of budget, a compile that takes the process down, Android closing Maglev at any step, an app update that changes the engine's file format, the list switches in Settings, and jobs given up halfway that still finish.
 - **One tab** (`PageBlocking.tla`): when the network check, the element-hiding CSS and the scriptlets reach each frame, what the per-site switch does, and what "Reload without blocking" does for one visit.
+- **A page and its blank frames** (`FrameWorlds.tla`): which of Maglev's two scripts puts the styles, the socket checks and the storage rules into a frame, so that each arrives and none runs twice.
 - **The hider's questions** (`HiderQuestions.tla`): how the frames of a tab share the allowance for looking up class and id names.
 
 They check that a page never loads without an engine, never reads a half-built one, and never waits for ever; that a bad download never replaces a good list; that "Updated" moves only when a tested engine goes live; that a list switched off is gone from the next page and can't come back from a job that was given up; that Maglev always gets back to an engine even when a compile keeps killing it; that scriptlets are in before the page's own scripts; that a site switched off gets nothing; and that "Reload without blocking" lasts one visit.
@@ -115,6 +116,17 @@ The two properties are about what happens eventually, so `FilterLists.cfg` check
 | `ReloadStays` (property) | Reload after a crash opens the site that crashed, not the one the tab was opened with. An `about:blank` or `data:` page is no site and has no address to open again: there the tab's first address loads. |
 | `TypeOK` | As above. |
 
+`FrameWorlds.tla`:
+
+| Rule | In plain words |
+|---|---|
+| `SocketsChecked` | Every frame its start script runs in has its sockets, beacons and frames checked, also one that asks before the view holds a page. |
+| `StylesArrive` | Once both scripts have had their turn, a frame has the site's styles, also a sandboxed one that may run no script. |
+| `StorageOnce` | A rule that writes the site's storage runs in one of the two worlds, never in both. A second, late run would take away what the page has written since. |
+| `LateInOwnOnly` | The isolated world's storage copies never run in a blank frame, which shares the storage of the page that wrote it. |
+| `StorageArrives` | A page whose policy stops the scriptlets, or that asked too early to get them, still gets its storage rules from the isolated world. |
+| `TypeOK` | As above. |
+
 `HiderQuestions.tla`:
 
 | Rule | In plain words |
@@ -162,6 +174,10 @@ Decisions in the rules:
 | `KeepAcrossPrivate.cfg` | "Reload without blocking" stays with a tab that turns private or stops being private. | `ExemptAsAsked` breaks in 3 steps: a page opens, you reload it without blocking, and the tab turns private with blocking still off for the site. |
 | `CrashForgets.cfg` | A page that crashes ends the exemption, because the tab gets a new WebView with an empty page state. | `ExemptAsAsked` breaks in 3 steps: a page opens, you reload it without blocking, and it crashes. The reload blocks again on a site you had just let through. |
 | `ReloadsFirst.cfg` | After a crash the new WebView has no address, so Reload opens the one the tab was opened with. | `ReloadStays` breaks in 3 steps: a tab opened on one site goes to another, the page crashes, and Reload opens the first site. An exemption for the second site ends there too. |
+| `FrameWorlds.cfg` | A frame that asks before the view holds a page has its sockets wrapped and asks again. The isolated world always gets the styles for a frame whose address is another document's, and the storage copies only for a document whose own scriptlets didn't run. | All rules hold in all 72 reachable states. |
+| `NoPageIsOff.cfg` | The earlier code: while the view holds no page, a frame is answered as if blocking were off. | `SocketsChecked` breaks in 1 step: a new tab's page asks before its start has reached the view. It stays without checks, and never asks again. |
+| `StylesByAddress.cfg` | The earlier code: the isolated world gets the styles only when no start script got them for that address. | `StylesArrive` breaks in 3 steps: the page gets its styles, and a sandboxed blank frame in it, where no start script runs, sends the page's address and gets none. |
+| `CopiesTwice.cfg` | The earlier code: the isolated world always gets the storage copies. | `StorageOnce` breaks in 3 steps: the page's scriptlets run, and the copies run again after them. |
 | `HiderQuestions.cfg` | A question past the allowance is answered with "again". The names go back in line, and the hider asks nothing until a new window has begun. | All rules and the property hold in all 1,631 reachable states. |
 | `DropsNames.cfg` | The earlier code: a question past the allowance gets an empty answer, and the hider never asks for a name twice. | `NothingLost` breaks in 4 steps: one frame uses the allowance, another one asks, and its names are gone. Its ads stay for the whole visit. |
 | `AsksAtOnce.cfg` | A refused question is asked again at the hider's usual pace. | `RefusedOnce` breaks in 5 steps: one frame uses the allowance, and another one is refused twice in the same window, and so on until it ends. |
@@ -215,6 +231,14 @@ An earlier draft model for the same feature (`specs/adblock-lists/` on the `spec
 | `Reload` | Reload on the "This page stopped working" screen: `reload` loads the kept address, since the new WebView has none. |
 | `Leave` | `forgetPage` (`PageState.forgotten`), or the tab's view is dropped. |
 
+`FrameWorlds.tla`:
+
+| Action | Code |
+|---|---|
+| `ViewMoves` | `onPageStarted`: `PageState.starts` fills `docUrl`. Until then `BridgePage.noPage` is true. |
+| `Start` | The start script. `CosmeticBridge.answerUrl` notes in `GivenStyles` whether it got its answer (`given`). While `tooEarly` holds it gets `CHECKS_ONLY`. When neither `eval` nor a `<script>` element ran its scriptlets, it calls `MaglevFilters.scriptsRefused` (`told`). |
+| `World` | The isolated world's `init` question, with `borrowed` when the address isn't the frame's own, and `CosmeticBridge.worldReply`. While nothing can be looked up it is told `again` and asks three times more within 16 seconds. |
+
 `HiderQuestions.tla`:
 
 | Action | Code |
@@ -236,7 +260,9 @@ An earlier draft model for the same feature (`specs/adblock-lists/` on the `spec
 - **Old WebView without `DOCUMENT_START_SCRIPT`.** It falls back to `evaluateJavascript`, and scriptlets come late. That is a known limit, not a design choice.
 - **Requests from service workers.** They are checked, but hold no state of their own: each one is judged at that moment by the open tabs of the worker's own profile (`WorkerJudge`), so a private tab's exemption says nothing about a normal tab's worker, nor the other way round. With no tab of its profile open there is no visit to exempt, so the main switch and Allowed sites decide, as any other open tab has them; with no tab at all only the miner list is checked. On a WebView without profiles both kinds of tab share one profile, and a worker is judged by all of them. The worker client gets no page, only the `Referer` or `Origin`, so the per-site switch can't be exact; the design page states the limit.
 - **The switch of a frame that asks at once.** Whether blocking is on for a frame that isn't the top one comes from the page the view holds, and the view learns of a new page on the UI thread. A frame made in the first moments of a page can be judged by the switch of the page before. The rules it gets are still the right ones (`RightRules`). The model reads the switch at once, so it doesn't show this.
-- **WebSockets and beacons.** The start script asks for each (`blockSocket`, `blockBeacon`), and the answer follows the same switch as any request. The allowance on questions is a number, not a state.
+- **WebSockets and beacons.** The start script asks for each (`blockSocket`, `blockBeacon`), and the answer follows the same switch as any request. The allowance on questions is a number, not a state. A socket opened while the view holds no page is let through: the wrapper is there, but Maglev doesn't know the site yet.
+- **A change of lists between the two questions.** The note in `FrameWorlds.tla` is about one engine. When a new one goes live after a page's start script asked and before its isolated world does, the isolated world gets everything from the new one, and a storage rule can run twice there.
+- **Storage rules in the page's world of a blank frame.** They run again in each one, as they do in uBO. Only the late copies stay out.
 - **The blocked page for `$document` rules.** A page in place of the navigation, with Go back and Open anyway (this once); it holds no state beyond the visit.
 - **The blocked counter.** It is a number on screen, not a state.
 
