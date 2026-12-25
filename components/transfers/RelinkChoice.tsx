@@ -7,7 +7,7 @@ import { RELINK, linkReadout } from './relink';
 
 /**
  * The choice after a paused download was given a link to another file, or to one the server can't continue:
- * nothing has changed yet. Keep the old link closes it; Start over with this link downloads from 0 on the new link.
+ * nothing has changed yet. Keep the old link closes it; Start over downloads from 0 on the new link.
  * The new link shows as its host and file name only, never its query string, which can carry a sign-in token.
  * The Change link sheet and the browser's download sheet both show it.
  */

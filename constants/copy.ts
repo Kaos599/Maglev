@@ -2493,7 +2493,7 @@ export const RELINK = {
   copyLink: 'Copy link',
   newLink: 'New link',
   checking: 'Checking the link…',
-  use: 'Use this link',
+  use: 'Use link',
   openSettings: 'Open settings',
   fromPage: 'Find it on the page',
   fieldLabel: 'Paste a new link to the same file',
@@ -2513,7 +2513,7 @@ export const RELINK = {
   /** A pasted link the site refused, after the download's own page gave a fresh one. */
   refusedReadPage: 'That link was refused. Got a fresh link from the page instead.',
   keepOld: 'Keep the old link',
-  startOver: 'Start over with this link',
+  startOver: 'Start over',
   choiceBody: 'Keep the old link, or start over from 0 with this one. Starting over deletes what this download has so far.',
   differentFile: 'That link is a different file.',
   failed: "Couldn't use that link.",
