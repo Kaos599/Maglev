@@ -62,6 +62,22 @@ object DownloadCookies {
         return if (sessionOpen(session)) got else closed()
     }
 
+    /**
+     * "Clear this site's data" in a private tab: runs [clear] on the jar of its own private [session]. `closed: true` says that
+     * the session is over and `unreadable: true` that its jar can't be reached. Nothing was cleared then, and the caller must
+     * not clear the normal jar instead.
+     */
+    fun clearPrivate(session: String, clear: (CookieManager) -> Int): Map<String, Any?> {
+        if (!sessionOpen(session)) return mapOf("removed" to 0, "closed" to true)
+        val removed = try {
+            jarOf(session)?.let(clear)
+        } catch (_: Throwable) {
+            null
+        }
+        if (removed != null) return mapOf("removed" to removed)
+        return mapOf("removed" to 0, (if (sessionOpen(session)) "unreadable" else "closed") to true)
+    }
+
     /** True while the private session [session] is open. */
     fun sessionOpen(session: String): Boolean =
         if (PrivateProfiles.isPrivateName(session)) PrivateProfiles.isLive(session) else PrivateMarker.isOpen(session)

@@ -270,10 +270,21 @@ object SignInCookies {
      * while it touches `CookieManager`. A cookie on a deeper path than the pages asked for is missed.
      */
     fun expire(c: Context, domains: Collection<String>): Int {
-        val names = HashSet<String>()
         val touched = LinkedHashSet<String>()
+        val cm = try { com.maglev.engine.browser.WebViewSupport.cookieManager() } catch (_: Throwable) { null }
+        val removed = if (cm == null) 0 else expireIn(cm, domains, touched)
+        SignInStore.dropHere(c, touched)
+        SignInStore.clearLoginStale(c, touched)
+        return removed
+    }
+
+    /**
+     * The same in the jar [cm], which can be a private session's own, and without the records: they are about the Default jar.
+     * [touched] gets each site it reached.
+     */
+    fun expireIn(cm: android.webkit.CookieManager, domains: Collection<String>, touched: MutableSet<String> = LinkedHashSet()): Int {
+        val names = HashSet<String>()
         try {
-            val cm = com.maglev.engine.browser.WebViewSupport.cookieManager() ?: throw IllegalStateException("no WebView")
             val supported = browserSupported()
             for (d in domains.map { it.trim().trimStart('.').lowercase() }.filter { it.isNotEmpty() }) {
                 touched.add(SignInSites.siteOf(d) ?: d)
@@ -299,8 +310,6 @@ object SignInCookies {
             }
             cm.flush()
         } catch (_: Throwable) { }
-        SignInStore.dropHere(c, touched)
-        SignInStore.clearLoginStale(c, touched)
         return names.size
     }
 }

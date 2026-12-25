@@ -890,40 +890,60 @@ class MaglevEngineModule : Module() {
         // each host they care about. Per name this expires the host-only form and the Domain=.host form, each at "/" and
         // at every directory of the URL's own path, with Secure set so __Secure-/__Host- cookies are accepted.
         // https://developer.android.com/reference/android/webkit/CookieManager#setCookie(java.lang.String,%20java.lang.String)
-        AsyncFunction("clearCookies") { urls: List<String>, promise: Promise ->
-            var removed = 0
-            // First through SignInCookies.expire, which also drops the "signed in here" record of each site it touches (the
-            // jar those records vouched for is being cleared). It holds no lock while it touches CookieManager.
-            runCatching {
-                val c = context
-                val hosts = urls.mapNotNull { SignInSites.hostOf(it) }.distinct()
-                if (c != null && hosts.isNotEmpty()) removed += SignInCookies.expire(c, hosts)
-            }
-            // Then the page-path pass below, which also reaches cookies on the directories of each link's own path.
-            runCatching {
-                val cm = WebViewSupport.cookieManager() ?: return@runCatching
-                for (url in urls) {
-                    val parsed = Uri.parse(url)
-                    val host = parsed.host ?: continue
-                    val names = cm.getCookie(url)?.split(";")?.map { it.substringBefore("=").trim() }?.filter { it.isNotEmpty() }?.distinct() ?: continue
-                    val paths = linkedSetOf("/")
-                    var dir = ""
-                    for (seg in (parsed.path ?: "").split("/").filter { it.isNotEmpty() }.dropLast(1)) {
-                        dir += "/$seg"
-                        paths.add(dir)
-                    }
-                    for (name in names) {
-                        for (path in paths) {
-                            cm.setCookie(url, "$name=; Max-Age=0; Path=$path; Secure")
-                            cm.setCookie(url, "$name=; Domain=.$host; Max-Age=0; Path=$path; Secure")
-                        }
-                        removed++
-                    }
+        // [session]: the private session of a private tab's page. Then only that session's jar is touched, and the answer is
+        // {removed}, with closed: true once it is over and unreadable: true when its jar can't be reached.
+        AsyncFunction("clearCookies") { urls: List<String>, session: String?, promise: Promise ->
+            val hosts = urls.mapNotNull { SignInSites.hostOf(it) }.distinct()
+            // The normal jar, which a private session without a profile uses too.
+            val normal = {
+                var removed = 0
+                // First through SignInCookies.expire, which also drops the "signed in here" record of each site it touches (the
+                // jar those records vouched for is being cleared). It holds no lock while it touches CookieManager.
+                runCatching {
+                    val c = context
+                    if (c != null && hosts.isNotEmpty()) removed += SignInCookies.expire(c, hosts)
                 }
-                cm.flush()
+                runCatching {
+                    val cm = WebViewSupport.cookieManager()
+                    if (cm != null) removed += expireByPath(cm, urls)
+                }
+                removed
             }
-            promise.resolve(removed)
+            if (session == null) {
+                promise.resolve(normal())
+            } else {
+                promise.resolve(
+                    com.maglev.engine.browser.DownloadCookies.clearPrivate(session) { jar ->
+                        if (PrivateProfiles.isPrivateName(session)) SignInCookies.expireIn(jar, hosts) + expireByPath(jar, urls) else normal()
+                    },
+                )
+            }
         }
+    }
+
+    /** `clearCookies`, the page-path pass: also reaches cookies on the directories of each link's own path. */
+    private fun expireByPath(cm: android.webkit.CookieManager, urls: List<String>): Int {
+        var removed = 0
+        for (url in urls) {
+            val parsed = Uri.parse(url)
+            val host = parsed.host ?: continue
+            val names = cm.getCookie(url)?.split(";")?.map { it.substringBefore("=").trim() }?.filter { it.isNotEmpty() }?.distinct() ?: continue
+            val paths = linkedSetOf("/")
+            var dir = ""
+            for (seg in (parsed.path ?: "").split("/").filter { it.isNotEmpty() }.dropLast(1)) {
+                dir += "/$seg"
+                paths.add(dir)
+            }
+            for (name in names) {
+                for (path in paths) {
+                    cm.setCookie(url, "$name=; Max-Age=0; Path=$path; Secure")
+                    cm.setCookie(url, "$name=; Domain=.$host; Max-Age=0; Path=$path; Secure")
+                }
+                removed++
+            }
+        }
+        cm.flush()
+        return removed
     }
 
     /** Subtitles. */
