@@ -121,7 +121,8 @@ fn finish_files_with(
         let part = part_path(&folder, &rec.name);
         if let publication::Whose::Own(own) = publication::whose(rec, &part) {
             own.delete();
-        } else if rec.stream.is_some() {
+        } else if rec.stream.is_some() || rec.part_identity.is_none() {
+            // Stream parts and rows from older versions have no number. Kotlin has just read this file by its name.
             let _ = std::fs::remove_file(&part);
         }
         let _ = std::fs::remove_file(sidecar_path(&folder, &rec.name));

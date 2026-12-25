@@ -218,7 +218,8 @@ check('a single MPEG-TS stream is rewrapped into MP4 and kept as .ts when that f
 check('audio extraction wires extract_audio from TS -> Rust -> Kotlin without re-encoding', () => {
   const driver = readRustModule('native/maglev-core/src/http_dl/driver.rs');
   assert(/pub extract_audio: bool/.test(driver), 'Rust DownloadOptions/DlRecord extract_audio');
-  assert(/remove_file\(part_path\(&folder, &rec\.name\)\)/.test(driver), 'Rust finish_files cleans extracted .part');
+  const muxDone = /if rec\.mux_needed \{([\s\S]*?)return Ok\(\(\)\);/.exec(driver)?.[1] ?? '';
+  assert(/whose\(rec, &part\)[\s\S]*own\.delete\(\)[\s\S]*remove_file\(&part\)/.test(muxDone), 'Rust finish_files cleans extracted .part');
   assert(/"extract_audio"/.test(muxJobs) && /\$name\.part/.test(muxJobs), 'MuxJobs reads extract_audio and .part');
   assert(/StreamMuxer\.extractAudio\(/.test(host), 'EngineHost calls StreamMuxer.extractAudio');
   assert(/fun extractAudio\(/.test(muxer) && /firstTrack\(ex, "audio\/"\)/.test(muxer), 'StreamMuxer extracts audio track cleanly');
