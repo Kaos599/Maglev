@@ -27,7 +27,7 @@ impl AdmissionGuard {
         Self { admitting: engine.admitting.clone(), id: id.to_owned() }
     }
 
-    fn is_removing(engine: &MaglevEngine, id: &str) -> bool {
+    pub(super) fn is_removing(engine: &MaglevEngine, id: &str) -> bool {
         engine.admitting.lock().get(id) == Some(&Self::REMOVING)
     }
 }

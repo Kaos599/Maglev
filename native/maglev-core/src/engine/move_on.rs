@@ -910,6 +910,14 @@ impl MaglevEngine {
     /// both stay, also when Maglev ends before that, or when the torrent was added again.
     fn free_left_copy(&self, id: &str, left: FirstCopy) -> bool {
         let FirstCopy { note, plan } = left;
+        // The removal itself still holds the torrent, and to the look below that is one being added again. A read done
+        // before is answered at once, so this can come first.
+        while super::add::AdmissionGuard::is_removing(self, id) {
+            if self.shutting_down.load(Ordering::SeqCst) {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
         let seen = loop {
             let seen = self.read_saved(id, &plan);
             if seen != Seen::Stopped {
