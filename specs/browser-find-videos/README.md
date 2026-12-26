@@ -17,20 +17,44 @@ A page that says where its video is lists it in Found before play: in the main p
 - An open web component is searched like the page for media elements, player settings and known embeds, also before play, and watched for changes. No search finds a component, so the first 4,000 elements of a page are asked one by one, for at most 20 components, nested ones included. A blocked component, one inside a link and a clip inside a link of one add nothing.
 - Structured data, scripts and settings share one 200,000-character text budget per document, in that order. Ordinary scripts contribute up to 20,000 characters each. A longer script is searched for media addresses and only the text around them is read, over at most 2,000,000 characters per document; past that a long script gives only its first 20,000. Scan again resets both limits for the main document.
 - A known YouTube, Vimeo or Dailymotion embed (iframe, or a JSON-LD `embedUrl`) becomes a row for the video's own page, named by the iframe's title when it has one. So does one that keeps its address in `data-src` or `data-lazy-src` until a tap or a scroll. The original address still goes to the blocker's subdocument rules.
-- An element the scan cannot reach (never added to the page, or inside a closed web component) is known from the page's own list of loaded media, reported by `StreamSniff`. The page's word is only a hint: a row needs a request Maglev let through with a Range header in the same document, which a blocked file, a poster and a made-up address all lack. An address whose ending already says what it is has a row from its request; there the report tells that it is a file of its own and no piece of a stream. An address with no such ending is not taken once a playlist was seen, because it would be a piece of it. The browser lists a load when it ends, so a file of more than a few megabytes shows up once it has loaded or the player moves on. A request for the whole file (`Range: bytes=0-`), which is how an element asks, says the same at once. One frame reports at most 50 of each kind for each page it shows, and nothing is read from the network.
+- An element the scan cannot reach (never added to the page, or inside a closed web component) is known from the page's own list of loaded media, reported by `StreamSniff`. The page's word is only a hint: a row needs a request Maglev let through with a Range header in the same document, which a blocked file, a poster and a made-up address all lack. An address whose ending already says what it is has a row from its request; there the report tells that it is a file of its own and no piece of a stream. An address with no such ending is not taken once a playlist was seen, because it would be a piece of it. The browser lists a load when it ends, so a file of more than a few megabytes shows up once it has loaded or the player moves on. A request for the whole file (`Range: bytes=0-`) can say the same at once for other formats; it cannot establish that a transport stream is not a segment. One frame reports at most 50 of each kind for each page it shows, and nothing is read from the network.
 - The main frame also reports the UA, DRM and blob notes. Scan again asks every committed frame to report current declarations, including previously shown items. The [delivery model](../video-sites-quick/FrameDelivery.tla) covers the reset and history races. A reset does not refill a subframe’s script or item allowance.
 
 ## A stream and its parts
+
+[StreamEvidence](StreamEvidence.tla) abstracts a selected stream and an unrelated one for refresh,
+playing marks, numbered transport streams and private page replay. Identity rejects accepting another stream on path, folder or range alone and rejects a private replay.
+The code paths are StreamLinkRefresh.findFresh and streamProbe, nowPlaying.playingIds, and classifyNetwork in
+FoundClassifier. The executable fixtures cover the actual addresses and request handling; the model does not prove URL parsing. WholeRequest separately rejects treating an ambiguous range as a file while preserving an independently declared file.
+
+
+[StreamName](StreamName.tla) models editing the save name, a probe restart, and selecting a different
+stream. Edit maps to StreamSheet's text change, Retry to its layout-effect restart, and Select to a
+new selection. Preserved rejects resetting an edit on retry; Fresh requires a new selection to start
+with its own default. The browser UI regression runs the synchronous probe setup itself.
+
+
+[StreamCapacity](StreamCapacity.tla) exposes the unresolved admission tradeoff using a two-entry abstraction of
+the host cap. Two opaque query values can be a rotation or distinct selections. Rejecting the next observation
+can lose a new stream; evicting an earlier one can lose a distinct stream. The implementation has no evidence to
+identify credentials, and StreamSniffIdentityTest currently exposes the token-churn failure. This model does not
+establish a safe eviction or query-classification policy.
+
+[StreamIdentity](StreamIdentity.tla) follows two query-selected playlists and a low-latency reload
+through a two-place abstraction of the per-host sniff limit. Key maps to Android's StreamSniffGate
+and to normalized addresses in the Files list; the reload shares its normalized address while the other query does not. Distinct opaque paths also stay distinct, as either may select a different quality.
+Different and ReloadOnce reject path-only identity and retaining delivery directives respectively;
+Bounded preserves the cap. The fixtures exercise real query strings and both code paths.
+
 
 [StreamParts](StreamParts.tla) follows a main playlist, one of its qualities, one piece and another film of the same
 folder. The player asks for the first three in that order and for the other film at any moment, and each can be
 recognised later still: an address that hides its type is known only by its reply.
 
 A playlist gives up its row only when it is known to belong to the main one. The proof is the main playlist's own text,
-which Maglev's script reads in the page once a player runs. While no text was read, a playlist called "master" stands
-for those in its folder. MainStands and OtherStands say that neither film is ever hidden: a row too many is better than
-a film nobody can reach. Order goes by which playlist was asked for first and Arrival by which row came first, and both
-lose the main film to a short one before it. Cover goes on trusting the name after the text was read.
+which Maglev's script reads in the page once a player runs. An unread playlist called "master" does not prove that
+another stream in its folder belongs to it. MainStands and OtherStands preserve both films; QualityFolded follows an
+explicit declaration. Order, Arrival and Cover reject inferring ownership from request order, arrival or a name.
 
 Each playlist is one address in this model. A low-latency player adds new HLS delivery directives to every reload of a
 quality, and Maglev leaves those out of the address before anything is compared (`FoundClassifier.normalize`), so all

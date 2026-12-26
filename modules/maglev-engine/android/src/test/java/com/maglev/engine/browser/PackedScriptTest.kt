@@ -1,5 +1,6 @@
 package com.maglev.engine.browser
 
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -15,8 +16,13 @@ class PackedScriptTest {
         assertEquals(listOf("var src='https://cdn.example.com/a/master.m3u8?t=new';"), PackedScript.unpackAll(player))
         assertEquals(
             "https://cdn.example.com/a/master.m3u8?t=new",
-            StreamLinkRefresh.findFresh("https://cdn.example.com/a/master.m3u8?t=old", player),
+            StreamLinkRefresh.findFresh("https://cdn.example.com/a/master.m3u8?t=new", player),
         )
+    }
+
+    @Test fun anotherQueryDoesNotProveTheSelectedStream() {
+        val selected = "https://cdn.test/manifest?channel=one"
+        assertNull(StreamLinkRefresh.findFresh(selected, "https://cdn.test/manifest?channel=two"))
     }
 
     /** Counts the characters read from a page, so its cost is checked without a clock. */
@@ -65,6 +71,6 @@ class PackedScriptTest {
     @Test fun aLinkInThePageItselfIsStillFound() {
         val link = "https://cdn.example.com/a/master.m3u8?t=new"
         val grown = page("0 ".repeat(20_000), 1, "x".repeat(1_000))
-        assertTrue(StreamLinkRefresh.findFresh("https://cdn.example.com/a/master.m3u8?t=old", "$grown<a href=\"$link\">") == link)
+        assertTrue(StreamLinkRefresh.findFresh("https://cdn.example.com/a/master.m3u8?t=new", "$grown<a href=\"$link\">") == link)
     }
 }

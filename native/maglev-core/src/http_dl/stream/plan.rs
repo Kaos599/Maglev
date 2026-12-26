@@ -8,9 +8,6 @@ use super::hls::{AudioEntry, Master, Variant};
 use super::{MediaPlan, StreamError, StreamKind, StreamSpec, TrackRole, MAX_SEGMENTS};
 use crate::http_dl::sidecar::TrackSide;
 
-/// The id of the only variant of a media playlist opened on its own.
-pub const SINGLE_VARIANT_ID: &str = "v0";
-
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct VariantOut {
     pub id: String,
@@ -105,7 +102,44 @@ fn group_audio<'a>(m: &'a Master, v: &Variant) -> Vec<&'a AudioEntry> {
     }
 }
 
-pub fn probe_hls_master(m: &Master, duration_sec: f64, interactive: bool) -> StreamProbe {
+// IDs cross the bridge and are persisted. Keep addresses and credentials out of them.
+fn identity(kind: &str, parts: &str) -> String {
+    use sha1w::ISha1;
+    let mut hash = sha1w::Sha1::new();
+    hash.update(kind.as_bytes());
+    hash.update(parts.as_bytes());
+    let bytes = hash.finish();
+    let mut out = String::with_capacity(kind.len() + bytes.len() * 2);
+    out.push_str(kind);
+    for byte in bytes { use std::fmt::Write; write!(&mut out, "{byte:02x}").expect("writing to a string"); }
+    out
+}
+
+fn audio_identity(a: &AudioEntry) -> String {
+    identity("ha1", &format!("{:?}", (&a.uri, &a.identity_attrs)))
+}
+
+fn variant_identity(v: &Variant) -> String {
+    identity("hv1", &format!("{:?}", (&v.uri, &v.identity_attrs)))
+}
+
+/// The previously inspected standalone media request; fragments are never sent in requests.
+pub fn media_variant_id(url: &str) -> String {
+    identity("hm1", url.split('#').next().unwrap_or(url))
+}
+
+/// A legacy positional ID cannot distinguish an old master from a standalone playlist.
+pub fn matches_hls_media(url: &str, spec: &StreamSpec) -> bool {
+    spec.audio_id.is_none() && spec.variant_id == media_variant_id(url)
+}
+
+fn variant_choice_id(m: &Master, v: &Variant) -> String {
+    let tracks = group_audio(m, v);
+    let automatic = tracks.iter().copied().find(|a| a.default).or_else(|| tracks.first().copied());
+    format!("{}.{}", variant_identity(v), automatic.map(audio_identity).unwrap_or_else(|| "none".to_string()))
+}
+
+pub fn probe_hls_master(m: &Master, duration_sec: f64, _interactive: bool) -> StreamProbe {
     let mut variants: Vec<VariantOut> = m
         .variants
         .iter()
@@ -119,39 +153,32 @@ pub fn probe_hls_master(m: &Master, duration_sec: f64, interactive: bool) -> Str
                 "muxed"
             };
             VariantOut {
-                id: format!("v{}", v.index),
+                id: variant_choice_id(m, v),
                 height: v.height,
                 width: v.width,
                 bandwidth: v.bandwidth,
                 codecs: v.codecs.clone(),
                 est_bytes: est_bytes(v.avg_bandwidth.unwrap_or(v.bandwidth), duration_sec),
                 audio,
-                audio_track_ids: interactive.then(|| tracks.iter().map(|a| format!("a{}", a.index)).collect()),
+                audio_track_ids: Some(tracks.iter().map(|a| audio_identity(a)).collect()),
             }
         })
         .collect();
     sort_variants(&mut variants);
-    let mut audio_tracks: Vec<AudioOut> = Vec::new();
-    let mut seen: Vec<(Option<String>, Option<String>)> = Vec::new();
-    for a in m.audio.iter().filter(|a| a.uri.is_some()) {
-        let key = (a.lang.clone(), a.name.clone());
-        if !interactive && seen.contains(&key) {
-            continue;
-        }
-        seen.push(key);
-        audio_tracks.push(AudioOut { id: format!("a{}", a.index), lang: a.lang.clone(), name: a.name.clone(), bandwidth: None });
-    }
+    let audio_tracks = m.audio.iter().filter(|a| a.uri.is_some()).map(|a| AudioOut {
+        id: audio_identity(a), lang: a.lang.clone(), name: a.name.clone(), bandwidth: None,
+    }).collect();
     StreamProbe { kind: StreamKind::Hls, title: None, duration_sec, variants, audio_tracks }
 }
 
 /// A media playlist opened on its own: one variant.
-pub fn probe_hls_media(p: &MediaPlan) -> StreamProbe {
+pub fn probe_hls_media(p: &MediaPlan, url: &str) -> StreamProbe {
     StreamProbe {
         kind: StreamKind::Hls,
         title: None,
         duration_sec: p.duration_sec,
         variants: vec![VariantOut {
-            id: SINGLE_VARIANT_ID.to_string(),
+            id: media_variant_id(url),
             height: None,
             width: None,
             bandwidth: 0,
@@ -173,24 +200,21 @@ pub struct Selected {
     pub bandwidth: u64,
 }
 
-/// The variant for `spec.variant_id` (`v<index>`), and its audio track: the one asked for when its group has it
-/// (or one with the same language), else the default, else the first. A variant with no audio group has none.
+/// Resolve only a unique previously inspected rendition and its exact selected or automatic audio.
 pub fn select_hls(m: &Master, spec: &StreamSpec) -> Result<Selected, StreamError> {
-    let v = m
-        .variants
-        .iter()
-        .find(|v| format!("v{}", v.index) == spec.variant_id)
-        .ok_or(StreamError::Unsupported)?;
+    let (variant_id, automatic_id) = spec.variant_id.split_once('.').ok_or(StreamError::Unsupported)?;
+    let mut variants = m.variants.iter().filter(|v| variant_identity(v) == variant_id);
+    let v = variants.next().ok_or(StreamError::Unsupported)?;
+    if variants.next().is_some() { return Err(StreamError::Unsupported); }
     let group = group_audio(m, v);
-    let audio_uri = if group.is_empty() {
+    let wanted = spec.audio_id.as_deref().unwrap_or(automatic_id);
+    let audio_uri = if wanted == "none" && spec.audio_id.is_none() && group.is_empty() {
         None
     } else {
-        let wanted = spec.audio_id.as_deref().and_then(|id| m.audio.iter().find(|a| format!("a{}", a.index) == id));
-        let pick = wanted
-            .and_then(|w| group.iter().copied().find(|g| g.index == w.index).or_else(|| group.iter().copied().find(|g| g.lang.is_some() && g.lang == w.lang)))
-            .or_else(|| group.iter().copied().find(|g| g.default))
-            .or_else(|| group.first().copied());
-        pick.and_then(|a| a.uri.clone())
+        let mut matches = group.iter().copied().filter(|a| audio_identity(a) == wanted);
+        let audio = matches.next().ok_or(StreamError::Unsupported)?;
+        if matches.next().is_some() { return Err(StreamError::Unsupported); }
+        audio.uri.clone()
     };
     Ok(Selected { video_uri: v.uri.clone(), audio_uri, height: v.height, bandwidth: v.avg_bandwidth.unwrap_or(v.bandwidth) })
 }
@@ -405,13 +429,14 @@ mod tests {
     fn master_probe_lists_sorted_variants_audio_kinds_and_tracks() {
         let m = master(MASTER);
         let p = probe_hls_master(&m, 600.0, false);
-        assert_eq!(p.variants.iter().map(|v| v.id.as_str()).collect::<Vec<_>>(), vec!["v1", "v2", "v0"]);
+        assert_eq!(p.variants.iter().map(|v| v.height).collect::<Vec<_>>(), vec![Some(1080), Some(720), Some(360)]);
+        assert_eq!(p.variants[0].id, variant_choice_id(&m, &m.variants[1]));
         assert_eq!(p.variants[0].audio, "separate");
         assert_eq!(p.variants[0].est_bytes, Some(225_000_000));
         // The 720p entry has no audio group and no audio codec listed.
         assert_eq!(p.variants[1].audio, "none");
         assert_eq!(p.audio_tracks.len(), 2);
-        assert_eq!(p.audio_tracks[0].id, "a0");
+        assert_eq!(p.audio_tracks[0].id, audio_identity(&m.audio[0]));
         assert_eq!(p.audio_tracks[1].lang.as_deref(), Some("fr"));
         assert_eq!(best_hls_variant(&m).unwrap().index, 1);
     }
@@ -424,23 +449,219 @@ mod tests {
             #EXT-X-STREAM-INF:BANDWIDTH=900000,AUDIO=\"en\"\n720.m3u8\n\
             #EXT-X-STREAM-INF:BANDWIDTH=500000,AUDIO=\"fr\"\n480.m3u8\n");
         let data = serde_json::to_value(probe_hls_master(&m, 4.0, true)).unwrap();
-        assert_eq!(data["variants"][0]["audio_track_ids"], serde_json::json!(["a0"]));
-        assert_eq!(data["variants"][1]["audio_track_ids"], serde_json::json!(["a1"]));
+        assert_eq!(data["variants"][0]["audio_track_ids"], serde_json::json!([audio_identity(&m.audio[0])]));
+        assert_eq!(data["variants"][1]["audio_track_ids"], serde_json::json!([audio_identity(&m.audio[1])]));
     }
 
     #[test]
     fn hls_selection_picks_variant_and_audio() {
         let m = master(MASTER);
-        let s = select_hls(&m, &spec(StreamKind::Hls, "v1", None)).unwrap();
+        let s = select_hls(&m, &spec(StreamKind::Hls, &variant_choice_id(&m, &m.variants[1]), None)).unwrap();
         assert_eq!(s.video_uri, "https://cdn.test/1080.m3u8");
         assert_eq!(s.audio_uri.as_deref(), Some("https://cdn.test/en.m3u8"));
         assert_eq!(s.height, Some(1080));
-        let s = select_hls(&m, &spec(StreamKind::Hls, "v0", Some("a1"))).unwrap();
+        let s = select_hls(&m, &spec(StreamKind::Hls, &variant_choice_id(&m, &m.variants[0]), Some(&audio_identity(&m.audio[1])))).unwrap();
         assert_eq!(s.audio_uri.as_deref(), Some("https://cdn.test/fr.m3u8"));
-        // No audio group: nothing separate, whatever audio id came.
-        let s = select_hls(&m, &spec(StreamKind::Hls, "v2", Some("a1"))).unwrap();
-        assert_eq!(s.audio_uri, None);
+        // An explicit audio choice cannot apply to a variant without that track.
+        assert_eq!(select_hls(&m, &spec(StreamKind::Hls, &variant_choice_id(&m, &m.variants[2]), Some(&audio_identity(&m.audio[1])))), Err(StreamError::Unsupported));
         assert_eq!(select_hls(&m, &spec(StreamKind::Hls, "v9", None)), Err(StreamError::Unsupported));
+    }
+
+    #[test]
+    fn filtered_probe_ids_resolve_in_the_original_master_without_renumbering() {
+        let original = master(MASTER);
+        let mut filtered = original.clone();
+        filtered.variants.retain(|v| v.height != Some(1080));
+        let probe = probe_hls_master(&filtered, 1.0, true);
+        assert_eq!(probe.variants.len(), 2);
+        for variant in &probe.variants {
+            let selected = select_hls(&original, &spec(StreamKind::Hls, &variant.id, None)).unwrap();
+            assert_eq!(selected.height, variant.height);
+            assert_eq!(selected.video_uri, if variant.height == Some(720) { "https://cdn.test/720.m3u8" } else { "https://cdn.test/360.m3u8" });
+        }
+    }
+
+    #[test]
+    fn selected_hls_quality_and_audio_survive_reorder_on_start_and_resume() {
+        let before = master(MASTER);
+        let probe = probe_hls_master(&before, 10.0, true);
+        let selected_v = &probe.variants.iter().find(|v| v.height == Some(1080)).unwrap().id;
+        let selected_a = &probe.audio_tracks.iter().find(|a| a.lang.as_deref() == Some("fr")).unwrap().id;
+        let selection = spec(StreamKind::Hls, selected_v, Some(selected_a));
+        let mut after = before.clone();
+        after.variants.rotate_left(1);
+        after.audio.reverse();
+        for (i, v) in after.variants.iter_mut().enumerate() { v.index = i; }
+        for (i, a) in after.audio.iter_mut().enumerate() { a.index = i; }
+        for _ in 0..2 {
+            let picked = select_hls(&after, &selection).unwrap();
+            assert_eq!(picked.video_uri, "https://cdn.test/1080.m3u8");
+            assert_eq!(picked.audio_uri.as_deref(), Some("https://cdn.test/fr.m3u8"));
+        }
+    }
+
+    #[test]
+    fn saved_selection_reloads_and_resolves_after_a_master_reorder() {
+        let before = master(MASTER);
+        let probe = probe_hls_master(&before, 5.0, true);
+        let v = probe.variants.iter().find(|v| v.height == Some(1080)).unwrap();
+        let a = probe.audio_tracks.iter().find(|a| a.lang.as_deref() == Some("fr")).unwrap();
+        let record = super::super::StreamRec {
+            kind: StreamKind::Hls, variant_id: v.id.clone(), audio_id: Some(a.id.clone()),
+            segments_done: 2, segments_total: 5, chunks: 4,
+        };
+        let encoded = serde_json::to_string(&record).unwrap();
+        assert!(!encoded.contains("cdn.test") && !encoded.contains("m3u8"));
+        let restored: super::super::StreamRec = serde_json::from_str(&encoded).unwrap();
+        assert_eq!((restored.segments_done, restored.segments_total), (2, 5));
+        let mut after = before.clone();
+        after.variants.reverse();
+        after.audio.reverse();
+        for (i, item) in after.variants.iter_mut().enumerate() { item.index = i; }
+        for (i, item) in after.audio.iter_mut().enumerate() { item.index = i; }
+        let selected = select_hls(&after, &restored.spec()).unwrap();
+        assert_eq!(selected.video_uri, "https://cdn.test/1080.m3u8");
+        assert_eq!(selected.audio_uri.as_deref(), Some("https://cdn.test/fr.m3u8"));
+    }
+
+    #[test]
+    fn removed_hls_quality_cannot_reuse_its_position() {
+        let before = master(MASTER);
+        let probe = probe_hls_master(&before, 10.0, true);
+        let selected_v = &probe.variants.iter().find(|v| v.height == Some(1080)).unwrap().id;
+        let mut after = before.clone();
+        after.variants.retain(|v| v.height != Some(1080));
+        for (i, v) in after.variants.iter_mut().enumerate() { v.index = i; }
+        assert_eq!(select_hls(&after, &spec(StreamKind::Hls, selected_v, None)), Err(StreamError::Unsupported));
+    }
+
+    #[test]
+    fn reordered_hls_audio_does_not_change_the_selected_language() {
+        let before = master(MASTER);
+        let probe = probe_hls_master(&before, 10.0, true);
+        let variant = &probe.variants.iter().find(|v| v.height == Some(1080)).unwrap().id;
+        let audio = &probe.audio_tracks.iter().find(|a| a.lang.as_deref() == Some("fr")).unwrap().id;
+        let mut after = before.clone();
+        after.audio.reverse();
+        for (i, a) in after.audio.iter_mut().enumerate() { a.index = i; }
+        let selected = select_hls(&after, &spec(StreamKind::Hls, variant, Some(audio))).unwrap();
+        assert_eq!(selected.audio_uri.as_deref(), Some("https://cdn.test/fr.m3u8"));
+    }
+
+    #[test]
+    fn removed_or_foreign_hls_audio_never_falls_back() {
+        let before = master(MASTER);
+        let probe = probe_hls_master(&before, 10.0, true);
+        let variant = &probe.variants.iter().find(|v| v.height == Some(1080)).unwrap().id;
+        let audio = &probe.audio_tracks.iter().find(|a| a.lang.as_deref() == Some("fr")).unwrap().id;
+        let selection = spec(StreamKind::Hls, variant, Some(audio));
+        let mut after = before.clone();
+        after.audio.retain(|a| a.lang.as_deref() != Some("fr"));
+        assert_eq!(select_hls(&after, &selection), Err(StreamError::Unsupported));
+        assert_eq!(select_hls(&before, &spec(StreamKind::Hls, variant, Some("absent"))), Err(StreamError::Unsupported));
+    }
+
+    #[test]
+    fn audio_from_another_group_is_not_an_equivalent_choice() {
+        let m = master("#EXTM3U\n\
+            #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"one\",NAME=\"English 1\",LANGUAGE=\"en\",URI=\"one.m3u8\"\n\
+            #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"two\",NAME=\"English 2\",LANGUAGE=\"en\",URI=\"two.m3u8\"\n\
+            #EXT-X-STREAM-INF:BANDWIDTH=900000,AUDIO=\"one\"\n720.m3u8\n");
+        assert_eq!(select_hls(&m, &spec(StreamKind::Hls, &variant_choice_id(&m, &m.variants[0]), Some(&audio_identity(&m.audio[1])))), Err(StreamError::Unsupported));
+    }
+
+    #[test]
+    fn positional_master_ids_are_readable_but_never_authorize_a_choice() {
+        let old = spec(StreamKind::Hls, "v0", Some("a0"));
+        assert_eq!(select_hls(&master(MASTER), &old), Err(StreamError::Unsupported));
+    }
+
+    #[test]
+    fn automatic_audio_keeps_its_probe_choice_across_reorder_and_default_change() {
+        let before = master(MASTER);
+        let probe = probe_hls_master(&before, 10.0, true);
+        let variant = &probe.variants.iter().find(|v| v.height == Some(1080)).unwrap().id;
+        let saved = spec(StreamKind::Hls, variant, None);
+        let mut after = before.clone();
+        after.audio.reverse();
+        for (i, a) in after.audio.iter_mut().enumerate() { a.index = i; a.default = a.lang.as_deref() == Some("fr"); }
+        assert_eq!(select_hls(&after, &saved).unwrap().audio_uri.as_deref(), Some("https://cdn.test/en.m3u8"));
+        after.audio.retain(|a| a.lang.as_deref() != Some("en"));
+        assert_eq!(select_hls(&after, &saved), Err(StreamError::Unsupported));
+    }
+
+    #[test]
+    fn duplicate_rendition_identity_is_ambiguous() {
+        let before = master(MASTER);
+        let probe = probe_hls_master(&before, 10.0, true);
+        let variant = &probe.variants.iter().find(|v| v.height == Some(1080)).unwrap().id;
+        let mut after = before.clone();
+        let mut duplicate = after.variants.iter().find(|v| v.height == Some(1080)).unwrap().clone();
+        duplicate.index = after.variants.len();
+        after.variants.push(duplicate);
+        assert_eq!(select_hls(&after, &spec(StreamKind::Hls, variant, None)), Err(StreamError::Unsupported));
+    }
+
+    #[test]
+    fn changes_to_other_rendition_attributes_are_not_assumed_equivalent() {
+        let before = master("#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"a\",NAME=\"English\",LANGUAGE=\"en\",CHANNELS=\"2\",URI=\"en.m3u8\"\n#EXT-X-STREAM-INF:BANDWIDTH=100,AUDIO=\"a\",VIDEO-RANGE=SDR\nv.m3u8\n");
+        let probe = probe_hls_master(&before, 1.0, true);
+        let selection = spec(StreamKind::Hls, &probe.variants[0].id, Some(&probe.audio_tracks[0].id));
+        let changed_video = master("#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"a\",NAME=\"English\",LANGUAGE=\"en\",CHANNELS=\"2\",URI=\"en.m3u8\"\n#EXT-X-STREAM-INF:BANDWIDTH=100,AUDIO=\"a\",VIDEO-RANGE=PQ\nv.m3u8\n");
+        let changed_audio = master("#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"a\",NAME=\"English\",LANGUAGE=\"en\",CHANNELS=\"6\",URI=\"en.m3u8\"\n#EXT-X-STREAM-INF:BANDWIDTH=100,AUDIO=\"a\",VIDEO-RANGE=SDR\nv.m3u8\n");
+        assert_eq!(select_hls(&changed_video, &selection), Err(StreamError::Unsupported));
+        assert_eq!(select_hls(&changed_audio, &selection), Err(StreamError::Unsupported));
+    }
+
+    #[test]
+    fn reordered_duplicate_attribute_names_do_not_share_an_identity() {
+        let before = master("#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=100,BANDWIDTH=200\nv.m3u8\n");
+        let after = master("#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=200,BANDWIDTH=100\nv.m3u8\n");
+        let probe = probe_hls_master(&before, 1.0, true);
+        assert_eq!(select_hls(&after, &spec(StreamKind::Hls, &probe.variants[0].id, None)), Err(StreamError::Unsupported));
+    }
+
+    #[test]
+    fn reordering_tag_attributes_keeps_the_same_track() {
+        let before = master("#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"a\",NAME=\"English\",LANGUAGE=\"en\",URI=\"en.m3u8\"\n#EXT-X-STREAM-INF:BANDWIDTH=100,AUDIO=\"a\"\nv.m3u8\n");
+        let after = master("#EXTM3U\n#EXT-X-MEDIA:LANGUAGE=\"en\",URI=\"en.m3u8\",NAME=\"English\",GROUP-ID=\"a\",TYPE=AUDIO\n#EXT-X-STREAM-INF:AUDIO=\"a\",BANDWIDTH=100\nv.m3u8\n");
+        let probe = probe_hls_master(&before, 1.0, true);
+        let sel = spec(StreamKind::Hls, &probe.variants[0].id, Some(&probe.audio_tracks[0].id));
+        assert_eq!(select_hls(&after, &sel).unwrap().audio_uri.as_deref(), Some("https://cdn.test/en.m3u8"));
+    }
+
+    #[test]
+    fn hls_ids_are_opaque_and_keep_query_differences() {
+        let one = master("#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=100\na.m3u8?token=secret-one\n");
+        let two = master("#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=100\na.m3u8?token=secret-two\n");
+        let a = &probe_hls_master(&one, 1.0, true).variants[0].id;
+        let b = &probe_hls_master(&two, 1.0, true).variants[0].id;
+        assert_ne!(a, b);
+        assert!(!a.contains("secret") && !a.contains("https://") && !a.contains("m3u8"));
+    }
+
+    #[test]
+    fn duplicate_audio_is_ambiguous_even_when_one_is_default() {
+        let mut m = master(MASTER);
+        let probe = probe_hls_master(&m, 1.0, true);
+        let v = &probe.variants.iter().find(|v| v.height == Some(1080)).unwrap().id;
+        let a = &probe.audio_tracks[0].id;
+        let mut duplicate = m.audio[0].clone();
+        duplicate.index = m.audio.len();
+        duplicate.default = false;
+        m.audio.push(duplicate);
+        assert_eq!(select_hls(&m, &spec(StreamKind::Hls, v, Some(a))), Err(StreamError::Unsupported));
+    }
+
+    #[test]
+    fn media_selection_requires_the_original_request_and_never_a_legacy_index() {
+        let url = "https://cdn.test/movie.m3u8?sig=one";
+        let selection = spec(StreamKind::Hls, &media_variant_id(url), None);
+        assert!(matches_hls_media(url, &selection));
+        assert!(matches_hls_media(&format!("{url}#fragment"), &selection));
+        assert!(!matches_hls_media("https://cdn.test/movie.m3u8?sig=two", &selection));
+        assert!(!matches_hls_media(url, &spec(StreamKind::Hls, "v0", None)));
+        assert!(!matches_hls_media(url, &spec(StreamKind::Hls, &media_variant_id(url), Some("a0"))));
     }
 
     #[test]
@@ -448,9 +669,12 @@ mod tests {
         let Doc::Media(p) = hls::parse("#EXTM3U\n#EXTINF:5,\na.ts\n#EXT-X-ENDLIST", "https://a.test/x.m3u8").unwrap() else {
             panic!("media")
         };
-        let probe = probe_hls_media(&p);
+        let url = "https://a.test/x.m3u8?token=secret";
+        let probe = probe_hls_media(&p, url);
         assert_eq!(probe.variants.len(), 1);
-        assert_eq!(probe.variants[0].id, SINGLE_VARIANT_ID);
+        assert_eq!(probe.variants[0].id, media_variant_id(url));
+        assert_ne!(probe.variants[0].id, media_variant_id("https://a.test/x.m3u8?token=other"));
+        assert!(!probe.variants[0].id.contains("secret"));
         assert_eq!(probe.duration_sec, 5.0);
     }
 

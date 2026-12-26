@@ -98,6 +98,8 @@ export interface FoundRowProps {
   /** The name the file will get. */
   name: string;
   userAgent: string;
+  /** Position among otherwise indistinguishable streams on this page. */
+  streamLabel?: string;
   /** The file is already a download in Transfers: the row says so and a tap opens it. */
   inTransfers: boolean;
   /** The device on the network this file is on, when a batch could not add it for that reason. */
@@ -127,7 +129,7 @@ export interface FoundRowProps {
 }
 
 /** One file. Drawn again only when something it shows changes, so a tick or a new size redraws one row. */
-export const FoundRow = memo(function FoundRow({ item, name, userAgent, inTransfers, device, playing, moving, selecting, checked, small, outside, fresh, tint, onPress, onLongPress, onRemove, onTest, onNode }: FoundRowProps) {
+export const FoundRow = memo(function FoundRow({ item, name, userAgent, streamLabel, inTransfers, device, playing, moving, selecting, checked, small, outside, fresh, tint, onPress, onLongPress, onRemove, onTest, onNode }: FoundRowProps) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const { probeStream } = useEngineActions();
@@ -136,7 +138,7 @@ export const FoundRow = memo(function FoundRow({ item, name, userAgent, inTransf
   const installer = fileType === 'app';
   // A stream is saved from its own sheet, so it can't be ticked: it has no box and says why.
   const alone = selecting && !canSelect(item);
-  const meta = foundRowMeta(item, useFoundSize(item, userAgent, probeStream), I18nManager.isRTL);
+  const meta = foundRowMeta(item, useFoundSize(item, userAgent, probeStream), I18nManager.isRTL, streamLabel);
   const node = useMemo(() => (n: unknown) => onNode(item.id, n), [onNode, item.id]);
   // One line for both words, so a new file that is added changes the word and moves no row.
   const tag = inTransfers ? foundTray.inTransfers : fresh ? foundTray.newTag : null;

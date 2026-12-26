@@ -1,0 +1,9 @@
+# HLS track selection across master reads
+
+The parser and selection code implement the identity design for newly probed HLS tracks.
+
+An inspection chooses one video and one audio rendition. The master may reorder or remove either before the first start or a later resume. An identity-bearing selection resolves only to that same identity; an absent or ambiguous match fails instead of choosing a positional replacement. `Positional.cfg` retains the rejected index-based design; `AudioFallback.cfg` retains the rejected default-audio fallback.
+
+`Change` stands for a new master read; `Attempt` is the selection in `http_dl/stream/plan.rs` called by `stream::resolve` for a download or resume. `Stop` stands for interruption before another resolve. The model abstracts identities as unique values: it does not establish that a server keeps content unchanged at a reused URI, nor model network, credentials, sidecar writes, or whether a refreshed signed URI identifies the same content.
+
+`DefaultSelection` additionally records the automatic audio identity and held bytes across a reread and stop. A removed or ambiguous automatic track is refused without dropping saved bytes; `DefaultFallback.cfg` rejects silently switching to another track. Legacy positional IDs cannot establish a master identity and are refused on resolve. The UI recovery action is outside the model.

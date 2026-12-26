@@ -194,23 +194,30 @@ export function listedFound(
 /** Query parameters that only say where a link was shared from: the same file with or without them is one file. */
 const SHARE_TRACKING = /^(?:utm_.*|fbclid|gclid|igsh|igshid)$/i;
 
-/** The address a file is known by in the list: no #fragment, no sharing parameters, host in lower case. */
-export function foundUrlKey(url: string): string {
+/** The list key for a file, or for an HLS request whose complete query may be signed. */
+export function foundUrlKey(url: string, exactQuery = false): string {
   const m = /^([a-z][a-z0-9+.-]*:\/\/)([^/?#]*)([^?#]*)(\?[^#]*)?/i.exec(url.trim());
   if (!m) return documentOf(url);
+  if (exactQuery) {
+    const at = m[2].lastIndexOf('@');
+    const userinfo = at >= 0 ? m[2].slice(0, at + 1) : '';
+    const host = m[2].slice(at + 1).toLowerCase();
+    return `${m[1].toLowerCase()}${userinfo}${host}${m[3] || '/'}${m[4] ?? ''}`;
+  }
   const kept = (m[4] ?? '').replace(/^\?/, '').split('&').filter((p) => p && !SHARE_TRACKING.test(p.split('=')[0]));
   return `${m[1].toLowerCase()}${m[2].toLowerCase()}${m[3] || '/'}${kept.length ? `?${kept.join('&')}` : ''}`;
 }
 
 /**
- * Lists each address once. Two entries for one address (a #fragment or a sharing parameter aside) are one file, so
- * the first found stays and the button, the note and the list count it once.
+ * Lists each request once. Files may ignore sharing parameters; an HLS query is kept whole because any field may
+ * select or authorize the stream. Fragments do not go in requests.
  */
 export function dedupeByUrl(items: readonly FoundItem[]): FoundItem[] {
   const seen = new Set<string>();
   const out: FoundItem[] = [];
   for (const item of items) {
-    const key = foundUrlKey(item.url);
+    const hls = item.stream === 'hls';
+    const key = `${hls ? 'hls:' : 'file:'}${foundUrlKey(item.url, hls)}`;
     if (seen.has(key)) continue;
     seen.add(key);
     out.push(item);
@@ -241,26 +248,6 @@ export function hlsParts(url: string): HlsParts | null {
   if (!m) return null;
   const path = m[2] ?? '/';
   return { origin: m[1].toLowerCase(), dir: path.slice(0, path.lastIndexOf('/') + 1), path };
-}
-
-/**
- * What stays the same when a signed playlist address is renewed: the whole path, except that a last segment of
- * the form "v1.<token>" counts as just "v1.". Any other last segment (a plain name) is kept whole.
- */
-function renewalShape(path: string): string {
-  const cut = path.lastIndexOf('/') + 1;
-  const m = /^([^.]+\.)[A-Za-z0-9_-]{6,}$/.exec(path.slice(cut));
-  return m ? path.slice(0, cut) + m[1] : path;
-}
-
-/**
- * What two addresses of one playlist share when its token was renewed, or null for a playlist with a name of its own.
- * Only one named after its page (found by its response type) counts: the same path with another query, or the same
- * folder and "v1.<token>" style name with another token. Other paths stay apart, since two videos on one CDN can share
- * a page title.
- */
-export function renewalKey(item: FoundItem, parts: HlsParts): string | null {
-  return /\.(?:m3u8|mpd)$/i.test(item.name) ? null : `${item.pageUrl}\n${parts.origin}\n${renewalShape(parts.path)}`;
 }
 
 export type HlsParts = { origin: string; dir: string; path: string };

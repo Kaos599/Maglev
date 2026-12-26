@@ -97,6 +97,7 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
   const [tries, setTries] = useState(0);
   const token = useRef(0);
   const editedRef = useRef(false);
+  const nameOwner = useRef<string | null>(null);
   // The link and User-Agent the probe was answered with. The download must use the same pair.
   const [relinking, setRelinking] = useState(false);
   const accepted = useRef<{ url: string; userAgent: string } | null>(null);
@@ -115,12 +116,18 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
       // Closed: nothing is ready any more, so the space check stops reading until a stream is tapped again. A probe
       // still answering is dropped too.
       token.current++;
+      nameOwner.current = null;
       setRelinking(false);
       setPhase('probing');
       return;
     }
     const mine = ++token.current;
-    editedRef.current = false;
+    const owner = JSON.stringify([item.id, item.url, item.pageUrl]);
+    const newSelection = nameOwner.current !== owner;
+    if (newSelection) {
+      nameOwner.current = owner;
+      editedRef.current = false;
+    }
     startedRef.current = false;
     // The stream before this one can have been on its way to a waiting download: its answer no longer counts here.
     setRelinking(false);
@@ -138,7 +145,7 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
       pageUrl,
       itemPageUrl: item.pageUrl,
     });
-    setName(initial ? sanitizeFileName(initial) : '');
+    if (newSelection || !editedRef.current) setName(initial ? sanitizeFileName(initial) : '');
     accepted.current = null;
     // Try again after the page has gone is a request of its own, so it gets a full round.
     const alreadyLeft = pageLeftNow.current;
@@ -198,9 +205,9 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
     return () => {
       token.current++;
     };
-    // The item object changes with every render of the parent; the link, a later-arriving referer, and a retry decide a new probe.
+    // The item object changes on every render. Its identity, link, referer and an explicit retry decide a new probe.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [url, referer, tries, probeStream, resolveFreshStreamLink]);
+  }, [url, referer, tries, item?.id, item?.pageUrl, probeStream, resolveFreshStreamLink]);
 
   useEffect(() => {
     if (!item || editedRef.current) return;

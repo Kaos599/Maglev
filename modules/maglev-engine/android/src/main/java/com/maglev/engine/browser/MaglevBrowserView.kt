@@ -102,6 +102,24 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 
+/** Shares one bounded observation budget between network and response-type reports. */
+internal class ManifestAdmissions(private val gate: StreamSniffGate = StreamSniffGate()) {
+    private val admitted = HashSet<String>()
+
+    @Synchronized fun admit(url: String): Boolean {
+        val key = FoundClassifier.requestAddress(url)?.let(FoundClassifier::boundedKey) ?: return false
+        if (key in admitted) return true
+        if (!gate.admit(url)) return false
+        admitted.add(key)
+        return true
+    }
+
+    @Synchronized fun clear() {
+        gate.clear()
+        admitted.clear()
+    }
+}
+
 /**
  * The in-app browser view: an ExpoView that hosts one android.webkit.WebView,
  * checks every request against the filter lists in `shouldInterceptRequest` (filters/FilterStore), lists the media and files the page loads, and refuses what the browser rules refuse
@@ -152,7 +170,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     // The WebView field still points at the retired renderer while its replacement is built.
     @Volatile private var requestView: WebView? = null
     // Per page load: which playlists found by type become items, and whether a player frame's blob: video was noted.
-    private val sniffGate = StreamSniffGate()
+    private val manifestAdmissions = ManifestAdmissions()
     @Volatile private var sniffBlobNoted = false
     // Per page load: a playlist (HLS or DASH) became an item, by address or by type.
     @Volatile private var streamFound = false
@@ -2143,6 +2161,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         tallyPrivate = privateMode
         synchronized(tracker) {
             newNonce()
+            manifestAdmissions.clear()
             tracker.clear()
             recentHeaders.clear()
             posted.clear()
@@ -2155,7 +2174,6 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             val early = mainRequests.start(startingUrl)
             if (early != null && !loadFailed) noteNetwork(early.url, early.headers, mainFrame = true)
         }
-        sniffGate.clear()
         synchronized(sniffed) { sniffed.clear() }
         sniffBlobNoted = false
         blockedPage.set(0)
@@ -2449,6 +2467,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             acceptDeclarations(reply, origin, data)
             return
         }
+        val sniffDocument = documentId
         val m = StreamSniff.parse(data, documentId) ?: return
         if (m.playing != null) {
             // The page's own world gets no playback part, so there such a message is the page's own.
@@ -2493,18 +2512,23 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             return
         }
         val c = FoundClassifier.classifyByMime(url, m.mime) ?: return
-        if (!sniffGate.admit(url)) return
-        if (c.stream == "hls") hlsSeen = true
-        streamFound = true
         val seen = recentHeaders.get(url)
         val referer = StreamSniff.refererFor(seen, origin?.toString(), curUrl)
         val ua = seen?.userAgent ?: currentUserAgent.takeIf { it.isNotEmpty() }
         val item = FoundClassifier.item(url, c, "stream-sniff", curUrl, curTitle, mime = m.mime, referer = referer, userAgent = ua, noReferer = seen != null && referer == null, asked = seen?.asked) ?: return
         if (prBuild && active && mediaInspection && !privateMode && !privateDocument) Log.i("MaglevMedia", "stream found by type kind=${c.stream} main=$isMainFrame")
         if (loadFailed) return
-        tracker.setPageUserAgents(null, currentUserAgent)
-        synchronized(sniffed) { if (sniffed.size < MAX_SNIFFED) sniffed.add(item) }
-        if (tracker.add(item)) scheduleFlush()
+        val added = synchronized(tracker) {
+            if (sniffDocument != documentId || sender !== webView || destroyed || pageForgotten || loadFailed) return@synchronized false
+            if (!manifestAdmissions.admit(url)) return@synchronized false
+            if (c.stream == "hls") hlsSeen = true
+            streamFound = true
+            tracker.setPageUserAgents(null, currentUserAgent)
+            // Repeated reports enrich the tracker without crowding the rescan list.
+            synchronized(sniffed) { if (sniffed.size < MAX_SNIFFED && sniffed.none { it.id == item.id }) sniffed.add(item) }
+            tracker.add(item)
+        }
+        if (added) scheduleFlush()
     }
 
     /**
@@ -2723,7 +2747,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         onDownloadRequest(
             mapOf(
                 "tapped" to tapped,
-                "url" to norm,
+                "url" to url,
                 "mime" to mime?.takeIf { it.isNotBlank() },
                 "size" to size?.toDouble(),
                 "name" to name,
@@ -2738,8 +2762,9 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         // Leave referer null here (pageUrl already covers it) so a later network hit's iframe Referer wins merge.
         // A typed file keeps its no-Referer flag on the tray item, so a later tray download sends none either.
         val ua = (userAgent ?: webView.settings.userAgentString).ifEmpty { null }
-        val c = FoundClassifier.classifyPage(norm) ?: Classified(kindFromMime(cleanMime), FoundClassifier.extensionOf(norm), null, false)
-        val item = FoundClassifier.item(norm, c, "download", curUrl, curTitle, mime = cleanMime, size = size, referer = typedReferer, userAgent = ua, noReferer = noReferer)
+        val c = PageScan.classifyDownload(url, cleanMime)
+            ?: Classified(kindFromMime(cleanMime), FoundClassifier.extensionOf(url), null, false)
+        val item = FoundClassifier.item(url, c, "download", curUrl, curTitle, mime = cleanMime, size = size, referer = typedReferer, userAgent = ua, noReferer = noReferer)
         if (item != null && tracker.add(item)) scheduleFlush()
     }
 
@@ -4027,11 +4052,13 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         val item = FoundClassifier.item(url, c, "network", pageUrl, pageTitle, referer = referer, userAgent = resolvedUa, asked = asked) ?: return
         // A request of the page being left, while the error page shows, is not a file of that page.
         if (loadFailed && !mainFrame) return
+        // This limits only what is listed, never the WebView request itself.
+        if (c.stream != null && !manifestAdmissions.admit(url)) return
         // Every distinct UA a request carried is kept (the playlist's may differ from the one the player page was served to).
         tracker.setPageUserAgents(null, currentUserAgent)
         val added = tracker.add(item)
         // The page lists a load only when it ends, which for a long song can be minutes after it started to play.
-        if ((FoundClassifier.asksForAll(range) && tracker.loadedAlone(url)) || added) scheduleFlush()
+        if ((c.ext != "ts" && FoundClassifier.asksForAll(range) && tracker.loadedAlone(url)) || added) scheduleFlush()
     }
 
     // endregion

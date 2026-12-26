@@ -12,27 +12,33 @@ export const NONE_PLAYING: ReadonlySet<string> = new Set();
 export function playingIds(found: readonly FoundItem[], listed: readonly FoundItem[], playing: BrowserPlayingMediaEvent | null | undefined): ReadonlySet<string> {
   if (!playing || (!playing.urls.length && !playing.streams.length)) return NONE_PLAYING;
   const { rows, rowOf } = foldStreams(found);
+  // Match the tray's own deduplication, which keeps every HLS query byte.
+  const rowKey = (item: FoundItem) => `${item.stream === 'hls' ? 'hls:' : 'file:'}${foundUrlKey(item.url, item.stream === 'hls')}`;
   const byKey = new Map<string, FoundItem>();
-  for (const row of rows) if (!byKey.has(foundUrlKey(row.url))) byKey.set(foundUrlKey(row.url), row);
+  for (const row of rows) if (!byKey.has(rowKey(row))) byKey.set(rowKey(row), row);
   const shown = new Set(listed.map((i) => i.id));
   const out = new Set<string>();
-  const mark = (item: FoundItem | undefined) => {
+  const mark = (item: FoundItem | null | undefined) => {
     const row = item && rowOf.get(item.id);
-    // Two rows for one address are listed as the first of them.
-    const id = row && (byKey.get(foundUrlKey(row.url)) ?? row).id;
-    if (id !== undefined && shown.has(id)) out.add(id);
+    const listedRow = row && (byKey.get(rowKey(row)) ?? row);
+    // File deduplication can hide a different request. It must not acquire that request's playing mark.
+    if (row && listedRow && row.id === item?.id && foundUrlKey(row.url, true) !== foundUrlKey(listedRow.url, true)) return;
+    if (listedRow && shown.has(listedRow.id)) out.add(listedRow.id);
   };
-  // The first row for an address, as the tray lists it. Read once: a page can list hundreds of files.
-  const at = new Map<string, FoundItem>();
+  // Request queries are opaque: order, encoding and every parameter can change what is playing.
+  const at = new Map<string, FoundItem | null>();
   for (const item of found) {
-    const key = normalizeMediaUrl(item.url);
-    if (key && !at.has(key)) at.set(key, item);
+    if (!normalizeMediaUrl(item.url)) continue;
+    const key = foundUrlKey(item.url, true);
+    const previous = at.get(key);
+    if (previous === undefined) at.set(key, item);
+    else if (previous && rowKey(rowOf.get(previous.id) ?? previous) !== rowKey(rowOf.get(item.id) ?? item)) at.set(key, null);
   }
-  const itemAt = (url: string) => at.get(normalizeMediaUrl(url) ?? '');
+  const itemAt = (url: string) => normalizeMediaUrl(url) ? at.get(foundUrlKey(url, true)) : undefined;
   for (const url of playing.urls) mark(itemAt(url));
   for (const url of playing.streams) {
     const item = itemAt(url);
-    if (!item || !sharesFolder(rows, rowOf.get(item.id), url)) mark(item ?? playlistRow(rows, url));
+    if (item && !sharesFolder(rows, rowOf.get(item.id), url)) mark(item);
   }
   return out;
 }
@@ -53,21 +59,4 @@ function sharesFolder(rows: readonly FoundItem[], own: FoundItem | undefined, ur
 export function movingIds(playing: ReadonlySet<string>, onScreen: ReadonlySet<string>, last: ReadonlySet<string>): ReadonlySet<string> {
   const now = [...playing].filter((id) => onScreen.has(id));
   return now.length === last.size && now.every((id) => last.has(id)) ? last : new Set(now);
-}
-
-/**
- * The row for a playlist the tray does not list by its own address: the master above it, or, when only a variant was
- * listed (a page that changed its address keeps its player), the one playlist below it.
- */
-function playlistRow(rows: readonly FoundItem[], url: string): FoundItem | undefined {
-  const own = hlsParts(url);
-  if (!own) return undefined;
-  const lists = rows.flatMap((row) => {
-    const parts = row.stream === 'hls' ? hlsParts(row.url) : null;
-    return parts ? [{ row, parts }] : [];
-  });
-  const above = lists.find((l) => coversPlaylist(l.parts, own));
-  if (above) return above.row;
-  const below = lists.filter((l) => coversPlaylist(own, l.parts));
-  return below.length === 1 ? below[0].row : undefined;
 }

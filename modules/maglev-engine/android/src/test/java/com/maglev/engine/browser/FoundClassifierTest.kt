@@ -629,6 +629,15 @@ class FoundClassifierTest {
         assertEquals("segments from another server", setOf("master.m3u8"), listed(pieces + playlist("master.m3u8", 5), true))
     }
 
+    @Test fun anIndependentlyDeclaredTransportStreamStaysVisible() {
+        val url = "https://cdn.test/v/talk-2024.ts"
+        val declared = FoundClassifier.item(url, FoundClassifier.classifyPage(url)!!, "page", "https://page.test/1", "")!!
+        val tracker = FoundTracker()
+        tracker.add(playlist("master.m3u8", 5).copy(pageUrl = "https://page.test/1"))
+        tracker.add(declared)
+        assertEquals(setOf("master.m3u8", "talk-2024.ts"), tracker.drain().map { it.name }.toSet())
+    }
+
     @Test fun aPieceReturnsWhenItsStreamGoesOrItProvesToBeAFile() {
         val t = FoundTracker()
         val piece = request("https://cdn.test/v/seg1.mp4", 9)
@@ -671,16 +680,17 @@ class FoundClassifierTest {
         assertEquals(null, t.drain().single().partOf)
     }
 
-    @Test fun aLowLatencyPlaylistAskedForAgainAddsNoRow() {
+    @Test fun lowLatencyRequestsKeepTheirExactAddresses() {
         val main = playlist("main.m3u8", 1)
         val t = FoundTracker()
         t.add(main)
         for (n in 1..3) t.add(playlist("low.m3u8?_HLS_msn=${270 + n}&_HLS_part=$n", 1L + n))
         val rows = t.drain()
-        assertEquals(listOf("https://cdn.test/v/main.m3u8", "https://cdn.test/v/low.m3u8"), rows.map { x -> x.url })
-        assertTrue(t.names(main.url, listOf("https://cdn.test/v/low.m3u8")))
-        assertFalse("the next reload is known too", t.add(playlist("low.m3u8?_HLS_msn=274", 9)))
-        assertEquals(listOf(main.id), t.drain().map { x -> x.partOf })
+        val first = "https://cdn.test/v/low.m3u8?_HLS_msn=271&_HLS_part=1"
+        assertEquals(listOf(main.url) + (1..3).map { "https://cdn.test/v/low.m3u8?_HLS_msn=${270 + it}&_HLS_part=$it" }, rows.map { x -> x.url })
+        assertTrue(t.names(main.url, listOf(first)))
+        assertTrue("the next request remains distinct", t.add(playlist("low.m3u8?_HLS_msn=274", 9)))
+        assertEquals(listOf(main.id, null), t.drain().map { x -> x.partOf })
     }
 
     @Test fun namesReadFromAPlaylistAreChecked() {
@@ -889,13 +899,13 @@ class FoundClassifierTest {
         assertNull(FoundClassifier.classifyByMime("blob:https://cdn.test/1", "application/vnd.apple.mpegurl"))
     }
 
-    @Test fun sniffGateDedupesRotatingTokensAndCapsAHost() {
+    @Test fun sniffGateKeepsQueriesAndCapsAHost() {
         val g = StreamSniffGate(perHost = 3)
         assertTrue(g.admit("https://s-94.test/i/x/master.txt?token=a"))
-        assertFalse(g.admit("https://s-94.test/i/x/master.txt?token=b"))
-        assertFalse(g.admit("https://S-94.test/i/x/master.txt#f"))
+        assertTrue(g.admit("https://s-94.test/i/x/master.txt?token=b"))
+        assertFalse(g.admit("https://S-94.test/i/x/master.txt?token=a#f"))
         assertTrue(g.admit("https://s-94.test/i/x/p/v.jpg"))
-        assertTrue(g.admit("https://s-94.test/i/x/p/a.jpg"))
+        assertFalse(g.admit("https://s-94.test/i/x/p/a.jpg"))
         assertFalse(g.admit("https://s-94.test/i/x/p/b.jpg"))
         assertTrue(g.admit("https://other.test/i/x/master.txt"))
         assertFalse(g.admit("data:text/plain,x"))
@@ -1135,8 +1145,53 @@ class FoundClassifierTest {
         assertEquals(1, t.size())
     }
 
+    @Test fun hlsItemsKeepTheRequestAndDistinctDeliveryQueries() {
+        val a = "https://cdn.test/manifest.m3u8?channel=one&range=0-9&_HLS_msn=3&sig=a%2Fb&"
+        val b = "https://cdn.test/manifest.m3u8?channel=one&range=0-9&_HLS_msn=4&sig=a%2Fb&"
+        val c = FoundClassifier.classifyNetwork(a)!!
+        val first = FoundClassifier.item(a, c, "network", "https://page.test/1", "")!!
+        val second = FoundClassifier.item(b, c, "network", "https://page.test/1", "")!!
+        assertEquals(a, first.url)
+        assertEquals(b, second.url)
+        assertNotEquals(first.id, second.id)
+        val tracker = FoundTracker()
+        assertTrue(tracker.add(first))
+        assertTrue(tracker.add(second))
+        assertEquals(setOf(a, b), tracker.drain().map { it.url }.toSet())
+        tracker.clear()
+        assertTrue(tracker.drain().isEmpty())
+    }
+
+    @Test fun mimeDiscoveredHlsPreservesOriginalSignedQuery() {
+        val url = "https://cdn.test/manifest?quality=720&bytes=0-7&token=a%2Fb+z&&"
+        val c = FoundClassifier.classifyByMime(url, "application/vnd.apple.mpegurl")!!
+        assertEquals(url, FoundClassifier.item(url, c, "stream-sniff", "https://page.test/", "")!!.url)
+    }
+
+    @Test fun headersOfDistinctPlaylistRequestsNeverCross() {
+        val headers = RecentRequestHeaders()
+        val base = "https://cdn.test/manifest?channel=one&_HLS_msn="
+        headers.put(base + "1", "https://frame.test/one", "one")
+        headers.put(base + "2", "https://frame.test/two", "two")
+        assertEquals("one", headers.get(base + "1")!!.userAgent)
+        assertEquals("two", headers.get(base + "2")!!.userAgent)
+        headers.clear()
+        assertNull(headers.get(base + "1"))
+    }
+
+    @Test fun admissionKeysDoNotKeepPlaybackTokens() {
+        val gate = StreamSniffGate()
+        assertTrue(gate.admit("https://cdn.test/manifest?channel=one&token=private-token"))
+        for (name in listOf("keys", "groups", "hosts")) {
+            val field = gate.javaClass.getDeclaredField(name).apply { isAccessible = true }
+            val text = field.get(gate).toString()
+            assertFalse(text.contains("private-token"))
+            assertFalse(text.contains("channel=one"))
+        }
+    }
+
     @Test fun logsNeverCarryTheToken() {
-        assertEquals("https://s-94.test/i/x/master.txt", FoundClassifier.forLog("https://s-94.test/i/x/master.txt?token=secret#a"))
+        assertEquals("<media address>", FoundClassifier.forLog("https://user:secret@s-94.test/private-token/master.txt?token=secret#a"))
         assertEquals("", FoundClassifier.forLog(null))
     }
 }

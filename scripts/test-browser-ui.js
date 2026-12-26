@@ -829,6 +829,29 @@ async function main() {
   const combined = V('combined', 480, 640, 700000, 'muxed');
   check('the selection has no MP4 switch', !('remuxToMp4' in sc.buildSelection('hls', { audioTracks: [] }, combined)) && !('canSaveAsMp4' in sc));
   const sheetSrc = fs.readFileSync(path.join(root, 'components/browser/StreamSheet.tsx'), 'utf8');
+  // Run the synchronous start of the real layout effect as a referer update or retry would.
+  {
+    const begin = sheetSrc.indexOf('    const mine = ++token.current;');
+    const end = sheetSrc.indexOf('    // Try again after the page has gone', begin);
+    const startProbe = new Function('state', `with (state) { ${sheetSrc.slice(begin, end)} }`);
+    const noop = () => {};
+    const state = { token: { current: 0 }, editedRef: { current: false }, startedRef: { current: false },
+      nameOwner: { current: null }, setRelinking: noop, setPhase: noop, setProbe: noop, setMessage: noop,
+      setVariantId: noop, setAudioId: noop, resetSave: { current: noop }, accepted: { current: null },
+      item: { id: 'one', url: 'https://cdn.test/a', pageUrl: 'https://page.test/' },
+      pageTitle: 'Page', pageUrl: 'https://page.test/', preferredStreamName: () => 'Default',
+      sanitizeFileName: (x) => x, value: '', setName: (x) => { state.value = x; } };
+    startProbe(state);
+    state.value = 'My name';
+    state.editedRef.current = true;
+    startProbe(state);
+    check('restarting a stream probe preserves a user rename', state.value === 'My name' && state.editedRef.current);
+    state.item = { ...state.item, id: 'two', url: 'https://cdn.test/b' };
+    startProbe(state);
+    check('a different stream gets its own default name', state.value === 'Default' && !state.editedRef.current);
+    check('a same-address selection from another page restarts with its own name',
+      /\[url, referer, tries, item\?\.id, item\?\.pageUrl,/.test(sheetSrc));
+  }
   check('typed stream preflight can open the picker without enabling fallback on automatic downloads',
     /probeStream\(input, \{ listStreamQualities: true,/.test(read('app/add-download.tsx')) &&
     !read('utils/videoSiteStream.ts').includes('listStreamQualities') &&

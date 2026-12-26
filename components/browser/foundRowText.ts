@@ -21,14 +21,32 @@ export function foundRowName(item: FoundItem, nameAfterPage: boolean, clean: (na
   return alone ? clean(alone) : item.name;
 }
 
+/** Disambiguate otherwise alike stream rows without displaying their addresses or query parameters. */
+export function streamRowLabels(items: readonly FoundItem[]): Map<string, string> {
+  const groups = new Map<string, FoundItem[]>();
+  for (const item of items) {
+    if (!item.stream) continue;
+    const key = JSON.stringify([item.name, foundDetail(item), streamHostLabel(item)]);
+    const group = groups.get(key) ?? [];
+    group.push(item);
+    groups.set(key, group);
+  }
+  const labels = new Map<string, string>();
+  for (const group of groups.values()) if (group.length > 1) {
+    group.forEach((item, i) => labels.set(item.id, `${i + 1} / ${group.length}`));
+  }
+  return labels;
+}
+
 /** The size line. The page's title is left out: every row is from the same page. */
 export function foundRowMeta(
   item: FoundItem,
   found: { size: number | null; estimate: boolean; height: number | null; pending: boolean },
   rtl = false,
+  streamLabel = '',
 ): { text: string; spoken: string } {
   const known = { ...item, height: item.height ?? found.height };
-  const rest = [foundDetail(known), streamHostLabel(known)];
+  const rest = [foundDetail(known), streamHostLabel(known), streamLabel];
   const asked = found.size === null && !found.pending;
   const size = asked ? foundTray.sizeUnknown : foundSizeLabel(found);
   const spokenSize = asked ? size : found.size === null ? null : found.estimate ? `${foundTray.about} ${formatBytes(found.size)}` : size;

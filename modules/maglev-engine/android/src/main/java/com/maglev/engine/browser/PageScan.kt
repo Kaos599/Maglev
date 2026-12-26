@@ -545,6 +545,16 @@ $after
         return out
     }
 
+    /** A response type can identify an opaque or text playlist, but cannot override a known file type. */
+    internal fun classifyDownload(url: String, mime: String?): Classified? {
+        val named = FoundClassifier.classifyPage(url)
+        if (named == null || named.ext == "txt") {
+            val playlist = FoundClassifier.classifyByMime(url, mime)?.takeIf { it.stream == "hls" }
+            if (playlist != null) return playlist
+        }
+        return named
+    }
+
     /**
      * Turns a scan entry into an item, or null when it doesn't qualify. [referer] is the origin of the frame that
      * declared it: a player inside another site's frame fetches its file with that frame as Referer, not the top page.
@@ -1596,7 +1606,7 @@ object StreamSniff {
         val out = LinkedHashSet<String>()
         for (i in 0 until list.length()) {
             val raw = list.opt(i) as? String ?: return null
-            if (raw.length <= PageScan.MAX_URL_CHARS) FoundClassifier.normalize(raw)?.let { out.add(it) }
+            if (raw.length <= PageScan.MAX_URL_CHARS && FoundClassifier.normalize(raw) != null) out.add(raw)
         }
         return out
     }
