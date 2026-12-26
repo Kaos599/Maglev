@@ -57,7 +57,8 @@ internal class ExtractorWorker(private val timeoutMs: Long = 5000, private val s
     private val pending = HashMap<String, Boolean>()
     private var active: Pair<String, Process>? = null
     private var process: Process? = null
-    private var disabled = false
+    private var matchThread: Thread? = null
+    private var retiring = false
 
     fun reserve(id: String): Boolean = synchronized(state) {
         if (id.isEmpty() || id.length > 128 || id in pending || pending.size >= 8) return@synchronized false
@@ -83,22 +84,20 @@ internal class ExtractorWorker(private val timeoutMs: Long = 5000, private val s
         if (cancelled) Answer.CANCELLED else answer
     }
 
-    private fun retire(worker: Process): Boolean {
-        val exited = try { worker.close() } catch (_: Exception) { false }
-        if (exited) {
-            if (process === worker) process = null
-        } else {
-            // Keep the reference so an update cannot replace the reader until the child is gone.
-            process = worker
-            disabled = true
+    /** Wait for both the child and its matching thread before reusing or swapping the reader. */
+    private fun retire(): Boolean {
+        process = process?.takeUnless { worker ->
+            try { worker.close() } catch (_: Exception) { false }
         }
-        return exited
+        matchThread = matchThread?.takeIf { it.isAlive }
+        retiring = process != null || matchThread != null
+        return !retiring
     }
 
     fun match(id: String, url: String): Answer = turn.withLock {
         try {
             if (synchronized(state) { pending[id] != false }) return@withLock finish(id, Answer.CANCELLED)
-            if (disabled) return@withLock finish(id, Answer.UNKNOWN)
+            if (retiring && !retire()) return@withLock finish(id, Answer.UNKNOWN)
             val worker = process ?: try { start().also { process = it } } catch (_: Exception) {
                 return@withLock finish(id, Answer.UNKNOWN)
             }
@@ -108,28 +107,20 @@ internal class ExtractorWorker(private val timeoutMs: Long = 5000, private val s
             }
             val finished = CountDownLatch(1)
             val result = AtomicReference<Boolean?>(null)
-            var timedOut = false
             val task = Thread({
                 try { result.set(worker.match(url)) } catch (_: Exception) { }
                 finally { finished.countDown() }
             }, "maglev-extractor-match").apply { isDaemon = true }
-            try {
+            matchThread = task
+            val finishedInTime = try {
                 task.start()
-                if (!finished.await(timeoutMs, TimeUnit.MILLISECONDS)) {
-                    timedOut = true
-                    retire(worker)
-                    // Do not accumulate threads when a broken worker cannot be stopped.
-                    if (!finished.await(100, TimeUnit.MILLISECONDS)) disabled = true
-                }
+                finished.await(timeoutMs, TimeUnit.MILLISECONDS)
             } catch (_: Exception) {
-                retire(worker)
-                disabled = true
-                timedOut = true
+                false
             }
-            val answer = finish(id, if (!timedOut && result.get() == true) Answer.SPECIFIC else Answer.UNKNOWN)
-            if (answer == Answer.CANCELLED || result.get() == null) {
-                retire(worker)
-            }
+            if (!finishedInTime) retire()
+            val answer = finish(id, if (finishedInTime && result.get() == true) Answer.SPECIFIC else Answer.UNKNOWN)
+            if (finishedInTime && (answer == Answer.CANCELLED || result.get() == null)) retire()
             answer
         } finally {
             synchronized(state) { active = null; pending.remove(id) }
@@ -137,5 +128,5 @@ internal class ExtractorWorker(private val timeoutMs: Long = 5000, private val s
     }
 
     /** Called under the updater's write lock, before the installed file can change. */
-    fun invalidate(): Boolean = turn.withLock { process?.let { retire(it) } ?: true }
+    fun invalidate(): Boolean = turn.withLock { retire() }
 }

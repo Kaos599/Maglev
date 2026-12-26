@@ -42,8 +42,10 @@ cannot interrupt the operating system's process launch. A stuck launch keeps the
 the pending-request cap bounds how many such requests can accumulate.
 
 `Worker.cfg` models a worker across matches, cancellation and reader swaps. `WorkerLate.cfg` accepts an answer after a
-cancellation; `WorkerStale.cfg` reuses a worker after a swap; `WorkerNoStop.cfg` swaps even if a worker cannot stop. All must break their named invariant. The model assumes a
-successful worker stop means the process has exited; `ExtractorProcess.close` checks that before allowing the swap.
+cancellation, `WorkerStale.cfg` reuses a worker after a swap, and `WorkerNoStop.cfg` swaps even if a worker cannot stop.
+`WorkerRecovery.cfg` follows a failed stop through later retries. `ExtractorProcess.close` checks child exit, and
+`ExtractorWorker.retire` also checks that the matching thread has ended. The negative configurations allow recovery
+after child exit alone or leave matching disabled after both have stopped.
 
 `GetInfoGate` separates a direct Get info tap from share and retry, a successful HTML answer from evidence that a page is
 public, and regular browsing from private or unknown state. It requires a request policy enforced for the read and its

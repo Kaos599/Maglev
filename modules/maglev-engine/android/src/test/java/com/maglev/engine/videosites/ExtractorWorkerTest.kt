@@ -4,6 +4,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.locks.ReentrantReadWriteLock
 import java.io.File
 import java.io.ByteArrayInputStream
@@ -236,43 +237,68 @@ class ExtractorWorkerTest {
         assertTrue(closed.await(2, TimeUnit.SECONDS))
     }
 
-    @Test fun invalidationRefusesWhenTheOldProcessHasNotExited() {
+    @Test fun successfulInvalidationAfterAFailedStopAllowsMatchingAgain() {
+        val canExit = AtomicBoolean(false)
+        val made = AtomicInteger()
         val worker = ExtractorWorker {
-            object : ExtractorWorker.Process {
+            if (made.incrementAndGet() != 1) Fake() else object : ExtractorWorker.Process {
                 override fun match(url: String): Boolean = true
                 override fun stop() { }
-                override fun close(): Boolean = false
+                override fun close(): Boolean = canExit.get()
             }
         }
         worker.reserve("a")
         assertEquals(ExtractorWorker.Answer.SPECIFIC, worker.match("a", "https://example.test/video"))
         assertFalse(worker.invalidate())
+
+        worker.reserve("b")
+        assertEquals(ExtractorWorker.Answer.UNKNOWN, worker.match("b", "https://example.test/video"))
+        assertEquals(1, made.get())
+
+        canExit.set(true)
+        assertTrue(worker.invalidate())
+        worker.reserve("c")
+        assertEquals(ExtractorWorker.Answer.SPECIFIC, worker.match("c", "https://example.test/video"))
+        assertEquals(2, made.get())
     }
 
-    @Test fun aHungTimedOutProcessBlocksSwapsAndIsNotReplaced() {
+    @Test fun aTimedOutMatchingThreadBlocksSwapsEvenAfterTheProcessExits() {
         val release = CountDownLatch(1)
-        val ended = CountDownLatch(1)
-        val stopped = AtomicBoolean(false)
+        val started = CountDownLatch(1)
+        val matchThread = AtomicReference<Thread>()
+        val childExited = AtomicBoolean(false)
         val made = AtomicInteger()
-        val worker = ExtractorWorker(10) {
-            made.incrementAndGet()
-            object : ExtractorWorker.Process {
+        val worker = ExtractorWorker(1_000) {
+            if (made.incrementAndGet() != 1) Fake() else object : ExtractorWorker.Process {
                 override fun match(url: String): Boolean {
-                    try { release.await(); return true } finally { stopped.set(true); ended.countDown() }
+                    matchThread.set(Thread.currentThread())
+                    started.countDown()
+                    release.await()
+                    return true
                 }
                 override fun stop() { }
-                override fun close(): Boolean = stopped.get()
+                override fun close(): Boolean = childExited.get()
             }
         }
         try {
             worker.reserve("a")
             assertEquals(ExtractorWorker.Answer.UNKNOWN, worker.match("a", "https://example.test/video"))
+            assertTrue(started.await(2, TimeUnit.SECONDS))
             assertFalse(worker.invalidate())
+            childExited.set(true)
+            assertFalse(worker.invalidate())
+
             worker.reserve("b")
             assertEquals(ExtractorWorker.Answer.UNKNOWN, worker.match("b", "https://example.test/video"))
             assertEquals(1, made.get())
         } finally { release.countDown() }
-        assertTrue(ended.await(2, TimeUnit.SECONDS))
+
+        val previous = checkNotNull(matchThread.get())
+        previous.join(2000)
+        assertFalse(previous.isAlive)
+        worker.reserve("c")
+        assertEquals(ExtractorWorker.Answer.SPECIFIC, worker.match("c", "https://example.test/video"))
+        assertEquals(2, made.get())
         assertTrue(worker.invalidate())
     }
 
