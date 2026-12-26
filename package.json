@@ -31,6 +31,7 @@
     "test:done-actions": "node scripts/test-done-actions.js",
     "test:url-download": "node scripts/test-url-download.js",
     "test:update": "node scripts/test-update.js && node scripts/test-update-native.js",
+    "posttest": "node scripts/test-browser-handoff.js && node scripts/test-browser-found-identity.js",
     "test:manifest-permissions": "node scripts/test-manifest-permissions.js",
     "check": "node scripts/run-checks.js",
     "check:bridge": "node scripts/check-bridge.js",

@@ -4,6 +4,8 @@ import { useEngineTelemetry } from '../../context/EngineContext';
 import { waitsForLink } from '../transfers/relink';
 import type { RelinkTarget } from './FoundDownload';
 
+type DownloadListener = ((download: DownloadSnapshot | null) => void) & { isCurrent?: () => boolean };
+
 interface HandOff {
   id: string;
   /** The open that started it. A second one for the same download is a new hand-off. */
@@ -26,16 +28,18 @@ export function RelinkDownloadsWatcher({
 }: {
   id: string;
   downloadRef: MutableRefObject<DownloadSnapshot | null>;
-  onDownload: (download: DownloadSnapshot | null) => void;
+  onDownload: DownloadListener;
 }): null {
   const { downloads } = useEngineTelemetry();
   const download = downloads.find((d) => d.id === id) ?? null;
-  downloadRef.current = download;
+  if (onDownload.isCurrent?.() !== false) downloadRef.current = download;
   useEffect(() => {
     onDownload(download);
   }, [id, download, onDownload]);
   return null;
 }
+
+export type RelinkCompletion = ((used: boolean) => boolean) & { isCurrent: () => boolean };
 
 /**
  * The browser's side of "Get a new link from the page" (`specs/link-downloads`). Each open of the browser says
@@ -57,7 +61,7 @@ export function useRelinkHandOff(args: {
 }): {
   handOff: HandOff | null;
   target: RelinkTarget | null;
-  end: (used: boolean) => void;
+  end: RelinkCompletion;
   downloadRef: MutableRefObject<DownloadSnapshot | null>;
   onDownload: (download: DownloadSnapshot | null) => void;
 } {
@@ -65,13 +69,17 @@ export function useRelinkHandOff(args: {
   const [handOff, setHandOff] = useState<HandOff | null>(null);
   const [download, setDownload] = useState<DownloadSnapshot | null>(null);
   const downloadRef = useRef<DownloadSnapshot | null>(null);
+  const openRef = useRef(open);
+  if (typeof open === 'string') openRef.current = open;
   const tabIdsRef = useRef(tabIds);
   tabIdsRef.current = tabIds;
   const handOffRef = useRef(handOff);
+  const retiredByTelemetry = useRef<HandOff | null>(null);
   handOffRef.current = handOff;
 
   const end = useCallback(
     (used: boolean) => {
+      retiredByTelemetry.current = null;
       const h = handOffRef.current;
       if (!h) return;
       const d = downloadRef.current;
@@ -90,6 +98,7 @@ export function useRelinkHandOff(args: {
     const h = handOffRef.current;
     if (!h) return;
     if (!d || d.id !== h.id || !waitsForLink(d)) {
+      retiredByTelemetry.current = d?.id === h.id ? h : null;
       handOffRef.current = null;
       downloadRef.current = null;
       setHandOff(null);
@@ -128,7 +137,11 @@ export function useRelinkHandOff(args: {
   const tabKey = tabIds.join(' ');
   useEffect(() => {
     const h = handOffRef.current;
-    if (!h) return;
+    if (!h) {
+      const retiredTab = retiredByTelemetry.current?.tab;
+      if (retiredTab && !tabIds.includes(retiredTab)) end(false);
+      return;
+    }
     if (h.tab == null) {
       const tab = tabIds.find((t) => !h.before.includes(t)) ?? null;
       if (tab) setHandOff({ ...h, tab });
@@ -151,5 +164,27 @@ export function useRelinkHandOff(args: {
 
   const waiting = download != null && handOff != null && download.id === handOff.id && waitsForLink(download);
   const target = useMemo(() => (handOff && download && waiting ? { download, resume: handOff.resume } : null), [handOff, download, waiting]);
-  return { handOff, target, end, downloadRef, onDownload };
+  const ownerOpen = handOff?.open;
+  const ownerId = handOff?.id;
+  const isCurrent = useMemo(() => {
+    const owner = ownerOpen != null && ownerId != null ? { open: ownerOpen, id: ownerId } : null;
+    return () => {
+      const current = handOffRef.current;
+      return !!owner && !!current && openRef.current === owner.open && current.open === owner.open && current.id === owner.id;
+    };
+  }, [ownerOpen, ownerId]);
+  // A refresh from an older open must never affect its replacement, even for the same download.
+  const scopedEnd = useMemo(() => Object.assign((used: boolean): boolean => {
+    const retired = retiredByTelemetry.current;
+    // The engine can stop waiting before the successful refresh response reaches the picker.
+    const finishedByTelemetry = used && retired != null && ownerOpen === retired.open
+      && ownerId === retired.id && openRef.current === retired.open;
+    if (!isCurrent() && !finishedByTelemetry) return false;
+    end(used);
+    return true;
+  }, { isCurrent }), [isCurrent, end, ownerOpen, ownerId]);
+  const scopedOnDownload = useMemo(() => Object.assign((value: DownloadSnapshot | null) => {
+    if (isCurrent()) onDownload(value);
+  }, { isCurrent }), [isCurrent, onDownload]);
+  return { handOff, target, end: scopedEnd, downloadRef, onDownload: scopedOnDownload };
 }

@@ -65,7 +65,9 @@ test-browser-contract|browser,engine|Browser Kotlin view, module registration, T
 test-browser-ui|browser|Address bar parsing, browser prefs, found-files tray and screen wiring.
 test-browser-found-files|browser|Found-files list: sizes, Clear, remove, reset on navigation, size probe limits.
 test-password-page|browser|Sign-in forms on small made-up pages: which boxes count, what was sent, whether it worked, what a fill may touch, and a page that gets in the way.
-test-browser-playing|browser|Now-playing indicator on detected media icons: URL matching, StreamSniff playback, and contracts.
+test-browser-playing|browser|Now-playing indicator on detected media icons: request identity, StreamSniff playback, and contracts.
+test-browser-handoff|browser|Stream selection and refresh ownership across deferred probes and replaced handoffs.
+test-browser-found-identity|browser|Exact request identity, stream promotion and distinct stream labels.
 test-stream-contract|engine,downloads|HLS and DASH saving: JNI names, error codes and the join-before-copy order agree across layers.
 test-route-guards|ui|Every route is inside a Stack.Protected block, so a fresh install opens onboarding.
 test-onboarding-layout|ui|Onboarding step columns keep their width, so no step renders blank.
@@ -283,7 +285,7 @@ const value = (n, d) => {
   return i >= 0 && args[i + 1] && !args[i + 1].startsWith('-') ? args[i + 1] : d;
 };
 
-const inTest = new Set([...chain('test'), ...chain('test:search'), ...chain('test:assistant')]);
+const inTest = new Set([...chain('test'), ...chain('posttest'), ...chain('test:search'), ...chain('test:assistant')]);
 // Checks outside `npm test`: the search and updater chains, plus any test-*.js that no npm script lists at all.
 const listed = new Set(Object.keys(pkg.scripts).flatMap(chain));
 const orphans = fs

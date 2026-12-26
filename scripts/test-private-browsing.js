@@ -337,7 +337,7 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
       resolveFreshStreamLink: async (frame, url, ua, o) => { reads.push(o.cookie); return { ok: true, url: 'https://cdn.site.test/2.m3u8', userAgent: ua }; },
       cookieFor: normalJar,
     }, { url: 'https://cdn.site.test/1.m3u8', pageUrl: file.pageUrl, referer: file.referer, isPrivate: true, userAgents: ['UA/1'], settingsUa: 'UA/1' });
-    check('a private stream reads its player page again without a cookie', asked.length === 0 && reads.length === 1 && reads[0] === null, JSON.stringify([asked, reads]));
+    check('a private stream does not reread its player page', asked.length === 0 && reads.length === 0, JSON.stringify([asked, reads]));
     {
       const seen = [];
       await probeStreamWithAgents({
@@ -346,9 +346,9 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
         resolveFreshStreamLink: async (frame, url, ua, o) => { seen.push(o.cookie); return { ok: false, code: 'NOT_FOUND' }; },
         cookieFor: async (u, session) => `${session}@${u}`,
       }, { url: 'https://cdn.site.test/1.m3u8', pageUrl: file.pageUrl, referer: file.referer, isPrivate: true, session: 's1', userAgents: ['UA/1'], settingsUa: 'UA/1' });
-      check('a private stream hands its session to every try and to the page read', JSON.stringify(seen) === JSON.stringify(['s1', `s1@${file.referer}`]), JSON.stringify(seen));
+      check('a private stream keeps its session on the attempted probe without rereading the page', JSON.stringify(seen) === JSON.stringify(['s1']), JSON.stringify(seen));
     }
-    check('every try of a private stream is built as private', flags.length === 2 && flags.every((f) => f === true), JSON.stringify(flags));
+    check('every try of a private stream is built as private', flags.length === 1 && flags.every((f) => f === true), JSON.stringify(flags));
 
     {
       let seen;

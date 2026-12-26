@@ -2502,8 +2502,9 @@ mod tests {
         let (port, stats) = serve_hls(refuse_mobile).await;
         let m = Downloads::build(tokio::runtime::Handle::current(), None, &d, &d, None, vec![]);
         m.boost_test.store(true, Ordering::Relaxed);
-        let opts = r#"{"stream":{"kind":"hls","variantId":"v0"},"stream_chunks":2}"#;
-        m.add(&format!("http://127.0.0.1:{port}/index.m3u8"), opts).unwrap();
+        let url = format!("http://127.0.0.1:{port}/index.m3u8");
+        let opts = json!({"stream":{"kind":"hls","variantId":plan::media_variant_id(&url)},"stream_chunks":2});
+        m.add(&url, &opts.to_string()).unwrap();
         let t0 = Instant::now();
         let mut most_mobile = 0u64;
         let snap = loop {
@@ -2630,8 +2631,9 @@ mod tests {
         set(&*stats);
         let m = Downloads::build(tokio::runtime::Handle::current(), None, &d, &d, None, vec![]);
         m.segment_memory.set_cap(memory);
-        let opts = r#"{"stream":{"kind":"hls","variantId":"v0"},"stream_chunks":4}"#;
-        m.add(&format!("http://127.0.0.1:{port}/index.m3u8"), opts).unwrap();
+        let url = format!("http://127.0.0.1:{port}/index.m3u8");
+        let opts = json!({"stream":{"kind":"hls","variantId":plan::media_variant_id(&url)},"stream_chunks":4});
+        m.add(&url, &opts.to_string()).unwrap();
         let snap = stream_finished(&m, Duration::from_secs(60)).await;
         assert!(std::fs::read(d.join(snap["name"].as_str().unwrap())).unwrap() == whole_stream(), "{tag}: wrong bytes");
         let _ = std::fs::remove_dir_all(&d);
@@ -2648,8 +2650,9 @@ mod tests {
         let (port, stats) = serve_hls(false).await;
         let m = Downloads::build(tokio::runtime::Handle::current(), None, &d, &d, None, vec![]);
         *m.sync_fails_test.lock() = Some(libc::EIO);
-        let opts = r#"{"stream":{"kind":"hls","variantId":"v0"},"stream_chunks":4}"#;
-        m.add(&format!("http://127.0.0.1:{port}/index.m3u8"), opts).unwrap();
+        let url = format!("http://127.0.0.1:{port}/index.m3u8");
+        let opts = json!({"stream":{"kind":"hls","variantId":plan::media_variant_id(&url)},"stream_chunks":4});
+        m.add(&url, &opts.to_string()).unwrap();
         let t0 = Instant::now();
         let id = loop {
             let cur = m.snapshots().first().cloned().unwrap_or(Value::Null);
@@ -2729,8 +2732,9 @@ mod tests {
         for i in 0..2 {
             let (port, stats) = serve_hls(false).await;
             stats.no_length.store(true, Ordering::SeqCst);
-            let opts = json!({ "folder": d.join(i.to_string()), "stream": { "kind": "hls", "variantId": "v0" }, "stream_chunks": 4 });
-            m.add(&format!("http://127.0.0.1:{port}/index.m3u8"), &opts.to_string()).unwrap();
+            let url = format!("http://127.0.0.1:{port}/index.m3u8");
+            let opts = json!({ "folder": d.join(i.to_string()), "stream": { "kind": "hls", "variantId": plan::media_variant_id(&url) }, "stream_chunks": 4 });
+            m.add(&url, &opts.to_string()).unwrap();
         }
         let (t0, mut most) = (Instant::now(), 0);
         loop {
@@ -2793,8 +2797,9 @@ mod tests {
             let (port, stats) = serve_hls(false).await;
             stats.one_link.store(mode, Ordering::SeqCst);
             let m = Downloads::build(tokio::runtime::Handle::current(), None, &d, &d, None, vec![]);
-            let opts = r#"{"stream":{"kind":"hls","variantId":"v0"},"stream_chunks":6}"#;
-            m.add(&format!("http://127.0.0.1:{port}/index.m3u8"), opts).unwrap();
+            let url = format!("http://127.0.0.1:{port}/index.m3u8");
+            let opts = json!({"stream":{"kind":"hls","variantId":plan::media_variant_id(&url)},"stream_chunks":6});
+            m.add(&url, &opts.to_string()).unwrap();
             let snap = stream_finished(&m, Duration::from_secs(180)).await;
             let want: Vec<u8> = (0..PIECES).flat_map(link_piece).collect();
             assert!(std::fs::read(d.join(snap["name"].as_str().unwrap())).unwrap() == want, "mode {mode}: wrong bytes");
@@ -2818,8 +2823,9 @@ mod tests {
         stats.slow_second.store(true, Ordering::SeqCst);
         stats.slow_second_breaks.store(breaks, Ordering::SeqCst);
         let m = Downloads::build(tokio::runtime::Handle::current(), None, &d, &d, None, vec![]);
-        let opts = r#"{"stream":{"kind":"hls","variantId":"v0"},"stream_chunks":4}"#;
-        m.add(&format!("http://127.0.0.1:{port}/index.m3u8"), opts).unwrap();
+        let url = format!("http://127.0.0.1:{port}/index.m3u8");
+        let opts = json!({"stream":{"kind":"hls","variantId":plan::media_variant_id(&url)},"stream_chunks":4});
+        m.add(&url, &opts.to_string()).unwrap();
         let snap = stream_finished(&m, Duration::from_secs(60)).await;
         assert_eq!(std::fs::read(d.join(snap["name"].as_str().unwrap())).unwrap(), whole_stream());
         assert!(stats.wifi_max.load(Ordering::SeqCst) <= 4, "more requests open than the setting");
@@ -3100,7 +3106,7 @@ mod tests {
         {
             let mut inner = m.inner.lock();
             let mut r = DlRecord { url: url.clone(), state: State::Downloading, mux_needed: false, adopted: true, held: PIECE_LEN as u64, ..waiting_record("dl_s", d) };
-            r.stream.as_mut().unwrap().variant_id = "v0".into();
+            r.stream.as_mut().unwrap().variant_id = plan::media_variant_id(&url);
             inner.live.insert("dl_s".into(), Live::default());
             inner.records.insert("dl_s".into(), r);
         }

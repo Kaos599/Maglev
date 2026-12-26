@@ -24,3 +24,6 @@ components/browser/foundBatch.ts
 components/browser/startBatch.ts
 components/browser/UnfinishedBatch.tsx
 utils/browser/batchJournal.ts
+components/browser/nowPlaying.ts
+components/browser/streamProbe.ts
+modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/StreamLinkRefresh.kt

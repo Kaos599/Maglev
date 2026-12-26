@@ -4,23 +4,19 @@
 import type { FoundItem } from '../../modules/maglev-engine/src/MaglevBrowser';
 import { sanitizeFileName } from '../../modules/maglev-engine/src/downloadLink.ts';
 import { preferredStreamName } from './defaultName.ts';
-import { hlsParts, renewalKey, type HlsParts } from './foundFilter.ts';
+import { hlsParts } from './foundFilter.ts';
 
-type Group = { page: string; parts: HlsParts; newest: FoundItem; master: boolean; main: Group | null; read: boolean };
+type Group = { page: string; newest: FoundItem; main: Group | null };
 
 const wasAsked = (asked: number | null | undefined): asked is number => typeof asked === 'number';
-const MAX_FOLDERS = 32;
 
 /**
  * The rows of the Files list and, for every item, the row that stands for it.
  *
- * A playlist gives up its row only to a main playlist known to hold it: one that names it (`partOf`), or, while nobody
- * has read that one, a playlist called "master" in its folder or above. When each was asked for or found says nothing: a
- * page can ask for a short film, or a sound playlist, before the main one. Anything unproven stays listed, because a row
- * too many is better than a film nobody can reach. A playlist at the top of a server never counts as the folder's
- * master: it would cover everything there.
+ * A playlist gives up its row only to a main playlist known to name it (`partOf`). Request order, a shared folder and a
+ * name like "master" cannot show that two streams belong together. Anything unproven stays listed.
  *
- * Two addresses of one playlist (renewalKey) are one row with the newest, as the older token may have run out.
+ * Distinct addresses stay separate unless a main playlist is known to name them.
  */
 export function foldStreams(items: readonly FoundItem[]): { rows: FoundItem[]; rowOf: Map<string, FoundItem> } {
   const groups = new Map<string, Group>();
@@ -29,13 +25,12 @@ export function foldStreams(items: readonly FoundItem[]): { rows: FoundItem[]; r
   const place = (i: FoundItem) => (wasAsked(i.asked) ? i.asked : Infinity);
   const lists = items.filter((i) => i.stream === 'hls').sort((a, b) => (place(a) === place(b) ? 0 : place(a) - place(b)));
   for (const item of lists) {
-    const parts = hlsParts(item.url);
-    if (!parts) continue;
-    const key = renewalKey(item, parts) ?? item.id;
+    if (!hlsParts(item.url)) continue;
+    const key = item.id;
     let group = groups.get(key);
     if (group) group.newest = item;
     else {
-      group = { page: item.pageUrl, parts, newest: item, master: /\/master(?:\.m3u8)?$/i.test(parts.path), main: null, read: false };
+      group = { page: item.pageUrl, newest: item, main: null };
       groups.set(key, group);
     }
     groupOf.set(item.id, group);
@@ -45,22 +40,6 @@ export function foldStreams(items: readonly FoundItem[]): { rows: FoundItem[]; r
     const main = item.partOf ? groupOf.get(item.partOf) : undefined;
     if (!group || !main || main === group || main.page !== group.page) continue;
     group.main ??= main;
-    main.read = true;
-  }
-  const folder = (g: Group, dir: string) => `${g.page}\n${g.parts.origin}\n${dir}`;
-  const masters = new Map<string, Group>();
-  for (const g of groups.values()) {
-    if (g.master && !g.read && g.parts.dir !== '/' && !masters.has(folder(g, g.parts.dir))) masters.set(folder(g, g.parts.dir), g);
-  }
-  // The length alone rules most folders out before their long addresses are compared.
-  const lengths = new Set([...masters.values()].map((g) => g.parts.dir.length));
-  if (masters.size) for (const g of groups.values()) {
-    if (g.master) continue;
-    let dir = g.parts.dir;
-    for (let i = 0; !g.main && i < MAX_FOLDERS && dir.length > 1; i++) {
-      if (lengths.has(dir.length)) g.main = masters.get(folder(g, dir)) ?? null;
-      dir = dir.slice(0, dir.lastIndexOf('/', dir.length - 2) + 1);
-    }
   }
   const rows: FoundItem[] = [];
   const rowOf = new Map<string, FoundItem>();

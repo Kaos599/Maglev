@@ -4,8 +4,8 @@
  * Some hosts tie a playlist link to the exact User-Agent their player page was served to, and refuse any other with
  * 401 or 403. The WebView's requests do not always show which one that was, so a found item carries a few candidates.
  * We try each once, stop at the first that answers, and keep that pair for the download. When all are refused we read
- * the player page once ourselves with one UA and try the link it hands out. Each round is bounded: at most
- * MAX_USER_AGENTS probes, one page read and one more probe.
+ * a non-private player page once with one UA. Its link is tried only when its address still matches the selection.
+ * Each round is bounded: at most MAX_USER_AGENTS probes, one page read and one more probe.
  * The engine and the header builder are passed in so the function runs without React or native modules.
  */
 import type { DownloadOptions, EngineResult, StreamProbe } from '../../modules/maglev-engine/src/MaglevEngine.types';
@@ -61,7 +61,7 @@ export async function probeStreamWithAgents(
   /** True once another page replaced the one the stream came from: the attempt under way finishes and nothing more is tried. */
   pageLeft: () => boolean = () => false,
 ): Promise<StreamProbeOutcome | null> {
-  const agents = t.userAgents.slice(0, MAX_STREAM_UAS);
+  const agents = t.userAgents.slice(0, t.isPrivate ? 1 : MAX_STREAM_UAS);
   const base = { pageUrl: t.pageUrl, referer: t.referer, isPrivate: t.isPrivate, ...(t.session ? { session: t.session } : {}), ...(t.noReferer ? { noReferer: true } : {}) };
   const stopped = () => isStale() || pageLeft();
   const probeWith = async (url: string, userAgent: string, stop: () => boolean): Promise<StreamProbeOutcome | null> => {
@@ -85,17 +85,16 @@ export async function probeStreamWithAgents(
   // The referer is the player frame, or only its origin when the playlist is on another site; then the native read
   // goes to the tab's page (passed as `referer`) and its iframes instead of the origin's home page.
   // A typed playlist has no page behind it: the tab's page is an unrelated earlier one, so there is nothing to read.
-  if (t.noReferer || pageLeft()) return failed;
+  if (t.noReferer || t.isPrivate || pageLeft()) return failed;
   const frameUrl = t.referer || t.pageUrl;
   const ua = t.settingsUa || agents[agents.length - 1] || '';
   if (!frameUrl || !ua) return failed;
-  // A private page is read with its own session or with none.
-  const cookie = !t.isPrivate ? await deps.cookieFor(frameUrl) : t.session ? await deps.cookieFor(frameUrl, t.session) : null;
+  const cookie = await deps.cookieFor(frameUrl);
   if (isStale()) return null;
   if (pageLeft()) return failed;
   const fresh = await deps.resolveFreshStreamLink(frameUrl, t.url, ua, { cookie: cookie || null, referer: frameUrl === t.pageUrl ? null : t.pageUrl });
   if (isStale()) return null;
-  if (!fresh.ok) return failed;
+  if (!fresh.ok || fresh.url.split('#', 1)[0] !== t.url.split('#', 1)[0]) return failed;
   const second = await probeWith(fresh.url, fresh.userAgent || ua, stopped);
   if (isStale()) return null;
   if (!second) return failed;

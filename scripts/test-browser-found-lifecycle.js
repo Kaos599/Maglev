@@ -16,7 +16,7 @@ async function probeOwnership() {
   const { probeStreamWithAgents } = await import('../components/browser/streamProbe.ts');
   const target = { url: 'https://cdn.test/a.m3u8', pageUrl: 'https://page.test/', referer: 'https://frame.test/',
     userAgents: ['first', 'retry'], settingsUa: 'webview', allowLan: true };
-  const fresh = 'https://cdn.test/b.m3u8';
+  const fresh = 'https://cdn.test/a.m3u8#renewed';
   const order = ['headers first', 'probe first', 'headers retry', 'probe retry', 'cookie', 'refresh', 'headers new', 'probe new'];
   const refused = { ok: false, code: 'LINK_REFUSED', httpStatus: 403, debugMessage: 'refused' };
   const success = { ok: true, kind: 'hls', variants: [], audioTracks: [], durationSec: 10 };
@@ -134,6 +134,37 @@ async function probeOwnership() {
     check('a page replaced at ' + pause + ' gets no further automatic request', calls.join() === order.slice(0, order.indexOf(last) + 1).join());
     check('a page replaced at ' + pause + ' still ends on the last answer',
       result?.res === (accepted || pause === 'probe new' ? success : refused));
+  }
+
+  {
+    const original = 'https://cdn.test/manifest?channel=one';
+    const other = 'https://cdn.test/manifest?channel=two';
+    const requests = [];
+    const result = await probeStreamWithAgents({
+      headersFor: async () => ({}), cookieFor: async () => null,
+      probeStream: async url => { requests.push(url); return url === original ? refused : success; },
+      resolveFreshStreamLink: async () => ({ ok: true, url: other, userAgent: 'webview' }),
+    }, { ...target, url: original, userAgents: ['first'] });
+    check('a refreshed link selecting another channel is never probed', requests.join() === original && result?.res === refused);
+  }
+
+  {
+    const calls = [];
+    await probeStreamWithAgents({
+      headersFor: async () => ({}), probeStream: async () => refused,
+      cookieFor: async () => { calls.push('cookie'); return null; },
+      resolveFreshStreamLink: async () => { calls.push('page'); return { ok: false }; },
+    }, { ...target, isPrivate: true, userAgents: ['first'] });
+    check('a refused private stream does not replay its player page', calls.length === 0);
+  }
+
+  {
+    let probes = 0;
+    await probeStreamWithAgents({
+      headersFor: async () => ({}), probeStream: async () => { probes++; return refused; },
+      cookieFor: async () => null, resolveFreshStreamLink: async () => ({ ok: false }),
+    }, { ...target, isPrivate: true, userAgents: ['first', 'retry'] });
+    check('a refused private stream is not probed again under another agent', probes === 1);
   }
 
   const firstHeaders = Promise.withResolvers();
@@ -451,7 +482,7 @@ async function screen() {
   check('undo of a clear keeps an earlier remove hidden', d.visibleFound(items, d.restoreIds(all.next, all.added)).every((i) => i.id !== 'b'));
   check('helpers return new sets', one.next !== all.next && d.restoreIds(all.next, []) !== all.next);
   const hlsA = mk('m', { stream: 'hls', url: 'https://cdn.test/v/master.m3u8' });
-  const hlsB = mk('v', { stream: 'hls', url: 'https://cdn.test/v/720/index.m3u8' });
+  const hlsB = mk('v', { stream: 'hls', url: 'https://cdn.test/v/720/index.m3u8', partOf: 'm' });
   check('a hidden variant stays hidden after its master is dismissed', d.visibleFound([hlsA, hlsB], d.dismissIds(new Set(), [hlsA], ['m']).next).length === 0);
   {
     const f = await import('../components/browser/foundFilter.ts');

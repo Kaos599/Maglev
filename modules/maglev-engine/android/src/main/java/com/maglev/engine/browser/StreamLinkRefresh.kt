@@ -8,12 +8,12 @@ import java.net.URI
 import java.net.URL
 
 /**
- * Re-reads the page a found stream came from and finds a fresh link to the same playlist.
+ * Re-reads the page a found stream came from and checks for its selected playlist address.
  *
  * Some hosts sign the playlist link when they serve the player page and tie the signature to the User-Agent that
  * asked for the page. When none of the WebView's UAs gets the link accepted, the app reads the page once itself with
  * one known UA and uses the link that page hands out, together with that same UA. No host is named here: the link is
- * recognised by its path alone. Taking the page-read-and-unpack idea from a contributor's host-specific version.
+ * accepted only when the address retains the selected path and query. Taking the page-read-and-unpack idea from a contributor's host-specific version.
  */
 object StreamLinkRefresh {
     private const val CONNECT_MS = 10_000
@@ -26,7 +26,7 @@ object StreamLinkRefresh {
     private val urlRe = Regex("""https?://[^\s"'<>\\()]+""", RegexOption.IGNORE_CASE)
 
     /**
-     * Reads [frameUrl] with [userAgent] and returns a link with [foundUrl]'s path, or a failure envelope.
+     * Reads [frameUrl] with [userAgent] and returns the selected address, or a failure envelope.
      * [cookie] belongs to [frameUrl]'s host. [referer] is the tab's page when [frameUrl] is a frame inside it.
      */
     fun resolve(frameUrl: String, foundUrl: String, userAgent: String, cookie: String?, referer: String?, timeoutMs: Long): Map<String, Any?> {
@@ -132,22 +132,21 @@ object StreamLinkRefresh {
         u.host != null && (u.rawPath.isNullOrEmpty() || u.rawPath == "/") && u.rawQuery == null
     } catch (_: Exception) { false }
 
-    /** A link in [page] (or in a script it packs) whose path equals [foundUrl]'s, preferring a changed one on the same host. */
+    /** A link in [page] (or a packed script) that is exactly the selected address, apart from its fragment. */
     fun findFresh(foundUrl: String, page: String): String? {
-        val path = pathOf(foundUrl) ?: return null
-        val host = hostOf(foundUrl)
+        val selected = foundUrl.substringBefore('#')
+        if (pathOf(selected) == null || hostOf(selected) == null) return null
         val texts = ArrayList<String>()
         texts.add(page)
         texts.addAll(PackedScript.unpackAll(page))
-        val seen = LinkedHashSet<String>()
         for (t in texts) {
             for (m in urlRe.findAll(unescape(t))) {
-                val u = m.value.trimEnd('.', ',', ';', ')')
-                if (pathOf(u) == path) seen.add(u)
+                val u = m.value
+                // Punctuation can be part of a signed query. Never turn a different candidate into the selected URL.
+                if (u.substringBefore('#') == selected) return foundUrl
             }
         }
-        val fresh = seen.filter { it != foundUrl }
-        return fresh.firstOrNull { hostOf(it) == host } ?: fresh.firstOrNull() ?: seen.firstOrNull()
+        return null
     }
 
     private fun unescape(s: String): String =

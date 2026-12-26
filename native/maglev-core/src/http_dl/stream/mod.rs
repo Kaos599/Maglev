@@ -640,7 +640,7 @@ pub async fn probe(ctx: &fetch::ReqCtx, url: &str, interactive: bool) -> Result<
     match detect(&text)? {
         Detected::Hls => match hls::parse(&text, &final_url)? {
             hls::Doc::Master(m) => probe_master(ctx, m, interactive).await,
-            hls::Doc::Media(p) => Ok(plan::probe_hls_media(&p)),
+            hls::Doc::Media(p) => Ok(plan::probe_hls_media(&p, &final_url)),
         },
         Detected::Dash => {
             let d = dash::parse(&text, &final_url)?;
@@ -680,7 +680,7 @@ pub async fn resolve(ctx: &fetch::ReqCtx, url: &str, spec: &StreamSpec) -> Resul
                 Ok(Resolved { tracks, duration_sec: video.duration_sec, est_bytes: est, height: sel.height })
             }
             hls::Doc::Media(p) => {
-                if spec.variant_id != plan::SINGLE_VARIANT_ID {
+                if !plan::matches_hls_media(&final_url, spec) {
                     return Err(StreamError::Unsupported.into());
                 }
                 Ok(Resolved {
@@ -769,7 +769,8 @@ mod tests {
             let probe = result.unwrap();
             assert_eq!(requests, ["/master.m3u8", "/0", "/1"]);
             assert_eq!(probe.variants.len(), 1);
-            assert_eq!(probe.variants[0].id, "v2");
+            assert!(probe.variants[0].id.starts_with("hv1"));
+            assert_eq!(probe.variants[0].bandwidth, 100000);
             assert_eq!(probe.duration_sec, 4.0);
         }
     }

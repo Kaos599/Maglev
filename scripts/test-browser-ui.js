@@ -945,6 +945,62 @@ async function main() {
   const combined = V('combined', 480, 640, 700000, 'muxed');
   check('the selection has no MP4 switch', !('remuxToMp4' in sc.buildSelection('hls', { audioTracks: [] }, combined)) && !('canSaveAsMp4' in sc));
   const sheetSrc = fs.readFileSync(path.join(root, 'components/browser/StreamSheet.tsx'), 'utf8');
+  // Run the synchronous start of the real layout effect as a referer update or retry would.
+  {
+    const begin = sheetSrc.indexOf('    const mine = ++token.current;');
+    const end = sheetSrc.indexOf('    // Try again after the page has gone', begin);
+    const startProbe = new Function('state', `with (state) { ${sheetSrc.slice(begin, end)} }`);
+    const noop = () => {};
+    const ownerBlock = sheetSrc.slice(sheetSrc.indexOf('  const selected = item as'), sheetSrc.indexOf('  // Read when each request goes out.'));
+    const ownerJs = require('typescript').transpileModule(ownerBlock + '\nreturn selectionOwner;', { compilerOptions: { target: require('typescript').ScriptTarget.ES2022 } }).outputText;
+    const memoOwner = new Function('item', 'useMemo', 'useRef', ownerJs);
+    let lastDeps, lastOwner;
+    const documentRef = { current: undefined };
+    const useMemo = (make, deps) => { if (!lastDeps || deps.some((v, i) => v !== lastDeps[i])) { lastDeps = deps; lastOwner = make(); } return lastOwner; };
+    const owner = (item) => memoOwner(item, useMemo, () => documentRef);
+    const state = { selectionOwner: null, token: { current: 0 }, editedRef: { current: false },
+      nameOwner: { current: null }, setRelinking: noop, setPhase: noop, setProbe: noop, setMessage: noop,
+      setVariantId: noop, setAudioId: noop, resetSave: { current: noop }, accepted: { current: null },
+      item: { id: 'one', url: 'https://cdn.test/a', pageUrl: 'https://page.test/' },
+      pageTitle: 'Page', pageUrl: 'https://page.test/', preferredStreamName: () => 'Default',
+      sanitizeFileName: (x) => x, value: '', setName: (x) => { state.value = x; } };
+    state.selectionOwner = owner(state.item);
+    startProbe(state);
+    state.value = 'My name';
+    state.editedRef.current = true;
+    startProbe(state);
+    check('restarting a stream probe preserves a user rename', state.value === 'My name' && state.editedRef.current);
+    state.item = { ...state.item, id: 'two', url: 'https://cdn.test/b' };
+    state.selectionOwner = owner(state.item);
+    startProbe(state);
+    check('a different stream gets its own default name', state.value === 'Default' && !state.editedRef.current);
+    state.value = 'Kept title';
+    state.editedRef.current = true;
+    state.item = { ...state.item, playerTitle: 'Updated player title' };
+    state.selectionOwner = owner(state.item);
+    startProbe(state);
+    check('a title update keeps the same selection and user rename', state.value === 'Kept title' && state.editedRef.current);
+    const beforeRetire = owner({ ...state.item, selectedDocument: 'live-document' });
+    check('retiring document evidence alone does not start another probe', owner({ ...state.item, selectedDocument: undefined }) === beforeRetire);
+    state.selectionOwner = owner(state.item);
+    startProbe(state);
+    state.value = 'First occurrence';
+    state.editedRef.current = true;
+    state.item = { ...state.item, selectionOccurrence: {} };
+    state.selectionOwner = owner(state.item);
+    startProbe(state);
+    check('a same-address explicit selection gets its own picker name', state.value === 'Default' && !state.editedRef.current);
+    for (const [label, change] of [['document', { selectedDocument: 'new-document' }], ['session', { session: 'new-session' }]]) {
+      state.value = 'Old ' + label;
+      state.editedRef.current = true;
+      state.item = { ...state.item, ...change };
+      state.selectionOwner = owner(state.item);
+      startProbe(state);
+      check('a same-address selection in a different ' + label + ' clears the old rename', state.value === 'Default' && !state.editedRef.current);
+    }
+    check('a same-address selection from another page restarts with its own name',
+      /\[url, referer, tries, item\?\.id, item\?\.pageUrl,/.test(sheetSrc));
+  }
   check('typed stream preflight can open the picker without enabling fallback on automatic downloads',
     /probeStream\(input, \{ listStreamQualities: true,/.test(read('app/add-download.tsx')) &&
     !read('utils/videoSiteStream.ts').includes('listStreamQualities') &&
@@ -961,7 +1017,8 @@ async function main() {
   check('the quality sheet shows no MP4 switch', !/Toggle/.test(sheetSrc) && !/saveAsMp4/i.test(sheetSrc));
   check('the quality sheet adds once, even on a double tap', /if \(phase !== 'ready' \|\| !probe \|\| !variant\) return;/.test(sheetSrc));
   check('Start and Add to queue stop reading cookies when the sheet closes',
-    /await streamHeaders\([^;]+, \(\) => mine !== token.current\);\s*if \(!headers \|\| mine !== token.current\) return;/.test(sheetSrc));
+    /const selectionChanged = \(\) => actionToken !== token\.current;/.test(sheetSrc) &&
+    /await streamHeaders\(target, selectionChanged\);\s*if \(!headers \|\| selectionChanged\(\)\)/.test(sheetSrc));
   check('quality and audio choices lock while the selection is submitted',
     (sheetSrc.match(/<RadioCard\s+[^>]*?disabled=\{adding\}/g) ?? []).length === 2 &&
     /<PressableScale\s+[^>]*?disabled=\{disabled\}/.test(read('components/ui/RadioCard.tsx')));
