@@ -31,6 +31,7 @@ tsc|all|The whole project type-checks.
 test-plist-compat|build|The Expo Xcode dependency reads and writes XML and binary property lists.
 test-svg-selector-compat|build,ui|SVG inline styles and selector matching work with the installed CSS dependencies.
 test-abi-splits|build|APK splits and the versionCode scheme agree for every ABI.
+test-check-runner|build|The check runner reports errors, skips and child failures without false positives.
 test-p3-reality-contracts|engine,build|Reality contracts: no simulator in release, permissions, storage, service and persistence rules.
 test-feeds|feeds|Feed rules give the same answers as the shared vectors the Kotlin side uses.
 test-rates|transfers|Speed smoothing and ETA labels.
@@ -256,7 +257,7 @@ test-sort-classifier|engine,downloads|File-type classifier and sortPreview contr
 
 // Output lines that mean a check failed even if the exit code says otherwise. Anchored to the start of the
 // line so a passing test that merely mentions the word FAIL does not trip it. "not ok" is the TAP form.
-const FAIL_LINE = /^\s*(?:[✗✘❌x]\s*)?(?:FAIL|FAILED|Error:)\b|^\s*❌|^\s*not ok\b/;
+const FAIL_LINE = /^\s*(?:[✗✘❌x]\s*)?(?:(?:FAIL|FAILED)\b|(?:Type|Syntax|Range|Reference|Assertion|Aggregate|URI|Eval)?Error(?: \[\w+\])?:)|^\s*❌|^\s*not ok\b/;
 // Output lines that mean part of a check did not run. Only the two skip markers the checks print count:
 // "⏭️  SKIP: <why>" (the reality contracts). A test name that contains the word "skip" is not one.
 const SKIP_LINE = /^\s*⏭️?\s*SKIP:\s/;
@@ -332,21 +333,23 @@ function run(check) {
   return new Promise((resolve) => {
     const t0 = Date.now();
     const p = spawn(check.cmd[0], check.cmd.slice(1), { cwd: root, env: process.env });
-    let out = '';
+    let stdout = '';
+    let stderr = '';
     let timedOut = false;
     const timer = setTimeout(() => {
       timedOut = true;
       p.kill('SIGKILL');
     }, check.timeoutMs || CHECK_TIMEOUT_MS);
-    p.stdout.on('data', (d) => (out += d));
-    p.stderr.on('data', (d) => (out += d));
+    p.stdout.setEncoding('utf8').on('data', (d) => (stdout += d));
+    p.stderr.setEncoding('utf8').on('data', (d) => (stderr += d));
     p.on('error', (e) => {
       clearTimeout(timer);
       resolve({ check, code: 1, out: String(e), secs: 0 });
     });
-    p.on('close', (code) => {
+    p.on('close', (code, signal) => {
       clearTimeout(timer);
-      resolve({ check, code, out, timedOut, secs: (Date.now() - t0) / 1000 });
+      const out = [stdout, stderr].filter(Boolean).join('\n');
+      resolve({ check, code, signal, out, timedOut, secs: (Date.now() - t0) / 1000 });
     });
   });
 }
@@ -356,7 +359,7 @@ function judge(r) {
   const failLines = lines.filter((l) => FAIL_LINE.test(l));
   const skipLines = lines.filter((l) => SKIP_LINE.test(l));
   if (r.timedOut) return { status: 'FAIL', note: `timed out after ${(r.check.timeoutMs || CHECK_TIMEOUT_MS) / 1000}s`, evidence: lines.filter(Boolean).slice(-6) };
-  if (r.code !== 0) return { status: 'FAIL', note: `exit ${r.code}`, evidence: failLines.length ? failLines : lines.filter(Boolean).slice(-6) };
+  if (r.code !== 0) return { status: 'FAIL', note: r.signal ? `signal ${r.signal}` : `exit ${r.code}`, evidence: failLines.length ? failLines : lines.filter(Boolean).slice(-6) };
   // tsc prints errors as "file(1,2): error TS..." and exits non-zero, so exit 0 is enough for it.
   if (failLines.length) return { status: 'FAIL', note: 'exit 0 but printed FAIL', evidence: failLines };
   if (skipLines.length) {
