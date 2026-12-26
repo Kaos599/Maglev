@@ -247,7 +247,7 @@ try {
   check('counter: rejects a malformed later page without a partial report', badPage.status !== 0 && !badPage.stdout.includes('```json'));
   const httpError = runPages([[newer], { status: 403, body: { message: 'rate limited' } }]);
   check('counter: reports HTTP errors on later pages', httpError.status !== 0 && /403/.test(httpError.stderr) && !httpError.stdout.includes('```json'));
-  const missingId = runPages([[{ tag_name: 'v1', assets: [] }]]);
+  const missingId = runPages([[{ tag_name: 'v1', draft: false, prerelease: false, assets: [] }]]);
   check('counter: rejects a release without an API identity', missingId.status !== 0 && !missingId.stdout.includes('```json'));
   const missingCount = runPages([[{ ...newer, assets: [{ name: 'Maglev-v2-universal.apk' }] }]]);
   check('counter: rejects an API APK without a valid download count', missingCount.status !== 0 && !missingCount.stdout.includes('```json'));
