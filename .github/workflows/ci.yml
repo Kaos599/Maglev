@@ -192,10 +192,6 @@ jobs:
     needs: [changes, reuse]
     if: ${{ !cancelled() && needs.reuse.outputs.found != 'true' && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-latest
-    env:
-      # Test inherits dev. Keep file/line backtraces and debug assertions while
-      # avoiding full debug info for dependencies and the host test executable.
-      CARGO_PROFILE_DEV_DEBUG: line-tables-only
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
