@@ -7,7 +7,7 @@ import { reminderRow } from '../../utils/news';
 import { spacing, type } from '../../constants/theme';
 import { useEngineActions, useEngineState } from '../../context/EngineContext';
 import { useSettings } from '../../context/SettingsContext';
-import { Button, ListRow, SegmentedControl, Toggle } from '../../components/ui';
+import { Button, ListRow, SegmentedControl, Toggle, useFocusRing } from '../../components/ui';
 import { Card, ChipGroup, SettingsPage } from '../../components/settings/SettingsParts';
 import { NotificationPreview } from '../../components/settings/NotificationPreview';
 import { notificationsCopy as copy, remindersCopy } from '../../constants/copy';
@@ -58,6 +58,7 @@ function Reminders() {
 
   const row = reminderRow(state);
   const disabled = row.disabled || busy;
+  const { focusStyle, onFocus, onBlur } = useFocusRing({ disabled, offset: -2 });
   const toggle = async () => {
     if (disabled || writing.current) return;
     writing.current = true;
@@ -87,14 +88,17 @@ function Reminders() {
           accessibilityLabel={`Reminders. ${explanation}`}
           accessibilityState={{ checked: row.checked, disabled, busy }}
           disabled={disabled}
+          focusable={!disabled}
+          onFocus={onFocus}
+          onBlur={onBlur}
           onPress={toggle}
-          style={{ minHeight: 48 }}
+          style={[{ minHeight: 48 }, focusStyle]}
         >
           <View pointerEvents="none" importantForAccessibility="no-hide-descendants" accessibilityElementsHidden>
             <ListRow
               title="Reminders"
               subtitle={explanation}
-              accessory={<Toggle value={row.checked} disabled={disabled} onValueChange={toggle} accessibilityLabel={`Reminders. ${explanation}`} />}
+              accessory={<Toggle decorative value={row.checked} disabled={disabled} onValueChange={toggle} accessibilityLabel={`Reminders. ${explanation}`} />}
             />
           </View>
         </Pressable>
@@ -152,6 +156,7 @@ export default function NotificationSettings() {
             <Card>
               <ListRow
                 title={copy.bigTitle}
+                titleNumberOfLines={0}
                 subtitle={copy.bigBody}
                 accessory={<Toggle value={notices.bigOwn} onValueChange={(bigOwn) => setNotices({ bigOwn })} accessibilityLabel={copy.bigTitle} />}
               />

@@ -66,6 +66,12 @@ const notif = read('app/settings/notifications.tsx');
 check('notifications.tsx has both moved rows', /Finished-download alerts/.test(notif) && /Live progress in status bar/.test(notif));
 check('notifications.tsx uses SettingsPage and Card', /<SettingsPage title="Notifications"/.test(notif) && /Card/.test(notif));
 check('notifications.tsx keeps the API 36 gate', /Platform\.Version/.test(notif));
+const notificationPreview = read('components/settings/NotificationPreview.tsx');
+check('preview action labels can wrap to a new line within the illustration', /actions: \{[^}]*flexWrap: 'wrap'/.test(notificationPreview) && /action: \{[^}]*flexShrink: 1/.test(notificationPreview));
+check('the preview summary title can display its entire message', /<Text style=\{s.title\}>/.test(notificationPreview));
+const listRow = read('components/ui/ListRow.tsx');
+check('big-download notification title opts out of the two-line cap', /title=\{copy.bigTitle\}\s+titleNumberOfLines=\{0\}/.test(notif) && /titleNumberOfLines = 2/.test(listRow) && /numberOfLines=\{titleNumberOfLines\}/.test(listRow));
+
 
 // Speed and sharing.
 const speed = read('app/settings/speed.tsx');

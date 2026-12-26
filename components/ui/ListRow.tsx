@@ -11,6 +11,8 @@ import { RowTitleScope, useDebugButton } from '../../utils/debug/debugControls';
 
 export interface ListRowProps {
   title: string;
+  /** Defaults to two lines. Use zero to show a long setting title in full. */
+  titleNumberOfLines?: number;
   /** Shows the Experimental tag after the title, and says it to screen readers. */
   experimental?: boolean;
   subtitle?: string;
@@ -45,6 +47,7 @@ export function ListRow(props: ListRowProps) {
 
 function ListRowBody({
   title,
+  titleNumberOfLines = 2,
   experimental,
   subtitle,
   subtitleTone,
@@ -93,16 +96,16 @@ function ListRowBody({
         </View>
       ) : null}
       <View style={styles.text}>
-        {/* Two lines, like the subtitle: a long title, or any title at a large font size, would otherwise lose its end. */}
+        {/* Allow a second line by default so a title at a large font size can still wrap. */}
         {experimental ? (
           <View style={styles.titleLine}>
-            <Text style={[styles.title, styles.titleShrink, { color: tint }]} numberOfLines={2}>
+            <Text style={[styles.title, styles.titleShrink, { color: tint }]} numberOfLines={titleNumberOfLines}>
               {title}
             </Text>
             <ExperimentalTag />
           </View>
         ) : (
-          <Text style={[styles.title, { color: tint }]} numberOfLines={2}>
+          <Text style={[styles.title, { color: tint }]} numberOfLines={titleNumberOfLines}>
             {title}
           </Text>
         )}

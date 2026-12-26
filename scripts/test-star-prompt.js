@@ -183,12 +183,20 @@ const read = (p) => fs.readFileSync(path.join(__dirname, '..', p), 'utf8');
   function reminderScreen(initial) {
     const values = []; let index = 0; let focus; let listener;
     let current = initial; let readFails = false; let writeFails = false; let refuseWrite = false; let settingsFail = false; let opened = []; let writes = [];
+    const useFocusRing = ({ disabled, offset }) => {
+      const slot = index++;
+      return {
+        focusStyle: values[slot] && !disabled ? { outlineOffset: offset } : undefined,
+        onFocus: () => { values[slot] = !disabled; },
+        onBlur: () => { values[slot] = false; },
+      };
+    };
     const renderComponent = require('vm').runInNewContext(component, {
       React, Pressable: 'Pressable', Card: 'Card', ListRow: 'ListRow', Toggle: 'Toggle', Button: 'Button', View: 'View', Text: 'Text',
       useTheme: () => ({ colors: { danger: 'danger' } }), spacing: { lg: 16, md: 12 }, type: { body: {} }, remindersCopy: c, reminderRow,
       useState: (value) => { const i = index++; if (!(i in values)) values[i] = value; return [values[i], (next) => { values[i] = next; }]; },
       useRef: (value) => { const i = index++; if (!(i in values)) values[i] = { current: value }; return values[i]; },
-      useCallback: (fn) => fn, useFocusEffect: (fn) => { focus = fn; },
+      useFocusRing, useCallback: (fn) => fn, useFocusEffect: (fn) => { focus = fn; },
       AppState: { addEventListener: (_, fn) => { listener = fn; return { remove() {} }; } }, Platform: { Version: 36 },
       maglevEngine: {
         newsState: async () => { if (readFails) throw Error('read'); return current; },
@@ -206,24 +214,49 @@ const read = (p) => fs.readFileSync(path.join(__dirname, '..', p), 'utf8');
   let view = live.render();
   let rowView = live.collect(view, 'ListRow')[0]; let switches = live.collect(view, 'Toggle');
   check('settings row shows the standard title, description and one accessible off switch', rowView.props.title === 'Reminders' && rowView.props.subtitle === c.settingsBody && switches.length === 1 && !switches[0].props.value && switches[0].props.accessibilityLabel.includes(c.settingsBody));
+  const toggleSource = read('components/ui/Toggle.tsx');
+  const toggleComponent = ts.transpileModule(toggleSource.slice(toggleSource.indexOf('const W ='), toggleSource.indexOf('const makeStyles =')).replace('export function', 'function') + '\nToggle;', {
+    compilerOptions: { target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.React },
+  }).outputText;
+  const drawToggle = require('vm').runInNewContext(toggleComponent, {
+    React, Pressable: 'Pressable', View: 'View',
+    Animated: { View: 'Knob', Value: class { interpolate() {} } },
+    useTheme: () => ({ colors: {} }), useMemo: () => ({}), useReduceMotion: () => false,
+    useRef: (value) => ({ current: value }), useFocusRing: () => ({}),
+    useDebugSwitch: () => {}, useEffect: () => {},
+  });
+  const visual = drawToggle(switches[0].props);
+  check('the Reminder accessory has no competing switch role or press handler', visual.type === 'View' && !visual.props.accessibilityRole && !visual.props.onPress);
+  const ordinary = drawToggle({ ...switches[0].props, decorative: false });
+  check('standalone toggles still expose their own switch and handler', ordinary.type === 'Pressable' && ordinary.props.accessibilityRole === 'switch' && typeof ordinary.props.onPress === 'function');
   const target = live.collect(view, 'Pressable')[0];
-  check('the whole row toggles and announces the current state', target?.props.accessibilityRole === 'switch' && target.props.style.minHeight >= 48 && target.props.accessibilityState.checked === false && target.props.accessibilityLabel.includes(c.settingsBody));
+  check('the whole row toggles and announces the current state', target?.props.accessibilityRole === 'switch' && [target.props.style].flat()[0].minHeight >= 48 && target.props.accessibilityState.checked === false && target.props.accessibilityLabel.includes(c.settingsBody));
+  const hasInsetFocus = () => [live.collect(live.render(), 'Pressable')[0].props.style].flat().some((style) => style?.outlineOffset === -2);
+  target.props.onFocus?.();
+  check('the Reminder row can receive keyboard focus and shows the inset outline', target.props.focusable === true && hasInsetFocus());
+  target.props.onBlur?.();
+  check('blurring the Reminder row removes the outline', typeof target.props.onBlur === 'function' && !hasInsetFocus());
   await target.props.onPress();
   view = live.render(); rowView = live.collect(view, 'ListRow')[0]; switches = live.collect(view, 'Toggle');
   check('turning reminders on saves consent and keeps the same description', live.writes().join() === 'true' && switches[0].props.value && rowView.props.subtitle === c.settingsBody);
-  await switches[0].props.onValueChange(false);
+  await live.collect(view, 'Pressable')[0].props.onPress();
   check('turning reminders off saves the explicit choice', live.writes().join() === 'true,false' && !live.collect(live.render(), 'Toggle')[0].props.value);
-  live.setWriteFails(true); await live.collect(live.render(), 'Toggle')[0].props.onValueChange(true);
+  live.setWriteFails(true); await live.collect(live.render(), 'Pressable')[0].props.onPress();
   view = live.render();
   check('a failed change shows an error and retry', live.collect(view, 'Text').some((n) => n.props.children === c.failed) && live.collect(view, 'Button').some((n) => n.props.label === 'Retry'));
   live.setWriteFails(false); await live.collect(view, 'Button').find((n) => n.props.label === 'Retry').props.onPress();
   check('retry restores the saved setting', !live.collect(live.render(), 'Toggle')[0].props.value);
-  live.setRefuseWrite(true); await live.collect(live.render(), 'Toggle')[0].props.onValueChange(true);
+  live.setRefuseWrite(true); await live.collect(live.render(), 'Pressable')[0].props.onPress();
   check('an unchanged native choice is reported instead of pretending opt-in succeeded', live.collect(live.render(), 'Text').some((n) => n.props.children === c.failed) && !live.collect(live.render(), 'Toggle')[0].props.value);
   const lockedView = reminderScreen({ enabled: true, locked: true, channelBlocked: false });
   lockedView.render(); lockedView.focus(); await lockedView.flush(); view = lockedView.render();
   switches = lockedView.collect(view, 'Toggle');
   check('a twice-refused reminder remains off and disabled', switches.length === 1 && !switches[0].props.value && switches[0].props.disabled && lockedView.collect(view, 'ListRow')[0].props.subtitle === c.locked);
+  const lockedTarget = lockedView.collect(view, 'Pressable')[0].props;
+  check('the locked row exposes its disabled status and reason without keyboard focus',
+    lockedTarget.focusable === false && lockedTarget.accessibilityRole === 'switch'
+    && lockedTarget.accessibilityState.disabled && !lockedTarget.accessibilityState.checked
+    && lockedTarget.accessibilityLabel.includes(c.locked));
   const blockedView = reminderScreen({ enabled: true, locked: false, channelBlocked: true });
   blockedView.render(); blockedView.focus(); await blockedView.flush(); view = blockedView.render();
   check('blocked reminders retain consent and offer Android settings', blockedView.collect(view, 'Toggle')[0].props.value && blockedView.collect(view, 'ListRow')[0].props.subtitle.includes(c.blocked) && blockedView.collect(view, 'Button').some((n) => n.props.label === 'Open reminder settings'));
@@ -234,7 +267,7 @@ const read = (p) => fs.readFileSync(path.join(__dirname, '..', p), 'utf8');
   check('unavailable state offers Retry without a misleading toggle', !failedView.collect(view, 'Toggle').length && failedView.collect(view, 'Button').some((n) => n.props.label === 'Retry'));
   failedView.setReadFails(false); await failedView.collect(view, 'Button')[0].props.onPress();
   check('retry after unavailable restores the switch', failedView.collect(failedView.render(), 'Toggle').length === 1);
-  const listRow = read('components/ui/ListRow.tsx'); const toggleSource = read('components/ui/Toggle.tsx');
+  const listRow = read('components/ui/ListRow.tsx');
   check('the standard row supplies its search anchor and Toggle supplies one switch role', /<FocusAnchor anchorKey=\{rowKey\(props.title\)\}/.test(listRow) && /accessibilityRole="switch"/.test(toggleSource) && /accessible=\{!accessory\}/.test(listRow));
 
 
