@@ -284,7 +284,7 @@ const value = (n, d) => {
   return i >= 0 && args[i + 1] && !args[i + 1].startsWith('-') ? args[i + 1] : d;
 };
 
-const inTest = new Set([...chain('test'), ...chain('test:search'), ...chain('test:assistant')]);
+const inTest = new Set([...chain('test'), ...chain('posttest'), ...chain('test:search'), ...chain('test:assistant')]);
 // Checks outside `npm test`: the search and updater chains, plus any test-*.js that no npm script lists at all.
 const listed = new Set(Object.keys(pkg.scripts).flatMap(chain));
 const orphans = fs

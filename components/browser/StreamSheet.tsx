@@ -296,15 +296,15 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
       const res = headers
         ? await refreshDownloadUrl(waiting.id, target.url, { headers, ...(allowLan ? { allowLan: true } : {}), ...privateOption, ...(it.private ? {} : pageUrlOption(it.pageUrl || pageUrl)) })
         : { ok: false as const };
-      if (isStale()) return;
       const out = relinkOutcome(res, waiting.state);
       if (out.kind === 'updated') {
-        if (!onRelinkDone(true)) return;
+        if (selectionChanged() || actionAttempt.current?.isStale !== isStale || !onRelinkDone(true)) return;
         haptic('commit');
         closeSheet();
         afterSheetCloses(() => showNotice({ message: RELINK.updated, actionLabel: foundTray.view, onAction: () => onView?.(waiting.id), brief: true }));
         return;
       }
+      if (isStale()) return;
       haptic('fail');
       setMessage(out.message);
     } finally {

@@ -8,20 +8,30 @@ const handler = sheet.indexOf('  const actionToken = token.current;');
 assert(handler >= 0, 'the handler captures its render token before receiving a press');
 const source = sheet.slice(handler, sheet.indexOf('\n  // `queued` adds', handler));
 const js = ts.transpileModule(source + '\nexports.giveLink = giveLink;', { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS } }).outputText;
-async function run(oldId, nextId, replace = true, whileReadingHeaders = false, beforeSheetRender = false) {
-  let finish, headersReady, isCancelled, dispatched = 0, closed = 0, ended = 0, notices = 0;
+async function run(oldId, nextId, {
+  replace = true, whileReadingHeaders = false, beforeSheetRender = false,
+  succeeds = true, telemetryEnded = false, actionReplaced = false,
+} = {}) {
+  let finish, headersReady, isCancelled, dispatched = 0, closed = 0, ended = 0;
+  const notices = [], viewed = [], messages = [];
   let ownerCurrent = true;
-  const firstEnd = Object.assign(() => { ended++; return true; }, { isCurrent: () => ownerCurrent });
+  const firstEnd = Object.assign(() => {
+    if (!ownerCurrent && !telemetryEnded) return false;
+    ended++;
+    return true;
+  }, { isCurrent: () => ownerCurrent });
   const nextEnd = Object.assign(() => { ended++; return true; }, { isCurrent: () => true });
   const context = { exports: {}, waiting: { id: oldId, state: 'needs_link' }, relinking: false, token: { current: 1 },
     actionAttempt: { current: null },
     relinkNow: { current: { id: oldId, done: firstEnd } }, onRelinkDone: firstEnd,
-    setRelinking() {}, setMessage() {}, streamHeaders: (_, cancelled) => new Promise(resolve => { headersReady = resolve; isCancelled = cancelled; }), headerTarget: () => ({}),
+    setRelinking() {}, setMessage: message => messages.push(message), streamHeaders: (_, cancelled) => new Promise(resolve => { headersReady = resolve; isCancelled = cancelled; }), headerTarget: () => ({}),
     refreshDownloadUrl: () => new Promise(resolve => { dispatched++; finish = resolve; }),
     accepted: { current: { url: 'https://sample.test/a', userAgent: '' } }, it: { url: 'https://sample.test/a', private: true },
     allowLan: false, privateOption: {}, pageUrlOption: () => ({}), pageUrl: '',
-    relinkOutcome: () => ({ kind: 'updated' }), haptic() {}, closeSheet: () => { closed++; },
-    afterSheetCloses: fn => fn(), showNotice: () => { notices++; }, RELINK: { updated: '' }, foundTray: { view: '' }, onView() {},
+    relinkOutcome: res => res.ok ? { kind: 'updated' } : { kind: 'error', message: 'Could not update the link' },
+    haptic() {}, closeSheet: () => { closed++; },
+    afterSheetCloses: fn => fn(), showNotice: notice => notices.push(notice), RELINK: { updated: 'Link updated' },
+    foundTray: { view: 'View' }, onView: id => viewed.push(id),
   };
   vm.runInNewContext(js, context);
   const pending = context.exports.giveLink();
@@ -36,14 +46,33 @@ async function run(oldId, nextId, replace = true, whileReadingHeaders = false, b
     assert.equal(dispatched, 0, 'replaced handoff must not send a refresh after headers arrive');
     assert.equal(cancelledBeforeHeaders, true, 'header fetch sees the replaced handoff');
     await pending;
-    assert.deepEqual([closed, ended, notices], [0, 0, 0]);
+    assert.deepEqual([closed, ended, notices.length], [0, 0, 0]);
     return;
   }
   assert.equal(typeof finish, "function", "refresh must be in flight");
-  if (replace) context.relinkNow.current = { id: nextId, done: nextEnd };
-  finish({ ok: true });
+  if (replace) {
+    ownerCurrent = false;
+    context.relinkNow.current = { id: nextId, done: nextEnd };
+  }
+  if (telemetryEnded) {
+    ownerCurrent = false;
+    context.relinkNow.current = { id: undefined, done: nextEnd };
+  }
+  if (actionReplaced) context.actionAttempt.current = { isStale: () => false };
+  finish({ ok: succeeds });
   await pending;
-  assert.deepEqual([closed, ended, notices], replace ? [0, 0, 0] : [1, 1, 1], replace ? 'stale completion must not affect the new handoff' : 'current completion must finish normally');
+  const shouldConfirm = !replace && succeeds && !actionReplaced;
+  assert.deepEqual([closed, ended], shouldConfirm ? [1, 1] : [0, 0],
+    'a successful refresh still closes its picker after telemetry retires the offer');
+  assert.deepEqual(messages, !replace && !succeeds ? [null, 'Could not update the link'] : [null],
+    'only a current failure can set a sheet error');
+  assert.equal(notices.length, shouldConfirm ? 1 : 0, 'a successful refresh confirms the update even after telemetry retires its offer');
+  if (shouldConfirm) {
+    assert.equal(notices[0].message, 'Link updated');
+    assert.equal(notices[0].actionLabel, 'View');
+    notices[0].onAction();
+    assert.deepEqual(viewed, [oldId], 'View opens the refreshed download');
+  }
 }
 async function queuedPresses(replacement, replaceSelection = false) {
   let dispatched = 0, closed = 0, consumed = 0;
@@ -90,7 +119,7 @@ async function pickerActions() {
     const reads = [], adds = [], refreshes = [], finishes = [], addReplies = [];
     function render(name, isPrivate = false, holdAdd = false) {
       const it = { url: `https://sample.test/${name}`, session: name, private: isPrivate, stream: 'hls' };
-      const done = Object.assign(() => true, { isCurrent: () => relinkNow.current.done === done });
+      const done = Object.assign(() => done.isCurrent(), { isCurrent: () => relinkNow.current.done === done });
       relinkNow.current = { id: 'waiting', done };
       accepted.current = { url: `${it.url}?probe`, userAgent: name };
       const ctx = {
@@ -250,7 +279,7 @@ function hookCases() {
   };
   const exports = {};
   const telemetry = { downloads: [{ id: 'same', state: 'paused', pausedBy: 'user' }] };
-  vm.runInNewContext(compiled, { exports, require: name => ({ react, '../../context/EngineContext': { useEngineTelemetry: () => telemetry }, '../transfers/relink': { waitsForLink: () => true } })[name] });
+  vm.runInNewContext(compiled, { exports, require: name => ({ react, '../../context/EngineContext': { useEngineTelemetry: () => telemetry }, '../transfers/relink': { waitsForLink: download => download.state === 'paused' } })[name] });
   const resumeDownload = () => {};
   const render = (open, id) => { index = 0; effects = []; const out = exports.useRelinkHandOff({ open, relinkId: id, relinkResume: '0', tabIds: [], focused: true, resumeDownload }); const run = effects; effects = []; run.forEach(f => f()); return out; };
   render('first', 'same'); let first = render('first', 'same');
@@ -269,6 +298,19 @@ function hookCases() {
   second = render('second', 'same');
   assert.equal(second.handOff?.open, 'second', 'old watcher cannot cancel a new handoff');
   assert.equal(second.end(true), true, 'current handoff can complete');
+  assert.equal(second.end(true), false, 'current handoff can only complete once');
+  render('third', 'same');
+  const third = render('third', 'same');
+  const successfulEnd = third.end;
+  third.onDownload({ id: 'same', state: 'downloading' });
+  assert.equal(successfulEnd.isCurrent(), false, 'retired handoff cannot dispatch another refresh');
+  assert.equal(successfulEnd(true), true, 'an already-dispatched success can finish after telemetry retires the handoff');
+  assert.equal(successfulEnd(true), false, 'a retired handoff can confirm only once');
+  render('fourth', 'same');
+  const fourth = render('fourth', 'same');
+  fourth.onDownload({ id: 'same', state: 'downloading' });
+  render('fifth', 'same');
+  assert.equal(fourth.end(true), false, 'telemetry retirement cannot let old success end a new open');
 }
 (async () => {
   assert.match(sheet, /onPress=\{\(\) => void giveLink\(\)\}/);
@@ -276,13 +318,17 @@ function hookCases() {
   await queuedPresses(null, true);
   await queuedPresses('next');
   await queuedPresses(null);
-  await run('old', 'new', true, true);
-  await run('same', 'same', true, true);
-  await run('same', 'same', true, true, true);
-  await run('same', 'same', false, true);
+  await run('old', 'new', { whileReadingHeaders: true });
+  await run('same', 'same', { whileReadingHeaders: true });
+  await run('same', 'same', { whileReadingHeaders: true, beforeSheetRender: true });
+  await run('same', 'same', { replace: false, whileReadingHeaders: true });
   await run('old', 'new');
   await run('same', 'same');
-  await run('same', 'same', false);
+  await run('same', 'same', { replace: false });
+  await run('same', 'same', { replace: false, telemetryEnded: true });
+  await run('same', 'same', { replace: false, telemetryEnded: true, actionReplaced: true });
+  await run('old', 'new', { succeeds: false });
+  await run('same', 'same', { replace: false, succeeds: false });
   hookCases();
   recovery();
   await deferredProbe();
