@@ -1,5 +1,6 @@
 import React, { memo, useMemo, useRef } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { Image, StyleSheet, Text, View } from 'react-native';
+import { maglevEngine } from 'maglev-engine';
 import { useRouter } from 'expo-router';
 import type { DownloadSnapshot } from 'maglev-engine';
 import { useTheme } from '../../context/ThemeContext';
@@ -62,6 +63,24 @@ function toneFor(d: DownloadSnapshot): ProgressTone {
   }
 }
 
+function VideoPreview({ id, fallback }: { id: string; fallback: React.ReactNode }) {
+  const [uri, setUri] = React.useState<string>();
+  React.useEffect(() => {
+    let live = true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const load = async () => {
+      const result = await maglevEngine.downloadPreview(id).catch(() => null);
+      if (!live || !result?.ok) return;
+      if (result.uri) setUri(result.uri);
+      else if (result.pending) timer = setTimeout(load, 1000);
+    };
+    void load();
+    return () => { live = false; clearTimeout(timer); };
+  }, [id]);
+  return uri ? <Image source={{ uri }} resizeMode="cover" accessible={false}
+    style={{ width: 36, height: touch.min, borderRadius: radius.sm }} onError={() => setUri(undefined)} /> : <>{fallback}</>;
+}
+
 /** Same card as a torrent: name, one bar, one status line, one button. The sheet behind a tap has the rest. */
 function DownloadCardImpl({ download: d, onPress, onAction: onActionProp, selectionMode = false, selected = false, onLongPress, onRemove, swipeEnabled = false, subtitle = null, onSubtitles, showFileIcon = true, nameLines = DEFAULT_NAME_LINES }: DownloadCardProps) {
   const { colors } = useTheme();
@@ -105,6 +124,8 @@ function DownloadCardImpl({ download: d, onPress, onAction: onActionProp, select
   // The height follows the icon alone, so a card does not jump when its button goes or a selection starts.
   const tall = !!subtitle && !!onSubtitles;
   const heights = useMemo(() => cardMinHeights(nameLines, tall), [nameLines, tall]);
+  const glyph = downloadCardGlyph(d.name, !!d.stream);
+  const icon = <PixelIcon name={glyph} size={24} color={colors.textMuted} />;
   const swipe = swipePlan({ action, busy: false, selectionMode, enabled: swipeEnabled });
   const onSwipeRight = () => {
     if (action) onAction(d, action);
@@ -137,7 +158,9 @@ function DownloadCardImpl({ download: d, onPress, onAction: onActionProp, select
           </View>
         ) : showFileIcon ? (
           <View style={styles.rail} importantForAccessibility="no-hide-descendants" accessibilityElementsHidden>
-            <PixelIcon name={downloadCardGlyph(d.name, !!d.stream)} size={24} color={colors.textMuted} />
+            {glyph === 'file-video' && !d.sound && !d.secretLink
+              ? <VideoPreview key={d.id + (d.state === 'finished' ? ':saved' : ':queued')} id={d.id} fallback={icon} />
+              : icon}
           </View>
         ) : null}
         <View style={styles.body}>
@@ -187,6 +210,7 @@ function same(a: DownloadCardProps, b: DownloadCardProps): boolean {
     a.nameLines === b.nameLines &&
     x.id === y.id &&
     x.name === y.name &&
+    x.sound === y.sound && x.secretLink === y.secretLink &&
     x.state === y.state &&
     x.pausedBy === y.pausedBy &&
     x.error?.httpStatus === y.error?.httpStatus &&

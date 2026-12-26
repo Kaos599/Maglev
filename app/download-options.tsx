@@ -1,3 +1,4 @@
+import { useLabel } from '../context/LanguageContext';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { FlatList, Image, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
@@ -194,6 +195,7 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fre
   // Your account: what the last read said, whether the Your account row shows, and the person's pick for this screen.
   const [signInUse, setSignInUse] = useState<SignInUse | null>(null);
   const [accountSite, setAccountSite] = useState<string | null>(null);
+  const translate = useLabel();
   const [accountOn, setAccountOn] = useState(false);
   // The account mode later reads keep (the stale-answer read must not undo a pick); null until the person picks one, or
   // off for a post from a private tab.
@@ -688,6 +690,7 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fre
           name: `${sanitizeFileName(baseName.trim()) || 'Video'}.${outExt}`,
           ...saveOptions(save.target),
           ...(queued ? { paused: true, queued: true } : {}),
+          ...(activeMode === 'video' && !privateOpen && !accountOn && info.thumbnail ? { videoPreview: info.thumbnail } : {}),
           // A video Maglev joins (or rewraps from a stream) carries its title, channel, date, description, chapters and
           // thumbnail inside the file, with the subtitles asked for below, when the Video sites setting says so.
           ...(activeMode === 'video' && (joined || picked.stream) && videoPrefs.embedInVideo ? { videoTags: videoTagsOf(info) } : {}),
@@ -777,7 +780,7 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fre
   if (phase === 'ask') {
     const prompt = C.readPrompt(url, hostOf(url) || url);
     return (
-      <Screen title={C.title} onBack={close}>
+      <Screen title={translate(C.title)} onBack={close}>
         <EmptyBlock icon={prompt.icon} title={prompt.title} body={C.readThisBody} primary={{ label: prompt.label, onPress: () => void startRead(false, null) }} />
       </Screen>
     );
@@ -786,7 +789,7 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fre
   // ---------- Reading ----------
   if (phase === 'updating' || phase === 'reading') {
     return (
-      <Screen title={C.title} onBack={close}>
+      <Screen title={translate(C.title)} onBack={close}>
         <View style={styles.centered}>
           {phase === 'updating' ? (
             <Text style={styles.heading} accessibilityLiveRegion="polite">{videoSitesCopy.add.updating}</Text>
@@ -805,7 +808,7 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fre
   // ---------- Error ----------
   if (phase === 'error' && errorCode && isSignInCode(errorCode)) {
     return (
-      <Screen title={C.title} onBack={close} scroll>
+      <Screen title={translate(C.title)} onBack={close} scroll>
         <SignInErrorBlock
           code={errorCode}
           details={errorDetails}
@@ -821,7 +824,7 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fre
   if (phase === 'error' || !info || (!picked && !itemMode)) {
     if (url && offersOtherApps(errorCode ?? undefined)) {
       return (
-        <Screen title={C.title} onBack={close}>
+        <Screen title={translate(C.title)} onBack={close}>
           <VideoReadFailed
             title={videoReadErrorTitle(errorCode, isPostLink(url), isMusicLink(url))}
             body={errorText ?? videoSiteErrorMessage(errorCode ?? undefined, null, isPostLink(url), isMusicLink(url))}
@@ -836,7 +839,7 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fre
     const canRetry = action.primary === 'retry' || action.secondary === 'retry';
     const toBrowser = action.primary === 'browser' || action.secondary === 'browser';
     return (
-      <Screen title={C.title} onBack={close}>
+      <Screen title={translate(C.title)} onBack={close}>
         <EmptyBlock
           icon="warning"
           error
@@ -972,7 +975,7 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fre
       <View style={styles.footerBlock}>
         {single || itemCount > 0 ? null : <Text style={styles.meta} accessibilityLiveRegion="polite">{all ? photoCopy.pickOneItem : photoCopy.pickOne}</Text>}
         <TextField
-          label="File name"
+          label={translate('File name')}
           value={baseName}
           onChangeText={(t) => {
             setNameTouched(true);
@@ -994,7 +997,7 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fre
       </View>
     );
     return (
-      <Screen title={C.title} onBack={close} edges={['top', 'left', 'right', 'bottom']}>
+      <Screen title={translate(C.title)} onBack={close} edges={['top', 'left', 'right', 'bottom']}>
         <View ref={kbRef} style={[styles.fill, { paddingBottom: kbInset }]}>
           <FlatList
             key={`items-${columns}`}
@@ -1080,7 +1083,7 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fre
   const meta = [siteName, info.durationSec ? clockText(info.durationSec) : null].filter(Boolean).join(' · ');
   const blocked = adding || doesntFit || nameProblem !== null || needsLanguage || save.blocked;
   return (
-    <Screen title={C.title} onBack={close} edges={['top', 'left', 'right', 'bottom']}>
+    <Screen title={translate(C.title)} onBack={close} edges={['top', 'left', 'right', 'bottom']}>
       <View ref={kbRef} style={[styles.fill, { paddingBottom: kbInset }]}>
       <ScrollView style={styles.fill} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
         <View style={styles.head}>
@@ -1184,7 +1187,7 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fre
         ) : null}
 
         <TextField
-          label="File name"
+          label={translate('File name')}
           value={baseName}
           onChangeText={(t) => {
             setNameTouched(true);
@@ -1213,7 +1216,7 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fre
           <Button label={queueCopy.addToQueue} variant="secondary" size="lg" fullWidth loading={(adding || startAfterRead) && queuedAdd} disabled={((adding || startAfterRead) && !queuedAdd) || nameProblem !== null || needsLanguage || save.blocked} onPress={() => void download(true)} />
         )}
         <ButtonPair>
-          <MorphButton label={C.download} morphed={(adding || startAfterRead) && !queuedAdd} disabled={blocked || ((adding || startAfterRead) && queuedAdd)} onPress={() => void download()} />
+          <MorphButton label={translate(C.download)} morphed={(adding || startAfterRead) && !queuedAdd} disabled={blocked || ((adding || startAfterRead) && queuedAdd)} onPress={() => void download()} />
           <Button label="Cancel" variant="secondary" size="lg" fullWidth disabled={adding} onPress={close} />
         </ButtonPair>
       </View>

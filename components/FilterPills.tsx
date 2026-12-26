@@ -1,6 +1,7 @@
 import React, { memo, useMemo, useState } from 'react';
 import { ScrollView, StyleSheet, View } from 'react-native';
 import { useTheme } from '../context/ThemeContext';
+import { useLabel } from '../context/LanguageContext';
 import { alpha, spacing } from '../constants/theme';
 import { Chip } from './ui';
 import { FILTERS, TransferFilter } from './transfers/model';
@@ -15,9 +16,10 @@ export interface FilterPillsProps {
 const FADE_STEPS = [0.2, 0.45, 0.7, 0.92] as const;
 
 export const FilterPills = memo(function FilterPills({ value, counts, onChange }: FilterPillsProps) {
+  const translate = useLabel();
   const chips = useMemo(
-    () => FILTERS.map((f) => <Chip key={f.id} label={f.label} role="radio" count={counts[f.id]} selected={value === f.id} onPress={() => onChange(f.id)} />),
-    [value, counts, onChange],
+    () => FILTERS.map((f) => <Chip key={f.id} label={translate(f.label)} role="radio" count={counts[f.id]} selected={value === f.id} onPress={() => onChange(f.id)} />),
+    [value, counts, onChange, translate],
   );
   const { colors } = useTheme();
   // A fade on the right edge says there are more pills until the row is scrolled to its end.
@@ -27,7 +29,7 @@ export const FilterPills = memo(function FilterPills({ value, counts, onChange }
       <ScrollView
         horizontal
         accessibilityRole="radiogroup"
-        accessibilityLabel="Filter"
+        accessibilityLabel={translate('Filter')}
         showsHorizontalScrollIndicator={false}
         contentContainerStyle={styles.row}
         style={styles.scroll}

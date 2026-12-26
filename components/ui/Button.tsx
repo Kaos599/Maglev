@@ -1,3 +1,4 @@
+import { useLabel } from '../../context/LanguageContext';
 import React, { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { Animated, StyleSheet, Text, View, useWindowDimensions, type GestureResponderEvent } from 'react-native';
 import { useTheme } from '../../context/ThemeContext';
@@ -79,7 +80,7 @@ export function LoadingDots({ color }: { color: string }) {
 }
 
 export function Button({
-  label,
+  label: originalLabel,
   onPress: act,
   variant = 'primary',
   size = 'md',
@@ -98,6 +99,7 @@ export function Button({
   testID,
   buttonRef,
 }: ButtonProps) {
+  const label = useLabel()(originalLabel);
   const { colors } = useTheme();
   const { fontScale } = useWindowDimensions();
   const styles = useMemo(() => makeStyles(colors), [colors]);

@@ -1,3 +1,4 @@
+import { useLabel } from '../../context/LanguageContext';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AppState, BackHandler, Linking, StyleSheet, Text, View, useWindowDimensions, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
 import { FlashList } from '@shopify/flash-list';
@@ -150,6 +151,7 @@ export default function TransfersScreen() {
   const { fontScale, width: windowW } = useWindowDimensions();
   const stackClearRow = fontScale >= 1.29 || (windowW < 360 && fontScale >= 1.15);
   const router = useRouter();
+  const translate = useLabel();
   const { settings } = useSettings();
   const [searchPrefs] = useSearchPrefs();
   const focused = useIsFocused();
@@ -895,12 +897,12 @@ export default function TransfersScreen() {
             clearLabel="Clear filter text"
             size="lg"
             mono
-            placeholder="Filter by name"
+            placeholder={translate('Filter by name')}
             value={query}
             onChangeText={setQuery}
             autoFocus
             returnKeyType="search"
-            accessibilityLabel="Filter transfers by name"
+            accessibilityLabel={translate('Filter transfers by name')}
           />
         </View>
       ) : null}

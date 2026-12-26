@@ -9,6 +9,8 @@ import {
   settingsStore,
 } from 'maglev-engine';
 import { setHapticsEnabled } from '../constants/haptics';
+import { LanguageContext } from './LanguageContext';
+import { english, simplifiedChinese } from '../utils/uiLanguage';
 import { getBrowserPrefs, subscribeBrowserPrefs } from '../utils/prefs/browser';
 import { getLinkDownloadPrefs, subscribeLinkDownloadPrefs } from '../utils/prefs/linkDownloads';
 
@@ -166,7 +168,13 @@ export const SettingsProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     [settings, theme, isOledBlack, updateSettings, resetSettings, setSpeedPreset, loadIpFilter]
   );
 
-  return <SettingsContext.Provider value={contextValue}>{children}</SettingsContext.Provider>;
+  return (
+    <SettingsContext.Provider value={contextValue}>
+      <LanguageContext.Provider value={settings.appearance.language === 'zh-CN' ? simplifiedChinese : english}>
+        {children}
+      </LanguageContext.Provider>
+    </SettingsContext.Provider>
+  );
 };
 
 export function useSettings(): SettingsContextType {

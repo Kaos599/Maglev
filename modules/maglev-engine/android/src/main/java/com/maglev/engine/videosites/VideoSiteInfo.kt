@@ -953,6 +953,7 @@ object VideoSiteInfo {
             else -> null
         }
         opts["stats"] = statsTag(format ?: rowFormat, info.durationSec, batch, noSite, account)
+        if (!o.audioOnly && !o.extractAudio && !noSite && !account) info.thumbnail?.let { opts["videoPreview"] = it }
         opts["headers"] = engineHeaders(o.video)
         opts["pageUrl"] = pageUrl
         // Every caller adds from a read, so the download can be read again for a fresh link on any site.

@@ -187,6 +187,7 @@ export function migrateSettings(raw: unknown, listenPort: number = DEFAULT_LISTE
   if (typeof proxy.password === 'string' && proxy.password) merged.network.proxy.password = proxy.password;
   if (!ACCENT_NAMES.includes(merged.appearance.accent)) merged.appearance.accent = 'lime';
   if (!['clean', 'retro', 'mono'].includes(merged.appearance.fontStyle)) merged.appearance.fontStyle = 'clean';
+  if (merged.appearance.language !== 'zh-CN') merged.appearance.language = 'en';
   if (merged.appearance.showSpeedTotals !== true) merged.appearance.showSpeedTotals = false;
   if (merged.appearance.swipeActions !== false) merged.appearance.swipeActions = true;
   if (merged.appearance.showFileIcons !== false) merged.appearance.showFileIcons = true;

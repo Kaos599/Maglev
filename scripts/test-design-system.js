@@ -766,6 +766,7 @@ function judgeFooterList(allow, found) {
   };
   let reader = false;
   const { Button } = load('components/ui/Button.tsx', {
+    '../../context/LanguageContext': { useLabel: () => label => label },
     react: { ...hooks, default: hooks, __esModule: true },
     'react-native': { Animated: { Value: class {} }, StyleSheet: { create: (s) => s }, Text: 'Text', View: 'View', useWindowDimensions: () => ({ fontScale: 1 }) },
     '../../context/ThemeContext': { useTheme: () => ({ colors: {} }) },

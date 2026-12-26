@@ -1,5 +1,7 @@
 # Engine boundary
 
+Transfers uses `downloadPreview(id)` for a video card. Kotlin returns `{ok: true, uri: string | null, pending?: boolean}` on an IO worker. A pending thumbnail can be requested again. The URI names an app cache JPEG. A missing picture leaves the file icon in place. An add can supply `videoPreview` for a public video. Kotlin consumes that HTTPS thumbnail address before calling Rust. Private and account reads omit it. Completed videos can supply a frame from the local file or the document Maglev copied. Removing the download discards its preview.
+
 The exact line between the three layers: what TypeScript can call, what Kotlin passes to Rust, what comes back, and what the app tells the user when something fails.
 
 **Change this page first when the boundary changes.** A new bridge method, a new field in a snapshot, a new error code or a new state goes here in the same PR as the code, before or with the code, never after. Reviewers check the PR against this page.

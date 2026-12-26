@@ -1,3 +1,4 @@
+import { useLabel } from '../../context/LanguageContext';
 import React, { useCallback, useEffect, useMemo, useRef } from 'react';
 import { Animated, BackHandler, Platform, StyleSheet, ToastAndroid, View } from 'react-native';
 import { DebugPressable as Pressable } from '../../components/ui/DebugPressable';
@@ -158,7 +159,10 @@ export default function TabLayout() {
   // Count from stored data now, and again when the app returns to the foreground.
   useEffect(() => startFeedsBadge(), []);
 
-  const tab = (name: string, title: string, icon: TabIcon, hidden = false, freeze = false, badge = 0, dot = false) => (
+  const translate = useLabel();
+  const tab = (name: string, label: string, icon: TabIcon, hidden = false, freeze = false, badge = 0, dot = false) => {
+    const title = translate(label);
+    return (
     <Tabs.Screen
       name={name}
       activityEnabled={freeze}
@@ -175,7 +179,8 @@ export default function TabLayout() {
             }
       }
     />
-  );
+    );
+  };
 
   // One Tabs.Screen per tab, rendered in the saved order (the bar follows child order). A tab that
   // is off, or the Assistant while Settings > Assistant is off, has href null and no button.

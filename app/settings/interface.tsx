@@ -3,6 +3,7 @@ import { Platform, StyleSheet, Text, View } from 'react-native';
 import { Stack } from 'expo-router';
 import { AccentName, AppearanceMode } from 'maglev-engine';
 import { useSettings } from '../../context/SettingsContext';
+import { useLabel } from '../../context/LanguageContext';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, accents, radius, spacing, touch, type } from '../../constants/theme';
 import { PixelIcon } from '../../components/PixelIcon';
@@ -52,6 +53,7 @@ const TRANSFER_LINE_CHOICES: readonly { value: NameLines; label: string }[] = [
 const FONT_ICONS: Record<FontStyle, PixelIconName> = { clean: 'interface', retro: 'grid', mono: 'file' };
 
 export default function InterfaceSettings() {
+  const translate = useLabel();
   const { settings, updateSettings } = useSettings();
   const { colors, dark } = useTheme();
   const s = useMemo(() => makeStyles(colors), [colors]);
@@ -66,18 +68,27 @@ export default function InterfaceSettings() {
     <SettingsPage title="Appearance">
       <Stack.Screen options={{ headerShown: false }} />
       <Card>
+        <ChipGroup
+          label="Language"
+          caption={a.language === 'zh-CN' ? '部分界面仍显示英文。' : 'Simplified Chinese is available for parts of the app.'}
+          options={[{ value: 'en', label: 'English' }, { value: 'zh-CN', label: '简体中文' }]}
+          value={a.language}
+          onChange={(language: 'en' | 'zh-CN') => set({ language })}
+        />
+      </Card>
+      <Card>
         <View style={s.block}>
-          <Text style={s.label}>Mode</Text>
+          <Text style={s.label}>{translate('Mode')}</Text>
           <SegmentedControl<AppearanceMode>
-            options={MODES}
+            options={MODES.map((mode) => ({ ...mode, label: translate(mode.label) }))}
             value={a.mode}
             onChange={(mode) => set({ mode })}
-            accessibilityLabel="Mode"
+            accessibilityLabel={translate('Mode')}
           />
           <Caption>System follows your phone.</Caption>
         </View>
         <View style={s.block}>
-          <Text style={s.label}>Accent</Text>
+          <Text style={s.label}>{translate('Accent')}</Text>
           <View style={s.swatches} accessibilityRole="radiogroup" accessibilityLabel="Accent">
             {ACCENTS.map(({ name, label }) => {
               const selected = a.accent === name;
@@ -103,7 +114,7 @@ export default function InterfaceSettings() {
           </View>
         </View>
         <View style={s.block} accessibilityRole="radiogroup" accessibilityLabel={fontStyleCopy.label}>
-          <Text style={s.label}>{fontStyleCopy.label}</Text>
+          <Text style={s.label}>{translate(fontStyleCopy.label)}</Text>
           {fontStyleCopy.options.map((o) => {
             const fonts = fontFamilies[o.value];
             return (
@@ -132,7 +143,7 @@ export default function InterfaceSettings() {
           Transfers
         </Text>
         <ListRow
-          title="Download page look"
+          title="Download page look" displayTitle={translate('Download page look')}
           subtitle={DENSITY_ROW[a.telemetryDensity].line}
           accessory={
             <View style={s.thumbWrap}>
@@ -162,7 +173,7 @@ export default function InterfaceSettings() {
           minChipWidth={touch.min}
         />
         <ListRow
-          title="Speed totals"
+          title="Speed totals" displayTitle={translate('Speed totals')}
           subtitle="Total speed and Pause all, above Transfers."
           accessory={
             <Toggle
@@ -173,7 +184,7 @@ export default function InterfaceSettings() {
           }
         />
         <ListRow
-          title="Swipe to pause or remove"
+          title="Swipe to pause or remove" displayTitle={translate('Swipe to pause or remove')}
           subtitle="In Transfers. Files are kept."
           accessory={
             <Toggle
@@ -184,7 +195,7 @@ export default function InterfaceSettings() {
           }
         />
         <ListRow
-          title="Vibration"
+          title="Vibration" displayTitle={translate('Vibration')}
           accessory={
             <Toggle
               value={a.vibration}
@@ -200,7 +211,7 @@ export default function InterfaceSettings() {
           }
         />
         <ListRow
-          title="Show file type icons in Transfers"
+          title="Show file type icons in Transfers" displayTitle={translate('Show file type icons in Transfers')}
           accessory={
             <Toggle
               value={a.showFileIcons}

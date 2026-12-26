@@ -55,6 +55,9 @@ appearance-font:
   summary: "Picks the font style for the interface: Clean, Retro or Mono."
   default: Clean
   when: It applies as soon as you pick it.
+appearance-language:
+  summary: Choose English or Simplified Chinese for navigation, transfer filters and common controls. Untranslated labels stay in English.
+  default: English
 appearance-mode:
   summary: "Sets the look of the app: OLED, Dim, Light or System."
   default: OLED

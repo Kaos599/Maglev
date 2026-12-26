@@ -160,6 +160,7 @@ export interface AppearanceSettings {
   accent: AccentName;
   telemetryDensity: TelemetryDensity;
   fontStyle: FontStyle;
+  language: 'en' | 'zh-CN';
   /** Transfers screen: show the total speeds strip with Pause all / Resume all. Off by default. */
   showSpeedTotals: boolean;
   /** Transfers screen: swipe a row right to Pause or Resume, left to Remove from the list. UI only. On by default. */
@@ -272,6 +273,7 @@ export const DEFAULT_SETTINGS: MaglevSettings = {
     accent: 'lime',
     telemetryDensity: 'COMPACT',
     fontStyle: 'clean',
+    language: 'en',
     showSpeedTotals: false,
     swipeActions: true,
     showFileIcons: true,

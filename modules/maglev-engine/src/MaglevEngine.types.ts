@@ -1283,6 +1283,8 @@ export interface DownloadConflict {
 }
 
 export interface DownloadOptions {
+  /** Public source thumbnail for the transfer card. Consumed by Kotlin only. */
+  videoPreview?: string;
   /** Only the interactive quality sheet requests alternate HLS playlist probes. */
   listStreamQualities?: boolean;
   /** Only for stream probes from an ordinary browser tab. Kotlin consumes this before JNI. */
@@ -1972,6 +1974,7 @@ export interface MaglevEngineApi {
   allowLanHost(id: string): Promise<EngineResult>;
   /** Opens a finished download in another app. NO_APP when none can open it; PERMISSION when Maglev can't read the folder it is in. An APK goes to the system installer, which asks about "Install unknown apps" itself. */
   openDownload(id: string): Promise<EngineResult>;
+  downloadPreview(id: string): Promise<EngineResult<{ uri: string | null; pending?: boolean }>>;
   /** Opens the share sheet for a finished download. NOT_FOUND, INVALID_STATE (not finished). */
   shareDownload(id: string): Promise<EngineResult>;
   /**

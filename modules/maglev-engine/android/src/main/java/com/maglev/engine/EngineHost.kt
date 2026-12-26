@@ -5241,6 +5241,7 @@ object EngineHost {
     fun addDownload(url: String, options: Map<String, Any?>): Map<String, Any?> {
         val c = requireCtx()
         val opts = LinkedHashMap(Json.snakeify(options) as Map<String, Any?>)
+        val preview = opts.remove("video_preview") as? String
         val queued = takeQueued(opts)
         // Saved with the row, so a start puts back a mark that Android closed Maglev too early to save (NotStarted.repair).
         if (queued) opts["queued"] = true
@@ -5329,6 +5330,7 @@ object EngineHost {
             }
         }
         if (videoTags != null && c != null && isOk(res)) (res["id"] as? String)?.let { com.maglev.engine.videosites.VideoEmbed.stage(c, it, videoTags) }
+        if (preview != null && c != null && isOk(res)) (res["id"] as? String)?.let { VideoPreviews.stage(c, it, preview) }
         pollNow()
         return res
     }
@@ -5707,6 +5709,7 @@ object EngineHost {
                 ctx?.let { com.maglev.engine.videosites.SubtitleStaging.discard(it, id) }
                 // So does what was kept to put inside the video.
                 ctx?.let { com.maglev.engine.videosites.VideoEmbed.discard(it, id) }
+                ctx?.let { VideoPreviews.discard(it, id) }
                 // The ones already saved next to the video go too when its files are deleted.
                 ctx?.let { com.maglev.engine.videosites.SubtitleStaging.removePlaced(it, id, deleteFiles) }
                 // Its lyrics, found or still being looked up, and the .lrc written next to it when its files go.
@@ -6735,6 +6738,22 @@ object EngineHost {
         is FileActions.OpenResult.Failed -> Json.failure("NOT_FOUND", r.message)
     }
     fun shareFile(id: String, fileIndex: Int) = fileAction(id, fileIndex) { c, f, r, alt, exact, tree -> FileActions.shareFile(c, f, r, alt, exact, tree) }
+
+    fun downloadPreview(id: String): Map<String, Any?> {
+        val c = requireCtx() ?: return Json.failure("ENGINE_UNAVAILABLE", "Module is not attached")
+        if (VideoPreviews.pending(id)) return mapOf("ok" to true, "uri" to null, "pending" to true)
+        val uri = VideoPreviews.read(c, id) {
+            val d = Json.list(call { NativeCore.nativeListTorrents() }["downloads"])
+                .firstOrNull { it["id"] == id && it["state"] == "finished" } ?: return@read null
+            val folder = d["folder"] as? String ?: return@read null
+            val name = d["name"] as? String ?: return@read null
+            val (at, file) = downloadFileOf(c, id, folder, name)
+            val local = File(at, file)
+            if (local.isFile) Uri.fromFile(local)
+            else StorageManager.copiedUri(c, DL_PREFIX + id)?.let { Uri.parse(it) }
+        }
+        return mapOf("ok" to true, "uri" to uri)
+    }
 
     /**
      * Opens a finished link download with the app the phone picks. Same file resolution as

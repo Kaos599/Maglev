@@ -1,3 +1,4 @@
+import { useLabel } from '../../context/LanguageContext';
 import React, { useMemo } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useTheme } from '../../context/ThemeContext';
@@ -15,6 +16,7 @@ export interface SectionHeaderProps {
 }
 
 export function SectionHeader({ title, actionLabel, onAction, trailing }: SectionHeaderProps) {
+  const translate = useLabel();
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const { focusStyle, onFocus, onBlur } = useFocusRing({ borderRadius: radius.sm });
@@ -22,7 +24,7 @@ export function SectionHeader({ title, actionLabel, onAction, trailing }: Sectio
     <FocusAnchor anchorKey={sectionKey(title)}>
       <View style={styles.row}>
         <Text style={styles.title} accessibilityRole="header" numberOfLines={1}>
-          {title}
+          {translate(title)}
         </Text>
         {trailing ? <View style={styles.trailing}>{trailing}</View> : null}
         {actionLabel && onAction ? (

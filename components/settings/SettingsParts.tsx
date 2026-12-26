@@ -1,3 +1,4 @@
+import { useLabel } from '../../context/LanguageContext';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ScrollView, StyleSheet, Text, View, StyleProp, ViewStyle } from 'react-native';
 import Animated from 'react-native-reanimated';
@@ -22,6 +23,7 @@ export function SettingsPage({
   /** Filled with the page's scroll function, so a control on the page can bring another part into view. */
   scrollToRef?: React.MutableRefObject<((y: number, animated: boolean) => void) | null>;
 }) {
+  const translate = useLabel();
   const router = useRouter();
   const { focus } = useLocalSearchParams<{ focus?: string }>();
   const scrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
@@ -53,7 +55,7 @@ export function SettingsPage({
   // Sign-in and search fields sit low on some pages, and the keyboard would cover them and the button under them.
   const { ref: kbRef, style: kbPadStyle } = useKeyboardPad();
   return (
-    <Screen title={title} onBack={() => router.back()} edges={['top', 'left', 'right', 'bottom']}>
+    <Screen title={translate(title)} onBack={() => router.back()} edges={['top', 'left', 'right', 'bottom']}>
       <View ref={kbRef} style={pageFill}>
         <Animated.View style={[pageFill, kbPadStyle]}>
           <ScrollView ref={scrollRef} style={pageFill} keyboardShouldPersistTaps="handled">
@@ -125,10 +127,11 @@ export function ChipGroup<T extends string | number>({
 }) {
   const { colors } = useTheme();
   const s = useMemo(() => makeStyles(colors), [colors]);
+  const groupLabel = useLabel()(label);
   return (
     <FocusAnchor anchorKey={rowKey(label)}>
-      <View style={s.group} accessibilityRole={control ? undefined : "radiogroup"} accessibilityLabel={control ? undefined : label}>
-        <Text style={s.groupLabel}>{label}</Text>
+      <View style={s.group} accessibilityRole={control ? undefined : "radiogroup"} accessibilityLabel={control ? undefined : groupLabel}>
+        <Text style={s.groupLabel}>{groupLabel}</Text>
         {control ?? (
           <View style={s.chips}>
           {options.map((o) => {

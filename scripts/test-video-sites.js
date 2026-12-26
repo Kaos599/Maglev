@@ -1744,6 +1744,7 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
     const optionsToken = { current: 0 }, optionsTimer = { current: null };
     const dropLimit = () => { timers.delete(optionsTimer.current); optionsTimer.current = null; };
     const renderOptions = require('node:vm').runInNewContext(optionsJs, {
+      translate: label => label,
       ...V, ...copy, ...modules['maglev-engine'], state: card, info: null, picked: null, itemMode: false, url: 'https://example.test/video-page',
       Promise, useCallback: fn => fn, token: optionsToken, limitTimer: optionsTimer, dropLimit,
       cancelRead() { optionsToken.current++; dropLimit(); }, startRead(...args) { freshReads.push(args); },
@@ -1844,6 +1845,7 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
           else if (node?.children) walk(node.children);
         };
         walk(require('node:vm').runInNewContext(js, {
+          translate: label => label,
           ...copy, state, styles: {}, close() {}, onClose() {}, Screen: 'Screen', View: 'View', Text: 'Text', ProgressBar: 'ProgressBar', Button: 'Button',
           React: { createElement: (type, props, ...children) => ({ type, props, children }) }, ...scope,
         })());

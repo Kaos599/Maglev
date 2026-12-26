@@ -4,6 +4,7 @@ import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import Constants from 'expo-constants';
 import { maglevEngine } from 'maglev-engine';
 import { useSettings } from '../../context/SettingsContext';
+import { useLabel } from '../../context/LanguageContext';
 import { useEngineActions, useEngineState } from '../../context/EngineContext';
 import { Banner, EDGES_NO_BOTTOM, ListRow, Screen, SectionHeader } from '../../components/ui';
 import { BottomFade, MoreBelowPill } from '../../components/settings/MoreBelow';
@@ -54,7 +55,8 @@ interface RowSpec {
 const SettingsRow = React.memo(function SettingsRow({ icon, title, value, route }: RowSpec) {
   const router = useRouter();
   const onPress = useCallback(() => router.push(`/settings/${route}` as never), [router, route]);
-  return <ListRow icon={icon} title={title} value={value} onPress={onPress} />;
+  const translate = useLabel();
+  return <ListRow icon={icon} title={title} displayTitle={translate(title)} value={value} onPress={onPress} />;
 });
 
 /** Stats row: opens the Stats screen, which lives outside /settings. The year card is shared from Stats itself. */
@@ -172,6 +174,7 @@ function NeedsAttention() {
 const APP_VERSION = Constants.expoConfig?.version ?? '';
 
 export default function SettingsIndex() {
+  const translate = useLabel();
   const { settings } = useSettings();
   const { permissionStatus } = useEngineState();
   const [searchPrefs] = useSearchPrefs();
@@ -302,7 +305,7 @@ export default function SettingsIndex() {
   }, [dismissHint]);
 
   return (
-    <Screen title="SETTINGS" edges={EDGES_NO_BOTTOM} contentStyle={styles.body}>
+    <Screen title={translate('SETTINGS')} edges={EDGES_NO_BOTTOM} contentStyle={styles.body}>
       <ScrollView
         ref={scrollRef}
         style={styles.body}

@@ -10,6 +10,8 @@ import { FocusAnchor, rowKey } from '../settings/settingsFocus';
 import { RowTitleScope, useDebugButton } from '../../utils/debug/debugControls';
 
 export interface ListRowProps {
+  /** Localized display text. The original title remains the search anchor. */
+  displayTitle?: string;
   title: string;
   /** Shows the Experimental tag after the title, and says it to screen readers. */
   experimental?: boolean;
@@ -38,7 +40,7 @@ export interface ListRowProps {
 export function ListRow(props: ListRowProps) {
   return (
     <FocusAnchor anchorKey={rowKey(props.title)}>
-      <ListRowBody {...props} />
+      <ListRowBody {...props} title={props.displayTitle ?? props.title} />
     </FocusAnchor>
   );
 }

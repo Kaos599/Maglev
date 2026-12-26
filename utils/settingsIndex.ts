@@ -444,6 +444,13 @@ const ALL_SETTINGS: SettingEntry[] = [
 
   // Appearance
   e(
+    "appearance-language",
+    "Language",
+    "interface",
+    "Appearance",
+    ["language", "Chinese", "English", "中文", "简体中文", "语言", "zh-CN"],
+  ),
+  e(
     "appearance-mode",
     "Mode",
     "interface",

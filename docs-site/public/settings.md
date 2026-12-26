@@ -1,8 +1,8 @@
 # Maglev settings reference
 
-_Complete index of all 40 Settings screens and 258 options in Maglev for Android, with plain-English explanations and defaults._
+_Complete index of all 40 Settings screens and 259 options in Maglev for Android, with plain-English explanations and defaults._
 
-Use the search box at the top of the **Settings** tab in Maglev to jump directly to any option and highlight it. This page lists all 258 options across 40 screens.
+Use the search box at the top of the **Settings** tab in Maglev to jump directly to any option and highlight it. This page lists all 259 options across 40 screens.
 
 ## About
 
@@ -56,6 +56,7 @@ Use the search box at the top of the **Settings** tab in Maglev to jump directly
 
 | Option | Section | Notes |
 |---|---|---|
+| Language | General | Choose English or Simplified Chinese for navigation, transfer filters and common controls. Untranslated labels stay in English. Default: English. |
 | Mode | General | Sets the look of the app: OLED, Dim, Light or System. Default: OLED. Pick System to follow your phone's dark or light setting. |
 | Accent | General | Picks the highlight color used for buttons, active states and progress. Default: Lime. |
 | Font | General | Picks the font style for the interface: Clean, Retro or Mono. Default: Clean. It applies as soon as you pick it. |

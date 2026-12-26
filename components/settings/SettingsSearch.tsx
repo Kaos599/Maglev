@@ -1,3 +1,4 @@
+import { useLabel } from '../../context/LanguageContext';
 import React, { useEffect, useMemo, useState } from 'react';
 import { Keyboard, StyleSheet, Text } from 'react-native';
 import { useRootNavigationState, useRouter } from 'expo-router';
@@ -9,6 +10,7 @@ import { SettingEntry, searchSettings } from '../../utils/settingsIndex';
 
 /** Search field for the Settings tab. */
 export function SettingsSearchField({ query, onChangeQuery }: { query: string; onChangeQuery: (q: string) => void }) {
+  const translate = useLabel();
   return (
     <TextField
       leadingIcon="search"
@@ -17,11 +19,11 @@ export function SettingsSearchField({ query, onChangeQuery }: { query: string; o
       size="lg"
       value={query}
       onChangeText={onChangeQuery}
-      placeholder="Search settings"
+      placeholder={translate('Search settings')}
       autoCapitalize="none"
       autoCorrect={false}
       returnKeyType="search"
-      accessibilityLabel="Search settings"
+      accessibilityLabel={translate('Search settings')}
     />
   );
 }
@@ -44,6 +46,7 @@ export function SettingsSearchResults({ query }: { query: string }) {
 }
 
 function ResultRow({ entry }: { entry: SettingEntry }) {
+  const translate = useLabel();
   const router = useRouter();
   // On a cold start a tap can land before the root layout has mounted; pushing then throws. Wait for it.
   const ready = Boolean(useRootNavigationState()?.key);
@@ -68,7 +71,7 @@ function ResultRow({ entry }: { entry: SettingEntry }) {
     if (ready) open();
     else setPending(true);
   };
-  return <ListRow title={entry.title} subtitle={subtitle} onPress={onPress} />;
+  return <ListRow title={entry.title} displayTitle={translate(entry.title)} subtitle={subtitle} onPress={onPress} />;
 }
 
 const makeStyles = (c: ThemeColors) =>

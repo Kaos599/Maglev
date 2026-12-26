@@ -211,6 +211,7 @@ const USER_ACTION_METHODS: readonly string[] = [
   'runFeedCheckNow',
 ];
 export const READ_METHODS: readonly string[] = [
+  'downloadPreview',
   // A duplicate lookup can be an automatic poll during Undo. It must respect Shut down.
   'downloadConflict', 'shutdown', 'stopMaglev', 'restartEngine', 'cancelResolve', 'getResolveActivity', 'listTorrents', 'getDetail', 'fileHealth', 'exportTorrent',
   'shareExportedTorrent', 'shareViewPng', 'getFreeSpace', 'applyConfig', 'getEffectiveConfig', 'exportDebugLog', 'shareDebugLog', 'getPieceBitfield', 'streamUrl',
@@ -1097,6 +1098,9 @@ export class MaglevEngineBridge implements MaglevEngineApi {
   }
   public allowLanHost(id: string): Promise<EngineResult> {
     return this.route('allowLanHost', id);
+  }
+  public downloadPreview(id: string): Promise<EngineResult<{ uri: string | null; pending?: boolean }>> {
+    return this.route('downloadPreview', id);
   }
   public openDownload(id: string): Promise<EngineResult> {
     return this.route('openDownload', id);

@@ -48,6 +48,13 @@ object VideoEmbed {
     /** The cover fetches running in this process, by download id; each opens when its fetch has ended either way. */
     private val coverFetches = ConcurrentHashMap<String, CountDownLatch>()
 
+    /** Reuse a cover already being fetched for this download. Called on an IO worker. */
+    internal fun stagedCover(c: Context, id: String): File? {
+        if (!SAFE_ID.matches(id)) return null
+        coverFetches[id]?.await(COVER_WAIT_MS, TimeUnit.MILLISECONDS)
+        return File(dir(c, id), COVER).takeIf { it.isFile }
+    }
+
     /**
      * A folder whose download isn't in the list is kept this long first, a week as SubtitleStaging keeps its own: a
      * fresh add may not be listed yet, and a download missing from one list may come back. This is SubtitleStaging's rule

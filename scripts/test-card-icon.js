@@ -38,6 +38,10 @@ function check(name, cond) {
   console.log('[setting]');
   const types = await import('../modules/maglev-engine/src/MaglevSettings.types.ts');
   const Store = await import('../modules/maglev-engine/src/MaglevSettingsStore.ts');
+  const { english, simplifiedChinese } = await import('../utils/uiLanguage.ts');
+  const language = (language) => Store.migrateSettings({ settings: { appearance: { language } } }).appearance.language;
+  check('language selection survives migration with an English fallback', language('zh-CN') === 'zh-CN' && language('xx') === 'en' && language(undefined) === 'en');
+  check('translated controls and unchanged unknown text', english('Pause') === 'Pause' && simplifiedChinese('Pause') === '暂停' && simplifiedChinese('Private file.mp4') === 'Private file.mp4');
   const mig = (a) => Store.migrateSettings({ settings: { appearance: a } }).appearance.showFileIcons;
   check('default is on', types.DEFAULT_SETTINGS.appearance.showFileIcons === true);
   check('older payload gets on', mig({ mode: 'dim' }) === true);
@@ -50,6 +54,9 @@ function check(name, cond) {
   console.log('[wiring]');
   const card = read('components/TransferCard.tsx');
   const dl = read('components/transfers/DownloadCard.tsx');
+  check('video preview respects selection mode, icons, audio and secret links', /selectionMode \? \([\s\S]*showFileIcon \? \([\s\S]*glyph === 'file-video' && !d.sound && !d.secretLink/.test(dl));
+  check('the card uses only local previews and restores the icon on an image error', dl.includes('maglevEngine.downloadPreview(id)') && dl.includes('onError={() => setUri(undefined)}'));
+  check('private and account reads omit source previews', read('app/download-options.tsx').includes('!privateOpen && !accountOn && info.thumbnail'));
   const screen = read('app/(tabs)/index.tsx');
   check('both cards use the pure choice', /torrentCardGlyph\(/.test(card) && /downloadCardGlyph\(/.test(dl));
   check('icon is decorative', /importantForAccessibility="no-hide-descendants"/.test(card) && /importantForAccessibility="no-hide-descendants"/.test(dl));
