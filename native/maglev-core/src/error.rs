@@ -162,6 +162,8 @@ pub struct EngineError {
     pub merged_trackers: Option<usize>,
     /// Set for `HTTP_STATUS`: the status the server answered.
     pub http_status: Option<u16>,
+    /// The file probe positively saw an HTML media type; this is not a public-page assertion.
+    pub probe_html: bool,
 }
 
 impl EngineError {
@@ -173,6 +175,7 @@ impl EngineError {
             retry_after_secs: None,
             merged_trackers: None,
             http_status: None,
+            probe_html: false,
         }
     }
 
@@ -200,6 +203,7 @@ impl EngineError {
             retry_after_secs: None,
             merged_trackers: None,
             http_status: None,
+            probe_html: false,
         }
     }
 
@@ -258,6 +262,9 @@ impl EngineError {
         }
         if let Some(status) = self.http_status {
             m.insert("http_status".into(), Value::from(status));
+        }
+        if self.probe_html {
+            m.insert("probe_html".into(), Value::Bool(true));
         }
         Value::Object(m).to_string()
     }

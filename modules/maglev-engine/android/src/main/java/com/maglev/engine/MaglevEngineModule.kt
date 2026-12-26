@@ -905,6 +905,11 @@ class MaglevEngineModule : Module() {
             )
         }
 
+        AsyncFunction("getLinkPrivacyStatus") { promise: Promise ->
+            val c = context
+            promise.resolve(com.maglev.engine.videosites.extractorPrivacyStatus(c != null) { LinkSignIn.heldBack(c) })
+        }
+
         // Expires every cookie the jar returns for each URL (hosts the user passed a check on, or a private session
         // visited). Returns how many names were expired.
         // CookieManager.setCookie(url, value): "Any existing cookie with the same host, path and name will be replaced";
@@ -1290,6 +1295,28 @@ class MaglevEngineModule : Module() {
 
     private fun ModuleDefinitionBuilder.videoSitesFunctions() {
 
+        // Local-only advisory match. Register before dispatch so cancellation cannot miss startup.
+        AsyncFunction("videoSitesMatch") { url: String, readId: String, promise: Promise ->
+            val c = context
+            if (c == null) {
+                promise.resolve(mapOf("ok" to true, "match" to "unknown"))
+            } else if (!com.maglev.engine.videosites.ExtractorMatcher.reserve(c, readId)) {
+                promise.resolve(Json.failure("INVALID_STATE", "Couldn't start this match."))
+            } else {
+                EngineHost.ioScope.launch {
+                    val answer = com.maglev.engine.videosites.ExtractorMatcher.match(c, readId, url)
+                    when (answer.answer) {
+                        com.maglev.engine.videosites.ExtractorWorker.Answer.CANCELLED ->
+                            promise.resolve(Json.failure(VideoSites.CANCELLED, "Stopped."))
+                        com.maglev.engine.videosites.ExtractorWorker.Answer.SPECIFIC ->
+                            promise.resolve(mapOf("ok" to true, "match" to "specific", "ticket" to answer.ticket))
+                        com.maglev.engine.videosites.ExtractorWorker.Answer.UNKNOWN ->
+                            promise.resolve(mapOf("ok" to true, "match" to "unknown"))
+                    }
+                }
+            }
+        }
+
         // The page's video files as trimmed yt-dlp JSON text: `{ ok: true, json }`. Errors: SITE_NOT_SUPPORTED,
         // SITE_NEEDS_LOGIN, SITE_FAILED, VIDEO_SITES_UNAVAILABLE. Starts the library on the first call, off the main thread.
         // The read runs under its own process id; [readId] lets the caller kill it with videoSitesCancel. The hold is
@@ -1332,7 +1359,9 @@ class MaglevEngineModule : Module() {
         }
 
         AsyncFunction("videoSitesCancel") { readId: String ->
-            mapOf("ok" to true, "killed" to VideoSites.cancel(readId))
+            val matching = com.maglev.engine.videosites.ExtractorMatcher.cancel(readId)
+            val reading = VideoSites.cancel(readId)
+            mapOf("ok" to true, "killed" to (matching || reading))
         }
 
         // A playlist's entries, 100 at a time from [start] (1-based).

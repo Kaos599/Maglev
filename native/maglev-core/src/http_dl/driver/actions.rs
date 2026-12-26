@@ -543,7 +543,8 @@ impl Downloads {
         let (client, _) = self.scoped_client(clean.as_str(), opts.allow_lan).await?;
         let h = opts.headers.unwrap_or_default();
         let hdrs = LinkHeaders::from_options(&h);
-        match probe_any(&client, clean.as_str(), auth.as_ref(), &hdrs).await {
+        let mut html = false;
+        match probe_any_observed(&client, clean.as_str(), auth.as_ref(), &hdrs, &mut html).await {
             Ok((r, _)) => Ok(ProbeResult {
                 content_type: r.content_type.clone(),
                 name: {
@@ -555,7 +556,7 @@ impl Downloads {
                 splittable: r.ranges_ok && r.info.resumable && r.info.validator.as_deref().is_some_and(|v| !v.trim().is_empty()),
                 url_display: display_url(&r.final_url),
             }),
-            Err(f) => Err(probe_error(f)),
+            Err(f) => Err(file_probe_error(f, html)),
         }
     }
 

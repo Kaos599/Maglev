@@ -212,6 +212,7 @@ export default function AddDownloadScreen() {
     leftRef.current = false;
     return () => {
       leftRef.current = true;
+      token.current++;
       cancelRead();
     };
   }, [cancelRead]);
@@ -219,6 +220,7 @@ export default function AddDownloadScreen() {
   const { leave, inFront } = useLeaveScreen();
   const close = useCallback(() => {
     leftRef.current = true;
+    token.current++;
     cancelRead();
     leave(() => {
       if (router.canGoBack()) router.back();
