@@ -22,9 +22,13 @@ modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/YtDlpIn
 modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/ReaderSites.kt
 plugins/withShareIntents.js
 utils/readerSites.ts
+utils/videoSites.ts
 utils/browser/mediaHit.ts
 utils/browser/earlyRead.ts
 modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/ProbeStart.kt
 modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/JsEngine.kt
 modules/maglev-engine/android/src/main/java/com/maglev/engine/EngineHost.kt
 modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/VideoStreams.kt
+scripts/test-add-download-private-pages.js
+modules/maglev-engine/src/MaglevCookies.ts
+modules/maglev-engine/android/src/main/java/com/maglev/engine/MaglevEngineModule.kt

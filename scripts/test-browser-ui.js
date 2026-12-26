@@ -224,6 +224,7 @@ async function main() {
         useCallback: f => f, useEffect: f => f(), useRef: current => ({ current }),
         token: { current: 0 }, leftRef: { current: false }, urlRef: {}, linkHeadersRef: {}, allowLanRef: {},
         setStreamAllowLan() {}, resetState() {}, probeUrl() {}, probeStream() {}, router: {},
+        getLinkHeaders: async () => ({}), privateLinkRef: { current: false }, setDetectedPrivate() {},
         infoHashToMagnet: () => null, consumeTrustedShare: async () => false,
         setText: field => fields.push(field), setPhase: phase => phases.push(phase), setSite: site => options.push(...site.options),
         setPageRead() {}, setPeek() {}, setSignInUse() {}, setOptionId() {}, setSoundOverride() {}, setBaseName() {},
@@ -321,8 +322,14 @@ async function main() {
     const [normal, tab] = [await run(noVideo, true), await run(noVideo, true, false, true)];
     check('a file from private browsing opens Add a link as private, whatever is open by then', normal.to?.params.private === undefined && tab.to?.params.private === '1', JSON.stringify([normal, tab]));
     check('Download options knows private browsing by one name only', !/filePrivate/.test(opts) && /privateOpen=\{params\.private === '1'\}/.test(opts));
-    const [asked, unasked] = [await run({ ...ok(one), signIn: { used: true, site: 'a.test' } }, false, false, true), await run({ ...ok(one), signIn: { used: false, site: 'a.test' } }, false, false, true)];
-    check('a private read you asked for with your account on the card keeps it, and no other private read does', asked.account.current === 'on' && unasked.account.current === 'off', JSON.stringify([asked.account, unasked.account]));
+    const privateCard = signIn => run({ ...ok(one), signIn: { site: 'a.test', ...signIn } }, false, false, true);
+    const asked = await privateCard({ used: true, explicit: true });
+    const automatic = await privateCard({ used: true });
+    const unasked = await privateCard({ used: false });
+    check('a private read you asked for with your account on the card keeps it, and no other private read does',
+      asked.account.current === 'on' && unasked.account.current === 'off' && automatic.account.current === 'off',
+      JSON.stringify([asked.account, automatic.account, unasked.account]));
+    check('an automatic account result cannot open privately', automatic.code === 'SITE_FAILED' && automatic.phase !== 'open');
     const found = await run(ok(one), true);
     check('More options shows a video that was found, file or not', !found.to && found.phase === 'open', JSON.stringify(found));
     const behind = await run({ ok: false, code: 'SITE_FAILED' }, true, true);
@@ -348,7 +355,7 @@ async function main() {
       const cancelRead = () => { if (readIdRef.current) s.cancels++; readIdRef.current = null; };
       const submit = vm.runInNewContext(consts + code + '\n;submit', { ...shared, token, readIdRef, cancelRead, privateOpen: false,
         setTimeout: (f, ms) => setTimeout(f, ms / 250), clearTimeout, console, Date, Math, JSON, Promise, Set, Array, Object,
-        useCallback: (f) => f, leftRef: { current: false }, urlRef: {}, linkHeadersRef: {}, allowLanRef: {}, handed: { current: handed }, streamQualityRef: { current: '720p' },
+        useCallback: (f) => f, leftRef: { current: false }, urlRef: {}, linkHeadersRef: {}, allowLanRef: {}, privateLinkRef: { current: false }, setDetectedPrivate() {}, handed: { current: handed }, streamQualityRef: { current: '720p' },
         resetState: () => { token.current++; }, router: { push(to) { s.pushed = to; }, replace() {} }, infoHashToMagnet: () => null, normalizeIncoming: (x) => x,
         isTorrentSource: () => false, INVALID_TEXT: '', getLinkHeaders: async () => ({}), streamKindOfLink: () => null, probeStream: async () => ({ ok: false }),
         isEngineStopped: () => false, splitName: (n) => ({ base: n }), foundOnParam: () => ({}), loadPlaybackSupport: async () => null,
@@ -404,6 +411,10 @@ async function main() {
     check('a file handed back by Download options is shown without a second read', r.reads === 0 && r.end === 'ready' && r.probe?.name === 'episode');
     r = await run(lego, { check: [9000, DATA], read: [2000, FOUND] }, { url: lego, page: '', file: true });
     check('also when the server takes long to name it', r.reads === 0 && r.probe?.name === 'episode');
+    for (const [code, httpStatus] of [['NOT_A_FILE', 200], ['LINK_REFUSED', 403], ['SITE_CHECK', 503]]) {
+      r = await run(lego, { check: [500, { ok: false, code, httpStatus }], read: [2000, FOUND] }, { url: lego, page: '', file: true });
+      check('changed file response does not repeat the page read for ' + code, r.reads === 0 && r.end === 'error' && !r.site);
+    }
     r = await run(lego, { check: [500, DATA], read: [2000, FOUND] }, { url: unknown, page: '', file: true });
     check('another link typed there is read as always', r.reads === 1 && !!r.site);
     r = await run(lego, { check: [8000, http(402)], read: [18000, FOUND] });

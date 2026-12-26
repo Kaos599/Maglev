@@ -318,6 +318,8 @@ The card is `KT/share/QuickVideoFlow.kt` (drawn by `QuickShareCard.renderVideo`)
 | `AndroidKillsMaglev` | Android does this. The bar and the in-memory record die with it; Cancel in Transfers still works on the job on disk. |
 | `Done` | No code. Nothing more happens. |
 
+In `OptionsSoundRefresh.tla`, `Tap` records the sound of the selected row and whether the person chose Add to queue. The tap can start a read or join a check already running. `Refresh` compares the new row in Download options with the one at the tap. The language, audio description and rank must still match. A new URL or a change between playlist and file does not change the sound. An absent language on either row requires review, even when neither row has an AAC track key. `Confirm` is a fresh tap on the new selection. Only then can `Start` submit an unverified replacement. `OptionsSoundRefreshSilent.cfg` catches starting it without review. The model represents different ranks and download modes as different choices.
+
 The early read is the browser's (`EarlyRead.tla`, `app/browser.tsx`):
 
 | Action | Code |
@@ -458,3 +460,7 @@ Correct covers both false refusals and missed limits. Progress assumes
 the selection and checks run. The ask and queue variants skip a check,
 defaultOnly ignores the chosen folder and estimate treats input bytes as
 output. Ordinary space shortages and Stop remain in CardLimit.
+
+### Private page reads
+
+`PrivatePageRead.tla` follows the privacy captured for one link through a file check, page read, retry and media-options handoff, even if private browsing closes. An unavailable privacy check is treated as private, and leaving while it waits prevents a later read. A private read never uses the normal account and the handoff stays private. `PrivatePageReadForgets.cfg`, `PrivatePageReadHandoff.cfg`, `PrivatePageReadUnknown.cfg` and `PrivatePageReadLate.cfg` demonstrate rejected designs. The model does not represent the browser's native profile detection or the contents of the read. `scripts/test-add-download-private-pages.js` exercises the actual Add a link callbacks.

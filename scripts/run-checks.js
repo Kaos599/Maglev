@@ -190,6 +190,7 @@ test-textfield|ui|The TextField component keeps its source contract.
 test-session-hand-off|downloads,browser|A download a site stopped goes on after you do its check or sign in on its page: one try per changed session, never from a private tab.
 test-link-refused|downloads,engine|A 403 with no sign-in is "site refused this link", with its copy and action.
 test-private-browsing|browser|Private browsing stops history and saved tabs and wipes site cookies on exit.
+test-add-download-private-pages|browser,downloads|Page reads hold back normal accounts and covers when private browsing is open or unknown.
 test-share-tabs|browser,downloads|Share to Find videos opens the Browser tab; a cold link keeps the tabs.
 test-share-while-adding|downloads,torrents|A link shared while an add screen is finishing the one before it is never lost.
 test-bookmarks|browser|Bookmark logic, persistence, frequent sites, start page and sheet.

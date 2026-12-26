@@ -478,7 +478,7 @@ async function main() {
     check(`${f} gives a waiting download the found link`, /relinkOutcome\(/.test(src) && /RELINK\.useForThis/.test(src));
   }
   check('another stream that takes over the open sheet starts with its buttons usable', /const mine = \+\+token\.current;[\s\S]{0,200}?setRelinking\(false\);/.test(read('components/browser/StreamSheet.tsx')));
-  check('a link pasted while private browsing holds the sign-in back is marked for good, also when it updates a download', /linkHeadersRef\.current = \{ \.\.\.\(privateLink \? \{ privateTab: true \} : \{\}\)/.test(read('app/add-download.tsx')) && /headers=\{async \(\) => \(\{ \.\.\.linkHeadersRef\.current,/.test(read('app/add-download.tsx')));
+  check('a link pasted while private browsing holds the sign-in back is marked for good, also when it updates a download', /linkHeadersRef\.current = privateLink \? \{ privateTab: true \} :/.test(read('app/add-download.tsx')) && /headers=\{async \(\) => \(\{ \.\.\.linkHeadersRef\.current,/.test(read('app/add-download.tsx')));
   check('files added together are marked too', /privateTab: true/.test(read('components/browser/startFound.ts')));
   const { stripSignInParams } = await import('../utils/signIn.ts');
   check('a link from outside can not start a hand-off', stripSignInParams('/browser?url=x&relink=dl1&session=1&why=check') === '/browser?url=x&relink=dl1&why=check' && stripSignInParams('/browser?url=x&%73ession=1') === '/browser?url=x');

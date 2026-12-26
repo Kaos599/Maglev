@@ -143,6 +143,8 @@ export function isVideoPageUrl(url: string): boolean {
 
 /** One file to fetch. `size` is set only when the site states it exactly (it lets the engine fetch in ranged chunks). */
 export interface VideoSitePart {
+  /** Local evidence for a pending tap. The link itself may expire between reads. */
+  soundIdentity?: { language: string; rank: number | null; isDescription: boolean };
   url: string;
   headers: Record<string, string>;
   size: number | null;
@@ -599,6 +601,10 @@ interface Cand {
 }
 
 const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : null);
+const locked = (f: RawFormat): boolean => {
+  const value: unknown = f.has_drm;
+  return value === true || (typeof value === 'string' && value.toLowerCase() === 'true');
+};
 
 /** The quality of a picture is its short edge: 1280x720 and 720x1280 are both 720p. Falls back to the height alone. */
 function shortEdge(f: RawFormat): number | null {
@@ -627,7 +633,7 @@ function streamUrlOf(f: RawFormat): string | null {
 
 /** A stream Maglev's stream path can save as one track: a playlist that is not locked. Whether it carries a picture is `kindOf`'s question. */
 function isStream(f: RawFormat): boolean {
-  return streamKindOf(f) !== null && streamUrlOf(f) !== null && f.has_drm !== true;
+  return streamKindOf(f) !== null && streamUrlOf(f) !== null && !locked(f);
 }
 
 type Kind = 'audio' | 'video' | 'single';
@@ -790,13 +796,31 @@ function hdrCodecRank(vcodec: string | null | undefined): number {
   return (vcodec ?? '').trim().toLowerCase().startsWith('av01') ? 1 : 0;
 }
 
+/** Keep the site's language and role on the actual rendition, including streams outside the AAC picker. */
+function soundIdentity(f: RawFormat): VideoSitePart['soundIdentity'] {
+  const language = typeof f.language === 'string' ? f.language.trim().toLowerCase().replace(/_/g, '-') : '';
+  if (!language || /^(und|mul|zxx|unknown)(-|$)/.test(language)) return undefined;
+  return { language, rank: f.language_preference ?? null, isDescription: isDescriptionTrack(f) };
+}
+
+/** A renewed URL or different bitrate is fine. A different sound or a switch between Audio and Video needs review. */
+export function optionSoundIdentity(option: VideoSiteOption | null): { key: string; label: string } | null {
+  if (!option) return null;
+  const sound = (option.audio ?? option.video).soundIdentity;
+  if (!sound) return null;
+  return {
+    key: JSON.stringify([option.audioOnly, sound.language, sound.rank, sound.isDescription]),
+    label: soundLabel(languageName(sound.language), sound.isDescription, sound.rank === 10),
+  };
+}
+
 function part(f: RawFormat): VideoSitePart {
-  return { url: f.url as string, headers: { ...(f.http_headers ?? {}) }, size: num(f.filesize) };
+  return { url: f.url as string, headers: { ...(f.http_headers ?? {}) }, size: num(f.filesize), soundIdentity: soundIdentity(f) };
 }
 
 /** The part of a stream format: its playlist, with the headers yt-dlp says the player sends. */
 function streamPart(f: RawFormat): VideoSitePart {
-  return { url: streamUrlOf(f) as string, headers: { ...(f.http_headers ?? {}) }, size: null };
+  return { url: streamUrlOf(f) as string, headers: { ...(f.http_headers ?? {}) }, size: null, soundIdentity: soundIdentity(f) };
 }
 
 /** A stream's size is never stated: the bitrate (audio streams give `abr`) times the length, or null when either is unknown. */
@@ -933,13 +957,11 @@ function audioSource(c: Cand, codec: AudioCodec, duration: number | null): Audio
 }
 
 /**
- * The sound ladder's sources: every sound-only plain file of the sound track in use, in any codec Maglev saves (a
- * track that only exists as Opus still counts), skipping `-drc` copies and locked files and preferring stereo. With no
- * plain file at all, a site that only streams gives its AAC playlists. `trackKey` is the track `options` use; when
- * that track has no sound-only file here, the original (top rank) is used.
+ * The sound ladder's already-matched sources: plain files first, or AAC playlists when the chosen track has no plain
+ * file. Prefer stereo and never substitute another track when the selection is unavailable.
  */
-function audioSourcesOf(all: Cand[], streams: Cand[], trackKey: string | null, duration: number | null): AudioSource[] {
-  const plain = all.filter((c) => kindOf(c.fmt) === 'audio' && !/-drc$/.test(c.fmt.format_id ?? '') && c.fmt.has_drm !== true && audioCodecOf(c.fmt) !== null);
+function audioSourcesOf(all: Cand[], streams: Cand[], duration: number | null): AudioSource[] {
+  const plain = all.filter((c) => kindOf(c.fmt) === 'audio' && !/-drc$/.test(c.fmt.format_id ?? '') && !locked(c.fmt) && audioCodecOf(c.fmt) !== null);
   if (plain.length === 0) {
     return streams
       .filter((c) => kindOf(c.fmt) === 'audio' && /^(mp4a|aac)/i.test(c.fmt.acodec ?? ''))
@@ -949,18 +971,8 @@ function audioSourcesOf(all: Cand[], streams: Cand[], trackKey: string | null, d
         return { id: String(c.fmt.format_id ?? `audio-${c.index}`), codec: 'aac' as const, kbps: kbps === null ? null : Math.round(kbps), ext: 'm4a', estBytes: est, sizeExact: false, part: streamPart(c.fmt), stream: streamKindOf(c.fmt) as 'hls' | 'dash' };
       });
   }
-  const ranked = plain.some((c) => rankOf(c) !== null);
-  const keyOf = (c: Cand): string => (ranked ? trackKeyOf(c) : 'default');
-  let key = trackKey;
-  if (key === null || !plain.some((c) => keyOf(c) === key)) {
-    const ranks = plain.map(rankOf).filter((n): n is number => n !== null);
-    const top = ranks.length > 0 ? Math.max(...ranks) : null;
-    const lead = plain.filter((c) => top === null || rankOf(c) === top);
-    key = keyOf(lead.find((c) => !isDescriptionTrack(c.fmt)) ?? lead[0]);
-  }
-  const track = plain.filter((c) => keyOf(c) === key);
-  const stereo = track.filter((c) => (num(c.fmt.audio_channels) ?? 2) <= 2);
-  return (stereo.length > 0 ? stereo : track).map((c) => audioSource(c, audioCodecOf(c.fmt) as AudioCodec, duration));
+  const stereo = plain.filter((c) => (num(c.fmt.audio_channels) ?? 2) <= 2);
+  return (stereo.length > 0 ? stereo : plain).map((c) => audioSource(c, audioCodecOf(c.fmt) as AudioCodec, duration));
 }
 
 /** True only when a combined file's container and audio track can be copied straight into an `.m4a` container. */
@@ -1086,7 +1098,8 @@ export function buildVideoSiteInfo(raw: unknown, pick: SoundPick = {}, support: 
   const duration = num(r.duration);
   const all: Cand[] = rawFormats
     .map((fmt, index) => ({ fmt, index }))
-    .filter((c) => c.fmt && isFile(c.fmt));
+    .filter((c) => c.fmt && isFile(c.fmt) && !locked(c.fmt));
+  const streams: Cand[] = rawFormats.map((fmt, index) => ({ fmt, index })).filter((c) => c.fmt && isStream(c.fmt));
   const singleEstimate = (fmt: RawFormat): number | null =>
     (isX ? xSizeOf(fmt, rawFormats, duration) : sizeOf(fmt)) ?? sizeOrRate(fmt, duration);
 
@@ -1100,11 +1113,19 @@ export function buildVideoSiteInfo(raw: unknown, pick: SoundPick = {}, support: 
     const ranks = list.map(rankOf).filter((n): n is number => n !== null);
     return ranks.length > 0 ? Math.max(...ranks) : null;
   };
-  const topRank = topOf(all.filter((c) => kindOf(c.fmt) === 'audio'));
+  const referenceAudio = [...all, ...streams].filter((c) => kindOf(c.fmt) === 'audio').sort((a, b) => a.index - b.index);
+  const topRank = topOf(referenceAudio);
   const isTop = (c: Cand, rank: number | null): boolean => rank === null || rankOf(c) === rank;
-  // When the original has no m4a track, take the best-ranked language that does, rather than any track at all.
-  const savableRank = savableAudio.some((c) => isTop(c, topRank)) ? topRank : topOf(savableAudio);
-  const ranked = savableAudio.some((c) => rankOf(c) !== null);
+  const ranked = savableAudio.some((c) => rankOf(c) !== null || !!c.fmt.language?.trim() || isDescriptionTrack(c.fmt));
+  const originalLead = referenceAudio.find((c) => isTop(c, topRank) && !isDescriptionTrack(c.fmt))
+    ?? referenceAudio.find((c) => isTop(c, topRank));
+  const sameSound = (a: Cand, b: Cand): boolean => {
+    if (isDescriptionTrack(a.fmt) !== isDescriptionTrack(b.fmt)) return false;
+    const aLang = (a.fmt.language ?? '').trim().toLowerCase();
+    const bLang = (b.fmt.language ?? '').trim().toLowerCase();
+    if (aLang || bLang) return !!aLang && aLang === bLang;
+    return rankOf(a) === rankOf(b);
+  };
 
   // Every savable language, each with its own Small and Normal. Unranked sites give one track.
   const groups = new Map<string, Cand[]>();
@@ -1131,12 +1152,14 @@ export function buildVideoSiteInfo(raw: unknown, pick: SoundPick = {}, support: 
     });
   }
   // The default: the original (rank 10), else the top-ranked savable track, else the site's first listed track.
-  const defaultTrack =
-    audioTracks.find((t) => savableRank !== null && t.rank === savableRank && !t.isDescription)
-    ?? audioTracks.find((t) => savableRank !== null && t.rank === savableRank)
-    ?? [...audioTracks].sort((a, b) => a.position - b.position)[0]
-    ?? null;
-  const chosen = (pick.track ? audioTracks.find((t) => t.key === pick.track) : null) ?? defaultTrack;
+  let defaultTrack = originalLead ? audioTracks.find((t) => (groups.get(t.key) ?? []).some((c) => sameSound(c, originalLead))) ?? null : null;
+  // Preserve the existing all-file choice when the original has no AAC; a matching playlist must not be displaced.
+  if (!defaultTrack && originalLead && all.includes(originalLead) && !streams.some((c) => sameSound(c, originalLead))) {
+    const eligible = audioTracks.filter((t) => t.isDescription === isDescriptionTrack(originalLead.fmt));
+    defaultTrack = eligible.reduce<VideoSiteAudioTrack | null>((best, t) => !best || (t.rank ?? -Infinity) > (best.rank ?? -Infinity) ? t : best, null);
+  }
+  const chosen = pick.track ? (audioTracks.find((t) => t.key === pick.track) ?? null) : defaultTrack;
+  const selectedLead = chosen ? groups.get(chosen.key)?.[0] : pick.track ? referenceAudio.find((c) => trackKeyOf(c) === pick.track) : originalLead;
   const chosenCands = chosen ? (groups.get(chosen.key) ?? []) : [];
   const chosenTiers = tiersOf(chosenCands);
   const audio = chosenTiers?.normal ?? null;
@@ -1159,13 +1182,27 @@ export function buildVideoSiteInfo(raw: unknown, pick: SoundPick = {}, support: 
   // A file with picture and sound together carries one language too. When the tracks are ranked, only one in the
   // chosen language is kept, so a dubbed single file can't stand in for the original at its height (and the
   // original's can't stand in for a dub you picked).
-  const chosenRank = chosen && chosen !== defaultTrack ? chosen.rank : topRank;
-  const chosenLang = chosen && chosen !== defaultTrack ? chosen.language : null;
-  const singles = all.filter((c) => {
-    if (kindOf(c.fmt) !== 'single' || (c.fmt.ext !== 'mp4' && c.fmt.ext !== 'm4v')) return false;
-    if (chosenLang) return (c.fmt.language ?? '').trim().toLowerCase() === chosenLang.toLowerCase();
-    return isTop(c, chosenRank);
-  });
+  const chosenRank = selectedLead ? rankOf(selectedLead) : null;
+  const chosenLang = (selectedLead?.fmt.language ?? '').trim().toLowerCase();
+  const explicit = !!pick.track;
+  const targetDescription = selectedLead ? isDescriptionTrack(selectedLead.fmt) : false;
+  const matchesSound = (c: Cand): boolean => {
+    if (explicit && !selectedLead) return false;
+    const lang = (c.fmt.language ?? '').trim().toLowerCase();
+    const rank = rankOf(c);
+    if (isDescriptionTrack(c.fmt) !== targetDescription) return false;
+    if (chosenLang && lang) return lang === chosenLang;
+    if (chosenLang && !lang) return !explicit && rank === null;
+    if (chosenRank !== null && rank !== null) return rank === chosenRank;
+    if (chosenRank !== null) return !explicit && !lang && rank === null;
+    return !explicit || (!!lang && lang === chosenLang);
+  };
+  const knownMatch = (c: Cand): boolean => {
+    const language = (c.fmt.language ?? '').trim().toLowerCase();
+    return chosenLang ? language === chosenLang : chosenRank !== null && rankOf(c) === chosenRank;
+  };
+  const singleFiles = all.filter((c) => kindOf(c.fmt) === 'single' && (c.fmt.ext === 'mp4' || c.fmt.ext === 'm4v'));
+  const singles = singleFiles.filter(matchesSound);
 
   const heights = new Set<number | null>();
   for (const c of singles) heights.add(shortEdge(c.fmt));
@@ -1185,7 +1222,9 @@ export function buildVideoSiteInfo(raw: unknown, pick: SoundPick = {}, support: 
     const joined = best(plain.length ? plain : here);
     const plays = (c: Cand | null): boolean => c !== null && decodeLevelOf(c.fmt.vcodec, support) !== 'none';
     // A single file wins its height, unless the phone can't play it and the joined picture there plays.
-    const oneFile = best(bestPlaying(singles.filter((c) => shortEdge(c.fmt) === h), support));
+    const playableSingles = bestPlaying(singles.filter((c) => shortEdge(c.fmt) === h), support);
+    const knownSingles = playableSingles.filter(knownMatch);
+    const oneFile = best(knownSingles.length ? knownSingles : playableSingles);
     const single = oneFile && !plays(oneFile) && audio && plays(joined) ? null : oneFile;
     const video = single ? null : joined;
     const prefix = h ? `${h}p` : 'Video';
@@ -1279,7 +1318,8 @@ export function buildVideoSiteInfo(raw: unknown, pick: SoundPick = {}, support: 
     });
   } else {
     // Pick Audio only from every extractable AAC-in-MP4 single, independent of per-height winners and MAX_QUALITIES.
-    const extractableSingles: ExtractableSingle[] = singles
+    const safeSingles = selectedLead ? singles.filter((c) => sameSound(c, selectedLead)) : singles;
+    const extractableSingles: ExtractableSingle[] = safeSingles
       .filter((c) => canExtractM4a(c.fmt))
       .map((c) => ({
         id: String(c.fmt.format_id ?? `single-${c.index}`),
@@ -1308,17 +1348,18 @@ export function buildVideoSiteInfo(raw: unknown, pick: SoundPick = {}, support: 
 
   // A site that only streams (SoundCloud, some Twitch videos) has no plain file for a kind: the best stream of that kind
   // stands in, saved by the stream path. Plain files always win, so a site with both is listed exactly as before.
-  const streams: Cand[] = rawFormats.map((fmt, index) => ({ fmt, index })).filter((c) => c.fmt && isStream(c.fmt));
   if (!options.some((o) => !o.audioOnly)) {
     // One track with picture and sound. A picture-only stream would need its sound joined, which the stream path does not do for a media playlist.
-    const pictures = streams.filter((c) => kindOf(c.fmt) === 'single');
+    const pictures = streams.filter((c) => kindOf(c.fmt) === 'single' && matchesSound(c));
     const rows: VideoSiteOption[] = [];
     const heights = [...new Set(pictures.map((c) => shortEdge(c.fmt)))]
       .filter((h) => h === null || h <= MAX_VIDEO_HEIGHT)
       .sort((a, b) => (b ?? -1) - (a ?? -1))
       .slice(0, MAX_QUALITIES);
     for (const h of heights) {
-      const c = best(pictures.filter((x) => shortEdge(x.fmt) === h));
+      const atHeight = pictures.filter((x) => shortEdge(x.fmt) === h);
+      const known = atHeight.filter(knownMatch);
+      const c = best(known.length ? known : atHeight);
       if (!c) continue;
       const est = streamSizeOf(c.fmt, duration);
       rows.push({
@@ -1338,7 +1379,7 @@ export function buildVideoSiteInfo(raw: unknown, pick: SoundPick = {}, support: 
   }
   if (!options.some((o) => o.audioOnly)) {
     // Only AAC is taken: it is copied into an `.m4a` as it is. Others (Opus in Ogg, MP3 in a playlist) are left out rather than saved as a file that won't play.
-    const sounds = streams.filter((c) => kindOf(c.fmt) === 'audio' && /^(mp4a|aac)/i.test(c.fmt.acodec ?? ''));
+    const sounds = streams.filter((c) => kindOf(c.fmt) === 'audio' && (!selectedLead || sameSound(c, selectedLead)) && matchesSound(c) && /^(mp4a|aac)/i.test(c.fmt.acodec ?? ''));
     const c = best(sounds);
     if (c) {
       const est = streamSizeOf(c.fmt, duration);
@@ -1361,7 +1402,7 @@ export function buildVideoSiteInfo(raw: unknown, pick: SoundPick = {}, support: 
   // it: offer that file as it is (it plays as saved; Opus stays left out). Only when nothing else is offered, so no other site's list changes.
   if (options.length === 0) {
     const plainSounds = (...codecs: AudioCodec[]) =>
-      all.filter((x) => kindOf(x.fmt) === 'audio' && !/-drc$/.test(x.fmt.format_id ?? '') && x.fmt.has_drm !== true && codecs.includes(audioCodecOf(x.fmt) as AudioCodec));
+      all.filter((x) => kindOf(x.fmt) === 'audio' && (!selectedLead || sameSound(x, selectedLead)) && matchesSound(x) && !/-drc$/.test(x.fmt.format_id ?? '') && !locked(x.fmt) && codecs.includes(audioCodecOf(x.fmt) as AudioCodec));
     const c = best(plainSounds('mp3')) ?? best(plainSounds('flac', 'wav'));
     if (c) {
       const est = sizeOf(c.fmt) ?? streamSizeOf(c.fmt, duration);
@@ -1398,7 +1439,7 @@ export function buildVideoSiteInfo(raw: unknown, pick: SoundPick = {}, support: 
     audioOptions: chosen?.tiers ?? [],
     audioTracks: orderTracks(audioTracks),
     trackKey: chosen?.key ?? null,
-    audioSources: audioSourcesOf(all, streams, chosen?.key ?? null, duration),
+    audioSources: selectedLead ? audioSourcesOf(all.filter((c) => sameSound(c, selectedLead)), streams.filter((c) => sameSound(c, selectedLead)), duration) : [],
     subtitles: subtitlesOf(r),
     lyricsCaptions: lyricsCaptionsOf(r),
     lyricsTrack: typeof r.track === 'string' && r.track.trim() ? r.track.trim() : null,
@@ -1722,11 +1763,15 @@ export function soundLanguageName(t: VideoSiteAudioTrack): string {
   return languageName(t.language) || `Track ${t.position + 1}`;
 }
 
+/** The language row and a replacement offered after refresh use the same wording. */
+function soundLabel(name: string, description: boolean, original: boolean): string {
+  if (description) return `${name} · Audio description`;
+  return original ? `${name} (original)` : name;
+}
+
 /** The Sound language row's value: "English (original)", "English · Audio description". */
 export function soundLanguageLabel(t: VideoSiteAudioTrack): string {
-  const name = soundLanguageName(t);
-  if (t.isDescription) return `${name} · Audio description`;
-  return t.isOriginal ? `${name} (original)` : name;
+  return soundLabel(soundLanguageName(t), t.isDescription, t.isOriginal);
 }
 
 /** The tag a row shows in the language sheet: Original only at rank 10, Dubbed for the other ranked tracks. */

@@ -128,6 +128,9 @@ export default function AddDownloadScreen() {
   const { settings } = useSettings();
   // The browser adds `private=1` when it hands a video over from private browsing: Stats then stores no site for it.
   const privateOpen = params.private === '1';
+  const [detectedPrivate, setDetectedPrivate] = useState(false);
+  const privateLinkRef = useRef(false);
+  const privatePage = privateOpen || detectedPrivate;
   // Still the link a share opened this screen with (not one typed or pasted over it): Stats files it under "Shared to Maglev".
   const shareHere = () => isShareOpen({ url: params.url, from: params.from }) && [(params.url ?? '').trim(), normalizeIncoming((params.url ?? '').trim())].includes(urlRef.current);
 
@@ -135,7 +138,7 @@ export default function AddDownloadScreen() {
   // `file`: Download options read this link's page, found no video, and hands back the file the server had named.
   const handed = useRef({ url: '', page: '', file: false });
   handed.current = { url: (params.url ?? '').trim(), page: params.foundOn ?? '', file: params.from === 'share' && params.file === '1' };
-  const visit = useMemo(() => visitOf(privateOpen), [privateOpen]);
+  const visit = useMemo(() => visitOf(privatePage), [privatePage]);
   const noteAdded = (id: string) => noteStarted(id, foundOnParam(handed.current, urlRef.current).foundOn, visit);
 
   const [text, setText] = useState('');
@@ -224,6 +227,7 @@ export default function AddDownloadScreen() {
     leftRef.current = false;
     return () => {
       leftRef.current = true;
+      token.current++;
       cancelRead();
     };
   }, [cancelRead]);
@@ -231,6 +235,7 @@ export default function AddDownloadScreen() {
   const { leave, inFront } = useLeaveScreen();
   const close = useCallback(() => {
     leftRef.current = true;
+    token.current++;
     cancelRead();
     leave(() => {
       if (router.canGoBack()) router.back();
@@ -270,9 +275,9 @@ export default function AddDownloadScreen() {
   // `quiet` keeps the page's own "not a file" answer when the page isn't a video site, instead of an error of ours, and
   // only a video or sound takes over by itself: pictures and errors are handed back (`ReadEnd`).
   // `fresh` skips the 10-minute read cache: Try again must really read again.
-  const readSite = useCallback(async (input: string, mine: number, quiet: boolean, fresh = false, asked?: SignInMode): Promise<ReadEnd> => {
-    const signIn = privateReadMode(asked, privateOpen);
-    if (!quiet && !privateOpen) void maglevEngine.noteNewsUse('video');
+  const readSite = useCallback(async (input: string, mine: number, quiet: boolean, fresh = false, asked?: SignInMode, readPrivate = privateOpen): Promise<ReadEnd> => {
+    const signIn = readPrivate ? 'off' : privateReadMode(asked, false);
+    if (!quiet && !readPrivate) void maglevEngine.noteNewsUse('video');
     setPageRead(quiet);
     setPhase('reading');
     const readId = `add-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
@@ -281,7 +286,7 @@ export default function AddDownloadScreen() {
     // Only while this read is the one on screen: a late answer after the read, a new link or Cancel shows nothing.
     setPeek(null);
     void loadPlaybackSupport();
-    void maglevEngine.videoSitesPeek(input).then((p) => {
+    if (!readPrivate) void maglevEngine.videoSitesPeek(input).then((p) => {
       if (p && mine === token.current && readIdRef.current === readId) setPeek(p);
     });
     // A guess on an unlisted page gets a short time: past it this screen stops waiting and the page's own ending shows.
@@ -320,7 +325,7 @@ export default function AddDownloadScreen() {
       // video's qualities, so it would end such a post on "no video". The read is cached, so that screen doesn't read again.
       // The person may have left while the read ran (a background job reading the same link still answers this call),
       // so a finished read must not open a screen over where they are now.
-      if (quiet && !privateOpen && info && (info.photos.length || info.options.length)) void maglevEngine.noteNewsUse('video');
+      if (quiet && !readPrivate && info && (info.photos.length || info.options.length)) void maglevEngine.noteNewsUse('video');
       if (info && info.photos.length > 0) {
         const openPost = () => {
           if (leftRef.current) return;
@@ -332,7 +337,7 @@ export default function AddDownloadScreen() {
           // read succeeded with, and `private` keeps the host out of Stats.
           router.push({
             pathname: '/download-options',
-            params: { url: input, from: 'add-link', ...(signIn === 'on' || signIn === 'off' ? { account: signIn } : {}), ...(privateOpen ? { private: '1' } : {}), ...foundOnParam(handed.current, input) },
+            params: { url: input, from: 'add-link', ...(signIn === 'on' || signIn === 'off' ? { account: signIn } : {}), ...(readPrivate ? { private: '1' } : {}), ...foundOnParam(handed.current, input) },
           });
         };
         if (quiet && info.options.length === 0) return openPost;
@@ -406,11 +411,28 @@ export default function AddDownloadScreen() {
         setPhase('input');
         return;
       }
+      // Keep the profile for this link across retries, even if private browsing closes during the read.
+      const heldPrivate = privateOpen || (urlRef.current === input && privateLinkRef.current);
+      resetState();
+      let mine = ++token.current;
+      urlRef.current = input;
+      linkHeadersRef.current = {};
+      allowLanRef.current = allowLan;
+      setStreamAllowLan(allowLan);
+      setPhase('probing');
+      const { private: held, ...linkHeaders } = heldPrivate ? { private: true } : await getLinkHeaders(input);
+      if (mine !== token.current) return;
+      const privateLink = heldPrivate || held === true;
+      privateLinkRef.current = privateLink;
+      setDetectedPrivate(privateLink);
+      // A private link never carries the normal browser's headers into a later request.
+      linkHeadersRef.current = privateLink ? { privateTab: true } :
+        (Object.keys(linkHeaders).length ? { headers: linkHeaders } : {});
       // A Drive, MediaFire or OneDrive share link is a file link: it goes to the probe, never to a video read.
       const cloudShare = isCloudShareLink(input);
       // A playlist link opens the picker instead of being read as one video.
       if (!cloudShare && isPlaylistUrl(input)) {
-        router.replace({ pathname: '/choose-videos', params: { url: input, ...(privateOpen ? { private: '1' } : {}) } });
+        router.replace({ pathname: '/choose-videos', params: { url: input, ...(privateLink ? { private: '1' } : {}) } });
         return;
       }
       // A song on a music site (YouTube Music, SoundCloud, Bandcamp, Audiomack, JioSaavn) is chosen on Download options, which opens on Audio like
@@ -420,40 +442,27 @@ export default function AddDownloadScreen() {
       // person made here travels along (the account pick either way, Try again as a fresh read), as the photo hand-off
       // does. `allowLan` is left out: a music host is a known public site, so no private-address check applies.
       if (!cloudShare && isMusicLink(input) && isVideoLink(input)) {
+        setPhase('input');
         router.push({
           pathname: '/download-options',
           params: {
             url: input,
             from: 'add-link',
-            ...(signIn === 'on' || signIn === 'off' ? { account: signIn } : {}),
+            ...(privateLink ? { account: 'off' } : signIn === 'on' || signIn === 'off' ? { account: signIn } : {}),
             ...(fresh ? { fresh: '1' } : {}),
-            ...(privateOpen ? { private: '1' } : {}),
+            ...(privateLink ? { private: '1' } : {}),
             ...foundOnParam(handed.current, input),
           },
         });
         return;
       }
-      resetState();
-      let mine = ++token.current;
-      urlRef.current = input;
-      linkHeadersRef.current = {};
-      allowLanRef.current = allowLan;
-      setStreamAllowLan(allowLan);
       // A video page (YouTube, X, Instagram...) or an account retry has no file to probe: read the page for its videos.
       if (!cloudShare && (isVideoLink(input) || signIn === 'on')) {
-        await readSite(input, mine, false, fresh, signIn);
+        await readSite(input, mine, false, fresh, signIn, privateLink);
         return;
       }
-      setPhase('probing');
       // An .m3u8 or .mpd link is a stream: offer the same quality sheet the browser uses.
       // When the probe says it is not a stream, carry on as a plain file.
-      // The browser's sign-in for this link (cookies for its exact address), so a file behind a login is not "Forbidden".
-      // None for a link from a private tab: the jar is the normal session's.
-      const { private: held, ...linkHeaders } = privateOpen ? { private: true } : await getLinkHeaders(input);
-      const privateLink = held === true;
-      if (mine !== token.current) return;
-      // Marked, so a download the site stops later is never asked with the normal session.
-      linkHeadersRef.current = { ...(privateLink ? { privateTab: true } : {}), ...(Object.keys(linkHeaders).length ? { headers: linkHeaders } : {}) };
       const streamKind = streamKindOfLink(input);
       if (streamKind) {
         const sp = await probeStream(input, { listStreamQualities: true, passiveProbe: true, ...(allowLan ? { allowLan: true } : {}), ...linkHeadersRef.current });
@@ -486,7 +495,7 @@ export default function AddDownloadScreen() {
       if (early) {
         res = early;
       } else {
-        const reading = readSite(input, mine, true, fresh, signIn);
+        const reading = readSite(input, mine, true, fresh, signIn, privateLink);
         const answer = await Promise.race([asking, reading.then(() => null)]);
         if (mine !== token.current) return;
         if (answer && ((!answer.ok && isEngineStopped(answer)) || afterCheck(answer, mayBePage) !== 'page')) {
@@ -506,7 +515,7 @@ export default function AddDownloadScreen() {
       if (!res.ok && isEngineStopped(res)) { setStoppedProbe(res); setPhase('error'); return; }
       const then = afterCheck(res, mayBePage);
       if (res.ok) {
-        if (then === 'page') read ??= await readSite(input, mine, true, fresh, signIn);
+        if (!readBefore && then === 'page') read ??= await readSite(input, mine, true, fresh, signIn, privateLink);
         if (read === true || mine !== token.current) return;
         setPageRead(false);
         setPeek(null);
@@ -533,9 +542,9 @@ export default function AddDownloadScreen() {
       // A link that has expired is no page either, so nothing is looked for behind it. `afterCheck` holds these rules.
       const code = (res.code ?? '').toUpperCase();
       const view = probeErrorView(res.code, res.debugMessage, res.httpStatus, 'add', input);
-      const pageGuess = !cloudShare && !view.expired && then === 'page';
+      const pageGuess = !readBefore && !cloudShare && !view.expired && then === 'page';
       if (pageGuess) {
-        read ??= await readSite(input, mine, true, fresh, signIn);
+        read ??= await readSite(input, mine, true, fresh, signIn, privateLink);
         if (read === true || mine !== token.current) return;
         if (read) {
           read();
@@ -715,11 +724,11 @@ export default function AddDownloadScreen() {
         const copy = !site
           ? null
           : spotlight
-            ? (privateOpen ? null : findFinishedSpotlight(askedUrl, spotlight, downloads, soundOnly))
+            ? (privatePage ? null : findFinishedSpotlight(askedUrl, spotlight, downloads, soundOnly))
             : findFinishedDownload(askedUrl, downloads);
         return copy ? JSON.stringify(copy.name) : '';
       },
-      [askedUrl, site, spotlight, privateOpen, soundOnly],
+      [askedUrl, site, spotlight, privatePage, soundOnly],
     ),
   );
 
@@ -819,7 +828,7 @@ export default function AddDownloadScreen() {
       // artist, album and thumbnail as tags. The thumbnail is fetched to a cache file the engine copies when the
       // download is added, so the file goes again right after.
       const tagM4a = picked.audioOnly && !joined && !!(picked.extractAudio || picked.stream || picked.ext.toLowerCase() === 'm4a');
-      const cover = tagM4a ? await fetchCover(site.thumbnail, site.id || String(Date.now())) : null;
+      const cover = tagM4a && !privatePage ? await fetchCover(site.thumbnail, site.id || String(Date.now())) : null;
       const coverFile = coverPath(cover);
       const artist = site.artist ?? site.uploader;
       const tags: DownloadOptions = tagM4a
@@ -837,11 +846,12 @@ export default function AddDownloadScreen() {
         pageUrl: spotlight ?? urlRef.current,
         ...(spotlight && picked.audioOnly ? { sound: true } : {}),
         fromRead: true,
+        ...(privatePage ? { privateTab: true } : {}),
         ...statsOption({
           via: 'video',
           format: picked.audioOnly ? audioFormatOf(null, !picked.extractAudio, picked.ext) : videoFormat(picked.height),
           durationSec: site.durationSec ?? undefined,
-          ...(privateOpen ? { noSite: true, ...(signInUse?.used ? { account: true } : {}) } : {}),
+          ...(privatePage ? { noSite: true } : {}),
         }),
         name: `${sanitizeFileName(baseName.trim()) || 'Video'}.${picked.ext}`,
         ...saveOptions(save.target),
@@ -851,7 +861,7 @@ export default function AddDownloadScreen() {
       let res;
       try {
         res = picked.stream
-          ? await startVideoSiteStream({ probeStream, startDownload }, picked, { ...base, ...tags })
+          ? await startVideoSiteStream({ probeStream: (url, options) => probeStream(url, { ...options, ...(privatePage ? { privateTab: true } : {}) }), startDownload }, picked, { ...base, ...tags })
           : await startDownload(picked.video.url, {
               ...base,
               ...(joined ? { parts: joined } : picked.extractAudio ? { extractAudio: true, segments: parts } : { segments: parts }),
@@ -923,7 +933,7 @@ export default function AddDownloadScreen() {
         <View style={styles.centered}>
           {peek ? (
             <View style={styles.peek}>
-              {peek.thumbnail && !privateOpen && failedThumb !== peek.thumbnail ? (
+              {peek.thumbnail && !privatePage && failedThumb !== peek.thumbnail ? (
                 <Image source={{ uri: peek.thumbnail }} style={styles.peekThumb} resizeMode="cover" onError={() => setFailedThumb(peek.thumbnail)} accessibilityIgnoresInvertColors />
               ) : null}
               <Text style={styles.peekTitle} numberOfLines={2}>{peek.title}</Text>
@@ -1007,7 +1017,7 @@ export default function AddDownloadScreen() {
       </Screen>
     );
   }
-  if (phase === 'error' && siteCode && isSignInCode(siteCode)) {
+  if (phase === 'error' && siteCode && isSignInCode(siteCode) && !privatePage) {
     return (
       <Screen title="Add a link" onBack={close} scroll>
         <SignInErrorBlock
@@ -1046,7 +1056,7 @@ export default function AddDownloadScreen() {
           body={errorView?.body}
           primary={{ label: 'Back', onPress: backToInput }}
           secondary={
-            videoSiteErrorAction(siteCode ?? undefined).secondary === 'browser'
+            !privatePage && videoSiteErrorAction(siteCode ?? undefined).secondary === 'browser'
               ? { label: "Open in Maglev's browser", onPress: () => openBrowser(router, { url: urlRef.current }, 'replace') }
               : undefined
           }
@@ -1054,7 +1064,7 @@ export default function AddDownloadScreen() {
       </Screen>
     );
   }
-  if (phase === 'error' && siteCode && offersOtherApps(siteCode)) {
+  if (phase === 'error' && siteCode && offersOtherApps(siteCode) && !privatePage) {
     return (
       <Screen title="Add a link" onBack={close}>
         <VideoReadFailed
@@ -1080,12 +1090,12 @@ export default function AddDownloadScreen() {
           title={errorView?.title ?? empty.addDownload.badLink.title}
           body={signsInHere ? undefined : errorView?.body}
           primary={
-            notAFile
+            notAFile && !privatePage
               ? { label: 'Open in browser', onPress: () => openBrowser(router, { url: urlRef.current }, 'replace') }
               : errorView?.primary === 'pasteAnother'
                 ? { label: 'Paste another link', onPress: () => { setText(''); void handlePaste(); } }
                 // Only you can do the site's check, on its page; the file is then tapped there.
-                : errorView?.primary === 'openPage'
+                : errorView?.primary === 'openPage' && !privatePage
                   ? { label: sessionCopy.openPage, onPress: () => openBrowser(router, { url: urlRef.current }, 'replace') }
                 : { label: 'Try again', onPress: () => void submit(urlRef.current, false, true) }
           }
@@ -1146,7 +1156,7 @@ export default function AddDownloadScreen() {
               label="Open full playlist"
               variant="secondary"
               disabled={adding}
-              onPress={() => router.replace({ pathname: '/choose-videos', params: { url: fullPlaylistUrl, ...(privateOpen ? { private: '1' } : {}) } })}
+              onPress={() => router.replace({ pathname: '/choose-videos', params: { url: fullPlaylistUrl, ...(privatePage ? { private: '1' } : {}) } })}
             />
           </View>
         ) : null}

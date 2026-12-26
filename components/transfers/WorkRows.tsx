@@ -153,8 +153,10 @@ export function filterRows(rows: readonly WorkRow[], filter: TransferFilter, que
 
 function jobFix(j: VideoJob, router: ReturnType<typeof useRouter>): RowButton | null {
   const b = (label: string, onPress: () => void): RowButton => ({ label, onPress, variant: 'secondary' });
+  // Old jobs can still carry a browser action. A private link stays private even after its tab closes.
+  const action = j.private && j.action === 'open_browser' ? 'open' : j.action;
   // Jobs saved before the file limit had its own action can still say Try again.
-  switch (j.code === 'FILE_TOO_LARGE' ? 'storage' : j.action) {
+  switch (j.code === 'FILE_TOO_LARGE' ? 'storage' : action) {
     case 'open_browser':
       return b(quickShareCopy.video.openInBrowser, () => openBrowser(router, { url: j.url }));
     case 'open':

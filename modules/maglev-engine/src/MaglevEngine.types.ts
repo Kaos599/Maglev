@@ -2333,6 +2333,8 @@ export interface VideoSitePeek {
 export interface SignInUse {
   /** The answer came from a read with your account. */
   used: boolean;
+  /** True only on a private handoff from the same video's explicit card retry. Automatic retries omit it. */
+  explicit?: boolean;
   /** `youtube.com`. */
   site: string;
   /** Null when not used. */
