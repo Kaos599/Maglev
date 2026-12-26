@@ -247,3 +247,16 @@ native admission. A direct download writes to its selected filesystem path.
 The interactive-only variant skips binding a noninteractive add. The unpin
 variant clears an existing binding on a Settings change. Both can publish
 to the wrong destination or lose the destination.
+
+### Removing several transfers in one folder
+
+The UI can submit many removals together. `BulkRemoval` models a waiting request and one
+overlapping owner. `CopyOwners` grants the reservation only after cleanup and any old copy
+worker finish. Cancelling cleanup does not cancel the worker. A timed-out waiter cannot
+unlock a folder. A different folder can make progress while a provider is slow.
+
+`RemovalIdentity` covers another removal retiring the selected row while a request waits.
+`retire` invalidates pending requests for that key under the same lock as admission.
+Only a conflict before the native delete can arm a wait. After a release the host checks
+the current paths and row again. A native failure never arms a wait. See
+`CopyOwnersTest` and `RemovalQueueTest` for both completion orders, replacement and timeout.

@@ -545,10 +545,10 @@ class NewsCompletionsTest {
         val host = generateSequence(File(System.getProperty("user.dir")).absoluteFile) { it.parentFile }
             .map { File(it, "modules/maglev-engine/android/src/main/java/com/maglev/engine/EngineHost.kt") }
             .first { it.isFile }.readText()
-        val signature = if (method == "removeDownload") {
+        if (method == "removeDownload") {
             assertTrue(host.contains("= removeDownload(id, deleteFiles, onlyUnfinished = false)"))
-            "private fun removeDownload(id: String, deleteFiles: Boolean, onlyUnfinished: Boolean)"
-        } else "fun $method("
+        }
+        val signature = if (method in setOf("deleteTorrent", "removeDownload")) "private fun $method(" else "fun $method("
         return host.substringAfter(signature, "").substringBefore("\n    }")
     }
 
