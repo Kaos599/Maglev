@@ -68,10 +68,25 @@ class PasswordVaultTest {
 
     // ClearedStays
 
+    @Test fun clearWithStaleOrUnreadableRevisionLeavesTheFileAndMarkerAlone() {
+        save("one")
+        val expected = vault.summary().rev
+        save("two", Account(shop, null, "ben"))
+        val before = file.bytes!!.clone()
+        assertEquals(PwCode.CLEAR_CHANGED, codeOf { vault.clear(expected) })
+        assertArrayEquals(before, file.bytes)
+        assertFalse(file.oldClearing)
+        restart()
+        file.bytes = byteArrayOf(9, 9, 9)
+        assertEquals(PwCode.STORE_UNREADABLE, codeOf { vault.clear(expected) })
+        assertArrayEquals(byteArrayOf(9, 9, 9), file.bytes)
+        assertFalse(file.oldClearing)
+    }
+
     @Test fun aLateSaveNeverBringsBackWhatWasCleared() {
         save("one")
         val late = vault.expect(anna(), Secret("two"), PasswordVault.BY_BOX)
-        assertEquals(1, vault.clear())
+        assertEquals(1, vault.clear(vault.summary().rev))
         assertEquals(PwCode.OFFER_GONE, codeOf { vault.put(late) })
         assertTrue(vault.list().isEmpty())
         save("three")
@@ -93,24 +108,214 @@ class PasswordVaultTest {
     @Test fun clearingLeavesNoFileNoKeyAndNoNeverList() {
         save("one")
         vault.neverAdd("https://bank.example")
-        vault.clear()
+        vault.clear(vault.summary().rev)
         assertNull(file.bytes)
         assertTrue(crypto.states.isEmpty())
         restart()
         assertTrue(vault.list().isEmpty() && vault.never().isEmpty())
     }
 
-    @Test fun clearingWorksOnAFileThatCannotBeRead() {
+    @Test fun failedClearFinalizationCannotRestoreTheCachedPasswords() {
+        save("old")
+        val late = vault.expect(anna(), Secret("late"), PasswordVault.BY_PAGE)
+        file.finishFails = true
+        assertEquals(PwCode.WRITE_FAILED, codeOf { vault.clear(vault.summary().rev) })
+        assertNull(file.bytes)
+        assertEquals(PwCode.OFFER_GONE, codeOf { vault.put(late) })
+        file.finishFails = false
+        save("new", Account(shop, null, "ben"))
+        assertTrue("finishing the marker must not clear the newly saved row", vault.oldClearPending())
+        restart()
+        assertEquals(listOf("ben"), vault.list().map { it.username })
+    }
+
+    @Test fun recoveredClearRetiresKeysOnlyWhenNoNewDocumentUsesThem() {
+        save("old")
+        file.finishFails = true
+        assertEquals(PwCode.WRITE_FAILED, codeOf { vault.clear(vault.summary().rev) })
+        assertTrue(crypto.states.isNotEmpty())
+        file.finishFails = false
+        assertTrue(vault.oldClearPending())
+        assertTrue("retired keys must not survive finalized empty clear", crypto.states.isEmpty())
+        assertFalse("the old list key must also be retired", crypto.hasListKey)
+    }
+
+    @Test fun recoveredClearKeepsNewPasswordsAndExceptions() {
+        save("old")
+        file.finishFails = true
+        assertEquals(PwCode.WRITE_FAILED, codeOf { vault.clear(vault.summary().rev) })
+        file.finishFails = false
+        save("new", Account(shop, null, "ben"))
+        vault.neverAdd("https://bank.example")
+        assertTrue(vault.oldClearPending())
+        restart()
+        assertEquals(listOf("ben"), vault.list().map { it.username })
+        assertEquals("new", word(vault.list().single().id))
+        assertEquals(listOf("https://bank.example"), vault.never())
+    }
+
+    @Test fun deletingAFreshAccountDoesNotRecordNewLegacyFingerprints() {
+        val id = save("synthetic").id
+        vault.delete(id)
+        val doc = Envelope.open(crypto, file.bytes!!)
+        assertTrue(doc.oldSignInsRemoved.isEmpty())
+    }
+
+    @Test fun deletionPreservesExistingLegacyFingerprintFields() {
+        val id = save("synthetic").id
+        val doc = Envelope.open(crypto, file.bytes!!)
+        file.bytes = Envelope.seal(crypto, doc.with(oldSignInsRemoved = setOf("existing")), true)
+        restart()
+        vault.delete(id)
+        assertEquals(setOf("existing"), Envelope.open(crypto, file.bytes!!).oldSignInsRemoved)
+    }
+
+    @Test fun deleteDoesNotRecreateAMissingStoreFromCache() {
+        val id = save("old").id
+        val writes = file.writes
+        file.bytes = null
+        assertEquals(PwCode.BUSY, codeOf { vault.delete(id) })
+        assertEquals(writes, file.writes)
+        assertNull(file.bytes)
+        assertEquals(PwCode.BUSY, codeOf { vault.list() })
+    }
+
+    @Test fun retryCannotConfirmARestoredPasswordOrOverwriteIt() {
+        val id = save("old").id
+        val original = file.bytes!!.clone()
+        file.lasts = false
+        assertEquals(PwCode.WRITE_FAILED, codeOf { vault.delete(id) })
+        val writes = file.writes
+        file.bytes = original.clone()
+        file.lasts = true
+        assertEquals(PwCode.WRITE_FAILED, codeOf { vault.delete(id) })
+        assertEquals(writes, file.writes)
+        assertArrayEquals(original, file.bytes)
+        assertEquals(id, vault.list().single().id)
+        restart()
+        assertEquals("old", word(id))
+    }
+
+    @Test fun retryRefusesAnotherSnapshotEvenAtTheExpectedRevisionWithTheRowGone() {
+        var syncs = 0
+        vault = PasswordVault(object : StoreFile by file {
+            override fun confirmWrite() { syncs++; file.confirmWrite() }
+        }, crypto)
+        val id = save("old").id
+        file.lasts = false
+        assertEquals(PwCode.WRITE_FAILED, codeOf { vault.delete(id) })
+        val current = Envelope.open(crypto, file.bytes!!)
+        val replacement = Envelope.seal(crypto, current.with(never = listOf(shop)), true)
+        file.bytes = replacement.clone()
+        file.lasts = true
+        assertEquals(PwCode.WRITE_FAILED, codeOf { vault.delete(id) })
+        assertEquals(0, syncs)
+        assertArrayEquals(replacement, file.bytes)
+        assertEquals(listOf(shop), vault.never())
+    }
+
+    @Test fun aFailedInspectionKeepsThePendingDeleteForTheActualFile() {
+        val id = save("old").id
+        file.lasts = false
+        assertEquals(PwCode.WRITE_FAILED, codeOf { vault.delete(id) })
+        val removed = file.bytes!!.clone()
+        val writes = file.writes
+        file.lasts = true
+        file.bytes = null
+        assertEquals(PwCode.BUSY, codeOf { vault.delete(id) })
+        file.bytes = byteArrayOf(9)
+        assertEquals(PwCode.STORE_UNREADABLE, codeOf { vault.delete(id) })
+        file.bytes = removed.clone()
+        file.lasts = false
+        assertEquals(PwCode.WRITE_FAILED, codeOf { vault.delete(id) })
+        file.lasts = true
+        vault.delete(id)
+        assertEquals(writes, file.writes)
+        assertArrayEquals(removed, file.bytes)
+        restart()
+        assertTrue(vault.list().isEmpty())
+    }
+
+    @Test fun aLaterDurableSaveStillNeedsAMatchingDiskBeforeDeleteSuccess() {
+        val id = save("old").id
+        val original = file.bytes!!.clone()
+        file.lasts = false
+        assertEquals(PwCode.WRITE_FAILED, codeOf { vault.delete(id) })
+        file.lasts = true
+        save("new", Account(shop, null, "ben"))
+        file.bytes = original.clone()
+        assertEquals(PwCode.WRITE_FAILED, codeOf { vault.delete(id) })
+        assertArrayEquals(original, file.bytes)
+        assertEquals(id, open().list().single().id)
+    }
+
+    @Test fun aLaterSaveCanCarryTheDeleteForwardButAnUnsyncedSaveStillNeedsSync() {
+        val id = save("old").id
+        file.lasts = false
+        assertEquals(PwCode.WRITE_FAILED, codeOf { vault.delete(id) })
+        val other = save("new", Account(shop, null, "ben")).id
+        assertEquals(PwCode.WRITE_FAILED, codeOf { vault.delete(id) })
+        file.lasts = true
+        vault.used(other)
+        val writes = file.writes
+        file.lasts = false
+        vault.delete(id)
+        assertEquals(writes, file.writes)
+        restart()
+        assertEquals(other, vault.list().single().id)
+        assertEquals("new", word(other))
+    }
+
+    @Test fun retryRechecksTheRealFileAfterSync() {
+        val folder = org.junit.rules.TemporaryFolder()
+        folder.create()
+        try {
+            val dir = folder.newFolder("vault")
+            var onSync: () -> Unit = {}
+            val store = DiskStoreFile(dir, JvmStorePaths) { if (it == dir) onSync() }
+            vault = PasswordVault(store, crypto)
+            val id = save("old").id
+            val original = store.read()!!
+            onSync = { throw java.io.IOException("sync") }
+            assertEquals(PwCode.WRITE_FAILED, codeOf { vault.delete(id) })
+            assertTrue(PasswordVault(store, crypto).list().isEmpty())
+            onSync = { java.io.File(dir, "store").writeBytes(original) }
+            assertEquals(PwCode.WRITE_FAILED, codeOf { vault.delete(id) })
+            assertArrayEquals(original, store.read())
+            assertEquals(id, PasswordVault(store, crypto).list().single().id)
+        } finally {
+            folder.delete()
+        }
+    }
+
+    @Test fun aRenamedDeleteCanBeConfirmedOnRetry() {
+        val changes = mutableListOf<Long>()
+        vault = PasswordVault(file, crypto, { clock }) { changes += it }
+        val id = save("old").id
+        file.lasts = false
+        assertEquals(PwCode.WRITE_FAILED, codeOf { vault.delete(id) })
+        assertTrue(vault.list().isEmpty())
+        val afterDelete = changes.size
+        assertEquals(PwCode.WRITE_FAILED, codeOf { vault.delete(id) })
+        file.lasts = true
+        assertNull(codeOf { vault.delete(id) })
+        assertEquals(afterDelete, changes.size)
+        restart()
+        assertTrue(vault.list().isEmpty())
+    }
+
+    @Test fun clearingRefusesAFileThatCannotBeRead() {
         file.bytes = byteArrayOf(9, 9, 9)
         assertEquals(PwCode.STORE_UNREADABLE, codeOf { vault.list() })
-        assertEquals(0, vault.clear())
-        assertTrue(vault.list().isEmpty())
+        assertEquals(PwCode.STORE_UNREADABLE, codeOf { vault.clear(0) })
+        assertArrayEquals(byteArrayOf(9, 9, 9), file.bytes)
+        assertFalse(file.oldClearing)
     }
 
     @Test fun theRevisionGoesOnAfterAClear() {
         save("one")
         val before = vault.summary().rev
-        vault.clear()
+        vault.clear(vault.summary().rev)
         assertTrue(vault.summary().rev > before)
     }
 
@@ -216,7 +421,7 @@ class PasswordVaultTest {
         file.full = true
         assertEquals(PwCode.WRITE_FAILED, codeOf { save("two") })
         assertEquals(PwCode.WRITE_FAILED, codeOf { vault.delete(id) })
-        assertEquals(PwCode.WRITE_FAILED, codeOf { vault.clear() })
+        assertEquals(PwCode.WRITE_FAILED, codeOf { vault.clear(vault.summary().rev) })
         assertEquals("one", word(id))
         restart()
         assertEquals("one", word(id))

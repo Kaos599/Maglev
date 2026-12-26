@@ -177,7 +177,7 @@ Use the search box at the top of the **Settings** tab in Maglev to jump directly
 
 | Option | Section | Notes |
 |---|---|---|
-| Hide small files in Find videos | Found files | Hides video and audio under 1 MB and images under 50 KB in the list of found files. Default: On. |
+| Hide small files in Found | Found files | Hides video and audio under 1 MB and images under 50 KB in the list of found files. Default: On. |
 | Say when files are found | Found files | Says in a short note how many files a page has, once it has loaded. Only while the Found button is off, since the button already shows the count. Default: On. |
 | Name found files after the page | Found files | Names a found file after the page when the site gives it a meaningless name. Default: On. |
 | Show Found button | Found files | Shows a download button over web pages, with the number of files the page has. Its sign shows how the files and videos you started from the page are doing, not torrents. Hold and drag it to move it, or choose its place; Found is always in the page's ⋮ menu too. Default: On. |

@@ -32,7 +32,7 @@ import { audioFormatOf, statsOption, videoFormat } from '../utils/stats/tag';
 import { photoFormatOf } from '../utils/stats/media';
 import { NextTimeQuestion, SignInErrorBlock, useNextTimeQuestion } from '../components/videoSites/SignInBlock';
 import { VideoReadFailed } from '../components/videoSites/VideoReadFailed';
-import { isSignInCode, openSignInTab, privateReadMode, startFailureText, takeSignedInBack } from '../utils/signIn';
+import { BROWSER_ACTION_ACCESSIBILITY_LABEL, isSignInCode, openSignInTab, privateReadMode, startFailureText, takeSignedInBack } from '../utils/signIn';
 import { signInCopy } from '../constants/copy';
 import { readerStartHelp, videoSitesCopy } from '../constants/selfUpdateCopy';
 import { startFailedNotice } from '../utils/startFailedNotice';
@@ -49,7 +49,7 @@ import { coverPath, dropCover, fetchCover } from '../utils/audioCover';
 import {
   applySoundQuality, baseNameProblem, buildVideoSiteInfo, defaultSoundQuality, defaultVideoOption, defaultSubtitlePicks, engineHeaders, errorEndsHere,
   languageName, partsOption, phoneTrackKey, soundAfterLanguageChange, soundLanguageLabel, soundLanguageName, soundLanguageTag, suggestedBaseName,
-  offersOtherApps, videoSiteErrorAction, videoSiteErrorMessage, isMusicLink, isPostLink, siteDisplayName, photoBaseName, photoPage, postLink, videoTagsOf, type SoundQuality, type VideoSiteErrorDetails,
+  linkKind, offersOtherApps, videoSiteErrorAction, videoSiteErrorMessage, isMusicLink, isPostLink, siteDisplayName, photoBaseName, photoPage, postLink, videoTagsOf, type SoundQuality, type VideoSiteErrorDetails,
   type VideoSiteOption, type VideoSitePhoto,
 } from '../utils/videoSites';
 import { startVideoSiteStream } from '../utils/videoSiteStream';
@@ -350,7 +350,7 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fre
         }
         setRefresh(null);
         setErrorCode(code);
-        setErrorText(videoSiteErrorMessage(code, details, isPostLink(url), isMusicLink(url)));
+        setErrorText(videoSiteErrorMessage(code, details, isPostLink(url), isMusicLink(url), linkKind(url) === 'page'));
         setErrorDetails(details ?? null);
         setPhase('error');
       };
@@ -823,8 +823,8 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fre
       return (
         <Screen title={C.title} onBack={close}>
           <VideoReadFailed
-            title={videoReadErrorTitle(errorCode, isPostLink(url), isMusicLink(url))}
-            body={errorText ?? videoSiteErrorMessage(errorCode ?? undefined, null, isPostLink(url), isMusicLink(url))}
+            title={videoReadErrorTitle(errorCode, isPostLink(url), isMusicLink(url), linkKind(url) === 'page')}
+            body={errorText ?? videoSiteErrorMessage(errorCode ?? undefined, null, isPostLink(url), isMusicLink(url), linkKind(url) === 'page')}
             url={url}
             onTryAgain={() => void startRead(true, null)}
             onBrowser={() => openBrowser(router, { url }, 'replace')}
@@ -840,15 +840,15 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fre
         <EmptyBlock
           icon="warning"
           error
-          title={url ? videoReadErrorTitle(errorCode, isPostLink(url), isMusicLink(url)) : empty.addDownload.badLink.title}
-          body={errorText ?? videoSiteErrorMessage(errorCode ?? undefined, null, isPostLink(url), isMusicLink(url))}
+          title={url ? videoReadErrorTitle(errorCode, isPostLink(url), isMusicLink(url), linkKind(url) === 'page') : empty.addDownload.badLink.title}
+          body={errorText ?? videoSiteErrorMessage(errorCode ?? undefined, null, isPostLink(url), isMusicLink(url), linkKind(url) === 'page')}
           primary={
             action.primary === 'update'
               ? { label: videoSitesCopy.add.updateNow, onPress: () => void updateReader() }
               : canRetry
                 ? { label: C.tryAgain, onPress: () => void startRead(true, null) }
                 : toBrowser
-                  ? { label: "Open in Maglev's browser", onPress: () => openBrowser(router, { url }, 'replace') }
+                  ? { label: signInCopy.openInBrowser, accessibilityLabel: BROWSER_ACTION_ACCESSIBILITY_LABEL, onPress: () => openBrowser(router, { url }, 'replace') }
                   : { label: C.close, onPress: close }
           }
         />

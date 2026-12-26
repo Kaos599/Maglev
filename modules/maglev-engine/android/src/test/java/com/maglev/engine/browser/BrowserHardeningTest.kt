@@ -309,6 +309,15 @@ class BrowserHardeningTest {
         assertTrue(runCatching { B64Decoder(java.io.ByteArrayOutputStream()).also { it.feed("a"); it.finish() } }.isFailure)
     }
 
+    @Test fun aHeldPictureIsAWebImageOnly() {
+        fun hit(kind: String, src: String) = """{"type":"maglev-media-hit","kind":"$kind","src":"$src"}"""
+        assertEquals("https://i.pins.test/a.jpg", HeldPicture.address(hit("image", "https://i.pins.test/a.jpg")))
+        for (no in listOf(hit("video", "https://v.test/a.mp4"), hit("image", "data:image/png;base64,AAAA"), hit("image", "https://a.test/" + "a".repeat(4096)),
+            """{"type":"other","kind":"image","src":"https://a.test/a.jpg"}""", """{"type":"maglev-media-hit","kind":"image","src":5}""", "not json", "", null)) {
+            assertNull(HeldPicture.address(no))
+        }
+    }
+
     @Test fun pageFileNameFollowsTheLinkThenTheHeader() {
         assertEquals("report.csv", PageFileName.pick("report.csv", null, "text/csv"))
         assertEquals("report.csv", PageFileName.pick("report", null, "text/csv"))

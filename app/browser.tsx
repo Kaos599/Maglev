@@ -102,7 +102,7 @@ import { beforeSiteChoice, endPrivateSiteChoices, keepHosts, privateSession } fr
 import { clearNormalSite, clearPrivateSite } from '../utils/browser/privateHosts';
 import { buildMediaMenu, hasMenu, parseMediaHit, type MediaHit } from '../utils/browser/mediaHit';
 import { flushTabs, recordVisit } from '../utils/history';
-import { isEmbeddedVideoPage, isReadableSiteUrl, isVideoPageUrl, videoSiteName } from '../utils/videoSites';
+import { isEmbeddedVideoPage, isPostLink, isReadableSiteUrl, isVideoPageUrl, videoSiteName } from '../utils/videoSites';
 import { activeGroup, activeTab, backTarget, getGroup, getTab, groupTabs, isBlank, liveTabs, nextGroupColor, swipeStrip, switcherEntries, type GroupMeta } from '../utils/browser/tabs';
 import * as popupsApi from '../utils/browser/popups';
 import { cookieSiteCovers, redirectSiteKey, setRedirectBlock, siteBlocking } from '../utils/browser/siteRules';
@@ -452,7 +452,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
     if (!onVideoPage || list.some((f) => f.kind === 'video')) return list;
     const id = `page-video:${scanUrl}`;
     if (dismissed.has(id)) return list;
-    const own: FoundItem = { id, url: scanUrl, kind: 'video', mime: null, ext: null, name: scanTitle || 'Video on this page', size: null, width: null, height: null, source: 'page', stream: null, pageUrl: scanUrl, pageTitle: scanTitle };
+    const own: FoundItem = { id, url: scanUrl, kind: 'video', mime: null, ext: null, name: scanTitle || (isPostLink(scanUrl) ? 'Media in this post' : 'Video on this page'), size: null, width: null, height: null, source: 'page', stream: null, pageUrl: scanUrl, pageTitle: scanTitle };
     return [own, ...list];
   }, [foundAll, allImages, dismissed, scanUrl, scanTitle]);
   // The one count of found files: what the Found list shows by default (Hide small files applied with what the rows

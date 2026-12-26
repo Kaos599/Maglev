@@ -111,6 +111,7 @@ export const mockPasswords: PasswordsApi & { addListener<K extends keyof Passwor
     changed();
     return ok();
   },
+  passwordsFinishClearReview: async () => ok({}),
   passwordsClear: async () => {
     const removed = rows.length;
     rows = [];

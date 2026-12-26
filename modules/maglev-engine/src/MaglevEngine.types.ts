@@ -351,6 +351,10 @@ export type EngineErrorCode =
   | 'SITE_JS_ENGINE_FAILED'
   /** The site sent a check page that keeps programs out (yt-dlp would need to pose as a desktop browser). */
   | 'SITE_BLOCKS_READER'
+  /** A post site turned away a read without an account and didn't say why. */
+  | 'SITE_MAY_NEED_LOGIN'
+  /** X gives a post's video and refuses its photos to everyone. */
+  | 'SITE_PHOTOS_REFUSED'
   /** Video-site reads (1.3). Messages and actions: `utils/videoSites.ts` (`VIDEO_SITE_MESSAGES`, `videoSiteErrorAction`). */
   | 'SITE_STREAM_ONLY'
   | 'SITE_PROTECTED'
@@ -1887,12 +1891,12 @@ export interface MaglevEngineApi {
    */
   videoQueueRetryWithAccount(id: string): Promise<EngineResult<{}>>;
   /**
-   * Try again on a playlist queue that is done: the entries that failed or took too long (only `entryId` when given) run
-   * again in the same queue, and what was added stays. Without `entryId`, entries the list stopped itself before reaching
-   * run again too. `INVALID_STATE` for a batch, a queue that isn't done, or an entry that didn't fail.
+   * Try again in the same playlist queue: a done queue retries failed and timed-out entries (or only `entryId`), plus
+   * unreached entries when no id is given. A full queue retries its remaining eligible entries without an `entryId`.
+   * Only still-present one-time grants are resumed. `INVALID_STATE` for a batch or an ineligible queue or entry.
    */
   videoQueueRetryFailed(id: string, entryId?: string | null): Promise<EngineResult<{}>>;
-  /** "Stop using my account" on a running queue's card: its grant goes, the list is untouched. `INVALID_STATE` when it has none. */
+  /** "Stop using my account": removes a queue's active or parked grants, including if it ended just before the tap. */
   videoQueueStopAccount(id: string): Promise<EngineResult<{}>>;
   /** Stop adding: the entry being read is killed and every entry left ends as `stopped`. */
   videoQueueStop(id: string): Promise<EngineResult<{}>>;
@@ -1905,6 +1909,8 @@ export interface MaglevEngineApi {
   videoWorkList(): Promise<EngineResult<{ queues: VideoQueue[]; jobs: VideoJob[]; held?: boolean }>>;
   /** Forgets a finished queue or a failed job. A running queue or a waiting job answers `INVALID_STATE`. */
   videoWorkDismiss(id: string): Promise<EngineResult<{}>>;
+  /** Takes a finished queue's notification down and keeps the queue: Done on a list with entries that wait. */
+  videoWorkSeen(id: string): Promise<EngineResult<{}>>;
   /**
    * Resume on a queue or job Stop Maglev left `paused`: carries on that one only, and the others stay held. With no id,
    * every held item carries on, as Resume all does.

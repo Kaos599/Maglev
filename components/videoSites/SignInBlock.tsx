@@ -1,15 +1,18 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { StyleSheet, Text, View, type GestureResponderEvent, type StyleProp, type TextStyle } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { maglevEngine, type SignInStatus, type SignInUse } from 'maglev-engine';
 import { useTheme } from '../../context/ThemeContext';
-import { ThemeColors, radius, spacing, type } from '../../constants/theme';
+import { ThemeColors, radius, spacing, touch, type } from '../../constants/theme';
 import { haptic } from '../../constants/haptics';
 import { signInCopy } from '../../constants/copy';
-import { Button, ButtonPair, Dialog } from '../ui';
+import { Button, ButtonPair, Dialog, PressableScale } from '../ui';
+import { useScreenReader } from '../ui/useScreenReader';
+import { fromTouch, tooSoon } from '../ui/pressGuard';
 import { PixelIcon } from '../PixelIcon';
 import { useBrowserPrefs } from '../../utils/prefs/browser';
-import { openSignInTab, signInBlock, type SignInButtonId } from '../../utils/signIn';
+import { BROWSER_ACTION_ACCESSIBILITY_LABEL, openSignInTab, signInBlock, type SignInButton, type SignInButtonId } from '../../utils/signIn';
+import { openBrowser } from '../../utils/browser/openBrowser';
 import { isPostLink } from '../../utils/videoSites';
 import type { VideoSiteErrorDetails } from '../../utils/videoSites';
 
@@ -91,6 +94,11 @@ export function SignInErrorBlock({ code, details, pageUrl, onTryWithAccount, onR
   const [privateAsk, setPrivateAsk] = useState(false);
   const model = useMemo(() => signInBlock({ code, details, status, privateOnFallback, post: isPostLink(pageUrl ?? '') }), [code, details, status, privateOnFallback, pageUrl]);
   const site = details?.site?.trim() || '';
+  const buttons = visibleAccountButtons(code, site, model.buttons, pageUrl);
+  const compact = compactAccountButtons(code, pageUrl, site, buttons);
+  const missingSitePair = code === 'SITE_MAY_NEED_LOGIN' && !site && !!pageUrl && buttons.length === 2 && buttons[0].id === 'tryWithAccount' && buttons[1].id === 'openBrowser';
+  const displayBody = code === 'SITE_MAY_NEED_LOGIN' ? signInCopy.mayNeedAccountBody : model.body;
+  const displayA11y = [model.title, displayBody, model.signedInLine].filter(Boolean).join('. ').replace(/\.\./g, '.');
 
   const press = (id: SignInButtonId) => {
     haptic('tap');
@@ -114,6 +122,9 @@ export function SignInErrorBlock({ code, details, pageUrl, onTryWithAccount, onR
       case 'openSettings':
         router.push(PRIVACY_ROUTE as any);
         return;
+      case 'openBrowser':
+        if (pageUrl) openBrowser(router, { url: pageUrl });
+        return;
       case 'close':
         onClose();
         return;
@@ -127,9 +138,9 @@ export function SignInErrorBlock({ code, details, pageUrl, onTryWithAccount, onR
         <PixelIcon name={model.icon} size={24} color={tint} />
       </View>
       {/* One reading for the words: TalkBack says the same text the screen shows. */}
-      <View style={styles.copy} accessible accessibilityLabel={model.a11yLabel}>
+      <View style={styles.copy} accessible accessibilityLabel={displayA11y}>
         <Text style={styles.title} accessibilityRole="header">{model.title}</Text>
-        <Text style={styles.body}>{model.body}</Text>
+        <Text style={styles.body}>{displayBody}</Text>
         {model.signedInLine ? (
           <View style={styles.signedIn}>
             <PixelIcon name="check" size={16} color={colors.success} />
@@ -138,9 +149,14 @@ export function SignInErrorBlock({ code, details, pageUrl, onTryWithAccount, onR
         ) : null}
       </View>
       <View style={styles.buttons}>
-        {model.buttons.map((b) => (
+        {compact ? <CompactAccountActions buttons={compact} site={site} press={press} captionStyle={styles.caption} /> : missingSitePair ? (
+          <ButtonPair keepOrder>
+            <Button label={buttons[0].label} fullWidth guardKey={buttons[0].id} onPress={() => press(buttons[0].id)} />
+            <Button label={buttons[1].label} accessibilityLabel={BROWSER_ACTION_ACCESSIBILITY_LABEL} variant="secondary" fullWidth guardKey={buttons[1].id} onPress={() => press(buttons[1].id)} />
+          </ButtonPair>
+        ) : buttons.map((b) => (
           <View key={b.id} style={styles.buttonWrap}>
-            <Button label={b.label} variant={b.primary ? 'primary' : 'secondary'} fullWidth onPress={() => press(b.id)} />
+            <Button label={b.label} accessibilityLabel={b.id === 'openBrowser' ? BROWSER_ACTION_ACCESSIBILITY_LABEL : undefined} variant={b.primary ? 'primary' : 'secondary'} fullWidth onPress={() => press(b.id)} />
             {b.caption ? <Text style={styles.caption}>{b.caption}</Text> : null}
           </View>
         ))}
@@ -169,6 +185,68 @@ export function SignInErrorBlock({ code, details, pageUrl, onTryWithAccount, onR
         <Text style={styles.body}>{signInCopy.privateSignInBody}</Text>
       </Dialog>
     </View>
+  );
+}
+
+/** A sign-in page cannot be chosen without a site; keep the other existing recovery actions. */
+function visibleAccountButtons(_code: string, site: string, buttons: SignInButton[], pageUrl?: string | null) {
+  if (site) return buttons;
+  const hasBrowser = buttons.some((b) => b.id === 'openBrowser');
+  return buttons.flatMap((b) => {
+    if (b.id !== 'signIn' && b.id !== 'anotherAccount') return [b];
+    return !hasBrowser && pageUrl ? [{ id: 'openBrowser' as const, label: signInCopy.openInBrowser, primary: b.primary }] : [];
+  });
+}
+
+/** Keep all existing fallback actions unless this exact account block has both ways on and a retry. */
+function compactAccountButtons(code: string, pageUrl: string | null | undefined, site: string, buttons: SignInButton[]) {
+  if (code !== 'SITE_MAY_NEED_LOGIN' || !pageUrl) return null;
+  const browser = buttons.find((b) => b.id === 'openBrowser');
+  const signIn = buttons.find((b) => b.id === 'signIn' || b.id === 'anotherAccount' || b.id === 'otherWays');
+  const retry = buttons.find((b) => b.id === 'tryWithAccount');
+  if (!browser || !signIn || (signIn.id !== 'otherWays' && !site)) return null;
+  return buttons.length === (retry ? 3 : 2) ? { browser, signIn, retry } : null;
+}
+
+/** The pair uses the same actions as the full block; the text action keeps its own target below it. */
+function CompactAccountActions({ buttons, site, press, captionStyle }: {
+  buttons: { browser: SignInButton; signIn: SignInButton; retry?: SignInButton };
+  site: string;
+  press: (id: SignInButtonId) => void;
+  captionStyle?: StyleProp<TextStyle>;
+}) {
+  const retry = buttons.retry;
+  const otherWays = buttons.signIn.id === 'otherWays';
+  return (
+    <>
+      <ButtonPair>
+        <Button label={otherWays ? buttons.signIn.label : signInCopy.signIn} accessibilityLabel={otherWays ? buttons.signIn.label : buttons.signIn.id === 'anotherAccount' ? signInCopy.anotherAccount : signInCopy.signInTo(site)} fullWidth guardKey={buttons.signIn.id} onPress={() => press(buttons.signIn.id)} />
+        <Button label={signInCopy.openInBrowser} accessibilityLabel={BROWSER_ACTION_ACCESSIBILITY_LABEL} icon="browser" variant="secondary" fullWidth guardKey={buttons.browser.id} onPress={() => press(buttons.browser.id)} />
+      </ButtonPair>
+      {otherWays && buttons.signIn.caption ? <Text style={captionStyle}>{buttons.signIn.caption}</Text> : null}
+      {retry ? <RetryAccountAction onPress={() => press(retry.id)} /> : null}
+    </>
+  );
+}
+
+/** A 44 dp text action; a tap that began before it appeared cannot retry the post. */
+function RetryAccountAction({ onPress }: { onPress: () => void }) {
+  const { colors } = useTheme();
+  const styles = useMemo(() => makeStyles(colors), [colors]);
+  const reader = useScreenReader();
+  const shownAt = useRef(0);
+  const early = useRef(false);
+  useLayoutEffect(() => { shownAt.current = performance.now(); }, []);
+  return (
+    <PressableScale
+      style={styles.retryAction}
+      accessibilityRole="button"
+      accessibilityLabel={signInCopy.tryWithAccount}
+      onPressIn={reader ? undefined : () => { early.current = tooSoon(shownAt.current, performance.now()); }}
+      onPress={(event?: GestureResponderEvent) => { if (reader || !early.current || !fromTouch(event)) onPress(); }}
+    >
+      <Text style={styles.retryText}>{signInCopy.tryWithAccount}</Text>
+    </PressableScale>
   );
 }
 
@@ -245,6 +323,8 @@ const makeStyles = (c: ThemeColors) =>
     buttons: { alignSelf: 'stretch', marginTop: spacing.xl, gap: spacing.sm, maxWidth: 360, width: '100%' },
     buttonWrap: { gap: spacing.xs },
     caption: { ...type.body, fontSize: type.size.sm, color: c.textMuted, textAlign: 'center' },
+    retryAction: { minHeight: touch.min, alignItems: 'center', justifyContent: 'center', paddingVertical: spacing.xs },
+    retryText: { ...type.bodyStrong, fontSize: type.size.md, color: c.accentText, textAlign: 'center' },
     question: {
       gap: spacing.sm,
       padding: spacing.md,

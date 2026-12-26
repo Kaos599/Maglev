@@ -160,6 +160,8 @@ class QuickVideoFlow(
 
     /** A link to a post site: its errors say "post", not "video". */
     private val post get() = VideoHosts.isPostLink(url)
+    /** Nothing says yet what the link holds (a post or an unknown page), so the card says "media" and not "video". */
+    private val media get() = VideoHosts.kind(app, url).let { it == VideoHosts.Kind.POST || it == VideoHosts.Kind.PAGE }
     private val isPlaylistLink get() = VideoHosts.isPlaylist(app, url)
 
     // region the model's actions
@@ -309,7 +311,7 @@ class QuickVideoFlow(
     fun pickType(i: Int) {
         if (leaving || phase !in ACTION_PHASES) return
         val next = kinds().getOrNull(i) ?: return
-        pickedKind = next.takeIf { it == Kind.VIDEO || it == Kind.AUDIO }
+        pickedKind = pickedByTap(next, phase == Phase.VIDEO, media)
         if (next == kind()) return
         setKind(next)
         fetchCardPicture()
@@ -611,7 +613,7 @@ class QuickVideoFlow(
      */
     private fun failed(e: VideoSites.VideoSitesException): Result {
         val site = e.site
-        val askedFor = e.code == VideoSites.NEEDS_LOGIN || (e.code == SIGN_MISSING && e.source != "file")
+        val askedFor = e.code == VideoSites.NEEDS_LOGIN || e.code == VideoSites.MAY_NEED_LOGIN || (e.code == SIGN_MISSING && e.source != "file")
         val snap = if (site != null && askedFor) try { SignInSources.snapshot(app, site) } catch (t: Throwable) { null } else null
         val ok = try { SignInCookies.browserSupported() } catch (t: Throwable) { false }
         return Result.Failed(e.code, site, e.source, snap, ok)
@@ -829,10 +831,10 @@ class QuickVideoFlow(
                 )
             }
             Phase.PAGE_LINK -> VideoCardState(
-                site, Icon.VIDEO, null, sharedTitle ?: QuickShareText.PAGE_LINK_TITLE, null, false, null, null,
+                site, if (media) Icon.LINK else Icon.VIDEO, null, sharedTitle ?: if (media) QuickShareText.PAGE_MEDIA_TITLE else QuickShareText.PAGE_LINK_TITLE, null, false, null, null,
                 listOf(VideoHosts.hostOf(url) ?: url), emptyList(), null, folder,
                 (if (openInBrowserLine) listOf(VButton(CardAction.OPEN_BROWSER, QuickShareText.OPEN_IN_BROWSER)) else emptyList<VButton>()) +
-                    VButton(CardAction.READ_VIDEO, QuickShareText.READ_THIS_VIDEO),
+                    VButton(CardAction.READ_VIDEO, if (media) QuickShareText.LOOK_FOR_MEDIA else QuickShareText.READ_THIS_VIDEO),
                 downloadButton(), segment = segment(),
             )
             Phase.READING, Phase.SLOW -> {
@@ -840,7 +842,8 @@ class QuickVideoFlow(
                 val waiting = when {
                     list -> QuickShareText.READING_PLAYLIST
                     VideoHosts.isMusic(app, url) -> QuickShareText.READING_SONG
-                    via == "page" -> QuickShareText.LOOKING_FOR_VIDEO
+                    via == "page" -> if (media) QuickShareText.LOOKING_FOR_MEDIA else QuickShareText.LOOKING_FOR_VIDEO
+                    media -> QuickShareText.READING_MEDIA
                     else -> QuickShareText.READING_VIDEO
                 }
                 val known = if (list) sharedTitle else peeked?.title ?: sharedTitle
@@ -856,9 +859,9 @@ class QuickVideoFlow(
                 }
                 val slow = phase == Phase.SLOW
                 VideoCardState(
-                    site, if (list) Icon.QUEUE else if (audio && !photo && !all) Icon.AUDIO else Icon.VIDEO, null, title, if (slow) null else status, !slow,
+                    site, if (list) Icon.QUEUE else if (media) Icon.LINK else if (audio && !photo && !all) Icon.AUDIO else Icon.VIDEO, null, title, if (slow) null else status, !slow,
                     if (slow) Notice(Icon.CLOCK, QuickShareText.SLOW_TITLE, QuickShareText.SLOW_BODY, null, error = true) else null,
-                    if (list) null else if (audio) QuickShareText.audioBeforeRead(audioPrefs.format) else if (quality == "ask") null else QuickShareText.upTo(quality), if (list) emptyList() else shareLines(), emptyList(),
+                    if (list) null else if (audio) QuickShareText.audioBeforeRead(audioPrefs.format) else if (quality == "ask") null else if (media) QuickShareText.videosAndPhotos(quality) else QuickShareText.upTo(quality), if (list) emptyList() else shareLines(), emptyList(),
                     if (addFailed) QuickShareText.COULD_NOT_ADD else null, folder,
                     // Download and More options stay on, also after 60 s: the read keeps going. Close stops it with the card.
                     when {
@@ -907,6 +910,7 @@ class QuickVideoFlow(
                 }
                 val warning = when {
                     addFailed -> QuickShareText.COULD_NOT_ADD
+                    !available && hasPhoto() -> if (audio) QuickShareText.PHOTO_HAS_NO_SOUND else QuickShareText.ONLY_PHOTOS
                     !available -> if (audio) QuickShareText.NO_AUDIO else QuickShareText.NO_SAVEABLE_VIDEO
                     tooBig -> QuickShareText.TOO_BIG_FOR_CARD
                     low != null -> QuickShareText.notEnoughSpace(VideoSiteInfo.bytes(low.shortfallBytes), low.othersPending)
@@ -951,15 +955,25 @@ class QuickVideoFlow(
                 "SITE_PROTECTED", "SITE_UNAVAILABLE" -> Icon.LOCK
                 else -> Icon.WARNING
             }
-            val title = QuickShareText.errorTitle(code, errSource, post, song = !isPlaylistLink && VideoHosts.isMusic(app, url))
+            val title = QuickShareText.errorTitle(code, errSource, post, song = !isPlaylistLink && VideoHosts.isMusic(app, url), page = VideoHosts.kind(app, url) == VideoHosts.Kind.PAGE)
             notice = Notice(icon, title, QuickShareText.errorBody(code, errSite, errSource, post = post), shown, error = true)
             main = stepButton(first)
             // Close is on the card anyway.
             other = second?.takeIf { it != ErrorStep.CLOSE }?.let { stepButton(it) }
         }
+        // A post a site didn't show may simply be gone: Maglev's browser shows which.
+        val browser = if (code == VideoSites.MAY_NEED_LOGIN) stepButton(ErrorStep.BROWSER) else null
+        val compactSite = errSite?.takeIf { it.isNotBlank() }
+        val compact = compactSite != null && QuickShareText.compactAccountActions(code, main.action.name, other?.action?.name, browser != null)
+        val compactBody = QuickShareText.MAY_NEED_ACCOUNT_BODY +
+            (compactSite?.takeIf { compact && errSnap?.known == true }?.let { "\n" + QuickShareText.signedInTo(it) } ?: "")
+        val mayNeedBody = code == VideoSites.MAY_NEED_LOGIN && notice.title == QuickShareText.errorTitle(code)
+        val shownNotice = if (mayNeedBody) Notice(notice.icon, notice.title, compactBody, notice.meta, notice.error) else notice
         return VideoCardState(
-            siteName, Icon.VIDEO, null, null, null, false, notice,
-            null, emptyList(), emptyList(), null, null, listOfNotNull(other), main,
+            siteName, Icon.VIDEO, null, null, null, false, shownNotice,
+            null, emptyList(), emptyList(), null, null, listOfNotNull(browser, other), main,
+            showAccountClose = code == VideoSites.MAY_NEED_LOGIN,
+            compactAccountSite = if (compact) compactSite else null,
         )
     }
 
@@ -971,24 +985,26 @@ class QuickVideoFlow(
      * Same buttons and rules as the screens, with no switch. Without `GET_COOKIE_INFO` no Sign in button is shown anywhere.
      */
     private fun signInBlock(code: String?): SignInBlock? {
-        val site = errSite
+        val site = errSite?.trim()?.takeIf { it.isNotEmpty() }
         val close = VButton(CardAction.CLOSE, QuickShareText.CLOSE)
         val otherWays = VButton(CardAction.OTHER_WAYS, QuickShareText.OTHER_WAYS)
         return when (code) {
-            VideoSites.NEEDS_LOGIN, SIGN_MISSING -> {
+            VideoSites.NEEDS_LOGIN, SIGN_MISSING, VideoSites.MAY_NEED_LOGIN -> {
                 if (code == SIGN_MISSING && errSource == "file") {
                     return SignInBlock(
                         Icon.LOCK, QuickShareText.errorTitle(code, errSource, post), QuickShareText.errorBody(code, site, errSource, post = post),
                         VButton(CardAction.OTHER_WAYS, QuickShareText.OPEN_COOKIES_FILE),
                     )
                 }
-                val title = QuickShareText.NEEDS_TITLE_SHORT
+                // A site that didn't say why it turned the read away is not claimed to have asked for an account.
+                val asked = if (code == VideoSites.MAY_NEED_LOGIN) VideoSites.MAY_NEED_LOGIN else VideoSites.NEEDS_LOGIN
+                val title = if (code == VideoSites.MAY_NEED_LOGIN) QuickShareText.errorTitle(code) else QuickShareText.NEEDS_TITLE_SHORT
                 val snap = errSnap
                 if (site == null || snap == null) {
                     // Nothing known about the site: the way on is Download options, which reads again and shows the block.
-                    return SignInBlock(Icon.LOCK, title, QuickShareText.errorBody(VideoSites.NEEDS_LOGIN, site, null, post = post), stepButton(ErrorStep.OPEN))
+                    return SignInBlock(Icon.LOCK, title, QuickShareText.errorBody(asked, site, null, post = post), stepButton(ErrorStep.OPEN))
                 }
-                val body = QuickShareText.errorBody(VideoSites.NEEDS_LOGIN, site, null, post = post)
+                val body = QuickShareText.errorBody(asked, site, null, post = post)
                 when {
                     // A phone without profiles with private browsing in use: signing in only lasts until you leave the browser.
                     snap.privateActive && !snap.fileCovers && snap.browserAvailable ->
@@ -1042,7 +1058,8 @@ class QuickVideoFlow(
     }
 
     private fun segment(): List<VChip> = kinds().map { k ->
-        VChip(when (k) { Kind.ALL -> QuickShareText.ALL; Kind.VIDEO -> QuickShareText.VIDEO; Kind.AUDIO -> QuickShareText.AUDIO; Kind.PHOTO -> QuickShareText.PHOTO }, k == kind())
+        val beforeRead = media && phase != Phase.VIDEO
+        VChip(when (k) { Kind.ALL -> QuickShareText.ALL; Kind.VIDEO -> if (beforeRead) QuickShareText.MEDIA else QuickShareText.VIDEO; Kind.AUDIO -> QuickShareText.AUDIO; Kind.PHOTO -> QuickShareText.PHOTO }, k == kind())
     }
 
     /** A title for a read with none: the first row's file name, or the first photo's. */
@@ -1063,7 +1080,7 @@ class QuickVideoFlow(
             else -> emptyList()
         }
         return VideoCardState(
-            site, Icon.VIDEO, null, info.title.ifEmpty { null } ?: sharedTitle ?: titleFallback(info),
+            site, if (all) Icon.VIDEO else Icon.IMAGE, null, info.title.ifEmpty { null } ?: sharedTitle ?: titleFallback(info),
             null, false, null, line, lines, emptyList(),
             if (addFailed) QuickShareText.COULD_NOT_ADD else null, folder,
             listOf(VButton(CardAction.MORE_OPTIONS, QuickShareText.MORE_OPTIONS, enabled = !leaving)), downloadButton(), null,
@@ -1133,14 +1150,14 @@ class QuickVideoFlow(
         private const val SIGN_UNAVAILABLE = "SIGN_IN_UNAVAILABLE"
         /** Specific read and reader failures that keep their recovery guidance on a quiet page read. */
         private val PAGE_KEEPS = setOf(
-            "SITE_NEEDS_LOGIN", "SITE_PROTECTED", "VIDEO_SITES_OUTDATED", "SITE_STREAM_ONLY", "STREAM_LIVE", "SITE_UPCOMING",
+            "SITE_NEEDS_LOGIN", "SITE_MAY_NEED_LOGIN", "SITE_PHOTOS_REFUSED", "SITE_PROTECTED", "VIDEO_SITES_OUTDATED", "SITE_STREAM_ONLY", "STREAM_LIVE", "SITE_UPCOMING",
             "NETWORK", "LAN_ADDRESS", VideoSites.READ_TIMEOUT, VideoSites.CANCELLED, VideoSites.BLOCKS_READER,
             VideoSites.READER_FAILED, VideoSites.RESTORE_PENDING,
             VideoSites.SIGN_IN_REFUSED, VideoSites.BLOCKED_WITH_SIGN_IN, VideoSites.RATE_LIMITED, SIGN_MISSING, SIGN_PRIVATE,
             SIGN_BROWSER_UNSUPPORTED, SIGN_FILE_UNREADABLE, SIGN_UNAVAILABLE,
         )
 
-        /** Other quiet failures use the page card with Open in Maglev's browser. */
+        /** Other quiet failures use the page card with Browser. */
         internal fun codeShown(code: String, viaPage: Boolean): String =
             if (viaPage && code !in PAGE_KEEPS) VideoSites.NOT_SUPPORTED else code
 
@@ -1148,6 +1165,13 @@ class QuickVideoFlow(
 
         /** Lets a read handed to the add screen go after 3 minutes if the screen never joined it. Outlives the card. */
         private val OPTIONS_TIMER = Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "maglev-options-timer").apply { isDaemon = true } }
+
+        /**
+         * The format a tap on the switch asks for, kept over what the read finds. "Media", the left half before a post
+         * or unknown page is read, asks for none: nobody knows yet that there is a video, and "video" would block a photo.
+         */
+        internal fun pickedByTap(tapped: Kind, read: Boolean, media: Boolean): Kind? =
+            tapped.takeIf { it == Kind.AUDIO || (it == Kind.VIDEO && (read || !media)) }
 
         internal fun kindAfterRead(explicit: Kind?, current: Kind, available: List<Kind>): Kind = when {
             explicit != null -> explicit

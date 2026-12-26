@@ -18,6 +18,7 @@ object SignInSites {
         "redd.it" to "reddit.com",
         "b23.tv" to "bilibili.com",
         "nico.ms" to "nicovideo.jp",
+        "pin.it" to "pinterest.com",
     )
 
     /** Hosting suffixes a video link may use. An account on one would cover every user's site under it. */
@@ -26,24 +27,33 @@ object SignInSites {
         "firebaseapp.com", "appspot.com", "herokuapp.com", "neocities.org", "glitch.me",
     )
 
-    /** The extractor name before any `:` in yt-dlp's `ERROR: [name] …` tag, to the site that extractor belongs to. */
-    val EXTRACTORS: Map<String, String> = mapOf(
-        "youtube" to "youtube.com",
-        "instagram" to "instagram.com",
-        "twitter" to "x.com",
-        "facebook" to "facebook.com",
-        "reddit" to "reddit.com",
-        "tiktok" to "tiktok.com",
-        "vimeo" to "vimeo.com",
-        "twitch" to "twitch.tv",
-        "vk" to "vk.com",
-        "dailymotion" to "dailymotion.com",
-        "bilibili" to "bilibili.com",
-        "biliintl" to "bilibili.tv",
-        "niconico" to "nicovideo.jp",
-        "patreon" to "patreon.com",
-        "soundcloud" to "soundcloud.com",
-    )
+    /**
+     * The extractor name before any `:` in yt-dlp's `ERROR: [name] …` tag, lower case, to the site that extractor belongs
+     * to. A site has more than one: a Pinterest board is read by `PinterestCollection`, a pin by `Pinterest`. These are all
+     * the names in yt-dlp's own list for these sites (scripts/fixtures/video-sites/ytdlp-extractors.json); readers there
+     * for another site (`VKPlay`, `NiconicoChannelPlus`, `Douyin`) are left out.
+     */
+    val EXTRACTORS: Map<String, String> = listOf(
+        "youtube.com" to "youtube, youtubelivestreamembed, youtubeytbe",
+        "instagram.com" to "instagram, instagramios",
+        "x.com" to "twitter",
+        "facebook.com" to "facebook, facebookpluginsvideo, facebookredirecturl",
+        "reddit.com" to "reddit",
+        "tiktok.com" to "tiktok, vm.tiktok",
+        "vimeo.com" to "vimeo",
+        "twitch.tv" to "twitch",
+        "vk.com" to "vk",
+        "dailymotion.com" to "dailymotion",
+        "bilibili.com" to "bilibili, bilibili category extractor, bilibiliaudio, bilibiliaudioalbum, bilibilibangumi, bilibilibangumimedia, bilibilibangumiseason",
+        "bilibili.com" to "bilibilicheese, bilibilicheeseseason, bilibilicollectionlist, bilibilidynamic, bilibilifavoriteslist, bilibiliplayer",
+        "bilibili.com" to "bilibiliplaylist, bilibilisearch, bilibiliserieslist, bilibilispaceaudio, bilibilispacevideo, bilibiliwatchlater, bililive",
+        "bilibili.tv" to "biliintl",
+        "nicovideo.jp" to "niconico, niconicouser, nicovideo",
+        "patreon.com" to "patreon",
+        "soundcloud.com" to "soundcloud, soundcloudembed",
+        "pinterest.com" to "pinterest, pinterestcollection",
+        "tumblr.com" to "tumblr",
+    ).flatMap { (site, names) -> names.split(", ").map { it to site } }.toMap()
 
     const val YOUTUBE = "youtube.com"
     const val INSTAGRAM = "instagram.com"
@@ -118,6 +128,15 @@ object SignInSites {
     fun siteForExtractor(tag: String?): String? {
         val name = tag?.substringBefore(':')?.trim()?.lowercase() ?: return null
         return EXTRACTORS[name]
+    }
+
+    /**
+     * True when the extractor named in [tag] reads [site] itself, going by the start of its name: yt-dlp gives a site's newer
+     * readers longer names (`PinterestCollection`), so one this table doesn't hold yet is still told from another site's.
+     */
+    fun readsSite(tag: String, site: String): Boolean {
+        val name = tag.substringBefore(':').trim().lowercase()
+        return EXTRACTORS.any { (known, of) -> of == site && name.startsWith(known) }
     }
 
     /** True when [domain] (a cookie's, with or without a leading dot or `#HttpOnly_`) is [site] or one of its subdomains. */

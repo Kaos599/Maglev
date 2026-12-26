@@ -7,14 +7,19 @@ import com.maglev.engine.browser.passwords.file.FileLogin
 import com.maglev.engine.browser.passwords.file.FileProblem
 import com.maglev.engine.browser.passwords.file.PasswordFile
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.IOException
 
 /** What the unlock guards, what a page may cause, and that no reply carries a password that wasn't asked for. */
 class PasswordDeskTest {
@@ -40,7 +45,8 @@ class PasswordDeskTest {
     private val crypto = FakeCrypto()
     private var clock = 0L
     private var charge = InCharge.MAGLEV
-    private val vault = PasswordVault(FakeFile(), crypto, { clock })
+    private val store = FakeFile()
+    private val vault = PasswordVault(store, crypto, { clock })
     private val settings = Settings()
     private val files = Files()
     private var asks = 0
@@ -82,6 +88,141 @@ class PasswordDeskTest {
     private fun offerId() = desk.offer()!!["offerId"] as String
     private fun code(block: suspend () -> Unit): PwCode? = codeOf { runBlocking { block() } }
     private fun run(block: suspend () -> Unit): Unit = runBlocking { block() }
+    private fun receipt() {
+        val current = store.bytes?.let { Envelope.open(crypto, it) } ?: Doc.empty(0)
+        store.bytes = Envelope.seal(crypto, current.with(oldSignInsMoved = true), store.bytes != null)
+    }
+
+    @Test fun deleteRefusesAnotherBranchOfTheSameRevisionAfterUnlock() = run {
+        val id = saved()
+        val other = PasswordVault(store, crypto)
+        other.summary()
+        vault.neverAdd("https://first.example")
+        val reviewed = vault.summary().rev
+        during = { other.neverAdd("https://second.example") }
+        assertEquals(PwCode.WRITE_FAILED, code { desk.delete(id) })
+        assertEquals(listOf(UnlockFor.DELETE), whys)
+        assertEquals(reviewed, other.summary().rev)
+        val reopened = PasswordVault(store, crypto)
+        assertEquals(listOf(id), reopened.list().map { it.id })
+        assertEquals(listOf("https://second.example"), reopened.never())
+        assertEquals(reopened.never(), vault.never())
+    }
+
+    @Test fun deleteDoesNotRemoveAnEditMadeInTheSameVaultDuringUnlock() = run {
+        val id = saved()
+        during = { vault.edit(id, "changed", Secret("new")) }
+        assertEquals(PwCode.WRITE_FAILED, code { desk.delete(id) })
+        assertEquals("changed", PasswordVault(store, crypto).entry(id).username)
+        during = { crypto.fresh = true }
+        desk.delete(id)
+        assertTrue(PasswordVault(store, crypto).list().isEmpty())
+    }
+
+    @Test fun onlyAFreshConfirmationCanDeleteARowFoundRestoredOnRetry() = run {
+        val id = saved()
+        val original = store.bytes!!.clone()
+        store.lasts = false
+        assertEquals(PwCode.WRITE_FAILED, code { desk.delete(id) })
+        store.lasts = true
+        store.bytes = original.clone()
+        val waiting = vault.prepareDelete(id)
+        assertEquals(PwCode.WRITE_FAILED, code { desk.delete(id) })
+        assertEquals(PwCode.WRITE_FAILED, codeOf { waiting() })
+        assertArrayEquals(original, store.bytes)
+        assertEquals(id, vault.list().single().id)
+        assertNull(code { desk.delete(id) })
+        assertEquals(listOf(UnlockFor.DELETE, UnlockFor.DELETE, UnlockFor.DELETE), whys)
+        assertTrue(PasswordVault(store, crypto).list().isEmpty())
+    }
+
+    @Test fun deleteDoesNotReplaceAnUnreadableStoreAfterUnlock() = run {
+        val id = saved()
+        val writes = store.writes
+        val damaged = byteArrayOf(9, 8, 7)
+        during = { store.bytes = damaged.clone() }
+        assertEquals(PwCode.STORE_UNREADABLE, code { desk.delete(id) })
+        assertEquals(writes, store.writes)
+        assertArrayEquals(damaged, store.bytes)
+        assertEquals(false, desk.status(true)["oldClearSavedKnown"])
+    }
+
+    @Test fun clearReopensTheWarmStoreWhenTheListKeyIsLostDuringUnlock() = run {
+        saved()
+        val before = store.bytes!!.clone()
+        val rev = vault.summary().rev
+        during = { crypto.loseListKey() }
+        assertEquals(PwCode.STORE_UNREADABLE, code { desk.clear(rev) })
+        assertArrayEquals(before, store.bytes)
+        assertEquals(false, desk.status(true)["oldClearSavedKnown"])
+        assertFalse(store.oldClearing)
+        assertFalse(store.oldCleared)
+        assertEquals(PwCode.WRITE_FAILED, code { desk.moveOld("__maglev_clear_complete__") })
+    }
+
+    @Test fun clearCannotUseACachedRevisionIfTheDocumentWasReplacedDuringUnlock() = run {
+        saved()
+        val rev = vault.summary().rev
+        val other = FakeFile()
+        PasswordVault(other, crypto).add(Account(shop, null, "another"), Secret("synthetic"))
+        assertEquals(rev, PasswordVault(other, crypto).summary().rev)
+        during = { store.bytes = other.bytes!!.clone() }
+        assertEquals(PwCode.CLEAR_CHANGED, code { desk.clear(rev) })
+        assertArrayEquals(other.bytes, store.bytes)
+        assertFalse(store.oldClearing)
+        assertFalse(store.oldCleared)
+        assertEquals(listOf("another"), PasswordVault(store, crypto).list().map { it.username })
+    }
+
+    @Test fun aDifferentSnapshotOfTheSameVaultAndRevisionRequiresReview() = run {
+        saved()
+        val rev = vault.summary().rev
+        val alternate = PasswordVault(store, crypto)
+        // Two writers started from identical bytes, then each committed one different change.
+        alternate.summary()
+        vault.neverAdd("https://first.example")
+        during = { alternate.neverAdd("https://second.example") }
+        assertEquals(PwCode.CLEAR_CHANGED, code { desk.clear(rev + 1) })
+        assertFalse(store.oldClearing)
+        assertFalse(store.oldCleared)
+        assertEquals(listOf("https://second.example"), PasswordVault(store, crypto).never())
+        assertEquals(listOf("https://second.example"), vault.never())
+    }
+
+    @Test fun missingWarmStoreIsNotPermissionToRemoveTheOldCopy() = run {
+        saved()
+        val rev = vault.summary().rev
+        during = { store.bytes = null }
+        assertEquals(PwCode.CLEAR_CHANGED, code { desk.clear(rev) })
+        assertEquals(false, desk.status(true)["oldClearSavedKnown"])
+        assertEquals(PwCode.BUSY, code { desk.clear(rev) })
+        assertFalse(store.oldClearing)
+        assertFalse(store.oldCleared)
+    }
+
+    @Test fun clearRejectsANewPasswordSavedDuringUnlock() = run {
+        saved()
+        val expected = vault.summary().rev
+        during = { saved("new", name = "ben"); crypto.fresh = true }
+        assertEquals(PwCode.CLEAR_CHANGED, code { desk.clear(expected) })
+        assertEquals(listOf("anna", "ben"), vault.list().map { it.username })
+        assertFalse(store.oldClearing)
+    }
+
+    @Test fun clearRejectsANewNeverSaveExceptionDuringUnlock() = run {
+        saved()
+        val expected = vault.summary().rev
+        during = { vault.neverAdd("https://bank.example"); crypto.fresh = true }
+        assertEquals(PwCode.CLEAR_CHANGED, code { desk.clear(expected) })
+        assertEquals(listOf("https://bank.example"), vault.never())
+        assertEquals(1, vault.list().size)
+        assertFalse(store.oldClearing)
+    }
+    private fun reopenedDesk(reopened: PasswordVault, keys: FakeCrypto = crypto) = PasswordDesk(
+        vault = reopened, files = files, unlock = Unlock { keys.fresh = true }, settings = settings,
+        inCharge = { charge }, hasScreenLock = { keys.screenLock }, clock = { clock },
+        scope = CoroutineScope(Dispatchers.Unconfined), io = Dispatchers.Unconfined,
+    )
 
     // What asks
 
@@ -98,7 +239,7 @@ class PasswordDeskTest {
             { desk.restorePrevious(ben) },
             { desk.export("folder") },
             { desk.delete(ben) },
-            { desk.clear() },
+            { desk.clear(vault.summary().rev) },
         )
         for ((n, step) in steps.withIndex()) {
             step()
@@ -165,7 +306,7 @@ class PasswordDeskTest {
         assertEquals(PwCode.NO_SCREEN_LOCK, code { desk.add("a.example", "x", Secret("y")) })
         desk.delete(id)
         assertEquals("PW_NO_SCREEN_LOCK", desk.status(true)["whyNot"])
-        assertEquals(1, desk.clear()["removed"])
+        assertEquals(1, desk.clear(vault.summary().rev)["removed"])
         assertEquals(0, asks)
     }
 
@@ -297,7 +438,7 @@ class PasswordDeskTest {
         repeat(2) { assertEquals("typed", desk.offerShow(id)["password"]) }
         assertEquals("every time", 3, asks)
         assertEquals(setOf(UnlockFor.SHOW_TYPED), whys.toSet())
-        during = { vault.clear(); desk.setCharge { charge = InCharge.PHONE } }
+        during = { vault.clear(vault.summary().rev); desk.setCharge { charge = InCharge.PHONE } }
         assertEquals(PwCode.OFFER_GONE, code { desk.offerShow(id) })
     }
 
@@ -381,7 +522,7 @@ class PasswordDeskTest {
         saved()
         signedIn("two")
         val id = offerId()
-        during = { crypto.fresh = true; vault.clear() }
+        during = { crypto.fresh = true; vault.clear(vault.summary().rev) }
         assertEquals(PwCode.OFFER_GONE, code { desk.offerAnswer(id, "save", null, null) })
         assertTrue(vault.list().isEmpty())
     }
@@ -621,14 +762,18 @@ class PasswordDeskTest {
         assertEquals("the late one asks again", 3, asks)
     }
 
-    @Test fun theOldListMovesOnceAndNeverWinsOverTheStore() = run {
+    @Test fun anUnreceiptedOldListNeverChangesTheStore() = run {
         saved("mine", realm = "Media")
+        crypto.screenLock = false
+        val more = """[{"origin":"https://b.example","realm":"r","username":"u","password":"p"}]"""
+        assertEquals(PwCode.BUSY, code { desk.moveOld(more) })
+        crypto.screenLock = true
         val raw = """[{"origin":"$shop","realm":"Media","username":"anna","password":"old"},
             {"origin":"$shop","realm":"Admin","username":"anna","password":"two"},
             {"origin":"http://plain.example","realm":"","username":"x","password":"y"}]"""
-        assertEquals(mapOf("moved" to 1, "kept" to 1), desk.moveOld(raw))
-        assertEquals(mapOf("moved" to 0, "kept" to 2), desk.moveOld(raw))
-        assertEquals(mapOf("moved" to 0, "kept" to 0), desk.moveOld("[]"))
+        assertEquals(PwCode.BUSY, code { desk.moveOld(raw) })
+        assertEquals(PwCode.BUSY, code { desk.moveOld(raw) })
+        assertEquals(PwCode.BUSY, code { desk.moveOld("[]") })
         for (damaged in listOf("not json", raw.dropLast(9), "{}")) {
             assertEquals("the caller keeps the old list", PwCode.STORE_UNREADABLE, code { desk.moveOld(damaged) })
         }
@@ -638,9 +783,334 @@ class PasswordDeskTest {
             assertEquals(unread, PwCode.STORE_UNREADABLE, code { desk.moveOld("[$good, $unread]") })
         }
         assertEquals("nothing is taken from a list that stays, or a deleted entry would come back", before, vault.list().size)
+    }
+
+    @Test fun aFailedOldListMigrationDoesNotLeaveTheFirstEntryBehind() = run {
+        val tooLong = "x".repeat(com.maglev.engine.browser.passwords.file.PasswordFileReader.MAX_NAME + 1)
+        val raw = """[{"origin":"https://one.example","username":"first","password":"one"},
+            {"origin":"https://two.example","username":"$tooLong","password":"two"}]"""
+        assertEquals(PwCode.BUSY, code { desk.moveOld(raw) })
+        assertTrue("a later failure must not leave a partly migrated list", vault.list().isEmpty())
+    }
+
+    @Test fun aDeletedOldSignInDoesNotReturnIfOldListCleanupIsInterrupted() = run {
+        val raw = """[{"origin":"https://one.example","username":"first","password":"one"}]"""
+        saved("one", name = "first", origin = "https://one.example")
+        receipt()
+        val migrated = PasswordVault(store, crypto, { clock })
+        migrated.delete(migrated.list().single().id)
+        // The caller has not yet removed its old copy, as after interruption or a failed cleanup.
+        val reopened = PasswordVault(store, crypto, { clock })
+        val afterRestart = reopenedDesk(reopened)
+        afterRestart.moveOld(raw)
+        assertTrue("the old copy must not bring back a deleted sign-in", reopened.list().isEmpty())
+    }
+
+    @Test fun clearingAfterMigrationDoesNotBringTheOldListBack() = run {
+        val raw = """[{"origin":"https://one.example","username":"first","password":"one"}]"""
+        saved("one", name = "first", origin = "https://one.example")
+        desk.clear(vault.summary().rev)
+        val reopened = PasswordVault(store, crypto, { clock })
+        val afterRestart = PasswordDesk(
+            vault = reopened, files = files, unlock = Unlock { crypto.fresh = true }, settings = settings,
+            inCharge = { charge }, hasScreenLock = { crypto.screenLock }, clock = { clock },
+            scope = CoroutineScope(Dispatchers.Unconfined), io = Dispatchers.Unconfined,
+        )
+        afterRestart.moveOld(raw)
+        assertTrue("clearing must survive an old copy and a restart", reopened.list().isEmpty())
+    }
+
+    @Test fun oldListStaysWhenTheStoreWriteFailsOrIsNotDurable() = run {
+        val raw = """[{"origin":"https://one.example","username":"first","password":"one"}]"""
+        saved("one", name = "first", origin = "https://one.example")
+        receipt()
+        val afterRestart = reopenedDesk(PasswordVault(store, crypto, { clock }))
+        store.full = true
+        assertEquals(PwCode.WRITE_FAILED, code { afterRestart.moveOld(raw) })
+        store.full = false
+        store.lasts = false
+        assertEquals(PwCode.WRITE_FAILED, code { afterRestart.moveOld(raw) })
+        assertEquals("a retry must not report success until the receipt is durable", PwCode.WRITE_FAILED, code { afterRestart.moveOld(raw) })
+        store.lasts = true
+        assertEquals(mapOf("moved" to 0, "kept" to 1), afterRestart.moveOld(raw))
+    }
+
+    @Test fun duplicateOldEntriesRemainQuarantinedWithoutAWrite() = run {
+        val raw = """[{"origin":"https://one.example","username":"first","password":"one"},
+            {"origin":"https://one.example","username":"first","password":"two"},
+            {"origin":"https://two.example","username":"second","password":"three"}]"""
+        assertEquals(PwCode.BUSY, code { desk.moveOld(raw) })
+        assertEquals(0, store.writes)
+        assertTrue(vault.list().isEmpty())
+    }
+
+    @Test fun anAmbiguousListCannotBePartlyImported() = run {
+        val raw = """[{"origin":"https://one.example","username":"first","password":"one"},
+            {"origin":"https://two.example","username":"second","password":"two"}]"""
+        store.failOnWrite = 2
+        assertEquals(PwCode.BUSY, code { desk.moveOld(raw) })
+        assertEquals(0, store.writes)
+        assertTrue(vault.list().isEmpty())
+    }
+
+    @Test fun oldPasswordDocumentsHaveNoMigrationReceipt() {
+        val encoded = org.json.JSONObject(String(Doc.empty(0).encode(), Charsets.UTF_8))
+        encoded.remove("oldSignInsMoved")
+        assertFalse(Doc.decode(encoded.toString().toByteArray(Charsets.UTF_8)).oldSignInsMoved)
+    }
+
+    @Test fun aHistoricalDeletionWithoutAReceiptLeavesTheOldListAndCurrentVaultUntouched() = run {
+        saved("keep", name = "ben")
+        val removed = saved("removed", name = "anna")
+        vault.delete(removed)
+        val older = org.json.JSONObject(String(Envelope.open(crypto, store.bytes!!).encode(), Charsets.UTF_8))
+        older.remove("oldSignInsMoved")
+        older.remove("oldSignInsRemoved")
+        val key = Aead.newKey()
+        val head = crypto.sealList(key, true)
+        val body = Aead.seal(key, older.toString().toByteArray(Charsets.UTF_8), "maglev passwords 1")
+        store.bytes = java.nio.ByteBuffer.allocate(3 + head.size + body.size)
+            .put(1.toByte()).putShort(head.size.toShort()).put(head).put(body).array()
+        val before = store.bytes!!.copyOf()
+        val reopened = PasswordVault(store, crypto, { clock })
+        val old = listOf(Account(shop, null, "anna") to Secret("old"), Account(shop, null, "ben") to Secret("older"))
+        assertNotNull("the caller must retain the legacy list", codeOf { reopened.moveOld(old) })
+        assertTrue("no vault rewrite", before.contentEquals(store.bytes!!))
+        assertEquals(listOf("ben"), PasswordVault(store, crypto, { clock }).list().map { it.username })
+    }
+
+    @Test fun aMissingVaultDoesNotProveThatTheLegacyListWasNeverCleared() = run {
+        val raw = """[{"origin":"https://one.example","username":"first","password":"one"}]"""
+        assertNotNull("the caller must retain the legacy list", code { desk.moveOld(raw) })
+        assertNull("an ambiguous old list must not create a new vault", store.bytes)
+        val reopened = PasswordVault(store, crypto, { clock })
+        assertNotNull(codeOf { reopened.moveOld(listOf(Account("https://one.example", null, "first") to Secret("one"))) })
+        assertTrue(reopened.list().isEmpty())
+    }
+
+    @Test fun explicitClearBlocksAnAmbiguousOldListEvenWhenCleanupWaitsForRestart() = run {
+        val raw = """[{"origin":"https://one.example","username":"first","password":"one"}]"""
+        assertEquals(PwCode.BUSY, code { desk.moveOld(raw) })
+        desk.clear(vault.summary().rev)
+        val reopened = PasswordVault(store, crypto, { clock })
+        assertEquals(mapOf("moved" to 0, "kept" to 0), reopenedDesk(reopened).moveOld(raw))
+        assertTrue("the retained old value cannot recreate an entry", reopened.list().isEmpty())
+        val again = PasswordVault(store, crypto, { clock })
+        assertEquals(0 to 0, again.moveOld(listOf(Account("https://one.example", null, "first") to Secret("one"))))
+        assertTrue(again.list().isEmpty())
+    }
+
+    @Test fun acknowledgingCleanupAfterRestartNeverClearsANewPassword() = run {
+        saved("old", name = "first")
+        desk.clear(vault.summary().rev)
+        assertEquals(true, desk.status(true)["oldClearPending"])
+        saved("new", name = "second")
+        val reopened = PasswordVault(store, crypto, { clock })
+        val afterRestart = reopenedDesk(reopened)
+        assertEquals(true, afterRestart.status(true)["oldClearPending"])
+        afterRestart.moveOld("__maglev_clear_complete__")
+        assertEquals(false, afterRestart.status(true)["oldClearPending"])
+        assertEquals(listOf("second"), reopened.list().map { it.username })
+    }
+
+    @Test fun foregroundReviewSurvivesRestartAndNeedsAnAcknowledgedUnchangedEmptyVault() = run {
+        val folder = TemporaryFolder()
+        folder.create()
+        try {
+            val dir = folder.newFolder("review")
+            fun reopen() = reopenedDesk(PasswordVault(DiskStoreFile(dir, JvmStorePaths) { }, crypto))
+            val first = reopen()
+            assertEquals(false, first.status(true)["oldClearReviewPending"])
+            first.clear(0)
+            val rev = first.status(true)["revision"] as Long
+            assertEquals(PwCode.WRITE_FAILED, code { first.finishClearReview(rev) })
+            first.moveOld("__maglev_clear_complete__")
+            val second = reopen()
+            assertEquals(true, second.status(true)["oldClearReviewPending"])
+            second.add(shop, "new", Secret("synthetic"))
+            val current = second.status(true)["revision"] as Long
+            assertEquals(PwCode.CLEAR_CHANGED, code { second.finishClearReview(current) })
+            assertEquals(true, reopen().status(true)["oldClearReviewPending"])
+            assertEquals(1, reopen().status(true)["saved"])
+            second.clear(current)
+            second.moveOld("__maglev_clear_complete__")
+            val third = reopen()
+            assertEquals(true, third.status(true)["oldClearReviewPending"])
+            assertEquals(PwCode.CLEAR_CHANGED, code { third.finishClearReview(current) })
+            third.finishClearReview(0)
+            assertEquals(false, reopen().status(true)["oldClearPending"])
+            assertEquals(false, reopen().status(true)["oldClearReviewPending"])
+        } finally {
+            folder.delete()
+        }
+    }
+
+    @Test fun reviewFailureOrLateExceptionNeverConsumesReview() = run {
+        desk.clear(0)
+        desk.moveOld("__maglev_clear_complete__")
+        val emptyRev = vault.summary().rev
+        store.full = true
+        assertEquals(PwCode.WRITE_FAILED, code { desk.finishClearReview(emptyRev) })
+        store.full = false
+        vault.neverAdd(shop)
+        assertEquals(PwCode.CLEAR_CHANGED, code { desk.finishClearReview(emptyRev) })
+        assertEquals(PwCode.CLEAR_CHANGED, code { desk.finishClearReview(vault.summary().rev) })
+        assertEquals(true, desk.status(true)["oldClearReviewPending"])
+        assertEquals(listOf(shop), vault.never())
+    }
+
+    @Test fun oldCleanupCannotBeAcknowledgedWithoutACompletedClear() = run {
+        assertEquals(PwCode.WRITE_FAILED, code { desk.moveOld("__maglev_clear_complete__") })
+    }
+
+    @Test fun unreadableVaultIsNotMistakenForAnEmptyVaultOnCleanupRetry() = run {
+        store.bytes = byteArrayOf(1, 2, 3)
         crypto.screenLock = false
-        val more = """[{"origin":"https://b.example","realm":"r","username":"u","password":"p"}]"""
-        assertEquals(PwCode.NO_SCREEN_LOCK, code { desk.moveOld(more) })
+        val status = desk.status(true)
+        assertEquals(PwCode.NO_SCREEN_LOCK.wire, status["whyNot"])
+        assertEquals(false, status["oldClearSavedKnown"])
+    }
+
+    @Test fun clearDoesNotDiscardTheStoreIfItsMigrationMarkerCannotBeWritten() = run {
+        saved("one", name = "first", origin = "https://one.example")
+        store.full = true
+        assertEquals(PwCode.WRITE_FAILED, code { desk.clear(vault.summary().rev) })
+        store.full = false
+        assertEquals(1, vault.list().size)
+    }
+
+    @Test fun clearingBeforeTheWaitingMigrationReachesTheVaultDoesNotRestoreOldEntries() = run {
+        val raw = """[{"origin":"https://one.example","username":"first","password":"one"}]"""
+        val gate = CompletableDeferred<Unit>()
+        val pending = CoroutineScope(Dispatchers.Unconfined).async { gate.await(); desk.moveOld(raw) }
+        desk.clear(vault.summary().rev)
+        gate.complete(Unit)
+        pending.await()
+        assertTrue(vault.list().isEmpty())
+        assertTrue(PasswordVault(store, crypto, { clock }).list().isEmpty())
+    }
+
+    @Test fun deletingBeforeTheWaitingMigrationReachesTheVaultSurvivesRestart() = run {
+        val raw = """[{"origin":"$shop","username":"anna","password":"old"}]"""
+        val id = saved("current")
+        val gate = CompletableDeferred<Unit>()
+        val pending = CoroutineScope(Dispatchers.Unconfined).async { gate.await(); code { desk.moveOld(raw) } }
+        desk.delete(id)
+        gate.complete(Unit)
+        assertEquals(PwCode.BUSY, pending.await())
+        assertTrue(vault.list().isEmpty())
+        assertTrue(PasswordVault(store, crypto, { clock }).list().isEmpty())
+    }
+
+    @Test fun deletingBeforeMigrationSurvivesRestartBeforeTheOldListIsRead() {
+        val id = saved("current")
+        vault.delete(id)
+        val document = String(Envelope.open(crypto, store.bytes!!).encode(), Charsets.UTF_8)
+        assertFalse("the deletion record must not retain the origin", document.contains(shop))
+        assertFalse("the deletion record must not retain the username", document.contains("anna"))
+        val restarted = PasswordVault(store, crypto, { clock })
+        assertEquals(PwCode.BUSY, codeOf { restarted.moveOld(listOf(Account(shop, null, "anna") to Secret("old"))) })
+        assertTrue(restarted.list().isEmpty())
+    }
+
+    @Test fun deletionBeforeMigrationDoesNotClaimSuccessWhenItsRecordIsNotDurable() = run {
+        val id = saved("current")
+        store.lasts = false
+        assertEquals(PwCode.WRITE_FAILED, code { desk.delete(id) })
+    }
+
+    @Test fun failedMarkerSyncDoesNotLetMigrationSayTheOldCopyCanBeRemoved() = run {
+        val raw = """[{"origin":"https://one.example","username":"first","password":"one"}]"""
+        saved("current")
+        store.markerFailsAfterCreate = true
+        assertEquals(PwCode.WRITE_FAILED, code { desk.clear(vault.summary().rev) })
+        assertNotNull(store.bytes)
+        assertNotNull("an unfinished marker must not authorize old-list cleanup", code { desk.moveOld(raw) })
+        assertNotNull("even an empty old list must wait for the unfinished clear", code { desk.moveOld("[]") })
+        val restarted = PasswordVault(store, crypto, { clock })
+        assertNotNull(codeOf { restarted.moveOld(listOf(Account("https://one.example", null, "first") to Secret("one"))) })
+        store.markerFailsAfterCreate = false
+        desk.clear(vault.summary().rev)
+        desk.moveOld(raw)
+        assertTrue("retrying Clear completes it without importing the old copy", vault.list().isEmpty())
+    }
+
+    @Test fun restartAtEachClearSyncRequiresFreshConfirmationUntilTheMarkerIsComplete() = run {
+        val folder = TemporaryFolder()
+        folder.create()
+        try {
+            // The directory and its parent are synced at each boundary. The first
+            // pair precedes unlink, the next three precede removal of the blocker.
+            for (stop in 1..10) {
+                val dir = folder.newFolder("stop-$stop")
+                val keys = FakeCrypto()
+                var armed = false
+                var syncs = 0
+                val disk = DiskStoreFile(dir, JvmStorePaths) {
+                    if (armed && ++syncs == stop) throw IOException("interrupted")
+                }
+                val first = PasswordVault(disk, keys)
+                first.add(Account(shop, null, "original"), Secret("synthetic"))
+                armed = true
+                val error = code { reopenedDesk(first, keys).clear(first.summary().rev) }
+                if (stop <= 8) assertEquals(PwCode.WRITE_FAILED, error) else assertNull(error)
+
+                val reopened = PasswordVault(DiskStoreFile(dir, JvmStorePaths) { }, keys)
+                val again = reopenedDesk(reopened, keys)
+                val originals = if (stop <= 2) listOf("original") else emptyList()
+                assertEquals(originals, reopened.list().map { it.username })
+                val status = again.status(true)
+                assertEquals(true, status["oldClearSavedKnown"])
+                assertEquals(originals.size, status["saved"])
+                if (stop <= 8) {
+                    assertNull(status["oldClearPending"])
+                    assertEquals(PwCode.WRITE_FAILED, code { again.moveOld("__maglev_clear_complete__") })
+                    assertEquals(PwCode.BUSY, code { again.moveOld("[]") })
+                } else assertEquals(true, status["oldClearPending"])
+
+                reopened.add(Account(shop, null, "new"), Secret("synthetic"))
+                reopened.neverAdd("https://elsewhere.example")
+                val next = PasswordVault(DiskStoreFile(dir, JvmStorePaths) { }, keys)
+                val afterSave = reopenedDesk(next, keys)
+                if (stop <= 8) assertNull(afterSave.status(true)["oldClearPending"])
+                else afterSave.moveOld("__maglev_clear_complete__")
+                assertEquals(originals + "new", next.list().map { it.username })
+                assertEquals(1, next.never().size)
+                // Only the separately confirmed action can remove these entries.
+                assertEquals(originals.size + 1, afterSave.clear(next.summary().rev)["removed"])
+                assertEquals(true, afterSave.status(true)["oldClearPending"])
+                afterSave.moveOld("__maglev_clear_complete__")
+                val last = reopenedDesk(PasswordVault(DiskStoreFile(dir, JvmStorePaths) { }, keys), keys).status(true)
+                assertEquals(false, last["oldClearPending"])
+                assertEquals(0, last["saved"])
+                assertEquals(0, last["never"])
+            }
+        } finally {
+            folder.delete()
+        }
+    }
+
+    @Test fun aFailedFreshClearCannotBorrowAnEarlierUnlink() = run {
+        saved()
+        store.finishFails = true
+        assertEquals(PwCode.WRITE_FAILED, code { desk.clear(vault.summary().rev) })
+        saved("synthetic", name = "new")
+        store.finishFails = false
+        store.markerFailsAfterCreate = true
+        assertEquals(PwCode.WRITE_FAILED, code { desk.clear(vault.summary().rev) })
+        assertNull(desk.status(true)["oldClearPending"])
+        assertEquals(PwCode.WRITE_FAILED, code { desk.moveOld("__maglev_clear_complete__") })
+        assertEquals(listOf("new"), vault.list().map { it.username })
+    }
+
+    @Test fun unlinkEndsOpenImportsEvenIfTheFinalMarkerSyncFails() = run {
+        saved()
+        files.file = PasswordFile.Read(listOf(FileLogin(1, shop, "", "anna", "two", null)), emptyList(), emptyMap(), false)
+        val id = desk.importOpen("content://file")["importId"] as String
+        store.finishFails = true
+        assertEquals(PwCode.WRITE_FAILED, code { desk.clear(vault.summary().rev) })
+        assertEquals(PwCode.IMPORT_GONE, code { desk.importApply(id, false) })
+        assertTrue(vault.list().isEmpty())
     }
 
     @Test fun theListAndTheStatusHoldNoPassword() = run {

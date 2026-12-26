@@ -14,6 +14,7 @@ export type SignInButtonId =
   | 'openCookiesFile' // the same page; for a file that has nothing for the site, or can't be read
   | 'openSettings' // Settings → Browser → Privacy and site data
   | 'retry' // read again with the same account (`signIn: 'auto'`, `fresh: true`)
+  | 'openBrowser' // the page itself in Maglev's browser, when the site didn't say it wants an account
   | 'close';
 
 export interface SignInButton {
@@ -65,6 +66,7 @@ export function isSignInCode(code: string | null | undefined): boolean {
     case 'SIGN_IN_MISSING':
     case 'SIGN_IN_FILE_UNREADABLE':
     case 'SIGN_IN_UNAVAILABLE':
+    case 'SITE_MAY_NEED_LOGIN':
       return true;
     default:
       return false;
@@ -107,10 +109,12 @@ function iconFor(code: string): SignInIcon {
 }
 
 /** Buttons for a video that needs your account (steps 2, 3 and 6 of "A video needs your account"). */
+export const BROWSER_ACTION_ACCESSIBILITY_LABEL = "Open in Maglev's browser";
+
 function needsAccountButtons(site: string, status: SignInBlockInput['status']): { line: string | null; buttons: SignInButton[] } {
   const canSignIn = status ? status.browser.available : true;
   const known = !!status?.known;
-  const fileCovers = !!status?.file.covers;
+  const fileCovers = !!status?.file.covers && !status?.file.unreadable;
   const signIn: SignInButton = { id: 'signIn', label: signInCopy.signInTo(site), primary: true, caption: signInCopy.signInToCaption };
   const tryWith = (primary: boolean): SignInButton => ({ id: 'tryWithAccount', label: signInCopy.tryWithAccount, primary });
   if (!canSignIn) {
@@ -136,7 +140,7 @@ export function signInBlock(input: SignInBlockInput): SignInBlockModel {
   const { code, details, status, post } = input;
   const site = details?.site?.trim() || 'this site';
   // The titles are fixed phrases that name a video; swapping the one word keeps them in step with the body.
-  const title = post ? signInTitle(code, details).replace(/\bvideo\b/, 'post') : signInTitle(code, details);
+  const title = post ? signInTitle(code, details).replace("can't watch this", "can't see this").replace(/\bvideo\b/, 'post') : signInTitle(code, details);
   const body = videoSiteErrorMessage(code, details, post);
   let line: string | null = null;
   let buttons: SignInButton[];
@@ -152,6 +156,11 @@ export function signInBlock(input: SignInBlockInput): SignInBlockModel {
         ({ line, buttons } = needsAccountButtons(site, code === 'SIGN_IN_MISSING' && status ? { ...status, known: false } : status));
         askPrivateFirst = !!input.privateOnFallback && buttons.some((b) => b.id === 'signIn' || b.id === 'anotherAccount');
       }
+      break;
+    case 'SITE_MAY_NEED_LOGIN':
+      ({ line, buttons } = needsAccountButtons(site, status));
+      buttons = [...buttons, { id: 'openBrowser', label: signInCopy.openInBrowser, primary: false }];
+      askPrivateFirst = !!input.privateOnFallback && buttons.some((b) => b.id === 'signIn' || b.id === 'anotherAccount');
       break;
     case 'SITE_SIGN_IN_REFUSED': {
       const canSignIn = status ? status.browser.available : true;

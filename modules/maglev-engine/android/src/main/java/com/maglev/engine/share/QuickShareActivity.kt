@@ -579,7 +579,12 @@ class QuickShareActivity : Activity() {
             return
         }
         val site = VideoHosts.siteOf(VideoHosts.all(app), url)?.name ?: VideoHosts.hostOf(url)?.removePrefix("www.") ?: url
-        val what = if (audio) QuickShareText.audioBeforeRead(QuickSharePrefs.audio(app).format) else QuickShareText.upTo(quality)
+        val kind = VideoHosts.kind(app, url)
+        val what = when {
+            audio -> QuickShareText.audioBeforeRead(QuickSharePrefs.audio(app).format)
+            kind == VideoHosts.Kind.POST || kind == VideoHosts.Kind.PAGE -> QuickShareText.videosAndPhotos(quality)
+            else -> QuickShareText.upTo(quality)
+        }
         val title = sharedTitle(original)?.trim()?.takeIf { it.isNotEmpty() && !it.startsWith("http", ignoreCase = true) }
         worker.execute {
             val out = VideoJobs.createDirect(app, url, title, if (audio) "audio" else quality)

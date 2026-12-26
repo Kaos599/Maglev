@@ -74,6 +74,10 @@ object VideoSites {
 
     const val NOT_SUPPORTED = "SITE_NOT_SUPPORTED"
     const val NEEDS_LOGIN = "SITE_NEEDS_LOGIN"
+    /** A post site didn't show the post to a read without an account, and didn't say why: it may need one, or the post is gone. */
+    const val MAY_NEED_LOGIN = "SITE_MAY_NEED_LOGIN"
+    /** X gives the video of a post but refuses its photos to everyone: only the browser can show them. */
+    const val PHOTOS_REFUSED = "SITE_PHOTOS_REFUSED"
     const val SIGN_IN_REFUSED = "SITE_SIGN_IN_REFUSED"
     const val BLOCKED_WITH_SIGN_IN = "SITE_BLOCKED_WITH_SIGN_IN"
     const val RATE_LIMITED = "SITE_RATE_LIMITED"
@@ -574,10 +578,11 @@ object VideoSites {
         if (host.isNullOrBlank()) throw VideoSitesException(FAILED, "Couldn't read this video. Try again.")
         // The same guard the browser uses for a typed address: a page must not make Maglev read a phone on the network.
         if (com.maglev.engine.browser.LocalHost.isLanHost(host)) {
-            throw VideoSitesException(LAN_ADDRESS, "Maglev doesn't read video from addresses on your own network.")
+            throw VideoSitesException(LAN_ADDRESS, "Maglev doesn't read media from addresses on your own network.")
         }
         // A VK video opened over a feed (`?z=video-1_2`) is not a page yt-dlp can read: it reads the video's own page.
-        return VideoHosts.vkVideoLink(clean)
+        // A pin on a country site, or with words in its link, is read at its plain address.
+        return VideoHosts.pinterestLink(VideoHosts.vkVideoLink(clean))
     }
 
     /** [resolve]'s answer as the JSON text only, for callers that don't report how your account was used. */
@@ -723,8 +728,8 @@ object VideoSites {
             }
             read.answer = withPolicy(
                 context, read,
-                plain = { photosOr(context, read) { videoOnce(context, read, null) } },
-                account = { site, need -> viaAccount(context, read, site, need) { acct -> photosOr(context, read) { videoOnce(context, read, acct) } } },
+                plain = { photosOr(context, read, signedIn = false) { videoOnce(context, read, null) } },
+                account = { site, need -> viaAccount(context, read, site, need) { acct -> photosOr(context, read, signedIn = true) { videoOnce(context, read, acct) } } },
             )
         } catch (e: VideoSitesException) {
             read.error = e
@@ -829,7 +834,7 @@ object VideoSites {
     /**
      * What a read does about your account, in one place for a video, a playlist page and a subtitles fetch.
      * `on`: straight to your account, for the site the last read named (else the link's). `off`: never. `auto`: [plain]
-     * first; only when it ends on [NEEDS_LOGIN] and the site is listed (or the queue has a grant) does [account] run, and
+     * first; only when it ends on [NEEDS_LOGIN] or [MAY_NEED_LOGIN] and the site is listed (or the queue has a grant) does [account] run, and
      * [account]'s file write checks that again. A site that isn't allowed leaves the first error as it was.
      */
     private fun <T> withPolicy(context: Context, read: Read, plain: () -> T, account: (String, Need) -> T): T {
@@ -841,7 +846,7 @@ object VideoSites {
         try {
             return plain()
         } catch (e: VideoSitesException) {
-            if (e.code != NEEDS_LOGIN) throw e
+            if (e.code != NEEDS_LOGIN && e.code != MAY_NEED_LOGIN) throw e
             val site = e.site ?: linkSite ?: throw e
             // Whatever the mode, Try again with my account then asks for the site this error named.
             remember(read.url, site)
@@ -1018,7 +1023,7 @@ object VideoSites {
         } catch (t: Throwable) {
             if (logRun) logFirstEngineRun(t.message, acct)
             if (read.killing) throw VideoSitesException(CANCELLED, "Stopped.")
-            val e = classify(t.message, acct?.use, SignInSites.siteOf(read.url))
+            val e = classify(t.message, acct?.use, SignInSites.siteOf(read.url), read.url)
             // No network is the phone's problem, not the site's, and not the age of the built-in copy.
             if (e.code == FAILED && isOffline(context)) throw VideoSitesException(NETWORK, "Connect to the internet, then try again.")
             if (e.code == FAILED) {
@@ -1029,7 +1034,8 @@ object VideoSites {
                 }
             }
             // A plain failure on the built-in copy is almost always that copy's age, so say so instead of "Try again".
-            if (e.code == FAILED && !YtDlpInstall.runsCheckedDownload(context)) throw VideoSitesException(OUTDATED, OUTDATED_MESSAGE)
+            // A refusal can be that too: sites turn an old reader away.
+            if ((e.code == FAILED || e.code == MAY_NEED_LOGIN) && !YtDlpInstall.runsCheckedDownload(context)) throw VideoSitesException(OUTDATED, OUTDATED_MESSAGE)
             throw e
         }
         if (logRun) logFirstEngineRun(resp.err, acct)
@@ -1070,7 +1076,7 @@ object VideoSites {
     /** The read's errors that can mean "a post of photos" on a site [PhotoReader] reads. */
     // The independent photo reader needs neither Python nor the JavaScript engine.
     private val PHOTO_FALLBACK = setOf(
-        NO_VIDEO, NOT_SUPPORTED, FAILED, OUTDATED, BLOCKS_READER, "SITE_NO_FORMAT",
+        NO_VIDEO, NOT_SUPPORTED, FAILED, OUTDATED, BLOCKS_READER, MAY_NEED_LOGIN, "SITE_NO_FORMAT",
         READER_FAILED, JS_ENGINE_FAILED,
     )
 
@@ -1079,12 +1085,14 @@ object VideoSites {
      * photo reader. Only then, so a video's cover is never a photo. A tweet with photos and videos gets its photos added
      * to the video read, so All is offered. The photo answer is cached like any read.
      */
-    private fun photosOr(context: Context, read: Read, ytdlp: () -> Answer): Answer {
+    private fun photosOr(context: Context, read: Read, signedIn: Boolean, ytdlp: () -> Answer): Answer {
         val site = PhotoReader.siteOf(read.url) ?: return ytdlp()
         // An explicit gallery is a public photo page. Do not request Reddit's account-only JSON.
         if (site == "Reddit" && VideoHosts.pathOf(read.url).startsWith("/gallery/")) {
             val photos = PhotoReader.read(read.url, read.photoStop)
             if (read.killing) throw VideoSitesException(CANCELLED, "Stopped.")
+            if (photos == null && read.photoStop.limited) throw tooMany(photoHost(site))
+            if (photos == null && read.photoStop.refused) throw VideoSitesException(BLOCKS_READER, BLOCKS_READER_MESSAGE)
             val text = photos?.toString() ?: throw VideoSitesException(NO_VIDEO, "Couldn't read this gallery.")
             store(context, read.url, text)
             return Answer(text, SignInUse(false, "", null, false))
@@ -1097,7 +1105,8 @@ object VideoSites {
             val photos = PhotoReader.read(VideoHosts.postLink(read.url), read.photoStop)
             // The lookup is its own request, which a Stop or the time limit can't break: check after it, even when it found nothing.
             if (read.killing) throw VideoSitesException(CANCELLED, "Stopped.")
-            if (photos == null) throw e
+            if (photos == null && read.photoStop.limited) throw tooMany(photoHost(site))
+            if (photos == null) throw if (read.photoStop.refused) refusedPhotos(site, e, signedIn) else e
             val text = photos.toString()
             store(context, read.url, text)
             return Answer(text, SignInUse(false, SignInSites.siteOf(read.url) ?: "", null, false))
@@ -1114,6 +1123,19 @@ object VideoSites {
         val text = PhotoReader.mixInto(JSONObject(answer.json), photos).toString()
         if (!answer.signIn.used && !answer.keepsCookies) store(context, read.url, text)
         return Answer(text, answer.signIn, answer.keepsCookies)
+    }
+
+    /**
+     * What to say when yt-dlp found no video ([e]) and the site then refused the photo lookup: not "no photos", which
+     * nobody knows. An account can help on Tumblr, so it is offered once; X refuses everyone, so only the browser is left.
+     */
+    internal fun refusedPhotos(site: String, e: VideoSitesException, signedIn: Boolean): VideoSitesException = when {
+        site == "X" && e.code in setOf(NO_VIDEO, NOT_SUPPORTED, "SITE_NO_FORMAT") ->
+            VideoSitesException(PHOTOS_REFUSED, "There's no video in this post. If it has photos, X doesn't let Maglev read them. Open it in Maglev's browser to see them.", "x.com")
+        site == "Tumblr" && e.code in setOf(NO_VIDEO, NOT_SUPPORTED, FAILED, "SITE_NO_FORMAT") ->
+            if (signedIn) VideoSitesException(BLOCKS_READER, BLOCKS_READER_MESSAGE)
+            else VideoSitesException(MAY_NEED_LOGIN, MAY_NEED_LOGIN_MESSAGE, "tumblr.com")
+        else -> e
     }
 
     /** True when [photosOr] adds photos to this link's video read, so it caches the answer itself. */
@@ -1163,6 +1185,11 @@ object VideoSites {
             throw VideoSitesException(NO_VIDEO, "Maglev couldn't find any photos or videos to save. Open the post in Maglev's browser.")
         }
         checkReadable(trimmed)?.let { throw it }
+        // yt-dlp gives only the cover of a pin with several pictures. The answer's own page is asked, so a pin.it link works too.
+        if (trimmed.has("images") && (trimmed.optJSONArray("formats")?.length() ?: 0) == 0 && raw.optString("extractor_key") == "Pinterest") {
+            VideoHosts.pinId(trimmed.optString("webpage_url"))?.let { PhotoReader.pinPictures(it, read.photoStop) }?.let { trimmed.put("images", it) }
+            if (read.killing) throw VideoSitesException(CANCELLED, "Stopped.")
+        }
         // Says the answer came from a read with your account, so nothing from it goes to a lyrics service. Only ever
         // set here, by Maglev: yt-dlp has no such key.
         if (acct != null) trimmed.put(READ_WITH_ACCOUNT, true)
@@ -1385,7 +1412,8 @@ object VideoSites {
 
     // region errors
 
-    private val EXTRACTOR_TAG = Regex("""\[([A-Za-z0-9:_-]+)]""")
+    /** A few names hold a dot or a space (`vm.tiktok`, `Bilibili category extractor`). */
+    private val EXTRACTOR_TAG = Regex("""\[([A-Za-z0-9:._ -]+)]""")
 
     /** The lines of [text] that start with [prefix] (yt-dlp's `ERROR:` and `WARNING:` lines), trimmed at the start. */
     private fun linesOf(text: String?, prefix: String): List<String> =
@@ -1404,18 +1432,21 @@ object VideoSites {
      * Maps yt-dlp's error text to an app error code (spec: How Kotlin tells them apart). The text is scrubbed of the
      * cookies [use] sent first, then only its `ERROR:` lines are read (the whole text when it has none, a crash with no
      * yt-dlp line); its `WARNING:` lines only say whether YouTube rotated the account cookies. [use] is null for a read
-     * without your account; [linkSite] is the link's site, the answer for a sign-in error whose extractor isn't known.
+     * without your account; [linkSite] is the link's site, the answer for a sign-in error whose extractor isn't known, and
+     * [link] the link itself, which tells its own refusal from that of a page it leads to.
      *
      * Unavailable is checked before the bare login words ("private video" is not a sign-in), but after yt-dlp's own
      * `--cookies` hint, so a private video offers your sign-in.
      */
-    fun classify(message: String?, use: AccountUse? = null, linkSite: String? = null): VideoSitesException {
+    fun classify(message: String?, use: AccountUse? = null, linkSite: String? = null, link: String? = null): VideoSitesException {
         val text = if (use != null) SignInRedact.scrub(message, use.cookies) else (message ?: "")
         val errorLines = linesOf(text, "ERROR:")
         val errors = if (errorLines.isEmpty()) listOf(text) else errorLines
         val m = errors.joinToString("\n").lowercase()
         val stale = use != null && use.site == SignInSites.YOUTUBE && rotated(text)
         fun failed(code: String, msg: String) = VideoSitesException(code, msg, use?.site, null, stale)
+        // A post site's reader hands an outside link on: what that page answers is not the post site refusing.
+        val errorSite = extractorSite(errors) ?: linkSite?.takeIf { it !in POSTS_THAT_LINK_OUT || answeredItself(errors, it, link) }
         fun signIn(hint: (String) -> Boolean): VideoSitesException {
             val asking = errors.firstOrNull { hint(it.lowercase()) } ?: errors.first()
             val site = extractorSite(listOf(asking)) ?: extractorSite(errors) ?: linkSite
@@ -1435,16 +1466,27 @@ object VideoSites {
         }
         return when {
             m.contains("unsupported url") ->
-                failed(NOT_SUPPORTED, "No video Maglev can read here. Open it in Maglev's browser to find the video.")
-            NO_VIDEO_HINTS.any { m.contains(it) } -> failed(NO_VIDEO, "There's no video in this post. Open it in Maglev's browser to see it.")
+                failed(NOT_SUPPORTED, "No media Maglev can save here. Open it in Maglev's browser to look there.")
+            NO_VIDEO_HINTS.any { m.contains(it) } -> failed(NO_VIDEO, "There's no media Maglev can save here. Open it in Maglev's browser to see it.")
             DRM_HINTS.any { m.contains(it) } -> failed(PROTECTED, "The site locks this video, so Maglev can't save it.")
             m.contains("rate-limited by youtube") ->
                 VideoSitesException(RATE_LIMITED, "YouTube is limiting this connection or account for up to an hour.", SignInSites.YOUTUBE, null, stale)
+            // The site is limiting this phone or account, which signing in doesn't change. A site nobody can name stays a failed read.
+            TOO_MANY in m && errorSite != null -> tooMany(errorSite, stale)
             m.contains("--cookies") -> signIn { it.contains("--cookies") }
             UNAVAILABLE_HINTS.any { m.contains(it) } -> failed(VIDEO_UNAVAILABLE, "It may be private, removed or blocked where you are.")
             UPCOMING_HINTS.any { m.contains(it) } -> failed(UPCOMING, "Try again once it's out.")
             BLOCKS_READER_HINTS.any { m.contains(it) } -> failed(BLOCKS_READER, BLOCKS_READER_MESSAGE)
+            // Reddit read with its cookies and still turned away: signing in again won't help.
+            m.contains("unable to access the reddit api") -> failed(BLOCKS_READER, BLOCKS_READER_MESSAGE)
             LOGIN_HINTS.any { m.contains(it) } -> signIn { line -> LOGIN_HINTS.any { line.contains(it) } }
+            mayNeedAccount(m, errorSite) -> when {
+                use == null -> VideoSitesException(MAY_NEED_LOGIN, MAY_NEED_LOGIN_MESSAGE, errorSite)
+                // Your account was there, so "not found" is the pin itself, and the account keeps its record.
+                errorSite == "pinterest.com" && PIN_GONE.containsMatchIn(m) -> failed(VIDEO_UNAVAILABLE, "It may be private, removed or blocked where you are.")
+                errorSite == "pinterest.com" -> VideoSitesException(SIGN_IN_REFUSED, "The site didn't accept your account for this post.", errorSite, null, stale)
+                else -> failed(BLOCKS_READER, BLOCKS_READER_MESSAGE)
+            }
             else -> failed(FAILED, "Couldn't read this video. Try again.")
         }
     }
@@ -1457,7 +1499,7 @@ object VideoSites {
      * ("No video could be found in this tweet", "There's no video in this tweet") or "No video formats found".
      */
     private val NO_VIDEO_HINTS = listOf(
-        "no video could be found", "no video in this", "no video formats found", "no media found", "there is no video",
+        "no video could be found", "no video in this", "failed to find video data", "no video formats found", "no media found", "there is no video",
         // X on a photo picked by its place ("Media #1 is not a video"), Imgur and Flickr on a photo.
         "is not a video",
     )
@@ -1484,7 +1526,61 @@ object VideoSites {
     /** The bare word "cookies" is not here: a `WARNING:` that mentions them says nothing about this read's error. */
     private val LOGIN_HINTS = listOf(
         "login", "log in", "sign in", "members-only", "join this channel", "confirm your age", "age-restricted",
+        // Tumblr's posts that only its signed-in people see.
+        "dashboard-only post",
     )
+
+    private const val MAY_NEED_LOGIN_MESSAGE = "This site didn't show this post. It may need an account, or it was removed."
+
+    /** The post sites that answer with a bare refusal, and the refusals that can mean "sign in". Pinterest says "not found" for a pin it hides from signed-out people. */
+    private val REFUSED = Regex("http error (?:401|403)\\b")
+    private val PIN_HIDDEN = Regex("http error (?:401|403|404)\\b|'nonetype' object")
+
+    private const val TOO_MANY = "http error 429"
+    private val PIN_GONE = Regex("http error 404\\b|'nonetype' object")
+    private val POSTS_THAT_LINK_OUT = setOf("pinterest.com", "reddit.com", "tumblr.com", "x.com")
+
+    /** The reader named first in [errors], lower case and without its part after `:`, or null when no line names one. */
+    private fun tagOf(errors: List<String>): String? =
+        errors.firstNotNullOfOrNull { EXTRACTOR_TAG.find(it.removePrefix("ERROR:"))?.groupValues?.get(1) }?.substringBefore(':')?.lowercase()
+
+    /**
+     * Whether [errors] is the answer of post site [site] and not of a page its post links to, when no known reader is named.
+     * A line that names no reader is a crash, mostly in the post site's own (one in an outside player's reader looks the same). The plain reader (`generic`) opens links the site's own
+     * reader doesn't know, such as pin.it, redd.it and Reddit's `/s/` share links, and an outside page too: its line then
+     * holds the end of the address it was given, which is [link]'s own only for the first.
+     */
+    private fun answeredItself(errors: List<String>, site: String, link: String?): Boolean {
+        val tag = tagOf(errors) ?: return true
+        if (tag != "generic") return SignInSites.readsSite(tag, site)
+        val id = plainReaderId(link ?: return false)
+        return errors.any { it.startsWith("ERROR: [generic] $id: ") }
+    }
+
+    /** What yt-dlp's plain reader calls [url]: its last part, decoded, without a file ending (`_generic_id`). */
+    private fun plainReaderId(url: String): String {
+        val last = url.trim().trimEnd('/').substringAfterLast('/')
+        val dot = last.lastIndexOf('.')
+        val name = if (last.take(maxOf(dot, 0)).any { it != '.' }) last.take(dot) else last
+        return try { java.net.URLDecoder.decode(name.replace("+", "%2B"), "UTF-8") } catch (_: IllegalArgumentException) { name }
+    }
+
+    /** [RATE_LIMITED] for [site], in yt-dlp's read or a photo lookup. A list stops on it rather than asking for every entry. */
+    private fun tooMany(site: String, stale: Boolean = false) = VideoSitesException(
+        RATE_LIMITED,
+        if (site == SignInSites.YOUTUBE) "YouTube is limiting your account or connection for up to an hour. Try again later."
+        else "$site is limiting your account or connection for now. Try again later.",
+        site, null, stale,
+    )
+
+    /** The site a photo lookup asked, by the name [PhotoReader.siteOf] gives it. */
+    private fun photoHost(name: String) = if (name == "Bluesky") "bsky.app" else "${name.lowercase()}.com"
+
+    private fun mayNeedAccount(m: String, site: String?): Boolean = when (site) {
+        "pinterest.com" -> PIN_HIDDEN.containsMatchIn(m)
+        "reddit.com", "tumblr.com" -> REFUSED.containsMatchIn(m)
+        else -> false
+    }
 
     /**
      * A read that answered but holds nothing Maglev can save: a live or upcoming stream, a video locked on every format,
@@ -1519,7 +1615,7 @@ object VideoSites {
         if (plain == 0 && pieces > 0 && savable == 0) {
             return VideoSitesException(
                 STREAM_ONLY,
-                "This site sends the video in small pieces. Open it in Maglev's browser, play it, then tap the video in Find videos.",
+                "This site sends the video in small pieces. Open it in Maglev's browser, play it, then tap the video in Found.",
             )
         }
         return null
@@ -1569,9 +1665,11 @@ object VideoSites {
 
     /**
      * The title of a post that has photos and no video. When a page has no title, the reader makes one up as
-     * "Pinterest video #123"; for photos that would name the saved file after a video, so the word becomes "photo".
+     * "Pinterest video #123" or "Video by name"; for photos that would name the saved file after a video, so the word
+     * becomes "photo".
      */
-    internal fun photoTitle(title: String): String = title.replace(Regex("^(.+) video (#\\S+)$"), "$1 photo $2")
+    internal fun photoTitle(title: String): String =
+        title.replace(Regex("^(.+) video (#\\S+)$"), "$1 photo $2").replace(Regex("^Video by "), "Photo by ")
 
     /**
      * Keeps only what the app needs: title, thumbnail, duration, site, live state, the formats' addresses, codecs,
@@ -1812,7 +1910,7 @@ object VideoSites {
                         if (first == 1 && out.getJSONArray("entries").length() == 0) {
                             // Songs were there but came without an address: "private or removed" would be untrue.
                             if (out.getInt("no_link") > 0) {
-                                throw VideoSitesException(NOT_SUPPORTED, "No video Maglev can read here. Open it in Maglev's browser to find the video.")
+                                throw VideoSitesException(NOT_SUPPORTED, "No media Maglev can save here. Open it in Maglev's browser to look there.")
                             }
                             throw VideoSitesException(PLAYLIST_EMPTY, "It's empty, or every video in it is private or removed.")
                         }

@@ -596,7 +596,7 @@ async function main() {
     ["video-sites-update-mobile", "video-sites", "Update on mobile data"],
     ["video-sites-helper", "video-sites", "Video reader"],
     ["video-sites-type", "video-sites", "Save as"],
-    ["browser-hide-small", "browser-more", "Hide small files in Find videos"],
+    ["browser-hide-small", "browser-more", "Hide small files in Found"],
     ["browser-https-first", "browser-more", "Use https when possible"],
     ["browser-keep-private-site-choices", "browser-privacy", "Keep pop-up and ad choices from private tabs"],
   ]) {

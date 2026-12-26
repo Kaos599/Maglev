@@ -64,6 +64,9 @@ internal class PasswordVault(
     private var doc: Doc? = null
     private var stored = false
     private var lastRev = 0L
+    private class PendingDelete(val image: Doc, val durable: Boolean)
+    private val pendingDeletes = HashMap<String, PendingDelete>()
+    private var clearNeedsFinish = false
 
     private val epoch = AtomicLong()
     /** Tickets from before this are over: everything was cleared, or another app took charge. */
@@ -75,6 +78,14 @@ internal class PasswordVault(
     fun summary(): VaultSummary = read { d, lost ->
         val undo = undoNow(d)?.let { undone(d, it, lost).second }?.takeIf { it.removed + it.restored > 0 }
         VaultSummary(d.rows.size, d.rows.count { lost(it.current) }, d.never.size, undo, d.rev)
+    }
+
+    /** The counts, revision and cleanup state used by a Clear reply are one locked snapshot. */
+    fun summaryAndOldClearPending(): Triple<VaultSummary, Boolean?, Boolean> = synchronized(lock) {
+        val state = summary()
+        val pending = try { oldClearPending() } catch (_: PasswordException) { null }
+        val review = try { pending == false && file.oldSignInsReviewPending() } catch (_: IOException) { fail(PwCode.BUSY) }
+        Triple(state, pending, review)
     }
 
     fun list(): List<Entry> = read { d, lost -> d.rows.map { entry(it, lost) } }
@@ -181,6 +192,38 @@ internal class PasswordVault(
         made.id
     }
 
+    /** A legacy list without a receipt cannot distinguish a never-moved account from a deleted one. */
+    fun oldClearPending(): Boolean = synchronized(lock) {
+        if (clearNeedsFinish) {
+            val hasNewDocument = try { file.read() != null } catch (_: IOException) { fail(PwCode.BUSY) }
+            try { file.finishOldSignInsClear() } catch (_: IOException) { fail(PwCode.BUSY) }
+            clearNeedsFinish = false
+            if (!hasNewDocument) {
+                crypto.dropKeys(emptySet())
+                crypto.dropListKey()
+            }
+        }
+        try { file.oldSignInsCleanupPending() } catch (_: IOException) { fail(PwCode.BUSY) }
+    }
+
+    fun acknowledgeOldClear(): Unit = synchronized(lock) {
+        try { file.ackOldSignInsClear() } catch (_: IOException) { fail(PwCode.WRITE_FAILED) }
+    }
+
+    fun moveOld(signIns: List<Pair<Account, Secret>>): Pair<Int, Int> = synchronized(lock) {
+        val cleared = try { file.oldSignInsCleared() } catch (_: IOException) { fail(PwCode.BUSY) }
+        if (cleared) return 0 to 0
+        val d = load()
+        if (d.oldSignInsMoved) {
+            // A previous write may have reached the file without its directory being synced.
+            // Do not let the caller remove the only old copy until the receipt is durable.
+            if (!write(d)) fail(PwCode.WRITE_FAILED)
+            return 0 to signIns.count { row(d, it.first) != null }
+        }
+        // Returning an error makes the caller leave the old SecureStore value intact.
+        fail(PwCode.BUSY)
+    }
+
     /** [password] null keeps the saved one. */
     fun edit(id: String, username: String, password: Secret?): Unit = synchronized(lock) {
         val d = load()
@@ -224,29 +267,115 @@ internal class PasswordVault(
 
     // Taking away
 
-    /** Also what the undo of an import kept of it: the person wants it gone. */
-    fun delete(id: String): Unit = synchronized(lock) {
-        val d = load()
+    /** Keep the reviewed document inside the vault while the phone asks for unlock. */
+    fun prepareDelete(id: String): () -> Unit = synchronized(lock) {
+        // A queued retry must never become permission to delete a restored row.
+        val before = pendingDeletes[id]?.image ?: load()
+        return@synchronized { delete(id, before) }
+    }
+
+    fun delete(id: String) = prepareDelete(id).invoke()
+
+    /** Also remove what the undo of an import kept of it. A retry only confirms the previous write. */
+    private fun delete(id: String, before: Doc): Unit = synchronized(lock) {
+        pendingDeletes[id]?.let { pending ->
+            checkRemoval(id, pending.image)
+            if (!pending.durable) {
+                try { file.confirmWrite() } catch (_: IOException) { deleteUnconfirmed() }
+                // A directory sync does not identify the file that was synced.
+                checkRemoval(id, pending.image)
+            }
+            pendingDeletes.remove(id)
+            return@synchronized
+        }
+        if (!before.sameSnapshot(load())) deleteChanged()
+        val d = reopen(before, clearing = false)
         val row = row(d, id)
-        write(d.with(rows = d.rows - row, undo = d.undo?.without(id)))
+        val lasts = write(d.with(rows = d.rows - row, undo = d.undo?.without(id)))
         removedAt[row.account.key] = epoch.incrementAndGet()
+        if (!lasts) {
+            pendingDeletes[id] = PendingDelete(checkNotNull(doc), false)
+            deleteUnconfirmed()
+        }
+    }
+
+    private fun checkRemoval(id: String, expected: Doc) {
+        val disk = reopen(expected, clearing = false, retryId = id)
+        if (disk.rows.any { it.id == id } || disk.undo?.rows?.any { it.id == id } == true) deleteChanged()
+    }
+
+    private fun deleteChanged(): Nothing = throw PasswordException(PwCode.WRITE_FAILED, null,
+        "Your saved passwords changed. Check them before deleting again.")
+
+    private fun deleteUnconfirmed(): Nothing = throw PasswordException(PwCode.WRITE_FAILED, null,
+        "The password was removed, but the change isn't confirmed yet. Try again.")
+
+    /** Reopen the actual document after unlock. The cache alone cannot prove it is still present and readable. */
+    private fun reviewedDocument(expectedRevision: Long): Doc {
+        val before = load()
+        if (expectedRevision !in 0L..9_007_199_254_740_991L || before.rev != expectedRevision) fail(PwCode.CLEAR_CHANGED)
+        return reopen(before, clearing = true)
+    }
+
+    private fun reopen(before: Doc, clearing: Boolean, retryId: String? = null): Doc {
+        // Do not keep serving stale counts if the read fails. Only our own confirmed
+        // unlink may turn a previously stored document into an empty vault.
+        doc = null
+        val wasStored = stored
+        val disk = load(afterUnlock = clearing)
+        if (wasStored != stored || (stored && !before.sameSnapshot(disk))) {
+            endWaiting()
+            // Refuse this retry, but let a new confirmation target the restored row.
+            // Missing or unreadable files never reach here and keep their receipts.
+            if (clearing) pendingDeletes.clear()
+            else if (retryId != null && disk.rows.any { it.id == retryId }) pendingDeletes.remove(retryId)
+            changed(disk.rev)
+            if (clearing) fail(PwCode.CLEAR_CHANGED)
+            deleteChanged()
+        }
+        return disk
+    }
+
+    /** Only retire the acknowledgement after the foreground verified an unchanged, empty vault. */
+    fun finishClearReview(expectedRevision: Long): Unit = synchronized(lock) {
+        val current = reviewedDocument(expectedRevision)
+        if (current.rows.isNotEmpty() || current.never.isNotEmpty()) fail(PwCode.CLEAR_CHANGED)
+        try { file.finishOldSignInsReview() } catch (_: IOException) { fail(PwCode.WRITE_FAILED) }
     }
 
     /**
-     * Deleting the file is the one step that counts; the keys go after it. Works on a store that can't be read, and says 0
-     * then. Nothing that waited before this can be saved after it.
+     * Compare the reviewed revision while holding the deletion lock. Nothing that waited before a successful clear can
+     * be saved after it. An unreadable document cannot authorize deletion.
      */
-    fun clear(): Int = synchronized(lock) {
-        val count = try { load().rows.size } catch (_: PasswordException) { 0 }
-        try { file.delete() } catch (_: IOException) { fail(PwCode.WRITE_FAILED) }
+    fun clear(expectedRevision: Long): Int = synchronized(lock) {
+        val before = reviewedDocument(expectedRevision)
+        val count = before.rows.size
+        // Proof of unlink belongs only to the previous attempt. If this fresh
+        // Clear fails before unlink, status must leave its marker unconfirmed.
+        clearNeedsFinish = false
+        // The caller can still hold the old copy when Clear deletes the encrypted receipt.
+        // Save a non-secret marker first, and refuse Clear if it cannot be made durable.
+        try {
+            file.markOldSignInsCleared()
+            file.delete()
+        } catch (_: IOException) { fail(PwCode.WRITE_FAILED) }
+        // Unlink has happened. Never allow the cached document or a waiting save to recreate it,
+        // even if a later marker sync fails. Keep keys until the deletion is durable.
         endWaiting()
         removedAt.clear()
+        pendingDeletes.clear()
         doc = null
         stored = false
         lastRev++
+        changed(lastRev)
+        clearNeedsFinish = true
+        try { file.finishOldSignInsClear() } catch (_: IOException) {
+            throw PasswordException(PwCode.WRITE_FAILED, mapOf("clearUnconfirmed" to true),
+                "Passwords were removed, but clearing isn't finished. Try again.")
+        }
+        clearNeedsFinish = false
         crypto.dropKeys(emptySet())
         crypto.dropListKey()
-        changed(lastRev)
         count
     }
 
@@ -363,9 +492,10 @@ internal class PasswordVault(
         return rows to Undone(undo.at, removed, restored, undo.rows.size - removed - restored)
     }
 
-    private fun load(): Doc {
+    private fun load(afterUnlock: Boolean = false): Doc {
         doc?.let { return it }
         val bytes = try { file.read() } catch (_: IOException) { fail(PwCode.BUSY) }
+        if (bytes == null && stored) fail(if (afterUnlock) PwCode.CLEAR_CHANGED else PwCode.BUSY)
         val read = if (bytes == null) Doc.empty(lastRev) else Envelope.open(crypto, bytes)
         stored = bytes != null
         lastRev = read.rev
@@ -373,11 +503,18 @@ internal class PasswordVault(
         return read
     }
 
-    private fun write(next: Doc) {
+    private fun write(next: Doc): Boolean {
         val before = doc?.keyIds().orEmpty()
         val made = next.with(undo = undoNow(next)).next()
         val bytes = Envelope.seal(crypto, made, stored)
         val lasts = try { file.write(bytes) } catch (_: IOException) { fail(PwCode.WRITE_FAILED) }
+        // Only a write based on the pending image can carry that deletion forward.
+        for (entry in pendingDeletes.entries) {
+            val image = entry.value.image
+            if (image === doc || doc?.sameSnapshot(image) == true) {
+                entry.setValue(PendingDelete(made, lasts))
+            }
+        }
         // Only now: a failed write must leave what the person sees as it was.
         doc = made
         stored = true
@@ -386,6 +523,7 @@ internal class PasswordVault(
         // Not while the old document could come back: it needs the old keys. The next change of keys tries again.
         if (lasts && keep != before) crypto.dropKeys(keep)
         changed(made.rev)
+        return lasts
     }
 
     private fun lost(d: Doc) = Lost(d)

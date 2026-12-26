@@ -2754,7 +2754,7 @@ const ALL_SETTINGS: SettingEntry[] = [
   ),
   e(
     "browser-hide-small",
-    "Hide small files in Find videos",
+    "Hide small files in Found",
     "browser-more",
     "Browser · Found files and security",
     [

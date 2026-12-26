@@ -32,7 +32,7 @@ function checkHttpAuthScreens() {
     /clearSiteBody\(pageHost\)\}\s*\{browserTabs\.thisPage\.clearSiteLive\}\s*\{\(!prefs\.privateBrowsing \|\| activeSignInSite\) && page\?\.url\.startsWith\('https:\/\/'\) \? browserTabs\.thisPage\.clearSiteSignIns : null\}/.test(site));
   // A WebView without DELETE_BROWSING_DATA keeps them when the cookies go.
   check('Clear browsing data does not promise to end every sign-in', /dataSubtitle: '[^']*may stay signed in until you restart Maglev\./.test(copy));
-  // Saved passwords live in Kotlin. Only the text an older test build left behind is still read here, once, to hand it over.
+  // An ambiguous older list is never read or imported. Only a confirmed clear can remove it.
   const users = [];
   const walk = (dir) => {
     for (const e of fs.readdirSync(path.join(root, dir), { withFileTypes: true })) {
@@ -42,9 +42,13 @@ function checkHttpAuthScreens() {
     }
   };
   for (const dir of ['app', 'components', 'context', 'utils']) walk(dir);
-  assert.deepEqual(users, ['utils/passwords/usePasswords.ts']);
-  const move = read('utils/passwords/usePasswords.ts');
-  check('the old sign-ins are handed over unread and deleted only after the store has them', /raw !== null && \(await api\.passwordsMoveOld\(raw\)\)\.ok\) await SecureStore\.deleteItemAsync/.test(move) && !/JSON\.parse/.test(move));
+  assert.deepEqual(users, ['utils/passwords/bridge.ts']);
+  const move = read('utils/passwords/bridge.ts');
+  check('the old sign-ins are never read and cleanup requires a confirmed clear',
+    !/SecureStore\.getItemAsync|JSON\.parse/.test(move) &&
+    /if \(state\?\.pending !== true\) return null/.test(move) &&
+    /await SecureStore\.deleteItemAsync\(OLD_SIGN_INS\)/.test(move) &&
+    /source\.passwordsMoveOld\(CLEAR_COMPLETE\)/.test(move));
   check('both clears say that saved passwords stay', /dataSubtitle: '[^']*Saved passwords stay unless you tick them\.'/.test(copy) && /clearSiteSignIns: ' Saved passwords stay\.'/.test(copy));
   check('a saved sign-in is answered by Kotlin, never with a password from here', /answerHttpAuthSaved\(request\.id, entryId\)/.test(dialog) && !/\.password\b/.test(dialog));
 }

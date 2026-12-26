@@ -128,8 +128,15 @@ stateDiagram-v2
   [*] --> None: Download N videos with Use my account off
   [*] --> Granted: Download N videos with Use my account on (grant written before the queue)
   None --> Granted: Try these with my account
-  Granted --> None: Stop using my account (the site's sheet or the queue's card), or the queue is done, stopped or dismissed
+  Granted --> Parked: the queue is done or full
+  Parked --> Granted: Try again while the grant still exists
+  Granted --> None: Stop using my account, stop the queue or dismiss it
+  Parked --> None: Stop using my account on the site or dismiss the queue
 ```
+
+## Consent after a full disk
+
+`FullRetryConsent.tla` models an active grant becoming dormant when a queue ends, a retry activating only a grant still present, and a restart between the two writes. The site and queue stop actions delete active and dormant grants. A saved flag is not permission: `FullRetryStaleFlag.cfg` shows the revocation it would undo. Older ended queues without a grant retry without account access; a new explicit account choice may grant it again. The same rule applies to a completed queue's retry.
 
 ## Where your account comes from
 
@@ -168,7 +175,7 @@ Subdomains need no alias: `music.youtube.com`, `m.youtube.com`, `vm.tiktok.com`,
 
 `SHARED_HOSTS` (hosting suffixes from the public suffix list's private part that a video link may use): `github.io`, `gitlab.io`, `blogspot.com`, `netlify.app`, `vercel.app`, `pages.dev`, `web.app`, `firebaseapp.com`, `appspot.com`, `herokuapp.com`, `neocities.org`, `glitch.me`. `RegistrableHost.of("alice.github.io")` is `github.io`, so a link there gets `SIGN_IN_BAD_SITE` instead of an account that would cover every `github.io` site.
 
-**From the extractor that asked to a site.** yt-dlp's error line starts with the extractor's name in brackets (`ERROR: [youtube] dQw4w9WgXcQ: Sign in to confirm your age`). The part before any `:` is looked up here; with no entry (including `generic`), the site comes from the link.
+**From the extractor that asked to a site.** yt-dlp's error line starts with the extractor's name in brackets (`ERROR: [youtube] dQw4w9WgXcQ: Sign in to confirm your age`). The part before any `:` is looked up here, in lower case; with no entry (including `generic`), the site comes from the link. On a post site whose posts link to other pages (Pinterest, Reddit, Tumblr, X) a refusal counts as the site's own only when its own reader is named, or when `generic` was opening the shared link itself (pin.it, redd.it, Reddit's `/s/` links): that line holds the end of the link. The names are all of yt-dlp's for each site (`scripts/fixtures/video-sites/ytdlp-extractors.json`); the table shows the main one.
 
 | Extractor | Site |
 |---|---|
@@ -186,6 +193,8 @@ Subdomains need no alias: `music.youtube.com`, `m.youtube.com`, `vm.tiktok.com`,
 | `niconico` | `nicovideo.jp` |
 | `patreon` | `patreon.com` |
 | `soundcloud` | `soundcloud.com` |
+| `pinterest` (a board: `pinterestcollection`) | `pinterest.com` |
+| `tumblr` | `tumblr.com` |
 
 The site goes back in the error's details (`details.site`), and TS uses that site for every later call (`signInStatus`, Try again with my account, Sign in to {site}, the next-time question).
 
@@ -245,7 +254,7 @@ With the first switch off, entries that need your account end on `SITE_NEEDS_LOG
 
 - A failed Quick card job with a sign-in code shows a banner: the card title for its code ("Needs your account"), the video's title under it, and **Open**, which opens Download options for that video (the code's table below). `SITE_RATE_LIMITED` has no action.
 - A queue's entries that ended on `SITE_NEEDS_LOGIN` or `SIGN_IN_MISSING` say **Needs your account** (lock icon, warning tone), and each keeps the site from its error (`details.site`, the site of the extractor that asked, which can differ from the playlist's). When any do, the queue card shows **Try these with my account**: `videoQueueRetryWithAccount(id)` writes one grant per site those entries need, sets the queue's `signIn` to `auto`, and runs only those entries again, with your account. This is the usual way to reach it: a public playlist reads without your account, so Choose videos shows no switch, and its age-restricted entries end here. If the retry is refused, the card shows "Couldn't run these again." (`queueRetryFailed`).
-- An entry that never ran because the list stopped itself says **The list stopped**; the queue card's line is "The list stopped. {reason}". An entry you stopped keeps today's "Not added: you stopped". A list stops itself when every later video would fail the same way (the "Stops itself" rows below): the entry whose read stopped it keeps its own label, the rest say The list stopped, and the queue ends as done, not as stopped by you (`ListStopsItself` in `specs/video-sites-quick/PlaylistQueue.tla`). **Try these with my account** is offered only when entries need your account and the list didn't stop itself for another reason: after `SIGN_IN_MISSING` it runs the stopped entries too; after a rate limit, private browsing, an unreadable file or a browser that can't share its sign-in it isn't offered, since running the list again at once would fail the same way (and, for a rate limit, works against the account-risk rule).
+- An entry that never ran because the list stopped itself says **Waiting**: it has not failed, and it isn't counted as failed. The queue card's line is "The list stopped. {reason}". An entry you stopped keeps today's "Not added: you stopped". A list stops itself when every later video would fail the same way (the "Stops itself" rows below): the entry whose read stopped it keeps its own label, the rest say Waiting, and the queue ends as done, not as stopped by you (`ListStopsItself` in `specs/video-sites-quick/PlaylistQueue.tla`). **Try these with my account** is offered only when entries need your account and the list didn't stop itself for another reason: after `SIGN_IN_MISSING` it runs the stopped entries too; after a rate limit, private browsing, an unreadable file or a browser that can't share its sign-in it isn't offered, since the account isn't what is missing. **Resume** is offered then instead (`videoQueueRetryFailed`): it goes on with everything left, and if the site still refuses, the first read stops the list again.
 - A running queue that has a grant shows **Stop using my account** on its card (`videoQueueStopAccount(id)` → `SignInGrants.revokeQueue`): that queue's grant goes, the list is untouched, and the entries left read without your account unless the site is listed. This is the only way to take back a yes for a playlist on a site that isn't listed (it has no Settings row). Added after the second review; the v2 mockups don't draw it.
 
 What each code does:
@@ -255,7 +264,7 @@ What each code does:
 | `SITE_NEEDS_LOGIN` | Needs your account | Goes on | Needs your account · **Open** | **Open** |
 | `SITE_SIGN_IN_REFUSED` | Your account can't watch this | Goes on | Your account can't watch this · **Open** | **Open** |
 | `SITE_BLOCKED_WITH_SIGN_IN` | YouTube blocked it | Goes on | YouTube blocked it · **Open** | **Open** |
-| `SITE_RATE_LIMITED` | Too many videos for now | Stops itself; reason "YouTube is limiting your account for up to an hour." or "{site} is limiting your account or connection for now." | Too many videos for now · none | none |
+| `SITE_RATE_LIMITED` | Too many downloads for now | Stops itself; reason "YouTube is limiting your account for up to an hour." or "{site} is limiting your account or connection for now." | Too many downloads for now · none | none |
 | `SIGN_IN_PRIVATE` | Private browsing is on | Stops itself; reason "Private browsing is on." | Private browsing is on · **Open** | **Open** |
 | `SIGN_IN_MISSING` | Needs your account | Stops itself; reason "Maglev isn't signed in to {site}." | Needs your account · **Open** | **Open** |
 | `SIGN_IN_FILE_UNREADABLE` | Import your cookies file again | Stops itself; reason "Import your cookies file again." | Import your cookies file again · **Open** | **Open** |
@@ -453,9 +462,10 @@ Kotlin sends `details.site` and, for `SIGN_IN_MISSING`, `details.source`. Screen
 | Code | Sent by | Title (also the card's and the notification's title) | Body | Buttons |
 |---|---|---|---|---|
 | `SITE_NEEDS_LOGIN` | Kotlin (yt-dlp) | This video needs your account (card: Needs your account) | {site} only shows this video to people who are signed in. | See [A video needs your account](#a-video-needs-your-account): Sign in to {site} + Try again with my account, or (signed in) Try again with my account + Sign in with another account |
+| `SITE_MAY_NEED_LOGIN` | Kotlin (yt-dlp, a post site only) | May need your account | {site} didn't show this post. It may need an account, or it was removed. | As `SITE_NEEDS_LOGIN`, and Open in Maglev's browser. The site didn't ask for an account in words, so the copy doesn't claim it did. A read treats both codes alike (the same transitions), so your account is used for it only where you allowed that |
 | `SITE_SIGN_IN_REFUSED` | Kotlin (yt-dlp) | Your account can't watch this | Your {site} account can't watch this video. It may be for members only or private. | Close, Sign in with another account |
 | `SITE_BLOCKED_WITH_SIGN_IN` | Kotlin (yt-dlp) | YouTube blocked it | YouTube blocked this video even with your account. Signing in again won't help. Try again later. | Close, Try again (reads once more with the same account) |
-| `SITE_RATE_LIMITED` | Kotlin (yt-dlp) | Too many videos for now | `{site} is limiting your account or connection for now. Try again later.` (YouTube keeps "for up to an hour") | Close |
+| `SITE_RATE_LIMITED` | Kotlin (yt-dlp) | Too many downloads for now | `{site} is limiting your account or connection for now. Try again later.` (YouTube keeps "for up to an hour") | Close |
 | `SIGN_IN_PRIVATE` | Kotlin | Private browsing is on | Turn off private browsing to use your account. On this phone, turning it off also signs you out of every site in Maglev's browser. | Open settings (Privacy and site data), Close |
 | `SIGN_IN_BROWSER_UNSUPPORTED` | Kotlin | Can't use Maglev's browser | Maglev's browser can't share its sign-in on this phone. | Other ways to sign in, Close |
 | `SIGN_IN_MISSING` (`source: file`) | Kotlin | Not in your cookies file | The cookies file you imported has nothing for {site}. | Open cookies file, Close |
@@ -515,10 +525,11 @@ The text is first scrubbed (`SignInRedact.scrub`, below), then split into lines.
 
 1. `unsupported url` → `SITE_NOT_SUPPORTED`; no-video hints → `SITE_NO_VIDEO`; DRM hints → `SITE_PROTECTED` (as today).
 2. `rate-limited by youtube` → `SITE_RATE_LIMITED`. yt-dlp: "…has been rate-limited by YouTube for up to an hour." With an account (`use != null`), `rate-limit reached` / `please wait a few minutes` → `SITE_RATE_LIMITED` (so an Instagram rate-limit with valid cookies doesn't get classified as `SITE_SIGN_IN_REFUSED` and mark `loginStale`); without an account (`use == null`), `rate-limit reached or login required` still offers `SITE_NEEDS_LOGIN`.
-3. `--cookies` → sign-in. This is yt-dlp's own hint, appended by `raise_login_required` (`_login_hint`: "Use --cookies-from-browser or --cookies for the authentication") and by the YouTube extractor to every playability reason containing "sign in" (`_youtube_login_hint`). It covers "Sign in to confirm you're not a bot", "Sign in to confirm your age", "Private video. Sign in if you've been granted access to this video" and "This video is only available for registered users". It is checked before the unavailable hints, so a private video now offers your sign-in; a removed video has no such hint and stays `SITE_UNAVAILABLE`.
+3. `http error 429` with a site known → `SITE_RATE_LIMITED` for that site, with and without an account: signing in changes nothing, and a list stops. A photo lookup answered 429 says the same. Then `--cookies` → sign-in. This is yt-dlp's own hint, appended by `raise_login_required` (`_login_hint`: "Use --cookies-from-browser or --cookies for the authentication") and by the YouTube extractor to every playability reason containing "sign in" (`_youtube_login_hint`). It covers "Sign in to confirm you're not a bot", "Sign in to confirm your age", "Private video. Sign in if you've been granted access to this video" and "This video is only available for registered users". It is checked before the unavailable hints, so a private video now offers your sign-in; a removed video has no such hint and stays `SITE_UNAVAILABLE`.
 4. The unavailable hints → `SITE_UNAVAILABLE`; the upcoming hints → `SITE_UPCOMING` (as today).
-5. The remaining login hints (`login`, `log in`, `sign in`, `members-only`, `join this channel`, `confirm your age`, `age-restricted`) → sign-in. The bare word `cookies` is removed from `LOGIN_HINTS`.
-6. Anything else → `SITE_FAILED` (`VIDEO_SITES_OUTDATED` on the built-in copy, as today).
+5. The remaining login hints (`login`, `log in`, `sign in`, `members-only`, `join this channel`, `confirm your age`, `age-restricted`, Tumblr's `dashboard-only post`) → sign-in. The bare word `cookies` is removed from `LOGIN_HINTS`.
+6. A bare refusal by a post site: HTTP 401 or 403 from Reddit or Tumblr, and also 404 or an empty answer from Pinterest, which says "not found" for a pin it hides → `SITE_MAY_NEED_LOGIN` without an account. With one: Pinterest → `SITE_SIGN_IN_REFUSED`, the others → `SITE_BLOCKS_READER`, because signing in again won't help. Only the site's own reader counts (or `[generic]` on a `pin.it` link): a page the post links to is not the post site. With an account a Pinterest 404 or empty answer is `SITE_UNAVAILABLE`, because the pin itself is gone, and the account's record stays. Reddit's "unable to access the Reddit API" (it comes only with cookies) → `SITE_BLOCKS_READER`.
+7. Anything else → `SITE_FAILED` (`VIDEO_SITES_OUTDATED` on the built-in copy, as today).
 
 "Sign-in" then becomes:
 
@@ -650,7 +661,7 @@ What Maglev does:
 | Imported file in `noBackupFilesDir`, encrypted | `SignInStore` (decision 6) |
 | Only the target site's cookies | `SignInCookies.collect` filter (decision 4) |
 | Private browsing cookies never used | Private profiles, Default-profile reads, the sign-in tab always normal; fallback `PrivateMarker` + `SignInFiles.write` (model rules `NoPrivateCookiesUsed`, `MarkerTruthful`) |
-| A playlist uses your account only while you allow it | `SignInGrants` (grants end with the queue, its card's stop or the site's stop) + `SignInFiles.write` (model `QueueAccount.tla`, rules `NoAccountAfterStop`, `YesKept`) |
+| A playlist uses your account only while you allow it | `SignInGrants` (grants park when the queue ends; its card's stop, site's stop or dismissal removes them) + `SignInFiles.write` (model `QueueAccount.tla`, rules `NoAccountAfterStop`, `YesKept`) |
 
 ## The models
 
@@ -714,7 +725,7 @@ One queue and one site are enough. Each grant names its queue, and the only step
 
 | Design | What it did | Result |
 |---|---|---|
-| `QueueAccount.cfg` | The grant is written before the queue; each entry checks the list and the grant when its read needs the account and again in `SignInFiles.write`; Stop using removes the site and its grants in one lock section, the queue card's stop removes the queue's grant, the queue's end revokes it, and the card's switch going off takes back only the entry it added. | All rules hold in all 658 reachable states. |
+| `QueueAccount.cfg` | The grant is written before the queue; each entry checks the list and the grant when its read needs the account and again in `SignInFiles.write`; Stop using removes the site and its grants in one lock section, the queue card's stop removes the queue's grant, the queue's end makes it unusable (parked in the implementation), and the card's switch going off takes back only the entry it added. | All rules hold in all 658 reachable states. |
 | `QueueSavedOn.cfg` | "Use my account" saved as a plain flag in the queue file (decision 14 before the grant). | `NoAccountAfterStop` breaks in 5 steps: you start with yes, an entry checks, you stop using your account, and the write still sees the flag. |
 | `QueueCheckOnce.cfg` | The entry checks once, when its read needs the account; the write trusts it. | `NoAccountAfterStop` breaks in 5 steps: the stop lands between the check and the write. |
 | `GrantAfterQueue.cfg` | The queue is written first, the grant after it. | `YesKept` breaks in 3 steps: Android closes Maglev between the two, and the queue runs again with no yes. |
@@ -736,7 +747,7 @@ One queue and one site are enough. Each grant names its queue, and the only step
 | `Write` | `SignInFiles.write(…, grant(queueId))` | `SignInFiles.lock` |
 | `ReadEnds` | `SignInFiles.release`, then the result written | `SignInFiles.lock`, then `VideoWork.lock` |
 | `QueueEnds` | `PlaylistQueue` marks the queue done (Stop adding and dismiss end it the same way here) | `VideoWork.lock` |
-| `RevokeQueue` | `SignInGrants.revokeQueue`, right after | `SignInFiles.lock` |
+| `RevokeQueue` | `SignInGrants.parkQueue` after done/full, or `revokeQueue` after a stop | `SignInFiles.lock` |
 | `AndroidKills`, `Restart` | Android; `EngineHost`'s start runs `SignInGrants.sweep` (drops grants of queues that aren't running) | `SignInFiles.lock` |
 
 The queue's own transitions are in [`specs/video-sites-quick/PlaylistQueue.tla`](../video-sites-quick/PlaylistQueue.tla): `YouRetryWithAccount` (done → running, not offered after a self-stop for another reason) and `ListStopsItself` (running → done, the entries left `listStopped`).
@@ -860,7 +871,7 @@ On Android 16, with a release-signed build unless said. **Owner** marks a check 
 29. In a debug build that reports no `GET_COOKIE_INFO`: no **Sign in to {site}** button anywhere; a read that needs the browser ends on "Can't use Maglev's browser" with **Other ways to sign in**, which opens the settings page with that section expanded.
 30. From the Quick card's sign-in block, **Sign in to youtube.com** opens Download options with the sign-in tab on top; Back to the video lands on Download options, which reads again. With the card's job in the background, the notification says "Needs your account" with one action, **Open**, which opens Download options for the video.
 31. **Owner.** A members-only playlist: Choose videos shows "Use my account for these N videos" (on), "Also use it on youtube.com next time" (off) and the risk line. Download: entries use the account, and the site is not added to the list. Repeat with the first switch off: entries say "Needs your account", and **Try these with my account** runs only those, with your account.
-32. A queue that stops itself (private browsing on a fallback WebView, or a rate limit): the entries left say "The list stopped", the card's line gives the reason, and **Try these with my account** is not offered. Tap Stop adding on another queue: its entries say "Not added: you stopped".
+32. A queue that stops itself (private browsing on a fallback WebView, or a rate limit): the entries left say "Waiting", the card's line gives the reason, **Resume** goes on with them, and **Try these with my account** is not offered. Tap Stop adding on another queue: its entries say "Not added: you stopped".
 33. A failed card job with "Needs your account": Transfers shows its banner with the video's title and **Open**, which opens Download options for it.
 34. Provoke each error on each screen and on the card (airplane mode, a removed video, an age-restricted video signed out): no text shows a code (`SIGN_IN_…`), `ERROR:`, `[youtube]` or other yt-dlp text, Copy details included; TalkBack reads the same text as the screen.
 35. In the sign-in tab for a site that offers "Continue with Google" (vimeo.com), tap it: the pop-up opens as a tab with the bar and no pop-up prompt. Write in the PR what happened (expected: Google refuses, or the first page never hears back). The site's own email and password sign-in in the same tab works.
@@ -893,3 +904,8 @@ On Android 16, with a release-signed build unless said. **Owner** marks a check 
 - expo-document-picker `copyToCacheDirectory` (default true copies into the cache) — https://docs.expo.dev/versions/latest/sdk/document-picker/
 - Google refuses OAuth in embedded WebViews — https://developers.google.com/identity/siwg/best-practices ; a 2026 report of the YouTube `ServiceLogin` sign-in working in an Android WebView — https://github.com/SanuSanal/YouPipe/blob/main/docs/account.md
 - Maglev's existing Keystore pattern: `modules/maglev-engine/android/src/main/java/com/maglev/engine/debrid/DebridTokenStore.kt` (branch `feature/debrid-core`)
+# R6 recovery checks
+
+`ReviewR6` checks that an unavailable grant store cannot report revocation while a grant survives, and that superseded
+queue refreshes do not create multiple polling timers. `SignInGrants` owns revocation; `QueueView` owns polling. The
+negative configurations remove those guards. The model abstracts the filesystem and does not prove its durability.

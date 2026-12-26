@@ -32,7 +32,7 @@ import { useSaveTo } from '../components/add/useSaveTo';
 import { saveOptions } from '../utils/saveChoice';
 import { NoSpaceBanner } from '../components/add/NoSpaceBanner';
 import { CARD_TOO_BIG_TITLE, probeErrorView } from '../utils/downloadCopy';
-import { banners, empty, mobileDataLine, notices, queueCopy, recognisedCopy, sessionCopy, videoReadErrorTitle } from '../constants/copy';
+import { banners, empty, mobileDataLine, notices, queueCopy, recognisedCopy, sessionCopy, signInCopy, videoReadErrorTitle } from '../constants/copy';
 import { isCloudShareLink, recognisedLink } from '../utils/linkRecognised';
 import { useSettings } from '../context/SettingsContext';
 import { START_ENGINE_LABEL, engineStoppedBody, isEngineStopped } from '../utils/addErrorNotice';
@@ -41,7 +41,7 @@ import { extractYouTubePlaylistUrl, isPlaylistUrl } from '../utils/videoPlaylist
 import { openBrowser } from '../utils/browser/openBrowser';
 import { NextTimeQuestion, SignInErrorBlock, useNextTimeQuestion } from '../components/videoSites/SignInBlock';
 import { VideoReadFailed } from '../components/videoSites/VideoReadFailed';
-import { isSignInCode, privateReadMode, startFailureText } from '../utils/signIn';
+import { BROWSER_ACTION_ACCESSIBILITY_LABEL, isSignInCode, privateReadMode, startFailureText } from '../utils/signIn';
 import { fileKind } from '../utils/fileKind';
 import { SubtitlesAutoRow, useSubtitlesAuto } from '../components/search/SubtitlesAutoRow';
 import { askSubtitles, markNotThisOne } from '../utils/subtitles/requests';
@@ -50,7 +50,7 @@ import { takeVideoPick } from '../utils/browser/earlyRead';
 import { readerStartHelp, videoSitesCopy } from '../constants/selfUpdateCopy';
 import {
   applySoundQuality, baseNameProblem, buildVideoSiteInfo, defaultSoundQuality, defaultVideoOption, engineHeaders, errorEndsHere, errorOffersBrowser, offersOtherApps,
-  isMusicLink, isNoVideoError, videoSiteErrorAction, isPostLink, isVideoLink, offersReaderUpdate, partsOption, suggestedBaseName, videoSiteErrorMessage,
+  isMusicLink, isNoVideoError, videoSiteErrorAction, isPostLink, isVideoLink, offersReaderUpdate, linkKind, partsOption, readingLine, suggestedBaseName, videoSiteErrorMessage,
   type SoundQuality, type VideoSiteErrorDetails, type VideoSiteInfo,
 } from '../utils/videoSites';
 import { startVideoSiteStream } from '../utils/videoSiteStream';
@@ -93,7 +93,7 @@ async function readerWait<T>(work: () => Promise<T>, ms: number): Promise<T | nu
 /** Keep specific video errors and reader recovery guidance after a quiet page read. */
 const PAGE_READ_KEEPS: ReadonlySet<string> = new Set([
   'SITE_NEEDS_LOGIN', 'SITE_PROTECTED', 'VIDEO_SITES_OUTDATED', 'SITE_STREAM_ONLY', 'STREAM_LIVE', 'SITE_UPCOMING',
-  'SITE_BLOCKS_READER', 'SITE_READER_FAILED', 'SITE_RESTORE_PENDING',
+  'SITE_BLOCKS_READER', 'SITE_READER_FAILED', 'SITE_RESTORE_PENDING', 'SITE_PHOTOS_REFUSED',
 ]);
 
 /** Matches the compact font-scale threshold in components/transfers/speedHold.ts (Android reports 1.3 as 1.2999999). */
@@ -147,7 +147,7 @@ export default function AddDownloadScreen() {
   // The read is a guess on a link that isn't on the video-site list (the check called it a page): it says so while it
   // works and gives up after PAGE_READ_MS.
   const [pageRead, setPageRead] = useState(false);
-  // The video-site read's error code, for the second action of its error screen (Open in Maglev's browser).
+  // The video-site read's error code, for the second action of its error screen (Browser).
   const [siteCode, setSiteCode] = useState<string | null>(null);
   // The site (and where an account would have come from) the read's error names, for the sign-in block.
   const [siteDetails, setSiteDetails] = useState<VideoSiteErrorDetails | null>(null);
@@ -353,9 +353,11 @@ export default function AddDownloadScreen() {
     setNoVideo((isNoVideoError(res.code) || errorEndsHere(res.code)) && !errorOffersBrowser(res.code));
     setNotAFile(errorOffersBrowser(res.code));
     setReaderOld(offersReaderUpdate(res.code));
-    // A site that blocks the reader says so in the title too: "Can't use this link" would blame the link.
-    const title = res.code === 'SITE_BLOCKS_READER' ? videoReadErrorTitle(res.code) : undefined;
-    setErrorView({ body: videoSiteErrorMessage(res.code, res.details, isPostLink(input), isMusicLink(input)), primary: 'retry', ...(title ? { title } : {}) });
+    // A site that blocks the reader says so in the title too: "Can't use this link" would blame the link. So does a
+    // failed read of a page Maglev doesn't know.
+    const page = linkKind(input) === 'page';
+    const title = res.code === 'SITE_BLOCKS_READER' || (page && res.code === 'SITE_FAILED') ? videoReadErrorTitle(res.code, false, false, page) : undefined;
+    setErrorView({ body: videoSiteErrorMessage(res.code, res.details, isPostLink(input), isMusicLink(input), page), primary: 'retry', ...(title ? { title } : {}) });
     setPhase('error');
     return true;
   }, [router, privateOpen]);
@@ -859,7 +861,7 @@ export default function AddDownloadScreen() {
               {peek.channel ? <Text style={styles.peekChannel} numberOfLines={1}>{peek.channel}</Text> : null}
             </View>
           ) : null}
-          <Text style={peek ? styles.caption : styles.heading} accessibilityLiveRegion="polite">{phase === 'updating' ? videoSitesCopy.add.updating : pageRead ? 'Looking for a video on this page…' : 'Reading the video…'}</Text>
+          <Text style={peek ? styles.caption : styles.heading} accessibilityLiveRegion="polite">{phase === 'updating' ? videoSitesCopy.add.updating : readingLine(urlRef.current, pageRead)}</Text>
           <View style={styles.loadingBar}>
             <ProgressBar indeterminate decorative />
           </View>
@@ -953,10 +955,11 @@ export default function AddDownloadScreen() {
   }
   if (phase === 'error' && readerOld) {
     return (
-      <Screen title="Add a link" onBack={close}>
+      <Screen title="Add a link" onBack={close} scroll>
         <EmptyBlock
           icon="warning"
           error
+          pairedActions
           title={empty.addDownload.badLink.title}
           body={errorView?.body}
           primary={{ label: videoSitesCopy.add.updateNow, onPress: () => void updateReaderAndRetry() }}
@@ -967,16 +970,17 @@ export default function AddDownloadScreen() {
   }
   if (phase === 'error' && noVideo) {
     return (
-      <Screen title="Add a link" onBack={close}>
+      <Screen title="Add a link" onBack={close} scroll>
         <EmptyBlock
           icon="warning"
           error
+          pairedActions
           title={errorView?.title ?? empty.addDownload.badLink.title}
           body={errorView?.body}
           primary={{ label: 'Back', onPress: backToInput }}
           secondary={
             videoSiteErrorAction(siteCode ?? undefined).secondary === 'browser'
-              ? { label: "Open in Maglev's browser", onPress: () => openBrowser(router, { url: urlRef.current }, 'replace') }
+              ? { label: signInCopy.openInBrowser, accessibilityLabel: BROWSER_ACTION_ACCESSIBILITY_LABEL, onPress: () => openBrowser(router, { url: urlRef.current }, 'replace') }
               : undefined
           }
         />
@@ -1007,6 +1011,7 @@ export default function AddDownloadScreen() {
           icon="warning"
           error
           title={errorView?.title ?? empty.addDownload.badLink.title}
+          pairedActions={!!siteCode}
           body={signsInHere ? undefined : errorView?.body}
           primary={
             notAFile
@@ -1111,7 +1116,7 @@ export default function AddDownloadScreen() {
           />
         ) : null}
         <View style={styles.captionRow}>
-          <Text style={styles.caption}>Some video links can fail. If this one does,</Text>
+          <Text style={styles.caption}>Some links can fail. If this one does,</Text>
           <PressableScale
             onPress={openBugReport}
             hitSlop={{ top: 14, bottom: 14, left: 8, right: 8 }}

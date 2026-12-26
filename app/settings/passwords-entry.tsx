@@ -40,6 +40,7 @@ export default function PasswordEntry() {
   const [editing, setEditing] = useState<Edit | null>(null);
   const [asking, setAsking] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [deletePending, setDeletePending] = useState(false);
 
   const show = () => ask(async () => {
     const reply = await api.passwordShow(id);
@@ -85,7 +86,11 @@ export default function PasswordEntry() {
     const reply = await api.passwordDelete(id);
     setBusy(false);
     setAsking(false);
-    if (!reply.ok) return tell(reply, { retry: () => setAsking(true) });
+    if (!reply.ok) {
+      if (reply.code === 'PW_WRITE_FAILED') setDeletePending(true);
+      return tell(reply, { retry: () => setAsking(true) });
+    }
+    setDeletePending(false);
     showNotice({ message: c.entry.deleted }, 3000);
     router.back();
   };
@@ -98,6 +103,8 @@ export default function PasswordEntry() {
         <Button fullWidth label={c.entry.delete} variant="ghostDanger" onPress={() => { haptic('warn'); setAsking(true); }} />
         <Button fullWidth label={c.entry.edit} onPress={() => void edit()} />
       </>
+    ) : !row && deletePending ? (
+      <Button fullWidth label={c.tryAgain} onPress={() => setAsking(true)} />
     ) : null}>
       <Stack.Screen options={{ headerShown: false }} />
       {error ? <EmptyBlock error icon="warning" title={c.page.busy.title} body={failure(error)?.text} primary={{ label: c.tryAgain, onPress: () => void reload() }} /> : null}
@@ -140,7 +147,7 @@ export default function PasswordEntry() {
           <Button fullWidth label={c.cancel} variant="secondary" disabled={busy} onPress={() => setAsking(false)} />
         </ButtonPair>
       }>
-        <Text style={styles.note}>{row ? c.entry.deleteBody(row.username || c.noName, row.host) : ''}</Text>
+        <Text style={styles.note}>{row ? c.entry.deleteBody(row.username || c.noName, row.host) : deletePending ? "The password was removed, but the change isn't confirmed yet. Try again." : ''}</Text>
       </Dialog>
     </PasswordPage>
   );

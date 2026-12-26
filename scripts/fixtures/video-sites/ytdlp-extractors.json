@@ -1,0 +1,23 @@
+{
+  "from": "yt-dlp 2026.8.19: IE_NAME of every extractor in the modules of these sites",
+  "sites": {
+    "bilibili.com": ["BiliBili","BiliBiliBangumi","BiliBiliBangumiMedia","BiliBiliBangumiSeason","BiliBiliDynamic","BiliBiliPlayer","BiliBiliSearch","BiliLive","Bilibili category extractor","BilibiliAudio","BilibiliAudioAlbum","BilibiliCheese","BilibiliCheeseSeason","BilibiliCollectionList","BilibiliFavoritesList","BilibiliPlaylist","BilibiliSeriesList","BilibiliSpaceAudio","BilibiliSpaceVideo","BilibiliWatchlater"],
+    "bilibili.tv": ["BiliIntl","biliIntl:series"],
+    "dailymotion.com": ["dailymotion","dailymotion:playlist","dailymotion:search","dailymotion:user"],
+    "facebook.com": ["FacebookPluginsVideo","FacebookRedirectURL","facebook","facebook:ads","facebook:reel"],
+    "instagram.com": ["Instagram","InstagramIOS","instagram:story","instagram:tag","instagram:user"],
+    "nicovideo.jp": ["NiconicoUser","niconico","niconico:history","niconico:live","niconico:playlist","niconico:series","niconico:tag","nicovideo:search","nicovideo:search:date","nicovideo:search_url"],
+    "patreon.com": ["patreon","patreon:campaign"],
+    "pinterest.com": ["Pinterest","PinterestCollection"],
+    "reddit.com": ["Reddit"],
+    "soundcloud.com": ["SoundcloudEmbed","soundcloud","soundcloud:playlist","soundcloud:related","soundcloud:search","soundcloud:set","soundcloud:trackstation","soundcloud:user","soundcloud:user:permalink"],
+    "tiktok.com": ["TikTok","tiktok:collection","tiktok:effect","tiktok:live","tiktok:sound","tiktok:tag","tiktok:user","vm.tiktok"],
+    "tumblr.com": ["Tumblr"],
+    "twitch.tv": ["twitch:clips","twitch:collection","twitch:stream","twitch:videos","twitch:videos:clips","twitch:videos:collections","twitch:vod"],
+    "vimeo.com": ["vimeo","vimeo:album","vimeo:channel","vimeo:event","vimeo:group","vimeo:likes","vimeo:ondemand","vimeo:pro","vimeo:review","vimeo:user","vimeo:watchlater"],
+    "vk.com": ["vk","vk:uservideos","vk:wallpost"],
+    "x.com": ["twitter","twitter:amplify","twitter:broadcast","twitter:card","twitter:shortener","twitter:spaces"],
+    "youtube.com": ["YoutubeLivestreamEmbed","YoutubeYtBe","youtube","youtube:clip","youtube:consent","youtube:favorites","youtube:history","youtube:music:search_url","youtube:notif","youtube:playlist","youtube:recommended","youtube:search","youtube:search_url","youtube:shorts:pivot:audio","youtube:subscriptions","youtube:tab","youtube:truncated_id","youtube:truncated_url","youtube:user","youtube:watchlater"]
+  },
+  "others": ["generic","NiconicoChannelPlus","web.archive:youtube","Douyin","vhx:embed","VKPlay","VKPlayLive"]
+}

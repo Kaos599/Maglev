@@ -14,7 +14,7 @@ Every guide, grouped by what you want to do. Use search if you know the words.
 
 - [Downloading videos and audio](/maglev/docs/guides/video-and-audio): Choose video qualities, sound languages, and Audio only formats (Best quality, Original, Opus, M4A, MP3) with tags and cover art in Maglev for Android.
 - [Downloading playlists and albums](/maglev/docs/guides/playlists): Pick exactly which videos or songs to download from a playlist, channel, or album in Maglev, keep them numbered in order, and save them as a batch.
-- [Save photos from posts](/maglev/docs/guides/photos): Save full-size photos and galleries from public posts on Instagram, X (Twitter), Bluesky, Pinterest, Tumblr, and Flickr directly on Android with Maglev.
+- [Save photos from posts](/maglev/docs/guides/photos): Save full-size photos and galleries from public posts on Instagram, Bluesky, Pinterest, Tumblr, and Flickr directly on Android with Maglev.
 - [Download options for videos](/maglev/docs/guides/download-options): Every choice on Download options for one video link: what to save, quality, sound format, subtitles, file name and folder.
 - [Files, links and batches](/maglev/docs/guides/files-and-links): Download direct HTTP files, refresh expired links, save cloud share links, and queue multiple downloads with pause, resume, and retry in Maglev.
 - [Add many links at once](/maglev/docs/guides/multiple-links): Paste a list of links or import a .txt file into Maglev, review every detected video, file, or magnet link, and add only the items you want.

@@ -2,10 +2,7 @@
 import { recognisedCopy } from '../constants/copy.ts';
 import { joinLinks } from '../modules/maglev-engine/src/linkText.ts';
 import { isPlaylistUrl } from './videoPlaylist.ts';
-import { isMusicLink, isVideoLink, videoSiteName } from './videoSites.ts';
-
-/** Sites whose pages are posts rather than videos. */
-const POST_SITES = new Set(['Instagram', 'X', 'Reddit', 'Tumblr', 'LinkedIn']);
+import { isMusicLink, isPostLink, isVideoLink, videoSiteName } from './videoSites.ts';
 
 /** Google Docs, Sheets, Slides and Forms have no file behind the link; the engine names them, and so does the field. */
 const GOOGLE_APPS: Record<string, string> = { document: 'Google Docs', spreadsheets: 'Google Sheets', presentation: 'Google Slides', forms: 'Google Forms' };
@@ -138,7 +135,7 @@ export function recognisedLink(text: string): string | null {
       }
       return isPlaylistUrl(u) ? recognisedCopy.songs(site) : recognisedCopy.song(site);
     }
-    if (site) return POST_SITES.has(site) ? recognisedCopy.post(site) : recognisedCopy.video(site);
+    if (site) return isPostLink(u) ? recognisedCopy.post(site) : recognisedCopy.video(site);
   }
   return recognisedCopy.other(host);
 }

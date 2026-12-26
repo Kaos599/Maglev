@@ -722,7 +722,7 @@ object VideoJobs {
         else -> VideoErrorSteps.jobAction(code)
     }
 
-    private fun titleOf(code: String, url: String, source: String?): String = when (code) {
+    private fun titleOf(c: Context, code: String, url: String, source: String?): String = when (code) {
         PLAYLIST -> QuickShareText.PLAYLIST_TITLE
         NO_SPACE -> QuickShareText.NO_SPACE_TITLE
         FILE_TOO_LARGE -> QuickShareText.STORAGE_TITLE
@@ -730,7 +730,9 @@ object VideoJobs {
         "ENGINE_UNAVAILABLE" -> QuickShareText.ENGINE_FAILED
         in STORAGE_CODES -> QuickShareText.STORAGE_TITLE
         VideoSites.READ_TIMEOUT -> QuickShareText.tooLong(VideoHosts.hostOf(url)?.removePrefix("www.") ?: url)
-        else -> QuickShareText.errorTitle(code, source, VideoHosts.isPostLink(url))
+        else -> VideoHosts.kind(c, url).let { kind ->
+            QuickShareText.errorTitle(code, source, VideoHosts.isPostLink(url), song = kind == VideoHosts.Kind.SONG, page = kind == VideoHosts.Kind.PAGE)
+        }
     }
 
     private fun bodyOf(code: String, extra: String?, site: String?, source: String?, url: String?): String = when (code) {
@@ -789,7 +791,7 @@ object VideoJobs {
             "storage" -> QuickShareText.OPEN_STORAGE to "settings/storage"
             else -> QuickShareText.SHOW to "from/notification"
         }
-        VideoNotices.jobFailed(c, id, titleOf(code, url, source), bodyOf(code, extra, site, source, url).ifEmpty { url }, label, route, retry = step == "try_again")
+        VideoNotices.jobFailed(c, id, titleOf(c, code, url, source), bodyOf(code, extra, site, source, url).ifEmpty { url }, label, route, retry = step == "try_again")
     }
 
     /** A job as `videoWorkList` sends it. */
