@@ -131,7 +131,7 @@ function finishLocale(html, code) {
   const pages = pageLocale(code);
   const swaps = [
     [fineLine(), fineLine(I18N.languages.find((l) => l.code === code))],
-    ...(pages ? G.guides.map((g) => [`lang="en">${esc(g.h1)}</a>`, `>${esc(lookup(pages.strings || pages, `guide.${g.slug}.h1`))}</a>`]) : []),
+    ...(pages ? G.guides.map((g) => [` lang="en">${esc(g.h1)}<`, `>${esc(lookup(pages.strings || pages, `guide.${g.slug}.h1`))}<`]) : []),
     ...(cw ? [['Open source', 'openSource'], ['Closed source', 'closedSource']].map(([en, k]) => [`<span class="kind">${en}</span>`, `<span class="kind">${esc(lookup(cw, `compare.kind.${k}`))}</span>`]) : []),
     ...CMP_APPS.filter((a) => a.summary).map((a) => [`. ${esc(a.summary)}</li>`, `. ${esc(lookup(more, `apps.${a.id}`))}</li>`]),
     ['>Not listed<', `>${esc(lookup(more, 'apps.notListed'))}<`],
@@ -660,7 +660,7 @@ ${content.features.map((f, i) => featureRow(f, i, content.screenAlt, s)).join('\
     <div class="feature-guides">
       <h3>${esc(s('home.features.guides'))}</h3>
       <div class="directory-links">
-${G.guides.map((g) => `        <a href="${BASE_PATH}/${esc(g.slug)}" lang="en">${esc(g.h1)}</a>`).join('\n')}
+${G.guides.map((g) => `        <a href="${BASE_PATH}/${esc(g.slug)}"><span lang="en">${esc(g.h1)}</span>${icon('chevron-right')}</a>`).join('\n')}
       </div>
     </div>
   </div>

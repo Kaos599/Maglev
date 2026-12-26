@@ -265,14 +265,6 @@
     },
     {
       "@type": "Question",
-      "name": "Welche Streams kann Maglev nicht speichern?",
-      "acceptedAnswer": {
-        "@type": "Answer",
-        "text": "DRM-geschützte und Live-Streams sowie manche Player, die ihr Video in der Seite verstecken. Dazu gehört HLS mit SAMPLE-AES und Netflix-artig geschütztes Video. Maglev umgeht niemals DRM, und wenn es etwas nicht speichern kann, sagt es dir, warum."
-      }
-    },
-    {
-      "@type": "Question",
       "name": "Kann Maglev YouTube-Videos herunterladen?",
       "acceptedAnswer": {
         "@type": "Answer",
@@ -465,10 +457,10 @@
     },
     {
       "@type": "Question",
-      "name": "Belastet Maglev den Akku?",
+      "name": "Wie spart Maglev Akku?",
       "acceptedAnswer": {
         "@type": "Answer",
-        "text": "Es verbraucht Akku während des Downloads, wie jede Download-App, und Torrents verbrauchen ihn auch, während sie mit anderen teilen. Damit es im Rahmen bleibt, kann Maglev bei niedrigem Akkustand pausieren, nur beim Laden herunterladen und das Teilen eines Torrents beenden, sobald er die von dir festgelegte Ratio oder Zeit erreicht."
+        "text": "Die Download-Engine von Maglev ist in Rust geschrieben. Um Akku zu sparen, kannst du Downloads pausieren, wenn der Akkustand niedrig ist, oder nur während des Ladens herunterladen."
       }
     },
     {
@@ -509,14 +501,6 @@
       "acceptedAnswer": {
         "@type": "Answer",
         "text": "Maglev ist stabil und wächst weiter: Neue Funktionen und Korrekturen kommen mit regelmäßigen Updates. Wenn etwas schiefgeht, melde es bitte auf GitHub."
-      }
-    },
-    {
-      "@type": "Question",
-      "name": "Wer entwickelt Maglev?",
-      "acceptedAnswer": {
-        "@type": "Answer",
-        "text": "Harsh Dayal entwickelt Maglev. Du findest ihn auf harshdayal.dev und auf GitHub als Kaos599."
       }
     },
     {
@@ -732,7 +716,7 @@
         <details class="more-specs">
           <summary aria-labelledby="share-download-details share-download-title"><span id="share-download-details">Details</span></summary>
           <ul class="specs">
-            <li>Der Download nutzt deine Einstellungen für Videoseiten, stelle die Qualität also vorher dort ein</li>
+            <li>Lege in Einstellungen → Videoseiten die Qualität fest. Wähle unter Wenn du einen Link teilst die Option Sofort herunterladen.</li>
             <li>Ein YouTube-Playlist-Link öffnet weiterhin die Karte, damit du die Videos anhaken kannst, ebenso jeder Link, solange die Videoqualität auf Jedes Mal fragen steht oder Benachrichtigungen aus sind</li>
             <li>Ein Video, das du bereits hinzufügst, wird nicht doppelt hinzugefügt</li>
           </ul>
@@ -773,7 +757,7 @@
           <summary aria-labelledby="open-with-details open-with-title"><span id="open-with-details">Details</span></summary>
           <ul class="specs">
             <li>Nichts wird hinzugefügt, bis du auf Herunterladen tippst</li>
-            <li>Unter Einstellungen → Browser → Allgemein gibt es dafür einen Schalter, standardmäßig an</li>
+            <li>Suche in Einstellungen → Browser → Allgemein nach Links aus anderen Apps öffnen. Die Option ist standardmäßig aktiviert.</li>
           </ul>
         </details>
       </div>
@@ -962,7 +946,7 @@
         <details class="more-specs">
           <summary aria-labelledby="boost-details boost-title"><span id="boost-details">Details</span></summary>
           <ul class="specs">
-            <li>Braucht eine Datei, die in Teilen lädt: Ein Download aus einem Stück oder eine Seite, die nur eine Verbindung erlaubt, wird nicht schneller</li>
+            <li>Aktiviere den Boost-Modus unter Einstellungen → Geschwindigkeit und Teilen. Er funktioniert, wenn die Website mehrere Verbindungen gleichzeitig zulässt.</li>
             <li>Seiten, die nur von einer Adresse aus funktionieren (darunter YouTube), Debrid- und angemeldete Downloads bleiben bei Wi-Fi</li>
             <li>Ein Limit für mobile Daten ist standardmäßig an: 1 GB pro Tag, jede Menge von 50 MB bis 1 TB, die du eintippst, gezählt pro Tag oder pro Monat (du wählst den Tag, an dem der Monat neu beginnt). Schalte das Limit aus, wenn dein Tarif unbegrenzte mobile Daten hat</li>
             <li>Der Boost-Modus ist aus, solange ein VPN aktiv ist, im Roaming, mit gesetztem Proxy, mit Nur Wi-Fi oder Nur über VPN herunterladen, mit Datensparmodus oder Akku-Sparmodus und wenn das Handy heiß ist</li>
@@ -980,12 +964,12 @@
     </article>
     </div>
     <div class="feature-guides">
-      <h3>Video-Anleitungen:</h3>
+      <h3>Anleitungen</h3>
       <div class="directory-links">
-        <a href="/maglev/de/youtube-downloader-android" >YouTube-Downloader für Android</a>
-        <a href="/maglev/de/instagram-reels-downloader" >Instagram-Reels-Downloader für Android</a>
-        <a href="/maglev/de/twitter-video-downloader" >X-Video-Downloader (Twitter) für Android</a>
-        <a href="/maglev/de/torrent-downloader-android" >Torrent-Downloader für Android</a>
+        <a href="/maglev/de/youtube-downloader-android"><span>YouTube-Downloader für Android</span><svg class="px" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M16 13v-2h-2v2h2Zm-2-2V9h-2v2h2Zm0 4v-2h-2v2h2Zm-2-6V7h-2v2h2Zm0 8v-2h-2v2h2ZM10 7V5H8v2h2Zm0 12v-2H8v2h2Z"/></svg></a>
+        <a href="/maglev/de/instagram-reels-downloader"><span>Instagram-Reels-Downloader für Android</span><svg class="px" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M16 13v-2h-2v2h2Zm-2-2V9h-2v2h2Zm0 4v-2h-2v2h2Zm-2-6V7h-2v2h2Zm0 8v-2h-2v2h2ZM10 7V5H8v2h2Zm0 12v-2H8v2h2Z"/></svg></a>
+        <a href="/maglev/de/twitter-video-downloader"><span>X-Video-Downloader (Twitter) für Android</span><svg class="px" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M16 13v-2h-2v2h2Zm-2-2V9h-2v2h2Zm0 4v-2h-2v2h2Zm-2-6V7h-2v2h2Zm0 8v-2h-2v2h2ZM10 7V5H8v2h2Zm0 12v-2H8v2h2Z"/></svg></a>
+        <a href="/maglev/de/torrent-downloader-android"><span>Torrent-Downloader für Android</span><svg class="px" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M16 13v-2h-2v2h2Zm-2-2V9h-2v2h2Zm0 4v-2h-2v2h2Zm-2-6V7h-2v2h2Zm0 8v-2h-2v2h2ZM10 7V5H8v2h2Zm0 12v-2H8v2h2Z"/></svg></a>
       </div>
     </div>
   </div>
@@ -1179,10 +1163,6 @@
       <div class="a"><p>Maglev ist eine kostenlose Open-Source-Option. Es findet HLS- (.m3u8) und DASH-Streams, während eine Seite abspielt, lässt dich Qualität und Tonsprache wählen und speichert die Teile als eine Videodatei, ein MP4, wann immer das Video es erlaubt. Es verarbeitet On-Demand-Streams, auch AES-128-verschlüsseltes HLS, und lehnt DRM-geschützte und Live-Streams ab.</p></div>
     </details>
     <details>
-      <summary><span class="q">Welche Streams kann Maglev nicht speichern?</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
-      <div class="a"><p>DRM-geschützte und Live-Streams sowie manche Player, die ihr Video in der Seite verstecken. Dazu gehört HLS mit SAMPLE-AES und Netflix-artig geschütztes Video. Maglev umgeht niemals DRM, und wenn es etwas nicht speichern kann, sagt es dir, warum.</p></div>
-    </details>
-    <details>
       <summary><span class="q">Kann Maglev YouTube-Videos herunterladen?</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
       <div class="a"><p>Ja. Teile den Link, und sofort öffnet sich eine Karte: Tippe auf Herunterladen oder wähle aus bis zu 8 Qualitäten, Nur Audio (beste Qualität, Original, Opus, M4A oder MP3). Maglev liest es mit yt-dlp auf deinem Handy, lässt dich die Tonsprache wählen, wenn ein Video Synchronfassungen hat, und aktualisiert yt-dlp einmal täglich über Wi-Fi mit Prüfsummen- und Rollback-Schutz (Einstellungen &gt; Videoseiten). Bei altersbeschränkten Videos oder Videos nur für Mitglieder melde dich im Browser von Maglev bei YouTube an. Siehe die <a href="/maglev/de/youtube-downloader-android" rel="noopener">YouTube-Downloader-Anleitung</a>.</p></div>
     </details>
@@ -1279,8 +1259,8 @@
       <div class="a"><p>Ja. Du kannst Maglev so einstellen, dass es nur über Wi-Fi, nur mit aktivem VPN oder nur beim Laden herunterlädt. Du kannst auch Geschwindigkeitslimits und einen Zeitplan festlegen, wann Downloads laufen oder gedrosselt werden.</p></div>
     </details>
     <details>
-      <summary><span class="q">Belastet Maglev den Akku?</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
-      <div class="a"><p>Es verbraucht Akku während des Downloads, wie jede Download-App, und Torrents verbrauchen ihn auch, während sie mit anderen teilen. Damit es im Rahmen bleibt, kann Maglev bei niedrigem Akkustand pausieren, nur beim Laden herunterladen und das Teilen eines Torrents beenden, sobald er die von dir festgelegte Ratio oder Zeit erreicht.</p></div>
+      <summary><span class="q">Wie spart Maglev Akku?</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
+      <div class="a"><p>Die Download-Engine von Maglev ist in Rust geschrieben. Um Akku zu sparen, kannst du Downloads pausieren, wenn der Akkustand niedrig ist, oder nur während des Ladens herunterladen.</p></div>
     </details>
     <details>
       <summary><span class="q">Wie bekomme ich Updates?</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
@@ -1301,10 +1281,6 @@
     <details>
       <summary><span class="q">Ist Maglev fertig?</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
       <div class="a"><p>Maglev ist stabil und wächst weiter: Neue Funktionen und Korrekturen kommen mit regelmäßigen Updates. Wenn etwas schiefgeht, melde es bitte auf GitHub.</p></div>
-    </details>
-    <details>
-      <summary><span class="q">Wer entwickelt Maglev?</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
-      <div class="a"><p>Harsh Dayal entwickelt Maglev. Du findest ihn auf <a href="https://harshdayal.dev" rel="author">harshdayal.dev</a> und auf GitHub als <a href="https://github.com/Kaos599" rel="me">Kaos599</a>.</p></div>
     </details>
     <details>
       <summary><span class="q">Wie melde ich einen Fehler oder wünsche mir eine Funktion?</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>

@@ -265,14 +265,6 @@
     },
     {
       "@type": "Question",
-      "name": "Maglev가 저장할 수 없는 스트림은 무엇인가요?",
-      "acceptedAnswer": {
-        "@type": "Answer",
-        "text": "DRM 보호 스트림과 라이브 스트림, 그리고 동영상을 페이지 안에 숨기는 일부 플레이어예요. SAMPLE-AES를 쓰는 HLS와 Netflix식 보호 동영상도 포함돼요. Maglev는 DRM을 우회하지 않으며, 저장할 수 없으면 그 이유를 알려 줘요."
-      }
-    },
-    {
-      "@type": "Question",
       "name": "Maglev로 YouTube 동영상을 다운로드할 수 있나요?",
       "acceptedAnswer": {
         "@type": "Answer",
@@ -465,10 +457,10 @@
     },
     {
       "@type": "Question",
-      "name": "Maglev가 배터리를 많이 소모하나요?",
+      "name": "Maglev는 배터리를 어떻게 절약하나요?",
       "acceptedAnswer": {
         "@type": "Answer",
-        "text": "다운로드하는 동안은 다른 다운로드 앱처럼 배터리를 써요. 토렌트는 다른 사람들과 공유하는 동안에도 배터리를 써요. 이를 관리하려면 Maglev가 배터리가 부족할 때 일시정지하고, 충전 중에만 다운로드하고, 정한 비율이나 시간에 도달하면 토렌트 공유를 멈추게 할 수 있어요."
+        "text": "Maglev의 다운로드 엔진은 Rust로 만들어졌어요. 배터리를 절약하려면 배터리가 부족할 때 다운로드를 일시정지하거나 충전 중에만 다운로드하세요."
       }
     },
     {
@@ -509,14 +501,6 @@
       "acceptedAnswer": {
         "@type": "Answer",
         "text": "Maglev는 안정적이고 계속 성장하고 있어요. 새 기능과 수정이 정기 업데이트로 제공돼요. 문제가 생기면 GitHub에 알려 주세요."
-      }
-    },
-    {
-      "@type": "Question",
-      "name": "누가 Maglev를 만드나요?",
-      "acceptedAnswer": {
-        "@type": "Answer",
-        "text": "Harsh Dayal이 Maglev를 만들어요. harshdayal.dev와 GitHub의 Kaos599에서 만날 수 있어요."
       }
     },
     {
@@ -732,7 +716,7 @@
         <details class="more-specs">
           <summary aria-labelledby="share-download-details share-download-title"><span id="share-download-details">자세히</span></summary>
           <ul class="specs">
-            <li>다운로드는 Video sites 설정을 따르니, 먼저 거기서 화질을 설정하세요.</li>
+            <li>Settings → Video sites에서 화질을 설정하세요. When you share a link에서 Download right away를 선택하세요.</li>
             <li>YouTube 재생목록 링크는 여전히 카드가 열려 동영상을 체크할 수 있어요. 화질이 ‘Ask each time’으로 되어 있거나 알림이 꺼져 있을 때도 모든 링크가 카드를 열어요.</li>
             <li>이미 추가 중인 동영상은 두 번 추가되지 않아요.</li>
           </ul>
@@ -773,7 +757,7 @@
           <summary aria-labelledby="open-with-details open-with-title"><span id="open-with-details">자세히</span></summary>
           <ul class="specs">
             <li>Download를 누르기 전에는 아무것도 추가되지 않아요.</li>
-            <li>Settings → Browser → General에 이 기능의 스위치가 있으며 기본으로 켜져 있어요.</li>
+            <li>Settings → Browser → General에서 Open links from other apps를 확인하세요. 기본으로 켜져 있어요.</li>
           </ul>
         </details>
       </div>
@@ -962,7 +946,7 @@
         <details class="more-specs">
           <summary aria-labelledby="boost-details boost-title"><span id="boost-details">자세히</span></summary>
           <ul class="specs">
-            <li>여러 조각으로 받는 파일에만 효과가 있어요. 한 덩어리로 받는 다운로드나 연결 하나만 허용하는 사이트는 빨라지지 않아요.</li>
+            <li>Settings → Speed and sharing에서 Boost mode를 켜세요. 사이트가 여러 연결을 동시에 허용할 때 작동해요.</li>
             <li>하나의 주소에서만 작동하는 사이트(YouTube 포함), debrid, 로그인한 다운로드는 Wi-Fi를 그대로 써요.</li>
             <li>모바일 데이터 한도는 기본으로 켜져 있어요: 하루 1 GB이고, 50 MB에서 1 TB까지 직접 입력할 수 있으며, 하루 또는 한 달 단위로 계산해요(월이 시작되는 날은 직접 정해요). 모바일 데이터가 무제한이면 한도를 꺼도 돼요.</li>
             <li>VPN이 켜져 있거나, 로밍 중이거나, 프록시가 설정됐거나, Wi-Fi only나 Only download over a VPN이 켜져 있거나, Data Saver나 battery saver가 켜져 있거나, 휴대폰이 뜨거울 때는 부스트 모드가 꺼져요.</li>
@@ -980,12 +964,12 @@
     </article>
     </div>
     <div class="feature-guides">
-      <h3>동영상 가이드:</h3>
+      <h3>가이드</h3>
       <div class="directory-links">
-        <a href="/maglev/ko/youtube-downloader-android" >Android용 YouTube 다운로더</a>
-        <a href="/maglev/ko/instagram-reels-downloader" >Android용 Instagram Reels 다운로더</a>
-        <a href="/maglev/ko/twitter-video-downloader" >Android용 X (Twitter) 동영상 다운로더</a>
-        <a href="/maglev/ko/torrent-downloader-android" >Android용 토렌트 다운로더</a>
+        <a href="/maglev/ko/youtube-downloader-android"><span>Android용 YouTube 다운로더</span><svg class="px" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M16 13v-2h-2v2h2Zm-2-2V9h-2v2h2Zm0 4v-2h-2v2h2Zm-2-6V7h-2v2h2Zm0 8v-2h-2v2h2ZM10 7V5H8v2h2Zm0 12v-2H8v2h2Z"/></svg></a>
+        <a href="/maglev/ko/instagram-reels-downloader"><span>Android용 Instagram Reels 다운로더</span><svg class="px" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M16 13v-2h-2v2h2Zm-2-2V9h-2v2h2Zm0 4v-2h-2v2h2Zm-2-6V7h-2v2h2Zm0 8v-2h-2v2h2ZM10 7V5H8v2h2Zm0 12v-2H8v2h2Z"/></svg></a>
+        <a href="/maglev/ko/twitter-video-downloader"><span>Android용 X (Twitter) 동영상 다운로더</span><svg class="px" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M16 13v-2h-2v2h2Zm-2-2V9h-2v2h2Zm0 4v-2h-2v2h2Zm-2-6V7h-2v2h2Zm0 8v-2h-2v2h2ZM10 7V5H8v2h2Zm0 12v-2H8v2h2Z"/></svg></a>
+        <a href="/maglev/ko/torrent-downloader-android"><span>Android용 토렌트 다운로더</span><svg class="px" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M16 13v-2h-2v2h2Zm-2-2V9h-2v2h2Zm0 4v-2h-2v2h2Zm-2-6V7h-2v2h2Zm0 8v-2h-2v2h2ZM10 7V5H8v2h2Zm0 12v-2H8v2h2Z"/></svg></a>
       </div>
     </div>
   </div>
@@ -1179,10 +1163,6 @@
       <div class="a"><p>Maglev가 무료 오픈소스 선택지 중 하나예요. 페이지가 재생되는 동안 HLS(.m3u8)와 DASH 스트림을 찾아 화질과 음성 언어를 고르게 하고, 조각들을 하나의 동영상 파일로 저장해요. 가능하면 MP4로요. 주문형 스트림과 AES-128 암호화 HLS를 처리하고, DRM 보호 스트림과 라이브 스트림은 거부해요.</p></div>
     </details>
     <details>
-      <summary><span class="q">Maglev가 저장할 수 없는 스트림은 무엇인가요?</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
-      <div class="a"><p>DRM 보호 스트림과 라이브 스트림, 그리고 동영상을 페이지 안에 숨기는 일부 플레이어예요. SAMPLE-AES를 쓰는 HLS와 Netflix식 보호 동영상도 포함돼요. Maglev는 DRM을 우회하지 않으며, 저장할 수 없으면 그 이유를 알려 줘요.</p></div>
-    </details>
-    <details>
       <summary><span class="q">Maglev로 YouTube 동영상을 다운로드할 수 있나요?</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
       <div class="a"><p>네. 링크를 공유하면 카드가 바로 열려요. Download를 누르거나 최대 8가지 화질, Audio only(Best quality, Original, Opus, M4A, MP3) 중에서 고르세요. Maglev는 휴대폰의 yt-dlp로 링크를 읽고, 더빙이 있으면 음성 언어를 고르게 하며, Wi-Fi에서 하루 한 번 체크섬과 롤백 보호로 yt-dlp를 스스로 업데이트해요(Settings &gt; Video sites). 연령 제한이나 멤버 전용 동영상은 Maglev 브라우저에서 YouTube에 로그인하세요. <a href="/maglev/ko/youtube-downloader-android" rel="noopener">YouTube 다운로더 가이드</a>를 참고하세요.</p></div>
     </details>
@@ -1279,8 +1259,8 @@
       <div class="a"><p>네. Maglev를 Wi-Fi에서만, VPN이 켜져 있을 때만, 충전 중에만 다운로드하도록 설정할 수 있어요. 속도 제한과 다운로드가 실행되거나 느려지는 일정도 정할 수 있어요.</p></div>
     </details>
     <details>
-      <summary><span class="q">Maglev가 배터리를 많이 소모하나요?</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
-      <div class="a"><p>다운로드하는 동안은 다른 다운로드 앱처럼 배터리를 써요. 토렌트는 다른 사람들과 공유하는 동안에도 배터리를 써요. 이를 관리하려면 Maglev가 배터리가 부족할 때 일시정지하고, 충전 중에만 다운로드하고, 정한 비율이나 시간에 도달하면 토렌트 공유를 멈추게 할 수 있어요.</p></div>
+      <summary><span class="q">Maglev는 배터리를 어떻게 절약하나요?</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
+      <div class="a"><p>Maglev의 다운로드 엔진은 Rust로 만들어졌어요. 배터리를 절약하려면 배터리가 부족할 때 다운로드를 일시정지하거나 충전 중에만 다운로드하세요.</p></div>
     </details>
     <details>
       <summary><span class="q">업데이트는 어떻게 받나요?</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
@@ -1301,10 +1281,6 @@
     <details>
       <summary><span class="q">Maglev는 완성됐나요?</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
       <div class="a"><p>Maglev는 안정적이고 계속 성장하고 있어요. 새 기능과 수정이 정기 업데이트로 제공돼요. 문제가 생기면 GitHub에 알려 주세요.</p></div>
-    </details>
-    <details>
-      <summary><span class="q">누가 Maglev를 만드나요?</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
-      <div class="a"><p>Harsh Dayal이 Maglev를 만들어요. <a href="https://harshdayal.dev" rel="author">harshdayal.dev</a>와 GitHub의 <a href="https://github.com/Kaos599" rel="me">Kaos599</a>에서 만날 수 있어요.</p></div>
     </details>
     <details>
       <summary><span class="q">버그를 신고하거나 기능을 요청하려면 어떻게 하나요?</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>

@@ -308,10 +308,6 @@
       "Maglev is one free, open source option. It finds HLS (.m3u8) and DASH streams while a page plays, lets you pick the quality and audio language, and saves the pieces as one video file, an MP4 whenever the video allows it. It handles on-demand streams, including AES-128 encrypted HLS, and refuses DRM-protected and live streams."
     ],
     [
-      "Which streams can't Maglev save?",
-      "DRM-protected streams and live streams, and some players that hide their video inside the page. That includes HLS that uses SAMPLE-AES and Netflix-style protected video. Maglev never gets around DRM, and when it can't save something, it tells you why."
-    ],
-    [
       "Can Maglev download YouTube videos?",
       "Yes. Share the link and a card opens right away: tap Download, or pick from up to 8 qualities, Audio only (best quality, original, Opus, M4A or MP3). Maglev reads it with yt-dlp on your phone, lets you pick the sound language when a video has dubs, and updates yt-dlp by itself once a day on Wi-Fi with checksum and rollback protection (Settings > Video sites). For age-restricted or members-only videos, sign in to YouTube in Maglev's browser. See the [YouTube downloader guide](youtube-downloader-android)."
     ],
@@ -408,8 +404,8 @@
       "Yes. You can set Maglev to download only on Wi-Fi, only when a VPN is on, or only while charging. You can also set speed limits and a schedule for when downloads run or slow down."
     ],
     [
-      "Does Maglev drain the battery?",
-      "It uses battery while it downloads, like any download app, and torrents also use it while they share with others. To keep it in check, Maglev can pause on low battery, download only while charging, and stop sharing a torrent once it reaches the ratio or time you set."
+      "How does Maglev save battery?",
+      "Maglev’s download engine is built in Rust. To save battery, you can pause downloads when the battery is low or download only while charging."
     ],
     [
       "How do I get updates?",
@@ -430,10 +426,6 @@
     [
       "Is Maglev finished?",
       "Maglev is stable, and it keeps growing: new features and fixes arrive in regular updates. If something goes wrong, please report it on GitHub."
-    ],
-    [
-      "Who makes Maglev?",
-      "Harsh Dayal makes Maglev. You can find him at [harshdayal.dev](https://harshdayal.dev) and on GitHub as [Kaos599](https://github.com/Kaos599)."
     ],
     [
       "How do I report a bug or ask for a feature?",

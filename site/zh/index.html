@@ -265,14 +265,6 @@
     },
     {
       "@type": "Question",
-      "name": "Maglev 无法保存哪些流？",
-      "acceptedAnswer": {
-        "@type": "Answer",
-        "text": "受 DRM 保护的流和直播流，以及某些将视频隐藏在页面内的播放器。这包括使用 SAMPLE-AES 的 HLS 和 Netflix 式受保护视频。Maglev 从不绕过 DRM，无法保存时会说明原因。"
-      }
-    },
-    {
-      "@type": "Question",
       "name": "Maglev 能下载 YouTube 视频吗？",
       "acceptedAnswer": {
         "@type": "Answer",
@@ -465,10 +457,10 @@
     },
     {
       "@type": "Question",
-      "name": "Maglev 会很耗电吗？",
+      "name": "Maglev 如何节省电量？",
       "acceptedAnswer": {
         "@type": "Answer",
-        "text": "下载时会耗电，这和任何下载应用一样，种子在向他人分享时也会耗电。为控制耗电，Maglev 可在低电量时暂停、仅在充电时下载，并在种子达到你设定的分享率或时间后停止分享。"
+        "text": "Maglev 的下载引擎由 Rust 构建。要节省电量，可以在电量不足时暂停下载，或仅在充电时下载。"
       }
     },
     {
@@ -509,14 +501,6 @@
       "acceptedAnswer": {
         "@type": "Answer",
         "text": "Maglev 已经稳定，并仍在持续发展：新功能和修复会随定期更新推出。如果出现问题，请在 GitHub 上反馈。"
-      }
-    },
-    {
-      "@type": "Question",
-      "name": "Maglev 是谁开发的？",
-      "acceptedAnswer": {
-        "@type": "Answer",
-        "text": "Maglev 由 Harsh Dayal 开发。你可以在 harshdayal.dev 和 GitHub 上的 Kaos599 找到他。"
       }
     },
     {
@@ -732,7 +716,7 @@
         <details class="more-specs">
           <summary aria-labelledby="share-download-details share-download-title"><span id="share-download-details">详情</span></summary>
           <ul class="specs">
-            <li>下载会使用你的视频网站设置，请先在那里设置画质</li>
+            <li>在“设置 → 视频网站”中设置画质。在“分享链接时”中选择“立即下载”。</li>
             <li>YouTube 播放列表链接仍会打开卡片，方便你勾选视频；当视频画质设为“每次询问”或通知关闭时，任何链接也都会打开卡片</li>
             <li>正在添加的视频不会重复添加</li>
           </ul>
@@ -773,7 +757,7 @@
           <summary aria-labelledby="open-with-details open-with-title"><span id="open-with-details">详情</span></summary>
           <ul class="specs">
             <li>在你点按“下载”之前，不会添加任何内容</li>
-            <li>设置 → 浏览器 → 常规中有对应开关，默认开启</li>
+            <li>在“设置 → 浏览器 → 常规”中找到“打开其他应用中的链接”。此选项默认开启。</li>
           </ul>
         </details>
       </div>
@@ -962,7 +946,7 @@
         <details class="more-specs">
           <summary aria-labelledby="boost-details boost-title"><span id="boost-details">详情</span></summary>
           <ul class="specs">
-            <li>需要支持分片下载的文件：单段下载或只允许一个连接的网站不会变快</li>
+            <li>在“设置 → 速度与共享”中开启“加速模式”。网站允许同时建立多个连接时，此功能才会生效。</li>
             <li>只允许单一地址访问的网站（包括 YouTube）、Debrid 下载和需登录的下载仍使用 Wi-Fi</li>
             <li>移动数据限额默认开启：每天 1 GB，可输入 50 MB 至 1 TB 之间的任意额度，按天或按月计算（月份从你选择的日期重新开始）。如果你的套餐有无限移动数据，可以关闭限额</li>
             <li>开启 VPN、漫游、设置代理、开启仅使用 Wi-Fi 或仅通过 VPN 下载、开启流量节省程序或省电模式，以及手机发热时，Boost 模式会关闭</li>
@@ -980,12 +964,12 @@
     </article>
     </div>
     <div class="feature-guides">
-      <h3>视频指南：</h3>
+      <h3>指南</h3>
       <div class="directory-links">
-        <a href="/maglev/zh/youtube-downloader-android" >适用于 Android 的 YouTube 下载器</a>
-        <a href="/maglev/zh/instagram-reels-downloader" >适用于 Android 的 Instagram Reels 下载器</a>
-        <a href="/maglev/zh/twitter-video-downloader" >适用于 Android 的 X（Twitter）视频下载器</a>
-        <a href="/maglev/zh/torrent-downloader-android" >适用于 Android 的种子下载器</a>
+        <a href="/maglev/zh/youtube-downloader-android"><span>适用于 Android 的 YouTube 下载器</span><svg class="px" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M16 13v-2h-2v2h2Zm-2-2V9h-2v2h2Zm0 4v-2h-2v2h2Zm-2-6V7h-2v2h2Zm0 8v-2h-2v2h2ZM10 7V5H8v2h2Zm0 12v-2H8v2h2Z"/></svg></a>
+        <a href="/maglev/zh/instagram-reels-downloader"><span>适用于 Android 的 Instagram Reels 下载器</span><svg class="px" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M16 13v-2h-2v2h2Zm-2-2V9h-2v2h2Zm0 4v-2h-2v2h2Zm-2-6V7h-2v2h2Zm0 8v-2h-2v2h2ZM10 7V5H8v2h2Zm0 12v-2H8v2h2Z"/></svg></a>
+        <a href="/maglev/zh/twitter-video-downloader"><span>适用于 Android 的 X（Twitter）视频下载器</span><svg class="px" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M16 13v-2h-2v2h2Zm-2-2V9h-2v2h2Zm0 4v-2h-2v2h2Zm-2-6V7h-2v2h2Zm0 8v-2h-2v2h2ZM10 7V5H8v2h2Zm0 12v-2H8v2h2Z"/></svg></a>
+        <a href="/maglev/zh/torrent-downloader-android"><span>适用于 Android 的种子下载器</span><svg class="px" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M16 13v-2h-2v2h2Zm-2-2V9h-2v2h2Zm0 4v-2h-2v2h2Zm-2-6V7h-2v2h2Zm0 8v-2h-2v2h2ZM10 7V5H8v2h2Zm0 12v-2H8v2h2Z"/></svg></a>
       </div>
     </div>
   </div>
@@ -1179,10 +1163,6 @@
       <div class="a"><p>Maglev 是一个免费、开源的选择。它会在页面播放时发现 HLS（.m3u8）和 DASH 流，让你选择画质和音轨语言，并将各片段保存为一个视频文件，条件允许时为 MP4。它支持点播流，包括 AES-128 加密的 HLS，并会拒绝受 DRM 保护的流和直播流。</p></div>
     </details>
     <details>
-      <summary><span class="q">Maglev 无法保存哪些流？</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
-      <div class="a"><p>受 DRM 保护的流和直播流，以及某些将视频隐藏在页面内的播放器。这包括使用 SAMPLE-AES 的 HLS 和 Netflix 式受保护视频。Maglev 从不绕过 DRM，无法保存时会说明原因。</p></div>
-    </details>
-    <details>
       <summary><span class="q">Maglev 能下载 YouTube 视频吗？</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
       <div class="a"><p>可以。分享链接后会立即打开卡片：点按“下载”，或从最多 8 种画质、“仅音频”（最佳质量、原始、Opus、M4A 或 MP3）中选择。Maglev 在手机上用 yt-dlp 解析，视频有配音时可选择音轨语言，并每天在 Wi-Fi 下自动更新 yt-dlp，带有校验和与回滚保护（设置 → 视频网站）。对于有年龄限制或仅限会员的视频，请在 Maglev 浏览器中登录 YouTube。参见 <a href="/maglev/zh/youtube-downloader-android" rel="noopener">YouTube 下载指南</a>。</p></div>
     </details>
@@ -1279,8 +1259,8 @@
       <div class="a"><p>可以。你可以让 Maglev 仅在 Wi-Fi 下、仅在 VPN 开启时或仅在充电时下载。还可以设置限速，以及下载运行或降速的时间计划。</p></div>
     </details>
     <details>
-      <summary><span class="q">Maglev 会很耗电吗？</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
-      <div class="a"><p>下载时会耗电，这和任何下载应用一样，种子在向他人分享时也会耗电。为控制耗电，Maglev 可在低电量时暂停、仅在充电时下载，并在种子达到你设定的分享率或时间后停止分享。</p></div>
+      <summary><span class="q">Maglev 如何节省电量？</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
+      <div class="a"><p>Maglev 的下载引擎由 Rust 构建。要节省电量，可以在电量不足时暂停下载，或仅在充电时下载。</p></div>
     </details>
     <details>
       <summary><span class="q">如何获取更新？</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
@@ -1301,10 +1281,6 @@
     <details>
       <summary><span class="q">Maglev 已经完成了吗？</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
       <div class="a"><p>Maglev 已经稳定，并仍在持续发展：新功能和修复会随定期更新推出。如果出现问题，请在 GitHub 上反馈。</p></div>
-    </details>
-    <details>
-      <summary><span class="q">Maglev 是谁开发的？</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
-      <div class="a"><p>Maglev 由 Harsh Dayal 开发。你可以在 <a href="https://harshdayal.dev" rel="author">harshdayal.dev</a> 和 GitHub 上的 <a href="https://github.com/Kaos599" rel="me">Kaos599</a> 找到他。</p></div>
     </details>
     <details>
       <summary><span class="q">如何报告问题或请求新功能？</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>

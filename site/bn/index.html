@@ -265,14 +265,6 @@
     },
     {
       "@type": "Question",
-      "name": "কোন স্ট্রিম Maglev সেভ করতে পারে না?",
-      "acceptedAnswer": {
-        "@type": "Answer",
-        "text": "DRM-সুরক্ষিত স্ট্রিম ও লাইভ স্ট্রিম, আর কিছু প্লেয়ার যা পেজের ভেতরে ভিডিও লুকায়। এর মধ্যে SAMPLE-AES ব্যবহার করা HLS আর Netflix-ধাঁচের সুরক্ষিত ভিডিও পড়ে। Maglev কখনও DRM এড়ায় না, আর কিছু সেভ করতে না পারলে কারণ জানায়।"
-      }
-    },
-    {
-      "@type": "Question",
       "name": "Maglev কি YouTube ভিডিও ডাউনলোড করতে পারে?",
       "acceptedAnswer": {
         "@type": "Answer",
@@ -465,10 +457,10 @@
     },
     {
       "@type": "Question",
-      "name": "Maglev কি ব্যাটারি খায়?",
+      "name": "Maglev কীভাবে ব্যাটারি বাঁচায়?",
       "acceptedAnswer": {
         "@type": "Answer",
-        "text": "ডাউনলোডের সময় ব্যাটারি ব্যবহার করে, যেকোনো ডাউনলোড অ্যাপের মতোই, আর টরেন্ট অন্যদের সঙ্গে শেয়ার করার সময়ও ব্যবহার করে। নিয়ন্ত্রণে রাখতে Maglev কম ব্যাটারিতে পজ হতে পারে, শুধু চার্জে ডাউনলোড করতে পারে, আর আপনি যে রেশিও বা সময় ঠিক করবেন সেখানে পৌঁছালে টরেন্ট শেয়ার করা বন্ধ করতে পারে।"
+        "text": "Maglev-এর ডাউনলোড ইঞ্জিন Rust-এ তৈরি। ব্যাটারি বাঁচাতে, চার্জ কম থাকলে ডাউনলোড পজ করুন বা শুধু চার্জে থাকলেই ডাউনলোড করুন।"
       }
     },
     {
@@ -509,14 +501,6 @@
       "acceptedAnswer": {
         "@type": "Answer",
         "text": "Maglev স্থিতিশীল, আর এটি বেড়েই চলেছে: নতুন ফিচার ও সমাধান নিয়মিত আপডেটে আসে। কিছু ভুল হলে GitHub-এ জানাবেন।"
-      }
-    },
-    {
-      "@type": "Question",
-      "name": "Maglev কে বানায়?",
-      "acceptedAnswer": {
-        "@type": "Answer",
-        "text": "Maglev বানান Harsh Dayal। তাঁকে harshdayal.dev-এ আর GitHub-এ Kaos599 হিসেবে পাবেন।"
       }
     },
     {
@@ -732,7 +716,7 @@
         <details class="more-specs">
           <summary aria-labelledby="share-download-details share-download-title"><span id="share-download-details">বিস্তারিত</span></summary>
           <ul class="specs">
-            <li>ডাউনলোডটি আপনার ভিডিও সাইট সেটিং ব্যবহার করে, তাই আগে সেখানে কোয়ালিটি ঠিক করে নিন</li>
+            <li>সেটিংস → ভিডিও সাইট-এ কোয়ালিটি ঠিক করুন। আপনি লিঙ্ক শেয়ার করলে-এর অধীনে এখনই ডাউনলোড করুন বেছে নিন।</li>
             <li>YouTube প্লেলিস্ট লিঙ্কে এখনও কার্ড খোলে যাতে আপনি ভিডিওগুলো টিক দিতে পারেন, আর ভিডিও কোয়ালিটি প্রতিবার জিজ্ঞেস করুন-এ থাকলে বা নোটিফিকেশন বন্ধ থাকলে যেকোনো লিঙ্কেই তাই হয়</li>
             <li>যে ভিডিও ইতিমধ্যে যোগ হচ্ছে সেটি দুবার যোগ হয় না</li>
           </ul>
@@ -773,7 +757,7 @@
           <summary aria-labelledby="open-with-details open-with-title"><span id="open-with-details">বিস্তারিত</span></summary>
           <ul class="specs">
             <li>ডাউনলোডে ট্যাপ না করলে কিছু যোগ হয় না</li>
-            <li>সেটিংস → ব্রাউজার → সাধারণ-এ এর জন্য একটি সুইচ আছে, ডিফল্টে চালু</li>
+            <li>সেটিংস → ব্রাউজার → সাধারণ-এ অন্য অ্যাপ থেকে লিঙ্ক খুলুন খুঁজুন। এটি ডিফল্টে চালু।</li>
           </ul>
         </details>
       </div>
@@ -962,7 +946,7 @@
         <details class="more-specs">
           <summary aria-labelledby="boost-details boost-title"><span id="boost-details">বিস্তারিত</span></summary>
           <ul class="specs">
-            <li>ভাগে ভাগে ডাউনলোড হয় এমন ফাইল লাগে: এক টুকরোয় নামা ডাউনলোড বা একটি সংযোগ দেওয়া সাইট দ্রুত হয় না</li>
+            <li>সেটিংস → গতি ও শেয়ারিং-এ বুস্ট মোড চালু করুন। সাইটটি একসঙ্গে একাধিক সংযোগের অনুমতি দিলে এটি কাজ করে।</li>
             <li>যে সাইট শুধু একটি ঠিকানা থেকে কাজ করে (YouTube-ও তার মধ্যে), ডেব্রিড ও সাইন-ইন করা ডাউনলোড Wi-Fi-তেই থাকে</li>
             <li>মোবাইল ডেটার সীমা ডিফল্টে চালু: দিনে 1 GB, আপনি যা লিখবেন 50 MB থেকে 1 TB পর্যন্ত যেকোনো পরিমাণ, প্রতিদিন বা প্রতি মাসে গোনা হয় (মাস কোন দিন থেকে নতুন শুরু হবে আপনি বেছে নেন)। আপনার প্ল্যানে আনলিমিটেড মোবাইল ডেটা থাকলে সীমা বন্ধ করুন</li>
             <li>VPN চালু থাকলে, রোমিংয়ে, প্রক্সি সেট থাকলে, শুধু Wi-Fi বা শুধু VPN-এ ডাউনলোড চালু থাকলে, ডেটা সেভার বা ব্যাটারি সেভার চালু থাকলে, আর ফোন গরম হলে বুস্ট মোড বন্ধ থাকে</li>
@@ -980,12 +964,12 @@
     </article>
     </div>
     <div class="feature-guides">
-      <h3>ভিডিও গাইড:</h3>
+      <h3>গাইড</h3>
       <div class="directory-links">
-        <a href="/maglev/bn/youtube-downloader-android" >Android-এর জন্য YouTube ডাউনলোডার</a>
-        <a href="/maglev/bn/instagram-reels-downloader" >Android-এর জন্য Instagram Reels ডাউনলোডার</a>
-        <a href="/maglev/bn/twitter-video-downloader" >Android-এর জন্য X (Twitter) ভিডিও ডাউনলোডার</a>
-        <a href="/maglev/bn/torrent-downloader-android" >Android-এর জন্য টরেন্ট ডাউনলোডার</a>
+        <a href="/maglev/bn/youtube-downloader-android"><span>Android-এর জন্য YouTube ডাউনলোডার</span><svg class="px" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M16 13v-2h-2v2h2Zm-2-2V9h-2v2h2Zm0 4v-2h-2v2h2Zm-2-6V7h-2v2h2Zm0 8v-2h-2v2h2ZM10 7V5H8v2h2Zm0 12v-2H8v2h2Z"/></svg></a>
+        <a href="/maglev/bn/instagram-reels-downloader"><span>Android-এর জন্য Instagram Reels ডাউনলোডার</span><svg class="px" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M16 13v-2h-2v2h2Zm-2-2V9h-2v2h2Zm0 4v-2h-2v2h2Zm-2-6V7h-2v2h2Zm0 8v-2h-2v2h2ZM10 7V5H8v2h2Zm0 12v-2H8v2h2Z"/></svg></a>
+        <a href="/maglev/bn/twitter-video-downloader"><span>Android-এর জন্য X (Twitter) ভিডিও ডাউনলোডার</span><svg class="px" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M16 13v-2h-2v2h2Zm-2-2V9h-2v2h2Zm0 4v-2h-2v2h2Zm-2-6V7h-2v2h2Zm0 8v-2h-2v2h2ZM10 7V5H8v2h2Zm0 12v-2H8v2h2Z"/></svg></a>
+        <a href="/maglev/bn/torrent-downloader-android"><span>Android-এর জন্য টরেন্ট ডাউনলোডার</span><svg class="px" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M16 13v-2h-2v2h2Zm-2-2V9h-2v2h2Zm0 4v-2h-2v2h2Zm-2-6V7h-2v2h2Zm0 8v-2h-2v2h2ZM10 7V5H8v2h2Zm0 12v-2H8v2h2Z"/></svg></a>
       </div>
     </div>
   </div>
@@ -1179,10 +1163,6 @@
       <div class="a"><p>Maglev একটি ফ্রি, ওপেন সোর্স অপশন। পেজ চলার সময়ই এটি HLS (.m3u8) ও DASH স্ট্রিম খুঁজে পায়, কোয়ালিটি ও অডিও ভাষা বাছতে দেয়, আর টুকরোগুলো একটিই ভিডিও ফাইল হিসেবে সেভ করে, ভিডিও অনুমতি দিলে MP4 হিসেবে। এটি অন-ডিমান্ড স্ট্রিম সামলায়, AES-128 এনক্রিপ্টেড HLS সহ, আর DRM-সুরক্ষিত ও লাইভ স্ট্রিম নেয় না।</p></div>
     </details>
     <details>
-      <summary><span class="q">কোন স্ট্রিম Maglev সেভ করতে পারে না?</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
-      <div class="a"><p>DRM-সুরক্ষিত স্ট্রিম ও লাইভ স্ট্রিম, আর কিছু প্লেয়ার যা পেজের ভেতরে ভিডিও লুকায়। এর মধ্যে SAMPLE-AES ব্যবহার করা HLS আর Netflix-ধাঁচের সুরক্ষিত ভিডিও পড়ে। Maglev কখনও DRM এড়ায় না, আর কিছু সেভ করতে না পারলে কারণ জানায়।</p></div>
-    </details>
-    <details>
       <summary><span class="q">Maglev কি YouTube ভিডিও ডাউনলোড করতে পারে?</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
       <div class="a"><p>হ্যাঁ। লিঙ্ক শেয়ার করুন, সঙ্গে সঙ্গে কার্ড খুলবে: ডাউনলোডে ট্যাপ করুন, বা সর্বোচ্চ 8টি কোয়ালিটি থেকে বাছুন, শুধু অডিও (সেরা কোয়ালিটি, অরিজিনাল, Opus, M4A বা MP3)। Maglev আপনার ফোনে yt-dlp দিয়ে এটি পড়ে, ভিডিওতে ডাব থাকলে সাউন্ড ভাষা বাছতে দেয়, আর Wi-Fi-তে দিনে একবার চেকসাম ও রোলব্যাক সুরক্ষা সহ yt-dlp নিজে আপডেট করে (সেটিংস &gt; ভিডিও সাইট)। বয়স-সীমাবদ্ধ বা শুধু মেম্বারদের ভিডিওর জন্য Maglev-এর ব্রাউজারে YouTube-এ সাইন ইন করুন। <a href="/maglev/bn/youtube-downloader-android" rel="noopener">YouTube ডাউনলোডার গাইড</a> দেখুন।</p></div>
     </details>
@@ -1279,8 +1259,8 @@
       <div class="a"><p>হ্যাঁ। Maglev-কে শুধু Wi-Fi-তে, শুধু VPN চালু থাকলে, বা শুধু চার্জে ডাউনলোড করতে সেট করতে পারেন। গতির সীমা আর ডাউনলোড কখন চলবে বা ধীর হবে তার সময়সূচিও ঠিক করতে পারেন।</p></div>
     </details>
     <details>
-      <summary><span class="q">Maglev কি ব্যাটারি খায়?</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
-      <div class="a"><p>ডাউনলোডের সময় ব্যাটারি ব্যবহার করে, যেকোনো ডাউনলোড অ্যাপের মতোই, আর টরেন্ট অন্যদের সঙ্গে শেয়ার করার সময়ও ব্যবহার করে। নিয়ন্ত্রণে রাখতে Maglev কম ব্যাটারিতে পজ হতে পারে, শুধু চার্জে ডাউনলোড করতে পারে, আর আপনি যে রেশিও বা সময় ঠিক করবেন সেখানে পৌঁছালে টরেন্ট শেয়ার করা বন্ধ করতে পারে।</p></div>
+      <summary><span class="q">Maglev কীভাবে ব্যাটারি বাঁচায়?</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
+      <div class="a"><p>Maglev-এর ডাউনলোড ইঞ্জিন Rust-এ তৈরি। ব্যাটারি বাঁচাতে, চার্জ কম থাকলে ডাউনলোড পজ করুন বা শুধু চার্জে থাকলেই ডাউনলোড করুন।</p></div>
     </details>
     <details>
       <summary><span class="q">আপডেট কীভাবে পাব?</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
@@ -1301,10 +1281,6 @@
     <details>
       <summary><span class="q">Maglev কি সম্পূর্ণ?</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
       <div class="a"><p>Maglev স্থিতিশীল, আর এটি বেড়েই চলেছে: নতুন ফিচার ও সমাধান নিয়মিত আপডেটে আসে। কিছু ভুল হলে GitHub-এ জানাবেন।</p></div>
-    </details>
-    <details>
-      <summary><span class="q">Maglev কে বানায়?</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
-      <div class="a"><p>Maglev বানান Harsh Dayal। তাঁকে <a href="https://harshdayal.dev" rel="author">harshdayal.dev</a>-এ আর GitHub-এ <a href="https://github.com/Kaos599" rel="me">Kaos599</a> হিসেবে পাবেন।</p></div>
     </details>
     <details>
       <summary><span class="q">বাগ রিপোর্ট বা নতুন ফিচারের অনুরোধ কীভাবে করব?</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>

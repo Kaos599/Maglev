@@ -29,6 +29,9 @@ const fail = (m) => problems.push(m);
 const decode = (s) =>
   s.replace(/<[^>]+>/g, '').replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&#39;/g, "'").replace(/&amp;/g, '&');
 const norm = (s) => s.replace(/\s+/g, ' ').trim();
+const faqEntries = (html) =>
+  [...html.matchAll(/<details>\s*<summary><span class="q">([\s\S]*?)<\/span>[\s\S]*?<div class="a">([\s\S]*?)<\/div>\s*<\/details>/g)]
+    .map((m) => [norm(decode(m[1])), norm(decode(m[2]))]);
 
 function checkFaq(name, html) {
   const blocks = [...html.matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/g)].map((m) => m[1]);
@@ -38,7 +41,7 @@ function checkFaq(name, html) {
   }
   const faqLd = parsed.find((o) => o['@type'] === 'FAQPage');
   // The visible FAQ text equals the JSON-LD text, item by item.
-  const visible = [...html.matchAll(/<details>\s*<summary><span class="q">([\s\S]*?)<\/span>[\s\S]*?<div class="a">([\s\S]*?)<\/div>\s*<\/details>/g)].map((m) => [norm(decode(m[1])), norm(decode(m[2]))]);
+  const visible = faqEntries(html);
   if (visible.length && !faqLd) fail(`${name}: FAQ without FAQPage JSON-LD`);
   if (faqLd) {
     if (visible.length !== faqLd.mainEntity.length) fail(`${name}: FAQ ${visible.length} visible, ${faqLd.mainEntity.length} in JSON-LD`);
@@ -47,6 +50,14 @@ function checkFaq(name, html) {
       if (norm(q.name) !== visible[i][0]) fail(`${name}: FAQ question ${i + 1} differs: "${q.name}"`);
       if (norm(q.acceptedAnswer.text) !== visible[i][1]) fail(`${name}: FAQ answer ${i + 1} differs: "${q.name}"`);
     });
+  }
+  if (name === 'index.html') {
+    for (const q of ["Which streams can't Maglev save?", 'Who makes Maglev?']) {
+      if (visible.some(([question]) => question.replace(/’/g, "'") === q)) fail(`${name}: remove FAQ question "${q}"`);
+    }
+    const battery = visible.find(([q]) => q === 'How does Maglev save battery?')?.[1] || '';
+    if (![/\bRust\b/, /battery is low/i, /charg(?:e|ing)/i].every(term => term.test(battery)))
+      fail(`${name}: battery answer needs Rust and the low-battery and charging controls`);
   }
   return { blocks: blocks.length, faq: visible.length };
 }
@@ -116,19 +127,33 @@ function i18nList() {
 
 const galleryOrder = ['any-link', 'quality', 'search', 'browser', 'ad-blocker', 'boost', 'share-download',
   'stream-sheet', 'photos', 'subtitles', 'feeds', 'assistant', 'customize', 'stats'];
+const featuredFaq = ['links', 'speed', 'torrent'];
+const landingFaqCount = readJson(path.join(HERE, 'content.json')).faq.length + featuredFaq.length;
 
 function checkLanding(name, html, locale) {
   const source = readLocale(locale);
   const strings = source.strings || source;
-  const more = decode(html.match(/<details class="faq-more">\s*<summary><span class="q">([^<]+)<\/span>/)?.[1] || '');
+  const faq = html.match(/<section id="faq"[^>]*>([\s\S]*?)<\/section>/)?.[1] || '';
+  const more = decode(faq.match(/<details class="faq-more">\s*<summary><span class="q">([^<]+)<\/span>/)?.[1] || '');
   if (!more || more === strings['home.faq.title'] || more !== strings['home.faq.more'])
     fail(`${name}: the additional questions need a distinct localized control`);
-  const questions = [...html.matchAll(/<details>\s*<summary><span class="q">([^<]+)<\/span>/g)].map(m => decode(m[1]));
-  for (const topic of ['speed', 'torrent', 'links']) {
+  const entries = faqEntries(faq);
+  const featured = faqEntries(faq.split('<details class="faq-more">')[0]);
+  if (entries.length !== landingFaqCount)
+    fail(`${name}: expected ${landingFaqCount} FAQ questions, found ${entries.length}`);
+  if (featured.length !== 6) fail(`${name}: expected six FAQ questions before the additional questions`);
+  for (const [index, topic] of featuredFaq.entries()) {
+    const position = index + 4;
     const question = strings[`home.faq.${topic}.q`];
-    if (!question || questions.filter(q => q === question).length !== 1)
-      fail(`${name}: missing or repeated localized answer for ${topic}`);
+    const answer = strings[`home.faq.${topic}.a`];
+    if (!question || !answer ||
+        featured[position - 1]?.[0] !== norm(decode(question)) ||
+        featured[position - 1]?.[1] !== norm(decode(answer)) ||
+        entries.filter(([q]) => q === norm(decode(question))).length !== 1)
+      fail(`${name}: expected the localized ${topic} question and answer once, at FAQ position ${position}`);
   }
+  if (!/\bRust\b/.test(entries[38]?.[1] || '')) fail(`${name}: FAQ answer 39 must mention Rust`);
+  checkLandingGuides(name, html, locale, strings);
   const gallery = html.match(/<template id="home-gallery"([^>]*)>([\s\S]*?)<\/template>/);
   if (!gallery) return fail(`${name}: missing gallery template`);
   const attr = (tag, key) => decode(tag.match(new RegExp(` ${key}="([^"]*)"`))?.[1] || '');
@@ -150,6 +175,25 @@ function checkLanding(name, html, locale) {
         !alt || (expectedAlt && alt !== expectedAlt) ||
         attr(' ' + attrs, 'aria-label') !== `${strings['home.gallery.open']}. ${alt}`)
       fail(`${name}: incorrect gallery screenshot or copy at position ${i + 1}`);
+  }
+}
+
+function checkLandingGuides(name, html, locale, strings) {
+  const group = html.match(/<div class="feature-guides">([\s\S]*?)<\/div>/)?.[1] || '';
+  const heading = group.match(/<h3>([\s\S]*?)<\/h3>/)?.[1] || '';
+  if (!heading || norm(decode(heading)) !== strings['home.features.guides'])
+    fail(`${name}: expected the localized guide section heading`);
+  const links = [...group.matchAll(/<a href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/g)];
+  const guides = guideList();
+  if (links.length !== guides.length) fail(`${name}: expected ${guides.length} guide links, found ${links.length}`);
+  const prefix = locale === 'en' ? BASE_PATH : `${BASE_PATH}/${locale}`;
+  const pages = locale === 'en' ? null : readJson(path.join(HERE, 'i18n', 'pages', `${locale}.json`)).strings;
+  for (const guide of guides) {
+    const destination = `${prefix}/${guide.slug}`;
+    const title = pages ? pages[`guide.${guide.slug}.h1`] : guide.h1;
+    const matches = links.filter(([, href]) => href === destination);
+    if (!title || matches.length !== 1 || norm(decode(matches[0][2])) !== norm(title))
+      fail(`${name}: expected one guide link to ${destination} with its localized title`);
   }
 }
 
@@ -408,6 +452,14 @@ async function browserChecks(outDir) {
     for (const [name, url] of targets) {
       const tag = `${name}-${vp.width}`;
       await p.goto(url, { waitUntil: 'networkidle' });
+      if (name === 'index') {
+        await checkGuideLinks(p, tag);
+        await p.emulateMedia({ reducedMotion: 'no-preference' });
+        await checkHeadlineCurrent(p, tag, true);
+        await p.emulateMedia({ reducedMotion: 'reduce' });
+        await checkHeadlineCurrent(p, tag, false);
+        await p.emulateMedia({ reducedMotion: 'no-preference' });
+      }
       // Load lazy images so the full-page shot shows them, then check none is broken.
       await p.evaluate(async () => {
         document.querySelectorAll('img[loading=lazy]').forEach((i) => (i.loading = 'eager'));
@@ -440,6 +492,37 @@ async function browserChecks(outDir) {
   }
   srv.close();
   await browser.close();
+}
+
+async function checkGuideLinks(page, tag) {
+  const group = page.locator('#features > .wrap > details.topic');
+  const expand = await group.count() && !await group.evaluate(el => el.open);
+  if (expand) await group.evaluate(el => el.querySelector('summary').click());
+  const links = await page.locator('.feature-guides a').evaluateAll(anchors => anchors.map(link => {
+    const { width, height } = link.getBoundingClientRect();
+    const underlined = [link, ...link.querySelectorAll('span')].some(el =>
+      el.textContent.trim() && getComputedStyle(el).textDecorationLine.includes('underline'));
+    return link.innerText.trim() && link.querySelector('.px')?.getBoundingClientRect().width > 0 &&
+      underlined && width >= 44 && height >= 44;
+  }));
+  if (expand) await group.evaluate(el => el.querySelector('summary').click());
+  if (links.length !== 4 || !links.every(Boolean))
+    fail(tag + ': expected four guide links with icons, persistent underlines and 44px targets');
+}
+
+async function checkHeadlineCurrent(page, tag, expected) {
+  const animated = await page.locator('#hero-title strong').evaluate((el, expected) => {
+    const motion = el.getAnimations().find(a => a.animationName === 'current-flow');
+    if (!expected || !motion) return !!motion;
+    const style = getComputedStyle(el);
+    const { width, height } = el.getBoundingClientRect();
+    return width > 0 && height > 0 && style.visibility === 'visible' && Number(style.opacity) > 0 &&
+      style.backgroundImage.includes('linear-gradient(') && style.backgroundClip === 'text' &&
+      style.color === 'rgba(0, 0, 0, 0)' && motion.playState === 'running' &&
+      motion.effect.getTiming().iterations === Infinity;
+  }, expected);
+  if (animated !== expected)
+    fail(tag + (expected ? ': expected an animated gradient on the headline text' : ': headline gradient moves with reduced motion'));
 }
 
 async function checkHeroProof(page, tag, strings, downloads) {
@@ -613,10 +696,13 @@ async function phoneChecks(outDir) {
       await checkTrainRide(page, tag, strings);
       if (!locale) {
         if (!/blazingly fast/i.test(await page.locator('.hero h1').innerText())) fail(tag + ': missing speed headline');
+        await checkGuideLinks(page, tag);
+        await checkHeadlineCurrent(page, tag, false);
         const phrase = page.locator('#hero-title strong');
         if (await phrase.evaluate(el => el.getAnimations({ subtree: true }).length))
           fail(tag + ': speed headline moves with reduced motion');
         await page.emulateMedia({ reducedMotion: 'no-preference' });
+        await checkHeadlineCurrent(page, tag, true);
         const fastMark = await phrase.evaluate(async el => {
           const trail = el.getAnimations({ subtree: true }).find(a => a.animationName === 'current-trail');
           if (!trail || trail.effect.getTiming().duration > 500 ||
