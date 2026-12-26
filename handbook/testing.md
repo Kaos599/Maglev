@@ -111,10 +111,10 @@ Which models CI runs:
 
 | Run | Models |
 |---|---|
-| Pull request into `main`, push to `main` that builds, started by hand, nightly | Every model (`node scripts/check-models.js`) |
+| Pull request into `main`, push to `main` that builds, started by hand, nightly | Every model across five parallel shards (`node scripts/ci/model-shards.js --plan`) |
 | Pull request into `dev` or another branch, push to `dev`, started by hand with `compare_to` | `--skip-unchanged`: only the models whose inputs changed since they last passed |
 
-A model's inputs are its `.cfg`, every `.tla` in its folder, the TLC jar, `check-models.js` itself and the Java version; TLC reads nothing else, so the same inputs give the same result. A changed `.tla` runs every `.cfg` in its folder again, rejected designs included; a changed `.cfg` runs only itself; a README runs nothing. A run where a model passed leaves a marker named by the hash of its inputs in `.cache/models/passed/`. The nightly run and the pull request into `main` still run every model. CI keeps `.cache/models` with `actions/cache`: each run restores the newest copy its branch can read (its own, its base branch's, or `main`'s) and saves a new one when it passes. A pull request's copy stays in its own scope, so it can never make `dev` or `main` skip a model.
+A model's inputs are its `.cfg`, every `.tla` in its folder, the TLC jar, `check-models.js` itself and the Java version; TLC reads nothing else, so the same inputs give the same result. A changed `.tla` runs every `.cfg` in its folder again, rejected designs included; a changed `.cfg` runs only itself; a README runs nothing. A run where a model passed leaves a marker named by the hash of its inputs in `.cache/models/passed/`. The nightly run and the pull request into `main` still run every model. CI keeps `.cache/models` with `actions/cache`: each incremental run restores the newest copy its branch can read (its own, its base branch's, or `main`'s) and saves a new one when it passes. Full runs use cached timings to balance folders and never publish partial marker sets. A pull request's copy stays in its own scope, so it can never make `dev` or `main` skip a model.
 
 The Rust and Kotlin tests, the APK build, the signing check and the `.so` gate run only in CI. Nobody installs Rust or Gradle locally. If CI reports a compiler error, fix it from the log.
 

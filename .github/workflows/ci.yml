@@ -74,12 +74,17 @@ jobs:
     name: What changed
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    env:
+      FULL_MODELS: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.compare_to == '') || github.base_ref == 'main' || github.ref == 'refs/heads/main' }}
     outputs:
+      model_matrix: ${{ steps.partition.outputs.matrix }}
+      model_ref: ${{ steps.source.outputs.commit }}
       code: ${{ steps.diff.outputs.code }}
       # Kotlin, Gradle files or plugins/ changed (the Android Lint job's trigger). True whenever everything runs.
       native: ${{ steps.diff.outputs.native }}
     steps:
       - name: Checkout repository
+        id: source
         uses: actions/checkout@v7
         with:
           ref: ${{ env.SOURCE_REF }}
@@ -125,8 +130,29 @@ jobs:
           # A warning (never a failure) for each changed file a model's code-paths.txt lists.
           node scripts/check-models.js --mapped-code "$BASE"
 
-  models:
-    name: Models
+      # Plan once. Choosing partitions from each runner's local timings could leave
+      # holes when a different cache becomes available between two restores.
+      - name: Restore model timings
+        if: env.FULL_MODELS == 'true'
+        uses: actions/cache/restore@v6
+        with:
+          path: .cache/models
+          key: models-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: models-
+
+      - name: Plan model checks
+        id: partition
+        run: |
+          node scripts/ci/model-shards.test.js
+          if [ "$FULL_MODELS" = true ]; then
+            matrix=$(node scripts/ci/model-shards.js --plan)
+          else
+            matrix='[{"shard":0}]'
+          fi
+          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+
+  model-checks:
+    name: ${{ matrix.shard == 0 && 'Changed models' || format('Full models {0}', matrix.shard) }}
     # On a push to main whose tree is exactly the pull request's, that pull request's CI already checked every model
     # on this tree (a pull request into main runs them all), so they don't run twice: the job `reuse` found that run.
     # Whenever main builds for itself instead (no such run), the models run here as everywhere else. A docs-only pull
@@ -134,16 +160,17 @@ jobs:
     needs: [changes, reuse]
     if: ${{ !cancelled() && needs.reuse.outputs.found != 'true' && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-latest
-    # Nothing waits for it except the job `sign`, so the builds start at once. A failing model still fails the run
-    # and blocks the merge (CI / Models is a required check), and no build is signed with the release key after it.
-    # The full model set (over 800 models) takes about 27 minutes, and more on a busy runner. Too short a limit would
-    # stop the release pull request, which runs every model, without one having failed.
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.changes.outputs.model_matrix) }}
     timeout-minutes: 60
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
         with:
-          ref: ${{ env.SOURCE_REF }}
+          # Nightly uses dev. Do not let a concurrent push change the folder indexes.
+          ref: ${{ needs.changes.outputs.model_ref }}
 
       - name: Setup Node.js
         uses: actions/setup-node@v7
@@ -165,25 +192,36 @@ jobs:
           path: .cache/tla
           key: tla-1.7.4
 
-      # Which models passed, by a hash of their inputs (and how long each model took, to start the slowest first).
-      # Restored from the newest run this branch can read, saved by every run that passes. A pull request can't
-      # change what dev or main read: its saves stay in its own scope.
+      # Only the single incremental runner writes the complete marker set.
+      # A shard's partial state must never displace it.
       - name: Remember which models passed
+        if: matrix.shard == 0
         uses: actions/cache@v6
         with:
           path: .cache/models
           key: models-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: models-
 
-      - name: Check the models
-        # Every model on a pull request into main (the release), on main itself, nightly and by hand. Everywhere else
-        # (pull requests into dev, pushes to dev, a run by hand with compare_to) only the models whose inputs changed
-        # since they last passed: check-models.js --skip-unchanged. Unchanged inputs give the same result, so running
-        # them again would tell us nothing; the nightly run and the release pull request still run every model.
+      - name: Check changed models
+        if: matrix.shard == 0
+        run: node scripts/check-models.js --skip-unchanged
+
+      - name: Check every model in this shard
+        if: matrix.shard != 0
         env:
-          FULL: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.compare_to == '') || github.base_ref == 'main' || github.ref == 'refs/heads/main' }}
-        run: |
-          if [ "$FULL" = true ]; then node scripts/check-models.js; else node scripts/check-models.js --skip-unchanged; fi
+          INDEXES: ${{ matrix.indexes }}
+        run: node scripts/ci/model-shards.js "$INDEXES"
+
+  # Keep the required check and signing dependency stable across matrix sizes.
+  models:
+    name: Models
+    needs: [changes, reuse, model-checks]
+    if: ${{ !cancelled() && needs.reuse.outputs.found != 'true' && needs.changes.outputs.code != 'false' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require every model job to pass
+        run: test "${{ needs.model-checks.result }}" = success
 
   rust-test:
     name: Rust tests (no JNI feature)
