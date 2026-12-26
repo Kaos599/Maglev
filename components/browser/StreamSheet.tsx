@@ -122,6 +122,8 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
       return;
     }
     const mine = ++token.current;
+    // The stream before this one can have been on its way to a waiting download: its answer no longer counts here.
+    setRelinking(false);
     const owner = JSON.stringify([item.id, item.url, item.pageUrl]);
     const newSelection = nameOwner.current !== owner;
     if (newSelection) {
@@ -129,8 +131,6 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
       editedRef.current = false;
     }
     startedRef.current = false;
-    // The stream before this one can have been on its way to a waiting download: its answer no longer counts here.
-    setRelinking(false);
     setPhase('probing');
     setProbe(null);
     setMessage(null);
