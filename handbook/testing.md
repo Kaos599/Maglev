@@ -24,6 +24,8 @@ node scripts/run-checks.js --jobs 8           run more checks at once (default 4
 
 The list of checks is read from `package.json`, so a script added to `npm test` is picked up. The sentence for each check lives in a table at the top of `scripts/run-checks.js`. If you add a check, add its row there. The runner warns when a row is missing.
 
+CI uses two JS workers only for docs-only pull requests into `dev`, where models, host Rust and APKs skip and JS may determine completion time. Other runs use one worker; the same checks, bridge and export checks, and assistant evaluation still run. The two-worker path needs a matched timing comparison before assuming it saves workflow time.
+
 The one-sentence description of every check is in that table and in the output. It is not copied into this page, so there is only one place to keep current.
 
 ### Why not just `npm test`

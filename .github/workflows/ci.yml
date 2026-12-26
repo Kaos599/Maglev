@@ -76,6 +76,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       code: ${{ steps.diff.outputs.code }}
+      js_matrix: ${{ steps.js_plan.outputs.matrix }}
       # Kotlin, Gradle files or plugins/ changed (the Android Lint job's trigger). True whenever everything runs.
       native: ${{ steps.diff.outputs.native }}
     steps:
@@ -124,6 +125,16 @@ jobs:
           fi
           # A warning (never a failure) for each changed file a model's code-paths.txt lists.
           node scripts/check-models.js --mapped-code "$BASE"
+
+      - name: Choose JS workers
+        id: js_plan
+        env:
+          JS_EVENT: ${{ github.event_name }}
+          JS_BASE: ${{ github.base_ref }}
+          JS_CODE: ${{ steps.diff.outputs.code }}
+        run: |
+          node scripts/ci/js-shard-policy.test.js
+          node scripts/ci/js-shard-policy.js >> "$GITHUB_OUTPUT"
 
   models:
     name: Models
@@ -248,15 +259,15 @@ jobs:
     name: JS shard ${{ matrix.shard }}
     # Runs on docs-only pull requests too (tests read release notes and other .md files). Skipped only on a push to main
     # whose tree the pull request's run already tested (the job `reuse` found it).
-    needs: reuse
+    needs: [changes, reuse]
     if: ${{ !cancelled() && needs.reuse.outputs.found != 'true' }}
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        # The nightly checkout tracks a moving dev branch. Keep one runner so a push
-        # between two checkouts cannot move a test across the shard boundary.
-        shard: ${{ fromJSON(github.event_name == 'schedule' && '[1]' || '[1,2]') }}
+        # Only docs-only dev PRs skip models, host Rust and APKs, so JS can
+        # determine their finish time. Other workloads keep one runner.
+        shard: ${{ fromJSON(needs.changes.outputs.js_matrix) }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -1244,7 +1255,7 @@ jobs:
   # signature must also have happened: those runs exist to produce the signed `apks`.
   ci-result:
     name: CI result
-    needs: [changes, models, rust-test, js, docs, reuse, rust-android, apk, lint, apk-set, sign, updater-reach, cache-prune]
+    needs: [changes, models, rust-test, js-shards, js, docs, reuse, rust-android, apk, lint, apk-set, sign, updater-reach, cache-prune]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -1260,6 +1271,11 @@ jobs:
           { echo '```'; echo "$LINES"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           BAD=$(echo "$NEEDS" | jq -r '[to_entries[] | select(.value.result != "success" and .value.result != "skipped") | .key] | join(" ")')
           if [ "$MUST_SIGN" = true ] && [ "$(echo "$NEEDS" | jq -r '.sign.result')" != success ]; then BAD="$BAD sign (no release signature)"; fi
+          # The JS wrapper can skip on cancellation. Only verified reuse can skip the matrix.
+          if echo "$NEEDS" | jq -e '.["js-shards"].result == "skipped" and
+              (.reuse.result != "success" or .reuse.outputs.found != "true")' > /dev/null; then
+            BAD="$BAD js-shards (unexpected skip)"
+          fi
           if [ -n "$BAD" ]; then
             echo "::error::Not passed: $BAD"
             echo "Not passed: $BAD" >> "$GITHUB_STEP_SUMMARY"

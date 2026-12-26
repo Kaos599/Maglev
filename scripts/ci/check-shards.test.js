@@ -40,6 +40,20 @@ try {
   for (const bad of ['', '0/2', '2/1', '1/0', '1/5', 'abc']) run(['--shard', bad], 2);
   fs.writeFileSync(path.join(root, 'scripts/test-share-while-adding.js'), "console.error('FAIL control');");
   run(['--shard', '1/2'], 1);
+  // A split must retain both an exit-zero printed error and a partial skip.
+  fs.writeFileSync(path.join(root, 'scripts/test-new.js'), "console.log('⏭️  SKIP: fixture absent');");
+  fs.writeFileSync(path.join(root, 'scripts/test-search.js'), "console.error('Error: synthetic failure');");
+  function statuses(args) {
+    const result = spawnSync(process.execPath, [runner, '--no-models', ...args], { encoding: 'utf8' });
+    return { code: result.status, entries: [...result.stdout.matchAll(/^(PASS|SKIP|FAIL)\s+\S+\s+(\S+)/gm)].map(m => `${m[2]}:${m[1]}`) };
+  }
+  const single = statuses([]);
+  const split = [statuses(['--shard', '1/2']), statuses(['--shard', '2/2'])];
+  assert.equal(single.code, 1);
+  assert(split.some(x => x.code === 1));
+  assert.deepEqual(split.flatMap(x => x.entries).sort(), single.entries.sort());
+  assert(single.entries.includes('test-new:SKIP'));
+  assert(single.entries.includes('test-search:FAIL'));
   console.log('JS shard coverage and failure checks passed');
 } finally {
   fs.rmSync(root, { recursive: true, force: true });
