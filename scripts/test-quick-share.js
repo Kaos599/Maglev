@@ -1038,6 +1038,7 @@ async function main() {
 
   await require('./test-account-compact')({ read, check });
   await require('./test-media-gaps')({ read, check });
+  await require('./test-queue-ui-review')();
   await require('./test-video-read-failed-layout')({ read, check });
 
   if (failed) {

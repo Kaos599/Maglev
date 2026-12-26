@@ -7,7 +7,7 @@ const ts = require('typescript');
 const read = (path) => fs.readFileSync(path, 'utf8');
 const run = (source, context) => vm.runInNewContext(ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText, context);
 
-(async () => {
+async function checkQueueUi() {
   const P = await import('../utils/videoPlaylist.ts');
   const { signInBlock } = await import('../utils/signIn.ts');
   const account = { id: 'a', result: 'failed', code: 'SITE_MAY_NEED_LOGIN' };
@@ -175,4 +175,7 @@ const run = (source, context) => vm.runInNewContext(ts.transpileModule(source, {
     assert.match(read(path), /BROWSER_ACTION_ACCESSIBILITY_LABEL/, `${path} supplies the spoken browser name`);
   }
   console.log('queue UI review: all checks passed');
-})().catch((e) => { console.error(e); process.exitCode = 1; });
+}
+
+module.exports = checkQueueUi;
+if (require.main === module) checkQueueUi().catch((e) => { console.error(e); process.exitCode = 1; });
