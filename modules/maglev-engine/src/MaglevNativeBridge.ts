@@ -66,7 +66,7 @@ import type {
   TelemetryEvent,
   TorrentCompletedEvent,
   TorrentLimits,
-  UrlProbe,
+  UrlProbeResult,
   Unsubscribe,
   InstallSource,
   UpdateProgressEvent,
@@ -833,7 +833,7 @@ export class MaglevEngineBridge implements MaglevEngineApi {
     return this.route('downloadConflict', url, options);
   }
 
-  public probeUrl(url: string, options: DownloadOptions = {}, timeoutMs = 15_000): Promise<EngineResult<UrlProbe>> {
+  public probeUrl(url: string, options: DownloadOptions = {}, timeoutMs = 15_000): Promise<UrlProbeResult> {
     return this.route('probeUrl', url, options, timeoutMs);
   }
   public probeStream(url: string, options: DownloadOptions = {}, timeoutMs = 15_000): Promise<EngineResult<StreamProbe>> {
@@ -856,6 +856,10 @@ export class MaglevEngineBridge implements MaglevEngineApi {
     return this.route('addDownload', url, options);
   }
   // Video sites (prototype). They do not need the engine, so they skip `route` and its restart rule.
+  public videoSitesMatch(url: string, readId: string): Promise<EngineResult<{ match: 'specific' | 'unknown'; ticket?: string | null }>> {
+    if (NativeModule && typeof NativeModule.videoSitesMatch === 'function') return this.callNative('videoSitesMatch', url, readId);
+    return Promise.resolve({ ok: true, match: 'unknown' });
+  }
   public videoSitesResolve(url: string, readId?: string, fresh?: boolean, signIn?: SignInMode): Promise<EngineResult<{ json: string; readAt?: number; signIn: SignInUse }>> {
     if (NativeModule) return this.callNative('videoSitesResolve', url, readId ?? null, fresh ?? null, signIn ?? null);
     const sim = simulatorIfAllowed();
