@@ -57,7 +57,7 @@ arc-swap = "1"
 # from its own C source into this library by the `cc` build step in the same NDK run as everything else. Static: the
 # source is public and the licence page in About names it. Pinned exactly: this crate vendors LAME 4.0.
 # 0.2.1 asks the processor about AVX2 through `__cpu_model`, which can't be linked into a shared library on x86_64.
-mp3lame-sys = "=0.2.0"
+mp3lame-sys = "=0.2.1"
 # SHA-1 for checking another app's files while they are copied (`takeover.rs`). The same wrapper librqbit hashes pieces
 # with, already in the graph; its backend feature is chosen by librqbit's `rust-tls`, so none is named here.
 sha1w = { package = "librqbit-sha1-wrapper", version = "=9.1.0", default-features = false }
