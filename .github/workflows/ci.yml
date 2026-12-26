@@ -132,13 +132,28 @@ jobs:
             echo "native=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          CHANGED=$(git diff --no-renames --name-only "$BASE" HEAD)
-          echo "Changed since $BASE:"; echo "$CHANGED" | awk '{print "  " $0}'
-          if grep -qE '\.(kt|kts|gradle)$|^plugins/' <<< "$CHANGED"; then echo "native=true" >> "$GITHUB_OUTPUT"; else echo "native=false" >> "$GITHUB_OUTPUT"; fi
-          # Docs: any .md file, docs/, screens/, handbook/ and LICENSE. Nothing the APK, the Rust crate, the contract
-          # tests or TLC reads is among them; the JS tests that read .md files run either way.
-          NOT_DOCS=$(echo "$CHANGED" | grep -vE '\.md$|^(docs|screens|handbook)/|^LICENSE$' || true)
-          if [ -n "$CHANGED" ] && [ -z "$NOT_DOCS" ]; then
+          paths="$RUNNER_TEMP/changed-paths"
+          if ! git diff --no-renames --name-only -z "$BASE" HEAD > "$paths"; then
+            echo "::error::Cannot determine which files changed."
+            exit 1
+          fi
+          echo "Changed since $BASE:"
+          native=false
+          docs_only=true
+          while IFS= read -r -d '' file; do
+            printf '  %q\n' "$file"
+            case "$file" in
+              *.kt|*.kts|*.gradle|plugins/*) native=true ;;
+            esac
+            # Nothing the APK, the Rust crate, the contracts or TLC reads is among these paths.
+            # The JS tests that read .md files run either way.
+            case "$file" in
+              *.md|docs/*|screens/*|handbook/*|LICENSE) ;;
+              *) docs_only=false ;;
+            esac
+          done < "$paths"
+          echo "native=$native" >> "$GITHUB_OUTPUT"
+          if [[ -s "$paths" && "$docs_only" == true ]]; then
             echo "Docs only: Rust, the Android build, contract tests and models skip."
             echo "code=false" >> "$GITHUB_OUTPUT"
           else
@@ -1176,12 +1191,19 @@ jobs:
           BASE: ${{ github.event.pull_request.base.sha }}
         run: |
           set -euo pipefail
-          CHANGED=$(git diff --no-renames --name-only "$BASE" HEAD)
-          if grep -qE '^(scripts/bump-version\.js|plugins/withAbiSplits\.js|utils/update/|modules/maglev-engine/android/src/main/java/com/maglev/engine/update/|\.github/workflows/release-apk\.yml|\.github/workflows/pull-release\.yml|scripts/check-updater-reach\.js|scripts/update-manifest\.js|scripts/lib/releases\.js|app\.json)' <<< "$CHANGED"; then
-            echo "run=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "Nothing the updater guards depend on changed."
+          paths="$RUNNER_TEMP/changed-paths"
+          if ! git diff --no-renames --name-only -z "$BASE" HEAD > "$paths"; then
+            echo "::error::Cannot determine whether the updater or release changed."
+            exit 1
           fi
+          updater_paths='^(scripts/bump-version\.js|plugins/withAbiSplits\.js|utils/update/|modules/maglev-engine/android/src/main/java/com/maglev/engine/update/|\.github/workflows/release-apk\.yml|\.github/workflows/pull-release\.yml|scripts/check-updater-reach\.js|scripts/update-manifest\.js|scripts/lib/releases\.js|app\.json)'
+          while IFS= read -r -d '' file; do
+            if [[ "$file" =~ $updater_paths ]]; then
+              echo "run=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          done < "$paths"
+          echo "Nothing the updater guards depend on changed."
 
       - name: Install TypeScript for the updater guard
         if: steps.touched.outputs.run == 'true'
