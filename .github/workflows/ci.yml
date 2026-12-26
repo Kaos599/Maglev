@@ -79,6 +79,7 @@ jobs:
     outputs:
       model_matrix: ${{ steps.partition.outputs.matrix }}
       model_ref: ${{ steps.source.outputs.commit }}
+      full_models: ${{ steps.partition.outputs.full }}
       code: ${{ steps.diff.outputs.code }}
       # Kotlin, Gradle files or plugins/ changed (the Android Lint job's trigger). True whenever everything runs.
       native: ${{ steps.diff.outputs.native }}
@@ -150,6 +151,7 @@ jobs:
             matrix='[{"shard":0}]'
           fi
           echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+          echo "full=$FULL_MODELS" >> "$GITHUB_OUTPUT"
 
   model-checks:
     name: ${{ matrix.shard == 0 && 'Changed models' || format('Full models {0}', matrix.shard) }}
@@ -166,6 +168,17 @@ jobs:
         include: ${{ fromJSON(needs.changes.outputs.model_matrix) }}
     timeout-minutes: 60
     steps:
+      - name: Require a consistent model worker mode
+        env:
+          MODEL_MODE: ${{ needs.changes.outputs.full_models }}
+          MODEL_SHARD: ${{ matrix.shard }}
+          MODEL_SHARDS: ${{ strategy.job-total }}
+        run: |
+          case "$MODEL_MODE:$MODEL_SHARD:$MODEL_SHARDS" in
+            false:0:1|true:[1-5]:5) ;;
+            *) echo "Invalid model worker mode"; exit 1 ;;
+          esac
+
       - name: Checkout repository
         uses: actions/checkout@v7
         with:
@@ -202,6 +215,14 @@ jobs:
           key: models-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: models-
 
+      - name: Restore timing hints for full checks
+        if: matrix.shard != 0
+        uses: actions/cache/restore@v6
+        with:
+          path: .cache/models
+          key: models-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: models-
+
       - name: Check changed models
         if: matrix.shard == 0
         run: node scripts/check-models.js --skip-unchanged
@@ -210,7 +231,22 @@ jobs:
         if: matrix.shard != 0
         env:
           INDEXES: ${{ matrix.indexes }}
+          MODEL_REVISION: ${{ needs.changes.outputs.model_ref }}
+          MODEL_RUN: ${{ github.run_id }}
+          MODEL_ATTEMPT: ${{ github.run_attempt }}
+          MODEL_SHARD: ${{ matrix.shard }}
+          MODEL_SHARDS: ${{ strategy.job-total }}
         run: node scripts/ci/model-shards.js "$INDEXES"
+
+      - name: Upload completed model results
+        if: matrix.shard != 0
+        uses: actions/upload-artifact@v7
+        with:
+          name: model-results-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.shard }}
+          path: .cache/model-results/shard-${{ matrix.shard }}/result.json
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 1
 
   # Keep the required check and signing dependency stable across matrix sizes.
   models:
@@ -221,7 +257,59 @@ jobs:
     timeout-minutes: 5
     steps:
       - name: Require every model job to pass
-        run: test "${{ needs.model-checks.result }}" = success
+        env:
+          MODEL_MODE: ${{ needs.changes.outputs.full_models }}
+          MODEL_RESULT: ${{ needs.model-checks.result }}
+        run: |
+          case "$MODEL_MODE" in
+            true|false) test "$MODEL_RESULT" = success ;;
+            *) echo "Missing or invalid model mode"; exit 1 ;;
+          esac
+
+      - name: Checkout checked model inputs
+        if: needs.changes.outputs.full_models == 'true'
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.changes.outputs.model_ref }}
+
+      - name: Setup Java for model fingerprints
+        if: needs.changes.outputs.full_models == 'true'
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Setup Node.js for model fingerprints
+        if: needs.changes.outputs.full_models == 'true'
+        uses: actions/setup-node@v7
+        with:
+          node-version: '22.18'
+
+      - name: Download this attempt's model results
+        if: needs.changes.outputs.full_models == 'true'
+        uses: actions/download-artifact@v8
+        with:
+          pattern: model-results-${{ github.run_id }}-${{ github.run_attempt }}-*
+          path: .cache/model-artifacts
+
+      - name: Verify all results and prepare model cache
+        if: needs.changes.outputs.full_models == 'true'
+        env:
+          MODEL_REVISION: ${{ needs.changes.outputs.model_ref }}
+          MODEL_RUN: ${{ github.run_id }}
+          MODEL_ATTEMPT: ${{ github.run_attempt }}
+          MODEL_MATRIX: ${{ needs.changes.outputs.model_matrix }}
+        run: |
+          MODEL_SHARDS=$(node -e 'process.stdout.write(String(JSON.parse(process.env.MODEL_MATRIX).length))')
+          export MODEL_SHARDS
+          node scripts/ci/model-shards.js --merge .cache/model-artifacts
+
+      - name: Save complete model cache
+        if: needs.changes.outputs.full_models == 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: .cache/models
+          key: models-${{ github.run_id }}-${{ github.run_attempt }}
 
   rust-test:
     name: Rust tests (no JNI feature)
@@ -1276,7 +1364,16 @@ jobs:
           LINES=$(echo "$NEEDS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"')
           echo "$LINES"
           { echo '```'; echo "$LINES"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
-          BAD=$(echo "$NEEDS" | jq -r '[to_entries[] | select(.value.result != "success" and .value.result != "skipped") | .key] | join(" ")')
+          BAD=$(echo "$NEEDS" | jq -r '
+            def model_skip_allowed:
+              .changes.outputs.code == "false" or
+              (.reuse.result == "success" and .reuse.outputs.found == "true");
+            [
+              (to_entries[] | select(.key != "models" and .value.result != "success" and .value.result != "skipped") | .key),
+              (select(.models.result != "success" and
+                (.models.result != "skipped" or (model_skip_allowed | not))) | "models")
+            ] | join(" ")
+          ')
           if [ "$MUST_SIGN" = true ] && [ "$(echo "$NEEDS" | jq -r '.sign.result')" != success ]; then BAD="$BAD sign (no release signature)"; fi
           if [ -n "$BAD" ]; then
             echo "::error::Not passed: $BAD"
