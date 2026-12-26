@@ -53,7 +53,7 @@ check('placement is laid out left to right in every language, the side mirrored 
 check('the found-files note shows with the button turned off too', /\{hint && rest && placed && !dragging \?/.test(fb) && /const placed = showButton \? ready : !!rest;/.test(fb) && /const startDrag = useCallback\(/.test(fb) && /const dropped = useCallback\(/.test(fb) && !/hint && showButton/.test(fb));
 check('screen readers can open and move it', /name: 'activate'/.test(fb) && /name: 'moveSide'/.test(fb) && /accessibilityRole="button"/.test(fb));
 check('the screen reader hint only says how to open the list; moves are actions (side, up, down) that announce the result', !/drag|long-press/i.test(read('constants/copy.ts').match(/buttonHint: '[^']*'/)[0]) && /name: 'moveUp'/.test(fb) && /name: 'moveDown'/.test(fb) && /buttonMovedVertical\(/.test(fb) && /announceForAccessibility\(foundTray\.buttonMoved\(/.test(fb));
-check('a keyboard reaches the button once, with a focus ring, and Enter opens the list', /focusable\s+onClick=\{onOpen\}/.test(fb) && /useFocusRing\(\{ borderRadius: ROUND \}\)/.test(fb) && /onFocus=\{ring\.onFocus\}/.test(fb) && /onBlur=\{ring\.onBlur\}/.test(fb) && /styles\.holder, ring\.focusStyle/.test(fb));
+check('a keyboard reaches the button once, with a focus ring, and Enter opens the list', /focusable\s+onClick=\{onOpen\}/.test(fb) && /useFocusRing\(\{ borderRadius: radius\.md \}\)/.test(fb) && /onFocus=\{ring\.onFocus\}/.test(fb) && /onBlur=\{ring\.onBlur\}/.test(fb) && /styles\.holder, ring\.focusStyle/.test(fb));
 check('a screen reader gets one element: the holder has the name, the sign and the number inside are hidden', /<View\s+collapsable=\{false\}\s+pointerEvents="box-only"\s+accessible\s/.test(fb) && (fb.match(/<View importantForAccessibility="no-hide-descendants" accessibilityElementsHidden /g) || []).length === 2);
 check('the button is a 48 dp icon with no words, no hex and no shadow', /const FACE = 48;/.test(fb) && /holder: \{ width: FACE, height: FACE/.test(fb) && !/<Button\b/.test(fb) && !HEX.test(fb) && !/shadow|elevation/.test(fb));
 check('the sign and its colour come from one table', /<PixelIcon name=\{FOUND_SIGNS\[sign\]\.icon\} size=\{24\} color=\{colors\[FOUND_SIGNS\[sign\]\.color\]\} \/>/.test(fb) && /const sign = foundSign\(counts, found\);/.test(fb));
@@ -80,9 +80,20 @@ check('the sign and its colour come from one table', /<PixelIcon name=\{FOUND_SI
   check('the button rests at the same distance from both edges, as nothing beside it is part of its size', !/padding(Right|Left|Horizontal|End|Start):/.test(fb.slice(fb.indexOf('styles.group,'), fb.indexOf('groupStyle,'))));
   check('the "Blocking is off" note clears the button and its number at any text size', /bottom: spacing\.md \+ foundButtonHeight \+ spacing\.sm/.test(scr) && /const foundButtonHeight = useFoundButtonHeight\(\);/.test(scr) && !/visitNote: \{[^}]*bottom/.test(scr));
   check('the line height of the number is scaled once, by the phone', /lineHeight: TAG\.height/.test(fb) && !/lineHeight: height/.test(fb));
-  check('"99+" at the largest size still fits the button and its margin', 3 * 0.66 * 12 * max + 10 <= 48 + tag[2]);
+
   const styleOf = (name) => fb.match(new RegExp(`\\n    ${name}: \\{([^\\n]*)\\}`))[1];
-  check('a plain round button and a plain round grey number: no outline, no ring, no accent', ['face', 'tag', 'tagTint', 'lifted'].every((n) => !/border(Width|Color)|outline/.test(styleOf(n))) && ['face', 'tag', 'tagTint', 'tagText'].every((n) => !/accent/i.test(styleOf(n))) && /borderRadius: ROUND/.test(styleOf('face')) && /borderRadius: ROUND/.test(styleOf('tag')) && /backgroundColor: c\.surfaceRaised/.test(styleOf('tag')) && /backgroundColor: alpha\(c\.text, 0\.16\)/.test(styleOf('tagTint')) && /color: c\.text,/.test(styleOf('tagText')));
+  check('"99+" at the largest size still fits the button and its margin',
+    /<Text style=\{styles\.tagText\} numberOfLines=\{1\} maxFontSizeMultiplier=\{TAG_MAX_SCALE\}/.test(fb) &&
+    /paddingHorizontal: spacing\.xs \+ 1,/.test(styleOf('tag')) &&
+    /fontSize: type\.size\.sm,/.test(styleOf('tagText')) &&
+    3 * 0.66 * 12 * max + 10 <= 48 + tag[2]);
+  check('the 48 dp square, its focus ring and its lifted tint share the same corners',
+    ['holder', 'face', 'lifted'].every((name) => /borderRadius: radius\.md\b/.test(styleOf(name))) &&
+    /width: FACE, height: FACE/.test(styleOf('face')));
+  check('the count hugs the top right corner with at most 5 dp above and 3 dp beside the face at default size',
+    /borderRadius: radius\.sm\b/.test(styleOf('tag')) && /right: -TAG\.side\b/.test(styleOf('tag')) &&
+    tag[0] >= 18 && tag[0] - tag[1] <= 5 && tag[2] <= 3);
+  check('the grey count and the button keep their plain surfaces without borders or accent tints', ['face', 'tag', 'tagTint', 'lifted'].every((n) => !/border(Width|Color)|outline/.test(styleOf(n))) && ['face', 'tag', 'tagTint', 'tagText'].every((n) => !/accent/i.test(styleOf(n))) && ['face', 'tag'].every((n) => /backgroundColor: c\.surfaceRaised/.test(styleOf(n))) && /backgroundColor: alpha\(c\.text, 0\.16\)/.test(styleOf('tagTint')) && /color: c\.text,/.test(styleOf('tagText')));
   check('the line shows only a known percent', /if \(percent === null\) return null;/.test(fb) && /sign === 'downloading' \? <ProgressLine/.test(fb));
 }
 check('the setting row exists in Found files', /prefs\.showFilesButton/.test(read('app/settings/browser-more.tsx')));
@@ -112,7 +123,7 @@ check('menu Block ads reuses the site switch and its reload', /onPress: toggleAd
 check('Forward is a row shown only with a page ahead', /page\?\.canGoForward \? \(\s*<ListRow\s+icon="forward"/.test(scr));
 check('the blocked count is not an overlay pill', !/blockedPill/.test(scr));
 check('the blocked count shows in Site settings (ads toggle subtitle) and in the menu summary', /adsBlockedCount > 0 \? c\.blockedOnPage\(adsBlockedCount\)/.test(read('components/browser/SiteSettingsSheet.tsx')) && /blockedHereTotal > 0 \? pageMenuCopy\.blockedHere\(blockedHereTotal\)/.test(scr));
-check('the button has a card background and a hairline border', /backgroundColor: c\.surface/.test(styleBlock(fb, 'face')) && /borderWidth: 1/.test(styleBlock(fb, 'face')));
+check('the separate hint has a card background and a hairline border', /backgroundColor: c\.surface,/.test(styleBlock(fb, 'hint')) && /borderWidth: 1/.test(styleBlock(fb, 'hint')));
 
 console.log('floating sheets');
 const fl = read('components/browser/FloatingSheet.tsx');

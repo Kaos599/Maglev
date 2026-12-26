@@ -3,6 +3,8 @@
 // Plain node, no dependencies. Exits 1 on any failure.
 const fs = require('fs');
 const path = require('path');
+const os = require('os');
+const { spawnSync } = require('child_process');
 
 const ROOT = path.resolve(__dirname, '..');
 let failed = 0;
@@ -141,6 +143,121 @@ check('QR svg is committed and download.js uses it', fs.existsSync(path.join(ROO
 check('index.html: no Other-files block left in the install section', !html.includes('id="other-files"') && !html.includes('data-dl-versions'));
 check('index.html: files and All releases still reachable without JS (noscript)', /<noscript>[\s\S]*All releases on GitHub[\s\S]*<\/noscript>/.test(html));
 check('index.html: JSON-LD downloadUrl unchanged', html.includes('"downloadUrl":"https://github.com/Kaos599/Maglev/releases/latest"') || html.includes('"downloadUrl": "https://github.com/Kaos599/Maglev/releases/latest"'));
+
+// Exercise the snapshot command with local data, without network access.
+const counterDir = fs.mkdtempSync(path.join(os.tmpdir(), 'maglev-count-test-'));
+try {
+  const input = path.join(counterDir, 'releases.json');
+  const runCounter = (...args) => spawnSync(process.execPath, [path.join(__dirname, 'snapshot-release-downloads.mjs'), ...args], { encoding: 'utf8' });
+  const assets = [
+    { name: 'Maglev-v1.7-arm64-v8a.apk', download_count: 11 },
+    { name: 'Maglev-v1.7-armeabi-v7a.apk', download_count: 2 },
+    { name: 'Maglev-v1.7-x86_64.apk', download_count: 3 },
+    { name: 'Maglev-v1.7-universal.apk', download_count: 4 },
+    { name: 'other.apk', download_count: 5 },
+    { name: 'checksums.txt', download_count: 1000 },
+  ];
+  fs.writeFileSync(input, JSON.stringify([
+    { tag_name: 'v1.7', draft: false, prerelease: false, published_at: '2026-12-20T00:00:00Z', assets },
+    { tag_name: 'beta', draft: false, prerelease: true, assets: [{ name: 'Maglev-beta-arm64-v8a.apk', download_count: 7 }] },
+    { tag_name: 'draft', draft: true, prerelease: false, assets },
+    { tag_name: 'no-apk', draft: false, prerelease: false, assets: [{ name: 'checksums.txt', download_count: 3 }] },
+  ]));
+  const result = runCounter('--file', input);
+  const json = /```json\n([\s\S]*?)\n```/.exec(result.stdout);
+  const summary = json && JSON.parse(json[1]);
+  check('counter: offline report succeeds with Markdown and JSON', result.status === 0 && /\| Tag \| Published \|/.test(result.stdout) && !!summary);
+  check('counter: counts four ABIs and includes unknown APKs', !!summary && JSON.stringify(summary.totals) === JSON.stringify({ 'arm64-v8a': 18, 'armeabi-v7a': 2, x86_64: 3, universal: 4, total: 32 }));
+  check('counter: includes prereleases and excludes drafts and releases without APKs', !!summary && summary.rows.length === 2 && summary.rows[0].published_at === '2026-12-20' && summary.rows[1].prerelease && /beta \(pre\)/.test(result.stdout));
+  fs.writeFileSync(input, '{"message":"API failure"}');
+  const invalid = runCounter('--file', input);
+  check('counter: rejects a non-array response instead of reporting zero downloads', invalid.status !== 0 && /array/i.test(invalid.stderr));
+  check('counter: --file requires a path', runCounter('--file').status !== 0);
+  check('counter: --help succeeds without network', runCounter('--help').status === 0);
+
+  const localRelease = { tag_name: 'v1', draft: false, prerelease: false, assets: [{ name: 'Maglev-v1-universal.apk', download_count: 7 }] };
+  for (const pair of [[localRelease, localRelease], [{ ...localRelease, id: 42 }, { ...localRelease, id: 42 }], [{ ...localRelease, id: 42 }, localRelease]]) {
+    fs.writeFileSync(input, JSON.stringify(pair));
+    const duplicate = runCounter('--file', input);
+    const match = /```json\n([\s\S]*?)\n```/.exec(duplicate.stdout);
+    const value = match && JSON.parse(match[1]);
+    check('counter: local duplicate ID or tag is counted once', duplicate.status === 0 && !!value && value.rows.length === 1 && value.totals.total === 7);
+  }
+  for (const bad of [{ name: 'bad.apk' }, { name: 'bad.apk', download_count: -1 }, { name: 'bad.apk', download_count: 1.5 }, { name: 'bad.apk', download_count: '7' }]) {
+    fs.writeFileSync(input, JSON.stringify([{ ...localRelease, assets: [bad] }]));
+    const invalidCount = runCounter('--file', input);
+    check('counter: invalid local APK count fails without a report', invalidCount.status !== 0 && !invalidCount.stdout.includes('```json'));
+  }
+  fs.writeFileSync(input, JSON.stringify([{ tag_name: 'v1', draft: false, prerelease: false }]));
+  const missingAssets = runCounter('--file', input);
+  check('counter: missing local assets fails without a report', missingAssets.status !== 0 && !missingAssets.stdout.includes('```json'));
+  fs.writeFileSync(input, JSON.stringify([{ ...localRelease, id: 1 }, { ...localRelease, tag_name: 'v2', id: 1 }]));
+  const conflictingIds = runCounter('--file', input);
+  check('counter: conflicting release identities fail', conflictingIds.status !== 0 && !conflictingIds.stdout.includes('```json'));
+  for (const repeatedAssets of [
+    [{ id: 8, name: 'one.apk', download_count: 7 }, { id: 8, name: 'two.apk', download_count: 7 }],
+    [{ id: 8, name: 'one.apk', download_count: 7 }, { id: 8, name: 'one.apk', download_count: 7 }],
+    [{ name: 'one.apk', download_count: 7 }, { name: 'one.apk', download_count: 7 }],
+    [{ id: 8, name: 'one.apk', download_count: 7 }, { name: 'one.apk', download_count: 7 }],
+  ]) {
+    fs.writeFileSync(input, JSON.stringify([{ ...localRelease, assets: repeatedAssets }]));
+    const duplicateAsset = runCounter('--file', input);
+    check('counter: duplicate asset ID or filename fails without a report', duplicateAsset.status !== 0 && !duplicateAsset.stdout.includes('```json'));
+  }
+  for (const missingFlag of [{ tag_name: 'v1', prerelease: false, assets: [] }, { tag_name: 'v1', draft: false, assets: [] }]) {
+    fs.writeFileSync(input, JSON.stringify([missingFlag]));
+    const invalidFlags = runCounter('--file', input);
+    check('counter: local releases require both visibility flags', invalidFlags.status !== 0 && !invalidFlags.stdout.includes('```json'));
+  }
+
+  const mock = path.join(counterDir, 'mock-fetch.cjs');
+  fs.writeFileSync(mock, `
+    const scans = JSON.parse(process.env.MAGLEV_TEST_PAGES);
+    let scan = -1;
+    global.fetch = async (url, options) => {
+      const u = new URL(url);
+      if (u.origin !== 'https://api.github.com' || u.pathname !== '/repos/Kaos599/Maglev/releases' || u.searchParams.get('per_page') !== '100' || options.redirect !== 'error') throw Error('unexpected request: ' + url);
+      const page = Number(u.searchParams.get('page') || '1');
+      if (page === 1) scan++;
+      const pages = scans[Math.min(scan, scans.length - 1)];
+      const data = pages[page - 1] ?? [];
+      return new Response(JSON.stringify(data.body ?? data), { status: data.status || 200 });
+    };
+  `);
+  const runPages = (pages, scans = [pages]) => spawnSync(process.execPath, ['--require', mock, path.join(__dirname, 'snapshot-release-downloads.mjs')], {
+    encoding: 'utf8', env: { ...process.env, MAGLEV_TEST_PAGES: JSON.stringify(scans) },
+  });
+  const apiRelease = (id, tag, count) => ({ id, tag_name: tag, draft: false, prerelease: false, assets: [{ name: `Maglev-${tag}-universal.apk`, download_count: count }] });
+  const newer = apiRelease(10, 'v2', 4), older = apiRelease(9, 'v1', 7);
+  const paged = runPages([[newer], [newer, older], []]);
+  const pagedJson = /```json\n([\s\S]*?)\n```/.exec(paged.stdout);
+  const pagedSummary = pagedJson && JSON.parse(pagedJson[1]);
+  check('counter: fetches older pages and counts repeated releases once', paged.status === 0 && !!pagedSummary && pagedSummary.rows.length === 2 && pagedSummary.totals.total === 11);
+  const hundred = Array.from({ length: 100 }, (_, i) => apiRelease(i + 1, `v${i + 1}`, 1));
+  const boundary = runPages([hundred, [hundred[99], apiRelease(101, 'v101', 3)], []]);
+  const boundaryJson = /```json\n([\s\S]*?)\n```/.exec(boundary.stdout);
+  const boundarySummary = boundaryJson && JSON.parse(boundaryJson[1]);
+  check('counter: fetches beyond 100 releases and deduplicates a shifted boundary', boundary.status === 0 && !!boundarySummary && boundarySummary.rows.length === 101 && boundarySummary.totals.total === 103);
+  const missed = apiRelease(102, 'v102', 9);
+  const shifted = runPages([], [[[newer], [older], []], [[newer, missed], [older], []]]);
+  check('counter: detects a release shifting into an already-read page', shifted.status !== 0 && /chang|unstable/i.test(shifted.stderr) && !shifted.stdout.includes('```json'));
+  const secondScanError = runPages([], [[[newer], []], [{ status: 503, body: { message: 'unavailable' } }]]);
+  check('counter: a failed verification scan never prints a partial report', secondScanError.status !== 0 && /503/.test(secondScanError.stderr) && !secondScanError.stdout.includes('```json'));
+  const badPage = runPages([[newer], { body: { message: 'bad response' } }]);
+  check('counter: rejects a malformed later page without a partial report', badPage.status !== 0 && !badPage.stdout.includes('```json'));
+  const httpError = runPages([[newer], { status: 403, body: { message: 'rate limited' } }]);
+  check('counter: reports HTTP errors on later pages', httpError.status !== 0 && /403/.test(httpError.stderr) && !httpError.stdout.includes('```json'));
+  const missingId = runPages([[{ tag_name: 'v1', draft: false, prerelease: false, assets: [] }]]);
+  check('counter: rejects a release without an API identity', missingId.status !== 0 && !missingId.stdout.includes('```json'));
+  const missingCount = runPages([[{ ...newer, assets: [{ name: 'Maglev-v2-universal.apk' }] }]]);
+  check('counter: rejects an API APK without a valid download count', missingCount.status !== 0 && !missingCount.stdout.includes('```json'));
+  const missingFlags = runPages([[{ id: 2, tag_name: 'v2', assets: [] }]]);
+  check('counter: rejects an API release without visibility flags', missingFlags.status !== 0 && !missingFlags.stdout.includes('```json'));
+  const noReleases = runPages([[]]);
+  check('counter: an empty API result produces a zero total', noReleases.status === 0 && /"total": 0/.test(noReleases.stdout));
+} finally {
+  fs.rmSync(counterDir, { recursive: true, force: true });
+}
 
 if (failed) { console.log(`\n${failed} check(s) failed`); process.exit(1); }
 console.log('\nall checks passed');
