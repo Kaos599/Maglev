@@ -86,7 +86,7 @@ jobs:
           ref: ${{ env.SOURCE_REF }}
           # A pull request's merge commit and its first parent, the base. A run by hand that names a branch to compare
           # with needs the history (without file contents) to find where the two split.
-          fetch-depth: ${{ (github.event_name == 'workflow_dispatch' && inputs.compare_to != '') && 0 || 2 }}
+          fetch-depth: ${{ (github.event_name == 'workflow_dispatch' && inputs.compare_to != '') && '0' || '2' }}
           filter: blob:none
 
       # The host Rust tests also read Kotlin, plugin and fixture files. Skip only
@@ -1176,7 +1176,8 @@ jobs:
           BASE: ${{ github.event.pull_request.base.sha }}
         run: |
           set -euo pipefail
-          if git diff --no-renames --name-only "$BASE" HEAD | grep -qE '^(scripts/bump-version\.js|plugins/withAbiSplits\.js|utils/update/|modules/maglev-engine/android/src/main/java/com/maglev/engine/update/|\.github/workflows/release-apk\.yml|\.github/workflows/pull-release\.yml|scripts/check-updater-reach\.js|scripts/update-manifest\.js|scripts/lib/releases\.js|app\.json)'; then
+          CHANGED=$(git diff --no-renames --name-only "$BASE" HEAD)
+          if grep -qE '^(scripts/bump-version\.js|plugins/withAbiSplits\.js|utils/update/|modules/maglev-engine/android/src/main/java/com/maglev/engine/update/|\.github/workflows/release-apk\.yml|\.github/workflows/pull-release\.yml|scripts/check-updater-reach\.js|scripts/update-manifest\.js|scripts/lib/releases\.js|app\.json)' <<< "$CHANGED"; then
             echo "run=true" >> "$GITHUB_OUTPUT"
           else
             echo "Nothing the updater guards depend on changed."
