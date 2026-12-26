@@ -162,6 +162,16 @@ The check proves execution at probe time only. It cannot prove a website works, 
 
 `SourceDone` and `FilterDone` release only their own rows. Assuming each request settles, both rows become available again. The global lock drops the second tap. Allowing a second filter request duplicates work. Both counterexamples take two taps.
 
+### Independent foreground cadence
+
+`ListCadence` checks which rows a foreground visit offers to the planner when
+automatic updates are on. Each row is due 24 hours after its own success.
+The previous shared gate can hide a due row after its sibling finishes later.
+In `utils/lists/index.ts` the switch gates the visit, and in `foreground.ts`
+`needsSources` and `needsAd` choose rows using their own history. A fresh
+legacy timestamp is honored on upgrade while the per-row history is empty.
+Existing models cover the network, cooldowns, and visit lifecycle.
+
 ### Completing a due foreground check
 
 `ListOpportunity.tla` follows one due visit through the final network read and both phases. Each broken configuration changes one decision. The model treats the first source response and the settling of its sibling separately. It abstracts verification, Android network events and the worker. The tests in `scripts/test-lists.js` run the app wiring with controlled replies, including a visit that ends and restarts before the old network query returns.

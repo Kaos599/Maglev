@@ -5,6 +5,7 @@ import type { RetryRow, RetrySnapshot, RetryTimes } from './retry.ts';
 /** One due foreground visit can share the work of manual checks that finish while it waits. */
 export function createForegroundLists(d: {
   eligible: () => boolean;
+  legacyCurrent?: () => boolean;
   sourcesCurrent?: () => boolean;
   active: () => boolean;
   busy: () => boolean;
@@ -59,6 +60,9 @@ export function createForegroundLists(d: {
     if (!d.active() || !d.eligible()) { pending = null; return; }
     // Without a readable retry history, automatic work waits; a manual check is still available.
     if (!load()) { pending = null; return; }
+    // Upgrades can have a recent combined check but no per-row history yet.
+    const noHistory = sourceAt === null && adAt === null && failures.sources === null && failures.ad === null;
+    if (noHistory && d.legacyCurrent?.()) { pending = null; return; }
     if (d.busy()) return;
     const visit = pending;
     const needsSources = () => !fresh(sourceAt) && !fresh(failures.sources) && !d.sourcesCurrent?.();

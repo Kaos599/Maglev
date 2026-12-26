@@ -142,17 +142,20 @@ export async function checkListsNow(part: ListCheckPart = 'both'): Promise<boole
 const foreground = createForegroundLists({
   retryStore: createListRetryStore(Storage),
   active: () => started && AppState.currentState === 'active',
-  eligible: () => {
-    const p = getListPrefs();
-    return autoCheckDue({ now: Date.now(), lastListCheckAt: p.lastListCheckAt, autoCheck: p.listsAutoCheck });
-  },
+  // The coordinator checks each row's own persisted success and retry time.
+  eligible: () => getListPrefs().listsAutoCheck,
+  legacyCurrent: () => !autoCheckDue({ now: Date.now(), lastListCheckAt: getListPrefs().lastListCheckAt, autoCheck: true }),
   busy: () => busy(state),
   sourcesCurrent: () => !autoCheckDue({ now: Date.now(), lastListCheckAt: interruptedAt, autoCheck: true }),
   networkAllowed: async () => netVerdict(await readNet(), rules()) === 'ok',
   run: (part, current, signal) => runListCheck(deps(current, signal), { manual: false, part }),
   covered: () => {
     interruptedAt = null;
-    updateListPrefs({ lastListCheckAt: Date.now() });
+    const now = Date.now();
+    // Visiting while both rows are still fresh should not change the saved check time.
+    if (autoCheckDue({ now, lastListCheckAt: getListPrefs().lastListCheckAt, autoCheck: true })) {
+      updateListPrefs({ lastListCheckAt: now });
+    }
   },
 });
 

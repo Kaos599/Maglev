@@ -1102,6 +1102,75 @@ const base = (over = {}) => ({ schema: 1, serial: 2026111402, generatedAt: '2026
     return { api, d, log, prefs, filters, stop, change, state: api.useListsState };
   }
 
+  {
+    const realNow = Date.now;
+    const legacyCheck = 1_000_000_000;
+    let time = legacyCheck + 1_000;
+    Date.now = () => time;
+    const v = listVisit();
+    try {
+      v.prefs.lastListCheckAt = legacyCheck;
+      v.prefs.lastSourcesOkAt = legacyCheck;
+      v.change('active'); await flush();
+      check('legacy check time with no row history survives upgrade until expiration',
+        !v.log.fetched.length && !v.filters.length && v.prefs.lastListCheckAt === legacyCheck);
+      v.change('background');
+      time = legacyCheck + M.CHECK_INTERVAL_MS;
+      v.change('active'); await flush();
+      check('an expired legacy check time starts both rows', v.log.fetched.length === 2 && v.filters.length === 1);
+    } finally { v.stop(); Date.now = realNow; }
+  }
+
+  for (const first of ['sources', 'ad']) {
+    const realNow = Date.now;
+    const start = 1_000_000_000;
+    const hour = M.CHECK_INTERVAL_MS / 24;
+    let time = start;
+    Date.now = () => time;
+    const retry = { sources: { success: null, failed: null }, ad: { success: null, failed: null } };
+    let v = listVisit(false, retry);
+    try {
+      if (first === 'sources') {
+        v.d.filter = () => ({ ok: false, code: 'WAITS_FOR_BROWSER' });
+        v.change('active'); await flush();
+        v.change('background');
+        v.d.filter = undefined;
+      } else {
+        await v.api.checkListsNow('ad');
+      }
+      time = start + 23 * hour;
+      v.change('active'); await flush();
+      const second = first === 'sources' ? 'ad' : 'sources';
+      check(first + ' first: sibling refresh at hour 23 preserves the earlier success',
+        retry[first].success === start && retry[second].success === time);
+      const previousPrefs = v.prefs;
+      v.stop();
+      v = listVisit(false, retry);
+      Object.assign(v.prefs, previousPrefs);
+
+      time = start + 24 * hour;
+      v.change('active'); await flush();
+      check(first + ' first: foreground after restart refreshes only the row due at hour 24',
+        v.log.fetched.length === (first === 'sources' ? 2 : 0)
+        && v.filters.length === (first === 'ad' ? 1 : 0)
+        && retry[first].success === time && retry[second].success === start + 23 * hour);
+
+      v.change('background');
+      time = start + 46 * hour;
+      v.change('active'); await flush();
+      check(first + ' first: neither row is due at hour 46',
+        v.log.fetched.length === (first === 'sources' ? 2 : 0)
+        && v.filters.length === (first === 'ad' ? 1 : 0));
+
+      v.change('background');
+      time = start + 47 * hour;
+      v.change('active'); await flush();
+      check(first + ' first: only the sibling becomes due at hour 47',
+        v.log.fetched.length === 2 && v.filters.length === 1
+        && retry[first].success === start + 24 * hour && retry[second].success === time);
+    } finally { v.stop(); Date.now = realNow; }
+  }
+
   // Recreate the coordinator and reopen the real retry store over the same in-memory SQLite file.
   function retryFixture() {
     const db = new (require('node:sqlite').DatabaseSync)(':memory:');
