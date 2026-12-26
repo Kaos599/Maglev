@@ -83,4 +83,17 @@ export const HIGHLIGHTS: Record<string, Highlight> = {
     note: 'Plus a lot more. See the release notes for everything new.',
     notesLabel: 'See everything new',
   },
+  '1.8': {
+    title: 'Choose what to save',
+    body: 'Tap the download arrow in the browser to see what a page offers.',
+    points: [
+      'Find files by name or type',
+      'Rename several files and pick a folder',
+      'Hide files already in Transfers',
+    ],
+    icon: 'download',
+    tryRoute: '/browser',
+    tryLabel: 'Open browser',
+    notesLabel: 'Read all changes',
+  },
 };

@@ -59,6 +59,13 @@ function check(name, cond, extra) {
   check('the sheet shows the points and the per-release notes label', /highlight\.points/.test(read('components/HighlightSheet.tsx')) && /highlight\.notesLabel \?\? highlightCopy\.allNotes/.test(read('components/HighlightSheet.tsx')));
   check('1.0 entry icon exists in the icon set', e10 && gen.includes(`"${e10.icon}":`));
   check('1.0 entry route is a real screen, registered in the layout', e10 && exists(`app${e10.tryRoute}.tsx`) && read('app/_layout.tsx').includes(`name="${e10.tryRoute.slice(1)}"`));
+  const e18 = HIGHLIGHTS['1.8'];
+  check('1.8 opens the browser from an upgrade, never from a 1.7 install',
+    e18 && H.highlightPlan('1.8', '1.7', false, true).show?.version === '1.8' &&
+    H.highlightToShow('1.7', '1.6', false, true) === null &&
+    H.highlightToShow('1.8', '1.7', false, false) === null &&
+    e18.tryRoute === '/browser' && exists('app/browser.tsx') && read('app/_layout.tsx').includes('name="browser"') &&
+    gen.includes(`"${e18.icon}":`) && e18.tryLabel === 'Open browser' && e18.notesLabel === 'Read all changes');
   check('every entry key is major.minor', Object.keys(HIGHLIGHTS).every((k) => /^\d+\.\d+$/.test(k)));
 
   console.log('[setting]');
