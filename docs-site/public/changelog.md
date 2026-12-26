@@ -27,7 +27,7 @@ What changed in each Maglev release, newest first.
 
 - **Video pages** show more download options and mark the playing video when the browser can identify it.
 - **Photo posts** let you preview pictures and choose which to save.
-- **Duplicate downloads** offer choices such as opening the existing file or keeping both.
+- **Duplicate downloads** offer choices when Maglev finds a match, including opening the existing file or keeping both.
 - **Debrid torrents** let you return to a saved transfer and pick more files.
 - **Site settings** let you allow third-party cookies for individual sites.
 - **Reminders** for tips and news are off by default.
@@ -35,8 +35,8 @@ What changed in each Maglev release, newest first.
 #### 1.8 · What's fixed
 
 - **Wi-Fi downloads** can start before Android finishes checking a working connection.
-- **Private tabs** no longer sign you out of regular tabs when you close the last one.
-- **Open folder** takes you straight to the folder containing your file.
+- **Closing private tabs** keeps you signed in to regular tabs on phones that support separate browser profiles.
+- **Open folder** opens supported folders directly and can fall back to Downloads.
 - **Shared torrents** keep your queue choice if you have to pick the file again.
 - **Debrid downloads** keep the torrent’s folders.
 - **Links with spaces** open as downloads instead of web searches.
