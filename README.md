@@ -12,7 +12,9 @@
   <a href="#building-from-source"><strong>Build</strong></a>
 </p>
 
-<h3>Download YouTube, Instagram, and X videos, web files, magnets, and torrents on Android. Free, open source, no ads.</h3>
+<h3>Download YouTube, Instagram, and X videos, web files, magnets, and torrents on Android at blazingly fast speeds.</h3>
+
+<h3>Free, open source, no ads, no telemetry.</h3>
 
 <p>
   <a href="https://github.com/Kaos599/Maglev/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/Kaos599/Maglev/ci.yml?style=flat-square&label=CI&labelColor=05070A"></a>
@@ -101,7 +103,8 @@ The full user guide, every setting and every error message are in [Maglev Docs](
 - Follow RSS feeds and get new episodes on their own.
 
 **Files and streams**
-- Download any file link in parts at the same time, and pause or resume whenever you like.
+- On supported sites, Maglev can download several parts of a large file at once.
+- Pause and pick up where you left off if the site supports resuming.
 - When a link runs out, swap in a new one and carry on.
 - Save a video stream from a web page as one file, usually MP4.
 

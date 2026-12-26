@@ -20,6 +20,7 @@ const BASE_PATH = '/maglev';
 const SHOTS = process.env.LANG_MENU_SHOTS || path.join(os.tmpdir(), 'maglev-lang-menu');
 
 function loadPlaywright() {
+  if (process.env.PLAYWRIGHT_CORE) return require(process.env.PLAYWRIGHT_CORE);
   for (const name of ['playwright-core', 'playwright']) {
     try { return require(require.resolve(name, { paths: [path.resolve(HERE, '..', '..')] })); } catch { /* next */ }
   }
