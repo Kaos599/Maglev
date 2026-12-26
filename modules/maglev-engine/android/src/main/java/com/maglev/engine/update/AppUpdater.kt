@@ -448,6 +448,8 @@ object AppUpdater {
         return linkedMapOf(
             "ok" to true,
             "connected" to (caps?.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET) == true),
+            "wifiOrEthernet" to (caps?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) == true ||
+                caps?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_ETHERNET) == true),
             "metered" to (caps == null || !caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_NOT_METERED)),
             "vpn" to (caps?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN) == true),
         )

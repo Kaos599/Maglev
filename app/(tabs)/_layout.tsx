@@ -9,7 +9,7 @@ import { PixelIcon, PixelIconName } from '../../components/PixelIcon';
 import { PrepareTabs } from '../../components/tabs/PrepareTabs';
 import { TabGlyph, useTabMove } from '../../components/tabs/TabGlyph';
 import { TAB_GLYPHS, type TabGlyphName } from '../../components/tabs/tabGlyphs';
-import { visibleTabs, type TabId } from '../../components/tabs/tabPrefs';
+import { tabSpokenName, visibleTabs, type TabId } from '../../components/tabs/tabPrefs';
 import { useTabPrefs } from '../../components/tabs/tabPrefsStore';
 import { PRESS_SINK, animateTo, useReduceMotion } from '../../components/motion';
 import { useTheme } from '../../context/ThemeContext';
@@ -67,8 +67,7 @@ function TabButton({
   // Every tab has a signature move; a plain pixel icon is the fallback for any future tab without one.
   const hasGlyph = icon in TAB_GLYPHS;
   const badgeText = badgeLabel(badge ?? 0);
-  // The library sets aria-label from tabBarAccessibilityLabel; add the count for screen readers.
-  const a11yLabel = badgeText ? `${rest['aria-label'] ?? title}, ${badge} new` : dot ? `${rest['aria-label'] ?? title}, new reply` : rest['aria-label'];
+  const a11yLabel = tabSpokenName(title, rest['aria-label'], badgeText ? badge : undefined, dot);
 
   const focus = useRef(new Animated.Value(focused ? 1 : 0)).current;
   const sink = useRef(new Animated.Value(0)).current;

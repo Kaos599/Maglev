@@ -27,47 +27,77 @@ const SIG_MAX_CHARS = 1024;
 
 export type TextFetch = (
   url: string,
-  init: { signal?: AbortSignal; credentials?: 'omit' | 'same-origin' | 'include' },
+  init: { signal?: AbortSignal; beforeRequest?: () => Promise<void>; credentials?: 'omit' | 'same-origin' | 'include' },
 ) => Promise<{ ok: boolean; status: number; text(): Promise<string> }>;
 
 class ListFetchError extends Error {
-  readonly why: 'network' | 'http';
-  constructor(why: 'network' | 'http') {
+  readonly why: FailedWhy;
+  constructor(why: FailedWhy) {
     super(why);
     this.why = why;
   }
 }
 
-async function getText(fetchImpl: TextFetch, url: string, timeoutMs: number, maxChars: number): Promise<string> {
-  const controller = typeof AbortController === 'function' ? new AbortController() : null;
-  const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
+async function getText(fetchImpl: TextFetch, url: string, signal: AbortSignal | undefined, maxChars: number, beforeRequest: () => Promise<void>): Promise<string> {
+  let res;
   try {
-    let res;
-    try {
-      res = await fetchImpl(url, { signal: controller?.signal, credentials: 'omit' });
-    } catch {
-      throw new ListFetchError('network');
-    }
-    if (!res.ok) throw new ListFetchError('http');
-    try {
-      const text = await res.text();
-      // Too big to be the file: the same outcome as a bad file, so the caller's size check rejects it.
-      return text.length > maxChars ? text.slice(0, maxChars + 1) : text;
-    } catch {
-      throw new ListFetchError('network');
-    }
-  } finally {
-    if (timer) clearTimeout(timer);
+    res = await fetchImpl(url, { signal, credentials: 'omit', beforeRequest });
+  } catch (error) {
+    if (error instanceof ListFetchError) throw error;
+    throw new ListFetchError('network');
+  }
+  if (!res.ok) throw new ListFetchError('http');
+  try {
+    const text = await res.text();
+    // Leave one extra character so the caller can reject an oversized response.
+    return text.length > maxChars ? text.slice(0, maxChars + 1) : text;
+  } catch {
+    throw new ListFetchError('network');
   }
 }
 
-/** Fetches the file and its signature together. Throws [ListFetchError]. */
-async function fetchSources(fetchImpl: TextFetch, timeoutMs: number = FETCH_TIMEOUT_MS): Promise<{ body: string; sig: string }> {
-  const [body, sig] = await Promise.all([
-    getText(fetchImpl, SOURCES_URL, timeoutMs, SOURCES_MAX_BYTES),
-    getText(fetchImpl, SIGNATURE_URL, timeoutMs, SIG_MAX_CHARS),
-  ]);
-  return { body, sig: sig.trim() };
+// A transport can ignore cancellation while a body is being read. Release the screen
+// at the deadline, but do not start another pair on this transport until both settle.
+const inFlight = new WeakMap<TextFetch, Promise<void>>();
+
+/** Wait for an earlier abort, without overlapping it or waiting indefinitely. */
+async function waitForPrevious(pending: Promise<void>): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await Promise.race([pending, new Promise<void>((resolve) => { timer = setTimeout(resolve, FETCH_TIMEOUT_MS); })]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function fetchSources(fetchImpl: TextFetch, beforeRequest: () => Promise<void>, onHttpFailure: () => void): Promise<{ body: string; sig: string }> {
+  if (inFlight.has(fetchImpl)) throw new ListFetchError('network');
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      reject(new ListFetchError('network'));
+      controller.abort();
+    }, FETCH_TIMEOUT_MS);
+  });
+  const pair = [
+    getText(fetchImpl, SOURCES_URL, controller.signal, SOURCES_MAX_BYTES, beforeRequest),
+    getText(fetchImpl, SIGNATURE_URL, controller.signal, SIG_MAX_CHARS, beforeRequest),
+  ];
+  const settled = Promise.allSettled(pair).then(() => { inFlight.delete(fetchImpl); });
+  inFlight.set(fetchImpl, settled);
+  try {
+    const [body, sig] = await Promise.race([Promise.all(pair), deadline]);
+    return { body, sig: sig.trim() };
+  } catch (error) {
+    // A restart during the bounded drain must already see the HTTP failure.
+    if (error instanceof ListFetchError && error.why === 'http') onHttpFailure();
+    controller.abort();
+    await Promise.race([settled, deadline]).catch(() => {});
+    throw error;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 /** How many provider entries differ between two files (added, removed or changed). */
@@ -122,9 +152,15 @@ export interface ListDeps {
   /** Runs the ad list update with the user's current addresses. */
   updateAdList(conditional: boolean, manual: boolean): Promise<AdUpdateOutcome>;
   dispatch(e: ListsEvent): ListsState;
-  /** A check (either half) is already running. */
-  isBusy(): boolean;
-  /** Called when the check starts, to move the 24 h gate; called again with the earlier time if the ad half only waited. */
+  /** At least one requested row is already in use. */
+  isBusy(part: ListCheckPart): boolean;
+  /** The visit must still be active and the automatic switch on before each phase. */
+  automaticAllowed?(): boolean;
+  /** The visit ended after sources succeeded, before filters had their turn. */
+  interruptedAfterSources?(): void;
+  /** Throttle completed automatic failures without counting them as successful checks. */
+  backoff?(row: 'sources' | 'ad'): void;
+  /** Advance the shared daily gate when the requested work is covered; manual combined checks keep their existing behavior. */
   markChecked(at: number | null): void;
   /** The 24 h gate's current time. Omit when nothing needs to put it back. */
   lastChecked?(): number | null;
@@ -146,10 +182,16 @@ export function adResultOf(o: AdUpdateOutcome): AdResult {
   }
 }
 
-async function checkSourcesHalf(d: ListDeps): Promise<SourcesResult> {
+async function checkSourcesHalf(d: ListDeps, allowed: () => boolean, manual: boolean): Promise<SourcesResult> {
   let got: { body: string; sig: string };
   try {
-    got = await fetchSources(d.fetch);
+    got = await fetchSources(d.fetch, async () => {
+      const net = await d.net().catch(() => null);
+      const verdict = netVerdict(net, d.rules());
+      // An automatic hold preserves the prior result. A tap reports the current cause.
+      if (!allowed()) throw new ListFetchError('blocked');
+      if (verdict !== 'ok') throw new ListFetchError(manual ? verdict : 'blocked');
+    }, () => { if (!manual) d.backoff?.('sources'); });
   } catch (e) {
     return { kind: 'failed', why: e instanceof ListFetchError ? e.why : 'network' };
   }
@@ -169,7 +211,7 @@ async function checkSourcesHalf(d: ListDeps): Promise<SourcesResult> {
   return { kind: 'applied', changed: d.apply(parsed.file) };
 }
 
-/** Which half a check runs. The automatic check and nothing else runs both; each Check now button runs its own. */
+/** Each button runs one row. A daily check runs the rows still due for this visit. */
 export type ListCheckPart = 'both' | 'sources' | 'ad';
 
 /**
@@ -178,53 +220,96 @@ export type ListCheckPart = 'both' | 'sources' | 'ad';
  * only works (and spins) for its own list. Returns false when a check was already running.
  */
 export async function runListCheck(d: ListDeps, opts: { manual: boolean; part?: ListCheckPart }): Promise<boolean> {
-  if (d.isBusy()) return false;
   const part = opts.part ?? 'both';
+  if (d.isBusy(part)) return false;
   const doSources = part !== 'ad';
   const doAd = part !== 'sources';
-  // A single-list check leaves the other list's last result on screen and the 24 h gate alone, so the daily
-  // automatic check still covers the half nobody tapped.
-  // Each part marks itself busy before the first await, so a second tap during the network wait is refused
-  // and the button spins at once. 'both' marks the ad half later, once the sources half is done.
-  if (doSources) d.dispatch({ type: 'start', keepAd: !doAd });
+  const automatic = !opts.manual;
+  const allowed = () => !automatic || !d.automaticAllowed || d.automaticAllowed();
+  // Reserve before yielding. A cancelled automatic check must not replace a previous manual result.
+  if (automatic) d.dispatch({ type: 'reserveAutomatic', sources: doSources, ad: doAd });
+  else if (doSources) d.dispatch({ type: 'start', keepAd: !doAd });
   else d.dispatch({ type: 'adStart' });
-  const before = d.lastChecked ? d.lastChecked() : null;
-  if (part === 'both') d.markChecked(d.now());
-  const net = await d.net();
+  const previous = doSources ? inFlight.get(d.fetch) : undefined;
+  if (previous) await waitForPrevious(previous);
+  const net = await d.net().catch(() => null);
   const verdict = netVerdict(net, d.rules());
+  if (automatic && (!allowed() || verdict !== 'ok')) {
+    d.dispatch({ type: 'cancelAutomatic' });
+    return false;
+  }
   if (verdict !== 'ok') {
-    const why: FailedWhy = verdict;
-    if (doSources) d.dispatch({ type: 'sourcesResult', result: { kind: 'failed', why } });
-    if (opts.manual && doAd) {
-      d.dispatch({ type: 'adStart' });
-      d.dispatch({ type: 'adResult', result: { kind: 'failed', why } });
+    if (doSources) d.dispatch({ type: 'sourcesResult', result: { kind: 'failed', why: verdict } });
+    if (doAd) d.dispatch({ type: 'adResult', result: { kind: 'failed', why: verdict } });
+    return true;
+  }
+  // Keep the daily gate untouched until the final network and lifecycle checks have passed.
+  const before = d.lastChecked?.() ?? null;
+  // A bounded wait can expire while the old transport is still draining. This
+  // visit may check filters, but cannot count an unstarted source check as done.
+  const sourceDeferred = doSources && inFlight.has(d.fetch);
+  if (!sourceDeferred && !automatic && part === 'both') d.markChecked(d.now());
+  // On a filters-only visit the coordinator owns the source credit or retry delay.
+  let sourcesDone = automatic && !doSources;
+  if (doSources) {
+    if (automatic) d.dispatch({ type: 'beginReserved', row: 'sources' });
+    const sources = await checkSourcesHalf(d, allowed, opts.manual).catch((): SourcesResult => ({ kind: 'failed', why: 'network' }));
+    sourcesDone = sources.kind === 'applied' || sources.kind === 'unchanged';
+    // HTTP was recorded before drainage. Do not move its expiry to the end of the wait.
+    // A pure timeout still draining, or a policy hold, leaves the visit retryable.
+    const held = sources.kind === 'failed' && sources.why === 'blocked';
+    const terminal = sources.kind === 'failed' && sources.why === 'http';
+    if (automatic && !sourcesDone && !sourceDeferred && !held && !terminal && !inFlight.has(d.fetch)) d.backoff?.('sources');
+    d.dispatch({ type: 'sourcesResult', result: sources });
+  }
+  if (!doAd) {
+    if (automatic && sourcesDone && !sourceDeferred) {
+      const at = d.now();
+      if (allowed()) d.markChecked(at);
     }
     return true;
   }
-  let sourcesDone = false;
-  if (doSources) {
-    const sources = await checkSourcesHalf(d);
-    d.dispatch({ type: 'sourcesResult', result: sources });
-    sourcesDone = sources.kind === 'applied' || sources.kind === 'unchanged';
+  if (!allowed()) {
+    if (sourcesDone) d.interruptedAfterSources?.();
+    d.dispatch({ type: 'cancelAutomatic' });
+    return true;
   }
-  if (!doAd) return true;
-  if (adListAllowed(net, d.rules(), opts.manual)) {
-    if (doSources) d.dispatch({ type: 'adStart' });
+  // Sources can take long enough for the connection to change before filters start.
+  const adNet = automatic ? await d.net().catch(() => null) : net;
+  if (!allowed()) {
+    if (sourcesDone) d.interruptedAfterSources?.();
+    d.dispatch({ type: 'cancelAutomatic' });
+    return true;
+  }
+  if (adListAllowed(adNet, d.rules(), opts.manual)) {
+    if (automatic) d.dispatch({ type: 'beginReserved', row: 'ad' });
+    else if (doSources) d.dispatch({ type: 'adStart' });
     let outcome: AdUpdateOutcome;
     try {
       outcome = await d.updateAdList(true, opts.manual);
     } catch {
       outcome = { ok: false, code: 'NETWORK' };
     }
-    // A background run that only waited for the browser (a phone with little memory) checked nothing: the gate goes back,
-    // so the next time the app opens tries again instead of waiting 24 h. Only when the sources half didn't finish
-    // either: once it did, a rolled-back gate would fetch the same sources file at every foreground.
-    if (part === 'both' && outcome.waits && !outcome.ok && !sourcesDone) d.markChecked(before);
+    // A low-memory phone defers filters until the browser exists. Retry only the
+    // missing row on the next visit if sources already succeeded.
+    if (!automatic && part === 'both' && outcome.waits && !outcome.ok) d.markChecked(before);
+    // A blocked or interrupted operation can retry when the browser or network becomes available.
+    if (automatic && !outcome.ok && !outcome.waits && outcome.code !== 'BLOCKED' && outcome.code !== 'INVALID_STATE') {
+      d.backoff?.('ad');
+    }
     const result = adResultOf(outcome);
     // A tap on Check now on a phone with no browser says why the ad lists weren't used; an automatic check stays quiet.
-    d.dispatch({ type: 'adResult', result: outcome.code === 'NO_WEBVIEW' && opts.manual ? { kind: 'skipped', reason: 'noBrowser' } : result });
+    const deferred = automatic && !outcome.ok && (outcome.waits || outcome.code === 'NO_WEBVIEW' ||
+      outcome.code === 'BLOCKED' || outcome.code === 'INVALID_STATE');
+    d.dispatch({ type: 'adResult', deferred, result: outcome.code === 'NO_WEBVIEW' && opts.manual ? { kind: 'skipped', reason: 'noBrowser' } : result });
+    if (automatic) {
+      const at = d.now();
+      if (sourcesDone && !sourceDeferred && outcome.ok && allowed()) d.markChecked(at);
+      else if (sourcesDone) d.interruptedAfterSources?.();
+    }
   } else {
     d.dispatch({ type: 'adResult', result: { kind: 'skipped' } });
+    if (automatic && sourcesDone) d.interruptedAfterSources?.();
   }
   return true;
 }

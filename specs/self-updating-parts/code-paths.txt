@@ -11,6 +11,8 @@ components/settings/VideoSiteUpdates.tsx
 constants/selfUpdateCopy.ts
 utils/lists/check.ts
 utils/lists/index.ts
+utils/lists/foreground.ts
+utils/lists/retry.ts
 modules/maglev-engine/android/src/main/java/com/maglev/engine/MaglevEngineModule.kt
 modules/maglev-engine/android/src/main/java/com/maglev/engine/share/QuickShareText.kt
 modules/maglev-engine/src/MaglevEngine.types.ts
@@ -18,3 +20,13 @@ modules/maglev-engine/src/MaglevNativeBridge.ts
 utils/videoSites.ts
 constants/copy.ts
 modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/ReaderFailure.kt
+utils/lists/machine.ts
+app/settings/updates.tsx
+utils/filters/index.ts
+utils/filters/uboCatalog.ts
+utils/filters/catalogStore.ts
+utils/guardedFetch.ts
+utils/lists/network.ts
+modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/BrowserGovernance.kt
+modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/filters/FilterFetch.kt
+modules/maglev-engine/android/src/main/java/com/maglev/engine/update/AppUpdater.kt

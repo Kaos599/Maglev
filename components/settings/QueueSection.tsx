@@ -1,5 +1,5 @@
 import React from 'react';
-import type { PeerTimeoutMins, SeedingDurationLimit, SeedingRatioLimit } from 'maglev-engine';
+import { PEER_TIMEOUT_OPTIONS, type PeerTimeoutMins, type SeedingDurationLimit, type SeedingRatioLimit } from 'maglev-engine';
 import { useSettings } from '../../context/SettingsContext';
 import { ListRow, Toggle } from '../ui';
 import { Card, ChipGroup, parseIntIn } from './SettingsParts';
@@ -36,13 +36,16 @@ const stopCopy = {
   limitsWhileOn: 'Only for torrents set to keep sharing in their own options.',
 } as const;
 
-const PEER_TIMEOUTS: { value: PeerTimeoutMins; label: string }[] = [
-  { value: 10, label: '10 min' },
-  { value: 30, label: '30 min' },
-  { value: 60, label: '1 hour' },
-  { value: 360, label: '6 hours' },
-  { value: 0, label: 'Never' },
-];
+const TIMEOUT_LABELS: Record<PeerTimeoutMins, string> = {
+  5: '5 min',
+  10: '10 min',
+  30: '30 min',
+  60: '1 hour',
+  180: '3 hours',
+  360: '6 hours',
+  720: '12 hours',
+  0: 'Never',
+};
 
 /** Active downloads, sharing at once and seeding limits. Rendered on Settings > Speed and sharing. */
 export function QueueSection() {
@@ -72,12 +75,13 @@ export function QueueSection() {
           onChange={set('maxActiveUploads')}
           typing={countTyping('Sharing at once')}
         />
-        <ChipGroup
+        <SliderSetting
           label="Stop a stuck torrent after"
-          caption="It frees its place in the queue and is tried again every hour. Or tap Keep trying."
-          options={PEER_TIMEOUTS}
+          caption="Frees a queue slot and tries again every hour."
+          stops={PEER_TIMEOUT_OPTIONS}
+          format={(v) => TIMEOUT_LABELS[v as PeerTimeoutMins]}
           value={b.peerTimeoutMins}
-          onChange={(v) => updateSettings((prev) => ({ bandwidth: { ...prev.bandwidth, peerTimeoutMins: v } }))}
+          onChange={(v) => updateSettings((prev) => ({ bandwidth: { ...prev.bandwidth, peerTimeoutMins: v as PeerTimeoutMins } }))}
         />
       </Card>
       <Card>

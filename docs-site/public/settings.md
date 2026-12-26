@@ -1,8 +1,8 @@
 # Maglev settings reference
 
-_Complete index of all 40 Settings screens and 258 options in Maglev for Android, with plain-English explanations and defaults._
+_Complete index of all 40 Settings screens and 259 options in Maglev for Android, with plain-English explanations and defaults._
 
-Use the search box at the top of the **Settings** tab in Maglev to jump directly to any option and highlight it. This page lists all 258 options across 40 screens.
+Use the search box at the top of the **Settings** tab in Maglev to jump directly to any option and highlight it. This page lists all 259 options across 40 screens.
 
 ## About
 
@@ -65,7 +65,7 @@ Use the search box at the top of the **Settings** tab in Maglev to jump directly
 | Speed totals | General | Shows total download and upload speed above your transfers, with Pause all. Default: Off. |
 | Tabs | General | Chooses which tabs appear in the bar and their order; Transfers and Settings always show. Default: Feeds is hidden. The Assistant tab only appears while the Assistant is on in Settings. |
 | Reorder tabs | General | Opens a sheet where you move tabs up or down to change their order. |
-| Show tab names | General | Shows the name under each icon in the bottom bar. When off, the bar shows icons only and is lower. Default: On. With names off, hold a tab to see its name. |
+| Show tab names | General | Shows the name under each icon in the bottom bar. When off, the bar shows icons only and is lower. Default: Off. With names off, hold a tab to see its name. |
 | App icon | General | Picks the launcher icon Maglev uses on your home screen. Default: Teal. Android only; the change appears after you leave Maglev. |
 | Swipe to pause or remove | General | Lets you swipe a download right to pause or resume it, or left to remove it from the list. Default: On. Removing a download from the list keeps its files. |
 | Vibration | General | Turns short buzzes on taps, on downloads that start and on downloads that finish on or off. Default: On. Notification vibration is set in Android settings instead. |
@@ -206,6 +206,7 @@ Use the search box at the top of the **Settings** tab in Maglev to jump directly
 | Who saves and fills | General | Choose your phone's password app or Maglev. Only that one offers to save and fill in passwords in the browser. If your phone has a password app set, it stays in charge until you change this. |
 | Ask to save passwords | Saved in Maglev | Turns the question off on every site. Filling in saved passwords still works. Maglev never asks in private tabs or on pages without https. Default: On. |
 | Saved passwords | Saved in Maglev | Search, show, copy, edit and delete saved passwords, or add one by hand. Showing, copying, changing and deleting ask for your fingerprint or screen lock. |
+| Undo the last import | Saved in Maglev | For 24 hours after an import, you can remove passwords it added and restore passwords it replaced. Passwords you edited afterward stay as they are. |
 | Import passwords | Saved in Maglev | Reads a CSV or JSON file from another browser or password app. You see what is in it before anything is added, and you can undo the import. |
 | Export passwords | Saved in Maglev | Writes a CSV file that other browsers can import. Anyone who opens the file can read the passwords in it. |
 | Sites that never ask | Saved in Maglev | Sites where you tapped Never for this site. Remove one to be asked again. |

@@ -36,13 +36,20 @@ export interface TabPrefs {
   showNames: boolean;
 }
 
+/** An icon-only tab needs a spoken name even when navigation supplies no label. */
+export function tabSpokenName(title: string, label?: string, count?: number, dot?: boolean): string {
+  const name = label?.trim() || title;
+  if (count) return name + ', ' + count + ' new';
+  return dot ? name + ', new reply' : name;
+}
+
 /** Height of the bar in dp, without the system navigation area below it. Never under 48, or a tab gets hard to hit. */
 export function tabBarHeight(showNames: boolean): number {
   return showNames ? 64 : 56;
 }
 
 export function defaultTabPrefs(): TabPrefs {
-  return { order: [...DEFAULT_ORDER], hidden: [...HIDDEN_BY_DEFAULT], showNames: true };
+  return { order: [...DEFAULT_ORDER], hidden: [...HIDDEN_BY_DEFAULT], showNames: false };
 }
 
 const isId = (v: unknown): v is TabId => typeof v === 'string' && (TAB_IDS as readonly string[]).includes(v);
@@ -51,8 +58,7 @@ const unique = (ids: TabId[]) => ids.filter((id, i) => ids.indexOf(id) === i);
 /** Tolerant parse: missing prefs give defaults, unknown ids are dropped, new ids are appended. */
 export function normalizeTabPrefs(raw: unknown): TabPrefs {
   const o = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
-  // Names show unless they were turned off, so prefs saved before the switch existed keep them.
-  const showNames = o.showNames !== false;
+  const showNames = o.showNames === true;
   // Nothing saved: a new install, so the new-install bar.
   if (!Array.isArray(o.order) && !Array.isArray(o.hidden)) return { ...defaultTabPrefs(), showNames };
   const storedOrder = Array.isArray(o.order) ? unique(o.order.filter(isId)) : [];

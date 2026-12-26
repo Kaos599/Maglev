@@ -72,7 +72,7 @@ appearance-swipe-actions:
 appearance-tab-names:
   summary: Shows the name under each icon in the bottom bar. When off, the bar
     shows icons only and is lower.
-  default: On
+  default: Off
   when: With names off, hold a tab to see its name.
 appearance-tabs:
   summary: Chooses which tabs appear in the bar and their order; Transfers and
@@ -212,6 +212,8 @@ passwords-saved:
 passwords-import:
   summary: Reads a CSV or JSON file from another browser or password app. You
     see what is in it before anything is added, and you can undo the import.
+passwords-undo:
+  summary: For 24 hours after an import, you can remove passwords it added and restore passwords it replaced. Passwords you edited afterward stay as they are.
 passwords-export:
   summary: Writes a CSV file that other browsers can import. Anyone who opens
     the file can read the passwords in it.

@@ -2095,7 +2095,7 @@ export class MaglevMockEngine implements MaglevEngineApi {
     return this.updateUnavailable();
   }
   public async getUpdateNetwork(): Promise<EngineResult<UpdateNetwork>> {
-    return { ok: true, connected: true, metered: false, vpn: false };
+    return { ok: true, connected: true, wifiOrEthernet: true, metered: false, vpn: false };
   }
   /** Dev and web: no embedded key, so nothing verifies and no list is applied. */
   public async verifyListSignature(): Promise<boolean> {

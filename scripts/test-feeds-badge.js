@@ -51,7 +51,12 @@ check('label 100 is 99+', store.badgeLabel(100) === '99+');
 // Static wiring
 const layout = read('app/(tabs)/_layout.tsx');
 check('TabButton has badge prop', /badge\?: number/.test(layout));
-check('a11y label appends ", N new"', /, \$\{[^}]*\} new/.test(layout));
+const { tabSpokenName } = require(path.join(root, 'components/tabs/tabPrefs.ts'));
+check('badge count reaches the spoken label', layout.includes("tabSpokenName(title, rest['aria-label'], badgeText ? badge : undefined, dot)"));
+for (const count of [0, 1, 17, 100]) {
+  const label = tabSpokenName('Feeds', undefined, store.badgeLabel(count) ? count : undefined);
+  check('a11y label includes the exact new count for ' + count, label === (count ? 'Feeds, ' + count + ' new' : 'Feeds'));
+}
 check('layout passes useFeedsNewCount to feeds', /useFeedsNewCount\(\)/.test(layout) && /tab\('feeds'[^\n]*feedsNew/.test(layout));
 check('feeds screen publishes the count', /setFeedsNewCount\(/.test(read('app/(tabs)/feeds.tsx')));
 check('feeds.ts re-exports the store', /feedsBadge/.test(read('utils/feeds.ts')));
