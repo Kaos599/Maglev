@@ -2,9 +2,10 @@
  * Pure choices for the stream sheet: quality labels,
  * the preselected quality and audio track, and the selection sent to startDownload.
  */
-import type { StreamAudioTrack, StreamKind, StreamProbe, StreamSelection, StreamVariant } from '../../modules/maglev-engine/src/MaglevEngine.types';
+import type { PlaybackSupport, StreamAudioTrack, StreamKind, StreamProbe, StreamSelection, StreamVariant } from '../../modules/maglev-engine/src/MaglevEngine.types';
 import { sizeLabel } from '../../constants/format.ts';
 import type { StreamQuality } from '../../utils/prefs/browser.ts';
+import { decodeLevelOf } from '../../utils/videoSites.ts';
 
 /** Some playlists advertise 0x0 when the video dimensions are unknown. */
 function hasHeight(v: StreamVariant): v is StreamVariant & { height: number } {
@@ -30,9 +31,15 @@ export function defaultVariant(variants: readonly StreamVariant[]): StreamVarian
  * tallest variant at or below it; when every variant is taller, the shortest one.
  * Without any heights, the lowest bandwidth picture. 'ask' preselects nothing (null), so the user picks.
  */
-export function pickStreamVariant(variants: readonly StreamVariant[], quality: StreamQuality): StreamVariant | null {
+export function pickStreamVariant(variants: readonly StreamVariant[], quality: StreamQuality, support?: PlaybackSupport | null): StreamVariant | null {
   if (quality === 'ask') return null;
   if (variants.length === 0) return defaultVariant(variants);
+  // CODECS can put the audio first. Keep manual choices and the original fallback when nothing plays.
+  if (support) {
+    const playable = variants.filter((v) => !isAudioOnly(v) &&
+      !v.codecs?.split(',').some((codec) => decodeLevelOf(codec, support) === 'none'));
+    if (playable.length) variants = playable;
+  }
   const cap = Number(quality);
   const sized = variants.filter(hasHeight);
   if (sized.length === 0) {

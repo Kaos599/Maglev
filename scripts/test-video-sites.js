@@ -259,6 +259,21 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
   const ids = (info) => info.options.filter((o) => !o.audioOnly).map((o) => `${o.height}:${o.id}${o.wontPlay ? '!' : ''}`).join();
   check('playable: decodeLevelOf reads each codec and its 10-bit profile from the probe', [['avc1.640028', 'avc'], ['vp9', 'vp9'], ['vp09.00.41.08', 'vp9'], ['vp9.2', 'vp9_10'], ['vp09.02.51.10', 'vp9_10'], ['av01.0.09M.08', 'av1'], ['av01.0.13M.10', 'av1_10'], ['hvc1.1.6.L120', 'hevc'], ['hvc1.2.4.L153', 'hevc10']].every(([c, k]) => V.decodeLevelOf(c, phone({ [k]: 'software' })) === 'software') && V.decodeLevelOf('vp8', phone({})) === 'unknown' && V.decodeLevelOf('avc1.640028', null) === 'unknown');
   const ytOld = V.buildVideoSiteInfo(fixture('youtube'), {}, phone({ vp9: 'none' }));
+  const partlyLocked = fixture('youtube');
+  for (const f of partlyLocked.formats) if (['299', '140'].includes(f.format_id)) f.has_drm = true;
+  const unlocked = V.buildVideoSiteInfo(partlyLocked);
+  check('youtube: skip locked pictures and audio before pairing tracks',
+    unlocked.options.some((o) => o.height === 1080 && o.id.endsWith('+139')) &&
+    unlocked.options.every((o) => !/299|140/.test(o.id)), ids(unlocked));
+  const playlist = (id, height, vcodec, tbr) => ({
+    format_id: id, height, vcodec, tbr, acodec: 'mp4a.40.2', protocol: 'm3u8_native', url: 'https://s.test/' + id + '.m3u8',
+  });
+  const streamsOnly = { formats: [playlist('high', 1080, 'av01.0.08M.08', 4000),
+    playlist('fast', 720, 'av01.0.05M.08', 3000), playlist('compatible', 720, 'avc1.64001f', 1500)] };
+  const streamed = V.buildVideoSiteInfo(streamsOnly, {}, phone({}));
+  check('stream rows rank codecs before bitrate and flag unsupported heights', ids(streamed) === '1080:high!,720:compatible', ids(streamed));
+  check('the default falls back to a playable playlist', defaultVideoOption(streamed.options, '1080')?.id === 'compatible');
+  check('without a decoder probe stream rows still follow bitrate', ids(V.buildVideoSiteInfo(streamsOnly)) === '1080:high,720:fast');
   check('playable: no probe lists exactly as before', ids(V.buildVideoSiteInfo(fixture('youtube'), {}, null)) === ids(V.buildVideoSiteInfo(fixture('youtube'))) && !ids(V.buildVideoSiteInfo(fixture('youtube'))).includes('!'));
   check('playable: heights only VP9 and AV1 reach are marked when the phone decodes neither; H.264 heights still play', ids(ytOld).startsWith('2160:315+140!,1440:308+140!,1080:299+140,'), ids(ytOld));
   check('playable: no setting starts on a height that will not play while another plays', defaultVideoOption(ytOld.options, '2160').height === 1080 && defaultVideoOption(ytOld.options, 'ask').height === 1080);

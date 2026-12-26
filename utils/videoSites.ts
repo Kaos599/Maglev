@@ -571,7 +571,7 @@ function shortEdge(f: RawFormat): number | null {
 
 /** Plain files only: a playlist (m3u8, DASH manifest) or a storyboard is not one. */
 function isFile(f: RawFormat): boolean {
-  return typeof f.url === 'string' && /^https:\/\//i.test(f.url) && f.protocol === 'https';
+  return f.has_drm !== true && typeof f.url === 'string' && /^https:\/\//i.test(f.url) && f.protocol === 'https';
 }
 
 /** Which playlist kind a format is, for the stream path: HLS (`m3u8`, `m3u8_native`) or DASH. Null for anything else. */
@@ -1266,7 +1266,7 @@ export function buildVideoSiteInfo(raw: unknown, pick: SoundPick = {}, support: 
       .sort((a, b) => (b ?? -1) - (a ?? -1))
       .slice(0, MAX_QUALITIES);
     for (const h of heights) {
-      const c = best(pictures.filter((x) => shortEdge(x.fmt) === h));
+      const c = best(bestPlaying(pictures.filter((x) => shortEdge(x.fmt) === h), support));
       if (!c) continue;
       const est = streamSizeOf(c.fmt, duration);
       rows.push({
@@ -1279,6 +1279,7 @@ export function buildVideoSiteInfo(raw: unknown, pick: SoundPick = {}, support: 
         sizeExact: false,
         video: streamPart(c.fmt),
         audio: null,
+        ...(decodeLevelOf(c.fmt.vcodec, support) === 'none' ? { wontPlay: true } : {}),
         stream: streamKindOf(c.fmt) as 'hls' | 'dash',
       });
     }
