@@ -249,12 +249,33 @@ class VideoSiteInfoTest {
         assertEquals(null, VideoStreams.selection(mapOf("kind" to "hls", "variants" to emptyList<Any>()), null, true))
     }
 
+    @Test fun lockedPicturesAndSoundNeverEnterThePair() {
+        val read = fixture("youtube")
+        val formats = read.getJSONArray("formats")
+        for (i in 0 until formats.length()) {
+            val f = formats.getJSONObject(i)
+            if (f.optString("format_id") in setOf("299", "140")) f.put("has_drm", true)
+        }
+        val rows = VideoSiteInfo.build(read).options
+        assertTrue(rows.any { it.height == 1080 && it.id.endsWith("+139") })
+        assertTrue(rows.none { "299" in it.id || "140" in it.id })
+    }
+
     @Test fun eachHeightTakesAPictureThePhonePlays() {
         fun phone(vararg o: Pair<String, String>): Map<String, Any?> =
             mapOf("avc" to "hardware", "hevc" to "hardware", "hevc10" to "none", "av1" to "none", "av1_10" to "none", "vp9" to "hardware", "vp9_10" to "none") + o
         fun ids(info: VideoSiteInfo.Info) = info.options.filter { !it.audioOnly }.joinToString(",") { "${it.height}:${it.id}${if (it.wontPlay) "!" else ""}" }
         // The same reads and answers as the "playable" checks in scripts/test-video-sites.js.
         val old = VideoSiteInfo.build(fixture("youtube"), null, phone("vp9" to "none"))
+        val streams = JSONObject("""{"formats":[
+            {"format_id":"high","height":1080,"vcodec":"av01.0.08M.08","acodec":"mp4a.40.2","tbr":4000,"url":"https://s.test/high.m3u8","protocol":"m3u8_native"},
+            {"format_id":"fast","height":720,"vcodec":"av01.0.05M.08","acodec":"mp4a.40.2","tbr":3000,"url":"https://s.test/fast.m3u8","protocol":"m3u8_native"},
+            {"format_id":"compatible","height":720,"vcodec":"avc1.64001f","acodec":"mp4a.40.2","tbr":1500,"url":"https://s.test/compatible.m3u8","protocol":"m3u8_native"}
+        ]}""")
+        val streamed = VideoSiteInfo.build(streams, null, phone())
+        assertEquals("1080:high!,720:compatible", ids(streamed))
+        assertEquals("compatible", VideoSiteInfo.pick(streamed, "1080p")?.id)
+        assertEquals("1080:high,720:fast", ids(VideoSiteInfo.build(streams)))
         assertTrue(ids(old), ids(old).startsWith("2160:315+140!,1440:308+140!,1080:299+140,"))
         assertEquals(1080, VideoSiteInfo.pick(old, "2160p")?.height)
         assertTrue(ids(VideoSiteInfo.build(fixture("youtube"), null, phone("vp9" to "software", "av1" to "hardware"))).startsWith("2160:401+140,1440:400+140,1080:299+140,"))

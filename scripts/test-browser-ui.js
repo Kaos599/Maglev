@@ -38,7 +38,7 @@ function checkHttpAuthScreens() {
     for (const e of fs.readdirSync(path.join(root, dir), { withFileTypes: true })) {
       const rel = path.join(dir, e.name);
       if (e.isDirectory()) walk(rel);
-      else if (/\.tsx?$/.test(e.name) && /browser\.httpAuth|savedSignIns/.test(read(rel))) users.push(rel);
+      else if (/\.tsx?$/.test(e.name) && /browser\.httpAuth|savedSignIns/.test(read(rel))) users.push(rel.split(path.sep).join('/'));
     }
   };
   for (const dir of ['app', 'components', 'context', 'utils']) walk(dir);
@@ -761,6 +761,12 @@ async function main() {
   const V = (id, height, bandwidth, estBytes, audio = 'muxed') => ({ id, height, width: null, bandwidth, codecs: null, estBytes, audio });
   const vs = [V('a', 720, 2e6, 1.5e9), V('b', 1080, 4e6, 1.2 * 1024 ** 3), V('c', 480, 1e6, null)];
   const plain = V('single', null, 0, null);
+  const av1 = { ...vs[1], codecs: 'mp4a.40.2, av01.0.08M.08' };
+  const avc = { ...vs[0], codecs: 'avc1.64001f,mp4a.40.2' };
+  const phone = { av1: 'none', avc: 'hardware' };
+  check('stream defaults skip unsupported video even with audio listed first', sc.pickStreamVariant([av1, avc], '1080', phone) === avc);
+  check('an unknown phone keeps the quality pick and Ask stays manual', sc.pickStreamVariant([av1, avc], '1080', null) === av1 && sc.pickStreamVariant([av1, avc], 'ask', phone) === null);
+  check('an audio rendition cannot replace the only video', sc.pickStreamVariant([av1, { ...plain, codecs: 'mp4a.40.2' }], '1080', phone) === av1);
   check('a playlist with no height or bandwidth has no invented quality tier', sc.qualityLabel(plain, [plain]) === 'Stream');
   const other = { ...plain, id: 'another' };
   check('unknown alternatives are numbered rather than ranked', sc.qualityLabel(other, [plain, other]) === 'Stream 2');

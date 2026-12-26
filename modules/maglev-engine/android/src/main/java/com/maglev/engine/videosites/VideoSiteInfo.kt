@@ -317,7 +317,7 @@ object VideoSiteInfo {
 
     private fun isFile(f: JSONObject): Boolean {
         val url = str(f, "url") ?: return false
-        return url.startsWith("https://", ignoreCase = true) && str(f, "protocol") == "https"
+        return !f.optBoolean("has_drm", false) && url.startsWith("https://", ignoreCase = true) && str(f, "protocol") == "https"
     }
 
     /** `hls` for `m3u8` and `m3u8_native`, `dash` for `http_dash_segments`, else null. As `streamKindOf` in utils/videoSites.ts. */
@@ -674,8 +674,9 @@ object VideoSiteInfo {
             val rows = LinkedHashSet<Int?>().also { set -> pictures.forEach { set += shortEdge(it.f) } }
                 .filter { it == null || it <= MAX_VIDEO_HEIGHT }.sortedByDescending { it ?: -1 }.take(MAX_QUALITIES)
                 .mapNotNull { h ->
-                    val c = best(pictures.filter { shortEdge(it.f) == h }) ?: return@mapNotNull null
-                    Option(str(c.f, "format_id") ?: "stream-${c.index}", h, false, false, "mp4", streamSizeOf(c.f, duration), streamPart(c.f), null, false, streamKindOf(c.f))
+                    val c = best(bestPlaying(pictures.filter { shortEdge(it.f) == h })) ?: return@mapNotNull null
+                    Option(str(c.f, "format_id") ?: "stream-${c.index}", h, false, false, "mp4", streamSizeOf(c.f, duration),
+                        streamPart(c.f), null, false, streamKindOf(c.f), wontPlay = !plays(c))
                 }
             options.addAll(0, rows)
         }
