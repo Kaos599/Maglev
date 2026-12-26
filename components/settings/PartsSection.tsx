@@ -16,7 +16,6 @@ export function PartsSection() {
     <Card>
       <SliderSetting
         label="Parts per download"
-        caption="More can be faster. Some servers allow only one."
         stops={PART_CHOICES}
         value={prefs.downloadParts}
         format={String}
@@ -24,7 +23,6 @@ export function PartsSection() {
       />
       <SliderSetting
         label="Video stream parts at once"
-        caption="For videos saved from sites. Faster on a fast connection. Uses more memory."
         stops={STREAM_CHUNK_CHOICES}
         value={prefs.streamChunks}
         format={String}

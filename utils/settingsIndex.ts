@@ -49,7 +49,7 @@ const ALL_SETTINGS: SettingEntry[] = [
     "Debrid services",
     "debrid",
     "Debrid services",
-    ["debrid", "torbox", "alldebrid", "all debrid", "real-debrid", "realdebrid", "real debrid", "offcloud", "off cloud", "premiumize", "premium", "cloud", "cached", "cache", "debrid account", "experimental"],
+    ["debrid", "torbox", "alldebrid", "all debrid", "real-debrid", "realdebrid", "real debrid", "offcloud", "off cloud", "premiumize", "premium", "cloud", "cached", "cache", "debrid account", "experimental", "check debrid copies", "private copies", "copies left on service"],
   ),
   e(
     "debrid-use",
@@ -97,6 +97,7 @@ const ALL_SETTINGS: SettingEntry[] = [
     "Debrid services",
     ["premiumize", "premiumize.me", "debrid", "connect", "api key", "account", "disconnect", "experimental"],
     "Services",
+    { lead: ["premiumize paste api key", "premiumize api key"] },
   ),
   e(
     "debrid-default",
@@ -194,7 +195,9 @@ const ALL_SETTINGS: SettingEntry[] = [
     "Support Maglev",
     "about",
     "About",
-    ["donate", "sponsor", "sponsors", "support", "tip", "ko-fi", "kofi", "coffee", "upi", "pay", "money", "github", "free", "ad-free"],
+    ["donate", "donation", "donations", "sponsor", "sponsors", "support", "tip", "ko-fi", "kofi", "coffee", "upi", "pay", "money", "github", "free", "ad-free"],
+    undefined,
+    { lead: ["donate", "donation", "donations"] },
   ),
   e(
     "about-crash-log",
@@ -329,16 +332,19 @@ const ALL_SETTINGS: SettingEntry[] = [
       "list",
       "browser",
       "trackers",
+      "update filters",
+      "check filter lists now",
+      "refresh ad filters",
     ],
-    "Lists",
+    "Lists", { lead: ["update filters", "check filter lists now"] },
   ),
   e(
     "updates-sources",
     "Search sources and trackers",
     "updates",
     "Updates",
-    ["search", "providers", "trackers", "sources", "list", "torrent"],
-    "Lists",
+    ["search", "providers", "trackers", "sources", "list", "torrent", "update trackers", "check trackers", "refresh sources", "check search sources and trackers now"],
+    "Lists", { lead: ["update trackers", "check trackers", "check search sources and trackers now"] },
   ),
   e(
     "updates-highlights",
@@ -742,7 +748,11 @@ const ALL_SETTINGS: SettingEntry[] = [
     "backup",
     "file",
     "load",
+    "restore backup downloads",
+    "restore downloaded files",
+    "restore backup torrents",
   ],
+    undefined, { lead: ["restore backup downloads", "restore backup torrents"] },
   ),
   e(
     "backup-part-settings",
@@ -1160,8 +1170,11 @@ const ALL_SETTINGS: SettingEntry[] = [
       "sign out",
       "site data",
       "privacy",
+      "clear passwords",
+      "delete all passwords",
+      "remove saved passwords",
     ],
-    "Cookies and site data", { lead: ["clear cookies"] },
+    "Cookies and site data", { lead: ["clear cookies", "clear passwords", "delete all passwords"] },
   ),
   e(
     "browser-private-browsing",
@@ -1411,7 +1424,7 @@ const ALL_SETTINGS: SettingEntry[] = [
     "save data",
   ],
     undefined,
-    { lead: ["stop using data"] },
+    { lead: ["stop using data", "stop using my data", "save mobile data", "save data"] },
   ),
   e(
     "network-share-mobile",
@@ -1727,7 +1740,7 @@ const ALL_SETTINGS: SettingEntry[] = [
     "Reminders",
     "notifications",
     "Notifications",
-    ["reminders", "news", "reddit", "community", "star", "sponsor", "tips", "release notes", "updates", "support"],
+    ["reminders", "news", "reddit", "community", "star", "sponsor", "donation reminders", "tips", "release notes", "updates", "support", "open reminder settings", "notification channel"],
   ),
   e(
     "notifications-finished",
@@ -2310,7 +2323,8 @@ const ALL_SETTINGS: SettingEntry[] = [
       "stop uploading when done",
       "upload until shared",
     ],
-    "Queue",
+    "Queue", { lead: ["ratio", "ratio limit", "seeding ratio", "seed ratio", "share ratio", "sharing ratio", "sharing ratios",
+      "ratio sharing", "sharing ratio limit", "seeding ratio limit", "seed ratio limit"] },
   ),
   e(
     "speed-share-for",
@@ -2319,6 +2333,7 @@ const ALL_SETTINGS: SettingEntry[] = [
     "Speed and sharing",
     [
       "seed time",
+      "duration",
       "seeding",
       "hours",
       "minutes",
@@ -2328,7 +2343,7 @@ const ALL_SETTINGS: SettingEntry[] = [
       "stop seeding",
       "stop uploading",
     ],
-    "Queue", { lead: ["stop sharing","stop uploading"] },
+    "Queue", { lead: ["stop sharing", "stop uploading", "seeding time", "seed time", "seed time limit", "sharing time", "duration", "share duration", "sharing duration", "seed duration", "seeding duration"] },
   ),
 
   // Storage
@@ -3209,7 +3224,15 @@ const ALL_SETTINGS: SettingEntry[] = [
     "Saved passwords",
     "passwords",
     "Browser · Passwords",
-    ["saved", "list", "show password", "copy password", "edit", "delete", "search", "saved sign-ins", "sign-ins", "logins"],
+    ["saved", "list", "show password", "copy password", "add password", "new login", "restore previous password", "old password", "edit", "delete", "search", "saved sign-ins", "sign-ins", "logins"],
+    "Saved in Maglev",
+  ),
+  e(
+    "passwords-undo",
+    "Undo the last import",
+    "passwords",
+    "Browser · Passwords",
+    ["undo password import", "undo the last import", "reverse import", "restore imported passwords"],
     "Saved in Maglev",
   ),
   e(
@@ -3659,6 +3682,8 @@ function fieldsOf(entry: SettingEntry): Fields {
 
 /** True when a stemmed query word occurs in a field. Words over 3 letters match anywhere; shorter ones match a word start. */
 function partMatch(part: Part, q: string): boolean {
+  // Duration and vibration both contain “ratio” but describe different controls.
+  if (q === 'ratio') return part.words.includes(q);
   if (q.length > 3) return part.flat.includes(q);
   return part.words.some((w) => w.startsWith(q));
 }

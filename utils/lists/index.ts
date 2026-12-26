@@ -7,16 +7,20 @@
  */
 import { useSyncExternalStore } from 'react';
 import { AppState } from 'react-native';
-import { maglevEngine, settingsStore } from 'maglev-engine';
+import { Storage } from 'expo-sqlite/kv-store';
+import { maglevEngine } from 'maglev-engine';
 import { PROVIDERS } from '../search/aggregate.ts';
 import { SUBTITLE_PROVIDERS } from '../subtitles/providers/index.ts';
 import { getListPrefs, updateListPrefs } from '../prefs/lists.ts';
-import { autoCheckDue, busy, initialState, reduce, type ListsEvent, type ListsNet, type ListsState } from './machine.ts';
+import { readNet, rules } from './network.ts';
+import { netVerdict, autoCheckDue, busy, initialState, reduce, type ListsEvent, type ListsState } from './machine.ts';
 import { SOURCES_MAX_BYTES, countChangedSources, runListCheck, adResultOf, type AdUpdateOutcome, type ListCheckPart, type ListDeps, type TextFetch } from './check.ts';
 import { setAppliedFile } from './store.ts';
 import { cappedTextFetch } from '../guardedFetch.ts';
 import { configureListWork } from './native.ts';
 import { startFilters, updateFiltersNow } from '../filters/index.ts';
+import { createForegroundLists } from './foreground.ts';
+import { createListRetryStore } from './retry.ts';
 import type { SourcesFile } from './schema.ts';
 
 export { getAppliedFile, getListsVersion, subscribeLists, listTrackers, listSubtitleDisabled, listSubtitleMirrors, listSubtitleEntries } from './store.ts';
@@ -32,6 +36,7 @@ function dispatch(e: ListsEvent): ListsState {
   const next = reduce(state, e);
   if (next !== state) {
     state = next;
+    foreground.changed(e);
     emit();
   }
   return state;
@@ -50,20 +55,6 @@ export function useListsState(): ListsState {
   return useSyncExternalStore(subscribe, getListsState, getListsState);
 }
 
-const rules = () => {
-  const n = settingsStore.getSettings().network;
-  return { wifiOnly: n.wifiOnly, vpnOnly: n.vpnOnly };
-};
-
-async function readNet(): Promise<ListsNet | null> {
-  try {
-    const r = await maglevEngine.getUpdateNetwork();
-    return r.ok ? { connected: r.connected, metered: r.metered, vpn: r.vpn } : null;
-  } catch {
-    return null;
-  }
-}
-
 /**
  * Stores a verified file and applies it. Its `blocklistUrls` field is not read from 1.4 on: the filter lists replaced
  * the single block list, and an old signed file must not bring StevenBlack back as the default.
@@ -77,10 +68,13 @@ function applyVerified(file: SourcesFile): number {
 }
 
 /** The filter lists' Update now, in the shape the lists check reports. */
-async function updateFilterLists(manual: boolean): Promise<AdUpdateOutcome> {
+async function updateFilterLists(manual: boolean, signal?: AbortSignal): Promise<AdUpdateOutcome> {
   // uBlock Origin's catalog of lists renews alongside the lists (see updateFiltersNow).
   // The automatic check is a background run: on a 2 GB phone it must not load the filter engine by itself.
-  const res = await updateFiltersNow({ background: !manual });
+  const res = await updateFiltersNow({
+    background: !manual,
+    signal,
+  });
   // No browser to block for, or no reason to load it yet: nothing was tried, so it is not a failed check.
   if (!res.ok) {
     return { ok: false, code: res.code, skipped: res.code === 'NO_WEBVIEW' || res.code === 'WAITS_FOR_BROWSER', waits: res.code === 'WAITS_FOR_BROWSER' };
@@ -103,10 +97,15 @@ async function updateFilterLists(manual: boolean): Promise<AdUpdateOutcome> {
   }
 }
 
-const deps = (): ListDeps => ({
+// Keep one transport identity across taps so an aborted body cannot overlap a retry.
+const fetchList: TextFetch = (url, init) =>
+  cappedTextFetch(url, { signal: init.signal, beforeRequest: init.beforeRequest, credentials: init.credentials ?? 'omit' }, SOURCES_MAX_BYTES);
+
+let interruptedAt: number | null = null;
+const deps = (current?: () => boolean, signal?: AbortSignal): ListDeps => ({
   now: () => Date.now(),
-  // Redirects judged hop by hop like every other fetched address: the list file's host may not send Maglev home.
-  fetch: ((url, init) => cappedTextFetch(url, { signal: init.signal, credentials: init.credentials ?? 'omit' }, SOURCES_MAX_BYTES)) as TextFetch,
+  fetch: fetchList,
+  interruptedAfterSources: () => { interruptedAt = getListPrefs().lastSourcesOkAt; },
   verify: (body, sig) => maglevEngine.verifyListSignature(body, sig),
   known: new Set(PROVIDERS.map((p) => p.id)),
   knownSubtitles: new Set(SUBTITLE_PROVIDERS.map((p) => p.id)),
@@ -115,7 +114,8 @@ const deps = (): ListDeps => ({
   appliedSerial: () => getListPrefs().appliedSerial,
   apply: applyVerified,
   // The machine already moved to Downloading. Native always sends conditional requests where they are safe.
-  updateAdList: (_conditional, manual) => updateFilterLists(manual),
+  updateAdList: (_conditional, manual) => updateFilterLists(manual, signal),
+  backoff: (row) => foreground.backoff(row),
   // The file's own date moves only when a new file is published, so "Updated 23 d ago" stayed after a check that found
   // nothing new. A check that got an answer (new or current) records its time for the row to show.
   dispatch: (e) => {
@@ -124,8 +124,13 @@ const deps = (): ListDeps => ({
     }
     return dispatch(e);
   },
-  isBusy: () => busy(state),
-  markChecked: (at) => updateListPrefs({ lastListCheckAt: at }),
+  isBusy: (part) => busy(state, part),
+  automaticAllowed: () => (current?.() ?? true) && getListPrefs().listsAutoCheck,
+  markChecked: (at) => {
+    if (current && foreground.cooling()) return;
+    if (at !== null) interruptedAt = null;
+    updateListPrefs({ lastListCheckAt: at });
+  },
   lastChecked: () => getListPrefs().lastListCheckAt,
 });
 
@@ -134,17 +139,25 @@ export async function checkListsNow(part: ListCheckPart = 'both'): Promise<boole
   return runListCheck(deps(), { manual: true, part });
 }
 
-async function onActive(): Promise<void> {
-  if (busy(state)) return;
-  const p = getListPrefs();
-  if (!autoCheckDue({ now: Date.now(), lastListCheckAt: p.lastListCheckAt, autoCheck: p.listsAutoCheck })) return;
-  // Blocked or offline: not a check yet, so the next time the app opens tries again instead of waiting 24 h.
-  const net = await readNet();
-  if (!net || !net.connected) return;
-  const r = rules();
-  if ((r.wifiOnly && net.metered) || (r.vpnOnly && !net.vpn)) return;
-  await runListCheck(deps(), { manual: false });
-}
+const foreground = createForegroundLists({
+  retryStore: createListRetryStore(Storage),
+  active: () => started && AppState.currentState === 'active',
+  // The coordinator checks each row's own persisted success and retry time.
+  eligible: () => getListPrefs().listsAutoCheck,
+  legacyCurrent: () => !autoCheckDue({ now: Date.now(), lastListCheckAt: getListPrefs().lastListCheckAt, autoCheck: true }),
+  busy: () => busy(state),
+  sourcesCurrent: () => !autoCheckDue({ now: Date.now(), lastListCheckAt: interruptedAt, autoCheck: true }),
+  networkAllowed: async () => netVerdict(await readNet(), rules()) === 'ok',
+  run: (part, current, signal) => runListCheck(deps(current, signal), { manual: false, part }),
+  covered: () => {
+    interruptedAt = null;
+    const now = Date.now();
+    // Visiting while both rows are still fresh should not change the saved check time.
+    if (autoCheckDue({ now, lastListCheckAt: getListPrefs().lastListCheckAt, autoCheck: true })) {
+      updateListPrefs({ lastListCheckAt: now });
+    }
+  },
+});
 
 let sentWork: string | null = null;
 
@@ -159,8 +172,10 @@ export function syncListWork(): void {
 
 /** The "Update lists automatically" switch: saves it and turns the background job on or off with it. */
 export function setListsAutoCheck(on: boolean): void {
+  if (!on) foreground.stop();
   updateListPrefs({ listsAutoCheck: on });
   syncListWork();
+  if (on) foreground.active();
 }
 
 /**
@@ -173,12 +188,14 @@ export function startListUpdates(): () => void {
   setAppliedFile(getListPrefs().sourcesFile);
   syncListWork();
   const stopFilters = startFilters();
-  if (AppState.currentState === 'active') void onActive();
+  if (AppState.currentState === 'active') foreground.active();
   const sub = AppState.addEventListener('change', (next) => {
-    if (next === 'active') void onActive();
+    if (next === 'active') foreground.active();
+    else foreground.stop();
   });
   return () => {
     sub.remove();
+    foreground.stop();
     stopFilters();
     started = false;
   };

@@ -384,6 +384,24 @@ function check(name, fn) {
     assert.deepEqual(readable, [true, false]);
   });
 
+  await later('the Undo search result matches the actual password row only while an import can be undone', async () => {
+    const { SETTINGS_INDEX } = await import('../utils/settingsIndex.ts');
+    const { pickAnchor, rowKey, sectionKey } = await import('../components/settings/settingsFocusMatch.ts');
+    const entry = SETTINGS_INDEX.find((e) => e.id === 'passwords-undo');
+    assert.ok(entry);
+    for (const undo of [null, { added: 1, replaced: 2 }]) {
+      const status = { phoneApp: { set: false, name: null }, inCharge: 'maglev', chosen: 'maglev', canSave: true, whyNot: null, asking: true, saved: 5, lost: 0, never: 0, undo };
+      const p = open('app/settings/passwords.tsx', {}, { modules: {
+        'expo-file-system': {}, 'maglev-engine': { useWebViewAvailable: () => true }, UndoImport: names, picker: {}, logic: { phoneAppName: () => 'Example Keys' },
+        usePasswords: { moveOldSignIns: async () => {}, usePasswordsStatus: () => ({ data: status, error: null, reload() {} }) },
+      } });
+      const rows = p.all('ListRow').map(r => rowKey(r.props.title));
+      const group = sectionKey('Saved in Maglev');
+      assert.equal(rows.includes(rowKey(entry.title)), !!undo);
+      assert.equal(pickAnchor(entry, [...rows, group]), undo ? rowKey(entry.title) : group);
+    }
+  });
+
   await later('a tap on the one that is in charge only by default stores it, and one that is stored is left alone', async () => {
     const pick = async (icon, who) => {
       const stored = [];

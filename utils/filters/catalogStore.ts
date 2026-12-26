@@ -56,9 +56,9 @@ export function useUboLists(): readonly UboList[] {
  * Fetches uBlock Origin's catalog (a day-old commit through jsDelivr) and keeps it when it passes the checks. A refusal
  * or a failed fetch leaves the copy in use. Resolves true when a newer copy was kept.
  */
-export async function refreshUboCatalog(fetchFn: FeedFetch, now: number = Date.now()): Promise<boolean> {
+export async function refreshUboCatalog(fetchFn: FeedFetch & { signal?: AbortSignal }, now: number = Date.now()): Promise<boolean> {
   const text = await fetchCatalogText(fetchFn, now);
-  if (text == null) return false;
+  if (text == null || fetchFn.signal?.aborted) return false;
   const known = new Map(getUboLists().map((l) => [l.id, l]));
   const r = validateCatalog(text, known);
   // A file that came back with almost nothing is a damaged or hostile one, not a catalog.

@@ -1927,6 +1927,7 @@ export const remindersCopy = {
   title: 'Want occasional reminders?',
   choose: 'Occasional reminders',
   body: 'Tips, updates and ways to support Maglev. At most once every 14 days. Download alerts stay the same.',
+  settingsBody: 'Occasional tips, updates and ways to support Maglev.',
   stop: 'Choose “Not now” twice in a row to stop reminders for good.',
   locked: 'Off · Locked. You chose “Not now” twice. Reminders have stopped for good.',
   blocked: 'Android has blocked these reminders.',

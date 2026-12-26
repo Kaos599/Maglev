@@ -78,6 +78,114 @@ async function main() {
     check(`page "${p}" has at least one entry`, indexedPages.has(p));
   }
 
+  // Changed since v1.7: each query lands on the actual row that opens or contains the action.
+  const { pickAnchor, rowKey, sectionKey } = await import(pathToFileURL(path.join(root, 'components/settings/settingsFocusMatch.ts')).href);
+  const changed = [
+    ['clear passwords', 'browser-clear-data', 'browser-privacy', 'Clear browsing data'],
+    ['donation reminders', 'notifications-reminders', 'notifications', 'Reminders'],
+    ['open reminder settings', 'notifications-reminders', 'notifications', 'Reminders'],
+    ['update trackers', 'updates-sources', 'updates', 'Search sources and trackers'],
+    ['update filters', 'updates-ad-list', 'updates', 'Filter lists'],
+    ['seeding time', 'speed-share-for', 'speed', 'Share for at most'],
+    ['seeding ratio', 'speed-upload-until-shared', 'speed', 'Share until I have uploaded this many times the size'],
+    ['check filter lists now', 'updates-ad-list', 'updates', 'Filter lists'],
+    ['check search sources and trackers now', 'updates-sources', 'updates', 'Search sources and trackers'],
+    ['add password', 'passwords-saved', 'passwords', 'Saved passwords'],
+    ['restore previous password', 'passwords-saved', 'passwords', 'Saved passwords'],
+    ['undo the last import', 'passwords-undo', 'passwords', 'Undo the last import'],
+    ['premiumize paste api key', 'debrid-premiumize', 'debrid', 'Premiumize'],
+    ['check debrid copies', 'debrid-services', 'debrid', 'Debrid services'],
+    ['found button corner', 'browser-files-button-place', 'browser-more', 'Found button place'],
+    ['clear robot check passes', 'search-clear-checks', 'search-providers', 'Clear robot-check passes'],
+    ['site cookies exception', 'browser-site-cookies', 'browser-site-list', 'Allow cookies from other sites'],
+    ['restore backup downloads', 'backup-restore', 'backup', 'Restore from backup'],
+    ['download alerts sound', 'notifications-finished', 'notifications', 'Finished-download alerts'],
+  ];
+  for (const [query, id, page, title] of changed) {
+    const entry = SETTINGS_INDEX.find((e) => e.id === id);
+    const results = searchSettings(query);
+    check(`changed setting: ${query} finds ${id} in the top 3`, results.slice(0, 3).some((e) => e.id === id), results.slice(0, 3).map((e) => e.id).join(', '));
+    check(`changed setting: ${id} targets the visible row`, !!entry && entry.page === page && entry.title === title && pickAnchor(entry, [rowKey(title)]) === rowKey(title));
+  }
+  for (const query of ['ratio', 'ratio limit', 'sharing ratio', 'sharing ratio limit', 'ratio sharing', 'sharing ratios', 'seeding ratio limit']) {
+    check(query + ' targets the ratio chips, never the duration chips', searchSettings(query)[0]?.id === 'speed-upload-until-shared');
+  }
+  for (const query of ['sharing time', 'sharing duration', 'seed time limit']) {
+    check(query + ' targets the duration chips', searchSettings(query)[0]?.id === 'speed-share-for');
+  }
+  // Render the page with actual copy, service names and conditions. Collect the anchors of the
+  // controls that mounted, so a target cannot prove itself by supplying its own title.
+  {
+    const ts = require('typescript');
+    const js = ts.transpileModule(read('app/settings/debrid.tsx'), {
+      compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.React },
+    }).outputText;
+    const copy = require('../constants/debridSettingsCopy.ts').debridSettingsCopy;
+    const words = require('../utils/debridCopy.ts');
+    const react = {
+      createElement: (type, props, ...children) => ({ type, props: props ?? {}, children }),
+      useCallback: f => f, useMemo: f => f(), useState: x => [x, () => {}],
+    };
+    const names = new Proxy({}, { get: (_, name) => name });
+    const pending = service => ({ phase: 'cancelled', privateDiscovery: true, stillOnService: true, service });
+    for (const enabled of [null, false, true]) for (const warning of [false, true]) {
+      const jobs = warning ? [pending('torbox'), pending('premiumize')] : [{ ...pending('torbox'), stillOnService: false }];
+      const modules = {
+        react: { ...react, default: react }, 'react-native': { StyleSheet: { create: x => x }, Text: 'Text' },
+        'expo-router': { Stack: { Screen: 'Screen' }, useFocusEffect() {} }, 'maglev-engine': {},
+        EngineContext: { useEngineTelemetry: () => ({ debridJobs: jobs }), useEngineActions: () => ({}) },
+        SettingsContext: { useSettings: () => ({ settings: { debrid: { enabled }, network: {} } }) },
+        ThemeContext: { useTheme: () => ({ colors: {} }) }, theme: { type: { size: {} }, spacing: {} },
+        debridSettingsCopy: { debridSettingsCopy: copy }, ui: names, SettingsParts: names, DebridAccountSheet: names,
+        debridCopy: words, debridAccounts: { DEBRID_SERVICES: Object.keys(words.DEBRID_NAMES), useDebridAccounts: () => ({ accounts: [] }) },
+        DebridChoice: names, debridAdd: require('../utils/debridAdd.ts'), settingsFocus: { rowKey, sectionKey, FocusAnchor: 'FocusAnchor' },
+      };
+      const out = {};
+      new Function('require', 'exports', js)(id => modules[id] ?? modules[id.split('/').pop()], out);
+      const anchors = new Map();
+      const walk = node => {
+        if (Array.isArray(node)) return node.forEach(walk);
+        if (!node || !node.props) return;
+        const key = node.type === 'ListRow' ? rowKey(node.props.title)
+          : node.type === 'SectionHeader' ? sectionKey(node.props.title) : node.props.anchorKey;
+        if (key) {
+          check('one anchor for ' + key, !anchors.has(key));
+          anchors.set(key, JSON.stringify(node));
+        }
+        walk(node.children);
+      };
+      walk(out.default());
+      const target = query => anchors.get(pickAnchor(searchSettings(query)[0], [...anchors.keys()])) ?? '';
+      check('Premiumize has a reachable target with enabled=' + enabled,
+        searchSettings('premiumize paste api key')[0]?.id === 'debrid-premiumize'
+        && target('premiumize paste api key').includes(enabled ? 'Premiumize' : copy.useDebridTitle)
+        && anchors.has(rowKey('Premiumize')) === !!enabled);
+      for (const query of ['check debrid copies', 'debrid copies', 'private copies', 'copies left on service']) {
+        const text = target(query);
+        check(query + ' never suggests switching Debrid on to check copies',
+          !searchSettings(query).some(entry => entry.id === 'debrid-use'));
+        check(query + ' targets the current warnings or page explanation', !text.includes('Toggle') &&
+          (warning ? ['torbox', 'premiumize'].every(service => text.includes(words.debridDetailCopy.checkCopies(service))) : text.includes(copy.intro)));
+      }
+    }
+  }
+  for (const q of ['save data', 'save mobile data']) {
+    check(q + ' prioritizes Wi-Fi only', searchSettings(q)[0]?.id === 'network-wifi-only');
+  }
+  for (const q of ['donation', 'donations', 'donate']) {
+    check(q + ' prioritizes support', searchSettings(q)[0]?.id === 'about-support-maglev');
+  }
+  for (const query of ['sharing duration', 'share duration', 'seeding duration', 'seed duration', 'duration']) {
+    check(query + ' prioritizes the sharing duration control', searchSettings(query)[0]?.id === 'speed-share-for');
+  }
+  check('donation reminders prioritizes Reminders', searchSettings('donation reminders')[0]?.id === 'notifications-reminders');
+  check('manual filter update is first', searchSettings('update filters')[0]?.id === 'updates-ad-list');
+  check('seeding time and ratio identify the right limit first', searchSettings('seeding time')[0]?.id === 'speed-share-for' && searchSettings('seeding ratio')[0]?.id === 'speed-upload-until-shared');
+  check('stop using my data finds the Wi-Fi only switch', searchSettings('stop using my data').slice(0, 3).some((e) => e.id === 'network-wifi-only'));
+  check('manual tracker update outranks automatic checks', searchSettings('update trackers')[0]?.id === 'updates-sources');
+  check('password undo falls back to its section when the conditional row is absent', pickAnchor(SETTINGS_INDEX.find((e) => e.id === 'passwords-undo') ?? { title: '' }, [sectionKey('Saved in Maglev')]) === sectionKey('Saved in Maglev'));
+  check('nested password and reminder targets exist on their actual pages', read('app/settings/browser-privacy.tsx').includes('title="Clear browsing data"') && read('components/browser/ClearHistorySheet.tsx').includes('data.passwords') && read('app/settings/notifications.tsx').includes('title="Reminders"'));
+
   for (const q of ['reminders', 'news', 'reddit', 'star', 'sponsor', 'tips', 'release notes']) {
     check(q + ' finds the Reminders switch', searchSettings(q).some(e => e.page === 'notifications' && e.title === 'Reminders'));
   }

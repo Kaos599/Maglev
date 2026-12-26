@@ -57,6 +57,26 @@ check('the module registers verifyListSignature', () => {
   must(/AsyncFunction\("verifyListSignature"\)\s*\{\s*body: String, sigB64: String, promise: Promise/.test(mod), 'verifyListSignature');
   must(/ListSignature\.verify\(body, sigB64\)/.test(mod), 'does not call ListSignature.verify');
 });
+check('network facts distinguish unmetered cellular from Wi-Fi and Ethernet', () => {
+  const updater = read(KT + '/update/AppUpdater.kt');
+  const net = updater.slice(updater.indexOf('fun network('), updater.indexOf('fun installedVersionCode('));
+  must(/"wifiOrEthernet" to [\s\S]{0,160}TRANSPORT_WIFI[\s\S]{0,120}TRANSPORT_ETHERNET/.test(net), 'missing active network transports');
+});
+check('native filter policy follows every request through pinned commits, fallback, includes and redirects', () => {
+  const get = fetcher.slice(fetcher.indexOf('private fun get('), fetcher.indexOf('private fun readCapped('));
+  must(/while \(true\)[\s\S]*?if \(!allowed\(\)\) throw PolicyBlocked\(\)[\s\S]*?\.openConnection\(\)/.test(get), 'no current policy inside redirect loop');
+  for (const name of ['fetch', 'fetchFrom', 'expandIncludes', 'pinnedCommit', 'lookupCommit', 'get']) {
+    must(new RegExp('fun ' + name + '\\([^\\n]*allowed: \\(\\) -> Boolean[,)]').test(fetcher), 'required policy missing from ' + name);
+  }
+  must(/catch \(e: PolicyBlocked\) \{\s*throw e\s*\} catch \(e: Exception\) \{\s*synchronized\(pins\)/.test(fetcher), 'blocked lookup poisoned the pin cache');
+  must(/runFetch\(e, todo, "update", byHand = !background\)/.test(store), 'lost explicit manual mode');
+  const run = store.slice(store.indexOf('private fun runFetch('));
+  must(/val allowed = \{\s*synchronized\(lock\) \{ e == epoch \} && !downloadHeld\(byHand\) && \(byHand \|\| !metered\(c\)\)\s*\}/.test(run)
+    && /FilterFetch\.fetch\(list,[^\n]*allowed = allowed\)/.test(run), 'stale or unguarded list request');
+  must(/if \(o.blocked \|\| staged.isEmpty\(\)\) \{\s*staging.deleteRecursively\(\)\s*endJobLocked\(\)\s*lock.notifyAll\(\)/.test(run), 'a policy hold must discard staging and release waiters');
+  must(/catch \([^:]+: FilterFetch\.PolicyBlocked\)[\s\S]{0,240}o.blocked = true/.test(store)
+    && /if \(outcome.blocked\)[\s\S]{0,140}"BLOCKED"/.test(store), 'policy interruption must be retryable');
+});
 check('a filter list keeps ETag and Last-Modified and sends them back', () => {
   must(/getHeaderField\("ETag"\)/.test(fetcher) && /getHeaderField\("Last-Modified"\)/.test(fetcher), 'validators not read from the response');
   must(/"If-None-Match"/.test(fetcher) && /"If-Modified-Since"/.test(fetcher), 'conditional headers not sent');

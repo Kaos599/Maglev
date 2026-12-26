@@ -37,6 +37,6 @@ export function reminderRow(state: NewsState | null) {
   return {
     checked,
     disabled: !state || state.locked,
-    body: !state ? copy.unavailable : state.locked ? copy.locked : checked ? copy.body + ' ' + copy.stop : copy.body,
+    body: !state ? copy.unavailable : state.locked ? copy.locked : copy.settingsBody,
   };
 }

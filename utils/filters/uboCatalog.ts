@@ -319,7 +319,7 @@ export function withToggle(
 
 export type FeedFetch = (
   url: string,
-  init?: { headers?: Record<string, string>; signal?: unknown },
+  init?: { headers?: Record<string, string>; signal?: AbortSignal; allowed?: () => Promise<boolean>; beforeRequest?: (hop: number) => Promise<void> },
 ) => Promise<{ ok: boolean; status: number; text(): Promise<string>; headers?: { get(name: string): string | null } }>;
 
 export const FEED_TIMEOUT_MS = 15_000;
@@ -332,21 +332,47 @@ export const FEED_MAX_BYTES = 512 * 1024;
  * A failure ends the request and rejects, which the caller takes as "no new copy".
  */
 export function limitedFeed(base: FeedFetch, timeoutMs: number = FEED_TIMEOUT_MS, maxBytes: number = FEED_MAX_BYTES): FeedFetch {
+  // A timed-out body may ignore abort. Only its own settlement can free the transport.
+  let reading = false;
   return async (url, init) => {
+    if (reading || init?.signal?.aborted) throw new Error('aborted');
     const ctl = new AbortController();
-    const timer = setTimeout(() => ctl.abort(), timeoutMs);
+    const cancel = () => ctl.abort();
+    const stopped = new Promise<never>((_, reject) => {
+      ctl.signal.addEventListener('abort', () => reject(new Error('aborted')), { once: true });
+    });
+    const timer = setTimeout(cancel, timeoutMs);
+    init?.signal?.addEventListener('abort', cancel, { once: true });
+    async function read() {
+      if (init?.allowed && !await init.allowed()) throw new Error('catalog unavailable');
+      if (ctl.signal.aborted || reading) throw new Error('aborted');
+      reading = true;
+      try {
+        const res = await base(url, {
+          headers: { 'User-Agent': 'Maglev', ...init?.headers },
+          signal: ctl.signal,
+          beforeRequest: async hop => {
+            if (hop > 0 && init?.allowed && !await init.allowed()) throw new Error('catalog unavailable');
+          },
+        });
+        if (ctl.signal.aborted) throw new Error('aborted');
+        const stated = Number(res.headers?.get('content-length'));
+        if (Number.isFinite(stated) && stated > maxBytes) throw new Error('feed too large');
+        const text = await res.text();
+        if (text.length > maxBytes) throw new Error('feed too large');
+        return { ok: res.ok, status: res.status, text: async () => text };
+      } finally {
+        reading = false;
+      }
+    }
     try {
-      const res = await base(url, { ...init, headers: { 'User-Agent': 'Maglev', ...init?.headers }, signal: ctl.signal });
-      const stated = Number(res.headers?.get('content-length'));
-      if (Number.isFinite(stated) && stated > maxBytes) throw new Error('feed too large');
-      const text = await res.text();
-      if (text.length > maxBytes) throw new Error('feed too large');
-      return { ok: res.ok, status: res.status, text: async () => text };
+      return await Promise.race([read(), stopped]);
     } catch (e) {
       ctl.abort();
       throw e;
     } finally {
       clearTimeout(timer);
+      init?.signal?.removeEventListener('abort', cancel);
     }
   };
 }

@@ -7,7 +7,17 @@ If nobody ships a Maglev release for months, installed apps keep working. Video 
 - **yt-dlp** comes from yt-dlp's own GitHub release files. Maglev checks each download against the release's `SHA2-256SUMS`, swaps it in only when no video is being read, runs it once, and puts the previous copy back if it doesn't run on the app's Python.
 - **The ad block list** comes from its upstream addresses once a day, in a WorkManager job that runs with Maglev closed. A list that fails a check, or arrives cut short, never replaces the one in use. "Updated 3 h ago" is the time the list passed its checks, written inside the list file, never a file's modification time (which gave "Updated 57 y ago" after a restore).
 
-Three models share this folder.
+The list checks use three complementary models alongside the reader and stored-list models.
+
+`ForegroundLists` covers a due foreground opportunity that meets a manual reservation, including a reservation
+appearing during network preflight. `Active` records the opportunity, `Done` releases a manual reservation,
+`Retry` rechecks eligibility once it is idle, `Off` changes the setting, `Ready` reserves the check, and `Run`
+checks the setting again after the runner's network wait; `Cancel` releases the reservation if it was turned off.
+These correspond to `createForegroundLists` in `utils/lists/foreground.ts`, the list reducer notifications in
+`utils/lists/index.ts`, and the reservation in `runListCheck`. The safe model checks `NoMiss` and `RespectOff`;
+the `drop` and `stale` variants deliberately break each rule. It abstracts network success, daily eligibility,
+the two rows as one reservation, and listener scheduling; it does not model the Android worker or prove liveness.
+The focused JavaScript tests exercise the separate rows, reentry, cancellation and the actual list runner.
 
 ```bash
 node scripts/check-models.js specs/self-updating-parts
@@ -145,3 +155,84 @@ The check proves execution at probe time only. It cannot prove a website works, 
 3. **A broken yt-dlp rolls back.** Leave the state a kill during a failed test run would leave: `adb shell run-as com.maglev sh -c 'cd no_backup/youtubedl-android/yt-dlp && cp yt-dlp yt-dlp.prev && echo broken > yt-dlp'`, then `adb shell am force-stop com.maglev`. Reopen and read a video link: it works, `ls` shows no `yt-dlp.prev`, and `adb logcat -s MaglevVideoSites` shows "start-up: put the previous yt-dlp back". The rollback after a failed test run is the same rename, logged as "yt-dlp test run failed"; a real release that fails on the app's Python can't be produced on cue, so that line is checked in the log when it happens.
 4. **Lists update with the app closed.** Turn on "Update lists automatically", swipe Maglev away, stay on Wi-Fi. `adb shell dumpsys jobscheduler | grep -A3 maglev` lists the job; force it with `adb shell cmd jobscheduler run -f com.maglev <job id>`, or wait a day. Open Settings › Updates: the ad list says "updated" with the time the job ran, and `adb logcat -s MaglevLists` shows "background list check".
 5. **"Updated" time is right.** After step 4, `adb shell run-as com.maglev head -2 files/browser/blocklist.txt` shows `# updated-at: <ms>` matching the Settings line. Then `adb shell run-as com.maglev touch -t 197001010000 files/browser/blocklist.txt`, kill and reopen: Settings still shows the same time, not "57 y ago".
+
+### Independent list checks
+
+`ListButtons.tla` treats each row as a separate reservation. `TapSource` and `TapFilter` map to the two manual calls to `runListCheck` in `utils/lists/check.ts`. Each checks its own row in `utils/lists/machine.ts` and starts it before waiting for the network. `Daily` represents a check for which both rows are due. A reservation includes time waiting for the network.
+
+`SourceDone` and `FilterDone` release only their own rows. Assuming each request settles, both rows become available again. The global lock drops the second tap. Allowing a second filter request duplicates work. Both counterexamples take two taps.
+
+### Independent foreground cadence
+
+`ListCadence` checks which rows a foreground visit offers to the planner when
+automatic updates are on. Each row is due 24 hours after its own success.
+The previous shared gate can hide a due row after its sibling finishes later.
+In `utils/lists/index.ts` the switch gates the visit, and in `foreground.ts`
+`needsSources` and `needsAd` choose rows using their own history. A fresh
+legacy timestamp is honored on upgrade while the per-row history is empty.
+Existing models cover the network, cooldowns, and visit lifecycle.
+
+### Completing a due foreground check
+
+`ListOpportunity.tla` follows one due visit through the final network read and both phases. Each broken configuration changes one decision. The model treats the first source response and the settling of its sibling separately. It abstracts verification, Android network events and the worker. The tests in `scripts/test-lists.js` run the app wiring with controlled replies, including a visit that ends and restarts before the old network query returns.
+
+| Action | Code and rule | Broken configuration |
+|---|---|---|
+| `ManualSuccess`, `Reserve` | In `foreground.ts`, `changed` credits applied or unchanged sources and updated or current filters while the visit waits. `attempt` requests only missing rows. Two successes complete that visit. Manual taps outside a due visit leave the daily time alone. | `repeat` |
+| `Leave`, `Begin` | In `index.ts`, leaving the foreground or stopping invalidates the visit. In `check.ts`, the runner rechecks the visit after its network wait. | `late` |
+| `Off`, `StartFilters` | The switch invalidates the visit even if quickly re-enabled. A source request already started can finish. The filter phase checks permission again before starting. | `ignoreOff` |
+| `FirstReply`, `Settled` | In `fetchSources`, a failed request aborts its sibling. The row stays reserved until both promises settle or the shared deadline expires. | `release` |
+| `Cancel` | Offline, blocked, failed or stale final network checks leave the daily timestamp untouched. In `machine.ts`, `cancelAutomatic` clears pending flags and retains prior results, including manual failures. | `charge`, `erase` |
+
+The daily timestamp advances once every due row has had its turn. A low-memory delay waiting for the browser restores the earlier timestamp. A successful source check keeps credit only until its original date expires.
+
+### Retry after interruption
+
+`ListRetry` covers the boundary between two visits. Leave cancels the pending filter check without spending the daily opportunity. Return means another eligible foreground visit or re-enabling checks in an active app. A successful sources result survives in memory for at most one interval, so that only filters need another check. The model assumes an eligible return and a responsive filter worker.
+
+Timeout ends the logical source request at its shared deadline. The outstanding transport retains its reservation until both requests settle. A late response cannot be applied. A manual tap waits up to one request deadline for the transport to drain before rechecking network policy. A transport that never resolves can require a process restart before sources can be fetched again. Filters stay available. The negative cases charge too early, miss the return, apply a late result or let an unresponsive source hold both rows forever.
+
+`ListDrain` models a manual source retry and the filter-only visit. In `check.ts`, a manual tap waits for the previous request pair before checking network eligibility. The existing busy flag refuses another tap. Settlement allows the retry and timeout releases the reservation without overlapping the old pair. A filter update waiting for the browser leaves the daily check due. Deliberate variants overlap requests, drop the tap or charge the daily interval for a deferred check.
+
+`ListReturn` isolates three boundaries: a source transport still draining when a new automatic visit starts, a foreground return before an in-flight filter reports that it must wait for the browser, and source credit expiring while a visit is deferred. The safe configurations require no false daily charge, retain the returned visit, and recheck expired credit. The broken configurations show each failure independently. Transport drain is bounded per attempt; the model makes no promise that an unresponsive transport eventually settles.
+
+### Foreground retries and the filter catalog
+
+`ListForegroundPolicy` models two independent automatic retry delays. A completed automatic failure
+(including unavailable WebView) waits one check interval. Manual checks bypass the
+delay and success replaces it. Only successful work can advance the shared daily time. A deferred
+browser load, a blocked network and an old source transport still draining remain retryable.
+`Try`, `Expire` and `Charge` map to the list runner and foreground coordinator. `Skip` releases an
+unstarted filter reservation without clearing a manual error.
+
+`Begin` and `Reply` represent native completion, the commit lookup and the catalog body. `Stop`
+represents losing permission before a request or publication. `Timeout` is a scheduled deadline
+independent of transport settlement. The model assumes the native call eventually answers for a
+catalog request to start. JS tests cover timing, transport drainage and the manual exception.
+
+`ListPersistentRetry` isolates the retry delay across process recreation. `Fail`, `Restart`, `Auto`,
+`ManualSuccess` and `Expire` map to the foreground coordinator and its device-local SQLite retry store.
+Each row keeps its own successful and failed time; a failure does not advance the shared daily time.
+This model assumes durable storage succeeds. If a retry record cannot be read, automatic checks wait for a
+later visit. Manual checks remain available.
+
+`ListOutcome` covers one row from preflight through a restart, including a restart before the sibling drains.
+An automatic check needs a writable record before it starts. A skipped row cannot earn daily credit
+through its sibling if storage recovers during the visit. Record a terminal HTTP failure immediately.
+If the retry database rejects a write, keep the latest pair of timestamps in a separate device-local SQLite
+key for that row. This entry takes precedence until the database catches up, including after manual success.
+If neither store can record an outcome after preflight, keep the latest result pending and retry on a
+lifecycle change. Restart guarantees apply only to durable outcomes. Process death can lose pending writes.
+
+### Rechecking a request and finishing a row
+
+`ListRecheck` covers one request after a connection change and one row completing during a foreground visit.
+`Change` and `Request` model the network decision before a source, signature, catalog or native filter request.
+This includes following a redirect or fetching an include or fallback. A tap bypasses automatic scheduling only.
+When a tap loses its connection before transport, report a network failure. A known connection that violates
+the user's rules reports a policy hold. In automatic mode either condition defers the request without a delay.
+`Finish` and `Drain` separate a terminal HTTP error from a sibling still releasing its transport. The delay
+starts when the error is reported even if drainage is incomplete. A timeout with no terminal response can still
+retry after drainage. An automatic skip keeps the previous manual explanation.
+`Expire` makes the other row due during the attempt. Completion reconsiders that row even after failure.
+Scheduling means reconsidering eligibility, subject to foreground, network and opt-out checks.
