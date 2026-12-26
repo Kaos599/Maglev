@@ -1,5 +1,9 @@
 package com.maglev.engine.service
 
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlin.coroutines.EmptyCoroutineContext
+
 /** A reminder sample never changes the service's initialization timer. */
 internal enum class NewsLoad {
     UNKNOWN, BUSY, IDLE;
@@ -213,16 +217,27 @@ internal class NewsCompletions(
  */
 internal class CopyOwners {
     class Work(val key: String, val snapshot: NewsCompletions.Snapshot?, internal val targets: Set<String>) {
+        internal val finished = CompletableDeferred<Unit>()
         @Volatile var retired = false
         @Volatile var deleteTarget = false
     }
 
     class Cleanup internal constructor(internal val targets: Set<String>, internal val work: Work?) {
         internal var complete = false
+        private val released = CompletableDeferred<Unit>()
+
+        /** Waits for the reservation to be removed. Call outside the host and copy locks. */
+        internal suspend fun awaitRelease() = released.await()
+
+        internal fun signalRelease() {
+            // The caller can still hold host locks. Resume even unconfined waiters off that thread.
+            Dispatchers.Default.dispatch(EmptyCoroutineContext) { released.complete(Unit) }
+        }
     }
 
     private var epoch = Any()
     private val cleanups = mutableSetOf<Cleanup>()
+    internal val pendingRemovals = mutableSetOf<RemovalRequest>()
     private val starting = mutableMapOf<Any, Set<String>>()
     private val active = java.util.concurrent.ConcurrentHashMap<String, Work>()
 
@@ -245,15 +260,33 @@ internal class CopyOwners {
         return Cleanup(targets, awaitWork?.let(active::get)).also { cleanups.add(it) }
     }
 
+    /** Arm the wait under the same lock that refused this reservation. */
+    @Synchronized
+    fun reserveRemoval(request: RemovalRequest?, targets: Set<String>, key: String): Cleanup? {
+        if (request != null && (request.retired || request.key != key)) return null
+        val lease = reserveCleanup(null, targets, awaitWork = key)
+        if (lease == null && request != null) {
+            val cleanup = cleanups.firstOrNull { overlaps(it.targets, targets) }
+            val work = active.values.firstOrNull { it.key != key && overlaps(it.targets, targets) }
+            if (cleanup != null) request.waitFor = { cleanup.awaitRelease() }
+            else if (work != null) request.waitFor = { work.finished.await() }
+        }
+        return lease
+    }
+
     @Synchronized
     fun cancelCleanup(cleanup: Cleanup) {
-        cleanups.remove(cleanup)
+        releaseCleanup(cleanup)
     }
 
     @Synchronized
     fun finishCleanup(cleanup: Cleanup) {
         cleanup.complete = true
-        if (cleanup.work == null || active[cleanup.work.key] !== cleanup.work) cleanups.remove(cleanup)
+        if (cleanup.work == null || active[cleanup.work.key] !== cleanup.work) releaseCleanup(cleanup)
+    }
+
+    private fun releaseCleanup(cleanup: Cleanup) {
+        if (cleanups.remove(cleanup)) cleanup.signalRelease()
     }
 
     /** The writer invalidates old cleanup observations before dispatch and stays visible while JNI runs. */
@@ -327,6 +360,7 @@ internal class CopyOwners {
 
     @Synchronized fun retire(key: String, delete: Boolean, clear: () -> Unit) {
         epoch = Any()
+        pendingRemovals.forEach { if (it.key == key) it.retired = true }
         active[key]?.let {
             if (!it.retired) it.deleteTarget = delete
             it.retired = true
@@ -336,6 +370,7 @@ internal class CopyOwners {
 
     @Synchronized fun finish(work: Work) {
         active.remove(work.key, work)
-        cleanups.removeAll { it.complete && it.work === work }
+        cleanups.filter { it.complete && it.work === work }.forEach(::releaseCleanup)
+        Dispatchers.Default.dispatch(EmptyCoroutineContext) { work.finished.complete(Unit) }
     }
 }

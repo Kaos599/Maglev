@@ -198,8 +198,14 @@ check('copy ownership rejects stale polls and keeps one worker until its own fin
   /@Synchronized fun finish\(work: Work\) \{\s*active\.remove\(work\.key, work\)/.test(owners));
 check('cleanup reservation excludes stale, overlapping and in-flight work until the owner finishes',
   /fun reserveCleanup\(poll: Any\?, targets: Set<String>, awaitWork: String\? = null\): Cleanup\? \{\s*if \(\(poll != null && epoch !== poll\) \|\| cleanups\.any \{ overlaps\(it\.targets, targets\) } \|\|\s*starting\.values\.any \{ overlaps\(it, targets\) } \|\|\s*active\.values\.any \{ it\.key != awaitWork && overlaps\(it\.targets, targets\) }\) return null\s*return Cleanup\(targets, awaitWork\?\.let\(active::get\)\)\.also \{ cleanups\.add\(it\) }/.test(owners) &&
-  /fun finishCleanup\(cleanup: Cleanup\) \{\s*cleanup\.complete = true\s*if \(cleanup\.work == null \|\| active\[cleanup\.work\.key\] !== cleanup\.work\) cleanups\.remove\(cleanup\)/.test(owners) &&
-  /fun finish\(work: Work\) \{\s*active\.remove\(work\.key, work\)\s*cleanups\.removeAll \{ it\.complete && it\.work === work }/.test(owners));
+  /fun finishCleanup\(cleanup: Cleanup\) \{\s*cleanup\.complete = true\s*if \(cleanup\.work == null \|\| active\[cleanup\.work\.key\] !== cleanup\.work\) releaseCleanup\(cleanup\)/.test(owners) &&
+  /fun finish\(work: Work\) \{\s*active\.remove\(work\.key, work\)\s*cleanups\.filter \{ it\.complete && it\.work === work }\.forEach\(::releaseCleanup\)/.test(owners) &&
+  /fun releaseCleanup\(cleanup: Cleanup\) \{\s*if \(cleanups\.remove\(cleanup\)\) cleanup\.signalRelease\(\)/.test(owners));
+check('both UI removal paths wait on the correct folder reservation',
+  module_.split('AsyncFunction("delete")')[1]?.split('AsyncFunction(')[0].includes('EngineHost.removeFromList(id, deleteFiles, download = false)') &&
+  module_.split('AsyncFunction("removeDownload")')[1]?.split('AsyncFunction(')[0].includes('EngineHost.removeFromList(id, deleteFiles, download = true)') &&
+  host.includes('copying.removeWhenAvailable(if (download) DL_PREFIX + id else id)') &&
+  host.includes('copying.reserveRemoval(request, targets, id)') && host.includes('copying.reserveRemoval(request, paths, key)'));
 check('cleanup targets block overlapping writers and cover nested files and opaque providers',
   /fun <T> startRows\(targets: Set<String>, start: \(\) -> T\): T\? \{\s*val writer = synchronized\(this\) \{\s*if \(cleanups\.any \{ overlaps\(it\.targets, targets\) }\) return null\s*epoch = Any\(\)\s*Any\(\)\.also \{ starting\[it\] = targets }[\s\S]*?finally \{\s*synchronized\(this\) \{\s*starting\.remove\(writer\)\s*(?:\/\/[^\n]*\s*)?epoch = Any\(\)/.test(owners) &&
   /"\*" in first \|\| "\*" in second[\s\S]*?a == b[\s\S]*?a\.startsWith\(b\.trimEnd\('\/'\) \+ "\/"\) \|\| b\.startsWith\(a\.trimEnd\('\/'\) \+ "\/"\)/.test(owners) &&

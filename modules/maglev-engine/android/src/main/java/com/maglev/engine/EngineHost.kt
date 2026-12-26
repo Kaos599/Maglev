@@ -36,6 +36,8 @@ import com.maglev.engine.schedule.ScheduleManager
 import com.maglev.engine.schedule.ScheduleState
 import com.maglev.engine.news.News
 import com.maglev.engine.service.CopyOwners
+import com.maglev.engine.service.RemovalRequest
+import com.maglev.engine.service.removeWhenAvailable
 import com.maglev.engine.service.NewsCompletions
 import com.maglev.engine.service.NewsLoad
 import com.maglev.engine.service.CompletionPolicy
@@ -3343,7 +3345,15 @@ object EngineHost {
         return false
     }
 
-    fun deleteTorrent(id: String, deleteFiles: Boolean): Map<String, Any?> {
+    internal suspend fun removeFromList(id: String, deleteFiles: Boolean, download: Boolean): Map<String, Any?> =
+        copying.removeWhenAvailable(if (download) DL_PREFIX + id else id) { request ->
+            if (download) removeDownload(id, deleteFiles, onlyUnfinished = false, request = request)
+            else deleteTorrent(id, deleteFiles, request)
+        }
+
+    fun deleteTorrent(id: String, deleteFiles: Boolean): Map<String, Any?> = deleteTorrent(id, deleteFiles, null)
+
+    private fun deleteTorrent(id: String, deleteFiles: Boolean, request: RemovalRequest?): Map<String, Any?> {
         val key = DownloadNoticeModel.keyOfTorrent(id)
         var staged: Pair<String, List<String>>? = null
         var copies = emptyList<SafStorageManager.TorrentDocumentProof>()
@@ -3384,7 +3394,7 @@ object EngineHost {
                         val targets = transferTargets(id) + (if (providerTree == null) emptySet()
                             else copyTargets(staged?.first ?: StorageManager.stagingDir(c).path, providerTree)) +
                             copies.mapNotNull { Uri.parse(it.uri).authority?.let { authority -> "opaque:$authority" } }
-                        cleanup = copying.reserveCleanup(null, targets, awaitWork = id)
+                        cleanup = copying.reserveRemoval(request, targets, id)
                             ?: return@clearedFirst cleanupBusy()
                         preservePublication(c, id, id)
                     }
@@ -5625,7 +5635,12 @@ object EngineHost {
      * [onlyUnfinished]: Cancel from a download's own notification, which may still show a moment after the download
      * finished. The engine then refuses, under the same lock the finish takes, and the finished file stays.
      */
-    private fun removeDownload(id: String, deleteFiles: Boolean, onlyUnfinished: Boolean): Map<String, Any?> = changeFile(id) {
+    private fun removeDownload(
+        id: String,
+        deleteFiles: Boolean,
+        onlyUnfinished: Boolean,
+        request: RemovalRequest? = null,
+    ): Map<String, Any?> = changeFile(id) {
         val c = ctx
         val key = DL_PREFIX + id
         val markKey = DownloadNoticeModel.keyOfDownload(id)
@@ -5649,7 +5664,7 @@ object EngineHost {
                         }
                     }
                     }
-                    reservation = copying.reserveCleanup(null, paths, awaitWork = key)
+                    reservation = copying.reserveRemoval(request, paths, key)
                         ?: return@changeRows cleanupBusy()
                     if (deleteFiles && !onlyUnfinished && c != null) {
                         val uri = StorageManager.copiedUri(c, key)

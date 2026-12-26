@@ -92,7 +92,7 @@ class MaglevEngineModule : Module() {
     }
 
     /** Like [engine] but off the serialized thread, for calls that can block for a long time. */
-    private fun io(promise: Promise, block: () -> Map<String, Any?>) {
+    private fun io(promise: Promise, block: suspend () -> Map<String, Any?>) {
         EngineHost.ioScope.launch {
             val result = try {
                 block()
@@ -403,7 +403,7 @@ class MaglevEngineModule : Module() {
             engine(promise) { EngineHost.retryDownload(id) }
         }
         AsyncFunction("removeDownload") { id: String, deleteFiles: Boolean, promise: Promise ->
-            io(promise) { EngineHost.removeDownload(id, deleteFiles) }
+            io(promise) { EngineHost.removeFromList(id, deleteFiles, download = true) }
         }
         AsyncFunction("refreshDownloadUrl") { id: String, url: String, options: Map<String, Any?>?, promise: Promise ->
             io(promise) { EngineHost.refreshDownloadUrl(id, url, options ?: emptyMap()) }
@@ -497,7 +497,7 @@ class MaglevEngineModule : Module() {
             engine(promise) { EngineHost.resumeAll() }
         }
         AsyncFunction("delete") { id: String, deleteFiles: Boolean, promise: Promise ->
-            io(promise) { EngineHost.deleteTorrent(id, deleteFiles) }
+            io(promise) { EngineHost.removeFromList(id, deleteFiles, download = false) }
         }
         AsyncFunction("setIncludedFiles") { id: String, indices: List<Int>, promise: Promise ->
             io(promise) { EngineHost.setIncludedFiles(id, indices) }

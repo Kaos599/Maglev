@@ -37,3 +37,5 @@ modules/maglev-engine/android/src/main/java/com/maglev/engine/service/NoticePost
 modules/maglev-engine/android/src/main/java/com/maglev/engine/service/BatchPosts.kt
 modules/maglev-engine/android/src/main/java/com/maglev/engine/service/StorageHealth.kt
 modules/maglev-engine/android/src/main/java/com/maglev/engine/service/StorageGuard.kt
+modules/maglev-engine/android/src/main/java/com/maglev/engine/service/NewsCompletions.kt
+modules/maglev-engine/android/src/main/java/com/maglev/engine/service/RemovalQueue.kt
