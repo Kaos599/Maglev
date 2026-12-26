@@ -76,6 +76,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       code: ${{ steps.diff.outputs.code }}
+      apk_ref: ${{ steps.diff.outputs.apk_ref }}
       # Kotlin, Gradle files or plugins/ changed (the Android Lint job's trigger). True whenever everything runs.
       native: ${{ steps.diff.outputs.native }}
     steps:
@@ -96,6 +97,8 @@ jobs:
           COMPARE_TO: ${{ inputs.compare_to }}
         run: |
           set -euo pipefail
+          # The nightly build reads dev. Resolve it once for JNI, assembly and host checks.
+          echo "apk_ref=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
           BASE=""
           if [ "$EVENT" = pull_request ] && [ "$BASE_REF" != main ]; then
             BASE=$(git rev-parse HEAD^1)
@@ -413,7 +416,7 @@ jobs:
     if: ${{ !cancelled() && needs.reuse.outputs.found != 'true' && needs.changes.outputs.code != 'false' && ((github.event_name == 'workflow_dispatch' && inputs.apk) || (github.event_name != 'workflow_dispatch' && (github.event_name != 'pull_request' || github.base_ref == 'main' || contains(github.event.pull_request.labels.*.name, 'build-apk'))) || (github.event_name == 'workflow_dispatch' && inputs.accrescent)) }}
     uses: ./.github/workflows/_rust-android.yml
     with:
-      ref: ${{ github.event_name == 'schedule' && 'dev' || '' }}
+      ref: ${{ needs.changes.outputs.apk_ref }}
       # Reuse a library built from exactly these sources (each ABI's .so, by a hash of native/ and the build workflow).
       cache-so: true
       # The Cargo caches: pushes to dev and main only, as in Rust tests (the 10 GB cap).
@@ -424,13 +427,13 @@ jobs:
       abis: ${{ (github.event_name == 'push' || github.event_name == 'schedule' || github.base_ref == 'main') && 'arm64-v8a,armeabi-v7a,x86_64' || github.event_name == 'workflow_dispatch' && 'arm64-v8a,x86_64' || 'arm64-v8a' }}
 
   apk:
-    name: Build APK
-    needs: rust-android
+    name: Assemble APK
+    needs: [changes, rust-android]
     # Explicit: rust-android's own `needs` (reuse) is skipped off main, which would otherwise skip this job too. Skips
     # with the label rule above (a run by hand with only accrescent builds the libraries but no APK).
-    if: ${{ !cancelled() && needs.rust-android.result == 'success' && ((github.event_name == 'workflow_dispatch' && inputs.apk) || (github.event_name != 'workflow_dispatch' && (github.event_name != 'pull_request' || github.base_ref == 'main' || contains(github.event.pull_request.labels.*.name, 'build-apk')))) }}
+    if: &build-apk ${{ !cancelled() && needs.rust-android.result == 'success' && ((github.event_name == 'workflow_dispatch' && inputs.apk) || (github.event_name != 'workflow_dispatch' && (github.event_name != 'pull_request' || github.base_ref == 'main' || contains(github.event.pull_request.labels.*.name, 'build-apk')))) }}
     runs-on: ubuntu-latest
-    env:
+    env: &apk-env
       ANDROID_HOME: /usr/local/lib/android/sdk
       GRADLE_OPTS: "-Xmx4g -Dorg.gradle.jvmargs=-Xmx4g -Dorg.gradle.daemon=false -Dorg.gradle.caching=true"
       # com.maglev.pr builds (pull requests into dev and other branches; runs by hand add x86_64) build arm64 only, with no
@@ -471,7 +474,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v7
         with:
-          ref: ${{ env.SOURCE_REF }}
+          ref: ${{ needs.changes.outputs.apk_ref }}
 
       - name: Setup Java 17
         uses: actions/setup-java@v6
@@ -733,16 +736,75 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-      # After the upload, so a test failure never costs us the APK. AGP 9 creates host tests for debug only.
+  # Start both jobs on the same condition. The host tests and NewApi checks only need
+  # a prebuilt Android project, so they can run while the APK is assembled and uploaded.
+  apk-checks:
+    name: Kotlin tests and APK lint
+    needs: [changes, rust-android]
+    if: *build-apk
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env: *apk-env
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.changes.outputs.apk_ref }}
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+
+      - name: Restore npm cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.npm
+          key: npm-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+          restore-keys: npm-${{ runner.os }}-
+
+      - name: Setup Gradle (dependency and build cache)
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          cache-read-only: true
+
+      - name: Accept Android SDK licenses
+        run: |
+          yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses 2>/dev/null || true
+
+      - name: Install dependencies
+        run: npm ci --legacy-peer-deps || npm install --legacy-peer-deps
+
+      - name: Prebuild Android project
+        run: npx expo prebuild --platform android --clean
+
       # One Gradle call for the unit tests and the lint (one startup). Lint is only NewApi (plugins/withNewApiLint.js),
       # switched on by -PmaglevNewApiLint: a call newer than minSdk 24 with no Build.VERSION.SDK_INT guard fails here
       # instead of crashing an Android 7 to 10 phone. A pull request into dev lints in the job `lint` instead.
       - name: Kotlin unit tests and Android Lint (calls newer than minSdk 24)
         run: |
           cd android
+          chmod +x gradlew
+          # No native build cache is installed on this runner.
+          unset CMAKE_C_COMPILER_LAUNCHER CMAKE_CXX_COMPILER_LAUNCHER
           LINT=""
           if [ "$GITHUB_EVENT_NAME" != pull_request ] || [ "$GITHUB_BASE_REF" = main ]; then LINT=":maglev-engine:lintRelease :app:lintRelease -PmaglevNewApiLint"; fi
           bash ../scripts/ci/gradle-retry.sh --continue :maglev-engine:testDebugUnitTest $LINT --stacktrace
+
+      - name: Upload Kotlin test reports
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: kotlin-test-reports
+          path: modules/maglev-engine/android/build/reports/tests/testDebugUnitTest/
+          if-no-files-found: ignore
+          retention-days: 7
 
       - name: Print the lint findings
         if: failure()
@@ -762,10 +824,23 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
+  # Main requires this exact check. Keep signing and release reuse behind both results.
+  apk-result:
+    name: Build APK
+    needs: [apk, apk-checks]
+    if: ${{ always() && (needs.apk.result != 'skipped' || needs.apk-checks.result != 'skipped') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require assembly and Android checks
+        run: |
+          test "${{ needs.apk.result }}" = success
+          test "${{ needs.apk-checks.result }}" = success
+
   # Android Lint for NewApi on a pull request into dev (or another branch) that touched Kotlin, Gradle files or plugins/.
   # Not gated on the label `build-apk`: the lint needs the prebuilt android/ project but not the Rust library, so it
   # costs a few minutes, not a full APK build. Pushes, the nightly run, runs by hand and pull requests into main lint
-  # inside Build APK instead.
+  # in apk-checks instead.
   lint:
     name: Android Lint (NewApi)
     needs: changes
@@ -979,10 +1054,10 @@ jobs:
   # and v3 signatures and keeps native libraries 16 KB aligned, exactly as Gradle signs them.
   sign:
     name: Sign with the release key
-    needs: [models, reuse, apk]
+    needs: [models, reuse, apk-result]
     # models is listed so a failing model blocks signing even if the other jobs' conditions change. It is skipped only
     # when reuse found the pull request's run, whose Models passed on this same tree.
-    if: ${{ !cancelled() && (needs.models.result == 'success' || (needs.models.result == 'skipped' && needs.reuse.outputs.found == 'true')) && github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev') && (needs.reuse.outputs.found == 'true' || needs.apk.result == 'success') }}
+    if: ${{ !cancelled() && (needs.models.result == 'success' || (needs.models.result == 'skipped' && needs.reuse.outputs.found == 'true')) && github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev') && (needs.reuse.outputs.found == 'true' || needs.apk-result.result == 'success') }}
     runs-on: ubuntu-latest
     environment: release-signing
     permissions:
@@ -1186,7 +1261,7 @@ jobs:
   # fails the run: a cache that stays is only wasted space.
   cache-prune:
     name: Prune old caches
-    needs: [models, rust-test, js, rust-android, apk]
+    needs: [models, rust-test, js, rust-android, apk-result]
     # The runs that save caches (SAVE_CACHES). The nightly run's ref is main, so it prunes main's scope.
     if: ${{ !cancelled() && (github.event_name == 'schedule' || ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main'))) }}
     runs-on: ubuntu-latest
@@ -1224,7 +1299,7 @@ jobs:
   # signature must also have happened: those runs exist to produce the signed `apks`.
   ci-result:
     name: CI result
-    needs: [changes, models, rust-test, js, docs, reuse, rust-android, apk, lint, apk-set, sign, updater-reach, cache-prune]
+    needs: [changes, models, rust-test, js, docs, reuse, rust-android, apk-result, lint, apk-set, sign, updater-reach, cache-prune]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
