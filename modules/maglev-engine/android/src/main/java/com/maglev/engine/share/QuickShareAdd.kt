@@ -9,6 +9,7 @@ import com.maglev.engine.service.BackgroundStart
 import com.maglev.engine.service.MaglevTorrentService
 import com.maglev.engine.storage.Admission
 import com.maglev.engine.util.Json
+import com.maglev.engine.videosites.ReaderSites
 import java.io.File
 
 /**
@@ -20,7 +21,7 @@ object QuickShareAdd {
     private const val METADATA_MS = 10_000L
     private const val PROBE_MS = 8_000L
     private const val MAX_TORRENT_BYTES = 10 * 1024 * 1024
-    private val BUSY_STATUSES = setOf(429, 503)
+    private val BUSY_STATUSES = setOf(429, 503, 509, 529)
 
     /** [expired]: the server refused the link and the link's own date has passed ([Answer.Expired]). */
     data class Info(
@@ -168,10 +169,15 @@ object QuickShareAdd {
         object Forbidden : Answer()
         /** The server refused a signed link whose own date has passed. A fresh link is the only way on. */
         object Expired : Answer()
-        /** The server is overloaded: HTTP 429 or 503. Asking again in a moment may work. */
+        /** The server is overloaded: one of [BUSY_STATUSES]. Asking again in a moment may work. */
         object Busy : Answer()
         /** Any other failure: another HTTP status, no network, a blocked request, or the engine's own timeout. */
         object Failed : Answer()
+        /**
+         * A link that may be a page of a site the reader knows ([ReaderSites]), where the server gave an error, no answer,
+         * or JSON or a script. It gets a quiet read; [instead] stands when the page holds nothing ([shownOf]).
+         */
+        data class Unclear(val instead: Answer) : Answer()
         /**
          * A Google Drive, MediaFire or OneDrive share link the engine read and found no file behind: one of the `SHARE_*`
          * codes (http_dl/share_link.rs) with the engine's own words, which the card shows as Add a link does.
@@ -193,15 +199,43 @@ object QuickShareAdd {
      * server says them. The engine calls an answer a page when its content type is HTML, whatever the
      * Content-Disposition says, and its download refuses the same answers, so the card never offers Download for a
      * link the download would turn down. That HTML answer and a video playlist (IS_STREAM, a bare .m3u8 or .mpd) are
-     * [Answer.Page]: both go on to the quiet read for video, which can take a playlist. HTTP 429 and 503 are [Answer.Busy];
+     * [Answer.Page]: both go on to the quiet read for video, which can take a playlist. An overloaded server is [Answer.Busy];
      * every other failure is [Answer.Failed], so a card never calls a link a page that the server did not call a page.
      * It never carries the browser's sign-in: the card opens from a share any app can send, and a request with the
      * user's cookies must only follow the user's own tap.
      */
-    fun askServer(url: String, timeoutMs: Long): Answer {
-        if (url.isEmpty() || timeoutMs <= 0) return Answer.Failed
-        return answerFor(url, EngineHost.probeUrl(url, emptyMap(), timeoutMs))
+    fun askServer(url: String, timeoutMs: Long, mayBePage: Boolean): Answer {
+        if (url.isEmpty() || timeoutMs <= 0) return noAnswer(mayBePage)
+        val probe = EngineHost.probeUrl(url, emptyMap(), timeoutMs)
+        return unclear(answerFor(url, probe), probe, mayBePage)
     }
+
+    /** The server was never asked, or not in time: the engine didn't start, or took all the time. That is no word of the server's, so it ends no read. */
+    internal fun noAnswer(mayBePage: Boolean): Answer = if (mayBePage) Answer.Unclear(Answer.Failed) else Answer.Failed
+
+    /** How the read of the page stands: still running, over with nothing to say, or over with a refusal or an error of the reader (or a playlist, or pictures only). */
+    enum class PageRead { RUNNING, EMPTY, REFUSED }
+
+    /** What the card shows: the read (running, or how it ended), what the server [said], or still "Checking". */
+    enum class Shown { READ, SERVER, WAIT }
+
+    /**
+     * Which of the two answers the card shows until the read finds a video or sound (specs/video-sites-quick/FileCheck.tla).
+     * [said] is null while the server hasn't answered: how the read ended is not shown then, because a file may still
+     * come. Nothing the reader says ever replaces a file.
+     */
+    internal fun shownOf(said: Answer?, read: PageRead): Shown = when {
+        said == null -> if (read == PageRead.RUNNING) Shown.READ else Shown.WAIT
+        said == Answer.Page || said == Answer.Forbidden -> Shown.READ
+        said !is Answer.Unclear -> Shown.SERVER
+        read == PageRead.RUNNING -> Shown.READ
+        read == PageRead.REFUSED && said.instead !is Answer.File -> Shown.READ
+        else -> Shown.SERVER
+    }
+
+    /** [answer], or [Answer.Unclear] around it when [ReaderSites.afterCheck] says the page is read before it stands. */
+    internal fun unclear(answer: Answer, probe: Map<String, Any?>, mayBePage: Boolean): Answer =
+        if ((answer is Answer.File || answer == Answer.Failed) && ReaderSites.afterCheck(probe, mayBePage) == ReaderSites.Then.PAGE) Answer.Unclear(answer) else answer
 
     /** [answerOf], with a refusal of a link whose own date has passed told apart. */
     private fun answerFor(url: String, probe: Map<String, Any?>): Answer =
@@ -233,13 +267,16 @@ object QuickShareAdd {
         if (code != null && code.startsWith("SHARE_")) {
             return Answer.Share(code, (probe["message"] as? String)?.ifEmpty { null } ?: QuickShareText.COULD_NOT_CHECK)
         }
+        val status = (probe["http_status"] as? Number)?.toInt() ?: -1
+        // Said by the server itself, whatever page came with it (a sign-in, too many asks).
+        if (status in ReaderSites.SAID_NO) return if (status in BUSY_STATUSES) Answer.Busy else Answer.Failed
         return when (code) {
             // A bare playlist is not a file either, and the read for video is what can save it.
             "NOT_A_FILE", "IS_STREAM" -> Answer.Page
             // A 403 with no sign-in details is reported as LINK_REFUSED, never as HTTP_STATUS. SITE_CHECK is the same answer
             // where the site says it is a check for a person, which only the person can pass, on the page.
             "LINK_REFUSED", "SITE_CHECK" -> Answer.Forbidden
-            "HTTP_STATUS" -> when ((probe["http_status"] as? Number)?.toInt() ?: -1) {
+            "HTTP_STATUS" -> when (status) {
                 in BUSY_STATUSES -> Answer.Busy
                 403 -> Answer.Forbidden
                 else -> Answer.Failed
@@ -301,9 +338,33 @@ object QuickShareAdd {
         return LowSpace((shortfall + mib - 1) / mib * mib, pending > 0)
     }
 
+    /**
+     * Adds a file the server named to the card, for a Download tapped while the card still looked for a video on the page
+     * ([com.maglev.engine.videosites.VideoJobs]). It carries the browser's sign-in for the link, as any tap on Download does,
+     * unless [noSession]: private browsing held it back at the tap, which may be long over.
+     */
+    internal fun addNamed(c: Context, url: String, name: String, paused: Boolean, noSession: Boolean): Map<String, Any?> =
+        EngineHost.addDownload(url, namedOptions(name, paused, noSession) { LinkSignIn.headersFor(c, url, privateNow = false) })
+
+    /** With [noSession] the download is marked as private, Stats keeps no site for it, and the normal session ([signIn]) isn't even read. */
+    internal fun namedOptions(name: String, paused: Boolean, noSession: Boolean, signIn: () -> Map<String, Any?>): Map<String, Any?> {
+        val opts = LinkedHashMap<String, Any?>()
+        val headers = if (noSession) emptyMap<String, Any?>() else signIn()
+        if (headers.isNotEmpty()) opts["headers"] = headers
+        if (noSession) opts["privateTab"] = true
+        opts["stats"] = shareTag(noSession)
+        if (name.isNotEmpty()) opts["name"] = name
+        if (paused) { opts["paused"] = true; opts["queued"] = true }
+        return opts
+    }
+
     /** A link shared while private browsing holds the sign-in back never gets the normal session later either. */
-    private fun heldMark(c: Context): Map<String, Any?> =
-        if (LinkSignIn.heldBack(c)) mapOf("privateTab" to true) else emptyMap()
+    private fun heldMark(held: Boolean): Map<String, Any?> =
+        if (held) mapOf("privateTab" to true) else emptyMap()
+
+    /** How Stats files a shared link. It never keeps the site of one shared while private browsing was open ([held]). */
+    private fun shareTag(held: Boolean): Map<String, Any?> =
+        if (held) mapOf("via" to "share", "noSite" to true) else mapOf("via" to "share")
 
     /**
      * Adds the source. Starts the engine and the foreground service first (the card is on screen, so Android allows it).
@@ -349,8 +410,9 @@ object QuickShareAdd {
                 restorePauseEpoch = restorePauseEpoch,
             )
         } else if (cls.kind == ShareKind.FILE_LINK) {
-            EngineHost.addDownload(url, login + heldMark(c) + mapOf(
-                "stats" to mapOf("via" to "share"), "duplicateAction" to "check",
+            val held = LinkSignIn.heldBack(c)
+            EngineHost.addDownload(url, login + heldMark(held) + mapOf(
+                "stats" to shareTag(held), "duplicateAction" to "check",
                 "name" to file?.name, "duplicateMime" to file?.mime, "duplicatePlan" to file?.plan,
             ) + hold)
         } else {

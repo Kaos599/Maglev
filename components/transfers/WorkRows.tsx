@@ -154,20 +154,22 @@ export function filterRows(rows: readonly WorkRow[], filter: TransferFilter, que
 
 function jobFix(j: VideoJob, router: ReturnType<typeof useRouter>): RowButton | null {
   const b = (label: string, onPress: () => void, accessibilityLabel?: string): RowButton => ({ label, onPress, variant: 'secondary', accessibilityLabel });
+  // Old jobs can still carry a browser action. A private link stays private even after its tab closes.
+  const action = j.private && j.action === 'open_browser' ? 'open' : j.action;
   // Jobs saved before the file limit had its own action can still say Try again.
-  switch (j.code === 'FILE_TOO_LARGE' ? 'storage' : j.action) {
+  switch (j.code === 'FILE_TOO_LARGE' ? 'storage' : action) {
     case 'open_browser':
       return b(quickShareCopy.video.openInBrowser, () => openBrowser(router, { url: j.url }), BROWSER_ACTION_ACCESSIBILITY_LABEL);
     case 'open':
-      return b(C.openJob, () => router.push({ pathname: '/download-options', params: { url: j.url } }));
+      return b(C.openJob, () => router.push({ pathname: '/download-options', params: { url: j.url, ...(j.private ? { private: '1' } : {}) } }));
     case 'try_again':
-      return b(C.tryAgain, () => router.push({ pathname: '/add-download', params: { url: j.url } }));
+      return b(C.tryAgain, () => router.push({ pathname: '/add-download', params: { url: j.url, ...(j.private ? { private: '1' } : {}) } }));
     case 'free_space':
       return b(workRowCopy.freeSpace, () => router.push('/free-space'));
     case 'update':
       return b(workRowCopy.update, () => router.push('/settings/updates'));
     case 'choose_videos':
-      return b(C.title, () => router.push({ pathname: '/choose-videos', params: { url: j.url } }));
+      return b(C.title, () => router.push({ pathname: '/choose-videos', params: { url: j.url, ...(j.private ? { private: '1' } : {}) } }));
     case 'storage':
       return b(quickShareCopy.video.openStorage, () => router.push('/settings/storage'));
     default:

@@ -896,12 +896,14 @@ class MaglevEngineModule : Module() {
         }
 
         // The browser's sign-in for a pasted link: {Cookie, User-Agent}, or {} when the jar holds no cookie for that exact
-        // URL or the link is not http(s). {private: true} while private browsing holds the sign-in back.
+        // URL or the link is not http(s). {private: true} while private browsing holds it back or the check is unavailable.
         AsyncFunction("getLinkHeaders") { url: String, promise: Promise ->
             promise.resolve(
                 runCatching {
-                    if (LinkSignIn.heldBack(context)) mapOf("private" to true) else LinkSignIn.headersFor(context, url, privateNow = false)
-                }.getOrNull() ?: emptyMap<String, Any?>(),
+                    val c = context
+                    if (c == null || LinkSignIn.heldBack(c)) mapOf("private" to true)
+                    else LinkSignIn.headersFor(c, url, privateNow = false)
+                }.getOrNull() ?: mapOf("private" to true),
             )
         }
 

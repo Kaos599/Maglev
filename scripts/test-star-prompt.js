@@ -64,7 +64,17 @@ const read = (p) => fs.readFileSync(path.join(__dirname, '..', p), 'utf8');
   check('private playlists never contribute a flag', read('app/choose-videos.tsx').includes("if (!privateOpen) void maglevEngine.noteNewsUse('video')"));
   for (const screen of ['add-download', 'download-options']) {
     const links = read('app/' + screen + '.tsx').split('\n').filter(line => line.includes("pathname: '/choose-videos'"));
-    check(screen + ' propagates private mode to playlists', links.length && links.every(line => line.includes('privateOpen')));
+    const src = read('app/' + screen + '.tsx');
+    const privateSource = screen === 'add-download'
+      ? src.includes('const privatePage = privateOpen || detectedPrivate;') &&
+        src.includes('const heldPrivate = privateOpen ||') &&
+        src.includes('const privateLink = heldPrivate || held === true;') &&
+        src.includes('setDetectedPrivate(privateLink);')
+      : src.includes("privateOpen={params.private === '1'}");
+    check(screen + ' propagates private mode to playlists', privateSource && links.length && links.every(line => {
+      const flag = screen === 'download-options' ? 'privateOpen' : line.includes('url: input,') ? 'privateLink' : 'privatePage';
+      return line.includes("...(" + flag + " ? { private: '1' } : {})");
+    }));
   }
   const screen = read('app/settings/notifications.tsx');
   check('one switch with a searchable anchor', screen.includes('accessibilityRole="switch"') && screen.includes("rowKey('Reminders')"));

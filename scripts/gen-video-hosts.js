@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 /**
- * Builds constants/videoHosts.generated.ts from constants/videoHosts.json, the one list of video sites. Kotlin reads
- * the same JSON from the APK's assets (plugins/withShareIntents.js copies it at prebuild). scripts/test-video-sites.js
- * fails when the generated file is out of date.
+ * Builds constants/videoHosts.generated.ts from constants/videoHosts.json, the one list of video sites, and
+ * constants/readerSites.generated.ts from constants/readerSites.json, every site the reader knows. Kotlin reads the same
+ * JSON from the APK's assets (plugins/withShareIntents.js copies both at prebuild). scripts/test-video-sites.js fails
+ * when a generated file is out of date.
  * Run: node scripts/gen-video-hosts.js
  */
 const fs = require('fs');
@@ -43,8 +44,24 @@ function render() {
   ].join('\n');
 }
 
-if (require.main === module) {
-  fs.writeFileSync(OUT, render());
-  console.log(`wrote ${path.relative(ROOT, OUT)}`);
+const SITES_OUT = path.join(ROOT, 'constants', 'readerSites.generated.ts');
+
+function renderSites() {
+  const { sites } = JSON.parse(fs.readFileSync(path.join(ROOT, 'constants', 'readerSites.json'), 'utf8'));
+  return [
+    '// generated — run node scripts/gen-video-hosts.js (source: constants/readerSites.json)',
+    '/* eslint-disable */',
+    'export const READER_SITES: readonly string[] = [',
+    ...sites.map((s) => `  ${JSON.stringify(s)},`),
+    '];',
+    '',
+  ].join('\n');
 }
-module.exports = { render, OUT };
+
+if (require.main === module) {
+  for (const [out, text] of [[OUT, render()], [SITES_OUT, renderSites()]]) {
+    fs.writeFileSync(out, text);
+    console.log(`wrote ${path.relative(ROOT, out)}`);
+  }
+}
+module.exports = { render, OUT, renderSites, SITES_OUT };

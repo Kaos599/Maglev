@@ -26,6 +26,7 @@ import com.maglev.engine.storage.StorageManager
 import com.maglev.engine.videosites.VideoHosts
 import com.maglev.engine.videosites.VideoJobs
 import com.maglev.engine.videosites.VideoNotices
+import com.maglev.engine.videosites.ReaderSites
 import java.util.concurrent.Executors
 import kotlin.math.ln
 import kotlin.math.pow
@@ -73,10 +74,32 @@ class QuickShareActivity : Activity() {
     private var shareProblem: QuickShareAdd.Answer.Share? = null
     /** Counts the asks, so "Try again" can tell a late answer of an earlier ask from the current one. Main thread only. */
     private var askId = 0
-    /** After [ASK_MS] with no answer, the card stops waiting and says it couldn't check the link (not that it is a page). */
+    /** True until the server answered the ask. It outlasts [checking] when the page is read beside a slow answer. Main thread only. */
+    private var asking = false
+    /** What the server said to the ask, null until it answers. Main thread only. */
+    private var said: QuickShareAdd.Answer? = null
+    /** A page read that ended without a video before the server answered, and how. It waits, because a file may still come. Main thread only. */
+    private var ended: Pair<QuickVideoFlow, QuickShareAdd.PageRead>? = null
+    /** When the ask of a site the reader knows is over at the latest ([SystemClock.elapsedRealtime]). Main thread only. */
+    private var askEnds = 0L
+    /**
+     * After [ASK_MS] with no answer, the card stops waiting and says it couldn't check the link (not that it is a page). For
+     * a site the reader knows it reads the page beside the check instead, and goes on listening for the answer.
+     */
     private val giveUp = Runnable {
         if (checking) {
+            val url = cls.source
+            if (url != null && ended != null) {
+                onServerAnswer(askId, url, QuickShareAdd.Answer.Unclear(QuickShareAdd.Answer.Failed))
+                return@Runnable
+            }
             checking = false
+            if (url != null && ReaderSites.mayBePage(applicationContext, url)) {
+                Log.i(TAG, "no answer in time from a site the reader knows, reading the page")
+                startVideo(url, viaPage = true, fromPage = false)
+                return@Runnable
+            }
+            asking = false
             unsure = Unsure.FAILED
             Log.i(TAG, "no answer in time, showing the couldn't check card")
             render()
@@ -296,6 +319,7 @@ class QuickShareActivity : Activity() {
         // Stop waiting for the server. The request itself can't be interrupted, so it ends on its own timeout and its
         // answer is dropped: a closed card never changes and never starts a download.
         checking = false
+        asking = false
         ui.removeCallbacks(giveUp)
         worker.shutdown()
         super.onDestroy()
@@ -541,6 +565,10 @@ class QuickShareActivity : Activity() {
             override fun toast(text: String) = this@QuickShareActivity.toast(text)
             override fun folderName(audio: Boolean): String = this@QuickShareActivity.folderName(audio)
             override fun gone(): Boolean = isDestroyed || isFinishing
+            override fun readOver(says: Boolean): Boolean =
+                pageReadOver(url, if (says) QuickShareAdd.PageRead.REFUSED else QuickShareAdd.PageRead.EMPTY)
+            override fun knownFile(): QuickShareAdd.Info? = ((said as? QuickShareAdd.Answer.Unclear)?.instead as? QuickShareAdd.Answer.File)?.info
+            override fun asking(): Boolean = this@QuickShareActivity.asking
         }
         val flow = QuickVideoFlow(app, ui, worker, host)
         video = flow
@@ -792,22 +820,30 @@ class QuickShareActivity : Activity() {
      * Asks the server what the link is, with the request Add a link makes, and waits at most [ASK_MS] for engine start
      * and answer together. A file answer turns the card into the file card, with the name and size the server gave. Only
      * a page answer (HTML) gives the page card. A busy server, any other failure or no answer in time gives the
-     * "couldn't check" card, which can ask again ([retryAsk]). Download is offered, not started, unless "Add without
-     * asking" is on: then a file answer adds the link at once, like a link whose name already says it is a file.
+     * "couldn't check" card, which can ask again ([retryAsk]). The check of a site the reader knows goes on beside the page
+     * read, for [KNOWN_ASK_MS] in all: a file it still names comes before anything but a video. Download is offered, not
+     * started, unless "Add without asking" is on: then a file answer adds the link at once, like a link whose name already
+     * says it is a file.
      */
     private fun askServer() {
         val url = cls.source
-        if (url == null) { checking = false; unsure = Unsure.FAILED; render(); return }
+        if (url == null) { checking = false; asking = false; unsure = Unsure.FAILED; render(); return }
         val app = applicationContext
         val id = ++askId
-        val deadline = SystemClock.elapsedRealtime() + ASK_MS
+        asking = true
+        said = null
+        ended = null
+        val began = SystemClock.elapsedRealtime()
+        askEnds = began + KNOWN_ASK_MS
         ui.removeCallbacks(giveUp)
         ui.postDelayed(giveUp, ASK_MS)
         worker.execute {
+            val may = ReaderSites.mayBePage(app, url)
+            val deadline = began + if (may) KNOWN_ASK_MS else ASK_MS
             val answer = if (QuickShareAdd.startEngine(app)) {
-                QuickShareAdd.askServer(url, deadline - SystemClock.elapsedRealtime())
+                QuickShareAdd.askServer(url, deadline - SystemClock.elapsedRealtime(), may)
             } else {
-                QuickShareAdd.Answer.Failed
+                QuickShareAdd.noAnswer(may)
             }
             ui.post { onServerAnswer(id, url, answer) }
         }
@@ -823,11 +859,66 @@ class QuickShareActivity : Activity() {
         askServer()
     }
 
-    /** Main thread. Ignored once the card closed, stopped waiting, or asked again, so a late answer changes nothing. */
+    /**
+     * Main thread. Ignored once the card closed, stopped waiting, or asked again. An answer that comes while the page is read,
+     * or after that read ended without a video, is weighed against it ([QuickShareAdd.shownOf]). A video found first, and a
+     * Download already tapped, stay as they are.
+     */
     private fun onServerAnswer(id: Int, url: String, answer: QuickShareAdd.Answer) {
-        if (id != askId || !checking || isDestroyed) return
+        if (id != askId || !asking || isDestroyed) return
+        asking = false
         checking = false
+        said = answer
         ui.removeCallbacks(giveUp)
+        val flow = video
+        val over = ended
+        ended = null
+        when {
+            over != null -> if (QuickShareAdd.shownOf(answer, over.second) == QuickShareAdd.Shown.SERVER) {
+                place(url, afterRead(answer))
+            } else {
+                video = over.first
+                render()
+            }
+            flow == null -> place(url, answer)
+            flow.guessing && QuickShareAdd.shownOf(answer, QuickShareAdd.PageRead.RUNNING) == QuickShareAdd.Shown.SERVER -> {
+                Log.i(TAG, "the server answered while the page was read, and that is what counts")
+                flow.kill()
+                video = null
+                place(url, answer)
+            }
+        }
+    }
+
+    /** What stands of [answer] once the page was read. */
+    private fun afterRead(answer: QuickShareAdd.Answer): QuickShareAdd.Answer = (answer as? QuickShareAdd.Answer.Unclear)?.instead ?: answer
+
+    /** The quiet read of [url] ended without a video. True when the card shows what the server said instead, or waits for it. */
+    private fun pageReadOver(url: String, read: QuickShareAdd.PageRead): Boolean {
+        val flow = video
+        // Nothing asked the server about this link, so there is only the read.
+        if (flow == null || (said == null && !asking)) return false
+        return when (QuickShareAdd.shownOf(said, read)) {
+            QuickShareAdd.Shown.READ -> false
+            QuickShareAdd.Shown.SERVER -> {
+                video = null
+                said?.let { place(url, afterRead(it)) }
+                true
+            }
+            QuickShareAdd.Shown.WAIT -> {
+                ended = flow to read
+                video = null
+                checking = true
+                // The engine ends the ask itself; this is for one that never got that far.
+                ui.postDelayed(giveUp, (askEnds - SystemClock.elapsedRealtime()).coerceAtLeast(0L) + 1_000L)
+                render()
+                true
+            }
+        }
+    }
+
+    /** Puts what the server said on the card. Main thread. */
+    private fun place(url: String, answer: QuickShareAdd.Answer) {
         when (answer) {
             is QuickShareAdd.Answer.File -> {
                 Log.i(TAG, "the server says the link is a file")
@@ -847,6 +938,11 @@ class QuickShareActivity : Activity() {
                     settle(c, answer.info)
                     ui.post { if (!isDestroyed) render() }
                 }
+            }
+            is QuickShareAdd.Answer.Unclear -> {
+                Log.i(TAG, "a site the reader knows gave no clear answer, reading the page")
+                startVideo(url, viaPage = true, fromPage = false)
+                return
             }
             is QuickShareAdd.Answer.Share -> { Log.i(TAG, "the share link has no file: ${answer.code}"); shareProblem = answer }
             // A page's address carries no signature and end date, so this was a file: the file card says the link ran out.
@@ -1102,6 +1198,8 @@ class QuickShareActivity : Activity() {
 
         /** How long the card asks a server what a link is before it gives up and says it could not check. */
         const val ASK_MS = 5_000L
+        /** The whole time of that wait on a site the reader knows. The page is read beside it after [ASK_MS], as on Add a link. */
+        const val KNOWN_ASK_MS = 15_000L
 
         /** Extras download managers (1DM, ADM) and some browsers use for the link (issue #162). Read only as text. */
         val LINK_EXTRAS = listOf("url", "link", "uri", "android.intent.extra.URL", "com.android.browser.application_id_url")

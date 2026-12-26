@@ -99,6 +99,10 @@ object LyricsStaging {
     private fun dir(context: Context, id: String) = File(root(context), id)
     private fun holderOf(id: String) = "lyrics-$id"
 
+    /** EngineHost has already converted the add options and nested Stats tag to snake_case. */
+    internal fun privateDownload(opts: Map<String, Any?>): Boolean =
+        opts["private_tab"] == true || (opts["stats"] as? Map<*, *>)?.get("no_site") == true
+
     /**
      * Starts the lookup for the download [downloadId] just added with [opts] (the add's options, snake_case), and
      * returns at once. Does nothing when the Lyrics setting is off, the add is not an MP3, Opus or M4A save, it has no
@@ -129,9 +133,12 @@ object LyricsStaging {
         val page = rawPage?.takeIf { it.startsWith("https://", ignoreCase = true) }
         val captions = (opts["lyrics_captions"] as? String)?.takeIf { page != null && it.matches(Regex("[A-Za-z0-9_-]{1,32}")) }
         // Nothing about a signed-in or non-public video goes to a third party, and only what the read gave goes to LRCLIB.
-        val queries = if (opts["lyrics_private"] == true) emptyList() else Lyrics.queriesOf(track, songArtist, lead, album, duration)
+        val hidden = privateDownload(opts)
+        val signIn = if (hidden) VideoSites.SIGN_IN_OFF else VideoSites.SIGN_IN_AUTO
+        val queries = if (hidden || opts["lyrics_private"] == true) emptyList() else Lyrics.queriesOf(track, songArtist, lead, album, duration)
         if (captions == null && queries.isEmpty()) {
             return skip(when {
+                hidden -> "private download without subtitles"
                 opts["lyrics_private"] == true -> "LRCLIB is not asked (not public, or a placeholder or the poster as the artist) and the site has no subtitle track"
                 track.isBlank() -> "the read named no song name, and the site has no subtitle track"
                 songArtist.isBlank() -> "the read named no song artist, and the site has no subtitle track"
@@ -149,7 +156,7 @@ object LyricsStaging {
         }
         EngineHost.ioScope.launch {
             val found = try {
-                lookUp(context, downloadId, page, captions, queries)
+                lookUp(context, downloadId, page, captions, queries, signIn)
             } catch (t: Throwable) {
                 Log.w(TAG, "lookup ended: ${t.javaClass.simpleName}")
                 null
@@ -185,11 +192,11 @@ object LyricsStaging {
      * always synced, and LRCLIB is the last source. Releases the subtitles' hold that [start] took whenever they are not
      * read.
      */
-    private fun lookUp(context: Context, id: String, page: String?, captions: String?, queries: List<Lyrics.Query>): Lyrics.Found? {
+    private fun lookUp(context: Context, id: String, page: String?, captions: String?, queries: List<Lyrics.Query>, signIn: String): Lyrics.Found? {
         // Removed, or the Lyrics setting turned off: nothing more is fetched, and LRCLIB is not asked.
         val stillWanted = { dir(context, id).isDirectory && QuickSharePrefs.lyrics(context) }
         if (captions != null) {
-            val subs = if (page != null && stillWanted()) fromCaptions(context, page, captions, id) else { VideoSites.cancel(holderOf(id)); null }
+            val subs = if (page != null && stillWanted()) fromCaptions(context, page, captions, id, signIn) else { VideoSites.cancel(holderOf(id)); null }
             if (subs != null) {
                 Log.i(TAG, "lyrics $id from subtitles")
                 return subs
@@ -204,7 +211,7 @@ object LyricsStaging {
      * [CAPTIONS_WAIT_MS] after its yt-dlp process started is stopped, so LRCLIB's answer can still come within the tag
      * step's wait.
      */
-    private fun fromCaptions(context: Context, page: String, language: String, id: String): Lyrics.Found? {
+    private fun fromCaptions(context: Context, page: String, language: String, id: String, signIn: String): Lyrics.Found? {
         val work = File(context.cacheDir, "lyrics-captions/$id")
         // Set on this thread only, right before the process starts (and again for a retry with your account, which
         // keeps the first timer).
@@ -213,13 +220,13 @@ object LyricsStaging {
             if (stop == null) {
                 stop = EngineHost.ioScope.launch {
                     delay(CAPTIONS_WAIT_MS)
-                    if (VideoSites.cancel(holderOf(id))) Log.i(TAG, "captions took too long: asking LRCLIB")
+                    if (VideoSites.cancel(holderOf(id))) Log.i(TAG, "captions took too long")
                 }
             }
         }
         return try {
             work.deleteRecursively()
-            val files = VideoSites.fetchSubtitles(context, page, listOf(language), work, holderOf(id), onRunning = running)
+            val files = VideoSites.fetchSubtitles(context, page, listOf(language), work, holderOf(id), signIn = signIn, onRunning = running)
             files.firstNotNullOfOrNull { f -> Lyrics.fromCaptions(f.readText()) }
         } catch (t: Throwable) {
             // The code only: yt-dlp's own text can hold the cookies of a read with your account.

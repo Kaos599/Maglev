@@ -1,0 +1,101 @@
+{
+  "rankedFlac": {
+    "read": {"title":"Sample","formats":[
+      {"format_id":"picture","url":"https://media.test/picture.mp4","protocol":"https","ext":"mp4","width":1280,"height":720,"vcodec":"avc1.4d401f","acodec":"mp4a.40.2","tbr":1000},
+      {"format_id":"sound","url":"https://media.test/sound.flac","protocol":"https","ext":"flac","language_preference":10,"abr":900}
+    ]},
+    "options":["picture","audio-extract-picture"], "sounds":["sound"]
+  },
+  "rankedMp3": {
+    "read": {"title":"Sample","formats":[
+      {"format_id":"picture","url":"https://media.test/picture.mp4","protocol":"https","ext":"mp4","width":1280,"height":720,"vcodec":"avc1.4d401f","acodec":"mp4a.40.2","tbr":1000},
+      {"format_id":"sound","url":"https://media.test/sound.mp3","protocol":"https","ext":"mp3","language_preference":10,"abr":192}
+    ]},
+    "options":["picture","audio-extract-picture"], "sounds":["sound"]
+  },
+  "lockedM4a": {
+    "read": {"title":"Sample","formats":[
+      {"format_id":"picture","url":"https://media.test/picture.mp4","protocol":"https","ext":"mp4","width":1280,"height":720,"vcodec":"avc1.4d401f","acodec":"mp4a.40.2","tbr":1000},
+      {"format_id":"locked","url":"https://media.test/locked.m4a","protocol":"https","ext":"m4a","has_drm":true,"language_preference":10,"abr":256}
+    ]},
+    "options":["picture","audio-extract-picture"], "sounds":[]
+  },
+  "unlockedM4a": {
+    "read": {"title":"Sample","formats":[
+      {"format_id":"picture","url":"https://media.test/picture.mp4","protocol":"https","ext":"mp4","width":1280,"height":720,"vcodec":"avc1.4d401f","acodec":"mp4a.40.2","tbr":1000},
+      {"format_id":"sound","url":"https://media.test/sound.m4a","protocol":"https","ext":"m4a","abr":128}
+    ]},
+    "options":["picture","audio-sound"], "sounds":["sound"]
+  },
+  "lockedPictures": {
+    "read": {"title":"Sample","formats":[
+      {"format_id":"picture","url":"https://media.test/picture.mp4","protocol":"https","ext":"mp4","width":1280,"height":720,"vcodec":"avc1.4d401f","acodec":"mp4a.40.2","tbr":1000},
+      {"format_id":"locked-video","url":"https://media.test/locked.mp4","protocol":"https","ext":"mp4","width":1280,"height":720,"vcodec":"avc1.4d401f","acodec":"mp4a.40.2","tbr":2000,"has_drm":true},
+      {"format_id":"locked-hls","url":"https://media.test/locked.m3u8","protocol":"m3u8_native","ext":"mp4","vcodec":"avc1.4d401f","acodec":"mp4a.40.2","height":1080,"has_drm":true}
+    ]},
+    "options":["picture","audio-extract-picture"], "sounds":[]
+  },
+  "allLocked": {
+    "read": {"title":"Sample","formats":[
+      {"format_id":"locked-video","url":"https://media.test/locked.mp4","protocol":"https","ext":"mp4","height":720,"vcodec":"avc1.4d401f","acodec":"mp4a.40.2","has_drm":true},
+      {"format_id":"locked-sound","url":"https://media.test/locked.m4a","protocol":"https","ext":"m4a","vcodec":"none","acodec":"mp4a.40.2","has_drm":true}
+    ]},
+    "options":[], "sounds":[]
+  },
+  "lockedPictureWithSound": {
+    "read": {"title":"Sample","formats":[
+      {"format_id":"locked-video","url":"https://media.test/locked-video.mp4","protocol":"https","ext":"mp4","height":720,"vcodec":"avc1.4d401f","acodec":"none","has_drm":true},
+      {"format_id":"sound","url":"https://media.test/sound.m4a","protocol":"https","ext":"m4a","vcodec":"none","acodec":"mp4a.40.2","abr":128}
+    ]},
+    "options":["audio-sound"], "sounds":["sound"]
+  },
+  "unrankedPictureWithRankedDub": {
+    "read": {"title":"Sample","formats":[
+      {"format_id":"picture","url":"https://media.test/picture.mp4","protocol":"https","ext":"mp4","height":720,"vcodec":"avc1.4d401f","acodec":"mp4a.40.2"},
+      {"format_id":"dubbed","url":"https://media.test/dubbed.mp4","protocol":"https","ext":"mp4","height":720,"vcodec":"avc1.4d401f","acodec":"mp4a.40.2","language_preference":-1},
+      {"format_id":"sound","url":"https://media.test/sound.flac","protocol":"https","ext":"flac","language_preference":10}
+    ]},
+    "options":["picture","audio-extract-picture"], "sounds":["sound"]
+  },
+  "rankedLanguages": {
+    "read": {"title":"Sample","formats":[
+      {"format_id":"original","url":"https://media.test/original.mp4","protocol":"https","ext":"mp4","width":1280,"height":720,"vcodec":"avc1.4d401f","acodec":"mp4a.40.2","language":"en","language_preference":10,"tbr":1000},
+      {"format_id":"dubbed","url":"https://media.test/dubbed.mp4","protocol":"https","ext":"mp4","width":1280,"height":720,"vcodec":"avc1.4d401f","acodec":"mp4a.40.2","language":"de","language_preference":-1,"tbr":2000},
+      {"format_id":"sound","url":"https://media.test/sound.m4a","protocol":"https","ext":"m4a","vcodec":"none","acodec":"mp4a.40.2","language":"en","language_preference":10,"abr":128}
+    ]},
+    "options":["original","audio-sound"], "sounds":["sound"]
+  },
+  "defaultRejectsLabeledMismatch": {
+    "read":{"formats":[
+      {"format_id":"german","url":"https://media.test/de.mp4","protocol":"https","ext":"mp4","height":720,"vcodec":"avc1.4d401f","acodec":"mp4a.40.2","language":"de"},
+      {"format_id":"english","url":"https://media.test/en.m4a","protocol":"https","ext":"m4a","vcodec":"none","acodec":"mp4a.40.2","language":"en","language_preference":10}
+    ]},"options":["audio-english"],"sounds":["english"]
+  },
+  "knownMatchWinsOverUnknown": {
+    "read":{"formats":[
+      {"format_id":"unknown","url":"https://media.test/u.mp4","protocol":"https","ext":"mp4","height":720,"vcodec":"avc1.4d401f","acodec":"mp4a.40.2","tbr":2000},
+      {"format_id":"matched","url":"https://media.test/en.mp4","protocol":"https","ext":"mp4","height":720,"vcodec":"avc1.4d401f","acodec":"mp4a.40.2","language":"en","language_preference":10,"tbr":1000},
+      {"format_id":"english","url":"https://media.test/en.m4a","protocol":"https","ext":"m4a","vcodec":"none","acodec":"mp4a.40.2","language":"en","language_preference":10}
+    ]},"options":["matched","audio-english"],"sounds":["english"]
+  },
+  "sameRankDifferentLanguage": {
+    "read":{"formats":[
+      {"format_id":"german","url":"https://media.test/de.mp4","protocol":"https","ext":"mp4","height":720,"vcodec":"avc1.4d401f","acodec":"mp4a.40.2","language":"de","language_preference":10},
+      {"format_id":"english","url":"https://media.test/en.m4a","protocol":"https","ext":"m4a","vcodec":"none","acodec":"mp4a.40.2","language":"en","language_preference":10}
+    ]},"options":["audio-english"],"sounds":["english"]
+  },
+  "defaultRejectsWrongStream": {
+    "read":{"formats":[
+      {"format_id":"german-stream","url":"https://media.test/de.m3u8","protocol":"m3u8_native","ext":"mp4","height":720,"vcodec":"avc1.4d401f","acodec":"mp4a.40.2","language":"de","language_preference":-1},
+      {"format_id":"english","url":"https://media.test/en.m4a","protocol":"https","ext":"m4a","vcodec":"none","acodec":"mp4a.40.2","language":"en","language_preference":10}
+    ]},"options":["audio-english"],"sounds":["english"]
+  },
+  "selectedLanguageDoesNotUseUnknownPicture": {
+    "read": {"title":"Sample","formats":[
+      {"format_id":"picture","url":"https://media.test/picture.mp4","protocol":"https","ext":"mp4","height":720,"vcodec":"avc1.4d401f","acodec":"mp4a.40.2"},
+      {"format_id":"english","url":"https://media.test/english.m4a","protocol":"https","ext":"m4a","vcodec":"none","acodec":"mp4a.40.2","language":"en","language_preference":10,"abr":128},
+      {"format_id":"german","url":"https://media.test/german.m4a","protocol":"https","ext":"m4a","vcodec":"none","acodec":"mp4a.40.2","language":"de","language_preference":-1,"abr":128}
+    ]},
+    "track":"de", "phoneLanguage":"de", "options":["audio-german"], "sounds":["german"]
+  }
+}

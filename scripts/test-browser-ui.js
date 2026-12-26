@@ -224,10 +224,11 @@ async function main() {
       let code, details;
       const tryWithAccount = vm.runInNewContext(addCode + '\n;(' + retry + ')', { ...shared, params,
         setSiteCode: v => { code = v; }, setSiteDetails: v => { details = v; },
-        setNoVideo() {}, setNotAFile() {}, setReaderOld() {}, setErrorView() {}, privateOpen: params.private === '1',
+        setNoVideo() {}, setNotAFile() {}, setReaderOld() {}, setErrorView() {}, cancelRead() {}, privateOpen: params.private === '1',
         useCallback: f => f, useEffect: f => f(), useRef: current => ({ current }),
         token: { current: 0 }, leftRef: { current: false }, urlRef: {}, linkHeadersRef: {}, allowLanRef: {},
         setStreamAllowLan() {}, resetState() {}, probeUrl() {}, probeStream() {}, router: {},
+        getLinkHeaders: async () => ({}), privateLinkRef: { current: false }, setDetectedPrivate() {},
         infoHashToMagnet: () => null, consumeTrustedShare: async () => false,
         setText: field => fields.push(field), setPhase: phase => phases.push(phase), setSite: site => options.push(...site.options),
         setPageRead() {}, setPeek() {}, setSignInUse() {}, setOptionId() {}, setSoundOverride() {}, setBaseName() {},
@@ -289,6 +290,176 @@ async function main() {
       !external.from && external.url === video && !(await open(external)).reads.length);
     check('genuine share and Add torrent still submit', (await open({ url: video, from: 'share' })).reads.length === 1 &&
       (await open({ url: video, from: 'add-torrent' })).reads.length === 1);
+  }
+  // Download options opened by the share card's More options while the page was read, with the screen's own read.
+  {
+    const ts = require('typescript'), vm = require('node:vm');
+    const opts = read('app/download-options.tsx');
+    const code = ts.transpileModule(opts.slice(opts.indexOf('  const startRead ='), opts.indexOf('  // Update now:')), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+    const shared = { ...await import('../utils/videoSites.ts'), ...await import('../utils/linkRecognised.ts'), ...await import('../utils/downloadOptions.ts') };
+    const names = [...new Set([...code.matchAll(/\bset[A-Z]\w+/g)].map((m) => m[0]))];
+    const one = JSON.parse(read('scripts/fixtures/video-sites/one-address.json')).tmz.read;
+    const run = async (answer, file, quiet = false, privateOpen = false) => {
+      const s = { phase: null, code: null };
+      const ref = (current) => ({ current });
+      const start = vm.runInNewContext(code + '\n;startRead', { ...shared, ...Object.fromEntries(names.map((n) => [n, () => {}])),
+        setPhase: (p) => { s.phase = p; }, setErrorCode: (c) => { s.code = c; }, setTimeout: () => 0, clearTimeout() {}, Date, Math, JSON, Array, Promise,
+        url: 'https://www.lego.com/en-us/videos/themes/club/x', since: null, privateOpen, file, router: { replace: (to) => { s.to = to; } },
+        useCallback: (f) => f, cancelRead() {}, dropLimit() {}, token: ref(0), readIdRef: ref(null), limitTimer: ref(null), addingRef: ref(false), refreshingRef: ref(false),
+        accountModeRef: s.account = ref(privateOpen ? 'off' : null), startAfterReadRef: ref(false), queuedAfterReadRef: ref(false), previousTiles: ref(null), nameTouchedRef: ref(false),
+        modeRef: ref({ mode: 'video', touched: false }), subtitleSettingsRef: ref({}), videoPrefs: { soundLanguage: 'original', streamQuality: '720p' },
+        loadPlaybackSupport: async () => null, msLeftOfReadLimit: () => 1000, privateReadMode: () => undefined, effectiveLanguages: () => [], defaultSubtitlePicks: () => [],
+        maglevEngine: { noteNewsUse() {}, videoSitesCancel() {}, signInStatus: async () => ({ ok: false }), videoSitesOptions: async () => answer } });
+      await start(false, 'options-1', quiet);
+      return s;
+    };
+    const ok = (json) => ({ ok: true, json: JSON.stringify(json), readAt: 1 });
+    const photo = { title: 'P', id: '1', formats: [], images: [{ position: 1, candidates: [{ url: 'https://cdn.example.com/a.jpg', width: 900, height: 900 }] }] };
+    for (const [what, answer] of [['a page with no video', { ok: false, code: 'SITE_NO_VIDEO' }], ['a sign-in', { ok: false, code: 'SITE_NEEDS_LOGIN' }], ['a read cut off at its limit', { ok: false, code: 'CANCELLED' }],
+      ['a video of no usable format', ok({ id: '1', title: 'T', formats: [] })], ['a playlist', ok({ _type: 'playlist', entries: [] })], ['pictures only', ok(photo)]]) {
+      const kept = await run(answer, true);
+      check(`More options ends on the file the server named after ${what}`, kept.to?.pathname === '/add-download' && kept.to.params.from === 'share' && kept.to.params.file === '1' && kept.phase !== 'error', JSON.stringify(kept));
+      const none = await run(answer, false);
+      check(`and with no file it ends as before after ${what}`, none.to?.pathname !== '/add-download', JSON.stringify(none));
+    }
+    const noVideo = { ok: false, code: 'SITE_NO_VIDEO' };
+    const [normal, tab] = [await run(noVideo, true), await run(noVideo, true, false, true)];
+    check('a file from private browsing opens Add a link as private, whatever is open by then', normal.to?.params.private === undefined && tab.to?.params.private === '1', JSON.stringify([normal, tab]));
+    check('Download options knows private browsing by one name only', !/filePrivate/.test(opts) && /privateOpen=\{params\.private === '1'\}/.test(opts));
+    const privateCard = signIn => run({ ...ok(one), signIn: { site: 'a.test', ...signIn } }, false, false, true);
+    const asked = await privateCard({ used: true, explicit: true });
+    const automatic = await privateCard({ used: true });
+    const unasked = await privateCard({ used: false });
+    check('a private read you asked for with your account on the card keeps it, and no other private read does',
+      asked.account.current === 'on' && unasked.account.current === 'off' && automatic.account.current === 'off',
+      JSON.stringify([asked.account, automatic.account, unasked.account]));
+    check('an automatic account result cannot open privately', automatic.code === 'SITE_FAILED' && automatic.phase !== 'open');
+    const found = await run(ok(one), true);
+    check('More options shows a video that was found, file or not', !found.to && found.phase === 'open', JSON.stringify(found));
+    const behind = await run({ ok: false, code: 'SITE_FAILED' }, true, true);
+    check('a failed read behind the open form leaves the form', !behind.to && behind.phase === null, JSON.stringify(behind));
+    check('the card says that it knows a file only while the page is read', /val file = \(phase == Phase\.READING \|\| phase == Phase\.SLOW\) && host\.knownFile\(\) != null/.test(read('modules/maglev-engine/android/src/main/java/com/maglev/engine/share/QuickVideoFlow.kt')));
+  }
+  // Add a link: the "is it a file" check beside the page read, with the screen's own code and a clock 250 times as fast.
+  {
+    const ts = require('typescript'), vm = require('node:vm');
+    const add = read('app/add-download.tsx');
+    const code = ts.transpileModule(add.slice(add.indexOf('  const readSite ='), add.indexOf('  const updateReaderAndRetry =')),
+      { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+    const consts = ts.transpileModule((add.match(/^const (?:PAGE_READ_MS|CHECK_ALONE_MS) = .*$|^const PAGE_READ_KEEPS[\s\S]*?;$/gm) ?? []).join('\n'), {}).outputText;
+    const shared = { ...await import('../modules/maglev-engine/src/downloadLink.ts'), ...await import('../utils/videoSites.ts'),
+      ...await import('../utils/videoPlaylist.ts'), ...await import('../utils/linkRecognised.ts'), ...await import('../utils/signIn.ts'),
+      ...await import('../utils/downloadCopy.ts'), ...await import('../utils/readerSites.ts') };
+    const pageOf = JSON.stringify(JSON.parse(read('scripts/fixtures/video-sites/one-address.json')).tmz.read);
+    const later = (ms, value) => new Promise((resolve) => setTimeout(() => resolve(value), ms / 250));
+    const run = async (url, { check: [checkMs, answer], read: [readMs, found] }, handed = { url: '', page: '', file: false }) => {
+      const s = { reads: 0, cancels: 0, phases: [] };
+      const token = { current: 0 }, readIdRef = { current: null };
+      const set = (key) => (v) => { s[key] = v; };
+      const cancelRead = () => { if (readIdRef.current) s.cancels++; readIdRef.current = null; };
+      const submit = vm.runInNewContext(consts + code + '\n;submit', { ...shared, token, readIdRef, cancelRead, privateOpen: false,
+        setTimeout: (f, ms) => setTimeout(f, ms / 250), clearTimeout, console, Date, Math, JSON, Promise, Set, Array, Object,
+        useCallback: (f) => f, leftRef: { current: false }, urlRef: {}, linkHeadersRef: {}, allowLanRef: {}, privateLinkRef: { current: false }, setDetectedPrivate() {}, handed: { current: handed }, streamQualityRef: { current: '720p' },
+        resetState: () => { token.current++; }, router: { push(to) { s.pushed = to; }, replace() {} }, infoHashToMagnet: () => null, normalizeIncoming: (x) => x,
+        isTorrentSource: () => false, INVALID_TEXT: '', getLinkHeaders: async () => ({}), streamKindOfLink: () => null, probeStream: async () => ({ ok: false }),
+        isEngineStopped: () => false, splitName: (n) => ({ base: n }), foundOnParam: () => ({}), loadPlaybackSupport: async () => null,
+        videoReadErrorTitle: () => '', setSignInLink() {},
+        ...Object.fromEntries(['StreamAllowLan', 'Message', 'SiteDetails', 'StoppedProbe', 'StreamItem', 'PageRead', 'Peek', 'SignInUse', 'OptionId', 'SoundOverride', 'BaseName', 'NoVideo', 'NotAFile', 'ReaderOld']
+          .map((n) => ['set' + n, () => {}])),
+        setProbe: set('probe'), setSite: set('site'), setSiteCode: set('siteCode'), setErrorView: set('error'), setPhase: (p) => { s.phases.push(p); },
+        probeUrl: () => later(checkMs, answer),
+        maglevEngine: { noteNewsUse() {}, videoSitesPeek: async () => null, videoSitesCancel() {}, videoSitesResolve: () => { s.reads++; return later(readMs, found); } } });
+      const began = Date.now();
+      await submit(url);
+      return { ...s, end: s.phases.at(-1), secs: (Date.now() - began) * 250 / 1000 };
+    };
+    const lego = 'https://www.lego.com/en-us/videos/themes/club/blocumentary', unknown = 'https://example.com/watch/1';
+    const FOUND = { ok: true, json: pageOf }, NONE = { ok: false, code: 'SITE_NO_VIDEO' }, LOGIN = { ok: false, code: 'SITE_NEEDS_LOGIN', details: { site: 'lego.com' } };
+    const http = (httpStatus) => ({ ok: false, code: 'HTTP_STATUS', httpStatus }), DEAD = { ok: false, code: 'NETWORK' };
+    const FILE = { ok: true, name: 'a.mp4', contentType: 'video/mp4' }, DATA = { ok: true, name: 'episode', contentType: 'application/json' };
+    for (const [what, answer] of [['an error', http(500)], ['no connection', DEAD], ['JSON', DATA]]) {
+      const r = await run(lego, { check: [500, answer], read: [2000, FOUND] });
+      check(`Add a link reads a known site's page after ${what}`, r.reads === 1 && r.end === 'ready' && !!r.site && !r.probe, JSON.stringify(r.phases));
+    }
+    let r = await run(lego, { check: [500, http(500)], read: [2000, NONE] });
+    check('the check\'s own error is shown when the page holds nothing', r.reads === 1 && r.end === 'error' && r.error?.body === shared.probeErrorView('HTTP_STATUS', undefined, 500, 'add', lego).body);
+    r = await run(lego, { check: [500, DATA], read: [2000, NONE] });
+    check('JSON is still offered as a file when the page holds nothing', r.reads === 1 && r.end === 'ready' && r.probe?.name === 'episode');
+    r = await run(lego, { check: [500, http(500)], read: [2000, LOGIN] });
+    check('a sign-in the read ran into is shown, not the check\'s error', r.siteCode === 'SITE_NEEDS_LOGIN' && r.end === 'error');
+    r = await run(lego, { check: [500, FILE], read: [2000, FOUND] });
+    check('a real file on a known site is not read as a page', r.reads === 0 && r.probe?.name === 'a.mp4');
+    r = await run(lego, { check: [8000, FILE], read: [18000, FOUND] });
+    check('a slow file answer wins over the read beside it and ends it', r.reads === 1 && r.cancels === 1 && r.probe?.name === 'a.mp4' && !r.site && r.secs < 14, r.secs);
+    r = await run(lego, { check: [15000, DEAD], read: [60000, FOUND] });
+    check('a dead check and a dead page end together after about 25 s with one read', r.reads === 1 && r.end === 'error' && r.secs >= 24 && r.secs < 34, r.secs);
+    r = await run(lego, { check: [15000, DEAD], read: [3000, FOUND] });
+    check('a page that answers first is shown without waiting for the check', r.reads === 1 && !!r.site && r.secs < 14, r.secs);
+    r = await run(lego, { check: [15000, DEAD], read: [3000, NONE] });
+    check('an empty page is not read again when the check fails later', r.reads === 1 && r.end === 'error');
+    // Said by the server itself (a paywall, a closed page, a busy server) or not there at all: shown at once, no read.
+    for (const status of [401, 402, 404, 407, 410, 429, 451, 503, 509, 511, 529]) {
+      r = await run(lego, { check: [500, http(status)], read: [2000, FOUND] });
+      check(`a ${status} is shown at once and never read past`, r.reads === 0 && r.end === 'error' && r.secs < 4, r.secs);
+    }
+    for (const status of [401, 429]) {
+      r = await run(lego, { check: [500, { ok: false, code: 'SITE_CHECK', httpStatus: status }], read: [2000, FOUND] });
+      check(`a ${status} is final with a page that checks for a person too`, r.reads === 0 && r.end === 'error');
+    }
+    r = await run(lego, { check: [500, { ok: false, code: 'SITE_CHECK', httpStatus: 503 }], read: [2000, FOUND] });
+    check('a page that checks for a person keeps its one read with a 503', r.reads === 1 && !!r.site);
+    r = await run(lego, { check: [9000, http(402)], read: [2000, FOUND] });
+    check('a video found before a late paywall answer stays offered', r.reads === 1 && !!r.site && r.end === 'ready');
+    // Download options read the page already and found no video: the file it came for is asked for, not the page again.
+    r = await run(lego, { check: [500, DATA], read: [2000, FOUND] }, { url: lego, page: '', file: true });
+    check('a file handed back by Download options is shown without a second read', r.reads === 0 && r.end === 'ready' && r.probe?.name === 'episode');
+    r = await run(lego, { check: [9000, DATA], read: [2000, FOUND] }, { url: lego, page: '', file: true });
+    check('also when the server takes long to name it', r.reads === 0 && r.probe?.name === 'episode');
+    for (const [code, httpStatus] of [['NOT_A_FILE', 200], ['LINK_REFUSED', 403], ['SITE_CHECK', 503]]) {
+      r = await run(lego, { check: [500, { ok: false, code, httpStatus }], read: [2000, FOUND] }, { url: lego, page: '', file: true });
+      check('changed file response does not repeat the page read for ' + code, r.reads === 0 && r.end === 'error' && !r.site);
+    }
+    r = await run(lego, { check: [500, DATA], read: [2000, FOUND] }, { url: unknown, page: '', file: true });
+    check('another link typed there is read as always', r.reads === 1 && !!r.site);
+    r = await run(lego, { check: [8000, http(402)], read: [18000, FOUND] });
+    check('a paywall said late ends the read beside it', r.reads === 1 && r.cancels === 1 && r.end === 'error' && !r.site, r.secs);
+    r = await run(lego, { check: [9000, http(402)], read: [2000, LOGIN] });
+    check('a paywall said late is shown, not the reader\'s own error', r.end === 'error' && r.siteCode !== 'SITE_NEEDS_LOGIN');
+    r = await run(lego, { check: [500, { ok: false, code: 'LINK_REFUSED', httpStatus: 403 }], read: [2000, LOGIN] });
+    check('a sign-in behind a refusal is said, not got around', r.reads === 1 && r.end === 'error' && r.siteCode === 'SITE_NEEDS_LOGIN');
+    // Once the check said file, only a video or sound really found replaces it. A refusal or an error of the reader never does.
+    const ZIP = { ok: true, name: 'backup', contentType: 'application/zip' };
+    const says = (c) => ({ ok: false, code: c, details: { site: 'lego.com' } });
+    const bad = [...['SITE_READER_FAILED', 'VIDEO_SITES_OUTDATED', 'SITE_RESTORE_PENDING', 'SITE_BLOCKS_READER', 'SITE_NEEDS_LOGIN', 'SITE_PROTECTED', 'SITE_STREAM_ONLY',
+      'STREAM_LIVE', 'SITE_RATE_LIMITED', 'SIGN_IN_MISSING', 'SITE_FAILED'].map((c) => [c, says(c)]),
+    ['only an http address', { ok: true, json: JSON.stringify({ id: '1', title: 'T', formats: [{ format_id: '0', url: 'http://a.test/a.mp4', ext: 'mp4', protocol: 'http' }] }) }]];
+    for (const [what, answer] of bad) {
+      r = await run(lego, { check: [500, DATA], read: [2000, answer] });
+      check(`a JSON file is kept when the read ends on ${what}`, r.reads === 1 && r.end === 'ready' && r.probe?.name === 'episode', r.end);
+      r = await run(lego, { check: [9000, ZIP], read: [2000, answer] });
+      check(`a file named after the read ended on ${what} is kept`, r.reads === 1 && r.end === 'ready' && r.probe?.name === 'backup', r.end);
+      r = await run(lego, { check: [9000, DATA], read: [2000, answer] });
+      check(`a JSON file named after the read ended on ${what} is kept`, r.reads === 1 && r.end === 'ready' && r.probe?.name === 'episode', r.end);
+    }
+    r = await run(lego, { check: [8000, DATA], read: [5000, LOGIN] });
+    check('a JSON file named while the read runs is kept too', r.reads === 1 && r.end === 'ready' && r.probe?.name === 'episode', r.end);
+    r = await run(lego, { check: [9000, http(500)], read: [2000, LOGIN] });
+    check('the reader\'s own words are shown once the check has no better answer', r.reads === 1 && r.end === 'error' && r.siteCode === 'SITE_NEEDS_LOGIN' && r.secs >= 8, r.secs);
+    r = await run(lego, { check: [9000, ZIP], read: [2000, FOUND] });
+    check('a video found first is shown', r.reads === 1 && r.end === 'ready' && !!r.site && !r.probe);
+    const PHOTOS = { ok: true, json: JSON.stringify({ id: '1', title: 'T', images: [{ position: 1, candidates: [{ url: 'https://a.test/a.jpg', width: 10, height: 10 }] }] }) };
+    r = await run(lego, { check: [500, DATA], read: [2000, PHOTOS] });
+    check('pictures are no video, so the file is kept', r.end === 'ready' && r.probe?.name === 'episode', r.end);
+    r = await run(lego, { check: [500, http(500)], read: [2000, PHOTOS] });
+    check('pictures are still offered when the check found no file', r.reads === 1 && r.pushed?.pathname === '/download-options', r.end);
+    r = await run(lego, { check: [500, { ok: false, code: 'AUTH_REQUIRED', httpStatus: 401 }], read: [2000, FOUND] });
+    check('a sign-in asked for by the server is never read around', r.reads === 0 && r.end === 'error');
+    for (const answer of [http(404), DEAD]) {
+      r = await run(unknown, { check: [500, answer], read: [2000, FOUND] });
+      check('a link of no known site keeps its error at once', r.reads === 0 && r.end === 'error');
+    }
+    r = await run(unknown, { check: [9000, DEAD], read: [2000, FOUND] });
+    check('a slow link of no known site is not read either', r.reads === 0 && r.end === 'error');
   }
   const base = 1_000_000;
   check('early reads are capped per site in a sliding window',
