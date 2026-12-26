@@ -103,7 +103,7 @@
       "title": "Share a video and keep watching",
       "text": "By default a shared video link opens the card. In Settings \u2192 Video sites, under When you share a link, choose Download right away. A small bar at the bottom of the screen then says Adding to Maglev, with the site and the quality, and the video starts at once. Tap Undo to take it back, or Open to see it in Maglev. This needs notifications: if they are off, the card opens instead, with a Turn on notifications button.",
       "specs": [
-        "The download uses your Video sites settings, so set the quality there first",
+        "In Settings → Video sites, set the quality. Under When you share a link, choose Download right away",
         "A YouTube playlist link still opens the card so you can tick the videos, and so does any link while video quality is set to Ask each time or notifications are off",
         "A video you are already adding is not added twice"
       ],
@@ -128,7 +128,7 @@
       "text": "Maglev shows up under Open with for plain web links, and under Settings → Default apps → Browser. A link to a file or a .torrent opens its card, a video page opens the video card with an Open in Maglev's browser button, and any other page opens in Maglev's browser.",
       "specs": [
         "Nothing is added until you tap Download",
-        "Settings → Browser → General has a switch for it, on by default"
+        "In Settings → Browser → General, look for Open links from other apps. It’s on by default"
       ]
     },
     {
@@ -200,8 +200,8 @@
     },
     {
       "id": "search",
-      "title": "One search across 40+ torrent sources",
-      "text": "Type once and Maglev asks over 40 built-in public torrent sources at the same time. Duplicate torrents are merged into one row showing every source that has it, sorted by Best match by default.",
+      "title": "Choose from 40+ torrent sources",
+      "text": "Six sources are on by default. Maglev searches the ones you enable, groups duplicate results and shows the best matches first.",
       "specs": [
         "Filter by category, sort by Best match, most shared, size or date, and filter by slider or exact KB, MB, GB or TB size range",
         "Sources known for fake uploads carry a warning, and adult results stay out of All unless you opt in",
@@ -251,7 +251,7 @@
       "title": "Boost mode: Wi-Fi and mobile data together",
       "text": "With Boost mode on (Settings \u2192 Speed and sharing, off by default), link downloads and video-site downloads on Wi-Fi also fetch some of their parts over mobile data at the same time, so the two speeds add up. Nothing is uploaded over mobile data by Boost mode.",
       "specs": [
-        "Needs a file that downloads in parts: a download in one piece, or a site that allows one connection, gets no faster",
+        "Turn on Boost mode in Settings → Speed and sharing. It works when the site allows several connections at once",
         "Sites that only work from one address (YouTube among them), debrid and signed-in downloads stay on Wi-Fi",
         "A mobile data limit is on by default: 1 GB a day, any amount from 50 MB to 1 TB that you type, counted per day or per month (you pick the day the month restarts). Turn the limit off if your plan has unlimited mobile data",
         "Boost mode is off while a VPN is on, while roaming, with a proxy set, with Wi-Fi only or Only download over a VPN on, with Data Saver or battery saver on, and when the phone is hot",
@@ -369,7 +369,7 @@
     ],
     [
       "Where can I find torrents to download?",
-      "In Maglev's Search tab. One search asks over 40 built-in public torrent indexes, merges duplicates into one row and sorts by Best match. Sources known for fake uploads carry a warning, and you can filter by category, slider or exact size range, or add your own Jackett or Prowlarr indexer."
+      "Open Search. Six sources are on by default, and you can choose from over 40. Maglev groups duplicate results and shows the best matches first. You can filter by category or size, or add your own Jackett or Prowlarr indexer."
     ],
     [
       "Which APK file should I download?",

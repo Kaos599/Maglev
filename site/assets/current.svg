@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 45" preserveAspectRatio="none">
+  <defs>
+    <linearGradient id="arc">
+      <stop stop-color="#30fff5" stop-opacity="0"/>
+      <stop offset=".4" stop-color="#00edff"/>
+      <stop offset=".68" stop-color="#efffff"/>
+      <stop offset="1" stop-color="#aaff33" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="spark" x1="1" x2="0">
+      <stop stop-color="#99ff00" stop-opacity="0"/>
+      <stop offset=".9" stop-color="#d5ff33"/>
+      <stop offset="1" stop-color="#fff"/>
+    </linearGradient>
+  </defs>
+  <g stroke="url(#arc)" fill="none" stroke-linejoin="round">
+    <path d="M16 30l34-2 6 2 22-1-4 4 17-2 9 3 18-7 8 1 25-4 26 1" stroke-width="1.2"/>
+    <path d="M80 32l13 4 3-2 12 1 9-3" stroke-width=".65"/>
+    <path d="M248 17l24-2 10 1 14-6 7 2 17-5-4 4 9-2 11 5 29-2 17 4 41-3"/>
+    <path d="M267 15l8-5 14-1 8-4 6 1 13-2" stroke-width=".7"/>
+    <path d="M394 26l26 2 8-5 7 2 21-4 22 1"/>
+  </g>
+  <g fill="url(#spark)">
+    <path d="M4 11l116-1L4 9zM45 5h48L45 4z"/>
+    <path d="M140 37l113 1-113 1zM169 41h64l-64 1z"/>
+    <path d="M213 19l82 1-82 .5zM237 23h22l-22 1z"/>
+    <path d="M298 35l75 1-75 .5zM339 40h49l-49 1z"/>
+    <path d="M372 5l131-1-131-1zM421 8h40l-40 1z"/>
+    <path d="M448 31l60 1-60 1z"/>
+  </g>
+</svg>

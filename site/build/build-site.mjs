@@ -211,14 +211,20 @@ const plain = (s) => fill(s).replace(/\[([^\]]+)\]\([^)]+\)/g, '$1');
 
 const iconSrc = fs.readFileSync(path.join(ROOT, 'components/icons.generated.ts'), 'utf8');
 const ICONS = JSON.parse(iconSrc.match(/ICON_PATHS = (\{[\s\S]*?\n\})/)[1].replace(/,\s*\}$/, '}'));
+// The website also uses Pixelarticons' menu.svg, which the Android set omits.
+ICONS.menu = 'M20 18H4v-2h16v2Zm0-5H4v-2h16v2Zm0-5H4V6h16v2Z';
 const icon = (name, cls = 'px') => {
   if (!ICONS[name]) throw new Error(`no icon ${name}`);
   return `<svg class="${cls}" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="${ICONS[name]}"/></svg>`;
 };
 
-const TITLE = 'Official Maglev APK: Video & Torrent Downloader for Android';
+// Public release assets include update files as well as APKs, just like the README badge.
+const downloads = readJson(path.join(HERE, 'release-downloads.json'));
+// A pinned rebuild of the rest of the site can predate the public count on the homepages.
+const HOME_UPDATED = downloads.date > UPDATED ? downloads.date : UPDATED;
+const TITLE = 'Maglev APK | Fast Android Download Manager & Torrent Client';
 const DESC =
-  'Official Maglev APK from GitHub: free, open-source (GPL-3.0) downloader for videos, files & torrents on Android 7+. No ads, no account, SHA-256 checksums.';
+  'Download videos, audio, files and torrents on Android with Maglev. Paste a link or open a magnet link. Free and open source, with no ads or account required.';
 /** Alt text for the mark when it stands alone. The nav link keeps alt="" because the word Maglev is written beside it. */
 const MARK_ALT = 'Maglev logo, a pixel maglev train';
 const OG_ALT = 'The Maglev pixel train logo next to the words: Download almost any link. One small app.';
@@ -368,7 +374,7 @@ const ogTags = ({ title, desc, url, ogLocale = 'en_US' }) => `<meta property="og
 <meta name="twitter:image" content="${abs('assets/og.png')}">
 <meta name="twitter:image:alt" content="${esc(OG_ALT)}">`;
 
-const header = (base, home, { compare = true, compareHref = COMPARE, current = '', lang = 'en', strings = EN, langHref = (l) => `${BASE_PATH}/${l.code}`, enHref = HOME } = {}) => {
+const header = (base, home, { landing = false, compare = true, compareHref = COMPARE, current = '', lang = 'en', strings = EN, langHref = (l) => `${BASE_PATH}/${l.code}`, enHref = HOME } = {}) => {
   const links = [
     [t(strings, 'chrome.nav.features'), `${home}#features`],
     [t(strings, 'chrome.nav.docs'), `${base}docs`, current === 'docs'],
@@ -377,7 +383,7 @@ const header = (base, home, { compare = true, compareHref = COMPARE, current = '
     [t(strings, 'chrome.nav.faq'), `${home}#faq`],
     [t(strings, 'chrome.nav.sponsor'), SPONSOR, current === 'sponsor'],
   ];
-  // The ⋮ menu is the whole navigation on a phone, where the footer is a long scroll away, so it also carries Privacy.
+  // The menu is the whole navigation on a phone, where the footer is a long scroll away, so it also carries Privacy.
   const menuLinks = [...links, ...(C.privacy ? [[t(strings, 'chrome.nav.privacy'), `${BASE_PATH}/privacy`, current === 'privacy']] : [])];
   const a = ([label, href, cur]) => `<a href="${href}"${cur ? ' aria-current="page"' : ''}>${esc(label)}</a>`;
   const langLabel = lang.toUpperCase();
@@ -385,6 +391,18 @@ const header = (base, home, { compare = true, compareHref = COMPARE, current = '
     `<a href="${enHref}" hreflang="en" lang="en"${lang === 'en' ? ' aria-current="page"' : ''}>English</a>`,
     ...I18N.languages.map((l) => `<a href="${langHref(l)}" hreflang="${l.hreflang}" lang="${l.hreflang}"${lang === l.code ? ' aria-current="page"' : ''}>${esc(l.label)}</a>`),
   ];
+  const menu = `    <details class="menu" name="header">
+      <summary aria-label="${esc(t(strings, 'chrome.menu'))}">${icon(landing ? 'menu' : 'more')}<span>${esc(t(strings, 'chrome.menu'))}</span></summary>
+      <nav aria-label="${esc(t(strings, 'chrome.menu'))}">
+        ${menuLinks.map(a).join('\n        ')}
+      </nav>
+    </details>`;
+  const languages = `    <details class="lang-menu" name="header">
+      <summary aria-label="${esc(langLabel)}: ${esc(t(strings, 'chrome.language'))}">${esc(langLabel)}${icon('chevron-down', 'px')}</summary>
+      <nav aria-label="${esc(t(strings, 'chrome.language'))}">
+        ${langLinks.join('\n        ')}
+      </nav>
+    </details>`;
   return `<a class="skip" href="#main">${esc(t(strings, 'chrome.skip'))}</a>
 <aside aria-label="${esc(t(strings, 'chrome.moreByHarsh'))}"><a class="maker-link strip dither" href="${MAKER.url}" rel="author"><span class="wrap strip-in"><span class="plate">${icon('external')}<span>${esc(t(strings, 'chrome.moreByHarsh'))}</span><span class="strip-url">harshdayal.dev</span></span></span></a></aside>
 <header class="top">
@@ -393,18 +411,7 @@ const header = (base, home, { compare = true, compareHref = COMPARE, current = '
     <nav class="links" aria-label="${esc(t(strings, 'chrome.nav.main'))}">
       ${links.map(a).join('\n      ')}
     </nav>
-    <details class="menu" name="header">
-      <summary aria-label="${esc(t(strings, 'chrome.menu'))}">${icon('more')}<span>${esc(t(strings, 'chrome.menu'))}</span></summary>
-      <nav aria-label="${esc(t(strings, 'chrome.menu'))}">
-        ${menuLinks.map(a).join('\n        ')}
-      </nav>
-    </details>
-    <details class="lang-menu" name="header">
-      <summary aria-label="${esc(langLabel)}: ${esc(t(strings, 'chrome.language'))}">${esc(langLabel)}${icon('chevron-down', 'px')}</summary>
-      <nav aria-label="${esc(t(strings, 'chrome.language'))}">
-        ${langLinks.join('\n        ')}
-      </nav>
-    </details>
+${(landing ? [languages, menu] : [menu, languages]).join('\n')}
     <a class="gh" href="${REPO}" rel="noopener" aria-label="GitHub">${icon('github')}<span>${esc(t(strings, 'chrome.github'))}</span></a>
     <a class="btn primary dl" href="${BAKED_APK}" data-dl="link" rel="noopener" aria-label="${esc(t(strings, 'home.download.title', { VERSION }))}">${icon('download')}<span>${esc(t(strings, 'chrome.download'))}</span></a>
   </div>
@@ -412,9 +419,9 @@ const header = (base, home, { compare = true, compareHref = COMPARE, current = '
 };
 
 /** The credits line at the foot of every page. finishLocale swaps the English one for the page's language. */
-const fineLine = (meta = null) => `<p class="fine"${meta && meta.dir === 'rtl' ? '' : ' dir="ltr"'}>${esc(t(meta ? localeStrings(meta.code) : EN, 'chrome.footer.fine', { VERSION, DATE: meta ? humanIn(UPDATED, meta.hreflang) : UPDATED_HUMAN })).replace('Pixelarticons', `<a href="https://github.com/halfmage/pixelarticons" rel="noopener">Pixelarticons</a>`)}</p>`;
+const fineLine = (meta = null, date = UPDATED) => `<p class="fine"${meta && meta.dir === 'rtl' ? '' : ' dir="ltr"'}>${esc(t(meta ? localeStrings(meta.code) : EN, 'chrome.footer.fine', { VERSION, DATE: meta ? humanIn(date, meta.hreflang) : human(date) })).replace('Pixelarticons', `<a href="https://github.com/halfmage/pixelarticons" rel="noopener">Pixelarticons</a>`)}</p>`;
 
-const footer = (home, { compare = true, compareHref = COMPARE, strings = EN } = {}) => `<footer class="foot">
+const footer = (home, { landing = false, meta = null, compare = true, compareHref = COMPARE, strings = EN } = {}) => `<footer class="foot">
   <div class="wrap foot-in">
     <p class="made">${esc(t(strings, 'chrome.footer.madeBy'))} <a href="${MAKER.url}" rel="author">${MAKER.name}</a></p>
     <ul class="foot-links">
@@ -429,8 +436,8 @@ const footer = (home, { compare = true, compareHref = COMPARE, strings = EN } = 
       <li><a href="${BRAND}">${esc(t(strings, 'chrome.footer.brand'))}</a></li>
       <li><a href="${LICENSE_URL}" rel="noopener">${esc(t(strings, 'chrome.footer.license'))}</a></li>
     </ul>
-    <p class="fine" dir="ltr">${esc(t(strings, 'chrome.footer.languages'))}: <a href="${HOME}" hreflang="en" lang="en">English</a>${I18N.languages.map((l) => ` · <a href="${BASE_PATH}/${l.code}" hreflang="${l.hreflang}" lang="${l.hreflang}">${esc(l.label)}</a>`).join('')}</p>
-    ${fineLine()}
+    ${landing ? `<details class="languages"><summary>${esc(t(strings, 'chrome.footer.languages'))}</summary><p class="fine" dir="ltr">` : `<p class="fine" dir="ltr">${esc(t(strings, 'chrome.footer.languages'))}: `}<a href="${HOME}" hreflang="en" lang="en">English</a>${I18N.languages.map((l) => ` · <a href="${BASE_PATH}/${l.code}" hreflang="${l.hreflang}" lang="${l.hreflang}">${esc(l.label)}</a>`).join('')}</p>${landing ? '</details>' : ''}
+    ${landing ? `<details class="credits"><summary>${esc(t(strings, 'home.credits'))}</summary>${fineLine(meta, HOME_UPDATED)}</details>` : fineLine()}
   </div>
 </footer>`;
 
@@ -464,7 +471,7 @@ function indexLd() {
         about: { '@id': `${SITE_URL}#app` },
         primaryImageOfPage: { '@type': 'ImageObject', url: abs('assets/og.png'), width: 1200, height: 630 },
         datePublished: PUBLISHED,
-        dateModified: UPDATED,
+        dateModified: HOME_UPDATED,
         author: PERSON_REF,
         inLanguage: 'en',
       },
@@ -482,7 +489,9 @@ function indexLd() {
           'Video and audio downloads from YouTube, Instagram, X (Twitter), Reddit, Vimeo, TikTok and 1,000+ yt-dlp sites',
           'Magnet links and .torrent files with file selection, sequential playback in an external player, and seeding controls',
           'Multi-part HTTP file downloads (up to 32 parts) with pause, resume and automatic retry',
-          'Built-in ad-blocking browser that detects HLS and DASH streams and downloadable files',
+          'Built-in browser with ad and tracker blocking',
+          'Media sniffer for HLS and DASH streams and downloadable files',
+          'Boost mode combines Wi-Fi and mobile data for supported downloads',
           'Optional RSS feeds, saved search Watches, and 22 external subtitle sources',
           'Optional debrid integration (TorBox, AllDebrid, Real-Debrid, Offcloud)',
           'Open source under GPL-3.0 with no ads, no analytics and no account required',
@@ -497,44 +506,69 @@ function indexLd() {
 
 const SCREENS = Object.fromEntries(C.screens.map((x) => [x.id, x]));
 /** One real app screen (store/images/canon/screens) in a slim hairline frame. */
-const phone = (id, alt) => {
+const phonePicture = (id, alt) => {
   const sc = SCREENS[id];
   if (!sc) throw new Error(`no screen ${id} in content.json`);
   const set = (ext) => `${A}assets/screens/${id}-540.${ext} 540w, ${A}assets/screens/${id}-1080.${ext} 1080w`;
   const sizes = '(min-width: 900px) 320px, 260px';
-  return `<figure class="phone">
-        <picture>
+  return `<picture>
           <source type="image/avif" srcset="${set('avif')}" sizes="${sizes}">
           <source type="image/webp" srcset="${set('webp')}" sizes="${sizes}">
           <img src="${A}assets/screens/${id}-540.webp" srcset="${set('webp')}" sizes="${sizes}" width="1080" height="2400" alt="${esc(alt || sc.description)}" loading="lazy" decoding="async">
-        </picture>
-      </figure>`;
+        </picture>`;
 };
 
-const featureRow = (f, i, screenAlt = (id) => SCREENS[id].description) => {
-  if (!f.screen) {
-    // No canon screen for this one: a plain text section with the full list.
-    return `    <article class="ft plain" id="${f.id}">
+const phone = (id, alt) => {
+  const full = `${A}assets/screens/${id}-1080.webp`;
+  const picture = SCREENS[id] ? phonePicture(id, alt)
+    : `<img src="${full}" width="1080" height="2400" alt="${esc(alt)}" loading="lazy" decoding="async">`;
+  return `<figure class="phone"><a href="${full}">${picture}</a></figure>`;
+};
+
+const featureRow = (f, i, screenAlt, s) => {
+  const title = s(`home.overview.${f.id}.title`);
+  const heading = `${f.id}-title`;
+  const label = `${f.id}-details`;
+  const screen = f.screen || { 'open-with': 'browser', control: 'customize' }[f.id];
+  const slot = galleryScreens.findIndex(([id]) => id === screen);
+  if (!f.screen && slot < 0) throw new Error(`Missing feature screenshot for ${f.id}`);
+  const alt = f.screen ? screenAlt(screen) : s(`home.gallery.${slot}.alt`);
+  return `    <article class="ft${i % 2 ? ' flip' : ''}" id="${f.id}">
       <div class="ft-text">
-        <h3>${esc(f.title)}</h3>
-        <p>${md(f.text)}</p>
+        <h3 id="${heading}">${esc(title)}</h3>
+        <p>${esc(s(`home.overview.${f.id}.text`))}</p>
+        <details class="more-specs">
+          <summary aria-labelledby="${label} ${heading}"><span id="${label}">${esc(s('home.features.details'))}</span></summary>
+          <ul class="specs">
+${f.specs.map(x => `            <li>${md(x)}</li>`).join('\n')}
+          </ul>
+        </details>
       </div>
-      <ul class="specs cols">
-${f.specs.map((x) => `        <li>${md(x)}</li>`).join('\n')}
-      </ul>
+      ${phone(screen, alt)}
     </article>`;
-  }
-  const text = `<div class="ft-text">
-        <h3>${esc(f.title)}</h3>
-        <p>${md(f.text)}</p>
-        <ul class="specs">
-${f.specs.map((x) => `          <li>${md(x)}</li>`).join('\n')}
-        </ul>
-      </div>`;
-  // Text first in the source, so phones read the heading before the picture; CSS alternates sides on wide screens.
-  return `    <article class="ft${i % 2 ? ' flip' : ''}" id="${f.id}">\n      ${text}\n      ${phone(f.screen, screenAlt(f.screen))}\n    </article>`;
 };
 
+const galleryScreens = [
+  ['any-link', 'transfers', true], ['quality', 'video-sites'], ['search', 'search'],
+  ['browser', 'browser', true], ['ad-blocker', 'browser'], ['boost', 'boost'],
+  ['share-download', 'share-download'], ['stream-sheet', 'streams'], ['photos', 'photos'],
+  ['subtitles', 'subtitles'], ['feeds', 'feeds'], ['assistant', 'assistant'],
+  ['customize', 'control', true], ['stats', 'control', true],
+];
+
+function galleryTemplate(s, screenAlt) {
+  return `<template id="home-gallery" data-label="${esc(s('home.gallery.label'))}" data-previous="${esc(s('home.gallery.previous'))}" data-next="${esc(s('home.gallery.next'))}">
+${galleryScreens.map(([screen, feature, extra], i) => {
+    const key = `home.gallery.${i}`;
+    const alt = extra ? s(`${key}.alt`) : screenAlt(screen);
+    const href = `${A}assets/screens/${screen}-1080.webp`;
+    const picture = extra
+      ? `<picture><img src="${href}" width="1080" height="2400" alt="${esc(alt)}" loading="lazy" decoding="async"></picture>`
+      : phonePicture(screen, alt);
+    return `  <a href="${href}" tabindex="-1" aria-hidden="true" aria-label="${esc(s('home.gallery.open'))}. ${esc(alt)}" data-feature="${feature}" data-position="${i + 1}" data-caption="${esc(s(`${key}.title`))}" data-note="${esc(s(`${key}.text`))}">${picture}</a>`;
+  }).join('\n')}
+</template>`;
+}
 
 /** Home-page teaser: Maglev and up to four well-known apps on up to nine key rows. */
 function teaser(d, strings = EN) {
@@ -576,14 +610,19 @@ function makerSection(strings) {
  */
 function landingMain({ strings, content, cmp, home, lang = 'en-GB', compareHref = COMPARE }) {
   const s = (k, vars) => t(strings, k, vars);
-  const date = humanIn(UPDATED, lang);
+  const formatCount = new Intl.NumberFormat(lang);
+  const count = new Intl.NumberFormat(lang, { notation: 'compact', maximumFractionDigits: 0 });
+  const date = humanIn(downloads.date, lang);
   return `<main id="main">
 <section class="hero" aria-labelledby="hero-title">
   <div class="grid-bg" aria-hidden="true"></div>
   <div class="wrap hero-in">
     <div class="hero-copy">
-      <p class="wordmark"><img src="${A}assets/wordmark.svg" width="280" height="56" alt="Maglev"></p>
-      <h1 id="hero-title">${esc(s('home.hero.title'))}</h1>
+      <div class="hero-art" aria-hidden="true">
+        <img class="mark" src="${A}assets/mark.svg" width="428" height="176" alt="">
+        <div class="rails"><i></i><i></i><i></i></div>
+      </div>
+      <h1 id="hero-title">${esc(s('home.hero.title'))} <strong data-ride="${esc(s('home.hero.ride'))}">${esc(s('home.hero.speed'))}</strong></h1>
       <p class="lede">${esc(s('home.hero.lede'))}</p>
       <div class="ctas">
         ${dlButton(strings)}
@@ -591,47 +630,68 @@ function landingMain({ strings, content, cmp, home, lang = 'en-GB', compareHref 
       </div>
       <p class="cta-note" data-dl-note>${esc(s('home.hero.note'))}</p>
       <p class="cta-note" data-dl-note-desktop hidden>${esc(s('home.hero.noteDesktop'))}</p>
-      <p class="meta">v${esc(VERSION)} · ${esc(s('home.hero.updated'))} <time datetime="${UPDATED}">${esc(date)}</time> · ${esc(s('home.hero.by'))} <a href="${MAKER.url}" rel="author">${MAKER.name}</a></p>
+
+      <div class="proof">
       <ul class="facts" aria-label="${esc(s('home.hero.factsLabel'))}">
-        <li>${esc(s('home.hero.facts.0'))}</li><li>${esc(s('home.hero.facts.1'))}</li><li>${esc(s('home.hero.facts.2'))}</li><li>${esc(s('home.hero.facts.3'))}</li>
+        ${['heart', 'shield', 'code', 'smartphone'].map((name, i) => `<li>${icon(name)}${esc(s(`home.hero.facts.${i}`))}</li>`).join('')}
       </ul>
+      <details class="download-total">
+        <summary>${esc(s('home.hero.downloads', { COUNT: count.format(downloads.total) }))}</summary>
+        <p><a href="${REPO}/releases">${esc(s('home.hero.downloads', { COUNT: formatCount.format(downloads.total) }))}</a> · ${esc(s('home.hero.apks', { COUNT: formatCount.format(downloads.apk) }))} · <time datetime="${downloads.date}">${esc(date)}</time></p>
+      </details>
+      </div>
     </div>
-    <div class="hero-art" aria-hidden="true">
-      <img class="mark" src="${A}assets/mark.svg" width="428" height="176" alt="">
-      <div class="rails"><i></i><i></i><i></i></div>
+    <div class="hero-phones" aria-hidden="true">
+      ${['any-link', 'stats'].map((screen, i) => `<img class="hero-${i ? 'back' : 'front'}" src="${A}assets/screens/${screen}-1080.webp" width="1080" height="2400" alt="" loading="lazy">`).join('\n      ')}
     </div>
   </div>
 </section>
-
+${galleryTemplate(s, content.screenAlt)}
+<div class="wrap" id="screen-links" hidden>
+${[[3, 'file-video'], [4, 'shield'], [5, 'speed-limit']].map(([i, glyph]) => `  <button type="button" data-show="${galleryScreens[i][0]}">${icon(glyph)}<span><strong>${esc(s(`home.gallery.${i}.title`))}</strong>${esc(s(`home.gallery.${i}.text`))}</span>${icon('chevron-right')}</button>`).join('\n')}
+</div>
 <section id="features" class="features" aria-labelledby="features-title">
   <div class="wrap">
     <h2 id="features-title" class="h2">${esc(s('home.features.title'))}</h2>
     <p class="section-lede">${esc(s('home.features.lede'))}</p>
     <div class="ft-list">
-${content.features.map((f, i) => featureRow(f, i, content.screenAlt)).join('\n')}
+${content.features.map((f, i) => featureRow(f, i, content.screenAlt, s)).join('\n')}
     </div>
-    <p class="switch-links">${esc(s('home.features.guides'))} ${G.guides.map((g) => `<a href="${BASE_PATH}/${esc(g.slug)}" lang="en">${esc(g.h1)}</a>`).join(' · ')}</p>
+    <div class="feature-guides">
+      <h3>${esc(s('home.features.guides'))}</h3>
+      <div class="directory-links">
+${G.guides.map((g) => `        <a href="${BASE_PATH}/${esc(g.slug)}" lang="en">${esc(g.h1)}</a>`).join('\n')}
+      </div>
+    </div>
   </div>
 </section>
 
 <section id="docs" class="docs" aria-labelledby="docs-title">
   <div class="wrap">
     <h2 id="docs-title" class="h2">${esc(s('home.docs.title'))}</h2>
-    <p class="section-lede">${esc(s('home.docs.lede'))}</p>
-    <div class="how-grid">
-${[0, 1, 2, 3].map((i) => `      <div class="how-item"><h3>${esc(s(`home.docs.cards.${i}.title`))}</h3><p>${esc(s(`home.docs.cards.${i}.text`))}</p><p class="more-link"><a href="${DOC_CARD_LINKS[i]}">${esc(s(`home.docs.cards.${i}.link`))}</a></p></div>`).join('\n')}
+    <div class="guide-directory">
+${['download', 'file-video', 'magnet', 'warning'].map((glyph, i) => `      <a href="${DOC_CARD_LINKS[i]}" title="${esc(s(`home.docs.cards.${i}.link`))}">
+        ${icon(glyph)}
+        <h3>${esc(s(`home.docs.cards.${i}.title`))}</h3>
+        <p>${esc(s(`home.docs.cards.${i}.text`))}</p>
+        ${icon('chevron-right')}
+      </a>`).join('\n')}
     </div>
-    <p class="more-link"><a class="btn" href="${BASE_PATH}/docs">${icon('chevron-right')}<span>${esc(s('home.docs.all'))}</span></a> <a class="btn" href="${BASE_PATH}/docs/settings">${icon('chevron-right')}<span>${esc(s('home.docs.settings'))}</span></a></p>
+    <div class="directory-actions">
+      <a href="${BASE_PATH}/docs">${esc(s('home.docs.all'))}${icon('chevron-right')}</a>
+      <a href="${BASE_PATH}/docs/settings">${esc(s('home.docs.settings'))}${icon('chevron-right')}</a>
+    </div>
   </div>
 </section>
 
 <section class="how" aria-labelledby="how-title">
   <div class="wrap">
-    <h2 id="how-title" class="h2">${esc(s('home.how.title'))}</h2>
-    <p class="section-lede">${esc(s('home.how.lede'))}</p>
-    <div class="how-grid">
-${content.howItWorks.map((h) => `      <div class="how-item"><h3>${esc(h.title)}</h3><p>${md(h.text)}</p></div>`).join('\n')}
-    </div>
+    <details class="more technical">
+      <summary><h2 id="how-title" class="h2">${esc(s('home.how.title'))} <span>${esc(s('home.how.details'))}</span></h2></summary>
+      <div class="how-grid technical-list">
+${content.howItWorks.map((h) => `        <div><h3>${esc(h.title)}</h3><p>${md(h.text)}</p></div>`).join('\n')}
+      </div>
+    </details>
   </div>
 </section>
 ${cmp ? `
@@ -640,11 +700,19 @@ ${cmp ? `
     <h2 id="compare-title" class="h2">${esc(s('home.compare.title'))}</h2>
     <p class="section-lede">${esc(s('home.compare.lede', { DATE: humanIn(cmp.checkedOn, lang) }))}</p>
     ${teaser(cmp, strings)}
-    <p class="more-link"><a class="btn" href="${compareHref}">${icon('chevron-right')}<span>${esc(s('home.compare.full'))}</span></a></p>${(cmp.alternatives || []).length ? `
-    <p class="switch-links">${esc(s('home.compare.switching'))} ${cmp.alternatives.map((x) => `<a href="${BASE_PATH}/${esc(x.slug)}">Maglev vs ${esc((cmp.apps.find((a) => a.id === x.app) || {}).name || x.app)}</a>`).join(' · ')}</p>` : ''}
+    <div class="directory-actions">
+      <a href="${compareHref}">${esc(s('home.compare.full'))}${icon('chevron-right')}</a>
+    </div>${(cmp.alternatives || []).length ? `
+    <details class="more switch-directory">
+      <summary>${esc(s('home.compare.switching'))}</summary>
+      <div class="directory-links">
+${cmp.alternatives.map((x) => `        <a href="${BASE_PATH}/${esc(x.slug)}">Maglev vs ${esc((cmp.apps.find((a) => a.id === x.app) || {}).name || x.app)}</a>`).join('\n')}
+      </div>
+    </details>` : ''}
   </div>
 </section>
 ` : ''}
+
 <section id="install" class="install" aria-labelledby="install-title">
   <div class="wrap">
     <h2 id="install-title" class="h2">${esc(s('home.install.title'))}</h2>
@@ -685,7 +753,11 @@ ${cmp ? `
 <section id="faq" class="faq" aria-labelledby="faq-title">
   <div class="wrap narrow">
     <h2 id="faq-title" class="h2">${esc(s('home.faq.title'))}</h2>
-${faqList(content.faq)}
+${faqList(content.faq.slice(0, 6))}
+${content.faq.length > 6 ? `    <details class="faq-more">
+      <summary><span class="q">${esc(s('home.faq.more'))}</span>${icon('chevron-down', 'px chev')}</summary>
+${faqList(content.faq.slice(6))}
+    </details>` : ''}
   </div>
 </section>
 
@@ -693,18 +765,27 @@ ${makerSection(strings)}
 </main>`;
 }
 
+/** Keep the visible answers, search metadata and text export in the same order. */
+function landingFaq(strings, questions) {
+  const topics = ['links', 'speed', 'torrent'].map(topic =>
+    ['q', 'a'].map(part => t(strings, `home.faq.${topic}.${part}`)));
+  return [...questions.slice(0, 3), ...topics, ...questions.slice(3)];
+}
+
+const homeFaq = landingFaq(EN, C.faq);
+
 function index(cmp) {
   return `${head({ title: TITLE, desc: DESC, base: A, canonical: SITE_URL, alternates: hreflangTags() })}
 ${ogTags({ title: TITLE, desc: DESC, url: SITE_URL })}
 <script src="${A}assets/site.js" defer></script>
 <script src="${A}assets/download.js" defer></script>
 ${ldBlock(indexLd())}
-${ldBlock(faqLd(C.faq))}
+${ldBlock(faqLd(homeFaq))}
 </head>
 <body>
-${header(A, HOME, { compare: !!cmp })}
-${landingMain({ strings: EN, content: { features: C.features, faq: C.faq, howItWorks: C.howItWorks, screenAlt: (id) => SCREENS[id].description }, cmp, home: HOME })}
-${footer(HOME, { compare: !!cmp })}
+${header(A, HOME, { landing: true, compare: !!cmp })}
+${landingMain({ strings: EN, content: { features: C.features, faq: homeFaq, howItWorks: C.howItWorks, screenAlt: (id) => SCREENS[id].description }, cmp, home: HOME })}
+${footer(HOME, { landing: true, compare: !!cmp })}
 </body>
 </html>
 `;
@@ -1485,11 +1566,9 @@ function localizedPage(meta, cmp) {
     features: C.features.map((f) => ({
       id: f.id,
       screen: f.screen,
-      title: s(`content.feature.${f.id}.title`),
-      text: s(`content.feature.${f.id}.text`),
       specs: f.specs.map((_, i) => s(`content.feature.${f.id}.specs.${i}`)),
     })),
-    faq: C.faq.map((_, i) => [s(`content.faq.${i}.q`), s(`content.faq.${i}.a`)]),
+    faq: landingFaq(strings, C.faq.map((_, i) => [s(`content.faq.${i}.q`), s(`content.faq.${i}.a`)])),
     howItWorks: C.howItWorks.map((_, i) => ({ title: s(`content.how.${i}.title`), text: s(`content.how.${i}.text`) })),
     screenAlt: (id) => s(`content.screen.${id}`),
   };
@@ -1510,7 +1589,7 @@ function localizedPage(meta, cmp) {
         breadcrumb: { '@id': `${url}#breadcrumb` },
         primaryImageOfPage: { '@type': 'ImageObject', url: abs('assets/og.png'), width: 1200, height: 630 },
         datePublished: PUBLISHED,
-        dateModified: UPDATED,
+        dateModified: HOME_UPDATED,
         author: PERSON_REF,
       },
       PERSON,
@@ -1548,11 +1627,11 @@ ${ldBlock(ld)}
 ${ldBlock(faqLd(content.faq))}
 </head>
 <body>
-${header(A, home, { compare: !!cmp, compareHref: cmpPath, lang: meta.code, strings })}
+${header(A, home, { landing: true, compare: !!cmp, compareHref: cmpPath, lang: meta.code, strings })}
 <script src="${A}assets/site.js" defer></script>
 <script src="${A}assets/download.js" defer></script>
 ${landingMain({ strings, content, cmp, home, lang: meta.hreflang, compareHref: cmpPath })}
-${footer(home, { compare: !!cmp, compareHref: cmpPath, strings })}
+${footer(home, { landing: true, meta, compare: !!cmp, compareHref: cmpPath, strings })}
 </body>
 </html>
 `;
@@ -1564,11 +1643,11 @@ const sitemap = (cmp) => `<?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
   <url>
     <loc>${SITE_URL}</loc>
-    <lastmod>${UPDATED}</lastmod>
+    <lastmod>${HOME_UPDATED}</lastmod>
   </url>${I18N.languages.map((l) => `
   <url>
     <loc>${abs(l.code)}</loc>
-    <lastmod>${UPDATED}</lastmod>
+    <lastmod>${HOME_UPDATED}</lastmod>
   </url>`).join('')}
   <url>
     <loc>${SITE_URL}/docs</loc>
@@ -1681,7 +1760,7 @@ ${cmp.alternatives.map((x) => `- [${x.title}](${abs(x.slug)}): ${plain(x.answer)
 ` : ''}
 ## FAQ
 
-${C.faq.map(([q, a]) => `### ${q}\n\n${plain(a)}`).join('\n\n')}
+${homeFaq.map(([q, a]) => `### ${q}\n\n${plain(a)}`).join('\n\n')}
 `;
 
 // ---------------------------------------------------------------- write
@@ -1731,4 +1810,4 @@ for (const [name, body] of Object.entries(files)) {
   fs.mkdirSync(path.dirname(path.join(SITE, name)), { recursive: true });
   fs.writeFileSync(path.join(SITE, name), body);
 }
-console.log(`built site/ for ${SITE_URL}: v${VERSION}, updated ${UPDATED}, ${C.faq.length} FAQ items${cmp ? `, compare: ${cmp.apps.length} apps x ${cmp.rows.length} rows` : ''}`);
+console.log(`built site/ for ${SITE_URL}: v${VERSION}, updated ${UPDATED}, ${homeFaq.length} FAQ items${cmp ? `, compare: ${cmp.apps.length} apps x ${cmp.rows.length} rows` : ''}`);
