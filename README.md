@@ -12,9 +12,9 @@
   <a href="#building-from-source"><strong>Build</strong></a>
 </p>
 
-<h3>Blazingly fast downloads for Android.</h3>
+<h3>Download YouTube, Instagram, and X videos, web files, magnets, and torrents on Android at blazingly fast speeds.</h3>
 
-<p>Save videos from YouTube, Instagram and X. Download files or open magnet links and torrents.</p>
+<h3>Free, open source, no ads, no telemetry.</h3>
 
 <p>
   <a href="https://github.com/Kaos599/Maglev/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/Kaos599/Maglev/ci.yml?style=flat-square&label=CI&labelColor=05070A"></a>
