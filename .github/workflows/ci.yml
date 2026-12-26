@@ -78,6 +78,7 @@ jobs:
       code: ${{ steps.diff.outputs.code }}
       # Kotlin, Gradle files or plugins/ changed (the Android Lint job's trigger). True whenever everything runs.
       native: ${{ steps.diff.outputs.native }}
+      ui_only: ${{ steps.scope.outputs.ui_only }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -87,6 +88,27 @@ jobs:
           # with needs the history (without file contents) to find where the two split.
           fetch-depth: ${{ (github.event_name == 'workflow_dispatch' && inputs.compare_to != '') && 0 || 2 }}
           filter: blob:none
+
+      # The host Rust tests also read Kotlin, plugin and fixture files. Skip only
+      # known frontend paths on dev PRs. A move out of native/ counts as a deletion.
+      - name: Check whether only presentation files changed
+        id: scope
+        if: github.event_name == 'pull_request' && github.base_ref == 'dev'
+        run: |
+          set -euo pipefail
+          paths="$RUNNER_TEMP/changed-paths"
+          if ! git diff --no-renames --name-only -z HEAD^1 HEAD > "$paths"; then
+            echo "::warning::Cannot determine scope. Running Rust tests."
+            exit 0
+          fi
+          [[ -s "$paths" ]] || exit 0
+          while IFS= read -r -d '' file; do
+            case "$file" in
+              site/*|docs-site/*|app/*.tsx|components/*.tsx|context/*.tsx) ;;
+              *) exit 0 ;;
+            esac
+          done < "$paths"
+          echo "ui_only=true" >> "$GITHUB_OUTPUT"
 
       - name: Docs only? And which models' code changed?
         id: diff
@@ -190,7 +212,7 @@ jobs:
     # Skipped on a docs-only pull request, and on a push to main whose tree the pull request's run already tested
     # (the job `reuse` found it).
     needs: [changes, reuse]
-    if: ${{ !cancelled() && needs.reuse.outputs.found != 'true' && needs.changes.outputs.code != 'false' }}
+    if: ${{ !cancelled() && needs.reuse.outputs.found != 'true' && needs.changes.outputs.code != 'false' && needs.changes.outputs.ui_only != 'true' }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
