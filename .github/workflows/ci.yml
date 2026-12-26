@@ -192,6 +192,10 @@ jobs:
     needs: [changes, reuse]
     if: ${{ !cancelled() && needs.reuse.outputs.found != 'true' && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-latest
+    env:
+      # Test inherits dev. Keep file/line backtraces and debug assertions while
+      # avoiding full debug info for dependencies and the host test executable.
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -214,11 +218,21 @@ jobs:
           # cached by their sources (Rust Android).
           save-if: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main') }}
 
-      - name: Fetch the filter lists the APK carries
-        run: node scripts/build-filter-lists.js "$RUNNER_TEMP/filter-lists"
-
-      - name: Build the filter resources the APK carries
-        run: node scripts/build-filter-resources.js "$RUNNER_TEMP/filter-resources.json"
+      - name: Compile host tests while preparing their filter fixtures
+        # Both fixture paths are read at test runtime. Join all three processes
+        # individually so a failed download cannot be masked by a successful build.
+        run: |
+          node scripts/build-filter-lists.js "$RUNNER_TEMP/filter-lists" &
+          lists=$!
+          node scripts/build-filter-resources.js "$RUNNER_TEMP/filter-resources.json" &
+          resources=$!
+          cargo test --manifest-path native/maglev-core/Cargo.toml --no-default-features --no-run &
+          build=$!
+          failed=0
+          wait "$lists" || failed=1
+          wait "$resources" || failed=1
+          wait "$build" || failed=1
+          exit "$failed"
 
       - name: Run tests
         # MAGLEV_FILTER_LISTS: the bundled lists compile with this adblock-rust and pass the canaries (filters::tests).
