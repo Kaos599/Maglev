@@ -39,13 +39,11 @@ export interface FilesButtonProps {
 const EDGE = spacing.md;
 /** The button's width and height, in dp. */
 const FACE = 48;
-/** Round ends for the button and its number, however wide or tall the text makes it. */
-const ROUND = FACE / 2;
 /**
  * The number's tag, in dp at the default text size. It hangs over the button's top right corner. Its bottom edge stays at
- * TAG_BOTTOM however tall it gets, which is above the highest pixel of every sign (14 dp down), so it never covers one.
+ * TAG.bottom however tall it gets, which is above the highest pixel of every sign (14 dp down), so it never covers one.
  */
-const TAG = { height: 20, bottom: 13, side: 9 } as const;
+const TAG = { height: 18, bottom: 13, side: 3 } as const;
 /** The number stops growing here: past it "99+" would be wider than the button and its margin. */
 const TAG_MAX_SCALE = 1.6;
 const tagHeightAt = (fontScale: number) => Math.round(TAG.height * Math.min(TAG_MAX_SCALE, Math.max(1, fontScale)));
@@ -76,7 +74,7 @@ function ProgressLine({ pageUrl, styles }: { pageUrl: string; styles: ReturnType
   );
 }
 
-/** The number, on a plain grey tag with round ends. The tint lies on an opaque colour, so no page shows through. */
+/** The number sits on a grey tag. The tint lies on an opaque colour, so no page shows through. */
 function CountTag({ text, height, styles }: { text: string; height: number; styles: ReturnType<typeof makeStyles> }) {
   return (
     <View style={[styles.tag, { height, minWidth: height, top: TAG.bottom - height }]}>
@@ -114,7 +112,7 @@ export function FilesButton({ found, pageUrl, showButton, spot, onMove, onOpen, 
   const { fontScale } = useWindowDimensions();
   const tagHeight = tagHeightAt(fontScale);
   const height = buttonHeight(fontScale);
-  const ring = useFocusRing({ borderRadius: ROUND });
+  const ring = useFocusRing({ borderRadius: radius.md });
   const [area, setArea] = useState<Size>(NONE);
   const [group, setGroup] = useState<Size>(NONE);
   const [dragging, setDragging] = useState(false);
@@ -341,18 +339,17 @@ const makeStyles = (c: ThemeColors) =>
     group: { position: 'absolute', left: 0, top: 0 },
     // Measured but not yet placed: drawn nowhere for the one frame before the page area is known.
     unplaced: { opacity: 0 },
-    holder: { width: FACE, height: FACE, borderRadius: ROUND },
+    holder: { width: FACE, height: FACE, borderRadius: radius.md },
     // No outline: the sign stands out on the face by itself, on any page.
-    face: { width: FACE, height: FACE, alignItems: 'center', justifyContent: 'center', borderRadius: ROUND, backgroundColor: c.surfaceRaised },
-    // Short enough for the round face at that height.
+    face: { width: FACE, height: FACE, alignItems: 'center', justifyContent: 'center', borderRadius: radius.md, backgroundColor: c.surfaceRaised },
     track: { position: 'absolute', left: spacing.md, right: spacing.md, bottom: spacing.xs, height: 3, backgroundColor: c.border },
     fill: { height: 3, backgroundColor: c.download },
-    tag: { position: 'absolute', right: -TAG.side, alignItems: 'center', justifyContent: 'center', paddingHorizontal: spacing.xs + 1, borderRadius: ROUND, overflow: 'hidden', backgroundColor: c.surfaceRaised },
+    tag: { position: 'absolute', right: -TAG.side, alignItems: 'center', justifyContent: 'center', paddingHorizontal: spacing.xs + 1, borderRadius: radius.sm, overflow: 'hidden', backgroundColor: c.surfaceRaised },
     tagTint: { ...StyleSheet.absoluteFill, backgroundColor: alpha(c.text, 0.16) },
     // The phone scales the line height with the text, so it is the tag's height before scaling.
     tagText: { ...type.monoBold, fontSize: type.size.sm, lineHeight: TAG.height, color: c.text, includeFontPadding: false, textAlign: 'center' },
     // While held: an accent tint over the button, flat and still.
-    lifted: { ...StyleSheet.absoluteFill, borderRadius: ROUND, backgroundColor: alpha(c.accent, 0.3) },
+    lifted: { ...StyleSheet.absoluteFill, borderRadius: radius.md, backgroundColor: alpha(c.accent, 0.3) },
     hint: {
       position: 'absolute',
       maxWidth: '80%',
