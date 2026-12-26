@@ -5,6 +5,18 @@ const fs = require('node:fs');
 const { createRequire } = require('node:module');
 const path = require('node:path');
 
+// GHSA-67qx-9g9r-35qr affected both SVG dependency trees. Inspect nested copies too.
+for (const manifest of ['package-lock.json', 'docs-site/package-lock.json']) {
+  const lock = JSON.parse(fs.readFileSync(path.join(__dirname, '..', manifest), 'utf8'));
+  for (const [location, pkg] of Object.entries(lock.packages)) {
+    if (!location.endsWith('/domutils') && pkg.name !== 'domutils') continue;
+    assert.match(pkg.version, /^\d+\.\d+\.\d+(?:\+[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)*)?$/, `${manifest} must use a stable patched domutils version.`);
+    const [major, minor] = pkg.version.split('.').map(Number);
+    assert.ok(major > 4 || (major === 4 && minor >= 1),
+      `${manifest} has ${location}@${pkg.version}. Use a patched domutils release (4.1.0 or later).`);
+  }
+}
+
 const svg = path.dirname(require.resolve('react-native-svg/package.json'));
 const cssPath = path.join(svg, 'lib/commonjs/css/css.js');
 const cssRequire = createRequire(cssPath);
