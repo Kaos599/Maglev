@@ -629,17 +629,7 @@ jobs:
 
       - name: Accept Android SDK licenses
         run: |
-          yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses 2>/dev/null || true
-
-      - name: Install NDK (retries a corrupt download)
-        # Must match the ndkVersion React Native pins; Gradle would otherwise fetch it mid-build with no retry.
-        run: |
-          NDK="ndk;27.1.12297006"
-          for i in 1 2 3; do
-            yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --install "$NDK" >/dev/null && break
-            echo "NDK install attempt $i failed, retrying"; rm -rf "$ANDROID_HOME/ndk/27.1.12297006"; sleep 15
-          done
-          test -f "$ANDROID_HOME/ndk/27.1.12297006/source.properties" || { echo "NDK install failed"; exit 1; }
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses 2>/dev/null || true
 
       - name: Restore C++ compile cache (ccache)
         uses: hendrikmuhs/ccache-action@v1.2.28
@@ -670,17 +660,80 @@ jobs:
           done
           ls -l modules/maglev-engine/android/src/main/jniLibs/*/
 
-      - name: Install dependencies
-        run: npm ci --legacy-peer-deps || npm install --legacy-peer-deps
+      - name: Prepare APK inputs in parallel
+        # SDK, npm and the two built-in Node scripts write to separate locations.
+        # Finish all four before Expo reads the dependency tree and Android assets.
+        run: |
+          (
+            version="27.1.12297006"
+            ndk_dir="${ANDROID_HOME:?}/ndk/$version"
+            toolchain="$ndk_dir/toolchains/llvm/prebuilt/linux-x86_64"
+            ndk_is_ready() {
+              # A corrupt download can leave metadata behind without the compiler or sysroot.
+              test -s "$ndk_dir/build/cmake/android.toolchain.cmake" &&
+                test -s "$toolchain/bin/clang" && test -x "$toolchain/bin/clang" &&
+                test -s "$toolchain/sysroot/usr/include/stdlib.h" &&
+                test -f "$ndk_dir/source.properties" &&
+                awk -F '[[:space:]]*=[[:space:]]*' -v version="$version" '
+                  NF == 2 && $1 == "Pkg.Revision" && $2 == version { matches++ }
+                  $1 == "Pkg.Revision" { revisions++ }
+                  END { exit !(revisions == 1 && matches == 1) }
+                ' "$ndk_dir/source.properties"
+            }
+            if ndk_is_ready; then
+              exit 0
+            fi
+            rm -rf "$ndk_dir"
+            for attempt in 1 2 3; do
+              # Only sdkmanager's exit status matters when yes receives SIGPIPE.
+              if (set +o pipefail; yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;$version" >/dev/null) &&
+                 ndk_is_ready; then
+                exit 0
+              fi
+              echo "NDK install attempt $attempt failed"
+              rm -rf "$ndk_dir"
+              if [ "$attempt" -lt 3 ]; then
+                sleep 15
+              fi
+            done
+            exit 1
+          ) &
+          ndk=$!
+          (npm ci --legacy-peer-deps || npm ci --legacy-peer-deps) &
+          dependencies=$!
+          node scripts/build-filter-lists.js &
+          lists=$!
+          node scripts/build-filter-resources.js &
+          resources=$!
 
-      - name: Fetch the filter lists the APK carries
-        run: node scripts/build-filter-lists.js
-
-      - name: Build the scriptlet and redirect resources the APK carries
-        run: node scripts/build-filter-resources.js
+          failed=0
+          wait "$ndk" || { echo "::error::NDK installation failed"; failed=1; }
+          wait "$dependencies" || { echo "::error::Dependency installation failed"; failed=1; }
+          wait "$lists" || { echo "::error::Filter list generation failed"; failed=1; }
+          wait "$resources" || { echo "::error::Filter resource generation failed"; failed=1; }
+          exit "$failed"
 
       - name: Prebuild Android project
-        run: npx expo prebuild --platform android --clean
+        run: |
+          npx expo prebuild --platform android --clean --no-install
+          git diff --exit-code HEAD -- package-lock.json
+          node <<'JS'
+          const assert = require('node:assert/strict');
+          const { execFileSync } = require('node:child_process');
+          const fs = require('node:fs');
+          const original = execFileSync('git', ['show', 'HEAD:package.json']);
+          const before = JSON.parse(original);
+          const after = JSON.parse(fs.readFileSync('package.json'));
+          // Expo normalizes these two launch scripts even with --no-install.
+          for (const platform of ['android', 'ios']) {
+            if (before.scripts?.[platform] === `expo start --${platform}` &&
+                after.scripts?.[platform] === `expo run:${platform}`) {
+              after.scripts[platform] = before.scripts[platform];
+            }
+          }
+          assert.deepStrictEqual(after, before, 'Expo prebuild changed package.json');
+          fs.writeFileSync('package.json', original);
+          JS
 
       - name: Build release APKs
         # Signed with the test key (job env, plugins/withReleaseSigning.js).
