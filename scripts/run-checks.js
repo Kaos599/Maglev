@@ -7,6 +7,7 @@
 //   node scripts/run-checks.js --list           print the areas and what each one runs
 //   node scripts/run-checks.js --all            also the checks CI does not run (updater, unlisted files)
 //   node scripts/run-checks.js --no-models      skip the TLA+ models (CI runs them in their own job)
+//   node scripts/run-checks.js --no-models --shard 1/2  first of two slices of the selected checks
 //   node scripts/run-checks.js --quiet          print only checks that did not pass, plus the summary
 //   node scripts/run-checks.js --jobs 8         checks to run at once (default 4)
 //
@@ -321,12 +322,25 @@ if (flag('--area') && !wanted.length) {
   process.exit(2);
 }
 
-const selected = all.filter((c) => {
+let selected = all.filter((c) => {
   // Checks CI does not run need --all: a failure there is not caused by the change being tested.
   if (c.extra && !flag('--all')) return false;
   if (wanted.length) return c.name === 'tsc' || info(c.name).areas.some((a) => wanted.includes(a));
   return true;
 });
+
+if (flag('--shard')) {
+  if (!flag('--no-models')) {
+    console.error('--shard requires --no-models. The models have their own CI job.');
+    process.exit(2);
+  }
+  try {
+    selected = require('./ci/check-shard')(selected, value('--shard'));
+  } catch (err) {
+    console.error(err.message);
+    process.exit(2);
+  }
+}
 
 function run(check) {
   return new Promise((resolve) => {

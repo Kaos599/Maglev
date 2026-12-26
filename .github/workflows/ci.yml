@@ -244,14 +244,19 @@ jobs:
               printf "::warning file=%s,title=Large Rust file::%s has %d lines (over 2,000). Split it by concern into a module folder.\n", $2, $2, $1
             }'
 
-  js:
-    name: JS checks (typecheck, tests, assistant eval)
+  js-shards:
+    name: JS shard ${{ matrix.shard }}
     # Runs on docs-only pull requests too (tests read release notes and other .md files). Skipped only on a push to main
     # whose tree the pull request's run already tested (the job `reuse` found it).
     needs: reuse
     if: ${{ !cancelled() && needs.reuse.outputs.found != 'true' }}
     runs-on: ubuntu-latest
-    # Runs in parallel with the APK build (which takes far longer); a failure here still fails the run.
+    strategy:
+      fail-fast: false
+      matrix:
+        # The nightly checkout tracks a moving dev branch. Keep one runner so a push
+        # between two checkouts cannot move a test across the shard boundary.
+        shard: ${{ fromJSON(github.event_name == 'schedule' && '[1]' || '[1,2]') }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -285,26 +290,41 @@ jobs:
       - name: Save npm cache
         # Pull requests only read: their save would sit in a scope nothing else can read (SAVE_CACHES). One job saves
         # it (every job shares the key), and only when the restore above wasn't an exact hit.
-        if: steps.npm-cache.outputs.cache-hit != 'true' && env.SAVE_CACHES == 'true'
+        if: matrix.shard == 1 && steps.npm-cache.outputs.cache-hit != 'true' && env.SAVE_CACHES == 'true'
         uses: actions/cache/save@v6
         with:
           path: ~/.npm
           key: ${{ steps.npm-cache.outputs.cache-primary-key }}
 
+      - name: Verify JS shard coverage
+        if: matrix.shard == 1
+        run: node scripts/ci/check-shards.test.js
+
       - name: Typecheck, unit, contract, search and assistant tests
-        # One runner, four checks at a time, and it reads the output as well as the exit code. The models have their own
-        # job above.
-        run: node scripts/run-checks.js --no-models --quiet
+        run: node scripts/run-checks.js --no-models --quiet --shard ${{ matrix.shard }}/${{ strategy.job-total }}
 
       - name: Native bridge names agree (Kotlin, Rust, TypeScript)
+        if: matrix.shard == 1
         run: npm run check:bridge
 
       - name: No dead exports
+        if: matrix.shard == 1
         run: npm run check:exports
 
       - name: Assistant eval (scripted model, no key)
         # run.js exits 1 when any check fails or a scenario errors.
+        if: matrix.shard == strategy.job-total
         run: node scripts/eval-assistant/run.js --fake
+
+  # Keep the existing required check and its downstream dependencies stable.
+  js:
+    name: JS checks (typecheck, tests, assistant eval)
+    needs: [reuse, js-shards]
+    if: ${{ !cancelled() && needs.reuse.outputs.found != 'true' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require every JS shard to pass
+        run: test "${{ needs.js-shards.result }}" = success
 
   # The docs site copies its settings, tips, errors and changelog pages from the app. This job fails the pull request
   # when the app's copy changed and the pages were not regenerated (npm run gen in docs-site), and when the docs
