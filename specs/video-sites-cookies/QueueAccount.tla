@@ -14,8 +14,9 @@
    the site from the list and every grant for it in one step under the same
    lock; "Stop using my account" on a running queue's card removes that
    queue's grant only. So once either stop returns, no new cookies file is
-   written for the queue. A queue that ends, is stopped or is dismissed loses
-   its grant (SignInGrants.revokeQueue).
+   written for the queue. Here `grant` means a grant usable for a read. When a
+   queue ends normally it is parked, and Stop or dismissal removes it. The
+   parked record and plain retries are refined in FullRetryConsent.tla.
 
    The shared card for another video of the same site has a switch, off at
    first. On puts the site on the list. Off takes back that one entry, and only
@@ -238,9 +239,9 @@ QueueEnds ==
   /\ queue' = "ended" /\ pend' = "revoke"
   /\ UNCHANGED <<listed, grant, flag, st, cur, alive, kills, ok, bad, card>>
 
-\* The second half of an end: SignInGrants.revokeQueue(id) drops this queue's
-\* grant (SignInFiles.lock). A kill before it leaves a grant for a queue that
-\* doesn't run; the sweep at the next start drops it.
+\* The second half of an end: parkQueue makes the grant unusable after done
+\* or full, and revokeQueue removes it after a stop. This model abstracts both
+\* as grant = FALSE; FullRetryConsent models the parked record and retries.
 RevokeQueue ==
   /\ alive /\ pend = "revoke"
   /\ grant' = FALSE /\ ok' = listed /\ pend' = "none"
@@ -259,9 +260,9 @@ AndroidKills ==
   /\ UNCHANGED <<listed, grant, flag, queue, ok, bad>>
 
 \* The restart: EngineHost's start runs SignInGrants.sweep before anything
-\* else, which drops every grant whose queue isn't running: never written (a
-\* start killed half way), done (a retry killed half way, or a revoke owed). The
-\* runner then picks the queue up from disk.
+\* else, making grants for ended queues unusable and dropping orphan grants.
+\* The runner then picks the queue up from disk. FullRetryConsent models the
+\* distinction between parking an ended grant and deleting an orphan.
 Restart ==
   /\ ~alive
   /\ alive' = TRUE

@@ -100,6 +100,7 @@ test-018-bugs|engine|A call made during engine start waits for it; before any st
 test-play-storage|downloads|Play while downloading and the low-storage protection rules.
 test-backup|settings|Backup and restore modules round-trip the data they own.
 test-quick-share|downloads|Quick share card: manifest output, setting round trip, link classification.
+test-queue-ui-review|downloads|Queue retry eligibility, stop ordering and spoken browser labels.
 test-watch|watch|Watch for a title: matching, new vs seen, schedule, store, notification text, background cycle.
 test-manifest-permissions|build|The release manifest declares only permissions Maglev uses on purpose.
 test-browser-tray-video-first|browser|Found-files tray shows videos first, with the page title and size sort.

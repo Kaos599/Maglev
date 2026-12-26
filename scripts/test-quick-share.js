@@ -19,6 +19,8 @@ const read = (p) => fs.readFileSync(path.join(root, p), 'utf8');
 const ENGINE_KT = 'modules/maglev-engine/android/src/main/java/com/maglev/engine/';
 
 async function main() {
+  const cardSource = read(ENGINE_KT + 'share/QuickShareCard.kt');
+  check('every Browser action has a descriptive accessible name', /accessibilityLabel\s*\?:\s*if\s*\(b\.action\s*==\s*CardAction\.OPEN_BROWSER\)/.test(cardSource));
   const localFile = read(ENGINE_KT + 'share/QuickShareAdd.kt');
   check('file handoff checks the actual path before returning it to the parser',
     localFile.includes('return readableTorrentPath(Uri.parse(source).path)') &&
@@ -984,16 +986,21 @@ async function main() {
       && /val low = QuickShareAdd.lowSpace\(need, output\)\s*if \(low != null && \(low.tooBigForCard \|\| checkRoom\)\)/.test(jobs));
   check('video card: a JioSaavn album or list is a playlist on the card and in its job (Choose videos, not the first song)',
     /isPlaylistLink get\(\) = VideoHosts\.isPlaylist\(app, url\)/.test(flow) && /if \(VideoHosts\.isPlaylist\(c, url\)\) \{ playlist\(c, id\)/.test(jobs));
-  // The last row of both cards: Close, then the main button. Everything else is above it, outlined.
+  // The ordinary cards keep Close and the main button in the last row.
   const cardKt = read(ENGINE_KT + 'share/QuickShareCard.kt');
   const footer = cardKt.split('    private fun buttons(')[1]?.split('\n    }')[0] ?? '';
   check('card: the last row is Close, then the one filled button, and the rest is above it',
     /above\.forEachIndexed \{ i, b -> gap\(button\(b, primary = false/.test(footer) &&
-    /if \(main\.action != CardAction\.CLOSE\) row\.addView\(button\([\s\S]*?CardAction\.CLOSE[\s\S]*?primary = false[\s\S]*?row\.addView\(last\)/.test(footer) &&
-    (cardKt.match(/primary = true/g) || []).length === 1 && (cardKt.match(/ buttons\(/g) || []).length === 3);
+    /if \(!closeInHeader && main\.action != CardAction\.CLOSE\) row\.addView\(button\([\s\S]*?CardAction\.CLOSE[\s\S]*?primary = false[\s\S]*?row\.addView\(last\)/.test(footer) &&
+    (footer.match(/primary = true/g) || []).length === 1);
+  check('browser card wraps only a short readable pair at ordinary text size and window height',
+    /allowWrappedLabel = main\.action == CardAction\.OPEN_BROWSER/.test(cardKt) &&
+    /allowWrappedLabel && half >= dp\(44\)[\s\S]{0,160}fontScale <= 1\.3f && resources\.configuration\.screenHeightDp >= 480/.test(cardKt) &&
+    /close\.lineCount != 1 \|\| main\.lineCount > 2/.test(cardKt) &&
+    /val rtl = layoutDirection == View\.LAYOUT_DIRECTION_RTL/.test(cardKt));
   check('card: the last row stays on screen while the rest scrolls, and stacks only when a label does not fit',
     /card\.addView\(scroll,[^\n]*1f\)\)\s*card\.addView\(footer/.test(cardKt) && /stackActions = childCount > 1 && [^\n]*measuredWidth > half/.test(cardKt));
-  check('card: no X at the top, since every state has Close at the bottom', !/val CLOSE = listOf/.test(cardKt) && !/close\.contentDescription/.test(cardKt));
+  check('only may-need-account cards have a header close', /setCompactHeader\(v\.showAccountClose\)/.test(cardKt) && /private fun plainHeader\(\)[\s\S]*?setCompactHeader\(false\)/.test(cardKt));
   check('card: a button in the place of another ignores a finger that comes down in the first half second, never a click without a touch',
     /GUARD_MS = 500L/.test(cardKt) && /ACTION_DOWN\) early = tooSoon\(e\.eventTime, since\) && !touchReader\(\)/.test(cardKt) &&
     /setOnClickListener \{ if \(it\.isEnabled\) onAction\(b\.action\) \}/.test(cardKt));
@@ -1028,6 +1035,10 @@ async function main() {
     /readsByHolder\[holder\]\?\.let \{ !it\.finished && !it\.killing \} == true/.test(sites));
   check('a cookies file domain with a leading dot or #HttpOnly_ is a site',
     /removePrefix\("#httponly_"\)\.trimStart\('\.'\)/.test(read(ENGINE_KT + 'videosites/signin/SignInSites.kt')));
+
+  await require('./test-account-compact')({ read, check });
+  await require('./test-media-gaps')({ read, check });
+  await require('./test-video-read-failed-layout')({ read, check });
 
   if (failed) {
     console.error(`\n${failed} check(s) failed`);

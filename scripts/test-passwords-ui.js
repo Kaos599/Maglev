@@ -97,6 +97,633 @@ function check(name, fn) {
   };
   const BUSY = { ok: false, code: 'PW_BUSY' };
 
+  // Run the real bridge and hook with only synthetic storage and native answers.
+  const passwordBridge = (state) => {
+    const ts = require('typescript');
+    const compile = (file) => ts.transpileModule(read(file), { compilerOptions: {
+      module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true,
+    } }).outputText;
+    const storage = {
+      getItemAsync: async () => { throw Error('legacy credential data must not be read'); },
+      deleteItemAsync: async (key) => {
+        state.deleted.push(key);
+        if (state.beforeDelete) await state.beforeDelete();
+        if (state.failDelete) throw Error('synthetic deletion failure');
+        delete state.values[key];
+      },
+    };
+    const native = {
+      passwordsStatus: async () => state.statusUnavailable ? { ok: false, code: 'PW_BUSY' } :
+        ({ ok: true, oldClearPending: state.pending, oldClearReviewPending: state.review, oldClearSavedKnown: !state.unreadable, saved: state.current.length, never: state.never ?? 0, revision: 'revision' in state ? state.revision : 0, whyNot: null }),
+      passwordsClear: async (expectedRevision) => {
+        state.clearCalls++;
+        state.expectedRevision = expectedRevision;
+        if (state.cancel) return { ok: false, code: 'PW_UNLOCK_CANCELLED' };
+        if (state.beforeClearCommit) await state.beforeClearCommit();
+        if (state.enforceRevision && (state.unreadable || expectedRevision !== (state.revision ?? 0))) {
+          return { ok: false, code: 'PW_CLEAR_CHANGED' };
+        }
+        // A crash abandons this JS call. A new instance reads the surviving
+        // markers through passwordsStatus, without in-memory recovery flags.
+        state.pending = null;
+        state.review = false;
+        if (state.stopAt === 'marker') return state.stop();
+        state.current = [];
+        state.never = 0;
+        state.revision = (state.revision ?? 0) + 1;
+        if (state.stopAt === 'unlink' || state.stopAt === 'masked-completion') return state.stop();
+        if (state.unconfirmed) {
+          state.pending = null;
+          return { ok: false, code: 'PW_WRITE_FAILED', details: { clearUnconfirmed: true } };
+        }
+        state.pending = true;
+        if (state.stopAt === 'completed') return state.stop();
+        return { ok: true, removed: 1 };
+      },
+      passwordsMoveOld: async (raw) => {
+        state.commands.push(raw);
+        if (raw !== '__maglev_clear_complete__') return { ok: false, code: 'PW_BUSY' };
+        if (state.failAck) return { ok: false, code: 'PW_WRITE_FAILED' };
+        state.pending = false;
+        state.review = true;
+        return { ok: true, moved: 0, kept: 0 };
+      },
+      passwordsFinishClearReview: async (rev) => {
+        state.reviewCalls.push(rev);
+        if (state.beforeReview) await state.beforeReview();
+        if (state.failReview || state.pending !== false || !state.review || state.unreadable ||
+            state.current.length || state.never || rev !== (state.revision ?? 0)) return { ok: false, code: 'PW_BUSY' };
+        state.review = false;
+        return { ok: true };
+      },
+    };
+    const engine = {};
+    new Function('require', 'exports', compile('modules/maglev-engine/src/MaglevPasswords.ts'))((name) => {
+      if (name === 'expo-modules-core') return { Platform: { OS: 'android' }, requireOptionalNativeModule: () => native };
+      throw Error('unexpected engine import ' + name);
+    }, engine);
+    const bridge = {};
+    new Function('require', 'exports', '__DEV__', compile('utils/passwords/bridge.ts'))((name) => {
+      if (name === 'react-native') return { Platform: { OS: 'android' } };
+      if (name === 'expo-modules-core') return { requireOptionalNativeModule: () => null };
+      if (name === 'expo-secure-store') return storage;
+      if (name === 'maglev-engine') return engine;
+      throw Error('unexpected bridge import ' + name);
+    }, bridge, false);
+    const hooks = {};
+    new Function('require', 'exports', compile('utils/passwords/usePasswords.ts'))((name) => {
+      if (name === 'react') return {};
+      if (name === 'react-native') return { AppState: {} };
+      if (name === 'expo-secure-store') return storage;
+      if (name === './bridge') return bridge;
+      if (name === './logic') return {};
+      throw Error('unexpected hook import ' + name);
+    }, hooks);
+    return { bridge, hooks };
+  };
+  const clearState = () => ({ values: { 'browser.httpAuth': 'synthetic-old', unrelated: 'keep' },
+    current: ['synthetic-current'], pending: false, review: false, reviewCalls: [], clearCalls: 0, deleted: [], commands: [], enforceRevision: true });
+
+  console.log('clearing the old sign-ins');
+  for (const background of [true, false]) {
+    await later('review survives restart after ' + (background ? 'background' : 'foreground') + ' acknowledgement', async () => {
+      const s = clearState();
+      s.pending = true; s.current = ['after-clear']; s.never = 1; s.revision = 7;
+      const first = passwordBridge(s);
+      if (background) await first.hooks.moveOldSignIns();
+      else {
+        s.beforeDelete = async () => { s.statusUnavailable = true; };
+        assert.equal((await first.bridge.passwordsApi.passwordsClear()).code, 'PW_CLEAR_PARTIAL');
+        s.statusUnavailable = false; s.beforeDelete = null;
+      }
+      assert.equal(s.pending, false);
+      assert.equal(s.review, true);
+      for (let restart = 0; restart < 2; restart++) {
+        const { bridge, hooks } = passwordBridge(s);
+        await hooks.moveOldSignIns();
+        const clear = bridge.passwordsApi.passwordsClear;
+        const tap = clear();
+        assert.equal(tap, clear());
+        assert.equal((await tap).code, 'PW_CLEAR_PARTIAL');
+        assert.deepEqual(s.current, ['after-clear']);
+        assert.equal(s.never, 1);
+        assert.equal(s.clearCalls, 0);
+        assert.deepEqual(s.deleted, ['browser.httpAuth']);
+        assert.deepEqual(s.reviewCalls, []);
+        if (restart === 1) {
+          s.revision++;
+          assert.equal((await clear()).code, 'PW_CLEAR_PARTIAL');
+          assert.equal(s.clearCalls, 0);
+          assert.equal((await clear()).ok, true);
+          assert.equal(s.clearCalls, 1);
+          assert.equal(s.expectedRevision, 8);
+          assert.deepEqual(s.reviewCalls, [9]);
+          assert.equal(s.review, false);
+        }
+      }
+    });
+  }
+  await later('foreground verification rejects a late exception and keeps review durable', async () => {
+    const s = clearState();
+    s.beforeReview = async () => { s.never = 1; s.revision++; };
+    assert.equal((await passwordBridge(s).bridge.passwordsApi.passwordsClear()).code, 'PW_CLEAR_PARTIAL');
+    assert.equal(s.review, true);
+    assert.deepEqual(s.reviewCalls, [1]);
+    assert.equal((await passwordBridge(s).bridge.passwordsApi.passwordsClear()).code, 'PW_CLEAR_PARTIAL');
+    assert.equal(s.never, 1);
+    assert.equal(s.clearCalls, 1);
+  });
+  await later('empty foreground verification retries across restart without a second native clear', async () => {
+    const s = clearState(); s.failReview = true;
+    assert.equal((await passwordBridge(s).bridge.passwordsApi.passwordsClear()).code, 'PW_CLEAR_PARTIAL');
+    assert.equal(s.review, true);
+    s.failReview = false; s.revision = 0;
+    assert.equal((await passwordBridge(s).bridge.passwordsApi.passwordsClear()).ok, true);
+    assert.equal(s.clearCalls, 1);
+    assert.deepEqual(s.reviewCalls, [1, 0]);
+    assert.deepEqual(s.deleted, ['browser.httpAuth']);
+    assert.equal(s.review, false);
+    s.current.push('fresh'); s.revision++;
+    assert.equal((await passwordBridge(s).bridge.passwordsApi.passwordsClear()).ok, true);
+    assert.equal(s.clearCalls, 2);
+  });
+  await later('missing review state cannot authorize a new deletion', async () => {
+    for (const review of [undefined, null, 'false']) {
+      const s = clearState(); s.review = review;
+      const clear = passwordBridge(s).bridge.passwordsApi.passwordsClear;
+      assert.equal((await clear()).code, 'PW_BUSY');
+      assert.equal(s.clearCalls, 0);
+      assert.deepEqual(s.deleted, []);
+    }
+  });
+  await later('invalid revisions never authorize deletion or completion, even after a repeat tap', async () => {
+    for (const revision of [undefined, null, '0', -1, 0.5, NaN, Infinity, 2 ** 53]) {
+      for (const [pending, review] of [[false, false], [null, false], [false, true]]) {
+        const s = { ...clearState(), revision, pending, review };
+        if (review) s.current = [];
+        const clear = passwordBridge(s).bridge.passwordsApi.passwordsClear;
+        const code = pending === null || review ? 'PW_CLEAR_PARTIAL' : 'PW_BUSY';
+        assert.equal((await clear()).code, code);
+        assert.equal((await clear()).code, code);
+        assert.equal(s.clearCalls, 0);
+        assert.deepEqual(s.reviewCalls, []);
+        assert.deepEqual(s.commands, []);
+        assert.deepEqual(s.deleted, []);
+        assert.equal(s.values['browser.httpAuth'], 'synthetic-old');
+      }
+    }
+  });
+  await later('a save during unlock cannot be erased by a stale clear', async () => {
+    const s = clearState(); s.pending = null; s.enforceRevision = true;
+    const { bridge } = passwordBridge(s);
+    assert.equal((await bridge.passwordsApi.passwordsClear()).code, 'PW_CLEAR_PARTIAL');
+    s.beforeClearCommit = async () => { s.current.push('new-during-unlock'); s.revision = 1; };
+    const result = await bridge.passwordsApi.passwordsClear();
+    assert.equal(result.code, 'PW_CLEAR_CHANGED');
+    assert.equal(s.expectedRevision, 0, 'native must receive the reviewed revision');
+    assert.deepEqual(s.current, ['synthetic-current', 'new-during-unlock']);
+    assert.equal(s.values['browser.httpAuth'], 'synthetic-old');
+    assert.equal(s.clearCalls, 1);
+  });
+  await later('unreadable states never grant a clear on repeated taps', async () => {
+    for (const pending of [null, false]) {
+      const s = clearState(); s.pending = pending; s.unreadable = true;
+      const { bridge } = passwordBridge(s);
+      assert.equal((await bridge.passwordsApi.passwordsClear()).ok, false);
+      s.current.push('new-while-unreadable'); s.revision = 1;
+      assert.equal((await bridge.passwordsApi.passwordsClear()).ok, false);
+      assert.equal(s.clearCalls, 0);
+      assert.deepEqual(s.current, ['synthetic-current', 'new-while-unreadable']);
+      assert.equal(s.values['browser.httpAuth'], 'synthetic-old');
+    }
+  });
+  await later('a second native clear during unlock cannot erase a later save', async () => {
+    const s = clearState();
+    const { bridge } = passwordBridge(s);
+    s.beforeClearCommit = async () => {
+      s.current = ['saved-after-other-clear']; s.pending = true; s.revision = 2;
+    };
+    assert.equal((await bridge.passwordsApi.passwordsClear()).code, 'PW_CLEAR_CHANGED');
+    assert.deepEqual(s.current, ['saved-after-other-clear']);
+    assert.equal(s.values['browser.httpAuth'], 'synthetic-old');
+  });
+  await later('a refused clear never claims passwords were removed after another change', async () => {
+    const s = clearState(); s.enforceRevision = true;
+    const clear = passwordBridge(s).bridge.passwordsApi.passwordsClear;
+    s.beforeClearCommit = async () => { s.current.push('during'); s.revision++; };
+    assert.equal((await clear()).code, 'PW_CLEAR_CHANGED');
+    s.beforeClearCommit = undefined; s.current.push('after'); s.revision++;
+    const next = await clear();
+    assert.equal(next.code, 'PW_CLEAR_CHANGED');
+    assert.doesNotMatch(next.message ?? '', /were (cleared|removed)/i);
+    assert.equal(s.current.length, 3);
+    assert.equal(s.clearCalls, 1);
+  });
+  await later('ordinary startup leaves an ambiguous old list untouched', async () => {
+    const s = clearState();
+    await passwordBridge(s).hooks.moveOldSignIns();
+    assert.equal(s.values['browser.httpAuth'], 'synthetic-old');
+    assert.deepEqual(s.deleted, []);
+    assert.equal(s.clearCalls, 0);
+  });
+  await later('a cancelled clear leaves both stores alone', async () => {
+    const s = clearState(); s.cancel = true;
+    const reply = await passwordBridge(s).bridge.passwordsApi.passwordsClear();
+    assert.equal(reply.code, 'PW_UNLOCK_CANCELLED');
+    assert.equal(s.values['browser.httpAuth'], 'synthetic-old');
+    assert.deepEqual(s.current, ['synthetic-current']);
+    assert.deepEqual(s.deleted, []);
+  });
+  await later('clear deletes only the old sign-in key after the vault clear', async () => {
+    const s = clearState();
+    const reply = await passwordBridge(s).bridge.passwordsApi.passwordsClear();
+    assert.equal(reply.ok, true);
+    assert.equal(s.values['browser.httpAuth'], undefined);
+    assert.equal(s.values.unrelated, 'keep');
+    assert.equal(s.pending, false);
+    assert.deepEqual(s.deleted, ['browser.httpAuth']);
+  });
+  await later('a failed cleanup retries without clearing a newer credential', async () => {
+    const s = clearState(); s.failDelete = true;
+    const { bridge } = passwordBridge(s);
+    assert.equal((await bridge.passwordsApi.passwordsClear()).ok, false);
+    s.current.push('synthetic-new'); s.failDelete = false;
+    assert.equal((await bridge.passwordsApi.passwordsClear()).ok, false);
+    assert.deepEqual(s.current, ['synthetic-new']);
+    assert.equal(s.clearCalls, 1);
+    assert.equal(s.values['browser.httpAuth'], undefined);
+    // The notice ended that cleanup. A separately confirmed Clear is fresh.
+    assert.equal((await bridge.passwordsApi.passwordsClear()).ok, true);
+    assert.deepEqual(s.current, []);
+    assert.equal(s.clearCalls, 2);
+  });
+  await later('cleanup failure reports that the vault may already be cleared', async () => {
+    const s = clearState(); s.failDelete = true;
+    const reply = await passwordBridge(s).bridge.passwordsApi.passwordsClear();
+    assert.equal(reply.ok, false);
+    assert.equal(reply.code, 'PW_CLEAR_PARTIAL');
+    assert.match(reply.message ?? '', /(?:already|were).*(?:cleared|removed|deleted)/i);
+    assert.match(failure(reply).text, /(?:already|were).*(?:cleared|removed|deleted)/i);
+    assert.deepEqual(s.current, []);
+  });
+  await later('a cleanup retry succeeds without clearing the vault twice when nothing new was saved', async () => {
+    const s = clearState(); s.failDelete = true;
+    const { bridge } = passwordBridge(s);
+    assert.equal((await bridge.passwordsApi.passwordsClear()).ok, false);
+    s.failDelete = false;
+    assert.equal((await bridge.passwordsApi.passwordsClear()).ok, true);
+    assert.equal(s.clearCalls, 1);
+  });
+  await later('cleanup cannot report success if a password arrives during the retry', async () => {
+    const s = clearState(); s.failDelete = true;
+    const { bridge } = passwordBridge(s);
+    assert.equal((await bridge.passwordsApi.passwordsClear()).ok, false);
+    s.failDelete = false;
+    let release;
+    s.beforeDelete = () => { s.beforeDelete = null; return new Promise((done) => { release = done; }); };
+    const retry = bridge.passwordsApi.passwordsClear();
+    await settle();
+    s.current.push('synthetic-new'); s.revision = 1;
+    release();
+    assert.equal((await retry).ok, false);
+    assert.deepEqual(s.current, ['synthetic-new']);
+  });
+  await later('cleanup cannot report success while a new never-save exception remains', async () => {
+    const s = clearState(); s.failDelete = true;
+    const { bridge } = passwordBridge(s);
+    assert.equal((await bridge.passwordsApi.passwordsClear()).ok, false);
+    s.failDelete = false; s.never = 1; s.revision = 1;
+    assert.equal((await bridge.passwordsApi.passwordsClear()).ok, false);
+    assert.equal(s.never, 1);
+  });
+  await later('a new exception during cleanup is retained and reported', async () => {
+    const s = clearState(); s.failDelete = true;
+    const { bridge } = passwordBridge(s);
+    assert.equal((await bridge.passwordsApi.passwordsClear()).ok, false);
+    s.failDelete = false;
+    let release;
+    s.beforeDelete = () => { s.beforeDelete = null; return new Promise((done) => { release = done; }); };
+    const retry = bridge.passwordsApi.passwordsClear();
+    await settle();
+    s.never = 1; s.revision++;
+    release();
+    const reply = await retry;
+    assert.equal(reply.code, 'PW_CLEAR_PARTIAL');
+    assert.equal(s.never, 1);
+    assert.equal(s.clearCalls, 1);
+  });
+  await later('a changed revision during cleanup cannot report success even if the vault is empty again', async () => {
+    const s = clearState(); s.failDelete = true;
+    const { bridge } = passwordBridge(s);
+    assert.equal((await bridge.passwordsApi.passwordsClear()).ok, false);
+    s.failDelete = false;
+    let release;
+    s.beforeDelete = () => { s.beforeDelete = null; return new Promise((done) => { release = done; }); };
+    const retry = bridge.passwordsApi.passwordsClear();
+    await settle();
+    s.revision++;
+    release();
+    assert.equal((await retry).code, 'PW_CLEAR_PARTIAL');
+    assert.equal(s.clearCalls, 1);
+  });
+  await later('a new password during the first cleanup is not reported as cleared', async () => {
+    const s = clearState();
+    let release;
+    s.beforeDelete = () => { s.beforeDelete = null; return new Promise((done) => { release = done; }); };
+    const { bridge } = passwordBridge(s);
+    const clear = bridge.passwordsApi.passwordsClear();
+    await settle();
+    s.current.push('synthetic-new'); s.revision++;
+    release();
+    assert.equal((await clear).code, 'PW_CLEAR_PARTIAL');
+    assert.deepEqual(s.current, ['synthetic-new']);
+    assert.equal(s.clearCalls, 1);
+  });
+  await later('simultaneous visits join cleanup and a later visit can retry it', async () => {
+    const s = clearState(); s.pending = true; s.failDelete = true;
+    let release;
+    s.beforeDelete = () => { s.beforeDelete = null; return new Promise((done) => { release = done; }); };
+    const { hooks } = passwordBridge(s);
+    const a = hooks.moveOldSignIns();
+    await settle();
+    const b = hooks.moveOldSignIns();
+    release();
+    await Promise.all([a, b]);
+    assert.equal(s.deleted.length, 1);
+    s.failDelete = false;
+    await hooks.moveOldSignIns();
+    assert.equal(s.deleted.length, 2);
+    assert.equal(s.clearCalls, 0);
+  });
+  await later('a later visit retries a failed pending cleanup', async () => {
+    const s = clearState(); s.pending = true; s.failDelete = true;
+    const { hooks } = passwordBridge(s);
+    await hooks.moveOldSignIns();
+    s.failDelete = false;
+    await hooks.moveOldSignIns();
+    assert.equal(s.deleted.length, 2);
+    assert.equal(s.pending, false);
+  });
+  await later('an unconfirmed delete can be retried after its row disappears', async () => {
+    const list = { data: { entries: [{ id: 'p1', origin: 'https://a.example', host: 'a.example', username: 'synthetic', realm: null }], never: [] }, error: null, reload() {} };
+    let calls = 0;
+    const p = open('app/settings/passwords-entry.tsx', { passwordDelete: async () => {
+      calls++;
+      list.data.entries = [];
+      return calls === 1 ? { ok: false, code: 'PW_WRITE_FAILED' } : { ok: true };
+    } }, { modules: { usePasswords: { usePasswordsList: () => list } } });
+    p.all('Button', { label: copy.entry.delete })[0].props.onPress();
+    p.all('Button', { label: copy.entry.delete })[1].props.onPress();
+    await settle();
+    assert.equal(p.one('Button', { label: copy.tryAgain }).label, copy.tryAgain);
+    p.one('Button', { label: copy.tryAgain }).onPress();
+    assert.equal(p.one('Dialog').visible, true);
+    p.one('Button', { label: copy.entry.delete }).onPress();
+    await settle();
+    assert.equal(calls, 2);
+    assert.deepEqual(p.gone, ['back']);
+  });
+  await later('restart resumes only a previously requested clear and keeps a newer credential', async () => {
+    const s = clearState(); s.failDelete = true;
+    assert.equal((await passwordBridge(s).bridge.passwordsApi.passwordsClear()).ok, false);
+    s.current.push('synthetic-new'); s.failDelete = false;
+    await passwordBridge(s).hooks.moveOldSignIns();
+    assert.equal(s.values['browser.httpAuth'], undefined);
+    assert.deepEqual(s.current, ['synthetic-new']);
+    assert.equal(s.clearCalls, 1);
+    assert.equal(s.pending, false);
+  });
+  await later('an acknowledgement failure remains retryable after old-key deletion and restart', async () => {
+    const s = clearState(); s.failAck = true;
+    assert.equal((await passwordBridge(s).bridge.passwordsApi.passwordsClear()).ok, false);
+    s.current.push('synthetic-new'); s.failAck = false;
+    await passwordBridge(s).hooks.moveOldSignIns();
+    assert.deepEqual(s.current, ['synthetic-new']);
+    assert.equal(s.clearCalls, 1);
+    assert.equal(s.pending, false);
+  });
+  await later('a retry joins restart cleanup already in progress and keeps a newer credential', async () => {
+    const s = clearState(); s.failDelete = true;
+    const { bridge, hooks } = passwordBridge(s);
+    assert.equal((await bridge.passwordsApi.passwordsClear()).ok, false);
+    s.failDelete = false; s.current.push('synthetic-new');
+    let release;
+    s.beforeDelete = () => { s.beforeDelete = null; return new Promise((done) => { release = done; }); };
+    const recovery = hooks.moveOldSignIns();
+    await settle();
+    assert.equal(typeof release, 'function');
+    const retry = bridge.passwordsApi.passwordsClear();
+    release();
+    await recovery;
+    assert.equal((await retry).ok, false);
+    assert.equal(s.clearCalls, 1);
+    assert.deepEqual(s.current, ['synthetic-new']);
+  });
+  await later('force close after native clear leaves cleanup for the next process', async () => {
+    const s = clearState();
+    let reached = false;
+    s.beforeDelete = () => { s.beforeDelete = null; reached = true; return new Promise(() => {}); };
+    void passwordBridge(s).bridge.passwordsApi.passwordsClear();
+    await settle();
+    assert.equal(reached, true);
+    s.current.push('synthetic-new');
+    await passwordBridge(s).hooks.moveOldSignIns();
+    assert.equal(s.values['browser.httpAuth'], undefined);
+    assert.deepEqual(s.current, ['synthetic-new']);
+    assert.equal(s.clearCalls, 1);
+    assert.equal(s.pending, false);
+  });
+  await later('an unavailable cleanup status cannot erase either store', async () => {
+    const s = clearState(); s.statusUnavailable = true;
+    const { bridge, hooks } = passwordBridge(s);
+    await hooks.moveOldSignIns();
+    assert.equal((await bridge.passwordsApi.passwordsClear()).ok, false);
+    assert.equal(s.values['browser.httpAuth'], 'synthetic-old');
+    assert.deepEqual(s.current, ['synthetic-current']);
+    assert.deepEqual(s.deleted, []);
+  });
+  await later('missing or malformed cleanup status never counts as an interrupted Clear notice', async () => {
+    for (const pending of [undefined, 'true']) {
+      const s = clearState(); s.pending = pending;
+      const { hooks, bridge } = passwordBridge(s);
+      await hooks.moveOldSignIns();
+      for (let i = 0; i < 2; i++) assert.equal((await bridge.passwordsApi.passwordsClear()).code, 'PW_BUSY');
+      assert.equal(s.clearCalls, 0);
+      assert.deepEqual(s.deleted, []);
+      assert.deepEqual(s.commands, []);
+    }
+  });
+  await later('a failed final status read leaves a check, not permission to erase a later save', async () => {
+    const s = clearState();
+    s.beforeDelete = async () => { s.statusUnavailable = true; s.beforeDelete = null; };
+    const { bridge } = passwordBridge(s);
+    const clear = bridge.passwordsApi.passwordsClear;
+    assert.equal((await clear()).code, 'PW_CLEAR_PARTIAL');
+    assert.equal(s.pending, false);
+    s.statusUnavailable = false; s.current.push('synthetic-new'); s.revision++;
+    assert.equal((await clear()).code, 'PW_CLEAR_PARTIAL');
+    assert.deepEqual(s.current, ['synthetic-new']);
+    assert.equal(s.clearCalls, 1);
+    assert.equal((await clear()).ok, true);
+    assert.equal(s.clearCalls, 2);
+  });
+  await later('an unreadable vault cannot make a cleanup retry report that passwords are cleared', async () => {
+    const s = clearState(); s.failDelete = true;
+    const { bridge } = passwordBridge(s);
+    assert.equal((await bridge.passwordsApi.passwordsClear()).ok, false);
+    s.failDelete = false; s.unreadable = true; s.current = ['synthetic-new'];
+    assert.equal((await bridge.passwordsApi.passwordsClear()).ok, false);
+    assert.deepEqual(s.current, ['synthetic-new']);
+    assert.equal(s.clearCalls, 1);
+  });
+  await later('two simultaneous Clear calls share one native clear and one cleanup', async () => {
+    const s = clearState();
+    let release;
+    s.beforeDelete = () => { s.beforeDelete = null; return new Promise((done) => { release = done; }); };
+    const { bridge } = passwordBridge(s);
+    const first = bridge.passwordsApi.passwordsClear();
+    await settle();
+    const second = bridge.passwordsApi.passwordsClear();
+    release();
+    assert.equal((await first).ok, true);
+    assert.equal((await second).ok, true);
+    assert.equal(s.clearCalls, 1);
+    assert.deepEqual(s.deleted, ['browser.httpAuth']);
+  });
+  await later('an unconfirmed native clear cannot authorize cleanup or a second vault clear', async () => {
+    const s = clearState(); s.pending = null;
+    const reply = await passwordBridge(s).bridge.passwordsApi.passwordsClear();
+    assert.equal(reply.code, 'PW_CLEAR_PARTIAL');
+    assert.match(reply.message, /may have been removed/i);
+    assert.equal(s.clearCalls, 0);
+    assert.equal(s.values['browser.httpAuth'], 'synthetic-old');
+  });
+  await later('a later confirmed marker finishes the prior clear without deleting new entries', async () => {
+    const s = clearState(); s.unconfirmed = true;
+    const { bridge } = passwordBridge(s);
+    assert.equal((await bridge.passwordsApi.passwordsClear()).code, 'PW_CLEAR_PARTIAL');
+    assert.equal(s.values['browser.httpAuth'], 'synthetic-old');
+    s.unconfirmed = false; s.pending = true; s.current.push('synthetic-new'); s.revision++;
+    assert.equal((await bridge.passwordsApi.passwordsClear()).code, 'PW_CLEAR_PARTIAL');
+    assert.equal(s.clearCalls, 1);
+    assert.deepEqual(s.current, ['synthetic-new']);
+  });
+  await later('after restart pending cleanup does not clear credentials saved since the previous clear', async () => {
+    const s = clearState(); s.pending = true; s.current = ['synthetic-new'];
+    assert.equal((await passwordBridge(s).bridge.passwordsApi.passwordsClear()).ok, false);
+    assert.equal(s.clearCalls, 0);
+    assert.deepEqual(s.current, ['synthetic-new']);
+    assert.equal(s.values['browser.httpAuth'], undefined);
+  });
+  await later('a Clear joining background cleanup after restart does not erase newer data', async () => {
+    const s = clearState(); s.pending = true; s.current = ['synthetic-new'];
+    let release;
+    s.beforeDelete = () => { s.beforeDelete = null; return new Promise((done) => { release = done; }); };
+    const { hooks, bridge } = passwordBridge(s);
+    const recovery = hooks.moveOldSignIns();
+    await settle();
+    const retry = bridge.passwordsApi.passwordsClear();
+    release();
+    await recovery;
+    assert.equal((await retry).ok, false);
+    assert.equal(s.clearCalls, 0);
+    assert.deepEqual(s.current, ['synthetic-new']);
+  });
+
+  for (const point of ['marker', 'unlink', 'masked-completion', 'completed']) {
+    await later(`restart at ${point} protects both stores until a separate Clear after notice`, async () => {
+      const s = clearState();
+      let stopped = false;
+      s.stopAt = point;
+      s.stop = () => { stopped = true; return new Promise(() => {}); };
+      void passwordBridge(s).bridge.passwordsApi.passwordsClear();
+      await settle();
+      assert.equal(stopped, true);
+      delete s.stopAt;
+      assert.deepEqual(s.current, point === 'marker' ? ['synthetic-current'] : []);
+      s.current.push('synthetic-new'); s.never = 1; s.revision = 5;
+      const kept = [...s.current];
+      const { hooks, bridge } = passwordBridge(s);
+      const api = bridge.passwordsApi;
+      const confirmed = point === 'completed';
+      assert.equal((await api.passwordsStatus()).oldClearPending, confirmed ? true : null);
+      await hooks.moveOldSignIns();
+      assert.deepEqual(s.deleted, confirmed ? ['browser.httpAuth'] : []);
+      assert.deepEqual(s.commands, confirmed ? ['__maglev_clear_complete__'] : []);
+      const first = api.passwordsClear();
+      assert.equal(api.passwordsClear(), first);
+      const warning = await first;
+      assert.equal(warning.code, 'PW_CLEAR_PARTIAL');
+      assert.match(failure(warning).text, /clearing again removes all saved passwords and exceptions/i);
+      await hooks.moveOldSignIns();
+      assert.equal(s.clearCalls, 1);
+      assert.equal(s.values['browser.httpAuth'], confirmed ? undefined : 'synthetic-old');
+      assert.deepEqual(s.current, kept);
+      assert.equal(s.never, 1);
+      const fresh = api.passwordsClear();
+      assert.equal(api.passwordsClear(), fresh);
+      assert.equal((await fresh).ok, true);
+      assert.equal(s.clearCalls, 2);
+      assert.deepEqual(s.current, []);
+      assert.equal(s.never, 0);
+      assert.deepEqual(s.values, { unrelated: 'keep' });
+      assert.equal(s.pending, false);
+      assert.equal(s.deleted.length, confirmed ? 2 : 1);
+    });
+  }
+  await later('an interrupted clear with no vault still needs a notice and fresh unlock', async () => {
+    const s = clearState(); s.current = []; s.pending = null;
+    const { hooks, bridge } = passwordBridge(s);
+    await hooks.moveOldSignIns();
+    assert.equal((await bridge.passwordsApi.passwordsClear()).code, 'PW_CLEAR_PARTIAL');
+    s.cancel = true;
+    assert.equal((await bridge.passwordsApi.passwordsClear()).code, 'PW_UNLOCK_CANCELLED');
+    assert.equal(s.values['browser.httpAuth'], 'synthetic-old');
+    assert.deepEqual(s.deleted, []);
+    assert.deepEqual(s.commands, []);
+  });
+  await later('a restart or a change after notice requires another review', async () => {
+    const s = clearState(); s.pending = null;
+    assert.equal((await passwordBridge(s).bridge.passwordsApi.passwordsClear()).code, 'PW_CLEAR_PARTIAL');
+    const { bridge } = passwordBridge(s);
+    const clear = bridge.passwordsApi.passwordsClear;
+    assert.equal((await clear()).code, 'PW_CLEAR_PARTIAL');
+    s.never = 1; s.revision = 1;
+    assert.equal((await clear()).code, 'PW_CLEAR_PARTIAL');
+    assert.equal(s.clearCalls, 0);
+    assert.deepEqual(s.deleted, []);
+    assert.equal((await clear()).ok, true);
+    assert.equal(s.clearCalls, 1);
+  });
+  for (const background of [false, true]) {
+    await later(`${background ? 'background' : 'foreground'} cleanup protects an exception once, then a fresh Clear works`, async () => {
+      const s = clearState(); s.pending = true; s.current = []; s.never = 1;
+      const { bridge, hooks } = passwordBridge(s);
+      if (background) await hooks.moveOldSignIns();
+      const clear = bridge.passwordsApi.passwordsClear;
+      const first = clear();
+      assert.equal(first, clear());
+      assert.equal((await first).code, 'PW_CLEAR_PARTIAL');
+      assert.equal(s.never, 1);
+      assert.equal(s.clearCalls, 0);
+      const again = clear();
+      assert.equal(again, clear());
+      assert.equal((await again).ok, true);
+      assert.equal(s.never, 0);
+      assert.equal(s.clearCalls, 1);
+    });
+  }
+  await later('a changed revision during background cleanup also needs a foreground notice', async () => {
+    const s = clearState(); s.pending = true; s.current = [];
+    s.beforeDelete = async () => { s.revision = 2; s.beforeDelete = null; };
+    const { bridge, hooks } = passwordBridge(s);
+    await hooks.moveOldSignIns();
+    assert.equal((await bridge.passwordsApi.passwordsClear()).code, 'PW_CLEAR_PARTIAL');
+    assert.equal(s.clearCalls, 0);
+    assert.equal((await bridge.passwordsApi.passwordsClear()).ok, true);
+    assert.equal(s.clearCalls, 1);
+  });
+
   console.log('typing, leaving and trying again');
   await later('the recent apps take the saved password out of the Edit box, but not what was typed', async () => {
     const p = await edit([]);
@@ -382,6 +1009,26 @@ function check(name, fn) {
     p.one('IconButton').onPress();
     p.close();
     assert.deepEqual(readable, [true, false]);
+  });
+
+  await later('an unreadable store offers a new read without suggesting or starting a clear', async () => {
+    let reloads = 0, clears = 0;
+    const data = { phoneApp: { set: false }, inCharge: 'maglev', whyNot: 'PW_STORE_UNREADABLE', canSave: false,
+      oldClearSavedKnown: false, revision: 0, saved: 0, lost: 0, never: 0, undo: null };
+    const p = open('app/settings/passwords.tsx', { passwordsClear: async () => { clears++; return BUSY; } }, { modules: {
+      'expo-file-system': {}, 'maglev-engine': { useWebViewAvailable: () => true }, UndoImport: names, picker: {}, logic: { phoneAppName: () => '' },
+      usePasswords: { moveOldSignIns: async () => {}, usePasswordsStatus: () => ({ data, error: null, reload() { reloads++; } }) },
+    } });
+    const banner = p.one('Banner', { title: copy.page.unreadable.title });
+    assert.notEqual(p.one('ListRow', { title: copy.page.saved }).subtitle, copy.page.savedCount(0));
+    assert.equal(banner.actionLabel, copy.tryAgain);
+    banner.onAction();
+    await settle();
+    assert.equal(reloads, 1);
+    assert.equal(clears, 0);
+    assert(!banner.extraAction, 'Delete all cannot run without a readable revision');
+    assert.doesNotMatch(banner.body ?? '', /delete|clear/i);
+    assert(!p.all('Dialog').some((d) => d.props.visible && d.props.title === copy.page.deleteAll.title));
   });
 
   await later('a tap on the one that is in charge only by default stores it, and one that is stored is left alone', async () => {
@@ -972,6 +1619,16 @@ function check(name, fn) {
     const sheet = read('components/browser/ClearHistorySheet.tsx');
     assert(/passwords: false/.test(sheet) && !/passwords: true/.test(sheet));
     assert(sheet.indexOf('passwordsClear()') > 0 && sheet.indexOf('passwordsClear()') < sheet.indexOf('clearBrowserData({'), 'the unlock comes before anything is cleared');
+  });
+  check('Clear does not claim a failed password cleanup changed nothing', () => {
+    const sheet = read('components/browser/ClearHistorySheet.tsx');
+    assert(/reply\.code === 'PW_WRITE_FAILED'/.test(sheet));
+    assert(/Passwords may already have been removed/.test(sheet));
+  });
+  check('an unconfirmed deletion keeps a retry action after its row disappears', () => {
+    const entry = read('app/settings/passwords-entry.tsx');
+    assert(/deletePending/.test(entry) && /!row && deletePending/.test(entry));
+    assert(/reply\.code === 'PW_WRITE_FAILED'/.test(entry));
   });
 
   if (failed) {

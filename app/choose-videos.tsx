@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { FlatList, Image, StyleSheet, Text, View } from 'react-native';
+import { FlatList, Image, ScrollView, StyleSheet, Text, View, useWindowDimensions, type ScrollViewInstance } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useLinkParams } from '../utils/useLinkParams';
 import { useLeaveScreen } from '../utils/useLeaveScreen';
@@ -13,15 +13,15 @@ import { readerStartHelp, videoSitesCopy } from '../constants/selfUpdateCopy';
 import { ArrivalSlide, useArrival } from '../components/ui/ArrivalSlide';
 import { Button, ButtonPair, EmptyBlock, ListRow, MorphButton, PressableScale, ProgressBar, Screen, Sheet, TextField, Toggle, useMorphSettle, useNarrowText } from '../components/ui';
 import { SignInErrorBlock } from '../components/videoSites/SignInBlock';
-import { isSignInCode, privateReadMode } from '../utils/signIn';
+import { BROWSER_ACTION_ACCESSIBILITY_LABEL, isSignInCode, privateReadMode } from '../utils/signIn';
 import { ChipGroup } from '../components/settings/SettingsParts';
 import { Checkbox } from '../components/detail/Checkbox';
 import { useBrowserPrefs } from '../utils/prefs/browser';
 import { isMusicLink, isPostLink, isVideoSiteErrorCode, videoSiteErrorAction, videoSiteErrorMessage, type VideoSiteErrorDetails, type VideoSiteErrorStep } from '../utils/videoSites';
 import { openBrowser } from '../utils/browser/openBrowser';
 import {
-  PLAYLIST_QUALITIES, addedCount, alreadyCount, buildVideoPlaylistInfo, canTryWithAccount, defaultPlaylistQuality, needAccountCount, entryResultLabel, formatPlaylistDuration,
-  blocksRetry, failedCount, notAddedCount, keepsWaiting, reselectPost, playlistNumber, rangeIndexes, retryableEntries, unreachedCount, type PlaylistQuality, type VideoPlaylistEntry,
+  PLAYLIST_QUALITIES, addedCount, alreadyCount, buildVideoPlaylistInfo, bulkRetryCount, canTryWithAccount, defaultPlaylistQuality, needAccountCount, entryResultLabel, formatPlaylistDuration,
+  blocksRetry, notAddedCount, keepsWaiting, reselectPost, playlistNumber, rangeIndexes, retryableEntries, unreachedCount, type PlaylistQuality, type VideoPlaylistEntry,
 } from '../utils/videoPlaylist';
 import { batchDone, listStoppedLine, queuePaused } from '../components/transfers/useVideoWork';
 import { noRoomLeft } from '../components/transfers/freeSpace';
@@ -388,7 +388,7 @@ function PickerView({ url, privateOpen, onClose, leave, inFront }: { url: string
     const steps = videoSiteErrorAction(errorCode ?? undefined);
     const button = (step: VideoSiteErrorStep) =>
       step === 'browser'
-        ? { label: "Open in Maglev's browser", onPress: () => openBrowser(router, { url }, 'replace') }
+        ? { label: signInCopy.openInBrowser, accessibilityLabel: BROWSER_ACTION_ACCESSIBILITY_LABEL, onPress: () => openBrowser(router, { url }, 'replace') }
         : step === 'close'
           ? { label: C.back, onPress: onClose }
           : step === 'update'
@@ -397,10 +397,11 @@ function PickerView({ url, privateOpen, onClose, leave, inFront }: { url: string
     // A code with its own title says it; the rest keep the playlist's.
     const ownTitle = errorCode ? videoReadErrorTitle(errorCode, isPostLink(url), isMusicLink(url)) : null;
     return (
-      <Screen title={C.title} onBack={onClose}>
+      <Screen title={C.title} onBack={onClose} scroll>
         <EmptyBlock
           icon="warning"
           error
+          pairedActions
           title={ownTitle && ownTitle !== videoReadErrorTitle(null, isPostLink(url), isMusicLink(url)) ? ownTitle : C.readFailedTitle}
           body={error}
           primary={button(steps.primary)}
@@ -514,6 +515,7 @@ function PickerView({ url, privateOpen, onClose, leave, inFront }: { url: string
 // ---------- Queue ----------
 
 function QueueView({ id, onClose }: { id: string; onClose: () => void }) {
+  const { height: windowHeight } = useWindowDimensions();
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const router = useRouter();
@@ -521,10 +523,14 @@ function QueueView({ id, onClose }: { id: string; onClose: () => void }) {
   const [queue, setQueue] = useState<VideoQueue | null>(null);
   const [gone, setGone] = useState(false);
   const [stopping, setStopping] = useState(false);
+  const stopInFlight = useRef(false);
   const [busy, setBusy] = useState(false);
   const [refused, setRefused] = useState(false);
+  const [stopFailed, setStopFailed] = useState(false);
   const [noRoom, setNoRoom] = useState(false);
   const reload = useRef<() => void>(() => {});
+  const footerScroll = useRef<ScrollViewInstance>(null);
+  const footerPositioned = useRef(false);
   const narrow = useNarrowText();
 
   // A batch is also live while it waits for Wi-Fi and while it removes what Undo took back.
@@ -532,13 +538,17 @@ function QueueView({ id, onClose }: { id: string; onClose: () => void }) {
   const settled = queue !== null && !running;
   const isBatch = !!queue?.batch;
 
+  useEffect(() => { if (!settled) footerPositioned.current = false; }, [settled]);
+
   useEffect(() => {
     let alive = true;
+    let generation = 0;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let failedReads = 0;
     const tick = async () => {
+      const mine = ++generation;
       const res = await maglevEngine.videoWorkList();
-      if (!alive) return;
+      if (!alive || mine !== generation) return;
       if (!res.ok) {
         // A read that failed (the engine is still starting after a launch from the notification) says nothing about the
         // queue, so it is asked again before the screen claims the list is gone.
@@ -557,7 +567,7 @@ function QueueView({ id, onClose }: { id: string; onClose: () => void }) {
       let shown = found;
       if (found.batch) {
         const full = await maglevEngine.linkQueueGet(id);
-        if (!alive) return;
+        if (!alive || mine !== generation) return;
         if (full.ok) shown = full.queue;
       }
       setQueue(shown);
@@ -571,12 +581,13 @@ function QueueView({ id, onClose }: { id: string; onClose: () => void }) {
     void tick();
     return () => {
       alive = false;
+      generation++;
       if (timer) clearTimeout(timer);
     };
   }, [id]);
 
   const tryWithAccount = async () => {
-    if (busy) return;
+    if (busy || stopInFlight.current) return;
     setBusy(true);
     haptic('tap');
     const res = await maglevEngine.videoQueueRetryWithAccount(id);
@@ -595,10 +606,21 @@ function QueueView({ id, onClose }: { id: string; onClose: () => void }) {
   };
 
   const stop = async () => {
-    if (stopping) return;
+    if (stopInFlight.current) return;
+    stopInFlight.current = true;
     setStopping(true);
+    setStopFailed(false);
     haptic('tap');
-    await maglevEngine.videoQueueStop(id);
+    try {
+      const res = await maglevEngine.videoQueueStop(id);
+      setStopFailed(!res.ok);
+    } catch {
+      setStopFailed(true);
+    } finally {
+      stopInFlight.current = false;
+      setStopping(false);
+      reload.current();
+    }
   };
 
   const done = async () => {
@@ -622,7 +644,7 @@ function QueueView({ id, onClose }: { id: string; onClose: () => void }) {
 
   // A finished list runs its failed videos again where it is, so the ones that went in keep their place in the list.
   const retryFailedHere = async (entryId?: string) => {
-    if (busy) return;
+    if (busy || stopInFlight.current) return;
     setBusy(true);
     haptic('tap');
     const res = await maglevEngine.videoQueueRetryFailed(id, entryId ?? null);
@@ -633,11 +655,12 @@ function QueueView({ id, onClose }: { id: string; onClose: () => void }) {
       return;
     }
     setRefused(false);
+    setStopping(false);
     reload.current();
   };
 
   const retry = async () => {
-    if (!queue || busy) return;
+    if (!queue || busy || stopInFlight.current) return;
     if (queue.state === 'done') {
       await retryFailedHere();
       return;
@@ -655,6 +678,18 @@ function QueueView({ id, onClose }: { id: string; onClose: () => void }) {
         setBusy(false);
         return;
       }
+      const res = await maglevEngine.videoQueueRetryFailed(id);
+      setBusy(false);
+      if (!res.ok) {
+        haptic('fail');
+        setRefused(true);
+        return;
+      }
+      setRefused(false);
+      setStopping(false);
+      haptic('commit');
+      reload.current();
+      return;
     }
     // The queue hands back what it started with; the Video quality setting only covers a queue that predates that.
     const res = await maglevEngine.videoQueueStart({
@@ -706,7 +741,7 @@ function QueueView({ id, onClose }: { id: string; onClose: () => void }) {
   const reopen = settled ? reselectPost(queue) : null;
   // What a finished list's site stopped before its turn has not failed: one tap on Resume goes on with all of it.
   const unreached = reopen ? 0 : unreachedCount(queue);
-  const retryable = isBatch || reopen ? 0 : queue.state === 'done' ? failedCount(queue.entries, queue.stoppedWhy) + unreached : retryableEntries(queue.entries, queue.state).length;
+  const retryable = isBatch || reopen ? 0 : queue.state === 'done' ? bulkRetryCount(queue) ?? unreached : retryableEntries(queue.entries, queue.state).length;
   const batchFailed = (queue.counts?.failed ?? 0) + (queue.counts?.timeout ?? 0);
   const requested = queue.total + (queue.omittedVideos ?? 0);
   const headline = isBatch
@@ -738,6 +773,7 @@ function QueueView({ id, onClose }: { id: string; onClose: () => void }) {
             {stoppedLine ? <Text style={styles.meta}>{stoppedLine}</Text> : null}
             {needAccount > 0 && !running ? <Text style={styles.meta}>{signInCopy.queueNeedAccount(needAccount)}</Text> : null}
             {refused ? <Text style={styles.error}>{signInCopy.queueRetryFailed}</Text> : null}
+            {stopFailed ? <Text style={styles.error} accessibilityRole="alert">Couldn't stop adding. Try again.</Text> : null}
             {running && queue.usesAccount ? <Button label={signInCopy.queueStopAccount} variant="secondary" disabled={busy} onPress={() => void stopAccount()} /> : null}
             {running ? <Button label={stopping ? C.stopping : C.stopAdding} variant="secondary" disabled={stopping} onPress={() => void stop()} /> : null}
           </View>
@@ -758,14 +794,28 @@ function QueueView({ id, onClose }: { id: string; onClose: () => void }) {
         }}
       />
       {settled ? (
+        <ScrollView ref={footerScroll} style={[styles.bottomScroll, { maxHeight: windowHeight * 0.55 }]}
+          onContentSizeChange={() => {
+            if (!footerPositioned.current) {
+              footerPositioned.current = true;
+              footerScroll.current?.scrollToEnd({ animated: false });
+            }
+          }}>
         <View style={styles.bottom}>
           {reopen ? <Button label={C.chooseAgain} variant="secondary" size="lg" fullWidth disabled={busy} onPress={() => router.push({ pathname: '/download-options', params: reopen })} /> : null}
-          {!reopen && canTryWithAccount(queue) ? <Button label={signInCopy.queueTryWithAccount} variant="secondary" size="lg" fullWidth disabled={busy} onPress={() => void tryWithAccount()} /> : null}
+          {!reopen && canTryWithAccount(queue) ? <Button label={signInCopy.queueTryWithAccount} variant="secondary" size="lg" fullWidth disabled={busy || stopping} onPress={() => void tryWithAccount()} /> : null}
           {noRoom ? <Text style={styles.error} accessibilityRole="alert">{notices.engine.retryNoSpace}</Text> : null}
-          {retryable > 0 ? <Button label={queue.state !== 'done' ? C.tryAgain : unreached > 0 ? workRowCopy.resume : C.tryAgainFailed(retryable)} variant="secondary" size="lg" fullWidth disabled={busy} onPress={() => void retry()} /> : null}
-          {keepsWaiting(queue) && !queuePaused(queue) ? <Button label={workRowCopy.remove} variant="ghost" size="lg" fullWidth disabled={busy} onPress={() => void remove()} /> : null}
-          <Button label={C.done} size="lg" fullWidth disabled={busy} onPress={() => void done()} />
+          <QueueActions
+            canRetry={retryable > 0}
+            canRemove={keepsWaiting(queue) && !queuePaused(queue)}
+            retryLabel={queue.state !== 'done' ? C.tryAgain : unreached > 0 ? workRowCopy.resume : C.tryAgainFailed(retryable)}
+            busy={busy || stopping}
+            onRetry={() => void retry()}
+            onRemove={() => void remove()}
+            onDone={() => void done()}
+          />
         </View>
+        </ScrollView>
       ) : null}
     </Screen>
   );
@@ -775,6 +825,26 @@ function QueueView({ id, onClose }: { id: string; onClose: () => void }) {
 function batchFailureLabel(code?: string | null): string | null {
   if (code === 'NOT_A_FILE' || code === 'NOT_A_FILE_NO_VIDEO') return BC.notAFile;
   return code ? (BC.failures as Record<string, string>)[code] ?? null : null;
+}
+
+/** Keeps Done below Remove so a repeated tap on Done cannot remove the waiting list. */
+function QueueActions({ canRetry, canRemove, retryLabel, busy, onRetry, onRemove, onDone }: {
+  canRetry: boolean;
+  canRemove: boolean;
+  retryLabel: string;
+  busy: boolean;
+  onRetry: () => void;
+  onRemove: () => void;
+  onDone: () => void;
+}) {
+  const retryButton = <Button label={retryLabel} variant="secondary" size="lg" fullWidth disabled={busy} onPress={onRetry} />;
+  const removeButton = <Button label={workRowCopy.remove} variant="secondary" size="lg" fullWidth disabled={busy} onPress={onRemove} />;
+  const doneButton = <Button label={C.done} size="lg" fullWidth disabled={busy} onPress={onDone} />;
+  if (canRemove && canRetry) {
+    return <><ButtonPair keepOrder>{removeButton}{retryButton}</ButtonPair>{doneButton}</>;
+  }
+  if (canRemove) return <ButtonPair>{doneButton}{removeButton}</ButtonPair>;
+  return canRetry ? <ButtonPair>{doneButton}{retryButton}</ButtonPair> : doneButton;
 }
 
 const makeStyles = (c: ThemeColors) =>
@@ -810,6 +880,7 @@ const makeStyles = (c: ThemeColors) =>
     resultRowInline: { flexDirection: 'row', alignItems: 'center' },
     resultText: { flex: 1 },
     moreWrap: { padding: spacing.lg, gap: spacing.sm },
+    bottomScroll: { flexGrow: 0, flexShrink: 1 },
     bottom: { padding: spacing.lg, gap: spacing.sm, borderTopWidth: 1, borderTopColor: c.border },
     error: { ...type.body, fontSize: type.size.md, color: c.danger },
     sheetBody: { gap: spacing.md, paddingBottom: spacing.lg },

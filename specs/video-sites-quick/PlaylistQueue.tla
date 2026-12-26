@@ -287,6 +287,25 @@ YouRetryFailed(again) ==
   /\ UNCHANGED <<picker, picked, preexisting, current, readProc, removing, hangs, tx, adds, disk, pausedFull,
                  fullAdds, wifi, alive, deaths, removedOther, held, started>>
 
+\* A full playlist retries its remaining entries in the same queue, after space is freed.
+YouRetryFull ==
+  /\ alive /\ queue = "full" /\ disk = "ok" /\ ~pausedFull
+  /\ current = "none" /\ readProc = "none"
+  /\ LET again == {e \in Entries : result[e] \in {"noSpace", "readFailed", "tooLong", "listStopped", "stopped"}}
+     IN /\ again # {}
+        /\ result' = [e \in Entries |-> IF e \in again THEN "waiting" ELSE result[e]]
+  /\ queue' = "running" /\ frozen' = Ours /\ checked' = FALSE
+  /\ stoppedSites' = [s \in Sites |-> "none"]
+  /\ UNCHANGED <<picker, picked, preexisting, current, readProc, removing, hangs, tx, adds, disk, pausedFull,
+                 fullAdds, wifi, alive, deaths, removedOther, held, started>>
+
+\* The person frees space and resumes the download held on storage.
+FreeSpace ==
+  /\ alive /\ disk = "full"
+  /\ disk' = "ok" /\ pausedFull' = FALSE /\ fullAdds' = 0
+  /\ UNCHANGED <<picker, picked, queue, result, preexisting, current, checked, readProc, removing, hangs, tx,
+                 adds, frozen, wifi, alive, deaths, stoppedSites, removedOther, held, started>>
+
 \* Start all on the restore screen (videoQueueStartAll): under the lock the queue's flag goes, so every later add runs
 \* at once, and the downloads it already added are taken; they are resumed right after. Android closing Maglev
 \* between the two leaves some paused with the flag gone: still in Transfers, and each can be resumed by hand.
@@ -626,6 +645,7 @@ Next ==
   \/ YouTapAdd \/ YouStop \/ YouUndo \/ YouDismiss
   \/ \E s \in Sites : YouRetryWithAccount(s)
   \/ \E again \in SUBSET Entries : YouRetryFailed(again)
+  \/ YouRetryFull \/ FreeSpace
   \/ YouStartAll
   \/ QueueChecksPause \/ QueueWaitsNetwork \/ NetworkKick
   \/ \E e \in Entries : NextEntry(e) \/ ResumeAdding(e)

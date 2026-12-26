@@ -16,6 +16,7 @@ internal enum class PwCode(val text: String) {
     BUSY("Your phone didn't open the passwords. Try again."),
     STORE_UNREADABLE("Maglev can't read your saved passwords."),
     WRITE_FAILED("Couldn't save. Your phone may be full. Nothing was changed."),
+    CLEAR_CHANGED("Your saved passwords changed. Check them before clearing again."),
     GONE("This password isn't saved any more."),
     EXISTS("That name is already saved for this site."),
     BAD_ADDRESS("Type a website address, like example.com."),

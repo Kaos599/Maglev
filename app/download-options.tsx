@@ -32,7 +32,7 @@ import { audioFormatOf, statsOption, videoFormat } from '../utils/stats/tag';
 import { photoFormatOf } from '../utils/stats/media';
 import { NextTimeQuestion, SignInErrorBlock, useNextTimeQuestion } from '../components/videoSites/SignInBlock';
 import { VideoReadFailed } from '../components/videoSites/VideoReadFailed';
-import { isSignInCode, openSignInTab, privateReadMode, startFailureText, takeSignedInBack } from '../utils/signIn';
+import { BROWSER_ACTION_ACCESSIBILITY_LABEL, isSignInCode, openSignInTab, privateReadMode, startFailureText, takeSignedInBack } from '../utils/signIn';
 import { signInCopy } from '../constants/copy';
 import { readerStartHelp, videoSitesCopy } from '../constants/selfUpdateCopy';
 import { startFailedNotice } from '../utils/startFailedNotice';
@@ -848,7 +848,7 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fre
               : canRetry
                 ? { label: C.tryAgain, onPress: () => void startRead(true, null) }
                 : toBrowser
-                  ? { label: "Open in Maglev's browser", onPress: () => openBrowser(router, { url }, 'replace') }
+                  ? { label: signInCopy.openInBrowser, accessibilityLabel: BROWSER_ACTION_ACCESSIBILITY_LABEL, onPress: () => openBrowser(router, { url }, 'replace') }
                   : { label: C.close, onPress: close }
           }
         />

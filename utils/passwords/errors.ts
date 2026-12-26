@@ -27,6 +27,8 @@ const LINES: Record<string, [string, FailureAction?, string?]> = {
   PW_BUSY: [c.page.busy.body, 'retry'],
   PW_STORE_UNREADABLE: ["Maglev can't read your saved passwords.", 'retryOrDelete'],
   PW_WRITE_FAILED: ["Couldn't save. Your phone may be full. Nothing was changed.", 'retry'],
+  PW_CLEAR_PARTIAL: ["Passwords were removed, but clearing isn't finished. Try again.", 'retry'],
+  PW_CLEAR_CHANGED: ['Your saved passwords changed. Check them before clearing again.', 'retry'],
   PW_GONE: ["This password isn't saved any more."],
   PW_EXISTS: ['That name is already saved for this site.', 'open'],
   PW_BAD_ADDRESS: ['Type a website address, like example.com.'],

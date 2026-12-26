@@ -963,9 +963,17 @@ class QuickVideoFlow(
         }
         // A post a site didn't show may simply be gone: Maglev's browser shows which.
         val browser = if (code == VideoSites.MAY_NEED_LOGIN) stepButton(ErrorStep.BROWSER) else null
+        val compactSite = errSite?.takeIf { it.isNotBlank() }
+        val compact = compactSite != null && QuickShareText.compactAccountActions(code, main.action.name, other?.action?.name, browser != null)
+        val compactBody = QuickShareText.MAY_NEED_ACCOUNT_BODY +
+            (compactSite?.takeIf { compact && errSnap?.known == true }?.let { "\n" + QuickShareText.signedInTo(it) } ?: "")
+        val mayNeedBody = code == VideoSites.MAY_NEED_LOGIN && notice.title == QuickShareText.errorTitle(code)
+        val shownNotice = if (mayNeedBody) Notice(notice.icon, notice.title, compactBody, notice.meta, notice.error) else notice
         return VideoCardState(
-            siteName, Icon.VIDEO, null, null, null, false, notice,
+            siteName, Icon.VIDEO, null, null, null, false, shownNotice,
             null, emptyList(), emptyList(), null, null, listOfNotNull(browser, other), main,
+            showAccountClose = code == VideoSites.MAY_NEED_LOGIN,
+            compactAccountSite = if (compact) compactSite else null,
         )
     }
 
@@ -977,7 +985,7 @@ class QuickVideoFlow(
      * Same buttons and rules as the screens, with no switch. Without `GET_COOKIE_INFO` no Sign in button is shown anywhere.
      */
     private fun signInBlock(code: String?): SignInBlock? {
-        val site = errSite
+        val site = errSite?.trim()?.takeIf { it.isNotEmpty() }
         val close = VButton(CardAction.CLOSE, QuickShareText.CLOSE)
         val otherWays = VButton(CardAction.OTHER_WAYS, QuickShareText.OTHER_WAYS)
         return when (code) {
@@ -1149,7 +1157,7 @@ class QuickVideoFlow(
             SIGN_BROWSER_UNSUPPORTED, SIGN_FILE_UNREADABLE, SIGN_UNAVAILABLE,
         )
 
-        /** Other quiet failures use the page card with Open in Maglev's browser. */
+        /** Other quiet failures use the page card with Browser. */
         internal fun codeShown(code: String, viaPage: Boolean): String =
             if (viaPage && code !in PAGE_KEEPS) VideoSites.NOT_SUPPORTED else code
 

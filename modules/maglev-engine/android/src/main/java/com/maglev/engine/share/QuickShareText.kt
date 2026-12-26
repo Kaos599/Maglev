@@ -82,7 +82,14 @@ object QuickShareText {
     const val GET_PLAYLIST = "Get the playlist"
     const val CHOOSE_VIDEOS = "Choose videos"
     const val CHOOSE_SONGS = "Choose songs"
-    const val OPEN_IN_BROWSER = "Open in Maglev's browser"
+    const val OPEN_IN_BROWSER = "Browser"
+    const val COMPACT_SIGN_IN = "Sign in"
+    const val MAY_NEED_ACCOUNT_BODY = "This post may need a sign-in, or it may have been removed."
+
+    /** Only a complete existing action set can use the compact presentation. */
+    fun compactAccountActions(code: String?, main: String, other: String?, browser: Boolean): Boolean =
+        code == "SITE_MAY_NEED_LOGIN" && browser &&
+            ((main == "SIGN_IN" && other == "TRY_ACCOUNT") || (main == "TRY_ACCOUNT" && other == "SIGN_IN"))
     const val UPDATE_NOW = "Update now"
     const val ADDING_TO_MAGLEV = "Adding to Maglev"
     const val SLOW_TITLE = "This site is taking too long"

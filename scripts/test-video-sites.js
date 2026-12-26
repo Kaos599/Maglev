@@ -336,7 +336,7 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
       ['SITE_FAILED', 'READ_TIMEOUT', undefined, '???'].every((c) => V.offersOtherApps(c)) &&
         ['SITE_PROTECTED', 'SITE_NEEDS_LOGIN', 'SITE_UNAVAILABLE', 'SITE_BLOCKS_READER', 'STREAM_LIVE', 'NETWORK', 'LAN_ADDRESS'].every((c) => !V.offersOtherApps(c)));
     const failed = read('components/videoSites/VideoReadFailed.tsx');
-    const order = ['{C.openElsewhere}', `{"Open in Maglev's browser"}`, '{C.tryAgain}'].map((label) => failed.indexOf(`label=${label}`));
+    const order = ['{C.openElsewhere}', '{signInCopy.openInBrowser}', '{C.tryAgain}'].map((label) => failed.indexOf(`label=${label}`));
     check('Open in another app sits above the browser, Try again stays the main button at the bottom',
       order.every((at, i) => at > 0 && (i === 0 || at > order[i - 1])) && (failed.match(/variant="secondary"/g) || []).length === 2, order.join());
     check('Download options and Add a link both show it for a failed read',
@@ -383,7 +383,7 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
       /errCode = codeShown\(r\.code, viaPage = via == "page"\)/.test(flow) &&
       /val code = errCode[\s\S]{0,500}VideoErrorSteps\.of\(code\)/.test(flow));
     check('Add a link titles a blocked read "This site is blocking Maglev", not a bad link', /res\.code === 'SITE_BLOCKS_READER' \|\| \(page && res\.code === 'SITE_FAILED'\) \? videoReadErrorTitle\(res\.code, false, false, page\)/.test(addSrc) && /phase === 'error' && noVideo\)[\s\S]{0,300}title=\{errorView\?\.title \?\? empty\.addDownload\.badLink\.title\}/.test(addSrc));
-    // An album link from Add a link reads on Choose videos: its error takes the code's title and steps (Open in Maglev's browser, no Try again).
+    // An album link from Add a link reads on Choose videos: its error takes the code's title and steps (Browser, no Try again).
     const choose = read('app/choose-videos.tsx');
     const errBlock = choose.slice(choose.indexOf("if (phase === 'error') {"), choose.indexOf('const header = ('));
     check("Choose videos' read error takes its buttons from videoSiteErrorAction and its title from videoReadErrorTitle",
@@ -410,7 +410,7 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
     const pqSrc = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/PlaylistQueue.kt');
     const rowsSrc = read('components/transfers/WorkRows.tsx');
     check('the bulk retry in Kotlin and the Transfers row count skip songs the site blocked',
-      /val again = list\.filter \{ x ->[\s\S]{0,300}if \(x\.optString\("code"\) == VideoSites\.BLOCKS_READER\) return@filter false/.test(pqSrc) && /failures = failedCount\(q\.entries, q\.stoppedWhy\)/.test(rowsSrc) && PLb.failedCount(blockedQueue) === 2);
+      /val again = list\.filter \{ x ->[\s\S]{0,400}val blocked = x\.optString\("code"\) == VideoSites\.BLOCKS_READER[\s\S]{0,180}if \(blocked \|\| legacyPost\(q, x\)\) return@filter false/.test(pqSrc) && /failures = failedCount\(q\.entries, q\.stoppedWhy\)/.test(rowsSrc) && PLb.failedCount(blockedQueue) === 2);
   }
   for (const code of ['SITE_NOT_SUPPORTED', 'SITE_NO_VIDEO', 'SITE_FAILED', 'VIDEO_SITES_UNAVAILABLE', 'SITE_STREAM_ONLY', 'SITE_PROTECTED', 'SITE_UNAVAILABLE', 'SITE_UPCOMING', 'STREAM_LIVE', 'PLAYLIST_EMPTY', 'SITE_SNAPCHAT_DOWN', 'SITE_SNAPCHAT_STORY', 'SITE_BLOCKS_READER', 'SITE_READER_FAILED', 'SITE_JS_ENGINE_FAILED']) {
     check(`kotlin message for ${code} matches the app copy`, kt.includes(JSON.stringify(M[code]).slice(1, -1)));
@@ -462,6 +462,12 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
         && /song -> "Couldn't read this song"\s+post -> "Couldn't read this post"\s+else -> "Couldn't read this video"/.test(quickText));
   }
   const Q = await import('../constants/copy.ts');
+  check('the media action says Browser on the share card, Transfers, and account screens',
+    Q.signInCopy.openInBrowser === 'Browser' && Q.quickShareCopy.video.openInBrowser === 'Browser' &&
+    quickText.includes('const val OPEN_IN_BROWSER = "Browser"'));
+  check('media error screens share the Browser label and still open the link',
+    ['add-download', 'choose-videos', 'download-options'].every(name =>
+      /label: signInCopy\.openInBrowser, accessibilityLabel: BROWSER_ACTION_ACCESSIBILITY_LABEL, onPress: \(\) => openBrowser\(router,/.test(read('app/' + name + '.tsx'))));
   // "Media" until Maglev knows what a link is: only a video site's link is called a video, and only a music site's a song.
   {
     const PIN = 'https://pin.it/abc', PAGE = 'https://example.com/a', CLIP = 'https://youtu.be/dQw4w9WgXcQ', SONG = 'https://www.jiosaavn.com/song/a/b';
@@ -2310,11 +2316,129 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
       const plain = list('plain', 1000, { ...limited, entries: limited.entries.slice(0, 2) });
       check('a list with nothing left waiting is still cleared', VW.staleQueueIds([plain, newer], new Set(), 9e9).join() === 'plain' && VW.staleQueueIds([plain], all, 9e9).join() === 'plain');
       const screen = read('app/choose-videos.tsx');
+      // Render the real footer component and press its controls for the queue states it can receive.
+      {
+        const React = require('react');
+        const start = screen.indexOf('function QueueActions(');
+        const end = screen.indexOf('\nconst makeStyles', start);
+        check('queue action component is present for behavioral tests', start >= 0 && end > start);
+        if (start >= 0 && end > start) {
+          const js = ts.transpileModule(screen.slice(start, end) + '\nQueueActions;', { compilerOptions: { target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.React } }).outputText;
+          const render = require('node:vm').runInNewContext(js, { React, Button: 'Button', ButtonPair: 'ButtonPair', C: { done: 'Done' }, workRowCopy: { remove: 'Remove' } });
+          const pairSource = read('components/ui/ButtonPair.tsx');
+          const pairJs = ts.transpileModule(pairSource, { compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.React, esModuleInterop: true } }).outputText;
+          {
+            const tree = render({ canRetry: false, canRemove: true, retryLabel: 'Resume', busy: false, onRetry() {}, onRemove() {}, onDone() {} });
+            check('Remove and Done form a pair when they are the only actions', tree.type === 'ButtonPair' && React.Children.toArray(tree.props.children).map((b) => b.props.label).join(',') === 'Done,Remove');
+          }
+          for (const [name, scale, wrapped] of [['normal width', 1, false], ['large text and stacked', 2, true]]) {
+            const module = { exports: {} };
+            const mocks = {
+              react: { ...React, useState: (initial) => [initial === null ? (wrapped ? scale : null) : initial, () => {}], useRef: (initial) => ({ current: initial }) },
+              'react-native': { View: 'View', StyleSheet: { create: (styles) => styles }, useWindowDimensions: () => ({ fontScale: scale, width: 320 }) },
+              '../../constants/theme': { spacing: { sm: 8 } },
+            };
+            new Function('require', 'module', 'exports', pairJs)((id) => mocks[id], module, module.exports);
+            const tree = render({ canRetry: true, canRemove: true, retryLabel: 'Resume', busy: false, onRetry() {}, onRemove() {}, onDone() {} });
+            const children = React.Children.toArray(tree.props.children);
+            const pair = children[0];
+            const drawn = module.exports.ButtonPair(pair.props);
+            const halves = React.Children.toArray(drawn.props.children);
+            const labels = halves.map((half) => half.props.children.props.label);
+            const bases = halves.map((half) => Object.assign({}, ...half.props.style).flexBasis);
+            check('waiting footer visual and accessibility order: ' + name, labels.join(',') === 'Remove,Resume' && children[1].props.label === 'Done' && bases.every((basis) => basis === (wrapped ? '100%' : 132)), { labels, bases });
+            const two = render({ canRetry: false, canRemove: true, retryLabel: 'Resume', busy: false, onRetry() {}, onRemove() {}, onDone() {} });
+            const drawnTwo = module.exports.ButtonPair(two.props);
+            const twoHalves = React.Children.toArray(drawnTwo.props.children);
+            const twoLabels = twoHalves.map((half) => half.props.children.props.label);
+            const twoBases = twoHalves.map((half) => Object.assign({}, ...half.props.style).flexBasis);
+            check('Remove and Done visual and accessibility order: ' + name, twoLabels.join(',') === 'Remove,Done' && twoBases.every((basis) => basis === (wrapped ? '100%' : 132)), { labels: twoLabels, bases: twoBases });
+          }
+          // Render the actual surrounding footer, including the optional actions above QueueActions.
+          const footerStart = screen.indexOf('<View style={styles.bottom}>', screen.indexOf('function QueueView('));
+          const footerEnd = screen.indexOf('\n        </View>', footerStart) + '\n        </View>'.length;
+          const footerJs = ts.transpileModule('function footer() { return (' + screen.slice(footerStart, footerEnd) + '); }\nfooter;', { compilerOptions: { target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.React } }).outputText;
+          for (const [name, reopen, account, retries, removable, expected] of [
+            ['choose again takes precedence over account', { url: 'old' }, true, 0, false, 'Choose again,Done'],
+            ['choose again and Done', { url: 'old' }, false, 0, false, 'Choose again,Done'],
+            ['try account and Remove/Resume/Done', null, true, 1, true, 'Try account,Remove,Resume,Done'],
+            ['try account and Remove/Done', null, true, 0, true, 'Try account,Done,Remove'],
+            ['try account and Retry/Done', null, true, 1, false, 'Try account,Done,Resume'],
+          ]) {
+            const calls = [];
+            const footer = require('node:vm').runInNewContext(footerJs, {
+              React, View: 'View', Text: 'Text', Button: 'Button', QueueActions: render, styles: { bottom: {}, error: {} },
+              reopen, canTryWithAccount: () => account, queue: { state: 'done' }, keepsWaiting: () => removable, queuePaused: () => false,
+              retryable: retries, unreached: retries, noRoom: false, busy: false, stopping: false,
+              C: { chooseAgain: 'Choose again', tryAgain: 'Try again', tryAgainFailed: () => 'Retry failed' },
+              signInCopy: { queueTryWithAccount: 'Try account' }, workRowCopy: { resume: 'Resume' }, notices: { engine: { retryNoSpace: 'No space' } },
+              router: { push: (destination) => calls.push(destination.pathname) }, tryWithAccount: () => calls.push('account'), retry: () => calls.push('retry'), remove: () => calls.push('remove'), done: () => calls.push('done'),
+            });
+            const buttons = [];
+            const visit = (node) => { if (!React.isValidElement(node)) return; if (node.type === 'Button') buttons.push(node); if (node.type === render) { visit(render(node.props)); return; } React.Children.forEach(node.props.children, visit); };
+            visit(footer());
+            buttons.forEach((button) => button.props.onPress());
+            const expectedCalls = expected.split(',').map((label) => ({ 'Choose again': '/download-options', 'Try account': 'account', Remove: 'remove', Resume: 'retry', Done: 'done' })[label]);
+            check('optional queue controls stay available: ' + name, buttons.map((b) => b.props.label).join(',') === expected && calls.join(',') === expectedCalls.join(','), { calls });
+          }
+          for (const [name, canRetry, canRemove, expected] of [
+            ['waiting with resume', true, true, 'Remove,Resume,Done'],
+            ['waiting without resume', false, true, 'Done,Remove'],
+            ['full with retry', true, false, 'Done,Resume'],
+            ['finished', false, false, 'Done'],
+          ]) {
+            const calls = [];
+            const tree = render({ canRetry, canRemove, retryLabel: 'Resume', busy: false, onRetry: () => calls.push('retry'), onRemove: () => calls.push('remove'), onDone: () => calls.push('done') });
+            const buttons = [];
+            const visit = (node) => { if (!React.isValidElement(node)) return; if (node.type === 'Button') buttons.push(node); React.Children.forEach(node.props.children, visit); };
+            visit(tree);
+            buttons.forEach((button) => button.props.onPress());
+            const wantCalls = expected.split(',').map((label) => ({ Remove: 'remove', Resume: 'retry', Done: 'done' })[label]);
+            check('queue controls and callbacks: ' + name, buttons.map((b) => b.props.label).join(',') === expected && calls.join(',') === wantCalls.join(','));
+            if (canRemove && canRetry) check('Done remains the last footer control: ' + name, buttons.at(-1)?.props.label === 'Done');
+            const disabled = render({ canRetry, canRemove, retryLabel: 'Resume', busy: true, onRetry() {}, onRemove() {}, onDone() {} });
+            const flags = []; const walk = (node) => { if (!React.isValidElement(node)) return; if (node.type === 'Button') flags.push(node.props.disabled); React.Children.forEach(node.props.children, walk); }; walk(disabled);
+            check('queue controls are disabled while busy: ' + name, flags.length > 0 && flags.every(Boolean));
+          }
+        }
+      }
       check('Done on the list closes it, keeps what waits and takes its notification down', /const done = async[\s\S]{0,260}if \(queue && keepsWaiting\(queue\)\) await maglevEngine\.videoWorkSeen\(id\);\s*else await maglevEngine\.videoWorkDismiss\(id\);\s*onClose\(\);/.test(screen)
         && /AsyncFunction\("videoWorkSeen"\)[\s\S]{0,120}VideoNotices\.cancel\(it, id\)/.test(read(`${ktDir}MaglevEngineModule.kt`)));
-      check('the screen of a list that Done keeps can remove it', /keepsWaiting\(queue\) && !queuePaused\(queue\) \? <Button label=\{workRowCopy\.remove\}/.test(screen));
+      check('the screen wires Remove only for a kept, unpaused list', /canRemove=\{keepsWaiting\(queue\) && !queuePaused\(queue\)\}[\s\S]{0,400}onRemove=\{\(\) => void remove\(\)\}/.test(screen));
+      check('the header keeps the original Back handler', /<Screen title=\{isBatch \? BC\.detailsTitle : queue\.title \|\| C\.title\} onBack=\{onClose\}>/.test(screen));
       check('a list Stop Maglev paused is still running for the engine, so its screen offers no Remove', VW.queuePaused({ ...old.rate, state: 'paused' }) && ['done', 'stopped', 'full'].every((state) => !VW.queuePaused({ ...old.rate, state })));
       check('a Remove the engine refuses does not close the screen as if it had worked', /const remove = async[\s\S]{0,200}const res = await maglevEngine\.videoWorkDismiss\(id\);\s*if \(res\.ok\) return onClose\(\);[^;]*setBusy\(false\);\s*reload\.current\(\);/.test(screen));
+      {
+        const start = screen.indexOf('  const done = async () => {');
+        const end = screen.indexOf('  // A finished list runs', start);
+        const js = ts.transpileModule(screen.slice(start, end) + '\n({ done, remove });', { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+        for (const [name, waiting, initialBusy, accepted, action, expected] of [
+          ['Done preserves waiting entries', true, false, true, 'done', 'busy,seen,close'],
+          ['Done clears an ordinary finished list', false, false, true, 'done', 'busy,dismiss,close'],
+          ['Remove forgets the waiting list', true, false, true, 'remove', 'busy,dismiss,close'],
+          ['a refused Remove reloads instead of closing', true, false, false, 'remove', 'busy,dismiss,ready,reload'],
+          ['a busy Done does nothing', true, true, true, 'done', ''],
+          ['a busy Remove does nothing', true, true, true, 'remove', ''],
+        ]) {
+          const calls = [];
+          const handlers = require('node:vm').runInNewContext(js, {
+            busy: initialBusy, queue: { waiting }, id: 'queue', keepsWaiting: (q) => q.waiting,
+            setBusy: (v) => calls.push(v ? 'busy' : 'ready'), onClose: () => calls.push('close'), reload: { current: () => calls.push('reload') },
+            maglevEngine: { videoWorkSeen: async () => { calls.push('seen'); }, videoWorkDismiss: async () => { calls.push('dismiss'); return { ok: accepted }; } },
+          });
+          const React = require('react');
+          const startActions = screen.indexOf('function QueueActions(');
+          const endActions = screen.indexOf('\nconst makeStyles', startActions);
+          const actionsJs = ts.transpileModule(screen.slice(startActions, endActions) + '\nQueueActions;', { compilerOptions: { target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.React } }).outputText;
+          const renderActions = require('node:vm').runInNewContext(actionsJs, { React, Button: 'Button', ButtonPair: 'ButtonPair', C: { done: 'Done' }, workRowCopy: { remove: 'Remove' } });
+          const tree = renderActions({ canRetry: true, canRemove: true, retryLabel: 'Resume', busy: initialBusy, onRetry() {}, onDone: handlers.done, onRemove: handlers.remove });
+          let selected;
+          const find = (node) => { if (!React.isValidElement(node)) return; if (node.type === 'Button' && node.props.label === (action === 'done' ? 'Done' : 'Remove')) selected = node; React.Children.forEach(node.props.children, find); };
+          find(tree);
+          await selected.props.onPress();
+          check('queue outcome: ' + name, calls.join(',') === expected, calls);
+        }
+      }
       // A list from a private tab leaves no title or link behind: it goes as a finished list does.
       const hidden = { ...old.rate, noSite: true };
       check('a list from a private tab is not kept for what waits', !PL.keepsWaiting(hidden) && PL.unreachedCount(hidden) === 3 && VW.staleQueueIds([hidden], all, 9e9).join() === 'rate' && VW.staleQueueIds([{ ...hidden, createdAt: 1 }, newer], new Set(), 9e9).join() === 'rate');
@@ -2335,7 +2459,39 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
       check('storage still full: known when what is free is no more than the reserve, on the phone or on the card it saves to',
         noRoomLeft({ ...phone, freeBytes: 0 }) && noRoomLeft({ ...phone, freeBytes: GB }) && noRoomLeft({ ...phone, freeBytes: 50 * GB, targetFreeBytes: 100 * MB }) && noRoomLeft({ totalBytes: 16 * GB, freeBytes: 500 * MB }));
       check('storage no longer full, or not known: Try again goes on', !noRoomLeft({ ...phone, freeBytes: GB + 1 }) && !noRoomLeft({ ...phone, freeBytes: -1 }) && !noRoomLeft(null) && !noRoomLeft({ ...phone, freeBytes: 50 * GB, targetFreeBytes: null }));
-      check('Try again on a full disk says so before it starts a new list', /if \(queue\.state === 'full'\) \{\s*const space = await maglevEngine\.getFreeSpace\(queue\.folder \?\? null\)[\s\S]{0,120}noRoomLeft\(space\)[\s\S]{0,160}return;[\s\S]*?videoQueueStart\(/.test(read('app/choose-videos.tsx')));
+      {
+        const queueSource = read(`${ktDir}videosites/PlaylistQueue.kt`);
+        const grants = read(`${ktDir}videosites/signin/SignInGrants.kt`);
+        const retry = queueSource.split('private fun retryFailedLocked(')[1].split('private fun saveFailure')[0];
+        check('full and done retries reactivate only existing revocable consent', /SignInGrants\.resumeQueue\(c, id\)/.test(retry) && !/q0\.optBoolean\("useAccount"\)/.test(retry) && /"full"/.test(retry));
+        check('the grant store parks and resumes existing grants without creating one', /fun parkQueue\(/.test(grants) && /fun resumeQueue\(/.test(grants) && /optBoolean\("active", true\)/.test(grants));
+        const bridgeStop = read(`${ktDir}MaglevEngineModule.kt`).split('AsyncFunction("videoQueueStopAccount")')[1].split('AsyncFunction("videoSitesUpdate")')[0];
+        check('an account stop arriving after the queue becomes full still removes its grant', /q != null && q\.optString\("kind"\) == "queue"/.test(bridgeStop) && !/optString\("state"\)/.test(bridgeStop) && /SignInGrants\.revokeQueue\(c, id\)/.test(bridgeStop));
+      }
+      {
+        const source = read('app/choose-videos.tsx');
+        const start = source.indexOf('  const retry = async () => {', source.indexOf('function QueueView('));
+        const end = source.indexOf('\n  if (gone && !queue)', start);
+        const code = ts.transpileModule(source.slice(start, end) + '\nretry;', { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+        for (const [name, space, result, expected] of [
+          ['enough space', { ok: true, totalBytes: 128 * GB, freeBytes: 3 * GB }, { ok: true }, 'space,retry,reload'],
+          ['still full', { ok: true, totalBytes: 128 * GB, freeBytes: 0 }, { ok: true }, 'space,noRoom'],
+          ['space unknown', null, { ok: true }, 'space,retry,reload'],
+          ['space check throws', 'throws', { ok: true }, 'space,retry,reload'],
+          ['retry refused', { ok: true, totalBytes: 128 * GB, freeBytes: 3 * GB }, { ok: false }, 'space,retry,refused'],
+        ]) {
+          const calls = [];
+          const handler = require('node:vm').runInNewContext(code, {
+            queue: { state: 'full', entries: disk, folder: 'folder', title: 'List', pageUrl: 'https://example.com' }, busy: false, stopInFlight: { current: false },
+            retryableEntries: PL.retryableEntries, noRoomLeft, id: 'old', haptic() {}, setBusy() {}, setNoRoom: (v) => { if (v) calls.push('noRoom'); },
+            setRefused: (v) => { if (v) calls.push('refused'); }, setStopping() {}, reload: { current: () => calls.push('reload') },
+            maglevEngine: { getFreeSpace: async (folder) => { calls.push(folder === 'folder' ? 'space' : 'wrong folder'); if (space === 'throws') throw new Error('unavailable'); return space; }, videoQueueRetryFailed: async (id) => { calls.push(id === 'old' ? 'retry' : 'wrong queue'); return result; }, videoQueueStart: async () => { calls.push('new queue'); return { ok: true }; }, videoWorkDismiss: async () => calls.push('dismiss') },
+            router: { replace: () => calls.push('replace') }, prefs: {}, defaultPlaylistQuality() {}, retryFailedHere() {},
+          });
+          await handler();
+          check('full retry uses the same queue: ' + name, calls.join(',') === expected, calls);
+        }
+      }
       check('storage full: Try again starts over with every entry that is not in', PL.retryableEntries(disk, 'full').map((e) => e.id).join() === 'b,c', PL.retryableEntries(disk, 'full'));
     }
     // The notice of a stopped list says why with the same sentences as the list itself.

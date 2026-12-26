@@ -32,7 +32,7 @@ import { useSaveTo } from '../components/add/useSaveTo';
 import { saveOptions } from '../utils/saveChoice';
 import { NoSpaceBanner } from '../components/add/NoSpaceBanner';
 import { CARD_TOO_BIG_TITLE, probeErrorView } from '../utils/downloadCopy';
-import { banners, empty, mobileDataLine, notices, queueCopy, recognisedCopy, sessionCopy, videoReadErrorTitle } from '../constants/copy';
+import { banners, empty, mobileDataLine, notices, queueCopy, recognisedCopy, sessionCopy, signInCopy, videoReadErrorTitle } from '../constants/copy';
 import { isCloudShareLink, recognisedLink } from '../utils/linkRecognised';
 import { useSettings } from '../context/SettingsContext';
 import { START_ENGINE_LABEL, engineStoppedBody, isEngineStopped } from '../utils/addErrorNotice';
@@ -41,7 +41,7 @@ import { extractYouTubePlaylistUrl, isPlaylistUrl } from '../utils/videoPlaylist
 import { openBrowser } from '../utils/browser/openBrowser';
 import { NextTimeQuestion, SignInErrorBlock, useNextTimeQuestion } from '../components/videoSites/SignInBlock';
 import { VideoReadFailed } from '../components/videoSites/VideoReadFailed';
-import { isSignInCode, privateReadMode, startFailureText } from '../utils/signIn';
+import { BROWSER_ACTION_ACCESSIBILITY_LABEL, isSignInCode, privateReadMode, startFailureText } from '../utils/signIn';
 import { fileKind } from '../utils/fileKind';
 import { SubtitlesAutoRow, useSubtitlesAuto } from '../components/search/SubtitlesAutoRow';
 import { askSubtitles, markNotThisOne } from '../utils/subtitles/requests';
@@ -147,7 +147,7 @@ export default function AddDownloadScreen() {
   // The read is a guess on a link that isn't on the video-site list (the check called it a page): it says so while it
   // works and gives up after PAGE_READ_MS.
   const [pageRead, setPageRead] = useState(false);
-  // The video-site read's error code, for the second action of its error screen (Open in Maglev's browser).
+  // The video-site read's error code, for the second action of its error screen (Browser).
   const [siteCode, setSiteCode] = useState<string | null>(null);
   // The site (and where an account would have come from) the read's error names, for the sign-in block.
   const [siteDetails, setSiteDetails] = useState<VideoSiteErrorDetails | null>(null);
@@ -955,10 +955,11 @@ export default function AddDownloadScreen() {
   }
   if (phase === 'error' && readerOld) {
     return (
-      <Screen title="Add a link" onBack={close}>
+      <Screen title="Add a link" onBack={close} scroll>
         <EmptyBlock
           icon="warning"
           error
+          pairedActions
           title={empty.addDownload.badLink.title}
           body={errorView?.body}
           primary={{ label: videoSitesCopy.add.updateNow, onPress: () => void updateReaderAndRetry() }}
@@ -969,16 +970,17 @@ export default function AddDownloadScreen() {
   }
   if (phase === 'error' && noVideo) {
     return (
-      <Screen title="Add a link" onBack={close}>
+      <Screen title="Add a link" onBack={close} scroll>
         <EmptyBlock
           icon="warning"
           error
+          pairedActions
           title={errorView?.title ?? empty.addDownload.badLink.title}
           body={errorView?.body}
           primary={{ label: 'Back', onPress: backToInput }}
           secondary={
             videoSiteErrorAction(siteCode ?? undefined).secondary === 'browser'
-              ? { label: "Open in Maglev's browser", onPress: () => openBrowser(router, { url: urlRef.current }, 'replace') }
+              ? { label: signInCopy.openInBrowser, accessibilityLabel: BROWSER_ACTION_ACCESSIBILITY_LABEL, onPress: () => openBrowser(router, { url: urlRef.current }, 'replace') }
               : undefined
           }
         />
@@ -1009,6 +1011,7 @@ export default function AddDownloadScreen() {
           icon="warning"
           error
           title={errorView?.title ?? empty.addDownload.badLink.title}
+          pairedActions={!!siteCode}
           body={signsInHere ? undefined : errorView?.body}
           primary={
             notAFile

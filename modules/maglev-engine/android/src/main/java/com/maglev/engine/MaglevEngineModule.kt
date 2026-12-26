@@ -1413,20 +1413,20 @@ class MaglevEngineModule : Module() {
             videoWork(promise) { com.maglev.engine.videosites.PlaylistQueue.retryWithAccount(it, id) }
         }
 
-        // Try again on a playlist queue that is done: the entries that failed (or one of them) run again in the same queue.
+        // Try again on a done or full playlist queue: eligible entries run again in the same queue.
         AsyncFunction("videoQueueRetryFailed") { id: String, entryId: String?, promise: Promise ->
             videoWork(promise) { com.maglev.engine.videosites.PlaylistQueue.retryFailed(it, id, entryId) }
         }
 
-        // "Stop using my account" on a running queue's card: that queue's grant goes, the list is untouched.
+        // A tap on the running card still revokes the grant if the queue ended before the handler reached it.
         AsyncFunction("videoQueueStopAccount") { id: String, promise: Promise ->
             videoWork(promise) { c ->
-                val running = synchronized(com.maglev.engine.videosites.VideoWork.lock) {
+                val isQueue = synchronized(com.maglev.engine.videosites.VideoWork.lock) {
                     val q = com.maglev.engine.videosites.VideoWork.load(c, id)
-                    q != null && q.optString("kind") == "queue" && q.optString("state") == "running"
+                    q != null && q.optString("kind") == "queue"
                 }
                 // Under SignInFiles.lock, after the VideoWork lock is released: no step holds both.
-                if (running && com.maglev.engine.videosites.signin.SignInGrants.revokeQueue(c, id)) {
+                if (isQueue && com.maglev.engine.videosites.signin.SignInGrants.revokeQueue(c, id)) {
                     mapOf("ok" to true)
                 } else {
                     Json.failure("INVALID_STATE", "That list isn't using your account.")

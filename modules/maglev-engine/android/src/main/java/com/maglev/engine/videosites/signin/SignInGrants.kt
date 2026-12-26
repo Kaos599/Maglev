@@ -20,11 +20,12 @@ object SignInGrants {
     private fun file(c: Context) = File(SignInFiles.dir(c), FILE)
 
     private fun read(c: Context): MutableList<JSONObject> {
-        val text = SignInFiles.readText(file(c)) ?: return mutableListOf()
-        return try {
-            val a = JSONArray(text)
-            (0 until a.length()).mapNotNull { a.optJSONObject(it) }.toMutableList()
-        } catch (_: Throwable) { mutableListOf() }
+        val target = file(c)
+        // A failed directory or file read is not evidence that no grants exist.
+        val names = target.parentFile?.list() ?: throw java.io.IOException("grant directory unavailable")
+        if (target.name !in names) return mutableListOf()
+        val a = JSONArray(target.readText(Charsets.UTF_8))
+        return (0 until a.length()).map { a.getJSONObject(it) }.toMutableList()
     }
 
     private fun write(c: Context, items: List<JSONObject>) {
@@ -45,14 +46,14 @@ object SignInGrants {
     }
 
     private fun hasGrantLocked(c: Context, queueId: String, site: String): Boolean =
-        read(c).any { it.optString("queue") == queueId && it.optString("site") == site }
+        read(c).any { it.optString("queue") == queueId && it.optString("site") == site && it.optBoolean("active", true) }
 
     /** True when [queueId] has a grant for [site]. */
     fun hasGrant(c: Context, queueId: String, site: String): Boolean = synchronized(SignInFiles.lock) { hasGrantLocked(c, queueId, site) }
 
     /** The sites [queueId] has grants for. */
     fun sitesOf(c: Context, queueId: String): List<String> = synchronized(SignInFiles.lock) {
-        read(c).filter { it.optString("queue") == queueId }.map { it.optString("site") }
+        read(c).filter { it.optString("queue") == queueId && it.optBoolean("active", true) }.map { it.optString("site") }
     }
 
     /**
@@ -64,13 +65,43 @@ object SignInGrants {
         try {
             synchronized(SignInFiles.lock) {
                 val items = read(c)
-                if (items.any { it.optString("queue") == queueId && it.optString("site") == site }) return
+                val existing = items.firstOrNull { it.optString("queue") == queueId && it.optString("site") == site }
+                if (existing != null) {
+                    if (!existing.optBoolean("active", true)) { existing.put("active", true); write(c, items) }
+                    return
+                }
                 items.add(JSONObject().put("queue", queueId).put("site", site).put("at", System.currentTimeMillis()))
                 write(c, items)
             }
         } catch (t: Throwable) {
             throw SignInException(SignInCodes.UNAVAILABLE, site, cause = t)
         }
+    }
+
+    /** Park existing consent without letting an ended queue use it. Site and queue revocations still remove it. */
+    fun parkQueue(c: Context, queueId: String) = synchronized(SignInFiles.lock) {
+        val items = read(c)
+        val active = items.filter { it.optString("queue") == queueId && it.optBoolean("active", true) }
+        if (active.isNotEmpty()) {
+            active.forEach { it.put("active", false) }
+            write(c, items)
+        }
+    }
+
+    /** Resume only grants that still exist; a revoked or missing grant is never recreated. */
+    fun resumeQueue(c: Context, queueId: String): Boolean = try {
+        synchronized(SignInFiles.lock) {
+            val items = read(c)
+            val grants = items.filter { it.optString("queue") == queueId }
+            val parked = grants.filter { !it.optBoolean("active", true) }
+            if (parked.isNotEmpty()) {
+                parked.forEach { it.put("active", true) }
+                write(c, items)
+            }
+            grants.isNotEmpty()
+        }
+    } catch (t: Throwable) {
+        throw SignInException(SignInCodes.UNAVAILABLE, cause = t)
     }
 
     /** `YouStop`: removes every grant for [site], inside the same lock section as the site's removal from the list. Call under [SignInFiles.lock]. */
@@ -99,27 +130,29 @@ object SignInGrants {
         }
     }
 
-    /**
-     * `Restart`: only at `EngineHost`'s start, before Maglev takes any bridge call or resumes a queue. Reads which queues
-     * are running (under `VideoWork.lock`, released), then under [SignInFiles.lock] drops every grant whose queue isn't one
-     * of them. Never from [grant]: a sweep there could drop another start's grant written a moment before its queue file.
-     */
+    /** At startup, keep running grants, park ended grants, and discard stopped or missing queues. */
     fun sweep(c: Context) {
         try {
-            val running = synchronized(VideoWork.lock) { VideoWork.all(c) }
-                .filter { it.optString("kind") == "queue" && it.optString("state") == "running" }
-                .map { it.optString("id") }
-                .toSet()
-            sweep(c, running)
+            val states = synchronized(VideoWork.lock) { VideoWork.all(c) }
+                .filter { it.optString("kind") == "queue" }
+                .associate { it.optString("id") to it.optString("state") }
+            sweep(c, states)
         } catch (_: Throwable) { }
     }
 
-    /** [sweep] with the running queues' ids given. */
-    internal fun sweep(c: Context, runningQueueIds: Set<String>) {
+    /** Reconcile after process death, before any queue resumes. */
+    internal fun sweep(c: Context, queueStates: Map<String, String>) {
         synchronized(SignInFiles.lock) {
             val items = read(c)
-            val kept = items.filter { it.optString("queue") in runningQueueIds }
-            if (kept.size != items.size) write(c, kept)
+            val kept = items.filter { queueStates[it.optString("queue")] in setOf("running", "full", "done") }
+            var changed = kept.size != items.size
+            kept.forEach {
+                if (queueStates[it.optString("queue")] in setOf("full", "done") && it.optBoolean("active", true)) {
+                    it.put("active", false)
+                    changed = true
+                }
+            }
+            if (changed) write(c, kept)
         }
     }
 }
