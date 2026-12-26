@@ -236,7 +236,15 @@ const read = (p) => fs.readFileSync(path.join(__dirname, '..', p), 'utf8');
   check('the Reminder row can receive keyboard focus and shows the inset outline', target.props.focusable === true && hasInsetFocus());
   target.props.onBlur?.();
   check('blurring the Reminder row removes the outline', typeof target.props.onBlur === 'function' && !hasInsetFocus());
-  await target.props.onPress();
+  live.collect(live.render(), 'Pressable')[0].props.onFocus();
+  const pending = live.collect(live.render(), 'Pressable')[0].props.onPress();
+  const saving = live.collect(live.render(), 'Pressable')[0];
+  check('saving keeps the Reminder switch focusable and its focus outline visible',
+    saving.props.focusable === true && !saving.props.disabled && saving.props.accessibilityState.busy && hasInsetFocus());
+  await saving.props.onPress();
+  check('another activation during the save does not write twice', live.writes().join() === 'true');
+  await pending;
+  check('completing the save keeps the Reminder focus outline visible', hasInsetFocus());
   view = live.render(); rowView = live.collect(view, 'ListRow')[0]; switches = live.collect(view, 'Toggle');
   check('turning reminders on saves consent and keeps the same description', live.writes().join() === 'true' && switches[0].props.value && rowView.props.subtitle === c.settingsBody);
   await live.collect(view, 'Pressable')[0].props.onPress();

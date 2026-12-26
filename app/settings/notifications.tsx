@@ -57,10 +57,11 @@ function Reminders() {
   }, [refresh]));
 
   const row = reminderRow(state);
-  const disabled = row.disabled || busy;
+  const { disabled } = row;
   const { focusStyle, onFocus, onBlur } = useFocusRing({ disabled, offset: -2 });
   const toggle = async () => {
-    if (disabled || writing.current) return;
+    // Keep the focused switch available while a save is pending, but ignore repeat presses.
+    if (disabled || busy || writing.current) return;
     writing.current = true;
     generation.current++;
     setBusy(true);
