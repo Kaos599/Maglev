@@ -191,7 +191,7 @@ Maglevの**Settings**タブ上部にある検索ボックスを使うと、任�
 | <span id="setting-browser-list-ubo-quick-fixes">uBlock Origin quick fixes</span> | Built in | ほかのリストで壊れたサイトに当日中の修正を適用します。デフォルト：オン。 |
 | <span id="setting-browser-list-anti-adblock">Adblock Warning Removal List</span> | Built in | 一部のサイトが表示する「広告ブロッカーをオフにしてください」の壁を消します。デフォルト：オン。 |
 | <span id="setting-browser-list-maglev-fixes">Maglev fixes</span> | Built in | ほかのリストが見逃すサインインポップアップや「アプリで開く」バナーを捕捉します。デフォルト：オン。 |
-| <span id="setting-browser-list-hagezi-pro">HaGeZi Pro: trackers and telemetry</span> | Built in | DNSブロッカーが捕捉する追跡、テレメトリ、広告サーバーをブロックします。デフォルト：オン。 |
+| <span id="setting-browser-list-hagezi-pro">HaGeZi Pro: trackers and telemetry</span> | Built in | DNSブロッカーが捕捉する追跡、テレメトリ、広告サーバーをブロックします。デフォルト：オフ。組み込みリストを超えた範囲が必要な場合にオンにします。 |
 | <span id="setting-browser-list-stevenblack">StevenBlack hosts</span> | Built in | 広告とマルウェアのアドレスを含む大規模なhostsリストを追加します。デフォルト：オフ。組み込みリストを超えた範囲が必要な場合にオンにします。 |
 | <span id="setting-browser-group-malware">Malware</span> | Malware | uBlock OriginリストのMalwareグループで、詐欺、フィッシング、悪意あるダウンロードを広めるサイト向けです。 |
 | <span id="setting-browser-group-multipurpose">Multipurpose</span> | Multipurpose | 広告と追跡サーバーをブロックする汎用hostsリストのMultipurposeグループ。 |
@@ -208,7 +208,7 @@ Maglevの**Settings**タブ上部にある検索ボックスを使うと、任�
 |---|---|---|
 | <span id="setting-browser-hide-small">Hide small files in Find videos</span> | Found files | 見つかったファイルの一覧で、1 MB未満の動画・音声と50 KB未満の画像を隠します。デフォルト：オン。 |
 | <span id="setting-browser-name-after-page">Name found files after the page</span> | Found files | サイトが意味のない名前を付けた場合、見つかったファイルにページにちなんだ名前を付けます。デフォルト：オン。 |
-| <span id="setting-browser-files-button">Show Files button</span> | Found files | Webページの上にFilesボタンを表示します。長押ししてドラッグすると移動でき、Filesはページの⋮メニューにも常にあります。デフォルト：オン。 |
+| <span id="setting-browser-files-button">Show Found button</span> | Found files | Webページの上にFoundボタンを表示します。長押ししてドラッグすると移動でき、Foundはページの⋮メニューにも常にあります。デフォルト：オン。 |
 | <span id="setting-browser-https-first">Use https when possible</span> | Security | ページを開くとき、平文のhttpより先に安全なhttpsのアドレスを試します。デフォルト：オン。 |
 
 ## Browser · General

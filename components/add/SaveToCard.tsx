@@ -324,7 +324,7 @@ function NewFolderSheet({
       </Text>
       <ButtonPair>
         <Button label={saveToCard.useFolder} fullWidth disabled={!clean} onPress={submit} />
-        <Button label={saveToCard.cancel} variant="ghost" fullWidth onPress={onClose} />
+        <Button label={saveToCard.cancel} variant="secondary" fullWidth onPress={onClose} />
       </ButtonPair>
     </Sheet>
   );

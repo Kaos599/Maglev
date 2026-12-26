@@ -6,7 +6,7 @@ import { ThemeColors, spacing, type } from '../../constants/theme';
 import { formatBytes } from '../../constants/format';
 import { haptic } from '../../constants/haptics';
 import { dismissClip } from '../../utils/prefs/clipboard';
-import { Button, Sheet } from '../ui';
+import { Button, ButtonPair, Sheet } from '../ui';
 import { useCopied } from '../motion';
 import { copiedCopy } from '../../constants/copy';
 import { sharingHint, sharingWords } from './sharing';
@@ -140,7 +140,6 @@ export function ResultPreviewSheet({ result, onClose, onAdd, onOpenInBrowser, li
           </View>
         ))}
         {hint ? <Text style={styles.warn}>{hint}</Text> : null}
-        <Button label={shown?.added ? 'Already added' : 'Add'} icon="download" fullWidth disabled={shown?.added} onPress={onAdd} />
         {shownKind || shown?.detailUrl ? (
           <View style={styles.row}>
             {shownKind ? (
@@ -162,6 +161,10 @@ export function ResultPreviewSheet({ result, onClose, onAdd, onOpenInBrowser, li
         ) : null}
         {busy && slow ? <Text style={styles.note}>Getting the {noun}…</Text> : failure && (!shownKind || failure === 'unavailable') ? <Text style={styles.fail}>This result has no public link to share.</Text>
           : failure === 'retry' ? <Text style={styles.fail}>Couldn't get the {noun}. Try again.</Text> : null}
+        <ButtonPair>
+          <Button label={shown?.added ? 'Already added' : 'Add'} icon="download" fullWidth disabled={shown?.added} onPress={onAdd} />
+          <Button label="Close" variant="secondary" fullWidth onPress={onClose} />
+        </ButtonPair>
       </View>
     </Sheet>
   );

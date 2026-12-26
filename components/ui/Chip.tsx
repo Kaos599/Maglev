@@ -2,6 +2,7 @@ import React, { useMemo } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, alpha, radius, spacing, type, touch } from '../../constants/theme';
+import { perTheme } from '../../constants/perTheme';
 import { PressableScale } from './PressableScale';
 
 export interface ChipProps {
@@ -51,7 +52,7 @@ export function Chip({ label, selected = false, onPress, count, disabled = false
   );
 }
 
-const makeStyles = (c: ThemeColors) =>
+const makeStyles = perTheme((c: ThemeColors) =>
   StyleSheet.create({
     chip: {
       minHeight: touch.min,
@@ -80,4 +81,5 @@ const makeStyles = (c: ThemeColors) =>
       justifyContent: 'center',
     },
     countText: { ...type.mono, fontSize: type.size.xs },
-  });
+  }),
+);

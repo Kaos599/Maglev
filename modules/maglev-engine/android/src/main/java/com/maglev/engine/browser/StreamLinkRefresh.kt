@@ -27,7 +27,7 @@ object StreamLinkRefresh {
 
     /**
      * Reads [frameUrl] with [userAgent] and returns a link with [foundUrl]'s path, or a failure envelope.
-     * [cookie] belongs to [frameUrl]'s site. [referer] is the tab's page when [frameUrl] is a frame inside it.
+     * [cookie] belongs to [frameUrl]'s host. [referer] is the tab's page when [frameUrl] is a frame inside it.
      */
     fun resolve(frameUrl: String, foundUrl: String, userAgent: String, cookie: String?, referer: String?, timeoutMs: Long): Map<String, Any?> {
         val readMs = maxOf(timeoutMs, MIN_READ_MS.toLong()).toInt()
@@ -169,6 +169,14 @@ object StreamLinkRefresh {
     }
 
     /**
+     * Asked on every hop. The header may hold cookies of [owner]'s host alone, and two hosts under one name (customers of
+     * one CDN) can belong to different people, so no other host receives it. Neither does a plain http address when the
+     * page is https, where anyone on the network could read it.
+     */
+    internal fun cookieGoesTo(owner: URL?, to: URL): Boolean =
+        owner != null && to.host.equals(owner.host, ignoreCase = true) && (to.protocol == "https" || owner.protocol == "http")
+
+    /**
      * Reads [start], following redirects. [cookie] is the one the browser holds for [cookieUrl]. [homeStart] lets the first
      * address be on the own network; after that, as in OwnNetwork.open, no outside hop may lead there.
      */
@@ -199,10 +207,7 @@ object StreamLinkRefresh {
                 conn.setRequestProperty("User-Agent", ua)
                 conn.setRequestProperty("Accept", "text/html,application/xhtml+xml,*/*;q=0.8")
                 if (!referer.isNullOrBlank()) conn.setRequestProperty("Referer", referer)
-                // Asked again on every hop: another site must not receive the cookie, and neither must a plain http
-                // address when it belongs to an https page, where anyone on the network could read it.
-                val ownSite = owner != null && RegistrableHost.sameSite(u.host, owner.host) && (u.protocol == "https" || owner.protocol == "http")
-                if (ownSite && !cookie.isNullOrBlank()) conn.setRequestProperty("Cookie", cookie)
+                if (cookieGoesTo(owner, u) && !cookie.isNullOrBlank()) conn.setRequestProperty("Cookie", cookie)
                 val code = conn.responseCode
                 if (code in 300..399) {
                     val loc = conn.getHeaderField("Location") ?: throw IllegalStateException("redirect without target")

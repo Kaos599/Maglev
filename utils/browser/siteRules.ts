@@ -1,3 +1,4 @@
+import { siteKey } from '../browserUrl.ts';
 import { addSiteHost, hostAllowed, hostFrom, normalizeSiteHost, registrablePart } from './popups.ts';
 
 /** Hosting providers whose subdomains are separate sites. Mirrors RegistrableHost.siteOf on Android. */
@@ -6,6 +7,25 @@ const SHARED_SUFFIXES = new Set([
         'web.app', 'firebaseapp.com', 'blogspot.com', 'wordpress.com', 'tumblr.com', 'azurewebsites.net',
         'onrender.com', 'fly.dev', 'glitch.me', 'repl.co', 'surge.sh', 'neocities.org', 'bitbucket.io',
 ]);
+
+/**
+ * Whether the entry `site` allows cookies from other sites on `host`: the site itself and everything under it, as in
+ * Allowed sites. A host whose subdomains belong to different people (tumblr.com) covers only itself, since the switch
+ * says it is on for one site. Mirrors SiteCookies.allowed on Android.
+ */
+export function cookieSiteCovers(site: string, host: string): boolean {
+  const h = siteKey(host);
+  return h !== '' && (h === site || (!SHARED_SUFFIXES.has(site) && h.endsWith(`.${site}`)));
+}
+
+/**
+ * Blocking on the page's site, for "Blocking on this site" in Site settings and "Block ads" in the ⋮ menu: whether it is
+ * on, and what a tap changes. During "Reload without blocking" it is off though the site is not an Allowed site, so a
+ * tap ends that visit; adding the site there would turn blocking off for good.
+ */
+export function siteBlocking(allowed: boolean, visitExempt: boolean): { on: boolean; tap: 'site' | 'visit' } {
+  return { on: !allowed && !visitExempt, tap: visitExempt && !allowed ? 'visit' : 'site' };
+}
 
 export function redirectSiteKey(address: string): string {
   const host = hostFrom(address, true);
@@ -20,11 +40,20 @@ export function setRedirectBlock(sites: string[], key: string, blocked: boolean)
 }
 
 type PopupRules = { popupAllowHosts: string[]; popupBlockHosts: string[] };
-type SiteRules = PopupRules & { redirectBlockHosts: string[] };
+type SiteRules = PopupRules & { redirectBlockHosts: string[]; crossSiteAllowHosts?: string[] };
 export type PopupOverride = 'default' | 'allow' | 'block';
 
 export function configuredSiteHosts(prefs: SiteRules): string[] {
-  return [...new Set([...prefs.popupAllowHosts, ...prefs.popupBlockHosts, ...prefs.redirectBlockHosts])].sort();
+  const cookies = (prefs.crossSiteAllowHosts ?? []).map(cookieSiteKey);
+  return [...new Set([...prefs.popupAllowHosts, ...prefs.popupBlockHosts, ...prefs.redirectBlockHosts, ...cookies])].sort();
+}
+
+/** The site whose settings page an "Allow cookies from other sites" entry is on: m.example.com is on example.com's. */
+const cookieSiteKey = (entry: string) => hostFromAddress(entry) || entry;
+
+/** The entries of `list` that belong on the settings page of `host`: its own, and those that cover it. */
+export function cookieSitesOf(list: readonly string[], host: string): string[] {
+  return list.filter((entry) => cookieSiteKey(entry) === siteKey(host) || cookieSiteCovers(entry, host));
 }
 
 /** What the browser does for this host: any covering entry counts, a block beating an allow, as in the page menu. */

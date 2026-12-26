@@ -96,7 +96,7 @@ Boost wants mobile data when **all** of these hold:
 | No proxy is set | settings push |
 | Data Saver is off for Maglev (`ConnectivityManager.getRestrictBackgroundStatus()` is not `ENABLED`) | read on each evaluate, and on `ACTION_RESTRICT_BACKGROUND_CHANGED` |
 | Battery saver is off (`PowerManager.isPowerSaveMode`) | `ACTION_POWER_SAVE_MODE_CHANGED` |
-| The phone is not hot (thermal status below `THERMAL_STATUS_SEVERE`) | `PowerManager.addThermalStatusListener` |
+| The phone is not hot (the rule is under [Battery and heat](#battery-and-heat)) | the battery's temperature from `ACTION_BATTERY_CHANGED`, which governance already listens to for charging; `PowerManager.addThermalStatusListener` |
 | The limit is not reached | the engine's `boost` event |
 
 When it wants mobile data and holds no request, it calls:
@@ -238,7 +238,7 @@ What Boost is doing, as `BoostController` sees it. One state at a time, shown in
 | Boosting, Waiting, Idle | roaming | Off: roaming |
 | Off: roaming | roaming ends | Idle |
 | Boosting, Waiting | battery saver, heat, Data Saver, proxy | the matching state |
-| the matching state | that input clears (heat: below `THERMAL_STATUS_MODERATE`) | Idle |
+| the matching state | that input clears (heat: the battery at 40 °C or below, and Android's status below `THERMAL_STATUS_CRITICAL`) | Idle |
 | any | Android closes Maglev | gone; on restart, evaluated from scratch |
 
 Every move out of Boosting calls `setNetwork(0)` first.
@@ -261,7 +261,11 @@ The mobile radio stays in its high-power state while bytes move on it, and the p
 
 - Boost releases mobile data 30 seconds after downloads go idle, and at once on every other reason to stop.
 - Battery saver pauses Boost. The existing battery cut-off rule pauses all transfers below its level, so Boost with them.
-- Heat: at `THERMAL_STATUS_SEVERE` Boost pauses; it comes back below `THERMAL_STATUS_MODERATE`, so it does not flap at the edge.
+- Heat: Boost pauses when the battery is above 42.0 °C and runs again at 40.0 °C or below, so it does not flap at the edge. A phone that is only warm keeps Boost: `THERMAL_STATUS_MODERATE` and `THERMAL_STATUS_SEVERE` alone never pause it.
+  - `THERMAL_STATUS_CRITICAL` or worse pauses Boost whatever the battery says ("Platform has done everything to reduce power", [PowerManager](https://developer.android.com/reference/android/os/PowerManager#THERMAL_STATUS_CRITICAL)). Android has this status from version 10; before that the battery decides alone.
+  - The temperature is [`BatteryManager.EXTRA_TEMPERATURE`](https://developer.android.com/reference/android/os/BatteryManager#EXTRA_TEMPERATURE) of [`ACTION_BATTERY_CHANGED`](https://developer.android.com/reference/android/content/Intent#ACTION_BATTERY_CHANGED), in tenths of a degree Celsius (the unit is in Android's [HealthInfo](https://android.googlesource.com/platform/hardware/interfaces/+/refs/heads/main/health/aidl/android/hardware/health/HealthInfo.aidl)). 0, below -40 °C and above 100 °C count as no reading. Without one Android's status decides: Boost pauses at `THERMAL_STATUS_SEVERE` and comes back below `THERMAL_STATUS_MODERATE`. A battery that was too hot when its readings stopped keeps Boost paused until a reading says it has cooled.
+  - The broadcast is sticky, so the first reading is there when `PowerGovernanceManager` registers. It reaches Boost in the same call that says the phone is on Wi-Fi, so Boost never asks for mobile data before it.
+  - It adds no wake-up and no timer: Maglev already receives this broadcast for the charging and battery rules, for as long as the engine runs. Android looks at the battery about once a minute while the phone is awake ([healthd](https://android.googlesource.com/platform/system/core/+/refs/heads/main/healthd/include/healthd/healthd.h)) and sends the broadcast only when something changed. The newest versions can hold a new temperature back until it has moved by a whole degree ([BatteryService](https://android.googlesource.com/platform/frameworks/base/+/refs/heads/main/services/core/java/com/android/server/BatteryService.java)), so there Boost can pause, or come back, up to a degree late.
 - The Settings caption says it uses more battery, and the first-time sheet says it once.
 
 Charging-only Boost is not in this design (see [Open questions](#open-questions)).
@@ -284,7 +288,7 @@ It is one row on `colors.surface` with a 1px `colors.border` hairline and `radiu
 | Off: VPN | `boostOff` | Boost is off while a VPN is on | Your VPN keeps your address hidden. | (none) |
 | Off: roaming | `boostOff` | Boost is off while roaming | (none) | (none) |
 | Paused: battery saver | `boostOff` | Boost paused | Battery saver is on. | (none) |
-| Paused: phone is hot | `boostOff` | Boost paused | Your phone is warm. Boost comes back when it cools. | (none) |
+| Paused: phone is hot | `boostOff` | Boost paused | Your phone is hot (43°C). Boost comes back when it cools. Without the number when Android's status paused it. | (none) |
 | Off: Data Saver | `boostOff` | Boost is off | Data Saver is on for Maglev. | Open settings |
 
 - **Stop** turns Boost off for the downloads running now. It comes back on its own the next time downloads start from idle. To turn it off for good, use Settings. (See [Open questions](#open-questions).)
@@ -302,7 +306,7 @@ On a transfer:
 
 The ongoing Transfers notification (`Notifications.ongoing`) gets two additions while Boost is on and something downloads:
 
-- **Sub-text** (`setSubText`, shown in the notification's header line): `Boost · 312 MB of 1 GB today`; `Boost paused · limit reached`; `Boost off · VPN on`; `Boost off · roaming`; `Boost paused · battery saver`; `Boost paused · phone is warm`; `Boost · waiting for mobile data`.
+- **Sub-text** (`setSubText`, shown in the notification's header line): `Boost · 312 MB of 1 GB today`; `Boost paused · limit reached`; `Boost off · VPN on`; `Boost off · roaming`; `Boost paused · battery saver`; `Boost paused · phone is hot (43°C)`, without the number when Android's status paused it; `Boost · waiting for mobile data`.
 - **Stop boost** action while Boosting or Waiting, the same as Stop in Transfers. The notification already has Pause all and Shut down; Resume all and Pause all never show together, so there are at most three actions.
 
 The title, the content text (percent, speed, time left) and the progress bar do not change. The speed shown is the total of both networks.
@@ -368,7 +372,7 @@ A nemesis pass over the first draft. Each row says how it breaks and what this d
 | 5 | **Wrong bytes on mobile data.** A carrier top-up page, a portal redirect, or a CDN that serves another version of the file to another region answers with 200 or a different body, and its bytes are written into the file. | Mobile data is used only once Android validates it. Every part answer is checked against the range and the strong validator the download started with (the split already requires one); anything that does not match is treated like a 403, and its bytes are not written. |
 | 6 | **Accounts flagged for sharing.** Debrid services and signed-in sites see one account from two addresses at once and lock it. | Debrid downloads, and any download with a cookie or `Authorization` header, skip Boost entirely. Private torrents are skipped too. |
 | 7 | **Roaming abroad.** The phone crosses a border mid-download, and mobile data now costs per megabyte. | `NOT_ROAMING` is part of the request, so Android drops the network for Maglev the moment it roams, which cancels everything through `setNetwork(0)`. `isNetworkRoaming()` is checked before requesting, too. |
-| 8 | **Battery drain and heat.** Two radios on for a long download, the phone gets hot, and mobile data is held up after the downloads end. | Released 30 s after idle and at once for any other reason. Battery saver and `THERMAL_STATUS_SEVERE` pause it, with a gap before it comes back. |
+| 8 | **Battery drain and heat.** Two radios on for a long download, the phone gets hot, and mobile data is held up after the downloads end. | Released 30 s after idle and at once for any other reason. Battery saver pauses it, and so does a battery above 42 °C, with a gap before it comes back, or `THERMAL_STATUS_CRITICAL`. |
 | 9 | **Slower, not faster.** Mobile data is slower than Wi-Fi and holds the last part, so the file finishes later than without Boost. Or the mobile connections take Wi-Fi's place. | Mobile gets extra connections on top of Wi-Fi's, never instead. Parts come from a queue, the faster network takes more, mobile does not take the last parts, and a slow mobile part's remainder is handed back. A torrent's mobile peers are extra too, and prefer seeds. |
 | 10 | **Other apps using Maglev's mobile line.** A local relay on 127.0.0.1 that sends traffic out on mobile data would let any app on the phone use it to get around its own limits, or around a VPN. | No relay. Link parts connect through `connect_on` directly, using reqwest's connector hook (see [How link parts reach mobile data](#how-link-parts-reach-mobile-data) for the fallback). If the fallback relay is ever needed, it takes a random user name and password per run (SOCKS5 with RFC 1929), so no other app can use it. |
 

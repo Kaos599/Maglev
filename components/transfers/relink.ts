@@ -8,6 +8,7 @@
 import type { ActiveBlock, DownloadSnapshot } from 'maglev-engine';
 import { RELINK } from '../../constants/copy';
 import { displayHold } from '../../utils/blocks/reasons';
+import { PERMISSION_TEXT } from '../../utils/downloadCopy';
 
 export { RELINK };
 
@@ -47,6 +48,20 @@ export function looksLikeSameFile(d: Pick<DownloadSnapshot, 'name' | 'size'>, fo
   return norm(d.name) !== '' && norm(d.name) === norm(found.name);
 }
 
+/**
+ * The same for a video stream, which has no size to compare until it is saved: the name the browser would give it. The
+ * name isn't proof, so a stream that doesn't match still offers the link, as a second choice (StreamSheet).
+ */
+export function looksLikeSameStream(d: Pick<DownloadSnapshot, 'name'>, foundName: string): boolean {
+  const base = (s: string) => norm(s).replace(/\.[a-z0-9]{2,4}$/, '');
+  return base(d.name) !== '' && base(d.name) === base(foundName);
+}
+
+/** True when a stream of this kind can be the link the download waits for: only a stream takes one, and only when it needs one. */
+export function takesStream(d: Pick<DownloadSnapshot, 'state' | 'stream'>, kind: 'hls' | 'dash'): boolean {
+  return d.state === 'needs_link' && d.stream?.kind === kind;
+}
+
 export type RelinkOutcome =
   | { kind: 'updated' }
   /** A paused download: nothing changed; ask Keep the old link or Start over. `message` says why. */
@@ -63,6 +78,9 @@ export function relinkOutcome(res: { ok: boolean; code?: string }, state: Downlo
     return { kind: 'error', message: RELINK.differentFile };
   }
   if (res.code === 'BLOCKED') return { kind: 'error', message: RELINK.blocked };
+  if (res.code === 'ADD_AGAIN') return { kind: 'error', message: RELINK.addAgain };
+  if (res.code === 'STORAGE_UNAVAILABLE') return { kind: 'error', message: RELINK.storageFailed };
+  if (res.code === 'PERMISSION') return { kind: 'error', message: PERMISSION_TEXT };
   return { kind: 'error', message: RELINK.failed };
 }
 

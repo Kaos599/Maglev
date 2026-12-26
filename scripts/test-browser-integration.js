@@ -51,7 +51,7 @@ check('TS: the screen passes pullToRefresh and theme colours', /pullToRefresh\s+
 check('gradle: swiperefreshlayout dependency', /androidx\.swiperefreshlayout:swiperefreshlayout:1\.1\.0/.test(gradle));
 
 // ---- dark pages ----
-check('Kotlin: algorithmic darkening only when the feature is supported', /WebViewFeature\.isFeatureSupported\(WebViewFeature\.ALGORITHMIC_DARKENING\)[\s\S]{0,120}WebSettingsCompat\.setAlgorithmicDarkeningAllowed\(w\.settings, darkPages\)/.test(kt) && /Prop\("darkPages"/.test(mod));
+check('Kotlin: algorithmic darkening only when the feature is supported', /WebViewFeature\.isFeatureSupported\(WebViewFeature\.ALGORITHMIC_DARKENING\)[\s\S]{0,120}WebSettingsCompat\.setAlgorithmicDarkeningAllowed\(w\.settings, darkPages && !paper\)/.test(kt) && /Prop\("darkPages"/.test(mod));
 check('gradle: androidx.webkit dependency', /androidx\.webkit:webkit:/.test(gradle));
 check('pref: darkPages defaults on and only false turns it off', /darkPages: boolean;/.test(prefs) && /darkPages: true,/.test(prefs) && /darkPages: o\.darkPages !== false,/.test(prefs));
 check('screen: darkPages is the pref and the app being dark', /darkPages=\{prefs\.darkPages && dark\}/.test(scr) && /const \{ colors, dark \} = useTheme\(\)/.test(scr));
@@ -60,10 +60,11 @@ check('settings index: Dark pages with keywords', /"browser-dark-pages",\s*"Dark
 check('backup restores the pref through normalizeBrowserPrefs', /normalizeBrowserPrefs\(value\)/.test(read('utils/backup/io.ts')));
 
 // ---- clear this site's data ----
+check('the site clear keeps saved sign-ins and says so', !/savedSignIns/.test(scr) && /clearSiteSignIns/.test(scr));
 check('Kotlin: clearSiteStorage clears local and session storage and is a view command', /localStorage\.clear\(\);sessionStorage\.clear\(\)/.test(kt) && /AsyncFunction\("clearSiteStorage"/.test(mod));
 check('TS: clearSiteStorage is on the ref', /clearSiteStorage\(\): Promise<void>;/.test(wrap) && /clearSiteStorage: \(\) => nativeRef\.current\?\.clearSiteStorage\(\)/.test(wrap));
-check('screen: cookies of the host and parents, minus Search hosts, then storage, then reload, then the notice', /hostsToWipe\(\[url\], keepHosts\(\)\)[\s\S]*?clearCookies\(targets\)[\s\S]*?clearSiteStorage\(\)[\s\S]*?\.reload\(\)[\s\S]*?clearSiteDone/.test(scr) && /export function keepHosts/.test(read('utils/browser/privateSession.ts')));
-check('screen: the row asks first, in a Dialog, with a danger Clear and Cancel', /<Dialog\s+visible=\{clearSiteOpen\}[\s\S]*?clearSiteTitle[\s\S]*?clearSiteAction\}\s+variant="danger"[\s\S]*?Cancel/.test(scr) && /clearSiteBody\(pageHost\)/.test(scr));
+check('screen: cookies of the host and parents, minus Search hosts, then storage, then reload, then the notice, which says cleared only when it is', /clearNormalSite\(url, \{ clearCookies, keepHosts, cookiesLeft \}\)[\s\S]*?clearSiteStorage\(\)[\s\S]*?\.reload\(\)[\s\S]*?done !== 'cleared'[\s\S]*?clearSiteFailed[\s\S]*?clearSiteDone/.test(scr) && /hostsToClear\(url, keep\)/.test(read('utils/browser/privateHosts.ts')) && /export function keepHosts/.test(read('utils/browser/privateSession.ts')));
+check('screen: the row asks first, in a Dialog, with a danger Clear and Cancel', /<Dialog\s+visible=\{clearSiteOpen\}[\s\S]*?clearSiteTitle[\s\S]*?clearSiteAction\}\s+variant="dangerFilled"[\s\S]*?Cancel/.test(scr) && /clearSiteBody\(pageHost\)/.test(scr));
 check('screen: Clear data is for http(s) pages and opens the Dialog, not the action', /isWebPage = \/\^https\?:\\\/\\\//.test(scr) && /onClear=\{\s*isWebPage[\s\S]{0,200}setClearSiteOpen\(true\)/.test(scr));
 check('copy follows the agreed copy', /clearSiteRow: "Clear this site's data"/.test(copy) && /clearSiteDone: "Cleared this site's data"/.test(copy) && /clearSiteBody: \(host: string\) => `You'll be signed out of \$\{host\}\.`/.test(copy));
 

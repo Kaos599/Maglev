@@ -1,4 +1,4 @@
-import React, { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import React, { memo, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { privateFileHash, privateMagnet } from '../utils/search/magnet';
 import { noteMagnetSource } from '../utils/search/addedFrom';
 import { FlatList, StyleSheet, Text, View } from 'react-native';
@@ -6,19 +6,19 @@ import { useFocusEffect, useIsFocused, useNavigation, useRoute, useRouter } from
 import * as Clipboard from 'expo-clipboard';
 import * as DocumentPicker from 'expo-document-picker';
 import { File as FsFile } from 'expo-file-system';
-import { getCookies, maglevEngine, isDownloadLink, infoHashToMagnet, parseSource, type DebridService, type FilePriority, type Metadata, type MetadataFile } from 'maglev-engine';
+import { getCookies, getDownloadCookies, maglevEngine, isDownloadLink, infoHashToMagnet, parseSource, type DebridService, type FilePriority, type Metadata, type MetadataFile } from 'maglev-engine';
 import { useTheme } from '../context/ThemeContext';
-import { useMaglevEngine } from '../context/EngineContext';
+import { newestEngineRows, useEngineActions, useEngineFact, useEngineState, type EngineTelemetryValue } from '../context/EngineContext';
 import { ThemeColors, spacing, type } from '../constants/theme';
 import { formatBytes } from '../constants/format';
 import { haptic } from '../constants/haptics';
-import { Banner, Button, EDGES_NO_BOTTOM, EmptyBlock, MorphButton, Screen, TextField, useBottomBarPadding, useMorphSettle, type TextFieldRef } from '../components/ui';
+import { Banner, Button, ButtonPair, EDGES_NO_BOTTOM, EmptyBlock, MorphButton, Screen, TextField, useBottomBarPadding, useMorphSettle, type TextFieldRef } from '../components/ui';
 import { ResolveProgress } from '../components/add/ResolveProgress';
 import { AddFileRow } from '../components/add/AddFileRow';
 import { FolderRow, folderLine, folderSpoken } from '../components/files/FolderRow';
 import { UpRow } from '../components/files/UpRow';
 import { useFileBrowser } from '../components/files/useFileBrowser';
-import { dirName, tickState, tickTotals, toggleFiles } from '../utils/fileTree';
+import { dirName, tickState, tickTotals, toggleFiles, type DirNode, type FileRow, type TickState } from '../utils/fileTree';
 import { SaveToCard } from '../components/add/SaveToCard';
 import { useSaveTo } from '../components/add/useSaveTo';
 import { saveOptions } from '../utils/saveChoice';
@@ -46,13 +46,14 @@ import { useSettings } from '../context/SettingsContext';
 import { fileKind } from '../utils/fileKind';
 import { MAX_TEXT_BYTES, extractLinks } from '../utils/linkBatch';
 import { useLinkParams } from '../utils/useLinkParams';
+import { useLeaveScreen } from '../utils/useLeaveScreen';
 import { joinLinks } from '../modules/maglev-engine/src/linkText';
 import { putLinkBatch } from '../utils/linkBatchHandoff';
 import { SubtitlesAutoRow, useSubtitlesAuto } from '../components/search/SubtitlesAutoRow';
 import { askSubtitles, markNotThisOne } from '../utils/subtitles/requests';
 import { buildAsk } from '../utils/addedTray';
 import { useKeyboardInset } from '../components/assistant/useKeyboardInset';
-import { START_ENGINE_LABEL, engineStoppedBody, isEngineStopped } from '../utils/addErrorNotice';
+import { START_ENGINE_LABEL, addErrorNotice, addErrorSnackbar, engineStoppedBody, isEngineStopped } from '../utils/addErrorNotice';
 import { debridAddCopy as debridCopy } from '../constants/debridAddCopy';
 import { DEBRID_NAMES, debridErrorCopy, isDebridCode } from '../utils/debridCopy';
 import { accountCheckProblem, DEBRID_SERVICES, isFreeTorBox, sheetSubtitle, useDebridAccounts, usableServices } from '../utils/debridAccounts';
@@ -70,6 +71,9 @@ interface DebridView {
   /** `blocked`: the saved default service can't be used now, and the magnet waits for the user's pick. */
   state: 'checking' | 'ready' | 'notThere' | 'failed' | 'willCheck' | 'fileOnly' | 'blocked';
 }
+
+/** Asked when it matters, of the rows at that moment: the torrent can land in Transfers while its files are being read. */
+const inTransfers = (infoHash: string | null) => newestEngineRows().telemetry.torrents.some((t) => t.id === infoHash);
 
 const RESOLVE_TIMEOUT_MS = 60_000;
 const INVALID_TEXT = "That isn't a link, magnet link or torrent file.";
@@ -94,7 +98,8 @@ export default function AddTorrentScreen() {
   const focused = useIsFocused();
   const processedRouteParams = useRef(route.params);
   const repickQueue = params.repick === 'queue';
-  const { telemetry, downloads, startDownload, addTorrent, showNotice, onMeteredNetwork, restartEngine } = useMaglevEngine();
+  const { startDownload, addTorrent, showNotice, restartEngine } = useEngineActions();
+  const { onMeteredNetwork } = useEngineState();
   const { settings } = useSettings();
   const risky = useMemo(() => (params.risky ? riskyNotice(params.risky, providerMap(getSearchPrefs())) : null), [params.risky]);
 
@@ -121,7 +126,8 @@ export default function AddTorrentScreen() {
   const [firsts, setFirsts] = useState<Set<number>>(new Set());
   const [prioIndex, setPrioIndex] = useState<number | null>(null);
   const [starting, setStarting] = useState(false);
-  const startingRef = useRef(false);
+  /** Start now: `asked` while the read is being stopped, `sent` from the moment the add is out. */
+  const startingRef = useRef<false | 'asked' | 'sent'>(false);
   const startAttempt = useRef(0);
   // Folders, search, Show chip and sort of the file list. It looks at the torrent's files once they are in.
   const browser = useFileBrowser(meta?.files ?? NO_FILES);
@@ -250,8 +256,9 @@ export default function AddTorrentScreen() {
       const headers = await buildDownloadHeaders(
         rawSource,
         getCookies,
+        { jarFor: getDownloadCookies },
       );
-      const res = await startDownload(rawSource.url, { headers, ...pageUrlOption(rawSource.pageUrl) });
+      const res = await startDownload(rawSource.url, { headers, ...(rawSource.isPrivate ? { privateTab: true } : pageUrlOption(rawSource.pageUrl)) });
       if (res.ok) {
         haptic('commit');
         showNotice({ message: torrentLinkCopy.saved }, 4000);
@@ -268,7 +275,8 @@ export default function AddTorrentScreen() {
     }
   };
 
-  // Invalidate pending Start now work on blur or a new source, even if focus returns immediately.
+  // Invalidate pending Start now work on blur or a new source, even if focus returns immediately. An add that is out
+  // can't be taken back: on blur its button stays off, and its answer closes the screen.
   const invalidateStart = useCallback(() => {
     startAttempt.current++;
     if (startingRef.current) {
@@ -278,7 +286,7 @@ export default function AddTorrentScreen() {
   }, []);
 
   useLayoutEffect(() => {
-    if (!focused || startingRef.current) invalidateStart();
+    if (startingRef.current !== 'sent' && (!focused || startingRef.current)) invalidateStart();
     return () => {
       // Expo can hide the Activity and tear down its effects without rendering an unfocused screen.
       startAttempt.current++;
@@ -297,28 +305,37 @@ export default function AddTorrentScreen() {
       live?.repick === processed?.repick && live?.from === processed?.from;
   }, [navigation, route.key]);
 
+  const { leave: leaveScreen, inFront } = useLeaveScreen();
+  /** The way out. A link may be on its way to this screen; when it stays for that one it is not left after all. */
+  const goAway = useCallback((go: () => void) => leaveScreen(go, () => { leftRef.current = false; }), [leaveScreen]);
+  /** Ends what this screen was doing. Going away is `goAway`'s to do. */
   const leave = useCallback(() => {
-    if (leftRef.current || !navigation.isFocused()) return false;
+    if (leftRef.current) return false;
     leftRef.current = true;
     token.current++;
     lastAdd.current = null;
     return true;
-  }, [navigation]);
+  }, []);
+
+  /** Says that an add failed when this screen can't: another link has taken it, or the person has left it. */
+  const sayAddFailed = useCallback((e: unknown) => showNotice(...addErrorSnackbar(addErrorNotice(e).notice)), [showNotice]);
 
   const close = useCallback(() => {
     if (!leave()) return;
-    if (router.canGoBack()) router.back();
-    else router.replace('/');
-  }, [leave, router]);
+    goAway(() => {
+      if (router.canGoBack()) router.back();
+      else router.replace('/');
+    });
+  }, [leave, goAway, router]);
 
   const finishAdded = useCallback(
     (id: string) => {
       if (!leave()) return;
       setPhase('added');
       haptic('commit');
-      router.replace({ pathname: '/torrent/[id]', params: { id } });
+      goAway(() => router.replace({ pathname: '/torrent/[id]', params: { id } }));
     },
-    [leave, router],
+    [leave, goAway, router],
   );
 
   const showDuplicate = useCallback((id: string | null, isJob = false) => {
@@ -336,33 +353,43 @@ export default function AddTorrentScreen() {
       setAddError(null);
       setAddStopped(false);
       setSending(true);
+      // The card as it was at the tap: a link that comes in meanwhile puts its own folder in it.
+      const keep = saveRef.current;
+      const mine = token.current;
+      const own = () => !leftRef.current && mine === token.current;
       let res;
       try {
         res = await maglevEngine.addDebridTorrent(source, {
           service,
           approved,
           ...(onlyFiles ? { onlyFiles } : {}),
-          ...(saveRef.current.choice.kind === 'folder' ? { folder: saveRef.current.choice.path } : {}),
+          ...(keep.choice.kind === 'folder' ? { folder: keep.choice.path } : {}),
         });
       } catch {
-        if (leftRef.current) return;
+        const failed = debridCopy.sendFailed(DEBRID_NAMES[service]);
+        const say = () => showNotice({ message: failed, error: true });
+        if (!own() || !inFront(say)) say();
+        if (!own()) return;
         setSending(false);
-        setAddError(debridCopy.sendFailed(DEBRID_NAMES[service]));
+        setAddError(failed);
         return;
       }
-      if (leftRef.current) return;
-      if (!res.ok) setSending(false);
       if (res.ok) {
+        keep.remember();
+        if (!own()) return;
         haptic('commit');
-        saveRef.current.remember();
         // The button has become the bar: let it finish before the screen goes.
         await settleMorph();
-        if (!leave()) return;
-        setSending(false);
+        if (!own() || !leave()) return;
         showNotice({ message: debridCopy.sent(DEBRID_NAMES[service]) }, 6000);
-        router.replace('/');
+        goAway(() => router.replace('/'));
         return;
       }
+      const say = () =>
+        res.code === 'DUPLICATE' ? sayAddFailed(res) : showNotice({ message: debridCopy.sendFailed(DEBRID_NAMES[service]), error: true });
+      if (!own() || !inFront(say)) say();
+      if (!own()) return;
+      setSending(false);
       if (res.code === 'DUPLICATE') {
         // The engine names a torrent by its hash and a job by its own id.
         const hash = parseSource(source)?.infoHash.toLowerCase();
@@ -381,7 +408,7 @@ export default function AddTorrentScreen() {
     },
     // `failAdd` and `showDuplicate` are stable enough for a screen that closes when this works.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [save.choice, router, showNotice, showDuplicate, reloadAccounts, settleMorph, leave],
+    [save.choice, router, showNotice, showDuplicate, reloadAccounts, settleMorph, leave, goAway, inFront, sayAddFailed],
   );
 
   const resolve = useCallback(
@@ -422,7 +449,7 @@ export default function AddTorrentScreen() {
           setPhase('error');
           return;
         }
-        if (!res.canRepair && telemetry.torrents.some((t) => t.id === res.infoHash)) {
+        if (!res.canRepair && inTransfers(res.infoHash)) {
           showDuplicate(res.infoHash);
           return;
         }
@@ -468,7 +495,7 @@ export default function AddTorrentScreen() {
           setPhase('error');
       }
     },
-    [showDuplicate, telemetry.torrents, invalidateStart],
+    [showDuplicate, invalidateStart],
   );
 
   /** Asks the service about a magnet before anything else: peers are never contacted on this path. */
@@ -581,7 +608,7 @@ export default function AddTorrentScreen() {
       // A private search result's own .torrent link, whatever its address looks like. Maglev reads it, never a service.
       const fileHash = privateFileHash(input);
       if (fileHash) {
-        if (telemetry.torrents.some((t) => t.id === fileHash)) showDuplicate(fileHash);
+        if (inTransfers(fileHash)) showDuplicate(fileHash);
         else void resolve(input);
         return;
       }
@@ -597,7 +624,7 @@ export default function AddTorrentScreen() {
         setPhase('invalid');
         return;
       }
-      if (parsed.kind === 'magnet' && telemetry.torrents.some((t) => t.id === parsed.infoHash)) {
+      if (parsed.kind === 'magnet' && inTransfers(parsed.infoHash)) {
         showDuplicate(parsed.infoHash);
         return;
       }
@@ -618,7 +645,7 @@ export default function AddTorrentScreen() {
       }
       void resolve(source);
     },
-    [choice, usable, debridEnabled, resolve, runDebrid, router, showDuplicate, telemetry.torrents, choiceReady, defaultWith, blocked, repickQueue, invalidateStart],
+    [choice, usable, debridEnabled, resolve, runDebrid, router, showDuplicate, choiceReady, defaultWith, blocked, repickQueue, invalidateStart],
   );
 
   // A submit held while the accounts loaded runs now.
@@ -643,6 +670,8 @@ export default function AddTorrentScreen() {
   const lastIncoming = useRef<string | null>(null);
   useEffect(() => {
     if (params.repick !== 'queue' && params.repick !== 'download') return;
+    leftRef.current = false;
+    setSending(false);
     invalidateStart();
     token.current++;
     setMessage(null);
@@ -657,6 +686,10 @@ export default function AddTorrentScreen() {
     // Wait until the accounts are known: with a service chosen the magnet must never be read from peers first.
     if (!choiceReady || !incoming || incoming === lastIncoming.current) return;
     lastIncoming.current = incoming;
+    // The screen may have been about to close for the last link: it stays for this one.
+    leftRef.current = false;
+    setSending(false);
+    invalidateStart();
     token.current++;
     // A pick of Direct was for the magnet before. The new one gets the saved default's question again; a service
     // picked here stays chosen, and asks if its account can't be used.
@@ -671,7 +704,7 @@ export default function AddTorrentScreen() {
     setMessage(null);
     setText(incoming);
     submit(incoming);
-  }, [route.params, params.source, params.uri, params.magnet, submit, choiceReady]);
+  }, [route.params, params.source, params.uri, params.magnet, submit, choiceReady, invalidateStart]);
 
   // Free space is read when the preview opens, whenever the folder changes, on coming back to the app or the screen,
   // and every few seconds while the pick doesn't fit (below), so space freed elsewhere turns the add back on.
@@ -819,6 +852,9 @@ export default function AddTorrentScreen() {
     setAddStopped(false);
     setQueuedAdd(queued);
     setPhase('adding');
+    // Another link can take this screen while the add runs. What is on it then is not this torrent's to change or close.
+    const mine = token.current;
+    const own = () => !leftRef.current && mine === token.current;
     const onlyFiles = !onlyAll && meta && selected.size < meta.files.length ? [...selected].sort((a, b) => a - b) : null;
     const filePriorities =
       !onlyAll && meta && [...firsts].some((i) => selected.has(i))
@@ -842,19 +878,20 @@ export default function AddTorrentScreen() {
         ...shareStats(),
       });
     } catch (e) {
-      if (leftRef.current) return;
+      if (!own() || !inFront(() => sayAddFailed(e))) sayAddFailed(e);
+      if (!own()) return;
       setAddError(e instanceof Error ? e.message : notices.addTorrent.addFailed);
       setPhase(meta ? 'preview' : 'timeout');
       return;
     }
-    if (leftRef.current) return;
     if (res.ok) {
+      // What the add leaves behind comes first: it is this torrent's, whatever this screen shows by now.
       if (res.repaired) {
-        if (!leave()) return;
+        showNotice({ message: notices.addTorrent.repaired });
+        if (!own() || !leave()) return;
         setPhase('added');
         haptic('commit');
-        showNotice({ message: notices.addTorrent.repaired });
-        router.replace('/');
+        goAway(() => router.replace('/'));
         return;
       }
       save.remember();
@@ -865,19 +902,22 @@ export default function AddTorrentScreen() {
         if (subs.on) askSubtitles([ask], { auto: true });
         else if (subs.settingsOn) markNotThisOne([ask]);
       }
+      if (queued) showNotice(queuedNotice());
+      if (!own()) return;
       if (!queued) await settleMorph();
-      if (leftRef.current) return;
+      if (!own()) return;
       if (queued) {
         if (!leave()) return;
         setPhase('added');
         haptic('commit');
-        showNotice(queuedNotice());
-        router.replace('/');
+        goAway(() => router.replace('/'));
         return;
       }
       finishAdded(res.id);
       return;
     }
+    if (!own() || !inFront(() => sayAddFailed(res))) sayAddFailed(res);
+    if (!own()) return;
     if (res.code === 'DUPLICATE') {
       showDuplicate(res.id ?? null);
       return;
@@ -897,7 +937,7 @@ export default function AddTorrentScreen() {
     if (!hash) return;
     const attempt = ++startAttempt.current;
     const current = () => ownsAddRoute() && attempt === startAttempt.current && generation === token.current;
-    startingRef.current = true;
+    startingRef.current = 'asked';
     setStarting(true);
     try {
       await maglevEngine.cancelResolve(hash);
@@ -907,6 +947,9 @@ export default function AddTorrentScreen() {
     if (!current()) return;
     generation = ++token.current; // Ignore the pending metadata result.
     lastAdd.current = () => void startNow(generation);
+    startingRef.current = 'sent';
+    // From here on the torrent is on its way to Transfers, so another screen on top no longer calls this off.
+    const own = () => !leftRef.current && generation === token.current;
     let res;
     const { folder: outputFolder, ...place } = saveOptions(save.target);
     try {
@@ -918,24 +961,26 @@ export default function AddTorrentScreen() {
         ...shareStats(),
       });
     } catch (e) {
-      if (!current()) return;
+      if (!own() || !inFront(() => sayAddFailed(e))) sayAddFailed(e);
+      if (!own()) return;
       startingRef.current = false;
       setStarting(false);
       setAddError(e instanceof Error ? e.message : notices.addTorrent.addFailed);
       setPhase('timeout');
       return;
     }
-    if (!current()) return;
-    startingRef.current = false;
-    setStarting(false);
     if (res.ok) {
-      if (!leave()) return;
-      haptic('commit');
       save.remember();
+      if (!own() || !leave()) return;
+      haptic('commit');
       showNotice({ message: notices.addTorrent.addedWaiting }, 6000);
-      router.replace('/');
+      goAway(() => router.replace('/'));
       return;
     }
+    if (!own() || !inFront(() => sayAddFailed(res))) sayAddFailed(res);
+    if (!own()) return;
+    startingRef.current = false;
+    setStarting(false);
     if (res.code === 'DUPLICATE') {
       showDuplicate(res.id ?? null);
       return;
@@ -1018,7 +1063,8 @@ export default function AddTorrentScreen() {
   const arrivedAt = useRef<number | null>(null);
   if (meta && (phase === 'preview' || phase === 'adding')) arrivedAt.current ??= Date.now();
   else arrivedAt.current = null;
-  const fresh = arrivedAt.current !== null && Date.now() - arrivedAt.current < 1000;
+  // Asked as each row is drawn: the list can stay as it is long after the files arrived.
+  const arriving = useCallback(() => arrivedAt.current !== null && Date.now() - arrivedAt.current < 1000, []);
   const handleFileLongPress = useCallback((i: number) => {
     haptic('tap');
     setPrioIndex(i);
@@ -1060,8 +1106,18 @@ export default function AddTorrentScreen() {
 
   // Writes land in the free-space path; in staging mode the SAF target must fit it too. Less the storage reserve.
   // Staged to an SD card, the card is judged on its own: what is still to be copied there (cardOwedOf).
-  const pending = pendingOnDrive(freeSpace?.path, telemetry.torrents, downloads, freeSpace);
-  const space = freeSpace ? admissionSpace(freeSpace, pendingNeedOf(pending.torrents, pending.downloads, freeSpace.path, sample), cardOwedOf(freeSpace, telemetry.torrents, downloads, sample)) : null;
+  // Worked out with every list the engine sends, as text, so this screen draws when the room changes and not each second.
+  const measured = useEngineFact(
+    useCallback(
+      ({ telemetry, downloads }: EngineTelemetryValue) => {
+        if (!freeSpace) return '';
+        const pending = pendingOnDrive(freeSpace.path, telemetry.torrents, downloads, freeSpace);
+        return JSON.stringify(admissionSpace(freeSpace, pendingNeedOf(pending.torrents, pending.downloads, freeSpace.path, sample), cardOwedOf(freeSpace, telemetry.torrents, downloads, sample)));
+      },
+      [freeSpace, sample],
+    ),
+  );
+  const space = measured ? (JSON.parse(measured) as ReturnType<typeof admissionSpace>) : null;
   const freeBytes = space?.freeBytes ?? null;
   const pendingNeed = space?.pendingNeed ?? 0;
   const stagingFactor = space?.stagingFactor ?? 1;
@@ -1080,6 +1136,45 @@ export default function AddTorrentScreen() {
   const cardTooBig = !(debridOn && !sizesKnown) && tooBigForCard(freeSpace, largestSelected);
   const doesntFit = admission?.result === 'DoesntFit' || cardTooBig;
   useSpaceRecheck((phase === 'preview' || phase === 'adding') && doesntFit, recheckSpace);
+  const room = admission ? roomBytes(admission, stagingFactor) : 0;
+
+  const { goUp, enter, show } = browser;
+  const renderRow = useCallback(
+    ({ item: row, index }: { item: FileRow<MetadataFile>; index: number }) => {
+      if (row.kind === 'up') return <UpRow parentName={dirName(row.parent)} onPress={goUp} />;
+      const fresh = arriving();
+      if (row.kind === 'folder') {
+        const node = row.node;
+        const ticked = tickTotals(node.all, selected);
+        const noun = show ? folderViewCopy.kindNouns[show] : undefined;
+        return (
+          <AddFolderRow
+            node={node}
+            line={folderLine(node.bytes, ticked, node.all.length, !(debridOn && !sizesKnown), noun).line}
+            state={tickState(node.all, selected)}
+            spoken={folderSpoken(node.name, node.all.length, ticked.count, undefined, noun)}
+            onToggle={toggleFolder}
+            onEnter={enter}
+            arrivalIndex={fresh ? index : undefined}
+          />
+        );
+      }
+      const item = row.file;
+      return (
+        <AddFileRow
+          file={item}
+          label={row.label}
+          arrivalIndex={fresh ? index : undefined}
+          checked={selected.has(item.index)}
+          first={firsts.has(item.index)}
+          fitsIfUnticked={doesntFit && selected.has(item.index) && fitsWithoutFile(selectedBytes, item.length, room, selected.size)}
+          onToggle={toggleFile}
+          onLongPress={debridOn ? noop : handleFileLongPress}
+        />
+      );
+    },
+    [selected, firsts, selectedBytes, doesntFit, room, debridOn, sizesKnown, show, goUp, enter, toggleFile, toggleFolder, handleFileLongPress, arriving],
+  );
 
   // ---------- Preview ----------
   if ((phase === 'preview' || phase === 'adding') && meta) {
@@ -1113,7 +1208,6 @@ export default function AddTorrentScreen() {
       );
     }
     const boxState = tickState(browser.view.visible, selected);
-    const room = admission ? roomBytes(admission, stagingFactor) : 0;
     const biggestFirst = () => {
       haptic('select');
       setSelected((prev) => untickBiggestUntilFits(meta.files, prev, room));
@@ -1171,40 +1265,7 @@ export default function AddTorrentScreen() {
           ref={listRef}
           data={browser.view.rows}
           keyExtractor={(row) => row.key}
-          renderItem={({ item: row, index }) => {
-            if (row.kind === 'up') return <UpRow parentName={dirName(row.parent)} onPress={browser.goUp} />;
-            if (row.kind === 'folder') {
-              const node = row.node;
-              const ticked = tickTotals(node.all, selected);
-              const { line } = folderLine(node.bytes, ticked, node.all.length, !(debridOn && !sizesKnown), browser.show ? folderViewCopy.kindNouns[browser.show] : undefined);
-              return (
-                <FolderRow
-                  name={node.name}
-                  line={line}
-                  state={tickState(node.all, selected)}
-                  showBox
-                  onToggle={() => toggleFolder(node.all)}
-                  onPress={() => browser.enter(node.path)}
-                  accessibilityLabel={folderSpoken(node.name, node.all.length, ticked.count, undefined, browser.show ? folderViewCopy.kindNouns[browser.show] : undefined)}
-                  boxLabel={folderViewCopy.tickFolder(node.name)}
-                  arrivalIndex={fresh ? index : undefined}
-                />
-              );
-            }
-            const item = row.file;
-            return (
-              <AddFileRow
-                file={item}
-                label={row.label}
-                arrivalIndex={fresh ? index : undefined}
-                checked={selected.has(item.index)}
-                first={firsts.has(item.index)}
-                fitsIfUnticked={doesntFit && selected.has(item.index) && fitsWithoutFile(selectedBytes, item.length, room, selected.size)}
-                onToggle={toggleFile}
-                onLongPress={debridOn ? noop : handleFileLongPress}
-              />
-            );
-          }}
+          renderItem={renderRow}
           ListHeaderComponent={header}
           ListFooterComponent={footer}
           ListEmptyComponent={
@@ -1225,33 +1286,31 @@ export default function AddTorrentScreen() {
           windowSize={7}
         />
         <View style={[styles.bar, { paddingBottom: kbInset > 0 ? spacing.md : barPadding }]}>
+          {kbInset > 0 && selected.size > 0 ? null : (
+            <Text style={styles.picked} accessibilityLiveRegion="polite">
+              {selected.size === 0 ? 'Select a file to start' : [`${selected.size} ${selected.size === 1 ? 'file' : 'files'}`, sizesKnown ? formatBytes(selectedBytes) : null].filter(Boolean).join(' · ')}
+            </Text>
+          )}
           {/* Not for a debrid send. It downloads nothing, so it stays allowed when the files do not fit. */}
-          {debridOn || repickQueue ? null : (
+          {debridOn || repickQueue || kbInset > 0 ? null : (
             <Button label={queueCopy.addToQueue} variant="secondary" size="lg" fullWidth loading={queuedAdd && phase === 'adding'} disabled={(adding && !(queuedAdd && phase === 'adding')) || selected.size === 0 || save.blocked} onPress={() => doAdd(false, true)} />
           )}
-          <MorphButton
-            morphed={adding && (repickQueue ? queuedAdd && phase === 'adding' : !(queuedAdd && phase === 'adding'))}
-            label={
-              selected.size === 0
-                ? 'Select a file to start'
-                : repickQueue && !debridOn
-                  ? queueCopy.addToQueue
-                : debridOn
-                  ? sizesKnown
-                    ? debridCopy.startDownload(formatBytes(selectedBytes))
-                    : debridCopy.download
-                  : `Start download · ${formatBytes(selectedBytes)}`
-            }
-            disabled={selected.size === 0 || (doesntFit && !debridOn && !repickQueue) || save.blocked || (queuedAdd && phase === 'adding' && !repickQueue) || (repickQueue && debridOn)}
-            onPress={() => {
-              if (repickQueue) {
-                if (!debridOn) void doAdd(false, true);
-                return;
-              }
-              if (debridOn && debridView) void sendDebrid(sourceRef.current, debridView.service, false, onlyFilesFor(meta, selected));
-              else void doAdd(false);
-            }}
-          />
+          <ButtonPair>
+            <MorphButton
+              morphed={adding && (repickQueue ? queuedAdd && phase === 'adding' : !(queuedAdd && phase === 'adding'))}
+              label={debridOn ? debridCopy.download : repickQueue ? queueCopy.addToQueue : 'Start'}
+              disabled={selected.size === 0 || (doesntFit && !debridOn && !repickQueue) || save.blocked || (queuedAdd && phase === 'adding' && !repickQueue) || (repickQueue && debridOn)}
+              onPress={() => {
+                if (repickQueue) {
+                  if (!debridOn) void doAdd(false, true);
+                  return;
+                }
+                if (debridOn && debridView) void sendDebrid(sourceRef.current, debridView.service, false, onlyFilesFor(meta, selected));
+                else void doAdd(false);
+              }}
+            />
+            <Button label="Cancel" variant="secondary" size="lg" fullWidth disabled={adding} onPress={close} />
+          </ButtonPair>
         </View>
         </View>
         <PrioritySheet
@@ -1470,6 +1529,31 @@ export default function AddTorrentScreen() {
 
 const noop = () => {};
 
+/** A folder in the list. Its taps are made here, so a tick in another row leaves it as it is. */
+const AddFolderRow = memo(function AddFolderRow({ node, line, state, spoken, onToggle, onEnter, arrivalIndex }: {
+  node: DirNode<MetadataFile>;
+  line: string;
+  state: TickState;
+  spoken: string;
+  onToggle: (files: readonly MetadataFile[]) => void;
+  onEnter: (path: string) => void;
+  arrivalIndex?: number;
+}) {
+  return (
+    <FolderRow
+      name={node.name}
+      line={line}
+      state={state}
+      showBox
+      onToggle={() => onToggle(node.all)}
+      onPress={() => onEnter(node.path)}
+      accessibilityLabel={spoken}
+      boxLabel={folderViewCopy.tickFolder(node.name)}
+      arrivalIndex={arrivalIndex}
+    />
+  );
+});
+
 const makeStyles = (c: ThemeColors) =>
   StyleSheet.create({
     inputContent: { padding: spacing.lg, gap: spacing.md },
@@ -1489,6 +1573,7 @@ const makeStyles = (c: ThemeColors) =>
     meta: { ...type.mono, fontSize: type.size.sm, color: c.textMuted },
     chips: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
     footer: { marginTop: spacing.sm, gap: spacing.md },
+    picked: { ...type.mono, fontSize: type.size.sm, color: c.textMuted, textAlign: 'center' },
     bar: {
       paddingHorizontal: spacing.lg,
       paddingTop: spacing.md,

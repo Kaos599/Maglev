@@ -52,8 +52,10 @@ postgres = [
     "home",
 ]
 prometheus = ["metrics-exporter-prometheus"]
+# MAGLEV PATCH: "dep:rustls" (src/maglev_tls.rs). "sha1-ring" is aws-lc in spite of its name.
 rust-tls = [
     "reqwest/rustls",
+    "dep:rustls",
     "sha1w/sha1-ring",
     "librqbit-core/sha1-ring",
 ]
@@ -260,6 +262,14 @@ default-features = false
 
 [dependencies.rlimit]
 version = "0.11"
+
+# MAGLEV PATCH: adds the ring provider beside reqwest's aws-lc (src/maglev_tls.rs). Name no other feature here: rustls is
+# built once for the whole app, and "prefer-post-quantum", one of its defaults, would change every phone's handshake.
+[dependencies.rustls]
+version = "0.23"
+features = ["ring"]
+optional = true
+default-features = false
 
 [dependencies.serde]
 version = "1"

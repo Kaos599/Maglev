@@ -191,7 +191,7 @@ Maglev의 **Settings** 탭 맨 위 검색 상자를 이용하면 원하는 옵�
 | <span id="setting-browser-list-ubo-quick-fixes">uBlock Origin quick fixes</span> | Built in | 다른 목록이 망가뜨린 사이트를 위한 당일 수정을 적용합니다. 기본값: On. |
 | <span id="setting-browser-list-anti-adblock">Adblock Warning Removal List</span> | Built in | 일부 사이트가 보여 주는 “광고 차단기를 끄세요” 차단 벽을 없앱니다. 기본값: On. |
 | <span id="setting-browser-list-maglev-fixes">Maglev fixes</span> | Built in | 다른 목록이 놓치는 로그인 팝업과 앱에서 열기 배너를 잡아냅니다. 기본값: On. |
-| <span id="setting-browser-list-hagezi-pro">HaGeZi Pro: trackers and telemetry</span> | Built in | DNS 차단기가 잡는 추적, 텔레메트리, 광고 서버를 차단합니다. 기본값: On. |
+| <span id="setting-browser-list-hagezi-pro">HaGeZi Pro: trackers and telemetry</span> | Built in | DNS 차단기가 잡는 추적, 텔레메트리, 광고 서버를 차단합니다. 기본값: Off. 기본 목록보다 넓은 범위가 필요하면 켜세요. |
 | <span id="setting-browser-list-stevenblack">StevenBlack hosts</span> | Built in | 광고와 악성 코드 주소의 방대한 hosts 목록을 추가합니다. 기본값: Off. 기본 목록보다 넓은 범위가 필요하면 켜세요. |
 | <span id="setting-browser-group-malware">Malware</span> | Malware | 사기, 피싱, 악성 다운로드를 퍼뜨리는 사이트를 위한 uBlock Origin 목록의 Malware 그룹입니다. |
 | <span id="setting-browser-group-multipurpose">Multipurpose</span> | Multipurpose | 광고와 추적 서버를 차단하는 일반 hosts 목록의 Multipurpose 그룹입니다. |
@@ -208,7 +208,7 @@ Maglev의 **Settings** 탭 맨 위 검색 상자를 이용하면 원하는 옵�
 |---|---|---|
 | <span id="setting-browser-hide-small">Hide small files in Find videos</span> | Found files | 찾은 파일 목록에서 1 MB 미만의 동영상·오디오와 50 KB 미만의 이미지를 숨깁니다. 기본값: On. |
 | <span id="setting-browser-name-after-page">Name found files after the page</span> | Found files | 사이트가 의미 없는 이름을 줄 때 찾은 파일을 페이지 이름으로 짓습니다. 기본값: On. |
-| <span id="setting-browser-files-button">Show Files button</span> | Found files | 웹 페이지 위에 Files 버튼을 표시합니다. 길게 눌러 끌면 옮길 수 있으며, Files는 페이지 ⋮ 메뉴에도 항상 있습니다. 기본값: On. |
+| <span id="setting-browser-files-button">Show Found button</span> | Found files | 웹 페이지 위에 Found 버튼을 표시합니다. 길게 눌러 끌면 옮길 수 있으며, Found는 페이지 ⋮ 메뉴에도 항상 있습니다. 기본값: On. |
 | <span id="setting-browser-https-first">Use https when possible</span> | Security | 일반 http 주소보다 보안 https 주소를 먼저 시도합니다. 기본값: On. |
 
 ## Browser · General

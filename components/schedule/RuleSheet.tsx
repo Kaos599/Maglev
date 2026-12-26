@@ -3,7 +3,7 @@ import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import type { ScheduleRule } from 'maglev-engine';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, radius, spacing, type } from '../../constants/theme';
-import { Button, Chip, SegmentedControl, Sheet } from '../ui';
+import { Button, ButtonPair, Chip, SegmentedControl, Sheet } from '../ui';
 import { PressableScale } from '../ui/PressableScale';
 import { DAY_LABELS, LIMIT_PRESETS, isAllDay, isOvernight } from '../../utils/prefs/schedule';
 import { TimePickerSheet } from './TimePickerSheet';
@@ -110,10 +110,11 @@ export function RuleSheet({ visible, rule, isNew, onClose, onSave, onDelete }: R
         {noDays ? <Text style={styles.error}>Pick at least one day.</Text> : null}
 
         <View style={styles.actions}>
-          {onDelete && !isNew ? <Button label="Delete" variant="danger" onPress={onDelete} /> : null}
-          <View style={styles.spacer} />
-          <Button label="Cancel" variant="ghost" onPress={onClose} />
-          <Button label="Save" onPress={() => onSave(draft)} disabled={noDays || noLimit} />
+          {onDelete && !isNew ? <Button label="Delete rule" variant="danger" fullWidth onPress={onDelete} /> : null}
+          <ButtonPair>
+            <Button label="Save" fullWidth onPress={() => onSave(draft)} disabled={noDays || noLimit} />
+            <Button label="Cancel" variant="secondary" fullWidth onPress={onClose} />
+          </ButtonPair>
         </View>
       </ScrollView>
       <TimePickerSheet
@@ -150,6 +151,5 @@ const makeStyles = (c: ThemeColors) =>
     timeValue: { ...type.mono, fontSize: type.size.xl, color: c.text },
     note: { ...type.body, fontSize: type.size.sm, color: c.textMuted, marginTop: spacing.sm },
     error: { ...type.body, fontSize: type.size.md, color: c.danger, marginTop: spacing.sm },
-    actions: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, marginTop: spacing.xl },
-    spacer: { flex: 1 },
+    actions: { gap: spacing.sm, marginTop: spacing.xl },
   });

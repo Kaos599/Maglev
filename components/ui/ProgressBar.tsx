@@ -3,6 +3,7 @@ import { Animated, Easing, LayoutChangeEvent, StyleSheet, View } from 'react-nat
 import Reanimated, { SharedValue, cancelAnimation, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, alpha, fillTranslateX, motion as motionTokens } from '../../constants/theme';
+import { perTheme } from '../../constants/perTheme';
 import { useReduceMotion } from '../motion';
 import { useMotion } from './useMotion';
 import { BoltGlyph, FlowChevrons, flowFill, type BarFlow } from './FlowChevrons';
@@ -214,9 +215,10 @@ function DeterminateFill({
 
 const fillStyles = StyleSheet.create({ fill: { height: 6, borderRadius: 3 }, clip: { overflow: 'hidden' } }); // design-exception: bar geometry: 6 px track, radius stays half the height
 
-const makeStyles = (c: ThemeColors) =>
+const makeStyles = perTheme((c: ThemeColors) =>
   StyleSheet.create({
     track: { height: 6, borderRadius: 3, backgroundColor: c.surfaceRaised, overflow: 'hidden' }, // design-exception: bar geometry: 6 px track, radius stays half the height
     fill: { height: 6, borderRadius: 3 }, // design-exception: bar geometry: 6 px track, radius stays half the height
     segment: { position: 'absolute', left: 0, top: 0 },
-  });
+  }),
+);

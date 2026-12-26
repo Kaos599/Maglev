@@ -2,19 +2,21 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { FlatList, Image, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { useLinkParams } from '../utils/useLinkParams';
+import { useLeaveScreen } from '../utils/useLeaveScreen';
 import { consumeTrustedShare, maglevEngine, sanitizeFileName, type SignInMode, type SignInUse } from 'maglev-engine';
 import { useTheme } from '../context/ThemeContext';
 import { findFinishedSpotlight, spotlightPage } from '../utils/alreadyDownloaded';
-import { useEngineActions, useEngineState, useEngineTelemetry } from '../context/EngineContext';
+import { useEngineActions, useEngineFact, useEngineState, type EngineTelemetryValue } from '../context/EngineContext';
 import { useSettings } from '../context/SettingsContext';
 import { ThemeColors, alpha, radius, spacing, type } from '../constants/theme';
 import { haptic } from '../constants/haptics';
 import { audioCopy, empty, mobileDataLine, notices, photoCopy, queueCopy, videoReadErrorTitle } from '../constants/copy';
 import { hostOf } from '../utils/browserUrl';
 import { ArrivalSlide, useArrival } from '../components/ui/ArrivalSlide';
-import { Banner, Button, EmptyBlock, ListRow, MorphButton, PressableScale, ProgressBar, RadioCard, Screen, SegmentedControl, SelectionRow, Sheet, TextField, Toggle, useMorphSettle, useNarrowText } from '../components/ui';
+import { Banner, Button, ButtonPair, EmptyBlock, ListRow, MorphButton, PressableScale, ProgressBar, RadioCard, Screen, SegmentedControl, SelectionRow, Sheet, TextField, Toggle, useMorphSettle, useNarrowText } from '../components/ui';
 import { PixelIcon } from '../components/PixelIcon';
 import { useKeyboardInset } from '../components/assistant/useKeyboardInset';
+import { noteStarted, visitOf } from '../components/browser/foundButtonMarks';
 import { ChipGroup } from '../components/settings/SettingsParts';
 import { saveOptions } from '../utils/saveChoice';
 import { useDownloadAdmission } from '../utils/useDownloadAdmission';
@@ -29,9 +31,11 @@ import { useBrowserPrefs } from '../utils/prefs/browser';
 import { audioFormatOf, statsOption, videoFormat } from '../utils/stats/tag';
 import { photoFormatOf } from '../utils/stats/media';
 import { NextTimeQuestion, SignInErrorBlock, useNextTimeQuestion } from '../components/videoSites/SignInBlock';
-import { isSignInCode, openSignInTab, startFailureText, takeSignedInBack } from '../utils/signIn';
+import { VideoReadFailed } from '../components/videoSites/VideoReadFailed';
+import { isSignInCode, openSignInTab, privateReadMode, startFailureText, takeSignedInBack } from '../utils/signIn';
 import { signInCopy } from '../constants/copy';
-import { duplicateNotice } from '../utils/duplicateNotice';
+import { readerStartHelp, videoSitesCopy } from '../constants/selfUpdateCopy';
+import { startFailedNotice } from '../utils/startFailedNotice';
 import { queuedNotice } from '../utils/queueNotice';
 import {
   OPTIONS_COPY as C, activeModeOf, allQueueQuality, answerIsFresh, clockText, containerName, modeChoices, modeOptions, msLeftOfReadLimit, msUntilStale, mp3RowLabel, optionKey, bulkOff, postEntries, postId, postItemTiles, postChangedSince, postPickKey, postVideoOrigin, reconcilePostOff, splitSubtitles,
@@ -45,7 +49,7 @@ import { coverPath, dropCover, fetchCover } from '../utils/audioCover';
 import {
   applySoundQuality, baseNameProblem, buildVideoSiteInfo, defaultSoundQuality, defaultVideoOption, defaultSubtitlePicks, engineHeaders, errorEndsHere,
   languageName, partsOption, phoneTrackKey, soundAfterLanguageChange, soundLanguageLabel, soundLanguageName, soundLanguageTag, suggestedBaseName,
-  videoSiteErrorAction, videoSiteErrorMessage, isMusicLink, isPostLink, siteDisplayName, photoBaseName, photoPage, postLink, videoTagsOf, type SoundQuality, type VideoSiteErrorDetails,
+  offersOtherApps, videoSiteErrorAction, videoSiteErrorMessage, isMusicLink, isPostLink, siteDisplayName, photoBaseName, photoPage, postLink, videoTagsOf, type SoundQuality, type VideoSiteErrorDetails,
   type VideoSiteOption, type VideoSitePhoto,
 } from '../utils/videoSites';
 import { startVideoSiteStream } from '../utils/videoSiteStream';
@@ -53,7 +57,7 @@ import { loadPlaybackSupport, usePlaybackSupport } from '../utils/playbackSuppor
 import { partsSegments } from '../utils/prefs/linkDownloads';
 
 /** `ask`: a link nothing vouched for waits for a tap. `reading`: a read is running. `open`: the choices. `error`: the read failed. */
-type Phase = 'ask' | 'reading' | 'open' | 'error';
+type Phase = 'ask' | 'updating' | 'reading' | 'open' | 'error';
 
 /** The switch's words for each kind. */
 const MODE_LABEL: Record<DownloadMode, string> = { all: photoCopy.allLabel, video: C.video, audio: C.audio, photo: photoCopy.label };
@@ -68,7 +72,7 @@ const dotExt = (ext: string) => (ext ? `.${ext}` : '');
  * this download only.
  */
 export default function DownloadOptionsScreen() {
-  const params = useLinkParams<{ url?: string; holder?: string; since?: string; signInTicket?: string; from?: string; account?: string; fresh?: string; private?: string }>();
+  const params = useLinkParams<{ url?: string; holder?: string; since?: string; signInTicket?: string; from?: string; account?: string; fresh?: string; private?: string; foundOn?: string }>();
   const router = useRouter();
   const url = typeof params.url === 'string' ? params.url.trim() : '';
   const ticket = typeof params.signInTicket === 'string' ? params.signInTicket.trim() : '';
@@ -108,18 +112,26 @@ export default function DownloadOptionsScreen() {
       account={handoff && (params.account === 'on' || params.account === 'off') ? params.account : null}
       fresh={handoff && params.fresh === '1'}
       privateOpen={params.private === '1'}
+      foundOn={handoff ? params.foundOn : undefined}
     />
   );
 }
 
-/** Subscribe only this notice to transfer updates while a public Spotlight clip is open. */
+/** The copy of a public Spotlight clip already on the phone. Draws when there is one, not on every tick. */
 function SpotlightNotice({ url, page, sound }: { url: string; page: string; sound: boolean }) {
-  const { downloads } = useEngineTelemetry();
-  const saved = findFinishedSpotlight(url, page, downloads, sound);
-  return saved ? <Banner tone="info" title={notices.addDownload.alreadyDownloaded} body={saved.name} /> : null;
+  const saved = useEngineFact(
+    useCallback(
+      ({ downloads }: EngineTelemetryValue) => {
+        const copy = findFinishedSpotlight(url, page, downloads, sound);
+        return copy ? JSON.stringify(copy.name) : '';
+      },
+      [url, page, sound],
+    ),
+  );
+  return saved ? <Banner tone="info" title={notices.addDownload.alreadyDownloaded} body={JSON.parse(saved)} /> : null;
 }
 
-function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fresh, privateOpen }: { url: string; holder: string | null; since: number | null; handoff: boolean; ticketSite: { current: string | null }; account: SignInMode | null; fresh: boolean; privateOpen: boolean }) {
+function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fresh, privateOpen, foundOn }: { url: string; holder: string | null; since: number | null; handoff: boolean; ticketSite: { current: string | null }; account: SignInMode | null; fresh: boolean; privateOpen: boolean; foundOn?: string }) {
   const { colors } = useTheme();
   // Edge-to-edge Android does not resize for the keyboard, so lift the list and the Download button by what it covers.
   const { ref: kbRef, inset: kbInset } = useKeyboardInset();
@@ -130,6 +142,10 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fre
   const { settings } = useSettings();
   // The Video sites defaults are where this screen starts; every change below is for this download only.
   const [videoPrefs] = useBrowserPrefs();
+
+  // The browser's page the link came from: the Found button there follows what is started here.
+  const [visit] = useState(() => visitOf(privateOpen));
+  const noteAdded = (id: string) => noteStarted(id, foundOn, visit);
 
   const [phase, setPhase] = useState<Phase>(url ? 'ask' : 'error');
   const [errorCode, setErrorCode] = useState<string | null>(url ? null : 'SITE_FAILED');
@@ -179,8 +195,9 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fre
   const [signInUse, setSignInUse] = useState<SignInUse | null>(null);
   const [accountSite, setAccountSite] = useState<string | null>(null);
   const [accountOn, setAccountOn] = useState(false);
-  // The account mode later reads keep (the stale-answer read must not undo a pick); null until the person picks one.
-  const accountModeRef = useRef<SignInMode | null>(null);
+  // The account mode later reads keep (the stale-answer read must not undo a pick); null until the person picks one, or
+  // off for a post from a private tab.
+  const accountModeRef = useRef<SignInMode | null>(privateReadMode(null, privateOpen) ?? null);
   const nextTime = useNextTimeQuestion(signInUse);
 
   // One read at a time: a new start kills the old read and makes its late answer count for nothing.
@@ -314,7 +331,7 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fre
         readIdRef.current = null;
         if (id) void maglevEngine.videoSitesCancel(id);
       }, limit);
-      if (mode) accountModeRef.current = mode;
+      if (mode) accountModeRef.current = privateReadMode(mode, privateOpen);
       if (!quiet && !privateOpen) void maglevEngine.noteNewsUse('video');
       const res = await maglevEngine.videoSitesOptions(url, readId, takeOver, fresh, takeOver ? since : null, accountModeRef.current ?? undefined);
       if (mine !== token.current) return;
@@ -418,6 +435,27 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fre
     [url, since, router, cancelRead, privateOpen],
   );
 
+  // Update now: the person asked, so this may use mobile data even with "Update on mobile data" off. Then the same
+  // link is read again with the new copy.
+  const updateReader = useCallback(async () => {
+    cancelRead();
+    const mine = token.current;
+    setPhase('updating');
+    const late = new Promise<null>((resolve) => {
+      limitTimer.current = setTimeout(() => resolve(null), 240_000);
+    });
+    const res = await Promise.race([maglevEngine.videoSitesUpdate(), late]);
+    if (mine !== token.current) return;
+    dropLimit();
+    if (res?.ok && res.status !== 'failed') {
+      setPhase('reading');
+      void startRead(true, null);
+      return;
+    }
+    setErrorText((res?.ok ? readerStartHelp(res.failure) : null) ?? videoSitesCopy.add.updateFailed);
+    setPhase('error');
+  }, [cancelRead, startRead]);
+
   // Back from the sign-in tab with a sign-in Maglev just recorded: read once more with your account, so the person lands
   // on the video instead of on the sign-in block again. A tap on Back that recorded nothing leaves the block as it is.
   // From the Quick card's ticket the screen is idle ('ask') under the tab, so the ticket's site takes the word too; takeSignedInBack is once-only.
@@ -475,12 +513,15 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fre
     };
   }, []);
 
+  const { leave, inFront } = useLeaveScreen();
   const close = useCallback(() => {
     leftRef.current = true;
     cancelRead();
-    if (router.canGoBack()) router.back();
-    else router.dismissTo('/');
-  }, [router, cancelRead]);
+    leave(() => {
+      if (router.canGoBack()) router.back();
+      else router.dismissTo('/');
+    });
+  }, [router, cancelRead, leave]);
 
   const pickOption = (o: VideoSiteOption) => {
     haptic('select');
@@ -516,36 +557,45 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fre
   const needsLanguage = activeMode === 'video' && subsOn && (info?.subtitles.length ?? 0) > 0 && subLangs.length === 0;
   const nameError = nameProblem === 'empty' ? 'Enter a file name.' : nameProblem === 'slash' ? "A file name can't contain a slash." : null;
 
+  /** Another link has taken the screen, or the person has left it: only the app's notice can still say the add failed. */
+  const sayIfUnseen = (res: Parameters<typeof startFailedNotice>[0]) => {
+    const say = () => showNotice(startFailedNotice(res));
+    if (leftRef.current || !inFront(say)) say();
+  };
+
   /**
    * Photo's and All's Download. One photo is a plain file; anything more goes to the playlist queue, one item per entry,
    * each entry the post link with the item's place (`img_index`): a photo reads the post once (the read cache answers
    * the rest), a video reads its own place, and a later fresh link is found by place. On All the queue's quality is
    * the videos' and each photo entry says it is a photo. Called with the answer still fresh and `adding` already set.
+   * True when the screen is on its way out.
    */
-  const downloadItems = async () => {
-    if (!info || itemCount === 0) return;
+  const downloadItems = async (): Promise<boolean> => {
+    if (!info || itemCount === 0) return false;
     const base = sanitizeFileName(baseName.trim()) || photoCopy.label;
     const all = activeMode === 'all';
     if (!all && photos.length === 1) {
       const p = photoPicks[0];
-      const res = await startDownload(p.url, { pageUrl: photoPage(url, p.position, photos.length), fromRead: true, origin: postId(itemTiles[0]), name: `${base}.${p.ext}`, ...saveOptions(save.target), ...statsOption({ via: 'video', format: photoFormatOf(`x.${p.ext}`) ?? undefined, ...(privateOpen ? { noSite: true } : {}) }) });
+      const res = await startDownload(p.url, { pageUrl: photoPage(url, p.position, photos.length), fromRead: true, origin: postId(itemTiles[0]), name: `${base}.${p.ext}`, ...saveOptions(save.target), ...statsOption({ via: 'video', format: photoFormatOf(`x.${p.ext}`) ?? undefined, ...(privateOpen ? { noSite: true, ...(accountOn ? { account: true } : {}) } : {}) }) });
       if (res.ok) {
+        noteAdded(res.id);
         haptic('commit');
         save.remember();
-        router.dismissTo('/');
-        return;
+        leave(() => router.dismissTo('/'));
+        return true;
       }
       if (res.code === 'DUPLICATE') {
-        showNotice(duplicateNotice(res.id));
-        router.dismissTo('/');
-        return;
+        showNotice(startFailedNotice(res));
+        leave(() => router.dismissTo('/'));
+        return true;
       }
+      sayIfUnseen(res);
       haptic('fail');
       save.noteAddFailure(res.code);
       const stopped = isEngineStopped(res);
       setAddStopped(stopped);
       setAddError(stopped ? engineStoppedBody(res) : startFailureText(res));
-      return;
+      return false;
     }
     const res = await maglevEngine.videoQueueStart({
       title: info.title || base,
@@ -563,12 +613,14 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fre
     if (res.ok) {
       haptic('commit');
       save.remember();
-      router.dismissTo('/');
-      return;
+      leave(() => router.dismissTo('/'));
+      return true;
     }
+    sayIfUnseen(res);
     haptic('fail');
     save.noteAddFailure(res.code);
     setAddError(startFailureText(res));
+    return false;
   };
 
   /** `YouDownloadFromOptions`: only from an answer less than 10 minutes old; an older one is read again first. */
@@ -595,13 +647,14 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fre
     startAfterReadRef.current = false;
     setStartAfterRead(false);
     addingRef.current = true;
+    let closing = false;
     try {
       setRefresh(null);
       setAdding(true);
       setAddError(null);
       setAddStopped(false);
       if (itemMode || !picked) {
-        await downloadItems();
+        closing = await downloadItems();
         return;
       }
       const joined = partsOption(picked);
@@ -630,7 +683,7 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fre
             via: 'video',
             format: activeMode === 'audio' ? audioFormatOf(convertTo, !(audioFormat === 'm4a' || audioSave?.extractAudio || picked.extractAudio), outExt) : videoFormat(picked.height),
             durationSec: durationSec ?? undefined,
-            ...(privateOpen ? { noSite: true } : {}),
+            ...(privateOpen ? { noSite: true, ...(accountOn ? { account: true } : {}) } : {}),
           }),
           name: `${sanitizeFileName(baseName.trim()) || 'Video'}.${outExt}`,
           ...saveOptions(save.target),
@@ -672,6 +725,8 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fre
         dropCover(cover);
       }
       if (res.ok) {
+        noteAdded(res.id);
+        closing = true;
         haptic('commit');
         save.remember();
         // The subtitles are fetched in the background and saved next to the video when it finishes.
@@ -679,22 +734,27 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fre
         if (queued) showNotice(queuedNotice());
         else await settleMorph();
         if (leftRef.current) return;
-        router.dismissTo('/');
+        leave(() => router.dismissTo('/'));
         return;
       }
       if (res.code === 'DUPLICATE') {
-        showNotice(duplicateNotice(res.id));
-        router.dismissTo('/');
+        closing = true;
+        showNotice(startFailedNotice(res));
+        leave(() => router.dismissTo('/'));
         return;
       }
+      sayIfUnseen(res);
       haptic('fail');
       save.noteAddFailure(res.code);
       const stopped = isEngineStopped(res);
       setAddStopped(stopped);
       setAddError(stopped ? engineStoppedBody(res) : startFailureText(res));
     } finally {
-      addingRef.current = false;
-      setAdding(false);
+      // Once it is added the button stays off until the screen is gone. A new link starts the screen over.
+      if (!closing) {
+        addingRef.current = false;
+        setAdding(false);
+      }
     }
   };
 
@@ -724,11 +784,15 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fre
   }
 
   // ---------- Reading ----------
-  if (phase === 'reading') {
+  if (phase === 'updating' || phase === 'reading') {
     return (
       <Screen title={C.title} onBack={close}>
         <View style={styles.centered}>
-          <Text style={styles.heading} accessibilityLiveRegion="polite">{C.readingFor(url, fresh || !!errorCode || !!raw)}</Text>
+          {phase === 'updating' ? (
+            <Text style={styles.heading} accessibilityLiveRegion="polite">{videoSitesCopy.add.updating}</Text>
+          ) : (
+            <Text style={styles.heading} accessibilityLiveRegion="polite">{C.readingFor(url, fresh || !!errorCode || !!raw)}</Text>
+          )}
           <View style={styles.loadingBar}>
             <ProgressBar indeterminate decorative />
           </View>
@@ -755,6 +819,19 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fre
     );
   }
   if (phase === 'error' || !info || (!picked && !itemMode)) {
+    if (url && offersOtherApps(errorCode ?? undefined)) {
+      return (
+        <Screen title={C.title} onBack={close}>
+          <VideoReadFailed
+            title={videoReadErrorTitle(errorCode, isPostLink(url), isMusicLink(url))}
+            body={errorText ?? videoSiteErrorMessage(errorCode ?? undefined, null, isPostLink(url), isMusicLink(url))}
+            url={url}
+            onTryAgain={() => void startRead(true, null)}
+            onBrowser={() => openBrowser(router, { url }, 'replace')}
+          />
+        </Screen>
+      );
+    }
     const action = videoSiteErrorAction(errorCode ?? undefined);
     const canRetry = action.primary === 'retry' || action.secondary === 'retry';
     const toBrowser = action.primary === 'browser' || action.secondary === 'browser';
@@ -766,13 +843,14 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fre
           title={url ? videoReadErrorTitle(errorCode, isPostLink(url), isMusicLink(url)) : empty.addDownload.badLink.title}
           body={errorText ?? videoSiteErrorMessage(errorCode ?? undefined, null, isPostLink(url), isMusicLink(url))}
           primary={
-            canRetry
-              ? { label: C.tryAgain, onPress: () => void startRead(true, null) }
-              : toBrowser
-                ? { label: "Open in Maglev's browser", onPress: () => openBrowser(router, { url }, 'replace') }
-                : { label: C.close, onPress: close }
+            action.primary === 'update'
+              ? { label: videoSitesCopy.add.updateNow, onPress: () => void updateReader() }
+              : canRetry
+                ? { label: C.tryAgain, onPress: () => void startRead(true, null) }
+                : toBrowser
+                  ? { label: "Open in Maglev's browser", onPress: () => openBrowser(router, { url }, 'replace') }
+                  : { label: C.close, onPress: close }
           }
-          secondary={canRetry && toBrowser ? { label: "Open in Maglev's browser", onPress: () => openBrowser(router, { url }, 'replace') } : undefined}
         />
       </Screen>
     );
@@ -790,7 +868,8 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fre
       />
     ) : null;
   const siteName = siteDisplayName(url, info);
-  const thumbUri = photos.length ? (itemTiles.length === 1 ? itemTiles[0].preview : null) : info.thumbnail && /^https:\/\//i.test(info.thumbnail) ? info.thumbnail : null;
+  // Android's picture loader always uses the normal session, so a private page's pictures are left out.
+  const thumbUri = privateOpen ? null : photos.length ? (itemTiles.length === 1 ? itemTiles[0].preview : null) : info.thumbnail && /^https:\/\//i.test(info.thumbnail) ? info.thumbnail : null;
   const headImage =
     thumbUri && failedThumb !== thumbUri ? (
       <Image source={{ uri: thumbUri }} style={styles.thumb} resizeMode="cover" onError={() => setFailedThumb(thumbUri)} accessibilityIgnoresInvertColors />
@@ -871,7 +950,7 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fre
         </View>
         {single ? (
           <View style={styles.cards} accessibilityRole="radiogroup">
-            <RadioCard title={photoCopy.one(photos[0].width, photos[0].height)} description="" icon="file-image" selected onPress={() => haptic('select')} />
+            <RadioCard title={photoCopy.one(photos[0].width, photos[0].height)} icon="file-image" selected onPress={() => haptic('select')} />
           </View>
         ) : (
           <View style={styles.countRow}>
@@ -938,7 +1017,7 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fre
               <View style={[styles.tileCell, columns > 1 && styles.tileCellHalf]}>
                 <ArrivalSlide index={itemsArriving ? index : undefined}>
                   <PostTile
-                    tile={item}
+                    tile={privateOpen ? { ...item, preview: null } : item}
                     visible={visibleItems.has(item.position)}
                     onPreview={() => setPreview(item)}
                     disabled={adding}
@@ -950,18 +1029,21 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fre
           />
 
           <Sheet visible={!!preview} title={preview?.name ?? ''} onClose={() => setPreview(null)}>
-            {preview?.preview ? <Image source={{ uri: preview.preview }} style={styles.enlarged} resizeMode="contain" accessible={false} /> : null}
+            {preview?.preview && !privateOpen ? <Image source={{ uri: preview.preview }} style={styles.enlarged} resizeMode="contain" accessible={false} /> : null}
           </Sheet>
           <View style={styles.footer}>
             <Text style={styles.footerSize} accessibilityLiveRegion="polite">{summary}</Text>
-            <Button
-              label={C.download}
-              size="lg"
-              fullWidth
-              loading={adding || startAfterRead}
-              disabled={adding || nameProblem !== null || itemCount === 0 || save.blocked}
-              onPress={() => void download()}
-            />
+            <ButtonPair>
+              <Button
+                label={C.download}
+                size="lg"
+                fullWidth
+                loading={adding || startAfterRead}
+                disabled={adding || nameProblem !== null || itemCount === 0 || save.blocked}
+                onPress={() => void download()}
+              />
+              <Button label="Cancel" variant="secondary" size="lg" fullWidth disabled={adding} onPress={close} />
+            </ButtonPair>
           </View>
         </View>
       </Screen>
@@ -1024,7 +1106,6 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fre
                 <RadioCard
                   key={`${r.lossless ? 'lossless' : 'kbps'}-${r.kbps ?? 'none'}`}
                   title={rungLabel(r, audioFormat, mp3Rate, durationSec)}
-                  description=""
                   icon="file-audio"
                   selected={r === rung}
                   onPress={() => {
@@ -1128,10 +1209,13 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fre
         <Text style={styles.footerSize} accessibilityLiveRegion="polite">{`${C.youllGet} ${summary}`}</Text>
         {/* A batch of photos or a whole post goes through the playlist queue, which has its own list. A full phone still
             allows this: it downloads nothing. */}
-        {itemMode ? null : (
+        {itemMode || kbInset > 0 ? null : (
           <Button label={queueCopy.addToQueue} variant="secondary" size="lg" fullWidth loading={(adding || startAfterRead) && queuedAdd} disabled={((adding || startAfterRead) && !queuedAdd) || nameProblem !== null || needsLanguage || save.blocked} onPress={() => void download(true)} />
         )}
-        <MorphButton label={C.download} morphed={(adding || startAfterRead) && !queuedAdd} disabled={blocked || ((adding || startAfterRead) && queuedAdd)} onPress={() => void download()} />
+        <ButtonPair>
+          <MorphButton label={C.download} morphed={(adding || startAfterRead) && !queuedAdd} disabled={blocked || ((adding || startAfterRead) && queuedAdd)} onPress={() => void download()} />
+          <Button label="Cancel" variant="secondary" size="lg" fullWidth disabled={adding} onPress={close} />
+        </ButtonPair>
       </View>
       </View>
 

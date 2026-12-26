@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useCallback, useEffect, useRef } from 'react';
 import Animated, { Easing, useAnimatedStyle, useSharedValue, withDelay, withTiming } from 'react-native-reanimated';
 import { FILE_SLIDE_MS, FILE_SLIDE_PX, FILE_SLIDE_STEPS, fileStaggerDelay, stepped } from '../../constants/touches';
 import { useMotion } from './useMotion';
@@ -12,10 +12,15 @@ const ARRIVAL_WINDOW_MS = 1000;
  * like the rows it gates, so no extra render is needed.
  */
 export function useArrival(ready: boolean): boolean {
+  return useArrivalClock(ready)();
+}
+
+/** As useArrival, but asked as each row is drawn: for a screen that may not draw again when that second is over. */
+export function useArrivalClock(ready: boolean): () => boolean {
   const at = useRef<number | null>(null);
   if (ready) at.current ??= Date.now();
   else at.current = null;
-  return at.current !== null && Date.now() - at.current < ARRIVAL_WINDOW_MS;
+  return useCallback(() => at.current !== null && Date.now() - at.current < ARRIVAL_WINDOW_MS, []);
 }
 
 /**

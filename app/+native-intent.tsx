@@ -16,6 +16,7 @@ import { sharedDownloadRoute, stripShareMarker } from '../modules/maglev-engine/
 import { stripSignInParams } from '../utils/signIn';
 import { isSafeShareId } from '../utils/linkBatch';
 import { linkFromApp } from '../modules/maglev-engine/src/linkText';
+import { noteLinkArrived } from '../utils/linkArrivals';
 
 const ADD_ROUTE = '/add-torrent';
 
@@ -30,6 +31,8 @@ function isTorrentLocation(url: string): boolean {
 }
 
 export function redirectSystemPath({ path, initial }: { path: string; initial: boolean }): string {
+  // Before the router hears of it, so a screen that is about to close knows a link is on its way.
+  if (!initial) noteLinkArrived();
   try {
     // At start-up a link waiting in the store is routed as if it had come in as the start intent, and it wins over the
     // start URL: a restored task reports the intent it was first started with, which may be long stale. Before onboarding
@@ -48,7 +51,7 @@ export function redirectSystemPath({ path, initial }: { path: string; initial: b
     // MainActivity has no http(s) filter: a plain link someone opens with Maglev arrives through the share card and the
     // one-shot store, never as this intent's data, so this only ever comes from a share.
     // Only this branch adds `from=share`, which lets the screen check the link at once. A maglev:// link
-    // (any app or web page can send one) reaches the last line, where every `from` parameter is stripped.
+    // (any app or web page can send one) reaches the last line, where every `from` and `foundOn` is stripped.
     if (/^https?:\/\//i.test(raw)) return sharedDownloadRoute(raw);
     // What is left is a route of the app, and any app or web page can send one. It is made plain once, and every check
     // below reads that one route: a check on the address as it was sent could be passed by spelling it another way.

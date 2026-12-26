@@ -162,7 +162,7 @@ Maglev के **Settings** टैब में ऊपर दिए खोज ब
 | uBlock Origin quick fixes | Built in | उन साइटों के लिए उसी दिन के सुधार लागू करता है जिन्हें दूसरी सूचियाँ तोड़ती हैं। डिफ़ॉल्ट: On। |
 | Adblock Warning Removal List | Built in | कुछ साइटों की "अपना विज्ञापन ब्लॉकर बंद करो" दीवारें हटाता है। डिफ़ॉल्ट: On। |
 | Maglev fixes | Built in | साइन-इन पॉप-अप और "open in app" बैनर पकड़ता है जो दूसरी सूचियाँ चूक जाती हैं। डिफ़ॉल्ट: On। |
-| HaGeZi Pro: trackers and telemetry | Built in | ट्रैकिंग, टेलीमेट्री और विज्ञापन सर्वर रोकता है जिन्हें DNS ब्लॉकर पकड़ते हैं। डिफ़ॉल्ट: On। |
+| HaGeZi Pro: trackers and telemetry | Built in | ट्रैकिंग, टेलीमेट्री और विज्ञापन सर्वर रोकता है जिन्हें DNS ब्लॉकर पकड़ते हैं। डिफ़ॉल्ट: Off। अगर आपको बिल्ट-इन सूचियों से ऊपर अतिरिक्त कवरेज चाहिए तो इसे चालू करें। |
 | StevenBlack hosts | Built in | विज्ञापन और मैलवेयर पतों की एक बड़ी hosts सूची जोड़ता है। डिफ़ॉल्ट: Off। अगर आपको बिल्ट-इन सूचियों से ऊपर अतिरिक्त कवरेज चाहिए तो इसे चालू करें। |
 | Malware | Malware | uBlock Origin सूचियों का Malware समूह, घोटाले, फ़िशिंग और खतरनाक डाउनलोड फैलाने वाली साइटों के लिए। |
 | Multipurpose | Multipurpose | सामान्य hosts सूचियों का Multipurpose समूह जो विज्ञापन और ट्रैकिंग सर्वर रोकती हैं। |
@@ -177,7 +177,7 @@ Maglev के **Settings** टैब में ऊपर दिए खोज ब
 |---|---|---|
 | Hide small files in Find videos | Found files | मिली फ़ाइलों की सूची में 1 MB से छोटे वीडियो-ऑडियो और 50 KB से छोटी तस्वीरें छिपाता है। डिफ़ॉल्ट: On। |
 | Name found files after the page | Found files | जब साइट कोई बेमतलब नाम देती है, तो मिली फ़ाइल का नाम पेज पर रखता है। डिफ़ॉल्ट: On। |
-| Show Files button | Found files | वेब पेजों पर एक Files बटन दिखाता है। हिलाने के लिए दबाकर खींचें; Files पेज के ⋮ मेन्यू में भी हमेशा रहता है। डिफ़ॉल्ट: On। |
+| Show Found button | Found files | वेब पेजों पर एक Found बटन दिखाता है। हिलाने के लिए दबाकर खींचें; Found पेज के ⋮ मेन्यू में भी हमेशा रहता है। डिफ़ॉल्ट: On। |
 | Use https when possible | Security | सादे http से पहले पेज का सुरक्षित https पता आज़माता है। डिफ़ॉल्ट: On। |
 
 ## Browser · General

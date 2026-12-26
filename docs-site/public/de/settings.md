@@ -162,7 +162,7 @@ Nutze das Suchfeld oben im Tab **Settings** in Maglev, um direkt zu einer Option
 | uBlock Origin quick fixes | Built in | Wendet Sofort-Fixes für Seiten an, die andere Listen kaputt machen. Standard: On. |
 | Adblock Warning Removal List | Built in | Entfernt die „Schalte deinen Werbeblocker aus“-Wände, die manche Seiten zeigen. Standard: On. |
 | Maglev fixes | Built in | Fängt Anmelde-Pop-ups und „In App öffnen“-Banner ab, die andere Listen verpassen. Standard: On. |
-| HaGeZi Pro: trackers and telemetry | Built in | Blockiert Tracking-, Telemetrie- und Werbeserver, die DNS-Blocker abfangen. Standard: On. |
+| HaGeZi Pro: trackers and telemetry | Built in | Blockiert Tracking-, Telemetrie- und Werbeserver, die DNS-Blocker abfangen. Standard: Off. Schalte es ein, wenn du zusätzlich zu den eingebauten Listen mehr Abdeckung willst. |
 | StevenBlack hosts | Built in | Fügt eine große Hosts-Liste von Werbe- und Schadsoftwareadressen hinzu. Standard: Off. Schalte es ein, wenn du zusätzlich zu den eingebauten Listen mehr Abdeckung willst. |
 | Malware | Malware | Die Gruppe Malware der uBlock-Origin-Listen für Seiten, die Betrug, Phishing und schädliche Downloads verbreiten. |
 | Multipurpose | Multipurpose | Die Gruppe Multipurpose allgemeiner Hosts-Listen, die Werbe- und Trackingserver blockieren. |
@@ -177,7 +177,7 @@ Nutze das Suchfeld oben im Tab **Settings** in Maglev, um direkt zu einer Option
 |---|---|---|
 | Hide small files in Find videos | Found files | Verbirgt Video und Audio unter 1 MB und Bilder unter 50 KB in der Liste gefundener Dateien. Standard: On. |
 | Name found files after the page | Found files | Benennt eine gefundene Datei nach der Seite, wenn die Seite ihr einen nichtssagenden Namen gibt. Standard: On. |
-| Show Files button | Found files | Zeigt einen Files-Button über Webseiten. Halte ihn gedrückt und ziehe ihn, um ihn zu verschieben; Files ist auch immer im ⋮-Menü der Seite. Standard: On. |
+| Show Found button | Found files | Zeigt einen Found-Button über Webseiten. Halte ihn gedrückt und ziehe ihn, um ihn zu verschieben; Found ist auch immer im ⋮-Menü der Seite. Standard: On. |
 | Use https when possible | Security | Versucht die sichere https-Adresse einer Seite vor der einfachen http-Adresse. Standard: On. |
 
 ## Browser · General

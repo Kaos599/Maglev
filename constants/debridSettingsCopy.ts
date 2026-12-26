@@ -62,12 +62,14 @@ export const debridSheetCopy = {
   connectBodyKeyOnly: (service: string) => `Paste your ${service} API key.`,
   experimental: (service: string) =>
     `Experimental: it needs a paid ${service} plan and may not work for every account. Tell us how it goes on GitHub.`,
-  signInButton: (service: string) => `Sign in with ${service}`,
+  /** The sheet's title already names the service. */
+  signInButton: (_service: string) => 'Sign in',
   pasteKeyButton: 'Paste API key',
   signedOutBody: (service: string) => `${service} signed you out. Sign in again to keep your transfers going.`,
   openBody: (service: string, word: string) => `Open ${service} and enter this ${word}.`,
   codeWord: { torbox: 'code', alldebrid: 'PIN', realdebrid: 'code', offcloud: 'code', premiumize: 'code' },
-  openButton: (service: string) => `Open ${service}`,
+  /** A long name doesn't fit beside Back. */
+  openButton: (service: string) => (service.length > 8 ? 'Open site' : `Open ${service}`),
   copyButton: (word: string) => `Copy ${word}`,
   copied: (word: string) => (word === 'PIN' ? 'PIN copied.' : 'Code copied.'),
   copyFailed: "Couldn't copy. Select the text and copy it.",
@@ -91,6 +93,7 @@ export const debridSheetCopy = {
   connect: 'Connect',
   keyRefused: (service: string) => `${service} didn't accept this key.`,
   back: 'Back',
+  close: 'Close',
   connected: (service: string) => `Connected to ${service}.`,
   checkingBody: (service: string) => `Maglev is checking your ${service} account. Your transfers wait until it answers.`,
   checkAgain: 'Check again',

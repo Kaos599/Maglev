@@ -1,5 +1,6 @@
 //! What the app asks for: add, pause, resume, retry, remove, limits, a new link, the list.
 
+use super::sign_in::{wants_sign_in, GivenLink};
 use super::*;
 
 impl Downloads {
@@ -144,6 +145,7 @@ impl Downloads {
                 // Only meaningful with a page to read again; without one there is nothing to mark.
                 from_read,
                 photo_suffix: opts.photo_suffix && from_read,
+                private_tab: opts.private_tab,
                 origin: Some(clip_text(opts.origin.as_deref(), 200)).filter(|o| !o.is_empty()),
                 sound: opts.sound,
                 stats: opts.stats.clone().and_then(StatsTag::cleaned),
@@ -576,6 +578,15 @@ impl Downloads {
         self: &Arc<Self>, id: &str, url: &str, options_json: &str, current: &(dyn Fn() -> bool + Sync),
     ) -> Result<(), EngineError> {
         let opts = parse_options(options_json)?;
+        if opts.session {
+            return self.refresh_session(id, opts, current).await;
+        }
+        self.refresh_with(id, url, opts, current).await
+    }
+
+    pub(super) async fn refresh_with(
+        self: &Arc<Self>, id: &str, url: &str, opts: DownloadOptions, current: &(dyn Fn() -> bool + Sync),
+    ) -> Result<(), EngineError> {
         let (clean, auth) = parse_http_url(url)?;
         let decision = opts.duplicate_ticket.as_ref().map(|_| self.decision_folder(&opts));
         let valid = |inner: &Inner| decision.as_ref().is_none_or(|dir| {
@@ -619,6 +630,14 @@ impl Downloads {
         {
             return Err(EngineError::new(ErrorCode::InvalidState, "This download doesn't wait for that link"));
         }
+        // The step that takes the link needs the card, and until then the link is given back again and again. So the card is
+        // looked at before the link is sent: one that is good for a few requests only would be used up without it.
+        if opts.kept_link {
+            let folder = self.update(id, |r, _| (!r.name.is_empty()).then(|| r.folder.clone())).flatten();
+            if folder.is_some_and(|folder| card_is_out(Path::new(&folder))) {
+                return Err(storage_error(&Event::StorageGone));
+            }
+        }
         if opts.restart && is_stream {
             // A stream's segments are proven one by one, so it never starts over; it takes a fresh link, as `retry`.
             return Err(EngineError::new(ErrorCode::InvalidState, "A video stream takes a new link; it doesn't start over"));
@@ -654,9 +673,21 @@ impl Downloads {
             self.scoped_client(clean.as_str(), allow_lan).await?
         };
         let h = opts.headers.clone().unwrap_or_default();
-        let (reply, found) = probe_any(&client, clean.as_str(), auth.as_ref(), &LinkHeaders::from_options(&h))
-            .await
-            .map_err(probe_error)?;
+        let probed = probe_any(&client, clean.as_str(), auth.as_ref(), &LinkHeaders::from_options(&h)).await;
+        let (reply, found) = match probed {
+            Ok(found) => found,
+            Err(f) => {
+                // Only a link you gave: one that Kotlin gives back by itself settles nothing about the sign-in.
+                if matches!(f, ProbeFail::Auth(401)) && !opts.session && !opts.kept_link {
+                    match self.now_a_sign_in(id, clean.as_str(), h.asked_password.get(), opts.private_tab, auth.is_some()) {
+                        GivenLink::Taken => return Ok(()),
+                        GivenLink::AddAgain => return Err(EngineError::new(ErrorCode::AddAgain, ADD_AGAIN_MSG)),
+                        GivenLink::Refused => {}
+                    }
+                }
+                return Err(session::answer_error(f, opts.session));
+            }
+        };
         // The overlap slices of a share link go to the file's address it was just read to, never to its page.
         let (slice_url, slice_hdrs) = match &found {
             Some(d) => (d.url.clone(), LinkHeaders::from_options(&h).for_direct(d)),
@@ -672,8 +703,22 @@ impl Downloads {
             return self.start_over(id, &bind, &reply);
         }
         if state == State::NeedsLink && decision.is_none() {
-            // As it always was: the old comparison, the record's facts untouched.
-            let same = link_matches(size, validator.as_deref(), &reply.info);
+            // As it always was: the old comparison, the record's facts untouched. After a link that may lead to another file,
+            // the bytes on disk have to agree too when nothing else can tell.
+            let slice_auth = if found.is_some() { None } else { bind.auth.as_ref() };
+            let bytes = self.bytes_prove(id, &client, &slice_url, slice_auth, &slice_hdrs, &reply.info).await;
+            let bytes = bytes.map_err(|f| session::answer_error(f, opts.session))?;
+            match &bytes {
+                Compared::Unreadable(why) => return Err(storage_error(why)),
+                Compared::Unknown => return Err(EngineError::new(ErrorCode::AddAgain, ADD_AGAIN_MSG)),
+                Compared::Same | Compared::Differs => {}
+            }
+            let same = matches!(bytes, Compared::Same) && link_matches(size, validator.as_deref(), &reply.info);
+            if opts.session && !same {
+                // You gave it no other link: the download's own answered with something else, perhaps a page of a sign-in
+                // that isn't done. It goes on waiting with its bytes.
+                return Err(EngineError::new(ErrorCode::FileChanged, FILE_CHANGED_MSG));
+            }
             if same && unproven && clean.as_str() == old_url {
                 // The same link that sent the file whole with nothing to prove it: resuming would only meet the same
                 // answer and wait again, so it starts over from 0 on it. A link that sent a real page keeps the bytes.
@@ -696,9 +741,17 @@ impl Downloads {
                 if rec.state != State::NeedsLink || !current() {
                     return None;
                 }
+                // A session goes with the link it was asked for. One you gave meanwhile stays.
+                if opts.session && rec.url != clean.as_str() {
+                    return None;
+                }
                 // A kept link given back is checked again in the step that takes it: the wait it was kept for and the
                 // saved path, so a link pasted while it was probed is never overwritten by the stored one.
                 if opts.kept_link && !(lost_kept_link(rec) && safe_url(clean.as_str()) == rec.url) {
+                    return None;
+                }
+                if !same && rec.link_unproven {
+                    waited = true;
                     return None;
                 }
                 if same {
@@ -1097,10 +1150,14 @@ impl Downloads {
                     "debrid_batch_id": r.debrid_batch_id,
                     "secret_link": r.secret_link,
                     "unproven_whole": starts_over_in_place(r),
+                    // The browser's session may be tried ("open"), or was tried three times ("over").
+                    "session_wait": session::session_wait(r),
                     // You paused it before the restart that lost its link: the link it takes leaves it paused.
                     "keeps_pause": r.state == State::NeedsLink && r.resume_paused,
                     // A restart couldn't give back the whole link of a link whose only secret was its query.
                     "link_not_kept": lost_kept_link(r),
+                    // You gave this link, and the sign-in has yet to show that it leads to the same file.
+                    "link_unproven": r.link_unproven,
                     "file_key": r.file_key,
                     "debrid_subfolder": r.debrid_subfolder,
                     "delivery_tree": r.delivery_tree,
@@ -1192,13 +1249,14 @@ pub(super) fn storage_error(ev: &Event) -> EngineError {
 /// Only when that link sent the file whole with nothing to prove it (`unproven_whole`): it answers, so the probe that
 /// follows the dropped bytes can work. Never for a link the record may hold only in part or that may have run out: a
 /// stream (its segments are proven one by one), a sign-in, cookie or secret query (`needs_login`: after a restart the
-/// saved link has lost them), a debrid link (`secret_link`) or a video-site read's link (`from_read`, signed for the
+/// saved link has lost them; or the site asks for one now), a debrid link (`secret_link`) or a video-site read's link (`from_read`, signed for the
 /// read). Those keep their bytes and wait for a new link. The snapshot's `unproven_whole` is this, so the app offers
 /// Start over exactly when the engine takes it.
 pub(super) fn starts_over_in_place(r: &DlRecord) -> bool {
     r.state == State::NeedsLink
         && r.held > 0
         && r.unproven_whole
+        && !wants_sign_in(r)
         && r.stream.is_none()
         && !r.needs_login
         && !r.secret_link

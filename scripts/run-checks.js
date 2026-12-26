@@ -63,6 +63,7 @@ test-font-style|settings,ui|Clean, Retro and Mono map every font slot to a loade
 test-browser-contract|browser,engine|Browser Kotlin view, module registration, TS binding and the bundled block list agree.
 test-browser-ui|browser|Address bar parsing, browser prefs, found-files tray and screen wiring.
 test-browser-found-files|browser|Found-files list: sizes, Clear, remove, reset on navigation, size probe limits.
+test-password-page|browser|Sign-in forms on small made-up pages: which boxes count, what was sent, whether it worked, what a fill may touch, and a page that gets in the way.
 test-browser-playing|browser|Now-playing indicator on detected media icons: URL matching, StreamSniff playback, and contracts.
 test-stream-contract|engine,downloads|HLS and DASH saving: JNI names, error codes and the join-before-copy order agree across layers.
 test-route-guards|ui|Every route is inside a Stack.Protected block, so a fresh install opens onboarding.
@@ -81,6 +82,8 @@ test-ux-014-transfers|transfers|Resume anyway, Done while seeding, Open on finis
 test-rules-override|engine,transfers|Resume anyway per item, and seeding on mobile data.
 test-feeds-badge|feeds|The Feeds tab badge counts new items and survives a restart.
 test-tab-prefs|settings,ui|Which tabs show and in what order.
+test-prepared-tabs|ui,search,settings|Settings and Search are built once, when the app is idle, and do nothing until they are opened.
+test-page-open|ui,settings,transfers|Opening Stats, a settings page, a download or a torrent draws that page about once and nothing around it.
 test-back-to-transfers|ui|Back on any tab goes to Transfers before it closes the app.
 test-settings-groups|settings|Settings pages sit in their titled groups, in order.
 test-app-icons|settings,build|The 20 launcher icon ids agree across constants, assets and previews.
@@ -100,16 +103,21 @@ test-quick-share|downloads|Quick share card: manifest output, setting round trip
 test-watch|watch|Watch for a title: matching, new vs seen, schedule, store, notification text, background cycle.
 test-manifest-permissions|build|The release manifest declares only permissions Maglev uses on purpose.
 test-browser-tray-video-first|browser|Found-files tray shows videos first, with the page title and size sort.
+test-browser-found-open|browser|Opening the Files list with 1000 files stays within a budget of draws and work.
 test-browser-found-lifecycle|browser|Found list resets on navigation, native and TypeScript sides.
-test-browser-transfers|browser,downloads|Downloads chip and In Transfers tag in the browser.
+test-browser-transfers|browser,downloads|Found button: sign, progress, what it remembers. In Transfers tag in the browser.
 test-browser-batch|browser,downloads|Batch download from the tray: select, one admission check, cap of 25.
 test-browser-saveto|browser,downloads|Save to for one download reaches addDownload and never changes the engine target.
 test-browser-history|browser|History store, prefs, wiring and the Kotlin side.
 test-browser-tabs|browser|Tab and pop-up state machines, tab persistence, prefs.
 test-browser-tabs-ui|browser|Tabs, link menu, pop-up card and settings on the screens.
 test-browser-find|browser|Find in page and text size, Kotlin to screens.
+test-all-images|browser|Show all images lists small pictures and CSS backgrounds only while it is on.
+test-found-pdf|browser|A PDF inside a page joins the Found list when its address doesn't end in .pdf.
+test-save-page|browser|Save as PDF: the menu row, its messages and the native rules of the model.
 test-tab-swipe|browser|Address bar swipe between tabs and its pref.
 test-browser-history-ui|browser|History screens are wired to the store.
+test-passwords-ui|browser|Saved passwords: each error's words and action, search, import, and no password in a route, log or store.
 test-sheet-dismissal|browser|Closing or retrying a sheet retires late results and canceled drags keep it open.
 test-browser-overlay|browser|Browser controls float over the page; download sheets are floating cards.
 test-speed-totals|transfers,settings|The speed totals strip is off by default and the setting persists.
@@ -172,15 +180,18 @@ test-off-sources|search|No-results hint points to sources that are off, with the
 test-subtitle-season|subtitles|Subtitles for a season: rows per file, best match rule, bulk save.
 test-engine-context|engine,ui|A telemetry tick does not re-render the app; fonts are embedded at build time.
 test-power-budget|engine|Lock policy while seeding, background poll rate, key renaming.
+test-telemetry-queue|engine,transfers|One whole list at a time travels to the screen, and JavaScript names each one it took.
 test-bundle-slim|build|The mock engine is folded out of release bundles.
 test-transfers-hooks|transfers|Transfers screens read only the engine slices they show.
 test-stream-headers|engine|Stream downloads send Referer, Origin, user agent and cookies, and Rust applies them to every request.
 test-network-change|engine|A default-network change reaches Rust.
 test-design-system|ui|Code follows DESIGN.md and DESIGN.md follows code.
 test-textfield|ui|The TextField component keeps its source contract.
+test-session-hand-off|downloads,browser|A download a site stopped goes on after you do its check or sign in on its page: one try per changed session, never from a private tab.
 test-link-refused|downloads,engine|A 403 with no sign-in is "site refused this link", with its copy and action.
 test-private-browsing|browser|Private browsing stops history and saved tabs and wipes site cookies on exit.
 test-share-tabs|browser,downloads|Share to Find videos opens the Browser tab; a cold link keeps the tabs.
+test-share-while-adding|downloads,torrents|A link shared while an add screen is finishing the one before it is never lost.
 test-bookmarks|browser|Bookmark logic, persistence, frequent sites, start page and sheet.
 test-bookmarks-screen|browser|The Bookmarks screen: filter, entry points.
 test-bookmark-suggestions|browser|Address bar suggestions: bookmarks first, then history, private mode hides history.

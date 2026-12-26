@@ -14,6 +14,7 @@ import android.service.quicksettings.TileService
 import android.util.Log
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
+import com.maglev.engine.browser.passwords.DownloadSite
 import com.maglev.engine.service.TileModel
 import com.maglev.engine.debrid.DebridAccounts
 import com.maglev.engine.debrid.DebridAlerts
@@ -221,6 +222,7 @@ object EngineHost {
     /** Set when the app comes to the front: the next poll emits telemetry whatever the background throttle says. */
     @Volatile private var forceEmit = false
     @Volatile private var lastEmitAt = 0L
+    private val telemetryGate = TelemetryGate()
     @Volatile private var lastPollAt = 0L
     /** When upload last ran fast (elapsedRealtime), 0 before that; picks the poll period like the service's locks. */
     @Volatile private var lastFastUpAt = 0L
@@ -424,6 +426,8 @@ object EngineHost {
     private var lastServiceAttempt = 0L
     /** Link downloads waiting for a new link, as last announced. Resets with the process, so a restore posts again. */
     @Volatile private var needsLinkShown = 0
+    /** How many of those the browser's session may still help (`session_wait` is "open"), as last announced. */
+    @Volatile private var needsYouShown = 0
     private var lastHeartbeat = 0L
 
     // Marker ownership precedes queue marks, selection, download receipts and the news journal.
@@ -1422,12 +1426,16 @@ object EngineHost {
         refreshTile(summary)
         val nowMs = SystemClock.elapsedRealtime()
         if (emitter != null && (appInForeground || forceEmit || nowMs - lastEmitAt >= BACKGROUND_EMIT_MS)) {
-            forceEmit = false
-            lastEmitAt = nowMs
-            @Suppress("UNCHECKED_CAST")
-            val body = LinkedHashMap(Json.camelize(withFileMissing(res)) as Map<String, Any?>)
-            body["serviceBlocked"] = serviceBlocked
-            emit("onTelemetry", body)
+            // Held back while JS has not taken the last list: forceEmit and lastEmitAt then stay, so the next poll tries again.
+            telemetryGate.offer { number ->
+                forceEmit = false
+                lastEmitAt = nowMs
+                @Suppress("UNCHECKED_CAST")
+                val body = LinkedHashMap(Json.camelize(withFileMissing(res)) as Map<String, Any?>)
+                body["serviceBlocked"] = serviceBlocked
+                body["seq"] = number.toDouble()
+                emit("onTelemetry", body)
+            }
         }
         lastNoticeItems = items
         // Pruning and picking only here, after a good list call, so a half-started engine can't wipe the user's follows.
@@ -3192,8 +3200,9 @@ object EngineHost {
         return Json.failure("UNSUPPORTED", "Maglev is preparing this torrent's files. Try again in a moment.")
     }
 
+    /** The folder is taken by a removal, by a copy, or by a start, which can be checking a link: the words fit all three. */
     private fun cleanupBusy() =
-        Json.failure("INVALID_STATE", "Maglev is cleaning up files in this folder. Try again in a moment.")
+        Json.failure("INVALID_STATE", "Maglev is busy in this folder. Try again in a moment.")
 
     private fun cleanupFileTarget(file: File): String {
         val c = ctx
@@ -3920,6 +3929,7 @@ object EngineHost {
             "limitBytes" to p.limitBytes.toDouble(),
             "period" to p.period,
             "mobileConnections" to 0.0,
+            "hotTempC" to null,
         )
     }
 
@@ -4043,6 +4053,7 @@ object EngineHost {
             wifiOrEthernet = n.monitoring && n.connected && n.wifiOrEthernet,
             vpn = n.connected && n.vpn,
             charging = p?.charging ?: true,
+            batteryTenths = p?.temperatureTenths ?: 0,
             wifiOnly = g.wifiOnly,
             vpnOnly = g.vpnOnly,
         )
@@ -5741,6 +5752,20 @@ object EngineHost {
         }
     }
 
+    /** What saved passwords need of the downloader (browser/passwords/DownloadSignIn.kt). */
+    internal val downloadSite: DownloadSite = object : DownloadSite {
+        /** The answer can change what the download offers (`sessionWait`), so the list goes out again at once. */
+        override fun asking(id: String) = call { NativeCore.nativeDownloadSignInAsking(id) }.also { pollNow() }
+
+        override fun linkAsking(url: String, options: Map<String, Any?>) =
+            call { NativeCore.nativeLinkSignInAsking(url, Json.toJson(Json.snakeify(options))) }
+
+        /** A yes starts the download again, so it is admitted as a new link is. */
+        override fun answer(id: String, origin: String, realm: String, username: String, password: ByteArray) = admitting {
+            withDownloadStart(id) { call { NativeCore.nativeDownloadSignIn(id, origin, realm, username, password) } }
+        }.also { pollNow() }
+    }
+
     /** The user allows the typed host of a download that failed with LAN_ADDRESS. The caller retries afterwards. */
     fun allowLanHost(id: String) = call { NativeCore.nativeAllowLanHost(id) }
 
@@ -5768,10 +5793,14 @@ object EngineHost {
     private fun notifyNeedsLink(downloads: List<Map<String, Any?>>) {
         val c = ctx ?: return
         // A debrid file gets its link again from its job, so it never asks the user for one.
-        val count = downloads.count { it["state"] == "needs_link" && it["debrid_job_id"] == null }
-        if (count == needsLinkShown) return
+        val waiting = downloads.filter { it["state"] == "needs_link" && it["debrid_job_id"] == null }
+        val count = waiting.size
+        // The site stopped these for a check or a sign-in: they go on after you do that on its page, with no new link.
+        val forYou = waiting.count { it["session_wait"] == "open" }
+        if (count == needsLinkShown && forYou == needsYouShown) return
         needsLinkShown = count
-        if (count > 0) Notifications.notifyNeedsLink(c, count) else Notifications.cancel(c, Notifications.ID_NEEDS_LINK)
+        needsYouShown = forYou
+        if (count > 0) Notifications.notifyNeedsLink(c, count, forYou) else Notifications.cancel(c, Notifications.ID_NEEDS_LINK)
     }
 
     /**
@@ -6856,7 +6885,8 @@ object EngineHost {
             !gaveUp(c, key, tree)) {
             return Json.failure("INVALID_STATE", "This file no longer needs to move.")
         }
-        StorageManager.settleCutOffMove(c, key)
+        // The record names one move only, so a new one would leave the files of a cut-off one with nothing to delete them.
+        if (!StorageManager.settleCutOffMove(c, key)) return Json.failure("INTERNAL", "Couldn't move the file. It's still in Maglev.")
         val hidden = StorageManager.moveScratch(dir)
         val save = { path: String, size: Long, scratch: String -> StorageManager.recordPhoneMove(c, key, path, size, scratch) }
         val dest = try {
@@ -7096,12 +7126,26 @@ object EngineHost {
 
     // endregion
 
-    fun emit(name: String, body: Map<String, Any?>) {
-        try {
-            emitter?.invoke(name, body)
+    /** False when nothing was handed over: no module listens for events, or it refused. */
+    fun emit(name: String, body: Map<String, Any?>): Boolean {
+        val to = emitter ?: return false
+        return try {
+            to(name, body)
+            true
         } catch (t: Throwable) {
             Log.w(TAG, "event $name not delivered: ${t.message}")
+            false
         }
+    }
+
+    /** JS took the `onTelemetry` list with this number. What changed while it was on its way goes out as a fresh list. */
+    fun telemetryTaken(number: Long) {
+        if (telemetryGate.taken(number)) redrawNow()
+    }
+
+    /** JS listens for `onTelemetry` from now on. A list sent before may never have been heard. */
+    fun telemetryListening() {
+        if (telemetryGate.listening()) redrawNow()
     }
 }
 

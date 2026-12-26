@@ -89,7 +89,8 @@ pub struct DlRecord {
     pub error: Option<DlErrInfo>,
     pub notice: Option<String>,
     /// The link needs something that is never saved: a user name and password, a cookie, or a signed query.
-    /// The flag is saved, the secret is not. After a restart the download waits for a new link (`AUTH_REQUIRED`).
+    /// The flag is saved, the secret is not. After a restart the download waits for a new link (`AUTH_REQUIRED` without a
+    /// status), unless it already waited for its sign-in with a whole link.
     pub needs_login: bool,
     /// The link itself carried a user name and password. Only then is a 403 a sign-in problem (`AUTH_REQUIRED`);
     /// cookies from the in-app browser never set this. Not a secret.
@@ -206,12 +207,43 @@ pub struct DlRecord {
     /// would loop too; cleared when the download starts again.
     #[serde(default)]
     pub unproven_whole: bool,
+    /// What the site sent when it stopped the download for you; cleared when it leaves the wait.
+    #[serde(default)]
+    pub wait_for: Option<session::WaitFor>,
+    /// The site asks for a name and password itself (HTTP Basic or Digest), which no session of the browser answers. Saved,
+    /// or a restart would offer one again; cleared when it leaves the wait. A list from before this was noted says false:
+    /// the first try then finds it out.
+    #[serde(default)]
+    pub asks_password: bool,
+    /// The site's noes to a session of the browser, and how much was saved at the last one (more since starts the count
+    /// again).
+    #[serde(default)]
+    pub session_tries: u8,
+    #[serde(default)]
+    pub session_held: u64,
+    /// Started from a private tab: never asked with the normal session.
+    #[serde(default)]
+    pub private_tab: bool,
+    /// The list saved the link without its query, so after a restart it is no longer the whole link. A list from before
+    /// this was noted can't say so, nor whether the download came from a private tab, so its links count as cut until
+    /// they are whole again: the browser's session never goes with them.
+    #[serde(default = "cut_unless_noted")]
+    pub link_cut: bool,
+    /// You gave this link while the site asked for a sign-in, and only the file can tell whether it is the download's own
+    /// (`given_link`). It comes off once an ETag, a date or the bytes on disk have shown that it is (`bytes_prove`). When it
+    /// turns out to be another one, the download waits on with its bytes: Start over would drop them for that other file.
+    #[serde(default)]
+    pub link_unproven: bool,
     /// The link's only secret is its query (a TorBox direct link with `?token=`, a signed CDN link): no user name and
     /// password, no cookie, not a debrid job's link, not a video-site read, not a stream. The list still saves it
     /// without the query; Kotlin keeps the whole link in the phone's encrypted store and hands it back before the next
     /// start (`nativeSetKeptLinks`), so the restart doesn't lose it. Saved; not a secret.
     #[serde(default)]
     pub keep_link: bool,
+}
+
+fn cut_unless_noted() -> bool {
+    true
 }
 
 impl Default for DlRecord {
@@ -290,6 +322,13 @@ impl Default for DlRecord {
             kept_existing: false,
             page_on_resume: false,
             unproven_whole: false,
+            wait_for: None,
+            asks_password: false,
+            session_tries: 0,
+            session_held: 0,
+            private_tab: false,
+            link_cut: false,
+            link_unproven: false,
             keep_link: false,
         }
     }

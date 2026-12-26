@@ -162,7 +162,7 @@ Use a caixa de busca no topo da aba **Settings** do Maglev para ir direto a qual
 | uBlock Origin quick fixes | Built in | Aplica correções no mesmo dia para sites quebrados pelas outras listas. Padrão: On. |
 | Adblock Warning Removal List | Built in | Desliga os avisos de “desative seu bloqueador de anúncios” que alguns sites mostram. Padrão: On. |
 | Maglev fixes | Built in | Pega pop-ups de login e banners de "abrir no app" que outras listas deixam passar. Padrão: On. |
-| HaGeZi Pro: trackers and telemetry | Built in | Bloqueia servidores de rastreamento, telemetria e anúncios que bloqueadores de DNS pegam. Padrão: On. |
+| HaGeZi Pro: trackers and telemetry | Built in | Bloqueia servidores de rastreamento, telemetria e anúncios que bloqueadores de DNS pegam. Padrão: Off. Ative se quiser cobertura extra além das listas integradas. |
 | StevenBlack hosts | Built in | Adiciona uma grande lista de hosts de endereços de anúncios e malware. Padrão: Off. Ative se quiser cobertura extra além das listas integradas. |
 | Malware | Malware | O grupo Malware de listas do uBlock Origin, para sites que espalham golpes, phishing e downloads maliciosos. |
 | Multipurpose | Multipurpose | O grupo Multipurpose de listas gerais de hosts que bloqueiam servidores de anúncios e rastreamento. |
@@ -177,7 +177,7 @@ Use a caixa de busca no topo da aba **Settings** do Maglev para ir direto a qual
 |---|---|---|
 | Hide small files in Find videos | Found files | Oculta vídeos e áudios abaixo de 1 MB e imagens abaixo de 50 KB na lista de arquivos encontrados. Padrão: On. |
 | Name found files after the page | Found files | Nomeia um arquivo encontrado com o nome da página quando o site dá a ele um nome sem sentido. Padrão: On. |
-| Show Files button | Found files | Mostra um botão Files sobre as páginas web. Mantenha pressionado e arraste para movê-lo; Files também fica sempre no menu ⋮ da página. Padrão: On. |
+| Show Found button | Found files | Mostra um botão Found sobre as páginas web. Mantenha pressionado e arraste para movê-lo; Found também fica sempre no menu ⋮ da página. Padrão: On. |
 | Use https when possible | Security | Tenta o endereço https seguro de uma página antes do http simples. Padrão: On. |
 
 ## Browser · General

@@ -1,6 +1,6 @@
 # Pick pictures from a post
 
-The share card and Download options start with every identifiable item selected. A video without a media ID keeps its preview and a disabled checkbox explaining why it cannot be saved. Opening a preview leaves the ticks alone. Download queues the selected items in post order. Each entry must still resolve to its original media before the queue adds it.
+The share card and Download options start with every identifiable item selected. A video without a media ID keeps its preview and a disabled checkbox explaining why it cannot be saved. Opening a preview leaves the ticks alone. On the share card the whole-screen picture has one button that picks it or leaves it out. Download queues the selected items in post order. Each entry must still resolve to its original media before the queue adds it.
 
 Run `node scripts/check-models.js specs/photo-selection --jobs 1`.
 
@@ -10,8 +10,10 @@ Run `node scripts/check-models.js specs/photo-selection --jobs 1`.
 stateDiagram-v2
   [*] --> Picking
   Picking --> Picking: Toggle, select all, clear all or change mode
+  Picking --> Picking: Switch between carousel and album
   Picking --> Preview: Open picture
-  Preview --> Picking: Close
+  Preview --> Preview: Pick this one or Don't save this one
+  Preview --> Picking: Close or Back
   Picking --> Queued: Download selected items
   Picking --> Checking: Download needs fresh links
   Checking --> Picking: Selection changed
@@ -29,6 +31,10 @@ stateDiagram-v2
 | QueuesAll | ExactQueue breaks in two steps if Download forgets an unticked item. |
 | UnknownVideo | ExactQueue breaks in one step when Save includes a video without an ID. |
 | QueuesTwice | ExactQueue breaks in one step if the queue repeats its first entry. |
+| PictureViews | SwitchKeeps, PlaceShown and BackOnce hold in 368 states. Three pictures, two of them on the album's screen. |
+| PictureViewsForget, PictureViewsClear | SwitchKeeps breaks after two steps when the other view starts at the first picture or with fresh ticks. |
+| PictureViewsTop | PlaceShown breaks after two steps when the album opens at its top instead of at the picture the carousel showed. |
+| PictureViewsBoth | BackOnce breaks after two steps when Back on the whole-screen picture closes the card with it. |
 | Refresh | Reconfirm, OriginalPicks and Settles hold in 29 states. The model checks two picks in a three-item post across two new reads. |
 | NewItems | Reconfirm breaks after two steps when automatic submission ignores changed media. |
 | PositionOnly, RepeatedIndex, Fallback, Duplicate | OriginalPicks breaks after four steps for each design. They respectively trust positions, resolve an old index, substitute a remaining video or repeat an object. |
@@ -44,7 +50,11 @@ The eligible set maps to selectable in postItemTiles and PostTile. Both pickers 
 | Action | Code |
 |---|---|
 | Edit | `app/download-options.tsx` PostTile and bulkOff in `utils/downloadOptions.ts`. Native PostPicker uses PostSelection.set. QuickVideoFlow.postTiles and the screen's itemTiles restrict the visible mode. |
-| Open, Close | The screen's preview state and Sheet. QuickShareCard.renderVideo mounts PostPicker, whose picture opens a dialog on the same bitmap. |
+| Open, Close | The screen's preview state and Sheet. QuickShareCard.renderVideo mounts PostPicker, whose picture opens a window of its own (showWhole) on the size the carousel shows (PostTile.whole). |
+| Press | The button of showWhole, which goes through PostSelection.set like a tick. Download options has no such button. |
+| Swipe, Scroll, Tick (PictureViews) | PostPicker.standAt follows the page in the middle of the carousel, or placeInAlbum when the album scrolls. A tick is TickBox. |
+| Switch | The view button calls PostPlace.switchView. Selection and place live beside the flow, not in the views, so a redrawn card keeps them too. |
+| Back | The whole-screen picture is a Dialog, which takes Back before the activity does. |
 | Save (PhotoSelection) | QuickVideoFlow.downloadItems takes PostSelection.picked before the worker starts. Native postEntries and the screen's postEntries use the original positions. A background job without a chooser keeps the default of all items. |
 | Tap | Download options records postPickKey in download before waiting for a fresh read. |
 | Read | startRead replaces the answer. PlaylistQueue.runVideo also reads the page before adding each entry. Keys include kind, position and a digest of the photo identity or video id. |
@@ -95,9 +105,11 @@ unticked identities, order and ticks. test-video-sites checks both transitions.
 postChangedSince compares the two reads. An unavailable video has no identity
 and can never be saved, so one that stays unavailable is not a change.
 
-PreviewWindow models four tiles, three visible slots (eight in PostPreviews)
-and two in-flight loads per share flow. Scroll is PostPicker.loadVisible or
-detach (empty). Start and Finish are the preview pump and its UI callback.
+PreviewWindow models four tiles, three visible slots (at most 32 in PostPreviews)
+and two in-flight loads per share flow. Scroll is PostPicker.loadNear or
+detach (empty). Two views can share an address, such as a page and the whole
+screen: the second waits for the first and reuses what it fetched, which ends
+when the first one ends. Start and Finish are the preview pump and its UI callback.
 VisibleOnly requires eviction and ignoring late results. Bounded counts slow
 requests even after a scroll. Settles assumes scrolling stops and each loader
 answers, including failure. KeepBitmaps, LatePreview and LoadAll reject the
@@ -253,10 +265,10 @@ Videos use the same rule in checkedAdd.
 
 ## Mixed posts, old queues and large boards
 
-PostReview models one decision and a two-page board with a short final page.
+PostReview models one decision and a board of three that shows two at a time.
 Decide assumes a matching reread for verified media. Identity and MarkedVideo
 separately check replacements. Responds assumes a fair decision even while
-the user pages through the board.
+the user scrolls through the board.
 
 - PhotoReader.xMediaId checks explicit identifiers and the video CDN paths
   used by the [yt-dlp X reader](https://github.com/yt-dlp/yt-dlp/blob/master/yt_dlp/extractor/twitter.py).
@@ -266,14 +278,14 @@ the user pages through the board.
   An unresolved positional entry requires Choose again in queue details.
   reselectPost opens a fresh read with the original privacy and sign-in
   exclusions. The position design incorrectly assumes the old slot is safe.
-- Turn maps to PostPicker.showPage. Each page holds at most eight cells
-  (two in the model). Selection remains on the entire post. The eager design
-  retains cells across pages. PreviewWindow covers late callbacks and eviction.
+- Turn maps to a scroll of the carousel or the album. PostPicker's lists build
+  the views on screen and a few to reuse (two in the model). Selection remains
+  on the entire post. The eager design builds a view for every item. PreviewWindow covers late callbacks and eviction.
 
 PostSelectionTest covers mixed X data, interrupted positional entries and
 500 items. scripts/test-video-sites.js checks URL shapes, retry routing,
 refresh refusal and the picker bindings. On device, tick items 1 and 500,
-return to the first page and verify the count and both original filenames.
+scroll back to the first one and verify the count and both original filenames.
 
 ## Photo names at the first probe
 

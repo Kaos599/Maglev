@@ -408,8 +408,10 @@ function looksLikeEnding(name: string): boolean {
 
 // Draw nothing on screen: format and control characters, every kind of space, and the fillers that are blank glyphs.
 const UNSEEN = '\\p{Cf}\\p{Cc}\\s\\u{34f}\\u{115f}\\u{1160}\\u{17b4}\\u{17b5}\\u{180b}-\\u{180f}\\u{2800}\\u{3164}\\u{ffa0}';
-const UNSEEN_ALL = new RegExp(`[${UNSEEN}\\u{fe00}-\\u{fe0f}]`, 'gu');
-const EDGES = new RegExp(`^[${UNSEEN}.]+|[${UNSEEN}.]+$`, 'gu');
+// Also what Unicode reserves for them, and the selectors that pick the form of the character before: on its own a selector
+// draws nothing, but after one it belongs to the name, so EDGES takes only those before the first character.
+const UNSEEN_ALL = new RegExp(`[${UNSEEN}\\u{fe00}-\\u{fe0f}\\u{2065}\\u{fff0}-\\u{fff8}\\u{e0000}-\\u{e0fff}]`, 'gu');
+const EDGES = new RegExp(`^[${UNSEEN}\\u{fe00}-\\u{fe0f}\\u{e0100}-\\u{e01ef}.]+|[${UNSEEN}.]+$`, 'gu');
 
 /** True when a custom name still has real characters after stripping path prefixes, reserved/invisible chars, and edge dots/spaces. */
 function hasRealFileName(raw: string): boolean {

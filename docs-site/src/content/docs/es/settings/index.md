@@ -191,7 +191,7 @@ Usa el cuadro de búsqueda de la parte superior de la pestaña **Ajustes** de Ma
 | <span id="setting-browser-list-ubo-quick-fixes">uBlock Origin quick fixes</span> | Built in | Aplica correcciones del mismo día para sitios que otras listas rompen. Predeterminado: Activado. |
 | <span id="setting-browser-list-anti-adblock">Adblock Warning Removal List</span> | Built in | Desactiva los muros de «desactiva tu bloqueador de anuncios» que muestran algunos sitios. Predeterminado: Activado. |
 | <span id="setting-browser-list-maglev-fixes">Maglev fixes</span> | Built in | Detecta ventanas emergentes de inicio de sesión y banners de «abrir en app» que otras listas pasan por alto. Predeterminado: Activado. |
-| <span id="setting-browser-list-hagezi-pro">HaGeZi Pro: trackers and telemetry</span> | Built in | Bloquea servidores de rastreo, telemetría y anuncios que detectan los bloqueadores de DNS. Predeterminado: Activado. |
+| <span id="setting-browser-list-hagezi-pro">HaGeZi Pro: trackers and telemetry</span> | Built in | Bloquea servidores de rastreo, telemetría y anuncios que detectan los bloqueadores de DNS. Predeterminado: Desactivado. Actívala si quieres cobertura extra más allá de las listas integradas. |
 | <span id="setting-browser-list-stevenblack">StevenBlack hosts</span> | Built in | Añade una gran lista de hosts de direcciones de anuncios y software malicioso. Predeterminado: Desactivado. Actívala si quieres cobertura extra más allá de las listas integradas. |
 | <span id="setting-browser-group-malware">Malware</span> | Malware | El grupo Malware de listas de uBlock Origin, para sitios que difunden estafas, phishing y descargas maliciosas. |
 | <span id="setting-browser-group-multipurpose">Multipurpose</span> | Multipurpose | El grupo Multipurpose de listas generales de hosts que bloquean servidores de anuncios y rastreo. |
@@ -208,7 +208,7 @@ Usa el cuadro de búsqueda de la parte superior de la pestaña **Ajustes** de Ma
 |---|---|---|
 | <span id="setting-browser-hide-small">Hide small files in Find videos</span> | Found files | Oculta video y audio de menos de 1 MB e imágenes de menos de 50 KB en la lista de archivos encontrados. Predeterminado: Activado. |
 | <span id="setting-browser-name-after-page">Name found files after the page</span> | Found files | Nombra un archivo encontrado como la página cuando el sitio le da un nombre sin sentido. Predeterminado: Activado. |
-| <span id="setting-browser-files-button">Show Files button</span> | Found files | Muestra un botón Files sobre las páginas web. Mantenlo pulsado y arrástralo para moverlo; Files también está siempre en el menú ⋮ de la página. Predeterminado: Activado. |
+| <span id="setting-browser-files-button">Show Found button</span> | Found files | Muestra un botón Found sobre las páginas web. Mantenlo pulsado y arrástralo para moverlo; Found también está siempre en el menú ⋮ de la página. Predeterminado: Activado. |
 | <span id="setting-browser-https-first">Use https when possible</span> | Security | Prueba primero la dirección https segura de una página antes que la http simple. Predeterminado: Activado. |
 
 ## Browser · General

@@ -121,9 +121,14 @@ object VideoSiteInfo {
 
     /**
      * One photo of a post: the largest picture the read gave ([url], its size when known, the extension from the link) and
-     * its place in the post ([position], 1-based, counting the videos too). [preview] is a small size for a list row.
+     * its place in the post ([position], 1-based, counting the videos too). [preview] is a small size for a list row, and a
+     * site may have cut it to a square. [whole] shows the picture large, and uncut where the site has such a size. Only the share card uses it, so the
+     * TypeScript builder has no such field.
      */
-    data class Photo(val url: String, val width: Int?, val height: Int?, val ext: String, val position: Int, val preview: String?, val mediaId: String? = null) {
+    data class Photo(
+        val url: String, val width: Int?, val height: Int?, val ext: String, val position: Int, val preview: String?, val mediaId: String? = null,
+        val whole: String? = preview,
+    ) {
         /** Mirror photoIdentity in videoSites.ts before postId hashes it. */
         val identity: String get() {
             if (!mediaId.isNullOrBlank()) return "media:$mediaId"
@@ -150,7 +155,47 @@ object VideoSiteInfo {
     private val instagramPreview = Regex("""https://(?:[\w-]+\.)*(?:cdninstagram\.com|fbcdn\.net)/[^\\\s]+""", RegexOption.IGNORE_CASE)
     private val instagramImage = Regex("""https://(?:[\w-]+\.)*cdninstagram\.com/.+\.(?:jpe?g|webp|png|avif)""", RegexOption.IGNORE_CASE)
 
-    private class PhotoSize(val url: String, val w: Int, val h: Int)
+    private class PhotoSize(val url: String, val w: Int, val h: Int) {
+        val side: Int get() = maxOf(w, h)
+    }
+
+    /** The long side, in pixels, that is enough to show a picture whole on a phone. Sites stop at 1024, 1080 or 1200, and any of these will do. */
+    private const val WHOLE_SIDE = 1000
+
+    /** The short side, in pixels, that is enough for a cut-out: it fills the width of a phone's screen. */
+    private const val CUT_WIDTH = 900
+
+    /**
+     * The size to show [best] whole with: the smallest of [smaller] that is long enough, else the longest. A size with another
+     * shape is a cut-out, such as Instagram's squares, and only counts when there is nothing else: Reddit cuts every size of a
+     * picture taller than twice its width. Then the smallest of the nearest shape that is wide enough is taken, else the
+     * largest: a tall picture is shown as wide as the screen, and a long side says least about that. Not simply the largest,
+     * which as a PNG can be too heavy to load. A size with a side missing never counts.
+     */
+    private fun wholeOf(best: PhotoSize, smaller: List<PhotoSize>): String? {
+        val known = smaller.filter { it.w > 0 && it.h > 0 && best.w > 0 && best.h > 0 }
+        val near = known.minByOrNull { stretch(it, best) } ?: return null
+        if (!sameShape(near, best)) {
+            val cut = known.filter { sameShape(it, near) }.sortedBy { it.side }
+            return (cut.firstOrNull { minOf(it.w, it.h) >= CUT_WIDTH } ?: cut.last()).url
+        }
+        val uncut = known.filter { sameShape(it, best) }.sortedBy { it.side }
+        return (uncut.firstOrNull { it.side >= WHOLE_SIDE } ?: uncut.lastOrNull())?.url
+    }
+
+    /** How far apart two shapes are: 1 for the same one. Every side is known. */
+    private fun stretch(a: PhotoSize, b: PhotoSize): Double {
+        val x = a.w.toDouble() * b.h
+        val y = a.h.toDouble() * b.w
+        return maxOf(x, y) / minOf(x, y)
+    }
+
+    /** Within 2%, as sizes are rounded to whole pixels. False when a side is unknown. */
+    private fun sameShape(a: PhotoSize, b: PhotoSize): Boolean {
+        val x = a.w.toLong() * b.h
+        val y = a.h.toLong() * b.w
+        return x > 0 && y > 0 && maxOf(x, y) - minOf(x, y) <= maxOf(x, y) / 50
+    }
 
     private val PHOTO_EXT = Regex("\\.(jpe?g|png|webp|heic|heif|avif)$", RegexOption.IGNORE_CASE)
 
@@ -217,7 +262,9 @@ object VideoSiteInfo {
             val mediaId = (img.opt("media_id") as? String)?.trim()
             val preview = smaller.firstOrNull { it.w >= 150 }?.url ?: smaller.lastOrNull()?.url
                 ?: providerPreview(site, best.url, img.opt("preview") as? String, mediaId)
-            out += Photo(best.url, best.w.takeIf { it > 0 }, best.h.takeIf { it > 0 }, photoExtOf(best.url), position, preview, mediaId)
+            // X lists the original alone. Its small rendition is 680 pixels long at most, its medium one 1200. Both are uncut.
+            val whole = wholeOf(best, smaller) ?: if (xOriginal.matches(best.url)) best.url.removeSuffix("orig") + "medium" else preview
+            out += Photo(best.url, best.w.takeIf { it > 0 }, best.h.takeIf { it > 0 }, photoExtOf(best.url), position, preview, mediaId, whole)
         }
         return out.sortedBy { it.position }
     }
@@ -231,10 +278,10 @@ object VideoSiteInfo {
     }
 
     /** `addDownload` options for one photo: a plain file that keeps the photo's own page link ([pageUrl]) to be read again. */
-    fun photoAddOptions(p: Photo, pageUrl: String, name: String, folder: String?, noSite: Boolean = false): Map<String, Any?> {
+    fun photoAddOptions(p: Photo, pageUrl: String, name: String, folder: String?, noSite: Boolean = false, account: Boolean = false): Map<String, Any?> {
         val opts = LinkedHashMap<String, Any?>()
         // Without a tag the app guesses the host from the page link at finish time, so a private save must say no site outright.
-        if (noSite) opts["stats"] = mapOf("via" to "video", "noSite" to true)
+        if (noSite) opts["stats"] = statsTag(null, null, null, noSite = true, account = account)
         opts["pageUrl"] = pageUrl
         opts["fromRead"] = true
         // The post queue supplies the suffix. A CDN can encode a different image format at that URL.
@@ -880,11 +927,13 @@ object VideoSiteInfo {
      * `opus` or `original`), the video's length and, for a playlist run, the run's id ([batch]). The engine drops anything
      * out of range, so no checks are needed here.
      */
-    fun statsTag(format: String?, durationSec: Double?, batch: String?, noSite: Boolean = false): Map<String, Any?> {
+    fun statsTag(format: String?, durationSec: Double?, batch: String?, noSite: Boolean = false, account: Boolean = false): Map<String, Any?> {
         val tag = LinkedHashMap<String, Any?>()
         tag["via"] = "video"
         // Private browsing handed this over: Stats must keep no host for it, as for a single video saved from the same screen.
         if (noSite) tag["noSite"] = true
+        // Goes with it when you let your account read it, so a later fresh link may use it too.
+        if (noSite && account) tag["account"] = true
         if (!format.isNullOrEmpty()) tag["format"] = format
         if (durationSec != null && durationSec >= 1.0) tag["durationSec"] = Math.round(durationSec)
         if (!batch.isNullOrEmpty()) tag["batch"] = batch
@@ -896,14 +945,14 @@ object VideoSiteInfo {
      * the saved quality for the Stats tag when the row alone doesn't say (an audio plan's conversion); left out, it comes
      * from the row: its height, or `m4a` for a sound taken out of a video, or `original`. [named] is the title a screen gave this one video of a post (its file name uses it).
      */
-    fun addOptions(info: Info, o: Option, pageUrl: String, folder: String?, batch: String? = null, format: String? = null, named: String? = null, noSite: Boolean = false): Map<String, Any?> {
+    fun addOptions(info: Info, o: Option, pageUrl: String, folder: String?, batch: String? = null, format: String? = null, named: String? = null, noSite: Boolean = false, account: Boolean = false): Map<String, Any?> {
         val opts = LinkedHashMap<String, Any?>()
         val rowFormat = when {
             o.audioOnly || o.extractAudio -> if (o.extractAudio) "m4a" else "original"
             o.height != null -> "${o.height}p"
             else -> null
         }
-        opts["stats"] = statsTag(format ?: rowFormat, info.durationSec, batch, noSite)
+        opts["stats"] = statsTag(format ?: rowFormat, info.durationSec, batch, noSite, account)
         opts["headers"] = engineHeaders(o.video)
         opts["pageUrl"] = pageUrl
         // Every caller adds from a read, so the download can be read again for a fresh link on any site.

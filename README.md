@@ -56,6 +56,8 @@
 
 Needs Android 7.0 or later. Not sure which one? Take the first. You can also see [all releases](https://github.com/Kaos599/Maglev/releases) or let [harshdayal.dev/maglev](https://harshdayal.dev/maglev) pick for your phone.
 
+> Official free GPL-3.0 APK built by GitHub Actions — **no ads, no analytics, no account**. To check your file, open **Verify APK signature and SHA-256 checksums** below.
+
 | APK | For | Link |
 | --- | --- | --- |
 | `Maglev-v1.7-arm64-v8a.apk` | Most phones (recommended) | [Download](https://github.com/Kaos599/Maglev/releases/download/v1.7/Maglev-v1.7-arm64-v8a.apk) |
@@ -164,7 +166,7 @@ Yes, from Instagram, X, Bluesky, Pinterest, Tumblr and Flickr posts. Share the p
 <details>
 <summary><strong>Can Maglev download torrents and magnet links?</strong></summary>
 
-Yes. Open a magnet link or a torrent file, pick the files, and it downloads in the background.
+Yes. Open a magnet link or a torrent file, pick the files, and it downloads in the background. See the [torrent downloader guide](https://harshdayal.dev/maglev/torrent-downloader-android) for setup details and streaming options.
 
 </details>
 
@@ -261,7 +263,7 @@ Thanks also to everyone who reports bugs, tests new builds and suggests ideas in
 - [Pixelarticons](https://github.com/halfmage/pixelarticons) (MIT) for icons
 - [adblock-rust](https://github.com/brave/adblock-rust) (MPL-2.0) for the browser's filter engine
 - [EasyList and EasyPrivacy](https://easylist.to/) (GPL-3.0) and [uBlock Origin's lists](https://github.com/uBlockOrigin/uAssets) (GPL-3.0), bundled by `node scripts/build-filter-lists.js`
-- [HaGeZi's DNS blocklists](https://github.com/hagezi/dns-blocklists) (GPL-3.0), the Multi Pro list, bundled by the same script
+- [HaGeZi's DNS blocklists](https://github.com/hagezi/dns-blocklists) (GPL-3.0), the Multi Pro list, which the app downloads when you turn it on
 - [StevenBlack/hosts](https://github.com/StevenBlack/hosts) (MIT), an optional filter list, off by default
 
 ## Licence

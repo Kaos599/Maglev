@@ -28,6 +28,7 @@ export const videoSitesCopy = {
   /** The add screen, after a read failed on the copy that came with the app. */
   add: {
     updateNow: 'Update now',
+    updating: 'Updating video support…',
     updateFailed: "Couldn't update video support. Try again or check the video reader in Settings.",
   },
 } as const;

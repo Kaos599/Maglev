@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A password app for emulators only (scripts/device/check-password-apps.md). It has its own app id and its own build,
+     and no build of Maglev reads this folder. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="com.maglev.testpasswords">
+    <application android:label="Test passwords" android:allowBackup="false" android:hasCode="true">
+        <service
+            android:name="com.maglev.testpasswords.TestPasswords"
+            android:exported="true"
+            android:label="Test passwords"
+            android:permission="android.permission.BIND_AUTOFILL_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.autofill.AutofillService" />
+            </intent-filter>
+        </service>
+    </application>
+</manifest>

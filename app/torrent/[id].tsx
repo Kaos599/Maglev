@@ -33,7 +33,8 @@ import { ProgressCard } from '../../components/detail/ProgressCard';
 import { useSettings } from '../../context/SettingsContext';
 import { PeerRow, TrackerRow } from '../../components/detail/rows';
 import { DoneActions, OpenFolderButton } from '../../components/detail/DoneActions';
-import { DeleteSheet, FileActionsSheet, RemoveFilesSheet, SavedTorrentSheet } from '../../components/detail/sheets';
+import { FileActionsSheet, RemoveFilesSheet, SavedTorrentSheet } from '../../components/detail/sheets';
+import { DeleteSheet } from '../../components/transfers/DeleteSheet';
 import { AddTrackerSheet, RemoveTrackerSheet } from '../../components/detail/TrackerSheets';
 import { REMOVE_FILES_INITIAL, buildRemoveRequest, removeFilesStep } from '../../components/detail/removeFilesMachine';
 import { TRACKER_EDIT_INITIAL, trackerEditStep } from '../../components/detail/trackerEditMachine';
@@ -1599,7 +1600,7 @@ export default function TorrentDetailScreen() {
               {(choice?.buttons ?? []).filter((b) => b.variant === 'primary').map((b) => (
                 <Button key={b.id} label={b.label} fullWidth onPress={() => handleBannerButton(b.id)} />
               ))}
-              <Button label="Cancel" variant="ghost" fullWidth onPress={() => setChoiceOpen(false)} />
+              <Button label="Cancel" variant="secondary" fullWidth onPress={() => setChoiceOpen(false)} />
             </ButtonPair>
           </>
         }
@@ -1691,13 +1692,13 @@ export default function TorrentDetailScreen() {
       />
       <DeleteSheet
         visible={deleteOpen}
-        name={snap.name}
+        count={1}
+        bytes={snap.progressBytes}
         busy={deleteBusy}
         error={deleteError}
         storageGone={storageGone}
         onClose={() => !deleteBusy && setDeleteOpen(false)}
-        onRemove={() => handleDelete(false)}
-        onDeleteFiles={() => handleDelete(true)}
+        onConfirm={(deleteFiles) => void handleDelete(deleteFiles)}
       />
       <AddTrackerSheet
         visible={trk.kind === 'adding' || trk.kind === 'saving'}

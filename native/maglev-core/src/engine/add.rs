@@ -88,7 +88,7 @@ pub(super) fn public_https_client(proxy: Option<&str>, total: Option<Duration>) 
     // restored from an earlier run.
     // HTTP/1.1 only, as before reqwest's `http2` feature was on for link downloads: this client has no way back to
     // HTTP/1.1 when a host refuses an HTTP/2 client that isn't a browser (see `http_dl::client`).
-    let mut builder = reqwest::Client::builder()
+    let mut builder = librqbit::maglev_tls::client_builder()
         .http1_only()
         .redirect(policy)
         .https_only(true)

@@ -1,4 +1,5 @@
 import { dropPendingShare as dropNativeShare, keepPendingShare as keepNativeShare, takePendingShare } from '../modules/maglev-engine/src/MaglevQuickShare';
+import { noteLinkArrived } from './linkArrivals';
 
 // Every link that opens an Add screen (a share, a magnet or .torrent from another app, a Watch notification's Download
 // action) waits in a one-shot native store. The app reads and clears it each time it starts and each time it comes back
@@ -50,6 +51,8 @@ export function clearSharedLaunch(): void {
 /** A link left for the running app in the last minute, or null. Tells the listeners, so the What's New decision can wait. */
 export function takeSharedLink(): string | null {
   const link = takePendingShare(false);
+  // Not every link goes on through redirectSystemPath, which counts the rest.
+  if (link) noteLinkArrived();
   if (link) listeners.forEach((l) => l());
   return handoffRoute(link);
 }

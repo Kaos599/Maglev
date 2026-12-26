@@ -191,7 +191,7 @@ head:
 | <span id="setting-browser-list-ubo-quick-fixes">uBlock Origin quick fixes</span> | Built in | 为被其他列表破坏的网站应用当天修复。默认：开启。 |
 | <span id="setting-browser-list-anti-adblock">Adblock Warning Removal List</span> | Built in | 关闭某些网站显示的“请关闭广告拦截器”遮挡层。默认：开启。 |
 | <span id="setting-browser-list-maglev-fixes">Maglev fixes</span> | Built in | 捕捉其他列表遗漏的登录弹窗和“在应用中打开”横幅。默认：开启。 |
-| <span id="setting-browser-list-hagezi-pro">HaGeZi Pro: trackers and telemetry</span> | Built in | 拦截 DNS 拦截器能捕捉的跟踪、遥测和广告服务器。默认：开启。 |
+| <span id="setting-browser-list-hagezi-pro">HaGeZi Pro: trackers and telemetry</span> | Built in | 拦截 DNS 拦截器能捕捉的跟踪、遥测和广告服务器。默认：关闭。如果你希望在内置列表之外获得额外覆盖，可开启。 |
 | <span id="setting-browser-list-stevenblack">StevenBlack hosts</span> | Built in | 添加一份大型的广告和恶意软件地址 hosts 列表。默认：关闭。如果你希望在内置列表之外获得额外覆盖，可开启。 |
 | <span id="setting-browser-group-malware">Malware</span> | Malware | uBlock Origin 列表中的恶意软件分组，用于传播诈骗、网络钓鱼和恶意下载的网站。 |
 | <span id="setting-browser-group-multipurpose">Multipurpose</span> | Multipurpose | 拦截广告和跟踪服务器的通用 hosts 列表分组。 |
@@ -208,7 +208,7 @@ head:
 |---|---|---|
 | <span id="setting-browser-hide-small">Hide small files in Find videos</span> | Found files | 在已找到文件列表中隐藏小于 1 MB 的视频和音频，以及小于 50 KB 的图片。默认：开启。 |
 | <span id="setting-browser-name-after-page">Name found files after the page</span> | Found files | 当网站给出的文件名没有意义时，以页面标题命名找到的文件。默认：开启。 |
-| <span id="setting-browser-files-button">Show Files button</span> | Found files | 在网页上显示文件按钮。长按并拖动可移动它；页面的 ⋮ 菜单中也始终有“文件”。默认：开启。 |
+| <span id="setting-browser-files-button">Show Found button</span> | Found files | 在网页上显示 Found 按钮。长按并拖动可移动它；页面的 ⋮ 菜单中也始终有“Found”。默认：开启。 |
 | <span id="setting-browser-https-first">Use https when possible</span> | Security | 先尝试页面的安全 https 地址，再尝试普通 http 地址。默认：开启。 |
 
 ## Browser · General

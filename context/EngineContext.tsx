@@ -289,7 +289,10 @@ export type EngineActions = Pick<EngineContextType, ActionKeys>;
 /** Engine start state only. Changes at start, restart and failure, never on a telemetry tick. */
 export type EngineStatusValue = Pick<EngineContextType, 'engineStatus' | 'hasCachedList'>;
 /** Rows, link downloads and whether they came from the engine. Changes on a telemetry tick. */
-export type EngineTelemetryValue = Pick<EngineContextType, 'telemetry' | 'downloads' | 'debridJobs' | 'listsLive'>;
+export type EngineTelemetryValue = Pick<EngineContextType, 'telemetry' | 'downloads' | 'debridJobs' | 'listsLive'> & {
+  /** `downloads` and the ones hidden while their removal can be undone. */
+  allDownloads: DownloadSnapshot[];
+};
 /** Slow-moving state: network, storage, permissions, clipboard. */
 export type EngineStateValue = Pick<
   EngineContextType,
@@ -386,7 +389,7 @@ const EMPTY_AGGREGATE: TransferAggregate = {
  * a render every second.
  */
 const telemetryStore = (() => {
-  let value: EngineTelemetryValue = { telemetry: EMPTY_AGGREGATE, downloads: [], debridJobs: NO_JOBS, listsLive: false };
+  let value: EngineTelemetryValue = { telemetry: EMPTY_AGGREGATE, downloads: [], allDownloads: [], debridJobs: NO_JOBS, listsLive: false };
   const listeners = new Set<() => void>();
   return {
     subscribe(fn: () => void) {
@@ -413,6 +416,27 @@ const telemetryStore = (() => {
 export function useEngineFact<T extends string | number | boolean>(pick: (rows: EngineTelemetryValue) => T): T {
   const get = useCallback(() => pick(telemetryStore.get()), [pick]);
   return useSyncExternalStore(telemetryStore.subscribe, get, get);
+}
+
+/**
+ * As useEngineFact while `active`. While it is off, the answer comes from the rows last seen, so a sheet that is starting
+ * a download does not count that download against itself.
+ */
+export function useEngineFactWhile<T extends string | number | boolean>(active: boolean, pick: (rows: EngineTelemetryValue) => T): T {
+  const held = useRef<EngineTelemetryValue | null>(null);
+  const get = useCallback(() => {
+    if (active || !held.current) held.current = telemetryStore.get();
+    return pick(held.current);
+  }, [active, pick]);
+  return useSyncExternalStore(telemetryStore.subscribe, get, get);
+}
+
+/**
+ * The newest rows the screens have, for a check that runs on a tap or after a wait: rows kept from a render can be old by
+ * then. While Maglev is in the background they stop changing, so what another app adds shows only after coming back.
+ */
+export function newestEngineRows(): EngineTelemetryValue {
+  return telemetryStore.get();
 }
 
 const torrentIdsKey = (rows: EngineTelemetryValue) => rows.telemetry.torrents.map((t) => t.id.toLowerCase()).join(',');
@@ -1610,7 +1634,7 @@ export const EngineProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     ]
   );
   const status = useMemo<EngineStatusValue>(() => ({ engineStatus, hasCachedList }), [engineStatus, hasCachedList]);
-  const telemetryValue = useMemo<EngineTelemetryValue>(() => ({ telemetry, downloads, debridJobs, listsLive }), [telemetry, downloads, debridJobs, listsLive]);
+  const telemetryValue = useMemo<EngineTelemetryValue>(() => ({ telemetry, downloads, allDownloads, debridJobs, listsLive }), [telemetry, downloads, allDownloads, debridJobs, listsLive]);
   useEffect(() => telemetryStore.publish(telemetryValue), [telemetryValue]);
   const noticeValue = useMemo<EngineNoticeValue>(() => ({ notice }), [notice]);
   const completedValue = useMemo<EngineCompletedValue>(() => ({ lastCompleted }), [lastCompleted]);

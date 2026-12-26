@@ -8,12 +8,17 @@ import { QueueSection } from '../../components/settings/QueueSection';
 import { BoostCard } from '../../components/settings/BoostCard';
 import { networkCopy } from '../../constants/copy';
 
-export default function SpeedSettings() {
+/** Asks the downloader on its own, so its answer draws the banner and not the whole page. */
+function Restart() {
   const { restartPending, busy, restart } = useNetworkStatus();
+  return <NetworkRestartBanner restartPending={restartPending} busy={busy} onRestart={() => void restart()} />;
+}
+
+export default function SpeedSettings() {
   return (
     <SettingsPage title="Speed and sharing">
       <Stack.Screen options={{ headerShown: false }} />
-      <NetworkRestartBanner restartPending={restartPending} busy={busy} onRestart={() => void restart()} />
+      <Restart />
       <SectionHeader title="Speed" />
       <SpeedSection />
       <SectionHeader title={networkCopy.boost.header} />

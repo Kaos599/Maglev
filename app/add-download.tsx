@@ -2,31 +2,37 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ChipGroup } from '../components/settings/SettingsParts';
 import { PartsRow } from '../components/add/PartsRow';
 import { DownloadParts, partsDecidedByFile, useLinkDownloadPrefs } from '../utils/prefs/linkDownloads';
-import { Image, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { Image, StyleSheet, Text, useWindowDimensions, View, type ScrollViewInstance } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useLinkParams } from '../utils/useLinkParams';
+import { useLeaveScreen } from '../utils/useLeaveScreen';
 import * as Clipboard from 'expo-clipboard';
 import { consumeTrustedShare, getLinkHeaders, maglevEngine, infoHashToMagnet, isDownloadLink, isShareOpen, isTorrentSource, nameFromUrl, normalizeIncoming, sanitizeFileName, type SignInMode, type SignInUse, type UrlProbe } from 'maglev-engine';
 import { useTheme } from '../context/ThemeContext';
-import { useMaglevEngine } from '../context/EngineContext';
+import { useEngineActions, useEngineFact, useEngineState, type EngineTelemetryValue } from '../context/EngineContext';
 import { ThemeColors, radius, spacing, type } from '../constants/theme';
 import { formatBytes } from '../constants/format';
 import { haptic } from '../constants/haptics';
+import { noteStarted, visitOf } from '../components/browser/foundButtonMarks';
 import { StreamSheet } from '../components/browser/StreamSheet';
 import { streamKindOfLink } from '../components/browser/streamChoice';
 import type { DownloadOptions, FoundItem, VideoSitePeek } from 'maglev-engine';
-import { Banner, Button, EmptyBlock, MorphButton, PressableScale, ProgressBar, RadioCard, Screen, TextField, useMorphSettle } from '../components/ui';
+import { Banner, Button, ButtonPair, EmptyBlock, FooterExtras, MorphButton, PressableScale, ProgressBar, RadioCard, Screen, TextField, useMorphSettle } from '../components/ui';
+import { useMotion } from '../components/ui/useMotion';
 import { openBugReport } from '../utils/update/reportBug';
 import { useDownloadAdmission } from '../utils/useDownloadAdmission';
-import { duplicateNotice } from '../utils/duplicateNotice';
+import { startFailedNotice } from '../utils/startFailedNotice';
 import { queuedNotice } from '../utils/queueNotice';
 import { DuplicateChoices, ExistingAfterError, LookupRecovery, StoppedProbe, useDownloadConflict } from '../components/add/DuplicateChoices';
+import { SavedSignIn, type SignInLink } from '../components/passwords/SavedSignIn';
+import { passwordsApi } from '../utils/passwords/bridge';
+import { signInLine } from '../utils/passwords/errors';
 import { SaveToCard } from '../components/add/SaveToCard';
 import { useSaveTo } from '../components/add/useSaveTo';
 import { saveOptions } from '../utils/saveChoice';
 import { NoSpaceBanner } from '../components/add/NoSpaceBanner';
-import { probeErrorView } from '../utils/downloadCopy';
-import { banners, empty, mobileDataLine, notices, queueCopy, recognisedCopy, videoReadErrorTitle } from '../constants/copy';
+import { CARD_TOO_BIG_TITLE, probeErrorView } from '../utils/downloadCopy';
+import { banners, empty, mobileDataLine, notices, queueCopy, recognisedCopy, sessionCopy, videoReadErrorTitle } from '../constants/copy';
 import { isCloudShareLink, recognisedLink } from '../utils/linkRecognised';
 import { useSettings } from '../context/SettingsContext';
 import { START_ENGINE_LABEL, engineStoppedBody, isEngineStopped } from '../utils/addErrorNotice';
@@ -34,7 +40,8 @@ import { findFinishedDownload, findFinishedSpotlight, spotlightPage } from '../u
 import { extractYouTubePlaylistUrl, isPlaylistUrl } from '../utils/videoPlaylist';
 import { openBrowser } from '../utils/browser/openBrowser';
 import { NextTimeQuestion, SignInErrorBlock, useNextTimeQuestion } from '../components/videoSites/SignInBlock';
-import { isSignInCode, startFailureText } from '../utils/signIn';
+import { VideoReadFailed } from '../components/videoSites/VideoReadFailed';
+import { isSignInCode, privateReadMode, startFailureText } from '../utils/signIn';
 import { fileKind } from '../utils/fileKind';
 import { SubtitlesAutoRow, useSubtitlesAuto } from '../components/search/SubtitlesAutoRow';
 import { askSubtitles, markNotThisOne } from '../utils/subtitles/requests';
@@ -42,7 +49,7 @@ import { buildAsk } from '../utils/addedTray';
 import { takeVideoPick } from '../utils/browser/earlyRead';
 import { readerStartHelp, videoSitesCopy } from '../constants/selfUpdateCopy';
 import {
-  applySoundQuality, baseNameProblem, buildVideoSiteInfo, defaultSoundQuality, defaultVideoOption, engineHeaders, errorEndsHere, errorOffersBrowser,
+  applySoundQuality, baseNameProblem, buildVideoSiteInfo, defaultSoundQuality, defaultVideoOption, engineHeaders, errorEndsHere, errorOffersBrowser, offersOtherApps,
   isMusicLink, isNoVideoError, videoSiteErrorAction, isPostLink, isVideoLink, offersReaderUpdate, partsOption, suggestedBaseName, videoSiteErrorMessage,
   type SoundQuality, type VideoSiteErrorDetails, type VideoSiteInfo,
 } from '../utils/videoSites';
@@ -55,7 +62,7 @@ import { audioFormatOf, statsOption, videoFormat } from '../utils/stats/tag';
 import { useDebugControls } from '../utils/debug/debugControls';
 
 /** Add a download from a web link: probe the link, show what it is, then start. */
-type Phase = 'input' | 'probing' | 'reading' | 'ready' | 'adding' | 'error';
+type Phase = 'input' | 'probing' | 'updating' | 'reading' | 'ready' | 'adding' | 'error';
 
 /** Splits "movie.final.mp4" into "movie.final" and ".mp4". A leading dot or a long tail is not an extension. */
 function splitName(name: string): { base: string; ext: string } {
@@ -92,6 +99,10 @@ const PAGE_READ_KEEPS: ReadonlySet<string> = new Set([
 /** Matches the compact font-scale threshold in components/transfers/speedHold.ts (Android reports 1.3 as 1.2999999). */
 const STACK_EXT_FONT_SCALE = 1.295;
 
+/** The browser's page a link was handed over from. Nothing once another link was typed over it. */
+const foundOnParam = (handed: { url: string; page: string }, link: string): { foundOn?: string } =>
+  handed.page && [handed.url, normalizeIncoming(handed.url)].includes(link) ? { foundOn: handed.page } : {};
+
 const INVALID_TEXT = "That isn't a link. Use a link that starts with http or https.";
 
 export default function AddDownloadScreen() {
@@ -100,13 +111,20 @@ export default function AddDownloadScreen() {
   const { fontScale } = useWindowDimensions();
   const stackExt = Number.isFinite(fontScale) && fontScale >= STACK_EXT_FONT_SCALE;
   const router = useRouter();
-  const params = useLinkParams<{ url?: string; source?: string; from?: string; private?: string }>();
-  const { downloads, probeUrl, probeStream, startDownload, showNotice, onMeteredNetwork, restartEngine } = useMaglevEngine();
+  const params = useLinkParams<{ url?: string; source?: string; from?: string; private?: string; foundOn?: string }>();
+  const { probeUrl, probeStream, startDownload, showNotice, restartEngine } = useEngineActions();
+  const { onMeteredNetwork } = useEngineState();
   const { settings } = useSettings();
   // The browser adds `private=1` when it hands a video over from private browsing: Stats then stores no site for it.
   const privateOpen = params.private === '1';
   // Still the link a share opened this screen with (not one typed or pasted over it): Stats files it under "Shared to Maglev".
   const shareHere = () => isShareOpen({ url: params.url, from: params.from }) && [(params.url ?? '').trim(), normalizeIncoming((params.url ?? '').trim())].includes(urlRef.current);
+
+  // The Found button on the page in front follows what is started here. The engine still gets the video's own page.
+  const handed = useRef({ url: '', page: '' });
+  handed.current = { url: (params.url ?? '').trim(), page: params.foundOn ?? '' };
+  const visit = useMemo(() => visitOf(privateOpen), [privateOpen]);
+  const noteAdded = (id: string) => noteStarted(id, foundOnParam(handed.current, urlRef.current).foundOn, visit);
 
   const [text, setText] = useState('');
   // After a failed read the old link is selected, so typing replaces it. One tap in the field still places the cursor to fix a typo.
@@ -114,6 +132,11 @@ export default function AddDownloadScreen() {
   const [phase, setPhase] = useState<Phase>('input');
   const [message, setMessage] = useState<string | null>(null);
   const [errorView, setErrorView] = useState<ReturnType<typeof probeErrorView> | null>(null);
+  /** The link of `view`, whose site wants a sign-in that a saved password may answer. */
+  const [signInLink, setSignInLink] = useState<{ view: ReturnType<typeof probeErrorView>; link: SignInLink } | null>(null);
+  const [nameOffered, setNameOffered] = useState(false);
+  // A saved name on the page does it with one tap, so nothing there sends you off to sign in elsewhere and bring a new link.
+  const signsInHere = !!signInLink && signInLink.view === errorView && nameOffered;
   const [stoppedProbe, setStoppedProbe] = useState<unknown>(null);
   const [probe, setProbe] = useState<UrlProbe | null>(null);
   const [notAFile, setNotAFile] = useState(false);
@@ -133,6 +156,15 @@ export default function AddDownloadScreen() {
   const nextTime = useNextTimeQuestion(signInUse);
   const [addError, setAddError] = useState<string | null>(null);
   const [addStopped, setAddStopped] = useState(false);
+  // The message for a failed add ends the page, under the qualities, while Start stays pinned: without this it can be
+  // out of view. The next frame has the message laid out. Both starts clear the error first, so the same one scrolls again.
+  const scrollRef = useRef<ScrollViewInstance>(null);
+  const reduceMotion = useMotion().disabled;
+  useEffect(() => {
+    if (!addError) return;
+    const frame = requestAnimationFrame(() => scrollRef.current?.scrollToEnd({ animated: !reduceMotion }));
+    return () => cancelAnimationFrame(frame);
+  }, [addError, reduceMotion]);
   /** The last add was Add to queue: that button shows the wait, and "Start the engine" tries the same add again. */
   const [queuedAdd, setQueuedAdd] = useState(false);
   const [previewFolder, setPreviewFolder] = useState<string | null>(null);
@@ -162,7 +194,7 @@ export default function AddDownloadScreen() {
   // Mirrors the ref for render: the stream sheet needs it as a prop, and the ref changes without a render.
   const [streamAllowLan, setStreamAllowLan] = useState(false);
   // The browser's sign-in the probe went out with; the download sends the same so both see the same file.
-  const linkHeadersRef = useRef<Pick<DownloadOptions, 'headers'>>({});
+  const linkHeadersRef = useRef<Pick<DownloadOptions, 'headers' | 'privateTab'>>({});
   const startingRef = useRef(false);
   const settleMorph = useMorphSettle();
   // The id of the video-site read in flight, so Cancel, a new link or leaving kills its read process.
@@ -184,12 +216,15 @@ export default function AddDownloadScreen() {
     };
   }, [cancelRead]);
 
+  const { leave, inFront } = useLeaveScreen();
   const close = useCallback(() => {
     leftRef.current = true;
     cancelRead();
-    if (router.canGoBack()) router.back();
-    else router.dismissTo('/');
-  }, [router, cancelRead]);
+    leave(() => {
+      if (router.canGoBack()) router.back();
+      else router.dismissTo('/');
+    }, () => { leftRef.current = false; });
+  }, [router, cancelRead, leave]);
 
   // Back to a blank slate for a new link, so nothing from the last one (an error, a quality list, a picked name) shows through.
   const resetState = useCallback(() => {
@@ -222,7 +257,8 @@ export default function AddDownloadScreen() {
   // Reads a video page. Returns true when it took over (the quality list or an error is showing).
   // `quiet` keeps the page's own "not a file" answer when the page isn't a video site, instead of an error of ours.
   // `fresh` skips the 10-minute read cache: Try again must really read again.
-  const readSite = useCallback(async (input: string, mine: number, quiet: boolean, fresh = false, signIn?: SignInMode): Promise<boolean> => {
+  const readSite = useCallback(async (input: string, mine: number, quiet: boolean, fresh = false, asked?: SignInMode): Promise<boolean> => {
+    const signIn = privateReadMode(asked, privateOpen);
     if (!quiet && !privateOpen) void maglevEngine.noteNewsUse('video');
     setPageRead(quiet);
     setPhase('reading');
@@ -282,7 +318,7 @@ export default function AddDownloadScreen() {
         // read succeeded with, and `private` keeps the host out of Stats.
         router.push({
           pathname: '/download-options',
-          params: { url: input, from: 'add-link', ...(signIn === 'on' || signIn === 'off' ? { account: signIn } : {}), ...(privateOpen ? { private: '1' } : {}) },
+          params: { url: input, from: 'add-link', ...(signIn === 'on' || signIn === 'off' ? { account: signIn } : {}), ...(privateOpen ? { private: '1' } : {}), ...foundOnParam(handed.current, input) },
         });
         return true;
       }
@@ -365,6 +401,7 @@ export default function AddDownloadScreen() {
             ...(signIn === 'on' || signIn === 'off' ? { account: signIn } : {}),
             ...(fresh ? { fresh: '1' } : {}),
             ...(privateOpen ? { private: '1' } : {}),
+            ...foundOnParam(handed.current, input),
           },
         });
         return;
@@ -384,9 +421,12 @@ export default function AddDownloadScreen() {
       // An .m3u8 or .mpd link is a stream: offer the same quality sheet the browser uses.
       // When the probe says it is not a stream, carry on as a plain file.
       // The browser's sign-in for this link (cookies for its exact address), so a file behind a login is not "Forbidden".
-      const linkHeaders = await getLinkHeaders(input);
+      // None for a link from a private tab: the jar is the normal session's.
+      const { private: held, ...linkHeaders } = privateOpen ? { private: true } : await getLinkHeaders(input);
+      const privateLink = held === true;
       if (mine !== token.current) return;
-      linkHeadersRef.current = Object.keys(linkHeaders).length ? { headers: linkHeaders } : {};
+      // Marked, so a download the site stops later is never asked with the normal session.
+      linkHeadersRef.current = { ...(privateLink ? { privateTab: true } : {}), ...(Object.keys(linkHeaders).length ? { headers: linkHeaders } : {}) };
       const streamKind = streamKindOfLink(input);
       if (streamKind) {
         const sp = await probeStream(input, { listStreamQualities: true, passiveProbe: true, ...(allowLan ? { allowLan: true } : {}), ...linkHeadersRef.current });
@@ -396,6 +436,7 @@ export default function AddDownloadScreen() {
           setStreamItem({
             id: input, url: input, kind: 'video', mime: null, ext: streamKind === 'hls' ? 'm3u8' : 'mpd',
             name: '', size: null, width: null, height: null, source: 'page', stream: streamKind, pageUrl: '', pageTitle: '',
+            private: privateLink,
           });
           setPhase('input');
           return;
@@ -416,21 +457,25 @@ export default function AddDownloadScreen() {
         setStreamItem({
           id: input, url: input, kind: 'video', mime: null, ext: 'm3u8',
           name: '', size: null, width: null, height: null, source: 'page', stream: 'hls', pageUrl: '', pageTitle: '',
+          private: privateLink,
         });
         setPhase('input');
         return;
       }
       // A web page that isn't a known video site may still hold a video: try it before giving up. A 403 is the same
-      // guess (many pages refuse a plain request) and so is a page; a busy server (429, 503) is left alone.
+      // guess (many pages refuse a plain request) and so is a page, or a check in front of one; a busy server (429, 503) is left alone.
       // The engine reports a 403 as LINK_REFUSED (a 403 on a link with a login is AUTH_REQUIRED, which is not guessed).
       // A link that has expired is no page either, so nothing is looked for behind it.
       const code = (res.code ?? '').toUpperCase();
       const view = probeErrorView(res.code, res.debugMessage, res.httpStatus, 'add', input);
-      const pageGuess = !cloudShare && !view.expired && (code === 'NOT_A_FILE' || code === 'LINK_REFUSED');
+      const pageGuess = !cloudShare && !view.expired && (code === 'NOT_A_FILE' || code === 'LINK_REFUSED' || code === 'SITE_CHECK');
       if (pageGuess && (await readSite(input, mine, true, fresh, signIn))) return;
       if (mine !== token.current) return;
       setNotAFile((res.code ?? '').toUpperCase() === 'NOT_A_FILE');
       setErrorView(view);
+      if (code === 'AUTH_REQUIRED' && res.httpStatus === 401) {
+        setSignInLink({ view, link: { url: input, options: { ...(allowLan ? { allowLan: true } : {}), ...linkHeadersRef.current } } });
+      }
       setPhase('error');
     },
     [probeUrl, probeStream, router, readSite, resetState, privateOpen],
@@ -440,10 +485,11 @@ export default function AddDownloadScreen() {
   // link is read again with the new copy.
   const updateReaderAndRetry = useCallback(async () => {
     const mine = ++token.current;
-    setPhase('reading');
+    setPhase('updating');
     const res = await readerWait(() => maglevEngine.videoSitesUpdate(), 240_000);
     if (mine !== token.current) return;
     if (res?.ok && res.status !== 'failed') {
+      setPhase('reading');
       void submit(urlRef.current);
       return;
     }
@@ -466,7 +512,9 @@ export default function AddDownloadScreen() {
     }
     if (incoming === lastIncoming.current) return;
     lastIncoming.current = incoming;
-    // A new link while this screen is open (an error, the quality list or anything else showing) starts over.
+    // A new link while this screen is open (an error, the quality list or anything else showing) starts over. The
+    // screen may have been about to close for the last one: it stays for this one.
+    leftRef.current = false;
     resetState();
     const shared = isShareOpen({ url: params.url, from: params.from });
     const clean = normalizeIncoming(incoming);
@@ -545,6 +593,8 @@ export default function AddDownloadScreen() {
     blockedProbe ? nameFromUrl(urlRef.current) : fullName, saveOptions(save.target), probe?.contentType,
   );
   const { doesntFit } = space;
+  // Why Start is grey, said beside it: the full banner is further down the page.
+  const noRoom = doesntFit ? (space.tooBigForCard ? CARD_TOO_BIG_TITLE : banners.addDownload.notEnoughSpace.title) : null;
   // A pick is for one link: the next one typed here starts from the settings again.
   const resetSave = save.select;
   useEffect(() => {
@@ -585,21 +635,43 @@ export default function AddDownloadScreen() {
   };
 
   const spotlight = spotlightPage(urlRef.current, site);
+  // The same link was downloaded before: say so, and still allow another copy. The name of that copy, as text.
+  const askedUrl = urlRef.current;
+  const soundOnly = !!picked?.audioOnly;
+  const already = useEngineFact(
+    useCallback(
+      ({ downloads }: EngineTelemetryValue) => {
+        const copy = !site
+          ? null
+          : spotlight
+            ? (privateOpen ? null : findFinishedSpotlight(askedUrl, spotlight, downloads, soundOnly))
+            : findFinishedDownload(askedUrl, downloads);
+        return copy ? JSON.stringify(copy.name) : '';
+      },
+      [askedUrl, site, spotlight, privateOpen, soundOnly],
+    ),
+  );
 
   // `queued` adds the link paused ("Add to queue"): nothing downloads until it is started from Transfers.
-  const start = async (fromError = false, queued = false, decision: DownloadOptions = {}) => {
+  // `savedEntry` is a saved password for a link whose site wants a sign-in. Only a download can take one, so the link is
+  // added first, and its own page shows what came of it.
+  const start = async (fromError = false, queued = false, decision: DownloadOptions = {}, savedEntry: string | null = null) => {
     if (startingRef.current) return;
     const mine = token.current;
+    // Another link can take this screen while the add runs, or the person leaves. What is on it then isn't this add's to change.
+    const own = () => mine === token.current && !leftRef.current;
+    let added = false;
     startingRef.current = true;
     try {
       setQueuedAdd(queued);
-      setPhase('adding');
+      if (!savedEntry) setPhase('adding');
       setAddError(null);
       setAddStopped(false);
       const renamed = !fromError && probe && !nameInvalid ? fullName : null;
       const res = await startDownload(urlRef.current, {
         ...statsOption({ via: shareHere() ? 'share' : 'link', ...(privateOpen ? { noSite: true } : {}) }),
         ...(allowLanRef.current ? { allowLan: true } : {}),
+        ...(privateOpen ? { privateTab: true } : {}),
         ...linkHeadersRef.current,
         duplicateAction: 'check', duplicatePlan: duplicate.plan, duplicateMime: probe?.contentType,
         name: renamed ?? nameFromUrl(urlRef.current),
@@ -608,10 +680,17 @@ export default function AddDownloadScreen() {
         segments: parts,
         ...(queued ? { paused: true, queued: true } : {}),
       });
-      if (mine !== token.current || leftRef.current) return;
+      if (res.ok) noteAdded(res.id);
       if (res.ok) {
-        haptic('commit');
+        added = true;
         save.remember();
+        if (savedEntry) {
+          const line = signInLine(await passwordsApi.passwordSignInDownload(res.id, savedEntry));
+          if (line) showNotice({ message: line }, 6000);
+          if (!own()) return;
+          leave(() => router.replace({ pathname: '/download/[id]', params: { id: res.id } }));
+          return;
+        }
         // A queued link asks for subtitles when it is started, not now.
         if (probe && subs.show && !queued) {
           const ask = buildAsk({ infoHash: '', key: `d:${res.id}`, name: renamed ?? probe.name, sizeBytes: probe.size ?? undefined });
@@ -620,11 +699,15 @@ export default function AddDownloadScreen() {
           else if (subs.settingsOn) markNotThisOne([ask]);
         }
         if (queued) showNotice(queuedNotice());
-        else await settleMorph();
-        if (leftRef.current || mine !== token.current) return;
-        router.dismissTo('/');
+        if (!own()) return;
+        haptic('commit');
+        if (!queued) await settleMorph();
+        if (own()) leave(() => router.dismissTo('/'));
         return;
       }
+      const say = () => showNotice(startFailedNotice(res));
+      if (!own() || !inFront(say)) say();
+      if (!own()) return;
       if (res.code === 'DUPLICATE') {
         duplicate.recheck();
         setPhase(fromError ? 'error' : 'ready');
@@ -644,13 +727,16 @@ export default function AddDownloadScreen() {
       setAddError(reason || notices.inline.startDownloadFailed);
       setPhase('ready');
     } finally {
-      if (mine === token.current) startingRef.current = false;
+      // Once it is added the button stays off until the screen is gone.
+      if (!added && mine === token.current) startingRef.current = false;
     }
   };
 
   // A video page: add the picked quality. Two files (video and audio) are fetched and joined by the engine.
   const startSite = async (queued = false) => {
     if (!site || !picked || startingRef.current) return;
+    const mine = token.current;
+    let added = false;
     startingRef.current = true;
     try {
       setQueuedAdd(queued);
@@ -684,7 +770,7 @@ export default function AddDownloadScreen() {
           via: 'video',
           format: picked.audioOnly ? audioFormatOf(null, !picked.extractAudio, picked.ext) : videoFormat(picked.height),
           durationSec: site.durationSec ?? undefined,
-          ...(privateOpen ? { noSite: true } : {}),
+          ...(privateOpen ? { noSite: true, ...(signInUse?.used ? { account: true } : {}) } : {}),
         }),
         name: `${sanitizeFileName(baseName.trim()) || 'Video'}.${picked.ext}`,
         ...saveOptions(save.target),
@@ -704,17 +790,25 @@ export default function AddDownloadScreen() {
         dropCover(cover);
       }
       if (res.ok) {
+        noteAdded(res.id);
+        added = true;
         haptic('commit');
         save.remember();
         if (queued) showNotice(queuedNotice());
         else await settleMorph();
-        if (leftRef.current) return;
-        router.dismissTo('/');
+        // Another link on this screen has a failure or a close of its own to keep.
+        if (leftRef.current || mine !== token.current) return;
+        leave(() => router.dismissTo('/'));
         return;
       }
+      const own = mine === token.current && !leftRef.current;
+      const say = () => showNotice(startFailedNotice(res));
+      if (res.code === 'DUPLICATE' || !own || !inFront(say)) say();
+      // Another link has taken this screen: what is on it now is not this video's to change.
+      if (!own) return;
       if (res.code === 'DUPLICATE') {
-        showNotice(duplicateNotice(res.id));
-        router.dismissTo('/');
+        added = true;
+        leave(() => router.dismissTo('/'));
         return;
       }
       haptic('fail');
@@ -724,7 +818,8 @@ export default function AddDownloadScreen() {
       setAddError(stopped ? engineStoppedBody(res) : startFailureText(res));
       setPhase('ready');
     } finally {
-      startingRef.current = false;
+      // Once it is added the button stays off until the screen is gone.
+      if (!added && mine === token.current) startingRef.current = false;
     }
   };
 
@@ -751,20 +846,20 @@ export default function AddDownloadScreen() {
   });
 
   // ---------- Reading a video page ----------
-  if (phase === 'reading') {
+  if (phase === 'updating' || phase === 'reading') {
     return (
       <Screen title="Add a link" onBack={close}>
         <View style={styles.centered}>
           {peek ? (
             <View style={styles.peek}>
-              {failedThumb !== peek.thumbnail ? (
+              {peek.thumbnail && !privateOpen && failedThumb !== peek.thumbnail ? (
                 <Image source={{ uri: peek.thumbnail }} style={styles.peekThumb} resizeMode="cover" onError={() => setFailedThumb(peek.thumbnail)} accessibilityIgnoresInvertColors />
               ) : null}
               <Text style={styles.peekTitle} numberOfLines={2}>{peek.title}</Text>
               {peek.channel ? <Text style={styles.peekChannel} numberOfLines={1}>{peek.channel}</Text> : null}
             </View>
           ) : null}
-          <Text style={peek ? styles.caption : styles.heading} accessibilityLiveRegion="polite">{pageRead ? 'Looking for a video on this page…' : 'Reading the video…'}</Text>
+          <Text style={peek ? styles.caption : styles.heading} accessibilityLiveRegion="polite">{phase === 'updating' ? videoSitesCopy.add.updating : pageRead ? 'Looking for a video on this page…' : 'Reading the video…'}</Text>
           <View style={styles.loadingBar}>
             <ProgressBar indeterminate decorative />
           </View>
@@ -888,6 +983,19 @@ export default function AddDownloadScreen() {
       </Screen>
     );
   }
+  if (phase === 'error' && siteCode && offersOtherApps(siteCode)) {
+    return (
+      <Screen title="Add a link" onBack={close}>
+        <VideoReadFailed
+          title={errorView?.title ?? empty.addDownload.badLink.title}
+          body={errorView?.body}
+          url={urlRef.current}
+          onTryAgain={() => void submit(urlRef.current, false, true)}
+          onBrowser={() => openBrowser(router, { url: urlRef.current }, 'replace')}
+        />
+      </Screen>
+    );
+  }
   if (phase === 'error') {
     return (
       <Screen title="Add a link" onBack={close} scroll contentStyle={styles.content}>
@@ -899,22 +1007,27 @@ export default function AddDownloadScreen() {
           icon="warning"
           error
           title={errorView?.title ?? empty.addDownload.badLink.title}
-          body={errorView?.body}
+          body={signsInHere ? undefined : errorView?.body}
           primary={
             notAFile
               ? { label: 'Open in browser', onPress: () => openBrowser(router, { url: urlRef.current }, 'replace') }
               : errorView?.primary === 'pasteAnother'
                 ? { label: 'Paste another link', onPress: () => { setText(''); void handlePaste(); } }
+                // Only you can do the site's check, on its page; the file is then tapped there.
+                : errorView?.primary === 'openPage'
+                  ? { label: sessionCopy.openPage, onPress: () => openBrowser(router, { url: urlRef.current }, 'replace') }
                 : { label: 'Try again', onPress: () => void submit(urlRef.current, false, true) }
           }
           secondary={
             notAFile
               ? { label: 'Paste another link', onPress: () => { setText(''); void handlePaste(); } }
-              : siteCode && videoSiteErrorAction(siteCode).secondary === 'browser'
-                ? { label: "Open in Maglev's browser", onPress: () => openBrowser(router, { url: urlRef.current }, 'replace') }
-                : { label: 'Back', onPress: backToInput }
+              : { label: 'Back', onPress: backToInput }
           }
-        />
+        >
+          {signInLink && signInLink.view === errorView ? (
+            <SavedSignIn from={signInLink.link} onNames={setNameOffered} onPick={async (entryId) => { await start(true, false, {}, entryId); return null; }} />
+          ) : null}
+        </EmptyBlock>
       </Screen>
     );
   }
@@ -923,16 +1036,24 @@ export default function AddDownloadScreen() {
   if ((phase === 'ready' || phase === 'adding') && site && picked) {
     const adding = phase === 'adding';
     // A video shared from a playlist (`watch?v=…&list=…`): offer the whole list, from Choose videos.
-    // The same link was downloaded before: say so, and still allow another copy.
-    const already = spotlight
-      ? (privateOpen ? null : findFinishedSpotlight(urlRef.current, spotlight, downloads, picked.audioOnly))
-      : findFinishedDownload(urlRef.current, downloads);
     const fullPlaylistUrl = extractYouTubePlaylistUrl(urlRef.current);
     const mobileNote = mobileDataLine(onMeteredNetwork, settings.network.wifiOnly, picked.estBytes, picked.sizeExact);
     const siteExt = picked.ext ? `.${picked.ext}` : '';
+    const footer = (
+      <>
+        <FooterExtras>
+          <Text style={styles.picked} accessibilityLiveRegion="polite">{noRoom ? `${picked.label} · ${noRoom}` : picked.label}</Text>
+          <Button label={queueCopy.addToQueue} variant="secondary" size="lg" fullWidth loading={adding && queuedAdd} disabled={(adding && !queuedAdd) || nameInvalid || save.blocked} onPress={() => void startSite(true)} />
+        </FooterExtras>
+        <ButtonPair>
+          <MorphButton label="Start" morphed={adding && !queuedAdd} disabled={doesntFit || nameInvalid || save.blocked || (adding && queuedAdd)} onPress={() => void startSite()} />
+          <Button label="Cancel" variant="secondary" size="lg" fullWidth disabled={adding} onPress={close} />
+        </ButtonPair>
+      </>
+    );
     return (
-      <Screen title="Add a link" onBack={close} scroll contentStyle={styles.content}>
-        {already ? <Banner tone="info" title={notices.addDownload.alreadyDownloaded} body={already.name} /> : null}
+      <Screen title="Add a link" onBack={close} scroll scrollRef={scrollRef} contentStyle={styles.content} footer={footer}>
+        {already ? <Banner tone="info" title={notices.addDownload.alreadyDownloaded} body={JSON.parse(already)} /> : null}
         <View style={styles.nameField}>
           <TextField
             value={baseName}
@@ -1017,11 +1138,6 @@ export default function AddDownloadScreen() {
             <Banner tone="danger" title={addError} />
           )
         ) : null}
-        <View style={styles.buttons}>
-          <Button label={queueCopy.addToQueue} variant="secondary" size="lg" fullWidth loading={adding && queuedAdd} disabled={(adding && !queuedAdd) || nameInvalid || save.blocked} onPress={() => void startSite(true)} />
-          <MorphButton label="Start" morphed={adding && !queuedAdd} disabled={doesntFit || nameInvalid || save.blocked || (adding && queuedAdd)} onPress={() => void startSite()} />
-          <Button label="Cancel" variant="ghost" size="lg" fullWidth disabled={adding} onPress={close} />
-        </View>
       </Screen>
     );
   }
@@ -1032,8 +1148,22 @@ export default function AddDownloadScreen() {
     const size = probe.size;
     const mobileNote = mobileDataLine(onMeteredNetwork, settings.network.wifiOnly, size);
     const probeExt = splitName(probe.name).ext;
+    // A stopped downloader or a file that is already there has its own answers in the page, in place of Start.
+    const asking = addStopped || !!duplicate.recovery || !!duplicate.hit;
+    const footer = asking ? null : (
+      <>
+        <FooterExtras>
+          {noRoom ? <Text style={styles.picked}>{noRoom}</Text> : null}
+          <Button label={queueCopy.addToQueue} variant="secondary" size="lg" fullWidth loading={adding && queuedAdd} disabled={(adding && !queuedAdd) || nameInvalid || save.blocked || duplicate.slow} held={duplicate.checking} onPress={() => void start(false, true)} />
+        </FooterExtras>
+        <ButtonPair>
+          <MorphButton label="Start" morphed={adding && !queuedAdd} disabled={doesntFit || nameInvalid || save.blocked || (adding && queuedAdd) || duplicate.slow} held={duplicate.checking} onPress={() => void start()} />
+          <Button label="Cancel" variant="secondary" size="lg" fullWidth disabled={adding} onPress={close} />
+        </ButtonPair>
+      </>
+    );
     return (
-      <Screen title="Add a link" onBack={close} scroll contentStyle={styles.content}>
+      <Screen title="Add a link" onBack={close} scroll scrollRef={scrollRef} contentStyle={styles.content} footer={footer}>
         <View style={styles.nameField}>
           <TextField
             value={baseName}
@@ -1076,13 +1206,7 @@ export default function AddDownloadScreen() {
             headers={async () => ({ ...linkHeadersRef.current, allowLan: allowLanRef.current })}
             onStart={decision => void start(false, false, decision)} onCancel={close}
             onView={id => router.replace({ pathname: '/download/[id]', params: { id } })} />
-        ) : (
-        <View style={styles.buttons}>
-          <Button label={queueCopy.addToQueue} variant="secondary" size="lg" fullWidth loading={adding && queuedAdd} disabled={(adding && !queuedAdd) || nameInvalid || save.blocked || duplicate.slow} held={duplicate.checking} onPress={() => void start(false, true)} />
-          <MorphButton label="Start" morphed={adding && !queuedAdd} disabled={doesntFit || nameInvalid || save.blocked || (adding && queuedAdd) || duplicate.slow} held={duplicate.checking} onPress={() => void start()} />
-          <Button label="Cancel" variant="ghost" size="lg" fullWidth disabled={adding} onPress={close} />
-        </View>
-        )}
+        ) : null}
       </Screen>
     );
   }
@@ -1115,7 +1239,7 @@ export default function AddDownloadScreen() {
       <View style={styles.gap}>
         <Button label="Get info" size="lg" fullWidth disabled={!canSubmit} onPress={() => void submit(text)} />
       </View>
-      <StreamSheet item={streamItem} allowLan={streamAllowLan} onClose={() => setStreamItem(null)} onStarted={() => { setStreamItem(null); close(); }} onCopyLink={(u) => Clipboard.setStringAsync(u).then(() => true, () => false)} />
+      <StreamSheet item={streamItem} allowLan={streamAllowLan} onAdded={noteAdded} onClose={() => setStreamItem(null)} onStarted={() => { setStreamItem(null); close(); }} onCopyLink={(u) => Clipboard.setStringAsync(u).then(() => true, () => false)} />
     </Screen>
   );
 }
@@ -1125,7 +1249,6 @@ const makeStyles = (c: ThemeColors) =>
     content: { padding: spacing.lg, gap: spacing.md },
     actions: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
     gap: { marginTop: spacing.sm },
-    buttons: { marginTop: spacing.sm, gap: spacing.sm },
     cards: { gap: spacing.sm },
     labelRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
     nameField: { gap: spacing.xs },
@@ -1142,4 +1265,5 @@ const makeStyles = (c: ThemeColors) =>
     ext: { ...type.mono, fontSize: type.size.lg, lineHeight: Math.round(type.size.lg * 1.4), color: c.textMuted },
     extBelow: { ...type.mono, fontSize: type.size.sm, color: c.textMuted },
     meta: { ...type.mono, fontSize: type.size.sm, color: c.textMuted },
+    picked: { ...type.mono, fontSize: type.size.sm, color: c.textMuted, textAlign: 'center' },
   });

@@ -36,17 +36,22 @@ use tokio::runtime::Handle;
 use tokio::task::JoinHandle;
 use tracing::warn;
 
+use super::asked_password::AskedPassword;
 use super::content_disposition::{choose_name, has_extension, sanitize_filename, sniff_extension, unique_name, with_type_extension};
 use super::machine::{step, DlError, Effect, Event, Notice, PauseReason, State, MAX_ATTEMPTS, MAX_STALL_ATTEMPTS};
 use super::rules::{
-    backoff_delay, backups_to_delete, bare_resume_holds, classify_probe, fits, has_secret_query, is_secret_key, judge_get, overruns, Pacer,
+    backoff_delay, backups_to_delete, bare_resume_holds, classify_probe, fits, has_secret_query, holds_secret, is_secret_key, judge_get, overruns, same_but_fresh, same_but_secrets, Pacer,
     is_lan_host, overlap_slices, parse_content_range, slot_free, stall_floor, waiting_for_server, Headers, LanScope, ProbeInfo, ProbeVerdict, Reply, StallCheck,
     resume_room, Admitted, Space, StallClock, SPEED_QUIET, on_removable_card, card_is_out, card_fs_type, is_fat_type, is_known_card_type, too_big_for_card,
+    parse_retry_after, OVERLAP_SLICE,
 };
 use super::sidecar::{complete_ranges, final_path, part_path, safe_url, sidecar_path, Segment, Sidecar};
-use super::redirect::{send_following, CookiePicker};
+pub use super::cookies::HostCookie;
+use super::cookies::pick_cookie;
+use super::redirect::{is_https, send_following, CookiePicker};
+use super::sign_in::SignIn;
 use super::share_link::{self, Resolved, ShareProblem};
-use super::stream::fetch::{host_in_domain, host_lower, pick_cookie};
+use super::stream::fetch::host_lower;
 use super::stream::{PartsSpec, StreamError, StreamKind, StreamRec, StreamSpec, PART_CHUNK};
 use crate::boost;
 use crate::error::{EngineError, ErrorCode};
@@ -103,11 +108,14 @@ mod segments;
 use segments::{Parts, PartsEnd, PartsShared};
 
 mod options;
+mod session;
 mod record;
 mod manager;
 pub use manager::set_kept_links;
 mod dispatch;
 mod actions;
+mod sign_in;
+pub use sign_in::SignedIn;
 mod duplicates;
 mod publication;
 mod govern;
@@ -119,7 +127,7 @@ mod conn_test;
 pub use conn_test::ConnTest;
 use existing_run::Inspect;
 
-pub use self::options::{AudioConvert, DownloadOptions, ExpectedHash, HeaderOptions, HostCookie};
+pub use self::options::{AudioConvert, DownloadOptions, ExpectedHash, HeaderOptions};
 pub use self::record::{DlErrInfo, DlRecord};
 // Code moved out of this file names `super::stream` and `super::content_disposition`; these keep both
 // paths pointing at the http_dl modules they meant before the move.
@@ -204,6 +212,8 @@ fn parse_options(json: &str) -> Result<DownloadOptions, EngineError> {
 /// Runtime only: credentials, request headers, the task and the speed meter.
 #[derive(Default)]
 struct Live {
+    /// What the last 401 to this download asked for. The record keeps it once the download waits (`asks_password`).
+    asked_password: AskedPassword,
     auth: Option<(String, String)>,
     cookie: Option<String>,
     referer: Option<String>,
@@ -212,7 +222,10 @@ struct Live {
     origin: Option<String>,
     /// Direct files: the `Origin` kept for the one retry after a refusal (never sent first).
     retry_origin: Option<String>,
-    host_cookies: Vec<(String, String)>,
+    host_cookies: Vec<HostCookie>,
+    /// A saved password the person unlocked for this download (`driver/sign_in.rs`). Never stored; it goes when the
+    /// download finishes, is removed, waits for a link again or takes another one.
+    sign_in: Option<Arc<SignIn>>,
     /// `options.parts` of a video-site download (the audio link is signed, so it is memory only).
     two_files: Option<PartsSpec>,
     task: Option<JoinHandle<()>>,
@@ -256,6 +269,8 @@ struct Live {
     /// back to the resume record. Held for as long as a sync runs, so the next one starts only once a failure is noted.
     /// Never locked while the list is.
     sync_error: Arc<Mutex<Option<Event>>>,
+    /// Asking the link again with the browser's session (`driver/session.rs`).
+    session: session::SessionAsks,
 }
 
 /// Where a transfer stopped, noted under the list lock.
@@ -714,6 +729,50 @@ fn same_link(r: &DlRecord, url: &str, folder: &str) -> bool {
     r.url == url || (r.state == State::NeedsLink && r.needs_login && safe_url(&r.url) == safe_url(url))
 }
 
+/// May `url`, which you gave and whose site answers with a 401, take the place of this download's link? `Some(true)`: it is the
+/// same link, maybe with a fresh token. `Some(false)`: only the file can tell, so the sign-in has to compare it. Stricter
+/// than `same_link`, which may send a link to a row that then sees the file at once: a 401 shows none, and with nothing
+/// known about the file another one would be saved in its place.
+/// A cut link says nothing about what it lost, and neither does the list: whether a secret names the file isn't known, and
+/// even a checksum gives a short one away.
+fn given_link(r: &DlRecord, url: &str) -> Option<bool> {
+    // A link that may lead to another file says as little about the download's own as a cut one.
+    let unknown = r.link_unproven || lost_query(r);
+    if !unknown && (r.url == url || (holds_secret(url) && same_but_fresh(&r.url, url))) {
+        return Some(true);
+    }
+    // The password goes to this link, so one that lost its secret is never taken.
+    let may_be = holds_secret(url) && if unknown { safe_url(&r.url) == safe_url(url) } else { same_but_secrets(&r.url, url) };
+    (may_be && knows_file(r)).then_some(false)
+}
+
+/// Did a restart take the query of this download's link? An older list doesn't say so. What it cut it marked with
+/// `needs_login`, as it did a download with a cookie, and nothing after the path was left, so any other link is whole.
+fn lost_query(r: &DlRecord) -> bool {
+    r.link_cut && r.needs_login && safe_url(&r.url) == r.url
+}
+
+/// Can another file be told from the one of this download, before the link to it is taken? Its ETag or date is compared with
+/// the link's. Without one the size is, and slices of the bytes on disk are (`bytes_prove`), which needs a server that sends
+/// them. The size alone proves nothing, and neither do a few kilobytes: files of one kind often begin alike. Below one whole
+/// slice little is lost by adding the download again.
+fn knows_file(r: &DlRecord) -> bool {
+    r.validator.is_some() || (r.held >= OVERLAP_SLICE && r.resumable && r.size.is_some())
+}
+
+/// Is `url` refused only because nothing tells the file of this download (`given_link`)? Then its site's next link would be
+/// too, and the way on is to add it again. That goes for a link to the same address when the download's own lost its query,
+/// and for one that differs only in a secret or a time that may name the file. Any other one is just the wrong link.
+fn needs_adding_again(r: &DlRecord, url: &str) -> bool {
+    if knows_file(r) {
+        return false;
+    }
+    if lost_query(r) {
+        return safe_url(&r.url) == safe_url(url);
+    }
+    holds_secret(url) && same_but_secrets(&r.url, url) && given_link(r, url).is_none()
+}
+
 /// The record as it is written to disk: no query that looks like a secret, and `final_url` cut down to host and path.
 fn persisted(rec: &DlRecord) -> DlRecord {
     let mut r = rec.clone();
@@ -726,6 +785,7 @@ fn persisted(rec: &DlRecord) -> DlRecord {
     } else if has_secret_query(&r.url) {
         r.url = safe_url(&r.url);
         r.needs_login = true;
+        r.link_cut = true;
     }
     r.page_url = r.page_url.as_deref().and_then(persisted_page_url);
     r
@@ -1072,6 +1132,7 @@ fn boost_skips(r: &DlRecord, live: &Live) -> bool {
         || live.cookie.is_some()
         || !live.host_cookies.is_empty()
         || live.auth.is_some()
+        || live.sign_in.is_some()
         || boost::skip_host(&host_of(&r.url))
         || r.final_url.as_deref().is_some_and(|u| boost::skip_host(&host_of(u)))
 }
@@ -1096,6 +1157,7 @@ fn chunk_span(url: &str) -> Option<u64> {
     Some(PART_CHUNK)
 }
 
+const ADD_AGAIN_MSG: &str = "Remove this download and add the link again";
 const FILE_CHANGED_MSG: &str = "That link points to a different file";
 const CANT_CONTINUE_MSG: &str = "That link can't continue from where this download stopped";
 const CHANGED_MEANWHILE_MSG: &str = "The download changed while the link was checked";
@@ -1129,13 +1191,24 @@ impl NewLinkBind<'_> {
             || has_secret_query(&rec.url)
             || rec.secret_link;
         rec.link_login = self.auth.is_some();
+        rec.link_cut = false;
+        rec.link_unproven = false;
+        // A link found in a private tab marks the download. The mark never comes off: its page was a private one.
+        rec.private_tab |= self.opts.private_tab;
+        if !self.opts.session {
+            rec.session_tries = 0;
+        }
         rec.allow_lan = self.allow_lan;
         rec.lan_pinned = self.pinned.clone();
         if let Some(p) = clean_page_url(self.opts.page_url.as_deref()) {
             rec.page_url = Some(p);
         }
         take_video(rec, self.opts);
-        rec.keep_link = keeps_whole_link(rec, self.auth.is_some() || h.cookie.is_some() || !host_cookies.is_empty());
+        // A session is asked with the download's own link, so whether the phone keeps that link whole stays as it was: the
+        // cookies are gone after a restart either way, and the signature need not be.
+        if !self.opts.session {
+            rec.keep_link = keeps_whole_link(rec, self.auth.is_some() || h.cookie.is_some() || !host_cookies.is_empty());
+        }
         live.auth = self.auth.clone();
         live.cookie = h.cookie;
         live.referer = h.referer;
@@ -1143,10 +1216,12 @@ impl NewLinkBind<'_> {
         live.origin = h.origin;
         live.retry_origin = h.retry_origin;
         live.host_cookies = host_cookies;
+        live.sign_in = None;
         live.attempts = 0;
         live.denied = 0;
         // A new link is read again by the transfer, never sent to the old link's file address.
         live.direct = None;
+        live.session.done();
     }
 }
 
@@ -1206,6 +1281,9 @@ fn validators_agree(stored: Option<&str>, info: &ProbeInfo) -> bool {
 
 /// The most time the slices of one overlap check may take in all.
 const OVERLAP_TIMEOUT: Duration = Duration::from_secs(60);
+/// The most time that giving a download a link or a saved password may take: a minute for the site's first answer, as every
+/// question to a link has, and then the time for the slices. With one limit for both, a slow server never got through.
+pub const GIVEN_LINK_TIMEOUT: Duration = Duration::from_secs(60 + OVERLAP_TIMEOUT.as_secs());
 
 /// What an overlap check reads and what it must still find when it decides: the part file's complete ranges as they
 /// were when the old link had stopped writing, and the record facts they belong to.
@@ -1281,10 +1359,18 @@ impl OverlapPlan {
 enum SliceErr {
     /// The request or the body failed on the way: the link may be fine, try again.
     Net,
-    /// The server answered, but not with a 206 (a refusal, a busy host, a redirect to a page, no ranges): its status.
-    Status(u16),
-    /// A 206 that is not the range asked for, or whose body is not that long.
+    /// The server answered, but not with a 206 (a refusal, a busy host, a redirect to a page, no ranges): its status, and how
+    /// long it wants to be left alone.
+    Status(u16, Option<Duration>),
+    /// The same, but the answer is a check that a person is there.
+    Check(u16),
+    /// The same, but the answer is a web page sent as a success (2xx): the link gives a page this time, not the file whole.
+    PageInstead(u16),
+    /// A 206 that is not the range asked for, or whose body is not that long. Also when the answer names no total, so
+    /// there is nothing to compare it with.
     Wrong,
+    /// The part file can't be read, or ends before the slice does.
+    Local(io::Error),
     /// A 206 that is a web page, or text, JSON or XML that is not the range asked for: the link leads to a page now.
     Page,
 }
@@ -1308,7 +1394,14 @@ async fn fetch_slice_checked(
     let mut resp = send_following(client, b, &hdrs.picker(url)).await.map_err(|_| SliceErr::Net)?;
     let status = resp.status().as_u16();
     if status != 206 {
-        return Err(SliceErr::Status(status));
+        if is_check(&mut resp).await {
+            return Err(SliceErr::Check(status));
+        }
+        let headers = read_headers(resp.headers());
+        if (200..=299).contains(&status) && super::rules::is_page(headers.content_type.as_deref()) {
+            return Err(SliceErr::PageInstead(status));
+        }
+        return Err(SliceErr::Status(status, parse_retry_after(headers.retry_after.as_deref())));
     }
     let cr = resp.headers().get(CONTENT_RANGE).and_then(|v| v.to_str().ok());
     let ct = resp.headers().get(CONTENT_TYPE).and_then(|v| v.to_str().ok());
@@ -1409,6 +1502,58 @@ enum Recheck {
     Page,
 }
 
+/// What the bytes on disk say about a link (`bytes_prove`).
+enum Compared {
+    /// They are its file's, or something else tells the file.
+    Same,
+    /// It leads to a file of another size, or with other bytes.
+    Differs,
+    /// They can't be compared: the server sends no ranges, the part file is gone, or it holds too little to prove anything.
+    /// That doesn't make it another file.
+    Unknown,
+    /// They can't be read now, which says nothing about whether they are still there. A card that is out has them all.
+    Unreadable(Event),
+}
+
+impl Compared {
+    /// What a part file that can't be read says. Only one that is really gone, or that ends too early, has lost its bytes.
+    /// The advice then is to remove the download, and that would throw away good bytes in any other case.
+    fn without(part: &Path, e: &io::Error) -> Self {
+        if part.parent().is_some_and(card_is_out) {
+            return Compared::Unreadable(Event::StorageGone);
+        }
+        match e.kind() {
+            io::ErrorKind::NotFound | io::ErrorKind::UnexpectedEof => Compared::Unknown,
+            _ => Compared::Unreadable(storage_event(e)),
+        }
+    }
+}
+
+/// Do these slices of `url` equal the bytes on disk, in a file of the saved size? `Err`: there was nothing to compare.
+async fn slices_equal(
+    client: &Client,
+    url: &str,
+    auth: Option<&(String, String)>,
+    hdrs: &LinkHeaders,
+    part: &Path,
+    total: Option<u64>,
+    slices: &[(u64, u64)],
+) -> Result<bool, SliceErr> {
+    for &(off, len) in slices {
+        let (remote, got_total) = fetch_slice_checked(client, url, auth, hdrs, off, len).await?;
+        match (total, got_total) {
+            (Some(saved), Some(now)) if saved == now => {}
+            (Some(_), Some(_)) => return Ok(false),
+            _ => return Err(SliceErr::Wrong),
+        }
+        let local = tokio::task::block_in_place(|| read_local(part, off, len)).map_err(SliceErr::Local)?;
+        if local != remote {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
 impl Downloads {
     /// A record with no ETag or date can't ask "still the same file?" with `If-Range`, so before every resume or
     /// reconnect the link is asked itself: up to six 64 KiB slices spread over the bytes on disk (`ranges`, see
@@ -1435,33 +1580,71 @@ impl Downloads {
             return Recheck::Same;
         };
         let slices = overlap_slices(ranges);
-        let all = async {
-            for &(off, len) in &slices {
-                match fetch_slice_checked(client, &url, auth.as_ref(), &hdrs, off, len).await {
-                    Err(SliceErr::Net) => return Recheck::Unreachable,
-                    Err(SliceErr::Status(s)) => {
-                        return match (strict, s) {
-                            (false, _) => Recheck::Same,
-                            (true, 401 | 403 | 404 | 410) => Recheck::Refused(s),
-                            (true, _) => Recheck::Unreachable,
-                        };
-                    }
-                    Err(SliceErr::Wrong) => return Recheck::Differs,
-                    Err(SliceErr::Page) => return Recheck::Page,
-                    Ok((remote, got_total)) => {
-                        if total.is_none() || got_total != total {
-                            return Recheck::Differs;
-                        }
-                        match tokio::task::block_in_place(|| read_local(&part, off, len)) {
-                            Ok(local) if local == remote => {}
-                            _ => return Recheck::Differs,
-                        }
-                    }
-                }
+        let look = slices_equal(client, &url, auth.as_ref(), &hdrs, &part, total, &slices);
+        match tokio::time::timeout(OVERLAP_TIMEOUT, look).await.unwrap_or(Err(SliceErr::Net)) {
+            Ok(true) => Recheck::Same,
+            Ok(false) | Err(SliceErr::Wrong | SliceErr::Local(_)) => Recheck::Differs,
+            Err(SliceErr::Net) => Recheck::Unreachable,
+            Err(SliceErr::Page) => Recheck::Page,
+            Err(SliceErr::Status(s, _) | SliceErr::Check(s) | SliceErr::PageInstead(s)) => match (strict, s) {
+                (false, _) => Recheck::Same,
+                (true, 401 | 403 | 404 | 410) => Recheck::Refused(s),
+                (true, _) => Recheck::Unreachable,
+            },
+        }
+    }
+
+    /// May the download take the link it has, or one you give it now, by the bytes on disk? Only asked of a link that may lead
+    /// to another file (`link_unproven`) when no ETag or date can tell; any other is `Same` with nothing sent. The bytes are
+    /// compared before the link is taken, because later a server that sends the file whole would start the download over with
+    /// whatever it has. Without bytes, or from such a server, nothing shows whose the file is, and the link is not taken.
+    /// Neither is it while the bytes can't be read: a later try can compare them.
+    async fn bytes_prove(
+        &self,
+        id: &str,
+        client: &Client,
+        url: &str,
+        auth: Option<&(String, String)>,
+        hdrs: &LinkHeaders,
+        info: &ProbeInfo,
+    ) -> Result<Compared, ProbeFail> {
+        let wanted = self.update(id, |r, l| {
+            if !r.link_unproven || r.validator.is_some() {
+                return Err(Compared::Same);
             }
-            Recheck::Same
+            if matches!((r.size, info.size), (Some(saved), Some(now)) if saved != now) {
+                return Err(Compared::Differs);
+            }
+            if !knows_file(r) {
+                return Err(Compared::Unknown);
+            }
+            // Before what the server can do: with the bytes out of reach, nothing says yet that the download is lost.
+            let part = part_path(Path::new(&r.folder), &r.name);
+            if let Err(e) = std::fs::metadata(&part) {
+                return Err(Compared::without(&part, &e));
+            }
+            OverlapPlan::for_link(r, l, info, true).ok_or(Compared::Unknown)
+        });
+        let plan = match wanted {
+            Some(Ok(plan)) => plan,
+            Some(Err(said)) => return Ok(said),
+            // Removed meanwhile. The step that takes the link says so.
+            None => return Ok(Compared::Same),
         };
-        tokio::time::timeout(OVERLAP_TIMEOUT, all).await.unwrap_or(Recheck::Unreachable)
+        let look = slices_equal(client, url, auth, hdrs, &plan.part, plan.size, &plan.slices);
+        match tokio::time::timeout(OVERLAP_TIMEOUT, look).await.unwrap_or(Err(SliceErr::Net)) {
+            Ok(true) => Ok(Compared::Same),
+            Ok(false) => Ok(Compared::Differs),
+            Err(SliceErr::Wrong | SliceErr::Status(200..=299 | 416, _)) => Ok(Compared::Unknown),
+            Err(SliceErr::Local(e)) => Ok(Compared::without(&plan.part, &e)),
+            // As the first question to the link says it: it can be good for a few requests only.
+            Err(SliceErr::Status(401, _)) => Err(ProbeFail::Auth(401)),
+            Err(SliceErr::Status(403, _)) => Err(with_link_login(ProbeFail::Refused(403), auth.is_some())),
+            Err(SliceErr::Status(s, wait)) => Err(ProbeFail::Status(s, wait)),
+            Err(SliceErr::Check(s)) => Err(ProbeFail::Check(s)),
+            Err(SliceErr::Page | SliceErr::PageInstead(_)) => Err(ProbeFail::Html),
+            Err(SliceErr::Net) => Err(ProbeFail::Net),
+        }
     }
 }
 
@@ -1649,7 +1832,15 @@ fn read_headers(h: &HeaderMap) -> Headers {
         last_modified: text(LAST_MODIFIED),
         content_disposition: text(CONTENT_DISPOSITION),
         retry_after: text(RETRY_AFTER),
+        check: h.get("cf-mitigated").is_some_and(|v| v.as_bytes().eq_ignore_ascii_case(b"challenge")),
     }
+}
+
+/// Is this answer a site's check that a person is there, by its header or by the marks of its page?
+pub(super) async fn is_check(resp: &mut reqwest::Response) -> bool {
+    let (status, mut headers) = (resp.status().as_u16(), read_headers(resp.headers()));
+    session::mark_check(resp, status, &mut headers).await;
+    headers.check
 }
 
 /// Hosts the download client never sends through the user's proxy (see `build_client_with`).
@@ -1682,7 +1873,7 @@ fn build_one(proxy: Option<&str>, scope: LanScope, loopback_direct: bool, proto:
         }
         attempt.stop()
     });
-    let mut b = reqwest::Client::builder()
+    let mut b = librqbit::maglev_tls::client_builder()
         .redirect(policy)
         .connect_timeout(Duration::from_secs(15))
         .read_timeout(Duration::from_secs(45))
@@ -1738,6 +1929,8 @@ enum ProbeFail {
     Refused(u16),
     Status(u16, Option<Duration>),
     Html,
+    /// The site checks for a person first.
+    Check(u16),
     /// The link is an HLS or DASH playlist: the app saves it as a stream.
     Playlist,
     /// A share link (Drive, MediaFire, OneDrive) has no file to give; the words are the exact ones for this link.
@@ -1780,6 +1973,9 @@ pub struct Downloads {
     proxy: Mutex<Option<String>>,
     /// One client per proxy and local-network scope (a handful at most).
     clients: Mutex<HashMap<(Option<String>, LanScope), Client>>,
+    /// Links that aren't downloads yet whose server was too busy to say who wants a sign-in, and until when it is left
+    /// alone. In memory only: a link can hold a secret.
+    busy_links: Mutex<HashMap<String, Instant>>,
     counter: AtomicU64,
     /// `NativeConfig.max_active_downloads`; 0 = no limit.
     max_active: AtomicU32,
@@ -1895,7 +2091,8 @@ impl Downloads {
 
 // ---- probe request ------------------------------------------------------------------------------------------------
 
-/// `GET` with `Range: bytes=0-0`. The body is never read: dropping the response closes the connection.
+/// `GET` with `Range: bytes=0-0`. Only the start of a web page is read, to name a check; dropping the response closes
+/// the connection.
 async fn probe_request(
     client: &Client,
     url: &str,
@@ -1906,14 +2103,15 @@ async fn probe_request(
     if let Some((u, p)) = auth {
         b = b.basic_auth(u, Some(p));
     }
-    let resp = send_following(client, b, &hdrs.picker(url)).await.map_err(|e| match refusal(&e, &host_of(url)) {
+    let mut resp = send_following(client, b, &hdrs.picker(url)).await.map_err(|e| match refusal(&e, &host_of(url)) {
         Some(Refusal::LanAddress) => ProbeFail::LanAddress,
         Some(Refusal::Redirect) => ProbeFail::LocalRedirect,
         None => ProbeFail::Net,
     })?;
     let status = resp.status().as_u16();
-    let headers = read_headers(resp.headers());
+    let mut headers = read_headers(resp.headers());
     let final_url = resp.url().to_string();
+    session::mark_check(&mut resp, status, &mut headers).await;
     drop(resp);
     match classify_probe(status, &headers, &final_url) {
         ProbeVerdict::Ok(info) => {
@@ -1926,8 +2124,9 @@ async fn probe_request(
         }
         ProbeVerdict::Auth => Err(ProbeFail::Auth(status)),
         ProbeVerdict::Refused => Err(with_link_login(ProbeFail::Refused(status), auth.is_some())),
-        ProbeVerdict::Status(s) => Err(ProbeFail::Status(s, None)),
+        ProbeVerdict::Status(s) => Err(ProbeFail::Status(s, parse_retry_after(headers.retry_after.as_deref()))),
         ProbeVerdict::Html => Err(ProbeFail::Html),
+        ProbeVerdict::Check => Err(ProbeFail::Check(status)),
         ProbeVerdict::Stream => Err(ProbeFail::Playlist),
     }
 }
@@ -1947,34 +2146,42 @@ fn with_link_login(f: ProbeFail, link_login: bool) -> ProbeFail {
 /// the player's script fetches, see `stream::fetch`.)
 #[derive(Debug, Clone, Default)]
 struct LinkHeaders {
+    /// No header: what the site asked for in its last 401 (`CookiePicker::asked_password`).
+    asked_password: AskedPassword,
     user_agent: Option<String>,
     referer: Option<String>,
     /// Not sent on the first try; `redirect::send_following` adds it once when the server answers 400, 401 or 403.
     retry_origin: Option<String>,
     /// The `Cookie` option: goes to the link's host only.
     cookie: Option<String>,
-    /// The in-app browser jar: one cookie per host, the longest domain match wins.
-    host_cookies: Vec<(String, String)>,
+    /// The in-app browser jar, each cookie with its scope (`cookies::pick_cookie`).
+    host_cookies: Vec<HostCookie>,
+    /// `Live::sign_in`: no header by itself, only the answer to the site that asks for it.
+    sign_in: Option<Arc<SignIn>>,
 }
 
 impl LinkHeaders {
     fn from_options(h: &HeaderOptions) -> Self {
         Self {
+            asked_password: h.asked_password.clone(),
             user_agent: h.user_agent.clone(),
             referer: h.referer.clone(),
             retry_origin: h.retry_origin.clone().or_else(|| h.origin.clone()),
             cookie: h.cookie.clone(),
             host_cookies: h.host_cookies(),
+            sign_in: None,
         }
     }
 
     fn from_live(l: &Live) -> Self {
         let h = Self {
+            asked_password: l.asked_password.clone(),
             user_agent: l.user_agent.clone(),
             referer: l.referer.clone(),
             retry_origin: l.retry_origin.clone().or_else(|| l.origin.clone()),
             cookie: l.cookie.clone(),
             host_cookies: l.host_cookies.clone(),
+            sign_in: l.sign_in.clone(),
         };
         match &l.direct {
             Some(d) => h.for_direct(d),
@@ -1991,20 +2198,23 @@ impl LinkHeaders {
         let mut h = self.clone();
         h.cookie = d.cookie.clone();
         let file_host = host_lower(&d.url);
-        h.host_cookies.retain(|(domain, _)| !host_in_domain(&file_host, domain.trim_start_matches('.').to_ascii_lowercase().as_str()));
+        h.host_cookies.retain(|c| !c.covers_host(&file_host));
         h
     }
 
     /// The cookie for each host a request for `link_url` may be redirected to: the old host's cookie never goes
     /// along, each hop gets the one picked for its own host (`redirect::send_following`).
     fn picker(&self, link_url: &str) -> CookiePicker {
-        CookiePicker::for_link(link_url, self.cookie.as_deref(), &self.host_cookies).with_origin(self.retry_origin.as_deref())
+        let mut p = CookiePicker::for_link(link_url, self.cookie.as_deref(), &self.host_cookies)
+            .with_origin(self.retry_origin.as_deref());
+        p.asked_password = self.asked_password.clone();
+        p.sign_in = self.sign_in.clone();
+        p
     }
 
     /// The cookie for a request to `url` (the link itself).
-    fn cookie_for_url(&self, url: &str) -> Option<&str> {
-        let host = host_lower(url);
-        pick_cookie(&self.host_cookies, self.cookie.as_deref(), &host, &host)
+    fn cookie_for_url(&self, url: &str) -> Option<String> {
+        pick_cookie(&self.host_cookies, self.cookie.as_deref(), &host_lower(url), is_https(url), url)
     }
 
     fn apply(&self, mut b: reqwest::RequestBuilder, url: &str) -> reqwest::RequestBuilder {
@@ -2014,7 +2224,7 @@ impl LinkHeaders {
         if let Some(r) = self.referer.as_deref().and_then(|v| HeaderValue::from_str(v).ok()) {
             b = b.header(REFERER, r);
         }
-        if let Some(c) = self.cookie_for_url(url).and_then(|v| HeaderValue::from_str(v).ok()) {
+        if let Some(c) = self.cookie_for_url(url).and_then(|v| HeaderValue::from_str(&v).ok()) {
             b = b.header(COOKIE, c);
         }
         b
@@ -2050,6 +2260,11 @@ fn probe_error(f: ProbeFail) -> EngineError {
                 format!("The server returned an error ({s}).")
             },
         ),
+        ProbeFail::Check(s) => {
+            let mut e = EngineError::new(ErrorCode::SiteCheck, session::CHECK_COPY);
+            e.http_status = Some(s);
+            e
+        }
         ProbeFail::Html => EngineError::new(ErrorCode::NotAFile, "This link opens a web page, not a file."),
         ProbeFail::Playlist => EngineError::new(ErrorCode::IsStream, "This link is a video stream, not a file."),
         ProbeFail::LocalRedirect => EngineError::new(ErrorCode::LocalRedirect, LOCAL_REDIRECT_COPY),
@@ -2113,6 +2328,11 @@ mod timing_tests;
 
 #[cfg(test)]
 mod link_refused_tests;
+#[cfg(test)]
+mod session_tests;
+
+#[cfg(test)]
+mod sign_in_tests;
 
 #[cfg(test)]
 mod relink_tests;

@@ -8,7 +8,7 @@ SITE_NEEDS_LOGIN:
   action: "Sign in under **Settings → Video sites → Sites that use your account**, then try again. Private tabs do not send account cookies."
 SITE_FAILED:
   meaning: "Maglev could not finish reading the video details from this site."
-  action: "Tap **Try again**. If it still fails, run **Settings → Video sites → Update now**."
+  action: "Tap **Try again**. If it still fails, run **Settings → Video sites → Update now**. **Open in another app** passes the link, and nothing else, to another app on your phone."
 SITE_NO_VIDEO:
   meaning: "This link points to a post without a downloadable video (for example text or images only)."
   action: "Open the page in Maglev's **Browser** tab to see what is on the page."

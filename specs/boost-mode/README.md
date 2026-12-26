@@ -140,8 +140,8 @@ stateDiagram-v2
 | `PartStarts`, `PartEnds`, `ConnectionBreaks` | `run_parts` and `segment_loop`: a waiting part gets a free connection; the task ends when its position passes the end the part has *now*. A broken connection asks again in place, which is the same two steps. |
 | `PartRefused`, `TakerRefused`, `RoomAgain` | `Room`: `refused` and `one_more`. The waits between tries only delay a step the model has. |
 | `resting`, `RestEnds` | `Room::refused` says whether the server refused the download itself: no other Wi-Fi connection is open, and none brought bytes since the refused request was sent. `run_parts` then starts nothing on Wi-Fi before `resume_at`. |
-| `PartAnsweredOddly` | `SegEnd::Fallback`, then `fall_back` once every task has ended. For a taken tail only when no other part is left. |
-| `PartStopsTheRun` | `SegEnd::Page`, `SegEnd::Expired`, `SegEnd::Exhausted` and a refused redirect: every task ends and the layout is kept. For a taken tail only when no other part is left; there a 401, 403, 404 or 410 is asked for a few times more and then ends in `Event::Auth`, so the download waits for a new link and stays split. |
+| `PartAnsweredOddly` | `SegEnd::Fallback`, then `fall_back` once every task has ended. A 401, 403, 404 or 410, or a check that a person is there (`SegEnd::Check`), goes through `refused_alone` first: with every task ended and the layout saved, one byte is asked for, and the split ends only when that is answered oddly itself, or served with no byte saved behind the first gap. For a taken tail only when no other part is left. |
+| `PartStopsTheRun` | `SegEnd::Page`, `SegEnd::Expired`, `SegEnd::Exhausted` and a refused redirect, and a 401, 403, 404, 410 or check that one connection alone gets as well (`refused_alone`, then one connection at a time): every task ends and the layout is kept. While `refused_alone` asks and waits, nothing runs and the layout is saved, as after `NetworkChanges`. For a taken tail only when no other part is left; there a check is asked about once more, because it may have been sent while another connection was still open, and a 401, 403, 404 or 410 a few times more. A 404 then ends in `Event::HttpFatal`, the others in `Event::Auth`, and the download stays split. |
 | `TailSetAside`, `AsideAgain` | `run_parts`, for any end that would end the split or stop the download: `PartsShared::is_taken` knows the tails, and the part goes to the `aside` list until no task runs and no part waits. |
 | `PartClaims` | `PartsShared::claim`, called by the task before every write, under the layout's lock. |
 | `WriteLands` | The write itself, then `publish` under the same lock. |
@@ -153,7 +153,7 @@ stateDiagram-v2
 | `YouPause`, `AndroidKillsMaglev`, `RunStarts` | The transfer task is dropped with its tasks, and with it what `Room` knew about the server; the next run reads the resume file (`choose_parts`). A change to another network is both steps at once (`Downloads::network_changed`). |
 | `Finishes` | `Outcome::AllDone`. |
 
-It leaves out how big a tail is and which part loses it (speed, not safety), the parts on mobile data (`BoostMode.tla`; only a Wi-Fi part is cut this way), and a download that starts a new run while a write of the old one is still landing: that write puts the same bytes of the same file in the same place.
+It leaves out a server that refuses only the connections beside the first with a 401, 403, 404, 410 or a check: the parts then go on one connection at a time, which is [`RefusedPart.tla`](../link-downloads/RefusedPart.tla). It also leaves out how big a tail is and which part loses it (speed, not safety), the parts on mobile data (`BoostMode.tla`; only a Wi-Fi part is cut this way), and a download that starts a new run while a write of the old one is still landing: that write puts the same bytes of the same file in the same place.
 
 ## A stream never waits for itself
 
@@ -218,6 +218,6 @@ It leaves out segments over mobile data (they have places of their own and never
 - More than one torrent or mobile peer: each follows the same steps alone. The part-ownership rule has no torrent twin, because a torrent piece is checked by hash before it is kept.
 - Which address goes to mobile data (Wi-Fi first, seeds kept, choking peers dropped). It changes speed, not what is allowed.
 - The day or month rolling over, and the clock jumping. The count is kept per period for a short window (`boost.rs` `roll()`): a period not seen yet starts at 0, one seen before gets its own count back, so moving the clock never hands out more than the limit for any one period and never pins today's count to a future day. Each period's count is written with the same lease rule as the rest, so `UnderLimit` holds per period.
-- Battery saver, heat, Data Saver and a proxy. Each one is another reason `want` is false in `KotlinActs`, the same as roaming.
+- Battery saver, heat, Data Saver and a proxy. Each one is another reason `want` is false in `KotlinActs`, the same as roaming. Heat is worked out from two readings, the battery's temperature and Android's thermal status (`BoostHeat` in `BoostController.kt`), and between 40 and 42 °C the battery keeps its last answer. Both readings are recorded under the lock `evaluate` runs in, and only the one answer reaches `want`, so the rules hold whichever reading comes first.
 - Speeds and the share of parts each network gets. They change how fast, not what is allowed.
 - The 60-second wait after a VPN goes down and the 30-second release when idle. Timers only delay a step the model already has.

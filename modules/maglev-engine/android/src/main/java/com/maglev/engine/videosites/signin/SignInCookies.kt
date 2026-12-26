@@ -16,6 +16,7 @@ data class Cookie(
     val expires: Long,
     val secure: Boolean,
     val httpOnly: Boolean,
+    val partitioned: Boolean = false,
 )
 
 /**
@@ -29,6 +30,13 @@ data class Cookie(
  */
 object SignInCookies {
     const val MAX_COOKIES = 500
+
+    /**
+     * How many levels of a page's path [cookiePaths] goes down. Real addresses have fewer, a deep folder of source code some
+     * 20. Every level costs four calls for each cookie name, each of which waits for the jar, and a page can make its own
+     * address as deep as it likes.
+     */
+    internal const val MAX_PATH_LEVELS = 32
     private const val HEADER_HTTPONLY = "#HttpOnly_"
 
     /**
@@ -61,7 +69,7 @@ object SignInCookies {
     /**
      * One string from `getCookieInfo`: `name=value; domain=…; path=…; expires=…; secure; httponly; samesite=…`. A host-only
      * cookie has its host as the domain (no leading dot); a `Domain=` cookie has a leading dot. [urlHost] stands in for a
-     * missing domain. SameSite and Partitioned have no Netscape field and are dropped. Null for a line with no `=`.
+     * missing domain. SameSite is dropped. Neither it nor Partitioned has a Netscape field. Null for a line with no `=`.
      */
     fun parseCookieInfo(line: String, urlHost: String): Cookie? {
         val parts = line.split(';')
@@ -75,6 +83,7 @@ object SignInCookies {
         var expires = 0L
         var secure = false
         var httpOnly = false
+        var partitioned = false
         for (attr in parts.drop(1)) {
             val a = attr.trim()
             val k = a.substringBefore('=').trim().lowercase()
@@ -85,9 +94,10 @@ object SignInCookies {
                 "expires" -> expires = parseHttpDate(v)
                 "secure" -> secure = true
                 "httponly" -> httpOnly = true
+                "partitioned" -> partitioned = true
             }
         }
-        return Cookie(domain.lowercase(), path, name, value, expires, secure, httpOnly)
+        return Cookie(domain.lowercase(), path, name, value, expires, secure, httpOnly, partitioned)
     }
 
     /** A cookie that can be written as one Netscape line: it has a name, and no tab, CR or LF in its name, value, domain or path. */
@@ -264,16 +274,73 @@ object SignInCookies {
     fun signedInSince(before: Map<String, String>, site: String): Boolean = signedInSince(before, jar(site), site)
 
     /**
+     * The `Set-Cookie` value that removes [ck]. The jar replaces a cookie only by one of the same form: host-only or
+     * `Domain=`, path, and partitioned or not. It also refuses a cookie whose name starts with `__Http-` or `__Host-Http-`
+     * unless it says HttpOnly, one that is to go included.
+     * https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Set-Cookie#cookie_prefixes
+     */
+    internal fun expiry(ck: Cookie): String {
+        val sb = StringBuilder(ck.name).append("=; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT; Path=").append(ck.path)
+        if (ck.domain.startsWith(".")) sb.append("; Domain=").append(ck.domain)
+        if (ck.secure) sb.append("; Secure")
+        if (ck.httpOnly) sb.append("; HttpOnly")
+        if (ck.partitioned) sb.append("; Partitioned")
+        return sb.toString()
+    }
+
+    /** The cookies in [lines] (`getCookieInfo` for a page on [urlHost]) that were set for one of [hosts], and for no other. */
+    internal fun cookiesOf(lines: List<String>, urlHost: String, hosts: Set<String>): List<Cookie> =
+        lines.mapNotNull { parseCookieInfo(it, urlHost) }.filter { it.name.isNotEmpty() && it.domain.trimStart('.') in hosts }
+
+    /**
+     * Every path a cookie that a page at [path] can see may have been set for: each directory above it and the page itself,
+     * with and without the slash at the end, which the jar tells apart. For a WebView that can't say the path. Below
+     * [MAX_PATH_LEVELS] nothing is tried.
+     */
+    internal fun cookiePaths(path: String): Set<String> {
+        val out = linkedSetOf("/")
+        var dir = ""
+        for (seg in path.splitToSequence('/').filter { it.isNotEmpty() }.take(MAX_PATH_LEVELS)) {
+            dir += "/$seg"
+            out.add(dir)
+            out.add("$dir/")
+        }
+        return out
+    }
+
+    /**
+     * Expires in [cm] the cookies the page [url] on [urlHost] can see that were set for one of [hosts], each at its own path.
+     * Returns how many. An address without a name works too. Nothing without `GET_COOKIE_INFO`.
+     */
+    fun expireSeenBy(cm: android.webkit.CookieManager, url: String, urlHost: String, hosts: Set<String>): Int {
+        if (!browserSupported()) return 0
+        val seen = try { cookiesOf(CookieManagerCompat.getCookieInfo(cm, url), urlHost, hosts) } catch (_: Throwable) { emptyList() }
+        for (ck in seen) cm.setCookie("https://${ck.domain.trimStart('.')}/", expiry(ck))
+        return seen.size
+    }
+
+    /**
      * Expires the cookies of each of [domains] (a site, its subdomains) in the Default jar: every cookie `getCookieInfo`
      * returns for them, in its own form (host-only or `Domain=`) and path, then `flush()`. Returns how many cookie names
      * were expired. Drops the "signed in here" record of each site it touches (and of each domain asked). Holds no lock
      * while it touches `CookieManager`. A cookie on a deeper path than the pages asked for is missed.
      */
     fun expire(c: Context, domains: Collection<String>): Int {
-        val names = HashSet<String>()
         val touched = LinkedHashSet<String>()
+        val cm = try { com.maglev.engine.browser.WebViewSupport.cookieManager() } catch (_: Throwable) { null }
+        val removed = if (cm == null) 0 else expireIn(cm, domains, touched)
+        SignInStore.dropHere(c, touched)
+        SignInStore.clearLoginStale(c, touched)
+        return removed
+    }
+
+    /**
+     * The same in the jar [cm], which can be a private session's own, and without the records: they are about the Default jar.
+     * [touched] gets each site it reached.
+     */
+    fun expireIn(cm: android.webkit.CookieManager, domains: Collection<String>, touched: MutableSet<String> = LinkedHashSet()): Int {
+        val names = HashSet<String>()
         try {
-            val cm = com.maglev.engine.browser.WebViewSupport.cookieManager() ?: throw IllegalStateException("no WebView")
             val supported = browserSupported()
             for (d in domains.map { it.trim().trimStart('.').lowercase() }.filter { it.isNotEmpty() }) {
                 touched.add(SignInSites.siteOf(d) ?: d)
@@ -287,20 +354,13 @@ object SignInCookies {
                 }
                 for (ck in found) {
                     if (!SignInSites.covers(d, ck.domain) || ck.name.isEmpty()) continue
-                    val hostOnly = !ck.domain.startsWith(".")
-                    val host = ck.domain.trimStart('.')
-                    val sb = StringBuilder(ck.name).append("=; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT; Path=").append(ck.path)
-                    if (!hostOnly) sb.append("; Domain=").append(ck.domain)
-                    if (ck.secure) sb.append("; Secure")
-                    cm.setCookie("https://$host/", sb.toString())
+                    cm.setCookie("https://${ck.domain.trimStart('.')}/", expiry(ck))
                     names.add(ck.domain + "\t" + ck.name)
                     SignInSites.siteOf(ck.domain)?.let { touched.add(it) }
                 }
             }
             cm.flush()
         } catch (_: Throwable) { }
-        SignInStore.dropHere(c, touched)
-        SignInStore.clearLoginStale(c, touched)
         return names.size
     }
 }

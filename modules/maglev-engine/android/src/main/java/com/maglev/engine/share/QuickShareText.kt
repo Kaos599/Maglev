@@ -14,7 +14,6 @@ object QuickShareText {
     const val FREE_UP_SPACE = "Free up space"
     const val FIND_VIDEOS = "Find videos on this page"
     const val CLOSE = "Close"
-    const val CANCEL = "Cancel"
     const val WEB_PAGE = "This is a web page, not a file"
     const val CHECKING = "Checking the link…"
     const val SERVER_BUSY = "The server is busy"
@@ -113,14 +112,14 @@ object QuickShareText {
     const val OPEN_COOKIES_FILE = "Open cookies file"
     const val OPEN_SETTINGS = "Open settings"
     const val OPEN = "Open"
-    const val YES = "Yes"
-    const val NO = "No"
+    /** Under the account switch: what turning it on means from now on. */
+    const val ACCOUNT_NOTE = "When a video needs it, without asking."
     const val YT_RISK = "Using your account for lots of downloads can get it limited or banned by YouTube."
     const val PRIVATE_SIGN_IN_TITLE = "Private browsing is on"
     const val PRIVATE_SIGN_IN_BODY = "On this phone, signing in only lasts until you leave the browser."
     fun signInTo(site: String) = "Sign in to $site"
     fun signedInTo(site: String) = "Signed in to $site"
-    fun askNextTime(site: String) = "Use your account on $site automatically next time?"
+    fun useMyAccount(site: String) = "Use my ${if (site == "youtube.com") "YouTube" else site} account"
 
     /** The site's name in a sentence, or "This site" when the read didn't name one. */
     private fun siteOr(site: String?) = site?.takeIf { it.isNotEmpty() } ?: "This site"
@@ -137,13 +136,21 @@ object QuickShareText {
     fun youllGetPhoto(width: Int?, height: Int?) = if (width != null && height != null) "You'll get the photo · $width × $height" else "You'll get the photo"
     const val SELECT_ALL = "Select all"
     const val CLEAR_ALL = "Clear all"
-    const val PREVIOUS_ITEMS = "Previous"
-    const val NEXT_ITEMS = "Next"
-    fun itemRange(first: Int, last: Int, total: Int) = "Items $first–$last of $total"
+    /** The button beside Select all: what it changes the pictures to. */
+    const val SHOW_ALBUM = "Show as an album"
+    const val SHOW_ONE_BY_ONE = "Show one at a time"
+    /** The one button under a picture on the whole screen. */
+    const val DONT_SAVE_THIS = "Don't save this one"
+    const val PICK_THIS = "Pick this one"
     const val NO_PREVIEW = "No preview"
     const val UNKNOWN_VIDEO = "This video is unavailable."
     fun picked(n: Int, total: Int) = "$n of $total picked"
-    fun enlarge(name: String) = "Enlarge $name"
+    const val ENLARGE = "Enlarge"
+    /** What a screen reader says for a picture: "Photo 2 of 4, picked". */
+    fun pictureState(name: String, picked: Boolean) = "$name, ${if (picked) "picked" else "not picked"}"
+    /** On the picture itself: its place among everything in the post. */
+    fun place(n: Int, total: Int) = "$n / $total"
+    fun showItem(name: String) = "$SHOW $name"
     fun tileName(photo: Boolean, index: Int, total: Int) = "${if (photo) PHOTO else VIDEO} $index of $total"
     const val PHOTOS_ONE_BY_ONE = "Full size, saved one after another."
     /** All, for a post of photos and videos: every item, photos as photos and videos as video. As `photoCopy` in constants/copy.ts. */

@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
-import { getCookies, maglevEngine, sanitizeFileName, type DownloadOptions, type DownloadSnapshot, type UrlProbe } from 'maglev-engine';
+import { getCookies, getDownloadCookies, maglevEngine, sanitizeFileName, type DownloadOptions, type DownloadSnapshot, type UrlProbe } from 'maglev-engine';
 import { useTheme } from '../../context/ThemeContext';
 import { isEngineStopped } from '../../utils/addErrorNotice';
 import { useEngineActions, useEngineState } from '../../context/EngineContext';
@@ -14,6 +14,7 @@ import { DuplicateChoices, ExistingAfterError, LookupRecovery, StoppedProbe, use
 import { NoSpaceBanner } from '../add/NoSpaceBanner';
 import { hostOf } from '../../utils/browserUrl';
 import { buildDownloadHeaders } from './downloadHeaders';
+import { privateRefusal } from './privateRefusal';
 import { Banner, Button, ButtonPair, TextField } from '../ui';
 import { FloatingSheet, afterSheetCloses, NoteRow } from './FloatingSheet';
 import { useSettings } from '../../context/SettingsContext';
@@ -21,6 +22,7 @@ import { SaveToCard } from '../add/SaveToCard';
 import { useSaveTo } from '../add/useSaveTo';
 import { saveOptions } from '../../utils/saveChoice';
 import { pageUrlOption } from './pageUrlOption';
+import { noteStarted, visitOf } from './foundButtonMarks';
 import { getBrowserPrefs } from '../../utils/prefs/browser';
 import { browserTag, statsOption } from '../../utils/stats/tag';
 import { foundMediaType, playlistKind, preferredFoundFileName } from './defaultName';
@@ -36,6 +38,8 @@ export interface DownloadTarget {
   size: number | null;
   /** The page it came from. */
   pageUrl: string;
+  /** The page in front, when `pageUrl` can be another one (a player's frame). The Found button follows the download there. */
+  foundOn?: string;
   /** The title of the page, set only when the file is that page's own resource. Names the file when its own name is a placeholder. */
   pageTitle?: string;
   /** The type the page reported for the file, used to give a title an extension. */
@@ -49,25 +53,36 @@ export interface DownloadTarget {
   /** The user agent the page used. Sent as the User-Agent. */
   userAgent: string;
   installer?: boolean;
+  /** Found or asked for in a private tab: only the cookies of its own `session` go with it (see `HeaderTarget`). */
+  isPrivate: boolean;
+  session?: string | null;
   /** The page built the file itself; `url` is a one-off address for the copy Maglev holds, so the sheet names the page instead. */
   fromPage?: boolean;
 }
 
 type Phase = 'probing' | 'ready' | 'error' | 'adding';
 
-/** Headers for a direct file or media link: cookies, referer and user agent, never `Origin` (see `buildDownloadHeaders`). */
-export function downloadHeaders(t: Pick<DownloadTarget, 'url' | 'pageUrl' | 'userAgent' | 'referer' | 'noReferer'>): Promise<NonNullable<DownloadOptions['headers']>> {
-  return buildDownloadHeaders(t, getCookies);
+/** Plain words for a refused private file whose sign-in could not go along, or null when the usual words fit. */
+export async function privateRefusalText(t: Pick<DownloadTarget, 'isPrivate' | 'session'>, res: { code?: string; httpStatus?: number | null }): Promise<string | null> {
+  if (!t.isPrivate) return null;
+  const jar: { closed?: boolean; unreadable?: boolean } = t.session ? await getDownloadCookies([], undefined, t.session) : { unreadable: true };
+  const why = privateRefusal(res, jar.closed ? 'closed' : jar.unreadable ? 'none' : 'open');
+  return why ? notices.browser.privateRefusal[why] : null;
 }
 
-type StreamHeaderTarget = Pick<DownloadTarget, 'url' | 'pageUrl' | 'userAgent' | 'referer' | 'noReferer'>;
+/** Headers for a direct file or media link: cookies, referer and user agent, never `Origin` (see `buildDownloadHeaders`). */
+export function downloadHeaders(t: Pick<DownloadTarget, 'url' | 'pageUrl' | 'userAgent' | 'referer' | 'noReferer' | 'isPrivate' | 'session'>): Promise<NonNullable<DownloadOptions['headers']>> {
+  return buildDownloadHeaders(t, getCookies, { jarFor: getDownloadCookies });
+}
+
+type StreamHeaderTarget = Pick<DownloadTarget, 'url' | 'pageUrl' | 'userAgent' | 'referer' | 'noReferer' | 'isPrivate' | 'session'>;
 type StreamHeaders = NonNullable<DownloadOptions['headers']>;
 
 /** Streams carry Origin. A cancelled probe discards its headers before reading another host’s cookies. */
 export function streamHeaders(t: StreamHeaderTarget): Promise<StreamHeaders>;
 export function streamHeaders(t: StreamHeaderTarget, isStale: () => boolean): Promise<StreamHeaders | null>;
 export function streamHeaders(t: StreamHeaderTarget, isStale?: () => boolean): Promise<StreamHeaders | null> {
-  return buildDownloadHeaders(t, getCookies, { stream: true, isStale });
+  return buildDownloadHeaders(t, getCookies, { stream: true, isStale, jarFor: getDownloadCookies });
 }
 
 /** A download waiting for a new link from this page ("Get a new link from the page"), and whether to run it after. */
@@ -127,6 +142,8 @@ export function FoundDownloadSheet({
   const editedRef = useRef(false);
   /** The address the user allowed with "Allow this device". Another file, or closing the sheet, asks again. */
   const allowedUrl = useRef<string | null>(null);
+  /** From a private tab: marked, so its link is never asked with the normal session. */
+  const privateOption = () => (target?.isPrivate ? { privateTab: true } : {});
   const lanOption = (u: string) => (allowedUrl.current === u ? { allowLan: true } : {});
 
   const url = target?.url ?? null;
@@ -181,8 +198,10 @@ export function FoundDownloadSheet({
         onStream(target, playlistKind(target.mime, url) ?? 'hls', allowedUrl.current === url);
         return;
       }
+      const secret = await privateRefusalText(target, res);
+      if (mine !== token.current) return;
       const view = probeErrorView(res.code, res.debugMessage, res.httpStatus, 'file');
-      setMessage(view.body);
+      setMessage(secret ?? view.body);
       setNeedsAllow(view.primary === 'allowDevice');
       setPhase('error');
     })();
@@ -240,7 +259,7 @@ export function FoundDownloadSheet({
     setRelinking(true);
     setMessage(null);
     const headers = await downloadHeaders(t);
-    const res = await refreshDownloadUrl(d.id, t.url, { headers, ...lanOption(t.url), ...pageUrlOption(t.pageUrl), ...(restart ? { restart: true } : {}) });
+    const res = await refreshDownloadUrl(d.id, t.url, { headers, ...lanOption(t.url), ...privateOption(), ...(t.isPrivate ? {} : pageUrlOption(t.pageUrl)), ...(restart ? { restart: true } : {}) });
     setRelinking(false);
     const out = relinkOutcome(res, d.state);
     if (out.kind === 'updated') {
@@ -278,6 +297,7 @@ export function FoundDownloadSheet({
     startedRef.current = true;
     // A closed or re-probed sheet bumps the token and resets the ref itself, so a stale start must leave both alone.
     const mine = token.current;
+    const visit = visitOf(t.isPrivate || getBrowserPrefs().privateBrowsing);
     setQueuedAdd(queued);
     setPhase('adding');
     setMessage(null);
@@ -288,13 +308,15 @@ export function FoundDownloadSheet({
       const res = await startDownload(t.url, {
         headers,
         ...lanOption(t.url),
+        ...privateOption(),
         ...partsSegments(),
-        ...pageUrlOption(t.pageUrl),
-        ...statsOption(browserTag(getBrowserPrefs().privateBrowsing)),
+        ...(t.isPrivate ? {} : pageUrlOption(t.pageUrl)),
+        ...statsOption(browserTag(t.isPrivate || getBrowserPrefs().privateBrowsing)),
         name: clean, duplicateAction: 'check', duplicatePlan: duplicate.plan, duplicateMime: probe?.contentType, ...decision,
         ...saveOptions(save.target),
         ...(queued ? { paused: true, queued: true } : {}),
       });
+      if (res.ok) noteStarted(res.id, t.foundOn || t.pageUrl, visit);
       if (mine !== token.current) return;
       if (res.ok) {
         haptic('commit');
@@ -339,7 +361,7 @@ export function FoundDownloadSheet({
           ) : (
             <ButtonPair>
               <Button label={RELINK.useForThis} accessibilityLabel={RELINK.useForThisLabel} icon="link" fullWidth loading={relinking} onPress={() => void applyFoundLink(false)} />
-              <Button label="Cancel" variant="ghost" fullWidth disabled={relinking} onPress={dismiss} />
+              <Button label="Cancel" variant="secondary" fullWidth disabled={relinking} onPress={dismiss} />
             </ButtonPair>
           )}
         </View>
@@ -385,7 +407,7 @@ export function FoundDownloadSheet({
         ) : duplicate.hit ? (
           <DuplicateChoices key={duplicate.hit.ticket} hit={duplicate.hit} request={duplicate.request} plan={duplicate.plan}
             blocked={doesntFit || save.blocked} checking={duplicate.checking} slow={duplicate.slow} onRecheck={duplicate.recheck}
-            headers={async () => ({ headers: await downloadHeaders(t), ...lanOption(t.url), ...pageUrlOption(t.pageUrl) })}
+            headers={async () => ({ headers: await downloadHeaders(t), ...lanOption(t.url), ...privateOption(), ...(t.isPrivate ? {} : pageUrlOption(t.pageUrl)) })}
             onStart={decision => void start(false, decision)} onCancel={dismiss}
             onView={id => { dismiss(); afterSheetCloses(() => onView?.(id)); }} />
         ) : (
@@ -415,7 +437,7 @@ export function FoundDownloadSheet({
                 onPress={() => void start()}
               />
             )}
-            <Button label="Cancel" variant="ghost" fullWidth onPress={dismiss} disabled={adding || relinking} />
+            <Button label="Cancel" variant="secondary" fullWidth onPress={dismiss} disabled={adding || relinking} />
           </ButtonPair>
         </View>
         )}

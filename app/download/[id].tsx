@@ -1,12 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { StyleSheet, Text, View, useWindowDimensions } from 'react-native';
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import { AccessibilityInfo, AppState, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import * as Clipboard from 'expo-clipboard';
 import { isDownloadLink, maglevEngine, normalizeIncoming, type DownloadOptions, type DownloadSnapshot } from 'maglev-engine';
 import { useTheme } from '../../context/ThemeContext';
 import { useEngineActions, useEngineTelemetry } from '../../context/EngineContext';
 import { ThemeColors, spacing, type } from '../../constants/theme';
-import { formatBytes, formatSpeed } from '../../constants/format';
+import { formatSpeed } from '../../constants/format';
 import { SpeedChart } from '../../components/SpeedChart';
 import { InfoRow, InfoRows } from '../../components/detail/InfoRow';
 import { haptic } from '../../constants/haptics';
@@ -17,6 +17,7 @@ import {
   LINK_COPIED_TEXT,
   LINK_PRIVATE_TEXT,
   WIFI_ANYWAY_NOTE,
+  PASTE_NEW_LINK_LABEL,
   downloadActions,
   downloadCaption,
   downloadProgress,
@@ -31,12 +32,13 @@ import {
   removeCopy,
   shownLink,
   sourceHost,
+  waitsForSignIn,
 } from '../../utils/downloadCopy';
 import { friendlyPath, formatLimit } from '../../components/settings/SettingsParts';
 import { useFollowToggle } from '../../utils/useFollowToggle';
 import { DownloadMoreSheet } from '../../components/detail/DownloadMoreSheet';
 import { SpeedLimitSheet } from '../../components/detail/SpeedLimitSheet';
-import { Banner, Button, ButtonPair, EmptyBlock, IconButton, LongName, type ProgressTone, Screen, Sheet } from '../../components/ui';
+import { Banner, Button, ButtonPair, EmptyBlock, IconButton, LongName, type ProgressTone, Screen } from '../../components/ui';
 import { toneColor } from '../../components/transfers/StatusLine';
 import { ProgressBadge, ProgressCard } from '../../components/detail/ProgressCard';
 import { CompactLine } from '../../components/detail/CompactLine';
@@ -44,6 +46,10 @@ import { WhyStuck } from '../../components/detail/WhyStuck';
 import { useFlowClock } from '../../components/transfers/useStatusOpts';
 import { useSettings } from '../../context/SettingsContext';
 import { WhyHeld } from '../../components/transfers/WhyHeld';
+import { SavedSignIn } from '../../components/passwords/SavedSignIn';
+import { passwordsApi } from '../../utils/passwords/bridge';
+import { signInLine } from '../../utils/passwords/errors';
+import { backInFront } from '../../utils/passwords/front';
 import { TimeRows } from '../../components/detail/TimeRows';
 import { DownloadStats, OneConnectionNote } from '../../components/transfers/DownloadStats';
 import { useDownloadActions } from '../../components/transfers/useDownloadActions';
@@ -57,7 +63,9 @@ import { reasonsForItem } from '../../utils/blocks/reasons';
 import { afterSheetCloses } from '../../components/browser/FloatingSheet';
 import { dismissClip } from '../../utils/prefs/clipboard';
 import { openBrowser } from '../../utils/browser/openBrowser';
+import { findPage, sessionOpen, sessionOver, sessionPage } from '../../utils/browser/sessionHandOff';
 import { RELINK, advanceSlow, canOpenPageForLink, canUpdateLink, changeHeldReason, relinkOutcome, SLOW_MS } from '../../components/transfers/relink';
+import { DeleteSheet } from '../../components/transfers/DeleteSheet';
 import { ChangeLinkSheet } from '../../components/transfers/ChangeLinkSheet';
 import { ExistingDownloadSheet } from '../../components/detail/ExistingFilesSheet';
 import { LinkFields } from '../../components/transfers/LinkFields';
@@ -65,7 +73,6 @@ import { useRefreshMarks, refreshVideoSiteDownload, type RefreshAnswer } from '.
 import { pageToRead, pastedLinkUse, pasteNeedsRead } from '../../utils/videoSiteRefresh';
 import { debridErrorCopy } from '../../utils/debridCopy';
 
-type RemoveStep = 'closed' | 'choose' | 'confirmDelete';
 
 /** The bar's colour, the same as the card's. */
 function barTone(d: DownloadSnapshot): ProgressTone {
@@ -106,15 +113,28 @@ export default function DownloadScreen() {
   // Counts taps on Choose, which brings back the "already here" sheet after Not now.
   const [asked, setAsked] = useState(0);
   const moreRef = useRef<any>(null);
-  const [removeStep, setRemoveStep] = useState<RemoveStep>('closed');
+  const [removeOpen, setRemoveOpen] = useState(false);
+  /** A saved name that can answer the site is on the page. */
+  const [nameOffered, setNameOffered] = useState(false);
+  const inFront = useRef(true);
+  useFocusEffect(
+    useCallback(() => {
+      inFront.current = true;
+      return () => {
+        inFront.current = false;
+      };
+    }, []),
+  );
   const [limitOpen, setLimitOpen] = useState(false);
   // The Speed row folds open a chart; each telemetry sample appends one bar (the same rule as the torrent page's).
   const [speedOpen, setSpeedOpen] = useState(false);
-  const [sampleId, setSampleId] = useState(0);
   const [subtitleTarget, setSubtitleTarget] = useState<SubtitleTarget | null>(null);
   const [subtitleStart, setSubtitleStart] = useState<SheetStart>('results');
   const [link, setLink] = useState('');
   const [linkError, setLinkError] = useState<string | null>(null);
+  const [linksTaken, setLinksTaken] = useState(0);
+  // The last link was given while the download didn't wait for its sign-in yet, so that link may be what led there.
+  const ledToSignIn = useRef(false);
   const [busy, setBusy] = useState(false);
   // Change link on a paused download (`specs/link-downloads`). All of it is memory only: leaving the page or Android
   // closing Maglev leaves the download as the engine has it, paused with its progress.
@@ -143,10 +163,10 @@ export default function DownloadScreen() {
     settings.notifications.downloads !== 'each' && d != null && d.state !== 'finished' && d.state !== 'error' && d.state !== 'needs_link';
   const [followed, setFollowed] = useFollowToggle(d ? `d:${d.id}` : null, moreOpen && canFollow);
 
-  // One chart sample per telemetry update of this download, and only while it downloads: a finished page never re-renders for it.
-  useEffect(() => {
-    if (d?.state === 'downloading') setSampleId((n) => n + 1);
-  }, [d]);
+  // One chart sample per telemetry update of this download, and only while it downloads. Counted while drawing: as state it
+  // would draw the whole page a second time on every update, the first one while the page is still sliding in.
+  const samples = useRef<{ of: DownloadSnapshot | null; count: number }>({ of: null, count: 0 });
+  if (d !== samples.current.of) samples.current = { of: d, count: samples.current.count + (d?.state === 'downloading' ? 1 : 0) };
 
   // A new page for another download starts with a clean field.
   useEffect(() => {
@@ -215,6 +235,17 @@ export default function DownloadScreen() {
     else router.replace('/');
   }, [router]);
 
+  // The site answered the link with its sign-in, and a saved name is on the page for it: that link did help. "Couldn't use
+  // that link" would say the opposite, and the sheet it was pasted in would hide the name. The link can hold a secret, so it
+  // doesn't stay in the field either.
+  useEffect(() => {
+    if (!d || !waitsForSignIn(d) || !nameOffered || !linkError || !ledToSignIn.current) return;
+    ledToSignIn.current = false;
+    setLink('');
+    setLinkError(null);
+    setLinkOpen(false);
+  }, [d, nameOffered, linkError]);
+
   // Typing a new link closes an open choice, which belonged to the old one.
   const onLinkText = useCallback((t: string) => {
     setLink(t);
@@ -222,9 +253,24 @@ export default function DownloadScreen() {
     setChoice(null);
   }, []);
 
+  /**
+   * A tap on a saved name. A check takes the names off the page, and their own line with them, so the page says what came of
+   * it. Not over another app: the site can take a minute, and the line is still there when you come back.
+   */
+  const signInWith = async (entryId: string) => {
+    const line = signInLine(await passwordsApi.passwordSignInDownload(id, entryId), d?.linkUnproven === true);
+    if (line) {
+      void backInFront(AppState).then((here) => {
+        if (here && inFront.current) AccessibilityInfo.announceForAccessibility(line);
+      });
+    }
+    return line;
+  };
+
   const applyLink = useCallback(
     async (raw: string) => {
       if (!d || busyRef.current || choice) return;
+      ledToSignIn.current = !waitsForSignIn(d);
       const text = normalizeIncoming(raw);
       if (!isDownloadLink(text)) {
         setLinkError(RELINK.notALink);
@@ -263,13 +309,15 @@ export default function DownloadScreen() {
         return;
       }
       setLink('');
+      setLinksTaken((n) => n + 1);
       if (linkOpen) {
         setLinkOpen(false);
         // The same file: back to what it was doing before Change link.
         if (resumeAfter) void resumeDownload(d.id);
         setResumeAfter(false);
       }
-      if (linkOpen || ownPage) showNotice({ message: ownPage ? RELINK.refusedReadPage : RELINK.updated }, ownPage ? 4000 : 2500);
+      // A download that waits for its sign-in can take the link and wait on, and then only the field would change.
+      if (linkOpen || ownPage || waitsForSignIn(d)) showNotice({ message: ownPage ? RELINK.refusedReadPage : RELINK.updated }, ownPage ? 4000 : 2500);
     },
     [d, choice, actions, linkOpen, resumeAfter, resumeDownload, showNotice],
   );
@@ -317,9 +365,13 @@ export default function DownloadScreen() {
   }, [d, choice, actions]);
 
   // Get a new link from the page: the browser opens it in a new tab and offers the found file for this download.
+  // After the site's last no it also lets the download try once more with the session you have there now.
   const linkFromPage = useCallback(() => {
-    if (!d?.pageUrl) return;
-    openBrowser(router, { url: d.pageUrl, newTab: true, relink: d.id, relinkResume: resumeAfter });
+    if (!d) return;
+    const at = sessionOver(d) ? findPage(d) : null;
+    const url = at?.url ?? d.pageUrl;
+    if (!url) return;
+    openBrowser(router, { url, newTab: true, relink: d.id, relinkResume: resumeAfter, ...(at ? { session: at.why } : {}) });
     // The browser runs it again after, so this page does not.
     setResumeAfter(false);
     setLinkOpen(false);
@@ -409,16 +461,20 @@ export default function DownloadScreen() {
   const all = downloadActions(d, blockCtx);
   // "Why it's paused" carries each rule's own settings button, so the generic one is not repeated.
   // Remove lives in the menu, except for a file deleted outside Maglev: then Remove from list is one of the two choices.
-  const mainActions = all.filter((a) => (a.kind !== 'remove' || d.fileMissing) && a.kind !== 'newLink' && !(showWhy && a.kind === 'openNetworkSettings' && a.route));
+  const mainActions = all.filter((a) => (a.kind !== 'remove' || d.fileMissing) && a.kind !== 'newLink' && a.kind !== 'openSite' && !(showWhy && a.kind === 'openNetworkSettings' && a.route));
+  // The site stopped it for you: one button opens its page, and pasting a link waits in the sheet behind the other.
+  const openSite = sessionOpen(d) ? all.find((a) => a.kind === 'openSite') ?? null : null;
   const headerAction = all.find((a) => a.kind === 'pause' || a.kind === 'resume') ?? null;
-  const caption = downloadCaption(d, blockCtx);
+  // A saved name on the page does it with one tap, so nothing here sends you off to sign in elsewhere and bring a new link.
+  const signsInHere = waitsForSignIn(d) && nameOffered;
+  const caption = signsInHere ? null : downloadCaption(d, blockCtx);
   const rootLeaf = rootFolderLeaf(settings.downloadFolder?.displayName ?? friendlySavePath(d.folder));
   // A file that belongs to a debrid job takes its service name and, when the job stopped, the job's own words.
   const owner = d.debridJobId ? debridJobs.find((j) => j.id === d.debridJobId) ?? null : null;
   const ownerStop = owner && (owner.phase === 'limit' || owner.phase === 'sign_in' || owner.phase === 'failed') ? debridErrorCopy(owner.error?.code ?? '', owner.service).title : null;
   // Bytes are arriving through a debrid service or Boost: the bar and the speed wear the same flow as the list card.
   const barFlow = d.state === 'downloading' && d.downBps > 0 ? (owner ? 'debrid' : (d.segmentsMobile ?? 0) > 0 ? 'boost' : null) : null;
-  const status = downloadStatus(d, undefined, blockCtx, { ...flow, rootName: rootLeaf, debrid: owner ? { service: owner.service, stoppedTitle: ownerStop } : null });
+  const status = downloadStatus(d, undefined, blockCtx, { ...flow, rootName: rootLeaf, signsInHere, debrid: owner ? { service: owner.service, stoppedTitle: ownerStop } : null });
   const situation = linkSituation(d, flow);
   const whyModel =
     situation === 'connecting' || situation === 'waiting'
@@ -445,7 +501,7 @@ export default function DownloadScreen() {
   const privateLink = !!(d.secretLink || d.debridJobId);
   const canChange = !problem && !privateLink && canUpdateLink(d);
   const showSlow = slow && d.state === 'downloading' && canChange;
-  const fromPage = canOpenPageForLink(d);
+  const fromPage = canOpenPageForLink(d) || (sessionOver(d) && sessionPage(d) !== null);
   // A download that failed before its first byte has no file or folder contents to open.
   const noFile = (d.state === 'error' || d.state === 'needs_link') && d.downloaded <= 0;
   const host = sourceHost(d.urlDisplay);
@@ -453,7 +509,7 @@ export default function DownloadScreen() {
   const rowHost = sourceHost(shownLink(d));
 
   const removeNow = (deleteFiles: boolean) => {
-    setRemoveStep('closed');
+    setRemoveOpen(false);
     void actions.remove(d.id, deleteFiles);
     // Remove: after removing, go back.
     goBack();
@@ -556,21 +612,26 @@ export default function DownloadScreen() {
             </Text>
             <View style={styles.whyItem}>
               <Text style={styles.whyTitle}>{problem.title}</Text>
-              <Text style={styles.whyBody}>{problem.body}</Text>
+              {signsInHere ? null : <Text style={styles.whyBody}>{problem.body}</Text>}
             </View>
           </View>
-          <View style={styles.linkBox}>
-            <LinkFields
-              value={link}
-              error={linkError}
-              busy={busy}
-              canFromPage={fromPage}
-              onChangeText={onLinkText}
-              onPaste={() => void pasteLink()}
-              onUse={() => void applyLink(link)}
-              onFromPage={linkFromPage}
-            />
-          </View>
+          {waitsForSignIn(d) ? (
+            <SavedSignIn from={d.id} onNames={setNameOffered} onPick={signInWith} linksTaken={linksTaken} />
+          ) : null}
+          {openSite ? null : (
+            <View style={styles.linkBox}>
+              <LinkFields
+                value={link}
+                error={linkError}
+                busy={busy}
+                canFromPage={fromPage}
+                onChangeText={onLinkText}
+                onPaste={() => void pasteLink()}
+                onUse={() => void applyLink(link)}
+                onFromPage={linkFromPage}
+              />
+            </View>
+          )}
         </View>
       ) : null}
 
@@ -582,7 +643,7 @@ export default function DownloadScreen() {
             label={a.label}
             icon={a.icon}
             // Under a link problem the paste form is the main way on; Start over, which drops the bytes, stays secondary.
-            variant={i === 0 && !(problem && a.kind === 'restart') ? 'primary' : 'secondary'}
+            variant={i === 0 && !openSite && !(problem && a.kind === 'restart') ? 'primary' : 'secondary'}
             size={finished && i === 0 ? 'lg' : undefined}
             fullWidth
             onPress={() => (a.kind === 'remove' ? removeNow(false) : a.kind === 'chooseExisting' ? setAsked((n) => n + 1) : actions.run(d, a))}
@@ -596,6 +657,12 @@ export default function DownloadScreen() {
         ) : noFile ? null : (
           <Button label="Open folder" icon="folder" variant="secondary" fullWidth onPress={() => actions.openFolder(d.id)} />
         )}
+        {openSite ? (
+          <>
+            <Button label={PASTE_NEW_LINK_LABEL} icon="link" variant="secondary" fullWidth onPress={() => void startChangeLink()} testID="download-paste-link" />
+            <Button label={openSite.label} icon={openSite.icon} variant="primary" size="lg" fullWidth onPress={() => actions.run(d, openSite)} testID="download-open-site" />
+          </>
+        ) : null}
       </View>
 
       {/* Stats. Compact leaves the boxes and the Timing row out; Detailed shows them. */}
@@ -662,7 +729,7 @@ export default function DownloadScreen() {
           {/* Kept mounted while folded, and through a pause or reconnect, so the chart keeps its history. */}
           {d.state !== 'finished' && d.state !== 'error' && d.state !== 'needs_link' ? (
             <View style={speedOpen && d.state === 'downloading' ? styles.speedChart : styles.hidden}>
-              <SpeedChart key={d.id} downBps={d.downBps} upBps={0} showUp={false} sampleId={sampleId} />
+              <SpeedChart key={d.id} downBps={d.downBps} upBps={0} showUp={false} sampleId={samples.current.count} />
             </View>
           ) : null}
           {/* In Compact the Speed limit row moves into the ⋮ menu. Detailed keeps the row. */}
@@ -714,7 +781,7 @@ export default function DownloadScreen() {
         }}
         onDelete={() => {
           setMoreOpen(false);
-          afterSheetCloses(() => setRemoveStep('choose'));
+          afterSheetCloses(() => setRemoveOpen(true));
         }}
         onChangeLink={
           canChange && heldReason == null
@@ -730,40 +797,15 @@ export default function DownloadScreen() {
           afterSheetCloses(() => setLimitOpen(true));
         }}
       />
-      {/* The sheet's copy and two-step confirm, unchanged. */}
-      <Sheet visible={removeStep === 'choose'} onClose={() => setRemoveStep('closed')} title="Remove download">
-        <View style={styles.stack}>
-          <Text style={styles.hint}>{copy.subtitle}</Text>
-          <Button label={copy.keepLabel} variant="secondary" fullWidth onPress={() => removeNow(false)} />
-          {copy.canDelete ? (
-            <Button
-              label={copy.deleteLabel}
-              variant="danger"
-              icon="trash"
-              fullWidth
-              onPress={() => {
-                haptic('warn');
-                setRemoveStep('closed');
-                afterSheetCloses(() => setRemoveStep('confirmDelete'));
-              }}
-            />
-          ) : null}
-          <Button label="Cancel" variant="ghost" fullWidth onPress={() => setRemoveStep('closed')} />
-        </View>
-      </Sheet>
-      <Sheet
-        visible={removeStep === 'confirmDelete'}
-        onClose={() => setRemoveStep('closed')}
-        title={finished ? 'Delete the file?' : 'Delete the partial file?'}
-        subtitle={d.downloaded > 0 ? `This permanently deletes ${formatBytes(d.downloaded)} from your device.` : 'This removes the download.'}
-      >
-        <View style={styles.stack}>
-          <ButtonPair>
-            <Button label="Delete" variant="danger" icon="trash" fullWidth onPress={() => removeNow(true)} />
-            <Button label="Cancel" variant="ghost" fullWidth onPress={() => setRemoveStep('closed')} />
-          </ButtonPair>
-        </View>
-      </Sheet>
+      <DeleteSheet
+        visible={removeOpen}
+        count={1}
+        bytes={d.downloaded}
+        about={noFile ? undefined : copy.subtitle}
+        noFiles={noFile || !copy.canDelete}
+        onClose={() => setRemoveOpen(false)}
+        onConfirm={removeNow}
+      />
       <SpeedLimitSheet visible={limitOpen} mode="download" onClose={() => setLimitOpen(false)} limits={{ downBps: limit, upBps: 0 }} onChange={(l) => setLimit(d.id, l.downBps)} />
       <SubtitleSheet
         target={subtitleTarget}

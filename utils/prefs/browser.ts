@@ -26,6 +26,11 @@ export interface BrowserPrefs {
   adBlock: boolean;
   /** Allowed sites: "Blocking on this site" is off on these (and their subdomains), without `www.`. */
   allowAdsHosts: string[];
+  /**
+   * Sites with "Allow cookies from other sites" on, matched like allowAdsHosts. The name leaves out "cookie" on purpose:
+   * a backup drops lists whose name looks like a secret.
+   */
+  crossSiteAllowHosts: string[];
   /** The filter lists switched on: ids from utils/filters/catalog.ts, and `custom-…` for an address in customLists. */
   filterLists: string[];
   /**
@@ -51,16 +56,16 @@ export interface BrowserPrefs {
    */
   nameFilesAfterPage: boolean;
   /**
-   * The Files button floating over web pages. On by default; a missing or non-boolean value reads as on. Off hides only
-   * the button: Files stays in the page menu. UI only; read by app/browser.tsx.
+   * The Found button floating over web pages. On by default; a missing or non-boolean value reads as on. Off hides only
+   * the button: Found stays in the page menu. UI only; read by app/browser.tsx.
    */
   showFilesButton: boolean;
   /**
-   * With the Files button off, say in a short note how many files a page has. On by default; a missing or non-boolean value
+   * With the Found button off, say in a short note how many files a page has. On by default; a missing or non-boolean value
    * reads as on. UI only; read by app/browser.tsx.
    */
   sayFilesFound: boolean;
-  /** Where the Files button was last dropped: a side and a height (utils/browser/filesButton.ts). UI only. */
+  /** Where the Found button was last dropped: a side and a height (utils/browser/filesButton.ts). UI only. */
   filesButtonSpot: FilesButtonSpot;
   /** A preset id, or `custom:<id>` of an entry in customEngines. Anything unknown reads as DuckDuckGo. */
   searchEngine: SearchEngineId;
@@ -192,6 +197,7 @@ export function defaultBrowserPrefs(): BrowserPrefs {
   return {
     adBlock: true,
     allowAdsHosts: [],
+    crossSiteAllowHosts: [],
     filterLists: [...DEFAULT_FILTER_LISTS],
     builtInApplied: DEFAULT_FILTER_LISTS.map(appliedKey),
     customLists: [],
@@ -250,8 +256,9 @@ function normalizeSiteList(v: unknown): string[] {
 /**
  * Default lists that earlier 1.4 builds shipped without. Prefs saved by those builds have no `builtInApplied`; they get
  * these switched on once, and every other default is taken as already seen, so a list the user turned off stays off.
+ * `hagezi-pro` moved to optional (off for fresh installs); existing installs that already have it in `filterLists` keep it.
  */
-const ADDED_AFTER_TRACKING: readonly string[] = ['hagezi-pro', 'maglev-fixes', 'anti-adblock'];
+const ADDED_AFTER_TRACKING: readonly string[] = ['maglev-fixes', 'anti-adblock'];
 
 /**
  * The mark `builtInApplied` keeps for a default list. Maglev fixes has its own: builds before it loaded from the APK
@@ -290,6 +297,7 @@ export function normalizeBrowserPrefs(raw: unknown): BrowserPrefs {
     adBlock: o.adBlock !== false,
     // Sites allowed to show ads before 1.4 are Allowed sites now: the same list, the same matching.
     allowAdsHosts: [...new Set(strings(o.allowAdsHosts).map((h) => h.toLowerCase()))],
+    crossSiteAllowHosts: [...new Set(strings(o.crossSiteAllowHosts).map((h) => h.toLowerCase()))],
     filterLists: lists.filterLists,
     builtInApplied: [...new Set(builtInApplied)],
     customLists: lists.customLists,

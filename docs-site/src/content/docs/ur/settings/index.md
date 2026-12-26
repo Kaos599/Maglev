@@ -191,7 +191,7 @@ Maglev میں **ترتیبات** ٹیب کے اوپر والے سرچ باکس �
 | <span id="setting-browser-list-ubo-quick-fixes">uBlock Origin quick fixes</span> | Built in | ان سائٹس کے لیے اسی دن کے فکسز لگاتا ہے جنہیں دوسری فہرستیں توڑ دیتی ہیں۔ ڈیفالٹ: آن۔ |
 | <span id="setting-browser-list-anti-adblock">Adblock Warning Removal List</span> | Built in | وہ „اپنا اشتہار بلاکر بند کریں“ والی دیواریں ہٹاتا ہے جو کچھ سائٹس دکھاتی ہیں۔ ڈیفالٹ: آن۔ |
 | <span id="setting-browser-list-maglev-fixes">Maglev fixes</span> | Built in | سائن اِن پاپ اپس اور open-in-app بینرز پکڑتا ہے جو دوسری فہرستوں سے رہ جاتے ہیں۔ ڈیفالٹ: آن۔ |
-| <span id="setting-browser-list-hagezi-pro">HaGeZi Pro: trackers and telemetry</span> | Built in | ٹریکنگ، ٹیلی میٹری اور اشتہاری سرورز روکتا ہے جو DNS بلاکرز پکڑتے ہیں۔ ڈیفالٹ: آن۔ |
+| <span id="setting-browser-list-hagezi-pro">HaGeZi Pro: trackers and telemetry</span> | Built in | ٹریکنگ، ٹیلی میٹری اور اشتہاری سرورز روکتا ہے جو DNS بلاکرز پکڑتے ہیں۔ ڈیفالٹ: بند۔ اگر آپ بلٹ اِن فہرستوں سے زیادہ کوریج چاہتے ہیں تو اسے آن کریں۔ |
 | <span id="setting-browser-list-stevenblack">StevenBlack hosts</span> | Built in | اشتہار اور میل ویئر پتوں کی بڑی hosts فہرست شامل کرتا ہے۔ ڈیفالٹ: بند۔ اگر آپ بلٹ اِن فہرستوں سے زیادہ کوریج چاہتے ہیں تو اسے آن کریں۔ |
 | <span id="setting-browser-group-malware">Malware</span> | Malware | uBlock Origin فہرستوں کا Malware گروپ، ان سائٹس کے لیے جو دھوکے، فشنگ اور خطرناک ڈاؤن لوڈز پھیلاتی ہیں۔ |
 | <span id="setting-browser-group-multipurpose">Multipurpose</span> | Multipurpose | عام hosts فہرستوں کا Multipurpose گروپ جو اشتہار اور ٹریکنگ سرورز روکتا ہے۔ |
@@ -208,7 +208,7 @@ Maglev میں **ترتیبات** ٹیب کے اوپر والے سرچ باکس �
 |---|---|---|
 | <span id="setting-browser-hide-small">Hide small files in Find videos</span> | Found files | پائی گئی فائلوں کی فہرست میں 1 MB سے چھوٹی ویڈیوز اور آڈیو اور 50 KB سے چھوٹی تصاویر چھپاتا ہے۔ ڈیفالٹ: آن۔ |
 | <span id="setting-browser-name-after-page">Name found files after the page</span> | Found files | جب سائٹ کسی پائی گئی فائل کو بے معنی نام دے تو اسے صفحے کے نام سے نام دیتا ہے۔ ڈیفالٹ: آن۔ |
-| <span id="setting-browser-files-button">Show Files button</span> | Found files | ویب صفحات کے اوپر Files بٹن دکھاتا ہے۔ اسے ہلانے کے لیے دبا کر کھینچیں؛ Files صفحے کے ⋮ مینو میں بھی ہمیشہ ہوتا ہے۔ ڈیفالٹ: آن۔ |
+| <span id="setting-browser-files-button">Show Found button</span> | Found files | ویب صفحات کے اوپر Found بٹن دکھاتا ہے۔ اسے ہلانے کے لیے دبا کر کھینچیں؛ Found صفحے کے ⋮ مینو میں بھی ہمیشہ ہوتا ہے۔ ڈیفالٹ: آن۔ |
 | <span id="setting-browser-https-first">Use https when possible</span> | Security | صفحے کے محفوظ https پتے کو سادہ http سے پہلے آزما تا ہے۔ ڈیفالٹ: آن۔ |
 
 ## Browser · General

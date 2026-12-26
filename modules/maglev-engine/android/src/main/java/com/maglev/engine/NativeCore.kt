@@ -153,6 +153,15 @@ object NativeCore {
     /** Removes an unfinished download with its partial file; refuses one that has finished. */
     @JvmStatic external fun nativeCancelDownload(id: String): String
     @JvmStatic external fun nativeRefreshDownloadUrl(id: String, url: String, optionsJson: String): String
+
+    /** Which address and area ask for the sign-in of a waiting download. Null data when a saved password can't answer. */
+    @JvmStatic external fun nativeDownloadSignInAsking(id: String): String
+
+    /** The same for a link that isn't a download yet. */
+    @JvmStatic external fun nativeLinkSignInAsking(url: String, optionsJson: String): String
+
+    /** Answers it once. [password] is UTF-8; wipe it after the call. */
+    @JvmStatic external fun nativeDownloadSignIn(id: String, origin: String, realm: String, username: String, password: ByteArray): String
     @JvmStatic external fun nativeSetDownloadLimits(id: String, json: String): String
     @JvmStatic external fun nativeAllowLanHost(id: String): String
     // Stream downloads, HLS and DASH. `errorMessage` is "" when there is none.

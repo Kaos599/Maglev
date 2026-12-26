@@ -58,12 +58,15 @@ check('Clear browsing data uses the shared sheet in browsing-data mode', /setCle
 check('the old confirm sheet and wording are gone', !/saved pages and history/i.test(settings + copy) && !/confirmOpen/.test(settings) && !/clearBrowserData/.test(settings));
 
 console.log('clear sheet');
-check('three checkboxes', /accessibilityRole="checkbox"/.test(sheet) && /copy\.history/.test(sheet) && /copy\.cookies/.test(sheet) && /copy\.cache/.test(sheet));
-check('all three start ticked', /useState<Data>\(\{ history: true, cookies: true, cache: true \}\)/.test(sheet));
-check('Clear is disabled when nothing is ticked', /data\.history \|\| data\.cookies \|\| data\.cache/.test(sheet) && /disabled=\{!chosen \|\| busy\}/.test(sheet));
+check('four checkboxes', /accessibilityRole="checkbox"/.test(sheet) && /copy\.history/.test(sheet) && /copy\.cookies/.test(sheet) && /copy\.cache/.test(sheet));
+check('all start ticked but Passwords', /useState<Data>\(\{ history: true, cookies: true, cache: true, passwords: false \}\)/.test(sheet));
+check('Clear is disabled when nothing is ticked', /data\.history \|\| data\.cookies \|\| data\.cache \|\| data\.passwords/.test(sheet) && /disabled=\{!chosen \|\| busy\}/.test(sheet));
 check('range mode has four ranges and starts with none chosen', /RANGES: ClearRange\[\] = \['hour', 'today', 'week', 'all'\]/.test(sheet) && /useState<ClearRange \| null>\(null\)/.test(sheet));
 check('History clears with clearHistoryRange(all)', /clearHistoryRange\('all'\)/.test(sheet));
 check('cookies and cache go through the bridge', /clearBrowserData\(\{ cookies: data\.cookies, cache: data\.cache \}\)/.test(sheet));
+check('a cookie clear forgets the site checks and keeps saved sign-ins',
+  /if \(data\.cookies\) clearSiteChecks\(\);/.test(sheet) && !/savedSignIns/.test(sheet)
+  && /cookies: 'Cookies and site data'/.test(copy));
 check('Done shows a notice, Failed offers Retry', /notices\.browser\.historyCleared/.test(sheet) && /notices\.browser\.dataCleared/.test(sheet) && /phase === 'failed' \? copy\.retry/.test(sheet));
 check('copy has both notices', /historyCleared: 'History cleared\.'/.test(copy) && /dataCleared: 'Browsing data cleared\.'/.test(copy));
 

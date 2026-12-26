@@ -1,0 +1,410 @@
+//! A download the site stopped for you: a check that a person is there, a sign-in, or a web page in place of the file
+//! (model: specs/link-downloads/PassedCheck.tla). Maglev answers none of them. You do it on the site's own page in
+//! Maglev's browser, and the download then asks its own link again with the session the site gave you.
+
+use super::*;
+
+/// Noes from the site since the last saved byte before Maglev stops asking.
+const MAX_TRIES: u8 = 3;
+
+/// How much of a web page is read to tell a check from any other page, and for how long.
+const MARKS_IN: usize = 8 * 1024;
+const MARKS_WAIT: Duration = Duration::from_secs(5);
+
+/// What a site sent when it stopped the download. It only picks the words and the button.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WaitFor {
+    Check,
+    Page,
+}
+
+impl WaitFor {
+    pub(super) fn info(self, status: Option<u16>) -> DlErrInfo {
+        let (code, message) = match self {
+            WaitFor::Check => ("SITE_CHECK", CHECK_COPY),
+            WaitFor::Page => ("PAGE_INSTEAD", PAGE_COPY),
+        };
+        DlErrInfo { code: code.to_string(), message: message.to_string(), http_status: status }
+    }
+}
+
+pub(super) const CHECK_COPY: &str = "This site wants to check that you're a person.";
+pub(super) const PAGE_COPY: &str = "The site sent a web page instead of the file.";
+/// How long a server is left alone that was too busy to answer and named no time. Every page you load would ask it again.
+const BUSY_WAIT: Duration = Duration::from_secs(30);
+/// The least time it is left alone, also when it named 0: a page that reloads itself would ask it each time.
+const BUSY_LEAST: Duration = Duration::from_secs(5);
+const NOT_NOW: &str = "This download can't be asked again with that session";
+
+/// What `mark_check` found in a page, kept with the answer: the page can be read only once, and a saved password asks first.
+#[derive(Clone, Copy)]
+struct Looked(bool);
+
+/// Marks an answer whose page is a known check. Only an answer that is a web page is read, and none of it is kept: a
+/// page is never the file, so nothing else wants its body.
+pub(super) async fn mark_check(resp: &mut reqwest::Response, status: u16, h: &mut Headers) {
+    if let Some(Looked(check)) = resp.extensions().get::<Looked>().copied() {
+        h.check = check;
+        return;
+    }
+    if h.check || !matches!(status, 200 | 401 | 403 | 429 | 503) || !crate::http_dl::rules::is_page(h.content_type.as_deref()) {
+        return;
+    }
+    let mut start = Vec::new();
+    let _ = tokio::time::timeout(MARKS_WAIT, async {
+        while start.len() < MARKS_IN {
+            match resp.chunk().await {
+                Ok(Some(c)) => start.extend_from_slice(&c),
+                _ => break,
+            }
+        }
+    })
+    .await;
+    start.truncate(MARKS_IN);
+    h.check = crate::http_dl::rules::is_check_page(&String::from_utf8_lossy(&start));
+    resp.extensions_mut().insert(Looked(h.check));
+}
+
+/// Did the browser find this link as a file on a page? A page in its place is then worth one look by you; a link you
+/// pasted that opens a page is just a page.
+fn found_on_page(r: &DlRecord) -> bool {
+    takes_session(r) && r.page_url.as_deref().is_some_and(|p| safe_url(p) != safe_url(&r.url))
+}
+
+/// Can this download use the browser's normal session at all? A video-site read and a debrid job fetch their own fresh
+/// link. A private tab's session stays with that tab. A link that lost its secret to a restart is no longer the link.
+pub(super) fn takes_session(r: &DlRecord) -> bool {
+    !r.from_read && !r.secret_link && !r.private_tab && !r.link_cut && !r.link_login
+}
+
+/// Bytes, and a stream's pieces.
+fn progress(r: &DlRecord) -> u64 {
+    r.held + r.stream.as_ref().map_or(0, |s| s.segments_done as u64)
+}
+
+/// What the link's own site gets of these cookies, and the host its last redirect ended on: each cookie of each of the
+/// two, in one order. Only a change here can change the site's answer. The rest of the page's cookies (an advertiser's
+/// changes on every load) say nothing about it.
+fn sent_to(r: &DlRecord, cookie: Option<&str>, jar: &[HostCookie]) -> Vec<String> {
+    let (host, https) = (host_lower(&r.url), is_https(&r.url));
+    let mut out = Vec::new();
+    for url in std::iter::once(r.url.as_str()).chain(r.final_url.as_deref()) {
+        let sent = pick_cookie(jar, cookie, &host, https, url).unwrap_or_default();
+        out.extend(sent.split(';').map(str::trim).filter(|p| !p.is_empty()).map(|p| format!("{} {p}", host_lower(url))));
+    }
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// Did the site itself say no to the session? Without its answer, or with one that says only that it is busy, nothing was
+/// learned about the session. Nor with an address in your own network: a Wi-Fi with a sign-in page answers so for the
+/// site. The browser's strip has the same list (`saidNo` in utils/browser/sessionHandOff.ts).
+pub(super) fn is_a_no(e: &EngineError) -> bool {
+    match e.code {
+        ErrorCode::SiteCheck
+        | ErrorCode::AuthRequired
+        | ErrorCode::LinkRefused
+        | ErrorCode::NotAFile
+        | ErrorCode::PageInstead
+        | ErrorCode::FileChanged
+        | ErrorCode::AddAgain
+        | ErrorCode::IsStream
+        | ErrorCode::StreamProtected
+        | ErrorCode::StreamLive
+        | ErrorCode::StreamUnsupported
+        | ErrorCode::SharePrivate
+        | ErrorCode::ShareNotAFile
+        | ErrorCode::ShareFolder
+        | ErrorCode::ShareGone
+        | ErrorCode::ShareChanged => true,
+        ErrorCode::HttpStatus => !matches!(e.http_status, None | Some(408 | 429 | 500..=599)),
+        _ => false,
+    }
+}
+
+/// How long the link is left alone after this answer. Too busy, or a Wi-Fi's sign-in page in between, says nothing about
+/// the session and would say the same at once. With no network, or one you ruled out, the server wasn't troubled. A server
+/// of your own (`own`: you let this download reach your network) answers for itself when it leads to another device: no
+/// wait changes that, so none is named.
+pub(super) fn wait_after(e: &EngineError, own: bool) -> Option<Duration> {
+    let busy = match e.code {
+        ErrorCode::HttpStatus | ErrorCode::ShareQuota => !is_a_no(e),
+        ErrorCode::LocalRedirect | ErrorCode::LanAddress => !own,
+        _ => false,
+    };
+    busy.then(|| e.retry_after_secs.map_or(BUSY_WAIT, |s| Duration::from_secs(s).max(BUSY_LEAST)))
+}
+
+/// The error of a link that was asked again. For a session it keeps how long a busy server wants to be left alone.
+pub(super) fn answer_error(f: ProbeFail, session: bool) -> EngineError {
+    let wait = match &f {
+        ProbeFail::Status(_, w) if session => *w,
+        _ => None,
+    };
+    let mut e = probe_error(f);
+    e.retry_after_secs = wait.map(|w| w.as_secs());
+    e
+}
+
+/// Where a download stands with the browser's session. Memory only, like the session itself. A saved password's question and
+/// try keep to the busy time as well.
+#[derive(Default)]
+pub(super) struct SessionAsks {
+    /// One try is on the network.
+    asking: bool,
+    /// The open of the site's page that asked last.
+    open: Option<String>,
+    /// You opened the page again, which allows one more ask that isn't counted.
+    more: bool,
+    /// A busy server is left alone until then.
+    not_before: Option<Instant>,
+}
+
+/// An error while a busy server wants to be left alone until `not_before`, with the time left.
+pub(super) fn left_alone(not_before: Option<Instant>) -> Result<(), EngineError> {
+    let left = not_before.map_or(Duration::ZERO, |t| t.saturating_duration_since(Instant::now()));
+    if left.is_zero() {
+        return Ok(());
+    }
+    let secs = left.as_secs_f64().ceil() as u64;
+    Err(EngineError { retry_after_secs: Some(secs), ..EngineError::http_status(503, BUSY_PROBE_COPY) })
+}
+
+impl SessionAsks {
+    pub(super) fn left_alone(&self) -> Result<(), EngineError> {
+        left_alone(self.not_before)
+    }
+
+    /// The download took a link or a session: what was allowed for the last wait is gone.
+    pub(super) fn done(&mut self) {
+        self.more = false;
+        self.not_before = None;
+    }
+}
+
+/// The link that is asked and the session it is asked with.
+struct Asked {
+    url: String,
+    cookie: Option<String>,
+    host_cookies: Vec<HostCookie>,
+    user_agent: Option<String>,
+    /// You tapped for it.
+    tap: bool,
+    /// You let this download reach a device on your network.
+    own: bool,
+    /// What the site asked for when it said no to this try.
+    asked_password: AskedPassword,
+}
+
+/// Frees the one try when the call ends, also when it is dropped half way.
+struct Asking<'a> {
+    downloads: &'a Downloads,
+    id: &'a str,
+}
+
+impl Drop for Asking<'_> {
+    fn drop(&mut self) {
+        self.downloads.update(self.id, |_, l| l.session.asking = false);
+    }
+}
+
+/// The site's noes since the last saved byte: new bytes start the count again.
+fn tries(r: &DlRecord) -> u8 {
+    if progress(r) > r.session_held { 0 } else { r.session_tries }
+}
+
+/// The snapshot's `session_wait`: "open" while the browser's session may be tried, "over" after
+/// the last no, when only opening the page again allows one more. None where no session helps, also when the site asks for
+/// a name and password itself: the browser keeps that password, so signing in there would never start the download.
+pub(super) fn session_wait(r: &DlRecord) -> Option<&'static str> {
+    let stopped = r
+        .error
+        .as_ref()
+        .is_some_and(|e| match e.code.as_str() {
+            "AUTH_REQUIRED" => !r.asks_password,
+            code => matches!(code, "SITE_CHECK" | "PAGE_INSTEAD" | "LINK_REFUSED"),
+        });
+    if r.state != State::NeedsLink || !stopped || !takes_session(r) || r.unproven_whole {
+        return None;
+    }
+    Some(if tries(r) < MAX_TRIES { "open" } else { "over" })
+}
+
+impl Downloads {
+    /// The site stopped a running download or its probe. It waits for you with its bytes.
+    pub(super) fn wait_for_you(self: &Arc<Self>, id: &str, why: WaitFor, status: Option<u16>) {
+        self.dispatch_if(id, None, None, |r, l| {
+            let ev = match r.state {
+                State::Resolving => Event::ProbeAuth,
+                State::Downloading => Event::Auth,
+                _ => return None,
+            };
+            // A video-site read or a debrid job gets a fresh link by itself, which a refused link asks for.
+            let own_way = r.from_read || r.secret_link;
+            // One that ran with a saved password and that no session can go with has no way past a check, and any link of
+            // this site would only meet the sign-in again. So it waits for that, and the name is there once the check is gone.
+            let signs_in = why == WaitFor::Check && !own_way && l.sign_in.is_some() && !takes_session(r);
+            r.status = match why {
+                WaitFor::Check if own_way => Some(403),
+                WaitFor::Check if signs_in => Some(401),
+                _ => status,
+            };
+            r.wait_for = if own_way || signs_in { None } else { Some(why) };
+            Some(ev)
+        });
+    }
+
+    /// A web page came in place of the file. True when the download waits for you: the browser found the link as a file, so
+    /// the page may be a sign-in. False: a real page, or a resume that waits as an expired link, as before. That goes for a
+    /// stream too: one you pasted was found on no page, so there is none to look at.
+    pub(super) fn page_waits(self: &Arc<Self>, id: &str) -> bool {
+        let waits = self.update(id, |r, _| found_on_page(r)).unwrap_or(false);
+        if waits {
+            self.wait_for_you(id, WaitFor::Page, None);
+        }
+        waits
+    }
+
+    /// Asks the download's own link again with the browser's session (`options.session`).
+    pub(super) async fn refresh_session(
+        self: &Arc<Self>, id: &str, mut opts: DownloadOptions, current: &(dyn Fn() -> bool + Sync),
+    ) -> Result<(), EngineError> {
+        let asked = self.claim_session(id, &mut opts)?;
+        let _asking = Asking { downloads: self.as_ref(), id };
+        match self.refresh_with(id, &asked.url, opts, current).await {
+            Err(e) => Err(self.session_refused(id, &asked, e)),
+            ok => ok,
+        }
+    }
+
+    /// Claims the one try in one step under the list's lock, before the network is asked: the download still waits, no
+    /// other try is on its way, and the link's site would get something it has not said no to, or you opened the page
+    /// again. After the last no it takes both, or that one more ask would be gone at the first page of a sign-in. Your
+    /// tap needs neither: a sign-in can change nothing Maglev sees. A busy server's time holds for all of them.
+    /// Nothing is counted here: only the site's answer can be a no.
+    fn claim_session(&self, id: &str, opts: &mut DownloadOptions) -> Result<Asked, EngineError> {
+        let open = opts.session_open.take();
+        let tap = opts.session_tap;
+        // Only what a session is. The rest of a refresh's options don't belong to this.
+        *opts = DownloadOptions { headers: Some(opts.headers.take().unwrap_or_default()), session: true, ..Default::default() };
+        let h = opts.headers.as_mut().expect("set above");
+        let not_now = || EngineError::new(ErrorCode::InvalidState, NOT_NOW);
+        self.update(id, |r, l| {
+            if l.session.asking {
+                return Err(not_now());
+            }
+            let over = match session_wait(r) {
+                Some("open") => false,
+                Some(_) => true,
+                None => return Err(not_now()),
+            };
+            if open.is_some() && open != l.session.open {
+                l.session.more = l.session.open.is_some() || tries(r) > 0;
+                l.session.open = open;
+            }
+            // What the browser sent when it found the file stays: a player inside the page has its own referer, and
+            // the app now knows the page alone. After a restart nothing is left of it, and the page's has to do.
+            if l.user_agent.is_some() {
+                h.referer = l.referer.clone();
+                h.origin = l.origin.clone();
+                h.retry_origin = l.retry_origin.clone();
+            }
+            h.user_agent = h.user_agent.take().or_else(|| l.user_agent.clone());
+            let jar = h.host_cookies();
+            let changed = h.user_agent != l.user_agent
+                || sent_to(r, h.cookie.as_deref(), &jar) != sent_to(r, l.cookie.as_deref(), &l.host_cookies);
+            let more = l.session.more;
+            if !tap && !(if over { changed && more } else { changed || more }) {
+                return Err(not_now());
+            }
+            l.session.left_alone()?;
+            l.session.asking = true;
+            Ok(Asked {
+                url: r.url.clone(),
+                cookie: h.cookie.clone(),
+                host_cookies: jar,
+                user_agent: h.user_agent.clone(),
+                tap,
+                own: r.allow_lan,
+                asked_password: h.asked_password.clone(),
+            })
+        })
+        .unwrap_or_else(|| Err(EngineError::not_found()))
+    }
+
+    /// The error of an answer to a saved password's question or try. A busy server is left alone from then on, for as long as
+    /// after a try with a session.
+    pub(super) fn note_busy(&self, id: &str, url: &str, f: ProbeFail) -> EngineError {
+        let mut out = answer_error(f, true);
+        self.update(id, |r, l| {
+            let wait = wait_after(&out, r.allow_lan);
+            out.retry_after_secs = wait.map(|w| w.as_secs());
+            // A link you gave meanwhile has its own wait.
+            if let Some(wait) = wait.filter(|_| r.state == State::NeedsLink && r.url == url) {
+                l.session.not_before = Some(Instant::now() + wait);
+            }
+        });
+        out
+    }
+
+    /// The same for a question about a link that isn't a download yet. `own`: it may reach a device on your network.
+    pub(super) fn note_busy_link(&self, url: &str, own: bool, f: ProbeFail) -> EngineError {
+        let mut out = answer_error(f, true);
+        let wait = wait_after(&out, own);
+        out.retry_after_secs = wait.map(|w| w.as_secs());
+        if let Some(wait) = wait {
+            let now = Instant::now();
+            let mut busy = self.busy_links.lock();
+            busy.retain(|_, until| *until > now);
+            busy.insert(url.to_string(), now + wait);
+        }
+        out
+    }
+
+    /// The answer was not the file. The download goes on waiting with its bytes, whatever came. Only the site's own no is
+    /// counted and changes what the download says; anything else leaves this session free to be tried again. A no to your tap
+    /// costs none of the tries, nor the one more of a page opened again. A busy answer says how long to wait.
+    fn session_refused(&self, id: &str, asked: &Asked, e: EngineError) -> EngineError {
+        let mut out = e;
+        let (no, status) = (is_a_no(&out), out.http_status);
+        let wait = wait_after(&out, asked.own);
+        out.retry_after_secs = wait.map(|w| w.as_secs());
+        if out.code == ErrorCode::NotAFile {
+            out = EngineError::new(ErrorCode::PageInstead, PAGE_COPY);
+        }
+        let counted = self.update(id, |r, l| {
+            // A link you gave meanwhile has its own wait.
+            if r.state != State::NeedsLink || r.url != asked.url {
+                return false;
+            }
+            if let Some(wait) = wait {
+                l.session.not_before = Some(Instant::now() + wait);
+            }
+            if !no {
+                return false;
+            }
+            let free = asked.tap || std::mem::take(&mut l.session.more);
+            r.session_tries = tries(r).saturating_add(u8::from(!free));
+            r.session_held = progress(r);
+            l.cookie = asked.cookie.clone();
+            l.host_cookies = asked.host_cookies.clone();
+            l.user_agent = asked.user_agent.clone();
+            match out.code {
+                ErrorCode::SiteCheck => r.error = Some(WaitFor::Check.info(status)),
+                ErrorCode::PageInstead => r.error = Some(WaitFor::Page.info(None)),
+                ErrorCode::AuthRequired | ErrorCode::LinkRefused => {
+                    r.asks_password = status == Some(401) && asked.asked_password.get();
+                    r.error = Some(needs_link_info(status, r.needs_login, r.link_login, false, false));
+                }
+                _ => {}
+            }
+            true
+        });
+        if counted == Some(true) {
+            self.save();
+        }
+        out
+    }
+}

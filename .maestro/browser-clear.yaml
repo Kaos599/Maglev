@@ -10,9 +10,9 @@ name: browser-clear
     visible: "Address.*"
     timeout: 30000
 - extendedWaitUntil:
-    visible: "Files . [1-9][0-9]*"
+    visible: "Found, [1-9][0-9]* files?.*"
     timeout: 90000
-- tapOn: "Files . [1-9][0-9]*"
+- tapOn: "Found, [1-9][0-9]* files?.*"
 - extendedWaitUntil:
     visible: ".*Big_Buck_Bunny_360_10s_1MB\\.mp4, .*"
     timeout: 30000

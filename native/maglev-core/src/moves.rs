@@ -272,6 +272,26 @@ pub(crate) mod refusing {
         FULL.lock().unwrap().iter().any(|f| f == folder)
     }
 
+    static NO_FOLDERS: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
+
+    pub(crate) struct NoFolders(PathBuf);
+
+    /// Storage makes no new folder in `folder` for a file on its way out.
+    pub(crate) fn no_new_folder(folder: &Path) -> NoFolders {
+        NO_FOLDERS.lock().unwrap().push(folder.to_owned());
+        NoFolders(folder.to_owned())
+    }
+
+    impl Drop for NoFolders {
+        fn drop(&mut self) {
+            NO_FOLDERS.lock().unwrap().retain(|folder| *folder != self.0);
+        }
+    }
+
+    pub(crate) fn makes_no_folder(folder: &Path) -> bool {
+        NO_FOLDERS.lock().unwrap().iter().any(|f| f == folder)
+    }
+
     type Call = Box<dyn FnOnce() + Send>;
     static WHILE_SIZED: std::sync::Mutex<Vec<(PathBuf, Call)>> = std::sync::Mutex::new(Vec::new());
 

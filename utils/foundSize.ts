@@ -4,7 +4,13 @@
  * probeStream gives an estimate. Anything unknown stays null and the UI shows an em dash.
  */
 import type { StreamVariant } from '../modules/maglev-engine/src/MaglevEngine.types';
+import { guardedFetch } from './guardedFetch.ts';
 import { hostOf, isOwnNetworkHost } from './ownNetwork.ts';
+
+// Not the plain `fetch`: Android adds the normal session's cookies to that by itself, also for a file of a private tab, and
+// it follows a redirect with a Cookie header set by hand. This one sends only the headers given, and drops the login
+// headers on the way to another site.
+const askServer = guardedFetch as unknown as FetchLike;
 
 /** How long one size request may take before it counts as unknown. */
 export const PROBE_TIMEOUT_MS = 6000;
@@ -54,7 +60,8 @@ const REFUSALS_MAX = 3;
  */
 export function createHostRests(now: () => number = Date.now) {
   const hosts = new Map<string, { until: number; refusals: number }>();
-  const gaveUp = (url: string): boolean => (hosts.get(hostOf(url))?.refusals ?? 0) >= REFUSALS_MAX;
+  // Mostly no server asked for a break, and then no address has to be read.
+  const gaveUp = (url: string): boolean => hosts.size > 0 && (hosts.get(hostOf(url))?.refusals ?? 0) >= REFUSALS_MAX;
   return {
     rest(url: string, ms: number): void {
       const host = hostOf(url);
@@ -72,7 +79,7 @@ export function createHostRests(now: () => number = Date.now) {
     gaveUp,
     /** Milliseconds left of the break, 0 when there is none or the server is not asked again anyway. */
     left(url: string): number {
-      return gaveUp(url) ? 0 : Math.max(0, (hosts.get(hostOf(url))?.until ?? 0) - now());
+      return hosts.size === 0 || gaveUp(url) ? 0 : Math.max(0, (hosts.get(hostOf(url))?.until ?? 0) - now());
     },
     /** Every server may be asked again, after the break it asked for last. */
     forget(): void {
@@ -94,7 +101,7 @@ export function isPageType(contentType: string | null | undefined): boolean {
 export async function fetchFileInfo(
   url: string,
   headers: Record<string, string>,
-  fetchImpl: FetchLike = fetch as unknown as FetchLike,
+  fetchImpl: FetchLike = askServer,
   timeoutMs: number = PROBE_TIMEOUT_MS,
 ): Promise<{ size: number | null; page: boolean; restMs?: number }> {
   const ctl = new AbortController();
@@ -131,7 +138,7 @@ export async function fetchFileInfo(
 export async function fetchContentLength(
   url: string,
   headers: Record<string, string>,
-  fetchImpl: FetchLike = fetch as unknown as FetchLike,
+  fetchImpl: FetchLike = askServer,
   timeoutMs: number = PROBE_TIMEOUT_MS,
 ): Promise<number | null> {
   return (await fetchFileInfo(url, headers, fetchImpl, timeoutMs)).size;

@@ -93,16 +93,17 @@ async function main() {
   {
     const picker = require('fs').readFileSync(require('path').join(__dirname, '../app/choose-videos.tsx'), 'utf8');
     const start = picker.indexOf('const start = async () =>');
-    const submit = picker.slice(start, picker.indexOf("if (phase === 'reading')", start));
+    const submit = picker.slice(start, picker.indexOf("if (phase === 'updating' || phase === 'reading')", start));
     const { rememberSnapshots, deriveStats } = await import('../utils/stats/derive.ts');
     const { newsHistory } = await import('../utils/news.ts');
+    const { privateReadMode } = await import('../utils/signIn.ts');
     const entry = { id: 'first', title: 'First', url: 'https://example.org/video' };
     for (const privateOpen of [true, false]) {
       let queue;
       await require('vm').runInNewContext(submit + '\nstart()', {
-        privateOpen, startingRef: { current: false }, count: 1, entries: [entry], picked: new Set([entry.url]),
+        privateOpen, privateReadMode, modeRef: { current: undefined }, startingRef: { current: false }, count: 1, entries: [entry], picked: new Set([entry.url]),
         total: 1, title: 'Playlist', url: 'https://example.org/list', chosen: '720p', prefs: {}, C: { addLimit: 10 },
-        accountSite: null, setStarting() {}, setStartError() {}, haptic() {}, settleMorph() {}, router: { replace() {} },
+        accountSite: null, setStarting() {}, setStartError() {}, haptic() {}, settleMorph() {}, router: { replace() {} }, leave: go => go(), inFront: () => true, token: { current: 0 }, showNotice() {},
         maglevEngine: { videoQueueStart(spec) { queue = spec; return { ok: true, id: 'q' }; } },
       });
       const mode = privateOpen ? 'private' : 'ordinary';

@@ -162,7 +162,7 @@ Maglevの**Settings**タブ上部にある検索ボックスを使うと、任�
 | uBlock Origin quick fixes | Built in | ほかのリストで壊れたサイトに当日中の修正を適用します。デフォルト：オン。 |
 | Adblock Warning Removal List | Built in | 一部のサイトが表示する「広告ブロッカーをオフにしてください」の壁を消します。デフォルト：オン。 |
 | Maglev fixes | Built in | ほかのリストが見逃すサインインポップアップや「アプリで開く」バナーを捕捉します。デフォルト：オン。 |
-| HaGeZi Pro: trackers and telemetry | Built in | DNSブロッカーが捕捉する追跡、テレメトリ、広告サーバーをブロックします。デフォルト：オン。 |
+| HaGeZi Pro: trackers and telemetry | Built in | DNSブロッカーが捕捉する追跡、テレメトリ、広告サーバーをブロックします。デフォルト：オフ。組み込みリストを超えた範囲が必要な場合にオンにします。 |
 | StevenBlack hosts | Built in | 広告とマルウェアのアドレスを含む大規模なhostsリストを追加します。デフォルト：オフ。組み込みリストを超えた範囲が必要な場合にオンにします。 |
 | Malware | Malware | uBlock OriginリストのMalwareグループで、詐欺、フィッシング、悪意あるダウンロードを広めるサイト向けです。 |
 | Multipurpose | Multipurpose | 広告と追跡サーバーをブロックする汎用hostsリストのMultipurposeグループ。 |
@@ -177,7 +177,7 @@ Maglevの**Settings**タブ上部にある検索ボックスを使うと、任�
 |---|---|---|
 | Hide small files in Find videos | Found files | 見つかったファイルの一覧で、1 MB未満の動画・音声と50 KB未満の画像を隠します。デフォルト：オン。 |
 | Name found files after the page | Found files | サイトが意味のない名前を付けた場合、見つかったファイルにページにちなんだ名前を付けます。デフォルト：オン。 |
-| Show Files button | Found files | Webページの上にFilesボタンを表示します。長押ししてドラッグすると移動でき、Filesはページの⋮メニューにも常にあります。デフォルト：オン。 |
+| Show Found button | Found files | Webページの上にFoundボタンを表示します。長押ししてドラッグすると移動でき、Foundはページの⋮メニューにも常にあります。デフォルト：オン。 |
 | Use https when possible | Security | ページを開くとき、平文のhttpより先に安全なhttpsのアドレスを試します。デフォルト：オン。 |
 
 ## Browser · General

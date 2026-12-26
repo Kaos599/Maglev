@@ -1,6 +1,6 @@
 import { useCallback, useMemo, useSyncExternalStore } from 'react';
 import { maglevEngine } from 'maglev-engine';
-import { useMaglevEngine } from '../../context/EngineContext';
+import { newestEngineRows } from '../../context/EngineContext';
 import { useSettings } from '../../context/SettingsContext';
 import { useListsVersion } from '../../utils/lists/hooks';
 import { listSubtitleEntries } from '../../utils/lists';
@@ -227,7 +227,6 @@ export interface SeasonBulk {
 
 /** The hook the page row and the status sheet share. */
 export function useSeasonBulk(): SeasonBulk {
-  const { telemetry } = useMaglevEngine();
   const { settings } = useSettings();
   const listsVersion = useListsVersion();
   useSyncExternalStore(subscribeRequests, getRequestsVersion, getRequestsVersion);
@@ -242,7 +241,6 @@ export function useSeasonBulk(): SeasonBulk {
   const languages = useMemo(() => effectiveLanguages(sub), [sub]);
   // Candidates exist only after a search, which needs the one-time OK; a switch turned off since stops it again.
   const usable = sub.enabled && sub.privacyAck && providers.length > 0;
-  const torrents = telemetry.torrents;
 
   const best = useCallback((keys: readonly string[]) => (usable ? keys.reduce((n, k) => n + qualifyingRuns(getRequests()[k], languages).length, 0) : 0), [usable, languages]);
   const start = useCallback(
@@ -251,9 +249,9 @@ export function useSeasonBulk(): SeasonBulk {
         providers,
         languages,
         hearingImpaired: sub.hearingImpaired,
-        idFor: (key) => torrents.find((t) => `t:${t.id.toLowerCase()}` === key)?.id ?? key.slice(2),
+        idFor: (key) => newestEngineRows().telemetry.torrents.find((t) => `t:${t.id.toLowerCase()}` === key)?.id ?? key.slice(2),
       }),
-    [providers, languages, sub.hearingImpaired, torrents],
+    [providers, languages, sub.hearingImpaired],
   );
   return {
     best,

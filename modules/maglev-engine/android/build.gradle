@@ -81,6 +81,10 @@ dependencies {
     implementation "androidx.documentfile:documentfile:1.0.1"
     // Browser view: pull to reload. https://developer.android.com/jetpack/androidx/releases/swiperefreshlayout
     implementation "androidx.swiperefreshlayout:swiperefreshlayout:1.1.0"
+    // The share card's picture picker: recycled views for a post of up to 500 items. react-native-screens and expo-router
+    // already bring this library into the app through Material (com.google.android.material:material:1.13.0).
+    // https://developer.android.com/jetpack/androidx/releases/recyclerview
+    implementation "androidx.recyclerview:recyclerview:1.2.1"
     // Browser view: algorithmic darkening, and element hiding (document-start scripts, isolated worlds: 1.16 and later).
     // 1.18.0 is the newest stable on https://dl.google.com/android/maven2/androidx/webkit/webkit/maven-metadata.xml
     // https://developer.android.com/jetpack/androidx/releases/webkit

@@ -44,6 +44,13 @@ pub enum ErrorCode {
     FileChanged,
     /// URL downloads: the link opens a web page, not a file.
     NotAFile,
+    /// A link given to a waiting download can never be taken while its site asks for a sign-in: a restart lost the
+    /// download's own link, and nothing it has can tell the file. Only adding the link anew helps.
+    AddAgain,
+    /// The site wants to check that a person is there. You do that in the browser.
+    SiteCheck,
+    /// A web page came in place of a file the browser had found.
+    PageInstead,
     /// URL downloads: the link is an HLS or DASH playlist, to be saved as a stream.
     IsStream,
     /// URL downloads: the finished file does not match the checksum.
@@ -117,6 +124,9 @@ impl ErrorCode {
             ErrorCode::LinkExpired => "LINK_EXPIRED",
             ErrorCode::FileChanged => "FILE_CHANGED",
             ErrorCode::NotAFile => "NOT_A_FILE",
+            ErrorCode::AddAgain => "ADD_AGAIN",
+            ErrorCode::SiteCheck => "SITE_CHECK",
+            ErrorCode::PageInstead => "PAGE_INSTEAD",
             ErrorCode::IsStream => "IS_STREAM",
             ErrorCode::ChecksumMismatch => "CHECKSUM_MISMATCH",
             ErrorCode::LocalRedirect => "LOCAL_REDIRECT",

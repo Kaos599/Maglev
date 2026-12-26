@@ -27,6 +27,11 @@ data class FilterList(
      * only says where the text lives.
      */
     val refresh: Boolean = true,
+    /**
+     * True for a small hotfix list that is also checked on its own, every 8 hours while the browser is used
+     * ([QuickFixes]). Left out where the age of the lists is read, so its checks never hide that the others are old.
+     */
+    val fastRefresh: Boolean = false,
 )
 
 /**
@@ -44,11 +49,11 @@ object FilterCatalog {
         FilterList("ubo-privacy", "${UBO}privacy.txt", "standard", true, GitHubSource("uBlockOrigin/uAssets", "master", "filters/privacy.txt"), 500),
         FilterList("ubo-badware", "${UBO}badware.txt", "standard", true, GitHubSource("uBlockOrigin/uAssets", "master", "filters/badware.txt"), 1_500),
         FilterList("ubo-unbreak", "${UBO}unbreak.txt", "standard", true, GitHubSource("uBlockOrigin/uAssets", "master", "filters/unbreak.txt"), 800),
-        FilterList("ubo-quick-fixes", "${UBO}quick-fixes.txt", "standard", true, GitHubSource("uBlockOrigin/uAssets", "master", "filters/quick-fixes.txt"), 50),
+        FilterList("ubo-quick-fixes", "${UBO}quick-fixes.txt", "standard", true, GitHubSource("uBlockOrigin/uAssets", "master", "filters/quick-fixes.txt"), 200, fastRefresh = true),
         // EasyList's Adblock Warning Removal List: hides "turn off your ad blocker" walls, so sites that detect the blocker
         // stop nagging. Its combined text is built by the EasyList project and has no copy on GitHub to fall back to.
         FilterList("anti-adblock", "https://easylist-downloads.adblockplus.org/antiadblockfilters.txt", "standard", true, null, 1_200),
-        FilterList("hagezi-pro", "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/pro.txt", "standard", true, GitHubSource("hagezi/dns-blocklists", "main", "adblock/pro.txt"), 90_000),
+        FilterList("hagezi-pro", "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/pro.txt", "standard", false, GitHubSource("hagezi/dns-blocklists", "main", "adblock/pro.txt"), 90_000),
         // Maglev's own rules (sign-in pop-ups, "open in app" banners). Untrusted like every list outside [trustedIds]: plain network and cosmetic rules.
         // Only the APK carries it, so its rules are the ones reviewed and released with the app; it changes with app updates.
         FilterList("maglev-fixes", "https://github.com/Kaos599/Maglev/blob/main/modules/maglev-engine/filters/maglev-fixes.txt", "standard", true, null, 5, refresh = false),

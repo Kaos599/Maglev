@@ -311,8 +311,8 @@ export default function FeedsScreen() {
       <Sheet visible={!!removing} onClose={() => setRemoving(null)} title={`Remove ${removing?.name ?? 'feed'}?`} subtitle="Torrents you already added stay in your list.">
         <View style={styles.stack}>
           <ButtonPair>
-            <Button label="Remove feed" variant="danger" fullWidth onPress={() => removing && removeFeed(removing)} />
-            <Button label="Cancel" variant="ghost" fullWidth onPress={() => setRemoving(null)} />
+            <Button label="Remove feed" variant="dangerFilled" fullWidth onPress={() => removing && removeFeed(removing)} />
+            <Button label="Cancel" variant="secondary" fullWidth onPress={() => setRemoving(null)} />
           </ButtonPair>
         </View>
       </Sheet>

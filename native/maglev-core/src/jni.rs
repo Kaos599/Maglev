@@ -1160,6 +1160,63 @@ pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeCancelDownload(
     reply(&mut env, &out)
 }
 
+/// Which address and area ask for the sign-in of a waiting download. `null` when a saved password can't answer.
+#[no_mangle]
+pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeDownloadSignInAsking(
+    mut env: JNIEnv,
+    _class: JClass,
+    id: JString,
+) -> jstring {
+    let out = match read_str(&mut env, &id) {
+        Some(id) => guarded(|| with_engine(|e| result_envelope(e.download_sign_in_asking(&id)))),
+        None => bad_argument(),
+    };
+    reply(&mut env, &out)
+}
+
+/// The same for a link that isn't a download yet (Add a link).
+#[no_mangle]
+pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeLinkSignInAsking(
+    mut env: JNIEnv,
+    _class: JClass,
+    url: JString,
+    options_json: JString,
+) -> jstring {
+    let out = match (read_str(&mut env, &url), read_str(&mut env, &options_json)) {
+        (Some(u), Some(o)) => guarded(|| with_engine(|e| result_envelope(e.link_sign_in_asking(&u, &o)))),
+        _ => bad_argument(),
+    };
+    reply(&mut env, &out)
+}
+
+/// Answers it once. `password` is UTF-8 bytes, so that Kotlin can wipe its own copy.
+#[no_mangle]
+pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeDownloadSignIn(
+    mut env: JNIEnv,
+    _class: JClass,
+    id: JString,
+    origin: JString,
+    realm: JString,
+    username: JString,
+    password: JByteArray,
+) -> jstring {
+    let secret = env.convert_byte_array(&password).ok().and_then(|b| String::from_utf8(b).ok());
+    let out = match (
+        read_str(&mut env, &id),
+        read_str(&mut env, &origin),
+        read_str(&mut env, &realm),
+        read_str(&mut env, &username),
+        secret,
+    ) {
+        (Some(id), Some(origin), Some(realm), Some(user), Some(secret)) => guarded(|| {
+            let at = crate::http_dl::sign_in::Asking { origin, realm };
+            with_engine(|e| result_envelope(e.download_sign_in(&id, &at, &user, &secret)))
+        }),
+        _ => bad_argument(),
+    };
+    reply(&mut env, &out)
+}
+
 #[no_mangle]
 pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeRefreshDownloadUrl(
     mut env: JNIEnv,

@@ -191,7 +191,7 @@ head:
 | <span id="setting-browser-list-ubo-quick-fixes">uBlock Origin quick fixes</span> | Built in | يطبّق إصلاحات في اليوم نفسه لمواقع تكسرها القوائم الأخرى. الافتراضي: On. |
 | <span id="setting-browser-list-anti-adblock">Adblock Warning Removal List</span> | Built in | يزيل جدران «أوقف حاجب الإعلانات» التي تعرضها بعض المواقع. الافتراضي: On. |
 | <span id="setting-browser-list-maglev-fixes">Maglev fixes</span> | Built in | يلتقط نوافذ تسجيل الدخول المنبثقة ولافتات «افتح في التطبيق» التي تفوت القوائم الأخرى. الافتراضي: On. |
-| <span id="setting-browser-list-hagezi-pro">HaGeZi Pro: trackers and telemetry</span> | Built in | يحجب خوادم التتبع والقياس عن بُعد والإعلانات التي تلتقطها حاجبات DNS. الافتراضي: On. |
+| <span id="setting-browser-list-hagezi-pro">HaGeZi Pro: trackers and telemetry</span> | Built in | يحجب خوادم التتبع والقياس عن بُعد والإعلانات التي تلتقطها حاجبات DNS. الافتراضي: Off. فعّله إن أردت تغطية إضافية تتجاوز القوائم المدمجة. |
 | <span id="setting-browser-list-stevenblack">StevenBlack hosts</span> | Built in | يضيف قائمة hosts كبيرة لعناوين الإعلانات والبرامج الخبيثة. الافتراضي: Off. فعّله إن أردت تغطية إضافية تتجاوز القوائم المدمجة. |
 | <span id="setting-browser-group-malware">Malware</span> | Malware | مجموعة Malware من قوائم uBlock Origin، للمواقع التي تنشر الاحتيال والتصيّد والتنزيلات الخبيثة. |
 | <span id="setting-browser-group-multipurpose">Multipurpose</span> | Multipurpose | مجموعة Multipurpose من قوائم hosts العامة التي تحجب خوادم الإعلانات والتتبع. |
@@ -208,7 +208,7 @@ head:
 |---|---|---|
 | <span id="setting-browser-hide-small">Hide small files in Find videos</span> | Found files | يخفي الفيديو والصوت دون 1 MB والصور دون 50 KB في قائمة الملفات المكتشفة. الافتراضي: On. |
 | <span id="setting-browser-name-after-page">Name found files after the page</span> | Found files | يسمّي الملف المكتشف باسم الصفحة عندما يعطيه الموقع اسمًا بلا معنى. الافتراضي: On. |
-| <span id="setting-browser-files-button">Show Files button</span> | Found files | يعرض زر Files فوق صفحات الويب. اضغط مطولًا واسحب لتحريكه؛ وFiles موجود دائمًا في قائمة ⋮ للصفحة أيضًا. الافتراضي: On. |
+| <span id="setting-browser-files-button">Show Found button</span> | Found files | يعرض زر Found فوق صفحات الويب. اضغط مطولًا واسحب لتحريكه؛ وFound موجود دائمًا في قائمة ⋮ للصفحة أيضًا. الافتراضي: On. |
 | <span id="setting-browser-https-first">Use https when possible</span> | Security | يجرّب عنوان https الآمن للصفحة قبل عنوان http العادي. الافتراضي: On. |
 
 ## Browser · General

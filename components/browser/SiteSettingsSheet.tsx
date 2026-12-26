@@ -2,11 +2,12 @@ import React, { useMemo } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, radius, spacing, type } from '../../constants/theme';
-import { siteSheetCopy } from '../../constants/copy';
+import { pageMenuCopy, siteSheetCopy } from '../../constants/copy';
 import { browserSettingsCopy } from '../../constants/browserSettingsCopy';
 import { PixelIcon } from '../PixelIcon';
 import { Button, ListRow, RadioCard, Sheet, Toggle } from '../ui';
 import type { BlockedRedirect } from '../../utils/browser/blockedRedirects';
+import { siteBlocking } from '../../utils/browser/siteRules';
 import { BlockedRedirectChoices } from './BlockedRedirectChoices';
 
 export type SitePopupMode = 'ask' | 'allow' | 'block';
@@ -25,8 +26,16 @@ export interface SiteSettingsSheetProps {
   adBlockOn: boolean;
   /** This site is in Allowed sites ("Blocking on this site" is off). The toggle shows the inverse. */
   adsAllowed: boolean;
+  /** "Reload without blocking" is active for this visit only. Reflects as off until turned back on. */
+  visitExempt: boolean;
   adsBlockedCount: number;
   onToggleAds: () => void;
+  /** Ends the current visit-only exemption without adding the site to Allowed sites. */
+  onEndVisitExempt: () => void;
+  /** The site "Allow cookies from other sites" is on for here, if any. */
+  cookieSite?: string;
+  /** Left out where the switch would do nothing. */
+  onToggleCookies?: () => void;
   popupMode: SitePopupMode;
   onPopupMode: (mode: SitePopupMode) => void;
   popupsBlockedCount: number;
@@ -51,8 +60,12 @@ export function SiteSettingsSheet({
   onAllowRedirect,
   adBlockOn,
   adsAllowed,
+  visitExempt,
   adsBlockedCount,
   onToggleAds,
+  onEndVisitExempt,
+  cookieSite,
+  onToggleCookies,
   popupMode,
   onPopupMode,
   popupsBlockedCount,
@@ -63,6 +76,7 @@ export function SiteSettingsSheet({
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const c = siteSheetCopy;
+  const blocking = siteBlocking(adsAllowed, visitExempt);
   const choices: { value: SitePopupMode; title: string; hint: string; icon: 'bell' | 'check' | 'close' }[] = [
     { value: 'ask', title: browserSettingsCopy.siteRules.useDefault, hint: browserSettingsCopy.siteRules.useDefaultHint, icon: 'bell' },
     { value: 'allow', title: c.allow, hint: c.allowHint, icon: 'check' },
@@ -94,8 +108,34 @@ export function SiteSettingsSheet({
           <ListRow
             icon="shield"
             title={c.adsToggle}
-            subtitle={adsAllowed ? c.adsOff : adsBlockedCount > 0 ? c.blockedOnPage(adsBlockedCount) : undefined}
-            accessory={<Toggle value={!adsAllowed} onValueChange={onToggleAds} accessibilityLabel={c.adsToggle} />}
+            subtitle={
+              adsAllowed
+                ? c.adsOff
+                : visitExempt
+                  ? pageMenuCopy.visitOff
+                  : adsBlockedCount > 0 ? c.blockedOnPage(adsBlockedCount) : undefined
+            }
+            accessory={
+              <Toggle
+                value={blocking.on}
+                onValueChange={blocking.tap === 'visit' ? onEndVisitExempt : onToggleAds}
+                accessibilityLabel={c.adsToggle}
+              />
+            }
+          />
+        </>
+      ) : null}
+
+      {onToggleCookies ? (
+        <>
+          <Text style={styles.section} accessibilityRole="header">
+            {c.cookiesSection}
+          </Text>
+          <ListRow
+            icon="browser"
+            title={pageMenuCopy.siteCookies}
+            subtitle={cookieSite ? pageMenuCopy.siteCookiesOn(cookieSite) : pageMenuCopy.siteCookiesOff}
+            accessory={<Toggle value={!!cookieSite} onValueChange={onToggleCookies} accessibilityLabel={pageMenuCopy.siteCookies} />}
           />
         </>
       ) : null}

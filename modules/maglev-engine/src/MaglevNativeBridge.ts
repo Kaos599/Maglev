@@ -433,11 +433,17 @@ export class MaglevEngineBridge implements MaglevEngineApi {
         this.detach.push(() => s.remove());
       };
       sub('onTelemetry', (p) => {
-        const torrents: Snapshot[] = Array.isArray(p) ? p : (p?.torrents ?? []);
-        const downloads: DownloadSnapshot[] = Array.isArray(p?.downloads) ? p.downloads : [];
-        const debridJobs: DebridJob[] = Array.isArray(p?.debridJobs) ? p.debridJobs : [];
-        const debridAccounts: DebridAccountState[] = Array.isArray(p?.debridAccounts) ? p.debridAccounts : [];
-        this.telemetryListeners.forEach((l) => l({ torrents, downloads, debridJobs, debridAccounts }));
+        try {
+          const torrents: Snapshot[] = Array.isArray(p) ? p : (p?.torrents ?? []);
+          const downloads: DownloadSnapshot[] = Array.isArray(p?.downloads) ? p.downloads : [];
+          const debridJobs: DebridJob[] = Array.isArray(p?.debridJobs) ? p.debridJobs : [];
+          const debridAccounts: DebridAccountState[] = Array.isArray(p?.debridAccounts) ? p.debridAccounts : [];
+          this.telemetryListeners.forEach((l) => l({ torrents, downloads, debridJobs, debridAccounts }));
+        } finally {
+          // Kotlin holds the next list back until this one was taken, so a busy screen never has more than one waiting.
+          // Said even when a listener throws: without it no list would come any more.
+          if (typeof p?.seq === 'number') NativeModule.telemetryTaken(p.seq);
+        }
       }, false);
       sub('onTorrentCompleted', (p) => this.completedListeners.forEach((l) => l(p)));
       sub('onNotificationAction', (p) => this.actionListeners.forEach((l) => l(p)));
@@ -1138,7 +1144,7 @@ export class MaglevEngineBridge implements MaglevEngineApi {
   }
   /** Never throws: a failed read says Boost is idle with nothing used. */
   public async getBoostStatus(): Promise<BoostStatus> {
-    const idle: BoostStatus = { state: 'idle', downloading: false, mobileBps: 0, usedBytes: 0, limitBytes: 0, period: 'day', mobileConnections: 0 };
+    const idle: BoostStatus = { state: 'idle', downloading: false, mobileBps: 0, usedBytes: 0, limitBytes: 0, period: 'day', mobileConnections: 0, hotTempC: null };
     try {
       const r = await this.route<Partial<BoostStatus> | EngineResult>('getBoostStatus');
       if (!r || typeof r !== 'object' || typeof (r as BoostStatus).state !== 'string') return idle;
