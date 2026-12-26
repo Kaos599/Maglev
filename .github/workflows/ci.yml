@@ -132,9 +132,9 @@ jobs:
             echo "native=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          CHANGED=$(git diff --name-only "$BASE" HEAD)
+          CHANGED=$(git diff --no-renames --name-only "$BASE" HEAD)
           echo "Changed since $BASE:"; echo "$CHANGED" | awk '{print "  " $0}'
-          if echo "$CHANGED" | grep -qE '\.(kt|kts|gradle)$|^plugins/'; then echo "native=true" >> "$GITHUB_OUTPUT"; else echo "native=false" >> "$GITHUB_OUTPUT"; fi
+          if grep -qE '\.(kt|kts|gradle)$|^plugins/' <<< "$CHANGED"; then echo "native=true" >> "$GITHUB_OUTPUT"; else echo "native=false" >> "$GITHUB_OUTPUT"; fi
           # Docs: any .md file, docs/, screens/, handbook/ and LICENSE. Nothing the APK, the Rust crate, the contract
           # tests or TLC reads is among them; the JS tests that read .md files run either way.
           NOT_DOCS=$(echo "$CHANGED" | grep -vE '\.md$|^(docs|screens|handbook)/|^LICENSE$' || true)
@@ -1176,7 +1176,7 @@ jobs:
           BASE: ${{ github.event.pull_request.base.sha }}
         run: |
           set -euo pipefail
-          if git diff --name-only "$BASE" HEAD | grep -qE '^(scripts/bump-version\.js|plugins/withAbiSplits\.js|utils/update/|modules/maglev-engine/android/src/main/java/com/maglev/engine/update/|\.github/workflows/release-apk\.yml|\.github/workflows/pull-release\.yml|scripts/check-updater-reach\.js|scripts/update-manifest\.js|scripts/lib/releases\.js|app\.json)'; then
+          if git diff --no-renames --name-only "$BASE" HEAD | grep -qE '^(scripts/bump-version\.js|plugins/withAbiSplits\.js|utils/update/|modules/maglev-engine/android/src/main/java/com/maglev/engine/update/|\.github/workflows/release-apk\.yml|\.github/workflows/pull-release\.yml|scripts/check-updater-reach\.js|scripts/update-manifest\.js|scripts/lib/releases\.js|app\.json)'; then
             echo "run=true" >> "$GITHUB_OUTPUT"
           else
             echo "Nothing the updater guards depend on changed."
