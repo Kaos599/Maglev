@@ -542,7 +542,7 @@ export default function AddDownloadScreen() {
       // A link that has expired is no page either, so nothing is looked for behind it. `afterCheck` holds these rules.
       const code = (res.code ?? '').toUpperCase();
       const view = probeErrorView(res.code, res.debugMessage, res.httpStatus, 'add', input);
-      const pageGuess = !readBefore && !cloudShare && !view.expired && then === 'page';
+      const pageGuess = !cloudShare && !view.expired && !readBefore && then === 'page';
       if (pageGuess) {
         read ??= await readSite(input, mine, true, fresh, signIn, privateLink);
         if (read === true || mine !== token.current) return;
