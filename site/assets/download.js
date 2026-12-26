@@ -258,107 +258,6 @@
       }, function (err) { clearTimeout(timer); throw err; });
   }
 
-  /** Extract the APK ABI identifier from a download URL or filename. */
-  function detectAbiFromHref(href) {
-    var s = String(href || '').toLowerCase();
-    if (/[-_]arm64[-_]v8a\.apk(?:[?#]|$)/.test(s)) return 'arm64-v8a';
-    if (/[-_]armeabi[-_]v7a\.apk(?:[?#]|$)/.test(s)) return 'armeabi-v7a';
-    if (/[-_]x86[_-]64\.apk(?:[?#]|$)/.test(s)) return 'x86_64';
-    if (/[-_]universal\.apk(?:[?#]|$)/.test(s)) return 'universal';
-    return 'unknown';
-  }
-
-  /** True on comparison or alternative landing pages (/compare, *-alternative). */
-  function isComparePage(pathname) {
-    var p = String(pathname || '').toLowerCase();
-    return /\/compare(?:\/|$)|-alternative(?:\/|$)/.test(p);
-  }
-
-  /** Classify outbound store or releases anchor clicks by host/scheme (no loose substrings). */
-  function classifyCtaHref(href) {
-    var raw = String(href || '').trim();
-    if (!raw) return null;
-    if (/^obtainium:\/\//i.test(raw)) return 'obtainium_click';
-    try {
-      var u = new URL(raw);
-      var host = u.hostname.toLowerCase();
-      var path = u.pathname.toLowerCase();
-      if (host === 'apps.obtainium.imranr.dev') return 'obtainium_click';
-      if (host === 'orion.store') return 'orion_store_click';
-      if (host === 'rookieenough.github.io' && /^\/orion-data(?:\/|$)/.test(path)) return 'orion_store_click';
-      if (host === 'github.com' && /^\/kaos599\/maglev\/releases(?:\/|$)/.test(path) && !/^\/kaos599\/maglev\/releases\/download\//.test(path)) {
-        return 'github_releases_click';
-      }
-    } catch (e) {
-      return null;
-    }
-    return null;
-  }
-
-  /** Allow only same-origin relative paths (not protocol-relative //) or https: URLs. */
-  function isValidEndpoint(endpoint) {
-    if (typeof endpoint !== 'string') return false;
-    var s = endpoint.trim();
-    if (!s) return false;
-    if (s.charAt(0) === '/') return s.charAt(1) !== '/';
-    try {
-      return new URL(s).protocol === 'https:';
-    } catch (e) {
-      return false;
-    }
-  }
-
-  /** True when a <details> summary/text mentions verifying checksums / SHA-256. */
-  function isChecksumDetails(text) {
-    return /verify|sha[- ]?256|checksum/i.test(String(text || ''));
-  }
-
-  /** Respect browser DNT and GPC privacy signals. */
-  function isTrackingBlocked(nav) {
-    if (!nav) return false;
-    return nav.doNotTrack === '1' || nav.globalPrivacyControl === true;
-  }
-
-  /**
-   * Cookieless, dependency-free CTA event helper.
-   * Respects DNT/GPC, dispatches CustomEvent('maglev:cta') on window, and only
-   * sends a beacon when the host explicitly sets window.MAGLEV_ANALYTICS_ENDPOINT.
-   */
-  function track(eventName, props) {
-    try {
-      var nav = typeof navigator !== 'undefined' ? navigator : null;
-      if (isTrackingBlocked(nav)) return false;
-      var page = typeof location !== 'undefined' && location.pathname ? location.pathname : '';
-      var detail = { event: String(eventName || ''), page: page };
-      if (props && typeof props === 'object') {
-        for (var k in props) {
-          if (Object.prototype.hasOwnProperty.call(props, k)) detail[k] = props[k];
-        }
-      }
-      if (typeof window !== 'undefined' && typeof CustomEvent === 'function' && typeof window.dispatchEvent === 'function') {
-        window.dispatchEvent(new CustomEvent('maglev:cta', { detail: detail }));
-      }
-      var endpoint = typeof window !== 'undefined' ? window.MAGLEV_ANALYTICS_ENDPOINT : '';
-      if (isValidEndpoint(endpoint) && nav && typeof nav.sendBeacon === 'function') {
-        var payload = JSON.stringify(detail);
-        var body = typeof Blob === 'function' ? new Blob([payload], { type: 'text/plain' }) : payload;
-        nav.sendBeacon(endpoint.trim(), body);
-      }
-      return true;
-    } catch (e) {
-      return false;
-    }
-  }
-
-  function trackApkClick(href) {
-    var abi = detectAbiFromHref(href);
-    track('apk_download_click', { abi: abi });
-    var page = typeof location !== 'undefined' && location.pathname ? location.pathname : '';
-    if (isComparePage(page)) {
-      track('compare_to_download_click', { abi: abi });
-    }
-  }
-
   function link(href, text, cls) {
     var a = el('a', cls || null, text);
     a.href = href; a.rel = 'noopener';
@@ -435,17 +334,6 @@
     dlg.appendChild(inn);
     // Backdrop click: the dialog element itself is the backdrop area (its content fills the box).
     dlg.addEventListener('click', function (e) { if (e.target === dlg) dlg.close(); });
-    // Track release asset and all-releases clicks inside the modal/sheet.
-    dlg.addEventListener('click', function (e) {
-      var a = e.target && typeof e.target.closest === 'function' ? e.target.closest('a[href]') : null;
-      if (!a) return;
-      var href = a.getAttribute('href') || a.href || '';
-      if (/\.apk(?:[?#]|$)/i.test(href)) trackApkClick(href);
-      else {
-        var cta = classifyCtaHref(href);
-        if (cta) track(cta, {});
-      }
-    });
     return { dlg: dlg, close: close };
   }
 
@@ -511,29 +399,7 @@
   function init() {
     readStrings();
     // Wired at load, so a click before GitHub answers still shows the dialog (for the baked version).
-    document.querySelectorAll('[data-dl]').forEach(function (a) {
-      a.addEventListener('click', function (e) {
-        trackApkClick(a.getAttribute('href') || a.href || '');
-        showDialog(a, e);
-      });
-    });
-    // Outbound store & GitHub releases links (outside the dialog, which has its own listener).
-    document.addEventListener('click', function (e) {
-      var a = e.target && typeof e.target.closest === 'function' ? e.target.closest('a[href]') : null;
-      if (!a || a.hasAttribute('data-dl')) return;
-      if (typeof a.closest === 'function' && a.closest('dialog.dlg')) return;
-      var cta = classifyCtaHref(a.getAttribute('href') || a.href || '');
-      if (cta) track(cta, {});
-    });
-    // Checksum / SHA-256 verification <details> expand (site/index.html uses id="verify").
-    document.querySelectorAll('details').forEach(function (det) {
-      var summary = det.querySelector('summary');
-      var label = (summary && summary.textContent) || det.textContent || '';
-      if (det.id !== 'verify' && !isChecksumDetails(label)) return;
-      det.addEventListener('toggle', function () {
-        if (det.open) track('checksum_expand', {});
-      });
-    });
+    document.querySelectorAll('[data-dl]').forEach(function (a) { a.addEventListener('click', function (e) { showDialog(a, e); }); });
     try { var cs = document.currentScript; if (cs && cs.src) BASE = cs.src.replace(/[^\/]*$/, ''); } catch (e) {}
     var envP = detectEnv();
     // Desktop mode does not need GitHub: show the QR code as soon as we know it is not an Android phone.
@@ -558,7 +424,6 @@
     STRINGS: STRINGS,
     pickLatest: pickLatest, pickAsset: pickAsset, detectEnv: detectEnv, formatSize: formatSize,
     recentReleases: recentReleases, buildDialog: buildDialog, fallbackDialog: fallbackDialog, formatDate: formatDate, versionOf: versionOf, buttonLabel: buttonLabel, releaseLabel: releaseLabel, buttonTitle: buttonTitle, fileLabel: fileLabel,
-    detectAbiFromHref: detectAbiFromHref, isComparePage: isComparePage, classifyCtaHref: classifyCtaHref, isValidEndpoint: isValidEndpoint, isChecksumDetails: isChecksumDetails, isTrackingBlocked: isTrackingBlocked, track: track,
     classify: classify, init: init,
   };
 });

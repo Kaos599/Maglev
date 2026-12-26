@@ -3,6 +3,8 @@
 // Plain node, no dependencies. Exits 1 on any failure.
 const fs = require('fs');
 const path = require('path');
+const os = require('os');
+const { spawnSync } = require('child_process');
 
 const ROOT = path.resolve(__dirname, '..');
 let failed = 0;
@@ -120,130 +122,6 @@ check('dialog fallback desktop: QR, no retry', dl.fallbackDialog('0.25', 'https:
 check('dialog fallback: baked version heading, no files', fb.heading === 'Downloading Maglev 0.25' && fb.files.length === 0 && fb.retryUrl === 'https://x/u.apk');
 check('formatDate', dl.formatDate('2026-11-16T12:32:35Z') === '16 Nov 2026' && dl.formatDate('') === '' && dl.formatDate('junk') === '');
 
-// ---- privacy-first CTA tracking helpers
-check('detectAbiFromHref: arm64-v8a', dl.detectAbiFromHref('https://github.com/Kaos599/Maglev/releases/download/v1.7/Maglev-v1.7-arm64-v8a.apk') === 'arm64-v8a');
-check('detectAbiFromHref: armeabi-v7a', dl.detectAbiFromHref('Maglev-v1.7-armeabi-v7a.apk') === 'armeabi-v7a');
-check('detectAbiFromHref: x86_64', dl.detectAbiFromHref('Maglev-v1.7-x86_64.apk?ref=1') === 'x86_64');
-check('detectAbiFromHref: universal', dl.detectAbiFromHref('https://example.com/Maglev-v1.7-universal.apk') === 'universal');
-check('detectAbiFromHref: unknown for non-matching URL', dl.detectAbiFromHref('https://example.com/Maglev-v1.7.apks') === 'unknown' && dl.detectAbiFromHref('') === 'unknown');
-check('isComparePage: matches /compare and -alternative', dl.isComparePage('/maglev/compare') && dl.isComparePage('/maglev/compare/') && dl.isComparePage('/maglev/1dm-alternative') && dl.isComparePage('/maglev/1dm-alternative/'));
-check('isComparePage: false for home and feature pages', !dl.isComparePage('/maglev') && !dl.isComparePage('/maglev/youtube-downloader-android'));
-check('classifyCtaHref: obtainium host and scheme', dl.classifyCtaHref('https://apps.obtainium.imranr.dev/redirect?r=obtainium://add/https://github.com/Kaos599/Maglev') === 'obtainium_click' && dl.classifyCtaHref('obtainium://add/https://github.com/Kaos599/Maglev') === 'obtainium_click');
-check('classifyCtaHref: orion store exact hosts', dl.classifyCtaHref('https://rookieenough.github.io/Orion-Data/redirect.html?id=maglev') === 'orion_store_click' && dl.classifyCtaHref('https://orion.store/apps/maglev') === 'orion_store_click');
-check('classifyCtaHref: rejects loose obtainium/orion substrings', dl.classifyCtaHref('https://example.com/blog/obtainium-review') === null && dl.classifyCtaHref('https://example.com/orion-nebula') === null && dl.classifyCtaHref('https://rookieenough.github.io/other') === null);
-check('classifyCtaHref: github releases page', dl.classifyCtaHref('https://github.com/Kaos599/Maglev/releases') === 'github_releases_click' && dl.classifyCtaHref('https://github.com/Kaos599/Maglev/releases/tag/v1.7') === 'github_releases_click');
-check('classifyCtaHref: does not misclassify APK download as github_releases_click', dl.classifyCtaHref('https://github.com/Kaos599/Maglev/releases/download/v1.7/Maglev-v1.7-universal.apk') === null);
-check('classifyCtaHref: null for unrelated link', dl.classifyCtaHref('https://harshdayal.dev/maglev/faq') === null && dl.classifyCtaHref('') === null);
-check('isValidEndpoint: accepts relative / and https: only', dl.isValidEndpoint('/collect') && dl.isValidEndpoint('https://stats.example.com/e') && !dl.isValidEndpoint('//evil.com/e') && !dl.isValidEndpoint('http://insecure.example.com/e') && !dl.isValidEndpoint('javascript:alert(1)') && !dl.isValidEndpoint(''));
-check('isChecksumDetails: matches verify and SHA-256', dl.isChecksumDetails('Verify the download (SHA-256)') && dl.isChecksumDetails('Checksums') && !dl.isChecksumDetails('Older versions'));
-check('isTrackingBlocked: respects DNT and GPC', dl.isTrackingBlocked({ doNotTrack: '1' }) && dl.isTrackingBlocked({ globalPrivacyControl: true }) && !dl.isTrackingBlocked({ doNotTrack: '0', globalPrivacyControl: false }) && !dl.isTrackingBlocked({}));
-check('track: safe no-op in node without window/location', typeof dl.track('apk_download_click', { abi: 'universal' }) === 'boolean');
-
-// ---- mocked DOM/event tests for track() and init() wiring
-(() => {
-  const vm = require('vm');
-  const dlSrc = fs.readFileSync(path.join(ROOT, 'site/assets/download.js'), 'utf8');
-
-  function runWithMockDom({ pathname = '/maglev', doNotTrack = '0', globalPrivacyControl = false, endpoint = '' } = {}) {
-    const dispatched = [];
-    const beacons = [];
-    const docListeners = {};
-    const dlListeners = [];
-    const verifyListeners = [];
-    const verifyEl = {
-      id: 'verify',
-      open: false,
-      querySelector: (s) => (s === 'summary' ? { textContent: "Check it's the real Maglev" } : null),
-      textContent: "Check it's the real Maglev",
-      addEventListener: (ev, fn) => { if (ev === 'toggle') verifyListeners.push(fn); },
-    };
-    const apkBtn = {
-      href: 'https://github.com/Kaos599/Maglev/releases/download/v1.7/Maglev-v1.7-arm64-v8a.apk',
-      getAttribute: (n) => (n === 'href' ? 'https://github.com/Kaos599/Maglev/releases/download/v1.7/Maglev-v1.7-arm64-v8a.apk' : null),
-      hasAttribute: (n) => n === 'data-dl',
-      closest: () => null,
-      addEventListener: (ev, fn) => { if (ev === 'click') dlListeners.push(fn); },
-    };
-    const windowObj = {
-      MAGLEV_ANALYTICS_ENDPOINT: endpoint,
-      dispatchEvent: (ev) => dispatched.push(ev),
-    };
-    function MockCustomEvent(type, init) {
-      this.type = type;
-      this.detail = init && init.detail;
-    }
-    const sandbox = {
-      window: windowObj,
-      self: windowObj,
-      location: { pathname },
-      navigator: {
-        userAgent: ANDROID,
-        platform: 'Linux aarch64',
-        doNotTrack,
-        globalPrivacyControl,
-        sendBeacon: (url, body) => { beacons.push({ url, body }); return true; },
-      },
-      CustomEvent: MockCustomEvent,
-      Blob: function MockBlob(parts, opts) { this.parts = parts; this.type = opts && opts.type; },
-      URL,
-      HTMLDialogElement: undefined, // skip modal rendering during click test
-      AbortController: undefined,
-      fetch: () => Promise.reject(new Error('offline in test')),
-      setTimeout,
-      clearTimeout,
-      document: {
-        currentScript: null,
-        documentElement: { lang: 'en', classList: { add: () => {}, remove: () => {} } },
-        getElementById: () => null,
-        querySelectorAll: (sel) => {
-          if (sel === '[data-dl]') return [apkBtn];
-          if (sel === 'details') return [verifyEl];
-          return [];
-        },
-        addEventListener: (ev, fn) => { (docListeners[ev] = docListeners[ev] || []).push(fn); },
-      },
-    };
-    vm.runInNewContext(dlSrc, sandbox);
-    return { api: windowObj.MaglevDownload, dispatched, beacons, docListeners, dlListeners, verifyEl, verifyListeners, apkBtn };
-  }
-
-  const m1 = runWithMockDom({ pathname: '/maglev/fa/compare', endpoint: 'https://stats.example.com/cta' });
-  m1.dlListeners.forEach((fn) => fn({ preventDefault: () => {} }));
-  const e1 = m1.dispatched.map((e) => e.detail);
-  check('DOM: CustomEvent maglev:cta carries event, page and abi',
-    m1.dispatched.length === 2 && m1.dispatched[0].type === 'maglev:cta'
-    && e1[0].event === 'apk_download_click' && e1[0].page === '/maglev/fa/compare' && e1[0].abi === 'arm64-v8a');
-  check('DOM: compare_to_download_click fires on /maglev/fa/compare',
-    e1[1] && e1[1].event === 'compare_to_download_click' && e1[1].abi === 'arm64-v8a');
-  check('DOM: sendBeacon uses text/plain Blob for valid https endpoint',
-    m1.beacons.length === 2 && m1.beacons[0].url === 'https://stats.example.com/cta' && m1.beacons[0].body.type === 'text/plain');
-
-  // Verify non-double-firing: document click on a [data-dl] .apk link emits nothing extra.
-  m1.docListeners.click.forEach((fn) => fn({ target: { closest: () => m1.apkBtn } }));
-  check('DOM: document click ignores [data-dl] .apk link (no double-fire)', m1.dispatched.length === 2);
-
-  // Checksum <details id="verify"> toggle: open fires checksum_expand, close does not.
-  m1.verifyEl.open = true;
-  m1.verifyListeners.forEach((fn) => fn());
-  m1.verifyEl.open = false;
-  m1.verifyListeners.forEach((fn) => fn());
-  const verifyEvents = m1.dispatched.filter((e) => e.detail.event === 'checksum_expand');
-  check('DOM: det.id === verify fires checksum_expand only on open', verifyEvents.length === 1);
-
-  // DNT/GPC suppression blocks both CustomEvent and sendBeacon.
-  const mDnt = runWithMockDom({ doNotTrack: '1', endpoint: 'https://stats.example.com/cta' });
-  mDnt.api.track('apk_download_click', { abi: 'universal' });
-  const mGpc = runWithMockDom({ globalPrivacyControl: true, endpoint: 'https://stats.example.com/cta' });
-  mGpc.api.track('apk_download_click', { abi: 'universal' });
-  check('DOM: DNT and GPC suppress CustomEvent and sendBeacon',
-    mDnt.dispatched.length === 0 && mDnt.beacons.length === 0 && mGpc.dispatched.length === 0 && mGpc.beacons.length === 0);
-
-  // Invalid endpoint sends zero beacons while still dispatching local CustomEvent.
-  const mBad = runWithMockDom({ endpoint: 'http://insecure.example.com/cta' });
-  mBad.api.track('obtainium_click', {});
-  check('DOM: invalid http:// endpoint sends zero beacons', mBad.dispatched.length === 1 && mBad.beacons.length === 0);
-})();
-
 // ---- generated page
 const html = fs.readFileSync(path.join(ROOT, 'site/index.html'), 'utf8');
 const anchors = [...html.matchAll(/<a\b[^>]*>[\s\S]*?<\/a>/g)].map((m) => m[0]);
@@ -265,6 +143,121 @@ check('QR svg is committed and download.js uses it', fs.existsSync(path.join(ROO
 check('index.html: no Other-files block left in the install section', !html.includes('id="other-files"') && !html.includes('data-dl-versions'));
 check('index.html: files and All releases still reachable without JS (noscript)', /<noscript>[\s\S]*All releases on GitHub[\s\S]*<\/noscript>/.test(html));
 check('index.html: JSON-LD downloadUrl unchanged', html.includes('"downloadUrl":"https://github.com/Kaos599/Maglev/releases/latest"') || html.includes('"downloadUrl": "https://github.com/Kaos599/Maglev/releases/latest"'));
+
+// Exercise the snapshot command with local data, without network access.
+const counterDir = fs.mkdtempSync(path.join(os.tmpdir(), 'maglev-count-test-'));
+try {
+  const input = path.join(counterDir, 'releases.json');
+  const runCounter = (...args) => spawnSync(process.execPath, [path.join(__dirname, 'snapshot-release-downloads.mjs'), ...args], { encoding: 'utf8' });
+  const assets = [
+    { name: 'Maglev-v1.7-arm64-v8a.apk', download_count: 11 },
+    { name: 'Maglev-v1.7-armeabi-v7a.apk', download_count: 2 },
+    { name: 'Maglev-v1.7-x86_64.apk', download_count: 3 },
+    { name: 'Maglev-v1.7-universal.apk', download_count: 4 },
+    { name: 'other.apk', download_count: 5 },
+    { name: 'checksums.txt', download_count: 1000 },
+  ];
+  fs.writeFileSync(input, JSON.stringify([
+    { tag_name: 'v1.7', draft: false, prerelease: false, published_at: '2026-12-20T00:00:00Z', assets },
+    { tag_name: 'beta', draft: false, prerelease: true, assets: [{ name: 'Maglev-beta-arm64-v8a.apk', download_count: 7 }] },
+    { tag_name: 'draft', draft: true, prerelease: false, assets },
+    { tag_name: 'no-apk', draft: false, prerelease: false, assets: [{ name: 'checksums.txt', download_count: 3 }] },
+  ]));
+  const result = runCounter('--file', input);
+  const json = /```json\n([\s\S]*?)\n```/.exec(result.stdout);
+  const summary = json && JSON.parse(json[1]);
+  check('counter: offline report succeeds with Markdown and JSON', result.status === 0 && /\| Tag \| Published \|/.test(result.stdout) && !!summary);
+  check('counter: counts four ABIs and includes unknown APKs', !!summary && JSON.stringify(summary.totals) === JSON.stringify({ 'arm64-v8a': 18, 'armeabi-v7a': 2, x86_64: 3, universal: 4, total: 32 }));
+  check('counter: includes prereleases and excludes drafts and releases without APKs', !!summary && summary.rows.length === 2 && summary.rows[0].published_at === '2026-12-20' && summary.rows[1].prerelease && /beta \(pre\)/.test(result.stdout));
+  fs.writeFileSync(input, '{"message":"API failure"}');
+  const invalid = runCounter('--file', input);
+  check('counter: rejects a non-array response instead of reporting zero downloads', invalid.status !== 0 && /array/i.test(invalid.stderr));
+  check('counter: --file requires a path', runCounter('--file').status !== 0);
+  check('counter: --help succeeds without network', runCounter('--help').status === 0);
+
+  const localRelease = { tag_name: 'v1', draft: false, prerelease: false, assets: [{ name: 'Maglev-v1-universal.apk', download_count: 7 }] };
+  for (const pair of [[localRelease, localRelease], [{ ...localRelease, id: 42 }, { ...localRelease, id: 42 }], [{ ...localRelease, id: 42 }, localRelease]]) {
+    fs.writeFileSync(input, JSON.stringify(pair));
+    const duplicate = runCounter('--file', input);
+    const match = /```json\n([\s\S]*?)\n```/.exec(duplicate.stdout);
+    const value = match && JSON.parse(match[1]);
+    check('counter: local duplicate ID or tag is counted once', duplicate.status === 0 && !!value && value.rows.length === 1 && value.totals.total === 7);
+  }
+  for (const bad of [{ name: 'bad.apk' }, { name: 'bad.apk', download_count: -1 }, { name: 'bad.apk', download_count: 1.5 }, { name: 'bad.apk', download_count: '7' }]) {
+    fs.writeFileSync(input, JSON.stringify([{ ...localRelease, assets: [bad] }]));
+    const invalidCount = runCounter('--file', input);
+    check('counter: invalid local APK count fails without a report', invalidCount.status !== 0 && !invalidCount.stdout.includes('```json'));
+  }
+  fs.writeFileSync(input, JSON.stringify([{ tag_name: 'v1', draft: false, prerelease: false }]));
+  const missingAssets = runCounter('--file', input);
+  check('counter: missing local assets fails without a report', missingAssets.status !== 0 && !missingAssets.stdout.includes('```json'));
+  fs.writeFileSync(input, JSON.stringify([{ ...localRelease, id: 1 }, { ...localRelease, tag_name: 'v2', id: 1 }]));
+  const conflictingIds = runCounter('--file', input);
+  check('counter: conflicting release identities fail', conflictingIds.status !== 0 && !conflictingIds.stdout.includes('```json'));
+  for (const repeatedAssets of [
+    [{ id: 8, name: 'one.apk', download_count: 7 }, { id: 8, name: 'two.apk', download_count: 7 }],
+    [{ id: 8, name: 'one.apk', download_count: 7 }, { id: 8, name: 'one.apk', download_count: 7 }],
+    [{ name: 'one.apk', download_count: 7 }, { name: 'one.apk', download_count: 7 }],
+    [{ id: 8, name: 'one.apk', download_count: 7 }, { name: 'one.apk', download_count: 7 }],
+  ]) {
+    fs.writeFileSync(input, JSON.stringify([{ ...localRelease, assets: repeatedAssets }]));
+    const duplicateAsset = runCounter('--file', input);
+    check('counter: duplicate asset ID or filename fails without a report', duplicateAsset.status !== 0 && !duplicateAsset.stdout.includes('```json'));
+  }
+  for (const missingFlag of [{ tag_name: 'v1', prerelease: false, assets: [] }, { tag_name: 'v1', draft: false, assets: [] }]) {
+    fs.writeFileSync(input, JSON.stringify([missingFlag]));
+    const invalidFlags = runCounter('--file', input);
+    check('counter: local releases require both visibility flags', invalidFlags.status !== 0 && !invalidFlags.stdout.includes('```json'));
+  }
+
+  const mock = path.join(counterDir, 'mock-fetch.cjs');
+  fs.writeFileSync(mock, `
+    const scans = JSON.parse(process.env.MAGLEV_TEST_PAGES);
+    let scan = -1;
+    global.fetch = async (url, options) => {
+      const u = new URL(url);
+      if (u.origin !== 'https://api.github.com' || u.pathname !== '/repos/Kaos599/Maglev/releases' || u.searchParams.get('per_page') !== '100' || options.redirect !== 'error') throw Error('unexpected request: ' + url);
+      const page = Number(u.searchParams.get('page') || '1');
+      if (page === 1) scan++;
+      const pages = scans[Math.min(scan, scans.length - 1)];
+      const data = pages[page - 1] ?? [];
+      return new Response(JSON.stringify(data.body ?? data), { status: data.status || 200 });
+    };
+  `);
+  const runPages = (pages, scans = [pages]) => spawnSync(process.execPath, ['--require', mock, path.join(__dirname, 'snapshot-release-downloads.mjs')], {
+    encoding: 'utf8', env: { ...process.env, MAGLEV_TEST_PAGES: JSON.stringify(scans) },
+  });
+  const apiRelease = (id, tag, count) => ({ id, tag_name: tag, draft: false, prerelease: false, assets: [{ name: `Maglev-${tag}-universal.apk`, download_count: count }] });
+  const newer = apiRelease(10, 'v2', 4), older = apiRelease(9, 'v1', 7);
+  const paged = runPages([[newer], [newer, older], []]);
+  const pagedJson = /```json\n([\s\S]*?)\n```/.exec(paged.stdout);
+  const pagedSummary = pagedJson && JSON.parse(pagedJson[1]);
+  check('counter: fetches older pages and counts repeated releases once', paged.status === 0 && !!pagedSummary && pagedSummary.rows.length === 2 && pagedSummary.totals.total === 11);
+  const hundred = Array.from({ length: 100 }, (_, i) => apiRelease(i + 1, `v${i + 1}`, 1));
+  const boundary = runPages([hundred, [hundred[99], apiRelease(101, 'v101', 3)], []]);
+  const boundaryJson = /```json\n([\s\S]*?)\n```/.exec(boundary.stdout);
+  const boundarySummary = boundaryJson && JSON.parse(boundaryJson[1]);
+  check('counter: fetches beyond 100 releases and deduplicates a shifted boundary', boundary.status === 0 && !!boundarySummary && boundarySummary.rows.length === 101 && boundarySummary.totals.total === 103);
+  const missed = apiRelease(102, 'v102', 9);
+  const shifted = runPages([], [[[newer], [older], []], [[newer, missed], [older], []]]);
+  check('counter: detects a release shifting into an already-read page', shifted.status !== 0 && /chang|unstable/i.test(shifted.stderr) && !shifted.stdout.includes('```json'));
+  const secondScanError = runPages([], [[[newer], []], [{ status: 503, body: { message: 'unavailable' } }]]);
+  check('counter: a failed verification scan never prints a partial report', secondScanError.status !== 0 && /503/.test(secondScanError.stderr) && !secondScanError.stdout.includes('```json'));
+  const badPage = runPages([[newer], { body: { message: 'bad response' } }]);
+  check('counter: rejects a malformed later page without a partial report', badPage.status !== 0 && !badPage.stdout.includes('```json'));
+  const httpError = runPages([[newer], { status: 403, body: { message: 'rate limited' } }]);
+  check('counter: reports HTTP errors on later pages', httpError.status !== 0 && /403/.test(httpError.stderr) && !httpError.stdout.includes('```json'));
+  const missingId = runPages([[{ tag_name: 'v1', assets: [] }]]);
+  check('counter: rejects a release without an API identity', missingId.status !== 0 && !missingId.stdout.includes('```json'));
+  const missingCount = runPages([[{ ...newer, assets: [{ name: 'Maglev-v2-universal.apk' }] }]]);
+  check('counter: rejects an API APK without a valid download count', missingCount.status !== 0 && !missingCount.stdout.includes('```json'));
+  const missingFlags = runPages([[{ id: 2, tag_name: 'v2', assets: [] }]]);
+  check('counter: rejects an API release without visibility flags', missingFlags.status !== 0 && !missingFlags.stdout.includes('```json'));
+  const noReleases = runPages([[]]);
+  check('counter: an empty API result produces a zero total', noReleases.status === 0 && /"total": 0/.test(noReleases.stdout));
+} finally {
+  fs.rmSync(counterDir, { recursive: true, force: true });
+}
 
 if (failed) { console.log(`\n${failed} check(s) failed`); process.exit(1); }
 console.log('\nall checks passed');
