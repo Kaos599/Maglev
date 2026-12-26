@@ -1645,7 +1645,7 @@ export const quickShareCopy = {
     partOfPlaylist: 'Part of a playlist',
     getPlaylist: 'Get the playlist',
     chooseVideos: 'Choose videos',
-    openInBrowser: "Open in Maglev's browser",
+    openInBrowser: 'Browser',
     updateNow: 'Update now',
     addingToMaglev: 'Adding to Maglev',
     slowTitle: 'This site is taking too long',
@@ -2367,6 +2367,7 @@ export const signInCopy = {
   needsTitle: 'This video needs your account',
   needsTitleShort: 'Needs your account',
   needsBody: (site: string) => `${site} only shows this video to people who are signed in.`,
+  mayNeedAccountBody: 'This post may need a sign-in, or it may have been removed.',
   signInTo: (site: string) => `Sign in to ${site}`,
   /** Half of a button pair; the sheet's title already names the site. */
   signIn: 'Sign in',
@@ -2483,7 +2484,7 @@ export const signInCopy = {
     SIGN_IN_FILE_UNREADABLE: 'Import your cookies file again',
     SIGN_IN_UNAVAILABLE: "Couldn't use your account",
   },
-  openInBrowser: "Open in Maglev's browser",
+  openInBrowser: 'Browser',
   notInCookiesFile: 'Not in your cookies file',
 } as const;
 // endregion sign-in

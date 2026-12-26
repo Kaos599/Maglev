@@ -7,10 +7,10 @@ import { ThemeColors, radius, spacing, type } from '../../constants/theme';
 import { PLAYLIST_COPY as C, linkBatchCopy as BC, quickShareCopy, signInCopy, videoReadErrorTitle, workRowCopy } from '../../constants/copy';
 import { Button, PressableScale, ProgressBar, type ButtonVariant } from '../ui';
 import { OPTIONS_COPY } from '../../utils/downloadOptions';
-import { addedCount, alreadyCount, canTryWithAccount, failedCount, isPlaylistUrl, reselectPost, needAccountCount, notAddedCount, unreachedCount } from '../../utils/videoPlaylist';
+import { addedCount, alreadyCount, bulkRetryCount, canTryWithAccount, failedCount, isPlaylistUrl, reselectPost, needAccountCount, notAddedCount, unreachedCount } from '../../utils/videoPlaylist';
 import { CARD_TOO_BIG_TEXT } from '../../utils/downloadCopy';
 import { isMusicLink, isPostLink, linkKind, videoSiteErrorMessage } from '../../utils/videoSites';
-import { isSignInCode } from '../../utils/signIn';
+import { BROWSER_ACTION_ACCESSIBILITY_LABEL, isSignInCode } from '../../utils/signIn';
 import { openBrowser } from '../../utils/browser/openBrowser';
 import type { TransferFilter } from './model';
 import { batchCanUndo, listStoppedLine, queueAllAdded, queueLive, queuePaused, type VideoWork } from './useVideoWork';
@@ -23,6 +23,7 @@ interface RowButton {
   variant: ButtonVariant;
   /** A call for this queue is in flight: one tap at a time. */
   disabled?: boolean;
+  accessibilityLabel?: string;
 }
 
 export interface WorkRow {
@@ -121,7 +122,7 @@ export function useWorkRows(work: VideoWork): WorkRow[] {
       // Only a finished list runs its failed videos again where it is; a stopped or full one is started over from its screen.
       const reopen = reselectPost(q);
       if (reopen) extra.push(C.oldSelection);
-      const canRetryFailed = !reopen && !q.batch && q.state === 'done' && failures + unreached > 0;
+      const canRetryFailed = !reopen && !q.batch && q.state === 'done' && (bulkRetryCount(q) ?? unreached) > 0;
       const buttons: RowButton[] = [];
       if (canRetryFailed) buttons.push({ label: unreached > 0 ? workRowCopy.resume : C.tryAgainFailed(failures), variant: 'secondary', onPress: () => void work.retryFailed(q.id) });
       if (!reopen && canTryWithAccount(q)) buttons.push({ label: signInCopy.queueTryWithAccount, variant: 'secondary', onPress: () => void work.tryWithAccount(q.id) });
@@ -152,13 +153,13 @@ export function filterRows(rows: readonly WorkRow[], filter: TransferFilter, que
 }
 
 function jobFix(j: VideoJob, router: ReturnType<typeof useRouter>): RowButton | null {
-  const b = (label: string, onPress: () => void): RowButton => ({ label, onPress, variant: 'secondary' });
+  const b = (label: string, onPress: () => void, accessibilityLabel?: string): RowButton => ({ label, onPress, variant: 'secondary', accessibilityLabel });
   // Old jobs can still carry a browser action. A private link stays private even after its tab closes.
   const action = j.private && j.action === 'open_browser' ? 'open' : j.action;
   // Jobs saved before the file limit had its own action can still say Try again.
   switch (j.code === 'FILE_TOO_LARGE' ? 'storage' : action) {
     case 'open_browser':
-      return b(quickShareCopy.video.openInBrowser, () => openBrowser(router, { url: j.url }));
+      return b(quickShareCopy.video.openInBrowser, () => openBrowser(router, { url: j.url }), BROWSER_ACTION_ACCESSIBILITY_LABEL);
     case 'open':
       return b(C.openJob, () => router.push({ pathname: '/download-options', params: { url: j.url, ...(j.private ? { private: '1' } : {}) } }));
     case 'try_again':
@@ -277,7 +278,7 @@ export function WorkRows({ rows }: { rows: WorkRow[] }) {
             )}
             <View style={styles.actions}>
               {r.buttons.map((b) => (
-                <Button key={b.label} label={b.label} variant={b.variant} disabled={b.disabled} onPress={b.onPress} />
+                <Button key={b.label} label={b.label} accessibilityLabel={b.accessibilityLabel} variant={b.variant} disabled={b.disabled} onPress={b.onPress} />
               ))}
             </View>
           </View>

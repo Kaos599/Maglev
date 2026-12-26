@@ -4,6 +4,8 @@ Maglev's own saved passwords for its browser: what is in the file, what a save, 
 
 `PasswordStore.tla` follows the rows through every order of writes. `PasswordKeys.tla` follows the key, the screen lock and the unlock. `LostKey.tla` follows what Android says about a key that went with the screen lock.
 
+`OldSignIns.tla` models an old list, historical deletions with no record, an absent or partially populated vault, and failed or interrupted Clear. With no receipt, Maglev leaves the old list untouched because it cannot tell an unimported account from a deleted one. Clear writes a pending marker, removes the vault, then writes a completed marker; a pending marker prevents old-list cleanup until Clear is retried. A completed marker prevents the list being imported and permits cleanup. `ClearOldRetry.tla` follows Clear through old-key deletion, acknowledgement, failure, restart and a new save. A retry of the same Clear finishes cleanup without clearing a newer save. Because the screens use the same call for retry and a new Clear, the bridge reports a retryable failure if newer rows exist instead of claiming they were cleared; another confirmation clears the passwords then present. An interrupted Clear after restart first asks the person to review what remains.
+
 ```bash
 node scripts/check-models.js specs/password-store
 ```
@@ -39,6 +41,13 @@ node scripts/check-models.js specs/password-store
 | `SeemsToHaveWorked` | `PasswordVault.worked(sure = false)`: only a mark on the row. No password is dropped. |
 | `SiteChanges` | Nothing: the site does this. |
 | `Delete`, `Clear` | `PasswordVault.delete`, `PasswordVault.clear` |
+| `Migrate`, `ForgetOld` | `PasswordDesk.moveOld`, `PasswordVault.moveOld`; unknown history is held back, and the caller removes the old list only after a durable receipt or completed Clear |
+| `Delete`, `ClearBegin`, `ClearFinish` | `PasswordVault.delete`, `PasswordVault.clear`; `DiskStoreFile.markOldSignInsCleared` and `finishOldSignInsClear` bracket the store deletion |
+| `ClearStart`, `ClearUnlink`, `FinishClear`, `SaveAfterClear` | `PasswordVault.clear` invalidates the cached document and waiting tickets as soon as unlink succeeds; `DiskStoreFile.finishOldSignInsClear` confirms the marker. |
+| `DeleteEntry`, `RetryDelete` | `PasswordVault.delete` and `DiskStoreFile.confirmWrite` retry a renamed but unsynced deletion within the same process. |
+| `ReportClear` | `passwordsApi.passwordsClear` in `utils/passwords/bridge.ts`: erase the old SecureStore key and acknowledge it before reporting success. |
+| `NativeClear`, `EraseOld`, `Ack`, `Retry` | `PasswordVault.clear`, `finishOldClear` and `clearPasswords` in the bridge; `PasswordDesk.moveOld` acknowledges only a completed Clear. |
+| `Start`, `Save`, `Exception`, `Fail`, `Revisit`, `Finish` | `finishPendingPasswordClear`, `clearInOrder`, `finishClear` and `moveOldSignIns`; `PasswordDesk.status` obtains the counts, revision and cleanup marker under the vault lock. |
 | `Import`, `UndoImport` | `PasswordVault.importApply`, `PasswordVault.importUndo` |
 | `DayPasses` | `PasswordVault.undoNow`: a day later there is nothing to undo, and the next write drops what was kept. |
 | `Close` | Nothing: Android does this. |
@@ -53,13 +62,71 @@ node scripts/check-models.js specs/password-store
 
 Each row is one lock (`PasswordVault`) and one write of the whole file: a temporary file, a sync, a rename, a sync of the folder. A key that nothing uses any more goes after that, and stays when the folder couldn't be synced.
 
+`DeleteRecovery.tla` separates unlink from marker finalization and checks that a later save cannot use the removed cached document. It also checks that a same-process retry confirms an unconfirmed delete. The model does not cover a power cut before a directory sync, nor retry after process death: an unsynced directory entry can revert and the retry receipt is in memory.
+
+`DeleteEntry.tla` checks the full document before an individual deletion and before and after confirming a pending rename. A later write by the same vault can carry the deletion forward. A missing, unreadable, restored or different document cannot stand in for it, even at the same revision. If a retry finds the row restored, deleting it requires a fresh decision after the failed retry. The model assumes a single writer during the locked read and write. The unreadable settings banner offers only a new read.
+
+`ClearCleanup.tla` checks that a retry never clears newer entries or exceptions, completion is not reported using a stale snapshot, and a failed background attempt can be retried on a later visit. Cleanup is separate from a new Clear. A marker-finalization failure can be retried in the same process without deleting the vault again. After process death an unfinished marker cannot prove the unlink completed, so the old list is retained and cleanup waits; it is never imported automatically.
+
+`ClearRestart.tla` starts before or after unlink, or with a completed Clear awaiting cleanup. An unfinished marker stays unconfirmed across startup, even if the encrypted file is missing. Only the foreground can return a notice. After that notice, another explicit Clear with the same counts, revision and marker state goes through the normal native confirmation. A new save or exception before that tap requires another notice. Background cleanup acknowledges a completed Clear. A durable review obligation survives process death after acknowledgement. A restart forgets the notice itself, so surviving rows or exceptions require another foreground notice before a fresh Clear. Only the foreground can verify an unchanged empty vault and finish review. Concurrent taps share one result.
+
+`ClearRevision.tla` models a save during the native unlock and an unknown review state. The bridge's `clearState` supplies
+the reviewed revision, `PasswordDesk.clear` waits for unlock, and `PasswordVault.clear` compares the readable revision
+while holding the same lock used to delete. A mismatch or unreadable vault leaves both stores alone. The model bounds concurrent writes to one, separates unknown initial inspection from loss of readability during unlock,
+and requires a confirmed unlink before completion. A valid, unchanged revision must reach the unlink attempt. The post-unlock read checks the stored snapshot as well as the revision.
+Authorization only permits an unlink attempt. The old copy can go only after successful unlink and marker completion.
+DiskStoreFile distinguishes absence from inspection and unlink failures. ClearRestart covers the later acknowledgement and restart.
+
+The restart model treats the native confirmation as successful and one new save or exception as a change of snapshot. The bridge tests also cover cancellation, unavailable status, repeated calls, changed revisions and failures while deleting or acknowledging the legacy item.
+
+For old-key cleanup, `passwordsStatus` also carries `oldClearPending` (true after a completed Clear awaits cleanup, false when none awaits it, null while Clear is unconfirmed) and `oldClearSavedKnown` (whether the saved count was read). The bridge removes only `browser.httpAuth`, then passes `__maglev_clear_complete__` to `passwordsMoveOld` to acknowledge cleanup. The acknowledgement never clears a vault. An unconfirmed Clear cannot authorize cleanup. These fields and the internal acknowledgement are described in the boundary contract.
+
+The acknowledgement file means review is pending. Only an empty, unchanged vault at the expected revision allows
+the foreground to rename it to the reviewed marker. The next Clear invalidates both markers before publishing completion.
+Disk inspection and removal treat only ENOENT as absence. Host tests use the JVM file APIs on synthetic files.
+
 ## Designs tried
 
 | Design | What it did | Result |
 |---|---|---|
+| `DeleteEntry.cfg` | Delete and retry against the reviewed document, including a later local save. | Only the matching durable deletion succeeds. |
+| `DeleteEntryCache.cfg` | Write from cache over a replacement. | `PreserveDisk` breaks. |
+| `DeleteEntryBlind.cfg` | Sync an unchecked replacement. | `CheckBeforeSync` breaks. |
+| `DeleteEntryOnce.cfg` | Replace the document during sync without another check. | `ConfirmOnlyCurrent` breaks. |
+| `DeleteRecovery.cfg` | Drop the cached vault after unlink and confirm a renamed delete on retry. | `NoResurrection` and `SuccessConfirms` hold in this bounded model. |
+| `DeleteRecoveryCache.cfg` | Retain the cached vault after unlink. | `NoResurrection` breaks. |
+| `DeleteRecoveryRetry.cfg` | Report a retry successful without syncing. | `SuccessConfirms` breaks. |
+| `ClearRestart.cfg` | Restart, clean up only a completed Clear, share concurrent taps and allow a fresh explicit Clear after notice. | Requires all five rules. |
+| `ClearRestartEarly.cfg` | Delete an old copy before a confirmed Clear. | `LegacyOnlyAfterClear` breaks. |
+| `ClearRestartReclear.cfg` | Treat a cleanup check as a fresh Clear. | `Protect` breaks. |
+| `ClearRestartInterrupted.cfg` | Refuse every Clear after interruption. | `CanClear` breaks. |
+| `ClearRestartSticky.cfg` | Keep checking after a notice about newer data. | `CanClear` breaks. |
+| `ClearRestartDouble.cfg` | Give a simultaneous tap a different reply. | `OneReply` breaks. |
+| `ClearRevisionCache.cfg` | Trust cached data after a read failure. | `NoUnreviewedDeletion` breaks. |
+| `ClearRevisionInspect.cfg` | Infer absence on inspection failure. | `UnknownKeepsOld` breaks. |
+| `ClearRevisionUnlink.cfg` | Complete without unlink. | `RequireUnlink` breaks. |
+| `ClearRevisionStuck.cfg` | Refuse every valid request. | `ValidCanClear` breaks. |
+| `ClearRestartForget.cfg` | Lose the review obligation after acknowledgement on restart. | `ReviewSurvives` breaks. |
+| `ClearRevision.cfg` | Compare a known reviewed revision after the unlock under the deletion lock. | All four rules hold. |
+| `ClearRevisionRace.cfg` | Ignore a save during the unlock. | `NoUnreviewedDeletion` breaks. |
+| `ClearRevisionUnknown.cfg` | Treat an unknown revision as permission to clear. | `UnknownKeepsOld` breaks. |
+| `ClearCleanup.cfg` | Compare both counts and revision after cleanup, keep new data, and release failed in-flight recovery. | All three rules hold. |
+| `ClearCleanupStale.cfg` | Report from an earlier snapshot. | `NoFalseSuccess` breaks. |
+| `ClearCleanupReclear.cfg` | Clear the vault again on a cleanup retry. | `NoRetryErases` breaks. |
+| `ClearCleanupStuck.cfg` | Keep a completed failed recovery promise forever. | `NoStuckRecovery` breaks. |
 | `PasswordStore.cfg` | A clear or a delete also ends the saves that wait. One write for an import. The previous passwords stay until the site surely took the new one. | All rules hold. |
 | `LateComesBack.cfg` | A waiting save doesn't notice the clear. | `ClearedStays` breaks: sign in, clear, and the site's answer writes the password again. |
 | `RowByRow.cfg` | The import writes one row at a time. | `ImportWhole` breaks when Android closes Maglev after the first. |
+| `OldSignIns.cfg` | Hold an unreceipted old list; block import after Clear and report success only after erasing the old list. | `DeletedStays`, `MarkerTruth`, `UnknownIsRetained` and `ReportedClearErasesOld` hold for the bounded model. |
+| `OldSignInsHistorical.cfg` | Import an unreceipted list even though a prior deletion may be unrecorded. | `DeletedStays` breaks, including when the vault is empty. |
+| `OldSignInsEarlyClear.cfg` | Report Clear before erasing the old list. | `ReportedClearErasesOld` breaks. |
+| `ClearOldRetry.cfg` | Retry old-key cleanup without clearing the vault again. | `NewStays`, `SuccessAfterErase` and `NoUnapprovedDeletion` hold. |
+| `ClearOldRetryReclears.cfg` | A cleanup retry clears the vault a second time. | `NewStays` breaks after a new save. |
+| `ClearOldRetryEarly.cfg` | Report success before old-key deletion. | `SuccessAfterErase` breaks. |
+| `ClearOldRetryAuto.cfg` | Normal startup deletes an unreceipted old list. | `NoUnapprovedDeletion` breaks. |
+| `OldSignInsWithoutReceipt.cfg` | Old rows are written with neither a durable receipt nor deletion records. | `DeletedStays` breaks after a deletion and a retry, even with one write. |
+| `OldSignInsWithoutDeletion.cfg` | A deletion before migration leaves no record. | `DeletedStays` breaks when the waiting migration resumes. |
+| `OldSignInsFailedMarker.cfg` | A failed clear marker counts as completed. | `MarkerTruth` breaks before Clear has completed. |
 | `Overwrites.cfg` | A new password replaces the old one. | `GoodKept` breaks on the first wrong Update. |
 | `GuessDrops.cfg` | The previous passwords go once the new one seems to have worked. | `GoodKept` breaks: on a page that is a guess. |
 | `UndoBlind.cfg` | Undo puts back every row the import touched. | `LaterKept` breaks: a later edit is lost. |
@@ -148,3 +215,8 @@ No unit test reaches the Keystore or the prompt. On Android 7, 8.1, 10, 11, 14 a
 7. Import a file and close Maglev during it, several times. The list has all of it or none.
 8. Import with "Use the file's", change one of the entries, then undo. A question names how many go and how many go back, the prompt says "undo the last import", and the changed one stays.
 9. Import again, set the phone's clock two days ahead and open the Passwords page. "Undo the last import" is gone.
+# R6 recovery checks
+
+`ReviewR6` distinguishes a refused clear from a completed unlink, and retires old keys only when a recovered clear has
+no newer document. `PasswordVault.oldClearPending` handles finalization; `utils/passwords/bridge.ts` reports the result.
+The negative configurations claim deletion without unlink or omit retirement. The model abstracts the Keystore.

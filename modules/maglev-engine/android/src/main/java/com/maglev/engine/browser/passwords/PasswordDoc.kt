@@ -91,6 +91,10 @@ internal class Doc(
     val undo: ImportUndo?,
     /** The key pairs that Android has erased for good. Written down, because an old Android doesn't always say so again. */
     val lostKeys: Set<String> = emptySet(),
+    /** The old HTTP sign-ins have already been committed to this store. */
+    val oldSignInsMoved: Boolean = false,
+    /** Compatibility field from older vaults; new deletions do not add fingerprints. */
+    val oldSignInsRemoved: Set<String> = emptySet(),
 ) {
     fun with(
         keyId: String? = this.keyId,
@@ -99,7 +103,15 @@ internal class Doc(
         never: List<String> = this.never,
         undo: ImportUndo? = this.undo,
         lostKeys: Set<String> = this.lostKeys,
-    ) = Doc(rev, printKey, keyId, wraps, rows, never, undo, lostKeys)
+        oldSignInsMoved: Boolean = this.oldSignInsMoved,
+        oldSignInsRemoved: Set<String> = this.oldSignInsRemoved,
+    ) = Doc(rev, printKey, keyId, wraps, rows, never, undo, lostKeys, oldSignInsMoved, oldSignInsRemoved)
+
+    /** Two divergent writes from the same document can have the same revision and print key. */
+    fun sameSnapshot(other: Doc): Boolean =
+        rev == other.rev && printKey.contentEquals(other.printKey) && keyId == other.keyId &&
+            wraps == other.wraps && rows == other.rows && never == other.never && undo == other.undo &&
+            lostKeys == other.lostKeys && oldSignInsMoved == other.oldSignInsMoved && oldSignInsRemoved == other.oldSignInsRemoved
 
     /** The next version, without the content keys nothing uses any more. */
     fun next(): Doc {
@@ -112,7 +124,7 @@ internal class Doc(
         undo?.rows?.forEach { u -> u.before?.let { note(it) } }
         val left = wraps.filterKeys { it in used }
         val keys = left.values.mapTo(HashSet()) { it.keyId }
-        return Doc(rev + 1, printKey, keyId, left, rows, never, undo, lostKeys.filterTo(LinkedHashSet()) { it in keys || it == keyId })
+        return Doc(rev + 1, printKey, keyId, left, rows, never, undo, lostKeys.filterTo(LinkedHashSet()) { it in keys || it == keyId }, oldSignInsMoved, oldSignInsRemoved)
     }
 
     fun keyIds(): Set<String> = (wraps.values.map { it.keyId } + listOfNotNull(keyId)).toSet()
@@ -127,6 +139,8 @@ internal class Doc(
         .put("never", JSONArray().also { a -> never.forEach { a.put(it) } })
         .put("undo", undo?.let { json(it) } ?: JSONObject.NULL)
         .put("lostKeys", JSONArray().also { a -> lostKeys.forEach { a.put(it) } })
+        .put("oldSignInsMoved", oldSignInsMoved)
+        .put("oldSignInsRemoved", JSONArray().also { a -> oldSignInsRemoved.forEach { a.put(it) } })
         .toString().toByteArray(Charsets.UTF_8)
 
     companion object {
@@ -151,6 +165,8 @@ internal class Doc(
                 undo = if (o.isNull("undo")) null else undo(o.getJSONObject("undo")),
                 // A file of an early test build has none.
                 lostKeys = if (!o.has("lostKeys")) emptySet() else strings(o.getJSONArray("lostKeys")).toSet(),
+                oldSignInsMoved = if (o.has("oldSignInsMoved")) o.getBoolean("oldSignInsMoved") else false,
+                oldSignInsRemoved = if (o.has("oldSignInsRemoved")) strings(o.getJSONArray("oldSignInsRemoved")).toSet() else emptySet(),
             )
         }
 

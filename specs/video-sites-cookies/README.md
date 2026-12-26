@@ -128,8 +128,15 @@ stateDiagram-v2
   [*] --> None: Download N videos with Use my account off
   [*] --> Granted: Download N videos with Use my account on (grant written before the queue)
   None --> Granted: Try these with my account
-  Granted --> None: Stop using my account (the site's sheet or the queue's card), or the queue is done, stopped or dismissed
+  Granted --> Parked: the queue is done or full
+  Parked --> Granted: Try again while the grant still exists
+  Granted --> None: Stop using my account, stop the queue or dismiss it
+  Parked --> None: Stop using my account on the site or dismiss the queue
 ```
+
+## Consent after a full disk
+
+`FullRetryConsent.tla` models an active grant becoming dormant when a queue ends, a retry activating only a grant still present, and a restart between the two writes. The site and queue stop actions delete active and dormant grants. A saved flag is not permission: `FullRetryStaleFlag.cfg` shows the revocation it would undo. Older ended queues without a grant retry without account access; a new explicit account choice may grant it again. The same rule applies to a completed queue's retry.
 
 ## Where your account comes from
 
@@ -654,7 +661,7 @@ What Maglev does:
 | Imported file in `noBackupFilesDir`, encrypted | `SignInStore` (decision 6) |
 | Only the target site's cookies | `SignInCookies.collect` filter (decision 4) |
 | Private browsing cookies never used | Private profiles, Default-profile reads, the sign-in tab always normal; fallback `PrivateMarker` + `SignInFiles.write` (model rules `NoPrivateCookiesUsed`, `MarkerTruthful`) |
-| A playlist uses your account only while you allow it | `SignInGrants` (grants end with the queue, its card's stop or the site's stop) + `SignInFiles.write` (model `QueueAccount.tla`, rules `NoAccountAfterStop`, `YesKept`) |
+| A playlist uses your account only while you allow it | `SignInGrants` (grants park when the queue ends; its card's stop, site's stop or dismissal removes them) + `SignInFiles.write` (model `QueueAccount.tla`, rules `NoAccountAfterStop`, `YesKept`) |
 
 ## The models
 
@@ -718,7 +725,7 @@ One queue and one site are enough. Each grant names its queue, and the only step
 
 | Design | What it did | Result |
 |---|---|---|
-| `QueueAccount.cfg` | The grant is written before the queue; each entry checks the list and the grant when its read needs the account and again in `SignInFiles.write`; Stop using removes the site and its grants in one lock section, the queue card's stop removes the queue's grant, the queue's end revokes it, and the card's switch going off takes back only the entry it added. | All rules hold in all 658 reachable states. |
+| `QueueAccount.cfg` | The grant is written before the queue; each entry checks the list and the grant when its read needs the account and again in `SignInFiles.write`; Stop using removes the site and its grants in one lock section, the queue card's stop removes the queue's grant, the queue's end makes it unusable (parked in the implementation), and the card's switch going off takes back only the entry it added. | All rules hold in all 658 reachable states. |
 | `QueueSavedOn.cfg` | "Use my account" saved as a plain flag in the queue file (decision 14 before the grant). | `NoAccountAfterStop` breaks in 5 steps: you start with yes, an entry checks, you stop using your account, and the write still sees the flag. |
 | `QueueCheckOnce.cfg` | The entry checks once, when its read needs the account; the write trusts it. | `NoAccountAfterStop` breaks in 5 steps: the stop lands between the check and the write. |
 | `GrantAfterQueue.cfg` | The queue is written first, the grant after it. | `YesKept` breaks in 3 steps: Android closes Maglev between the two, and the queue runs again with no yes. |
@@ -740,7 +747,7 @@ One queue and one site are enough. Each grant names its queue, and the only step
 | `Write` | `SignInFiles.write(…, grant(queueId))` | `SignInFiles.lock` |
 | `ReadEnds` | `SignInFiles.release`, then the result written | `SignInFiles.lock`, then `VideoWork.lock` |
 | `QueueEnds` | `PlaylistQueue` marks the queue done (Stop adding and dismiss end it the same way here) | `VideoWork.lock` |
-| `RevokeQueue` | `SignInGrants.revokeQueue`, right after | `SignInFiles.lock` |
+| `RevokeQueue` | `SignInGrants.parkQueue` after done/full, or `revokeQueue` after a stop | `SignInFiles.lock` |
 | `AndroidKills`, `Restart` | Android; `EngineHost`'s start runs `SignInGrants.sweep` (drops grants of queues that aren't running) | `SignInFiles.lock` |
 
 The queue's own transitions are in [`specs/video-sites-quick/PlaylistQueue.tla`](../video-sites-quick/PlaylistQueue.tla): `YouRetryWithAccount` (done → running, not offered after a self-stop for another reason) and `ListStopsItself` (running → done, the entries left `listStopped`).
@@ -897,3 +904,8 @@ On Android 16, with a release-signed build unless said. **Owner** marks a check 
 - expo-document-picker `copyToCacheDirectory` (default true copies into the cache) — https://docs.expo.dev/versions/latest/sdk/document-picker/
 - Google refuses OAuth in embedded WebViews — https://developers.google.com/identity/siwg/best-practices ; a 2026 report of the YouTube `ServiceLogin` sign-in working in an Android WebView — https://github.com/SanuSanal/YouPipe/blob/main/docs/account.md
 - Maglev's existing Keystore pattern: `modules/maglev-engine/android/src/main/java/com/maglev/engine/debrid/DebridTokenStore.kt` (branch `feature/debrid-core`)
+# R6 recovery checks
+
+`ReviewR6` checks that an unavailable grant store cannot report revocation while a grant survives, and that superseded
+queue refreshes do not create multiple polling timers. `SignInGrants` owns revocation; `QueueView` owns polling. The
+negative configurations remove those guards. The model abstracts the filesystem and does not prove its durability.

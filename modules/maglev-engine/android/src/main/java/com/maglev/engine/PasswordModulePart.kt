@@ -37,6 +37,12 @@ internal suspend fun passwordReply(context: Context?, block: suspend PasswordDes
 private suspend fun PasswordDesk.wholeStatus(context: Context): Map<String, Any?> =
     PasswordCharge.now(context, Passwords.activity()).fields(context) + status(Passwords.pagesWork())
 
+/** Both destructive clear and foreground verification require an exact JavaScript revision. */
+private fun checkedRevision(revision: Double): Long {
+    if (!revision.isFinite() || revision < 0 || revision > 9_007_199_254_740_991.0 || revision % 1.0 != 0.0) throw PasswordException(PwCode.BUSY)
+    return revision.toLong()
+}
+
 /** Who is in charge, and the list. */
 internal fun ModuleDefinitionBuilder.passwordListFunctions(context: () -> Context?) {
     AsyncFunction("passwordsStatus") { promise: Promise -> reply(context(), promise) { wholeStatus(it) } }
@@ -65,7 +71,13 @@ internal fun ModuleDefinitionBuilder.passwordListFunctions(context: () -> Contex
     AsyncFunction("passwordRestorePrevious") { id: String, promise: Promise -> reply(context(), promise) { restorePrevious(id); null } }
     AsyncFunction("passwordDelete") { id: String, promise: Promise -> reply(context(), promise) { delete(id); null } }
     AsyncFunction("passwordsNeverRemove") { origin: String, promise: Promise -> reply(context(), promise) { neverRemove(origin); null } }
-    AsyncFunction("passwordsClear") { promise: Promise -> reply(context(), promise) { clear() } }
+    AsyncFunction("passwordsClear") { revision: Double, promise: Promise -> reply(context(), promise) {
+        clear(checkedRevision(revision))
+    } }
+    AsyncFunction("passwordsFinishClearReview") { revision: Double, promise: Promise -> reply(context(), promise) {
+        finishClearReview(checkedRevision(revision))
+        null
+    } }
 }
 
 private val PasswordDesk.downloads get() = DownloadSignIn(this, EngineHost.downloadSite)

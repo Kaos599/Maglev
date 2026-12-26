@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState } from 'react-native';
-import * as SecureStore from 'expo-secure-store';
-import { onPasswordEvent, passwordsApi as api } from './bridge';
+import { finishPendingPasswordClear, onPasswordEvent, passwordsApi as api } from './bridge';
 import { chargeLine } from './logic';
 import type { Charge, PasswordFailure, PasswordRow, PasswordsStatus } from './types';
 
@@ -62,17 +61,12 @@ export function useChargeLine(status: PasswordsStatus | null, who: Charge | unde
 let moving: Promise<void> | null = null;
 
 /**
- * Test builds before this kept HTTP sign-ins in SecureStore. The text goes to the store unread, once, and is deleted
- * only after the store has it. A phone with no screen lock can't take it yet, so the next start tries again.
+ * Old sign-ins stay where they are. Only finish cleanup for a Clear the person already requested.
  */
 export function moveOldSignIns(): Promise<void> {
-  moving ??= (async () => {
-    try {
-      const raw = await SecureStore.getItemAsync('browser.httpAuth');
-      if (raw !== null && (await api.passwordsMoveOld(raw)).ok) await SecureStore.deleteItemAsync('browser.httpAuth');
-    } catch {
-      // Unreadable: it stays where it is.
-    }
-  })();
-  return moving;
+  if (moving) return moving;
+  const work = finishPendingPasswordClear();
+  moving = work;
+  void work.then(() => { if (moving === work) moving = null; }, () => { if (moving === work) moving = null; });
+  return work;
 }

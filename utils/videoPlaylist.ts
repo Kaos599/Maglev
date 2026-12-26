@@ -276,6 +276,13 @@ export function failedCount(entries: QueueEntryLike[], stoppedWhy?: string | nul
   return entries.filter((e) => (e.result === 'failed' || e.result === 'timeout') && !blocksRetry(e.code) && !(stoppedWhy === 'account' && asksForAccount(e))).length;
 }
 
+/** A finished queue's bulk count is unknown when its revocable account grant could change what native retries. */
+export function bulkRetryCount(q: VideoQueue): number | null {
+  if (q.state !== 'done') return 0;
+  if (q.entries.some(asksForAccount) || (q.stoppedWhy === 'account' && waitingCount(q) > 0)) return null;
+  return failedCount(q.entries, q.stoppedWhy) + unreachedCount(q);
+}
+
 /** The entries of an ended list that its site stopped before their turn. They say Waiting. None in a batch, or in an old post list that only Choose again helps: nothing goes on with those. */
 export function waitingCount(q: VideoQueue): number {
   return q.batch || reselectPost(q) ? 0 : q.entries.filter((e) => e.result === 'listStopped').length;
@@ -323,7 +330,7 @@ export function needAccountCount(q: QueueLike): number {
  */
 export function canTryWithAccount(q: VideoQueue): boolean {
   const waits = q.state === 'done' && q.stoppedWhy === 'account' && waitingCount(q) > 0;
-  if (q.state === 'running' || (needAccountCount(q) === 0 && !waits)) return false;
+  if (q.state !== 'done' || (needAccountCount(q) === 0 && !waits)) return false;
   return !q.listStoppedBy || q.stoppedWhy === 'account';
 }
 

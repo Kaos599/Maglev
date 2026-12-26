@@ -541,6 +541,7 @@ const FOOTER_ORDER_ALLOW = {
   'app/debrid/[id].tsx': [1, 0, 'in-page action block'],
   'app/settings/storage.tsx': [1, 0, 'Use default folder under Change folder'],
   'components/ErrorScreen.tsx': [1, 0, 'crash screen: Copy details under Reload'],
+  'components/videoSites/SignInBlock.tsx': [1, 0, 'missing site: preserve retry then Browser order'],
   'components/detail/DoneActions.tsx': [1, 0, 'Share and Open folder under Open'],
   'components/tips/TipCard.tsx': [1, 0, 'end of a topic: the other choice under Next'],
   'components/transfers/TeachingEmptyState.tsx': [1, 0, 'empty state mid-screen'],

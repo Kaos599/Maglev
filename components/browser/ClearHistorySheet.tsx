@@ -66,7 +66,10 @@ export function ClearHistorySheet({ visible, mode, onClose }: { visible: boolean
       if (!reply.ok) {
         const f = failure(reply);
         if (f) haptic('fail');
-        setWhy(f?.text ?? null);
+        // A cleanup failure can follow a successful native clear, so the generic write error is not truthful here.
+        setWhy(reply.code === 'PW_WRITE_FAILED' && !reply.message
+          ? "Passwords may already have been removed, but clearing wasn't finished. Try again."
+          : f?.text ?? null);
         setPhase(f ? 'failed' : 'choosing');
         return;
       }

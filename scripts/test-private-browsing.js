@@ -577,8 +577,8 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
     check('the one read of a player page sends its cookie to that page\'s host only', /cookieGoesTo\(owner, u\)/.test(read(eng + 'browser/StreamLinkRefresh.kt')));
 
     const queue = read(eng + 'videosites/PlaylistQueue.kt');
-    check('a private queue keeps that its videos and photos were read with your account',
-      /val account = hidden && \(q\.optBoolean\("useAccount", false\) \|\| read\.signIn\.used\)/.test(queue) && (queue.match(/noSite = hidden, account = account/g) || []).length === 4);
+    check('a private queue tags account use only from an actual read or an active queue grant',
+      /val site = q\.optString\("usedSite"\)\.takeIf \{ it\.isNotEmpty\(\) \}[\s\S]{0,140}val account = hidden && \(read\.signIn\.used \|\| \(site != null && SignInGrants\.hasGrant\(c, qid, site\)\)\)/.test(queue) && (queue.match(/noSite = hidden, account = account/g) || []).length === 4);
     check('a list of links added during private browsing is read without your account too, and so are its later fresh links',
       /if \(LinkSignIn\.heldBack\(c\)\) q\.put\("noSession", true\)\.put\("signIn", VideoSites\.SIGN_IN_OFF\)\.put\("noSite", true\)/.test(queue));
     check('Stats keeps no site for a plain file of private browsing, from a list of links or from a link pasted while it is open',

@@ -73,4 +73,99 @@ class SignInStoreTest {
         assertFalse(SignInGrants.allows(phone, site, Need.Grant("queue")))
         assertTrue(SignInGrants.allows(phone, "other.example", Need.Grant("queue")))
     }
+    @Test fun fullQueueParksAndResumesOnlyItsExistingGrant() {
+        SignInGrants.grant(phone, "queue", site)
+        SignInGrants.parkQueue(phone, "queue")
+        assertFalse(SignInGrants.hasGrant(phone, "queue", site))
+        assertFalse(SignInGrants.allows(phone, site, Need.Grant("queue")))
+        assertTrue(SignInGrants.resumeQueue(phone, "queue"))
+        assertTrue(SignInGrants.hasGrant(phone, "queue", site))
+    }
+
+    @Test fun siteStopDeletesParkedConsentAndRetryCannotRestoreIt() {
+        SignInGrants.grant(phone, "queue", site)
+        SignInGrants.parkQueue(phone, "queue")
+        SignInStore.removeSite(phone, site)
+        assertFalse(SignInGrants.resumeQueue(phone, "queue"))
+        assertFalse(SignInGrants.hasGrant(phone, "queue", site))
+    }
+
+    @Test fun unreadableGrantDocumentCannotReportRevocationAndRetryRemovesIt() {
+        SignInGrants.grant(phone, "queue", site)
+        SignInGrants.parkQueue(phone, "queue")
+        SignInStore.addSite(phone, site)
+        val file = File(SignInFiles.dir(phone), "grants.json")
+        val original = file.readBytes()
+        file.writeText("not a grant document")
+        try {
+            SignInStore.removeSite(phone, site)
+            org.junit.Assert.fail("an unreadable grant document cannot confirm revocation")
+        } catch (_: Exception) { }
+        assertTrue(SignInStore.isListed(phone, site))
+        file.writeBytes(original)
+        assertTrue(SignInStore.removeSite(phone, site))
+        assertFalse(SignInGrants.resumeQueue(phone, "queue"))
+    }
+
+    @Test fun aGrantPathThatCannotBeReadNeverLooksLikeAnEmptyStore() {
+        SignInGrants.grant(phone, "queue", site)
+        SignInGrants.parkQueue(phone, "queue")
+        SignInStore.addSite(phone, site)
+        val file = File(SignInFiles.dir(phone), "grants.json")
+        val original = file.readBytes()
+        assertTrue(file.delete())
+        assertTrue(file.mkdir())
+        try {
+            SignInStore.removeSite(phone, site)
+            org.junit.Assert.fail("unreadable grants cannot confirm revocation")
+        } catch (_: Exception) { }
+        assertTrue(SignInStore.isListed(phone, site))
+        assertTrue(file.delete())
+        file.writeBytes(original)
+        assertTrue(SignInStore.removeSite(phone, site))
+        assertFalse(SignInGrants.resumeQueue(phone, "queue"))
+    }
+
+    @Test fun queueStopOrDismissDeletesParkedConsent() {
+        SignInGrants.grant(phone, "queue", site)
+        SignInGrants.parkQueue(phone, "queue")
+        assertTrue(SignInGrants.revokeQueue(phone, "queue"))
+        assertFalse(SignInGrants.resumeQueue(phone, "queue"))
+    }
+
+    @Test fun restartParksEndedQueuesAndDropsUnrelatedGrants() {
+        SignInGrants.grant(phone, "full", site)
+        SignInGrants.grant(phone, "running", site)
+        SignInGrants.grant(phone, "gone", site)
+        SignInGrants.sweep(phone, mapOf("full" to "full", "running" to "running"))
+        assertFalse(SignInGrants.hasGrant(phone, "full", site))
+        assertTrue(SignInGrants.hasGrant(phone, "running", site))
+        assertFalse(SignInGrants.resumeQueue(phone, "gone"))
+        assertTrue(SignInGrants.resumeQueue(phone, "full"))
+    }
+
+    @Test fun siteRevocationRemovesOnlyThatSiteAcrossActiveAndParkedQueues() {
+        SignInGrants.grant(phone, "parked", site)
+        SignInGrants.grant(phone, "parked", "other.example")
+        SignInGrants.grant(phone, "running", site)
+        SignInGrants.parkQueue(phone, "parked")
+        SignInGrants.revoke(phone, site)
+        assertFalse(SignInGrants.hasGrant(phone, "running", site))
+        assertTrue(SignInGrants.resumeQueue(phone, "parked"))
+        assertFalse(SignInGrants.hasGrant(phone, "parked", site))
+        assertTrue(SignInGrants.hasGrant(phone, "parked", "other.example"))
+    }
+
+    @Test fun retryWithoutGrantNeverCreatesConsentFromTheSite() {
+        assertFalse(SignInGrants.resumeQueue(phone, "queue"))
+        assertFalse(SignInGrants.hasGrant(phone, "queue", site))
+    }
+
+    @Test fun explicitAccountRetryCanReactivateParkedConsent() {
+        SignInGrants.grant(phone, "queue", site)
+        SignInGrants.parkQueue(phone, "queue")
+        SignInGrants.grant(phone, "queue", site)
+        assertTrue(SignInGrants.hasGrant(phone, "queue", site))
+    }
+
 }

@@ -5,11 +5,13 @@ import { ThemeColors, motion, radius, spacing, type } from '../../constants/them
 import { PixelIcon, PixelIconName } from '../PixelIcon';
 import { animateTo, useReduceMotion } from '../motion';
 import { Button } from './Button';
+import { ButtonPair } from './ButtonPair';
 
 export interface EmptyBlockAction {
   label: string;
   onPress: () => void;
   icon?: PixelIconName;
+  accessibilityLabel?: string;
 }
 
 export interface EmptyBlockProps {
@@ -18,6 +20,8 @@ export interface EmptyBlockProps {
   body?: string;
   primary?: EmptyBlockAction;
   secondary?: EmptyBlockAction;
+  /** Put two actions in their supplied order, wrapping when needed. */
+  pairedActions?: boolean;
   /** Tints the icon with the danger color for error states. */
   error?: boolean;
   testID?: string;
@@ -34,7 +38,7 @@ const RISE = 6;
  * overlapping 176 ms steps. It plays once per mount, never loops, and is skipped under reduce
  * motion. At rest both offsets are exactly 0 px.
  */
-export function EmptyBlock({ icon, title, body, primary, secondary, error, testID, children }: EmptyBlockProps) {
+export function EmptyBlock({ icon, title, body, primary, secondary, pairedActions = false, error, testID, children }: EmptyBlockProps) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const reduce = useReduceMotion();
@@ -64,9 +68,16 @@ export function EmptyBlock({ icon, title, body, primary, secondary, error, testI
         {body ? <Text style={styles.body}>{body}</Text> : null}
         {children}
         {primary || secondary ? (
-          <View style={styles.actions}>
-            {primary ? <Button label={primary.label} icon={primary.icon} onPress={primary.onPress} /> : null}
-            {secondary ? <Button label={secondary.label} icon={secondary.icon} onPress={secondary.onPress} variant="ghost" /> : null}
+          <View style={[styles.actions, pairedActions && primary && secondary && styles.pairedActions]}>
+            {pairedActions && primary && secondary ? (
+              <ButtonPair keepOrder>
+                <Button label={primary.label} accessibilityLabel={primary.accessibilityLabel} icon={primary.icon} onPress={primary.onPress} fullWidth />
+                <Button label={secondary.label} accessibilityLabel={secondary.accessibilityLabel} icon={secondary.icon} onPress={secondary.onPress} variant="secondary" fullWidth />
+              </ButtonPair>
+            ) : <>
+            {primary ? <Button label={primary.label} accessibilityLabel={primary.accessibilityLabel} icon={primary.icon} onPress={primary.onPress} /> : null}
+            {secondary ? <Button label={secondary.label} accessibilityLabel={secondary.accessibilityLabel} icon={secondary.icon} onPress={secondary.onPress} variant="ghost" /> : null}
+            </>}
           </View>
         ) : null}
       </Animated.View>
@@ -91,4 +102,5 @@ const makeStyles = (c: ThemeColors) =>
     title: { ...type.bodyStrong, fontSize: type.size.xl, color: c.text, marginTop: spacing.lg, textAlign: 'center' },
     body: { ...type.body, fontSize: type.size.md, lineHeight: 19, color: c.textMuted, marginTop: spacing.sm, textAlign: 'center', maxWidth: 300 },
     actions: { marginTop: spacing.xl, alignItems: 'center', gap: spacing.sm },
+    pairedActions: { alignSelf: 'stretch', alignItems: 'stretch' },
   });

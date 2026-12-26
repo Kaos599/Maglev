@@ -1,6 +1,11 @@
 package com.maglev.engine.browser.passwords
 
 import java.io.IOException
+import java.io.File
+import java.nio.file.Files
+import java.nio.file.LinkOption
+import java.nio.file.NoSuchFileException
+import java.nio.file.attribute.BasicFileAttributes
 
 /** A phone's Keystore, as far as Maglev can tell it from outside. */
 internal class FakeCrypto : PasswordCrypto {
@@ -11,6 +16,7 @@ internal class FakeCrypto : PasswordCrypto {
     val states = LinkedHashMap<String, KeyState>()
     private val keys = HashMap<String, ByteArray>()
     private var listKey: ByteArray? = null
+    val hasListKey: Boolean get() = listKey != null
     private var made = 0
     var unwraps = 0
     /** What the Keystore says about a key it has just made. */
@@ -85,20 +91,76 @@ internal class FakeCrypto : PasswordCrypto {
     }
 }
 
+/** The JVM equivalent of lstat/unlink, with real errors for invalid parents and inaccessible paths. */
+internal object JvmStorePaths : StorePaths {
+    override fun present(file: File): Boolean = try {
+        val info = Files.readAttributes(file.toPath(), BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
+        if (!info.isRegularFile) throw IOException("unexpected file type")
+        true
+    } catch (_: NoSuchFileException) {
+        false
+    }
+
+    override fun unlinkIfPresent(file: File) {
+        Files.deleteIfExists(file.toPath())
+    }
+}
+
 internal class FakeFile : StoreFile {
     var bytes: ByteArray? = null
     var full = false
     /** Whether a power cut can't bring the old file back. */
     var lasts = true
     var writes = 0
+    var failOnWrite: Int? = null
+    var oldCleared = false
+    var oldClearing = false
+    var oldClearAck = false
+    private var reviewed = false
+    var markerFailsAfterCreate = false
+    var finishFails = false
+
+    override fun oldSignInsCleared(): Boolean {
+        if (oldClearing) throw IOException("clear unfinished")
+        return oldCleared
+    }
+    override fun markOldSignInsCleared() {
+        if (full) throw IOException("full")
+        oldClearing = true
+        if (markerFailsAfterCreate) throw IOException("sync")
+    }
+
+    override fun finishOldSignInsClear() {
+        if (full || finishFails || !oldClearing) throw IOException("clear unfinished")
+        oldCleared = true
+        oldClearing = false
+        oldClearAck = false
+        reviewed = false
+    }
+
+    override fun oldSignInsCleanupPending() = oldSignInsCleared() && !oldClearAck
+    override fun ackOldSignInsClear() {
+        if (full || !oldSignInsCleared()) throw IOException("clear unfinished")
+        oldClearAck = true
+    }
+
+    override fun oldSignInsReviewPending() = oldSignInsCleared() && oldClearAck && !reviewed
+    override fun finishOldSignInsReview() {
+        if (full || !oldSignInsReviewPending()) throw IOException("review")
+        reviewed = true
+    }
 
     override fun read() = bytes
 
     override fun write(bytes: ByteArray): Boolean {
-        if (full) throw IOException("full")
+        if (full || writes + 1 == failOnWrite) throw IOException("full")
         writes++
         this.bytes = bytes
         return lasts
+    }
+
+    override fun confirmWrite() {
+        if (!lasts) throw IOException("sync")
     }
 
     override fun delete() {

@@ -109,10 +109,12 @@ function iconFor(code: string): SignInIcon {
 }
 
 /** Buttons for a video that needs your account (steps 2, 3 and 6 of "A video needs your account"). */
+export const BROWSER_ACTION_ACCESSIBILITY_LABEL = "Open in Maglev's browser";
+
 function needsAccountButtons(site: string, status: SignInBlockInput['status']): { line: string | null; buttons: SignInButton[] } {
   const canSignIn = status ? status.browser.available : true;
   const known = !!status?.known;
-  const fileCovers = !!status?.file.covers;
+  const fileCovers = !!status?.file.covers && !status?.file.unreadable;
   const signIn: SignInButton = { id: 'signIn', label: signInCopy.signInTo(site), primary: true, caption: signInCopy.signInToCaption };
   const tryWith = (primary: boolean): SignInButton => ({ id: 'tryWithAccount', label: signInCopy.tryWithAccount, primary });
   if (!canSignIn) {

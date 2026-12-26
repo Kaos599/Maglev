@@ -44,6 +44,12 @@ export type PasswordsStatus = {
   /** What undoing the last import would do now: passwords that go, and entries that get their old one back. */
   undo: { at: number; added: number; replaced: number } | null;
   revision: number;
+  /** Null means the preceding Clear has not been confirmed; missing on older native builds. */
+  oldClearPending?: boolean | null;
+  /** Legacy cleanup was acknowledged, but the foreground has not verified the empty vault yet. */
+  oldClearReviewPending?: boolean;
+  /** Whether the saved and never counts were actually read. */
+  oldClearSavedKnown?: boolean;
 };
 export type PasswordRow = {
   id: string;
@@ -121,7 +127,11 @@ export const passwordEditDrop = (ticket: string) => callNative('passwordEditDrop
 export const passwordRestorePrevious = (id: string) => callNative('passwordRestorePrevious', id);
 export const passwordDelete = (id: string) => callNative('passwordDelete', id);
 export const passwordsNeverRemove = (origin: string) => callNative('passwordsNeverRemove', origin);
-export const passwordsClear = () => callNative<{ removed: number }>('passwordsClear');
+/** Clears only the vault revision reviewed before the unlock. */
+export const passwordsClear = (expectedRevision: number) => callNative<{ removed: number }>('passwordsClear', expectedRevision);
+
+/** Completes only the foreground check. Never deletes passwords. */
+export const passwordsFinishClearReview = (expectedRevision: number) => callNative('passwordsFinishClearReview', expectedRevision);
 
 export const passwordOffer = () => callNative<{ offer: PasswordOffer | null }>('passwordOffer');
 export const passwordOfferSeen = (offerId: string) => callNative('passwordOfferSeen', offerId);

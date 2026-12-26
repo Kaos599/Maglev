@@ -81,7 +81,13 @@ internal class PasswordDesk(
 
     /** Without the fields of [PasswordCharge.Now]. [pagesWork]: this WebView can run Maglev's script apart from the page. */
     suspend fun status(pagesWork: Boolean): Map<String, Any?> = withContext(io) {
-        val (summary, wrong) = try { vault.summary() to null } catch (e: PasswordException) { null to e.code }
+        var wrong: PwCode? = null
+        val (summary, pending, review) = try {
+            vault.summaryAndOldClearPending()
+        } catch (e: PasswordException) {
+            wrong = e.code
+            Triple(null, try { vault.oldClearPending() } catch (_: PasswordException) { null }, false)
+        }
         val why = when {
             !hasScreenLock() -> PwCode.NO_SCREEN_LOCK
             wrong != null -> wrong
@@ -94,6 +100,9 @@ internal class PasswordDesk(
             "saved" to (summary?.saved ?: 0), "lost" to (summary?.lost ?: 0), "never" to (summary?.never ?: 0),
             "undo" to summary?.undo?.toMap(),
             "revision" to (summary?.rev ?: 0L),
+            "oldClearPending" to pending,
+            "oldClearReviewPending" to review,
+            "oldClearSavedKnown" to (summary != null),
         )
     }
 
@@ -143,20 +152,35 @@ internal class PasswordDesk(
 
     /** With no screen lock there is nobody to ask and nothing left to protect. */
     suspend fun delete(id: String) {
+        val remove = withContext(io) { vault.prepareDelete(id) }
         if (hasScreenLock()) unlockEach(UnlockFor.DELETE)
-        withContext(io) { vault.delete(id) }
+        withContext(io) { remove() }
     }
 
     suspend fun neverRemove(origin: String) = withContext(io) { vault.neverRemove(origin) }
 
-    suspend fun clear(): Map<String, Any?> {
+    suspend fun clear(expectedRevision: Long): Map<String, Any?> {
         if (hasScreenLock()) unlockEach(UnlockFor.DELETE_ALL)
-        val removed = withContext(io) { vault.clear() }
+        val removed = try {
+            withContext(io) { vault.clear(expectedRevision) }
+        } catch (e: PasswordException) {
+            // Unlink already invalidated the document even if its marker needs another sync.
+            if (e.details?.get("clearUnconfirmed") == true) endClearedSession()
+            throw e
+        }
+        endClearedSession()
+        return mapOf("removed" to removed)
+    }
+
+    suspend fun finishClearReview(expectedRevision: Long) = withContext(io) {
+        vault.finishClearReview(expectedRevision)
+    }
+
+    private fun endClearedSession() {
         endOpen()
         editing = null
         imports.clear()
         session.end()
-        return mapOf("removed" to removed)
     }
 
     // Who is in charge
@@ -429,33 +453,32 @@ internal class PasswordDesk(
     }
 
     /**
-     * The sign-ins an early test build kept elsewhere: a JSON list of origin, realm, username and password. An entry that is
-     * here already wins, so a second run changes nothing. A failure leaves the old list where it is, and so does text that is no
-     * list or has an entry that can't be read: somebody may still get something out of it. Then nothing is taken from it, since
-     * it is read again at the next start and would bring back what the person has deleted here. An address that isn't secure or
-     * an empty password can be read, but Maglev saves none, so those go with the list.
+     * An old list without a durable receipt may include accounts already deleted from the new store. Leave the list
+     * untouched instead of guessing. A completed Clear or a previous migration receipt permits cleanup.
      */
     suspend fun moveOld(raw: String): Map<String, Any?> = withContext(io) {
+        if (raw == "__maglev_clear_complete__") {
+            vault.acknowledgeOldClear()
+            return@withContext mapOf("moved" to 0, "kept" to 0)
+        }
         val list = try { JSONArray(raw) } catch (_: JSONException) { fail(PwCode.STORE_UNREADABLE) }
         val old = (0 until list.length()).map { i ->
             val o = list.optJSONObject(i) ?: fail(PwCode.STORE_UNREADABLE)
             if (o.opt("origin") !is String || o.opt("password") !is String) fail(PwCode.STORE_UNREADABLE)
             o
         }
-        var moved = 0
-        var kept = 0
-        for (o in old) {
-            val origin = PasswordSite.of(o.getString("origin")) ?: continue
+        val signIns = old.mapNotNull { o ->
+            val origin = PasswordSite.of(o.getString("origin")) ?: return@mapNotNull null
             val password = Secret(o.getString("password"))
             val account = Account(origin, o.opt("realm") as? String, o.opt("username") as? String ?: "")
-            if (password.isEmpty()) continue
-            if (vault.find(account) != null) kept++
-            else {
-                vault.put(vault.expect(account, password, PasswordVault.BY_BOX), worked = true)
-                moved++
-            }
+            if (password.isEmpty()) null else account to password
         }
-        mapOf("moved" to moved, "kept" to kept)
+        try {
+            val (moved, kept) = vault.moveOld(signIns)
+            mapOf("moved" to moved, "kept" to kept)
+        } finally {
+            signIns.forEach { (_, password) -> password.wipe() }
+        }
     }
 
     // Inside
