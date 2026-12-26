@@ -39,6 +39,7 @@ import { START_ENGINE_LABEL, engineStoppedBody, isEngineStopped } from '../utils
 import { findFinishedDownload, findFinishedSpotlight, spotlightPage } from '../utils/alreadyDownloaded';
 import { extractYouTubePlaylistUrl, isPlaylistUrl } from '../utils/videoPlaylist';
 import { openBrowser } from '../utils/browser/openBrowser';
+import { selectStream } from '../components/browser/foundFilter';
 import { NextTimeQuestion, SignInErrorBlock, useNextTimeQuestion } from '../components/videoSites/SignInBlock';
 import { VideoReadFailed } from '../components/videoSites/VideoReadFailed';
 import { isSignInCode, privateReadMode, startFailureText } from '../utils/signIn';
@@ -433,11 +434,11 @@ export default function AddDownloadScreen() {
         if (mine !== token.current) return;
         if (!sp.ok && isEngineStopped(sp)) { setStoppedProbe(sp); setPhase('error'); return; }
         if (sp.ok || (sp.code ?? '').toUpperCase().startsWith('STREAM_')) {
-          setStreamItem({
+          setStreamItem(selectStream({
             id: input, url: input, kind: 'video', mime: null, ext: streamKind === 'hls' ? 'm3u8' : 'mpd',
             name: '', size: null, width: null, height: null, source: 'page', stream: streamKind, pageUrl: '', pageTitle: '',
             private: privateLink,
-          });
+          }, '', null));
           setPhase('input');
           return;
         }
@@ -454,11 +455,11 @@ export default function AddDownloadScreen() {
       setProbe(null);
       // The server says the link is a playlist (its link has no .m3u8 or .mpd): the stream sheet takes it.
       if ((res.code ?? '').toUpperCase() === 'IS_STREAM') {
-        setStreamItem({
+        setStreamItem(selectStream({
           id: input, url: input, kind: 'video', mime: null, ext: 'm3u8',
           name: '', size: null, width: null, height: null, source: 'page', stream: 'hls', pageUrl: '', pageTitle: '',
           private: privateLink,
-        });
+        }, '', null));
         setPhase('input');
         return;
       }

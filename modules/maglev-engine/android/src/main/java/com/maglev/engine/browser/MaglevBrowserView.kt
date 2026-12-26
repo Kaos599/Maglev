@@ -2301,7 +2301,8 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         if (destroyed) return
         val now = playing.change() ?: return
         playingTold = SystemClock.uptimeMillis()
-        onPlayingMedia(mapOf("urls" to now.urls.toList(), "streams" to now.streams.toList(), "documentId" to documentId))
+        fun ids(addresses: Set<String>) = addresses.mapNotNull { FoundClassifier.requestAddress(it)?.let(FoundClassifier::idOf) }
+        onPlayingMedia(mapOf("ids" to ids(now.urls), "streamIds" to ids(now.streams), "documentId" to documentId))
     }
 
     private fun bindFrameScanners(rescan: Boolean = false) {

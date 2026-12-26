@@ -26,7 +26,8 @@ export function streamRowLabels(items: readonly FoundItem[]): Map<string, string
   const groups = new Map<string, FoundItem[]>();
   for (const item of items) {
     if (!item.stream) continue;
-    const key = JSON.stringify([item.name, foundDetail(item), streamHostLabel(item)]);
+    // A probe can replace different format names with the same quality.
+    const key = JSON.stringify([item.name, item.height || null, streamHostLabel(item)]);
     const group = groups.get(key) ?? [];
     group.push(item);
     groups.set(key, group);
@@ -46,7 +47,7 @@ export function foundRowMeta(
   streamLabel = '',
 ): { text: string; spoken: string } {
   const known = { ...item, height: item.height ?? found.height };
-  const rest = [foundDetail(known), streamHostLabel(known), streamLabel];
+  const rest = [foundDetail(known), streamHostLabel(item), streamLabel];
   const asked = found.size === null && !found.pending;
   const size = asked ? foundTray.sizeUnknown : foundSizeLabel(found);
   const spokenSize = asked ? size : found.size === null ? null : found.estimate ? `${foundTray.about} ${formatBytes(found.size)}` : size;

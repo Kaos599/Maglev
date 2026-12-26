@@ -4,6 +4,8 @@ import { useEngineTelemetry } from '../../context/EngineContext';
 import { waitsForLink } from '../transfers/relink';
 import type { RelinkTarget } from './FoundDownload';
 
+type DownloadListener = ((download: DownloadSnapshot | null) => void) & { isCurrent?: () => boolean };
+
 interface HandOff {
   id: string;
   /** The open that started it. A second one for the same download is a new hand-off. */
@@ -26,16 +28,18 @@ export function RelinkDownloadsWatcher({
 }: {
   id: string;
   downloadRef: MutableRefObject<DownloadSnapshot | null>;
-  onDownload: (download: DownloadSnapshot | null) => void;
+  onDownload: DownloadListener;
 }): null {
   const { downloads } = useEngineTelemetry();
   const download = downloads.find((d) => d.id === id) ?? null;
-  downloadRef.current = download;
+  if (onDownload.isCurrent?.() !== false) downloadRef.current = download;
   useEffect(() => {
     onDownload(download);
   }, [id, download, onDownload]);
   return null;
 }
+
+export type RelinkCompletion = ((used: boolean) => boolean) & { isCurrent: () => boolean };
 
 /**
  * The browser's side of "Get a new link from the page" (`specs/link-downloads`). Each open of the browser says
@@ -57,7 +61,7 @@ export function useRelinkHandOff(args: {
 }): {
   handOff: HandOff | null;
   target: RelinkTarget | null;
-  end: (used: boolean) => void;
+  end: RelinkCompletion;
   downloadRef: MutableRefObject<DownloadSnapshot | null>;
   onDownload: (download: DownloadSnapshot | null) => void;
 } {
@@ -65,6 +69,8 @@ export function useRelinkHandOff(args: {
   const [handOff, setHandOff] = useState<HandOff | null>(null);
   const [download, setDownload] = useState<DownloadSnapshot | null>(null);
   const downloadRef = useRef<DownloadSnapshot | null>(null);
+  const openRef = useRef(open);
+  if (typeof open === 'string') openRef.current = open;
   const tabIdsRef = useRef(tabIds);
   tabIdsRef.current = tabIds;
   const handOffRef = useRef(handOff);
@@ -151,5 +157,21 @@ export function useRelinkHandOff(args: {
 
   const waiting = download != null && handOff != null && download.id === handOff.id && waitsForLink(download);
   const target = useMemo(() => (handOff && download && waiting ? { download, resume: handOff.resume } : null), [handOff, download, waiting]);
-  return { handOff, target, end, downloadRef, onDownload };
+  const isCurrent = useMemo(() => {
+    const owner = handOff ? { open: handOff.open, id: handOff.id } : null;
+    return () => {
+      const current = handOffRef.current;
+      return !!owner && !!current && openRef.current === owner.open && current.open === owner.open && current.id === owner.id;
+    };
+  }, [handOff?.open, handOff?.id]);
+  // A refresh from an older open must never affect its replacement, even for the same download.
+  const scopedEnd = useMemo(() => Object.assign((used: boolean): boolean => {
+    if (!isCurrent()) return false;
+    end(used);
+    return true;
+  }, { isCurrent }), [isCurrent, end]);
+  const scopedOnDownload = useMemo(() => Object.assign((value: DownloadSnapshot | null) => {
+    if (isCurrent()) onDownload(value);
+  }, { isCurrent }), [isCurrent, onDownload]);
+  return { handOff, target, end: scopedEnd, downloadRef, onDownload: scopedOnDownload };
 }

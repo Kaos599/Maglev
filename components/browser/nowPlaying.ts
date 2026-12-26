@@ -1,57 +1,44 @@
 /**
- * Which rows of the Files tray to mark as playing. The page says what plays by address; the tray folds variant
- * playlists behind their master and lists each address once, so the mark goes to the row that stands for it.
+ * Which rows of the Files tray to mark as playing. Only a known variant can give its mark to another row.
  */
 import type { BrowserPlayingMediaEvent, FoundItem } from '../../modules/maglev-engine/src/MaglevBrowser';
-import { coversPlaylist, foundUrlKey, hlsParts, normalizeMediaUrl } from './foundFilter.ts';
+import { coversPlaylist, hlsParts } from './foundFilter.ts';
 import { foldStreams } from './foundStreams.ts';
 
 export const NONE_PLAYING: ReadonlySet<string> = new Set();
 
 /** `found` is everything the page gave, `listed` the rows the tray shows. A row the user removed is never marked. */
 export function playingIds(found: readonly FoundItem[], listed: readonly FoundItem[], playing: BrowserPlayingMediaEvent | null | undefined): ReadonlySet<string> {
-  if (!playing || (!playing.urls.length && !playing.streams.length)) return NONE_PLAYING;
+  if (!playing || (!playing.ids.length && !playing.streamIds.length)) return NONE_PLAYING;
   const { rows, rowOf } = foldStreams(found);
-  // Match the tray's own deduplication, which keeps every HLS query byte.
-  const rowKey = (item: FoundItem) => `${item.stream === 'hls' ? 'hls:' : 'file:'}${foundUrlKey(item.url, item.stream === 'hls')}`;
-  const byKey = new Map<string, FoundItem>();
-  for (const row of rows) if (!byKey.has(rowKey(row))) byKey.set(rowKey(row), row);
-  const shown = new Set(listed.map((i) => i.id));
-  const out = new Set<string>();
-  const mark = (item: FoundItem | null | undefined) => {
-    const row = item && rowOf.get(item.id);
-    const listedRow = row && (byKey.get(rowKey(row)) ?? row);
-    // File deduplication can hide a different request. It must not acquire that request's playing mark.
-    if (row && listedRow && row.id === item?.id && foundUrlKey(row.url, true) !== foundUrlKey(listedRow.url, true)) return;
-    if (listedRow && shown.has(listedRow.id)) out.add(listedRow.id);
-  };
-  // Request queries are opaque: order, encoding and every parameter can change what is playing.
-  const at = new Map<string, FoundItem | null>();
+  const byId = new Map<string, FoundItem | null>();
   for (const item of found) {
-    if (!normalizeMediaUrl(item.url)) continue;
-    const key = foundUrlKey(item.url, true);
-    const previous = at.get(key);
-    if (previous === undefined) at.set(key, item);
-    else if (previous && rowKey(rowOf.get(previous.id) ?? previous) !== rowKey(rowOf.get(item.id) ?? item)) at.set(key, null);
+    const previous = byId.get(item.id);
+    if (previous === undefined) byId.set(item.id, item);
+    else if (previous && previous.stream !== item.stream) byId.set(item.id, null);
   }
-  const itemAt = (url: string) => normalizeMediaUrl(url) ? at.get(foundUrlKey(url, true)) : undefined;
-  for (const url of playing.urls) mark(itemAt(url));
-  for (const url of playing.streams) {
-    const item = itemAt(url);
-    if (item && !sharesFolder(rows, rowOf.get(item.id), url)) mark(item);
-  }
+  const shown = new Set(listed.map((item) => item.id));
+  const out = new Set<string>();
+  const mark = (id: string, inferred: boolean) => {
+    const item = byId.get(id);
+    const row = rowOf.get(id);
+    if (item && row && shown.has(row.id) && (!inferred || !ambiguousPlaylist(rows, row, item.url))) out.add(row.id);
+  };
+  for (const id of playing.ids) mark(id, false);
+  for (const id of playing.streamIds) mark(id, true);
   return out;
 }
 
 /**
- * Whether another film's playlist is in the folder of the one at `url`, or below it. The page names the first playlist
- * of a folder for every player there, so then it can't tell which of them plays. No mark is better than a wrong one.
+ * Inferred playback cannot distinguish separate requests at the same path, or a second playlist below that folder.
+ * A direct media address has exact request evidence and does not need this check.
  */
-function sharesFolder(rows: readonly FoundItem[], own: FoundItem | undefined, url: string): boolean {
+function ambiguousPlaylist(rows: readonly FoundItem[], own: FoundItem, url: string): boolean {
   const at = hlsParts(url);
   return !!at && rows.some((row) => {
-    const parts = row !== own && row.stream === 'hls' ? hlsParts(row.url) : null;
-    return !!parts && coversPlaylist(at, parts);
+    const parts = row.id !== own.id && row.stream ? hlsParts(row.url) : null;
+    return !!parts && ((at.origin === parts.origin && at.path === parts.path)
+      || (row.stream === 'hls' && coversPlaylist(at, parts)));
   });
 }
 

@@ -308,7 +308,8 @@ export function FoundTray({ visible, tab, items, playingIds = NONE_PLAYING, refu
         return;
       }
       const dl = transfers.get(item.id);
-      if (dl && onOpenTransfer) onOpenTransfer(dl);
+      if (item.stream === 'hls') onPickStream(item);
+      else if (dl && onOpenTransfer) onOpenTransfer(dl);
       else if (item.stream) onPickStream(item);
       else onPick(item);
     },

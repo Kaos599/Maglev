@@ -73,8 +73,7 @@ object FoundClassifier {
     const val MAX_ITEMS = 500
 
     private val urlRe = Regex("^(https?)://([^/?#]*)([^?#]*)(\\?[^#]*)?(#.*)?$", RegexOption.IGNORE_CASE)
-    // A byte range, and what a low-latency HLS player adds to each reload of its playlist (RFC 8216bis, delivery
-    // directives). Neither says which file it is. Keep the same as DROP_RANGE_PARAMS in foundFilter.ts.
+    // For ordinary file URLs only. Any of these fields can select or authorize an HLS response.
     private val dropParams = setOf("range", "bytes", "_hls_msn", "_hls_part", "_hls_skip")
 
     /**
@@ -329,7 +328,8 @@ object FoundClassifier {
         asked: Long? = null,
     ): FoundItem? {
         val n = normalize(url) ?: return null
-        val identity = if (c.stream == "hls") requestAddress(url) ?: return null else n
+        // A file may prove to be HLS. Its id can remember the exact request without keeping a second URL.
+        val identity = requestAddress(url) ?: return null
         return FoundItem(
             id = idOf(identity), url = if (c.stream == "hls") url else n, kind = c.kind, mime = mime, ext = c.ext, name = name?.takeIf { it.isNotBlank() } ?: nameOf(n),
             size = size, width = width, height = height, source = source, stream = c.stream,
@@ -444,8 +444,8 @@ class FoundTracker(
     // another, so on a full page a scan would swap files the person can see.
     private val madeRoom = LinkedHashSet<String>()
     private val removed = mutableSetOf<String>()
-    // What the app's list holds. Only a row it holds needs withdrawing.
-    private val sent = mutableSetOf<String>()
+    // Whether the last row sent for this id was a file. Only a row the app holds needs withdrawing.
+    private val sentAsFile = mutableMapOf<String, Boolean>()
     // Files the page itself names or a media element loaded: never a piece of a stream.
     private val own = mutableSetOf<String>()
     // Pieces of a stream, kept out of the list. Worked out again for every batch, so they return if their stream goes.
@@ -487,7 +487,10 @@ class FoundTracker(
      */
     @Synchronized
     fun add(hit: FoundItem, frame: Any? = null, slot: Int = 0): Boolean {
-        val item = if (hit.asked != null) hit else hit.copy(asked = askedAt(hit.url))
+        // A normalized file URL can point at a different request with its own place in the queue.
+        val item = if (hit.asked != null) hit else hit.copy(asked = askedAt(hit.url)?.takeIf {
+            hit.stream == "hls" || FoundClassifier.idOf(hit.url) == hit.id
+        })
         val prev = items[item.id]
         if (prev == null && item.source != "network" && item.stream == null && items.size >= cap && item.id in madeRoom) return false
         // A small picture that only "Show all images" lists never takes a file's place, and one page adds only so many.
@@ -522,7 +525,7 @@ class FoundTracker(
             if (!promote && !shown && provisional == prev.provisional && playerTitle == prev.playerTitle &&
                 nextNoReferer == prev.noReferer && nextReferer == prev.referer && asked == prev.asked &&
                 list == prev.userAgents && nextUserAgent == prev.userAgent) return returns
-            val base = if (promote) prev.copy(kind = item.kind, ext = item.ext, stream = item.stream, mime = item.mime ?: prev.mime, source = item.source)
+            val base = if (promote) prev.copy(url = item.url, kind = item.kind, ext = item.ext, stream = item.stream, mime = item.mime ?: prev.mime, source = item.source)
                 else if (shown) prev.copy(source = item.source, width = item.width ?: prev.width, height = item.height ?: prev.height)
                 else prev
             val merged = base.copy(
@@ -560,7 +563,7 @@ class FoundTracker(
         if (madeRoom.size > MAX_NAMED) madeRoom.remove(madeRoom.first())
         requestUas.remove(id)
         pending.removeAll { it.id == id }
-        if (sent.remove(id)) removed.add(id)
+        if (sentAsFile.remove(id) != null) removed.add(id)
     }
 
     /** Drops files that turned out to be pieces. One the page itself names or a player loaded stays. True when a row goes. */
@@ -571,7 +574,7 @@ class FoundTracker(
             items.remove(id)
             requestUas.remove(id)
             pieces.remove(id)
-            if (sent.remove(id)) removed.add(id)
+            if (sentAsFile.remove(id) != null) removed.add(id)
         }
         pending.removeAll { it.id in gone }
         return gone.isNotEmpty()
@@ -584,7 +587,7 @@ class FoundTracker(
     /** A video or audio element loaded this address by itself, so it is a whole file. True when a row returns. */
     @Synchronized
     fun loadedAlone(url: String): Boolean {
-        val id = FoundClassifier.normalize(url)?.let(FoundClassifier::idOf) ?: return false
+        val id = FoundClassifier.requestAddress(url)?.let(FoundClassifier::idOf) ?: return false
         return id in items && own.add(id) && id in pieces
     }
 
@@ -611,7 +614,7 @@ class FoundTracker(
         pieces.clear()
         pieces.addAll(now)
         pending.removeAll { it.id in now }
-        for (id in now) if (sent.remove(id)) removed.add(id)
+        for (id in now) if (sentAsFile.remove(id) != null) removed.add(id)
         for (id in back) items[id]?.let { if (pending.none { p -> p.id == id }) pending.add(it) }
     }
 
@@ -628,7 +631,7 @@ class FoundTracker(
                 owners.remove()
                 items.remove(id)
                 requestUas.remove(id)
-                sent.remove(id)
+                sentAsFile.remove(id)
                 own.remove(id)
                 pieces.remove(id)
                 gone.add(id)
@@ -660,7 +663,12 @@ class FoundTracker(
         if (pending.isEmpty()) return emptyList()
         val out = pending.map { if (it.id in mainOf) it.copy(partOf = mainOf[it.id]) else it }
         pending.clear()
-        out.forEach { sent.add(it.id) }
+        // The list retains a row's URL on update. Withdraw the file with its replacement, even when
+        // the response arrived between the previous drain and drainRemoved.
+        for (item in out) {
+            val wasFile = sentAsFile.put(item.id, item.stream == null)
+            if (wasFile == true && item.stream == "hls") removed.add(item.id)
+        }
         return out
     }
 
@@ -693,7 +701,7 @@ class FoundTracker(
         settingsUa = null
         frameOwners.clear()
         removed.clear()
-        sent.clear()
+        sentAsFile.clear()
         pieces.clear()
         counted.clear()
         own.clear()

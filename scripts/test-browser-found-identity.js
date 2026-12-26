@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 async function testFoundIdentity() {
-  const { dedupeByUrl, selectStream } = await import('../components/browser/foundFilter.ts');
+  const { dedupeByUrl, selectStream, followStreamPage, withPlayerTitle } = await import('../components/browser/foundFilter.ts');
   const { visibleFound } = await import('../components/browser/foundDismiss.ts');
   const item = (id, url, over = {}) => ({ id, url, kind: 'video', mime: 'application/vnd.apple.mpegurl', ext: 'm3u8',
     name: 'master.m3u8', source: 'network', stream: 'hls', pageUrl: 'https://page.invalid/watch', pageTitle: '', ...over });
@@ -18,6 +18,14 @@ async function testFoundIdentity() {
   assert.deepEqual(dedupeByUrl(rows).map(x => x.url), urls, 'signed query bytes select distinct requests');
   assert.deepEqual(visibleFound(rows, new Set()).map(x => x.url), urls, 'the tray preserves every unproven stream');
   assert.equal(selectStream(rows[1], 'tab', { url: rows[1].pageUrl, documentId: 'doc' }).url, urls[1]);
+  const page = { url: rows[1].pageUrl, documentId: 'doc', title: 'First' };
+  const a = selectStream(rows[1], 'tab', page);
+  const b = selectStream(rows[1], 'tab', page);
+  assert(a.selectionOccurrence && b.selectionOccurrence && a.selectionOccurrence !== b.selectionOccurrence, 'each explicit selection gets its own opaque owner');
+  assert.deepEqual(Object.keys(a.selectionOccurrence), [], 'the owner does not contain the request or page');
+  assert.strictEqual(followStreamPage(a, 'tab', { ...page, title: 'New' }, false).selectionOccurrence, a.selectionOccurrence, 'a title update preserves the owner');
+  assert.strictEqual(withPlayerTitle(a, 'tab', 'doc', [{ ...rows[1], playerTitle: 'Player' }]).selectionOccurrence, a.selectionOccurrence, 'a player title preserves the owner');
+
   assert.equal(dedupeByUrl([rows[0], item('same', urls[0] + '#fragment')]).length, 1, 'an exact request duplicate is one row');
   const files = [item('f1', 'https://media.invalid/file.mp4?utm_source=one', { stream: null }),
     item('f2', 'https://media.invalid/file.mp4?utm_source=two', { stream: null })];
@@ -36,6 +44,8 @@ async function testFoundIdentity() {
   }, { url: selected, pageUrl: 'https://page.invalid/watch', isPrivate: false, userAgents: ['ua'], settingsUa: 'ua' });
   assert.deepEqual(probes, [selected], 'a different signed query is never probed as the selected stream');
   assert.equal(outcome.url, selected, 'refusal keeps the selected address');
+  const add = fs.readFileSync(path.join(__dirname, '../app/add-download.tsx'), 'utf8');
+  assert.equal((add.match(/setStreamItem\(selectStream\(/g) ?? []).length, 2, 'both direct-entry paths assign an occurrence');
   const view = fs.readFileSync(path.join(__dirname, '../modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/MaglevBrowserView.kt'), 'utf8');
   const start = view.indexOf('    private fun onDownload(');
   const end = view.indexOf('\n    private fun kindFromMime', start);

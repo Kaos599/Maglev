@@ -45,7 +45,7 @@ export function sameMatches(a: ReadonlyMap<string, string>, b: ReadonlyMap<strin
 
 /** found item id to the id of the download that already has its link. Newest download wins. */
 export function matchTransfers(
-  items: readonly Pick<FoundItem, 'id' | 'url'>[],
+  items: readonly Pick<FoundItem, 'id' | 'url' | 'stream'>[],
   downloads: readonly Pick<DownloadSnapshot, 'id' | 'urlDisplay' | 'addedAt'>[],
 ): Map<string, string> {
   const out = new Map<string, string>();
@@ -58,6 +58,8 @@ export function matchTransfers(
     if (!have || d.addedAt >= have.addedAt) byKey.set(key, { id: d.id, addedAt: d.addedAt });
   }
   for (const item of items) {
+    // Transfer snapshots omit the query, which can select a different HLS stream.
+    if (item.stream === 'hls') continue;
     const p = partsOf(item);
     if (!p || p.hasQuery) continue;
     const hit = byKey.get(p.key);

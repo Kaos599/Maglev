@@ -28,10 +28,10 @@ object VideoStreams {
         list.maxWithOrNull(compareBy<Map<String, Any?>>({ d(it["height"]) }, { d(it["bandwidth"]) }))
 
     /**
-     * The `options.stream` for a probe's answer, or null when it holds no variant. A media playlist has one variant; a
-     * master playlist gives the picture at the row's [height] (the tallest at or below it; when every variant is taller, the shortest), and for
-     * [audioOnly] the sound-only variant, else the one with the most bandwidth. A variant whose sound is its own track
-     * takes the first track.
+     * The `options.stream` for a probe's answer, or null when no variant or required audio track matches.
+     * Pick the tallest picture at or below [height], or the shortest if all are taller. For [audioOnly],
+     * prefer sound-only variants and pick the highest bandwidth. Separate audio takes the first track
+     * in probe order that belongs to the chosen variant. DASH and older HLS probes share all tracks.
      */
     internal fun selection(probe: Map<String, Any?>, height: Int?, audioOnly: Boolean): Map<String, Any?>? {
         @Suppress("UNCHECKED_CAST")
@@ -53,7 +53,13 @@ object VideoStreams {
         if (picked["audio"] == "separate") {
             @Suppress("UNCHECKED_CAST")
             val tracks = (probe["audio_tracks"] as? List<Map<String, Any?>>) ?: (probe["audioTracks"] as? List<Map<String, Any?>>).orEmpty()
-            sel["audioId"] = tracks.firstOrNull()?.get("id")
+            sel["audioId"] = if (probe["kind"] == "hls" && ("audio_track_ids" in picked || "audioTrackIds" in picked)) {
+                val ids = (picked["audio_track_ids"] ?: picked["audioTrackIds"]) as? List<*> ?: return null
+                val group = ids.toHashSet()
+                tracks.firstNotNullOfOrNull { track -> (track["id"] as? String)?.takeIf { it in group } } ?: return null
+            } else {
+                tracks.firstOrNull()?.get("id")
+            }
         }
         return sel
     }

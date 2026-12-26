@@ -37,14 +37,21 @@ with its own default. The browser UI regression runs the synchronous probe setup
 [StreamCapacity](StreamCapacity.tla) exposes the unresolved admission tradeoff using a two-entry abstraction of
 the host cap. Two opaque query values can be a rotation or distinct selections. Rejecting the next observation
 can lose a new stream; evicting an earlier one can lose a distinct stream. The implementation has no evidence to
-identify credentials, and StreamSniffIdentityTest currently exposes the token-churn failure. This model does not
-establish a safe eviction or query-classification policy.
+identify credentials. StreamSniffIdentityTest checks that a burst of related requests leaves room for
+another channel without combining their identities.
 
-[StreamIdentity](StreamIdentity.tla) follows two query-selected playlists and a low-latency reload
-through a two-place abstraction of the per-host sniff limit. Key maps to Android's StreamSniffGate
-and to normalized addresses in the Files list; the reload shares its normalized address while the other query does not. Distinct opaque paths also stay distinct, as either may select a different quality.
-Different and ReloadOnce reject path-only identity and retaining delivery directives respectively;
-Bounded preserves the cap. The fixtures exercise real query strings and both code paths.
+[StreamIdentity](StreamIdentity.tla) models three admissions per host and two per group.
+Key represents the exact request in StreamSniffGate and the HLS row in Files. Different rejects
+path-only matching. Distinct keeps the raw query, including each reload's delivery directives.
+Fair reserves room for another selection by limiting related requests. Bounded checks the host cap.
+The fixtures exercise the real limits, query spellings and opaque paths.
+
+[StreamPromotion](StreamPromotion.tla) follows two links with the same normalized file URL.
+One response proves it is HLS before or after the files were sent, then the page repeats both links.
+Promoted requires the exact file to disappear and stay gone. Independent protects the other link.
+ExactURL requires the tracker to withdraw a sent file when replacing it so the receiving list
+cannot keep its shortened URL. FoundClassifierTest exercises both batches and a response between
+the two drain calls.
 
 
 [StreamParts](StreamParts.tla) follows a main playlist, one of its qualities, one piece and another film of the same
@@ -56,11 +63,9 @@ which Maglev's script reads in the page once a player runs. An unread playlist c
 another stream in its folder belongs to it. MainStands and OtherStands preserve both films; QualityFolded follows an
 explicit declaration. Order, Arrival and Cover reject inferring ownership from request order, arrival or a name.
 
-Each playlist is one address in this model. A low-latency player adds new HLS delivery directives to every reload of a
-quality, and Maglev leaves those out of the address before anything is compared (`FoundClassifier.normalize`), so all
-reloads are the one Quality here. That is a pure function with no steps to interleave: FoundClassifierTest and
-`scripts/test-browser-found-files.js` check it. A server that puts a changing token of its own on each reload is not
-covered, and still adds rows.
+Each playlist represents one exact request in this model. A quality reloaded with a different
+delivery directive, range or token has a different address. Only a request explicitly named by the
+main playlist folds into it. FoundClassifierTest checks this with distinct low-latency reloads.
 
 A piece folds into its stream even when it was sent as a row before. What counts as a piece is in
 [the boundary](../../handbook/engine-boundary.md): its place and its look, and for a `.ts` file one of them is enough.

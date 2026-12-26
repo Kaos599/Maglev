@@ -165,7 +165,7 @@ class FoundClassifierTest {
         assertEquals("https://e.com/a.mp4", FoundClassifier.normalize("https://e.com/a.mp4?Range=0-1&BYTES=2"))
     }
 
-    /** A low-latency player asks for its playlist again with new ones each time. It stays one playlist. */
+    /** File normalization drops delivery directives. HLS request ids keep them. */
     @Test fun normalizeDropsHlsDeliveryDirectives() {
         assertEquals("https://e.com/lo.m3u8", FoundClassifier.normalize("https://e.com/lo.m3u8?_HLS_msn=273&_HLS_part=2"))
         assertEquals("https://e.com/lo.m3u8?t=1", FoundClassifier.normalize("https://e.com/lo.m3u8?t=1&_HLS_msn=274&_hls_skip=YES"))
@@ -196,7 +196,7 @@ class FoundClassifierTest {
         assertNull(FoundClassifier.normalize("https://"))
     }
 
-    @Test fun sameFileWithDifferentRangeGetsTheSameId() {
+    @Test fun normalizedFileUrlsHashTheSameAcrossRanges() {
         val a = FoundClassifier.idOf(FoundClassifier.normalize("https://E.com/a.mp4?range=0-10#x")!!)
         val b = FoundClassifier.idOf(FoundClassifier.normalize("https://e.com/a.mp4")!!)
         assertEquals(a, b)
@@ -656,6 +656,18 @@ class FoundClassifierTest {
         assertFalse("an address the page made up", t.loadedAlone("https://cdn.test/v/none.mp4"))
     }
 
+    @Test fun aWholeFileObservationOnlyRestoresTheExactRangeRequest() {
+        val t = FoundTracker()
+        val url = "https://cdn.test/v/seg1.mp4?range=0-9"
+        val piece = request(url, 9)
+        t.add(playlist("film.m3u8", 4))
+        t.add(piece)
+        assertEquals(listOf("film.m3u8"), t.drain().map { it.name })
+        assertFalse(t.loadedAlone("https://cdn.test/v/seg1.mp4?range=1-9"))
+        assertTrue(t.loadedAlone(url))
+        assertEquals(piece, t.drain().single())
+    }
+
     @Test fun aPlaylistCarriesTheMainOneThatNamesIt() {
         val v = "https://cdn.test/v"
         val main = playlist("list?id=5", 1)
@@ -1109,6 +1121,86 @@ class FoundClassifierTest {
         assertEquals("https://megacloud.test/", StreamSniff.refererFor(null, "https://MegaCloud.test/", page))
         assertEquals(page, StreamSniff.refererFor(null, "null", page))
         assertEquals(page, StreamSniff.refererFor(null, null, page))
+    }
+
+    private fun response(url: String, asked: Long? = null): FoundItem {
+        val mime = "application/vnd.apple.mpegurl"
+        return FoundClassifier.item(
+            url, FoundClassifier.classifyByMime(url, mime)!!, "stream-sniff", "https://site.test/w", "W",
+            mime = mime, userAgent = "player", asked = asked,
+        )!!
+    }
+
+    @Test fun sentFileIsWithdrawnBeforeThePlaylistReplacesItsRewrittenUrl() {
+        val url = "https://cdn.test/playlist.txt?range=0-9&sig=x"
+        val link = PageScan.toItem(ScanEntry(url, "link", 0, 0), "https://site.test/w", "W")!!
+        val t = FoundTracker()
+        assertTrue(t.add(link))
+        val file = t.drain().single()
+        assertEquals("https://cdn.test/playlist.txt?sig=x", file.url)
+        assertFalse(file.toMap().values.contains(url))
+        assertTrue(t.add(response(url)))
+        val playlist = t.drain().single()
+        assertEquals(listOf(file.id), t.drainRemoved())
+        assertEquals(url, playlist.toMap()["url"])
+        assertEquals("hls", playlist.stream)
+        assertEquals(playlist, t.snapshot().single())
+        assertFalse(t.add(link))
+        assertTrue(t.rescan())
+        assertEquals(listOf(playlist), t.drain())
+        assertTrue(t.drainRemoved().isEmpty())
+    }
+
+    @Test fun promotionBetweenDrainCallsWithdrawsWithTheReplacementBatch() {
+        val url = "https://cdn.test/playlist.txt?_HLS_msn=3"
+        val t = FoundTracker()
+        assertTrue(t.add(PageScan.toItem(ScanEntry(url, "link", 0, 0), "https://site.test/w", "W")!!))
+        val first = t.drain().single()
+        assertTrue(t.add(response(url)))
+        assertTrue(t.drainRemoved().isEmpty())
+        assertEquals(url, t.drain().single().url)
+        assertEquals(listOf(first.id), t.drainRemoved())
+    }
+
+    @Test fun unflushedFrameFileBecomesOneExactPlaylistWithoutBorrowingTheShorterRequestsOrder() {
+        val url = "https://cdn.test/playlist.txt?bytes=0-9&&_HLS_msn=4&_HLS_part=3&_HLS_skip=YES&sig=a%2Fb+z&"
+        val headers = RecentRequestHeaders()
+        headers.put("https://cdn.test/playlist.txt?sig=a%2Fb+z", null, "other", asked = 1)
+        val t = FoundTracker(askedAt = { headers.get(it)?.asked })
+        val frame = Any()
+        val link = PageScan.toItem(ScanEntry(url.replace("cdn", "CDN") + "#link", "link", 0, 0), "https://site.test/w", "W")!!
+        assertTrue(t.add(link, frame))
+        assertTrue(t.add(response(url, asked = 7)))
+        val row = t.drain().single()
+        assertEquals(url, row.url)
+        assertEquals(7L, row.asked)
+        assertEquals("player", row.userAgent)
+        assertTrue(t.drainRemoved().isEmpty())
+        assertFalse(t.reconcile(frame, emptySet()))
+        assertEquals(row, t.snapshot().single())
+    }
+
+    @Test fun promotionOnlyReplacesTheExactRequestEvenIfTheFileUrlsCoincide() {
+        val urls = listOf("sig=x", "range=0-9&sig=x", "range=1-9&sig=x", "sig=x&").map { "https://cdn.test/p.txt?$it" }
+        val t = FoundTracker()
+        val files = urls.mapIndexed { index, url ->
+            FoundClassifier.item(url, page(url)!!, "network", "https://site.test/w", "W", userAgent = "ua$index")!!
+        }
+        for (file in files) t.add(file)
+        t.drain()
+        for (index in listOf(1, 0, 3, 2)) {
+            assertTrue(t.add(response(urls[index])))
+            val row = t.drain().single()
+            assertEquals(urls[index], row.url)
+            assertEquals(listOf("ua$index", "player"), row.userAgents)
+            assertFalse(t.add(files[index]))
+            assertEquals(urls.size, t.size())
+        }
+        assertEquals(urls, t.snapshot().map { it.url })
+        assertTrue(t.snapshot().all { it.stream == "hls" })
+        t.clear()
+        assertTrue(t.add(files.first()))
+        assertNull(t.drain().single().stream)
     }
 
     @Test fun aPlaylistResponsePromotesAnEarlierFileEntry() {
