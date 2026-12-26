@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
-import { getCookies, type FoundItem } from 'maglev-engine';
+import { getCookies, getDownloadCookies, type FoundItem } from 'maglev-engine';
 import { useTheme } from '../../context/ThemeContext';
 import { useEngineActions } from '../../context/EngineContext';
 import { ThemeColors, spacing, type } from '../../constants/theme';
@@ -28,9 +28,9 @@ export function ConnectionTestPanel({ item, userAgent, onBack }: { item: FoundIt
     setResult(null);
     void (async () => {
       const headers = await buildDownloadHeaders(
-        { url: item.url, pageUrl: item.pageUrl, userAgent: item.userAgent || userAgent, referer: item.referer, noReferer: item.noReferer },
+        { url: item.url, pageUrl: item.pageUrl, userAgent: item.userAgent || userAgent, referer: item.referer, noReferer: item.noReferer, isPrivate: item.private === true, session: item.session },
         getCookies,
-        { stream: item.stream != null },
+        { stream: item.stream != null, jarFor: getDownloadCookies },
       );
       const r = await testConnection(item.url, headers);
       if (live) setResult(r);
@@ -81,11 +81,11 @@ export function ConnectionTestPanel({ item, userAgent, onBack }: { item: FoundIt
         </View>
       )}
       <View style={styles.actions}>
+        <Button label={copy.again} icon="retry" variant="secondary" fullWidth disabled={result == null} onPress={() => setRound((n) => n + 1)} />
         <ButtonPair>
           <Button label={copy.copy} icon="copy" compact disabled={!result?.ok} onPress={() => void copyReport()} />
-          <Button label={copy.again} icon="retry" variant="secondary" compact disabled={result == null} onPress={() => setRound((n) => n + 1)} />
+          <Button label={copy.back} icon="back" variant="secondary" compact onPress={onBack} />
         </ButtonPair>
-        <Button label={copy.back} variant="ghost" icon="back" onPress={onBack} />
       </View>
     </View>
   );

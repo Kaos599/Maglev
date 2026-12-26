@@ -89,9 +89,33 @@ The last two failures have the same cause. While the store and the start intent 
 | `YouFinish` | Start or Back on `app/add-download.tsx` and `app/add-torrent.tsx`. |
 | `YouTapIcon`, `YouGoHome`, `AndroidKillsMaglev`, `YouSwipeAway`, `MaglevUpdates` | Android does these. No Maglev code runs; they are what the code has to survive. |
 
+## A link that arrives while an add screen closes
+
+`ClosingScreen.tla` is a second, smaller model. You press Start, the add runs, and the add screen closes itself. The router does what it is asked in order, a moment later: "show this link" reuses the open add screen for a link of the same kind and puts another kind on top. A close asked right behind it takes the new link's screen away.
+
+| Rule | In plain words |
+|---|---|
+| `NoLinkLost` | The link handed over last is on screen or on its way there, until you press Start for it. |
+| `NoLeftover` | No add screen stays behind for a link whose add has ended. |
+
+| Design | What it did | Result |
+|---|---|---|
+| `ClosingAtOnce.cfg` | Up to Maglev 1.7. The screen asks to be closed as soon as its add has ended, if it still shows that link. | `NoLinkLost` breaks in 5 steps: you press Start for a, another app hands b over, the add of a ends and asks for the close, the router shows b on the same screen, the router closes it. |
+| `ClosingAfterLink.cfg` | While a link is on its way the screen waits, then looks again: it stays if it shows another link, goes from under another screen, and closes otherwise. | All rules hold. |
+
+| Action | Code |
+|---|---|
+| `YouPressStart`, `AddEnds` | `start` and `startSite` in `app/add-download.tsx`, `start` in `components/browser/StreamSheet.tsx` (closes through `onStarted`), the add handlers of `app/download-options.tsx`, `app/add-torrent.tsx` (`doAdd`, `startNow` once its add is out, `sendDebrid`), `app/add-links.tsx` and `app/choose-videos.tsx`. All of them close through `utils/useLeaveScreen.ts`. |
+| `AnotherAppSendsLink` | `redirectSystemPath` in `app/+native-intent.tsx` and `takeSharedLink` in `utils/shareHandoff.ts` count the link in `utils/linkArrivals.ts` before the router hears of it. |
+| `RouterDoesNext` | The router's own queue. No Maglev code runs. |
+
+The code learns from the router's `unstable_useIsNavigating` that a link waits in the line, and from the count that one is about to. When the router is done, the links that were counted when it began have landed. A link that never reaches the router holds the screen for one second, and a router that never gets done for five; the model has no clock and covers neither.
+
+Left out as well: Back, an add that fails (the screen stays, or the app's notice says so when another link has the screen), the wait before Start now sends its add, the same link handed over again, and a `.torrent` picked again. `scripts/test-share-while-adding.js` runs the real screens, with Back, failed adds and the same link.
+
 ## What the model leaves out
 
-- A stored entry older than ten minutes is dropped (`ShareHandoff.MAX_AGE_MS`). The model has no clock.
+- A stored entry older than ten minutes is dropped (`ShareHandoff.MAX_AGE_MS`). While Maglev is already open the limit is one minute, except for a link the app saw while the downloader was still starting: that one waits for the start (`specs/startup-restore/LongStart.tla`). The model has no clock.
 - Before onboarding is done, start-up leaves the store alone and the main screens take it later.
 - Several `.torrent` files shared at once travel as one packed link. The model treats them as one link.
 - The trusted-link mark for video sites travels with the stored entry and is not modelled.
@@ -115,3 +139,28 @@ The shortest `OnceAll` path has Android close Maglev while it is still starting.
 3. Share a link to Maglev and choose Open in Maglev. The Add screen for that link must open, not the notification's page.
 
 The `StoreWins` path needs Android to close Maglev in the moment between the card and the app's first screen. A phone can't do that on cue, which is why the model found it and testing did not.
+
+### Local torrent recovery
+
+LocalTorrent covers a file URI or cached copy and a responsive parser. The
+modes are Download, Add to queue, add without a card and Open in Maglev. It
+includes a missing cache copy, dismissal before the result, a grant-free
+recovery request, a failed store write that leaves the card visible for a
+retry, and the retained queue choice. The replacement cannot be
+added without the explicit choice modelled by ChooseReplacement. Localize
+abstracts the worker's open check and routing; Resolve abstracts parsing.
+AssumeReadable reproduces the old failure. The model assumes access stays
+stable after the final check; duplicate detection and engine availability are
+outside its bounds.
+
+PendingHandoff separates removal of the previous entry, replacement, restart
+and taking. A failed removal leaves the previous durable entry possible; a
+confirmed removal prevents its return after restart even if replacement fails.
+A take returns the entry only after its own removal succeeds; a later take can
+retry a failed removal in the same process. It abstracts
+storage commits as either confirmed or failed without proving disk hardware.
+
+If even the first removal fails, the new share was never accepted. Keep
+the card open for retry and suppress reads in that process. After a restart
+only the last durable, unexpired entry can still be delivered, and only if
+its removal succeeds. Never report the failed replacement as saved.

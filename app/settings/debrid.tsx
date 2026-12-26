@@ -1,7 +1,8 @@
 import React, { useCallback, useMemo, useState } from 'react';
-import { StyleSheet, Text } from 'react-native';
+import { Linking, StyleSheet, Text } from 'react-native';
 import { Stack, useFocusEffect } from 'expo-router';
-import type { DebridAccount, DebridService } from 'maglev-engine';
+import { maglevEngine, type DebridAccount, type DebridService } from 'maglev-engine';
+import { useEngineActions, useEngineTelemetry } from '../../context/EngineContext';
 import { useSettings } from '../../context/SettingsContext';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, spacing, type } from '../../constants/theme';
@@ -9,7 +10,7 @@ import { debridSettingsCopy as copy } from '../../constants/debridSettingsCopy';
 import { Banner, ListRow, SectionHeader, Toggle } from '../../components/ui';
 import { Card, ChipGroup, SettingsPage } from '../../components/settings/SettingsParts';
 import { DebridAccountSheet } from '../../components/settings/DebridAccountSheet';
-import { DEBRID_NAMES, isExperimentalService } from '../../utils/debridCopy';
+import { DEBRID_NAMES, DEBRID_SITES, debridDetailCopy, debridFailText, isExperimentalService } from '../../utils/debridCopy';
 import { DEBRID_SERVICES, isFreeTorBox, serviceSubtitle, sheetSubtitle, useDebridAccounts } from '../../utils/debridAccounts';
 import { DebridChoiceLine } from '../../components/add/DebridChoice';
 import { debridOn } from '../../utils/debridAdd';
@@ -21,6 +22,8 @@ const NOT_CACHED = [
 ] as const;
 
 export default function DebridSettings() {
+  const { debridJobs } = useEngineTelemetry();
+  const { showNotice } = useEngineActions();
   const { colors } = useTheme();
   const s = useMemo(() => makeStyles(colors), [colors]);
   const { settings, updateSettings } = useSettings();
@@ -74,6 +77,32 @@ export default function DebridSettings() {
           }
         />
       </Card>
+
+      {DEBRID_SERVICES.map((service) => {
+        const pending = debridJobs.filter(
+          (job) => job.service === service && job.phase === 'cancelled' && job.privateDiscovery && job.stillOnService,
+        );
+        if (!pending.length) return null;
+        const dismiss = async () => {
+          for (const job of pending) {
+            const result = await maglevEngine.debridJobAction(job.id, 'forget');
+            if (!result.ok) {
+              showNotice({ message: debridFailText(result.code, service) });
+              return;
+            }
+          }
+        };
+        return (
+          <Banner
+            key={service}
+            tone="warning"
+            title={debridDetailCopy.checkCopies(service)}
+            actionLabel={debridDetailCopy.openService(service)}
+            onAction={() => void Linking.openURL(DEBRID_SITES[service]).catch(() => undefined)}
+            onDismiss={() => void dismiss()}
+          />
+        );
+      })}
 
       {enabled && signedOut ? (
         <Banner
@@ -157,6 +186,7 @@ export default function DebridSettings() {
           visible={open === service}
           service={service}
           account={by(service)}
+          vpnOnly={settings.network.vpnOnly}
           onClose={() => setOpen(null)}
           onChanged={() => void reload()}
         />

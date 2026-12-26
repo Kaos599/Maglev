@@ -4,6 +4,7 @@ import type { FreeSpace } from 'maglev-engine';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, spacing, type } from '../../constants/theme';
 import { addTorrentSpaceCopy, folderViewCopy, spaceCheckCopy } from '../../constants/copy';
+import { CARD_TOO_BIG_TEXT } from '../../utils/downloadCopy';
 import { formatBytes } from '../../constants/format';
 import type { AdmissionOutcome } from '../../utils/admission';
 import { overBytes, roomBytes, showLimitBar } from '../../utils/addSpace';
@@ -19,6 +20,8 @@ interface Props {
   totalBytes: number;
   /** `admit()` for the current selection, or null while free space is unknown or nothing is ticked. */
   admission: AdmissionOutcome | null;
+  /** A selected file is over 4 GB and the folder is on a FAT32 SD card: the verdict says so instead of a space figure. */
+  tooBigForCard?: boolean;
   /** What the user's other unfinished downloads still need; it changes the wording, not the maths. */
   pendingNeed: number;
   stagingFactor: number;
@@ -47,6 +50,7 @@ export function SelectionCard({
   selectedBytes,
   totalBytes,
   admission,
+  tooBigForCard = false,
   pendingNeed,
   stagingFactor,
   free,
@@ -68,7 +72,8 @@ export function SelectionCard({
   const afterOthers = pendingNeed > 0;
 
   let verdict: { text: string; tone: 'ok' | 'warn' | 'bad' } | null = null;
-  if (admission) {
+  if (tooBigForCard) verdict = { text: CARD_TOO_BIG_TEXT, tone: 'bad' };
+  else if (admission) {
     if (doesntFit) verdict = { text: t.over(formatBytes(overBytes(selectedBytes, room)), afterOthers), tone: 'bad' };
     else if (admission.result === 'Tight') verdict = { text: t.tight(formatBytes(admission.leftAfter), afterOthers), tone: 'warn' };
     else verdict = { text: t.fits(formatBytes(admission.leftAfter), afterOthers), tone: 'ok' };
@@ -205,8 +210,8 @@ const makeStyles = (c: ThemeColors) =>
     tools: { gap: spacing.sm },
     verdictActions: { flexDirection: 'row', flexWrap: 'wrap' },
     staging: { gap: spacing.xs },
-    stagingRow: { flexDirection: 'row', justifyContent: 'space-between', gap: spacing.md },
-    stagingLabel: { ...type.mono, fontSize: type.size.sm, color: c.textMuted },
-    stagingValue: { ...type.mono, fontSize: type.size.sm, color: c.text },
+    stagingRow: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', columnGap: spacing.md },
+    stagingLabel: { ...type.mono, fontSize: type.size.sm, color: c.textMuted, flexShrink: 1 },
+    stagingValue: { ...type.mono, fontSize: type.size.sm, color: c.text, flexShrink: 1 },
     note: { ...type.body, fontSize: type.size.sm, color: c.textMuted },
   });

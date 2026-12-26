@@ -20,5 +20,11 @@ export function magnetHash(source: string): string | null {
  */
 export function takePrefetchedMetadata(source: string): Promise<MetadataResult> | null {
   const hash = magnetHash(source);
-  return hash ? metadataPrefetch.take(hash) : null;
+  return hash ? metadataPrefetch.take(hash, source) : null;
+}
+
+/** Wait until any previous different-source lookup and its cancellation are settled. */
+export function waitForPrefetchCancellation(source: string): Promise<void> | undefined {
+  const hash = magnetHash(source);
+  return hash ? metadataPrefetch.cancellationFor(hash, source) : undefined;
 }

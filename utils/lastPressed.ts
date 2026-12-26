@@ -38,6 +38,18 @@ const COMING_MS = 1000;
 let lastOverlay = 0;
 /** Overlays (sheets, dialogs, cards) whose window is up, by the order they opened in. */
 const openOverlays = new Set<number>();
+const overlayListeners = new Set<() => void>();
+const overlaysChanged = () => overlayListeners.forEach((l) => l());
+
+/** True while a sheet or dialog is up. A notice at the app's root is drawn behind it. */
+export const overlayUp = (): boolean => openOverlays.size > 0;
+
+/** Calls `listener` when an overlay opens or closes. Returns the unsubscribe. */
+export function onOverlaysChanged(listener: () => void): () => void {
+  overlayListeners.add(listener);
+  return () => void overlayListeners.delete(listener);
+}
+
 /**
  * For an overlay that opened while an older one was handing focus back: the control that older one gave up on. When the
  * newer overlay closes and its own opener is gone (a menu row that opened it went with its menu), focus goes here.
@@ -57,6 +69,7 @@ export function overlayOpened(): number {
   lastOverlay += 1;
   openOverlays.add(lastOverlay);
   comingUntil = 0;
+  overlaysChanged();
   // Opened right after another overlay closed (a menu row that opens a picker): when this one closes, its opener went
   // with the menu, so focus goes where the menu sent it.
   if (lastReturn && Date.now() - lastReturn.at <= WINDOW_MS) fallbacks.set(lastOverlay, lastReturn.target);
@@ -66,10 +79,11 @@ export function overlayOpened(): number {
 /**
  * Call when a press closes one overlay to open another once it is gone (a menu row that opens a picker). The closing
  * overlay's hand-back would otherwise read its control just before the new title is read. Hand-backs wait for the new
- * one and are dropped when it opens; it gives focus back itself. If nothing opens within a second, they go ahead.
+ * one and are dropped when it opens; it gives focus back itself. If nothing opens within `ms`, they go ahead.
  */
-export function overlayComing(): void {
-  comingUntil = Date.now() + COMING_MS;
+export function overlayComing(ms = COMING_MS): void {
+  // Never shortens a wait already announced: a menu may both announce it and use afterSheetCloses.
+  comingUntil = Math.max(comingUntil, Date.now() + ms);
 }
 
 /**
@@ -109,6 +123,7 @@ export function returnFocusTo(to: FocusRef | false | null | undefined, overlay?:
   let fallback: FocusRef | null = null;
   if (overlay != null) {
     openOverlays.delete(overlay);
+    overlaysChanged();
     fallback = fallbacks.get(overlay) ?? null;
     fallbacks.delete(overlay);
   }

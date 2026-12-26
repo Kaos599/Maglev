@@ -1,11 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useRef } from 'react';
-import { Animated, BackHandler, StyleSheet, View } from 'react-native';
+import { Animated, BackHandler, Platform, StyleSheet, ToastAndroid, View } from 'react-native';
 import { DebugPressable as Pressable } from '../../components/ui/DebugPressable';
 import { Tabs, useFocusEffect } from 'expo-router';
 import type { BottomTabBarButtonProps } from 'expo-router/build/layouts/Tabs';
-import { TAB_BAR_HEIGHT, useTabBarStyle } from '../../components/tabBarStyle';
+import { useTabBarHeight, useTabBarStyle } from '../../components/tabBarStyle';
 import { haptic } from '../../constants/haptics';
 import { PixelIcon, PixelIconName } from '../../components/PixelIcon';
+import { PrepareTabs } from '../../components/tabs/PrepareTabs';
 import { TabGlyph, useTabMove } from '../../components/tabs/TabGlyph';
 import { TAB_GLYPHS, type TabGlyphName } from '../../components/tabs/tabGlyphs';
 import { visibleTabs, type TabId } from '../../components/tabs/tabPrefs';
@@ -25,10 +26,11 @@ const ICON = 20;
 const LABEL_MAX_SCALE = 1.15;
 
 type TabIcon = PixelIconName | TabGlyphName;
-type TabButtonProps = BottomTabBarButtonProps & { icon: TabIcon; title: string; badge?: number; dot?: boolean };
+type TabButtonProps = BottomTabBarButtonProps & { icon: TabIcon; title: string; showName: boolean; badge?: number; dot?: boolean };
 
 /**
- * The whole tab: pill, icon and label. It replaces the library's default button, which is a
+ * The whole tab: pill, icon and label. With Show tab names off there is no label, only the spoken
+ * name. It replaces the library's default button, which is a
  * PlatformPressable with a borderless Android ripple (the "pulse" on every press), and it
  * ignores `children`, because the library renders `tabBarIcon` twice and swaps the two copies
  * with a hard opacity flip, so an animation inside `tabBarIcon` never plays.
@@ -41,6 +43,7 @@ type TabButtonProps = BottomTabBarButtonProps & { icon: TabIcon; title: string; 
 function TabButton({
   icon,
   title,
+  showName,
   badge,
   dot,
   // Library props this button does not use: no ripple, no hover, no fade, own children.
@@ -54,6 +57,7 @@ function TabButton({
   style,
   onPressIn,
   onPressOut,
+  onLongPress,
   ...rest
 }: TabButtonProps) {
   const { colors } = useTheme();
@@ -93,6 +97,12 @@ function TabButton({
         animateTo(sink, 0, motion.duration.release, reduce);
         onPressOut?.(e);
       }}
+      onLongPress={(e) => {
+        // An icon alone may not say where it goes, so holding it shows the name. A system toast, not an app notice:
+        // a notice would replace the Undo of a removal that is still on screen.
+        if (!showName && Platform.OS === 'android') ToastAndroid.show(title, ToastAndroid.SHORT);
+        onLongPress?.(e);
+      }}
     >
       <Animated.View style={[styles.iconWrap, { transform: [{ translateY: anim.sinkY }] }]}>
         <Animated.View style={[styles.pill, { opacity: focus, transform: [{ scaleX: anim.pillScaleX }] }]} />
@@ -123,20 +133,23 @@ function TabButton({
         ) : null}
       </Animated.View>
       {/* Bold sits in flow (it is the wider of the two) so the regular copy always fits over it. */}
-      <View style={styles.labelWrap}>
-        <Animated.Text numberOfLines={1} maxFontSizeMultiplier={LABEL_MAX_SCALE} style={[styles.label, styles.labelOn, { opacity: focus }]}>
-          {title}
-        </Animated.Text>
-        <Animated.Text numberOfLines={1} maxFontSizeMultiplier={LABEL_MAX_SCALE} style={[styles.label, styles.labelOff, { opacity: anim.off }]}>
-          {title}
-        </Animated.Text>
-      </View>
+      {showName ? (
+        <View style={styles.labelWrap}>
+          <Animated.Text numberOfLines={1} maxFontSizeMultiplier={LABEL_MAX_SCALE} style={[styles.label, styles.labelOn, { opacity: focus }]}>
+            {title}
+          </Animated.Text>
+          <Animated.Text numberOfLines={1} maxFontSizeMultiplier={LABEL_MAX_SCALE} style={[styles.label, styles.labelOff, { opacity: anim.off }]}>
+            {title}
+          </Animated.Text>
+        </View>
+      ) : null}
     </Pressable>
   );
 }
 
 export default function TabLayout() {
   const tabBarStyle = useTabBarStyle();
+  const barHeight = useTabBarHeight();
 
   const assistant = useAssistantPrefs();
   const prefs = useTabPrefs();
@@ -158,7 +171,7 @@ export default function TabLayout() {
               title,
               tabBarAccessibilityLabel: title,
               // TabButton draws the icon and label itself (see the note on TabButton).
-              tabBarButton: (props) => <TabButton {...props} icon={icon} title={title} badge={badge} dot={dot} />,
+              tabBarButton: (props) => <TabButton {...props} icon={icon} title={title} showName={prefs.showNames} badge={badge} dot={dot} />,
             }
       }
     />
@@ -178,7 +191,7 @@ export default function TabLayout() {
 
   // If the tab being shown is turned off, go to Transfers. Only a change of the bar triggers this,
   // so a hidden tab opened on purpose (Search from the + menu) is left alone.
-  const current = useRef<{ name: string; go: (name: string) => void } | null>(null);
+  const current = useRef<{ name: string; go: (name: string) => void; has: (name: string) => boolean } | null>(null);
   const was = useRef<TabId[]>(shown);
   useEffect(() => {
     const open = current.current;
@@ -204,16 +217,23 @@ export default function TabLayout() {
     }, []),
   );
 
+  const isOpen = useCallback((name: string) => current.current?.has(name) ?? false, []);
+
   return (
+    <>
     <Tabs
       screenListeners={({ route, navigation }) => ({
         tabPress: () => haptic('select'),
         focus: () => {
-          current.current = { name: route.name, go: (name) => navigation.navigate(name as never) };
+          current.current = {
+            name: route.name,
+            go: (name) => navigation.navigate(name as never),
+            has: (name) => navigation.getState().routes.some((r: { name: string }) => r.name === name),
+          };
         },
       })}
       screenOptions={{
-        // A tab renders (and its route module loads) only when first opened. This is already the
+        // A tab renders (and its route module loads) only when first opened, or when PrepareTabs asks for it. This is already the
         // default (createBottomTabNavigator passes lazyByDefault: true); set so it cannot regress.
         lazy: true,
         // freezeOnBlur is deprecated with no effect in Expo Router 58 (bottom-tabs/types.d.ts;
@@ -221,18 +241,20 @@ export default function TabLayout() {
         // instead, per tab, through `activityEnabled` below.
         headerShown: false,
         tabBarStyle,
-        tabBarItemStyle: { height: TAB_BAR_HEIGHT, justifyContent: 'center' },
+        tabBarItemStyle: { height: barHeight, justifyContent: 'center' },
       }}
     >
       {/*
         React Activity (activityEnabled): a hidden tab keeps its state, its effects are cleaned up
         and its renders drop to idle priority; coming back re-runs its effects.
         Not for Transfers (its list must be current the moment it shows), Search (its search effect
-        would run the search again on return) or Assistant (a running turn keeps streaming and
+        would run the search again on return; UntilOpened holds it only until its first open) or Assistant (a running turn keeps streaming and
         updating its steps while another tab is open).
       */}
       {prefs.order.map((id) => screens[id])}
     </Tabs>
+    <PrepareTabs shown={shown} isOpen={isOpen} />
+    </>
   );
 }
 

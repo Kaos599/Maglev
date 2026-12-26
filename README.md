@@ -12,7 +12,9 @@
   <a href="#building-from-source"><strong>Build</strong></a>
 </p>
 
-<h3>Download YouTube, Instagram, and X videos, web files, magnets, and torrents on Android. Free, open source, no ads.</h3>
+<h3>Download YouTube, Instagram, and X videos, web files, magnets, and torrents on Android at blazingly fast speeds.</h3>
+
+<h3>Free, open source, no ads, no telemetry.</h3>
 
 <p>
   <a href="https://github.com/Kaos599/Maglev/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/Kaos599/Maglev/ci.yml?style=flat-square&label=CI&labelColor=05070A"></a>
@@ -55,6 +57,8 @@
 ## Download
 
 Needs Android 7.0 or later. Not sure which one? Take the first. You can also see [all releases](https://github.com/Kaos599/Maglev/releases) or let [harshdayal.dev/maglev](https://harshdayal.dev/maglev) pick for your phone.
+
+> Official free GPL-3.0 APK built by GitHub Actions — **no ads, no analytics, no account**. To check your file, open **Verify APK signature and SHA-256 checksums** below.
 
 | APK | For | Link |
 | --- | --- | --- |
@@ -99,7 +103,8 @@ The full user guide, every setting and every error message are in [Maglev Docs](
 - Follow RSS feeds and get new episodes on their own.
 
 **Files and streams**
-- Download any file link in parts at the same time, and pause or resume whenever you like.
+- On supported sites, Maglev can download several parts of a large file at once.
+- Pause and pick up where you left off if the site supports resuming.
 - When a link runs out, swap in a new one and carry on.
 - Save a video stream from a web page as one file, usually MP4.
 
@@ -164,7 +169,7 @@ Yes, from Instagram, X, Bluesky, Pinterest, Tumblr and Flickr posts. Share the p
 <details>
 <summary><strong>Can Maglev download torrents and magnet links?</strong></summary>
 
-Yes. Open a magnet link or a torrent file, pick the files, and it downloads in the background.
+Yes. Open a magnet link or a torrent file, pick the files, and it downloads in the background. See the [torrent downloader guide](https://harshdayal.dev/maglev/torrent-downloader-android) for setup details and streaming options.
 
 </details>
 
@@ -261,7 +266,7 @@ Thanks also to everyone who reports bugs, tests new builds and suggests ideas in
 - [Pixelarticons](https://github.com/halfmage/pixelarticons) (MIT) for icons
 - [adblock-rust](https://github.com/brave/adblock-rust) (MPL-2.0) for the browser's filter engine
 - [EasyList and EasyPrivacy](https://easylist.to/) (GPL-3.0) and [uBlock Origin's lists](https://github.com/uBlockOrigin/uAssets) (GPL-3.0), bundled by `node scripts/build-filter-lists.js`
-- [HaGeZi's DNS blocklists](https://github.com/hagezi/dns-blocklists) (GPL-3.0), the Multi Pro list, bundled by the same script
+- [HaGeZi's DNS blocklists](https://github.com/hagezi/dns-blocklists) (GPL-3.0), the Multi Pro list, which the app downloads when you turn it on
 - [StevenBlack/hosts](https://github.com/StevenBlack/hosts) (MIT), an optional filter list, off by default
 
 ## Licence

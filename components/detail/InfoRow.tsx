@@ -2,6 +2,7 @@ import React, { useMemo } from 'react';
 import { StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, spacing, touch, type } from '../../constants/theme';
+import { perTheme } from '../../constants/perTheme';
 import { PixelIcon } from '../PixelIcon';
 import { PressableScale } from '../ui';
 
@@ -86,7 +87,7 @@ export function InfoRows({ children }: { children: React.ReactNode }) {
 
 const styles0 = StyleSheet.create({ rows: { gap: spacing.xs } });
 
-const makeStyles = (c: ThemeColors) =>
+const makeStyles = perTheme((c: ThemeColors) =>
   StyleSheet.create({
     row: { minHeight: touch.min, flexDirection: 'row', alignItems: 'center', gap: spacing.md },
     rowStacked: { paddingVertical: spacing.xs },
@@ -100,4 +101,5 @@ const makeStyles = (c: ThemeColors) =>
     value: { ...type.body, fontSize: type.size.md, color: c.textMuted, textAlign: 'right' },
     valueStacked: { textAlign: 'left' },
     flip: { transform: [{ scaleY: -1 }] },
-  });
+  }),
+);

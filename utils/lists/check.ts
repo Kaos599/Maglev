@@ -20,6 +20,8 @@ import {
 export const SOURCES_URL = 'https://harshdayal.dev/maglev/lists/sources.json';
 export const SIGNATURE_URL = `${SOURCES_URL}.sig`;
 export const FETCH_TIMEOUT_MS = 15_000;
+/** The most the source file may hold. */
+export const SOURCES_MAX_BYTES = 512 * 1024;
 /** The signature is a short base64 string; anything bigger is not one. */
 const SIG_MAX_CHARS = 1024;
 
@@ -62,7 +64,7 @@ async function getText(fetchImpl: TextFetch, url: string, timeoutMs: number, max
 /** Fetches the file and its signature together. Throws [ListFetchError]. */
 async function fetchSources(fetchImpl: TextFetch, timeoutMs: number = FETCH_TIMEOUT_MS): Promise<{ body: string; sig: string }> {
   const [body, sig] = await Promise.all([
-    getText(fetchImpl, SOURCES_URL, timeoutMs, 512 * 1024),
+    getText(fetchImpl, SOURCES_URL, timeoutMs, SOURCES_MAX_BYTES),
     getText(fetchImpl, SIGNATURE_URL, timeoutMs, SIG_MAX_CHARS),
   ]);
   return { body, sig: sig.trim() };
@@ -98,7 +100,7 @@ export interface AdUpdateOutcome {
   code?: string;
   domains?: number;
   changed?: boolean;
-  /** Nothing was tried (no browser to block for): shown as skipped, not as a failed check. */
+  /** Nothing to report (no browser to block for, or a list that is on isn't in use yet): shown as skipped, not as a failed check. */
   skipped?: boolean;
   /** The run waits for the browser to load the engine: the 24 h gate must not count it as a check. */
   waits?: boolean;
@@ -220,7 +222,7 @@ export async function runListCheck(d: ListDeps, opts: { manual: boolean; part?: 
     if (part === 'both' && outcome.waits && !outcome.ok && !sourcesDone) d.markChecked(before);
     const result = adResultOf(outcome);
     // A tap on Check now on a phone with no browser says why the ad lists weren't used; an automatic check stays quiet.
-    d.dispatch({ type: 'adResult', result: result.kind === 'skipped' && opts.manual ? { kind: 'skipped', reason: 'noBrowser' } : result });
+    d.dispatch({ type: 'adResult', result: outcome.code === 'NO_WEBVIEW' && opts.manual ? { kind: 'skipped', reason: 'noBrowser' } : result });
   } else {
     d.dispatch({ type: 'adResult', result: { kind: 'skipped' } });
   }

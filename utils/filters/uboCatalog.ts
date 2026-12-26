@@ -329,7 +329,7 @@ export const FEED_MAX_BYTES = 512 * 1024;
 /**
  * [base] (React Native's fetch) made fit for the feed: `User-Agent: Maglev` on every request, an abort after 15 s that
  * covers reading the body too, and a refusal of any body over 512 KB (by its stated length first, then its size).
- * A failure rejects, which the caller takes as "no new copy".
+ * A failure ends the request and rejects, which the caller takes as "no new copy".
  */
 export function limitedFeed(base: FeedFetch, timeoutMs: number = FEED_TIMEOUT_MS, maxBytes: number = FEED_MAX_BYTES): FeedFetch {
   return async (url, init) => {
@@ -342,6 +342,9 @@ export function limitedFeed(base: FeedFetch, timeoutMs: number = FEED_TIMEOUT_MS
       const text = await res.text();
       if (text.length > maxBytes) throw new Error('feed too large');
       return { ok: res.ok, status: res.status, text: async () => text };
+    } catch (e) {
+      ctl.abort();
+      throw e;
     } finally {
       clearTimeout(timer);
     }

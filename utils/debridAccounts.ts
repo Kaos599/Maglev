@@ -3,13 +3,14 @@
  * The key never reaches this file: `debridAccounts()` answers names, plan and state only.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { AppState } from 'react-native';
 import { maglevEngine } from 'maglev-engine';
 import type { DebridAccount, DebridPhase, DebridService } from 'maglev-engine';
 import { debridSettingsCopy as copy } from '../constants/debridSettingsCopy';
-import { DEBRID_NAMES } from './debridCopy';
+import { accountCheckCopy, DEBRID_NAMES } from './debridCopy';
 
 /** The services the UI offers, in this order. All are marked Experimental (`DEBRID_EXPERIMENTAL`). */
-export const DEBRID_SERVICES: readonly DebridService[] = ['torbox', 'alldebrid', 'realdebrid', 'offcloud'];
+export const DEBRID_SERVICES: readonly DebridService[] = ['torbox', 'alldebrid', 'realdebrid', 'offcloud', 'premiumize'];
 
 /**
  * True for a connected TorBox account on its Free plan: TorBox refuses every app call from it except the cache check,
@@ -40,14 +41,25 @@ export function planText(a: Pick<DebridAccount, 'plan' | 'premiumUntil' | 'isTri
   return null;
 }
 
+/** What the service said about a saved key when its answer did not settle the check, or null. */
+export function accountCheckProblem(a: DebridAccount | null | undefined, vpnOnly = false): { title: string; body: string } | null {
+  return a?.connected && a.state === 'checking' && a.checkError ? accountCheckCopy(a.checkError, a.service, { vpnOnly }) : null;
+}
+
 /** A service's line in the picker sheet: "Connected · Free plan". */
 export function sheetSubtitle(a: DebridAccount): string {
+  const problem = accountCheckProblem(a);
+  if (problem) return problem.title;
+  if (a.state === 'checking') return copy.checkingAccount;
   return ['Connected', planText(a)].filter(Boolean).join(' · ');
 }
 
 /** The subtitle of a service's row. */
 export function serviceSubtitle(a: DebridAccount): { text: string; danger: boolean } {
   if (!a.connected) return { text: copy.notConnected, danger: false };
+  const problem = accountCheckProblem(a);
+  if (problem) return { text: problem.title, danger: true };
+  if (a.state === 'checking') return { text: copy.checkingAccount, danger: false };
   if (a.state === 'sign_in') return { text: copy.signedOut, danger: true };
   return { text: copy.connectedAs(a.name, planText(a)), danger: false };
 }
@@ -72,6 +84,11 @@ export async function activeJobCount(service: DebridService): Promise<number> {
 /** Account details are asked of the service when the page opens, at most this often (a Free TorBox plan is always asked). */
 const REFRESH_EVERY_MS = 10 * 60 * 1000;
 const lastRefresh = new Map<DebridService, number>();
+const CHECKING_READ_MS = 3000;
+/** An account whose check waits for you. The phone also asks the service by itself, minutes to hours apart. */
+const WAITING_READ_MS = 60 * 1000;
+/** How many reads follow after you come back to Maglev: opening it asks the service again, and that takes a moment. */
+const READS_AFTER_OPENING = 10;
 
 /**
  * The accounts as Kotlin saved them (no network). `refresh` asks each connected service for fresh details, at most once
@@ -89,26 +106,67 @@ export function useDebridAccounts(): {
   const [loaded, setLoaded] = useState(false);
   const [failed, setFailed] = useState(false);
   const alive = useRef(true);
+  const latestRead = useRef(0);
   useEffect(() => {
     alive.current = true;
     return () => {
       alive.current = false;
     };
   }, []);
+  // The check of a saved account ends in native code. Read again until it has, so the screens go on by themselves.
+  // One the service has answered waits for you and may never end, so it is read often only just after you come back.
+  const checking = accounts.some((a) => a.connected && a.state === 'checking' && !a.checkError);
+  const waitsForYou = accounts.some((a) => a.connected && a.state === 'checking' && !!a.checkError);
   const reload = useCallback(async () => {
+    const read = ++latestRead.current;
     const res = await maglevEngine.debridAccounts();
-    if (!alive.current) return;
-    setAccounts(res.ok ? res.accounts.filter((a) => DEBRID_SERVICES.includes(a.service)) : []);
+    if (!alive.current || read !== latestRead.current) return;
+    const next = res.ok ? res.accounts.filter((a) => DEBRID_SERVICES.includes(a.service)) : [];
+    // An equal answer keeps the old list, so the screens that show it aren't drawn again.
+    setAccounts((old) => (JSON.stringify(old) === JSON.stringify(next) ? old : next));
     setFailed(!res.ok);
     setLoaded(true);
   }, []);
+  useEffect(() => {
+    if (!checking) return;
+    const timer = setInterval(() => void reload(), CHECKING_READ_MS);
+    return () => clearInterval(timer);
+  }, [checking, reload]);
+  useEffect(() => {
+    if (!waitsForYou) return;
+    let timer: ReturnType<typeof setInterval> | undefined;
+    let left = 0;
+    const stop = () => {
+      if (timer !== undefined) clearInterval(timer);
+      timer = undefined;
+    };
+    const readEvery = (ms: number) => {
+      stop();
+      timer = setInterval(() => {
+        if (left > 0 && --left === 0) readEvery(WAITING_READ_MS);
+        void reload();
+      }, ms);
+    };
+    readEvery(WAITING_READ_MS);
+    const sub = AppState.addEventListener('change', (next) => {
+      stop();
+      if (next !== 'active') return;
+      left = READS_AFTER_OPENING;
+      void reload();
+      readEvery(CHECKING_READ_MS);
+    });
+    return () => {
+      stop();
+      sub.remove();
+    };
+  }, [waitsForYou, reload]);
   const refresh = useCallback(async () => {
     const res = await maglevEngine.debridAccounts();
     if (!res.ok) return;
     const now = Date.now();
     // A Free TorBox account is read every time: an upgrade has to lift the gate as soon as the page is opened again.
     const due = res.accounts.filter(
-      (a) => DEBRID_SERVICES.includes(a.service) && a.connected && (isFreeTorBox(a) || now - (lastRefresh.get(a.service) ?? 0) > REFRESH_EVERY_MS),
+      (a) => DEBRID_SERVICES.includes(a.service) && a.connected && (a.state === 'checking' || isFreeTorBox(a) || now - (lastRefresh.get(a.service) ?? 0) > REFRESH_EVERY_MS),
     );
     // Only an answer counts: a refresh that failed on the network is tried again the next time the page opens.
     await Promise.all(

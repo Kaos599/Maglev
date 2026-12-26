@@ -1,12 +1,13 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { useTheme } from '../../context/ThemeContext';
 import { useEngineActions } from '../../context/EngineContext';
 import { ThemeColors, spacing, type } from '../../constants/theme';
 import { bookmarkCopy } from '../../constants/bookmarkCopy';
-import { useBookmarks, findBookmark, renameBookmark } from '../../utils/browser/bookmarks';
+import { useBookmarks, useFolders, findBookmark, folderOf, moveToFolder, renameBookmark } from '../../utils/browser/bookmarks';
 import { Button, ButtonPair, ListRow, Sheet, TextField } from '../ui';
 import { addWithNotice, removeWithUndo } from './bookmarkActions';
+import { FolderPicker } from './FolderPicker';
 
 export interface BookmarkSheetProps {
   visible: boolean;
@@ -18,7 +19,7 @@ export interface BookmarkSheetProps {
 }
 
 /**
- * Add or edit a bookmark. The name is editable; the address is shown as it is and can't change (a different
+ * Add or edit a bookmark. The name and folder are editable; the address is shown as it is and can't change (a different
  * address is a different bookmark). Editing also offers Remove, with Undo.
  */
 export function BookmarkSheet({ visible, onClose, url, title }: BookmarkSheetProps) {
@@ -27,17 +28,29 @@ export function BookmarkSheet({ visible, onClose, url, title }: BookmarkSheetPro
   const { showNotice } = useEngineActions();
   const list = useBookmarks();
   const existing = findBookmark(list, url);
+  const folders = useFolders();
   const [name, setName] = useState('');
+  const [folder, setFolder] = useState('');
+  const typedFolder = useRef<(() => string | null) | null>(null);
 
   useEffect(() => {
-    if (visible) setName(existing?.title ?? title);
+    if (visible) {
+      setName(existing?.title ?? title);
+      setFolder(existing ? folderOf(existing, folders) : '');
+    }
     // Only when the sheet opens: later list changes must not overwrite what is being typed.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [visible]);
 
   const save = () => {
-    if (existing) renameBookmark(existing.id, name);
-    else addWithNotice(url, name, showNotice);
+    // A folder name typed but not created yet is meant for this bookmark.
+    const into = typedFolder.current ? typedFolder.current() : folder;
+    if (into === null) return;
+    if (existing) {
+      renameBookmark(existing.id, name);
+      // Only a change is written: a bookmark whose folder is unknown keeps its reference.
+      if (into !== folderOf(existing, folders)) moveToFolder([existing.id], into);
+    } else addWithNotice(url, name, showNotice, { folder: into });
     onClose();
   };
 
@@ -56,6 +69,10 @@ export function BookmarkSheet({ visible, onClose, url, title }: BookmarkSheetPro
           onSurface
           autoCapitalize="sentences"
         />
+        <View>
+          <Text style={styles.addressLabel}>{bookmarkCopy.folders.heading}</Text>
+          <FolderPicker selected={folder} onPick={setFolder} pending={typedFolder} />
+        </View>
         <View style={styles.address}>
           <Text style={styles.addressLabel}>{c.addressLabel}</Text>
           <Text style={styles.addressValue} selectable numberOfLines={2}>

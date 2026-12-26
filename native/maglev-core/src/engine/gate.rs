@@ -39,12 +39,35 @@ pub(super) fn judge_gate(
 }
 
 impl MaglevEngine {
+    /// An earlier snapshot may still own an Arc after a failed store or a same-hash retry.
+    pub(super) fn owns_handle(&self, h: &Handle20) -> bool {
+        self.session.get(TorrentIdOrHash::Id(h.id())).is_some_and(|current| Arc::ptr_eq(&current, h))
+    }
+
     /// Judges every torrent whose check has ended and that still has a `gate`. Returns the ids still waiting for
     /// their check: the planner must not touch those. Runs under the tick lock, before the planner.
     pub(super) async fn run_gates(&self, handles: &[Handle20]) -> HashSet<String> {
-        let mut waiting = HashSet::new();
+        // Sample after taking the handle snapshot. Anything still being added stays
+        // visible to metadata cleanup, but neither file checks nor rules may start it.
+        let mut waiting: HashSet<String> = self.admitting.lock().keys().cloned().collect();
+        {
+            let meta = self.meta.lock();
+            for h in handles {
+                let id = h.info_hash().as_string();
+                if meta.get(&id).is_some_and(|m| m.host_ticket.is_some()) {
+                    waiting.insert(id);
+                }
+            }
+        }
         for h in handles {
             let id = h.info_hash().as_string();
+            if waiting.contains(&id) {
+                continue;
+            }
+            if !self.owns_handle(h) {
+                waiting.insert(id);
+                continue;
+            }
             let gate: Vec<u32> = self.meta.lock().get(&id).map(|m| m.gate.clone()).unwrap_or_default();
             if gate.is_empty() {
                 continue;
@@ -77,25 +100,38 @@ impl MaglevEngine {
                 waiting.insert(id);
                 continue;
             };
-            self.meta.lock().update(&id, |m| {
-                // A recheck or a folder move in between replaced the gate: this verdict is for the old one.
-                if m.gate != gate {
-                    return;
-                }
-                m.gate.clear();
-                m.ready = Some(ReadyFiles { ready: verdict.ready, of });
-                // Joined with another app's files a take-over left (set at the add), so one answer covers both.
-                m.mismatch.extend(verdict.mismatch.iter().copied());
-                m.mismatch.sort_unstable();
-                m.mismatch.dedup();
-                if !m.mismatch.is_empty() {
-                    m.health = Some(HEALTH_FILES_MISMATCH.to_string());
-                    m.queued = false;
-                }
-            });
-            self.save_meta();
+            if !self.publish_gate_verdict(h, &gate, of, &verdict) {
+                waiting.insert(id);
+            }
         }
         waiting
+    }
+
+    pub(super) fn publish_gate_verdict(&self, h: &Handle20, gate: &[u32], of: u32, verdict: &GateVerdict) -> bool {
+        let id = h.info_hash().as_string();
+        let mut meta = self.meta.lock();
+        // Remove reserves under this lock before touching the session. Check
+        // both the reservation and handle identity at the point of publication.
+        if self.admitting.lock().contains_key(&id) || !self.owns_handle(h)
+            || !meta.get(&id).is_some_and(|m| m.gate.as_slice() == gate)
+        {
+            return false;
+        }
+        meta.update(&id, |m| {
+            m.gate.clear();
+            m.ready = Some(ReadyFiles { ready: verdict.ready, of });
+            // Joined with another app's files a take-over left (set at the add), so one answer covers both.
+            m.mismatch.extend(verdict.mismatch.iter().copied());
+            m.mismatch.sort_unstable();
+            m.mismatch.dedup();
+            if !m.mismatch.is_empty() {
+                m.health = Some(HEALTH_FILES_MISMATCH.to_string());
+                m.queued = false;
+            }
+        });
+        drop(meta);
+        self.save_meta();
+        true
     }
 }
 

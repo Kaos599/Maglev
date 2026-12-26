@@ -28,7 +28,7 @@ Code: SITE_NEEDS_LOGIN
 
 Maglev could not finish reading the video details from this site.
 
-**What to do:** Tap **Try again**. If it still fails, run **Settings → Video sites → Update now**.
+**What to do:** Tap **Try again**. If it still fails, run **Settings → Video sites → Update now**. **Open in another app** passes the link, and nothing else, to another app on your phone.
 
 Code: SITE_FAILED
 
@@ -216,7 +216,15 @@ Maglev could not reach the site over your current connection.
 
 Code: NETWORK
 
-### YouTube needs a part of Maglev that doesn't run on this phone. Reinstalling Maglev may fix it.
+### Restart Maglev to restore the previous video reader. Then open the link again.
+
+Code: SITE_RESTORE_PENDING
+
+### The video reader couldn't start. In Android Settings, open Apps → Maglev → Storage. If Maglev is on an SD card, move the app to internal storage. Leave your download folder as it is. Then try again.
+
+Code: SITE_READER_FAILED
+
+### The YouTube helper failed its check. If Maglev is on an SD card, move the app to internal storage and try again. Leave your download folder as it is.
 
 The helper needed to read this site's page stopped unexpectedly.
 

@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { memo, useMemo, useState } from 'react';
 import { ScrollView, StyleSheet, View } from 'react-native';
 import { useTheme } from '../context/ThemeContext';
 import { alpha, spacing } from '../constants/theme';
@@ -14,7 +14,7 @@ export interface FilterPillsProps {
 /** Opacity of the cover strips on the right edge, left to right (no gradient library). */
 const FADE_STEPS = [0.2, 0.45, 0.7, 0.92] as const;
 
-export function FilterPills({ value, counts, onChange }: FilterPillsProps) {
+export const FilterPills = memo(function FilterPills({ value, counts, onChange }: FilterPillsProps) {
   const chips = useMemo(
     () => FILTERS.map((f) => <Chip key={f.id} label={f.label} role="radio" count={counts[f.id]} selected={value === f.id} onPress={() => onChange(f.id)} />),
     [value, counts, onChange],
@@ -49,7 +49,7 @@ export function FilterPills({ value, counts, onChange }: FilterPillsProps) {
       )}
     </View>
   );
-}
+});
 
 const styles = StyleSheet.create({
   scroll: { flexGrow: 0 },

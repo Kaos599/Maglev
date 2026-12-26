@@ -74,7 +74,7 @@ export function SettingsFocusProvider({
           // Held at full strength first: the scroll runs for a moment, and a fade that began with it was gone on arrival.
           Animated.sequence([
             Animated.delay(HOLD_MS),
-            Animated.timing(pulse, { toValue: 0, duration: FADE_MS, useNativeDriver: false }),
+            Animated.timing(pulse, { toValue: 0, duration: FADE_MS, useNativeDriver: true }),
           ]).start(() => setHighlighted(null));
         }
         finish();

@@ -2,7 +2,7 @@
 
 _See what Maglev's first-launch permission screens ask for on Android, what happens if you allow or skip each one, and where to change them later._
 
-When you open Maglev for the first time, a few short screens set up notifications, the download folder, background running and mobile data. You can accept each one or move on, and every choice can be changed later.
+When you open Maglev for the first time, a few short screens set up notifications, the download folder, background running, mobile data and optional reminders. You can accept each one or move on, and every choice can be changed later.
 
 ## The steps, in order
 
@@ -14,7 +14,9 @@ When you open Maglev for the first time, a few short screens set up notification
 
 4. **Keep running.** Android may stop downloads to save battery. **Allow** opens Android's battery settings with a request to exempt Maglev, so downloads can keep going in the background. **Skip** leaves the setting as it is.
 
-5. **Mobile data.** Choose **Wi-Fi only** or **Wi-Fi and mobile data**, then tap **Continue**. **Wi-Fi and mobile data** is selected at first. **Wi-Fi only** makes downloads wait until you are on Wi-Fi. **Continue** saves the choice and finishes setup.
+5. **Mobile data.** Choose **Wi-Fi only** or **Wi-Fi and mobile data**, then tap **Continue**. **Wi-Fi and mobile data** is selected at first. **Wi-Fi only** makes downloads wait until you are on Wi-Fi. **Continue** opens the reminders screen.
+
+6. **Want occasional reminders?** Choose **Keep off** or **Turn on reminders** to finish setup. Reminders offer tips, updates and ways to support Maglev at most once every 14 days. Download alerts stay the same. If you choose **Not now** on two reminders in a row, reminders stop for good on this installation.
 
 ## What the screens look like
 
@@ -41,4 +43,5 @@ When you open Maglev for the first time, a few short screens set up notification
 - Battery: Android Settings → Apps → Maglev → Battery, then allow unrestricted background use. The exact label depends on your Android version.
 - Download folder: in Maglev, Settings → Storage.
 - Mobile data: in Maglev, Settings → Network → Wi-Fi only.
+- Reminders: in Maglev, Settings → Notifications → Reminders. After two consecutive dismissals with **Not now**, the switch stays off.
 - Storage access on Android 10 and older: Android Settings → Apps → Maglev → Permissions → Storage.

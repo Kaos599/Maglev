@@ -2,7 +2,7 @@
 
 _Paste a ready prompt or point an AI assistant at the plain Markdown pages, llms.txt index, and llms-full.txt bundle for Maglev documentation._
 
-These docs are written for people and for AI assistants. Every page is a normal web page, and the same text is also available as Markdown, so an assistant can read it without guessing from the layout. Nothing here needs an account or a key.
+These docs are written for people and for AI assistants. Every page is a normal web page, and every page that search engines index is also available as Markdown, so an assistant can read it without guessing from the layout. Nothing here needs an account or a key.
 
 ## Paste a prompt
 
@@ -10,9 +10,9 @@ Copy a prompt below, change the topic or the problem to yours, and send it to yo
 
 ## What an assistant can read
 
-- **llms.txt** (the index): https://harshdayal.dev/maglev/docs/llms.txt - a short summary of the site and one line per page, with its title, address and description. Use it to choose a page.
-- **llms-full.txt** (every page in one file): https://harshdayal.dev/maglev/docs/llms-full.txt - the full text of every page in order, each entry starting with its URL. Use it when a question spans several pages.
-- **Per-page Markdown**: every page is also at its address plus `.md`. This page is https://harshdayal.dev/maglev/docs/for-ai, so its Markdown is https://harshdayal.dev/maglev/docs/for-ai.md. The home page is https://harshdayal.dev/maglev/docs/index.md.
+- **llms.txt** (the index): https://harshdayal.dev/maglev/docs/llms.txt - a short summary of the site and one line per page, with its title, address and description, plus a section for each language that has translations. Use it to choose a page.
+- **llms-full.txt** (every English page in one file): https://harshdayal.dev/maglev/docs/llms-full.txt - the full text of every English page in order, each entry starting with its URL. Use it when a question spans several pages.
+- **Per-page Markdown**: an indexable page is also at its address plus `.md`. This page is https://harshdayal.dev/maglev/docs/for-ai, so its Markdown is https://harshdayal.dev/maglev/docs/for-ai.md. The home page is https://harshdayal.dev/maglev/docs/index.md. A page that only shows English text under a language URL is not indexed and may have no Markdown copy.
 - **Sitemap**: https://harshdayal.dev/maglev/docs/sitemap-index.xml - every page address on the site, for a tool that crawls.
 
 No account, API key or private data is needed to read any of them. They are public files, like the pages themselves.

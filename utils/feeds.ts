@@ -71,9 +71,17 @@ export function loadSeen(): Record<string, string[]> {
   return memSeen ?? {};
 }
 
+/**
+ * Keeps every id still in its feed (as last stored by saveFeedItemIds, so store those first) and the last SEEN_CAP of
+ * the others. A plain cap forgot the newest items of a feed longer than it, and they came back as new.
+ */
 export function saveSeen(seen: Record<string, string[]>): void {
+  const inFeeds = loadFeedItemIds();
   const trimmed: Record<string, string[]> = {};
-  for (const k of Object.keys(seen)) trimmed[k] = seen[k].slice(-SEEN_CAP);
+  for (const k of Object.keys(seen)) {
+    const still = new Set(inFeeds[k] ?? []);
+    trimmed[k] = seen[k].filter((id, i) => i >= seen[k].length - SEEN_CAP || still.has(id));
+  }
   memSeen = trimmed;
   try {
     Storage.setItemSync(SEEN_KEY, JSON.stringify(trimmed));

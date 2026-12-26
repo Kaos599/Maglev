@@ -36,21 +36,26 @@ use tokio::runtime::Handle;
 use tokio::task::JoinHandle;
 use tracing::warn;
 
+use super::asked_password::AskedPassword;
 use super::content_disposition::{choose_name, has_extension, sanitize_filename, sniff_extension, unique_name, with_type_extension};
 use super::machine::{step, DlError, Effect, Event, Notice, PauseReason, State, MAX_ATTEMPTS, MAX_STALL_ATTEMPTS};
 use super::rules::{
-    backoff_delay, backups_to_delete, bare_resume_holds, classify_probe, fits, has_secret_query, is_secret_key, judge_get, overruns, Pacer,
+    backoff_delay, backups_to_delete, bare_resume_holds, classify_probe, fits, has_secret_query, holds_secret, is_secret_key, judge_get, overruns, same_but_fresh, same_but_secrets, Pacer,
     is_lan_host, overlap_slices, parse_content_range, slot_free, stall_floor, waiting_for_server, Headers, LanScope, ProbeInfo, ProbeVerdict, Reply, StallCheck,
-    resume_fits_space, resume_room, Admitted, Space, StallClock, SPEED_QUIET,
+    resume_room, Admitted, Space, StallClock, SPEED_QUIET, on_removable_card, card_is_out, card_fs_type, is_fat_type, is_known_card_type, too_big_for_card,
+    parse_retry_after, OVERLAP_SLICE,
 };
 use super::sidecar::{complete_ranges, final_path, part_path, safe_url, sidecar_path, Segment, Sidecar};
-use super::redirect::{send_following, CookiePicker};
+pub use super::cookies::HostCookie;
+use super::cookies::pick_cookie;
+use super::redirect::{is_https, send_following, CookiePicker};
+use super::sign_in::SignIn;
 use super::share_link::{self, Resolved, ShareProblem};
-use super::stream::fetch::{host_in_domain, host_lower, pick_cookie};
+use super::stream::fetch::host_lower;
 use super::stream::{PartsSpec, StreamError, StreamKind, StreamRec, StreamSpec, PART_CHUNK};
 use crate::boost;
 use crate::error::{EngineError, ErrorCode};
-use crate::meta::write_atomic;
+use crate::meta::{ask_sync, write_atomic, Synced};
 use crate::timing::{gained, Timing};
 use crate::types::StatsTag;
 
@@ -60,13 +65,17 @@ pub const DEFAULT_MAX_ACTIVE_DOWNLOADS: u32 = 3;
 /// `nativeSetTargetFree`: a folder's own free space is all a resume counts. Maglev isn't staging, or it stages into a
 /// SAF tree whose free space can't be read, where the storage guard counts the folder's own free space too.
 pub const TARGET_NOT_STAGING: i64 = -1;
-/// The engine doesn't know yet whether Maglev stages or how full the SAF target is: the value a new engine starts
-/// with, until Kotlin's first figure. Kotlin never sends it.
+/// The engine doesn't know how full the target is: the value a new engine starts with, until Kotlin's first figure, and
+/// what Kotlin sends for a folder it can't measure, as with the card out.
 pub const TARGET_UNKNOWN: i64 = -2;
 /// How long one wait for the next chunk lasts before the stall rule looks at the clock again.
 const STALL_TICK: Duration = Duration::from_secs(5);
 const STORE_FILE: &str = "maglev-downloads.json";
 const SIDECAR_FLUSH: Duration = Duration::from_secs(2);
+/// How long the shutdown waits for the part files of the downloads it stopped to reach the storage.
+const SHUTDOWN_SYNC_WAIT: Duration = Duration::from_secs(5);
+/// How long a look for the same file waits for a download that has just stopped to save where it stopped.
+const LOOKUP_SYNC_WAIT: Duration = Duration::from_secs(2);
 const REPORT_EVERY: Duration = Duration::from_millis(250);
 const USER_AGENT_DEFAULT: &str = "Maglev";
 const WHOLE_FILE_NOTICE: &str = "Server sent the whole file again; starting over.";
@@ -99,11 +108,16 @@ mod segments;
 use segments::{Parts, PartsEnd, PartsShared};
 
 mod options;
+mod session;
 mod record;
 mod manager;
 pub use manager::set_kept_links;
 mod dispatch;
 mod actions;
+mod sign_in;
+pub use sign_in::SignedIn;
+mod duplicates;
+mod publication;
 mod govern;
 mod transfer;
 mod files;
@@ -113,12 +127,13 @@ mod conn_test;
 pub use conn_test::ConnTest;
 use existing_run::Inspect;
 
-pub use self::options::{AudioConvert, DownloadOptions, ExpectedHash, HeaderOptions, HostCookie};
+pub use self::options::{AudioConvert, DownloadOptions, ExpectedHash, HeaderOptions};
 pub use self::record::{DlErrInfo, DlRecord};
 // Code moved out of this file names `super::stream` and `super::content_disposition`; these keep both
 // paths pointing at the http_dl modules they meant before the move.
 use super::{content_disposition, stream};
-use self::files::{delete_files, delete_partial, finish_files, sniff_part, stage_name, ts_name};
+use self::publication::{open_to_sync, Found, Whose};
+use self::files::{delete_files, delete_partial, finish_files, sniff_part, stage_name, ts_name, CutFinish};
 
 fn clip_text(s: Option<&str>, max: usize) -> String {
     s.map(str::trim).unwrap_or("").chars().filter(|c| !c.is_control()).take(max).collect()
@@ -197,6 +212,8 @@ fn parse_options(json: &str) -> Result<DownloadOptions, EngineError> {
 /// Runtime only: credentials, request headers, the task and the speed meter.
 #[derive(Default)]
 struct Live {
+    /// What the last 401 to this download asked for. The record keeps it once the download waits (`asks_password`).
+    asked_password: AskedPassword,
     auth: Option<(String, String)>,
     cookie: Option<String>,
     referer: Option<String>,
@@ -205,7 +222,10 @@ struct Live {
     origin: Option<String>,
     /// Direct files: the `Origin` kept for the one retry after a refusal (never sent first).
     retry_origin: Option<String>,
-    host_cookies: Vec<(String, String)>,
+    host_cookies: Vec<HostCookie>,
+    /// A saved password the person unlocked for this download (`driver/sign_in.rs`). Never stored; it goes when the
+    /// download finishes, is removed, waits for a link again or takes another one.
+    sign_in: Option<Arc<SignIn>>,
     /// `options.parts` of a video-site download (the audio link is signed, so it is memory only).
     two_files: Option<PartsSpec>,
     task: Option<JoinHandle<()>>,
@@ -219,6 +239,10 @@ struct Live {
     stalls: u32,
     /// Active, but no byte for 30 s.
     stalled: bool,
+    /// A transfer has started and not yet opened its part file, so `held` is only what an earlier run or the saved list
+    /// said. The record on disk stays as it is until then (`stopped_at`): the part may be gone, or the server
+    /// may have a new version by now.
+    opening: bool,
     /// The positions of a download that runs over several connections right now.
     parts: Option<Arc<PartsShared>>,
     /// The last `held` the timing pass saw; bytes between two readings are what was downloaded.
@@ -238,6 +262,25 @@ struct Live {
     /// snapshot: anything in between has written or deleted the sidecar itself, and an older snapshot landing after
     /// it would undo that. Bumped through `Live::sidecar_changed` only. `specs/sidecar-flush` models this.
     side_epoch: u64,
+    /// Where a pause, a rule, a full disk, a change of network or the shutdown stopped the transfer, while that place is
+    /// not in the sidecar yet (`Downloads::save_stop`). Whatever else writes or deletes the sidecar meanwhile clears it.
+    stopped: Option<StoppedAt>,
+    /// What the storage said when a sync of the part file failed (`Downloads::sync_bytes`), until the transfer has gone
+    /// back to the resume record. Held for as long as a sync runs, so the next one starts only once a failure is noted.
+    /// Never locked while the list is.
+    sync_error: Arc<Mutex<Option<Event>>>,
+    /// Asking the link again with the browser's session (`driver/session.rs`).
+    session: session::SessionAsks,
+}
+
+/// Where a transfer stopped, noted under the list lock.
+#[derive(Clone)]
+struct StoppedAt {
+    /// `Live::side_epoch` when it was noted: tells this stop from a later one.
+    token: u64,
+    /// The offsets of every segment, when the download ran over several connections.
+    segments: Option<Vec<Segment>>,
+    held: u64,
 }
 
 impl Live {
@@ -261,8 +304,14 @@ fn bytes_auth(live: &Live) -> Option<&(String, String)> {
 
 #[derive(Default)]
 struct Inner {
+    news: crate::news::Book,
+    news_dirty: bool,
+    news_cache: Option<Arc<crate::news::Outbox>>,
     records: BTreeMap<String, DlRecord>,
     live: HashMap<String, Live>,
+    /// The engine is shutting down. From here on a running download without a task was stopped by `shutdown` and has
+    /// not crashed, and nothing starts. `specs/sidecar-flush/ShutdownPass.tla` models this.
+    closing: bool,
 }
 
 #[derive(Serialize, Deserialize, Default)]
@@ -463,6 +512,26 @@ fn refusal_event(r: Refusal) -> Event {
     }
 }
 
+/// Is `folder` on a removable card formatted FAT32 (`rules::card_is_fat`)? Reads the mount table; false when it
+/// can't be read, so a card whose format is unknown is never refused.
+pub fn card_fat(folder: &Path) -> bool {
+    if !on_removable_card(folder) {
+        return false;
+    }
+    let Ok(mounts) = std::fs::read_to_string("/proc/self/mounts") else {
+        return false;
+    };
+    match card_fs_type(folder, &mounts) {
+        Some(kind) => {
+            if !is_known_card_type(kind) {
+                warn!("card file system not known: {kind}");
+            }
+            is_fat_type(kind)
+        }
+        None => false,
+    }
+}
+
 /// Free bytes for a normal app on the file system holding `path` (the nearest existing parent when the folder is
 /// not created yet). `None` when it can't be read; callers then let the download go on.
 pub fn free_space(path: &Path) -> Option<u64> {
@@ -524,12 +593,31 @@ pub fn same_volume(_a: &Path, _b: &Path) -> bool {
     true
 }
 
-/// What the rows `(folder, bytes still to write)` on `folder`'s volume add up to. Each row costs a stat, so callers
-/// build their rows once per pass.
-pub fn need_on_volume(rows: &[(PathBuf, u64)], folder: &Path) -> u64 {
-    rows.iter()
-        .filter(|(f, n)| *n > 0 && same_volume(f, folder))
-        .fold(0u64, |a, (_, n)| a.saturating_add(*n))
+/// Snapshot keyed by private staging root or a confirmed link tree. The empty drive key describes the default destination.
+#[derive(Default, PartialEq, Eq, serde::Deserialize)]
+pub struct TargetSpaces {
+    free: HashMap<String, i64>,
+    drives: HashMap<String, String>,
+    #[serde(default)]
+    staging: Option<PathBuf>,
+    #[serde(default)]
+    published: std::collections::HashSet<String>,
+    #[serde(default)]
+    reopened: HashMap<String, String>,
+    #[serde(default)]
+    reopened_free: HashMap<String, i64>,
+    #[serde(default)]
+    rejected: std::collections::HashSet<String>,
+}
+
+/// A writer owes the remaining bytes locally and the entire selection on a measured copy volume.
+#[derive(Clone)]
+pub(crate) struct Writer {
+    /// A fixed copy destination for a confirmed link, reopened selection or finished copy. Empty means the drive is unknown.
+    pub pending_drive: Option<String>,
+    pub folder: PathBuf,
+    pub remaining: u64,
+    pub total: u64,
 }
 
 pub fn state_name(s: State) -> &'static str {
@@ -562,7 +650,7 @@ fn error_message(e: DlError, status: Option<u16>) -> String {
         DlError::Permission => "Maglev can't write to that folder.".to_string(),
         DlError::LocalRedirect => LOCAL_REDIRECT_COPY.to_string(),
         DlError::LanAddress => LAN_ADDRESS_COPY.to_string(),
-        DlError::StorageUnavailable => "The folder isn't available. Is the SD card in?".to_string(),
+        DlError::StorageUnavailable => "Maglev couldn't save to this folder. Try again. If it's on an SD card, check that the card is in.".to_string(),
         DlError::FileTooLarge => {
             "This file is bigger than the card's format allows (4 GB). Use phone storage.".to_string()
         }
@@ -641,6 +729,50 @@ fn same_link(r: &DlRecord, url: &str, folder: &str) -> bool {
     r.url == url || (r.state == State::NeedsLink && r.needs_login && safe_url(&r.url) == safe_url(url))
 }
 
+/// May `url`, which you gave and whose site answers with a 401, take the place of this download's link? `Some(true)`: it is the
+/// same link, maybe with a fresh token. `Some(false)`: only the file can tell, so the sign-in has to compare it. Stricter
+/// than `same_link`, which may send a link to a row that then sees the file at once: a 401 shows none, and with nothing
+/// known about the file another one would be saved in its place.
+/// A cut link says nothing about what it lost, and neither does the list: whether a secret names the file isn't known, and
+/// even a checksum gives a short one away.
+fn given_link(r: &DlRecord, url: &str) -> Option<bool> {
+    // A link that may lead to another file says as little about the download's own as a cut one.
+    let unknown = r.link_unproven || lost_query(r);
+    if !unknown && (r.url == url || (holds_secret(url) && same_but_fresh(&r.url, url))) {
+        return Some(true);
+    }
+    // The password goes to this link, so one that lost its secret is never taken.
+    let may_be = holds_secret(url) && if unknown { safe_url(&r.url) == safe_url(url) } else { same_but_secrets(&r.url, url) };
+    (may_be && knows_file(r)).then_some(false)
+}
+
+/// Did a restart take the query of this download's link? An older list doesn't say so. What it cut it marked with
+/// `needs_login`, as it did a download with a cookie, and nothing after the path was left, so any other link is whole.
+fn lost_query(r: &DlRecord) -> bool {
+    r.link_cut && r.needs_login && safe_url(&r.url) == r.url
+}
+
+/// Can another file be told from the one of this download, before the link to it is taken? Its ETag or date is compared with
+/// the link's. Without one the size is, and slices of the bytes on disk are (`bytes_prove`), which needs a server that sends
+/// them. The size alone proves nothing, and neither do a few kilobytes: files of one kind often begin alike. Below one whole
+/// slice little is lost by adding the download again.
+fn knows_file(r: &DlRecord) -> bool {
+    r.validator.is_some() || (r.held >= OVERLAP_SLICE && r.resumable && r.size.is_some())
+}
+
+/// Is `url` refused only because nothing tells the file of this download (`given_link`)? Then its site's next link would be
+/// too, and the way on is to add it again. That goes for a link to the same address when the download's own lost its query,
+/// and for one that differs only in a secret or a time that may name the file. Any other one is just the wrong link.
+fn needs_adding_again(r: &DlRecord, url: &str) -> bool {
+    if knows_file(r) {
+        return false;
+    }
+    if lost_query(r) {
+        return safe_url(&r.url) == safe_url(url);
+    }
+    holds_secret(url) && same_but_secrets(&r.url, url) && given_link(r, url).is_none()
+}
+
 /// The record as it is written to disk: no query that looks like a secret, and `final_url` cut down to host and path.
 fn persisted(rec: &DlRecord) -> DlRecord {
     let mut r = rec.clone();
@@ -653,6 +785,7 @@ fn persisted(rec: &DlRecord) -> DlRecord {
     } else if has_secret_query(&r.url) {
         r.url = safe_url(&r.url);
         r.needs_login = true;
+        r.link_cut = true;
     }
     r.page_url = r.page_url.as_deref().and_then(persisted_page_url);
     r
@@ -826,22 +959,26 @@ fn persisted_page_url(url: &str) -> Option<String> {
     (!kept.trim().is_empty()).then_some(kept)
 }
 
-/// Writes the resume record of a download that stops now: one offset, or the offsets of every segment when it runs
-/// over several connections.
-fn write_record_sidecar(rec: &DlRecord, live: &Live) {
-    if !(can_resume(rec.resumable, rec.validator.as_deref(), rec.size) && !rec.name.is_empty()) {
-        return;
-    }
-    let path = sidecar_path(Path::new(&rec.folder), &rec.name);
+/// Where a download that stops now stands: one offset, or the offsets of every segment when it runs over several
+/// connections. None for one that can't go on from a position, one that hasn't opened its part yet (`Live::opening`),
+/// and a copy that waits for a name of its own: the files at its name aren't its.
+fn stopped_at(rec: &DlRecord, live: &Live) -> Option<StoppedAt> {
+    let resumes = can_resume(rec.resumable, rec.validator.as_deref(), rec.size) && !rec.name.is_empty();
+    (resumes && !live.opening && !rec.keep_pending)
+        .then(|| StoppedAt { token: live.side_epoch, segments: live.parts.as_ref().map(|p| p.snapshot()), held: rec.held })
+}
+
+/// The resume record of a download that stopped at `at`, or None to keep the one on disk: when that one is split
+/// (`single_pos_to_write`), or when another file has the part's name (`publication::describe`). It reads the part, so
+/// that is synced first.
+fn stop_sidecar(rec: &DlRecord, at: &StoppedAt, on_disk: Option<&Sidecar>) -> Option<Sidecar> {
     let mut sc = Sidecar::new(&sidecar_url(rec), &rec.name, rec.size, rec.validator.clone()).with_origin(sidecar_origin(rec));
-    match &live.parts {
-        Some(p) => sc.segments = p.snapshot(),
-        None => match single_pos_to_write(Sidecar::load(&path).as_ref(), rec.held) {
-            Some(pos) => sc.set_single_pos(pos),
-            None => return,
-        },
+    match &at.segments {
+        Some(s) => sc.segments = s.clone(),
+        None => sc.set_single_pos(single_pos_to_write(on_disk, at.held)?),
     }
-    let _ = sc.save(&path);
+    if rec.keep_started { sc.origin = Downloads::keep_stamp(rec, &sc.segments); }
+    publication::describe(rec, &mut sc).then_some(sc)
 }
 
 /// With no split run live, the single offset to record, or None to keep the sidecar on disk.
@@ -858,6 +995,7 @@ fn single_pos_to_write(existing: Option<&Sidecar>, held: u64) -> Option<u64> {
 
 /// What `maglev-downloads.json` held, entry by entry.
 struct ParsedStore {
+    news: crate::news::Book,
     records: Vec<DlRecord>,
     /// Entries that could not be read (or had no id).
     skipped: usize,
@@ -867,7 +1005,7 @@ struct ParsedStore {
 
 /// One bad entry never costs the good ones. Only the id and the kind of error are logged, never the link.
 fn parse_store(bytes: &[u8]) -> ParsedStore {
-    let unreadable = ParsedStore { records: vec![], skipped: 0, unreadable: true };
+    let unreadable = ParsedStore { news: crate::news::Book::default(), records: vec![], skipped: 0, unreadable: true };
     let Ok(root) = serde_json::from_slice::<Value>(bytes) else {
         return unreadable;
     };
@@ -879,7 +1017,16 @@ fn parse_store(bytes: &[u8]) -> ParsedStore {
     for item in items {
         let id = item.get("id").and_then(Value::as_str).unwrap_or("?").to_string();
         match serde_json::from_value::<DlRecord>(item.clone()) {
-            Ok(r) if !r.id.is_empty() => records.push(r),
+            Ok(mut r) if !r.id.is_empty() => {
+                // Every row this version saves has the field. Judged by the facts the older version saved, before a new
+                // look at the link can change them.
+                if item.get("from_older").is_none() {
+                    r.from_older = Some(now_secs());
+                    let begun = matches!(r.state, State::Downloading | State::Verifying) || r.held > 0 || r.timing.session_bytes > 0;
+                    r.older_held = (begun && !can_resume(r.resumable, r.validator.as_deref(), r.size)).then_some(r.held);
+                }
+                records.push(r);
+            }
             Ok(_) => {
                 warn!("skipped a saved download with no id");
                 skipped += 1;
@@ -890,7 +1037,14 @@ fn parse_store(bytes: &[u8]) -> ParsedStore {
             }
         }
     }
-    ParsedStore { records, skipped, unreadable: false }
+    // Bad receipt data must never cost a transfer or reset the baseline.
+    let mut news = root.get("news").map_or_else(crate::news::Book::default, |value| {
+        serde_json::from_value(value.clone()).unwrap_or_else(|_| crate::news::Book::unknown())
+    });
+    if skipped != 0 || !news.valid('h') {
+        news.unavailable = true;
+    }
+    ParsedStore { records, skipped, unreadable: false, news }
 }
 
 fn corrupt_backup_name(now: i64) -> String {
@@ -978,6 +1132,7 @@ fn boost_skips(r: &DlRecord, live: &Live) -> bool {
         || live.cookie.is_some()
         || !live.host_cookies.is_empty()
         || live.auth.is_some()
+        || live.sign_in.is_some()
         || boost::skip_host(&host_of(&r.url))
         || r.final_url.as_deref().is_some_and(|u| boost::skip_host(&host_of(u)))
 }
@@ -1002,6 +1157,7 @@ fn chunk_span(url: &str) -> Option<u64> {
     Some(PART_CHUNK)
 }
 
+const ADD_AGAIN_MSG: &str = "Remove this download and add the link again";
 const FILE_CHANGED_MSG: &str = "That link points to a different file";
 const CANT_CONTINUE_MSG: &str = "That link can't continue from where this download stopped";
 const CHANGED_MEANWHILE_MSG: &str = "The download changed while the link was checked";
@@ -1018,6 +1174,11 @@ struct NewLinkBind<'a> {
 }
 
 impl NewLinkBind<'_> {
+    /// What the saved record calls this link.
+    fn record_link(&self, rec: &DlRecord) -> String {
+        if rec.secret_link { origin_only(&self.final_url.to_string()) } else { self.clean.to_string() }
+    }
+
     fn apply(&self, rec: &mut DlRecord, live: &mut Live) {
         let h = self.opts.headers.clone().unwrap_or_default();
         let host_cookies = h.host_cookies();
@@ -1030,13 +1191,24 @@ impl NewLinkBind<'_> {
             || has_secret_query(&rec.url)
             || rec.secret_link;
         rec.link_login = self.auth.is_some();
+        rec.link_cut = false;
+        rec.link_unproven = false;
+        // A link found in a private tab marks the download. The mark never comes off: its page was a private one.
+        rec.private_tab |= self.opts.private_tab;
+        if !self.opts.session {
+            rec.session_tries = 0;
+        }
         rec.allow_lan = self.allow_lan;
         rec.lan_pinned = self.pinned.clone();
         if let Some(p) = clean_page_url(self.opts.page_url.as_deref()) {
             rec.page_url = Some(p);
         }
         take_video(rec, self.opts);
-        rec.keep_link = keeps_whole_link(rec, self.auth.is_some() || h.cookie.is_some() || !host_cookies.is_empty());
+        // A session is asked with the download's own link, so whether the phone keeps that link whole stays as it was: the
+        // cookies are gone after a restart either way, and the signature need not be.
+        if !self.opts.session {
+            rec.keep_link = keeps_whole_link(rec, self.auth.is_some() || h.cookie.is_some() || !host_cookies.is_empty());
+        }
         live.auth = self.auth.clone();
         live.cookie = h.cookie;
         live.referer = h.referer;
@@ -1044,10 +1216,12 @@ impl NewLinkBind<'_> {
         live.origin = h.origin;
         live.retry_origin = h.retry_origin;
         live.host_cookies = host_cookies;
+        live.sign_in = None;
         live.attempts = 0;
         live.denied = 0;
         // A new link is read again by the transfer, never sent to the old link's file address.
         live.direct = None;
+        live.session.done();
     }
 }
 
@@ -1107,6 +1281,9 @@ fn validators_agree(stored: Option<&str>, info: &ProbeInfo) -> bool {
 
 /// The most time the slices of one overlap check may take in all.
 const OVERLAP_TIMEOUT: Duration = Duration::from_secs(60);
+/// The most time that giving a download a link or a saved password may take: a minute for the site's first answer, as every
+/// question to a link has, and then the time for the slices. With one limit for both, a slow server never got through.
+pub const GIVEN_LINK_TIMEOUT: Duration = Duration::from_secs(60 + OVERLAP_TIMEOUT.as_secs());
 
 /// What an overlap check reads and what it must still find when it decides: the part file's complete ranges as they
 /// were when the old link had stopped writing, and the record facts they belong to.
@@ -1128,13 +1305,17 @@ impl OverlapPlan {
     /// compared: the one run `[0, held)` of a single connection, or the finished stretch of each part of a split
     /// download (its holes are not on disk yet).
     fn take(rec: &DlRecord, live: &Live, info: &ProbeInfo) -> Option<Self> {
+        Self::for_link(rec, live, info, false)
+    }
+
+    fn for_link(rec: &DlRecord, live: &Live, info: &ProbeInfo, compare_bytes: bool) -> Option<Self> {
         let total = rec.size?;
         if rec.held == 0
             || rec.name.is_empty()
             || rec.stream.is_some()
             || info.size != Some(total)
             || !link_can_continue(info)
-            || validators_agree(rec.validator.as_deref(), info)
+            || (!compare_bytes && validators_agree(rec.validator.as_deref(), info))
         {
             return None;
         }
@@ -1178,10 +1359,18 @@ impl OverlapPlan {
 enum SliceErr {
     /// The request or the body failed on the way: the link may be fine, try again.
     Net,
-    /// The server answered, but not with a 206 (a refusal, a busy host, a redirect to a page, no ranges): its status.
-    Status(u16),
-    /// A 206 that is not the range asked for, or whose body is not that long.
+    /// The server answered, but not with a 206 (a refusal, a busy host, a redirect to a page, no ranges): its status, and how
+    /// long it wants to be left alone.
+    Status(u16, Option<Duration>),
+    /// The same, but the answer is a check that a person is there.
+    Check(u16),
+    /// The same, but the answer is a web page sent as a success (2xx): the link gives a page this time, not the file whole.
+    PageInstead(u16),
+    /// A 206 that is not the range asked for, or whose body is not that long. Also when the answer names no total, so
+    /// there is nothing to compare it with.
     Wrong,
+    /// The part file can't be read, or ends before the slice does.
+    Local(io::Error),
     /// A 206 that is a web page, or text, JSON or XML that is not the range asked for: the link leads to a page now.
     Page,
 }
@@ -1205,7 +1394,14 @@ async fn fetch_slice_checked(
     let mut resp = send_following(client, b, &hdrs.picker(url)).await.map_err(|_| SliceErr::Net)?;
     let status = resp.status().as_u16();
     if status != 206 {
-        return Err(SliceErr::Status(status));
+        if is_check(&mut resp).await {
+            return Err(SliceErr::Check(status));
+        }
+        let headers = read_headers(resp.headers());
+        if (200..=299).contains(&status) && super::rules::is_page(headers.content_type.as_deref()) {
+            return Err(SliceErr::PageInstead(status));
+        }
+        return Err(SliceErr::Status(status, parse_retry_after(headers.retry_after.as_deref())));
     }
     let cr = resp.headers().get(CONTENT_RANGE).and_then(|v| v.to_str().ok());
     let ct = resp.headers().get(CONTENT_TYPE).and_then(|v| v.to_str().ok());
@@ -1306,6 +1502,58 @@ enum Recheck {
     Page,
 }
 
+/// What the bytes on disk say about a link (`bytes_prove`).
+enum Compared {
+    /// They are its file's, or something else tells the file.
+    Same,
+    /// It leads to a file of another size, or with other bytes.
+    Differs,
+    /// They can't be compared: the server sends no ranges, the part file is gone, or it holds too little to prove anything.
+    /// That doesn't make it another file.
+    Unknown,
+    /// They can't be read now, which says nothing about whether they are still there. A card that is out has them all.
+    Unreadable(Event),
+}
+
+impl Compared {
+    /// What a part file that can't be read says. Only one that is really gone, or that ends too early, has lost its bytes.
+    /// The advice then is to remove the download, and that would throw away good bytes in any other case.
+    fn without(part: &Path, e: &io::Error) -> Self {
+        if part.parent().is_some_and(card_is_out) {
+            return Compared::Unreadable(Event::StorageGone);
+        }
+        match e.kind() {
+            io::ErrorKind::NotFound | io::ErrorKind::UnexpectedEof => Compared::Unknown,
+            _ => Compared::Unreadable(storage_event(e)),
+        }
+    }
+}
+
+/// Do these slices of `url` equal the bytes on disk, in a file of the saved size? `Err`: there was nothing to compare.
+async fn slices_equal(
+    client: &Client,
+    url: &str,
+    auth: Option<&(String, String)>,
+    hdrs: &LinkHeaders,
+    part: &Path,
+    total: Option<u64>,
+    slices: &[(u64, u64)],
+) -> Result<bool, SliceErr> {
+    for &(off, len) in slices {
+        let (remote, got_total) = fetch_slice_checked(client, url, auth, hdrs, off, len).await?;
+        match (total, got_total) {
+            (Some(saved), Some(now)) if saved == now => {}
+            (Some(_), Some(_)) => return Ok(false),
+            _ => return Err(SliceErr::Wrong),
+        }
+        let local = tokio::task::block_in_place(|| read_local(part, off, len)).map_err(SliceErr::Local)?;
+        if local != remote {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
 impl Downloads {
     /// A record with no ETag or date can't ask "still the same file?" with `If-Range`, so before every resume or
     /// reconnect the link is asked itself: up to six 64 KiB slices spread over the bytes on disk (`ranges`, see
@@ -1332,33 +1580,71 @@ impl Downloads {
             return Recheck::Same;
         };
         let slices = overlap_slices(ranges);
-        let all = async {
-            for &(off, len) in &slices {
-                match fetch_slice_checked(client, &url, auth.as_ref(), &hdrs, off, len).await {
-                    Err(SliceErr::Net) => return Recheck::Unreachable,
-                    Err(SliceErr::Status(s)) => {
-                        return match (strict, s) {
-                            (false, _) => Recheck::Same,
-                            (true, 401 | 403 | 404 | 410) => Recheck::Refused(s),
-                            (true, _) => Recheck::Unreachable,
-                        };
-                    }
-                    Err(SliceErr::Wrong) => return Recheck::Differs,
-                    Err(SliceErr::Page) => return Recheck::Page,
-                    Ok((remote, got_total)) => {
-                        if total.is_none() || got_total != total {
-                            return Recheck::Differs;
-                        }
-                        match tokio::task::block_in_place(|| read_local(&part, off, len)) {
-                            Ok(local) if local == remote => {}
-                            _ => return Recheck::Differs,
-                        }
-                    }
-                }
+        let look = slices_equal(client, &url, auth.as_ref(), &hdrs, &part, total, &slices);
+        match tokio::time::timeout(OVERLAP_TIMEOUT, look).await.unwrap_or(Err(SliceErr::Net)) {
+            Ok(true) => Recheck::Same,
+            Ok(false) | Err(SliceErr::Wrong | SliceErr::Local(_)) => Recheck::Differs,
+            Err(SliceErr::Net) => Recheck::Unreachable,
+            Err(SliceErr::Page) => Recheck::Page,
+            Err(SliceErr::Status(s, _) | SliceErr::Check(s) | SliceErr::PageInstead(s)) => match (strict, s) {
+                (false, _) => Recheck::Same,
+                (true, 401 | 403 | 404 | 410) => Recheck::Refused(s),
+                (true, _) => Recheck::Unreachable,
+            },
+        }
+    }
+
+    /// May the download take the link it has, or one you give it now, by the bytes on disk? Only asked of a link that may lead
+    /// to another file (`link_unproven`) when no ETag or date can tell; any other is `Same` with nothing sent. The bytes are
+    /// compared before the link is taken, because later a server that sends the file whole would start the download over with
+    /// whatever it has. Without bytes, or from such a server, nothing shows whose the file is, and the link is not taken.
+    /// Neither is it while the bytes can't be read: a later try can compare them.
+    async fn bytes_prove(
+        &self,
+        id: &str,
+        client: &Client,
+        url: &str,
+        auth: Option<&(String, String)>,
+        hdrs: &LinkHeaders,
+        info: &ProbeInfo,
+    ) -> Result<Compared, ProbeFail> {
+        let wanted = self.update(id, |r, l| {
+            if !r.link_unproven || r.validator.is_some() {
+                return Err(Compared::Same);
             }
-            Recheck::Same
+            if matches!((r.size, info.size), (Some(saved), Some(now)) if saved != now) {
+                return Err(Compared::Differs);
+            }
+            if !knows_file(r) {
+                return Err(Compared::Unknown);
+            }
+            // Before what the server can do: with the bytes out of reach, nothing says yet that the download is lost.
+            let part = part_path(Path::new(&r.folder), &r.name);
+            if let Err(e) = std::fs::metadata(&part) {
+                return Err(Compared::without(&part, &e));
+            }
+            OverlapPlan::for_link(r, l, info, true).ok_or(Compared::Unknown)
+        });
+        let plan = match wanted {
+            Some(Ok(plan)) => plan,
+            Some(Err(said)) => return Ok(said),
+            // Removed meanwhile. The step that takes the link says so.
+            None => return Ok(Compared::Same),
         };
-        tokio::time::timeout(OVERLAP_TIMEOUT, all).await.unwrap_or(Recheck::Unreachable)
+        let look = slices_equal(client, url, auth, hdrs, &plan.part, plan.size, &plan.slices);
+        match tokio::time::timeout(OVERLAP_TIMEOUT, look).await.unwrap_or(Err(SliceErr::Net)) {
+            Ok(true) => Ok(Compared::Same),
+            Ok(false) => Ok(Compared::Differs),
+            Err(SliceErr::Wrong | SliceErr::Status(200..=299 | 416, _)) => Ok(Compared::Unknown),
+            Err(SliceErr::Local(e)) => Ok(Compared::without(&plan.part, &e)),
+            // As the first question to the link says it: it can be good for a few requests only.
+            Err(SliceErr::Status(401, _)) => Err(ProbeFail::Auth(401)),
+            Err(SliceErr::Status(403, _)) => Err(with_link_login(ProbeFail::Refused(403), auth.is_some())),
+            Err(SliceErr::Status(s, wait)) => Err(ProbeFail::Status(s, wait)),
+            Err(SliceErr::Check(s)) => Err(ProbeFail::Check(s)),
+            Err(SliceErr::Page | SliceErr::PageInstead(_)) => Err(ProbeFail::Html),
+            Err(SliceErr::Net) => Err(ProbeFail::Net),
+        }
     }
 }
 
@@ -1405,6 +1691,14 @@ fn is_too_large(e: &io::Error) -> bool {
 /// The folder is gone or the storage fails: ENOENT, EIO, ENXIO, ENODEV, ENOTDIR, ESTALE (a removed SD card).
 fn is_unavailable(e: &io::Error) -> bool {
     e.kind() == io::ErrorKind::NotFound || matches!(e.raw_os_error(), Some(2) | Some(5) | Some(6) | Some(19) | Some(20) | Some(116))
+}
+
+/// `io_event` where only storage can be the cause: an error with no reason of its own is not the network's.
+fn storage_event(e: &io::Error) -> Event {
+    match io_event(e, 0) {
+        Event::Transient { .. } => Event::StorageGone,
+        ev => ev,
+    }
 }
 
 fn io_event(e: &io::Error, attempts: u32) -> Event {
@@ -1538,7 +1832,15 @@ fn read_headers(h: &HeaderMap) -> Headers {
         last_modified: text(LAST_MODIFIED),
         content_disposition: text(CONTENT_DISPOSITION),
         retry_after: text(RETRY_AFTER),
+        check: h.get("cf-mitigated").is_some_and(|v| v.as_bytes().eq_ignore_ascii_case(b"challenge")),
     }
+}
+
+/// Is this answer a site's check that a person is there, by its header or by the marks of its page?
+pub(super) async fn is_check(resp: &mut reqwest::Response) -> bool {
+    let (status, mut headers) = (resp.status().as_u16(), read_headers(resp.headers()));
+    session::mark_check(resp, status, &mut headers).await;
+    headers.check
 }
 
 /// Hosts the download client never sends through the user's proxy (see `build_client_with`).
@@ -1571,7 +1873,7 @@ fn build_one(proxy: Option<&str>, scope: LanScope, loopback_direct: bool, proto:
         }
         attempt.stop()
     });
-    let mut b = reqwest::Client::builder()
+    let mut b = librqbit::maglev_tls::client_builder()
         .redirect(policy)
         .connect_timeout(Duration::from_secs(15))
         .read_timeout(Duration::from_secs(45))
@@ -1627,6 +1929,8 @@ enum ProbeFail {
     Refused(u16),
     Status(u16, Option<Duration>),
     Html,
+    /// The site checks for a person first.
+    Check(u16),
     /// The link is an HLS or DASH playlist: the app saves it as a stream.
     Playlist,
     /// A share link (Drive, MediaFire, OneDrive) has no file to give; the words are the exact ones for this link.
@@ -1663,11 +1967,15 @@ pub struct Downloads {
     session: Option<Arc<Session>>,
     session_dir: PathBuf,
     default_dir: PathBuf,
+    staging: crate::news::Staging,
     inner: Mutex<Inner>,
     blocked: Mutex<Vec<String>>,
     proxy: Mutex<Option<String>>,
     /// One client per proxy and local-network scope (a handful at most).
     clients: Mutex<HashMap<(Option<String>, LanScope), Client>>,
+    /// Links that aren't downloads yet whose server was too busy to say who wants a sign-in, and until when it is left
+    /// alone. In memory only: a link can hold a secret.
+    busy_links: Mutex<HashMap<String, Instant>>,
     counter: AtomicU64,
     /// `NativeConfig.max_active_downloads`; 0 = no limit.
     max_active: AtomicU32,
@@ -1687,6 +1995,18 @@ pub struct Downloads {
     /// Runs once between a periodic sidecar write's flush and its rename, so a test can step an event in that gap.
     #[cfg(test)]
     side_gap_test: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    /// What the segments of all stream downloads hold in memory together.
+    segment_memory: Arc<stream::SegmentMemory>,
+    /// How often the whole list was written.
+    #[cfg(test)]
+    list_writes_test: AtomicU32,
+    /// Runs once just before the part file of a stopped download is synced, so a test can look at the disk at that moment
+    /// or make the card slow.
+    #[cfg(test)]
+    stop_sync_test: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    /// The error code the next sync of a part file fails with, once.
+    #[cfg(test)]
+    sync_fails_test: Mutex<Option<i32>>,
     /// Held by every resume admission (torrents and link downloads) from reading free space and what the other
     /// writers still need until the outcome is written, so two resumes, or a resume and a storage clear, can't both
     /// pass against the same reading and together write past the reserve. Taken after the engine's tick lock and
@@ -1694,11 +2014,13 @@ pub struct Downloads {
     admission: Mutex<()>,
     /// Free bytes of the SAF target in staging mode, as Kotlin's storage guard last read them (`nativeSetTargetFree`);
     /// `TARGET_NOT_STAGING` when not staging, `TARGET_UNKNOWN` until Kotlin says. Staged files are copied there on
-    /// completion, so the smaller free space is what a resume can count on, the same the guard reads.
+    /// completion, so this volume needs space for the entire file.
     target_free: std::sync::atomic::AtomicI64,
-    /// The torrents that will write soon, as `(folder, bytes still to write)` (the engine's `torrent_writer_rows`). Set
+    /// Private one-off staging roots, independent of the current download directory.
+    targets: Mutex<TargetSpaces>,
+    /// The torrents that will write soon, with both debts (the engine's `torrent_writer_rows`). Set
     /// by the engine once it exists; unset (unit tests) counts nothing.
-    torrent_writers: std::sync::OnceLock<Box<dyn Fn() -> Vec<(PathBuf, u64)> + Send + Sync>>,
+    torrent_writers: std::sync::OnceLock<Box<dyn Fn() -> Vec<Writer> + Send + Sync>>,
     /// Moves when a save finds the set of whole links to keep changed (`kept_links_since`).
     kept_gen: AtomicU64,
     /// The fingerprint of that set at the last save.
@@ -1769,7 +2091,8 @@ impl Downloads {
 
 // ---- probe request ------------------------------------------------------------------------------------------------
 
-/// `GET` with `Range: bytes=0-0`. The body is never read: dropping the response closes the connection.
+/// `GET` with `Range: bytes=0-0`. Only the start of a web page is read, to name a check; dropping the response closes
+/// the connection.
 async fn probe_request(
     client: &Client,
     url: &str,
@@ -1780,14 +2103,15 @@ async fn probe_request(
     if let Some((u, p)) = auth {
         b = b.basic_auth(u, Some(p));
     }
-    let resp = send_following(client, b, &hdrs.picker(url)).await.map_err(|e| match refusal(&e, &host_of(url)) {
+    let mut resp = send_following(client, b, &hdrs.picker(url)).await.map_err(|e| match refusal(&e, &host_of(url)) {
         Some(Refusal::LanAddress) => ProbeFail::LanAddress,
         Some(Refusal::Redirect) => ProbeFail::LocalRedirect,
         None => ProbeFail::Net,
     })?;
     let status = resp.status().as_u16();
-    let headers = read_headers(resp.headers());
+    let mut headers = read_headers(resp.headers());
     let final_url = resp.url().to_string();
+    session::mark_check(&mut resp, status, &mut headers).await;
     drop(resp);
     match classify_probe(status, &headers, &final_url) {
         ProbeVerdict::Ok(info) => {
@@ -1800,8 +2124,9 @@ async fn probe_request(
         }
         ProbeVerdict::Auth => Err(ProbeFail::Auth(status)),
         ProbeVerdict::Refused => Err(with_link_login(ProbeFail::Refused(status), auth.is_some())),
-        ProbeVerdict::Status(s) => Err(ProbeFail::Status(s, None)),
+        ProbeVerdict::Status(s) => Err(ProbeFail::Status(s, parse_retry_after(headers.retry_after.as_deref()))),
         ProbeVerdict::Html => Err(ProbeFail::Html),
+        ProbeVerdict::Check => Err(ProbeFail::Check(status)),
         ProbeVerdict::Stream => Err(ProbeFail::Playlist),
     }
 }
@@ -1821,34 +2146,42 @@ fn with_link_login(f: ProbeFail, link_login: bool) -> ProbeFail {
 /// the player's script fetches, see `stream::fetch`.)
 #[derive(Debug, Clone, Default)]
 struct LinkHeaders {
+    /// No header: what the site asked for in its last 401 (`CookiePicker::asked_password`).
+    asked_password: AskedPassword,
     user_agent: Option<String>,
     referer: Option<String>,
     /// Not sent on the first try; `redirect::send_following` adds it once when the server answers 400, 401 or 403.
     retry_origin: Option<String>,
     /// The `Cookie` option: goes to the link's host only.
     cookie: Option<String>,
-    /// The in-app browser jar: one cookie per host, the longest domain match wins.
-    host_cookies: Vec<(String, String)>,
+    /// The in-app browser jar, each cookie with its scope (`cookies::pick_cookie`).
+    host_cookies: Vec<HostCookie>,
+    /// `Live::sign_in`: no header by itself, only the answer to the site that asks for it.
+    sign_in: Option<Arc<SignIn>>,
 }
 
 impl LinkHeaders {
     fn from_options(h: &HeaderOptions) -> Self {
         Self {
+            asked_password: h.asked_password.clone(),
             user_agent: h.user_agent.clone(),
             referer: h.referer.clone(),
             retry_origin: h.retry_origin.clone().or_else(|| h.origin.clone()),
             cookie: h.cookie.clone(),
             host_cookies: h.host_cookies(),
+            sign_in: None,
         }
     }
 
     fn from_live(l: &Live) -> Self {
         let h = Self {
+            asked_password: l.asked_password.clone(),
             user_agent: l.user_agent.clone(),
             referer: l.referer.clone(),
             retry_origin: l.retry_origin.clone().or_else(|| l.origin.clone()),
             cookie: l.cookie.clone(),
             host_cookies: l.host_cookies.clone(),
+            sign_in: l.sign_in.clone(),
         };
         match &l.direct {
             Some(d) => h.for_direct(d),
@@ -1865,20 +2198,23 @@ impl LinkHeaders {
         let mut h = self.clone();
         h.cookie = d.cookie.clone();
         let file_host = host_lower(&d.url);
-        h.host_cookies.retain(|(domain, _)| !host_in_domain(&file_host, domain.trim_start_matches('.').to_ascii_lowercase().as_str()));
+        h.host_cookies.retain(|c| !c.covers_host(&file_host));
         h
     }
 
     /// The cookie for each host a request for `link_url` may be redirected to: the old host's cookie never goes
     /// along, each hop gets the one picked for its own host (`redirect::send_following`).
     fn picker(&self, link_url: &str) -> CookiePicker {
-        CookiePicker::for_link(link_url, self.cookie.as_deref(), &self.host_cookies).with_origin(self.retry_origin.as_deref())
+        let mut p = CookiePicker::for_link(link_url, self.cookie.as_deref(), &self.host_cookies)
+            .with_origin(self.retry_origin.as_deref());
+        p.asked_password = self.asked_password.clone();
+        p.sign_in = self.sign_in.clone();
+        p
     }
 
     /// The cookie for a request to `url` (the link itself).
-    fn cookie_for_url(&self, url: &str) -> Option<&str> {
-        let host = host_lower(url);
-        pick_cookie(&self.host_cookies, self.cookie.as_deref(), &host, &host)
+    fn cookie_for_url(&self, url: &str) -> Option<String> {
+        pick_cookie(&self.host_cookies, self.cookie.as_deref(), &host_lower(url), is_https(url), url)
     }
 
     fn apply(&self, mut b: reqwest::RequestBuilder, url: &str) -> reqwest::RequestBuilder {
@@ -1888,7 +2224,7 @@ impl LinkHeaders {
         if let Some(r) = self.referer.as_deref().and_then(|v| HeaderValue::from_str(v).ok()) {
             b = b.header(REFERER, r);
         }
-        if let Some(c) = self.cookie_for_url(url).and_then(|v| HeaderValue::from_str(v).ok()) {
+        if let Some(c) = self.cookie_for_url(url).and_then(|v| HeaderValue::from_str(&v).ok()) {
             b = b.header(COOKIE, c);
         }
         b
@@ -1924,6 +2260,11 @@ fn probe_error(f: ProbeFail) -> EngineError {
                 format!("The server returned an error ({s}).")
             },
         ),
+        ProbeFail::Check(s) => {
+            let mut e = EngineError::new(ErrorCode::SiteCheck, session::CHECK_COPY);
+            e.http_status = Some(s);
+            e
+        }
         ProbeFail::Html => EngineError::new(ErrorCode::NotAFile, "This link opens a web page, not a file."),
         ProbeFail::Playlist => EngineError::new(ErrorCode::IsStream, "This link is a video stream, not a file."),
         ProbeFail::LocalRedirect => EngineError::new(ErrorCode::LocalRedirect, LOCAL_REDIRECT_COPY),
@@ -1977,6 +2318,9 @@ mod tests;
 mod split_sidecar_tests;
 
 #[cfg(test)]
+mod stop_sync_tests;
+
+#[cfg(test)]
 mod resume_anyway_tests;
 
 #[cfg(test)]
@@ -1984,6 +2328,11 @@ mod timing_tests;
 
 #[cfg(test)]
 mod link_refused_tests;
+#[cfg(test)]
+mod session_tests;
+
+#[cfg(test)]
+mod sign_in_tests;
 
 #[cfg(test)]
 mod relink_tests;

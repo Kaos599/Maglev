@@ -5,6 +5,9 @@ import { useEngineActions } from '../../context/EngineContext';
 import { notices } from '../../constants/copy';
 import {
   FRESH_LINK_FAILED_TEXT,
+  MOVED_TO_PHONE_TEXT,
+  MOVE_TO_PHONE_FAILED_TEXT,
+  MOVING_TO_PHONE_TEXT,
   OPEN_FOLDER_FAILED_TEXT,
   SHARE_FAILED_TEXT,
   actionRoute,
@@ -12,6 +15,8 @@ import {
   type DownloadAction,
 } from '../../utils/downloadCopy';
 import { openWithHelp } from '../../utils/openFile';
+import { openBrowser } from '../../utils/browser/openBrowser';
+import { sessionPage, sessionWhy } from '../../utils/browser/sessionHandOff';
 import { refreshVideoSiteDownload } from './useVideoSiteRefresh';
 import { downloadTarget, type SubtitleTarget } from '../subtitles/flow';
 
@@ -128,6 +133,13 @@ export function useDownloadActions(): DownloadActions {
         case 'newLink':
           openPage(d.id);
           break;
+        // The site stopped it for you: its page, where you do the check or sign in, and the download goes on by itself.
+        case 'openSite': {
+          const url = sessionPage(d);
+          if (url) openBrowser(router, { url, newTab: true, relink: d.id, session: sessionWhy(d) });
+          else openPage(d.id);
+          break;
+        }
         case 'freshLink':
           if (inFlightRef.current.has(d.id)) break;
           // A debrid file: its job asks the service for a new link, keeping the bytes already here.
@@ -161,6 +173,19 @@ export function useDownloadActions(): DownloadActions {
           break;
         case 'resumeAnyway':
           resumeAnyway(d.id);
+          break;
+        // Too big for the card's format: the file goes from app storage to Download/Maglev on the phone.
+        case 'moveToPhone':
+          if (inFlightRef.current.has(d.id)) break;
+          inFlightRef.current.add(d.id);
+          showNotice({ message: MOVING_TO_PHONE_TEXT });
+          void maglevEngine
+            .moveToPhoneStorage(d.id)
+            .then((res) => showNotice({ message: res.ok ? MOVED_TO_PHONE_TEXT(res.folder) : res.debugMessage || MOVE_TO_PHONE_FAILED_TEXT }))
+            .catch(() => showNotice({ message: MOVE_TO_PHONE_FAILED_TEXT }))
+            .finally(() => {
+              inFlightRef.current.delete(d.id);
+            });
           break;
         // 'remove' is the card's own sheet step (it calls onPress); the page has Remove in its menu.
       }

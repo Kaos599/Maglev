@@ -23,16 +23,22 @@ export const debridAddCopy = {
   fetchIt: (service: string) => `Fetch it on ${service}`,
   sendTo: (service: string) => `Send to ${service}`,
   /** The preview's main button once the service has the files. */
-  startDownload: (size: string) => `Start download · ${size}`,
   download: 'Download',
   sent: (service: string) => `Sent to ${service}.`,
   useMaglev: (service: string) => `${service} doesn't have this. Downloading directly.`,
+  /** A torrent that goes back to the queue: only a direct download can wait there. */
+  queueNeedsDirect: `Only a direct download can wait in the queue. Choose ${debridSettingsCopy.directLabel} above.`,
   sizeUnknown: (service: string) => `Size unknown until ${service} has it`,
   fileOnly: (service: string) => `${service} can't take a .torrent file yet. Download it directly instead.`,
   sendFailed: (service: string) => `Couldn't send this to ${service}.`,
   alreadyThere: 'This torrent is already in Transfers.',
   /** The saved default service is signed out: Add torrent waits instead of reading the magnet from peers. */
   signInAgainTitle: (service: string) => `${service} needs you to sign in again`,
+  /** Maglev is still asking the service about the saved account. The screen goes on by itself once it answers. */
+  checkingAccountTitle: (service: string) => `Checking your ${service} account`,
+  checkingAccountBody: (service: string) => `This torrent waits for ${service} to answer. You can also download it directly.`,
+  /** To Settings, where a check the service could not settle can be made again. */
+  openAccount: (service: string) => `Open ${service} settings`,
   /** The accounts could not be read, so Maglev can't tell whether the default service works. */
   unreadableTitle: (service: string) => `Couldn't load your ${service} account`,
   blockedBody: (service: string) => `Torrents are set to download with ${service}. Sign in to keep using it, or download this one directly.`,

@@ -1,7 +1,9 @@
 // Contract: the release manifest declares only the permissions Maglev uses on purpose.
-// SYSTEM_ALERT_WINDOW comes from Expo's base manifest template (prebuild-config), USE_BIOMETRIC and
-// USE_FINGERPRINT from the androidx.biometric AAR that expo-secure-store depends on. Maglev uses neither
-// overlays nor a biometric prompt, so app.json must block them (android.blockedPermissions).
+// SYSTEM_ALERT_WINDOW comes from Expo's base manifest template (prebuild-config), USE_FINGERPRINT from the
+// androidx.biometric AAR that expo-secure-store depends on. Maglev uses neither overlays nor the old fingerprint
+// screen, so app.json must block them (android.blockedPermissions).
+// USE_BIOMETRIC is declared on purpose: Android's own prompt before Maglev opens a saved password needs it on Android 11
+// and later (browser/passwords/PhoneUnlock.kt). It is granted at install and asks nothing.
 const assert = require('assert');
 const path = require('path');
 
@@ -9,7 +11,6 @@ const android = require(path.join('..', 'app.json')).expo.android;
 
 const MUST_BLOCK = [
   'android.permission.SYSTEM_ALERT_WINDOW',
-  'android.permission.USE_BIOMETRIC',
   'android.permission.USE_FINGERPRINT',
 ];
 
@@ -25,6 +26,7 @@ const ALLOWED = [
   'FOREGROUND_SERVICE_SPECIAL_USE',
   'POST_NOTIFICATIONS',
   'REQUEST_IGNORE_BATTERY_OPTIMIZATIONS',
+  'USE_BIOMETRIC',
 ];
 
 const blocked = android.blockedPermissions || [];

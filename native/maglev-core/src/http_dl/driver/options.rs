@@ -7,6 +7,9 @@ use super::*;
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default)]
 pub struct HeaderOptions {
+    /// Not an option: what the site asked for when these headers went out (`asked_password`).
+    #[serde(skip)]
+    pub asked_password: AskedPassword,
     #[serde(rename = "Cookie", alias = "cookie")]
     pub cookie: Option<String>,
     #[serde(rename = "Referer", alias = "referer")]
@@ -20,26 +23,15 @@ pub struct HeaderOptions {
     /// own file request carries none), and is added once when the server refuses with 400, 401 or 403.
     #[serde(rename = "RetryOrigin", alias = "retryOrigin")]
     pub retry_origin: Option<String>,
-    /// Cookies the app read from the WebView jar, per host. Streams send each host its own.
+    /// Cookies the app read from the WebView jar, each with its scope. Every request gets the ones that belong to it.
     #[serde(rename = "Cookies", alias = "cookies")]
     pub cookies: Vec<HostCookie>,
 }
 
-#[derive(Debug, Clone, Default, Deserialize)]
-#[serde(default)]
-pub struct HostCookie {
-    pub host: String,
-    pub cookie: String,
-}
-
 impl HeaderOptions {
-    /// The per-host cookies as `(host, cookie)` pairs for a stream request context.
-    pub fn host_cookies(&self) -> Vec<(String, String)> {
-        self.cookies
-            .iter()
-            .filter(|c| !c.host.is_empty() && !c.cookie.is_empty())
-            .map(|c| (c.host.clone(), c.cookie.clone()))
-            .collect()
+    /// The browser's cookies that name a host and hold something.
+    pub fn host_cookies(&self) -> Vec<HostCookie> {
+        self.cookies.iter().filter(|c| !c.host.is_empty() && !c.cookie.is_empty()).cloned().collect()
     }
 }
 
@@ -53,15 +45,25 @@ pub struct ExpectedHash {
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default)]
 pub struct DownloadOptions {
+    pub duplicate_action: Option<String>,
+    pub duplicate_plan: Option<String>,
+    pub duplicate_tree: Option<String>,
+    pub duplicate_ticket: Option<String>,
+    pub duplicate_mime: Option<String>,
+    pub duplicate_staged: bool,
     pub name: Option<String>,
     pub folder: Option<String>,
     pub paused: bool,
+    /// The add was Add to queue (always with `paused`). Kept as `queued` on the record until the download is started.
+    pub queued: bool,
     pub segments: Option<u32>,
     pub headers: Option<HeaderOptions>,
     pub expected_hash: Option<ExpectedHash>,
     pub down_limit_bps: Option<u64>,
     /// Allow the typed host to resolve onto the local network (after `LAN_ADDRESS`).
     pub allow_lan: bool,
+    /// Only the interactive quality sheet can offer another advertised rendition.
+    pub list_stream_qualities: bool,
     /// The page the link was found on (in-app browser). Kept as `page_url` on the record.
     pub page_url: Option<String>,
     /// A mark the caller wants kept with the download and handed back in the list, so it can find its own add again after
@@ -88,6 +90,8 @@ pub struct DownloadOptions {
     /// The debrid job that started this download, and the file it is for.
     pub debrid_job_id: Option<String>,
     pub file_key: Option<String>,
+    /// Relative torrent directory for staged copies and Open folder.
+    pub debrid_subfolder: Option<String>,
     /// `"mp3"`: decode the downloaded sound and encode it as MP3 into `<name>` (a post-step like `extract_audio`, which it
     /// implies). `"opus"`: rewrap the downloaded Opus sound into an Ogg Opus file, without re-encoding (the same kind of
     /// post-step). `"m4a"`: keep the site's AAC sound and write the title, artist, album, track number and cover into
@@ -97,6 +101,18 @@ pub struct DownloadOptions {
     /// The download was started from a video-site read (Download options, Add a link, the Quick card, a playlist queue).
     /// Kept as `from_read` on the record. Ignored by `refreshDownloadUrl`: the mark never changes after the add.
     pub from_read: bool,
+    /// Started from a private tab. Kept on the record.
+    pub private_tab: bool,
+    /// `nativeRefreshDownloadUrl` only: ask the download's own link again with the browser's session in `headers`. The
+    /// link argument is ignored.
+    pub session: bool,
+    /// With `session`: which open of the site's page asks. Another one than last time is you coming back to the page, and
+    /// allows one more ask.
+    pub session_open: Option<String>,
+    /// With `session`: you tapped Try the download again. Asks once whether anything changed or not, and a no isn't counted.
+    pub session_tap: bool,
+    /// Only the post queue's generated photo extension may be corrected at the first probe.
+    pub photo_suffix: bool,
     /// Kotlin gives back a link the phone's encrypted store kept (`KeptLinkStore`) to a download a restart left waiting
     /// for it, once the store opens again. `refreshDownloadUrl` then takes it only for that wait, and only for the
     /// saved scheme, host and path; anything else is refused and changes nothing.

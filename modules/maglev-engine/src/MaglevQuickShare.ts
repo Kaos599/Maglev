@@ -34,6 +34,18 @@ export function takePendingShare(startUp: boolean): string | null {
   }
 }
 
+/**
+ * Says the app saw the waiting link but can't open it yet, because the downloader is still starting. The link then has no
+ * age limit until a take, a drop or a newer link, so a slow start can't lose it.
+ */
+export function keepPendingShare(): void {
+  try {
+    Native?.keepPendingShare?.();
+  } catch {
+    // The link keeps its normal limit.
+  }
+}
+
 /** Clears the waiting link without reading it or marking it trusted. Nothing to do on web or in the mock. */
 export function dropPendingShare(): void {
   try {
@@ -79,5 +91,18 @@ export function openLinksState(): { on: boolean; isDefault: boolean } | null {
     return s && typeof s.on === 'boolean' ? { on: s.on, isDefault: s.isDefault === true } : null;
   } catch {
     return null;
+  }
+}
+
+/**
+ * Opens Android's share sheet with [url] and nothing else, without Maglev among the choices. `noApp`: no other app takes
+ * a shared link, so nothing opened. `failed`: Android refused, or there is no native module (web, mock).
+ */
+export function openLinkElsewhere(url: string): 'opened' | 'noApp' | 'failed' {
+  try {
+    const answer = Native?.openLinkElsewhere?.(url);
+    return answer === 'opened' || answer === 'noApp' ? answer : 'failed';
+  } catch {
+    return 'failed';
   }
 }

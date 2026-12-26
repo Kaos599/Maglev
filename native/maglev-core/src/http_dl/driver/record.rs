@@ -11,6 +11,18 @@ pub struct DlErrInfo {
     pub http_status: Option<u16>,
 }
 
+/// A checkpointed move of a legacy inode into a private recovery directory.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub(super) struct LegacyRecovery {
+    pub row_id: String,
+    pub name: String,
+    pub folder: String,
+    pub directory: String,
+    pub directory_identity: (u64, u64),
+    pub original_identity: (u64, u64),
+    pub copy_identity: (u64, u64),
+}
+
 /// What survives a restart. Credentials and request headers are runtime only (see `Live`).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
@@ -22,6 +34,36 @@ pub struct DlRecord {
     /// Empty until the probe has run.
     pub name: String,
     pub requested_name: Option<String>,
+    /// Keep both must reserve fresh paths again after an offline wait or restart, until its first writer.
+    pub keep_pending: bool,
+    /// The numbered copy still needs its own checkpoint on later writer admissions.
+    pub keep_started: bool,
+    /// Starting the same row over retires all checkpoints for its previous bytes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub keep_generation: Option<u64>,
+    /// Identity of the opened part file. Missing identities cannot authorize writes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub part_identity: Option<(u64, u64)>,
+    /// A sum of the finished file's last bytes, for when a card gives it another number.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tail: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) legacy_recovery: Option<LegacyRecovery>,
+    /// Maglev made the part: this version by exclusive creation, or an older one by the proof in `publication::look`. Only
+    /// that grants permission to delete it on reset.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub part_created: bool,
+    /// An exclusively created copy of a legacy part, retained on reset.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub part_migrated: bool,
+    /// When this version first read the row, in Unix seconds, for a row that a version up to 1.7 saved. It marks every row
+    /// of its own with nothing here (`parse_store`). Gone once the row starts over under names of its own.
+    pub from_older: Option<i64>,
+    /// How many bytes that version had counted, when it had begun the transfer on a server that can't go on from the
+    /// middle: it made the part and kept no record of it. `held` goes back to 0 before the part is opened again, and
+    /// where the blank end of the part begins must still be known then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub older_held: Option<u64>,
     pub folder: String,
     pub state: State,
     pub paused_tag: Option<String>,
@@ -39,11 +81,16 @@ pub struct DlRecord {
     /// Mobile data refused this download (the server answered a mobile part differently): Boost never tries it again.
     pub boost_off: bool,
     pub start_paused: bool,
+    /// Added with Add to queue and not started since. Android keeps the Not started mark itself, a moment after the add,
+    /// and can close Maglev before it is on disk. This is saved with the row, so the next start puts the mark back.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub queued: bool,
     pub status: Option<u16>,
     pub error: Option<DlErrInfo>,
     pub notice: Option<String>,
     /// The link needs something that is never saved: a user name and password, a cookie, or a signed query.
-    /// The flag is saved, the secret is not. After a restart the download waits for a new link (`AUTH_REQUIRED`).
+    /// The flag is saved, the secret is not. After a restart the download waits for a new link (`AUTH_REQUIRED` without a
+    /// status), unless it already waited for its sign-in with a whole link.
     pub needs_login: bool,
     /// The link itself carried a user name and password. Only then is a 403 a sign-in problem (`AUTH_REQUIRED`);
     /// cookies from the in-app browser never set this. Not a secret.
@@ -60,6 +107,8 @@ pub struct DlRecord {
     /// listed one. Downloads the browser found, plain links and records from before this field are false.
     #[serde(default)]
     pub from_read: bool,
+    /// Only the post queue's generated photo extension may be corrected at the first probe.
+    pub photo_suffix: bool,
     /// The caller's mark from the add (`origin` option). Records from before this field load as None.
     #[serde(default)]
     pub origin: Option<String>,
@@ -101,7 +150,11 @@ pub struct DlRecord {
     pub secret_link: bool,
     /// The debrid job that owns this download, and the file of the torrent it holds.
     pub debrid_job_id: Option<String>,
+    /// After pruning, keep only the destination identity. Never use it to request links.
+    pub debrid_batch_id: Option<String>,
     pub file_key: Option<String>,
+    /// Relative torrent directory for staged copies and Open folder.
+    pub debrid_subfolder: Option<String>,
     /// The user had paused this download (by hand, or with Stop Maglev) when the app stopped, and the restart lost its
     /// link. It waits for a fresh link like any other, then goes back to paused instead of starting by itself. Saved,
     /// so a second restart before the link comes keeps it; cleared when the download leaves the wait any other way.
@@ -110,6 +163,9 @@ pub struct DlRecord {
     pub base_folder: Option<String>,
     /// True while type-folder classification is deferred until the first server probe.
     pub sort_pending: bool,
+    /// Opaque Android preference key captured before a guarded staged add. Never a provider URI.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub delivery_tree: Option<String>,
     /// Chosen type folder name, or None when unsorted.
     pub sorted_into: Option<String>,
     /// True when creating/writing the type folder failed (non-ENOSPC) and we fell back to root.
@@ -151,12 +207,43 @@ pub struct DlRecord {
     /// would loop too; cleared when the download starts again.
     #[serde(default)]
     pub unproven_whole: bool,
+    /// What the site sent when it stopped the download for you; cleared when it leaves the wait.
+    #[serde(default)]
+    pub wait_for: Option<session::WaitFor>,
+    /// The site asks for a name and password itself (HTTP Basic or Digest), which no session of the browser answers. Saved,
+    /// or a restart would offer one again; cleared when it leaves the wait. A list from before this was noted says false:
+    /// the first try then finds it out.
+    #[serde(default)]
+    pub asks_password: bool,
+    /// The site's noes to a session of the browser, and how much was saved at the last one (more since starts the count
+    /// again).
+    #[serde(default)]
+    pub session_tries: u8,
+    #[serde(default)]
+    pub session_held: u64,
+    /// Started from a private tab: never asked with the normal session.
+    #[serde(default)]
+    pub private_tab: bool,
+    /// The list saved the link without its query, so after a restart it is no longer the whole link. A list from before
+    /// this was noted can't say so, nor whether the download came from a private tab, so its links count as cut until
+    /// they are whole again: the browser's session never goes with them.
+    #[serde(default = "cut_unless_noted")]
+    pub link_cut: bool,
+    /// You gave this link while the site asked for a sign-in, and only the file can tell whether it is the download's own
+    /// (`given_link`). It comes off once an ETag, a date or the bytes on disk have shown that it is (`bytes_prove`). When it
+    /// turns out to be another one, the download waits on with its bytes: Start over would drop them for that other file.
+    #[serde(default)]
+    pub link_unproven: bool,
     /// The link's only secret is its query (a TorBox direct link with `?token=`, a signed CDN link): no user name and
     /// password, no cookie, not a debrid job's link, not a video-site read, not a stream. The list still saves it
     /// without the query; Kotlin keeps the whole link in the phone's encrypted store and hands it back before the next
     /// start (`nativeSetKeptLinks`), so the restart doesn't lose it. Saved; not a secret.
     #[serde(default)]
     pub keep_link: bool,
+}
+
+fn cut_unless_noted() -> bool {
+    true
 }
 
 impl Default for DlRecord {
@@ -167,6 +254,16 @@ impl Default for DlRecord {
             final_url: None,
             name: String::new(),
             requested_name: None,
+            keep_pending: false,
+            keep_started: false,
+            keep_generation: None,
+            part_identity: None,
+            tail: None,
+            legacy_recovery: None,
+            part_created: false,
+            part_migrated: false,
+            from_older: None,
+            older_held: None,
             folder: String::new(),
             state: State::Resolving,
             paused_tag: None,
@@ -181,6 +278,7 @@ impl Default for DlRecord {
             split_off: false,
             boost_off: false,
             start_paused: false,
+            queued: false,
             status: None,
             error: None,
             notice: None,
@@ -190,6 +288,7 @@ impl Default for DlRecord {
             lan_pinned: Vec::new(),
             page_url: None,
             from_read: false,
+            photo_suffix: false,
             origin: None,
             sound: None,
             stats: None,
@@ -205,10 +304,13 @@ impl Default for DlRecord {
             timing: Timing::default(),
             secret_link: false,
             debrid_job_id: None,
+            debrid_batch_id: None,
             file_key: None,
+            debrid_subfolder: None,
             resume_paused: false,
             base_folder: None,
             sort_pending: false,
+            delivery_tree: None,
             sorted_into: None,
             sort_fallback: false,
             subfolder: None,
@@ -220,6 +322,13 @@ impl Default for DlRecord {
             kept_existing: false,
             page_on_resume: false,
             unproven_whole: false,
+            wait_for: None,
+            asks_password: false,
+            session_tries: 0,
+            session_held: 0,
+            private_tab: false,
+            link_cut: false,
+            link_unproven: false,
             keep_link: false,
         }
     }

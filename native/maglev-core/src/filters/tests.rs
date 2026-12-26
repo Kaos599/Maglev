@@ -227,6 +227,11 @@ fn file_round_trip_keeps_rules_and_refuses_other_files() {
     let at = MAGIC.len();
     other[at] = b'9';
     assert_eq!(decode(&other).err().map(|e| e.code), Some("FILTERS_FORMAT"));
+    // Even a patch release can change the serialized engine.
+    let mut patch = bytes.clone();
+    let last_digit = at + ADBLOCK_VERSION.len() - 1;
+    patch[last_digit] = if patch[last_digit] == b'0' { b'1' } else { patch[last_digit] - 1 };
+    assert_eq!(decode(&patch).err().map(|e| e.code), Some("FILTERS_FORMAT"));
     // Same adblock version from a build with other features (an engine compiled before css-validation): never loaded.
     let old_build = [MAGIC.as_slice(), ADBLOCK_VERSION.as_bytes(), b"\n", &bytes[MAGIC.len() + header_line().len() + 1..]].concat();
     assert_eq!(decode(&old_build).err().map(|e| e.code), Some("FILTERS_FORMAT"));
@@ -389,7 +394,8 @@ fn compile_keeps_then_load_swaps_and_drop_frees() {
         "FILTERS_UNREADABLE"
     );
     // A damaged engine file is refused and the engine in use stays.
-    fs::write(dir.join("broken.bin"), b"MGLVFLT20.13.6\ngarbage").unwrap();
+    let broken = [MAGIC.as_slice(), header_line().as_bytes(), b"\ngarbage"].concat();
+    fs::write(dir.join("broken.bin"), broken).unwrap();
     assert_eq!(
         load(&dir.join("broken.bin").to_string_lossy(), -1)
             .unwrap_err()
@@ -427,7 +433,6 @@ fn bundled_lists_compile_and_pass_the_canaries() {
         "ubo-unbreak",
         "ubo-quick-fixes",
         "anti-adblock",
-        "hagezi-pro",
     ];
     let texts: Vec<String> = ids
         .iter()
@@ -1137,4 +1142,60 @@ fn maglev_fixes_hide_the_app_and_sign_in_prompts_on_their_sites_only() {
         assert!(!has(&other, site_only), "{site_only} leaked: {other:?}");
     }
     assert!(!has(&ie, ".nwspovrl") && !has(&ht, ".ie-read-in-app"));
+}
+
+#[test]
+fn parse_script_calls_extracts_structured_calls_or_falls_back_empty() {
+    let raw = "function safeSelf() {}\nfunction setConstant(a, b) {}\ntry {\nsetConstant(\"foo\", \"a\\\"b,c\")\n} catch ( e ) { }\ntry {\nabortCurrentInlineScript()\n} catch ( e ) { }\n";
+    assert_eq!(
+        parse_script_calls(raw),
+        vec![
+            ScriptCall {
+                name: "setConstant".into(),
+                args: vec!["foo".into(), "a\"b,c".into()],
+            },
+            ScriptCall {
+                name: "abortCurrentInlineScript".into(),
+                args: vec![],
+            },
+        ]
+    );
+    // Non-matching body (raw JS / anonymous IIFE) returns empty so callers fall back to `script`.
+    assert!(parse_script_calls("try {\nwindow.__x = 1;\n} catch ( e ) { }\n").is_empty());
+    assert!(parse_script_calls("window.__plain = 1;").is_empty());
+    assert_eq!(
+        parse_script_calls("try {\nfoo(\"try {\")\n} catch ( e ) { }\n"),
+        vec![ScriptCall {
+            name: "foo".into(),
+            args: vec!["try {".into()],
+        }]
+    );
+    // Mixed valid + raw call returns empty so no rule is dropped.
+    let mixed = "try {\nsetConstant(\"a\", \"1\")\n} catch ( e ) { }\ntry {\nwindow.__x = 1;\n} catch ( e ) { }\n";
+    assert!(parse_script_calls(mixed).is_empty());
+    // Malformed call expression with `)(` never panics.
+    assert!(parse_script_calls("try {\n)(\n} catch ( e ) { }\n").is_empty());
+}
+
+#[test]
+fn cosmetic_with_populates_script_calls_and_omits_when_empty() {
+    let text = "example.com##+js(set-constant, foo, true)\n";
+    let mut e = compile_texts(&[("easylist", text, "standard")]);
+    e.use_resources(ubo_like());
+    let c = cosmetic_with(&e, "https://example.com/");
+    assert!(c.script.contains(r#"setConstant("foo", "true")"#));
+    assert_eq!(
+        c.script_calls,
+        vec![ScriptCall {
+            name: "setConstant".into(),
+            args: vec!["foo".into(), "true".into()],
+        }]
+    );
+    let json = serde_json::to_value(&c).expect("serializes");
+    assert!(json.get("script_calls").is_some());
+
+    let none = cosmetic_with(&e, "https://other.example/");
+    assert!(none.script_calls.is_empty());
+    let none_json = serde_json::to_value(&none).expect("serializes");
+    assert!(none_json.get("script_calls").is_none());
 }

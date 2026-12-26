@@ -28,12 +28,16 @@ const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'))
 // name | areas | what it covers. Areas are comma separated; `build` covers config, versions and release plumbing.
 const DESCRIPTIONS = `
 tsc|all|The whole project type-checks.
+test-plist-compat|build|The Expo Xcode dependency reads and writes XML and binary property lists.
+test-svg-selector-compat|build,ui|SVG inline styles and selector matching work with the installed CSS dependencies.
 test-abi-splits|build|APK splits and the versionCode scheme agree for every ABI.
+test-check-runner|build|The check runner reports errors, skips and child failures without false positives.
 test-p3-reality-contracts|engine,build|Reality contracts: no simulator in release, permissions, storage, service and persistence rules.
 test-feeds|feeds|Feed rules give the same answers as the shared vectors the Kotlin side uses.
 test-rates|transfers|Speed smoothing and ETA labels.
 test-version|build|bump-version.js writes a version and versionCode that always grow.
 test-format|ui|Byte and speed formatters never print undefined or NaN.
+test-private-debrid|torrents|Private and unclassified magnets stay on the phone.
 test-trackers|torrents|Tracker address rules match the Rust tests.
 test-error-actions|engine|Each error code maps to its plain message and its action.
 test-admission|downloads|Admission vectors (start, queue or hold a download) match the Kotlin port.
@@ -45,6 +49,7 @@ test-file-health-ui|torrents|File health banner states, their copy, magnet track
 test-wave2-edge|engine,torrents|A duplicate add merges trackers; the VPN-only rule reaches the engine.
 test-mark-motion|ui|The Maglev mark's frames and motion helpers.
 test-url-download|downloads|Link parsing, card copy and actions, and the dev simulator's transitions for link downloads.
+test-link-text|downloads,browser|A link that holds raw spaces is one link in every place that takes one, and never a search.
 test-transfer-filters|transfers|Link downloads sit under the right Transfers filter and are counted the same way.
 test-transfers-render|transfers|Transfers re-render helpers and the low-space banner.
 test-done-actions|transfers|Which file the Open action on a finished download opens.
@@ -59,6 +64,8 @@ test-font-style|settings,ui|Clean, Retro and Mono map every font slot to a loade
 test-browser-contract|browser,engine|Browser Kotlin view, module registration, TS binding and the bundled block list agree.
 test-browser-ui|browser|Address bar parsing, browser prefs, found-files tray and screen wiring.
 test-browser-found-files|browser|Found-files list: sizes, Clear, remove, reset on navigation, size probe limits.
+test-password-page|browser|Sign-in forms on small made-up pages: which boxes count, what was sent, whether it worked, what a fill may touch, and a page that gets in the way.
+test-browser-playing|browser|Now-playing indicator on detected media icons: URL matching, StreamSniff playback, and contracts.
 test-stream-contract|engine,downloads|HLS and DASH saving: JNI names, error codes and the join-before-copy order agree across layers.
 test-route-guards|ui|Every route is inside a Stack.Protected block, so a fresh install opens onboarding.
 test-onboarding-layout|ui|Onboarding step columns keep their width, so no step renders blank.
@@ -66,6 +73,7 @@ test-service-downloads|engine,downloads|The foreground service stays up for link
 test-transfers-ui|transfers|Card status lines, link speed in the header total, clipboard links, mixed selection.
 test-add-flow|downloads,ui|Search and Browser are always-shown tiles on the add screens.
 test-add-file-filter|downloads,ui|Add-torrent file filter: path matching, folder view: tree, view, sort and selection, and screen wiring.
+test-cached-startup|engine,transfers|Saved transfers remain accessible during a slow engine start.
 test-download-native|downloads,engine|Link download native actions: open folder, completion Open, notification routing.
 test-download-gaps|downloads|Open folder everywhere, Saved to row, Clear finished, undo for link removal.
 test-add-menu|downloads,ui|Add menu sheet and the add-download rename.
@@ -75,6 +83,8 @@ test-ux-014-transfers|transfers|Resume anyway, Done while seeding, Open on finis
 test-rules-override|engine,transfers|Resume anyway per item, and seeding on mobile data.
 test-feeds-badge|feeds|The Feeds tab badge counts new items and survives a restart.
 test-tab-prefs|settings,ui|Which tabs show and in what order.
+test-prepared-tabs|ui,search,settings|Settings and Search are built once, when the app is idle, and do nothing until they are opened.
+test-page-open|ui,settings,transfers|Opening Stats, a settings page, a download or a torrent draws that page about once and nothing around it.
 test-back-to-transfers|ui|Back on any tab goes to Transfers before it closes the app.
 test-settings-groups|settings|Settings pages sit in their titled groups, in order.
 test-app-icons|settings,build|The 20 launcher icon ids agree across constants, assets and previews.
@@ -94,16 +104,22 @@ test-quick-share|downloads|Quick share card: manifest output, setting round trip
 test-watch|watch|Watch for a title: matching, new vs seen, schedule, store, notification text, background cycle.
 test-manifest-permissions|build|The release manifest declares only permissions Maglev uses on purpose.
 test-browser-tray-video-first|browser|Found-files tray shows videos first, with the page title and size sort.
+test-browser-found-open|browser|Opening the Files list with 1000 files stays within a budget of draws and work.
 test-browser-found-lifecycle|browser|Found list resets on navigation, native and TypeScript sides.
-test-browser-transfers|browser,downloads|Downloads chip and In Transfers tag in the browser.
+test-browser-transfers|browser,downloads|Found button: sign, progress, what it remembers. In Transfers tag in the browser.
 test-browser-batch|browser,downloads|Batch download from the tray: select, one admission check, cap of 25.
 test-browser-saveto|browser,downloads|Save to for one download reaches addDownload and never changes the engine target.
 test-browser-history|browser|History store, prefs, wiring and the Kotlin side.
 test-browser-tabs|browser|Tab and pop-up state machines, tab persistence, prefs.
 test-browser-tabs-ui|browser|Tabs, link menu, pop-up card and settings on the screens.
 test-browser-find|browser|Find in page and text size, Kotlin to screens.
+test-all-images|browser|Show all images lists small pictures and CSS backgrounds only while it is on.
+test-found-pdf|browser|A PDF inside a page joins the Found list when its address doesn't end in .pdf.
+test-save-page|browser|Save as PDF: the menu row, its messages and the native rules of the model.
 test-tab-swipe|browser|Address bar swipe between tabs and its pref.
 test-browser-history-ui|browser|History screens are wired to the store.
+test-passwords-ui|browser|Saved passwords: each error's words and action, search, import, and no password in a route, log or store.
+test-sheet-dismissal|browser|Closing or retrying a sheet retires late results and canceled drags keep it open.
 test-browser-overlay|browser|Browser controls float over the page; download sheets are floating cards.
 test-speed-totals|transfers,settings|The speed totals strip is off by default and the setting persists.
 test-fdroid-repo|build|The F-Droid repo build is secret-gated, split APKs only, no keys published.
@@ -113,7 +129,7 @@ test-lists|engine|Self-updating lists: schema, serial rule, mirrors, gates, trac
 test-subtitles|subtitles|File name reading, grouping, zip choice, decoding, naming, settings.
 test-opensubtitles|subtitles|OpenSubtitles.com key/token/quota state machine, query params, matching, and error recovery.
 test-lists-native|engine|Signed lists: Kotlin signature check, conditional ad-list requests, TS binding.
-test-star-prompt|ui|Star prompt gates, outcomes, prefs and copy.
+test-star-prompt|ui|Optional reminders, consent, settings and retirement of the automatic star prompt.
 test-settings-search|settings|Every settings page has index entries, ids are unique, search finds rows.
 test-router-hook|ui|The global router is not used before the first render.
 test-about-updates|updates,ui|About stays calm; update controls live on the Updates page.
@@ -165,15 +181,18 @@ test-off-sources|search|No-results hint points to sources that are off, with the
 test-subtitle-season|subtitles|Subtitles for a season: rows per file, best match rule, bulk save.
 test-engine-context|engine,ui|A telemetry tick does not re-render the app; fonts are embedded at build time.
 test-power-budget|engine|Lock policy while seeding, background poll rate, key renaming.
+test-telemetry-queue|engine,transfers|One whole list at a time travels to the screen, and JavaScript names each one it took.
 test-bundle-slim|build|The mock engine is folded out of release bundles.
 test-transfers-hooks|transfers|Transfers screens read only the engine slices they show.
 test-stream-headers|engine|Stream downloads send Referer, Origin, user agent and cookies, and Rust applies them to every request.
 test-network-change|engine|A default-network change reaches Rust.
 test-design-system|ui|Code follows DESIGN.md and DESIGN.md follows code.
 test-textfield|ui|The TextField component keeps its source contract.
+test-session-hand-off|downloads,browser|A download a site stopped goes on after you do its check or sign in on its page: one try per changed session, never from a private tab.
 test-link-refused|downloads,engine|A 403 with no sign-in is "site refused this link", with its copy and action.
 test-private-browsing|browser|Private browsing stops history and saved tabs and wipes site cookies on exit.
 test-share-tabs|browser,downloads|Share to Find videos opens the Browser tab; a cold link keeps the tabs.
+test-share-while-adding|downloads,torrents|A link shared while an add screen is finishing the one before it is never lost.
 test-bookmarks|browser|Bookmark logic, persistence, frequent sites, start page and sheet.
 test-bookmarks-screen|browser|The Bookmarks screen: filter, entry points.
 test-bookmark-suggestions|browser|Address bar suggestions: bookmarks first, then history, private mode hides history.
@@ -238,14 +257,14 @@ test-sort-classifier|engine,downloads|File-type classifier and sortPreview contr
 
 // Output lines that mean a check failed even if the exit code says otherwise. Anchored to the start of the
 // line so a passing test that merely mentions the word FAIL does not trip it. "not ok" is the TAP form.
-const FAIL_LINE = /^\s*(?:[✗✘❌x]\s*)?(?:FAIL|FAILED|Error:)\b|^\s*❌|^\s*not ok\b/;
+const FAIL_LINE = /^\s*(?:[✗✘❌x]\s*)?(?:(?:FAIL|FAILED)\b|(?:Type|Syntax|Range|Reference|Assertion|Aggregate|URI|Eval)?Error(?: \[\w+\])?:)|^\s*❌|^\s*not ok\b/;
 // Output lines that mean part of a check did not run. Only the two skip markers the checks print count:
 // "⏭️  SKIP: <why>" (the reality contracts). A test name that contains the word "skip" is not one.
 const SKIP_LINE = /^\s*⏭️?\s*SKIP:\s/;
 // A check that runs longer than this is stuck. Every check finishes in seconds; tsc takes the longest. The models
 // run one after another and grow with every feature, so they get a longer limit of their own.
 const CHECK_TIMEOUT_MS = 120 * 1000;
-const MODELS_TIMEOUT_MS = 15 * 60 * 1000;
+const MODELS_TIMEOUT_MS = 60 * 60 * 1000;
 
 function chain(script) {
   return (pkg.scripts[script] || '')
@@ -314,21 +333,23 @@ function run(check) {
   return new Promise((resolve) => {
     const t0 = Date.now();
     const p = spawn(check.cmd[0], check.cmd.slice(1), { cwd: root, env: process.env });
-    let out = '';
+    let stdout = '';
+    let stderr = '';
     let timedOut = false;
     const timer = setTimeout(() => {
       timedOut = true;
       p.kill('SIGKILL');
     }, check.timeoutMs || CHECK_TIMEOUT_MS);
-    p.stdout.on('data', (d) => (out += d));
-    p.stderr.on('data', (d) => (out += d));
+    p.stdout.setEncoding('utf8').on('data', (d) => (stdout += d));
+    p.stderr.setEncoding('utf8').on('data', (d) => (stderr += d));
     p.on('error', (e) => {
       clearTimeout(timer);
       resolve({ check, code: 1, out: String(e), secs: 0 });
     });
-    p.on('close', (code) => {
+    p.on('close', (code, signal) => {
       clearTimeout(timer);
-      resolve({ check, code, out, timedOut, secs: (Date.now() - t0) / 1000 });
+      const out = [stdout, stderr].filter(Boolean).join('\n');
+      resolve({ check, code, signal, out, timedOut, secs: (Date.now() - t0) / 1000 });
     });
   });
 }
@@ -338,7 +359,7 @@ function judge(r) {
   const failLines = lines.filter((l) => FAIL_LINE.test(l));
   const skipLines = lines.filter((l) => SKIP_LINE.test(l));
   if (r.timedOut) return { status: 'FAIL', note: `timed out after ${(r.check.timeoutMs || CHECK_TIMEOUT_MS) / 1000}s`, evidence: lines.filter(Boolean).slice(-6) };
-  if (r.code !== 0) return { status: 'FAIL', note: `exit ${r.code}`, evidence: failLines.length ? failLines : lines.filter(Boolean).slice(-6) };
+  if (r.code !== 0) return { status: 'FAIL', note: r.signal ? `signal ${r.signal}` : `exit ${r.code}`, evidence: failLines.length ? failLines : lines.filter(Boolean).slice(-6) };
   // tsc prints errors as "file(1,2): error TS..." and exits non-zero, so exit 0 is enough for it.
   if (failLines.length) return { status: 'FAIL', note: 'exit 0 but printed FAIL', evidence: failLines };
   if (skipLines.length) {

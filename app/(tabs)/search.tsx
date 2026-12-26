@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AccessibilityInfo, AppState, Dimensions, ScrollView, StyleSheet, Text, View, findNodeHandle, useWindowDimensions, type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
 import { FlashList } from '@shopify/flash-list';
 import { useIsFocused, useLocalSearchParams, useRouter } from 'expo-router';
-import { useMaglevEngine } from '../../context/EngineContext';
+import { useEngineActions, useEngineFact, useTorrentIds } from '../../context/EngineContext';
 import { useSettings } from '../../context/SettingsContext';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, radius, spacing, touch, type } from '../../constants/theme';
@@ -13,31 +13,34 @@ import { SKELETON_FIRST_COUNT, SKELETON_MORE_COUNT, SkeletonRows } from '../../c
 import { seenRowCount, stableOrder } from '../../components/search/stableOrder';
 import { prefetchAllowed } from '../../components/search/prefetch';
 import { magnetHash, metadataPrefetch } from '../../components/search/metadataCache';
-import { infoHashFromMagnet, withTorrentSource } from '../../utils/search/magnet';
+import { infoHashFromMagnet } from '../../utils/search/magnet';
 import { noteAddedFrom } from '../../utils/search/addedFrom';
 import { DEBRID_SERVICES, useDebridAccounts, usableServices } from '../../utils/debridAccounts';
 import { debridOn, effectiveDefault, peerReadAllowed, unusableDefault } from '../../utils/debridAdd';
 import { useTabPrefs } from '../../components/tabs/tabPrefsStore';
+import { UntilOpened } from '../../components/tabs/UntilOpened';
 import { useOpenFeeds } from '../../components/tabs/useOpenFeeds';
 import { SORT_LABEL, SortFilterSheet, type SortKey } from '../../components/search/SortFilterSheet';
 import { FollowSheet } from '../../components/search/FollowSheet';
 import { followRuleFromResult, type FollowTarget } from '../../utils/follow';
-import { NoticeBanner, addErrorNotice, useNotice } from '../../components/search/Notice';
+import { addErrorNotice, addErrorSnackbar, noticeLine } from '../../utils/addErrorNotice';
 import { buildExtraProviders, loadExtraProviders } from '../../components/search/extra';
 import { CATEGORY_LABEL, formatAge, providerMap } from '../../components/search/meta';
 import { riskySources } from '../../utils/search/safety';
 import { addRecentSearch, clearRecentSearches, getSearchPrefs, removeRecentSearch, useSearchPrefs } from '../../utils/prefs/search';
-import { PROVIDERS, availableCategories, directAddRoute, eligibleProviders, mergeInto, rerunProvider, resolveResult, searchAll, sortResults } from '../../utils/search/aggregate';
+import { PROVIDERS, applySearchRetries, availableCategories, canPrefetchSearch, canShareSearchResult, directAddRoute, eligibleProviders, rerunProvider, resolveResult, resolveSearchShareResult, searchAll, searchPrefetchSource, selectResolvedResult, selectSearchShareLink, sortResults, type RunOutcome } from '../../utils/search/aggregate';
 import { CloudflareSolverSheet } from '../../components/search/CloudflareSolverSheet';
-import { nextNeedsCheck, resultsSummary, shouldShowFixHint, sourcesLine, tallySources, unansweredSources } from '../../utils/search/answered';
+import { asRefused, isRefusal, nextNeedsCheck, resultsSummary, shouldShowFixHint, sourcesLine, tallySources, unansweredSources } from '../../utils/search/answered';
+import { checkPage, nextToFix, notePassed, refusalKey, refusesAfterCheck, searchAddress, stillRefused } from '../../utils/search/siteCheck';
+import { useRefusalsVersion } from '../../components/search/useRefusals';
 import { formatAgeLong } from '../../utils/search/age';
-import { CATEGORY_ORDER, type Category, type MergedResult, type SearchUpdate } from '../../utils/search/types';
+import { CATEGORY_ORDER, type Category, type MergedResult, type SearchUpdate, type SourceStatus } from '../../utils/search/types';
 import { ResultPreviewSheet } from '../../components/search/ResultPreviewSheet';
 import { UnansweredSheet } from '../../components/search/UnansweredSheet';
 import { passesResultFilter } from '../../components/search/sharing';
 import { hasSizeFilter, type SizeFilter } from '../../components/search/sizeRange';
 import { SizeFilterChip } from '../../components/search/SizeFilterChip';
-import { SEARCH_ADD_SOURCES, SEARCH_TURN_ON_MORE, empty, watchCopy } from '../../constants/copy';
+import { SEARCH_ADD_SOURCES, SEARCH_TURN_ON_MORE, empty, notices, refusedSourceCopy, watchCopy } from '../../constants/copy';
 import { countOffSources } from '../../utils/search/offSources';
 import { addWatchToStore } from '../../utils/watch/store';
 import { Reveal } from '../../components/motion';
@@ -63,19 +66,27 @@ function focusView(node: unknown, delay = 100) {
   }, delay);
 }
 
-/** The one line in the list that is not a result: "N sources need a quick check". */
+/** The one item in the list that is not a result: "N sources need a quick check", and the sources that still refuse. */
 interface FixHintItem {
   fixHint: true;
 }
 type ListItem = MergedResult | FixHintItem;
 const FIX_AFTER = 3;
 
-export default function SearchScreen() {
+/** Built before it is opened (PrepareTabs), so it waits for that; from then on a search goes on while another tab is open. */
+export default function SearchTab() {
+  return (
+    <UntilOpened>
+      <SearchScreen />
+    </UntilOpened>
+  );
+}
+
+function SearchScreen() {
   const { colors } = useTheme();
   const { fontScale } = useWindowDimensions();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const router = useRouter();
-  const { telemetry, downloads } = useMaglevEngine();
   const { settings } = useSettings();
   const [prefs, updatePrefs] = useSearchPrefs();
 
@@ -94,6 +105,25 @@ export default function SearchScreen() {
   const [searching, setSearching] = useState(false);
   const [stopped, setStopped] = useState(false);
   const [update, setUpdate] = useState<SearchUpdate | null>(null);
+  const latestUpdate = useRef<SearchUpdate | null>(null);
+  const originalUpdate = useRef<SearchUpdate | null>(null);
+  const retryOutcomes = useRef(new Map<string, RunOutcome>());
+  const prefetchOwner = useRef<{ lookupHash: string; resultHash: string } | null>(null);
+  const publishUpdate = useCallback((next: SearchUpdate | null) => {
+    latestUpdate.current = next;
+    const owner = prefetchOwner.current;
+    if (next && !canPrefetchSearch(next)) {
+      metadataPrefetch.retireSearchReads();
+    } else if (owner && metadataPrefetch.runningHash === owner.lookupHash) {
+      const winner = next?.results.find((row) => row.infoHash === owner.resultHash);
+      metadataPrefetch.cancelIfSourceChanged(
+        owner.lookupHash, searchPrefetchSource(next, winner) ?? undefined,
+      );
+    }
+    setUpdate(next);
+  }, []);
+  const currentResult = useCallback((infoHash: string) =>
+    latestUpdate.current?.results.find((row) => row.infoHash === infoHash), []);
   const [failed, setFailed] = useState(false);
   const [sourceFilter, setSourceFilter] = useState<string | null>(null);
   const [sortOpen, setSortOpen] = useState(false);
@@ -102,7 +132,16 @@ export default function SearchScreen() {
   const setHideNoShare = useCallback((hideDead: boolean) => updatePrefs({ hideDead }), [updatePrefs]);
   // Session-only: it lives in this screen, which the tab bar keeps alive, so it survives tab switches and new searches.
   const [sizeFilter, setSizeFilter] = useState<SizeFilter>({});
-  const [preview, setPreview] = useState<MergedResult | null>(null);
+  const [previewHash, setPreviewHash] = useState<string | null>(null);
+  const previewIntent = useRef<{ hash: string } | null>(null);
+  const openPreview = useCallback((hash: string | null) => {
+    previewIntent.current = hash === null ? null : { hash };
+    setPreviewHash(hash);
+  }, []);
+  // Closing keeps the last key: a new one would take the sheet away before it can slide out.
+  const previewKey = useRef(previewHash);
+  if (previewHash) previewKey.current = previewHash;
+  const preview = previewHash ? update?.results.find((row) => row.infoHash === previewHash) ?? null : null;
   const [recents, setRecents] = useState<string[]>(() => prefs.recents);
   // Adds in flight: each row with its add under way shows a spinner, however many are running.
   const [busyHashes, setBusyHashes] = useState<Set<string>>(() => new Set());
@@ -117,9 +156,14 @@ export default function SearchScreen() {
   }, []);
   const [retryTick, setRetryTick] = useState(0);
   const [confirm, setConfirm] = useState<{ result: MergedResult; reason: string } | null>(null);
-  const [solving, setSolving] = useState<string | null>(null);
-  // True while the user is working through the "needs a quick check" line: after one solve, the next opens.
-  const fixing = useRef(false);
+  // The source whose check is open, and the page it opens on: kept from the tap, so a late answer never reloads it.
+  const [solving, setSolving] = useState<{ id: string; page: string } | null>(null);
+  // The sources one tap on Fix has opened, while the user works through them: after one check, the next opens, each once.
+  const fixRun = useRef<Set<string> | null>(null);
+  // Lines about a source that still refuses, closed by the user, by source and address. They stay away as long as the
+  // refusal is remembered.
+  const [hiddenRefusals, setHiddenRefusals] = useState<ReadonlySet<string>>(() => new Set());
+  const refusalsVersion = useRefusalsVersion();
   const [focused, setFocused] = useState(false);
   const inputRef = useRef<TextFieldRef>(null);
   const sortBtnRef = useRef<any>(null);
@@ -133,7 +177,7 @@ export default function SearchScreen() {
   const browserTabShown = !tabs.hidden.includes('browse');
   const [following, setFollowing] = useState<FollowTarget | null>(null);
   const followCache = useRef(new Map<string, FollowTarget | null>());
-  const { notice, show, dismiss } = useNotice();
+  const { showNotice } = useEngineActions();
   const tabFocused = useIsFocused();
   const tabFocusedRef = useRef(tabFocused);
   tabFocusedRef.current = tabFocused;
@@ -167,14 +211,16 @@ export default function SearchScreen() {
   );
 
   // Anything that changes what a search asks for restarts it. Sort and recents do not.
-  const searchKey = JSON.stringify([prefs.enabled, prefs.useFor, prefs.mirrorOverride, prefs.adult, prefs.adultInAll, prefs.waitSeconds, prefs.limit, prefs.hideDead, prefs.torznab]);
+  const searchKey = JSON.stringify([prefs.enabled, prefs.useFor, prefs.mirrorOverride, prefs.adult, prefs.adultInAll, prefs.waitSeconds, prefs.limit, prefs.hideDead, prefs.trustedUploadersOnly, prefs.torznab]);
 
   useEffect(() => {
     reqId.current += 1;
     const mine = reqId.current;
     shownKeys.current = [];
     highWater.current = viewportH.current || Dimensions.get('window').height;
-    setUpdate(null);
+    originalUpdate.current = null;
+    retryOutcomes.current.clear();
+    publishUpdate(null);
     setFailed(false);
     setStopped(false);
     setSourceFilter(null);
@@ -198,7 +244,8 @@ export default function SearchScreen() {
           signal: ctl.signal,
           onUpdate: (u: SearchUpdate) => {
             if (reqId.current !== mine) return;
-            setUpdate(u);
+            originalUpdate.current = u;
+            publishUpdate(applySearchRetries(u, retryOutcomes.current, current.enabled, current.hideDead));
             if (u.done) setSearching(false);
           },
         }),
@@ -219,38 +266,7 @@ export default function SearchScreen() {
     };
     // searchKey stands in for the prefs fields a search depends on.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [trimmed, category, retryTick, searchKey]);
-
-  // After the user passes a Cloudflare check: one re-run of that source only.
-  const solvingProvider = solving ? providers.get(solving) : undefined;
-  const handleSolved = useCallback(() => {
-    const id = solving;
-    setSolving(null);
-    if (!id) return;
-    updatePrefs((p) => ({ needsCheck: p.needsCheck.filter((x) => x !== id) }));
-    const next = fixing.current
-      ? (update?.sources ?? []).find((x) => x.state === 'challenge' && x.providerId !== id && providers.get(x.providerId)?.cloudflare)
-      : undefined;
-    if (next) setSolving(next.providerId);
-    else fixing.current = false;
-    const mine = reqId.current;
-    setUpdate((u) => (u ? { ...u, sources: u.sources.map((s) => (s.providerId === id ? { ...s, state: 'searching' as const } : s)) } : u));
-    loadExtraProviders(getSearchPrefs().torznab)
-      .then((extraProviders) => rerunProvider(id, trimmed, category, { ...getSearchPrefs(), extraProviders }))
-      .then((out) => {
-        if (!out || reqId.current !== mine) return;
-        setUpdate((u) =>
-          u
-            ? {
-                ...u,
-                results: mergeInto(u.results, out.results, getSearchPrefs().enabled),
-                sources: u.sources.map((s) => (s.providerId === id ? out.status : s)),
-              }
-            : u,
-        );
-      })
-      .catch(() => {});
-  }, [solving, trimmed, category, update, providers, updatePrefs]);
+  }, [trimmed, category, retryTick, searchKey, publishUpdate]);
 
   // Remember which sources sat behind a check, so Settings and the header dot can say so after the search is gone.
   useEffect(() => {
@@ -271,10 +287,8 @@ export default function SearchScreen() {
     if (q.trim().length >= MIN_QUERY) setRecents(addRecentSearch(q));
   }, []);
 
-  // Keyed by the ids, not the array: telemetry ticks every second, and a new Set would re-render every row.
-  const inListKey = useMemo(() => telemetry.torrents.map((t) => t.id.toLowerCase()).join(','), [telemetry.torrents]);
-  const inList = useMemo(() => new Set(inListKey ? inListKey.split(',') : []), [inListKey]);
-  // Magnets fetched from a detail page, by info hash, so Share, Copy and Add never fetch the same result twice.
+  const inList = useTorrentIds();
+  // Magnets fetched for Add from a detail page, by info hash.
   const resolvedMagnets = useRef(new Map<string, string>());
   // A row shows as added only once the torrent is in Transfers, never while its Add torrent screen is still open.
   const isAdded = useCallback((infoHash: string) => {
@@ -284,19 +298,19 @@ export default function SearchScreen() {
     const real = magnet ? infoHashFromMagnet(magnet) : null;
     return real ? inList.has(real.toLowerCase()) : false;
   }, [inList]);
-  const previewRef = useRef<MergedResult | null>(null);
-  previewRef.current = preview;
-  const getShareLink = useCallback(async (signal: AbortSignal): Promise<string> => {
-    const r = previewRef.current;
-    if (!r) throw new Error('No result');
-    if (r.magnet) return r.magnet;
-    if (r.directUrl) return r.directUrl;
-    const hit = resolvedMagnets.current.get(r.infoHash);
-    if (hit) return hit;
-    const ready = await resolveResult(r, signal, undefined, getSearchPrefs().mirrorOverride);
-    resolvedMagnets.current.set(r.infoHash, ready.magnet);
-    return ready.magnet;
-  }, []);
+  const getShareLink = useCallback(async (signal: AbortSignal): Promise<() => string | null> => {
+    const intent = previewIntent.current;
+    const request = reqId.current;
+    const r = previewHash ? currentResult(previewHash) : undefined;
+    if (signal.aborted || !tabFocusedRef.current || intent?.hash !== previewHash ||
+        !canShareSearchResult(latestUpdate.current, r)) return () => null;
+    const ready = r.magnet || r.directUrl ? r : await resolveSearchShareResult(r, signal);
+    if (!ready) return () => null;
+    return () => {
+      if (signal.aborted || !tabFocusedRef.current || previewIntent.current !== intent || reqId.current !== request) return null;
+      return selectSearchShareLink(ready, currentResult(r.infoHash), r, latestUpdate.current);
+    };
+  }, [currentResult, previewHash]);
 
   // Adds still reading their link, by row, and when an add screen was last opened: a second tap while it slides in must
   // not open another. Coming back to this tab lets adds through at once, and so does a second passing if no screen came.
@@ -309,8 +323,9 @@ export default function SearchScreen() {
   // Every torrent from Search goes through Add torrent: files, folder and options are chosen there, and it holds the
   // free-space, mobile-data, subtitle, already-in-Transfers and stopped-engine checks. Back from it lands on this tab as it was.
   const handleAdd = useCallback(
-    async (r: MergedResult) => {
-      if (leaving()) return;
+    async (row: MergedResult) => {
+      const r = currentResult(row.infoHash);
+      if (!r || leaving()) return;
       const direct = directAddRoute(r);
       if (direct) {
         leftAt.current = Date.now();
@@ -319,9 +334,9 @@ export default function SearchScreen() {
         router.push(direct);
         return;
       }
+      const restricted = r.trackerPolicy === 'private' || r.trackerPolicy === 'unknown';
       if (r.directUrl && !r.magnet) {
-        // A plain file over http (a mirror override): the link flow only takes https, and it is not a torrent.
-        show({ tone: 'danger', title: "This link isn't secure, so Maglev won't download it" });
+        showNotice({ message: restricted ? notices.search.noTracker : notices.search.insecureLink, error: true });
         return;
       }
       const busyKey = r.infoHash;
@@ -329,35 +344,42 @@ export default function SearchScreen() {
       opening.current.add(busyKey);
       setBusy(busyKey, true);
       remember(trimmed);
+      const asked = latestUpdate.current;
       const wait = new AbortController();
       const timer = setTimeout(() => wait.abort(), 15000);
       try {
         // Some sources only show the magnet on a detail page: read it now.
-        const cached = r.magnet ? undefined : resolvedMagnets.current.get(r.infoHash);
+        const cached = r.magnet || restricted ? undefined : resolvedMagnets.current.get(r.infoHash);
         const ready = cached ? { ...r, magnet: cached } : await resolveResult(r, wait.signal, undefined, getSearchPrefs().mirrorOverride);
-        if (!r.magnet && !cached && ready.magnet) resolvedMagnets.current.set(r.infoHash, ready.magnet);
         // Reading the link can take seconds: someone who has moved on doesn't get a screen over the one they are on.
         if (!tabFocusedRef.current || leaving()) return;
+        const selected = selectResolvedResult(ready, currentResult(busyKey), r, asked, latestUpdate.current);
+        const source = selected.magnet;
+        if (!source) throw new Error('The search result changed. Tap Add again.');
+        if (selected === ready && !r.magnet && !cached) resolvedMagnets.current.set(r.infoHash, source);
         // Stats: remember which source this came from for when it finishes.
         // A cached magnet comes with the stand-in key again, so the real hash is read from the magnet itself.
-        noteAddedFrom(infoHashFromMagnet(ready.magnet) ?? ready.infoHash, { pageUrl: r.detailUrl, torrentUrl: r.torrentUrl });
-        noteOrigin(ready.magnet, { source: r.sources?.[0] ?? r.providerId, category: (r.category ?? category) === 'all' ? null : (r.category ?? category) });
+        noteAddedFrom(infoHashFromMagnet(source) ?? selected.infoHash, { pageUrl: selected.detailUrl, torrentUrl: selected.torrentUrl });
+        noteOrigin(source, { source: selected.sources?.[0] ?? selected.providerId, category: (selected.category ?? category) === 'all' ? null : (selected.category ?? category) });
         leftAt.current = Date.now();
-        router.push({ pathname: '/add-torrent', params: { source: ready.magnet } });
+        router.push({ pathname: '/add-torrent', params: { source } });
       } catch (e) {
-        show(addErrorNotice(e).notice);
+        const { detailUrl, providerId } = r;
+        showNotice(...addErrorSnackbar(addErrorNotice(e, undefined, detailUrl ? { source: providers.get(providerId)?.name ?? providerId, open: () => openBrowser(router, { url: detailUrl }) } : undefined).notice));
       } finally {
         clearTimeout(timer);
         setBusy(busyKey, false);
         opening.current.delete(busyKey);
       }
     },
-    [remember, show, category, setBusy, trimmed, router],
+    [remember, showNotice, category, setBusy, trimmed, router, currentResult, providers],
   );
 
   // Tapping Add on a warned row asks first; with the warning off it goes straight to Add torrent.
   const requestAdd = useCallback(
-    (r: MergedResult) => {
+    (row: MergedResult) => {
+      const r = currentResult(row.infoHash);
+      if (!r) return;
       const risky = riskySources(r, providers, prefs.warnUnsafe);
       if (!risky) {
         void handleAdd(r);
@@ -366,7 +388,7 @@ export default function SearchScreen() {
       const reason = r.sources.map((id) => providers.get(id)?.unsafeReason).find((x): x is string => !!x) ?? '';
       setConfirm({ result: r, reason });
     },
-    [handleAdd, providers, prefs.warnUnsafe],
+    [handleAdd, providers, prefs.warnUnsafe, currentResult],
   );
 
   const followTargetOf = useCallback(
@@ -387,20 +409,30 @@ export default function SearchScreen() {
   const onFollowed = useCallback(
     (target: FollowTarget, status: 'followed' | 'already') => {
       setFollowing(null);
-      show({
-        tone: 'success',
-        title: status === 'already' ? `Already following ${target.title}` : `Following ${target.title}`,
+      showNotice({
+        message: status === 'already' ? notices.search.alreadyFollowing(target.title) : notices.search.following(target.title),
         actionLabel: 'Open Feeds',
         onAction: openFeeds,
       });
     },
-    [openFeeds, show],
+    [openFeeds, showNotice],
   );
 
   const nameOf = useCallback((id: string) => providers.get(id)?.name ?? id, [providers]);
 
   // After Stop, sources that never answered are left out of the scoreboard.
-  const sources = useMemo(() => (update?.sources ?? []).filter((s) => !(stopped && s.state === 'searching')), [update, stopped]);
+  const answers = useMemo(() => (update?.sources ?? []).filter((s) => !(stopped && s.state === 'searching')), [update, stopped]);
+  // Sources that refused the search right after the user passed their check. Fix can't help them, the browser can.
+  const refusing = useMemo(
+    () => answers.filter((s) => {
+      const p = providers.get(s.providerId);
+      return isRefusal(s) && !!p && refusesAfterCheck(s.providerId, searchAddress(p, prefs.mirrorOverride[s.providerId]));
+    }),
+    // refusalsVersion stands in for what refusesAfterCheck reads.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [answers, providers, prefs.mirrorOverride, refusalsVersion],
+  );
+  const sources = useMemo(() => answers.map((s) => (refusing.includes(s) ? asRefused(s) : s)), [answers, refusing]);
   // A source behind a Cloudflare check, or one that failed, has not answered.
   const tally = useMemo(() => tallySources(sources), [sources]);
   const srcLine = sourcesLine(tally);
@@ -469,26 +501,31 @@ export default function SearchScreen() {
     unusableDefault(debridDefault, debridAccounts, debridFailed, DEBRID_SERVICES),
     debridEnabled ? debridLoaded : true,
   );
-  const netOk = useMemo(
-    () => peersFirst && prefetchAllowed({ wifiOnly: settings.network.wifiOnly, torrents: telemetry.torrents, downloads }),
-    [peersFirst, settings.network.wifiOnly, telemetry.torrents, downloads],
+  const wifiOnly = settings.network.wifiOnly;
+  const networkOk = useEngineFact(
+    useCallback((rows) => prefetchAllowed({ wifiOnly, torrents: rows.telemetry.torrents, downloads: rows.downloads }), [wifiOnly]),
   );
+  const netOk = peersFirst && networkOk;
   const top = shown[0];
-  const topMagnet = top && top.magnet && !isAdded(top.infoHash) ? withTorrentSource(top.magnet, top.torrentUrl) : null;
+  const topHash = top?.infoHash;
+  const topMagnet = top && !isAdded(top.infoHash) ? searchPrefetchSource(update, top) : null;
   const topKey = topMagnet ? magnetHash(topMagnet) : null;
   useEffect(() => {
-    if (!topKey || !topMagnet || !netOk) return;
+    if (!topKey || !topMagnet || !netOk || !tabFocused || !topHash) return;
     const timer = setTimeout(() => {
-      if (AppState.currentState === 'active') metadataPrefetch.start(topKey, topMagnet);
+      const latest = currentResult(topHash);
+      if (searchPrefetchSource(latestUpdate.current, latest) === topMagnet &&
+          AppState.currentState === 'active' && metadataPrefetch.start(topKey, topMagnet)) {
+        prefetchOwner.current = { lookupHash: topKey, resultHash: topHash };
+      }
     }, searching ? PREFETCH_STABLE_MS : PREFETCH_SETTLED_MS);
     return () => clearTimeout(timer);
-  }, [topKey, topMagnet, netOk, searching]);
-  // A new top row, a new search, the network rule closing, or leaving the screen stops the read
-  // (unless the Add screen already took it).
+  }, [topKey, topMagnet, netOk, searching, tabFocused, topHash, currentResult]);
+  // A replacement source, closing network rule, or new search stops the old read unless Add took it.
   useEffect(() => {
-    if (!topKey || !netOk) return;
-    return () => metadataPrefetch.cancelIf(topKey);
-  }, [topKey, netOk]);
+    if (!topKey || !topMagnet || !netOk) return;
+    return () => metadataPrefetch.cancelIf(topKey, topMagnet);
+  }, [topKey, topMagnet, netOk]);
 
   // Sources that returned results, most first: the choices for "show only one source".
   const sourceCounts = useMemo(() => {
@@ -499,13 +536,72 @@ export default function SearchScreen() {
 
   const challenged = useMemo(() => sources.filter((s) => s.state === 'challenge' && providers.get(s.providerId)?.cloudflare), [sources, providers]);
   const showFix = shouldShowFixHint(Date.now(), prefs.fixHintDismissedAt, challenged.length);
+  /** Opens the next check of this tap on Fix, or ends it. A source that was opened is never opened again by the same tap. */
+  const openNextCheck = useCallback(() => {
+    const id = fixRun.current ? nextToFix(challenged.map((s) => s.providerId), fixRun.current) : null;
+    const next = id ? providers.get(id) : undefined;
+    if (!id || !next) {
+      fixRun.current = null;
+      setSolving(null);
+      return;
+    }
+    const page = challenged.find((s) => s.providerId === id)?.checkPage;
+    setSolving({ id, page: page ?? checkPage(next, prefs.mirrorOverride[id]) });
+  }, [challenged, providers, prefs.mirrorOverride]);
   const startFix = useCallback(() => {
-    const first = challenged[0];
-    if (!first) return;
-    fixing.current = true;
-    setSolving(first.providerId);
-  }, [challenged]);
-  const needsCheckOn = prefs.needsCheck.filter((id) => prefs.enabled.includes(id)).length > 0;
+    fixRun.current = new Set();
+    openNextCheck();
+  }, [openNextCheck]);
+  const closeCheck = useCallback(() => {
+    fixRun.current = null;
+    setSolving(null);
+  }, []);
+  // A source that refused Maglev after its check has nothing left to pass, so it doesn't light the dot.
+  const needsCheckOn = useMemo(
+    () => prefs.needsCheck.some((id) => {
+      const p = providers.get(id);
+      return prefs.enabled.includes(id) && !(p && refusesAfterCheck(id, searchAddress(p, prefs.mirrorOverride[id])));
+    }),
+    // refusalsVersion stands in for what refusesAfterCheck reads.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [prefs.needsCheck, prefs.enabled, prefs.mirrorOverride, providers, refusalsVersion],
+  );
+
+  // After the user passes a Cloudflare check: one re-run of that source only.
+  const solvingProvider = solving ? providers.get(solving.id) : undefined;
+  const handleSolved = useCallback(() => {
+    if (!solving || !providers.has(solving.id)) {
+      setSolving(null);
+      return;
+    }
+    const { id, page } = solving;
+    // The mark in Settings stays until the source answers: a passed check alone doesn't say the search gets through.
+    notePassed(id, page);
+    openNextCheck();
+    const mine = reqId.current;
+    const status = latestUpdate.current?.sources.find((source) => source.providerId === id);
+    const original = originalUpdate.current;
+    if (status && original) {
+      retryOutcomes.current.set(id, {
+        status: { ...status, state: 'searching' },
+        results: retryOutcomes.current.get(id)?.results ?? [],
+        publicSource: false,
+      });
+      const current = getSearchPrefs();
+      publishUpdate(applySearchRetries(original, retryOutcomes.current, current.enabled, current.hideDead));
+    }
+    loadExtraProviders(getSearchPrefs().torznab)
+      .then((extraProviders) => rerunProvider(id, trimmed, category, { ...getSearchPrefs(), extraProviders }))
+      .then((out) => {
+        if (!out || reqId.current !== mine) return;
+        const original = originalUpdate.current;
+        if (!original) return;
+        retryOutcomes.current.set(id, out);
+        const current = getSearchPrefs();
+        publishUpdate(applySearchRetries(original, retryOutcomes.current, current.enabled, current.hideDead));
+      })
+      .catch(() => {});
+  }, [solving, trimmed, category, providers, openNextCheck, publishUpdate]);
 
   const fixLine = `${plural(challenged.length, 'source needs', 'sources need')} a quick check. They'll add more results.`;
   const fixTitleText = challenged.length === 1 ? '1 source needs a quick check' : `${challenged.length} sources need a quick check`;
@@ -520,14 +616,50 @@ export default function SearchScreen() {
     spoken.current.fix = reqId.current;
     announce(fixLine);
   }, [showFix, challenged.length, fixLine]);
+  // The sources that refuse Maglev after their check, each with a way into the browser.
+  const keyOfRefusal = useCallback((id: string) => {
+    const p = providers.get(id);
+    return p ? refusalKey(p, prefs.mirrorOverride[id]) : id;
+  }, [providers, prefs.mirrorOverride]);
+  const refusedShown = useMemo(() => refusing.filter((s) => !hiddenRefusals.has(keyOfRefusal(s.providerId))), [refusing, hiddenRefusals, keyOfRefusal]);
+  // Said once per source and address: the line stays through later searches, but it is news only the first time.
+  const refusalSaid = useRef(new Set<string>());
+  // A refusal that is gone takes its closed line with it, so one that comes back is shown and said again.
+  useEffect(() => {
+    for (const key of refusalSaid.current) if (!stillRefused(key)) refusalSaid.current.delete(key);
+    setHiddenRefusals((prev) => {
+      const kept = [...prev].filter(stillRefused);
+      return kept.length === prev.size ? prev : new Set(kept);
+    });
+  }, [refusalsVersion]);
+  useEffect(() => {
+    for (const s of refusedShown) {
+      const key = keyOfRefusal(s.providerId);
+      if (refusalSaid.current.has(key)) continue;
+      refusalSaid.current.add(key);
+      announce(refusedSourceCopy.line(nameOf(s.providerId)));
+    }
+  }, [refusedShown, nameOf, keyOfRefusal]);
+  const openSource = useCallback((s: SourceStatus) => {
+    const p = providers.get(s.providerId);
+    const url = s.checkPage ?? (p ? checkPage(p, prefs.mirrorOverride[s.providerId]) : '');
+    if (url) openBrowser(router, { url });
+  }, [providers, prefs.mirrorOverride, router]);
+  const hideRefusal = useCallback((id: string) => {
+    setHiddenRefusals((prev) => new Set(prev).add(keyOfRefusal(id)));
+    announce('Hidden');
+    focusView(noteBtnRef.current ?? inputRef.current);
+  }, [keyOfRefusal]);
+  const showHint = showFix || refusedShown.length > 0;
   const animateFix = fixSeen.current !== reqId.current;
   useEffect(() => {
-    if (showFix) fixSeen.current = reqId.current;
-  }, [showFix, update]);
+    if (showHint) fixSeen.current = reqId.current;
+  }, [showHint, update]);
 
   const fixBanner = useMemo(
     () => (
       <Reveal visible animate={animateFix}>
+        {showFix ? (
         <View style={styles.fix}>
           <View style={styles.fixMark} importantForAccessibility="no-hide-descendants">
             <Text style={styles.fixMarkText}>?</Text>
@@ -539,15 +671,28 @@ export default function SearchScreen() {
           <Button label="Fix" variant="ghost" buttonRef={fixBtnRef} onPress={startFix} accessibilityLabel="Fix sources that need a quick check" />
           <IconButton icon="close" size={16} onPress={dismissFix} accessibilityLabel="Dismiss" />
         </View>
+        ) : null}
+        {refusedShown.map((s) => {
+          const name = nameOf(s.providerId);
+          return (
+            <View key={s.providerId} style={styles.refused}>
+              <View style={styles.refusedHead}>
+                <Text style={styles.refusedText}>{refusedSourceCopy.line(name)}</Text>
+                <IconButton icon="close" size={16} onPress={() => hideRefusal(s.providerId)} accessibilityLabel={refusedSourceCopy.dismiss(name)} />
+              </View>
+              <Button label={refusedSourceCopy.open(name)} icon="network" variant="secondary" onPress={() => openSource(s)} />
+            </View>
+          );
+        })}
       </Reveal>
     ),
-    [styles, fixLine, fixTitleText, startFix, dismissFix, animateFix],
+    [styles, showFix, fixLine, fixTitleText, startFix, dismissFix, animateFix, refusedShown, nameOf, hideRefusal, openSource],
   );
 
   const listData = useMemo<readonly ListItem[]>(() => {
-    if (!showFix || shown.length === 0) return shown;
+    if (!showHint || shown.length === 0) return shown;
     return [...shown.slice(0, FIX_AFTER), { fixHint: true }, ...shown.slice(FIX_AFTER)];
-  }, [shown, showFix]);
+  }, [shown, showHint]);
 
   const renderItem = useCallback(
     ({ item }: { item: ListItem }) =>
@@ -566,18 +711,18 @@ export default function SearchScreen() {
         added={isAdded(item.infoHash)}
         busy={busyHashes.has(item.infoHash)}
         onAdd={() => requestAdd(item)}
-        onOpen={() => setPreview(item)}
+        onOpen={() => openPreview(item.infoHash)}
         onFollow={followTargetOf(item) ? () => setFollowing(followTargetOf(item)) : undefined}
       />
       ),
-    [fixBanner, followTargetOf, busyHashes, requestAdd, setPreview, isAdded, nameOf, providers, prefs.warnUnsafe],
+    [fixBanner, followTargetOf, busyHashes, requestAdd, openPreview, isAdded, nameOf, providers, prefs.warnUnsafe],
   );
 
   const watchThisSearch = useCallback(() => {
     const r = addWatchToStore({ query: trimmed, category });
-    if (r.ok) show({ tone: 'success', title: watchCopy.watching(r.watch.query), body: watchCopy.watchingBody });
-    else show({ tone: 'info', title: r.error });
-  }, [trimmed, category, show]);
+    if (r.ok) showNotice({ message: noticeLine(watchCopy.watching(r.watch.query), watchCopy.watchingBody) });
+    else showNotice({ message: noticeLine(r.error) });
+  }, [trimmed, category, showNotice]);
 
   const openProviders = useCallback(() => router.push('/settings/search-providers' as never), [router]);
 
@@ -693,7 +838,7 @@ export default function SearchScreen() {
             searching ? (
               <SkeletonRows count={SKELETON_FIRST_COUNT} />
             ) : (
-              showFix ? (
+              showHint ? (
                 <>
                   {fixBanner}
                   {emptyResults}
@@ -868,19 +1013,18 @@ export default function SearchScreen() {
         ))}
       </ScrollView>
       </View>
-      {notice ? (
-        <View style={styles.pad}>
-          <NoticeBanner notice={notice} onDismiss={dismiss} />
-        </View>
-      ) : null}
       <View style={styles.body}>{body}</View>
-      {solvingProvider?.cloudflare ? (
+      {solving && solvingProvider?.cloudflare ? (
         <CloudflareSolverSheet
           visible
           providerName={solvingProvider.name}
-          solverUrl={solvingProvider.cloudflare.solverUrl}
-          onClose={() => setSolving(null)}
+          solverUrl={solving.page}
+          onClose={closeCheck}
           onSolved={handleSolved}
+          onOpenSite={() => {
+            closeCheck();
+            openBrowser(router, { url: solving.page });
+          }}
           returnFocusRef={fixReturnRef}
         />
       ) : null}
@@ -912,6 +1056,7 @@ export default function SearchScreen() {
         }}
       />
       <ResultPreviewSheet
+        key={previewKey.current}
         result={
           preview
             ? {
@@ -926,17 +1071,17 @@ export default function SearchScreen() {
               }
             : null
         }
-        onClose={() => setPreview(null)}
-        linkKind={preview ? (preview.directUrl && !preview.magnet ? 'file' : preview.magnet || PROVIDERS.find((p) => p.id === preview.providerId)?.resolveMagnet ? 'magnet' : null) : null}
+        onClose={() => openPreview(null)}
+        linkKind={preview && canShareSearchResult(update, preview) ? (preview.directUrl && !preview.magnet ? 'file' : preview.magnet || PROVIDERS.find((p) => p.id === preview.providerId)?.resolveMagnet ? 'magnet' : null) : null}
         getLink={getShareLink}
         onAdd={() => {
           const r = preview;
-          setPreview(null);
+          openPreview(null);
           if (r) requestAdd(r);
         }}
         onOpenInBrowser={() => {
           const url = preview?.detailUrl;
-          setPreview(null);
+          openPreview(null);
           if (url) openBrowser(router, { url });
         }}
       />
@@ -991,6 +1136,9 @@ const makeStyles = (c: ThemeColors) =>
     fixText: { flex: 1, gap: spacing.xs },
     fixTitle: { ...type.bodyStrong, fontVariant: ['tabular-nums'], fontSize: type.size.md, color: c.text },
     fixBody: { ...type.body, fontSize: type.size.sm, color: c.textMuted },
+    refused: { gap: spacing.sm, paddingVertical: spacing.sm, paddingLeft: spacing.md, paddingRight: spacing.xs, marginBottom: spacing.sm, borderRadius: radius.md, borderWidth: 1, borderColor: c.border, backgroundColor: c.surface, alignItems: 'flex-start' },
+    refusedHead: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+    refusedText: { ...type.body, flex: 1, fontSize: type.size.md, lineHeight: 20, color: c.text },
     sources: { paddingHorizontal: spacing.lg, paddingBottom: spacing.sm, gap: spacing.sm },
     summaryRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm },
     resultTools: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', maxWidth: '100%' },

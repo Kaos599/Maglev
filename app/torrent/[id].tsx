@@ -21,7 +21,7 @@ import { useSubtitleAvailability } from '../../components/subtitles/useSubtitleE
 import { fileEntryMode, torrentEntryMode, torrentTarget, type SubtitleTarget } from '../../components/subtitles/flow';
 import { OPEN_FOLDER_FAILED_TEXT } from '../../utils/downloadCopy';
 import { friendlyPath } from '../../components/settings/SettingsParts';
-import { Banner, Button, Dialog, EDGES_NO_BOTTOM, EmptyBlock, IconButton, ListRow, LongName, ProgressBar, Screen, SegmentedControl, useBottomBarPadding, useNarrowText } from '../../components/ui';
+import { Banner, Button, ButtonPair, Dialog, EDGES_NO_BOTTOM, EmptyBlock, IconButton, ListRow, LongName, ProgressBar, Screen, SegmentedControl, useBottomBarPadding, useNarrowText } from '../../components/ui';
 import { SpeedChart } from '../../components/SpeedChart';
 import { PiecesMatrix } from '../../components/PiecesMatrix';
 import { StateBadge } from '../../components/detail/StateBadge';
@@ -33,7 +33,8 @@ import { ProgressCard } from '../../components/detail/ProgressCard';
 import { useSettings } from '../../context/SettingsContext';
 import { PeerRow, TrackerRow } from '../../components/detail/rows';
 import { DoneActions, OpenFolderButton } from '../../components/detail/DoneActions';
-import { DeleteSheet, FileActionsSheet, RemoveFilesSheet, SavedTorrentSheet } from '../../components/detail/sheets';
+import { FileActionsSheet, RemoveFilesSheet, SavedTorrentSheet } from '../../components/detail/sheets';
+import { DeleteSheet } from '../../components/transfers/DeleteSheet';
 import { AddTrackerSheet, RemoveTrackerSheet } from '../../components/detail/TrackerSheets';
 import { REMOVE_FILES_INITIAL, buildRemoveRequest, removeFilesStep } from '../../components/detail/removeFilesMachine';
 import { TRACKER_EDIT_INITIAL, trackerEditStep } from '../../components/detail/trackerEditMachine';
@@ -424,6 +425,7 @@ export default function TorrentDetailScreen() {
       return next.length === prev.length ? prev : next;
     });
   }, [detail]);
+  const askRemoveTracker = useCallback((t: { url: string }) => sendTrk({ type: 'ASK_REMOVE', url: t.url }), [sendTrk]);
   const trackers = useMemo(
     () => (detail ? detail.trackers.filter((t) => !hiddenTrackers.includes(t.url)) : []),
     [detail, hiddenTrackers],
@@ -452,6 +454,7 @@ export default function TorrentDetailScreen() {
           situation,
           peersTotal: detail.snapshot.peersSeen,
           peersConnected: detail.snapshot.peersLive,
+          privateDiscovery: detail.snapshot.privateDiscovery,
           trackers,
           peers: detail.peers,
           quietMs: flow.quietMs,
@@ -504,9 +507,10 @@ export default function TorrentDetailScreen() {
   }, [scheduled]);
   // Subtitle files that are already on disk, for "This video already has English subtitles".
   const downloadedFiles = useMemo(() => (detail ? detail.files.filter((f) => f.length > 0 && f.progressBytes >= f.length) : []), [detail]);
+  const detailFiles = detail?.files;
   const files = useMemo(
-    () => (detail ? detail.files.map((f) => (f.index in pending ? { ...f, priority: pending[f.index], included: pending[f.index] !== 'skip' } : f)) : []),
-    [detail, pending],
+    () => (detailFiles ?? []).map((f) => (f.index in pending ? { ...f, priority: pending[f.index], included: pending[f.index] !== 'skip' } : f)),
+    [detailFiles, pending],
   );
   // Folders, search, Show chip and sort of the Files tab. Android back goes up a folder while that tab is open.
   // The tree, counts and sort depend on names, sizes and priorities only. Bytes on disk change every tick, so they are read
@@ -656,7 +660,7 @@ export default function TorrentDetailScreen() {
 
   const handleCopyMagnet = useCallback(async () => {
     setMoreOpen(false);
-    if (!id || !snap) return;
+    if (!id || !snap || snap.privateDiscovery) return;
     try {
       const link = buildMagnet(id, snap.name, trackers.map((t) => t.url));
       dismissClip(link);
@@ -670,7 +674,7 @@ export default function TorrentDetailScreen() {
 
   const handleShareMagnet = useCallback(async () => {
     setMoreOpen(false);
-    if (!id || !snap) return;
+    if (!id || !snap || snap.privateDiscovery) return;
     try {
       // Only the magnet link goes out: no title, no url, no extra text.
       await Share.share({ message: buildMagnet(id, snap.name, trackers.map((t) => t.url)) });
@@ -681,7 +685,7 @@ export default function TorrentDetailScreen() {
 
   const handleSaveTorrent = useCallback(async () => {
     setMoreOpen(false);
-    if (!id) return;
+    if (!id || !snap || snap.privateDiscovery) return;
     const res = await maglevEngine.exportTorrent(id);
     if (res.ok) {
       haptic('done');
@@ -689,7 +693,7 @@ export default function TorrentDetailScreen() {
     } else {
       showNotice({ tone: 'danger', text: res.debugMessage || notices.detail.torrentSaveFailed });
     }
-  }, [id, showNotice]);
+  }, [id, showNotice, snap]);
 
   const handleStopWhenDone = useCallback(
     async (on: boolean) => {
@@ -833,7 +837,7 @@ export default function TorrentDetailScreen() {
 
   // The stuck magnet is removed and the Add screen reads the .torrent link instead, so the file list can be chosen.
   const handleTryTorrent = useCallback(async () => {
-    if (!id) return;
+    if (!id || !snap || snap.privateDiscovery) return;
     const url = addedFrom(id).torrentUrl;
     if (!url) return;
     haptic('tap');
@@ -843,7 +847,7 @@ export default function TorrentDetailScreen() {
       return;
     }
     router.replace({ pathname: '/add-torrent', params: { source: url } });
-  }, [deleteTorrent, id, router, showNotice]);
+  }, [deleteTorrent, id, router, showNotice, snap]);
 
   const handleBannerButton = useCallback(
     (button: BannerButtonId) => {
@@ -1025,7 +1029,7 @@ export default function TorrentDetailScreen() {
   }
 
   // File health has its own machine; the storage-gone and looking-for-metadata banners come from the health tag. A health banner replaces the error one.
-  const stuckFrom = snap.state === 'INITIALIZING' && snap.resolvingSecs != null && snap.resolvingSecs >= STUCK_MAGNET_SECS ? addedFrom(id ?? '') : undefined;
+  const stuckFrom = !snap.privateDiscovery && snap.state === 'INITIALIZING' && snap.resolvingSecs != null && snap.resolvingSecs >= STUCK_MAGNET_SECS ? addedFrom(id ?? '') : undefined;
   const healthBanner: HealthBanner | null =
     fileHealthBanner(fh, snap.holdReason, snap.mismatchFiles?.length ?? 0) ??
     healthBannerFor(snap.health) ??
@@ -1352,13 +1356,15 @@ export default function TorrentDetailScreen() {
       {tab === 'trackers' ? (
         <View style={[styles.block, styles.filterRow]}>
           {trackers.length > 0 ? <Text style={styles.muted}>{trackerListCopy.count(trackers.length)}</Text> : <View />}
-          <Button
-            label="Add tracker"
-            icon="plus"
-            variant="secondary"
-            disabled={moving}
-            onPress={() => sendTrk({ type: 'OPEN_ADD', existing: trackers.map((t) => t.url) })}
-          />
+          {!snap.privateDiscovery && (
+            <Button
+              label="Add tracker"
+              icon="plus"
+              variant="secondary"
+              disabled={moving}
+              onPress={() => sendTrk({ type: 'OPEN_ADD', existing: trackers.map((t) => t.url) })}
+            />
+          )}
         </View>
       ) : null}
     </View>
@@ -1478,7 +1484,7 @@ export default function TorrentDetailScreen() {
             );
           }
           if (tab === 'peers') return <PeerRow peer={item as never} />;
-          return <TrackerRow tracker={item as never} onRemove={moving ? undefined : (t) => sendTrk({ type: 'ASK_REMOVE', url: t.url })} />;
+          return <TrackerRow tracker={item as never} onRemove={moving || snap.privateDiscovery ? undefined : askRemoveTracker} />;
         }}
         ListHeaderComponent={header}
         ListEmptyComponent={tab === 'pieces' ? undefined : (emptyFor() ?? undefined)}
@@ -1587,10 +1593,15 @@ export default function TorrentDetailScreen() {
         icon="folder"
         actions={
           <>
-            {(choice?.buttons ?? []).map((b) => (
-              <Button key={b.id} label={b.label} variant={b.variant} fullWidth onPress={() => handleBannerButton(b.id)} />
+            {(choice?.buttons ?? []).filter((b) => b.variant !== 'primary').map((b) => (
+              <Button key={b.id} label={b.label} variant="secondary" fullWidth onPress={() => handleBannerButton(b.id)} />
             ))}
-            <Button label="Cancel" variant="ghost" fullWidth onPress={() => setChoiceOpen(false)} />
+            <ButtonPair>
+              {(choice?.buttons ?? []).filter((b) => b.variant === 'primary').map((b) => (
+                <Button key={b.id} label={b.label} fullWidth onPress={() => handleBannerButton(b.id)} />
+              ))}
+              <Button label="Cancel" variant="secondary" fullWidth onPress={() => setChoiceOpen(false)} />
+            </ButtonPair>
           </>
         }
       >
@@ -1636,6 +1647,7 @@ export default function TorrentDetailScreen() {
         state={snap.state}
         follow={canFollow ? { on: followed, onChange: setFollowed } : undefined}
         stopWhenDone={{ on: stopOn, own: stopOwn !== null, onChange: (on) => void handleStopWhenDone(on) }}
+        privateDiscovery={snap.privateDiscovery}
         onCopyMagnet={handleCopyMagnet}
         onShareMagnet={handleShareMagnet}
         onSaveTorrent={handleSaveTorrent}
@@ -1680,13 +1692,13 @@ export default function TorrentDetailScreen() {
       />
       <DeleteSheet
         visible={deleteOpen}
-        name={snap.name}
+        count={1}
+        bytes={snap.progressBytes}
         busy={deleteBusy}
         error={deleteError}
         storageGone={storageGone}
         onClose={() => !deleteBusy && setDeleteOpen(false)}
-        onRemove={() => handleDelete(false)}
-        onDeleteFiles={() => handleDelete(true)}
+        onConfirm={(deleteFiles) => void handleDelete(deleteFiles)}
       />
       <AddTrackerSheet
         visible={trk.kind === 'adding' || trk.kind === 'saving'}

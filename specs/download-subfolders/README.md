@@ -95,3 +95,5 @@ The code the actions stand for:
 - Two downloads with the same name, or two torrents with the same folder name: today's free-name rules apply inside the type folder unchanged.
 - Which type a file name or `Content-Type` maps to.
 - More than two types, and more than one download at a time. Every type acts the same, and the rules are about one download's own steps.
+
+`FoundPreview` covers the direct browser sheet before a download starts. `Edit` changes the inputs used for the folder preview, `Resolve` receives a classifier result, and `Start` uses a matching automatic category or leaves classification to the checked add using the same name and MIME. An explicit folder still wins. The rejected variants display an automatic result without the known MIME or let an earlier result describe a renamed file. This model leaves the existing download-folder state transitions unchanged.

@@ -1,9 +1,10 @@
-import React, { useMemo } from 'react';
-import { ScrollView, StyleSheet, Text, View, ViewStyle, StyleProp } from 'react-native';
+import React, { createContext, useContext, useMemo } from 'react';
+import { ScrollView, StyleSheet, Text, View, ViewStyle, StyleProp, useWindowDimensions, type ScrollViewInstance } from 'react-native';
 import Animated from 'react-native-reanimated';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, spacing, type } from '../../constants/theme';
+import { perTheme } from '../../constants/perTheme';
 import { IconButton } from './IconButton';
 import { ScreenTitleTrace } from '../debug/UiTraceHost';
 import { uiTraceOn } from '../../utils/debug/uiTrace';
@@ -25,8 +26,25 @@ export interface ScreenProps {
    */
   edges?: ('top' | 'bottom' | 'left' | 'right')[];
   contentStyle?: StyleProp<ViewStyle>;
+  /**
+   * The page's buttons, pinned to the bottom edge above the keyboard: `FooterExtras`, then a `ButtonPair` or one main
+   * button. Only with `scroll`. In a very low window (landscape) they end the scrolling content instead.
+   */
+  footer?: React.ReactNode;
+  /** The scrolling part, for a page that has to bring a message into view. Only with `scroll`. */
+  scrollRef?: React.Ref<ScrollViewInstance>;
   children?: React.ReactNode;
   testID?: string;
+}
+
+/** A window lower than this has no room for pinned buttons and content at the same time. */
+export const MIN_PINNED_HEIGHT = 480;
+
+const KeyboardUp = createContext(false);
+
+/** What sits above the last row of a `footer`: a line of text and the quieter buttons. It leaves while the keyboard is open. */
+export function FooterExtras({ children }: { children?: React.ReactNode }) {
+  return useContext(KeyboardUp) ? null : <>{children}</>;
 }
 
 /** The tab bar owns the bottom inset, so a tab screen leaves that edge out. */
@@ -51,6 +69,8 @@ export function Screen({
   scroll = false,
   edges = EDGES_ALL,
   contentStyle,
+  footer,
+  scrollRef,
   children,
   testID,
 }: ScreenProps) {
@@ -76,7 +96,7 @@ export function Screen({
         </View>
       ) : null}
       {scroll ? (
-        <ScrollBody contentStyle={contentStyle}>{children}</ScrollBody>
+        <ScrollBody scrollRef={scrollRef} contentStyle={contentStyle} footer={footer ? <View style={styles.footer}>{footer}</View> : null}>{children}</ScrollBody>
       ) : (
         <View style={[styles.fill, contentStyle]}>{children}</View>
       )}
@@ -85,22 +105,27 @@ export function Screen({
 }
 
 /** Edge-to-edge Android does not resize for the keyboard, so the list shrinks by what it covers: its last field and button stay reachable. */
-function ScrollBody({ contentStyle, children }: Pick<ScreenProps, 'contentStyle' | 'children'>) {
-  const { ref: kbRef, style: kbPadStyle } = useKeyboardPad();
+function ScrollBody({ contentStyle, footer, scrollRef, children }: Pick<ScreenProps, 'contentStyle' | 'footer' | 'scrollRef' | 'children'>) {
+  const { ref: kbRef, style: kbPadStyle, open } = useKeyboardPad();
+  const pinned = useWindowDimensions().height >= MIN_PINNED_HEIGHT;
   return (
+    <KeyboardUp.Provider value={open}>
     <View ref={kbRef} style={scrollFill}>
       <Animated.View style={[scrollFill, kbPadStyle]}>
-        <ScrollView style={scrollFill} contentContainerStyle={contentStyle} keyboardShouldPersistTaps="handled">
+        <ScrollView ref={scrollRef} style={scrollFill} contentContainerStyle={contentStyle} keyboardShouldPersistTaps="handled">
           {children}
+          {pinned ? null : footer}
         </ScrollView>
+        {pinned ? footer : null}
       </Animated.View>
     </View>
+    </KeyboardUp.Provider>
   );
 }
 
 const scrollFill: StyleProp<ViewStyle> = { flex: 1 };
 
-const makeStyles = (c: ThemeColors) =>
+const makeStyles = perTheme((c: ThemeColors) =>
   StyleSheet.create({
     root: { flex: 1, backgroundColor: c.bg },
     fill: { flex: 1 },
@@ -109,4 +134,6 @@ const makeStyles = (c: ThemeColors) =>
     titleNoBack: { marginLeft: spacing.sm },
     spacer: { flex: 1 },
     actions: { flexDirection: 'row', alignItems: 'center' },
-  });
+    footer: { paddingHorizontal: spacing.lg, paddingVertical: spacing.md, gap: spacing.sm, borderTopWidth: 1, borderTopColor: c.border, backgroundColor: c.bg },
+  }),
+);

@@ -1,0 +1,452 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Maglev vs ADM: comparação honesta de downloaders Android</title>
+<meta name="description" content="Compare downloads em várias partes, torrents e ferramentas de navegador. O ADM tem widget; o Maglev é de código aberto, sem anúncios e com yt-dlp.">
+<link rel="canonical" href="https://harshdayal.dev/maglev/pt/adm-alternative">
+<link rel="alternate" hreflang="en" href="https://harshdayal.dev/maglev/adm-alternative">
+<link rel="alternate" hreflang="fa" href="https://harshdayal.dev/maglev/fa/adm-alternative">
+<link rel="alternate" hreflang="hi" href="https://harshdayal.dev/maglev/hi/adm-alternative">
+<link rel="alternate" hreflang="ur" href="https://harshdayal.dev/maglev/ur/adm-alternative">
+<link rel="alternate" hreflang="bn" href="https://harshdayal.dev/maglev/bn/adm-alternative">
+<link rel="alternate" hreflang="ar" href="https://harshdayal.dev/maglev/ar/adm-alternative">
+<link rel="alternate" hreflang="pt-BR" href="https://harshdayal.dev/maglev/pt/adm-alternative">
+<link rel="alternate" hreflang="es" href="https://harshdayal.dev/maglev/es/adm-alternative">
+<link rel="alternate" hreflang="fr" href="https://harshdayal.dev/maglev/fr/adm-alternative">
+<link rel="alternate" hreflang="zh-Hans" href="https://harshdayal.dev/maglev/zh/adm-alternative">
+<link rel="alternate" hreflang="ja" href="https://harshdayal.dev/maglev/ja/adm-alternative">
+<link rel="alternate" hreflang="de" href="https://harshdayal.dev/maglev/de/adm-alternative">
+<link rel="alternate" hreflang="ko" href="https://harshdayal.dev/maglev/ko/adm-alternative">
+<link rel="alternate" hreflang="ru" href="https://harshdayal.dev/maglev/ru/adm-alternative">
+<link rel="alternate" hreflang="x-default" href="https://harshdayal.dev/maglev/adm-alternative">
+<meta name="theme-color" content="#05070A">
+<meta name="color-scheme" content="dark">
+<meta name="author" content="Harsh Dayal">
+<link rel="author" href="https://harshdayal.dev">
+<link rel="icon" href="/maglev/favicon.ico" sizes="48x48">
+<link rel="icon" href="/maglev/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/maglev/apple-touch-icon.png">
+<link rel="preload" href="/maglev/assets/fonts/inter-400.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/maglev/assets/fonts/inter-700.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/maglev/assets/fonts/silkscreen-400.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/maglev/assets/site.css">
+<link rel="alternate" type="text/plain" title="llms.txt" href="/maglev/llms.txt">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Maglev">
+<meta property="og:title" content="Maglev vs ADM: comparação honesta de downloaders Android">
+<meta property="og:description" content="Compare downloads em várias partes, torrents e ferramentas de navegador. O ADM tem widget; o Maglev é de código aberto, sem anúncios e com yt-dlp.">
+<meta property="og:url" content="https://harshdayal.dev/maglev/pt/adm-alternative">
+<meta property="og:image" content="https://harshdayal.dev/maglev/assets/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="O logotipo do trem de pixels do Maglev ao lado das palavras: Baixe quase qualquer link. Um app pequeno.">
+<meta property="og:locale" content="pt_BR">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Maglev vs ADM: comparação honesta de downloaders Android">
+<meta name="twitter:description" content="Compare downloads em várias partes, torrents e ferramentas de navegador. O ADM tem widget; o Maglev é de código aberto, sem anúncios e com yt-dlp.">
+<meta name="twitter:image" content="https://harshdayal.dev/maglev/assets/og.png">
+<meta name="twitter:image:alt" content="O logotipo do trem de pixels do Maglev ao lado das palavras: Baixe quase qualquer link. Um app pequeno.">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "WebSite",
+      "@id": "https://harshdayal.dev/maglev#website",
+      "url": "https://harshdayal.dev/maglev",
+      "name": "Maglev",
+      "publisher": {
+        "@id": "https://harshdayal.dev/#person"
+      }
+    },
+    {
+      "@type": [
+        "SoftwareApplication",
+        "MobileApplication"
+      ],
+      "@id": "https://harshdayal.dev/maglev#app",
+      "name": "Maglev",
+      "alternateName": [
+        "Maglev app",
+        "Maglev APK",
+        "Maglev download manager",
+        "Maglev torrent client"
+      ],
+      "url": "https://harshdayal.dev/maglev",
+      "applicationCategory": "UtilitiesApplication",
+      "applicationSubCategory": "Download manager",
+      "operatingSystem": "Android 7.0 or later",
+      "offers": {
+        "@type": "Offer",
+        "price": "0",
+        "priceCurrency": "USD"
+      },
+      "isAccessibleForFree": true,
+      "license": "https://github.com/Kaos599/Maglev/blob/main/LICENSE",
+      "downloadUrl": "https://github.com/Kaos599/Maglev/releases/latest",
+      "installUrl": "https://apps.obtainium.imranr.dev/redirect?r=obtainium://add/https://github.com/Kaos599/Maglev",
+      "sameAs": [
+        "https://github.com/Kaos599/Maglev",
+        "https://www.reddit.com/r/MaglevDownloader/"
+      ],
+      "author": {
+        "@id": "https://harshdayal.dev/#person"
+      }
+    },
+    {
+      "@type": "WebPage",
+      "@id": "https://harshdayal.dev/maglev/pt/adm-alternative#webpage",
+      "url": "https://harshdayal.dev/maglev/pt/adm-alternative",
+      "isPartOf": {
+        "@id": "https://harshdayal.dev/maglev#website"
+      },
+      "about": {
+        "@id": "https://harshdayal.dev/maglev#app"
+      },
+      "author": {
+        "@id": "https://harshdayal.dev/#person"
+      },
+      "breadcrumb": {
+        "@id": "https://harshdayal.dev/maglev/pt/adm-alternative#breadcrumb"
+      },
+      "inLanguage": "pt-BR",
+      "name": "Maglev vs ADM: comparação honesta de downloaders Android",
+      "description": "Compare downloads em várias partes, torrents e ferramentas de navegador. O ADM tem widget; o Maglev é de código aberto, sem anúncios e com yt-dlp.",
+      "mentions": [
+        {
+          "@type": "SoftwareApplication",
+          "name": "Advanced Download Manager (ADM)",
+          "url": "https://play.google.com/store/apps/details?id=com.dv.adm",
+          "applicationCategory": "UtilitiesApplication",
+          "operatingSystem": "Android"
+        }
+      ],
+      "datePublished": "2026-11-12",
+      "dateModified": "2026-12-22"
+    },
+    {
+      "@type": "BreadcrumbList",
+      "@id": "https://harshdayal.dev/maglev/pt/adm-alternative#breadcrumb",
+      "itemListElement": [
+        {
+          "@type": "ListItem",
+          "position": 1,
+          "name": "Maglev",
+          "item": "https://harshdayal.dev/maglev/pt"
+        },
+        {
+          "@type": "ListItem",
+          "position": 2,
+          "name": "Comparar apps",
+          "item": "https://harshdayal.dev/maglev/pt/compare"
+        },
+        {
+          "@type": "ListItem",
+          "position": 3,
+          "name": "Maglev vs ADM: comparação honesta de downloaders Android",
+          "item": "https://harshdayal.dev/maglev/pt/adm-alternative"
+        }
+      ]
+    },
+    {
+      "@type": "Person",
+      "@id": "https://harshdayal.dev/#person",
+      "name": "Harsh Dayal",
+      "url": "https://harshdayal.dev",
+      "sameAs": [
+        "https://github.com/Kaos599"
+      ]
+    }
+  ]
+}
+</script>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "FAQPage",
+  "mainEntity": [
+    {
+      "@type": "Question",
+      "name": "O que o ADM tem e o Maglev não tem?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "O ADM oferece importação de listas de links em .txt, pastas de download por tipo, widget na tela inicial, barra flutuante sobreposta e atualizações pela Google Play."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "O Maglev tem anúncios, diferente do ADM?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Não. O Maglev é de código aberto GPL-3.0, sem anúncios e sem compras no app. A página do ADM na Play Store diz que ele contém anúncios e compras no app."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "O Maglev bloqueia anúncios e salva streams HLS/DASH?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Sim. O navegador do Maglev bloqueia anúncios e rastreadores e salva, sob demanda, streams HLS (incluindo AES-128) e DASH, com escolha de qualidade e de áudio."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "O Maglev está na Google Play?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Ainda não. Instale pelo GitHub Releases, pelo Obtainium ou pela Orion Store."
+      }
+    }
+  ]
+}
+</script>
+</head>
+<body>
+<a class="skip" href="#main">Pular para o conteúdo</a>
+<aside aria-label="Mais de Harsh"><a class="maker-link strip dither" href="https://harshdayal.dev" rel="author"><span class="wrap strip-in"><span class="plate"><svg class="px" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M11 5H5v2h6V5ZM5 7H3v12h2V7Zm12 12H5v2h12v-2Zm2-6h-2v6h2v-6Zm-8 0H9v2h2v-2Zm2-2h-2v2h2v-2Zm2-2h-2v2h2V9Zm2-2h-2v2h2V7Zm2-2h-2v2h2V5Zm2-2h-2v8h2V3ZM21 3h-8v2h8V3Z"/></svg><span>Mais de Harsh</span><span class="strip-url">harshdayal.dev</span></span></span></a></aside>
+<header class="top">
+  <div class="wrap top-in">
+    <a class="brand" href="/maglev/pt"><img src="/maglev/assets/mark.svg" width="46" height="19" alt=""><span class="word">Maglev</span></a>
+    <nav class="links" aria-label="Principal">
+      <a href="/maglev/pt#features">Recursos</a>
+      <a href="/maglev/docs/pt">Documentação</a>
+      <a href="/maglev/pt/compare" aria-current="page">Comparar</a>
+      <a href="/maglev/pt#install">Instalar</a>
+      <a href="/maglev/pt#faq">Perguntas frequentes</a>
+      <a href="/maglev/pt/sponsor">Apoiar</a>
+    </nav>
+    <details class="menu" name="header">
+      <summary aria-label="Menu"><svg class="px" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M15 3v2h-2V3zm0 8v2h-2v-2zm0 8v2h-2v-2zM13 1v2h-2V1zm0 8v2h-2V9zm0 8v2h-2v-2zM11 3v2H9V3zm0 8v2H9v-2zm0 8v2H9v-2zm2-14v2h-2V5zm0 8v2h-2v-2zm0 8v2h-2v-2z"/></svg><span>Menu</span></summary>
+      <nav aria-label="Menu">
+        <a href="/maglev/pt#features">Recursos</a>
+        <a href="/maglev/docs/pt">Documentação</a>
+        <a href="/maglev/pt/compare" aria-current="page">Comparar</a>
+        <a href="/maglev/pt#install">Instalar</a>
+        <a href="/maglev/pt#faq">Perguntas frequentes</a>
+        <a href="/maglev/pt/sponsor">Apoiar</a>
+        <a href="/maglev/pt/privacy">Privacidade</a>
+      </nav>
+    </details>
+    <details class="lang-menu" name="header">
+      <summary aria-label="PT: Idioma">PT<svg class="px" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
+      <nav aria-label="Idioma">
+        <a href="/maglev/adm-alternative" hreflang="en" lang="en">English</a>
+        <a href="/maglev/fa/adm-alternative" hreflang="fa" lang="fa">فارسی</a>
+        <a href="/maglev/hi/adm-alternative" hreflang="hi" lang="hi">हिन्दी</a>
+        <a href="/maglev/ur/adm-alternative" hreflang="ur" lang="ur">اردو</a>
+        <a href="/maglev/bn/adm-alternative" hreflang="bn" lang="bn">বাংলা</a>
+        <a href="/maglev/ar/adm-alternative" hreflang="ar" lang="ar">العربية</a>
+        <a href="/maglev/pt/adm-alternative" hreflang="pt-BR" lang="pt-BR" aria-current="page">Português</a>
+        <a href="/maglev/es/adm-alternative" hreflang="es" lang="es">Español</a>
+        <a href="/maglev/fr/adm-alternative" hreflang="fr" lang="fr">Français</a>
+        <a href="/maglev/zh/adm-alternative" hreflang="zh-Hans" lang="zh-Hans">中文</a>
+        <a href="/maglev/ja/adm-alternative" hreflang="ja" lang="ja">日本語</a>
+        <a href="/maglev/de/adm-alternative" hreflang="de" lang="de">Deutsch</a>
+        <a href="/maglev/ko/adm-alternative" hreflang="ko" lang="ko">한국어</a>
+        <a href="/maglev/ru/adm-alternative" hreflang="ru" lang="ru">Русский</a>
+      </nav>
+    </details>
+    <a class="gh" href="https://github.com/Kaos599/Maglev" rel="noopener" aria-label="GitHub"><svg class="px" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M5 2h4v2H7v2H5V2Zm0 10H3V6h2v6Zm2 2H5v-2h2v2Zm2 2v-2H7v2H3v-2H1v2h2v2h4v4h2v-4h2v-2H9Zm0 0v2H7v-2h2Zm6-12v2H9V4h6Zm4 2h-2V4h-2V2h4v4Zm0 6V6h2v6h-2Zm-2 2v-2h2v2h-2Zm-2 2v-2h2v2h-2Zm0 2h-2v-2h2v2Zm0 0h2v4h-2v-4Z"/></svg><span>GitHub</span></a>
+    <a class="btn primary dl" href="https://github.com/Kaos599/Maglev/releases/download/v1.7/Maglev-v1.7-universal.apk" data-dl="link" rel="noopener" aria-label="Baixe o Maglev 1.7"><svg class="px" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M21 15v4h-2v-4zm-2 4v2H5v-2zM5 15v4H3v-4zm8-12v14h-2V3zM7 11v2h10v-2zm2 2v2h2v-2zm4 0v2h2v-2zM15 11v2h2v-2z"/></svg><span>Baixar</span></a>
+  </div>
+</header>
+<script src="/maglev/assets/site.js" defer></script>
+<script type="application/json" id="dl-strings">{"use.arm64":"Para a maioria dos celulares","use.universal":"Para qualquer aparelho","use.x86_64":"Para Chromebooks e emuladores","file.arm64-v8a":"A maioria dos celulares dos últimos seis anos","file.armeabi-v7a":"Celulares antigos de 32 bits","file.x86_64":"Chromebooks e emuladores","file.universal":"Qualquer aparelho, se você não tiver certeza","button":"Baixar a versão mais recente","buttonTitle":"Baixar o Maglev {{VERSION}}","recommended":"Recomendado","picked":"Escolhido para o seu celular","heading":"Baixando o Maglev {{VERSION}}","headingDesktop":"Tenha o Maglev no seu celular","latest":"Versão mais recente: Maglev {{VERSION}}","released":"Lançado em {{DATE}}","next":"Próximo passo: toque no arquivo para instalar. O passo 2 abaixo mostra como.","pickTitle":"Escolha outro arquivo","pickTitleDesktop":"Ou baixe um arquivo","olderTitle":"Versões anteriores","qrTitle":"Escaneie com seu celular Android","qrText":"O Maglev é um app Android. Escaneie isto com o celular para obtê-lo.","qrAlt":"Código QR que abre esta página no celular","close":"Fechar","didntStart":"Não iniciou?","again":"Baixar de novo","allReleases":"Todas as versões no GitHub"}</script>
+<script src="/maglev/assets/download.js" defer></script>
+<main id="main">
+<section class="page-head" aria-labelledby="page-title">
+  <div class="grid-bg" aria-hidden="true"></div>
+  <div class="wrap">
+    <nav class="crumbs" aria-label="Trilha de navegação"><ol><li><a href="/maglev/pt">Maglev</a></li><li><a href="/maglev/pt/compare">Comparar apps</a></li><li aria-current="page">Maglev vs ADM: comparação honesta de downloaders Android</li></ol></nav>
+    <h1 id="page-title">Maglev vs ADM: comparação honesta de downloaders Android</h1>
+    <p class="lede">Maglev e ADM baixam links da web em várias partes e torrents, com navegador, agendamento e corte por bateria baixa. O ADM tem aceleração de 16 partes, importação de links de .txt, perfis de conexão e widget de tela inicial, com anúncios e compras no app. O Maglev é open source GPL-3.0, sem anúncios, e acrescenta bloqueio de anúncios no navegador, captura HLS/DASH, vídeos via yt-dlp e busca de torrents.</p>
+    <p class="meta">Verificado em 2 de dezembro de 2026 com as páginas do próprio Advanced Download Manager (ADM) e a listagem na loja. Tudo o que essas páginas não listam conta como Não.</p>
+  </div>
+</section>
+
+<section class="cmp-full" aria-labelledby="table-title">
+  <div class="wrap">
+    <h2 id="table-title" class="h2">Lado a lado</h2>
+    <p class="section-lede">A área principal do Advanced Download Manager (ADM) vem primeiro, seguida de onde os dois apps diferem. A <a href="/maglev/pt/compare" rel="noopener">comparação completa</a> tem todas as linhas.</p>
+    <div class="table-scroll" role="region" aria-label="Maglev comparado com Advanced Download Manager (ADM)" tabindex="0">
+      <table class="cmp duo">
+        <caption class="vh">Maglev comparado com Advanced Download Manager (ADM)</caption>
+        <thead><tr><th scope="col"><span class="vh">Recurso</span></th><th scope="col" class="me"><a href="https://github.com/Kaos599/Maglev" rel="noopener">Maglev</a><span class="kind">Código aberto</span></th><th scope="col"><a href="https://play.google.com/store/apps/details?id=com.dv.adm" rel="noopener">Advanced Download Manager (ADM)</a><span class="kind">Código fechado</span></th></tr></thead>
+        <tbody>
+          <tr class="grp"><th scope="colgroup" colspan="3">Download de links</th></tr>
+          <tr><th scope="row"><span class="rl">Links diretos de arquivos (http/https)</span><span class="help">Baixa qualquer arquivo direto de um endereço HTTP ou HTTPS.</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>Sim</span></td><td><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>Sim</span></td></tr>
+          <tr><th scope="row"><span class="rl">Aceleração de links em várias partes</span><span class="help">Divide um arquivo em conexões simultâneas para baixar mais rápido.</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>Sim</span><sup><a href="#note-1" id="ref-1" aria-label="Nota 1">1</a></sup></td><td><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>Sim</span><sup><a href="#note-2" id="ref-2" aria-label="Nota 2">2</a></sup></td></tr>
+          <tr><th scope="row"><span class="rl">Pausar, retomar e tentar de novo links</span><span class="help">Para um download e o retoma depois, mesmo após um reinício, com novas tentativas automáticas.</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>Sim</span><sup><a href="#note-3" id="ref-3" aria-label="Nota 3">3</a></sup></td><td><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>Sim</span></td></tr>
+          <tr><th scope="row"><span class="rl">Atualizar um link de download expirado</span><span class="help">Substitui uma URL de servidor expirada e retoma sem recomeçar do zero.</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>Sim</span><sup><a href="#note-4" id="ref-4" aria-label="Nota 4">4</a></sup></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>Não</span></td></tr>
+          <tr><th scope="row"><span class="rl">Importar uma lista de links de um arquivo .txt</span><span class="help">Carrega muitas URLs de um arquivo de texto na fila de uma vez.</span></th><td class="me"><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>Não</span><sup><a href="#note-5" id="ref-5" aria-label="Nota 5">5</a></sup></td><td><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>Sim</span><sup><a href="#note-6" id="ref-6" aria-label="Nota 6">6</a></sup></td></tr>
+          <tr><th scope="row"><span class="rl">Downloads em segundo plano com notificação</span><span class="help">Os downloads continuam quando você sai do app, com uma notificação de progresso.</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>Sim</span><sup><a href="#note-7" id="ref-7" aria-label="Nota 7">7</a></sup></td><td><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>Sim</span></td></tr>
+          <tr><th scope="row"><span class="rl">Abrir a pasta de um download</span><span class="help">Vai de um download concluído direto para sua pasta no gerenciador de arquivos.</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>Sim</span><sup><a href="#note-8" id="ref-8" aria-label="Nota 8">8</a></sup></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>Não</span><sup><a href="#note-9" id="ref-9" aria-label="Nota 9">9</a></sup></td></tr>
+          <tr><th scope="row"><span class="rl">Pergunta antes de um download grande nos dados móveis</span><span class="help">Mostra o tamanho do arquivo e confirma antes de adicionar nos dados móveis.</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>Sim</span><sup><a href="#note-10" id="ref-10" aria-label="Nota 10">10</a></sup></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>Não</span></td></tr>
+          <tr class="grp"><th scope="colgroup" colspan="3">Navegador e streams</th></tr>
+          <tr><th scope="row"><span class="rl">Navegador integrado</span><span class="help">Navegue por sites comuns dentro do app, com favoritos e histórico.</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>Sim</span><sup><a href="#note-11" id="ref-11" aria-label="Nota 11">11</a></sup></td><td><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>Sim</span></td></tr>
+          <tr><th scope="row"><span class="rl">Bloqueio de anúncios no navegador</span><span class="help">Impede que anúncios e rastreadores carreguem no navegador integrado.</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>Sim</span><sup><a href="#note-12" id="ref-12" aria-label="Nota 12">12</a></sup></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>Não</span><sup><a href="#note-13" id="ref-13" aria-label="Nota 13">13</a></sup></td></tr>
+          <tr><th scope="row"><span class="rl">Abas do navegador</span><span class="help">Mantém várias páginas abertas ao mesmo tempo e alterna entre elas.</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>Sim</span></td><td><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>Sim</span></td></tr>
+          <tr><th scope="row"><span class="rl">Controle de pop-ups e redirecionamentos</span><span class="help">Segura pop-ups e redirecionamentos que você não acionou até você permitir ou bloquear.</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>Sim</span></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>Não</span></td></tr>
+          <tr><th scope="row"><span class="rl">Bloqueia scripts de mineração de criptomoedas e atualiza para HTTPS</span><span class="help">Bloqueia domínios de mineração conhecidos e tenta HTTPS antes de voltar para HTTP.</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>Sim</span></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>Não</span><sup><a href="#note-14" id="ref-14" aria-label="Nota 14">14</a></sup></td></tr>
+          <tr><th scope="row"><span class="rl">A lista de anúncios se atualiza sozinha</span><span class="help">Atualiza as listas de bloqueio todos os dias no Wi-Fi sem atualização do app.</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>Sim</span><sup><a href="#note-15" id="ref-15" aria-label="Nota 15">15</a></sup></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>Não</span></td></tr>
+          <tr><th scope="row"><span class="rl">Encontrar na página</span><span class="help">Procura palavras na página aberta no navegador integrado.</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>Sim</span></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>Não</span></td></tr>
+          <tr><th scope="row"><span class="rl">Encontra vídeos e arquivos em uma página da web</span><span class="help">Lista os vídeos e arquivos que uma página reproduz ou referencia, para você salvá-los com os cookies da página.</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>Sim</span><sup><a href="#note-16" id="ref-16" aria-label="Nota 16">16</a></sup></td><td><span class="cv partial"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M5 5h14v14H5zm2 2v10h5V7z"/></svg>Parcial</span><sup><a href="#note-17" id="ref-17" aria-label="Nota 17">17</a></sup></td></tr>
+          <tr><th scope="row"><span class="rl">Salva streams HLS (m3u8)</span><span class="help">Baixa streams .m3u8 segmentados de páginas da web e os junta em um único arquivo.</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>Sim</span></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>Não</span></td></tr>
+          <tr><th scope="row"><span class="rl">Salva streams DASH</span><span class="help">Baixa streams .mpd segmentados de páginas da web e junta vídeo e áudio.</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>Sim</span></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>Não</span></td></tr>
+          <tr><th scope="row"><span class="rl">Salva HLS criptografado com AES-128</span><span class="help">Salva streams criptografados com AES-128 padrão (nunca DRM).</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>Sim</span></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>Não</span></td></tr>
+          <tr><th scope="row"><span class="rl">Escolhe a qualidade do stream e o idioma do áudio</span><span class="help">Escolha a resolução do vídeo e o idioma da trilha de áudio em streams HLS/DASH do navegador.</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>Sim</span></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>Não</span></td></tr>
+          <tr><th scope="row"><span class="rl">Salva streams ao vivo</span><span class="help">Salva uma transmissão enquanto ela ainda está acontecendo.</span></th><td class="me"><span class="cv soon"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M6 2h12v2H6zM2 6h2v12H2zm18 0h2v12h-2zm-2-2h2v2h-2zM4 4h2v2H4zm2 18h12v-2H6zm12-2h2v-2h-2zM4 20h2v-2H4zm7-14h2v7h-2zm2 7h2v2h-2zm2 2h2v2h-2z"/></svg>Ainda não</span><sup><a href="#note-18" id="ref-18" aria-label="Nota 18">18</a></sup></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>Não</span></td></tr>
+          <tr class="grp"><th scope="colgroup" colspan="3">Cliente de torrent</th></tr>
+          <tr><th scope="row"><span class="rl">Download sequencial / assistir enquanto baixa</span><span class="help">Busca os pedaços em ordem para você começar a assistir antes de terminar.</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>Sim</span></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>Não</span></td></tr>
+          <tr><th scope="row"><span class="rl">Mover arquivos durante o download</span><span class="help">Muda a pasta de destino de um torrent no meio do download sem perder o progresso.</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>Sim</span></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>Não</span></td></tr>
+          <tr><th scope="row"><span class="rl">Lista de bloqueio de IP / filtragem</span><span class="help">Carrega um arquivo de lista de bloqueio de IP para recusar conexões a endereços de peers listados.</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>Sim</span><sup><a href="#note-19" id="ref-19" aria-label="Nota 19">19</a></sup></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>Não</span></td></tr>
+          <tr><th scope="row"><span class="rl">Suporte a proxy</span><span class="help">Encaminha o tráfego de peers, trackers ou downloads por um servidor proxy.</span></th><td class="me"><span class="cv partial"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M5 5h14v14H5zm2 2v10h5V7z"/></svg>Parcial</span><sup><a href="#note-20" id="ref-20" aria-label="Nota 20">20</a></sup></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>Não</span></td></tr>
+          <tr><th scope="row"><span class="rl">Feeds RSS com regras de download automático</span><span class="help">Acompanha um feed e adiciona lançamentos correspondentes automaticamente.</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>Sim</span></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>Não</span></td></tr>
+          <tr><th scope="row"><span class="rl">Busca em muitas fontes de torrent</span><span class="help">Uma caixa de busca que consulta mais de 40 fontes públicas de torrent ao mesmo tempo.</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>Sim</span></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>Não</span></td></tr>
+          <tr><th scope="row"><span class="rl">Resultados unidos e avisos de uploads falsos</span><span class="help">Une torrents duplicados entre fontes e avisa sobre fontes conhecidas por uploads falsos.</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>Sim</span></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>Não</span></td></tr>
+          <tr><th scope="row"><span class="rl">Filtrar resultados da busca por tamanho</span><span class="help">Filtra os resultados por controle deslizante ou faixa exata de KB/MB/GB/TB.</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>Sim</span></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>Não</span></td></tr>
+          <tr><th scope="row"><span class="rl">Adicionar seu próprio indexador Jackett ou Prowlarr</span><span class="help">Conecta seu próprio indexador à Search com a chave de API no armazenamento seguro.</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>Sim</span></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>Não</span></td></tr>
+          <tr><th scope="row"><span class="rl">Acompanhar uma série ou monitorar uma busca</span><span class="help">Acompanha uma série ou consulta de busca em segundo plano e avisa ou baixa novos resultados.</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>Sim</span></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>Não</span></td></tr>
+          <tr class="grp"><th scope="colgroup" colspan="3">Controle</th></tr>
+          <tr><th scope="row"><span class="rl">Baixar só por VPN</span><span class="help">Para os downloads sempre que não há uma conexão VPN ativa.</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>Sim</span><sup><a href="#note-21" id="ref-21" aria-label="Nota 21">21</a></sup></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>Não</span></td></tr>
+          <tr><th scope="row"><span class="rl">Bloco nas Quick Settings</span><span class="help">Um bloco de alternância no painel Quick Settings do Android.</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>Sim</span></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>Não</span><sup><a href="#note-22" id="ref-22" aria-label="Nota 22">22</a></sup></td></tr>
+          <tr><th scope="row"><span class="rl">Assistente de IA opcional</span><span class="help">Um assistente de chat que busca, verifica o armazenamento e espera sua confirmação.</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>Sim</span><sup><a href="#note-23" id="ref-23" aria-label="Nota 23">23</a></sup></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>Não</span></td></tr>
+          <tr><th scope="row"><span class="rl">Se atualiza fora de uma loja</span><span class="help">Verifica se há uma versão nova e baixa atualizações quando instalado pelo GitHub.</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>Sim</span><sup><a href="#note-24" id="ref-24" aria-label="Nota 24">24</a></sup></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>Não</span></td></tr>
+          <tr><th scope="row"><span class="rl">Versão mínima do Android</span><span class="help">A versão mais antiga do Android compatível com o app.</span></th><td class="me"><span class="cv t">Android 7</span></td><td><span class="cv t">Não listado</span></td></tr>
+          <tr class="grp"><th scope="colgroup" colspan="3">Preço e privacidade</th></tr>
+          <tr><th scope="row"><span class="rl">Código aberto</span><span class="help">O código-fonte é público, então qualquer pessoa pode lê-lo ou compilá-lo.</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>Sim</span></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>Não</span></td></tr>
+          <tr><th scope="row"><span class="rl">Sem anúncios</span><span class="help">O app não mostra anúncios.</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>Sim</span></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>Não</span><sup><a href="#note-25" id="ref-25" aria-label="Nota 25">25</a></sup></td></tr>
+          <tr><th scope="row"><span class="rl">Sem analytics ou rastreamento</span><span class="help">Sem SDKs de analytics ou rastreamento; ele só se conecta aos sites e fontes que você usa.</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>Sim</span></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>Não</span><sup><a href="#note-26" id="ref-26" aria-label="Nota 26">26</a></sup></td></tr>
+          <tr><th scope="row"><span class="rl">Sem compras no app</span><span class="help">Nada dentro do app fica trancado atrás de uma compra.</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>Sim</span></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>Não</span></td></tr>
+          <tr class="grp"><th scope="colgroup" colspan="3">Download de vídeos</th></tr>
+          <tr><th scope="row"><span class="rl">Páginas de vídeo do YouTube, Instagram, X, TikTok e muitos outros sites</span><span class="help">Salva vídeos do YouTube e de outras plataformas de vídeo direto de um link de página.</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>Sim</span><sup><a href="#note-27" id="ref-27" aria-label="Nota 27">27</a></sup></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>Não</span></td></tr>
+          <tr><th scope="row"><span class="rl">Escolher a qualidade do vídeo ou apenas o áudio</span><span class="help">Escolha a resolução ou baixe só a trilha de áudio antes de começar.</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>Sim</span><sup><a href="#note-28" id="ref-28" aria-label="Nota 28">28</a></sup></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>Não</span></td></tr>
+          <tr><th scope="row"><span class="rl">Converter áudio (como MP3) e opções de bitrate</span><span class="help">Recodifica o áudio extraído em MP3 ou M4A, ou escolhe os codecs e bitrates de áudio preferidos.</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>Sim</span><sup><a href="#note-29" id="ref-29" aria-label="Nota 29">29</a></sup></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>Não</span></td></tr>
+          <tr><th scope="row"><span class="rl">Baixar playlists inteiras</span><span class="help">Busca uma playlist ou um canal inteiro e deixa você escolher ou editar os itens em massa.</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>Sim</span><sup><a href="#note-30" id="ref-30" aria-label="Nota 30">30</a></sup></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>Não</span></td></tr>
+          <tr><th scope="row"><span class="rl">Incorpora metadados, capítulos e capa</span><span class="help">Grava título, artista, capítulos e a miniatura como capa no arquivo salvo.</span></th><td class="me"><span class="cv partial"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M5 5h14v14H5zm2 2v10h5V7z"/></svg>Parcial</span><sup><a href="#note-31" id="ref-31" aria-label="Nota 31">31</a></sup></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>Não</span></td></tr>
+          <tr><th scope="row"><span class="rl">Incorpora ou salva as legendas do site de vídeo</span><span class="help">Baixa as legendas oferecidas pelo YouTube ou pelo site de vídeo e as incorpora ou salva junto com o vídeo.</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>Sim</span><sup><a href="#note-32" id="ref-32" aria-label="Nota 32">32</a></sup></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>Não</span></td></tr>
+          <tr><th scope="row"><span class="rl">Cookies e login para vídeos privados do yt-dlp</span><span class="help">Faz login dentro do app ou importa um cookies.txt para o yt-dlp buscar vídeos privados ou com restrição de idade.</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>Sim</span><sup><a href="#note-33" id="ref-33" aria-label="Nota 33">33</a></sup></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>Não</span></td></tr>
+          <tr><th scope="row"><span class="rl">Encontra legendas para vídeos salvos</span><span class="help">Busca em 22 fontes externas de legendas para um vídeo que você já baixou ou um vídeo dentro de um torrent.</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>Sim</span><sup><a href="#note-34" id="ref-34" aria-label="Nota 34">34</a></sup></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>Não</span></td></tr>
+        </tbody>
+      </table>
+    </div>
+    <details class="more src-toggle" id="sources">
+      <summary>Fontes e notas (34 notas, 2 apps)</summary>
+      <div class="more-body">
+        <ol class="notes">
+          <li id="note-1"><b>Maglev, Aceleração de links em várias partes:</b> De 1 a 32 partes simultâneas por download HTTP/HTTPS, reduzindo automaticamente quando um servidor limita as partes. <a href="#ref-1" aria-label="Voltar para a tabela">↩</a></li>
+          <li id="note-2"><b>Advanced Download Manager (ADM), Aceleração de links em várias partes:</b> A listagem no Play lista multithreading de até 16 partes e até 5 arquivos simultâneos. <a href="#ref-2" aria-label="Voltar para a tabela">↩</a></li>
+          <li id="note-3"><b>Maglev, Pausar, retomar e tentar de novo links:</b> Pausar, retomar e a nova tentativa automática configurável (1, 5, 15 ou 60 min) sobrevivem a um reinício do app ou do celular. <a href="#ref-3" aria-label="Voltar para a tabela">↩</a></li>
+          <li id="note-4"><b>Maglev, Atualizar um link de download expirado:</b> O Change link na página de um download funciona a qualquer momento, inclusive enquanto ele roda ou está lento. Um novo link para o mesmo arquivo ou um espelho mantém o progresso existente; um arquivo diferente pergunta antes. <a href="#ref-4" aria-label="Voltar para a tabela">↩</a></li>
+          <li id="note-5"><b>Maglev, Importar uma lista de links de um arquivo .txt:</b> Aceita vários arquivos .torrent de uma vez. Não importa uma lista .txt de URLs. <a href="#ref-5" aria-label="Voltar para a tabela">↩</a></li>
+          <li id="note-6"><b>Advanced Download Manager (ADM), Importar uma lista de links de um arquivo .txt:</b> A listagem no Play lista a importação de uma lista de links de um arquivo de texto. <a href="#ref-6" aria-label="Voltar para a tabela">↩</a></li>
+          <li id="note-7"><b>Maglev, Downloads em segundo plano com notificação:</b> Serviço em primeiro plano com as ações Pause all, Resume all e Shut down, além de um chip de status ao vivo no Android 16 e superior. <a href="#ref-7" aria-label="Voltar para a tabela">↩</a></li>
+          <li id="note-8"><b>Maglev, Abrir a pasta de um download:</b> Itens concluídos oferecem Open, Share e Open folder. <a href="#ref-8" aria-label="Voltar para a tabela">↩</a></li>
+          <li id="note-9"><b>Advanced Download Manager (ADM), Abrir a pasta de um download:</b> Lista abrir um arquivo concluído, não sua pasta. <a href="#ref-9" aria-label="Voltar para a tabela">↩</a></li>
+          <li id="note-10"><b>Maglev, Pergunta antes de um download grande nos dados móveis:</b> As telas de adicionar, a Search e os Feeds mostram os tamanhos dos arquivos e perguntam antes de começar nos dados móveis. <a href="#ref-10" aria-label="Voltar para a tabela">↩</a></li>
+          <li id="note-11"><b>Maglev, Navegador integrado:</b> Navegador WebView completo com várias abas, favoritos, histórico pesquisável, Private browsing, Dark pages e uma página inicial. <a href="#ref-11" aria-label="Voltar para a tabela">↩</a></li>
+          <li id="note-12"><b>Maglev, Bloqueio de anúncios no navegador:</b> Bloqueia anúncios e rastreadores com listas de filtros completas (EasyList, EasyPrivacy e listas do uBlock Origin), além de todas as listas do uBlock Origin, listas do seu idioma, listas personalizadas e exceções por site. <a href="#ref-12" aria-label="Voltar para a tabela">↩</a></li>
+          <li id="note-13"><b>Advanced Download Manager (ADM), Bloqueio de anúncios no navegador:</b> A listagem no Play descreve um navegador, mas não menciona bloqueio de anúncios. <a href="#ref-13" aria-label="Voltar para a tabela">↩</a></li>
+          <li id="note-14"><b>Advanced Download Manager (ADM), Bloqueia scripts de mineração de criptomoedas e atualiza para HTTPS:</b> A listagem no Play não menciona filtros de mineração de criptomoedas nem atualização automática para HTTPS. <a href="#ref-14" aria-label="Voltar para a tabela">↩</a></li>
+          <li id="note-15"><b>Maglev, A lista de anúncios se atualiza sozinha:</b> Atualiza diariamente no Wi-Fi, cada lista do próprio site, com a lista de listas vinda de um CDN. <a href="#ref-15" aria-label="Voltar para a tabela">↩</a></li>
+          <li id="note-16"><b>Maglev, Encontra vídeos e arquivos em uma página da web:</b> Lista os arquivos detectados e streams de players incorporados na bandeja Files, levando cookies, Referer, Origin e User-Agent. <a href="#ref-16" aria-label="Voltar para a tabela">↩</a></li>
+          <li id="note-17"><b>Advanced Download Manager (ADM), Encontra vídeos e arquivos em uma página da web:</b> A listagem no Play menciona um baixador de mídia avançado no navegador, sem detalhes. <a href="#ref-17" aria-label="Voltar para a tabela">↩</a></li>
+          <li id="note-18"><b>Maglev, Salva streams ao vivo:</b> O Maglev recusa streams ao vivo hoje e diz o porquê. <a href="#ref-18" aria-label="Voltar para a tabela">↩</a></li>
+          <li id="note-19"><b>Maglev, Lista de bloqueio de IP / filtragem:</b> Settings &gt; Network &gt; Advanced aceita um arquivo de lista de bloqueio. <a href="#ref-19" aria-label="Voltar para a tabela">↩</a></li>
+          <li id="note-20"><b>Maglev, Suporte a proxy:</b> Suporta proxies SOCKS5 (só tráfego de peers e da web) em Settings &gt; Network &gt; Advanced; proxies HTTP não são suportados. <a href="#ref-20" aria-label="Voltar para a tabela">↩</a></li>
+          <li id="note-21"><b>Maglev, Baixar só por VPN:</b> Settings &gt; Network tem Only download over a VPN. <a href="#ref-21" aria-label="Voltar para a tabela">↩</a></li>
+          <li id="note-22"><b>Advanced Download Manager (ADM), Bloco nas Quick Settings:</b> O ADM tem um widget na tela inicial em vez de um bloco nas Quick Settings. <a href="#ref-22" aria-label="Voltar para a tabela">↩</a></li>
+          <li id="note-23"><b>Maglev, Assistente de IA opcional:</b> Opcional e desativado por padrão. Usa sua própria chave para OpenRouter, OpenAI, Anthropic, Groq, Google Gemini, ou um servidor local/personalizado. <a href="#ref-23" aria-label="Voltar para a tabela">↩</a></li>
+          <li id="note-24"><b>Maglev, Se atualiza fora de uma loja:</b> Verificação diária em segundo plano com informações assinadas da versão, verificação de hash, downloads retomáveis e fallback para github.com. <a href="#ref-24" aria-label="Voltar para a tabela">↩</a></li>
+          <li id="note-25"><b>Advanced Download Manager (ADM), Sem anúncios:</b> A listagem no Play diz &quot;Contém anúncios&quot;. <a href="#ref-25" aria-label="Voltar para a tabela">↩</a></li>
+          <li id="note-26"><b>Advanced Download Manager (ADM), Sem analytics ou rastreamento:</b> A seção Segurança dos dados do Play lista o compartilhamento de tipos de dados com terceiros. <a href="#ref-26" aria-label="Voltar para a tabela">↩</a></li>
+          <li id="note-27"><b>Maglev, Páginas de vídeo do YouTube, Instagram, X, TikTok e muitos outros sites:</b> Usa o yt-dlp no celular. Compartilhe um link e um cartão abre na hora, sobre o app em que você estava. YouTube, Instagram, X, TikTok, SoundCloud, clipes da Twitch, Bilibili e mais funcionam, e um link de qualquer outro site que o yt-dlp consiga ler também é tentado. Pressionar e segurar Download no navegador do Maglev também funciona. <a href="#ref-27" aria-label="Voltar para a tabela">↩</a></li>
+          <li id="note-28"><b>Maglev, Escolher a qualidade do vídeo ou apenas o áudio:</b> Mostra até 8 qualidades de vídeo, até 4K, além de Audio only. Deixa você escolher o idioma do som quando um vídeo tem dublagens, e junta as partes de vídeo e som automaticamente. <a href="#ref-28" aria-label="Voltar para a tabela">↩</a></li>
+          <li id="note-29"><b>Maglev, Converter áudio (como MP3) e opções de bitrate:</b> Audio only lista os arquivos de som do site por bitrate com seus tamanhos e salva o melhor como está (Opus como .opus com tags, AAC como .m4a), como Opus ou M4A, ou o converte em MP3 no celular com título, artista e capa. O MP3 pode ser de bitrate variável ou de 96 a 320 kbps. <a href="#ref-29" aria-label="Voltar para a tabela">↩</a></li>
+          <li id="note-30"><b>Maglev, Baixar playlists inteiras:</b> Um link de playlist abre Choose videos com todos os vídeos marcados, lê 100 por vez e adiciona os marcados em segundo plano, com uma notificação de como cada um foi. <a href="#ref-30" aria-label="Voltar para a tabela">↩</a></li>
+          <li id="note-31"><b>Maglev, Incorpora metadados, capítulos e capa:</b> Um arquivo MP3 ou Opus recebe título, uploader e capa como tags. Arquivos de vídeo e áudio M4A são salvos sem metadados incorporados, e nenhum capítulo é gravado. <a href="#ref-31" aria-label="Voltar para a tabela">↩</a></li>
+          <li id="note-32"><b>Maglev, Incorpora ou salva as legendas do site de vídeo:</b> As opções de download podem salvar as legendas do próprio site, cada idioma em seu próprio arquivo ao lado do vídeo. Ele também busca em 21 fontes gratuitas de legendas, além do OpenSubtitles.com com sua própria chave gratuita, para vídeos salvos e torrents. <a href="#ref-32" aria-label="Voltar para a tabela">↩</a></li>
+          <li id="note-33"><b>Maglev, Cookies e login para vídeos privados do yt-dlp:</b> Entre em um site pelo navegador do Maglev e o Maglev usa esse login para os vídeos que precisam, só nos sites que você listar. Um arquivo cookies.txt de um computador também funciona, mantido criptografado no celular. <a href="#ref-33" aria-label="Voltar para a tabela">↩</a></li>
+          <li id="note-34"><b>Maglev, Encontra legendas para vídeos salvos:</b> Busca em 21 fontes gratuitas sem conta (Gestdown e Subf2m ativadas por padrão, 19 regionais em interruptores) além do OpenSubtitles.com com sua própria chave de API gratuita, corresponde por impressão digital do arquivo no Subtis, Napisy24 e OpenSubtitles, suporta a correspondência de temporada inteira em um toque e pode rodar automaticamente para vídeos novos. <a href="#ref-34" aria-label="Voltar para a tabela">↩</a></li>
+        </ol>
+        <h3 class="src-h">De onde vem cada resposta</h3>
+        <ul class="sources">
+      <li><b>Maglev</b> <span class="kind">Código aberto</span>: <a href="https://github.com/Kaos599/Maglev" rel="noopener">github.com</a>. Baixa links de vídeo (yt-dlp), arquivos web em várias partes, streams HLS e DASH do navegador e torrents em um único app Android gratuito e GPL-3.0, com busca em 40+ fontes, RSS/monitoramentos, legendas de 22 fontes e sem anúncios.</li>
+      <li><b>Advanced Download Manager (ADM)</b> <span class="kind">Código fechado</span>: <a href="https://play.google.com/store/apps/details?id=com.dv.adm&amp;hl=en_US" rel="noopener">play.google.com</a>. Um gerenciador de downloads e navegador para Android, de código fechado, com aceleração de até 16 partes, perfis de conexão, importação em lote de arquivos .txt, widget para a tela inicial e suporte a torrents. Contém anúncios e compras no app.</li>
+        </ul>
+      </div>
+    </details>
+  </div>
+</section>
+
+<section class="prose-sec" aria-label="Mais sobre o Advanced Download Manager (ADM) e o Maglev">
+  <div class="wrap narrow prose">
+    <h2 class="h2">Onde o ADM é mais forte</h2>
+    <p>O ADM é um gerenciador de downloads veterano na Google Play, com downloads de até 16 partes, importação de listas de links de arquivos .txt, perfis por tipo de conexão (2G/3G/4G/Wi-Fi), salvamento de tipos de arquivo diferentes em pastas separadas, controles deslizantes de limite de velocidade em tempo real, uma barra de progresso flutuante e um widget na tela inicial.</p>
+    <h2 class="h2">O que é igual</h2>
+    <p>Os dois apps baixam links HTTP/HTTPS com pausa e retomada, executam torrents e links magnet com seleção de arquivos, têm um navegador com abas, favoritos e histórico, agendam downloads, pausam com bateria baixa, fazem backup de configurações e downloads, e rodam em segundo plano.</p>
+    <h2 class="h2">O que o Maglev acrescenta</h2>
+    <p>O Maglev é de código aberto GPL-3.0, sem anúncios, sem compras no app e sem rastreamento. A página do ADM na Play Store menciona anúncios, compras no app e compartilhamento de dados com terceiros.</p>
+    <p>O navegador do Maglev bloqueia anúncios e rastreadores com o mecanismo de bloqueio do Brave e as listas de filtro do uBlock Origin, oculta avisos de cookies e caixas de anúncio vazias, remove rastreamento de links, segura pop-ups não solicitados, converte para HTTPS e salva, sob demanda, streams HLS (incluindo AES-128) e DASH com escolha de qualidade e de áudio.</p>
+    <p>O Maglev lê links de vídeo do YouTube, Instagram, X, Reddit, Vimeo e TikTok com o yt-dlp, busca em 40+ fontes de torrent, segue feeds RSS e encontra legendas em 22 fontes (21 gratuitas mais o OpenSubtitles.com).</p>
+    <h2 class="h2">Como trocar</h2>
+    <p>Baixe o Maglev pelo <a href="https://github.com/Kaos599/Maglev/releases/latest" rel="noopener">GitHub Releases</a>, pelo <a href="https://github.com/ImranR98/Obtainium" rel="noopener">Obtainium</a> ou pela Orion Store. Compartilhe ou cole links ou arquivos .torrent e salve em Download/Maglev.</p>
+  </div>
+</section>
+
+<section id="faq" class="faq" aria-labelledby="faq-title">
+  <div class="wrap narrow">
+    <h2 id="faq-title" class="h2">Perguntas sobre trocar de app</h2>
+    <details>
+      <summary><span class="q">O que o ADM tem e o Maglev não tem?</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
+      <div class="a"><p>O ADM oferece importação de listas de links em .txt, pastas de download por tipo, widget na tela inicial, barra flutuante sobreposta e atualizações pela Google Play.</p></div>
+    </details>
+    <details>
+      <summary><span class="q">O Maglev tem anúncios, diferente do ADM?</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
+      <div class="a"><p>Não. O Maglev é de código aberto GPL-3.0, sem anúncios e sem compras no app. A página do ADM na Play Store diz que ele contém anúncios e compras no app.</p></div>
+    </details>
+    <details>
+      <summary><span class="q">O Maglev bloqueia anúncios e salva streams HLS/DASH?</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
+      <div class="a"><p>Sim. O navegador do Maglev bloqueia anúncios e rastreadores e salva, sob demanda, streams HLS (incluindo AES-128) e DASH, com escolha de qualidade e de áudio.</p></div>
+    </details>
+    <details>
+      <summary><span class="q">O Maglev está na Google Play?</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
+      <div class="a"><p>Ainda não. Instale pelo GitHub Releases, pelo Obtainium ou pela Orion Store.</p></div>
+    </details>
+  </div>
+</section>
+
+<section class="maker">
+  <div class="wrap narrow">
+    <div class="card cta-card">
+      <h2 class="h3">Experimente o Maglev</h2>
+      <p>Gratuito, de código aberto e sem anúncios. Android 7 ou superior.</p>
+      <div class="ctas"><a class="btn primary" href="https://github.com/Kaos599/Maglev/releases/download/v1.7/Maglev-v1.7-universal.apk" data-dl="main" title="Baixe o Maglev 1.7" aria-label="Baixar a versão mais recente, Maglev 1.7" rel="noopener"><svg class="px" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M21 15v4h-2v-4zm-2 4v2H5v-2zM5 15v4H3v-4zm8-12v14h-2V3zM7 11v2h10v-2zm2 2v2h2v-2zm4 0v2h2v-2zM15 11v2h2v-2z"/></svg><span data-dl-label>Baixar a versão mais recente</span></a><a class="btn" href="/maglev/pt/compare">Compare todos os apps</a></div>
+    </div>
+  </div>
+</section>
+</main>
+<footer class="foot">
+  <div class="wrap foot-in">
+    <p class="made">Feito por <a href="https://harshdayal.dev" rel="author">Harsh Dayal</a></p>
+    <ul class="foot-links">
+      <li><a href="https://github.com/Kaos599/Maglev/releases/download/v1.7/Maglev-v1.7-universal.apk" data-dl="link" rel="noopener" aria-label="Baixe o Maglev 1.7 APK">Baixar</a></li>
+      <li><a href="/maglev/docs/pt">Documentação</a></li>
+      <li><a href="https://github.com/Kaos599/Maglev" rel="noopener">Código-fonte</a></li>
+      <li><a href="/maglev/pt/compare">Comparar apps</a></li>
+      <li><a href="/maglev/pt#faq">Perguntas frequentes</a></li>
+      <li><a href="https://github.com/Kaos599/Maglev/issues" rel="noopener">Reportar um bug</a></li>
+      <li><a href="https://www.reddit.com/r/MaglevDownloader/" rel="noopener">Reddit</a></li>
+      <li><a href="/maglev/pt/sponsor">Apoiar</a></li>
+      <li><a href="/maglev/pt/privacy">Privacidade</a></li>
+      <li><a href="/maglev/pt/brand">Marca</a></li>
+      <li><a href="https://github.com/Kaos599/Maglev/blob/main/LICENSE" rel="noopener">Licença GPL-3.0</a></li>
+    </ul>
+    <p class="fine" dir="ltr">Idiomas: <a href="/maglev" hreflang="en" lang="en">English</a> · <a href="/maglev/fa" hreflang="fa" lang="fa">فارسی</a> · <a href="/maglev/hi" hreflang="hi" lang="hi">हिन्दी</a> · <a href="/maglev/ur" hreflang="ur" lang="ur">اردو</a> · <a href="/maglev/bn" hreflang="bn" lang="bn">বাংলা</a> · <a href="/maglev/ar" hreflang="ar" lang="ar">العربية</a> · <a href="/maglev/pt" hreflang="pt-BR" lang="pt-BR">Português</a> · <a href="/maglev/es" hreflang="es" lang="es">Español</a> · <a href="/maglev/fr" hreflang="fr" lang="fr">Français</a> · <a href="/maglev/zh" hreflang="zh-Hans" lang="zh-Hans">中文</a> · <a href="/maglev/ja" hreflang="ja" lang="ja">日本語</a> · <a href="/maglev/de" hreflang="de" lang="de">Deutsch</a> · <a href="/maglev/ko" hreflang="ko" lang="ko">한국어</a> · <a href="/maglev/ru" hreflang="ru" lang="ru">Русский</a></p>
+    <p class="fine" dir="ltr">Ícones: <a href="https://github.com/halfmage/pixelarticons" rel="noopener">Pixelarticons</a>, de Gerrit Halfmann (MIT). Fontes: Inter e Silkscreen (SIL Open Font License), servidas por este site. Maglev v1.7, página atualizada em 22 de dezembro de 2026.</p>
+  </div>
+</footer>
+</body>
+</html>

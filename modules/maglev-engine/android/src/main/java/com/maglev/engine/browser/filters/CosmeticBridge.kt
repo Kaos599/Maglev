@@ -9,6 +9,7 @@ import androidx.webkit.ScriptHandler
 import androidx.webkit.WebMessageCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
+import com.maglev.engine.browser.LocalHost
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -21,32 +22,41 @@ import org.json.JSONObject
  * so `ScriptletsFirst` holds. The generic hider and the procedural runner go in an isolated world when the WebView has
  * one and talk through [onWorldMessage]; otherwise they run inside the start script and call [hiddenIds].
  *
- * Every answer is judged by the page the WebView shows, never by the frame's own address (`FrameOrigin`): the top
- * frame by its own address (it is the page), any other frame by [pageHost]. [blockingFor] is the same switch the
- * network check uses, so a site in Allowed sites, an exempt visit and the main switch all give an empty answer
- * (`OffMeansOff`).
+ * Whether a frame gets anything is judged by the page the WebView shows, never by the frame's own address
+ * (`FrameOrigin`): the top frame by its own address (it is the page), any other frame by [BridgePage.host]. A caller in the
+ * page's world only says that it is the top frame, so its address counts only for a page that is being loaded
+ * ([BridgePage.topHost]). Whose rules a frame gets is the other way round. They are those of the address it sends, because the
+ * page the view shows can still be the one before, and is not the site a frame inside an ad belongs to (`RightRules`). Each
+ * question reads [page] once, so it never mixes two pages. [BridgePage.blocking] is the same switch the network check uses, so
+ * a site in Allowed sites, an exempt visit and the main switch all give an empty answer (`OffMeansOff`).
  *
- * Answers carry only public list data. Pages can call [forUrl] with any address, so caps keep one page from
- * making this expensive: sizes, the cache's total size, and engine lookups per window. Only a lookup costs: an answer
- * from the cache is free. Lookups are counted per host the address names, so a page that floods one host's budget
- * starves only that host, never the frames of other hosts. [blockSocket], [blockBeacon] and [blockFrame] draw on the same
- * budget; when it is spent a socket or beacon is blocked and a frame is left alone, so spamming never gets past the lists.
+ * Answers carry only public list data and are kept per tab ([ReplyCaches]), private pages apart from the others. The
+ * addresses asked for are not public: a page can call [forUrl] with any address and time the answer, so it must not
+ * share a cache with another tab. Caps keep one page from making this expensive: sizes, the cache's total size, and
+ * engine lookups per window. Only a lookup costs: an answer from the cache is free. Lookups are counted per host across
+ * four separate buckets (`URL` for [forUrl], `WORLD` for the isolated world, `FRAME` for [blockFrame], and `NETWORK` for
+ * [blockSocket]/[blockBeacon]), so flooding one surface cannot starve another. The class and id questions are counted the
+ * same way, the isolated world's apart from the page's ([answerIds]). When a bucket is spent, a socket or beacon is
+ * blocked (`true`) and a frame is left alone (`false`). Only a page on the home network keeps its sockets to the home
+ * network then ([spentFallback]).
+ *
+ * The start script and the isolated world ask for the same address one after the other. The styles go to the start script,
+ * and to the isolated world only when the start script got none ([GivenStyles]), or in a blank frame, where it may not have run.
  */
 class CosmeticBridge(
-    private val blockingFor: (host: String?) -> Boolean,
-    private val pageHost: () -> String?,
+    private val page: () -> BridgePage,
+    private val onTruncated: ((kind: String, size: Int, cap: Int) -> Unit)? = null,
 ) {
     /** True once [install] registered the start script; false means the caller runs it from `onPageStarted`. */
     @Volatile var startScriptActive = false
         private set
 
-    /** Replies by address, most recently used last. [cacheChars] is their total length, held under [MAX_CACHE_CHARS]. */
-    private val cache = LinkedHashMap<String, String>(16, 0.75f, true)
-    private var cacheChars = 0L
-    private var cacheSerial = -1L
-    /** Engine lookups per host in the current window; the least recently used host goes first past [MAX_HOSTS]. */
-    private val urlCalls = LinkedHashMap<String, Window>(16, 0.75f, true)
-    private val idCalls = Window(MAX_ID_CALLS)
+    /** Engine lookups per host in four separate buckets; the least recently used host goes first past [MAX_HOSTS]. */
+    private val budget = HostBudget(MAX_HOSTS, MAX_URL_CALLS, WINDOW_MS)
+    private val idCalls = Window(MAX_ID_CALLS, WINDOW_MS)
+    private val worldIdCalls = Window(MAX_ID_CALLS, WINDOW_MS)
+    private val topIdCalls = Window(MAX_ID_CALLS, WINDOW_MS)
+    private val caches = ReplyCaches()
 
     /**
      * Registers the start script, the JavaScript interface and, where the WebView has isolated worlds, the world and its
@@ -78,103 +88,138 @@ class CosmeticBridge(
         }
     }
 
-    /** The CSS selectors, procedural filters and generic-hide state for [url]. `{}` when nothing applies. */
-    @JavascriptInterface
-    fun forUrl(url: String?, top: Boolean): String = answerUrl(url, top)
+    /** Forgets every address private pages asked for. Call when a private page or its WebView goes. */
+    fun dropPrivate() = caches.dropPrivate()
 
-    /** The generic selectors for the classes and ids a page has. `{}` when nothing applies. */
+    /**
+     * The CSS selectors, procedural filters and generic-hide state for [url]. `{}` when nothing applies, [CHECKS_ONLY] when
+     * blocking is on but nothing could be looked up.
+     */
     @JavascriptInterface
-    fun hiddenIds(classes: String?, ids: String?, exceptions: String?): String = answerIds(classes, ids, exceptions)
+    fun forUrl(url: String?, top: Boolean): String = startReply(answerUrl(url, top, LookupBucket.URL))
+
+    /**
+     * The start script of the frame at [url] had scriptlets, and the page's policy let none of them run. The isolated world
+     * then gets its copies of the storage rules too ([worldReply]). A page can say this of any address: all that follows is
+     * that those copies run, and they write safe values only.
+     */
+    @JavascriptInterface
+    fun scriptsRefused(url: String?) {
+        val uri = try { Uri.parse(shortAddress(url ?: return)) } catch (_: Exception) { return }
+        caches.of(page().privatePage).given.refused(FilterStore.engineSerial, keyOf(uri))
+    }
+
+    /** The generic selectors for the classes and ids a page has. `{}` when nothing applies, [ASK_AGAIN] past the allowance. */
+    @JavascriptInterface
+    fun hiddenIds(classes: String?, ids: String?, exceptions: String?): String = answerIds(classes, ids, exceptions, fromWorld = false)
 
     /**
      * Whether a `$websocket` rule blocks [url], asked by the page's wrapped `WebSocket` before it connects. Judged by the
      * view's own page, never by anything the caller says: any frame can call this, so a caller-supplied page would let it
-     * probe the lists as another site. Each call is charged to the host [url] names, like [forUrl]. A spent budget
-     * answers true (blocked): a page must not get a socket past the blocker by spamming this call.
+     * probe the lists as another site. Uses the `NETWORK` bucket, separate from [forUrl] and [blockFrame]. A spent
+     * budget answers true (blocked), so a page cannot get a socket past the blocker by spamming; [spentFallback] has the
+     * one exception.
      */
     @JavascriptInterface
-    fun blockSocket(url: String?): Boolean = askNetwork(url, setOf("ws", "wss"), "websocket", "GET", whenSpent = true)
+    fun blockSocket(url: String?): Boolean = askNetwork(url, setOf("ws", "wss"), "websocket", "GET", LookupBucket.NETWORK, whenSpent = true)
 
     /** The same yes/no for `navigator.sendBeacon`, judged as a `ping`. Nothing else about the lists leaves this call. */
     @JavascriptInterface
-    fun blockBeacon(url: String?): Boolean = askNetwork(url, setOf("http", "https"), "ping", "POST", whenSpent = true)
+    fun blockBeacon(url: String?): Boolean = askNetwork(url, setOf("http", "https"), "ping", "POST", LookupBucket.NETWORK, whenSpent = true)
 
     /**
-     * Whether the network check would refuse [url] as a frame, so the page's script can collapse that `<iframe>`. A spent
+     * Whether the network check would refuse [url] as a frame without a `$redirect` stub, so the page's script can
+     * collapse that `<iframe>`. Uses the `FRAME` bucket, separate from [forUrl] and [blockSocket]/[blockBeacon]. A spent
      * budget answers false: the frame is left alone, which is safe because a blocked frame loads as an empty page anyway.
      */
     @JavascriptInterface
-    fun blockFrame(url: String?): Boolean = askNetwork(url, setOf("http", "https"), "subdocument", "GET", whenSpent = false)
+    fun blockFrame(url: String?): Boolean = askNetwork(url, setOf("http", "https"), "subdocument", "GET", LookupBucket.FRAME, whenSpent = false)
 
-    private fun askNetwork(url: String?, schemes: Set<String>, type: String, method: String, whenSpent: Boolean): Boolean {
-        if (url == null || url.length > MAX_URL_CHARS) return false
+    private fun askNetwork(
+        url: String?,
+        schemes: Set<String>,
+        type: String,
+        method: String,
+        bucket: LookupBucket,
+        whenSpent: Boolean,
+    ): Boolean {
+        if (url == null) return false
         val uri = try { Uri.parse(url) } catch (_: Exception) { return false }
         if (uri.scheme?.lowercase() !in schemes) return false
-        val page = pageHost()
-        if (page == null || !blockingFor(page)) return false
-        if (!takeLookup(uri.host.orEmpty())) return whenSpent
-        return FilterStore.check(url, "https://$page/", type, method) == 1
+        val asker = page()
+        val site = asker.host
+        if (site == null || !asker.blocking(site)) return false
+        val host = uri.host.orEmpty()
+        if (url.length > MAX_ASK_CHARS || !takeLookup(bucket, host)) return spentFallback(site, host, whenSpent)
+        val source = "${asker.scheme}://$site/"
+        if (FilterStore.check(url, source, type, method) != 1) return false
+        // A frame answered by a $redirect stub (such as an empty frame resource) should not be collapsed.
+        if (type == "subdocument" && FilterStore.redirectFor(url, source, type, method) != null) return false
+        return true
     }
 
-    internal fun answerUrl(url: String?, top: Boolean): String {
-        if (url == null || url.length > MAX_URL_CHARS) return EMPTY
-        val uri = try { Uri.parse(url) } catch (_: Exception) { return EMPTY }
+    /** The answer for [url] to the start script or a page (`URL`), or to the isolated world (`WORLD`), as [bucket] says. */
+    internal fun answerUrl(url: String?, top: Boolean, bucket: LookupBucket): UrlAnswer {
+        val address = shortAddress(url ?: return UrlAnswer.NONE)
+        val uri = try { Uri.parse(address) } catch (_: Exception) { return UrlAnswer.NONE }
         val scheme = uri.scheme?.lowercase()
-        if (scheme != "http" && scheme != "https") return EMPTY
-        // The top frame is the page; any other frame is judged by the page the WebView shows.
-        val host = if (top) uri.host else pageHost()
-        if (host == null || !blockingFor(host)) return EMPTY
-        val key = "$scheme://${uri.authority}${uri.path.orEmpty()}"
+        val asker = page()
+        if (scheme != "http" && scheme != "https") return noAddress(asker, top)
+        // WebView names the top frame for the isolated world. In the page's world any frame can say it is the one.
+        val own = if (bucket == LookupBucket.WORLD) uri.host else asker.topHost(uri.host)
+        val on = isOn(asker, top, own)
+        val key = keyOf(uri)
         val serial = FilterStore.engineSerial
-        synchronized(cache) {
-            if (cacheSerial != serial) {
-                cache.clear()
-                cacheChars = 0
-                cacheSerial = serial
-            }
-            cache[key]?.let { return it }
-        }
+        val cache = caches.of(asker.privatePage)
         // Only a lookup is charged, to the host the address names.
-        if (!takeLookup(uri.host.orEmpty())) return EMPTY
-        val raw = FilterStore.cosmetic(url) ?: return EMPTY
-        val reply = shape(raw)
-        synchronized(cache) {
-            // The engine moved while this answer was built: it belongs to the old one, so it isn't kept.
-            if (cacheSerial == serial && FilterStore.engineSerial == serial) remember(key, reply)
-        }
+        val reply = if (on) cache.get(serial, key) ?: lookUp(address, uri.host.orEmpty(), bucket, asker, cache, serial, key) else if (tooEarly(asker, top, own)) null else EMPTY
+        if (bucket == LookupBucket.URL) cache.given.note(serial, key, reply != null && reply != EMPTY, newPage = top)
+        return UrlAnswer(
+            reply ?: EMPTY,
+            stylesGiven = cache.given.has(serial, key),
+            notYet = reply == null,
+            scriptsRefused = cache.given.wasRefused(serial, key),
+            start = if (bucket == LookupBucket.URL && reply != null) startAnswer(reply, cache, serial, key) else null,
+        )
+    }
+
+    /** What an answer is kept under: the address without its query. */
+    private fun keyOf(uri: Uri): String = "${uri.scheme?.lowercase()}://${uri.authority}${uri.path.orEmpty()}"
+
+    /** A fresh answer for [url], or null when there is none for now: the allowance is spent, or no engine is ready. */
+    private fun lookUp(
+        url: String,
+        host: String,
+        bucket: LookupBucket,
+        asker: BridgePage,
+        cache: CosmeticCache,
+        serial: Long,
+        key: String,
+    ): String? {
+        if (!takeLookup(bucket, host)) return null
+        val raw = FilterStore.cosmetic(url) ?: return null
+        val reply = shape(raw, asker)
+        // The engine moved while this answer was built: it belongs to the old one, so it isn't kept.
+        if (FilterStore.engineSerial == serial) cache.put(serial, key, reply)
         return reply
     }
 
-    private fun takeLookup(host: String): Boolean {
-        val w = synchronized(urlCalls) {
-            val bucket = urlCalls.getOrPut(host) { Window(MAX_URL_CALLS) }
-            // [host] was just used, so it is last; the first one is the least recently used.
-            if (urlCalls.size > MAX_HOSTS) urlCalls.remove(urlCalls.keys.first())
-            bucket
-        }
-        return w.take()
-    }
+    private fun takeLookup(bucket: LookupBucket, host: String): Boolean = budget.take(bucket, host)
 
-    /** Adds a reply under [cache]'s lock, then drops the least recently used ones until the total fits. */
-    private fun remember(key: String, reply: String) {
-        cache.put(key, reply)?.let { cacheChars -= it.length }
-        cacheChars += reply.length
-        val oldest = cache.entries.iterator()
-        while ((cacheChars > MAX_CACHE_CHARS || cache.size > CACHE_SIZE) && oldest.hasNext()) {
-            val e = oldest.next()
-            if (e.key == key) continue
-            cacheChars -= e.value.length
-            oldest.remove()
-        }
-    }
-
-    internal fun answerIds(classes: String?, ids: String?, exceptions: String?): String {
+    /**
+     * [fromWorld]: the isolated world asks. It has an allowance of its own: a page that spent a shared one could hold back the
+     * hiding for as long as it likes. The [top] frame there has one more to itself, so its ad frames can't hold it back
+     * either; all others share theirs, with the blank frames the page's own script asks for. Past it the answer is
+     * [ASK_AGAIN] and nothing is looked up; the hider then waits for a new window (specs/filter-lists/HiderQuestions.tla).
+     */
+    internal fun answerIds(classes: String?, ids: String?, exceptions: String?, fromWorld: Boolean, top: Boolean = false): String {
         if (classes == null || ids == null || exceptions == null) return EMPTY
         if (classes.length > MAX_ARG_CHARS || ids.length > MAX_ARG_CHARS || exceptions.length > MAX_ARG_CHARS) return EMPTY
-        if (!idCalls.take()) return EMPTY
+        val calls = if (!fromWorld) idCalls else if (top) topIdCalls else worldIdCalls
+        if (!calls.take()) return ASK_AGAIN
         // The hider only exists on a page that got a non-empty answer, but a page can call this directly.
-        val host = pageHost()
-        if (host == null || !blockingFor(host)) return EMPTY
+        val asker = page()
+        if (asker.host == null || !asker.blocking(asker.host)) return EMPTY
         val r = FilterStore.hiddenIds(classes, ids, exceptions) ?: return EMPTY
         val out = JSONArray()
         var chars = 0
@@ -188,7 +233,7 @@ class CosmeticBridge(
         return JSONObject().put("selectors", out).toString()
     }
 
-    /** The isolated world's questions: `{t:"init", url}` and `{t:"ids", n, classes, ids, exceptions}`. */
+    /** The isolated world's questions: `{t:"init", url, borrowed}` and `{t:"ids", n, classes, ids, exceptions, frame}`. */
     private fun onWorldMessage(
         view: WebView,
         message: WebMessageCompat,
@@ -202,12 +247,13 @@ class CosmeticBridge(
         when (m.optString("t")) {
             "init" -> {
                 // isMainFrame comes from the WebView, not from the page.
-                val a = JSONObject(answerUrl(m.optString("url"), isMainFrame))
-                reply.postMessage(a.put("t", "init").toString())
+                val a = answerUrl(m.optString("url"), isMainFrame, LookupBucket.WORLD)
+                reply.postMessage(worldReply(a, startScriptActive, m.optBoolean("borrowed")).toString())
             }
             "ids" -> {
+                // frame: the page's script asks for a blank frame in it, so it counts with the frames.
                 val a = JSONObject(
-                    answerIds(m.optJSONArray("classes")?.toString(), m.optJSONArray("ids")?.toString(), m.optJSONArray("exceptions")?.toString()),
+                    answerIds(m.optJSONArray("classes")?.toString(), m.optJSONArray("ids")?.toString(), m.optJSONArray("exceptions")?.toString(), fromWorld = true, top = isMainFrame && !m.optBoolean("frame")),
                 )
                 reply.postMessage(a.put("t", "ids").put("n", m.optInt("n")).toString())
             }
@@ -215,17 +261,42 @@ class CosmeticBridge(
     }
 
     /** The engine's answer cut to the caps, as the JSON the scripts read. */
-    private fun shape(raw: JSONObject): String {
+    internal fun shape(raw: JSONObject, asker: BridgePage): String {
         val out = JSONObject()
         out.put("css", capped(raw.optJSONArray("hide"), MAX_SELECTORS))
         out.put("procedural", capped(raw.optJSONArray("procedural"), MAX_PROCEDURAL))
         out.put("exceptions", capped(raw.optJSONArray("exceptions"), MAX_SELECTORS))
         out.put("generichide", raw.optBoolean("generichide"))
         // A script over its own cap is left out; the CSS and the rest still go.
-        raw.optString("script").takeIf { it.isNotEmpty() && it.length <= MAX_SCRIPT_CHARS }?.let { out.put("script", it) }
+        val script = raw.optString("script")
+        if (script.isNotEmpty()) {
+            if (script.length <= MAX_SCRIPT_CHARS) out.put("script", script)
+            else if (!asker.privatePage) onTruncated?.invoke("script", script.length, MAX_SCRIPT_CHARS)
+        }
+        val calls = isolatedCalls(raw.optJSONArray("script_calls"))
+        if (calls.length() > 0) {
+            val encoded = calls.toString()
+            if (encoded.length <= MAX_SCRIPT_CHARS && out.toString().length + encoded.length + 20 < MAX_REPLY_CHARS) {
+                out.put("script_calls", calls)
+            } else if (!asker.privatePage) onTruncated?.invoke("script_calls", encoded.length, MAX_SCRIPT_CHARS)
+        }
         val s = out.toString()
         // Over the size cap: send nothing rather than half a list that hides the wrong things.
-        return if (s.length > MAX_REPLY_CHARS) EMPTY else s
+        if (s.length > MAX_REPLY_CHARS) {
+            if (!asker.privatePage) onTruncated?.invoke("reply", s.length, MAX_REPLY_CHARS)
+            return EMPTY
+        }
+        return s
+    }
+
+    /** The calls the isolated world has a copy of. A site's others would only fill the reply and the cap. */
+    private fun isolatedCalls(a: JSONArray?): JSONArray {
+        val out = JSONArray()
+        for (i in 0 until (a?.length() ?: 0)) {
+            val call = a?.optJSONObject(i) ?: continue
+            if (out.length() < MAX_SCRIPT_CALLS && call.optString("name") in ISOLATED_CALLS) out.put(call)
+        }
+        return out
     }
 
     private fun capped(a: JSONArray?, max: Int): JSONArray {
@@ -234,38 +305,344 @@ class CosmeticBridge(
         return out
     }
 
-    /** At most [max] takes per [WINDOW_MS]. */
-    private class Window(private val max: Int) {
-        private var start = 0L
-        private var n = 0
-
-        @Synchronized
-        fun take(): Boolean {
-            val now = System.currentTimeMillis()
-            if (now - start > WINDOW_MS) {
-                start = now
-                n = 0
-            }
-            return ++n <= max
-        }
-    }
-
     companion object {
         private const val TAG = "CosmeticBridge"
         const val EMPTY = "{}"
+        /** The answer to a question about classes and ids that there is no room for now. */
+        const val ASK_AGAIN = """{"again":true}"""
+        /** An answer with nothing to hide. On `{}` the start script stops before it wraps sockets, beacons and frames. */
+        const val CHECKS_ONLY = """{"css":[],"procedural":[],"exceptions":[],"generichide":true}"""
         const val CACHE_SIZE = 64
         /** About 4 MB of UTF-16: a few pages' worth of the largest replies, instead of 64 of them. */
         const val MAX_CACHE_CHARS = 2L * 1024 * 1024
+        /** Addresses [GivenStyles] remembers: more than the cache, because a page can have many small frames. */
+        const val MAX_GIVEN = 256
         const val MAX_HOSTS = 64
         const val MAX_SELECTORS = 4000
         const val MAX_PROCEDURAL = 2000
         const val MAX_REPLY_CHARS = 256 * 1024
         const val MAX_ARG_CHARS = 64 * 1024
+        /** A page's or frame's own address. A longer one is cut ([shortAddress]). */
         const val MAX_URL_CHARS = 2048
+        /** A socket's, beacon's or frame's address. Higher, because a real socket can carry a long token in its query. */
+        const val MAX_ASK_CHARS = 8192
         const val MAX_SCRIPT_CHARS = 192 * 1024
-        /** Engine lookups per host per window: a frame asks once per document; a cached answer costs nothing. */
+        const val MAX_SCRIPT_CALLS = 64
+        /** The scriptlets `runIsolatedCalls` in [CosmeticScripts] has a copy of, by their function's name. None needs trust. */
+        private val ISOLATED_CALLS = setOf("removeAttr", "removeClass", "setLocalStorageItem", "setSessionStorageItem")
+        /** Those of them that write the site's storage. Done twice, the second time undoes what the page wrote in between. */
+        private val STORAGE_CALLS = setOf("setLocalStorageItem", "setSessionStorageItem")
+        /** Engine lookups per host per bucket per window: a cached answer costs nothing. */
         const val MAX_URL_CALLS = 200
         const val MAX_ID_CALLS = 120
         const val WINDOW_MS = 10_000L
+
+        /**
+         * [url], or the part of it the rules go by when it is over [MAX_URL_CHARS]: without its query, or only the site when
+         * the path is that long too. A page can't be left without its rules for having a long address.
+         */
+        internal fun shortAddress(url: String): String {
+            if (url.length <= MAX_URL_CHARS) return url
+            val path = url.substringBefore('#').substringBefore('?')
+            if (path.length <= MAX_URL_CHARS) return path
+            val scheme = path.substringBefore("://", "")
+            val site = path.substringAfter("://", "").substringBefore('/').substringAfterLast('@')
+            return if (site.isEmpty()) path.take(MAX_URL_CHARS) else "$scheme://$site/"
+        }
+
+        /**
+         * The answer once the allowance for [host] is spent, or for an address too long to look up: [whenSpent], except that a
+         * [page] on the home network keeps its sockets and beacons to the home network. A page on the web doesn't: it can
+         * spend the allowance and write the address itself, WebView never shows a socket to the network check, and the lists
+         * block such pages from looking for ports on the phone.
+         */
+        internal fun spentFallback(page: String, host: String, whenSpent: Boolean): Boolean =
+            whenSpent && !(LocalHost.isLanHost(page) && LocalHost.isLanHost(host))
+
+        /**
+         * Whether blocking is on for a frame at [ownHost]. The top frame is the page. Any other frame is judged by the page the
+         * WebView shows, so an ad on a site that is switched off is left alone too.
+         */
+        internal fun isOn(asker: BridgePage, top: Boolean, ownHost: String?): Boolean {
+            val host = if (top) ownHost else asker.host
+            return host != null && asker.blocking(host)
+        }
+
+        /**
+         * The answer for a frame that has no web address to go by, such as a `data:` one. It belongs to no site, so it gets no
+         * rules, but its sockets, beacons and frames are still asked about. A top page like that gets nothing.
+         */
+        internal fun noAddress(asker: BridgePage, top: Boolean): UrlAnswer =
+            UrlAnswer(
+                if (isOn(asker, top, ownHost = null)) CHECKS_ONLY else EMPTY,
+                stylesGiven = false,
+                notYet = !top && tooEarly(asker, top = false, ownHost = null),
+            )
+
+        /**
+         * Whether a frame asks while nobody can say if blocking is on for it: the view of a new tab holds no page, and
+         * WebView hasn't said which one it loads. "Off" would be for good, since nobody asks again after that. A socket wrapped too early does
+         * no harm, because each one is judged by the page as it is then.
+         */
+        internal fun tooEarly(asker: BridgePage, top: Boolean, ownHost: String?): Boolean =
+            asker.noPage && (if (top) ownHost else asker.host) == null && asker.blocking(null)
+
+        /**
+         * What the start script gets for [a]. A page can spend the allowance itself and then open an address of its own that
+         * was never looked up: its sockets must still be asked about there. The page's world has the scriptlets themselves, so
+         * it doesn't get the calls the isolated world runs.
+         */
+        internal fun startReply(a: UrlAnswer): String = if (a.notYet) CHECKS_ONLY else a.start ?: withoutCalls(a.json)
+
+        /**
+         * [reply] as the start script gets it. Every blank frame of a page asks for the same one again, up to 256 KB of it, so
+         * it is written once and kept in [cache] beside the whole answer.
+         */
+        internal fun startAnswer(reply: String, cache: CosmeticCache, serial: Long, key: String): String {
+            if (!hasCalls(reply)) return reply
+            // No address begins like this, so it is never taken for the answer itself.
+            val own = "start $key"
+            return cache.get(serial, own) ?: withoutCalls(reply).also { cache.put(serial, own, it) }
+        }
+
+        private fun hasCalls(reply: String): Boolean = "\"script_calls\"" in reply
+
+        private fun withoutCalls(reply: String): String =
+            if (hasCalls(reply)) JSONObject(reply).apply { remove("script_calls") }.toString() else reply
+
+        /**
+         * What the isolated world is sent for [a]. Without the scriptlets, which only work in the page's own world. The styles
+         * are left out when the page has them already: [startScript] runs first in every document and asks for the same
+         * address. The storage calls are left out when the page's own scriptlets ran, which did the same. `again` asks the
+         * world to come back, since nothing could be looked up yet (model: specs/filter-lists/FrameWorlds.tla).
+         *
+         * [borrowed]: the address is that of the page around a blank frame. With a sandbox no start script ran in such a frame,
+         * and what is noted of the address is about its page. So it always gets the styles: twice does no harm. It never gets
+         * the storage calls, because its storage is the page's.
+         */
+        internal fun worldReply(a: UrlAnswer, startScript: Boolean, borrowed: Boolean = false): JSONObject {
+            val out = JSONObject(a.json)
+            val given = startScript && a.stylesGiven
+            if (borrowed || (given && out.has("script") && !a.scriptsRefused)) dropStorageCalls(out)
+            out.remove("script")
+            if (given && !borrowed) out.remove("css")
+            if (a.notYet) out.put("again", true)
+            return out.put("t", "init")
+        }
+
+        private fun dropStorageCalls(answer: JSONObject) {
+            val calls = answer.optJSONArray("script_calls") ?: return
+            val left = JSONArray()
+            for (i in 0 until calls.length()) {
+                val call = calls.getJSONObject(i)
+                if (call.optString("name") !in STORAGE_CALLS) left.put(call)
+            }
+            if (left.length() > 0) answer.put("script_calls", left) else answer.remove("script_calls")
+        }
     }
+}
+
+/**
+ * The answer for one address. [stylesGiven]: the start script got it too, from the same engine. [notYet]: [json] is empty
+ * only because nothing could be looked up at that moment: no allowance left, no engine, or no page in the view.
+ * [scriptsRefused]: the page's policy let none of its scriptlets run. [start]: [json] as the start script gets it.
+ */
+internal class UrlAnswer(
+    val json: String,
+    val stylesGiven: Boolean,
+    val notYet: Boolean,
+    val scriptsRefused: Boolean = false,
+    val start: String? = null,
+) {
+    companion object {
+        val NONE = UrlAnswer(CosmeticBridge.EMPTY, stylesGiven = false, notYet = false)
+    }
+}
+
+/**
+ * The page one question is judged by, taken in one go: its [host] and [scheme], whether it is private, and the switch
+ * ([blocking]) with the visit's exemption as it was then.
+ */
+class BridgePage(
+    val host: String?,
+    val scheme: String,
+    val privatePage: Boolean,
+    /** The hosts of the addresses a main-frame load is on its way to, or came from. Asked for only by [topHost]. */
+    private val loading: () -> List<String> = { emptyList() },
+    /** The view holds no page, and none is being loaded that WebView told of. A page that is `about:blank` itself has no [host] either, but is one. */
+    val noPage: Boolean = false,
+    val blocking: (host: String?) -> Boolean,
+) {
+    /**
+     * The host a caller is judged by that says it is the top frame, at [claimed]. The start script can ask before the view has
+     * moved to its page, so a site that is being loaded is believed. Any other is not: every frame can call the bridge, and
+     * the answer would tell it which sites are in Allowed sites, and link a private tab to a normal one by them.
+     */
+    internal fun topHost(claimed: String?): String? {
+        val own = claimed?.lowercase()
+        return if (own != null && own != host && own in loading()) own else host
+    }
+}
+
+internal enum class LookupBucket {
+    URL,
+    WORLD,
+    FRAME,
+    NETWORK,
+}
+
+/** At most [max] takes per [windowMs]. Pure Kotlin for JVM unit tests. */
+internal class Window(
+    private val max: Int,
+    private val windowMs: Long,
+    private val clock: () -> Long = System::currentTimeMillis,
+) {
+    private var start = 0L
+    private var n = 0
+
+    @Synchronized
+    fun take(): Boolean {
+        val now = clock()
+        if (start == 0L || now - start > windowMs) {
+            start = now
+            n = 0
+        }
+        return ++n <= max
+    }
+}
+
+/** Separate per-host lookup budgets, one for each bucket, so spam in one surface cannot starve or fail-close another. */
+internal class HostBudget(
+    private val maxHosts: Int,
+    private val maxCalls: Int,
+    private val windowMs: Long,
+    private val clock: () -> Long = System::currentTimeMillis,
+) {
+    private val buckets = Array(LookupBucket.values().size) { LinkedHashMap<String, Window>(16, 0.75f, true) }
+
+    fun take(bucket: LookupBucket, host: String): Boolean {
+        val map = buckets[bucket.ordinal]
+        val w = synchronized(map) {
+            val found = map.getOrPut(host) { Window(maxCalls, windowMs, clock) }
+            // [host] was just used, so it is last; the first one is the least recently used.
+            if (map.size > maxHosts) map.remove(map.keys.first())
+            found
+        }
+        return w.take()
+    }
+}
+
+/**
+ * One tab's replies: a cache for its normal pages and one for its private pages, which goes with them. A question takes
+ * its cache once, so an answer that comes after [dropPrivate] lands in the cache that is gone.
+ */
+internal class ReplyCaches {
+    private val normal = newCache()
+    @Volatile private var hidden = newCache()
+
+    fun of(privatePage: Boolean): CosmeticCache = if (privatePage) hidden else normal
+
+    fun dropPrivate() {
+        hidden = newCache()
+    }
+
+    private fun newCache() = CosmeticCache(CosmeticBridge.CACHE_SIZE, CosmeticBridge.MAX_CACHE_CHARS)
+}
+
+/**
+ * The addresses whose styles the start script put in, and whether the page's policy stopped the scriptlets there. A frame
+ * can't be told from another one with the same address, so one that got nothing counts for all of them until the page loads
+ * again or the engine changes, and an address nobody noted, or one that fell out past [max], counts as not given: styles
+ * that arrive twice do no harm, and styles that never arrive leave the page as it was.
+ * Pure Kotlin, for the JVM tests.
+ */
+internal class GivenStyles(private val max: Int) {
+    private class Note(val serial: Long, val given: Boolean, val refused: Boolean)
+
+    private val notes = LinkedHashMap<String, Note>(16, 0.75f, true)
+
+    /**
+     * The start script asked for [key] when the engine was [serial], and got its answer or ([given] false) nothing.
+     * [newPage]: it is the top frame's, which asks before any frame of its page. What was noted before is about an earlier
+     * load, perhaps one with blocking off. A frame can say so too, which changes only what its own tab's page gets late.
+     */
+    @Synchronized
+    fun note(serial: Long, key: String, given: Boolean, newPage: Boolean = false) {
+        val last = if (newPage) null else notes[key]?.takeIf { it.serial == serial }
+        notes[key] = Note(serial, given && last?.given != false, refused = last?.refused == true)
+        // [key] was just used, so it is last; the first one is the least recently used.
+        if (notes.size > max) notes.remove(notes.keys.first())
+    }
+
+    /**
+     * A start script that got its answer for [key] couldn't run the scriptlets in it. That holds until the page loads again or
+     * the engine changes: another frame with the same address may ask before the first one's isolated world does.
+     */
+    @Synchronized
+    fun refused(serial: Long, key: String) {
+        val last = notes[key]?.takeIf { it.serial == serial } ?: return
+        notes[key] = Note(serial, last.given, refused = true)
+    }
+
+    @Synchronized
+    fun wasRefused(serial: Long, key: String): Boolean = notes[key]?.let { it.serial == serial && it.refused } ?: false
+
+    /** Every start script that asked for [key] since the page loaded and the engine became [serial] got its styles, and one did. */
+    @Synchronized
+    fun has(serial: Long, key: String): Boolean = notes[key]?.let { it.serial == serial && it.given } ?: false
+}
+
+/**
+ * Bounded LRU cache of cosmetic replies keyed by `(engineSerial, key)`.
+ * Replies from an older serial are never returned or stored once a newer serial is seen.
+ */
+internal class CosmeticCache(
+    private val maxSize: Int,
+    private val maxChars: Long,
+) {
+    /** Kept with the answers, so what it knows of private pages goes when they do. */
+    val given = GivenStyles(CosmeticBridge.MAX_GIVEN)
+
+    private val entries = LinkedHashMap<Pair<Long, String>, String>(16, 0.75f, true)
+    private var totalChars = 0L
+    private var currentSerial = Long.MIN_VALUE
+
+    @Synchronized
+    fun get(serial: Long, key: String): String? {
+        if (serial < currentSerial) return null
+        if (serial > currentSerial) {
+            entries.clear()
+            totalChars = 0L
+            currentSerial = serial
+            return null
+        }
+        return entries[serial to key]
+    }
+
+    @Synchronized
+    fun put(serial: Long, key: String, reply: String) {
+        if (serial < currentSerial) return
+        if (serial > currentSerial) {
+            entries.clear()
+            totalChars = 0L
+            currentSerial = serial
+        }
+        if (reply.length > maxChars || maxSize <= 0) return
+        val cacheKey = serial to key
+        entries.put(cacheKey, reply)?.let { totalChars -= it.length }
+        totalChars += reply.length
+        val oldest = entries.entries.iterator()
+        while ((totalChars > maxChars || entries.size > maxSize) && oldest.hasNext()) {
+            val e = oldest.next()
+            if (e.key == cacheKey) continue
+            totalChars -= e.value.length
+            oldest.remove()
+        }
+    }
+
+    @Synchronized
+    fun size(): Int = entries.size
+
+    @Synchronized
+    fun chars(): Long = totalChars
 }

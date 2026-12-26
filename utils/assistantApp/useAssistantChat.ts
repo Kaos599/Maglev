@@ -9,12 +9,17 @@ import { addTokensUsed, keyFor, type TaggedKey } from '../prefs/assistant.ts';
 import { assistantPrefs, useAssistantPrefs } from '../prefs/assistantApp';
 import { kvGet, kvSet } from '../prefs/kv';
 import { createChatStore } from './chatStore.ts';
-import { createStreamFn, type FetchLike } from './client.ts';
+import { createStreamFn, withSavedPair, type FetchLike } from './client.ts';
 import { setUnseenReply } from './unseenReply.ts';
 import { createChatController, goneTargets, type ChatController } from './chatController.ts';
-import { useMaglevEngine } from '../../context/EngineContext';
+import { useEngineFact, type EngineTelemetryValue } from '../../context/EngineContext';
 
-// The loaded key is tagged with the preset it belongs to; keyFor() returns it only for that preset.
+/** Every transfer there is, as one string: the same until one is added or removed. */
+const transferIds = ({ telemetry, downloads }: EngineTelemetryValue) =>
+  [...telemetry.torrents.map((t) => t.id), ...downloads.map((d) => `dl:${d.id}`)].join('\n');
+
+// Tells the chat whether a key is there. It is tagged with the preset it belongs to; keyFor() returns it only for that preset.
+// A request never uses it: it reads its own key, together with the address (withSavedPair).
 let loadedKey: TaggedKey | null = null;
 const controllers = new WeakMap<ToolRunner, ChatController>();
 const chatStore = createChatStore({ getItem: kvGet, setItem: kvSet });
@@ -24,7 +29,7 @@ function controllerFor(runner: ToolRunner): ChatController {
   if (!c) {
     c = createChatController({
       runner,
-      stream: createStreamFn(expoFetch as unknown as FetchLike),
+      stream: withSavedPair(createStreamFn(expoFetch as unknown as FetchLike), () => assistantPrefs.readPair()),
       getPrefs: () => assistantPrefs.get(),
       getKey: () => keyFor(loadedKey, assistantPrefs.get()),
       onUnseenChange: setUnseenReply,
@@ -75,10 +80,12 @@ export function useAssistantChat(runner: ToolRunner): AssistantChat {
   }, [controller, focused]);
 
   // A card whose download was removed elsewhere expires instead of looking valid until Confirm.
-  const { telemetry, downloads } = useMaglevEngine();
+  // Checked when a transfer comes or goes and when the chat changes, not on every tick of a download's speed.
+  const chat = useSyncExternalStore(controller.subscribe, controller.getSnapshot, controller.getSnapshot);
+  const liveIds = useEngineFact(transferIds);
   const seen = useRef(new Set<string>());
   useEffect(() => {
-    const live = new Set<string>([...telemetry.torrents.map((t) => t.id), ...downloads.map((d) => `dl:${d.id}`)]);
+    const live = new Set<string>(liveIds ? liveIds.split('\n') : []);
     for (const id of live) seen.current.add(id);
     const targets = controller
       .getSnapshot()
@@ -92,7 +99,7 @@ export function useAssistantChat(runner: ToolRunner): AssistantChat {
       return v === null ? null : String(v);
     };
     for (const h of goneTargets(targets, resolve, live, seen.current)) controller.targetGone(h);
-  }, [telemetry.torrents, downloads, controller, runner]);
+  }, [liveIds, chat.items, controller, runner]);
 
-  return useSyncExternalStore(controller.subscribe, controller.getSnapshot, controller.getSnapshot);
+  return chat;
 }

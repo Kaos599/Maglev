@@ -59,6 +59,13 @@ function check(name, cond, extra) {
   check('the sheet shows the points and the per-release notes label', /highlight\.points/.test(read('components/HighlightSheet.tsx')) && /highlight\.notesLabel \?\? highlightCopy\.allNotes/.test(read('components/HighlightSheet.tsx')));
   check('1.0 entry icon exists in the icon set', e10 && gen.includes(`"${e10.icon}":`));
   check('1.0 entry route is a real screen, registered in the layout', e10 && exists(`app${e10.tryRoute}.tsx`) && read('app/_layout.tsx').includes(`name="${e10.tryRoute.slice(1)}"`));
+  const e18 = HIGHLIGHTS['1.8'];
+  check('1.8 opens the browser from an upgrade, never from a 1.7 install',
+    e18 && H.highlightPlan('1.8', '1.7', false, true).show?.version === '1.8' &&
+    H.highlightToShow('1.7', '1.6', false, true) === null &&
+    H.highlightToShow('1.8', '1.7', false, false) === null &&
+    e18.tryRoute === '/browser' && exists('app/browser.tsx') && read('app/_layout.tsx').includes('name="browser"') &&
+    gen.includes(`"${e18.icon}":`) && e18.tryLabel === 'Open browser' && e18.notesLabel === 'Read all changes');
   check('every entry key is major.minor', Object.keys(HIGHLIGHTS).every((k) => /^\d+\.\d+$/.test(k)));
 
   console.log('[setting]');
@@ -78,6 +85,8 @@ function check(name, cond, extra) {
   check('sheet copy is the exact text', copy.highlightCopy.notNow === 'Not now' && copy.highlightCopy.allNotes === 'All release notes' && copy.highlightCopy.footer === 'You can turn these off in Settings → Updates');
   check('the sheet shows icon, title, body, the try button, Not now, All release notes and the footer', /highlight\.icon/.test(sheet) && /title=\{highlight\.title\}/.test(sheet) && /highlight\.body/.test(sheet) && /highlight\.tryLabel/.test(sheet) && /highlightCopy\.notNow/.test(sheet) && /highlightCopy\.allNotes/.test(sheet) && /highlightCopy\.footer/.test(sheet));
   check('it reuses the Dialog from components/ui (a centred modal, not a bottom sheet), closed with Not now', /Dialog\b[^;]*from '\.\/ui'/.test(sheet) && /<Dialog\b/.test(sheet) && !/\bSheet\b(?!\.|')/.test(sheet.replace(/HighlightSheet|highlight-sheet/g, '').replace(/\/\*[\s\S]*?\*\//g, '')) && /onClose=\{onNotNow\}/.test(sheet) && /testID="highlight-sheet"/.test(sheet));
+  check('All release notes sits above the last row, where Not now is left of the try button', sheet.indexOf('onPress={onNotes}') < sheet.indexOf('<ButtonPair>') && /<ButtonPair>\s*<Button label=\{highlight\.tryLabel\}[^\n]*\n\s*<Button label=\{highlightCopy\.notNow\} variant="secondary"/.test(sheet));
+  check('the 1.5 try button is short enough for half a row', HIGHLIGHTS['1.5'].tryLabel === 'Try Boost');
   const dialog = read('components/ui/Dialog.tsx');
   check('Dialog closes on Back (onRequestClose) and on a backdrop tap', /onRequestClose=\{onClose\}/.test(dialog) && /<Pressable[^>]*onPress=\{onClose\}/.test(dialog));
   check('the primary button goes to tryRoute and All release notes to What\'s new', /router\.push\(route as never\)/.test(sheet) && /'\/settings\/whats-new'/.test(sheet) && exists('app/settings/whats-new.tsx'));
@@ -169,7 +178,7 @@ function check(name, cond, extra) {
   check('HighlightPreview is exported for review', /export function HighlightPreview/.test(sheet));
 
   const layout = read('app/_layout.tsx');
-  check('mounted at the app root next to the star prompt, inside the signed-in guard only', /<HighlightSheet \/>/.test(layout) && /\{main \? \(\s*<AfterFirstPaint>/.test(layout) && layout.indexOf('<HighlightSheet') > layout.indexOf('</Stack>'));
+  check('mounted at the app root next to reminder sync, inside the signed-in guard only', /<HighlightSheet \/>/.test(layout) && /\{main \? \(\s*<AfterFirstPaint>/.test(layout) && layout.indexOf('<HighlightSheet') > layout.indexOf('</Stack>'));
   check('ShareHandoff is mounted after HighlightSheet, so the sheet listens before a waiting link is taken', layout.indexOf('<ShareHandoff />') > layout.indexOf('<HighlightSheet />') && layout.indexOf('<HighlightSheet />') > -1);
   const onb = read('app/onboarding.tsx');
   check('onboarding sets lastSeenVersion on both ways of finishing', (onb.match(/markHighlightsSeen\(\);/g) || []).length === 2 && /setLastSeenVersion\(v\)/.test(onb));

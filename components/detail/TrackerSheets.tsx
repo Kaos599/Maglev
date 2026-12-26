@@ -2,6 +2,7 @@ import React, { useMemo } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, spacing, type } from '../../constants/theme';
+import { perTheme } from '../../constants/perTheme';
 import { Button, ButtonPair, Sheet, TextField } from '../ui';
 
 interface AddProps {
@@ -49,7 +50,7 @@ export function AddTrackerSheet({ visible, onClose, busy, text, onTextChange, er
       <View style={s.actions}>
         <ButtonPair>
           <Button label={count > 1 ? `Add ${count}` : 'Add'} fullWidth loading={busy} disabled={busy} onPress={onSubmit} />
-          <Button label="Cancel" variant="ghost" fullWidth disabled={busy} onPress={onClose} />
+          <Button label="Cancel" variant="secondary" fullWidth disabled={busy} onPress={onClose} />
         </ButtonPair>
       </View>
     </Sheet>
@@ -80,17 +81,18 @@ export function RemoveTrackerSheet({ url, last, busy, onClose, onRemove }: Remov
       </Text>
       <View style={s.stack}>
         <ButtonPair>
-          <Button label="Remove" variant="danger" fullWidth loading={busy} onPress={onRemove} />
-          <Button label="Cancel" variant="ghost" fullWidth disabled={busy} onPress={onClose} />
+          <Button label="Remove" variant="dangerFilled" fullWidth loading={busy} onPress={onRemove} />
+          <Button label="Cancel" variant="secondary" fullWidth disabled={busy} onPress={onClose} />
         </ButtonPair>
       </View>
     </Sheet>
   );
 }
 
-const makeStyles = (c: ThemeColors) =>
+const makeStyles = perTheme((c: ThemeColors) =>
   StyleSheet.create({
     actions: { marginTop: spacing.lg },
     body: { ...type.body, fontSize: type.size.base, color: c.textMuted },
     stack: { gap: spacing.sm, marginTop: spacing.lg },
-  });
+  }),
+);

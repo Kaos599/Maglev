@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 45" preserveAspectRatio="none">
+  <defs>
+    <linearGradient id="wake">
+      <stop stop-color="#00e5ff" stop-opacity="0"/>
+      <stop offset=".82" stop-color="#00e5ff"/>
+      <stop offset="1" stop-color="#00e5ff"/>
+    </linearGradient>
+    <linearGradient id="light">
+      <stop stop-color="#ccff00" stop-opacity="0"/>
+      <stop offset="1" stop-color="#ccff00"/>
+    </linearGradient>
+  </defs>
+  <path fill="url(#wake)" d="M14 22h148v2H14z"/>
+  <path fill="url(#wake)" d="M224 22h220v2H224z"/>
+  <path fill="url(#light)" d="M38 11h60v2H38z"/>
+  <path fill="url(#light)" d="M121 34h98v2h-98z"/>
+  <path fill="url(#light)" d="M274 11h81v2h-81z"/>
+  <path fill="url(#light)" d="M413 34h69v2h-69z"/>
+  <path fill="#c6ffff" d="M165 22h4v2h-4zM447 22h4v2h-4z"/>
+</svg>

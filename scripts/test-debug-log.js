@@ -88,7 +88,9 @@ const ciText = read('.github/workflows/ci.yml');
 check('CI fails a release APK that has the action receiver or its action name', /HAS_ACTIONS" = "\$WANT_RECEIVER"/.test(ciText) && /HAS_ACTION_NAME" = "\$WANT_RECEIVER"/.test(ciText));
 check('JS handler reads no cookies, tokens or history', !/cookie|history|getToken|signIn/i.test(actionsTs.replace(/\/\*[\s\S]*?\*\//g, '').replace(/SECRET_KEY = [^\n]*/, '')));
 check('Button and MorphButton report to the debug registry', /useDebugButton\(label/.test(read('components/ui/Button.tsx')) && /useDebugButton\(label/.test(read('components/ui/MorphButton.tsx')));
-check('Sheet, Dialog and FloatingSheet mark their buttons as overlay buttons', ['components/ui/Sheet.tsx', 'components/ui/Dialog.tsx', 'components/browser/FloatingSheet.tsx'].every((f) => /OverlayScope\.Provider value>/.test(read(f))));
+check('Sheet, Dialog and FloatingSheet mark their buttons as overlay buttons', ['components/ui/Sheet.tsx', 'components/ui/Dialog.tsx'].every((f) => /OverlayScope\.Provider value>/.test(read(f))) && /<Sheet\b/.test(read('components/browser/FloatingSheet.tsx')));
+// Tabs behind the one on screen stay mounted at full size, see-through: only `active` tells them apart.
+check('the state dump names the page of the active tab, not of a tab behind it', /val onScreen = views\.filter \{[\s\S]*?\n            \}\n            val v = onScreen\.firstOrNull \{ it\.active \} \?: onScreen\.firstOrNull\(\)/.test(/fun foundForDump\(\)[\s\S]*?\n        \}\n/.exec(read('modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/MaglevBrowserView.kt'))?.[0] ?? ''));
 check('the root layout mounts the action host', /<DebugActionHost \/>/.test(read('app/_layout.tsx')));
 
 if (failed) {

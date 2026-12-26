@@ -79,8 +79,21 @@ export const HIGHLIGHTS: Record<string, Highlight> = {
     body: 'Link and video downloads can use both connections at once, so they finish faster. You set a daily or monthly limit for mobile data.',
     icon: 'bandwidth',
     tryRoute: '/settings/speed',
-    tryLabel: 'Turn on Boost mode',
+    tryLabel: 'Try Boost',
     note: 'Plus a lot more. See the release notes for everything new.',
     notesLabel: 'See everything new',
+  },
+  '1.8': {
+    title: 'Choose what to save',
+    body: 'Tap the download arrow in the browser to see what a page offers.',
+    points: [
+      'Find files by name or type',
+      'Rename several files and pick a folder',
+      'Hide files already in Transfers',
+    ],
+    icon: 'download',
+    tryRoute: '/browser',
+    tryLabel: 'Open browser',
+    notesLabel: 'Read all changes',
   },
 };

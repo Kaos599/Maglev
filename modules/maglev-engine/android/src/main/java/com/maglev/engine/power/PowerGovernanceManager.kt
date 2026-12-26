@@ -6,7 +6,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.os.BatteryManager
 
-/** Tracks battery level and charging state from the sticky ACTION_BATTERY_CHANGED broadcast. */
+/** Tracks battery level, charging state and battery temperature from the sticky ACTION_BATTERY_CHANGED broadcast. */
 class PowerGovernanceManager(context: Context, private val onChanged: () -> Unit) {
     private val appContext = context.applicationContext
     private var receiver: BroadcastReceiver? = null
@@ -17,6 +17,11 @@ class PowerGovernanceManager(context: Context, private val onChanged: () -> Unit
 
     @Volatile
     var charging: Boolean = false
+        private set
+
+    /** Tenths of a degree Celsius, as Android sends it. 0 when it sends none. Boost pauses on a hot battery. */
+    @Volatile
+    var temperatureTenths: Int = 0
         private set
 
     fun start() {
@@ -45,6 +50,7 @@ class PowerGovernanceManager(context: Context, private val onChanged: () -> Unit
         val level = i.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
         val scale = i.getIntExtra(BatteryManager.EXTRA_SCALE, 100)
         if (level >= 0 && scale > 0) levelPct = level * 100 / scale
+        temperatureTenths = i.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0)
         val status = i.getIntExtra(BatteryManager.EXTRA_STATUS, -1)
         charging = status == BatteryManager.BATTERY_STATUS_CHARGING ||
             status == BatteryManager.BATTERY_STATUS_FULL ||

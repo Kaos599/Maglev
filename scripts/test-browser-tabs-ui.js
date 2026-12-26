@@ -25,6 +25,22 @@ const popupSites = read('app/settings/browser-popup-sites.tsx');
 const copy = read('constants/copy.ts');
 const pkg = read('package.json');
 
+const retryBridge = read('modules/maglev-engine/src/MaglevBrowser.tsx');
+const retryModule = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/MaglevEngineModule.kt');
+const interrupted = scr.split('onPageNote: (id, e) => {')[1]?.split('onNewWindow:')[0] ?? '';
+check('an interrupted file link offers a fresh tap only on its original tab',
+  interrupted.includes("e.note === 'interruptedDownload'") &&
+  /activeIdRef.current[\s\S]*?say\([\s\S]*?actionLabel:[\s\S]*?onAction:[\s\S]*?activeIdRef.current[\s\S]*?retryInterruptedDownload\(e.ticket\)/.test(interrupted) &&
+  interrupted.includes('const remaining = e.expiresAt - Date.now()') &&
+  interrupted.includes('remaining < 1000') &&
+  interrupted.includes('Math.min(8000, remaining)') &&
+  interrupted.includes('expiresAt: e.expiresAt') &&
+  !/loadUrl\(|startDownload\(|openTabChecked\(/.test(interrupted));
+check('only an opaque ticket crosses the browser retry bridge',
+  retryBridge.includes("{ note: 'interruptedDownload'; ticket: string; expiresAt: number }") &&
+  retryBridge.includes('nativeRef.current?.retryInterruptedDownload(ticket)') &&
+  retryModule.includes('AsyncFunction("retryInterruptedDownload") { view: MaglevBrowserView, ticket: String -> view.retryInterruptedDownload(ticket) }'));
+
 console.log('one view per live tab');
 check('the screen maps liveTabs to TabWebView', /liveTabs\(tabsState\)[\s\S]{0,600}<TabWebView/.test(scr));
 check('each view is keyed by its tab id and gets active={t.id === activeId}', /key=\{t\.id\}/.test(scr) && /active=\{focused && appForeground && t\.id === activeId\}/.test(scr));

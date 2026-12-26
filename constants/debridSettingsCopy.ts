@@ -12,6 +12,8 @@ export const debridSettingsCopy = {
   servicesHeader: 'Services',
   notConnected: 'Not connected',
   signedOut: 'Signed out · Sign in again',
+  /** After an update, Maglev asks the service once whose saved key this is. */
+  checkingAccount: 'Checking your account',
   connectedAs: (name: string | null, plan: string | null) => ['Connected', name ? `as ${name}` : null].filter(Boolean).join(' ') + (plan ? ` · ${plan}` : ''),
   planFree: 'Free plan',
   planTrial: 'Trial',
@@ -36,7 +38,7 @@ export const debridSettingsCopy = {
   notCachedFetch: 'Fetch it there',
   notCachedMaglev: 'Download directly',
   removeDoneTitle: 'Remove from the service after download',
-  removeDoneSubtitle: "Frees your account's space once the files are on your phone.",
+  removeDoneSubtitle: "Tries to remove transfers Maglev added after saving your files. This doesn't apply to Premiumize. Premiumize keeps cloud files and folders. Turn this off to pick more files later.",
   seesNote: 'The service sees each torrent you send it and your IP address. Peers see the service, not you.',
   bannerTitle: (service: string) => `${service} signed you out`,
   bannerBody: 'Sign in again to keep your transfers going.',
@@ -47,20 +49,27 @@ export const debridSettingsCopy = {
   torboxFreeNote: "TorBox Free doesn't work in apps. A paid plan does.",
 } as const;
 
-/** One account sheet. `code` is "code" for TorBox and Real-Debrid, "PIN" for AllDebrid; Offcloud has only a pasted key. */
+/** One account sheet. `code` is "code" for TorBox and Real-Debrid, "PIN" for AllDebrid; Offcloud and Premiumize use pasted keys. */
 export const debridSheetCopy = {
+  limits: (used?: number | null, points?: number | null) =>
+    [
+      used == null ? null : `Fair use ${Math.round(used * 100)}% used`,
+      points == null ? null : `${points} booster point${points === 1 ? '' : 's'}`,
+    ].filter(Boolean).join(' · '),
   connectTitle: (service: string) => `Connect ${service}`,
   connectBody: (service: string) => `Sign in on ${service}'s website, or paste your API key.`,
   /** For a service with no sign-in on its website (Offcloud). */
   connectBodyKeyOnly: (service: string) => `Paste your ${service} API key.`,
   experimental: (service: string) =>
     `Experimental: it needs a paid ${service} plan and may not work for every account. Tell us how it goes on GitHub.`,
-  signInButton: (service: string) => `Sign in with ${service}`,
+  /** The sheet's title already names the service. */
+  signInButton: (_service: string) => 'Sign in',
   pasteKeyButton: 'Paste API key',
   signedOutBody: (service: string) => `${service} signed you out. Sign in again to keep your transfers going.`,
   openBody: (service: string, word: string) => `Open ${service} and enter this ${word}.`,
-  codeWord: { torbox: 'code', alldebrid: 'PIN', realdebrid: 'code', offcloud: 'code' },
-  openButton: (service: string) => `Open ${service}`,
+  codeWord: { torbox: 'code', alldebrid: 'PIN', realdebrid: 'code', offcloud: 'code', premiumize: 'code' },
+  /** A long name doesn't fit beside Back. */
+  openButton: (service: string) => (service.length > 8 ? 'Open site' : `Open ${service}`),
   copyButton: (word: string) => `Copy ${word}`,
   copied: (word: string) => (word === 'PIN' ? 'PIN copied.' : 'Code copied.'),
   copyFailed: "Couldn't copy. Select the text and copy it.",
@@ -79,11 +88,16 @@ export const debridSheetCopy = {
     alldebrid: 'Find it at alldebrid.com/apikeys.',
     realdebrid: 'Find your private API token at real-debrid.com/apitoken.',
     offcloud: 'Find it on Offcloud under Account, API key.',
+    premiumize: 'Find it on Premiumize under Account, API key.',
   },
   connect: 'Connect',
   keyRefused: (service: string) => `${service} didn't accept this key.`,
   back: 'Back',
+  close: 'Close',
   connected: (service: string) => `Connected to ${service}.`,
+  checkingBody: (service: string) => `Maglev is checking your ${service} account. Your transfers wait until it answers.`,
+  checkAgain: 'Check again',
+  signInAgain: 'Sign in again',
   linesName: (name: string) => `Connected as ${name}`,
   linesPlan: (plan: string) => `Plan: ${plan}`,
   disconnect: 'Disconnect',

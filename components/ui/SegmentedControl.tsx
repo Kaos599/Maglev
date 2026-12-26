@@ -2,6 +2,7 @@ import React, { useMemo, useRef, useState } from 'react';
 import { LayoutChangeEvent, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, radius, type, touch } from '../../constants/theme';
+import { perTheme } from '../../constants/perTheme';
 import { PixelIcon, type PixelIconName } from '../PixelIcon';
 import { PressableScale } from './PressableScale';
 
@@ -111,7 +112,7 @@ export function SegmentedControl<T extends string>({
   );
 }
 
-const makeStyles = (c: ThemeColors) =>
+const makeStyles = perTheme((c: ThemeColors) =>
   StyleSheet.create({
     wrap: {
       flexDirection: 'row',
@@ -134,4 +135,5 @@ const makeStyles = (c: ThemeColors) =>
     active: { backgroundColor: c.accent },
     pressed: { backgroundColor: c.surfaceRaised },
     label: { ...type.bodyStrong, fontSize: type.size.md, flexShrink: 1 },
-  });
+  }),
+);

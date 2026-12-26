@@ -17,6 +17,10 @@ use crate::types::ErrorInfo;
 
 pub const META_FILE: &str = "maglev_meta.json";
 
+/// The end of the name of a note about a removal the file doesn't have yet (`MetaStore::settle_removed`). librqbit's own
+/// notes, in the same folder, end in `.removed`.
+const DROPPED_SUFFIX: &str = ".dropped";
+
 /// A magnet link that is still looking for its metadata. Survives a restart.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct PendingAdd {
@@ -45,6 +49,9 @@ pub struct PendingAdd {
     /// subfolder. Set for a torrent held for the user's folder choice, and once the user picked a folder.
     #[serde(default)]
     pub folder_exact: bool,
+    /// Leave missing nonempty files absent while a staged import waits for magnet metadata.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub keep_missing_files: bool,
     /// Sum of the file lengths, known once the metadata is: a held torrent shows its size.
     #[serde(default)]
     pub total_bytes: u64,
@@ -57,6 +64,18 @@ pub struct PendingAdd {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
 #[serde(default)]
 pub struct TorrentMeta {
+    /// No sharing, export or backup. Set for an unclassified result only until its metadata is known. Once it is, true
+    /// means the torrent may use only its own tracker, and a recheck, a move or a folder choice carries that on.
+    pub private_discovery: bool,
+    /// A saved ticket tells the next startup to expose this row stopped.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub host_ticket: Option<String>,
+    /// Process-local Pause all count for the committed ticket.
+    #[serde(skip)]
+    pub host_pause_epoch: Option<u64>,
+    /// A receipt exists only after the native add or Restore has committed.
+    #[serde(skip)]
+    pub host_add_result: Option<Box<crate::engine::AddResult>>,
     pub added_at: i64,
     pub paused_by: Option<String>,
     pub queued: bool,
@@ -170,9 +189,14 @@ pub struct MetaFile {
 }
 
 pub struct MetaStore {
+    pub(crate) news: std::sync::Arc<crate::news::Torrents>,
     path: PathBuf,
     pub data: MetaFile,
+    /// False when the file was there and couldn't be read: an id missing from `data` then says nothing about its torrent.
+    pub(crate) was_read: bool,
     dirty: bool,
+    /// The id and `added_at` of every row removed since the last save that landed.
+    removed: Vec<(String, i64)>,
 }
 
 impl MetaStore {
@@ -180,14 +204,59 @@ impl MetaStore {
     /// librqbit's own persistence still restores the torrents.
     pub fn load(session_dir: &Path) -> Self {
         let path = session_dir.join(META_FILE);
-        let data = std::fs::read(&path)
-            .ok()
-            .and_then(|b| serde_json::from_slice::<MetaFile>(&b).ok())
-            .unwrap_or_default();
-        Self {
+        let loaded = match std::fs::read(&path) {
+            Ok(bytes) => serde_json::from_slice::<MetaFile>(&bytes).ok(),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some(MetaFile::default()),
+            Err(_) => None,
+        };
+        let was_read = loaded.is_some();
+        let news = crate::news::Torrents::open(session_dir, was_read);
+        let data = loaded.unwrap_or_default();
+        let mut store = Self {
+            news,
             path,
             data,
+            was_read,
             dirty: false,
+            removed: Vec::new(),
+        };
+        if was_read {
+            store.drop_removed();
+        }
+        store
+    }
+
+    /// Leaves out the rows a note names. A note that names no row is left from before a save that landed, or is about a
+    /// torrent that was added again since, which has another `added_at`.
+    fn drop_removed(&mut self) {
+        let Some(Ok(entries)) = self.path.parent().map(std::fs::read_dir) else { return };
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let Some((id, at)) = name.strip_suffix(DROPPED_SUFFIX).and_then(|n| n.rsplit_once('.')) else { continue };
+            let Ok(at) = at.parse::<i64>() else { continue };
+            if self.get(id).is_some_and(|m| m.added_at == at) {
+                self.remove(id);
+            } else {
+                let _ = std::fs::remove_file(entry.path());
+            }
+        }
+    }
+
+    /// A removal must hold when Android closes Maglev before the next save, also on a full phone: with the old file still
+    /// there a magnet would start looking for its torrent again. So each removal the file doesn't have gets an empty file
+    /// that names the row, which needs no room for bytes, and a save that lands deletes those.
+    fn settle_removed(&mut self, saved: bool) {
+        for (id, at) in &self.removed {
+            let note = self.path.with_file_name(format!("{id}.{at}{DROPPED_SUFFIX}"));
+            let is_back = self.data.torrents.get(id).is_some_and(|m| m.added_at == *at);
+            if saved || is_back {
+                let _ = std::fs::remove_file(note);
+            } else if let Err(e) = std::fs::File::create(note) {
+                tracing::warn!("could not note a removed torrent: {e}");
+            }
+        }
+        if saved {
+            self.removed.clear();
         }
     }
 
@@ -219,12 +288,18 @@ impl MetaStore {
 
     pub fn insert(&mut self, id: &str, meta: TorrentMeta) {
         self.dirty = true;
+        self.news.register(id, meta.timing.finished_at > 0);
         self.data.torrents.insert(id.to_string(), meta);
     }
 
     pub fn remove(&mut self, id: &str) -> Option<TorrentMeta> {
         self.dirty = true;
-        self.data.torrents.remove(id)
+        self.news.remove(id);
+        let row = self.data.torrents.remove(id);
+        if let Some(m) = &row {
+            self.removed.push((id.to_string(), m.added_at));
+        }
+        row
     }
 
     pub fn contains(&self, id: &str) -> bool {
@@ -234,7 +309,9 @@ impl MetaStore {
     /// Atomic write: temp file, flush to disk, rename over the real file.
     pub fn save(&mut self) -> std::io::Result<()> {
         let bytes = serde_json::to_vec(&self.data).map_err(std::io::Error::other)?;
-        write_atomic(&self.path, &bytes)?;
+        let saved = write_atomic(&self.path, &bytes);
+        self.settle_removed(saved.is_ok());
+        saved?;
         self.dirty = false;
         Ok(())
     }
@@ -262,9 +339,33 @@ pub fn stage_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<Staged> {
         let tmp = staged.tmp.as_deref().unwrap_or(path);
         let mut f = std::fs::File::create(tmp)?;
         f.write_all(bytes)?;
-        f.sync_all()?;
+        // Where nothing can be synced, a power cut can leave this file empty. Its reader then takes it as missing.
+        ask_sync(|| f.sync_all())?;
     }
     Ok(staged)
+}
+
+/// What a sync came to (`ask_sync`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Synced {
+    OnStorage,
+    /// The file system has no sync, so nothing is known: the bytes may be on storage or not.
+    NoSyncHere,
+}
+
+/// Runs a sync, and tells a file system that has none from a card that lost bytes. The first answers every time with
+/// EINVAL, ENOSYS or EOPNOTSUPP and has dropped nothing. A lost write can give the same code, but it is told only once.
+/// So such an answer is asked for again at once: only the same kind again means that nothing can be synced here.
+pub fn ask_sync(sync: impl Fn() -> std::io::Result<()>) -> std::io::Result<Synced> {
+    let refused = |e: &std::io::Error| matches!(e.raw_os_error(), Some(22 | 38 | 95));
+    match sync() {
+        Ok(()) => Ok(Synced::OnStorage),
+        Err(e) if refused(&e) => match sync() {
+            Err(again) if refused(&again) => Ok(Synced::NoSyncHere),
+            _ => Err(e),
+        },
+        Err(e) => Err(e),
+    }
 }
 
 /// A file written and flushed under a temp name by `stage_atomic`, waiting for its rename.
@@ -351,6 +452,25 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    #[test]
+    fn a_sync_that_is_refused_once_lost_bytes_and_one_refused_twice_is_not_there() {
+        let asked = |answers: [Option<i32>; 2]| {
+            let n = std::cell::Cell::new(0);
+            ask_sync(|| {
+                n.set(n.get() + 1);
+                answers[n.get() - 1].map_or(Ok(()), |code| Err(std::io::Error::from_raw_os_error(code)))
+            })
+            .map_err(|e| e.raw_os_error())
+        };
+        for code in [22, 38, 95] {
+            assert_eq!(asked([Some(code), Some(code)]), Ok(Synced::NoSyncHere));
+            assert_eq!(asked([Some(code), None]), Err(Some(code)), "the second answer was believed");
+            assert_eq!(asked([Some(code), Some(5)]), Err(Some(code)));
+        }
+        assert_eq!(asked([Some(5), Some(5)]), Err(Some(5)));
+        assert_eq!(asked([None, None]), Ok(Synced::OnStorage));
     }
 
     #[test]

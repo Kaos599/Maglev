@@ -1,5 +1,5 @@
 /**
- * Matches found files against Transfers, and sums the running downloads for the footer chip.
+ * Matches found files against Transfers.
  * Pure: no React, no native modules.
  *
  * The downloads snapshot carries `urlDisplay` only: scheme, host and path, never the query.
@@ -10,7 +10,6 @@
  */
 import type { DownloadSnapshot } from '../../modules/maglev-engine/src/MaglevEngine.types';
 import type { FoundItem } from '../../modules/maglev-engine/src/MaglevBrowser';
-import { foundTray } from '../../constants/copy.ts';
 
 const URL_RE = /^(https?):\/\/([^/?#]*)([^?#]*)(\?[^#]*)?(#.*)?$/i;
 const DROPPED = new Set(['range', 'bytes']);
@@ -31,6 +30,19 @@ export function transferKey(url: string): string | null {
   return parts(url)?.key ?? null;
 }
 
+// The downloads change every second while one runs, the links of the files don't: each link is read once.
+const linkParts = new WeakMap<object, ReturnType<typeof parts>>();
+function partsOf(item: Pick<FoundItem, 'url'>): ReturnType<typeof parts> {
+  let p = linkParts.get(item);
+  if (p === undefined) linkParts.set(item, (p = parts(item.url)));
+  return p;
+}
+
+/** True when both name the same downloads for the same files. */
+export function sameMatches(a: ReadonlyMap<string, string>, b: ReadonlyMap<string, string>): boolean {
+  return a.size === b.size && [...a].every(([id, download]) => b.get(id) === download);
+}
+
 /** found item id to the id of the download that already has its link. Newest download wins. */
 export function matchTransfers(
   items: readonly Pick<FoundItem, 'id' | 'url'>[],
@@ -46,34 +58,10 @@ export function matchTransfers(
     if (!have || d.addedAt >= have.addedAt) byKey.set(key, { id: d.id, addedAt: d.addedAt });
   }
   for (const item of items) {
-    const p = parts(item.url);
+    const p = partsOf(item);
     if (!p || p.hasQuery) continue;
     const hit = byKey.get(p.key);
     if (hit) out.set(item.id, hit.id);
   }
   return out;
-}
-
-export interface ActiveSummary {
-  count: number;
-  /** Whole percent over all running downloads, or null when any of them has no size yet. */
-  percent: number | null;
-}
-
-/** The downloads that are moving bytes now, or null when none are. */
-export function activeSummary(downloads: readonly Pick<DownloadSnapshot, 'state' | 'size' | 'downloaded'>[]): ActiveSummary | null {
-  const active = downloads.filter((d) => d.state === 'downloading');
-  if (active.length === 0) return null;
-  let size = 0;
-  let done = 0;
-  for (const d of active) {
-    if (d.size == null || !(d.size > 0)) return { count: active.length, percent: null };
-    size += d.size;
-    done += d.downloaded;
-  }
-  return { count: active.length, percent: Math.max(0, Math.min(100, Math.floor((done / size) * 100))) };
-}
-
-export function activeLabel(s: ActiveSummary): string {
-  return s.percent == null ? foundTray.downloading(s.count) : `${foundTray.downloading(s.count)} · ${s.percent}%`;
 }

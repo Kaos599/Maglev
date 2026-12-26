@@ -1,0 +1,108 @@
+---
+title: "Руководство по видео, файлам и торрентам для Android"
+description: "Руководства, устранение неполадок, сообщения об ошибках и справочник настроек Maglev — бесплатного загрузчика видео, файлов и торрентов для Android."
+template: splash
+hero:
+  title: "Maglev Docs"
+  tagline: "Скачивайте видео, файлы, magnet-ссылки и торренты на Android. Простые руководства и быстрые ответы."
+  image:
+    file: ../../../assets/brand/mark.svg
+    alt: "Пиксельный логотип Maglev с поездом"
+  actions:
+    - text: "Установить Maglev"
+      link: /maglev/docs/start/install
+      icon: right-arrow
+    - text: "Первая загрузка"
+      link: /maglev/docs/start/first-download
+      variant: minimal
+---
+
+import { CardGrid } from '@astrojs/starlight/components';
+import PixelIcon from '../../../components/PixelIcon.astro';
+
+<div class="maglev-release-line">
+  <span>Последняя версия: <strong>1.7</strong>. Панель скопированной ссылки, открытие файлов завершённого торрента, более понятные имена файлов.</span>
+  <a href="/maglev/docs/changelog#v1-7">Читать примечания к выпуску</a>
+</div>
+
+<nav class="maglev-quick-links" aria-label="Быстрый справочник">
+  <span class="maglev-quick-label">Быстрый справочник</span>
+  <a href="/maglev/docs/reference/supported-sites">Поддерживаемые сайты</a>
+  <a href="/maglev/docs/errors">Сообщения об ошибках</a>
+  <a href="/maglev/docs/guides/storage-and-folders">Куда сохраняются файлы</a>
+  <a href="/maglev/docs/reference/glossary">Глоссарий</a>
+  <a href="/maglev/docs/faq/general">Частые вопросы</a>
+  <a href="/maglev/docs/changelog">История изменений</a>
+</nav>
+
+## Начало работы
+
+<CardGrid>
+  <a class="icon-card" href="/maglev/docs/start/permissions">
+    <span class="icon-tile"><PixelIcon name="about" size={20} /></span>
+    <span class="icon-body"><span class="icon-title">Первый запуск</span><span class="icon-desc">Уведомления, папка загрузок и батарея, а также как изменить их позже.</span></span>
+  </a>
+  <a class="icon-card" href="/maglev/docs/start/first-download">
+    <span class="icon-tile"><PixelIcon name="download" size={20} /></span>
+    <span class="icon-body"><span class="icon-title">Сохранить видео или файл</span><span class="icon-desc">Передайте ссылку в Maglev, выберите качество или «Только звук» и найдите, куда он сохранился.</span></span>
+  </a>
+  <a class="icon-card" href="/maglev/docs/guides/torrents">
+    <span class="icon-tile"><PixelIcon name="magnet" size={20} /></span>
+    <span class="icon-body"><span class="icon-title">Скачать торрент</span><span class="icon-desc">Что такое magnet-ссылки и торренты, как выбрать файлы и как остановить раздачу.</span></span>
+  </a>
+  <a class="icon-card" href="/maglev/docs/guides/browser">
+    <span class="icon-tile"><PixelIcon name="browser" size={20} /></span>
+    <span class="icon-body"><span class="icon-title">Пользоваться браузером</span><span class="icon-desc">Открывайте любые страницы, блокируйте рекламу и сохраняйте видео, потоки и файлы.</span></span>
+  </a>
+</CardGrid>
+
+## Управление и исправление
+
+<CardGrid>
+  <a class="icon-card" href="/maglev/docs/guides/transfers">
+    <span class="icon-tile"><PixelIcon name="transfers" size={20} /></span>
+    <span class="icon-body"><span class="icon-title">Управлять загрузками</span><span class="icon-desc">Фильтруйте, сортируйте, ставьте на паузу, удаляйте и ставьте в очередь всё в передачах.</span></span>
+  </a>
+  <a class="icon-card" href="/maglev/docs/troubleshooting">
+    <span class="icon-tile"><PixelIcon name="warning" size={20} /></span>
+    <span class="icon-body"><span class="icon-title">Исправить проблему</span><span class="icon-desc">Короткий список проверок для зависших загрузок, остановок в фоне и сообщений об ошибках.</span></span>
+  </a>
+  <a class="icon-card" href="/maglev/docs/guides/updates">
+    <span class="icon-tile"><PixelIcon name="retry" size={20} /></span>
+    <span class="icon-body"><span class="icon-title">Обновить Maglev</span><span class="icon-desc">Обновления приложения, поддержка видео и списки, которые поддерживают работу сайтов.</span></span>
+  </a>
+</CardGrid>
+
+## Спросить и узнать
+
+<CardGrid>
+  <a class="icon-card" href="/maglev/docs/for-ai">
+    <span class="icon-tile"><PixelIcon name="assistant" size={20} /></span>
+    <span class="icon-body"><span class="icon-title">Использовать ИИ-ассистента</span><span class="icon-desc">Скопируйте готовый промпт, и ассистент проведёт вас по Maglev.</span></span>
+  </a>
+  <a class="icon-card" href="/maglev/docs/settings">
+    <span class="icon-tile"><PixelIcon name="settings" size={20} /></span>
+    <span class="icon-body"><span class="icon-title">Все настройки</span><span class="icon-desc">Каждый экран и параметр настроек с объяснениями на одной странице.</span></span>
+  </a>
+</CardGrid>
+
+## Сообщество
+
+<CardGrid>
+  <a class="icon-card" href="https://www.reddit.com/r/MaglevDownloader/">
+    <span class="icon-tile"><PixelIcon name="network" size={20} /></span>
+    <span class="icon-body"><span class="icon-title">Reddit</span><span class="icon-desc">Вопросы и общение с другими пользователями Maglev в r/MaglevDownloader.</span></span>
+  </a>
+  <a class="icon-card" href="https://github.com/Kaos599/Maglev">
+    <span class="icon-tile"><PixelIcon name="github" size={20} /></span>
+    <span class="icon-body"><span class="icon-title">GitHub</span><span class="icon-desc">Исходный код, задачи и все выпуски.</span></span>
+  </a>
+  <a class="icon-card" href="/maglev/docs/contribute">
+    <span class="icon-tile"><PixelIcon name="pencil" size={20} /></span>
+    <span class="icon-body"><span class="icon-title">Помочь с документацией</span><span class="icon-desc">Исправьте страницу или отправьте изменение в приложение.</span></span>
+  </a>
+  <a class="icon-card" href="https://harshdayal.dev/maglev/sponsor">
+    <span class="icon-tile"><PixelIcon name="heart" size={20} /></span>
+    <span class="icon-body"><span class="icon-title">Поддержать Maglev</span><span class="icon-desc">Станьте спонсором или купите разработчику кофе.</span></span>
+  </a>
+</CardGrid>

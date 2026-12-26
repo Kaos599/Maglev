@@ -22,7 +22,6 @@ const ROUTER_NAMES = new Set(['ErrorBoundary', 'unstable_settings', 'generateSta
 const ALLOW = {
   // ==== PENDING REMOVAL ====================================================================================
   // Dead on dev when this check was added. A separate change deletes these exports; remove each entry with its export.
-  'utils/lists/store.ts#getAppliedFile': 'pending removal',
   'utils/videoSites.ts#BEST_HEIGHT': 'pending removal',
   'utils/backup/format.ts#SETTINGS_STORE_KEY': 'pending removal',
   'utils/linkBatch.ts#RowState': 'pending removal',

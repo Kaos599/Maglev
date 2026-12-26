@@ -7,7 +7,7 @@ import { ThemeColors, motion, radius, spacing, touch, type } from '../../constan
 import { tabsCopy } from '../../constants/copy';
 import { haptic } from '../../constants/haptics';
 import { useAssistantPrefs } from '../../utils/prefs/assistantApp';
-import { useReduceMotion } from '../motion';
+import { NEVER_DP, useReduceMotion } from '../motion';
 import { ListRow, Toggle } from '../ui';
 import { Caption } from '../settings/SettingsParts';
 import { LOCKED_TABS, moveTab, reorderTabs, setTabShown, type TabId } from './tabPrefs';
@@ -72,6 +72,7 @@ function DraggableRow({ id, index, count, name, locked, shown, drag, onReorder, 
 
   const pan = usePanGesture({
     activateAfterLongPress: LONG_PRESS_MS,
+    minDistance: NEVER_DP,
     runOnJS: true,
     onActivate: () => {
       lifted.current = true;
@@ -163,7 +164,10 @@ function DraggableRow({ id, index, count, name, locked, shown, drag, onReorder, 
   );
 }
 
-/** Settings > Interface > Tabs: which tabs show, and their order. Hold a row and drag to reorder, or use Reorder tabs. Applies live. */
+/**
+ * Settings > Interface > Tabs: which tabs show, their order, and whether their names show. Hold a row and drag to
+ * reorder, or use Reorder tabs. Applies live.
+ */
 export function TabsSection() {
   const prefs = useTabPrefs();
   const assistant = useAssistantPrefs();
@@ -227,6 +231,17 @@ export function TabsSection() {
         <Caption>{tabsCopy.reorderHint}</Caption>
         <Caption>{assistant.enabled ? tabsCopy.hint : `${tabsCopy.hint} ${tabsCopy.assistantNote}`}</Caption>
       </View>
+      <ListRow
+        title={tabsCopy.showNames.title}
+        subtitle={tabsCopy.showNames.subtitle}
+        accessory={
+          <Toggle
+            value={prefs.showNames}
+            onValueChange={(showNames) => setTabPrefs((p) => ({ ...p, showNames }))}
+            accessibilityLabel={tabsCopy.showNames.title}
+          />
+        }
+      />
     </>
   );
 }

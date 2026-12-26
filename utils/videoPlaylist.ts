@@ -1,6 +1,18 @@
 // Pure helpers for playlists (YouTube, and music sites' albums and lists): spotting a playlist link, reading the playlist JSON, picking entries.
 // Plain Node can import this file directly (relative `.ts` imports only). The queue itself runs in Kotlin.
+import { CARD_TOO_BIG_TEXT } from './downloadCopy.ts';
 import { cleanTitle, isMusicLink, isSongListUrl, VIDEO_SITE_MESSAGES, type VideoSiteErrorCode } from './videoSites.ts';
+import type { VideoQueue } from 'maglev-engine';
+
+export type QueueNoun = 'link' | 'photo' | 'video' | 'song' | 'item';
+
+/** Use the selected rows, since a mixed post can be saved as photos alone. Mirrors QueueText. */
+export function queueNoun(q: VideoQueue): QueueNoun {
+  if (q.batch) return 'link';
+  if (q.quality === 'photo') return 'photo';
+  if (q.entries.some(e => e.kind === 'photo')) return q.entries.every(e => e.kind === 'photo') ? 'photo' : 'item';
+  return isMusicLink(q.pageUrl) ? 'song' : 'video';
+}
 
 export type PlaylistQuality = 'best' | '720p' | '480p' | 'audio';
 
@@ -74,6 +86,8 @@ export interface VideoPlaylistInfo {
   next: number | null;
   /** The playlist's own count when yt-dlp knows it, else null. */
   total: number | null;
+  /** Entries of this page left out because the site gave no address for them. */
+  noLink: number;
   entries: VideoPlaylistEntry[];
 }
 
@@ -130,6 +144,7 @@ export function buildVideoPlaylistInfo(raw: unknown): VideoPlaylistInfo {
   const truncated = r.truncated === true;
   const next = typeof r.next === 'number' && Number.isInteger(r.next) && r.next > 0 ? r.next : null;
   const total = typeof r.playlist_count === 'number' && Number.isFinite(r.playlist_count) && r.playlist_count > 0 ? Math.round(r.playlist_count) : null;
+  const noLink = typeof r.no_link === 'number' && Number.isInteger(r.no_link) && r.no_link > 0 ? r.no_link : 0;
   const rawEntries = Array.isArray(r.entries) ? r.entries : [];
   const seenUrls = new Set<string>();
   const entries: VideoPlaylistEntry[] = [];
@@ -154,7 +169,7 @@ export function buildVideoPlaylistInfo(raw: unknown): VideoPlaylistInfo {
       unavailable: false,
     });
   }
-  return { id, title, url, truncated, next, total, entries };
+  return { id, title, url, truncated, next, total, noLink, entries };
 }
 
 /** Plain duration (`3:45` or `1:02:03`), or an empty string when unknown. */
@@ -193,6 +208,19 @@ export interface QueueEntryLike {
   kind?: string | null;
 }
 
+/** Old post queues know positions only. Reopen the post without replaying those positions. */
+export function reselectPost(queue: VideoQueue) {
+  if (queue.batch || !queue.entries.some(e =>
+    e.result !== 'added' && e.result !== 'duplicate' &&
+    (queue.quality === 'photo' || e.kind === 'photo' || e.kind === 'video') &&
+    /^(?:photo|video)-\d+$/.test(e.id))) return null;
+  return {
+    url: queue.pageUrl, from: 'add-link', fresh: '1',
+    ...(queue.noSite ? { private: '1' } : {}),
+    ...(queue.signIn === 'off' ? { account: 'off' } : {}),
+  };
+}
+
 /**
  * What a queue entry's result says: "Added", "Already in Maglev", the read's error, and so on. [failedByKind] gives a
  * batch's words for a link that isn't a video page: its failure carries a download or engine code, or none, and a
@@ -205,6 +233,7 @@ export function entryResultLabel(
 ): string {
   if (e.result === 'failed') {
     const code = e.code ?? '';
+    if (code === 'FILE_TOO_LARGE') return CARD_TOO_BIG_TEXT;
     const ownWords = code !== 'SITE_FAILED' && code in VIDEO_SITE_MESSAGES;
     const byKind = e.kind ? failedByKind?.[e.kind] : undefined;
     if (byKind && !ownWords) return byKind;

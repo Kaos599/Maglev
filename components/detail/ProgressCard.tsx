@@ -2,6 +2,7 @@ import React, { useMemo } from 'react';
 import { StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, alpha, radius, spacing, type } from '../../constants/theme';
+import { perTheme } from '../../constants/perTheme';
 import { ProgressBar, type ProgressTone } from '../ui';
 import type { BarFlow } from '../ui/FlowChevrons';
 
@@ -55,7 +56,7 @@ export function ProgressCard({ badge, percent, percentLabel, progress, indetermi
   );
 }
 
-const makeStyles = (c: ThemeColors) =>
+const makeStyles = perTheme((c: ThemeColors) =>
   StyleSheet.create({
     summary: {
       backgroundColor: c.surface,
@@ -71,4 +72,5 @@ const makeStyles = (c: ThemeColors) =>
     badge: { flexShrink: 1, alignSelf: 'flex-start', maxWidth: '100%', paddingHorizontal: spacing.sm, paddingVertical: 2, borderRadius: radius.sm, borderWidth: 1 },
     badgeText: { ...type.bodyStrong, fontSize: type.size.sm },
     percent: { flexShrink: 0, ...type.monoBold, fontSize: type.size.xxl, color: c.text },
-  });
+  }),
+);

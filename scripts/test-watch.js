@@ -24,7 +24,46 @@ const row = (o) => ({
   category: 'movies', sources: ['knaben'], ...o,
 });
 
+/** The background job itself (task.ts), with the native packages and the search stack stubbed. */
+async function jobAtStart() {
+  const job = { saved: new Map(), registered: null, fail: true, calls: 0 };
+  globalThis.__job = job;
+  const stubs = {
+    'expo-background-task': `export const BackgroundTaskResult = {}; export const registerTaskAsync = async (name, o) => { __job.calls++; if (__job.fail) throw new Error('busy'); __job.registered = o; }; export const unregisterTaskAsync = async () => { __job.registered = null; };`,
+    'expo-task-manager': 'export const defineTask = () => {}; export const isTaskRegisteredAsync = async () => __job.registered !== null;',
+    'expo-sqlite/kv-store': 'export default { getItemSync: (k) => __job.saved.get(k) ?? null, setItemSync: (k, v) => { __job.saved.set(k, v); } };',
+    react: 'export const useSyncExternalStore = () => null;',
+    'maglev-engine': 'export const maglevEngine = { noteNewsUse: async () => {} };',
+    './native': 'export const postWatchNotification = 0, watchNetwork = 0, cancelWatchNotification = () => {};',
+    '../../components/search/extra': 'export const loadExtraProviders = 0;',
+    '../../components/search/meta': 'export const providerMap = 0;',
+    '../prefs/search': 'export const getSearchPrefs = 0;',
+    '../search/aggregate': 'export const searchAll = 0;',
+    '../search/safety': 'export const riskySources = 0;',
+  };
+  require('node:module').registerHooks({
+    resolve(spec, ctx, next) {
+      if (stubs[spec] && /\/utils\/watch\/(task|store)\.ts/.test(ctx.parentURL ?? '')) return { url: 'data:text/javascript,' + encodeURIComponent(stubs[spec]), shortCircuit: true, format: 'module' };
+      return next(spec.startsWith('.') && !/\.\w+$/.test(spec) ? spec + '.ts' : spec, ctx);
+    },
+  });
+  const task = await import('../utils/watch/task.ts');
+  const store = await import('../utils/watch/store.ts');
+  console.log('watch: the background job at app start');
+  store.addWatchToStore({ query: 'Primetime', category: 'movies', intervalHours: 1 });
+  await new Promise((r) => setTimeout(r, 5));
+  check('a job Android refused is not registered', job.calls === 1 && job.registered === null, job);
+  job.fail = false;
+  await task.syncWatchTask?.();
+  check('the next app start registers it for the saved watches', job.registered?.minimumInterval === 60, job.registered);
+  job.saved.clear();
+  await task.syncWatchTask?.();
+  check('and removes a job that has nothing left to watch', job.registered === null);
+  check('the app syncs the job when it starts', /void syncWatchTask\(\);/.test(require('fs').readFileSync(require('path').join(__dirname, '../app/_layout.tsx'), 'utf8')));
+}
+
 async function main() {
+  await jobAtStart();
   const L = await import('../utils/watch/logic.ts');
   const { createWatchStore } = await import('../utils/watch/storeCore.ts');
   const { runWatchCycle } = await import('../utils/watch/cycle.ts');
@@ -151,6 +190,17 @@ async function main() {
   check('download link is the Add screen with the magnet', L.downloadUrl(row({})) === `maglev://add-torrent?source=${encodeURIComponent(`magnet:?xt=urn:btih:${hash('a')}`)}`);
   check('no magnet, no download link', L.downloadUrl(row({ magnet: '' })) === undefined);
   check('a stand-in non-magnet string is not a download link', L.downloadUrl(row({ magnet: 'http://x' })) === undefined);
+  check('the unclassified marker alone suppresses Download',
+    L.downloadUrl(row({ magnet: `magnet:?xt=urn:btih:${hash('a')}&x.maglev.private=unknown` })) === undefined);
+  for (const trackerPolicy of ['private', 'unknown', undefined]) {
+    const magnet = `magnet:?xt=urn:btih:${hash('a')}&tr=https%3A%2F%2Ftracker.example%2Ffixture-passkey` +
+      (trackerPolicy === undefined ? '&x.maglev.private=1' : '');
+    const restricted = row({ magnet, trackerPolicy });
+    const notice = L.notificationFor(mk(), restricted, { riskyOf: () => ['fixture'], allowRisky: true });
+    check(`Watch offers only Search for ${trackerPolicy ?? 'a marked source'} even when risky downloads are allowed`,
+      notice.openUrl === L.openUrl(mk()) && !('downloadUrl' in notice) &&
+      !JSON.stringify(notice).includes('fixture-passkey') && L.downloadUrl(restricted) === undefined);
+  }
   check('notification id is stable and in range', L.notificationId('w_abc') === L.notificationId('w_abc') && L.notificationId('w_abc') >= 0x07000000 && L.notificationId('w_abc') < 0x07000000 + 65536);
 
   console.log('watch: list copy');
@@ -196,6 +246,15 @@ async function main() {
     check('lastNewAt and lastNewName are set', w.list[0].lastNewAt === NOW + 7 * H && /Primetime/.test(w.list[0].lastNewName), w.list[0]);
     const r4 = await runWatchCycle({ ...w.deps, now: () => NOW + 14 * H });
     check('the same results never notify twice', w.notes.length === 1 && r4.notified === 0);
+  }
+  {
+    const w = cycleWorld();
+    await runWatchCycle(w.deps);
+    w.results = [a, { ...b, trackerPolicy: 'private', magnet: b.magnet + '&tr=https://tracker.example/fixture-passkey' }];
+    const result = await runWatchCycle({ ...w.deps, now: () => NOW + 7 * H });
+    check('background cycle posts a restricted match without a Download action',
+      result.notified === 1 && w.notes[0]?.openUrl === L.openUrl(w.list[0]) &&
+      !('downloadUrl' in w.notes[0]) && !JSON.stringify(w.notes[0]).includes('fixture-passkey'));
   }
   {
     const w = cycleWorld({ net: { connected: true, unmetered: false, globalWifiOnly: false } });

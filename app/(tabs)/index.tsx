@@ -52,7 +52,7 @@ import * as Clipboard from 'expo-clipboard';
 import * as DocumentPicker from 'expo-document-picker';
 import { maglevEngine, openQuickShare, type DownloadSnapshot, type VideoQueue } from 'maglev-engine';
 import { haptic } from '../../constants/haptics';
-import { useEngineActions, useEngineState, useEngineTelemetry, type TransferTelemetry } from '../../context/EngineContext';
+import { useEngineActions, useEngineState, useEngineTelemetryWhile, type TransferTelemetry } from '../../context/EngineContext';
 import { useSettings } from '../../context/SettingsContext';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, spacing, type } from '../../constants/theme';
@@ -64,6 +64,7 @@ import { BulkVerb, bulkSummary, selectionKey, splitSelection } from '../../utils
 import { useSearchPrefs } from '../../utils/prefs/search';
 import { TransferSort, loadTransferSort, saveTransferSort, useTransferNameLines } from '../../utils/prefs/transfers';
 import { empty, messageBarCopy, notices, playCopy, transfersMenuCopy } from '../../constants/copy';
+import { alreadyCount, queueNoun } from '../../utils/videoPlaylist';
 import { clipboardRoute, clipboardUsesCard } from '../../constants/clipboardCopy';
 import { dismissClip, isDismissedClip } from '../../utils/prefs/clipboard';
 import { isAddableLink } from '../../utils/addableLink';
@@ -125,16 +126,6 @@ function useTransfersOnScreen(shows: boolean) {
  */
 let needsYouNoteAsked = false;
 
-/**
- * The value as it was when the screen lost focus. Tabs stay mounted, so without this every
- * telemetry tick re-ran the list's filtering and sorting behind other tabs.
- */
-function useHeldWhileBlurred<T>(value: T, focused: boolean): T {
-  const held = useRef(value);
-  if (focused) held.current = value;
-  return held.current;
-}
-
 /** The row as the card shows it: the looking-for-peers time moves in steps, not every second. */
 function steadyRow<T extends { resolvingSecs?: number | null }>(t: T): T {
   if (t.resolvingSecs == null) return t;
@@ -161,7 +152,9 @@ export default function TransfersScreen() {
   const router = useRouter();
   const { settings } = useSettings();
   const [searchPrefs] = useSearchPrefs();
-  const { telemetry: liveTelemetry, downloads: liveDownloads, debridJobs: liveJobs } = useEngineTelemetry();
+  const focused = useIsFocused();
+  // Tabs stay mounted: behind another tab or screen the list keeps the rows it had, and is current again on return.
+  const { telemetry, downloads, debridJobs: jobs } = useEngineTelemetryWhile(focused);
   const { clipboardMagnet } = useEngineState();
   const {
     pauseTorrent,
@@ -183,7 +176,6 @@ export default function TransfersScreen() {
   } = useEngineActions();
   // Starts the re-read at once; the train ends with it and never holds the list.
   const pullRefresh = useCallback(() => refreshTransfers(), [refreshTransfers]);
-  const focused = useIsFocused();
   const downloadActions = useDownloadActions();
   const subtitleAvail = useSubtitleAvailability();
   const subtitleVersion = useSubtitleStateVersion();
@@ -201,9 +193,6 @@ export default function TransfersScreen() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [subtitleAvail, subtitleVersion],
   );
-  const telemetry = useHeldWhileBlurred(liveTelemetry, focused);
-  const downloads = useHeldWhileBlurred(liveDownloads, focused);
-  const jobs = useHeldWhileBlurred(liveJobs, focused);
   const debrid = useDebridActions();
   // A debrid job is one row: the link downloads it started are folded into it, and only the rest stay rows of their own.
   const { rows: debridRows, plain: plainDownloads } = useMemo(() => splitDebridChildren(jobs, downloads), [jobs, downloads]);
@@ -223,6 +212,12 @@ export default function TransfersScreen() {
   }, [filterParam, router]);
   const [query, setQuery] = useState('');
   const [searchOpen, setSearchOpen] = useState(false);
+  const toggleSearch = useCallback(() => {
+    setSearchOpen((open) => {
+      if (open) setQuery('');
+      return !open;
+    });
+  }, []);
   const [sortOpen, setSortOpen] = useState(false);
   const sortRef = useRef<any>(null);
   const [moreOpen, setMoreOpen] = useState(false);
@@ -307,20 +302,24 @@ export default function TransfersScreen() {
       // a late toast for it would be news twice. One that ended between two reads while Transfers stayed in front
       // may have had its notice skipped for the screen, so the toast says it even though no read saw it adding.
       if (!sawItAdding && !canUndo && !endedInView) return;
+      const noun = queueNoun(q);
+      // Link batches count handled links. Playlists and posts report existing downloads separately.
+      const already = q.batch ? 0 : alreadyCount(q.entries);
+      const message = messageBarCopy.notices.added(q.total, noun, already);
       showNotice(
         canUndo
           ? {
-              message: messageBarCopy.notices.added(q.total, !!q.batch),
+              message,
               actionLabel: messageBarCopy.undo,
               onAction: () => void undoRef.current(q.id),
               expiresAt: now + undoLeft,
             }
-          : { message: messageBarCopy.notices.added(q.total, !!q.batch) },
+          : { message },
         canUndo ? undoLeft : ADDED_TOAST_MS,
       );
       // With Remove animations on the arrival still shows: the line with its check and the full rail, with no train.
       // Not while another batch is still adding: "All 8 links added" and a full rail would stand over its count.
-      if (sawItAdding && !othersAdding && addingVisibleRef.current) setArrival({ id: Date.now(), label: messageBarCopy.arrived(q.total, !!q.batch) });
+      if (sawItAdding && !othersAdding && addingVisibleRef.current) setArrival({ id: Date.now(), label: messageBarCopy.arrived(q.total, noun, already) });
     },
     [showNotice],
   );
@@ -342,6 +341,26 @@ export default function TransfersScreen() {
     for (const f of FILTERS) c[f.id] += allWorkRows.filter((r) => rowShown(r.working, f.id, r.paused)).length;
     return c;
   }, [all, plainDownloads, debridRows, allWorkRows]);
+
+  // The same object while no number changes, so the pills are not drawn again on every tick.
+  const shownCounts = useRef(counts);
+  if (!sameFields(shownCounts.current, counts)) shownCounts.current = counts;
+  const headerActions = useMemo(
+    () => (
+      <>
+        <IconButton icon="sort" accessibilityLabel="Sort transfers" pressableRef={sortRef} onPress={() => setSortOpen(true)} />
+        <IconButton
+          icon="search"
+          accessibilityLabel={searchOpen ? 'Close filter' : 'Filter transfers by name'}
+          selected={searchOpen}
+          color={searchOpen ? colors.accentText : undefined}
+          onPress={toggleSearch}
+        />
+        <IconButton icon="more" accessibilityLabel="More options" pressableRef={moreRef} onPress={() => setMoreOpen(true)} />
+      </>
+    ),
+    [searchOpen, colors, toggleSearch],
+  );
 
   const nothingHere = all.length === 0 && downloads.length === 0 && debridRows.length === 0 && allWorkRows.length === 0;
   const noTransfers = all.length === 0 && downloads.length === 0 && debridRows.length === 0;
@@ -742,13 +761,6 @@ export default function TransfersScreen() {
     }
   }, [router, showNotice]);
 
-  const toggleSearch = useCallback(() => {
-    setSearchOpen((open) => {
-      if (open) setQuery('');
-      return !open;
-    });
-  }, []);
-
   const renderTorrent = useCallback(
     (item: TransferItem<TransferTelemetry> & { kind: 'torrent' }) => (
       <TransferCard
@@ -872,19 +884,7 @@ export default function TransfersScreen() {
               }
             : undefined
         }
-        actions={
-          <>
-            <IconButton icon="sort" accessibilityLabel="Sort transfers" pressableRef={sortRef} onPress={() => setSortOpen(true)} />
-            <IconButton
-              icon="search"
-              accessibilityLabel={searchOpen ? 'Close filter' : 'Filter transfers by name'}
-              selected={searchOpen}
-              color={searchOpen ? colors.accentText : undefined}
-              onPress={toggleSearch}
-            />
-            <IconButton icon="more" accessibilityLabel="More options" pressableRef={moreRef} onPress={() => setMoreOpen(true)} />
-          </>
-        }
+        actions={headerActions}
       />
 
       {searchOpen && !selectionMode ? (
@@ -923,7 +923,7 @@ export default function TransfersScreen() {
         <TeachingEmptyState onAdd={goAdd} onOpenFile={openFile} onSearch={() => router.navigate('/search')} onBrowse={() => openBrowser(router)} searchSources={searchPrefs.enabled.length} />
       ) : (
         <ProgressMotionContext.Provider value={progressMotion}>
-          <FilterPills value={filter} counts={counts} onChange={setFilter} />
+          <FilterPills value={filter} counts={shownCounts.current} onChange={setFilter} />
           {filter === 'done' && finishedCount > 0 && !selectionMode ? (
             <View style={[styles.clearRow, stackClearRow && styles.clearRowStacked]}>
               <Text style={styles.clearCount}>{transfersMenuCopy.finishedCount(finishedCount)}</Text>

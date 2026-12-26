@@ -11,8 +11,9 @@ import { Shimmer } from './Shimmer';
 export interface ProposalCardProps {
   view: ProposalCardView;
   state: CardState;
-  onConfirm: () => void;
-  onDismiss: () => void;
+  /** Both get the card's own id, so one function serves every card. */
+  onConfirm: (cardId: string) => void;
+  onDismiss: (cardId: string) => void;
 }
 
 /**
@@ -55,7 +56,7 @@ export const ProposalCard = memo(function ProposalCard({ view, state, onConfirm,
 
   const onConfirmPress = () => {
     if (view.risky) setRiskyOpen(true);
-    else onConfirm();
+    else onConfirm(view.cardId);
   };
 
   return (
@@ -116,15 +117,16 @@ export const ProposalCard = memo(function ProposalCard({ view, state, onConfirm,
         </View>
       ) : null}
 
-      <View style={styles.actions}>
+      <ButtonPair>
         <Button
           label={confirmLabel}
-          variant={view.danger ? 'danger' : 'primary'}
+          variant={view.danger ? 'dangerFilled' : 'primary'}
+          fullWidth
           disabled={working}
           onPress={onConfirmPress}
         />
-        <Button label={view.dismissLabel} variant="secondary" disabled={working} onPress={onDismiss} />
-      </View>
+        <Button label={view.dismissLabel} variant="secondary" fullWidth disabled={working} onPress={() => onDismiss(view.cardId)} />
+      </ButtonPair>
 
       {/* Same copy as the risky-source confirmation in the Search tab. */}
       <Sheet visible={riskyOpen} onClose={() => setRiskyOpen(false)} title="Add from a risky source?">
@@ -135,7 +137,7 @@ export const ProposalCard = memo(function ProposalCard({ view, state, onConfirm,
               fullWidth
               onPress={() => {
                 setRiskyOpen(false);
-                onConfirm();
+                onConfirm(view.cardId);
               }}
             />
             <Button label="Cancel" variant="secondary" fullWidth onPress={() => setRiskyOpen(false)} />
@@ -178,7 +180,6 @@ const makeStyles = (c: ThemeColors) =>
     footer: { ...type.body, fontSize: type.size.sm, color: c.textMuted },
     problem: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.sm },
     problemText: { ...type.body, flex: 1, fontSize: type.size.md, lineHeight: 18, color: c.danger },
-    actions: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
     sheetActions: { gap: spacing.sm },
     note: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, alignSelf: 'flex-start', paddingHorizontal: spacing.xs },
     noteText: { ...type.body, fontSize: type.size.md, color: c.textMuted },

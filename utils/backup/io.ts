@@ -12,7 +12,7 @@ import { Directory, File } from 'expo-file-system';
 import { maglevEngine, settingsStore } from 'maglev-engine';
 import { kvGet, kvSet } from '../prefs/kv';
 import { deleteTorznabApiKey, getSearchPrefs, normalizeSearchPrefs, updateSearchPrefs } from '../prefs/search';
-import { importBookmarks } from '../browser/bookmarks';
+import { importBookmarks, importFolders } from '../browser/bookmarks';
 import { getBrowserPrefs, normalizeBrowserPrefs, updateBrowserPrefs } from '../prefs/browser';
 import { updateSchedule, syncScheduleToNative } from '../prefs/schedule';
 import { updateFeedAutomation, syncFeedAutomationToNative } from '../prefs/feedAutomation';
@@ -25,15 +25,15 @@ import { saveTransferSort, setFileNameLines, setTransferNameLines, normalizeName
 import { openSubtitlesPrefs } from '../subtitles/opensubtitlesApp';
 import { importWatches } from '../watch/store';
 import { assistantPrefs } from '../prefs/assistantApp';
-import { normalizeAssistantPrefs } from '../prefs/assistant';
+import { restoreAssistantPrefs } from '../prefs/assistant';
 import { loadFeeds, refreshFeedsNewCountFromStorage, saveFeeds } from '../feeds';
 import { setTabPrefs } from '../../components/tabs/tabPrefsStore';
 import { getStatsStore } from '../stats';
 import { buildStatsSection } from '../stats/backup';
 import { backupFileName, buildBackup, serializeBackup } from './export';
 import { parseBackup, type ParseResult } from './migrate';
-import { restoreBackup, restoreVideoQuality, type RestoreResult } from './import';
-import { PREF_KEYS, isPlainObject, type Backup, type BackupPart, type PrefKey, type RestorePart } from './format';
+import { restoreBackup, restoreVideoQuality, type RemovedSecret, type RestoreResult } from './import';
+import { PREF_KEYS, hasUrlSecret, isPlainObject, scrubUrl, type Backup, type BackupPart, type PrefKey, type RestorePart } from './format';
 
 const LAST_BACKUP_KEY = 'maglev.backup.lastAt.v1';
 
@@ -86,6 +86,7 @@ async function collectBackup(opts: { includeStats?: boolean } = {}): Promise<Bac
       const d = await maglevEngine.getDetail(id);
       if (!d.ok) return null;
       return {
+        privateDiscovery: d.snapshot.privateDiscovery,
         trackers: d.trackers.map((t) => t.url),
         files: d.files.map((f) => ({ index: f.index, included: f.included })),
       };
@@ -136,8 +137,11 @@ export async function pickBackup(): Promise<ReadOutcome> {
   }
 }
 
-/** Hands one pref to the store that owns it, so it is normalised and the screens update. */
-export function applyPref(key: PrefKey, value: unknown): void {
+/**
+ * Hands one pref to the store that owns it, so it is normalised and the screens update. Returns the secret that had to be
+ * left out, if any, so the restore can say so.
+ */
+export function applyPref(key: PrefKey, value: unknown): RemovedSecret | void {
   switch (key) {
     case PREF_KEYS.search: {
       const { clearances: _c, needsCheck: _n, recents: _r, fixHintDismissedAt: _f, ...rest } = normalizeSearchPrefs(value, []);
@@ -150,8 +154,21 @@ export function applyPref(key: PrefKey, value: unknown): void {
     }
     case PREF_KEYS.feeds:
       if (Array.isArray(value)) {
-        saveFeeds(value.filter((f) => isPlainObject(f) && typeof f.id === 'string' && typeof f.url === 'string' && typeof f.name === 'string') as ReturnType<typeof loadFeeds>);
+        const feeds = value.filter((f) => isPlainObject(f) && typeof f.id === 'string' && typeof f.url === 'string' && typeof f.name === 'string') as (ReturnType<typeof loadFeeds>[number] & { needsLink?: unknown })[];
+        // A file from an older release has no mark: there, the feed this phone has shows whether its link held a key.
+        const keyed = new Map(loadFeeds().filter((f) => hasUrlSecret(f.url)).map((f) => [f.id, f.url]));
+        let lost = false;
+        saveFeeds(
+          feeds.map(({ needsLink, ...f }) => {
+            // This phone's full link stays when only its private part differs. A backup that names another address gets no key.
+            const here = keyed.get(f.id);
+            if (here !== undefined && scrubUrl(here) === scrubUrl(f.url)) return { ...f, url: here };
+            if (!hasUrlSecret(f.url) && (needsLink === true || here !== undefined)) lost = true;
+            return f;
+          }),
+        );
         refreshFeedsNewCountFromStorage();
+        if (lost) return 'feedKey';
       }
       return;
     case PREF_KEYS.feedAutomation:
@@ -169,6 +186,9 @@ export function applyPref(key: PrefKey, value: unknown): void {
     case PREF_KEYS.bookmarks:
       // Merged, not replaced: what is on this phone stays, and the same page is never saved twice.
       importBookmarks(value);
+      return;
+    case PREF_KEYS.bookmarkFolders:
+      importFolders(value);
       return;
     case PREF_KEYS.update:
       if (isPlainObject(value)) {
@@ -214,19 +234,11 @@ export function applyPref(key: PrefKey, value: unknown): void {
       importWatches(value);
       return;
     case PREF_KEYS.assistant: {
-      const n = normalizeAssistantPrefs(value);
-      // The key never travels in a backup: keep this phone's key only while the provider is the same.
-      assistantPrefs.update((cur) => ({
-        presetId: n.presetId,
-        baseUrl: n.baseUrl,
-        model: n.model,
-        modelName: n.modelName,
-        enabled: n.enabled,
-        warningAcceptedAt: n.warningAcceptedAt,
-        capabilitiesSeenAt: n.capabilitiesSeenAt,
-        keyRef: cur.presetId === n.presetId ? cur.keyRef : null,
-      }));
-      return;
+      const { change, keyRemoved } = restoreAssistantPrefs(assistantPrefs.get(), value);
+      assistantPrefs.update(change);
+      // Not in use from here on, so nothing may stay stored: also a key the prefs had already stopped naming.
+      if (change.keyRef === null) void assistantPrefs.removeKey();
+      return keyRemoved ? 'assistantKey' : undefined;
     }
   }
 }

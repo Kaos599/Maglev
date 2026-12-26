@@ -25,13 +25,40 @@ require('node:module').registerHooks({
 });
 const h = require('../utils/browser/hardening.ts');
 const { appendBlockedRedirect, redirectRows } = require('../utils/browser/blockedRedirects.ts');
-const { configuredSiteHosts, hostFromAddress, popupOverride, popupOverridePatch, redirectSiteKey, setRedirectBlock } = require('../utils/browser/siteRules.ts');
+const { configuredSiteHosts, cookieSiteCovers, cookieSitesOf, hostFromAddress, popupOverride, popupOverridePatch, redirectSiteKey, setRedirectBlock } = require('../utils/browser/siteRules.ts');
 
 {
   const rules = { popupAllowHosts: ['video.test'], popupBlockHosts: ['news.test'], redirectBlockHosts: ['news.test', 'shop.test'] };
   check('one settings list shows each configured address once', eq(configuredSiteHosts(rules), ['news.test', 'shop.test', 'video.test']));
   check('resetting a pop-up override leaves other sites and redirect settings intact',
     eq(popupOverridePatch(rules, 'news.test', 'default'), { popupAllowHosts: ['video.test'], popupBlockHosts: [] }));
+  const cookies = { ...rules, crossSiteAllowHosts: ['m.player.test', 'news.test'] };
+  check('a site with cookies from other sites allowed is in the same list, under the name its page opens with',
+    eq(configuredSiteHosts(cookies), ['news.test', 'player.test', 'shop.test', 'video.test']) &&
+    eq(cookieSitesOf(cookies.crossSiteAllowHosts, 'player.test'), ['m.player.test']) && cookieSitesOf(cookies.crossSiteAllowHosts, 'shop.test').length === 0);
+  const { setCookieSite, toggleCookieSite } = require('../utils/browser/crossSiteCookies.ts');
+  check('cookies from other sites: a site covers its subdomains, a host shared by many people covers only itself',
+    cookieSiteCovers('player.test', 'www.player.test') && cookieSiteCovers('player.test', 'm.player.test') && !cookieSiteCovers('player.test', 'notplayer.test') &&
+    cookieSiteCovers('tumblr.com', 'www.tumblr.com') && !cookieSiteCovers('tumblr.com', 'someone.tumblr.com') &&
+    cookieSiteCovers('mine.github.io', 'mine.github.io') && !cookieSiteCovers('mine.github.io', 'yours.github.io'));
+  check('the menu switch adds a site under a shared host by its own name and leaves the host alone',
+    eq(toggleCookieSite(['tumblr.com'], 'someone.tumblr.com'), ['tumblr.com', 'someone.tumblr.com']) &&
+    eq(toggleCookieSite(['tumblr.com', 'someone.tumblr.com'], 'someone.tumblr.com'), ['tumblr.com']) &&
+    eq(toggleCookieSite(['player.test'], 'm.player.test'), []) && eq(toggleCookieSite([], 'www.Player.test'), ['player.test']));
+  check('the settings page shows a shared host the way the browser treats it',
+    eq(cookieSitesOf(['tumblr.com'], 'www.tumblr.com'), ['tumblr.com']) && eq(cookieSitesOf(['tumblr.com'], 'someone.tumblr.com'), []));
+  check('the settings page of a site under an allowed one names the allowed one, as the page menu does',
+    eq(cookieSitesOf(['example.com'], 'forum.example.com'), ['example.com']) && eq(cookieSitesOf(['example.com'], 'notexample.com'), []) &&
+    eq(cookieSitesOf(['forum.example.com'], 'example.com'), []) && eq(cookieSitesOf(['example.com', 'forum.example.com'], 'forum.example.com'), ['example.com', 'forum.example.com']));
+  check('a row in Settings turns off that entry only',
+    eq(setCookieSite(['example.com', 'm.example.com'], 'm.example.com', false), ['example.com']) &&
+    eq(setCookieSite(['example.com'], 'www.tumblr.com', true), ['example.com', 'tumblr.com']) && eq(setCookieSite(['example.com'], 'example.com', true), ['example.com']) &&
+    /setCookieSite\(p\.crossSiteAllowHosts, site, on\)/.test(read('app/settings/browser-site-rules.tsx')));
+  check('the browser uses that same rule, not the one for Allowed sites', ((src) =>
+    !/isAllowedHost\(cookieSites|isAllowedHost\(\[site\]|toggleAllowedHost\(p\.crossSiteAllowHosts/.test(src) && /cookieSiteCovers\(site, pageHost\)/.test(src))(read('app/browser.tsx')));
+  const shared = (src) => (/SHARED_SUFFIXES = (?:new Set\(\[|setOf\()([\s\S]*?)\)/.exec(src)?.[1].match(/['"][^'"]+['"]/g) ?? []).map((s) => s.slice(1, -1)).sort();
+  const kotlinShared = shared(read('modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/RegistrableHost.kt'));
+  check('both sides know the same shared hosts', kotlinShared.length > 0 && eq(shared(read('utils/browser/siteRules.ts')), kotlinShared));
   check('a recorded block wins over an older pop-up allow entry',
     popupOverride({ ...rules, popupAllowHosts: ['news.test'] }, 'news.test') === 'block');
   const covered = { popupAllowHosts: [], popupBlockHosts: ['example.com'] };
@@ -184,6 +211,11 @@ check('hint: due once, with files, tray closed', h.foundHintDue(2, 'idle', false
 check('hint: waits until the page has loaded, so it never counts only the first file or two', !h.foundHintDue(1, 'idle', false, true) && h.foundHintDue(46, 'idle', false, false));
 check('hint: copy is plain', h.foundHintText(1) === 'Maglev found 1 file on this page' && h.foundHintText(4) === 'Maglev found 4 files on this page' && h.FOUND_HINT_MS <= 8000);
 
+// ---- the found-files note: spoken with the Found button on screen, shown with it hidden ----
+const foundNote = h.foundNote ?? (() => undefined);
+check('note: with the Found button on screen it is only spoken, whatever the switch says', foundNote({ showFilesButton: true, sayFilesFound: true }) === 'spoken' && foundNote({ showFilesButton: true, sayFilesFound: false }) === 'spoken');
+check('note: with the button hidden it shows, and the switch turns it off', foundNote({ showFilesButton: false, sayFilesFound: true }) === 'shown' && foundNote({ showFilesButton: false, sayFilesFound: false }) === null);
+
 // ---- Kotlin and screen wiring (source checks) ----
 const strip = (s) => s.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
 const view = strip(read('modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/MaglevBrowserView.kt'));
@@ -198,11 +230,14 @@ check('kotlin: https-first on typed loads and link or redirect navigations', /ht
 // loadUrl never reaches shouldOverrideUrlLoading, so a typed, deep-linked or held-redirect load is cleaned where the
 // view starts it, before the https try; a link or a server redirect is cleaned in shouldOverrideUrlLoading.
 check('kotlin: $removeparam cleans every top-level load the view starts, before the https try', (() => {
-  const start = /private fun startLoad\(url: String\) \{[\s\S]*?\n    \}/.exec(view);
-  const begin = /private fun beginLoad\(url: String\) \{[\s\S]*?\n    \}/.exec(view);
+  const start = /private fun startLoad\(url: String, retry: ArchiveHandoff\.Link\? = null\): Boolean \{[\s\S]*?\n    \}/.exec(view);
+  const begin = /private fun beginLoad\(url: String, retry: ArchiveHandoff\.Link\? = null\) \{[\s\S]*?\n    \}/.exec(view);
   const follow = /fun followRedirect\(raw: String, promise: Promise\) \{[\s\S]*?\n    \}/.exec(view);
   if (!start || !begin || !follow) return false;
   return /beginLoad\(withoutTracking\(url\)\)/.test(start[0]) &&
+    /beginLoad\(withoutTracking\(url\), retry\)/.test(start[0]) &&
+    /if \(retry != null\) return false[\s\S]*?FilterStore\.awaitPage/.test(start[0]) &&
+    /val https = httpsTryFor\(url\)[\s\S]*?loadMain\(https \?: url, retry = retry\)/.test(begin[0]) &&
     // Right after a cold start the lists may still be loading: the load waits for them off the main thread.
     /if \(cleanable\(url\) && !FilterStore\.ready\(\)\) \{[\s\S]*?FilterStore\.awaitPage\(context\)[\s\S]*?token == startToken/.test(start[0]) &&
     /httpsTryFor\(url\)/.test(begin[0]) &&
@@ -211,26 +246,113 @@ check('kotlin: $removeparam cleans every top-level load the view starts, before 
     /val clean = FilterStore\.rewriteUrl\(url, url\)/.test(view);
 })());
 check('kotlin: the fallback runs before the SSL refusal and only for the upgrade', (() => {
-  const i = view.indexOf('override fun onReceivedSslError');
-  const body = view.slice(i, i + 700);
-  return body.indexOf('fallBackToHttp(') > 0 && body.indexOf('fallBackToHttp(') < body.indexOf('refuse(failed');
+  const body = view.match(/^([ \t]*)override fun onReceivedSslError\(view: WebView, handler: SslErrorHandler, error: SslError\) \{[\s\S]*?^\1\}/m)?.[0] ?? '';
+  return /if \(upgrade\?\.owns\(error\.url\) == true\) \{\s*fallBackToHttp\(error\.url\)\s*return/.test(body) &&
+    body.indexOf('fallBackToHttp(') < body.indexOf('refuse(failed');
 })());
-check('kotlin: main-frame errors fall back only for the pending upgrade', /override fun onReceivedError\(view: WebView, request: WebResourceRequest, error: WebResourceError\)/.test(view) && /if \(!request\.isForMainFrame\) return[\s\S]{0,400}pending\.owns\(failed\)/.test(view));
+// Match the closing brace at the callback's indentation so nested blocks and adjacent callbacks stay distinct.
+const receivedError = view.match(/^([ \t]*)override fun onReceivedError\(view: WebView, request: WebResourceRequest, error: WebResourceError\) \{[\s\S]*?^\1\}/m)?.[0] ?? '';
+const pageStarted = view.match(/^([ \t]*)override fun onPageStarted\(view: WebView, url: String\?, favicon: Bitmap\?\) \{[\s\S]*?^\1\}/m)?.[0] ?? '';
+check('kotlin: only a current main-frame error can trigger fallback for a pending upgrade', (() => {
+  const body = receivedError;
+  return /if \(!request\.isForMainFrame\) return[\s\S]*?if \(!currentView\(view\)\) return[\s\S]*?if \(!pageCallbacks\.owns\(failed\) && !pageCallbacks\.matchesRedirect\(failed, view\.url, view\.originalUrl, request\.isRedirect\)\) return[\s\S]*?if \(pending != null && pending\.owns\(failed\)\)/.test(body);
+})());
 check('kotlin: a host that does not exist is reported plainly, never as a certificate problem, and a redirect hop never falls back to http', (() => {
-  const i = view.indexOf('override fun onReceivedError');
-  const body = view.slice(i, i + 1800);
+  const body = receivedError;
   return /ERROR_HOST_LOOKUP/.test(body) && /!lookup \|\| \(!viaRedirect && HttpsFirst\.isUpgradeFailure\(pending\.host, failed\)\)/.test(body) && /onLoadError\(mapOf\("url" to failed, "kind" to kind\)\)/.test(body) && /lookup -> HttpsFirst\.notFoundReason\(viaRedirect\)/.test(body) && !/"ssl"/.test(body) && /redirectTarget = if \(request\.isRedirect\) uri\.toString\(\) else null/.test(view) &&
     /private fun beginLoad[\s\S]{0,400}redirectTarget = null/.test(view) && /redirectTarget = https\b/.test(view) && /redirectTarget = clean\b/.test(view);
 })());
 check('screen: a certificate refusal still shows the security banner and the dead not-found notices are gone', /e\.reason === 'ssl' \|\| e\.reason === 'local'/.test(read('app/browser.tsx')) && /sslRefused: \{ title: "Couldn't open this page securely"/.test(read('constants/copy.ts')) && !/notices\.browser\.notFound|notices\.browser\.redirectNotFound|d\.missing/.test(read('app/browser.tsx')) && !/redirectNotFound: "This site sent you/.test(read('constants/copy.ts')));
-check('screen: a failed load is never recorded in History, and its error page clears when the next load starts', /skipRecord = [^;]*e\.loadFailed === true;/.test(read('app/browser.tsx')) && /e\.loadFailed === false && \(!d\.loadRetrying \|\| e\.committed === true \|\| !e\.loading\)\) \{\s+d\.loadError = null;/.test(read('app/browser.tsx')) && /if \(!redirectInFlight\) loadFailed = false/.test(read(KOTLIN_VIEW)) && /loadFailed = true\s+\/\/ The bar must end on an error/.test(read(KOTLIN_VIEW)));
+check('desktop: only the failed navigation settles and restores the viewport before notifying the screen',
+  /if \(!pageCallbacks\.owns\(failed\) && !pageCallbacks\.matchesRedirect\([^\n]+\)\) return[\s\S]*?scanAfterLoad = false\s+navigationPending = false\s+applyViewport\(webView\)\s+onLoadError\(mapOf\("url" to failed, "kind" to kind\)\)\s+emitPage\(\)/.test(receivedError));
+check('screen: a failed load is never recorded in History, and its error page clears when the next load starts', (() => {
+  const start = pageStarted;
+  const reset = /private fun resetPageState\([\s\S]*?\n    \}/.exec(view)?.[0] ?? '';
+  return /skipRecord = [^;]*e\.loadFailed === true;/.test(read('app/browser.tsx')) &&
+    /e\.loadFailed === false && \(!d\.loadRetrying \|\| e\.committed === true \|\| !e\.loading\)\) \{\s+d\.loadError = null;/.test(read('app/browser.tsx')) &&
+    /val freshLoad = !redirectInFlight[\s\S]*redirectInFlight = false[\s\S]*resetPageState\(url, freshLoad\)/.test(start) &&
+    /synchronized\(tracker\)[\s\S]*newNonce\(\)[\s\S]*if \(freshLoad\) loadFailed = false[\s\S]*mainRequests\.start/.test(reset) &&
+    /mainRequests\.expect\(null\)\s+loadFailed = true\s+loading = false\s+progress = 100/.test(view);
+})());
 check('view: "committed" reports pageCommitted, only a load that has not failed commits, and the https fallback frees the Referer', (() => { const v = read(KOTLIN_VIEW); return /"committed" to pageCommitted/.test(v) && /if \(!loadFailed\) pageCommitted = true/.test(v) && /fun fallBackToHttp[\s\S]+?referrerSent = false\s+loadMain\(up\.httpUrl\)/.test(v); })());
 check('screen: a retry that ends with no page and no error re-enables Try again', /e\.state === 'end' && getData\(id\)\.loadRetrying\) patch\(id, \(d\) => void \(d\.loadRetrying = false\)\)/.test(read('app/browser.tsx')));
 check('view: offline maps to the offline kind for lookups, connects and IO, and a certificate or Safe Browsing failure keeps its own page (Safe Browsing as -16: WebViewClient.ERROR_UNSAFE_RESOURCE needs API 26)', (() => { const v = read(KOTLIN_VIEW); return /lookup && isOffline\(\) -> "offline"/.test(v) && /ERROR_CONNECT \|\| error\.errorCode == WebViewClient\.ERROR_IO ->\s+if \(isOffline\(\)\) "offline" else "refused"/.test(v) && /ERROR_FAILED_SSL_HANDSHAKE \|\| error\.errorCode == -16\) return/.test(v) && !/\bERROR_UNSAFE_RESOURCE\b/.test(v.replace(/\/\/.*$/gm, '')); })());
 check('kotlin: fallback hosts live for the app session (companion set)', /private val httpsFallbackHosts[\s\S]{0,120}newSetFromMap/.test(view));
 check('kotlin: the crash rebuild resets history and the upgrade', /history\.clear\(\)[\s\S]{0,80}upgrade = null/.test(view));
 check('screen: an untapped download does not open the save sheet', /if \(!opensSaveSheet\(e\.tapped\)\) \{[\s\S]{0,400}DOWNLOAD_HELD_NOTICE[\s\S]{0,200}return;/.test(screen));
+check('screen: what a page raises while the Found list is open is said in the list, not behind it', (() => {
+  const raised = screen.slice(screen.indexOf('onDownloadRequest: (id, e) =>'), screen.indexOf('onPopupBlocked: (id, e) =>'));
+  const newTab = screen.slice(screen.indexOf('const openTabChecked = useCallback('), screen.indexOf('// Loads an address in the active tab.'));
+  return raised.length > 0 && !/showNotice\(/.test(raised + newTab) && (raised + newTab).match(/\bsay\(/g)?.length === 8;
+})());
+check('Found list: a note whose action ends goes with it', /expiresAt\?: number/.test(read('components/browser/useTrayNotes.ts')) && /setTimeout\(\(\) => end\(note\), Math\.max\(0, note\.expiresAt - Date\.now\(\)\)\)/.test(read('components/browser/useTrayNotes.ts')));
+/** Runs the real hook behind the Found list's messages. `told` is every ordinary notice it raised, in order. */
+function trayNotes() {
+  const ts = require('typescript');
+  const js = ts.transpileModule(read('components/browser/useTrayNotes.ts'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 } }).outputText;
+  const slots = [], told = [], timers = [], clock = { now: 1000 };
+  let at = 0, effects = [], out;
+  const slot = (make) => { const i = at++; return slots[i] ??= make(); };
+  const same = (a, b) => a && b && a.length === b.length && a.every((x, i) => Object.is(x, b[i]));
+  const showNotice = (n, ms) => told.push({ ...n, ms });
+  const react = {
+    useState: (first) => { const s = slot(() => ({ v: first })); return [s.v, (next) => { s.v = typeof next === 'function' ? next(s.v) : next; }]; },
+    useRef: (first) => slot(() => ({ current: first })),
+    useCallback: (fn, deps) => { const s = slot(() => ({})); if (!same(s.deps, deps)) { s.v = fn; s.deps = deps; } return s.v; },
+    useEffect: (run, deps) => { const s = slot(() => ({})); if (!same(s.deps, deps)) effects.push(() => { s.off?.(); s.off = run(); s.deps = deps; }); },
+  };
+  const deps = { react, '../../context/EngineContext': { useEngineActions: () => ({ showNotice }) }, './FloatingSheet': { afterSheetCloses: (fn) => fn() } };
+  const exports = {};
+  require('vm').runInNewContext(js, { exports, require: (k) => deps[k], Date: { now: () => clock.now }, setTimeout: (fn) => timers.push(fn) });
+  const draw = (open) => { for (let i = 0; i < 3; i++) { at = 0; effects = []; out = exports.useTrayNotes(open); effects.forEach((run) => run()); } return out; };
+  return { draw, told, clock };
+}
+check('Found list: the same words waiting twice are said once, and a button is never dropped', (() => {
+  const t = trayNotes();
+  const { say, end } = t.draw(true);
+  for (let i = 0; i < 10; i++) say({ message: 'held' }, 6000);
+  say({ message: 'failed', keep: true, onAction() {} }, 8000);
+  say({ message: 'failed', keep: true, onAction() {} }, 8000);
+  const seen = [];
+  for (let n = t.draw(true).note; n; n = t.draw(true).note) { seen.push(n.message); end(n); }
+  return seen.join() === 'held,failed,failed';
+})());
+check('Found list: closing it tells what was never in view, and nothing twice', (() => {
+  const t = trayNotes();
+  const { say, noteSeen } = t.draw(true);
+  const [read, busy] = [{ message: 'read' }, { message: 'adding', busy: true }];
+  [busy, read, { message: 'drm' }, { message: 'in this list', closed: { message: 'open Files', actionLabel: 'Open', onAction() {} } }, { message: 'failed', keep: true, onAction() {} }].forEach((n) => say(n, 5000));
+  t.draw(true);
+  noteSeen(read);
+  t.draw(false);
+  t.draw(true);
+  t.draw(false);
+  // The one that failed takes the screen, so the others wait behind it; none replaces another.
+  return t.told.map((n) => n.message).join() === 'failed,drm,open Files' && t.told[2].actionLabel === 'Open' && t.told.slice(1).every((n) => n.wait === true && !n.error);
+})());
+check('Found list: the list says which message was in view, and a held download has words for a closed list', /told\.current\.add\(inView\);\s*onNoteSeen\?\.\(inView\);/.test(read('components/browser/FoundTray.tsx')) && /onNoteSeen=\{noteSeen\}/.test(screen) && /say\(trayOpen \? \{ message: DOWNLOAD_HELD_LISTED, closed: held \} : held, 6000\)/.test(screen));
+check('Found list: two messages with a button are both told, and a Retry only as long as it works', (() => {
+  const t = trayNotes();
+  const { say } = t.draw(true);
+  const button = { keep: true, actionLabel: 'Retry', onAction() {} };
+  // Each error takes the screen and the one before it waits behind, so the button that ends first has to be told last.
+  say({ message: 'cut off', ...button, expiresAt: t.clock.now + 5000 }, 8000);
+  say({ message: 'batch', ...button }, 8000);
+  t.draw(true);
+  t.clock.now += 3000;
+  t.draw(false);
+  const both = t.told.map((n) => [n.message, n.ms, n.error, !!n.onAction, n.expiresAt].join()).join(' ');
+  const late = trayNotes();
+  late.draw(true).say({ message: 'cut off', ...button, expiresAt: late.clock.now + 5000 }, 8000);
+  late.draw(true);
+  late.clock.now += 4900;
+  late.draw(false);
+  return both === 'batch,8000,true,true, cut off,2000,true,true,6000' && late.told.length === 1 && !late.told[0].onAction && !late.told[0].actionLabel && late.told[0].ms === 5000;
+})());
+check('notices: one that waits its turn never replaces another still in its time', /\(held \|\| noticeQueue\.current\.length > 0 \|\| \(next\.wait && left > 0\)\)/.test(read('context/EngineContext.tsx')));
 check('screen: the hint shows once per page and ends with the tray or a timer', /foundHintDue\(foundCount, data\.hint, trayOpen, pageLoading\)/.test(screen) && /const pageLoading = page\?\.loading === true/.test(screen) && /FOUND_HINT_MS/.test(screen) && /d\.hint = 'idle'/.test(screen));
+check('screen: the note asks the live settings before it starts and while it shows', /const note = foundNote\(prefs\)/.test(screen) && /const hintShown = note === 'shown' && /.test(screen) && /if \(!note \|\| !hasPage \|\| !foundHintDue\(/.test(screen) && /\}, \[note, showPages, hasPage, foundCount, data\.hint/.test(screen));
+check('screen: the spoken note says the same sentence once per page, only with the page in front', /if \(note === 'spoken'\) \{\s*if \(!showPages\) return;\s*announceFound\(foundCount\);\s*patch\(activeId, \(d\) => void \(d\.hint = 'done'\)\);\s*return;/.test(screen) && /announceFound = \(count: number\) => AccessibilityInfo\.announceForAccessibility\(foundHintText\(count\)\)/.test(read('components/browser/FilesButton.tsx')));
 check('event type has tapped', /tapped: boolean;/.test(read('modules/maglev-engine/src/MaglevBrowser.tsx')));
 const browserPrefs = read('utils/prefs/browser.ts');
 const browserProps = read('modules/maglev-engine/src/MaglevBrowser.tsx');

@@ -226,6 +226,22 @@ class VideoSitesTest {
         ReadCookies.clear()
     }
 
+    @Test fun aReadsSecureCookieMarksItsWholeHeader() {
+        ReadCookies.clear()
+        val video = "https://v16-webapp-prime.tiktok.com/video/1?tk=a"
+        ReadCookies.noteRead(mapOf(video to "a=1; Path=/; Secure; b=2; Domain=.tiktok.com; Path=/"), 1_000L)
+        val opts = linkedMapOf<String, Any?>("from_read" to true)
+        ReadCookies.addTo(opts, video, 2_000L)
+        assertEquals(
+            listOf(
+                mapOf("host" to "v16-webapp-prime.tiktok.com", "cookie" to "a=1; b=2", "secure" to true),
+                mapOf("host" to "tiktok.com", "cookie" to "b=2"),
+            ),
+            (opts["headers"] as Map<*, *>)["Cookies"] as List<*>,
+        )
+        ReadCookies.clear()
+    }
+
     @Test fun readCookiesReadExpiresAsSecondsOrAsADate() {
         assertEquals(1445412480L, ReadCookies.expiresOf("1445412480"))
         assertEquals(1445412480L, ReadCookies.expiresOf("Wed, 21 Oct 2015 07:28:00 GMT"))
@@ -401,6 +417,81 @@ class VideoSitesTest {
         assertEquals("https://a.test/x#top", VideoSites.plainEntryUrl("https://a.test/x#top"))
     }
 
+    /** What yt-dlp 2026.08.19 prints for a flat read of each kind of list, made by its own extractors from invented songs. */
+    private fun listFixture(name: String) = JSONObject(File("../../../scripts/fixtures/video-sites/list-$name.json").readText())
+
+    @Test fun aMusicSitesListKeepsTheSitesOwnLinks() {
+        val lists = mapOf(
+            // A track SoundCloud lists by number only: yt-dlp gives its address in SoundCloud's API and no title.
+            "soundcloud-set" to listOf("https://soundcloud.com/example-artist/first-light", "https://api-v2.soundcloud.com/tracks/111222334"),
+            "bandcamp-album" to listOf("https://exampleartist.bandcamp.com/track/opening", "https://exampleartist.bandcamp.com/track/second-song"),
+            "mixcloud-playlist" to listOf("https://www.mixcloud.com/exampledj/session-one/", "https://www.mixcloud.com/exampledj/session-two/"),
+            // Audiomack's album reader gives each song's file, and the album's page as every song's page.
+            "audiomack-album" to listOf(
+                "https://music.example.com/tracks/intro.mp3?Expires=1&Signature=x", "https://music.example.com/tracks/outro.mp3?Expires=1&Signature=x",
+            ),
+        )
+        for ((name, links) in lists) {
+            val out = VideoSites.trimPlaylist(listFixture(name))
+            val rows = out.getJSONArray("entries")
+            assertEquals(name, links, (0 until rows.length()).map { rows.getJSONObject(it).getString("url") })
+            assertEquals(name, 0, out.optInt("no_link", -1))
+        }
+    }
+
+    @Test fun anIdAloneIsNeverAYouTubeLinkOnAnotherSite() {
+        for (name in listOf("soundcloud-set", "bandcamp-album", "mixcloud-playlist", "audiomack-album")) {
+            val raw = listFixture(name)
+            // The second song comes without its link: only its id, or an id with the list's own page.
+            raw.getJSONArray("entries").getJSONObject(1).remove("url")
+            val out = VideoSites.trimPlaylist(raw)
+            assertEquals(name, 1, out.getJSONArray("entries").length())
+            assertEquals(name, 1, out.optInt("no_link", -1))
+            assertFalse(name, out.toString().contains("youtube.com") || out.toString().contains("ytimg.com"))
+        }
+    }
+
+    @Test fun anEntrysOwnPageStandsInForAMissingLink() {
+        val raw = listFixture("bandcamp-album")
+        val page = "https://exampleartist.bandcamp.com/track/second-song"
+        // Eleven characters, as long as a YouTube id: the row must not get a YouTube picture either.
+        raw.getJSONArray("entries").getJSONObject(1).put("id", "38097443abc").put("webpage_url", page).remove("url")
+        val out = VideoSites.trimPlaylist(raw)
+        val row = out.getJSONArray("entries").getJSONObject(1)
+        assertEquals(page, row.getString("url"))
+        assertFalse(row.has("thumbnail"))
+        assertEquals(0, out.optInt("no_link", -1))
+    }
+
+    @Test fun anIdAloneIsStillAYouTubeVideoOnYouTube() {
+        val watch = "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
+        val picture = "https://i.ytimg.com/vi/dQw4w9WgXcQ/mqdefault.jpg"
+        fun row(list: String, entry: JSONObject): JSONObject {
+            val raw = JSONObject().put("id", "L1").put("extractor_key", list).put("entries", JSONArray(listOf(entry)))
+            return VideoSites.trimPlaylist(raw).getJSONArray("entries").getJSONObject(0)
+        }
+        val id = { JSONObject().put("id", "dQw4w9WgXcQ").put("title", "A video") }
+        for (r in listOf(
+            row("YoutubeTab", id()),
+            row("YoutubeTab", id().put("ie_key", "Youtube").put("url", "dQw4w9WgXcQ")),
+            // Another site's list can hold a YouTube video, and says so on the entry.
+            row("Generic", id().put("ie_key", "Youtube")),
+        )) {
+            assertEquals(watch, r.getString("url"))
+            assertEquals(picture, r.getString("thumbnail"))
+        }
+    }
+
+    @Test fun aPrivateVideoIsNotCountedAsMissingItsLink() {
+        val raw = JSONObject().put("id", "L1").put("extractor_key", "YoutubeTab").put("entries", JSONArray(listOf(
+            JSONObject().put("id", "aaaaaaaaaaa").put("title", "[Private video]"),
+            JSONObject().put("id", "bbbbbbbbbbb").put("title", "A video"),
+        )))
+        val out = VideoSites.trimPlaylist(raw)
+        assertEquals(1, out.getJSONArray("entries").length())
+        assertEquals(0, out.optInt("no_link", -1))
+    }
+
     @Test fun snapchatLinksAreSortedBeforeAnyRead() {
         assertEquals("https://www.snapchat.com/spotlight/W7_abc", VideoHosts.snapchatSpotlight("https://www.snapchat.com/spotlight/W7_abc"))
         assertEquals("https://www.snapchat.com/spotlight/W7_abc", VideoHosts.snapchatSpotlight("https://www.snapchat.com/@someone/spotlight/W7_abc?share_id=1"))
@@ -413,13 +504,27 @@ class VideoSitesTest {
         assertFalse(VideoHosts.isSnapchat("https://notsnapchat.com/spotlight/x"))
     }
 
-    @Test fun aBrokenSnapchatReaderSaysSoPlainly() {
-        for (code in listOf(VideoSites.FAILED, VideoSites.NOT_SUPPORTED, VideoSites.NO_VIDEO, VideoSites.OUTDATED)) {
-            assertEquals(code, VideoSites.SNAPCHAT_DOWN, VideoSites.snapchatError(VideoSites.VideoSitesException(code, "x")).code)
-        }
-        for (code in listOf(VideoSites.VIDEO_UNAVAILABLE, VideoSites.CANCELLED, VideoSites.READ_TIMEOUT, VideoSites.SNAPCHAT_STORY)) {
-            assertEquals(code, VideoSites.snapchatError(VideoSites.VideoSitesException(code, "x")).code)
-        }
+    @Test fun quickSharePicksThePublishedSpotlightFileAfterTrimming() {
+        val page = "https://www.snapchat.com/spotlight/W7_clip"
+        val file = "https://cf-st.sc-cdn.net/d/example.27.IRZXSOY?part=one"
+        val html = """<script type="application/ld+json">{"@type":"VideoObject","name":"Clip","url":"$page",
+            "contentUrl":"$file","encodingFormat":"video/mp4","width":540,"height":960}</script>"""
+        val trimmed = VideoSites.trim(SnapchatSpotlight.parse(page, html)!!)
+        assertNull(VideoSites.checkReadable(trimmed))
+        val option = VideoSiteInfo.pick(VideoSiteInfo.build(trimmed), "1080")!!
+        assertEquals(file, option.video.url)
+        assertEquals(540, option.height)
+        assertEquals("mp4", option.ext)
+        assertNull(option.audio)
+        assertFalse(option.audioOnly)
+    }
+
+    @Test fun snapchatErrorsDistinguishRemovedBlockedAndTemporaryFailures() {
+        assertEquals(VideoSites.FAILED, VideoSites.snapchatFailure(0).code)
+        for (status in listOf(404, 410)) assertEquals(VideoSites.VIDEO_UNAVAILABLE, VideoSites.snapchatFailure(status).code)
+        for (status in listOf(401, 403, 429)) assertEquals(VideoSites.BLOCKS_READER, VideoSites.snapchatFailure(status).code)
+        assertEquals(VideoSites.READ_TIMEOUT, VideoSites.snapchatFailure(408).code)
+        assertEquals(VideoSites.FAILED, VideoSites.snapchatFailure(503).code)
     }
 
     private fun thumbs(vararg w: Int) = org.json.JSONArray(w.map { JSONObject().put("url", "https://scontent.cdninstagram.com/v/p$it.jpg").put("width", it).put("height", it) })
@@ -439,7 +544,7 @@ class VideoSitesTest {
         assertEquals(listOf(2, 3), info.photos.map { it.position })
         assertEquals(1080, info.photos[0].width)
         assertTrue(info.photos[0].url.endsWith("p1080.jpg"))
-        assertTrue(info.photos[0].preview.endsWith("p150.jpg"))
+        assertTrue(info.photos[0].preview?.endsWith("p150.jpg") == true)
         assertEquals("Post by someone 2.jpg", VideoSiteInfo.photoFileName(info.copy(title = "Post by someone"), info.photos[0]))
     }
 
@@ -500,11 +605,13 @@ class VideoSitesTest {
         assertEquals(listOf(1, 3), info.photos.map { it.position })
         assertEquals(listOf(2, 4), info.videoItems.map { it.position })
         assertEquals(20.0, info.videoItems[1].durationSec)
+        assertEquals(listOf("v2", "v4"), info.videoItems.map { it.mediaId })
         // The video at a place (`img_index`): what a queue entry of All reads.
         assertEquals("v4", VideoSites.trim(raw, 4).getString("id"))
         // A place that holds a photo falls back to the first video.
         assertEquals("v2", VideoSites.trim(raw, 3).getString("id"))
         // A queue entry whose video has no formats on a later read fails instead of saving the first video.
+        assertTrue(VideoSites.requestedVideoMissing(raw, 5))
         assertTrue(VideoSites.requestedVideoMissing(raw, 3))
         assertFalse(VideoSites.requestedVideoMissing(raw, 4))
         assertFalse(VideoSites.requestedVideoMissing(raw, null))
@@ -727,6 +834,13 @@ class VideoSitesTest {
         assertFalse(BatchRules.needsNetwork("torrent", "magnet:?xt=urn:btih:abc"))
         assertTrue(BatchRules.needsNetwork("torrent", "https://a.test/x.torrent"))
         assertEquals("q1:e3", BatchRules.mark("q1", "e3"))
+        val hash = "89abcdef0123456789abcdef0123456789abcdef"
+        val marked = "https://indexer.example/download?id=7#x.maglev.private=1&xt=urn:btih:$hash"
+        assertEquals(hash, BatchRules.trackerOnlyHash(marked))
+        assertNull(BatchRules.trackerOnlyHash("https://indexer.example/a.torrent"))
+        assertNull(BatchRules.trackerOnlyHash(marked.dropLast(1)))
+        assertNull(BatchRules.trackerOnlyHash("magnet:?xt=urn:btih:$hash&x.maglev.private=1"))
+        assertTrue(BatchRules.fitsKind("torrent", marked))
         // Undo deletes a torrent's files only when the engine found none of them on disk at the add.
         assertTrue(BatchRules.torrentFilesOurs(mapOf("files_were_there" to false)))
         assertFalse(BatchRules.torrentFilesOurs(mapOf("files_were_there" to true)))
@@ -1046,6 +1160,10 @@ class VideoSitesTest {
             ),
         )
         assertEquals("vid-created", PlaylistQueue.findAdd(pq, pe, plSnap))
+        pe.put("id", VideoSiteInfo.postId(2, true, "original"))
+        assertNull(PlaylistQueue.findAdd(pq, pe, plSnap))
+        val ours = mapOf("origin" to BatchRules.mark(pq.getString("id"), pe.getString("id")), "id" to "chosen")
+        assertEquals("chosen", PlaylistQueue.findAdd(pq, pe, mapOf("downloads" to listOf(ours))))
         assertNull(PlaylistQueue.findAdd(pq, pe, mapOf("ok" to true, "downloads" to emptyList<Map<String, Any?>>())))
     }
 

@@ -27,6 +27,15 @@
             <action android:name="android.intent.action.VIEW" />
             <data android:scheme="http" android:mimeType="audio/*" />
         </intent>
+        <!-- The Passwords page names the phone's password app (API 30+ package visibility). -->
+        <intent>
+            <action android:name="android.service.autofill.AutofillService" />
+        </intent>
+        <!-- "Open in another app" asks whether any other app takes a shared link before it opens the share sheet. -->
+        <intent>
+            <action android:name="android.intent.action.SEND" />
+            <data android:mimeType="text/plain" />
+        </intent>
         <!-- WebViewSupport.openSettings opens the system page of whichever WebView provider is installed (API 30+ package visibility). -->
         <package android:name="com.android.chrome" />
         <package android:name="com.google.android.webview" />
@@ -36,6 +45,15 @@
     <application
         android:requestLegacyExternalStorage="true"
         tools:targetApi="q">
+
+        <receiver android:name=".news.NewsReceiver" android:exported="false" />
+        <activity
+            android:name=".news.NewsOpenActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
 
         <service
             android:name=".service.MaglevTorrentService"
@@ -80,13 +98,13 @@
             </intent-filter>
         </receiver>
 
-        <!-- Restarts downloads after a reboot or an app update. directBootAware only so LOCKED_BOOT_COMPLETED is delivered (and ignored) before unlock. -->
+        <!-- Restarts downloads after a reboot, once the phone is unlocked, or an app update. Never directBootAware: Android
+             would start Maglev before the unlock without androidx.startup's provider, and WorkManager would stay
+             uninitialised in that process. -->
         <receiver
             android:name=".BootReceiver"
-            android:directBootAware="true"
             android:exported="false">
             <intent-filter>
-                <action android:name="android.intent.action.LOCKED_BOOT_COMPLETED" />
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
             </intent-filter>

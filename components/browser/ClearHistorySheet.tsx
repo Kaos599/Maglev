@@ -1,15 +1,19 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
-import { clearBrowserData, clearTabStates } from 'maglev-engine';
+import { clearBrowserData, clearSiteIcons, clearTabStates } from 'maglev-engine';
 import { useTheme } from '../../context/ThemeContext';
 import { useEngineActions } from '../../context/EngineContext';
 import { ThemeColors, radius, spacing, type } from '../../constants/theme';
 import { haptic } from '../../constants/haptics';
 import { historyCopy, notices } from '../../constants/copy';
+import { passwordCopy } from '../../constants/passwordCopy';
+import { passwordsApi } from '../../utils/passwords/bridge';
+import { failure } from '../../utils/passwords/errors';
 import { PixelIcon } from '../PixelIcon';
 import { Banner, Button, ButtonPair, ListRow, PressableScale, Sheet } from '../ui';
 import { clearHistoryRange } from '../../utils/history';
 import { clearSiteChecks } from '../../utils/prefs/search';
+import { forgetSiteIcons } from '../../utils/browser/siteIcons';
 
 export type ClearRange = 'hour' | 'today' | 'week' | 'all';
 export type ClearMode = 'range' | 'browsing-data';
@@ -23,11 +27,12 @@ interface Data {
   history: boolean;
   cookies: boolean;
   cache: boolean;
+  passwords: boolean;
 }
 
 /**
- * One sheet for both clears. 'range' picks how far back history goes. 'browsing-data' has three checkboxes,
- * all ticked at first. Clear stays disabled until something is chosen.
+ * One sheet for both clears. 'range' picks how far back history goes. 'browsing-data' has four checkboxes,
+ * all ticked at first but Passwords, which can't be got back. Clear stays disabled until something is chosen.
  */
 export function ClearHistorySheet({ visible, mode, onClose }: { visible: boolean; mode: ClearMode; onClose: () => void }) {
   const { colors } = useTheme();
@@ -35,23 +40,39 @@ export function ClearHistorySheet({ visible, mode, onClose }: { visible: boolean
   const { showNotice } = useEngineActions();
   const [phase, setPhase] = useState<Phase>('choosing');
   const [range, setRange] = useState<ClearRange | null>(null);
-  const [data, setData] = useState<Data>({ history: true, cookies: true, cache: true });
+  const [data, setData] = useState<Data>({ history: true, cookies: true, cache: true, passwords: false });
+  const [why, setWhy] = useState<string | null>(null);
 
   // Every opening starts at Choosing.
   useEffect(() => {
     if (!visible) return;
     setPhase('choosing');
     setRange(null);
-    setData({ history: true, cookies: true, cache: true });
+    setData({ history: true, cookies: true, cache: true, passwords: false });
+    setWhy(null);
   }, [visible]);
 
-  const chosen = mode === 'range' ? range !== null : data.history || data.cookies || data.cache;
+  const chosen = mode === 'range' ? range !== null : data.history || data.cookies || data.cache || data.passwords;
   const busy = phase === 'clearing';
 
   const run = async () => {
     if (!chosen || busy) return;
     haptic('tap');
     setPhase('clearing');
+    setWhy(null);
+    // First, because it asks for the fingerprint or screen lock: a prompt that is closed must leave everything as it was.
+    if (mode === 'browsing-data' && data.passwords) {
+      const reply = await passwordsApi.passwordsClear();
+      if (!reply.ok) {
+        const f = failure(reply);
+        if (f) haptic('fail');
+        setWhy(f?.text ?? null);
+        setPhase(f ? 'failed' : 'choosing');
+        return;
+      }
+      // Gone already, so a retry of what follows doesn't ask for the unlock again.
+      setData((d) => ({ ...d, passwords: false }));
+    }
     try {
       if (mode === 'range') {
         await clearHistoryRange(range as ClearRange);
@@ -68,6 +89,11 @@ export function ClearHistorySheet({ visible, mode, onClose }: { visible: boolean
           await clearHistoryRange('all');
           await clearTabStates();
         }
+      }
+      // Saved site icons say where the person has been. They come back as pages are opened again.
+      if (mode !== 'range' || range === 'all') {
+        await clearSiteIcons();
+        forgetSiteIcons();
       }
     } catch {
       haptic('fail');
@@ -112,6 +138,7 @@ export function ClearHistorySheet({ visible, mode, onClose }: { visible: boolean
                 ['history', copy.history],
                 ['cookies', copy.cookies],
                 ['cache', copy.cache],
+                ['passwords', passwordCopy.clear.title],
               ] as [keyof Data, string][]
             ).map(([key, label]) => (
               <PressableScale
@@ -119,30 +146,33 @@ export function ClearHistorySheet({ visible, mode, onClose }: { visible: boolean
                 onPress={() => tick(key)}
                 disabled={busy}
                 accessibilityRole="checkbox"
-                accessibilityLabel={label}
+                accessibilityLabel={key === 'passwords' ? `${label}. ${passwordCopy.clear.line}` : label}
                 accessibilityState={{ checked: data[key], disabled: busy }}
                 style={styles.checkRow}
               >
                 <View style={[styles.box, data[key] && styles.boxOn]}>
                   {data[key] ? <PixelIcon name="check" size={16} color={colors.onAccent} /> : null}
                 </View>
-                <Text style={styles.checkLabel}>{label}</Text>
+                <View style={styles.checkText}>
+                  <Text style={styles.checkLabel}>{label}</Text>
+                  {key === 'passwords' ? <Text style={styles.checkLine}>{passwordCopy.clear.line}</Text> : null}
+                </View>
               </PressableScale>
             ))}
         {phase === 'failed' ? (
-          <Banner tone="danger" title={mode === 'range' ? notices.browser.historyClearFailed : notices.browser.dataClearFailed} />
+          <Banner tone="danger" title={why ?? (mode === 'range' ? notices.browser.historyClearFailed : notices.browser.dataClearFailed)} />
         ) : null}
         <View style={styles.actions}>
           <ButtonPair>
             <Button
               label={phase === 'failed' ? copy.retry : copy.clear}
-              variant="danger"
+              variant="dangerFilled"
               fullWidth
               loading={busy}
               disabled={!chosen || busy}
               onPress={() => void run()}
             />
-            <Button label={copy.cancel} variant="ghost" fullWidth disabled={busy} onPress={onClose} />
+            <Button label={copy.cancel} variant="secondary" fullWidth disabled={busy} onPress={onClose} />
           </ButtonPair>
         </View>
       </View>
@@ -165,6 +195,8 @@ const makeStyles = (c: ThemeColors) =>
       justifyContent: 'center',
     },
     boxOn: { backgroundColor: c.accent, borderColor: c.accent },
-    checkLabel: { ...type.body, fontSize: type.size.md, color: c.text, flex: 1 },
+    checkText: { flex: 1 },
+    checkLabel: { ...type.body, fontSize: type.size.md, color: c.text },
+    checkLine: { ...type.body, fontSize: type.size.sm, color: c.textMuted },
     actions: { marginTop: spacing.md },
   });

@@ -1,4 +1,5 @@
 // Default filename helpers for browser downloads and streams. Pure TypeScript so plain Node tests can import it.
+import { registrablePart } from '../../utils/browser/popups.ts';
 
 const URL_SCHEME = /^(?:https?|about|blob|data|file):/i;
 const BARE_URL_WITH_PATH = /^[a-z0-9-]+(?:\.[a-z0-9-]+)+\/\S*$/i;
@@ -12,7 +13,7 @@ const JUNK_TITLE_START = /^(?:just a moment|attention required|checking your bro
 const JUNK_TITLE_WORDS = new Set(['home', 'download', 'downloads', 'untitled', 'loading', 'redirecting']);
 
 // Extensions that name the server script that made the page, not the file's type.
-const SCRIPT_EXTS = new Set(['php', 'aspx', 'asp', 'jsp', 'cgi']);
+export const SCRIPT_EXTS = new Set(['php', 'aspx', 'asp', 'jsp', 'cgi']);
 
 const MIME_EXTS: Record<string, string> = {
   'application/pdf': '.pdf', 'application/zip': '.zip', 'application/x-7z-compressed': '.7z',
@@ -75,14 +76,15 @@ function splitExtension(name: string): { stem: string; ext: string } {
 
 /**
  * "Me at the zoo - YouTube" is "Me at the zoo": a tail after a dash or bar that is only the page's own site name is
- * cut, once. Any other tail ("Title - Season 2") stays, and so does a title that is nothing but the tail.
+ * cut, once. Any other tail ("Title - Season 2") stays, and so does a title that is nothing but the tail. Only the
+ * site's own name counts, not the rest of its address: "Queen - Live" on live.example.com is a title.
  */
 export function stripSiteSuffix(title: string, pageUrl?: string | null): string {
   const m = /^(.+?)\s+[-–—|·]\s+([^-–—|·]+)$/.exec(title.trim());
   if (!m) return title;
-  const labels = hostOf(pageUrl).split('.').slice(0, -1);
+  const [site, ...rest] = registrablePart(hostOf(pageUrl)).split('.');
   const tail = m[2].trim().toLowerCase().replace(/\s+/g, '');
-  return tail && labels.includes(tail) ? m[1].trim() : title;
+  return rest.length > 0 && !/^\d+$/.test(site) && tail === site ? m[1].trim() : title;
 }
 
 function cleanFileSegment(raw: string): string {
@@ -137,28 +139,44 @@ function isNumericId(name: string): boolean {
   return /^\d{5,}$/.test(stem) && !/^(?:19|20)\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])$/.test(stem);
 }
 
+/** A control label, address or manifest filename is not a player title. */
+export function usablePlayerTitle(raw?: string | null): string {
+  // The scanner already checked the player's own host. The top document can be unrelated.
+  const title = usablePageTitle(raw);
+  return /^(?:play(?: video| audio)?|(?:video|audio|media)(?: player)?|player)$/i.test(title)
+    || /\.(?:m3u8|mpd)(?:[?#]|$)/i.test(title) ? '' : title;
+}
+
 /**
- * Default display name for an HLS/DASH stream: the page title captured with the stream, then the current tab's
- * title only while that tab still shows the stream's page, then the stream's own title, then the manifest name.
+ * Use the matched player's title before the document, probe or manifest fallback. The page's own site name is cut from
+ * the end, as it is for a file. The row in Files shows this same name. The manifest's own name is kept whole: a row's
+ * name can already be the result of this, and must not lose a second tail.
  */
-export function preferredStreamName(args: {
+export function preferredStreamName(args: StreamNameArgs): string {
+  const title = streamTitle(args);
+  return title ? stripSiteSuffix(title, args.itemPageUrl) : cleanFileSegment((args.itemName ?? '').trim().replace(/\.(?:m3u8|mpd)$/i, ''));
+}
+
+type StreamNameArgs = {
+  playerTitle?: string | null;
   pageTitle?: string | null;
   pageUrl?: string | null;
   itemPageTitle?: string | null;
   itemPageUrl?: string | null;
   probeTitle?: string | null;
   itemName?: string | null;
-}): string {
+};
+
+function streamTitle(args: StreamNameArgs): string {
+  const player = usablePlayerTitle(args.playerTitle);
+  if (player) return player;
   const fromItemPage = usablePageTitle(args.itemPageTitle, args.itemPageUrl);
   if (fromItemPage) return fromItemPage;
   if (isSameUrl(args.pageUrl, args.itemPageUrl)) {
     const fromPage = usablePageTitle(args.pageTitle, args.pageUrl);
     if (fromPage) return fromPage;
   }
-  const fromProbe = usablePageTitle(args.probeTitle, args.itemPageUrl);
-  if (fromProbe) return fromProbe;
-  const rawItem = (args.itemName ?? '').trim().replace(/\.(?:m3u8|mpd)$/i, '');
-  return cleanFileSegment(rawItem);
+  return usablePageTitle(args.probeTitle, args.itemPageUrl);
 }
 
 /**
@@ -190,12 +208,37 @@ function splitCompound(name: string): { stem: string; ext: string } {
   return m ? { stem: m[1], ext: m[2] } : splitExtension(name);
 }
 
+/** Keep an observed video container if a later probe only says the response is binary. */
+export function foundMediaType(probed?: string | null, detected?: string | null): string | null | undefined {
+  if (!probed) return detected;
+  if (/^\s*application\/octet-stream\s*(?:;|$)/i.test(probed) && /^\s*video\//i.test(detected ?? '') && mimeExt(detected)) return detected;
+  return probed;
+}
+
+/**
+ * Some players address a video by three tokens separated by dots. The last token is not
+ * a file type. Null means an ordinary name. An empty string means the type is still unknown.
+ */
+export function tokenVideoExtension(name: string, mime?: string | null): string | null {
+  const ext = /^\s*video\//i.test(mime ?? '') ? mimeExt(mime) : '';
+  // The native probe can already have appended the confirmed container to the URL segment.
+  const segment = ext && name.toLowerCase().endsWith(ext) ? name.slice(0, -ext.length) : name;
+  if (segment.endsWith('.MASTER')) return null;
+  const id = /^([A-Za-z0-9_-]{20,})\.\d+\.[A-Z0-9_-]{6,}$/.exec(segment)?.[1];
+  // A year in a release name is not evidence of an identifier.
+  if (!id || !/[a-z]/.test(id) || !/[A-Z]/.test(id) || !/[a-zA-Z]\d[a-zA-Z]/.test(id)) return null;
+  // A chapter number between words can resemble a token. Preserve readable runs of title-case words.
+  if (/\d(?:[A-Z][a-z]{3,}){2}/.test(id)) return null;
+  return ext;
+}
+
 /**
  * True when a server's file name says nothing about the file: empty, only digits, no letters at all, a generic word
  * such as `videoplayback` or `master`, or a long random token. Only these give way to the page's title. A name with
  * words in it, a version, a volume number or a release name is real and is kept.
  */
-export function isMeaninglessFileName(name?: string | null): boolean {
+export function isMeaninglessFileName(name?: string | null, video = false): boolean {
+  if (video && name && tokenVideoExtension(name) !== null) return true;
   const stem = splitCompound((name ?? '').trim()).stem.trim();
   if (!stem) return true;
   if (isPlaceholderFileName(name)) return true;
@@ -237,6 +280,15 @@ function titledFileName(args: { pageTitle?: string | null; pageUrl?: string | nu
   return stem ? `${stem}${ext}` : '';
 }
 
+/** Some video players serve a .pho address even when the response specifies a known video container. */
+export function mediaName(name: string, mime?: string | null): string {
+  if (!/\.pho$/i.test(name) || !/^\s*video\//i.test(mime ?? '')) return name;
+  const ext = mimeExt(mime);
+  const stem = name.slice(0, -4);
+  if (!ext || !stem) return name;
+  return stem.toLowerCase().endsWith(ext) ? stem : stem + ext;
+}
+
 /**
  * Default filename for a direct browser file download. The file's own name is kept unless it is empty or a
  * placeholder and `pageTitle` (passed only when the file is the page's own resource) is usable. The title takes the
@@ -254,19 +306,23 @@ export function preferredFoundFileName(args: {
   /** "Name found files after the page" is on: a usable title names the file when its own name is meaningless. */
   titleFirst?: boolean;
 }): string {
-  const rawName = (args.probeName || args.itemName || '').trim();
+  const rawName = mediaName((args.probeName || args.itemName || '').trim(), args.mime);
+  const isVideo = args.video === true || /^\s*video\//i.test(args.mime ?? '');
+  if (args.titleFirst && isVideo) {
+    const ext = tokenVideoExtension(rawName, args.mime);
+    if (ext !== null) return ext ? titledFileName(args, '') || rawName : rawName;
+  }
   if (args.titleFirst && isMeaninglessFileName(rawName)) {
     const titled = titledFileName(args, rawName);
     if (titled) return titled;
   }
   // A video's address often ends in an id (`6647508.mp4`) that says nothing to the person; the page's title does.
   // Only this narrow case gives way: a number on any other file is still its real name.
-  const isVideo = args.video === true || /^\s*video\//i.test(args.mime ?? '');
   const numericVideoName = isVideo && isNumericId(rawName) && usablePageTitle(args.pageTitle, args.pageUrl) !== '';
   if (rawName && !isPlaceholderFileName(rawName) && !numericVideoName) {
     if (splitExtension(rawName).ext) return rawName;
     // A bare name (a signed link has none of its own): the page's own name for it, else the type's extension.
-    const item = (args.itemName ?? '').trim();
+    const item = mediaName((args.itemName ?? '').trim(), args.mime);
     if (item && item !== rawName && splitExtension(item).ext && !isPlaceholderFileName(item)) return item;
     // Servers send text/plain for files they don't know; a bare name keeps no extension then, so the engine reads the
     // finished file's first bytes for the real type instead.

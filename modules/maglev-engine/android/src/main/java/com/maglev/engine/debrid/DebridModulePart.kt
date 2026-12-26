@@ -33,36 +33,50 @@ internal fun ModuleDefinitionBuilder.debridFunctions(context: () -> Context?) {
         }
     }
 
-    /** [debrid] for a call about one service. An unknown service name is `INVALID_ARGUMENT`. */
-    fun debridWith(promise: Promise, service: String, block: (Context, DebridService) -> Map<String, Any?>) {
+    /** Reserve the service action here, before debrid schedules its IO coroutine. */
+    fun <T> ordered(
+        promise: Promise,
+        service: String,
+        reserve: (DebridService) -> T,
+        block: (Context, DebridService, T) -> Map<String, Any?>,
+    ) {
         val s = DebridService.fromWire(service)
         if (s == null) {
             promise.resolve(Json.failure("INVALID_ARGUMENT", "Unknown debrid service"))
             return
         }
-        debrid(promise) { c -> block(c, s) }
+        val ticket = reserve(s)
+        debrid(promise) { c -> block(c, s, ticket) }
     }
 
-    // Debrid services (TorBox, AllDebrid, Real-Debrid, Offcloud). Accounts, keys and sign-in run in Kotlin; checks, jobs and file choices go to
+    fun debridWith(promise: Promise, service: String, block: (Context, DebridService) -> Map<String, Any?>) {
+        ordered(promise, service, { Unit }) { c, s, _ -> block(c, s) }
+    }
+
+    // Debrid services (TorBox, AllDebrid, Real-Debrid, Offcloud, Premiumize). Accounts, keys and sign-in run in Kotlin; checks, jobs and file choices go to
     // Rust. No answer holds a key. All of it is off the serialized engine thread: the calls reach a service over the net.
     AsyncFunction("debridAccounts") { promise: Promise ->
         debrid(promise) { c -> linkedMapOf("ok" to true, "accounts" to DebridAccounts.accounts(c)) }
     }
-    AsyncFunction("debridConnectStart") { service: String, promise: Promise ->
-        debridWith(promise, service) { _, s -> DebridAccounts.connectStart(s) }
+    AsyncFunction("debridConnectStart") { service: String, attemptId: String, promise: Promise ->
+        ordered(promise, service, { DebridAccounts.beginAttempt(it, attemptId) }) { _, s, ticket -> DebridAccounts.connectStart(s, ticket) }
     }
-    AsyncFunction("debridConnectPoll") { service: String, promise: Promise ->
-        debridWith(promise, service) { c, s -> DebridAccounts.connectPoll(c, s).also { EngineHost.pollNow() } }
+    AsyncFunction("debridConnectPoll") { service: String, attemptId: String, promise: Promise ->
+        ordered(promise, service, { DebridAccounts.capturePoll(it, attemptId) }) { c, s, ticket ->
+            DebridAccounts.connectPoll(c, s, ticket).also { EngineHost.pollNow() }
+        }
     }
-    AsyncFunction("debridConnectCancel") { service: String, promise: Promise ->
-        debridWith(promise, service) { _, s -> DebridAccounts.connectCancel(s) }
+    AsyncFunction("debridConnectCancel") { service: String, attemptId: String, promise: Promise ->
+        ordered(promise, service, { DebridAccounts.cancelSignIn(it, attemptId) }) { _, s, ticket -> DebridAccounts.connectCancel(s, ticket) }
     }
-    AsyncFunction("debridSaveKey") { service: String, key: String, promise: Promise ->
-        debridWith(promise, service) { c, s -> DebridAccounts.saveKey(c, s, key).also { EngineHost.pollNow() } }
+    AsyncFunction("debridSaveKey") { service: String, key: String, attemptId: String, promise: Promise ->
+        ordered(promise, service, { DebridAccounts.beginAttempt(it, attemptId) }) { c, s, attempt ->
+            DebridAccounts.saveKey(c, s, key, attempt).also { if (it["ok"] == true) EngineHost.pollNow() }
+        }
     }
     AsyncFunction("debridDisconnect") { service: String, promise: Promise ->
-        debridWith(promise, service) { c, s ->
-            DebridAccounts.disconnect(c, s)
+        ordered(promise, service, DebridAccounts::cancelAttempts) { c, s, revision ->
+            if (!DebridAccounts.disconnect(c, s, revision)) return@ordered Json.failure("CANCELLED", "Account changed")
             EngineHost.pollNow()
             linkedMapOf("ok" to true)
         }
@@ -89,21 +103,22 @@ internal fun ModuleDefinitionBuilder.debridFunctions(context: () -> Context?) {
             if (DebridService.fromWire(opts["service"] as? String ?: "") == null) {
                 return@debrid Json.failure("INVALID_ARGUMENT", "Unknown debrid service")
             }
-            if (opts["folder"] == null) opts["folder"] = StorageManager.activeTarget(c).path
-            EngineHost.call { NativeCore.nativeAddDebridTorrent(source, Json.toJson(opts)) }.also { EngineHost.pollNow() }
+            opts["folder"] = StorageManager.debridFolder(c, opts["folder"] as? String)
+                ?: return@debrid Json.failure("STORAGE_UNAVAILABLE", "Pick the download folder again")
+            EngineHost.admit { NativeCore.nativeAddDebridTorrent(source, Json.toJson(opts)) }.also { EngineHost.pollNow() }
         }
     }
     AsyncFunction("debridJobAction") { id: String, action: String, promise: Promise ->
-        debrid(promise) { _ -> EngineHost.call { NativeCore.nativeDebridJobAction(id, action) }.also { EngineHost.pollNow() } }
+        debrid(promise) { _ -> EngineHost.admit { NativeCore.nativeDebridJobAction(id, action) }.also { EngineHost.pollNow() } }
     }
     // `filesJson` is `"all"` or a JSON list of file keys.
     AsyncFunction("debridChooseFiles") { id: String, filesJson: String, promise: Promise ->
-        debrid(promise) { _ -> EngineHost.call { NativeCore.nativeDebridChooseFiles(id, filesJson) }.also { EngineHost.pollNow() } }
+        debrid(promise) { _ -> EngineHost.admit { NativeCore.nativeDebridChooseFiles(id, filesJson) }.also { EngineHost.pollNow() } }
     }
     AsyncFunction("debridToTorrent") { id: String, promise: Promise ->
-        debrid(promise) { _ -> EngineHost.call { NativeCore.nativeDebridToTorrent(id) }.also { EngineHost.pollNow() } }
+        debrid(promise) { _ -> EngineHost.admit { NativeCore.nativeDebridToTorrent(id) }.also { EngineHost.pollNow() } }
     }
     AsyncFunction("debridRefreshLink") { id: String, promise: Promise ->
-        debrid(promise) { _ -> EngineHost.call { NativeCore.nativeDebridRefreshLink(id) }.also { EngineHost.pollNow() } }
+        debrid(promise) { _ -> EngineHost.admit { NativeCore.nativeDebridRefreshLink(id) }.also { EngineHost.pollNow() } }
     }
 }

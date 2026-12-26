@@ -59,6 +59,13 @@ A check can belong to more than one area. `--list` shows the areas.
 
 Speed: `tsc` takes about eight seconds and is the slowest. `test-browser-found-files` and `test-p3-reality-contracts` take about a second each. Every other check runs in under a second on a laptop. All of them in a row take about 30 seconds, and four at a time (the default) take 10 to 15.
 
+### Duplicate link decisions
+
+Run `node scripts/test-download-duplicates.js` for the choice list, mock and entry points.
+Run `node scripts/test-engine-restart.js` for automatic conflict lookups after Shut down.
+Run `node scripts/check-models.js specs/download-duplicates --jobs 1` for five safe configurations and twenty-four counterexamples. Run DownloadTreeTest for selection, restart and missing Android bindings.
+From `native/maglev-core`, run `cargo test --lib http_dl::driver::relink_tests::` for failed saves, substituted partials, restart after replacing an empty reservation, racing claims and loopback byte comparisons.
+
 ## What the checks look like
 
 There are four kinds. Knowing which one failed tells you where to look.
@@ -78,7 +85,8 @@ It skips what it cannot see on a dev machine: the compiled `.so` is gitignored, 
 
 | Workflow | When | Job | What it runs |
 |---|---|---|---|
-| `ci.yml` | every push to `main` and `dev` (not for markdown, `docs/`, `screens/` or LICENSE changes), every pull request, manual, and nightly at 02:17 UTC on `dev`'s tree | **Models** | Installs Java and runs `scripts/check-models.js` (see [Models](#models)): every model on pull requests into `main`, on `main`, by hand and nightly; elsewhere only the models whose inputs changed since they last passed. Runs side by side with the other jobs; only **Sign with the release key** waits for it. Skipped on a push to `main` whose tree is exactly the pull request's (the pull request's run checked every model), and on a docs-only pull request |
+| `ci.yml` | every push to `main` and `dev` (not for markdown, `docs/`, `screens/` or LICENSE changes), every pull request, manual, and nightly at 02:17 UTC on `dev`'s tree | **Changed models** or **Full models 1–5** | The `model-checks` workers run `scripts/check-models.js` (see [Models](#models)): every model on pull requests into `main`, on `main`, by hand and nightly; elsewhere only the models whose inputs changed since they last passed. Skipped on a push to `main` that reuses the pull request's result and on a docs-only comparison |
+| | | **Models** | Requires every worker to pass. On full runs it verifies the complete set of reports before saving the model cache. **Sign with the release key** waits for this gate |
 | | | **Rust tests** | `cargo test` on `native/maglev-core` without the JNI feature, and on the TLS verifier shim. The job first fetches the seven filter lists the APK carries (`scripts/build-filter-lists.js`) and the filter tests compile them and run the canaries. Clippy runs but does not block |
 | | | **JS checks** | `node scripts/run-checks.js --no-models --quiet` (tsc, `npm test` and `npm run test:assistant` in one parallel runner that also fails on a printed FAIL), `npm run test:search` (the offline search-provider fixtures), `npm run check:bridge`, `npm run check:exports`, and `node scripts/eval-assistant/run.js --fake` (a scripted model, no key, no network). Skipped only on a push to `main` that reuses the pull request's build |
 | | | **Rust Android** | Builds `libmaglev_core.so` for each ABI (arm64-v8a only for `com.maglev.pr` builds, all three otherwise), or reuses the one built from the same `native/` and build workflow. Fails on a `.so` under 3 MB, a `.so` with fewer than 5 `librqbit` or `dht` strings, or a `.so` without 16 KB page alignment |
@@ -87,7 +95,7 @@ It skips what it cannot see on a dev machine: the compiled `.so` is gitignored, 
 | | | **Sign with the release key** | Pushes to `dev` and `main` only, in the `release-signing` environment: re-signs the test-signed `com.maglev` build with the release key, checks every APK against the certificate pinned in `ReleaseSigner.kt` and that no file inside changed. See [maintaining.md](maintaining.md#signing) |
 | | | **Reuse pull request APKs** | On a push to `main`, finds the pull request's own CI run when the tree is identical, so **Sign with the release key** re-signs its APKs and bundle instead of building again. Not a test |
 | | | **What changed** | Pull requests into `dev` (and runs by hand with `compare_to`): when only docs changed (`.md`, `docs/`, `screens/`, `handbook/`, LICENSE), Models, Rust tests, Rust Android and Build APK skip themselves (a job skipped by its condition reports success, so main's required checks still report). JS checks always run. Also warns on each changed file a model's `code-paths.txt` lists |
-| | | **CI result** | Every run: fails when any job failed or was cancelled (or, on a push to `dev` or `main`, when nothing was signed), passes when every job passed or was skipped by its condition. One check to read per commit |
+| | | **CI result** | Every run: fails when any job failed or was cancelled, when the Models result is missing, when Models skipped without a docs-only comparison or verified reuse, or when a push to `dev` or `main` was unsigned. One check to read per commit |
 | | | **Legacy updaters still reach the next release** | Pull requests that touch versioning, the ABI split, the updater or the release scripts: simulates this version, the next patch and the next minor against every legacy updater (`check-updater-reach.js --simulate`) |
 | `e2e.yml` | manual (tag runs are off until the flows are repaired) | **Maestro flows** | The flows in `.maestro/` on an API 34 x86_64 emulator, against the APK CI built. Report-only: a failing flow warns and writes a summary but never turns the run red |
 | `audit.yml` | Mondays 04:17 UTC, manual, and pull requests that change a lockfile | **cargo audit**, **npm audit** | Known advisories in Rust and npm dependencies. npm fails on high severity, production dependencies only |
@@ -98,16 +106,16 @@ It skips what it cannot see on a dev machine: the compiled `.so` is gitignored, 
 
 **APK builds are opt-in on pull requests into `dev`.** The Rust Android build and **Build APK** skip on a pull request into `dev` (or any base except `main`) unless the pull request has the label `build-apk`. Adding the label starts a new run that builds the `com.maglev.pr` APK for a phone. **CI result** counts the skipped jobs as passed. Pushes to `dev` and `main`, pull requests into `main` (main requires the **Build APK** check) and the nightly run always build. A run started by hand has an `apk` input, on by default, so you can build a phone APK from any branch; turn it off to run the other jobs only. Because every label change starts a run, add `build-apk` before you push your last commit when you can.
 
-**Models** runs at the same time as the other jobs, so the APK build starts at once. A failing model still fails the run, and `CI / Models` is a required check, so the pull request can't merge; **Sign with the release key** waits for it, so nothing is signed with the release key after a failing model. On a push to `main` it is skipped when **Reuse pull request APKs** found the pull request's run (identical tree, and a pull request into `main` checks every model); when `main` builds for itself it runs every model. The release workflow runs the models only before its fallback build: reused APKs come from `main`'s successful run. The job stops after 15 minutes, and TLC stops after 5 minutes on one model.
+Model workers run at the same time as the APK build. **Models** collects their results. A failing model still fails the run, and `CI / Models` is a required check, so the pull request can't merge; **Sign with the release key** waits for it, so nothing is signed with the release key after a failing model. On a push to `main` it is skipped when **Reuse pull request APKs** found the pull request's run (identical tree, and a pull request into `main` checks every model); when `main` builds for itself it runs every model. The release workflow runs the models only before its fallback build: reused APKs come from `main`'s successful run. Every model together takes about 27 minutes. Each worker stops after 60 minutes, and TLC stops after 5 minutes on one model unless its `.cfg` asks for more.
 
 Which models CI runs:
 
 | Run | Models |
 |---|---|
-| Pull request into `main`, push to `main` that builds, started by hand, nightly | Every model (`node scripts/check-models.js`) |
+| Pull request into `main`, push to `main` that builds, started by hand, nightly | Every model across five parallel shards (`node scripts/ci/model-shards.js --plan`) |
 | Pull request into `dev` or another branch, push to `dev`, started by hand with `compare_to` | `--skip-unchanged`: only the models whose inputs changed since they last passed |
 
-A model's inputs are its `.cfg`, every `.tla` in its folder, the TLC jar, `check-models.js` itself and the Java version; TLC reads nothing else, so the same inputs give the same result. A changed `.tla` runs every `.cfg` in its folder again, rejected designs included; a changed `.cfg` runs only itself; a README runs nothing. A run where a model passed leaves a marker named by the hash of its inputs in `.cache/models/passed/`. The nightly run and the pull request into `main` still run every model. CI keeps `.cache/models` with `actions/cache`: each run restores the newest copy its branch can read (its own, its base branch's, or `main`'s) and saves a new one when it passes. A pull request's copy stays in its own scope, so it can never make `dev` or `main` skip a model.
+A model's inputs are its `.cfg`, every `.tla` in its folder, the TLC jar, `check-models.js` itself, and the Java and Node versions. These inputs determine whether a previous result can be reused. A changed `.tla` runs every `.cfg` in its folder again, rejected designs included; a changed `.cfg` runs only itself; a README runs nothing. A run where a model passed leaves a marker named by the hash of its inputs in `.cache/models/passed/`. The nightly run and the pull request into `main` still run every model. CI keeps `.cache/models` with `actions/cache`: each incremental run restores the newest copy its branch can read (its own, its base branch's, or `main`'s) and saves a new one when it passes. Full runs use cached timings to balance folders and never publish partial marker sets. A pull request's copy stays in its own scope, so it can never make `dev` or `main` skip a model.
 
 The Rust and Kotlin tests, the APK build, the signing check and the `.so` gate run only in CI. Nobody installs Rust or Gradle locally. If CI reports a compiler error, fix it from the log.
 
@@ -162,9 +170,11 @@ A check can skip part of itself when the machine cannot see something it needs. 
 
 ## Models
 
-State machines are modelled in TLA+ under `specs/`. `npm run models` (script `scripts/check-models.js`) downloads `tla2tools.jar` once into `.cache/tla/`, verifies its checksum, and runs TLC on every `.cfg` file under `specs/`. Each cfg's first line says whether it should pass or should fail on a named rule (and, optionally, after how many steps), and the run fails when the result differs. It needs Java 11 or newer and says so if Java is missing. Offline, it needs the jar already in `.cache/tla/`. `run-checks.js` runs it first when Java 11 or newer is installed and stops if it fails; without Java it prints one line and goes on. CI runs it in the job **Models** of `ci.yml` (see [What CI runs](#what-ci-runs) for which models each run checks), and a release runs it before its fallback build.
+State machines are modelled in TLA+ under `specs/`. `npm run models` (script `scripts/check-models.js`) downloads `tla2tools.jar` once into `.cache/tla/`, verifies its checksum, and runs TLC on every `.cfg` file under `specs/`. Each cfg's first line says whether it should pass or should fail on a named rule (and, optionally, after how many steps), and the run fails when the result differs. It needs Java 11 or newer and says so if Java is missing. Offline, it needs the jar already in `.cache/tla/`. `run-checks.js` runs it first when Java 11 or newer is installed and stops if it fails; without Java it prints one line and goes on. CI runs it in the `model-checks` workers of `ci.yml` (see [What CI runs](#what-ci-runs)). The separate **Models** job checks their outcomes. A release runs the checker before its fallback build.
 
 It runs several models at once and prints the results in file order. Each model gets its own Java process (TLC keeps its state in static fields and ends with `System.exit`, so models can't share one); each process gets its own temporary folder, because TLC copies the standard modules there before parsing. A heavy model (over 10 seconds last time, or one expected to pass with no time yet) gets half the cores as TLC workers, every other model one. The heaviest start first, by the times in `.cache/models/timings.json`. A model expected to fail that ran on several workers keeps that result only when it is exactly the expected rule and step count; anything else is decided again on one worker, where TLC's search order is fixed, so the reported path is the shortest.
+
+Full CI model runs check separate folders in parallel. The Models gate compares the successful results, including expected counterexamples, with every configuration and input fingerprint in its own pinned checkout before publishing a complete timing and pass-marker cache. An incomplete, repeated, failed or stale report cannot replace the prior cache. Reports are scoped to a workflow attempt; if a partial rerun lacks some reports, rerun all model jobs together.
 
 ```
 npm run models                                       every model
@@ -182,9 +192,29 @@ Run it when you change a state machine or add a feature that moves between state
 These are not part of `run-checks.js`. They need a device.
 
 - **Maestro flows** (`.maestro/`, 21 flows). Each drives the real app: onboarding, adding a magnet, pause and resume, search and add, transfers filters and removal, every Settings screen, a settings round trip through a restart, feeds, the browser's found files. `.maestro/README.md` lists each flow. CI runs them when started by hand from Actions (tag runs are off until the flows are repaired). To run them on a phone: `npm run e2e:phone`. **This clears the app's data and deletes downloads on that device.** Use a spare phone or an emulator.
-- **Device checks** (`scripts/device/`). `test-link-faults.sh` breaks link downloads on purpose (dropped parts, short bodies, servers that refuse extra connections, no range support) and checks each file's SHA-256. `test-service-restart.sh` checks that the service comes back after Android kills the app. They run over `adb` and delete only files they made.
+- **Device checks** (`scripts/device/`). `test-link-faults.sh` breaks link downloads on purpose (dropped parts, short bodies, servers that refuse extra connections, no range support) and checks each file's SHA-256. `test-service-restart.sh` checks that the service comes back after Android kills the app. They run over `adb` and delete only files they made. `check-password-apps.js` is for emulators only: with a test password app of its own it checks that the phone's password app fills in and offers to save in the browser, and hears nothing while Maglev is in charge. The workflow **Password apps** (by hand) runs it on Android 8, 13, 14 and 16.
 - **Performance snapshot** (`scripts/perf/measure.sh <label>`). Cold start, scroll jank, idle CPU and memory on a device. Run it before and after a change you think affects speed.
 - **Assistant eval** (`npm run eval:assistant`). Runs the real Assistant code against a real model over 25 scenarios. Needs an OpenRouter key in `.env.local`. With `--fake` it uses a scripted model and needs neither a key nor a network, and CI runs that form.
+
+### Checking a browser filter upgrade
+
+Use two PR builds on the same emulator. Open Browser in the older build with
+filtering enabled and wait for the lists to compile. Install the new build over
+it with `adb install -r` so the saved engine and list texts survive. Open Browser
+again. Inspect only the filter messages for the running PR app.
+
+```sh
+adb logcat --pid="$(adb shell pidof com.maglev.pr | tr -d '\r')" -d -s MaglevFilters
+```
+
+When the adblock crate version changes, expect `FILTERS_FORMAT` for the old
+engine followed by a compile from the saved lists. The compile log appears
+before the new engine takes over. In Settings → Browser → Blocking → Filter
+lists, wait for the enabled list count to appear without an update or error.
+Stop the PR app with `adb shell am force-stop com.maglev.pr`,
+reopen Browser and run the log command again. Look for `engine loaded` with
+the saved list count. If the same version mismatch repeats, check the version
+written by the Rust engine against the locked dependency.
 
 ### Reading a PR build over adb (no screenshots)
 
@@ -209,7 +239,7 @@ Every APK CI builds for a pull request whose base is not `main` (dev, feature br
 
   The file holds the version, transfers (id, name, state, progress and total bytes, speeds, error code), the video and link queues, Boost status, network state, the engine's settings with secrets removed, the found files of the tab on screen, notification channels, active notifications and the last warnings and errors. Web addresses lose their queries. Cookies, tokens, debrid keys, sign-in data and browsing history are never in it. Logcat tag `MaglevDebug` gets a one-line summary. The same text prints from `adb shell dumpsys activity service com.maglev.pr/com.maglev.engine.service.MaglevTorrentService` while that service is running.
 - **Screen and sheets (level 2 only).** The dump gains a `ui` object: `route` (the route pattern, for example `/torrent/[id]`, never the address with its ids), `params` (every value is `[redacted]` except short choices under the keys `tab`, `section` and `range`), `screenTitle` (only on a screen with no dynamic part), `sheets` (the open sheets, dialogs and cards by name, top one last; the name is the `testID` or just `sheet`, `dialog` or `card`), `keyboard` (`open` or `closed`), `focused` (the accessibility label of the focused input, or null) and `at` (when anything last changed, in ms). Run the dump command above, then read `state.json`. Sheets and dialogs report through `useOverlayTracking`, so a new one needs nothing extra; give it a `testID` to get a useful name. Labels that look like an address or a file name show as `[hidden]`. Below level 2 the app never sends this and the dump has no `ui`.
-- **WebView.** Pages can be inspected over USB: open `chrome://inspect` on a computer, or `adb forward tcp:9222 localabstract:webview_devtools_remote_<pid>` and read `http://localhost:9222/json`.
+- **WebView.** Pages can be inspected over USB: open `chrome://inspect` on a computer, or `adb forward tcp:9222 localabstract:webview_devtools_remote_<pid>` and read `http://localhost:9222/json`. A page's console is only there: WebView writes none of it to the log. A pull request build logs a normal tab's errors itself, as `page error:` under `PageFileJobs`, or under `MaglevFilters` when the page's policy refused something, without the query of any address.
 - **Screen text.** `adb exec-out uiautomator dump /dev/tty` lists what is on screen. It can lag the screen, so take a fresh screenshot before a tap.
 
 A PR that changes something on screen should list the steps a reviewer can repeat on a phone. See [contributing-well.md](contributing-well.md).

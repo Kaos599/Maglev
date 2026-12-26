@@ -2,6 +2,9 @@
 
 use super::*;
 
+// Always take this before inner. A pre-replacement snapshot must never land after the new list.
+pub(super) static SAVE_LOCK: Mutex<()> = Mutex::new(());
+
 /// The whole links Kotlin's encrypted store hands back before a start (`nativeSetKeptLinks`), by session folder. The
 /// restore of that folder's list takes them all: each goes back on its own download or is dropped from memory then.
 static KEPT_LINKS: Mutex<Vec<(PathBuf, HashMap<String, String>)>> = Mutex::new(Vec::new());
@@ -70,7 +73,22 @@ impl Downloads {
         proxy: Option<String>,
         blocked: Vec<String>,
     ) -> Arc<Self> {
+        Self::build_with_staging(
+            handle, session, session_dir, default_dir, proxy, blocked, crate::news::Staging::Direct,
+        )
+    }
+
+    pub(crate) fn build_with_staging(
+        handle: Handle,
+        session: Option<Arc<Session>>,
+        session_dir: &Path,
+        default_dir: &Path,
+        proxy: Option<String>,
+        blocked: Vec<String>,
+        staging: crate::news::Staging,
+    ) -> Arc<Self> {
         let me = Arc::new(Downloads {
+            staging,
             handle,
             session,
             session_dir: session_dir.to_path_buf(),
@@ -79,20 +97,29 @@ impl Downloads {
             blocked: Mutex::new(download_tags(&blocked)),
             proxy: Mutex::new(proxy),
             clients: Mutex::new(HashMap::new()),
+            busy_links: Mutex::new(HashMap::new()),
             counter: AtomicU64::new(1),
             max_active: AtomicU32::new(DEFAULT_MAX_ACTIVE_DOWNLOADS),
             start_lock: Mutex::new(()),
             metered: AtomicBool::new(false),
             last_save: Mutex::new(Instant::now()),
             sort_config: Mutex::new(crate::config::SortByTypeConfig::default()),
+            segment_memory: stream::SegmentMemory::for_this_phone(),
             #[cfg(test)]
             boost_test: AtomicBool::new(false),
             #[cfg(test)]
             space_test: Mutex::new(None),
             #[cfg(test)]
             side_gap_test: Mutex::new(None),
+            #[cfg(test)]
+            list_writes_test: AtomicU32::new(0),
+            #[cfg(test)]
+            stop_sync_test: Mutex::new(None),
+            #[cfg(test)]
+            sync_fails_test: Mutex::new(None),
             admission: Mutex::new(()),
             // Unknown until Kotlin's first figure. Unit tests have no Kotlin to send one, so they start as not staging.
+            targets: Mutex::new(TargetSpaces::default()),
             target_free: std::sync::atomic::AtomicI64::new(if cfg!(test) { TARGET_NOT_STAGING } else { TARGET_UNKNOWN }),
             torrent_writers: std::sync::OnceLock::new(),
             retrying: Mutex::new(std::collections::HashSet::new()),
@@ -119,11 +146,84 @@ impl Downloads {
         folders.insert(self.default_dir.clone());
         for f in folders {
             super::super::sidecar::sweep_stale_sidecar_tmp(&f, SIDECAR_TMP_MIN_AGE);
+            // An unfinished download settles its names when it is restored. A finished one can still have a note of a name
+            // that could not be settled then. A look at the folder first: few have a note, and a list can be long.
+            if files::has_name_note(&f) {
+                for rec in self.inner.lock().records.values().filter(|r| r.state == State::Finished && Path::new(&r.folder) == f) {
+                    files::settle_name(rec);
+                }
+            }
         }
+    }
+
+    /// At start, once the sort settings are known: the same for the folders by type below the default folder. A download
+    /// removed before that start names its folder in no record any more, so its temp file would stay for good. The default
+    /// names count too, for files from before a folder got a name of its own. Only `sweep_stale_sidecar_tmp`'s names go:
+    /// "Music" may well be the user's.
+    pub fn sweep_type_folders(&self) {
+        let (now, defaults) = (self.sort_config.lock().folders.clone(), crate::config::SortByTypeFolders::default());
+        let names: std::collections::BTreeSet<&str> = now.names().into_iter().chain(defaults.names()).collect();
+        for name in names.into_iter().filter(|n| !n.is_empty()) {
+            super::super::sidecar::sweep_stale_sidecar_tmp(&self.default_dir.join(name), SIDECAR_TMP_MIN_AGE);
+        }
+    }
+
+    pub(crate) fn news_busy(&self) -> bool {
+        self.inner.lock().records.values().any(|r| matches!(r.state,
+            State::None | State::Resolving | State::Queued | State::Downloading | State::Verifying))
+    }
+
+    pub(crate) fn news_book(&self) -> Result<Arc<crate::news::Outbox>, EngineError> {
+        let dirty = self.inner.lock().news_dirty;
+        if dirty && !self.save() {
+            return Err(crate::news::unavailable());
+        }
+        let mut inner = self.inner.lock();
+        if inner.news_dirty || inner.news.unavailable {
+            return Err(crate::news::unavailable());
+        }
+        let Inner { news, news_cache, .. } = &mut *inner;
+        Ok(news_cache.get_or_insert_with(|| Arc::new(news.outbox())).clone())
+    }
+
+    pub(crate) fn news_update(&self, delivered: Option<&str>, keys: &[String]) -> Result<(), EngineError> {
+        let dirty = {
+            let mut inner = self.inner.lock();
+            if inner.news.unavailable {
+                return Err(crate::news::unavailable());
+            }
+            let changed = if let Some(key) = delivered {
+                inner.news.deliver(key)
+            } else {
+                inner.news.ack_many(keys)
+            };
+            inner.news_dirty |= changed;
+            inner.news_dirty
+        };
+        if dirty && !self.save() {
+            return Err(crate::news::unavailable());
+        }
+        Ok(())
     }
 
     fn store_path(&self) -> PathBuf {
         self.session_dir.join(STORE_FILE)
+    }
+
+    /// A whole-file restart publishes zero before saving the new generation.
+    /// Only restore may finish that handoff. Never carry bytes across generations.
+    fn restore_keep_checkpoint(rec: &mut DlRecord) -> Option<Sidecar> {
+        if let Ok(current) = Self::owned_checkpoint(rec) {
+            return current;
+        }
+        let mut next = rec.clone();
+        next.keep_generation = Some(rec.keep_generation.unwrap_or(0).checked_add(1)?);
+        let zero = Self::owned_checkpoint(&next).ok().flatten()?;
+        if !matches!(zero.segments.as_slice(), [s] if s.pos == 0) {
+            return None;
+        }
+        rec.keep_generation = next.keep_generation;
+        Some(zero)
     }
 
     /// Loads the list entry by entry. Every download that was working goes back in the queue.
@@ -134,7 +234,17 @@ impl Downloads {
         let mut kept = take_kept_links(&self.session_dir);
         let bytes = match std::fs::read(self.store_path()) {
             Ok(b) => b,
-            Err(_) => return,
+            Err(e) => {
+                // A corrupt list is moved aside. Its absence on the following
+                // start does not make that installation a fresh baseline.
+                let backed_up = std::fs::read_dir(&self.session_dir).is_ok_and(|mut files| {
+                    files.any(|f| f.is_ok_and(|f| f.file_name().to_string_lossy().starts_with("maglev-downloads.corrupt-")))
+                });
+                if e.kind() != std::io::ErrorKind::NotFound || backed_up {
+                    self.inner.lock().news.unavailable = true;
+                }
+                return;
+            }
         };
         let parsed = parse_store(&bytes);
         if parsed.unreadable || parsed.skipped > 0 {
@@ -158,10 +268,15 @@ impl Downloads {
             self.prune_backups();
         }
         if parsed.unreadable {
+            self.inner.lock().news.unavailable = true;
             return;
         }
         let mut inner = self.inner.lock();
+        inner.news = parsed.news;
+        inner.news.resolve(&self.staging);
+        inner.news_dirty = true;
         for mut rec in parsed.records {
+            inner.news.register(&rec.id, rec.state == State::Finished, "h");
             let (next, _) = step(rec.state, Event::Restore);
             rec.state = next;
             // Seen unfinished now: a later finish is a real edge. A finished record from before 0.26 stays at 0.
@@ -186,9 +301,20 @@ impl Downloads {
             }
             // Older builds saved the query of the final link.
             rec.final_url = rec.final_url.as_deref().map(safe_url);
+            // A process stop during an exclusive move can leave the only part
+            // in its recovery directory. Reconcile before measuring progress.
+            if rec.state != State::Finished {
+                publication::recover_legacy_part(&mut rec);
+                files::recover_final_part(&rec);
+            }
             // What is on disk is the truth for how much we hold.
-            if let Some(sc) = Sidecar::load(&sidecar_path(Path::new(&rec.folder), &rec.name)) {
-                if rec.state != State::Finished {
+            if !rec.keep_pending && rec.state != State::Finished {
+                let checkpoint = if rec.keep_started {
+                    Self::restore_keep_checkpoint(&mut rec)
+                } else {
+                    Sidecar::load(&sidecar_path(Path::new(&rec.folder), &rec.name))
+                };
+                if let Some(sc) = checkpoint {
                     rec.held = if sc.stream.is_some() { sc.stream_held() } else { sc.held() };
                 }
             }
@@ -200,7 +326,14 @@ impl Downloads {
             // One you paused (Stop Maglev pauses everything the same way) keeps that pause through the wait: a
             // video-site read's link is read again as soon as the app opens, and without the mark the fresh link would
             // start it by itself. A debrid link, a browser link with cookies and a read's link are all the same here.
-            let expired = rec.state == State::NeedsLink && rec.error.as_ref().is_some_and(|e| e.code == "LINK_EXPIRED");
+            // One that waits because the site answered 401 keeps that error too, while its link is whole. Who asks is looked
+            // up without the cookie or the user name the restart lost, so a saved password can still answer.
+            let asked = !rec.link_cut && !rec.secret_link && !rec.from_read && rec.stream.is_none();
+            let as_it_was = rec.state == State::NeedsLink
+                && rec.error.as_ref().is_some_and(|e| match e.code.as_str() {
+                    "AUTH_REQUIRED" => asked && e.http_status == Some(401),
+                    code => matches!(code, "LINK_EXPIRED" | "SITE_CHECK" | "PAGE_INSTEAD"),
+                });
             // A link whose only secret is its query comes back whole from the phone's encrypted store, and the download
             // goes on as it was. Only a link with the saved scheme, host and path is taken: one left from a link this
             // download had before (Maglev closed before Kotlin heard of the new one) would point at another file.
@@ -209,7 +342,8 @@ impl Downloads {
                 .filter(|l| rec.keep_link && has_secret_query(l) && safe_url(l) == rec.url);
             if let Some(link) = whole {
                 rec.url = link;
-            } else if rec.needs_login && !expired && !(rec.mux_needed && rec.state == State::Verifying) {
+                rec.link_cut = false;
+            } else if rec.needs_login && !as_it_was && !(rec.mux_needed && rec.state == State::Verifying) {
                 let (st, _) = step(rec.state, Event::SecretsLost);
                 if st == State::NeedsLink {
                     if rec.state == State::Paused(PauseReason::User) {
@@ -258,18 +392,39 @@ impl Downloads {
     pub(super) fn save(&self) -> bool {
         // One save at a time, snapshot and write together: two saves racing would let an older list land after a newer
         // one, and a removed download would come back after a restart.
-        static SAVE_LOCK: Mutex<()> = Mutex::new(());
         let _one_at_a_time = SAVE_LOCK.lock();
         *self.last_save.lock() = Instant::now();
-        let (downloads, print) = {
+        let (downloads, print, news) = {
             let inner = self.inner.lock();
-            (inner.records.values().map(persisted).collect(), kept_print(&inner.records))
+            (inner.records.values().map(persisted).collect(), kept_print(&inner.records), inner.news.clone())
         };
         // Kotlin reads the whole links again only when this moves (`kept_links_since`).
         if std::mem::replace(&mut *self.kept_print.lock(), print) != print {
             self.kept_gen.fetch_add(1, Ordering::SeqCst);
         }
-        let file = StoreFile { version: 1, downloads };
+        if !self.write_snapshot(downloads, &news) {
+            return false;
+        }
+        let mut inner = self.inner.lock();
+        if inner.news_dirty && inner.news == news {
+            inner.news_cache = None;
+            inner.news_dirty = false;
+        }
+        true
+    }
+
+    /// The caller holds SAVE_LOCK and supplies receipts from the same snapshot as the records.
+    /// Replacement and name claims already hold inner, so this writer never locks it.
+    pub(super) fn write_snapshot(&self, downloads: Vec<DlRecord>, news: &crate::news::Book) -> bool {
+        #[cfg(test)]
+        self.list_writes_test.fetch_add(1, Ordering::Relaxed);
+        #[derive(Serialize)]
+        struct Saved<'a> {
+            #[serde(flatten)]
+            file: StoreFile,
+            news: &'a crate::news::Book,
+        }
+        let file = Saved { file: StoreFile { version: 1, downloads }, news };
         match serde_json::to_vec(&file) {
             Ok(bytes) => match write_atomic(&self.store_path(), &bytes) {
                 Ok(()) => true,
@@ -297,8 +452,9 @@ impl Downloads {
         self.session.as_ref().and_then(|s| s.ratelimits.get_download_bps())
     }
 
+    /// Never while the engine shuts down: what starts then would be stopped by nobody.
     pub(super) fn has_free_slot(&self, inner: &Inner) -> bool {
-        slot_free(Self::active_count(inner), self.max_active.load(Ordering::Relaxed))
+        !inner.closing && slot_free(Self::active_count(inner), self.max_active.load(Ordering::Relaxed))
     }
 
     pub fn set_proxy(&self, proxy: Option<String>) {

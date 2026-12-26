@@ -64,6 +64,8 @@ mod listen;
 pub mod maglev_diag;
 /// MAGLEV PATCH: extra download-only peers over mobile data (Boost).
 pub mod maglev_mobile;
+/// MAGLEV PATCH: the builder every HTTP client starts from, which picks the TLS provider.
+pub mod maglev_tls;
 mod merge_streams;
 /// MAGLEV PATCH: peer connection encryption (Message Stream Encryption).
 pub mod mse;
@@ -100,7 +102,7 @@ pub use listen::{ListenerMode, ListenerOptions};
 pub use peer_connection::PeerConnectionOptions;
 pub use session::{
     AddTorrent, AddTorrentOptions, AddTorrentResponse, DhtSessionConfig, ListOnlyResponse,
-    SUPPORTED_SCHEMES, Session, SessionOptions, SessionPersistenceConfig,
+    SUPPORTED_SCHEMES, Session, SessionOptions, SessionPersistenceConfig, VerifiedCallbacks,
 };
 pub use stream_connect::ConnectionOptions;
 pub use torrent_state::{

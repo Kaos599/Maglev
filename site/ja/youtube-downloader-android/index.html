@@ -1,0 +1,393 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Android向けYouTubeダウンローダー（広告なし、4K・MP3対応）| Maglev</title>
+<meta name="description" content="Android向けの無料オープンソースYouTubeダウンローダーAPK。4Kまでの動画やショート、Audio only（Opus、M4A、MP3）を一時停止・再開しながら保存。広告なし。">
+<link rel="canonical" href="https://harshdayal.dev/maglev/ja/youtube-downloader-android">
+<link rel="alternate" hreflang="en" href="https://harshdayal.dev/maglev/youtube-downloader-android">
+<link rel="alternate" hreflang="fa" href="https://harshdayal.dev/maglev/fa/youtube-downloader-android">
+<link rel="alternate" hreflang="hi" href="https://harshdayal.dev/maglev/hi/youtube-downloader-android">
+<link rel="alternate" hreflang="ur" href="https://harshdayal.dev/maglev/ur/youtube-downloader-android">
+<link rel="alternate" hreflang="bn" href="https://harshdayal.dev/maglev/bn/youtube-downloader-android">
+<link rel="alternate" hreflang="ar" href="https://harshdayal.dev/maglev/ar/youtube-downloader-android">
+<link rel="alternate" hreflang="pt-BR" href="https://harshdayal.dev/maglev/pt/youtube-downloader-android">
+<link rel="alternate" hreflang="es" href="https://harshdayal.dev/maglev/es/youtube-downloader-android">
+<link rel="alternate" hreflang="fr" href="https://harshdayal.dev/maglev/fr/youtube-downloader-android">
+<link rel="alternate" hreflang="zh-Hans" href="https://harshdayal.dev/maglev/zh/youtube-downloader-android">
+<link rel="alternate" hreflang="ja" href="https://harshdayal.dev/maglev/ja/youtube-downloader-android">
+<link rel="alternate" hreflang="de" href="https://harshdayal.dev/maglev/de/youtube-downloader-android">
+<link rel="alternate" hreflang="ko" href="https://harshdayal.dev/maglev/ko/youtube-downloader-android">
+<link rel="alternate" hreflang="ru" href="https://harshdayal.dev/maglev/ru/youtube-downloader-android">
+<link rel="alternate" hreflang="x-default" href="https://harshdayal.dev/maglev/youtube-downloader-android">
+<meta name="theme-color" content="#05070A">
+<meta name="color-scheme" content="dark">
+<meta name="author" content="Harsh Dayal">
+<link rel="author" href="https://harshdayal.dev">
+<link rel="icon" href="/maglev/favicon.ico" sizes="48x48">
+<link rel="icon" href="/maglev/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/maglev/apple-touch-icon.png">
+<link rel="preload" href="/maglev/assets/fonts/inter-400.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/maglev/assets/fonts/inter-700.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/maglev/assets/fonts/silkscreen-400.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/maglev/assets/site.css">
+<link rel="alternate" type="text/plain" title="llms.txt" href="/maglev/llms.txt">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Maglev">
+<meta property="og:title" content="Android向けYouTubeダウンローダー（広告なし、4K・MP3対応）| Maglev">
+<meta property="og:description" content="Android向けの無料オープンソースYouTubeダウンローダーAPK。4Kまでの動画やショート、Audio only（Opus、M4A、MP3）を一時停止・再開しながら保存。広告なし。">
+<meta property="og:url" content="https://harshdayal.dev/maglev/ja/youtube-downloader-android">
+<meta property="og:image" content="https://harshdayal.dev/maglev/assets/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Maglevのピクセル電車のロゴと、「ほぼすべてのリンクをダウンロード。小さなアプリ1つ。」という言葉">
+<meta property="og:locale" content="ja_JP">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Android向けYouTubeダウンローダー（広告なし、4K・MP3対応）| Maglev">
+<meta name="twitter:description" content="Android向けの無料オープンソースYouTubeダウンローダーAPK。4Kまでの動画やショート、Audio only（Opus、M4A、MP3）を一時停止・再開しながら保存。広告なし。">
+<meta name="twitter:image" content="https://harshdayal.dev/maglev/assets/og.png">
+<meta name="twitter:image:alt" content="Maglevのピクセル電車のロゴと、「ほぼすべてのリンクをダウンロード。小さなアプリ1つ。」という言葉">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "WebSite",
+      "@id": "https://harshdayal.dev/maglev#website",
+      "url": "https://harshdayal.dev/maglev",
+      "name": "Maglev",
+      "publisher": {
+        "@id": "https://harshdayal.dev/#person"
+      }
+    },
+    {
+      "@type": "WebPage",
+      "@id": "https://harshdayal.dev/maglev/ja/youtube-downloader-android#webpage",
+      "url": "https://harshdayal.dev/maglev/ja/youtube-downloader-android",
+      "name": "Android向けYouTubeダウンローダー（広告なし、4K・MP3対応）| Maglev",
+      "description": "Android向けの無料オープンソースYouTubeダウンローダーAPK。4Kまでの動画やショート、Audio only（Opus、M4A、MP3）を一時停止・再開しながら保存。広告なし。",
+      "inLanguage": "ja",
+      "isPartOf": {
+        "@id": "https://harshdayal.dev/maglev#website"
+      },
+      "about": {
+        "@id": "https://harshdayal.dev/maglev#app"
+      },
+      "dateModified": "2026-12-22",
+      "author": {
+        "@id": "https://harshdayal.dev/#person"
+      },
+      "breadcrumb": {
+        "@id": "https://harshdayal.dev/maglev/ja/youtube-downloader-android#breadcrumb"
+      }
+    },
+    {
+      "@type": "BreadcrumbList",
+      "@id": "https://harshdayal.dev/maglev/ja/youtube-downloader-android#breadcrumb",
+      "itemListElement": [
+        {
+          "@type": "ListItem",
+          "position": 1,
+          "name": "Maglev",
+          "item": "https://harshdayal.dev/maglev"
+        },
+        {
+          "@type": "ListItem",
+          "position": 2,
+          "name": "Android向けYouTubeダウンローダー",
+          "item": "https://harshdayal.dev/maglev/ja/youtube-downloader-android"
+        }
+      ]
+    },
+    {
+      "@type": [
+        "SoftwareApplication",
+        "MobileApplication"
+      ],
+      "@id": "https://harshdayal.dev/maglev#app",
+      "name": "Maglev",
+      "alternateName": [
+        "Maglev app",
+        "Maglev APK",
+        "Maglev download manager",
+        "Maglev torrent client"
+      ],
+      "url": "https://harshdayal.dev/maglev",
+      "applicationCategory": "UtilitiesApplication",
+      "applicationSubCategory": "Download manager",
+      "operatingSystem": "Android 7.0 or later",
+      "offers": {
+        "@type": "Offer",
+        "price": "0",
+        "priceCurrency": "USD"
+      },
+      "isAccessibleForFree": true,
+      "license": "https://github.com/Kaos599/Maglev/blob/main/LICENSE",
+      "downloadUrl": "https://github.com/Kaos599/Maglev/releases/latest",
+      "installUrl": "https://apps.obtainium.imranr.dev/redirect?r=obtainium://add/https://github.com/Kaos599/Maglev",
+      "sameAs": [
+        "https://github.com/Kaos599/Maglev",
+        "https://www.reddit.com/r/MaglevDownloader/"
+      ],
+      "author": {
+        "@id": "https://harshdayal.dev/#person"
+      }
+    },
+    {
+      "@type": "Person",
+      "@id": "https://harshdayal.dev/#person",
+      "name": "Harsh Dayal",
+      "url": "https://harshdayal.dev",
+      "sameAs": [
+        "https://github.com/Kaos599"
+      ]
+    }
+  ]
+}
+</script>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "HowTo",
+  "name": "AndroidでYouTube動画をダウンロードする方法",
+  "description": "Maglevは、Android向けの無料オープンソースYouTubeダウンローダーです。動画やショートのリンクを共有または貼り付けて、最大8種類の画質やAudio only（Opus、M4A、MP3）を選べます。一時停止・再開に対応し、Download/Maglevに直接保存。広告もアカウントも不要です。",
+  "step": [
+    {
+      "@type": "HowToStep",
+      "position": 1,
+      "name": "Maglevをインストール",
+      "text": "GitHubのリリースからAPKを入手するか、ObtainiumにMaglevを追加します。MaglevにはAndroid 7以降が必要です。"
+    },
+    {
+      "@type": "HowToStep",
+      "position": 2,
+      "name": "リンクを共有または貼り付ける",
+      "text": "YouTubeアプリでShareをタップし、Maglevを選びます。またはリンクをコピーしてMaglevを開き、+をタップして貼り付けます。ショートのリンクも同じ方法で使えます。"
+    },
+    {
+      "@type": "HowToStep",
+      "position": 3,
+      "name": "画質を選ぶ",
+      "text": "Maglevはスマホ上のyt-dlpで動画を読み取り、最大8種類の画質を、4Kまで表示します。欲しいものをタップしてください。"
+    },
+    {
+      "@type": "HowToStep",
+      "position": 4,
+      "name": "ダウンロードを見守る",
+      "text": "動画はダウンロード中に一時停止・再開ができ、Download/Maglev（新規インストールではVideosフォルダ）に保存されます。ファイルマネージャーや動画プレーヤーからすぐに見つけられます。"
+    }
+  ]
+}
+</script>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "FAQPage",
+  "mainEntity": [
+    {
+      "@type": "Question",
+      "name": "このYouTubeダウンローダーは無料ですか？",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "はい。Maglevは無料で、広告も追跡もアカウントもありません。GPL-3.0のオープンソースです。"
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Maglevは安全ですか？オープンソースですか？",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "ソースコードはGPL-3.0の下、GitHubで公開されており、リリースAPKはGitHub Actionsでビルドされ、1つの鍵で署名されています。公式のGitHubのリリースページかObtainiumからのみダウンロードしてください。"
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "どの画質を選べますか？",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Maglevは動画を読み取り、最大8種類の画質を、動画が4Kに対応していれば4Kまで表示します。ダウンロードを始める前に選ぶことも、カードに普段の画質を使わせることもできます。"
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "MaglevはYouTubeショートをダウンロードできますか？",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "はい。ショートのリンクも他のYouTubeリンクと同じように共有または貼り付け、画質を選んでください。"
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "非公開動画や年齢制限付きの動画もダウンロードできますか？",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "はい。Maglevはその動画にアカウントが必要だと表示します。MaglevのブラウザでYouTubeにログインし、戻ってTry again with my accountをタップしてください。"
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "動画はどこに保存されますか？",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "スマホのDownload/Maglevフォルダ（新規インストールではVideos、Musicなどのフォルダ）に保存され、どのファイルマネージャーからも開けます。Settingsで別のフォルダを選ぶこともできます。"
+      }
+    }
+  ]
+}
+</script>
+</head>
+<body>
+<a class="skip" href="#main">コンテンツへスキップ</a>
+<aside aria-label="Harshの他の作品"><a class="maker-link strip dither" href="https://harshdayal.dev" rel="author"><span class="wrap strip-in"><span class="plate"><svg class="px" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M11 5H5v2h6V5ZM5 7H3v12h2V7Zm12 12H5v2h12v-2Zm2-6h-2v6h2v-6Zm-8 0H9v2h2v-2Zm2-2h-2v2h2v-2Zm2-2h-2v2h2V9Zm2-2h-2v2h2V7Zm2-2h-2v2h2V5Zm2-2h-2v8h2V3ZM21 3h-8v2h8V3Z"/></svg><span>Harshの他の作品</span><span class="strip-url">harshdayal.dev</span></span></span></a></aside>
+<header class="top">
+  <div class="wrap top-in">
+    <a class="brand" href="/maglev/ja"><img src="/maglev/assets/mark.svg" width="46" height="19" alt=""><span class="word">Maglev</span></a>
+    <nav class="links" aria-label="メイン">
+      <a href="/maglev/ja#features">機能</a>
+      <a href="/maglev/docs/ja">ドキュメント</a>
+      <a href="/maglev/ja/compare">比較</a>
+      <a href="/maglev/ja#install">インストール</a>
+      <a href="/maglev/ja#faq">FAQ</a>
+      <a href="/maglev/ja/sponsor">スポンサー</a>
+    </nav>
+    <details class="menu" name="header">
+      <summary aria-label="メニュー"><svg class="px" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M15 3v2h-2V3zm0 8v2h-2v-2zm0 8v2h-2v-2zM13 1v2h-2V1zm0 8v2h-2V9zm0 8v2h-2v-2zM11 3v2H9V3zm0 8v2H9v-2zm0 8v2H9v-2zm2-14v2h-2V5zm0 8v2h-2v-2zm0 8v2h-2v-2z"/></svg><span>メニュー</span></summary>
+      <nav aria-label="メニュー">
+        <a href="/maglev/ja#features">機能</a>
+        <a href="/maglev/docs/ja">ドキュメント</a>
+        <a href="/maglev/ja/compare">比較</a>
+        <a href="/maglev/ja#install">インストール</a>
+        <a href="/maglev/ja#faq">FAQ</a>
+        <a href="/maglev/ja/sponsor">スポンサー</a>
+        <a href="/maglev/ja/privacy">プライバシー</a>
+      </nav>
+    </details>
+    <details class="lang-menu" name="header">
+      <summary aria-label="JA: 言語">JA<svg class="px" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
+      <nav aria-label="言語">
+        <a href="/maglev/youtube-downloader-android" hreflang="en" lang="en">English</a>
+        <a href="/maglev/fa/youtube-downloader-android" hreflang="fa" lang="fa">فارسی</a>
+        <a href="/maglev/hi/youtube-downloader-android" hreflang="hi" lang="hi">हिन्दी</a>
+        <a href="/maglev/ur/youtube-downloader-android" hreflang="ur" lang="ur">اردو</a>
+        <a href="/maglev/bn/youtube-downloader-android" hreflang="bn" lang="bn">বাংলা</a>
+        <a href="/maglev/ar/youtube-downloader-android" hreflang="ar" lang="ar">العربية</a>
+        <a href="/maglev/pt/youtube-downloader-android" hreflang="pt-BR" lang="pt-BR">Português</a>
+        <a href="/maglev/es/youtube-downloader-android" hreflang="es" lang="es">Español</a>
+        <a href="/maglev/fr/youtube-downloader-android" hreflang="fr" lang="fr">Français</a>
+        <a href="/maglev/zh/youtube-downloader-android" hreflang="zh-Hans" lang="zh-Hans">中文</a>
+        <a href="/maglev/ja/youtube-downloader-android" hreflang="ja" lang="ja" aria-current="page">日本語</a>
+        <a href="/maglev/de/youtube-downloader-android" hreflang="de" lang="de">Deutsch</a>
+        <a href="/maglev/ko/youtube-downloader-android" hreflang="ko" lang="ko">한국어</a>
+        <a href="/maglev/ru/youtube-downloader-android" hreflang="ru" lang="ru">Русский</a>
+      </nav>
+    </details>
+    <a class="gh" href="https://github.com/Kaos599/Maglev" rel="noopener" aria-label="GitHub"><svg class="px" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M5 2h4v2H7v2H5V2Zm0 10H3V6h2v6Zm2 2H5v-2h2v2Zm2 2v-2H7v2H3v-2H1v2h2v2h4v4h2v-4h2v-2H9Zm0 0v2H7v-2h2Zm6-12v2H9V4h6Zm4 2h-2V4h-2V2h4v4Zm0 6V6h2v6h-2Zm-2 2v-2h2v2h-2Zm-2 2v-2h2v2h-2Zm0 2h-2v-2h2v2Zm0 0h2v4h-2v-4Z"/></svg><span>GitHub</span></a>
+    <a class="btn primary dl" href="https://github.com/Kaos599/Maglev/releases/download/v1.7/Maglev-v1.7-universal.apk" data-dl="link" rel="noopener" aria-label="Maglev 1.7をダウンロード"><svg class="px" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M21 15v4h-2v-4zm-2 4v2H5v-2zM5 15v4H3v-4zm8-12v14h-2V3zM7 11v2h10v-2zm2 2v2h2v-2zm4 0v2h2v-2zM15 11v2h2v-2z"/></svg><span>ダウンロード</span></a>
+  </div>
+</header>
+<script src="/maglev/assets/site.js" defer></script>
+<script type="application/json" id="dl-strings">{"use.arm64":"ほとんどのスマートフォン向け","use.universal":"どの端末でも","use.x86_64":"Chromebookとエミュレーター向け","file.arm64-v8a":"過去6年ほどに発売されたほとんどのスマートフォン","file.armeabi-v7a":"古い32ビットのスマートフォン","file.x86_64":"Chromebookとエミュレーター","file.universal":"どの端末でも。迷ったらこれ","button":"最新版をダウンロード","buttonTitle":"Maglev {{VERSION}}をダウンロード","recommended":"おすすめ","picked":"お使いのスマートフォン向けに選択","heading":"Maglev {{VERSION}}をダウンロード中","headingDesktop":"スマートフォンにMaglevを入れる","latest":"最新版：Maglev {{VERSION}}","released":"公開日：{{DATE}}","next":"次へ：ファイルをタップしてインストールします。下の手順2で方法を示します。","pickTitle":"別のファイルを選ぶ","pickTitleDesktop":"またはファイルをダウンロード","olderTitle":"古いバージョン","qrTitle":"Androidスマートフォンで読み取る","qrText":"MaglevはAndroidアプリです。スマートフォンでこれを読み取ると入手できます。","qrAlt":"スマートフォンでこのページを開くQRコード","close":"閉じる","didntStart":"開始しませんでしたか？","again":"もう一度ダウンロード","allReleases":"GitHubのすべてのリリース"}</script>
+<script src="/maglev/assets/download.js" defer></script>
+<main id="main">
+<section class="page-head" aria-labelledby="page-title">
+  <div class="grid-bg" aria-hidden="true"></div>
+  <div class="wrap">
+    <nav class="crumbs" aria-label="パンくずリスト"><ol><li><a href="/maglev/ja">Maglev</a></li><li aria-current="page">Android向けYouTubeダウンローダー</li></ol></nav>
+    <h1 id="page-title">Android向けYouTubeダウンローダー</h1>
+    <p class="lede">Maglevは、Android向けの無料オープンソースYouTubeダウンローダーです。動画やショートのリンクを共有または貼り付けて、最大8種類の画質やAudio only（Opus、M4A、MP3）を選べます。一時停止・再開に対応し、Download/Maglevに直接保存。広告もアカウントも不要です。</p>
+    <div class="ctas"><a class="btn primary" href="https://github.com/Kaos599/Maglev/releases/download/v1.7/Maglev-v1.7-universal.apk" data-dl="main" title="Maglev 1.7をダウンロード" aria-label="最新版Maglev 1.7をダウンロード" rel="noopener"><svg class="px" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M21 15v4h-2v-4zm-2 4v2H5v-2zM5 15v4H3v-4zm8-12v14h-2V3zM7 11v2h10v-2zm2 2v2h2v-2zm4 0v2h2v-2zM15 11v2h2v-2z"/></svg><span data-dl-label>最新版をダウンロード</span></a><a class="btn" href="/maglev/ja#install">インストール方法</a></div>
+    <p class="meta">無料、GPL-3.0、広告なし、追跡なし、アカウント不要。Android 7以上。バージョン1.7、更新日2026年12月22日。</p>
+  </div>
+</section>
+
+<section class="install" aria-labelledby="steps-title">
+  <div class="wrap">
+    <h2 id="steps-title" class="h2">AndroidでYouTube動画をダウンロードする方法</h2>
+    <ol class="steps">
+      <li class="card"><span class="n">1</span><h3>Maglevをインストール</h3><p><a href="https://github.com/Kaos599/Maglev/releases/latest" rel="noopener">GitHubのリリース</a>からAPKを入手するか、ObtainiumにMaglevを追加します。MaglevにはAndroid 7以降が必要です。</p></li>
+      <li class="card"><span class="n">2</span><h3>リンクを共有または貼り付ける</h3><p>YouTubeアプリでShareをタップし、Maglevを選びます。またはリンクをコピーしてMaglevを開き、+をタップして貼り付けます。ショートのリンクも同じ方法で使えます。</p></li>
+      <li class="card"><span class="n">3</span><h3>画質を選ぶ</h3><p>Maglevはスマホ上のyt-dlpで動画を読み取り、最大8種類の画質を、4Kまで表示します。欲しいものをタップしてください。</p></li>
+      <li class="card"><span class="n">4</span><h3>ダウンロードを見守る</h3><p>動画はダウンロード中に一時停止・再開ができ、Download/Maglev（新規インストールではVideosフォルダ）に保存されます。ファイルマネージャーや動画プレーヤーからすぐに見つけられます。</p></li>
+    </ol>
+  </div>
+</section>
+
+<section class="prose-sec" aria-label="YouTubeのダウンロードについてもっと知る">
+  <div class="wrap narrow prose">
+    <h2 class="h2">ブラウザを使う方法もある</h2>
+    <p>Maglevの内蔵ブラウザでYouTubeを開き、動画を長押ししてDownloadを選びます。閲覧中はブラウザが広告とトラッカーをブロックします。</p>
+    <p>MaglevはWi-Fi接続時に1日1回yt-dlpを更新するので、YouTube側の変更にも追随できます。Settings → Video sitesでこれをオフにしたり、モバイルデータを許可したりできます。</p>
+    <h2 class="h2">できないこと</h2>
+    <ul class="specs">
+      <li>ライブ配信は保存できません。</li>
+      <li>保護された動画は保存できません。MaglevがDRMを回避することはありません。</li>
+      <li>年齢制限付きやメンバー限定の動画にはアカウントが必要です。MaglevのブラウザでYouTubeにログインすると、Maglevはその動画にそのアカウントを使います。</li>
+      <li>MaglevはGoogle Playにはありません。GitHub、Obtainium、またはホームページに記載された他の入手元からインストールしてください。</li>
+    </ul>
+    <p>ダウンロードする権利のあるものだけを保存してください。Maglevはツールであり、何を保存するかはあなた次第です。</p>
+    <p>Maglevはファイル、マグネットリンク、トレントもダウンロードできます。<a href="/maglev/ja/compare" rel="noopener">他のAndroidダウンロードアプリとの比較</a>をご覧ください。</p>
+  </div>
+</section>
+
+<section id="faq" class="faq" aria-labelledby="faq-title">
+  <div class="wrap narrow">
+    <h2 id="faq-title" class="h2">YouTubeのダウンロードに関するよくある質問</h2>
+    <details>
+      <summary><span class="q">このYouTubeダウンローダーは無料ですか？</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
+      <div class="a"><p>はい。Maglevは無料で、広告も追跡もアカウントもありません。GPL-3.0のオープンソースです。</p></div>
+    </details>
+    <details>
+      <summary><span class="q">Maglevは安全ですか？オープンソースですか？</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
+      <div class="a"><p>ソースコードはGPL-3.0の下、GitHubで公開されており、リリースAPKはGitHub Actionsでビルドされ、1つの鍵で署名されています。公式の<a href="https://github.com/Kaos599/Maglev/releases/latest" rel="noopener">GitHubのリリース</a>ページかObtainiumからのみダウンロードしてください。</p></div>
+    </details>
+    <details>
+      <summary><span class="q">どの画質を選べますか？</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
+      <div class="a"><p>Maglevは動画を読み取り、最大8種類の画質を、動画が4Kに対応していれば4Kまで表示します。ダウンロードを始める前に選ぶことも、カードに普段の画質を使わせることもできます。</p></div>
+    </details>
+    <details>
+      <summary><span class="q">MaglevはYouTubeショートをダウンロードできますか？</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
+      <div class="a"><p>はい。ショートのリンクも他のYouTubeリンクと同じように共有または貼り付け、画質を選んでください。</p></div>
+    </details>
+    <details>
+      <summary><span class="q">非公開動画や年齢制限付きの動画もダウンロードできますか？</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
+      <div class="a"><p>はい。Maglevはその動画にアカウントが必要だと表示します。MaglevのブラウザでYouTubeにログインし、戻ってTry again with my accountをタップしてください。</p></div>
+    </details>
+    <details>
+      <summary><span class="q">動画はどこに保存されますか？</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
+      <div class="a"><p>スマホのDownload/Maglevフォルダ（新規インストールではVideos、Musicなどのフォルダ）に保存され、どのファイルマネージャーからも開けます。Settingsで別のフォルダを選ぶこともできます。</p></div>
+    </details>
+  </div>
+</section>
+<section id="maker" class="maker" aria-labelledby="maker-title">
+  <div class="wrap narrow">
+    <div class="card maker-card">
+      <h2 id="maker-title" class="h3">開発者について</h2>
+      <p>MaglevはHarsh Dayalが開発しています。</p>
+      <p class="maker-links"><a class="btn" href="https://harshdayal.dev" rel="author"><svg class="px" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M11 5H5v2h6V5ZM5 7H3v12h2V7Zm12 12H5v2h12v-2Zm2-6h-2v6h2v-6Zm-8 0H9v2h2v-2Zm2-2h-2v2h2v-2Zm2-2h-2v2h2V9Zm2-2h-2v2h2V7Zm2-2h-2v2h2V5Zm2-2h-2v8h2V3ZM21 3h-8v2h8V3Z"/></svg><span>harshdayal.dev</span></a> <a class="btn" href="https://github.com/Kaos599" rel="me"><svg class="px" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M5 2h4v2H7v2H5V2Zm0 10H3V6h2v6Zm2 2H5v-2h2v2Zm2 2v-2H7v2H3v-2H1v2h2v2h4v4h2v-4h2v-2H9Zm0 0v2H7v-2h2Zm6-12v2H9V4h6Zm4 2h-2V4h-2V2h4v4Zm0 6V6h2v6h-2Zm-2 2v-2h2v2h-2Zm-2 2v-2h2v2h-2Zm0 2h-2v-2h2v2Zm0 0h2v4h-2v-4Z"/></svg><span>GitHubのKaos599</span></a> <a class="btn" href="/maglev/ja/sponsor"><svg class="px" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 22h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 16H5v-2h2v2Zm12 0h-2v-2h2v2ZM5 14H3v-2h2v2Zm16 0h-2v-2h2v2ZM3 12H1V6h2v6Zm20 0h-2V6h2v6ZM13 8h-2V6h2v2ZM5 6H3V4h2v2Zm6 0H9V4h2v2Zm4 0h-2V4h2v2Zm6 0h-2V4h2v2ZM9 4H5V2h4v2Zm10 0h-4V2h4v2Z"/></svg><span>Maglevを支援する</span></a></p>
+    </div>
+  </div>
+</section>
+</main>
+<footer class="foot">
+  <div class="wrap foot-in">
+    <p class="made">開発者 <a href="https://harshdayal.dev" rel="author">Harsh Dayal</a></p>
+    <ul class="foot-links">
+      <li><a href="https://github.com/Kaos599/Maglev/releases/download/v1.7/Maglev-v1.7-universal.apk" data-dl="link" rel="noopener" aria-label="Maglev 1.7をダウンロード APK">ダウンロード</a></li>
+      <li><a href="/maglev/docs/ja">ドキュメント</a></li>
+      <li><a href="https://github.com/Kaos599/Maglev" rel="noopener">ソースコード</a></li>
+      <li><a href="/maglev/ja/compare">アプリを比較</a></li>
+      <li><a href="/maglev/ja#faq">FAQ</a></li>
+      <li><a href="https://github.com/Kaos599/Maglev/issues" rel="noopener">バグを報告</a></li>
+      <li><a href="https://www.reddit.com/r/MaglevDownloader/" rel="noopener">Reddit</a></li>
+      <li><a href="/maglev/ja/sponsor">スポンサー</a></li>
+      <li><a href="/maglev/ja/privacy">プライバシー</a></li>
+      <li><a href="/maglev/ja/brand">ブランド</a></li>
+      <li><a href="https://github.com/Kaos599/Maglev/blob/main/LICENSE" rel="noopener">GPL-3.0ライセンス</a></li>
+    </ul>
+    <p class="fine" dir="ltr">言語: <a href="/maglev" hreflang="en" lang="en">English</a> · <a href="/maglev/fa" hreflang="fa" lang="fa">فارسی</a> · <a href="/maglev/hi" hreflang="hi" lang="hi">हिन्दी</a> · <a href="/maglev/ur" hreflang="ur" lang="ur">اردو</a> · <a href="/maglev/bn" hreflang="bn" lang="bn">বাংলা</a> · <a href="/maglev/ar" hreflang="ar" lang="ar">العربية</a> · <a href="/maglev/pt" hreflang="pt-BR" lang="pt-BR">Português</a> · <a href="/maglev/es" hreflang="es" lang="es">Español</a> · <a href="/maglev/fr" hreflang="fr" lang="fr">Français</a> · <a href="/maglev/zh" hreflang="zh-Hans" lang="zh-Hans">中文</a> · <a href="/maglev/ja" hreflang="ja" lang="ja">日本語</a> · <a href="/maglev/de" hreflang="de" lang="de">Deutsch</a> · <a href="/maglev/ko" hreflang="ko" lang="ko">한국어</a> · <a href="/maglev/ru" hreflang="ru" lang="ru">Русский</a></p>
+    <p class="fine" dir="ltr">アイコンはGerrit Halfmannによる<a href="https://github.com/halfmage/pixelarticons" rel="noopener">Pixelarticons</a>（MIT）です。フォントはInterとSilkscreen（SIL Open Font License）で、このサイトから配信しています。Maglev v1.7、ページ更新日 2026年12月22日。</p>
+  </div>
+</footer>
+</body>
+</html>

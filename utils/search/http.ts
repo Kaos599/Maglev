@@ -5,9 +5,9 @@
 // site gets neither.
 
 import { isCloudflareChallenge } from './challenge.ts';
-import { clearanceForSite, dropClearance } from './clearance.ts';
+import { clearanceForSite, type Clearance } from './clearance.ts';
 import { decodeWindows1251, isWindows1251 } from './charset.ts';
-import { guardedFetch } from '../guardedFetch.ts';
+import { guardedFetch, readCapped, stoppable } from '../guardedFetch.ts';
 
 export const APP_VERSION = '0.1.0';
 export const USER_AGENT = `Maglev/${APP_VERSION} (Android)`;
@@ -19,11 +19,17 @@ export class ProviderError extends Error {
   status?: number;
   /** True when trying the next mirror makes sense (network error or 5xx). */
   retryable: boolean;
-  constructor(kind: ProviderErrorKind, message: string, status?: number) {
+  /** The page that refused, for a check or a refusal: the last address asked, after any redirect. */
+  page?: string;
+  /** The pass of a check that page was asked with, if any. */
+  cleared?: Clearance;
+  constructor(kind: ProviderErrorKind, message: string, status?: number, page?: string, cleared?: Clearance) {
     super(message);
     this.name = 'ProviderError';
     this.kind = kind;
     this.status = status;
+    this.page = page;
+    this.cleared = cleared;
     this.retryable = kind === 'network' || (kind === 'http' && (status ?? 0) >= 500);
   }
 }
@@ -53,22 +59,27 @@ export const API_KEY_REFUSED_MESSAGE = 'This source refused the search. Check it
 /** Words a bot-check page carries (DDoS-Guard, Cloudflare, captcha walls). A plain maintenance page has none. */
 const BOT_CHECK_MARKERS = /ddos-guard|ddos guard|cloudflare|cf-chl|challenge-platform|just a moment|checking your browser|captcha|attention required|enable javascript and cookies|sucuri|verify you are human/i;
 
+/** The most one page or JSON answer may hold, so an endless or huge reply never fills the phone's memory. */
+const MAX_TEXT_BYTES = 32 * 1024 * 1024;
+
 export async function httpText(url: string, opts: HttpOptions): Promise<string> {
   const headers: Record<string, string> = { ...opts.headers, Accept: opts.accept };
   if (opts.contentType) headers['Content-Type'] = opts.contentType;
-  // The cleared host whose check the answering hop used, if any.
-  const last: { clearedHost: string | null } = { clearedHost: null };
+  // The address the answering hop asked, and the check it used, if any.
+  const last: { url: string; cleared?: Clearance } = { url };
   let res: Response;
+  const request = stoppable(opts.signal);
   try {
     res = await guardedFetch(url, {
       method: opts.method ?? 'GET',
-      signal: opts.signal,
+      signal: request.signal,
       headers,
       body: opts.body,
       allowOwnStart: opts.allowOwnStart,
       perHop: (hopUrl) => {
         const cleared = clearanceForSite(hopUrl);
-        last.clearedHost = cleared?.host ?? null;
+        last.url = hopUrl;
+        last.cleared = cleared;
         return { headers: { 'User-Agent': cleared?.userAgent ?? USER_AGENT }, credentials: cleared ? 'include' : 'omit' };
       },
     });
@@ -79,16 +90,19 @@ export async function httpText(url: string, opts: HttpOptions): Promise<string> 
   const type = res.headers.get('content-type') ?? '';
   let text: string;
   try {
-    // fetch().text() always reads UTF-8; some Cyrillic sites still answer in windows-1251.
-    text = isWindows1251(type) ? decodeWindows1251(new Uint8Array(await res.arrayBuffer())) : await res.text();
+    const bytes = await readCapped(res, MAX_TEXT_BYTES, request.stop);
+    if (!bytes) throw new ProviderError('parse', 'Unexpected response');
+    // Decoded once, from all the bytes, so a character split between two pieces stays whole. UTF-8 unless the site
+    // says otherwise: some Cyrillic sites still answer in windows-1251.
+    text = isWindows1251(type) ? decodeWindows1251(bytes) : new TextDecoder().decode(bytes);
   } catch (e) {
+    if (e instanceof ProviderError) throw e;
     if (opts.signal.aborted) throw new ProviderError('cancelled', 'Canceled');
     throw new ProviderError('network', e instanceof Error ? e.message : 'Network error');
   }
   if (isCloudflareChallenge(res.status, res.headers, text)) {
-    // A cleared host that is challenged again has lost its clearance: the chip must come back.
-    if (last.clearedHost) dropClearance(last.clearedHost);
-    throw new ProviderError('challenge', 'Needs a quick check', res.status);
+    // The pass this request used stays: a site may guard this page and not its search. Only a search drops it (runProvider).
+    throw new ProviderError('challenge', 'Needs a quick check', res.status, last.url, last.cleared);
   }
   const isHtml = /html/i.test(type) || /^\s*<(!doctype|html)/i.test(text);
   const botCheck = isHtml && BOT_CHECK_MARKERS.test(text);
@@ -96,9 +110,9 @@ export async function httpText(url: string, opts: HttpOptions): Promise<string> 
   // shows a bot check (and is no Cloudflare check Maglev can open, caught above) reads as one.
   if (res.status === 401 || res.status === 403) {
     const refused = res.status === 401 && opts.hasApiKey ? API_KEY_REFUSED_MESSAGE : REFUSED_MESSAGE;
-    throw new ProviderError('blocked', botCheck ? 'Blocked by a bot check' : refused, res.status);
+    throw new ProviderError('blocked', botCheck ? 'Blocked by a bot check' : refused, res.status, last.url, last.cleared);
   }
-  if (res.status === 503 && botCheck) throw new ProviderError('blocked', 'Blocked by a bot check', res.status);
+  if (res.status === 503 && botCheck) throw new ProviderError('blocked', 'Blocked by a bot check', res.status, last.url, last.cleared);
   // A 502/503/504 without bot-check markers is the site being down (a maintenance page), not a bot check.
   if (res.status === 502 || res.status === 503 || res.status === 504) {
     throw new ProviderError('http', res.status === 503 ? 'Down for maintenance' : 'Not answering right now', res.status);

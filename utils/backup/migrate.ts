@@ -5,13 +5,15 @@
 import { migrateSettings } from '../../modules/maglev-engine/src/MaglevSettingsStore.ts';
 import { sanitizeSortByType } from '../../modules/maglev-engine/src/sortFolders.ts';
 import { parseStatsSection } from '../stats/backup.ts';
-import { normalizeInfoHash } from '../../modules/maglev-engine/src/magnet.ts';
+import { privateMagnet } from '../search/magnet.ts';
+import { normalizeInfoHash, parseMagnet } from '../../modules/maglev-engine/src/magnet.ts';
 import {
   BACKUP_FORMAT,
   BACKUP_VERSION,
   PREF_KEY_LIST,
   buildMagnet,
   isPlainObject,
+  scrubPref,
   scrubSecrets,
   stripDeviceBound,
   type Backup,
@@ -46,10 +48,10 @@ function indicesOf(v: unknown): number[] | null {
   return out.length ? out : null;
 }
 
-function normalizeTorrent(raw: unknown): BackupTorrent | null {
+function normalizeTorrent(raw: unknown, excluded: ReadonlySet<string>): BackupTorrent | null {
   if (!isPlainObject(raw)) return null;
   const hash = normalizeInfoHash(str(raw.infoHash));
-  if (!hash) return null;
+  if (!hash || excluded.has(hash)) return null;
   const name = str(raw.name);
   const trackers: string[] = [];
   // Trackers are read from the stored magnet, so the two can never disagree.
@@ -135,24 +137,35 @@ function migrateBackup(raw: unknown): ParseResult {
   for (const key of PREF_KEY_LIST) {
     const value = prefsIn[key];
     if (value === undefined || value === null || typeof value !== 'object') continue;
-    prefs[key] = scrubSecrets(value);
+    prefs[key] = scrubPref(key, value);
   }
   const settings = isPlainObject(raw.settings) ? stripDeviceBound(migrateSettings(scrubSecrets(raw.settings))) : null;
   let resetSortFolders: Backup['resetSortFolders'];
-  if (
-    isPlainObject(raw.settings) &&
-    isPlainObject(raw.settings.storage) &&
-    raw.settings.storage.sortByType !== undefined
-  ) {
-    const res = sanitizeSortByType(raw.settings.storage.sortByType);
+  // The file holds settings in the store's { version, settings } envelope; migrateSettings opens it the same way.
+  const saved = isPlainObject(raw.settings) && isPlainObject(raw.settings.settings) ? raw.settings.settings : raw.settings;
+  if (isPlainObject(saved) && isPlainObject(saved.storage) && saved.storage.sortByType !== undefined) {
+    const res = sanitizeSortByType(saved.storage.sortByType);
     if (res.resetCategories.length > 0) resetSortFolders = res.resetCategories;
   }
 
+  const entries = Array.isArray(raw.torrents) ? raw.torrents : [];
+  // An entry that still carries Search's restriction is left out. Normalization rebuilds the magnet without custom
+  // parameters, so exclude both identities before deduplication, or an earlier unmarked copy would start public discovery.
+  // Maglev's own export never writes such an entry: it leaves restricted torrents out. A backup from an earlier version may
+  // hold private torrents that nothing here can tell apart (a tracker's address proves nothing). Those are restored as
+  // ordinary magnets, and the private rules apply once their metadata shows the flag.
   const seenHashes = new Set<string>();
+  for (const entry of entries) {
+    if (!isPlainObject(entry) || !privateMagnet(str(entry.magnet))) continue;
+    const declared = normalizeInfoHash(str(entry.infoHash));
+    const embedded = parseMagnet(str(entry.magnet))?.infoHash;
+    if (declared) seenHashes.add(declared);
+    if (embedded) seenHashes.add(embedded);
+  }
   const torrents: BackupTorrent[] = [];
-  for (const t of Array.isArray(raw.torrents) ? raw.torrents : []) {
-    const n = normalizeTorrent(t);
-    if (n && !seenHashes.has(n.infoHash)) {
+  for (const t of entries) {
+    const n = normalizeTorrent(t, seenHashes);
+    if (n) {
       seenHashes.add(n.infoHash);
       torrents.push(n);
     }

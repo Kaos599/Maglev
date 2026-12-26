@@ -2,6 +2,7 @@ import * as React from 'react';
 import { Platform, requireNativeViewManager, requireOptionalNativeModule } from 'expo-modules-core';
 import { AppState, StyleSheet, Text, View } from 'react-native';
 import type { StyleProp, ViewStyle } from 'react-native';
+import type { PasswordCharge, PasswordChargeEvent, PasswordFillEvent, PasswordReply } from './MaglevPasswords.ts';
 
 /**
  * Binding for the native browser view `MaglevBrowserView` and the block list calls of the `MaglevEngine` module.
@@ -25,10 +26,14 @@ export type FoundItem = {
   width: number | null;
   height: number | null;
   /** `stream-sniff`: a playlist the page fetched, found by the type the server sent rather than by its address. */
-  source: 'network' | 'page' | 'download' | 'stream-sniff';
+  source: 'network' | 'page' | 'page-more' | 'download' | 'stream-sniff';
   stream: null | 'hls' | 'dash';
+  /** An idle child player declared this playlist. Wait for selection or independent confirmation before probing. */
+  provisional?: boolean;
   pageUrl: string;
   pageTitle: string;
+  /** Title of the player declaring this media address, independent of the document title. */
+  playerTitle?: string | null;
   /** Referer header of the intercepted network request (e.g. an embedded player iframe), when captured. */
   referer?: string | null;
   /** A typed file address: a download of it sends no Referer, even though another page was showing. */
@@ -41,6 +46,14 @@ export type FoundItem = {
    * their player page was served to.
    */
   userAgents?: string[];
+  /** Its place among the page's requests, smaller is earlier. Null: the page only names it. Older native views omit it. */
+  asked?: number | null;
+  /** The `id` of the main playlist that names this one as a quality, sound or subtitles. Null: none is known to. */
+  partOf?: string | null;
+  /** Found on a page of a private tab. It stays set when private browsing ends. */
+  private?: boolean;
+  /** The private session that page belongs to, open or closed by now (`getDownloadCookies`). In memory only, never saved. */
+  session?: string | null;
 };
 
 export type BrowserClearOptions = { cookies: boolean; cache: boolean };
@@ -48,6 +61,8 @@ export type BrowserClearOptions = { cookies: boolean; cache: boolean };
 export type BrowserRefusalReason = 'popup' | 'scheme' | 'ssl' | 'permission' | 'local' | 'notFound' | 'redirectNotFound';
 
 export type BrowserPageEvent = {
+  /** Changes even on a same-address reload. Older native views omit it. */
+  documentId?: string;
   url: string;
   title: string;
   /** True while a video is fullscreen too, so Back leaves fullscreen first. */
@@ -67,6 +82,10 @@ export type BrowserPageEvent = {
   loadFailed?: boolean;
   /** The current load has a page on screen. False from the start of a load, and for a failed one. */
   committed?: boolean;
+  /** The page was loaded in private browsing. True until a new page replaces it, also once the setting is off. */
+  private?: boolean;
+  /** The private session that page belongs to, open or closed by now (`getDownloadCookies`). In memory only, never saved. */
+  session?: string | null;
 };
 
 /**
@@ -82,7 +101,9 @@ export type BrowserBlockedPageEvent = { url: string; reason: 'list' | 'couldntSt
 export type BrowserLoadErrorKind = 'notFound' | 'redirectNotFound' | 'offline' | 'timeout' | 'refused' | 'other';
 export type BrowserLoadErrorEvent = { url: string; kind: BrowserLoadErrorKind };
 
-export type BrowserFoundEvent = { items: FoundItem[] };
+export type BrowserFoundEvent = { documentId?: string; items: FoundItem[]; removedIds?: string[] };
+/** What plays on the page: files players opened by address, and the HLS playlists behind media-source players. */
+export type BrowserPlayingMediaEvent = { documentId?: string; urls: string[]; streams: string[] };
 /** `page` is the count for this page load; `total` is the count since the browser opened. */
 export type BrowserBlockedCountEvent = { page: number; total: number; view: string };
 /** `tapped`: the user typed or tapped to get this file. A download the page starts on its own has `tapped: false` and only joins the Files list. */
@@ -100,6 +121,10 @@ export type BrowserDownloadRequestEvent = {
   handed?: boolean;
   /** The file is an installer or script, so the save sheet warns. Set for page-built files only. */
   installer?: boolean;
+  /** Asked for by a page of a private tab (see `FoundItem.private`). */
+  private?: boolean;
+  /** The private session that page belongs to, open or closed by now (`getDownloadCookies`). In memory only, never saved. */
+  session?: string | null;
 };
 export type BrowserMagnetEvent = { uri: string };
 export type BrowserRefusedEvent = { url: string; reason: BrowserRefusalReason };
@@ -107,7 +132,9 @@ export type BrowserRefusedEvent = { url: string; reason: BrowserRefusalReason };
  * `drm`: the page uses protected video. `blob`: the player streams in a way Maglev can't save.
  * `fileBusy`, `fileFailed`, `fileTooBig`, `fileNoSpace`: copying a file the page built itself (it is working, couldn't, is over the size limit, doesn't fit).
  */
-export type BrowserNoteEvent = { note: 'drm' | 'blob' | 'fileBusy' | 'fileFailed' | 'fileTooBig' | 'fileNoSpace' };
+export type BrowserNoteEvent =
+  | { note: 'interruptedDownload'; ticket: string; expiresAt: number }
+  | { note: 'drm' | 'blob' | 'fileBusy' | 'fileFailed' | 'fileTooBig' | 'fileNoSpace' | 'archiveStopped' };
 
 export type PopupKind = 'window' | 'redirect' | 'app';
 /** Open `url` in a new foreground tab with this tab as its opener. `gesture` is true for a tapped link or `window.open`. */
@@ -142,9 +169,27 @@ export type BrowserMediaHitEvent = { json: string };
 export type BrowserReloadStateEvent = { state: 'start' | 'end' };
 /** `active` is 0-based. `total` is 0 when nothing matches. `done` is false while the page is still being counted. */
 export type BrowserFindResultEvent = { active: number; total: number; done: boolean };
+/** What Save as PDF did: `opened` is Android's print screen; the others say why it didn't open. */
+export type SavePageAnswer = 'opened' | 'noPage' | 'loading' | 'busy' | 'noPrint' | 'failed';
 export type OpenAppResult = { opened: boolean; fallbackUrl: string | null; fallbackBlocked?: boolean };
 
+export type BrowserHttpAuthEvent =
+  | { id: number; cancelled: true }
+  | {
+      id: number;
+      cancelled?: false;
+      origin: string;
+      realm: string;
+      privateMode: boolean;
+      reuse: boolean;
+      /** Who fills in and saves this sign-in. While it is the phone's password app, Maglev offers and saves nothing. */
+      inCharge: PasswordCharge;
+    };
+
 export type MaglevBrowserProps = {
+  onPasswordFill?: (e: PasswordFillEvent) => void;
+  onPasswordCharge?: (e: PasswordChargeEvent) => void;
+  onHttpAuth?: (e: BrowserHttpAuthEvent) => void;
   url?: string;
   /**
    * Where `url` came from. 'typed': the address bar, loaded as typed (blocked and LAN hosts allowed).
@@ -174,14 +219,19 @@ export type MaglevBrowserProps = {
   adBlock?: boolean;
   allowAdsHosts?: string[];
   desktopMode?: boolean;
+  /** Report small pictures and CSS backgrounds too, as `source: 'page-more'`. Default false. */
+  allImages?: boolean;
   /** Page text size in percent, 50 to 200. Default 100. Pinch zoom is separate. */
   textZoom?: number;
   /** Private browsing: the page cache is bypassed while true. */
   privateMode?: boolean;
+  mediaInspection?: boolean;
   /** Pull down at the top of a page to reload it. Default true. */
   pullToRefresh?: boolean;
   /** Refuse third-party cookies ("Block cookies from other sites"). Default true. */
   blockThirdPartyCookies?: boolean;
+  /** Sites whose pages may use third-party cookies all the same, matched on the page host by suffix. */
+  crossSiteAllowHosts?: string[];
   /** Try the https:// twin of an http:// address first ("Try https first"). Default true. */
   httpsFirst?: boolean;
   /** Send Global Privacy Control (the Sec-GPC header and navigator.globalPrivacyControl). Default true. */
@@ -198,6 +248,7 @@ export type MaglevBrowserProps = {
   style?: StyleProp<ViewStyle>;
   onPage?: (e: BrowserPageEvent) => void;
   onFound?: (e: BrowserFoundEvent) => void;
+  onPlayingMedia?: (e: BrowserPlayingMediaEvent) => void;
   onBlockedCount?: (e: BrowserBlockedCountEvent) => void;
   onDownloadRequest?: (e: BrowserDownloadRequestEvent) => void;
   onMagnet?: (e: BrowserMagnetEvent) => void;
@@ -215,7 +266,17 @@ export type MaglevBrowserProps = {
   onLoadError?: (e: BrowserLoadErrorEvent) => void;
 };
 
+/** saveCode: the site let the person in, but the sign-in could not be saved. */
+export type BrowserBoxAnswer = { accepted: boolean; saved?: 'saved' | 'updated' | 'same' | null; saveCode?: string };
+
 export type MaglevBrowserRef = {
+  /**
+   * What the person typed, or a null username to close the box. The site's answer, or a failure when nothing was sent (the
+   * unlock was closed): then the box is still open.
+   */
+  answerHttpAuth(id: number, username: string | null, password: string, save: boolean): Promise<PasswordReply<BrowserBoxAnswer>>;
+  /** Kotlin answers with a saved sign-in after the unlock. Its password never comes here. */
+  answerHttpAuthSaved(id: number, entryId: string): Promise<PasswordReply<BrowserBoxAnswer>>;
   goBack(): void;
   goForward(): void;
   reload(): void;
@@ -223,7 +284,7 @@ export type MaglevBrowserRef = {
   /** For a URL the user typed. Blocked hosts and local addresses may open when typed. */
   loadUrl(url: string): void;
   scan(): void;
-  /** Forget the files this page reported and scan it again. Rejects with VIEW_GONE once the view is destroyed. */
+  /** Scan this page again and report every file once more. Nothing found is forgotten. Rejects with VIEW_GONE once the view is destroyed. */
   resetFound(): Promise<void>;
   /** Cookies and web storage (`cookies`), cache and form data (`cache`). History is not part of it. */
   clearData(options: BrowserClearOptions): void;
@@ -231,6 +292,8 @@ export type MaglevBrowserRef = {
   clearHistoryList(): void;
   /** Loads a held redirect. Unlike `loadUrl` it doesn't count as typed, so the refusals still apply. */
   followRedirect(url: string): Promise<void>;
+  /** Retry an interrupted link only while its original document still owns the ticket. */
+  retryInterruptedDownload(ticket: string): Promise<boolean>;
   /** Opens an intent:, market:, tel:, mailto: or custom-scheme address in another app. Call only after the user said yes. Never rejects. */
   openApp(url: string): Promise<OpenAppResult>;
   /** Highlights matches of `query` and reports them through onFindResult. Rejects with VIEW_GONE once the view is destroyed. */
@@ -239,18 +302,24 @@ export type MaglevBrowserRef = {
   findNext(forward: boolean): Promise<void>;
   /** Removes the highlights. Rejects with VIEW_GONE once the view is destroyed. */
   clearFind(): Promise<void>;
+  /** Save as PDF: opens Android's print screen for this page. Never rejects. */
+  savePage(): Promise<SavePageAnswer>;
   /** Clears this page's localStorage and sessionStorage (main frame only). Reload afterwards. Rejects with VIEW_GONE once the view is destroyed. */
   clearSiteStorage(): Promise<void>;
   /** "Reload without blocking" (true) or "Reload with blocking" (false) for this tab's visit, then reloads. */
   setVisitExempt(on: boolean): void;
   /** The blocked page's Open anyway: loads `url` once without the page check. */
-  openAnyway(url: string): void;
+  openAnyway(url: string): Promise<boolean>;
   /** The tab turns into the start page: this view's page is not saved for when the tab loads again. */
   forgetPage(): void;
 };
 
 type NativeEvent<T> = { nativeEvent: T };
 type NativeProps = {
+  httpAuthEnabled?: boolean;
+  onPasswordFill?: (e: NativeEvent<PasswordFillEvent>) => void;
+  onPasswordCharge?: (e: NativeEvent<PasswordChargeEvent>) => void;
+  onHttpAuth?: (e: NativeEvent<BrowserHttpAuthEvent>) => void;
   url?: string;
   urlSource?: 'typed' | 'link';
   referrer?: string;
@@ -264,10 +333,14 @@ type NativeProps = {
   adBlock?: boolean;
   allowAdsHosts?: string[];
   desktopMode?: boolean;
+  /** Report small pictures and CSS backgrounds too, as `source: 'page-more'`. Default false. */
+  allImages?: boolean;
   textZoom?: number;
   privateMode?: boolean;
+  mediaInspection?: boolean;
   pullToRefresh?: boolean;
   blockThirdPartyCookies?: boolean;
+  crossSiteAllowHosts?: string[];
   httpsFirst?: boolean;
   /** Send Global Privacy Control (the Sec-GPC header and navigator.globalPrivacyControl). Default true. */
   globalPrivacyControl?: boolean;
@@ -279,6 +352,7 @@ type NativeProps = {
   style?: StyleProp<ViewStyle>;
   onPage?: (e: NativeEvent<BrowserPageEvent>) => void;
   onFound?: (e: NativeEvent<BrowserFoundEvent>) => void;
+  onPlayingMedia?: (e: NativeEvent<BrowserPlayingMediaEvent>) => void;
   onBlockedCount?: (e: NativeEvent<BrowserBlockedCountEvent>) => void;
   onDownloadRequest?: (e: NativeEvent<BrowserDownloadRequestEvent>) => void;
   onMagnet?: (e: NativeEvent<BrowserMagnetEvent>) => void;
@@ -327,6 +401,18 @@ export function webViewAvailable(): boolean {
     return Native.webViewAvailable() !== false;
   } catch {
     return true;
+  }
+}
+
+/**
+ * True on a phone with little memory (a low-RAM device, or one sold as 2 GB): it should not build screens before they
+ * are opened. False where there is no such answer (web, the dev simulator).
+ */
+export function lowMemory(): boolean {
+  try {
+    return typeof Native?.lowMemory === 'function' && Native.lowMemory() === true;
+  } catch {
+    return false;
   }
 }
 
@@ -435,6 +521,18 @@ export async function restartMaglev(): Promise<{ ok: boolean; code?: 'BUSY' | 'F
   }
 }
 
+/**
+ * Ends Maglev's process and opens it again because the downloader never answered its start. For a tap while the app still
+ * waits: nothing else gets past a start that hangs. Resolves only when the restart couldn't begin (false). Never throws.
+ */
+export async function restartStalledStart(): Promise<boolean> {
+  try {
+    return (await Native?.restartStalledStart?.()) === true;
+  } catch {
+    return false;
+  }
+}
+
 /** Opens the system page of Chrome or Android System WebView (whichever is installed), else the list of apps. */
 export async function openWebViewSettings(): Promise<boolean> {
   try {
@@ -445,14 +543,20 @@ export async function openWebViewSettings(): Promise<boolean> {
   }
 }
 
+const NOT_ANSWERED: PasswordReply<BrowserBoxAnswer> = { ok: true, accepted: false };
+/** Never rejects. A view that is gone sent nothing, and the text of a native error could quote what was typed. */
+const answered = (reply: Promise<PasswordReply<BrowserBoxAnswer>> | undefined) => (reply ? reply.catch(() => NOT_ANSWERED) : Promise.resolve(NOT_ANSWERED));
+
 export const MaglevBrowser = React.forwardRef<MaglevBrowserRef, MaglevBrowserProps>(function MaglevBrowser(
-  { onPage, onFound, onBlockedCount, onDownloadRequest, onMagnet, onRefused, onCrashed, onPageNote, onNewWindow, onPopupRequest, onPopupBlocked, onLongPress, onFindResult, onMediaHit, onReloadState, onBlockedPage, onLoadError, ...rest },
+  { onHttpAuth, onPasswordFill, onPasswordCharge, onPage, onFound, onPlayingMedia, onBlockedCount, onDownloadRequest, onMagnet, onRefused, onCrashed, onPageNote, onNewWindow, onPopupRequest, onPopupBlocked, onLongPress, onFindResult, onMediaHit, onReloadState, onBlockedPage, onLoadError, ...rest },
   ref,
 ) {
   const nativeRef = React.useRef<MaglevBrowserRef | null>(null);
   React.useImperativeHandle(
     ref,
     () => ({
+      answerHttpAuth: (id, username, password, save) => answered(nativeRef.current?.answerHttpAuth(id, username, password, save)),
+      answerHttpAuthSaved: (id, entryId) => answered(nativeRef.current?.answerHttpAuthSaved(id, entryId)),
       goBack: () => nativeRef.current?.goBack(),
       goForward: () => nativeRef.current?.goForward(),
       reload: () => nativeRef.current?.reload(),
@@ -462,13 +566,21 @@ export const MaglevBrowser = React.forwardRef<MaglevBrowserRef, MaglevBrowserPro
       resetFound: () => nativeRef.current?.resetFound() ?? Promise.resolve(),
       clearData: (options: BrowserClearOptions) => nativeRef.current?.clearData(options),
       clearHistoryList: () => nativeRef.current?.clearHistoryList(),
+      retryInterruptedDownload: (ticket: string) => nativeRef.current?.retryInterruptedDownload(ticket) ?? Promise.resolve(false),
       followRedirect: (url: string) => nativeRef.current?.followRedirect(url) ?? Promise.resolve(),
       findInPage: (query: string) => nativeRef.current?.findInPage(query) ?? Promise.resolve(),
       findNext: (forward: boolean) => nativeRef.current?.findNext(forward) ?? Promise.resolve(),
       clearFind: () => nativeRef.current?.clearFind() ?? Promise.resolve(),
+      savePage: async (): Promise<SavePageAnswer> => {
+        try {
+          return (await nativeRef.current?.savePage()) ?? 'failed';
+        } catch {
+          return 'failed';
+        }
+      },
       clearSiteStorage: () => nativeRef.current?.clearSiteStorage() ?? Promise.resolve(),
       setVisitExempt: (on: boolean) => nativeRef.current?.setVisitExempt(on),
-      openAnyway: (url: string) => nativeRef.current?.openAnyway(url),
+      openAnyway: (url: string) => nativeRef.current?.openAnyway(url) ?? Promise.resolve(false),
       forgetPage: () => nativeRef.current?.forgetPage(),
       openApp: async (url: string): Promise<OpenAppResult> => {
         try {
@@ -495,8 +607,13 @@ export const MaglevBrowser = React.forwardRef<MaglevBrowserRef, MaglevBrowserPro
     <NativeBrowser
       {...rest}
       ref={nativeRef}
+      httpAuthEnabled={!!onHttpAuth}
+      onHttpAuth={onHttpAuth ? (e) => onHttpAuth(e.nativeEvent) : undefined}
+      onPasswordFill={onPasswordFill ? (e) => onPasswordFill(e.nativeEvent) : undefined}
+      onPasswordCharge={onPasswordCharge ? (e) => onPasswordCharge(e.nativeEvent) : undefined}
       onPage={onPage ? (e) => onPage(e.nativeEvent) : undefined}
       onFound={onFound ? (e) => onFound(e.nativeEvent) : undefined}
+      onPlayingMedia={onPlayingMedia ? (e) => onPlayingMedia(e.nativeEvent) : undefined}
       onBlockedCount={onBlockedCount ? (e) => onBlockedCount(e.nativeEvent) : undefined}
       onDownloadRequest={onDownloadRequest ? (e) => onDownloadRequest(e.nativeEvent) : undefined}
       onMagnet={onMagnet ? (e) => onMagnet(e.nativeEvent) : undefined}
@@ -563,8 +680,11 @@ export type FilterListState = {
   failed: 'download' | 'refused' | 'update' | 'waiting' | 'load' | null;
 };
 
-/** `upToDate`: every list answered 304. `stopped`: a switch gave the run up. */
-export type FilterUpdateResult = { kind: 'upToDate' | 'updated' | 'failed' | 'refused' | 'stopped'; lists: string[]; hosts: string[] };
+/**
+ * `upToDate`: every list answered 304. `waiting`: so they did, but `lists` are on and not in use yet. `stopped`: a
+ * switch gave the run up.
+ */
+export type FilterUpdateResult = { kind: 'upToDate' | 'updated' | 'failed' | 'refused' | 'waiting' | 'stopped'; lists: string[]; hosts: string[] };
 
 export type FilterStatus = {
   state: 'starting' | 'ready' | 'applying' | 'updating';
@@ -626,6 +746,28 @@ export function addFilterStatusListener(listener: (s: FilterStatus) => void): ()
  * `clearHistoryRange('all')` in utils/history. Works without the browser screen open.
  */
 export const clearBrowserData = (options: BrowserClearOptions = { cookies: true, cache: true }) => call<object>('clearBrowserData', options);
+
+/**
+ * Says which hosts may keep a site icon (bookmarked ones, and those on the start page; `null` means the start page
+ * list is unchanged) and resolves the icon files there are, keyed by host. `{}` without the native module.
+ */
+export async function syncSiteIcons(bookmarkHosts: string[], frequentHosts: string[] | null): Promise<Record<string, string>> {
+  try {
+    if (typeof Native?.syncSiteIcons !== 'function') return {};
+    return (await Native.syncSiteIcons(bookmarkHosts, frequentHosts)) ?? {};
+  } catch {
+    return {};
+  }
+}
+
+/** Deletes every saved site icon. Never rejects. */
+export async function clearSiteIcons(): Promise<void> {
+  try {
+    if (typeof Native?.clearSiteIcons === 'function') await Native.clearSiteIcons();
+  } catch {
+    // Nothing saved to delete.
+  }
+}
 
 /**
  * Keeps the saved page states of these tabs only (every tab that still exists) and forgets the rest, so a

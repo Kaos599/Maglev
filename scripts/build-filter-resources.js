@@ -68,12 +68,18 @@ const MIME = {
 };
 
 /**
- * Fetches `url`, three tries. A 404 at a pinned commit won't change on a retry, so it is thrown at once with
- * `notFound` set; every other failure is thrown after the last try.
+ * Waits between the tries of one file, in seconds. The files come one after another from a host that answers 503 for a
+ * minute now and then, and giving up fails a build that has already run for ten.
+ */
+const RETRY_WAITS = [2, 5, 15, 30, 45];
+
+/**
+ * Fetches `url`, once more after each of RETRY_WAITS. A 404 at a pinned commit won't change on a retry, so it is thrown
+ * at once with `notFound` set; every other failure is thrown after the last try.
  */
 async function get(url, binary) {
   let last;
-  for (let i = 0; i < 3; i++) {
+  for (let i = 0; i <= RETRY_WAITS.length; i++) {
     try {
       const res = await fetch(url, { headers: { 'User-Agent': 'Maglev build' }, redirect: 'follow', signal: AbortSignal.timeout(60000) });
       if (res.status === 404) throw Object.assign(new Error(`${url}: HTTP 404`), { notFound: true });
@@ -84,7 +90,7 @@ async function get(url, binary) {
     } catch (e) {
       if (e.notFound) throw e;
       last = e;
-      await new Promise((r) => setTimeout(r, 1500 * (i + 1)));
+      if (i < RETRY_WAITS.length) await new Promise((r) => setTimeout(r, RETRY_WAITS[i] * 1000));
     }
   }
   throw new Error(`${url}: ${last && last.message}`);

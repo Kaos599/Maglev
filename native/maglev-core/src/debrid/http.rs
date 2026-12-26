@@ -13,7 +13,7 @@ use std::collections::VecDeque;
 use std::fmt;
 use std::time::Duration;
 
-use super::errors::DebridError;
+use super::errors::{DebridCode, DebridError};
 use super::Service;
 use crate::http_dl::rules::parse_retry_after;
 
@@ -198,11 +198,26 @@ pub struct HttpReply {
     pub body: String,
 }
 
+impl HttpReply {
+    /// True for a body that is not JSON. Every service answers its API in JSON, so this came from something in between: a
+    /// firewall, a captcha page, a network's own sign-in page.
+    pub fn is_page(&self) -> bool {
+        !self.body.trim().is_empty() && serde_json::from_str::<serde::de::IgnoredAny>(&self.body).is_err()
+    }
+
+    /// The error for a reply with no JSON to read. A page says nothing about the key, the plan or the torrent, whatever
+    /// its status, so the call is made again later. Only a bare 401 with no body still means the key was refused.
+    pub fn not_json(&self, service: Service) -> DebridError {
+        let code = if self.status == 401 && !self.is_page() { DebridCode::SignIn } else { DebridCode::Unavailable };
+        DebridError::new(service, code, Some(self.status), None).with_retry_after(self.retry_after)
+    }
+}
+
 /// The client every debrid call uses: no redirects (the APIs never redirect), short connect timeout, a plain
 /// `Maglev` user agent. HTTP/1.1 only, as before reqwest's `http2` feature was on for link downloads: this client has
 /// no way back when a host refuses HTTP/2 (see `http_dl::client`).
 pub fn build_client() -> Result<reqwest::Client, String> {
-    reqwest::Client::builder()
+    librqbit::maglev_tls::client_builder()
         .http1_only()
         .redirect(reqwest::redirect::Policy::none())
         .connect_timeout(CONNECT_TIMEOUT)
@@ -231,13 +246,17 @@ pub async fn send(client: &reqwest::Client, spec: &RequestSpec) -> Result<HttpRe
     if let Some(bytes) = spec.body_bytes() {
         rb = rb.body(bytes);
     }
-    let resp = rb.send().await.map_err(|_| DebridError::unreachable(spec.service))?;
+    let mut resp = rb.send().await.map_err(|_| DebridError::unreachable(spec.service))?;
     let status = resp.status().as_u16();
     let retry_after =
         parse_retry_after(resp.headers().get("retry-after").and_then(|v| v.to_str().ok()));
-    let bytes = resp.bytes().await.map_err(|_| DebridError::unreachable(spec.service))?;
-    if bytes.len() > MAX_BODY_BYTES {
-        return Err(DebridError::unreadable(spec.service, Some(status)));
+    // Piece by piece: a reply with no stated length, or a false one, is dropped at the limit, not read whole first.
+    let mut bytes = Vec::new();
+    while let Some(chunk) = resp.chunk().await.map_err(|_| DebridError::unreachable(spec.service))? {
+        if bytes.len() + chunk.len() > MAX_BODY_BYTES {
+            return Err(DebridError::unreadable(spec.service, Some(status)));
+        }
+        bytes.extend_from_slice(&chunk);
     }
     Ok(HttpReply { status, retry_after, body: String::from_utf8_lossy(&bytes).into_owned() })
 }
@@ -286,6 +305,18 @@ impl Limiter {
     /// Offcloud publishes no limit, so Maglev keeps to 10 a second and 60 a minute.
     pub fn offcloud_calls() -> Self {
         Limiter::new(&[(10, 1_000), (60, 60_000)])
+    }
+
+    /// Premiumize publishes no number either (it answers `rate_limit_reached`), so the same careful cap:
+    /// 10 a second and 60 a minute.
+    pub fn premiumize_calls() -> Self {
+        Limiter::new(&[(10, 1_000), (60, 60_000)])
+    }
+
+    /// How many calls are still inside the longest window.
+    pub fn used(&self, now_ms: u64) -> usize {
+        let longest = self.windows.iter().map(|w| w.1).max().unwrap_or(0);
+        self.stamps.iter().filter(|t| now_ms.saturating_sub(**t) < longest).count()
     }
 
     /// Take a slot now (`Ok`) or say how many ms to wait (`Err`).
@@ -365,6 +396,31 @@ mod tests {
     fn encodes_reserved_characters() {
         assert_eq!(percent_encode("a b&c=d/é"), "a%20b%26c%3Dd%2F%C3%A9");
         assert_eq!(percent_encode("AZaz09-._~"), "AZaz09-._~");
+    }
+
+    #[tokio::test]
+    async fn an_endless_reply_is_dropped_at_the_limit() {
+        use std::io::{Read, Write};
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/", listener.local_addr().unwrap());
+        // The server says how much it managed to send before the caller hung up.
+        let server = std::thread::spawn(move || {
+            let (mut s, _) = listener.accept().unwrap();
+            let _ = s.read(&mut [0u8; 4096]);
+            s.write_all(b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n").unwrap();
+            let piece = vec![b'a'; 64 * 1024];
+            let mut sent = 0;
+            while sent < 8 * MAX_BODY_BYTES && s.write_all(&piece).is_ok() {
+                sent += piece.len();
+            }
+            sent
+        });
+        let spec = RequestSpec::new(Service::TorBox, "torbox.test", Method::Get, url);
+        assert!(send(&build_client().unwrap(), &spec).await.is_err());
+        // Joined off this thread: the connection closes only when this runtime gets to run again.
+        let sent = tokio::task::spawn_blocking(move || server.join().unwrap()).await.unwrap();
+        assert!(sent < 4 * MAX_BODY_BYTES);
     }
 
     #[test]

@@ -1,13 +1,16 @@
-import React, { useEffect, useMemo, useRef } from 'react';
-import { Animated, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import React, { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
+import { Animated, StyleSheet, Text, View, useWindowDimensions, type GestureResponderEvent } from 'react-native';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, motion, radius, spacing, type, touch } from '../../constants/theme';
+import { perTheme } from '../../constants/perTheme';
 import { PixelIcon, PixelIconName } from '../PixelIcon';
 import { PressableScale } from './PressableScale';
 import { useReduceMotion } from '../motion';
+import { fromTouch, tooSoon } from './pressGuard';
+import { useScreenReader } from './useScreenReader';
 import { useDebugButton } from '../../utils/debug/debugControls';
 
-export type ButtonVariant = 'primary' | 'secondary' | 'ghost' | 'danger' | 'dangerFilled';
+export type ButtonVariant = 'primary' | 'secondary' | 'ghost' | 'ghostDanger' | 'danger' | 'dangerFilled';
 export type ButtonSize = 'md' | 'lg';
 
 export interface ButtonProps {
@@ -18,13 +21,25 @@ export interface ButtonProps {
   icon?: PixelIconName;
   loading?: boolean;
   disabled?: boolean;
+  /** Can't be pressed for a moment, and looks as it did: for a wait too short to be worth showing. */
+  held?: boolean;
+  /**
+   * Ignore a finger that comes down in the first half second after the button appears, and again each time this value
+   * changes. For a red button, or one that takes the place of another, so a double tap can't press what it hasn't seen.
+   * TalkBack, switch and keyboard users never wait. Not the label: a size in it changes while a transfer downloads.
+   */
+  guardKey?: string;
   fullWidth?: boolean;
   /** Icon above a smaller label, for two or three equal buttons in one row where a side-by-side label would wrap. */
   stacked?: boolean;
   /** Tighter side padding, for a half-width button in a `ButtonPair`. The label stays on one line, and `onLabelWrap` fires if it still needs two. */
   compact?: boolean;
   onLabelWrap?: () => void;
+  /** Set by `ButtonPair`: 48 dp tall, side by side or stacked, since the last row is what a thumb aims at. */
+  inPair?: boolean;
   accessibilityLabel?: string;
+  /** False for a button that is only the picture of a control around it, so neither a keyboard nor a screen reader stops at it. */
+  focusable?: boolean;
   testID?: string;
   /** Ref to the button, e.g. to return screen reader focus to it. */
   buttonRef?: React.Ref<any>;
@@ -65,30 +80,46 @@ export function LoadingDots({ color }: { color: string }) {
 
 export function Button({
   label,
-  onPress,
+  onPress: act,
   variant = 'primary',
   size = 'md',
   icon,
   loading = false,
   disabled = false,
+  held = false,
+  guardKey,
   fullWidth = false,
   stacked = false,
   compact = false,
   onLabelWrap,
+  inPair = false,
   accessibilityLabel,
+  focusable,
   testID,
   buttonRef,
 }: ButtonProps) {
   const { colors } = useTheme();
   const { fontScale } = useWindowDimensions();
   const styles = useMemo(() => makeStyles(colors), [colors]);
-  const inactive = disabled || loading;
+  const inactive = disabled || held || loading;
+  const reader = useScreenReader();
+  const shownAt = useRef(0);
+  const early = useRef(false);
+  useLayoutEffect(() => {
+    shownAt.current = performance.now();
+  }, [guardKey]);
+  const guarded = guardKey !== undefined && !reader;
+  const onPress = guarded
+    ? (e?: GestureResponderEvent) => {
+        if (!early.current || !fromTouch(e)) act?.();
+      }
+    : act;
   useDebugButton(label, inactive ? undefined : onPress);
 
   const fg =
     variant === 'primary' || variant === 'dangerFilled'
       ? colors.onAccent
-      : variant === 'danger'
+      : variant === 'danger' || variant === 'ghostDanger'
         ? colors.danger
         : variant === 'ghost'
           ? colors.accentText
@@ -98,6 +129,9 @@ export function Button({
     <PressableScale
       onPress={inactive ? undefined : onPress}
       disabled={inactive}
+      onPressIn={guarded ? () => { early.current = tooSoon(shownAt.current, performance.now()); } : undefined}
+      focusable={focusable}
+      accessible={focusable}
       testID={testID}
       pressableRef={buttonRef}
       accessibilityRole="button"
@@ -105,7 +139,7 @@ export function Button({
       accessibilityState={{ disabled: inactive, busy: loading }}
       style={(pressed) => [
         styles.base,
-        size === 'lg' ? styles.lg : styles.md,
+        size === 'lg' ? styles.lg : inPair ? styles.pair : styles.md,
         fullWidth && styles.full,
         stacked && styles.stacked,
         compact && styles.compact,
@@ -126,7 +160,7 @@ export function Button({
   );
 }
 
-const makeStyles = (c: ThemeColors) =>
+const makeStyles = perTheme((c: ThemeColors) =>
   StyleSheet.create({
     base: {
       flexDirection: 'row',
@@ -140,6 +174,7 @@ const makeStyles = (c: ThemeColors) =>
       paddingVertical: spacing.xs,
     },
     md: { minHeight: touch.min },
+    pair: { minHeight: 48 },
     lg: { minHeight: 52 },
     full: { alignSelf: 'stretch' },
     compact: { paddingHorizontal: spacing.md },
@@ -153,9 +188,12 @@ const makeStyles = (c: ThemeColors) =>
     secondaryPressed: { backgroundColor: c.surfaceRaised, borderColor: c.border },
     ghost: { backgroundColor: 'transparent' },
     ghostPressed: { backgroundColor: c.surfaceRaised },
+    ghostDanger: { backgroundColor: 'transparent' },
+    ghostDangerPressed: { backgroundColor: c.surfaceRaised },
     danger: { backgroundColor: 'transparent', borderColor: c.danger },
     dangerPressed: { backgroundColor: c.surfaceRaised, borderColor: c.danger },
     dangerFilled: { backgroundColor: c.danger, borderColor: c.danger },
     dangerFilledPressed: { backgroundColor: c.danger, opacity: 0.88 },
     disabled: { opacity: 0.4 },
-  });
+  }),
+);

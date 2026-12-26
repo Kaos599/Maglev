@@ -1,12 +1,19 @@
 # GitHub's language bar counts bytes. These folders are build and release tooling, saved web pages used as test
-# fixtures, vendored third-party crates, the built website, design pages in the handbook and the store
-# screenshot renderer, so they're left out of the count. Nothing else changes.
+# fixtures, vendored third-party crates, the built website, the docs website, design pages in the handbook and
+# the store screenshot renderer, so they're left out of the count. Nothing else changes.
 scripts/** linguist-detectable=false
 scripts/fixtures/** linguist-vendored
 native/maglev-core/vendor/** linguist-vendored
 site/** linguist-documentation
+docs-site/** linguist-documentation
 *.mmd linguist-detectable=false
 plugins/** linguist-detectable=false
 metro.config.js linguist-detectable=false
 handbook/** linguist-documentation
 store/** linguist-detectable=false
+# Single files inside the app's own folders: saved web pages and mockups, a check beside a model, two stand-ins for
+# Android classes in unit tests, and the small plugin for the bundled yt-dlp.
+*.html linguist-detectable=false
+specs/**/*.js linguist-detectable=false
+modules/maglev-engine/android/src/test/java/android/** linguist-detectable=false
+modules/maglev-engine/android/src/main/assets/** linguist-detectable=false

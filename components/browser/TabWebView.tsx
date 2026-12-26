@@ -6,10 +6,12 @@ import {
   MaglevBrowser,
   type BrowserBlockedCountEvent,
   type BrowserBlockedPageEvent,
+  type BrowserHttpAuthEvent,
   type BrowserLoadErrorEvent,
   type BrowserDownloadRequestEvent,
   type BrowserFindResultEvent,
   type BrowserFoundEvent,
+  type BrowserPlayingMediaEvent,
   type BrowserLongPressEvent,
   type BrowserMediaHitEvent,
   type BrowserMagnetEvent,
@@ -22,6 +24,8 @@ import {
   type BrowserReloadStateEvent,
   type MaglevBrowserRef,
 } from 'maglev-engine';
+import { HttpAuthDialog } from './HttpAuthDialog';
+import type { ChargeEvent, FillEvent } from '../../utils/passwords/types';
 import type { PopupPolicy } from '../../utils/prefs/browser';
 import { mediaHitScript } from '../../utils/browser/mediaHitScript';
 
@@ -35,6 +39,7 @@ const MEDIA_HIT_SCRIPT = mediaHitScript('');
 export type TabHandlers = {
   onPage(id: string, e: BrowserPageEvent): void;
   onFound(id: string, e: BrowserFoundEvent): void;
+  onPlayingMedia(id: string, e: BrowserPlayingMediaEvent): void;
   onBlockedCount(id: string, e: BrowserBlockedCountEvent): void;
   onDownloadRequest(id: string, e: BrowserDownloadRequestEvent): void;
   onMagnet(id: string, e: BrowserMagnetEvent): void;
@@ -50,6 +55,10 @@ export type TabHandlers = {
   onBlockedPage(id: string, e: BrowserBlockedPageEvent): void;
   onLoadError(id: string, e: BrowserLoadErrorEvent): void;
   onReloadState(id: string, e: BrowserReloadStateEvent): void;
+  /** A sign-in box with saved names has the focus, or lost it. Names only. */
+  onPasswordFill(id: string, e: FillEvent): void;
+  /** A sign-in box without saved names has the focus. Only until the line about who is in charge was shown. */
+  onPasswordCharge(id: string, e: ChargeEvent): void;
 };
 
 export interface TabWebViewProps {
@@ -64,10 +73,13 @@ export interface TabWebViewProps {
   adBlock: boolean;
   allowAdsHosts: string[];
   desktopMode: boolean;
+  /** "Show all images" in this tab's Found list. */
+  allImages?: boolean;
   /** Page text size in percent (applies to every live tab). */
   textZoom: number;
   /** Private browsing: the view bypasses the page cache. */
   privateMode: boolean;
+  mediaInspection: boolean;
   popupPolicy: PopupPolicy;
   popupAllowHosts: string[];
   /** Sites whose pop-ups are always refused. */
@@ -78,6 +90,8 @@ export interface TabWebViewProps {
   pullToRefresh: boolean;
   /** Refuse third-party cookies (Settings › Browser › Privacy). Optional: defaults to true, today's behaviour. */
   blockThirdPartyCookies?: boolean;
+  /** Sites with "Allow cookies from other sites" on in this tab (utils/browser/crossSiteCookies.ts). */
+  crossSiteAllowHosts: string[];
   /** Try https:// first for http:// addresses (Settings › Browser › More). Optional: defaults to true. */
   httpsFirst?: boolean;
   /** Send Global Privacy Control (Settings › Browser › Privacy). Default true. */
@@ -162,8 +176,16 @@ export function PageSlot({ slot, offset, pageWidth, pointerEvents, children }: P
  * ignores touches but stays mounted, so switching back is instant. A neighbour of the active tab is shown beside it
  * during a swipe, still paused (native `active` false) and without touches.
  */
-export const TabWebView = React.memo(function TabWebView({ id, url, urlSource, referrer, active, slot, offset, pageWidth, adBlock, allowAdsHosts, desktopMode, textZoom, privateMode, popupPolicy, popupAllowHosts, popupBlockHosts, redirectBlockHosts, redirectAllowPairs, pullToRefresh, blockThirdPartyCookies = true, httpsFirst = true, globalPrivacyControl = true, refreshColor, refreshBackground, appDark, darkPages, handlers: h, register }: TabWebViewProps) {
+export const TabWebView = React.memo(function TabWebView({ id, url, urlSource, referrer, active, slot, offset, pageWidth, adBlock, allowAdsHosts, desktopMode, allImages = false, textZoom, privateMode, mediaInspection, popupPolicy, popupAllowHosts, popupBlockHosts, redirectBlockHosts, redirectAllowPairs, pullToRefresh, blockThirdPartyCookies = true, crossSiteAllowHosts, httpsFirst = true, globalPrivacyControl = true, refreshColor, refreshBackground, appDark, darkPages, handlers: h, register }: TabWebViewProps) {
   const ref = useRef<MaglevBrowserRef>(null);
+  const [auth, setAuth] = React.useState<Exclude<BrowserHttpAuthEvent, { cancelled: true }>>();
+  const closeAuth = React.useCallback(() => {
+    setAuth((current) => current?.id === auth?.id ? undefined : current);
+  }, [auth?.id]);
+  const onHttpAuth = React.useCallback((event: BrowserHttpAuthEvent) => {
+    if (event.cancelled) setAuth((current) => current?.id === event.id ? undefined : current);
+    else setAuth(event);
+  }, []);
   useEffect(() => {
     register(id, ref);
     return () => register(id, null);
@@ -172,6 +194,7 @@ export const TabWebView = React.memo(function TabWebView({ id, url, urlSource, r
     () => ({
       onPage: (e: BrowserPageEvent) => h.onPage(id, e),
       onFound: (e: BrowserFoundEvent) => h.onFound(id, e),
+      onPlayingMedia: (e: BrowserPlayingMediaEvent) => h.onPlayingMedia(id, e),
       onBlockedCount: (e: BrowserBlockedCountEvent) => h.onBlockedCount(id, e),
       onDownloadRequest: (e: BrowserDownloadRequestEvent) => h.onDownloadRequest(id, e),
       onMagnet: (e: BrowserMagnetEvent) => h.onMagnet(id, e),
@@ -187,6 +210,8 @@ export const TabWebView = React.memo(function TabWebView({ id, url, urlSource, r
       onBlockedPage: (e: BrowserBlockedPageEvent) => h.onBlockedPage(id, e),
       onLoadError: (e: BrowserLoadErrorEvent) => h.onLoadError(id, e),
       onReloadState: (e: BrowserReloadStateEvent) => h.onReloadState(id, e),
+      onPasswordFill: (e: FillEvent) => h.onPasswordFill(id, e),
+      onPasswordCharge: (e: ChargeEvent) => h.onPasswordCharge(id, e),
     }),
     [id, h],
   );
@@ -194,6 +219,7 @@ export const TabWebView = React.memo(function TabWebView({ id, url, urlSource, r
     <PageSlot slot={slot} offset={offset} pageWidth={pageWidth} pointerEvents={active ? 'auto' : 'none'}>
     <MaglevBrowser
       ref={ref}
+      onHttpAuth={onHttpAuth}
       url={url}
       urlSource={urlSource}
       referrer={referrer}
@@ -202,8 +228,10 @@ export const TabWebView = React.memo(function TabWebView({ id, url, urlSource, r
       adBlock={adBlock}
       allowAdsHosts={allowAdsHosts}
       desktopMode={desktopMode}
+      allImages={allImages}
       textZoom={textZoom}
       privateMode={privateMode}
+      mediaInspection={mediaInspection}
       popupPolicy={popupPolicy}
       popupAllowHosts={popupAllowHosts}
       popupBlockHosts={popupBlockHosts}
@@ -211,6 +239,7 @@ export const TabWebView = React.memo(function TabWebView({ id, url, urlSource, r
       redirectAllowPairs={redirectAllowPairs}
       pullToRefresh={pullToRefresh}
       blockThirdPartyCookies={blockThirdPartyCookies}
+      crossSiteAllowHosts={crossSiteAllowHosts}
       httpsFirst={httpsFirst}
       globalPrivacyControl={globalPrivacyControl}
       refreshColor={refreshColor}
@@ -221,6 +250,9 @@ export const TabWebView = React.memo(function TabWebView({ id, url, urlSource, r
       style={styles.fill}
       {...boundHandlers}
     />
+    {auth && auth.privateMode === !!privateMode ? (
+      <HttpAuthDialog key={auth.id} visible={active} request={auth} browser={ref} close={closeAuth} />
+    ) : null}
     </PageSlot>
   );
 });

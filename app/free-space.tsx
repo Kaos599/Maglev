@@ -3,7 +3,7 @@ import { FlatList, StyleSheet, Text, View } from 'react-native';
 import { Stack, useRouter } from 'expo-router';
 import type { FreeSpace } from 'maglev-engine';
 import { useTheme } from '../context/ThemeContext';
-import { useMaglevEngine } from '../context/EngineContext';
+import { useEngineActions, useEngineFact, type EngineTelemetryValue } from '../context/EngineContext';
 import { ThemeColors, radius, spacing, type } from '../constants/theme';
 import { formatBytes } from '../constants/format';
 import { haptic } from '../constants/haptics';
@@ -11,6 +11,9 @@ import { storageCopy } from '../constants/copy';
 import { Button, EmptyBlock, IconButton, Screen, SelectionRow } from '../components/ui';
 import { DeleteSheet } from '../components/transfers/DeleteSheet';
 import { buildFinishedRows, guardReserveOf, selectedBytes, usableFree, type FinishedRow } from '../components/transfers/freeSpace';
+
+// As text: equal lists are then the same answer, and the screen draws only when a finished download comes, goes or changes.
+const finishedRows = ({ telemetry, downloads }: EngineTelemetryValue) => JSON.stringify(buildFinishedRows(telemetry.torrents, downloads));
 
 /**
  * Free up space: free space against the reserve, then finished
@@ -20,13 +23,14 @@ export default function FreeSpaceScreen() {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const router = useRouter();
-  const { telemetry, downloads, getFreeSpace, deleteTorrent, removeDownload, removeTransfers, showNotice } = useMaglevEngine();
+  const { getFreeSpace, deleteTorrent, removeDownload, removeTransfers, showNotice } = useEngineActions();
   const [space, setSpace] = useState<FreeSpace | null>(null);
   const [selected, setSelected] = useState<ReadonlySet<string>>(() => new Set());
   const [confirmOpen, setConfirmOpen] = useState(false);
 
   // Real free space, read again whenever the list changes (a delete frees bytes).
-  const rows = useMemo(() => buildFinishedRows(telemetry.torrents, downloads), [telemetry.torrents, downloads]);
+  const finished = useEngineFact(finishedRows);
+  const rows = useMemo(() => JSON.parse(finished) as FinishedRow[], [finished]);
   useEffect(() => {
     let alive = true;
     getFreeSpace()
@@ -143,7 +147,7 @@ export default function FreeSpaceScreen() {
           <Button
             label={storageCopy.removeSelected(selected.size)}
             icon="trash"
-            variant="danger"
+            variant="dangerFilled"
             fullWidth
             onPress={() => {
               haptic('warn');

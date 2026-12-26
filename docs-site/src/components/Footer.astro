@@ -1,15 +1,18 @@
 ---
 import DefaultFooter from '@astrojs/starlight/components/Footer.astro';
 import CopyMarkdown from './CopyMarkdown.astro';
+import { getUiStrings } from './uiStrings';
+
+const t = getUiStrings(Astro.locals.starlightRoute?.lang);
 ---
 
 <DefaultFooter {...Astro.props} />
 <CopyMarkdown />
-<nav class="maglev-footer-links" aria-label="Maglev links">
-  <a href="https://harshdayal.dev/maglev">Website</a>
-  <a href="https://harshdayal.dev/maglev#install">Download</a>
-  <a href="https://harshdayal.dev/maglev/privacy">Privacy</a>
-  <a href="https://harshdayal.dev/maglev/sponsor">Sponsor</a>
+<nav class="maglev-footer-links" aria-label={t.footerLinks}>
+  <a href="https://harshdayal.dev/maglev">{t.footerWebsite}</a>
+  <a href="https://harshdayal.dev/maglev#install">{t.footerDownload}</a>
+  <a href="https://harshdayal.dev/maglev/privacy">{t.footerPrivacy}</a>
+  <a href="https://harshdayal.dev/maglev/sponsor">{t.footerSponsor}</a>
   <a href="https://github.com/Kaos599/Maglev">GitHub</a>
   <a href="/maglev/docs/llms.txt">llms.txt</a>
 </nav>
@@ -30,5 +33,21 @@ import CopyMarkdown from './CopyMarkdown.astro';
     addEventListener('hashchange', openForHash);
     if (document.readyState === 'loading') addEventListener('DOMContentLoaded', openForHash);
     else openForHash();
+  })();
+
+  // A table that scrolls sideways is a Tab stop, so arrow keys reach the hidden columns in every browser.
+  // One that fits is not, so Tab does not stop on it.
+  (() => {
+    if (!('ResizeObserver' in window)) return;
+    const observer = new ResizeObserver((entries) => {
+      for (const { target } of entries) {
+        if (target.scrollWidth > target.clientWidth) target.tabIndex = 0;
+        else target.removeAttribute('tabindex');
+      }
+    });
+    const tables = document.querySelectorAll('.sl-markdown-content table');
+    tables.forEach((table) => observer.observe(table));
+    // A late web font can widen the columns without resizing the table: look again once fonts are in.
+    document.fonts?.ready.then(() => tables.forEach((table) => { observer.unobserve(table); observer.observe(table); }));
   })();
 </script>

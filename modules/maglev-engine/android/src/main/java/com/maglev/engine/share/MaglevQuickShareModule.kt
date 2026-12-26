@@ -25,6 +25,12 @@ class MaglevQuickShareModule : Module() {
             appContext.reactContext?.let { ShareHandoff.take(it, startUp) }
         }
 
+        // The app saw the entry but the downloader is still starting: it no longer goes stale while it waits.
+        Function("keepPendingShare") {
+            appContext.reactContext?.let { ShareHandoff.keep(it) }
+            true
+        }
+
         // Clears the entry without reading it (a newer link arrived another way). No trusted mark is recorded.
         Function("dropPendingShare") {
             appContext.reactContext?.let { ShareHandoff.drop(it) }
@@ -40,6 +46,11 @@ class MaglevQuickShareModule : Module() {
         // { on, isDefault }: whether the alias answers links and whether Maglev is the default browser.
         Function("openLinksState") {
             appContext.reactContext?.let { OpenLinks.state(it) }
+        }
+
+        // "Open in another app" on a video link that couldn't be read: "opened", "noApp" or "failed".
+        Function("openLinkElsewhere") { url: String ->
+            (appContext.currentActivity ?: appContext.reactContext)?.let { LinkToApps.open(it, url) } ?: LinkToApps.FAILED
         }
 
         Function("open") { url: String ->

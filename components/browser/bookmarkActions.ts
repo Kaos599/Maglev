@@ -22,10 +22,15 @@ export function removeWithUndo(id: string, showNotice: ShowNotice): void {
   );
 }
 
-/** Saves a page and says what happened (added, already there, full, not a web page). Returns true when it was added. */
-export function addWithNotice(url: string, title: string, showNotice: ShowNotice): boolean {
-  const r = addBookmark(url, title);
+/**
+ * Saves a page and says what happened (added, already there, full, not a web page). Returns true when it was added.
+ * Saving stays one tap: with `onChooseFolder` the "added" notice offers to pick a folder afterwards.
+ */
+export function addWithNotice(url: string, title: string, showNotice: ShowNotice, opts: { folder?: string; onChooseFolder?: () => void } = {}): boolean {
+  const r = addBookmark(url, title, Date.now(), opts.folder);
   const n = bookmarkCopy.notices;
-  showNotice({ message: r.reason === 'added' ? n.added : r.reason === 'exists' ? n.exists : r.reason === 'full' ? n.full : n.invalid }, 3000);
+  const message = r.reason === 'added' ? n.added : r.reason === 'exists' ? n.exists : r.reason === 'full' ? n.full : n.invalid;
+  if (r.reason === 'added' && opts.onChooseFolder) showNotice({ message, actionLabel: n.chooseFolder, onAction: opts.onChooseFolder }, BOOKMARK_UNDO_MS);
+  else showNotice({ message }, 3000);
   return r.reason === 'added';
 }

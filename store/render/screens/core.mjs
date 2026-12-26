@@ -1,6 +1,6 @@
 // The first screens of the store set: Transfers, Add a link (quality), Search, the browser's found-files tray,
 // the subtitle sheet and Feeds (website only). Layout numbers name the component they come from.
-import { copy, format, rates, subs, hardening, transfers, downloadCopy, cardIcon, speedHold, icon, inline, inlineKey, asset, markSvg, colors } from '../lib/app.mjs';
+import { copy, format, rates, subs, transfers, downloadCopy, cardIcon, speedHold, icon, inline, inlineKey, asset, markSvg, colors } from '../lib/app.mjs';
 import { statusBar, gesture, tabs, header, esc, alpha, VIEW_W } from '../lib/page.mjs';
 
 const { formatBytes, sizeLabel } = format;
@@ -107,7 +107,7 @@ export function qualityScreen(D) {
   const F = 'app/add-download.tsx';
   // utils/videoSites.ts labelFor: "<prefix> · <size>", the size marked "~" when it is an estimate (constants/format.ts sizeLabel).
   const row = (label, bytes, ic, on) =>
-    `<div class="rc${on ? ' on' : ''}"><div class=ibox>${icon(ic, 20)}</div><div class=main><div class=rt>${label} · ${sizeLabel(bytes, false)}</div><div class=rd></div></div><div class=radio></div></div>`;
+    `<div class="rc short${on ? ' on' : ''}"><div class=ibox>${icon(ic, 20)}</div><div class=main><div class=rt>${label} · ${sizeLabel(bytes, false)}</div></div><div class=radio></div></div>`;
   return {
     // add-download.tsx "Ready: a video page": content padding 16, gap 12; the option cards gap 8.
     css: `.content{padding:16px;display:flex;flex-direction:column;gap:12px}
@@ -189,10 +189,11 @@ export function browserScreen(D) {
   const b = D.browser;
   return {
     css: `${BROWSER_BAR_CSS}${WEB_CSS}
-.overlay{position:absolute;left:12px;right:12px;bottom:12px;display:flex;justify-content:flex-end;z-index:5}
-.hint{position:absolute;right:12px;bottom:64px;max-width:80%;padding:8px 12px;border-radius:10px;border:1px solid var(--border);background:var(--surface);font-size:12px;line-height:16px;color:var(--muted);z-index:5}`,
+.overlay{position:absolute;left:12px;right:21px;bottom:12px;display:flex;justify-content:flex-end;z-index:5}
+.fbtn{position:relative;width:48px;height:48px;border-radius:50%;background:var(--raised);display:flex;align-items:center;justify-content:center}
+.fnum{position:absolute;right:-9px;top:-7px;min-width:20px;height:20px;padding:0 5px;border-radius:10px;background:color-mix(in srgb,var(--text) 16%,var(--raised));color:var(--text);text-align:center;font:600 12px/20px Inter}`,
     body: `${statusBar()}${browserBar(b.host, b.tabs)}<div class=pbody>${webPage(b)}
-<div class=hint>${hardening.foundHintText(b.found)}</div><div class=overlay><div class="btn sec">${icon('file', 20)}<span>${inline('app/browser.tsx', 'Files · ')}${b.found}</span></div></div></div>${tabs('browse')}${gesture()}`,
+<div class=overlay><div class=fbtn>${icon(inlineKey('utils/browser/foundButton.ts', 'icon', "found: \\{ icon: '([^']+)'"), 24)}<span class=fnum>${b.found}</span></div></div></div>${tabs('browse')}${gesture()}`,
   };
 }
 

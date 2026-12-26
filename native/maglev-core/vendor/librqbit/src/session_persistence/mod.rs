@@ -27,7 +27,7 @@ pub struct SerializedTorrent {
     #[serde(skip)]
     torrent_bytes: Bytes,
     trackers: HashSet<String>,
-    output_folder: PathBuf,
+    pub(crate) output_folder: PathBuf,
     only_files: Option<Vec<usize>>,
     is_paused: bool,
     // The web seeds of the torrent, including the ones added at run time and without the ones
@@ -37,6 +37,9 @@ pub struct SerializedTorrent {
     // Web seeds are disabled for this torrent (AddTorrentOptions::disable_web_seeds).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     disable_web_seeds: bool,
+    // MAGLEV PATCH: AddTorrentOptions::private_discovery. The torrent's own metadata may not say it is private.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    private_discovery: bool,
 }
 
 impl SerializedTorrent {
@@ -68,6 +71,7 @@ impl SerializedTorrent {
             replace_web_seeds: self.web_seeds.is_some(),
             web_seeds: self.web_seeds,
             disable_web_seeds: self.disable_web_seeds,
+            private_discovery: self.private_discovery,
             overwrite: true,
             ..Default::default()
         };
@@ -82,6 +86,11 @@ pub trait SessionPersistenceStore: core::fmt::Debug + Send + Sync + BitVFactory 
     async fn next_id(&self) -> anyhow::Result<TorrentId>;
     async fn store(&self, id: TorrentId, torrent: &ManagedTorrentHandle) -> anyhow::Result<()>;
     async fn delete(&self, id: TorrentId) -> anyhow::Result<()>;
+    // MAGLEV PATCH (hunk 34): `delete` that also works without room to save. Only for a torrent that doesn't come back:
+    // its .torrent goes even when nothing else could be written.
+    async fn delete_when_full(&self, id: TorrentId) -> anyhow::Result<()> {
+        self.delete(id).await
+    }
     async fn get(&self, id: TorrentId) -> anyhow::Result<SerializedTorrent>;
     async fn update_metadata(
         &self,
@@ -132,6 +141,20 @@ mod tests {
             let (_, opts) = t.into_add_torrent().unwrap();
             assert_eq!(opts.web_seeds, Some(urls));
             assert!(opts.replace_web_seeds);
+        }
+    }
+
+    // A torrent from a private tracker may lack the private flag, so its restriction is saved on its own.
+    #[test]
+    fn test_private_discovery_round_trip() {
+        let old = format!(
+            r#"{{"info_hash":"{INFO_HASH}","trackers":[],"output_folder":"/tmp/t","only_files":null,"is_paused":false}}"#
+        );
+        for (json, expected) in [(old.clone(), false), (old.replace('}', r#","private_discovery":true}"#), true)] {
+            let t: SerializedTorrent = serde_json::from_str(&json).unwrap();
+            let again: SerializedTorrent = serde_json::from_str(&serde_json::to_string(&t).unwrap()).unwrap();
+            let (_, opts) = again.into_add_torrent().unwrap();
+            assert_eq!(opts.private_discovery, expected);
         }
     }
 

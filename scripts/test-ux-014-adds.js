@@ -35,13 +35,86 @@ check(!/title="Add download"/.test(add) && /title="Add a link"/.test(add), 'add-
 check(/: 'Add a link'/.test(read('app/add-torrent.tsx')), 'add-torrent entry title is "Add a link"');
 
 
+// The "added" notice: a small pill that is tapped or swiped away, for about 3 seconds (longer with a screen reader).
+const src = (p) => (fs.existsSync(path.join(root, p)) ? read(p) : '');
+const pill = src('components/ui/ViewNotice.tsx');
+const ctx = read('context/EngineContext.tsx');
+check(/notice\.brief && notice\.onAction/.test(host) && /<ViewNotice\s+key=\{notice\.id\}/.test(host), 'NoticeHost draws a brief notice as a ViewNotice, one per notice');
+check(/accessibilityActions=/.test(pill) && /usePanGesture/.test(pill) && /useMotion\(\)/.test(pill) && /minHeight: touch\.min/.test(pill), 'ViewNotice: swipe, TalkBack dismiss, reduced motion, 44 pt target');
+check(/if \(e\.canceled \|\| !swipeDismisses\(/.test(pill), 'ViewNotice: a drag Android cancels puts the notice back, however far it went');
+check(/next\.brief/.test(ctx) && /viewNoticeMs\(/.test(ctx) && /screenReaderChanged/.test(ctx), 'EngineContext times a brief notice and follows the screen reader');
+check((src('utils/queueNotice.ts').match(/brief: true/g) || []).length === 2, 'the shared added and queued notices are brief');
+check((read('components/browser/FoundDownload.tsx').match(/brief: true/g) || []).length === 3, 'FoundDownload: its 3 success notices are brief');
+check(/showNotice\(queuedNotice\(\)\)/.test(read('components/browser/StreamSheet.tsx')) && /addedToTransfers, \.\.\.toTransfers/.test(read('components/browser/StreamSheet.tsx')), 'StreamSheet raises the shared brief notices');
+
 (async () => {
+  const v = await import('../utils/viewNotice.ts').catch(() => null);
+  check(!!v && v.viewNoticeMs(3000, false) === 3000, 'a brief notice stays 3 s');
+  check(!!v && v.viewNoticeMs(3000, true) === 10000, 'with a screen reader it stays 10 s');
+  check(!!v && v.viewNoticeMs(30000, false) === 30000 && v.viewNoticeMs(30000, true) === 30000, "Android's own longer timeout wins");
+  check(!!v && v.viewNoticeMs(undefined, false) === 3000 && v.viewNoticeMs(NaN, false) === 3000, 'an unreadable timeout gives 3 s');
+  check(!!v && v.swipeDismisses(80, 0) && v.swipeDismisses(-80, 0) && v.swipeDismisses(20, 900), 'a long or quick swipe either way dismisses');
+  check(!!v && !v.swipeDismisses(20, 100) && !v.swipeDismisses(20, -900), 'a short slow drag, or a flick back, stays');
   const { oneTapAddNote } = await import('../utils/addChecks.ts');
   check(oneTapAddNote({ sizeBytes: 5e9, onMetered: false, wifiOnly: false }) === null, 'oneTapAddNote: on Wi-Fi gives no note');
   check(oneTapAddNote({ sizeBytes: 5e9, onMetered: true, wifiOnly: true }) === 'This waits for Wi-Fi.', 'oneTapAddNote: metered + Wi-Fi only waits');
   check(/mobile data/.test(oneTapAddNote({ sizeBytes: 1.5e9, onMetered: true, wifiOnly: false }) || ''), 'oneTapAddNote: metered shows size line');
   check(oneTapAddNote({ sizeBytes: null, onMetered: true, wifiOnly: false }) === null, 'oneTapAddNote: unknown size gives no note');
   check(read('utils/addChecks.ts').includes('mobileDataLine'), 'oneTapAddNote reuses mobileDataLine');
+  // Where the notice sits: above anything floating at its height. All in dp above the bottom of the window.
+  const lift = v?.noticeBottom ?? (() => NaN);
+  check(lift(80, 44, [], 8) === 80, 'nothing floating: the notice keeps its place');
+  check(lift(80, 44, [{ low: 76, high: 120 }], 8) === 128, 'it goes above the Found button or add button at its height');
+  check(lift(80, 44, [{ low: 300, high: 344 }], 8) === 80, 'a button dragged higher up moves nothing');
+  check(lift(80, 44, [{ low: 0, high: 60 }], 8) === 80, 'something wholly below moves nothing');
+  check(lift(80, 44, [{ low: 128, high: 172 }], 8) === 180, 'a button just above, inside the gap, is cleared too');
+  check(lift(80, 90, [{ low: 160, high: 204 }], 8) === 212, 'a tall notice (large text) is measured, not assumed');
+  check(lift(80, 44, [{ low: 150, high: 200 }, { low: 76, high: 120 }], 8) === 208, 'lifting past one does not land on the next');
+  check(lift(80, 90, [{ low: 160, high: 204 }], 8, 250) === 160, 'a short window: the whole notice stays below the status bar');
+  check(lift(80, 90, [], 8, 60) === 0, 'a window shorter than the notice keeps it at the bottom edge');
+  check(/noticeBottom\([^;]*window\.height - insets\.top/.test(host), 'NoticeHost gives the window top as the limit');
+  check(/const hint = notice \? null : due;/.test(read('components/browser/FilesButton.tsx')), 'the found-files hint waits while a notice shows');
+  // Measuring: the old places stay until every answer is in, then change once.
+  {
+    const shown = [];
+    let kept = [];
+    const timers = [];
+    const look = v?.noticeLooks?.((next) => { const k = v.keepSpans(kept, next); if (k !== kept) shown.push(k); kept = k; }, (fn) => timers.push(fn));
+    const asked = [];
+    const read = (report) => asked.push(report);
+    const a = { low: 76, high: 120 };
+    const b = { low: 200, high: 240 };
+    if (look) {
+      look()([read, read]);
+      asked[0](a);
+      check(shown.length === 0, 'one answer of two moves nothing yet');
+      asked[1](b);
+      check(shown.length === 1 && shown[0].length === 2, 'all answers in: the places are set once');
+      look()([read, read]);
+      asked[2](b);
+      check(kept.length === 2, 'measuring again keeps the place meanwhile');
+      asked[3](a);
+      check(shown.length === 1, 'the same places in another order change nothing');
+      look()([read, read]);
+      asked[4](a);
+      timers.at(-1)();
+      check(shown.length === 2 && kept.length === 1, 'a view that never answers does not block the others');
+      const old = look();
+      old([read]);
+      const slow = asked.at(-1);
+      const beforeHost = look();
+      look()([read]);
+      asked.at(-1)(b);
+      slow(a);
+      beforeHost([read]);
+      timers.forEach((t) => t());
+      check(kept.length === 1 && kept[0].low === 200, 'an answer to an older look is ignored');
+    } else check(false, 'noticeLooks collects the answers (re-measure, silent view, stale answer)');
+  }
+  check(/noticeLooks\(/.test(host) && /keepSpans\(/.test(host) && /opacity/.test(host), 'NoticeHost measures in one go and stays unseen until it has');
+  check(/noticeBottom\(/.test(host) && /noticeObstacleReads\(/.test(host), 'NoticeHost asks what floats at its height');
+  for (const f of ['components/browser/FilesButton.tsx', 'components/FloatingActionButton.tsx', 'components/transfers/BulkBar.tsx', 'app/browser-bookmarks.tsx'])
+    check(/useNoticeObstacle\(/.test(read(f)), `${f} tells the notice where it is`);
   if (failed) { console.log(`${failed} failed`); process.exit(1); }
   console.log('all ok');
 })();

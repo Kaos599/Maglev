@@ -66,6 +66,7 @@ export function SaveToCard({ save, disabled = false, textFont = 'mono', plain = 
     return first;
   }, [saved, choice]);
   const labelOf = (path: string) => {
+    if (choice.kind === 'folder' && choice.path === path && choice.stagedLabel) return choice.stagedLabel;
     const i = saved.indexOf(path);
     return i >= 0 ? savedLabels[i] : folderLeaf(path);
   };
@@ -101,7 +102,7 @@ export function SaveToCard({ save, disabled = false, textFont = 'mono', plain = 
         role="radio"
         selected={choice.kind === 'folder' && choice.path === path}
         disabled={disabled}
-        onPress={() => save.select({ kind: 'folder', path })}
+        onPress={() => save.select(choice.kind === 'folder' && choice.path === path ? choice : { kind: 'folder', path })}
       />,
     );
   }
@@ -159,6 +160,13 @@ export function SaveToCard({ save, disabled = false, textFont = 'mono', plain = 
   );
 }
 
+/** What the chosen folder is called, for saying it can't be written. */
+export function blockedFolderName({ choice, saved, savedLabels }: SaveTo): string {
+  if (choice.kind !== 'folder') return '';
+  const i = saved.indexOf(choice.path);
+  return choice.stagedLabel ?? (i >= 0 ? savedLabels[i] : folderLeaf(choice.path));
+}
+
 /**
  * The warning for a chosen folder that can't be written. A folder from Saved folders was moved or deleted, or access was
  * removed; one picked just now was never saved and never worked. Start and Add to queue wait while it shows; Pick again opens Android's folder picker.
@@ -168,7 +176,7 @@ export function SaveBlockedBanner({ save }: { save: SaveTo }) {
   const styles = useMemo(() => makeStyles(colors, 'body'), [colors]);
   if (!save.blocked || save.choice.kind !== 'folder') return null;
   const i = save.saved.indexOf(save.choice.path);
-  const name = i >= 0 ? save.savedLabels[i] : folderLeaf(save.choice.path);
+  const name = blockedFolderName(save);
   return (
     <View style={styles.banner}>
       <Banner
@@ -316,7 +324,7 @@ function NewFolderSheet({
       </Text>
       <ButtonPair>
         <Button label={saveToCard.useFolder} fullWidth disabled={!clean} onPress={submit} />
-        <Button label={saveToCard.cancel} variant="ghost" fullWidth onPress={onClose} />
+        <Button label={saveToCard.cancel} variant="secondary" fullWidth onPress={onClose} />
       </ButtonPair>
     </Sheet>
   );

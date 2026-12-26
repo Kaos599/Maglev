@@ -1,5 +1,29 @@
 # Maglev patch to librqbit 9.1.0
 
+## Restricted discovery
+
+`src/session.rs`: `AddTorrentOptions.private_discovery` defaults to false. A restricted magnet lookup requires a usable
+supplied tracker, removes initial peers, and suppresses DHT, local discovery and session trackers before metadata is
+known. The caller must carry the restriction through every metadata retry.
+
+With metadata known, the option makes the torrent private whatever its own flag says, because many private trackers never
+set it. `ManagedTorrentOptions.private_discovery` keeps it, `SerializedTorrent.private_discovery` saves it (missing in
+older state and left out when false), and a restored torrent gets it back before its first announce. Every check of the
+info dictionary's flag now asks `ManagedTorrentShared::is_private`, and `ManagedTorrent::maglev_private` gives the embedder
+the same answer. The Postgres store, which Maglev does not build, does not save it.
+
+A private torrent uses one tracker. `keep_private_tracker` picks the first usable one, `announce` before `announce-list`
+(`add_torrent` puts `announce` first for a private file only), or the first when none is usable. `add_torrent_internal` does
+this before the list goes into `ManagedTorrentShared.trackers`, a `HashSet` with no order, so that set holds only the chosen
+tracker. The saved .torrent file keeps them all, so every restart and recheck picks the same one again.
+
+Known private torrents also no longer inherit session trackers when they have zero or one tracker. Ordinary public discovery
+keeps its existing sources. The embedder must separately suppress its own DHT activity counter for restricted reads.
+
+The metadata reader in `src/peer_info_reader/mod.rs` does not exchange peers. It now advertises peer exchange as
+disabled until metadata is known. In `src/torrent_state/live/mod.rs` a managed private torrent also sets the extension
+ID to zero, matching the existing check that keeps peer exchange off.
+
 Source: the crates.io package `librqbit 9.1.0` (tag v9.1.0 of github.com/ikatson/rqbit).
 Wired in by `[patch.crates-io] librqbit = { path = "vendor/librqbit" }` in `native/maglev-core/Cargo.toml`.
 
@@ -242,9 +266,9 @@ T4. `src/session.rs:1534-1541` (`make_peer_rx_managed_torrent`)
 Not patched: `session_persistence/json.rs:139` still writes the original set, so after a restart librqbit brings back the original list. Maglev keeps
 its own edits in `<sessionDir>/maglev-trackers.json` (`native/maglev-core/src/trackers.rs`) and applies them again after every restore, recheck and move
 (`engine.rs` `apply_saved_trackers`). The session-wide `SessionOptions.trackers` still apply on top (`make_peer_rx`, `src/session.rs:1588`).
-A private torrent uses only one tracker, picked from the set (`src/session.rs:1581-1586`), so Maglev refuses to edit the list of a private torrent.
+A private torrent uses only one tracker, picked from its file before the set is filled (see "Restricted discovery"), so Maglev refuses to edit the list of a private torrent.
 
-To rebase on a new librqbit version: re-apply the twelve hunks above and T1-T4 (`grep -rn "MAGLEV PATCH" src`), hunk 27 and hunks 28-30 below.
+To rebase on a new librqbit version: re-apply the twelve hunks above and T1-T4 (`grep -rn "MAGLEV PATCH" src`), hunk 27, hunks 28-30 and hunk 34 below.
 
 ## Keep files deleted while the app was closed (hunk 27)
 
@@ -449,6 +473,34 @@ client (https trackers, the default web seed client, blocklist loads) would offe
 Cloudflare sites refuse an HTTP/2 client that isn't a browser, and this client has no way back to HTTP/1.1, so it stays
 on HTTP/1.1 as before the feature was on.
 
+## TLS through ring on kernels without getrandom (hunks R1-R3)
+
+Why: reqwest's `rustls` feature brings aws-lc. On Linux before 3.17 there is no getrandom(2), and aws-lc's random source
+then sleeps, 250 ms at a time, until the kernel reports 256 bits of entropy (aws-lc-sys 0.47.0,
+`aws-lc/crypto/rand_extra/urandom.c:353-374`). On those kernels /dev/urandom refills itself from the same pool whenever it
+holds 192 bits and leaves 128 (`xfer_secondary_pool` and `account` in drivers/char/random.c), so 256 may never come. On an
+Android 7.0 emulator with a 3.10 kernel the pool stayed between 158 and 186 and the first https request was never sent.
+ring reads through the getrandom crate, which waits until /dev/random is readable. That takes 64 bits, and it is asked
+once per process.
+
+R1. `src/maglev_tls.rs` (new, `pub mod maglev_tls` in `src/lib.rs`): `client_builder()` returns `reqwest::Client::builder()`.
+    Its first call asks the kernel for getrandom the way aws-lc does (`init_try_getrandom_once` in the same file) and,
+    on ENOSYS only, installs ring as the process's provider. On 32-bit ARM that provider puts ChaCha20-Poly1305 before
+    AES-GCM, because ring 0.17 has no AES instructions there (`src/cpu/arm/linux.rs`).
+R2. `Cargo.toml`: the new optional dependency `rustls` with `ring` and no other feature, on through `rust-tls`.
+    `reqwest/rustls` stays, and so does `sha1w/sha1-ring`: in spite of its name it is aws-lc, and hashing asks for no
+    random bytes. Everything else that needs some (DHT, uTP, peer ids, MSE) takes them from the `rand` crate.
+R3. `src/session.rs` (`Session::new_with_opts`, both builders), `src/http_api_client.rs` and the ignored test in
+    `src/ip_ranges.rs` start from `maglev_tls::client_builder()`. The session's client is built before port forwarding
+    starts, because `librqbit-upnp` makes a client of its own.
+
+With getrandom nothing is installed: reqwest finds no provider and takes its own aws-lc (reqwest 0.13.5,
+`src/async_impl/client.rs:721-723` and `:2499-2511`), as without this patch. With ring a server sees the same nine cipher
+suites and TLS 1.2 and 1.3, but no X25519MLKEM768 key exchange (aws-lc offers it last) and no signatures by P-521 or
+ML-DSA keys.
+
+Checks: `C-ENG-TLS` in `scripts/test-p3-reality-contracts.js`, and `src/http_dl/tls_tests.rs` in maglev-core, which CI runs.
+
 ## Save the bitfield when a torrent pauses (hunk 31)
 
 Why: the have-pieces bitfield is written to `<sessionDir>/<hash>.bitv` only after every `FLUSH_BITV_EVERY_BYTES` of completed pieces and when a
@@ -494,3 +546,46 @@ finishing piece on.
 Behaviour notes: downloading is untouched, and so is upload while the torrent is still downloading (`is_finished` is
 false). A chunk the writer is already sending when the last piece is verified can still go out. Maglev sets the flag when a
 torrent is added, re-added or restored at start, when the setting or the torrent's own choice changes, and on every pass.
+
+## Remove a torrent on a full phone (hunk 34)
+
+Why: `Session::delete` saves `session.json` first and stops when that fails, so nothing is lost on an error. With 0 bytes
+free the save always fails, and Remove, which would free the room, was refused.
+
+- `src/session.rs`: `Session::remove_for_good`, which `forget_deferred` follows too. `Session::delete` is as before, for a
+  move, which adds the torrent back. Both run `delete_with`.
+- `src/session_persistence/mod.rs`: `SessionPersistenceStore::delete_when_full`, by default `delete`.
+- `src/session_persistence/json.rs`: when the save fails for lack of room (`is_full`), `note_removal` renames
+  `<hash>.torrent` to `<hash>.<save number>.removed` and empties it. From that rename on the torrent is removed, and
+  `Session` goes on to delete the files. `SerializedSessionDatabase` has a new field `saves`, 0 in a list from before it,
+  that each save raises. `JsonSessionPersistenceStore::new` leaves out the rows whose note names the save it read and
+  deletes every other note, so a note never takes a torrent that was added again. A save that lands deletes the notes.
+- A save that fails leaves an empty `session.json.tmp` instead of half a file that keeps the last blocks.
+
+Model: `specs/torrent-removal/FullRemoval.tla`. Tests (in maglev-core, Linux only, a save into `/dev/full`):
+`engine::tests::a_torrent_is_removed_with_its_files_on_a_full_phone_and_stays_removed`,
+`a_note_of_an_earlier_removal_never_takes_the_torrent_added_again`, `only_remove_goes_on_without_a_saved_session`,
+`a_torrent_that_couldnt_load_is_removed_on_a_full_phone_and_stays_removed` (for `forget_deferred`).
+
+### Verified download receipts
+
+`SessionOptions::maglev_verified` in `src/session.rs` optionally binds a callback
+to each admitted handle before it can go live, including restored handles.
+`ManagedTorrentShared` in `src/torrent_state/mod.rs` keeps it across pauses.
+In `src/torrent_state/live/mod.rs` a successful incoming piece hash check
+invokes the callback only when that piece is selected and the selection is
+complete. Initial file checks, streaming unselected files and seeding cannot
+earn a receipt. The callback runs under the piece lock and only touches the
+separate receipt journal. It must never acquire engine metadata or session
+locks or call back into the torrent.
+
+For a persisted session entry, the optional restore callback receives the
+result of the first successful initial check before the handle can go live.
+Completion requires a nonempty selection with no needed bytes. Maglev uses
+this only to baseline a previously untracked generation. This check never
+creates a receipt. Incomplete checks leave later downloaded pieces eligible.
+
+An explicit recheck passes its original generation in the non-persisted
+`maglev_recheck_key` option. The same initialization hook reports whether
+the selected files verified. Only a matching staged recheck can settle
+imported files without credit. Fresh adds, moves and rollback omit the key.

@@ -9,6 +9,11 @@ export interface SearchResult {
   name: string;
   infoHash: string;
   magnet: string;
+  /**
+   * What an indexer said about privacy. A private row with an empty magnet opens with `torrentUrl`. With neither it only
+   * keeps a public duplicate from being opened in its place.
+   */
+  trackerPolicy?: 'private' | 'unknown' | 'supplied';
   sizeBytes?: number;
   seeders?: number;
   leechers?: number;
@@ -18,11 +23,12 @@ export interface SearchResult {
   /**
    * An https link to the result's `.torrent` file, set only where the source really gives one. Adding then reads the
    * file first (see withTorrentSource) and falls back to the magnet, because a magnet needs a peer to hand over the
-   * file list and some sources have no peers at all.
+   * file list and some sources have no peers at all. On a private row with no tracker it is the only source, and may be
+   * http when it is on the user's own indexer.
    */
   torrentUrl?: string;
   /**
-   * A plain https file instead of a torrent. A result has a magnet or a `directUrl`, never neither. Then `magnet` is ''
+   * A plain https file instead of a torrent. A direct result has no magnet. Its `magnet` is ''
    * and `infoHash` is a `<providerId>:<id>` stand-in.
    */
   directUrl?: string;
@@ -81,15 +87,25 @@ export interface SourceStatus {
   count: number;
   ms: number;
   message?: string;
+  /** For a check or a refusal: the page of the source that answered with it. */
+  checkPage?: string;
 }
 
 export interface MergedResult extends SearchResult {
+  /** The selected source's count. Null means unknown even when another source supplied the displayed peak. */
+  winnerSeeders?: number | null;
   /** Provider ids that returned this hash, in priority order. */
   sources: string[];
 }
 
 export interface SearchUpdate {
   results: MergedResult[];
+  /** Hidden zero-seed private and unclassified winners still constrain any duplicate from a provider retry. */
+  hiddenPrivateResults?: MergedResult[];
+  /** Every queried source is built-in and uses its public endpoint. */
+  publicOnly?: boolean;
+  /** Queried providers whose effective mirrors are all shipped public endpoints. */
+  publicSources?: string[];
   sources: SourceStatus[];
   done: boolean;
 }

@@ -3,6 +3,7 @@ import { Stack, useRouter } from 'expo-router';
 import { bookmarkCopy } from '../../constants/bookmarkCopy';
 import { historyCopy } from '../../constants/copy';
 import { browserSettingsCopy, hubSummaries } from '../../constants/browserSettingsCopy';
+import { passwordCopy } from '../../constants/passwordCopy';
 import { ListRow } from '../../components/ui';
 import { Card, Section, SettingsPage } from '../../components/settings/SettingsParts';
 import { useBrowserPrefs } from '../../utils/prefs/browser';
@@ -34,6 +35,7 @@ export default function BrowserSettings() {
       <Section title={groups.privacySafety}>
         <Card>
           <ListRow icon="lock" title={sections.privacy} subtitle={summary.privacy} onPress={go('/settings/browser-privacy')} />
+          <ListRow icon="lock" title={passwordCopy.title} subtitle={passwordCopy.hubSubtitle} onPress={go('/settings/passwords')} />
           <ListRow icon="shield" title={sections.blocking} subtitle={summary.blocking} onPress={go('/settings/browser-blocking')} />
         </Card>
       </Section>

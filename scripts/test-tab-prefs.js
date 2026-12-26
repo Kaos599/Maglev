@@ -71,6 +71,18 @@ check('move skips rows that are not listed', same(t.moveTab(d, 'browse', 'down',
 check('move does not change which tabs are hidden', same(t.moveTab(d, 'browse', 'up').hidden, d.hidden));
 check('move does not mutate its input', (() => { const c = t.defaultTabPrefs(); t.moveTab(c, 'index', 'down'); return same(c, d); })());
 
+// Tab names: on unless turned off, and no other change of the tabs may turn them back on.
+check('names show on a new install', d.showNames === true);
+check('saved prefs from before the switch show names', kept.showNames === true);
+check('only a saved false hides the names', t.normalizeTabPrefs({ ...saved, showNames: 'no' }).showNames === true && t.normalizeTabPrefs({ ...saved, showNames: false }).showNames === false);
+check('names off is kept when nothing else was saved', same(t.normalizeTabPrefs({ showNames: false }), { ...d, showNames: false }));
+const noNames = { ...d, showNames: false };
+check('names off survives hiding, showing, moving, dragging and the Browser migration', [
+  t.setTabShown(noNames, 'search', false), t.setTabShown(noNames, 'feeds', true), t.moveTab(noNames, 'index', 'down'),
+  t.reorderTabs(noNames, d.order, 0, 2), t.migrateTabPrefs({ ...noNames, hidden: ['browse'] }),
+].every((p) => p.showNames === false));
+check('the bar is 64 high with names and 56 without', t.tabBarHeight(true) === 64 && t.tabBarHeight(false) === 56);
+
 // visibleTabs follows order
 const moved = t.setTabShown(t.moveTab(t.moveTab(d, 'settings', 'up'), 'settings', 'up'), 'feeds', true);
 check('visibleTabs follows saved order and shown flags', same(t.visibleTabs(moved, { assistantEnabled: true }), ['index', 'settings', 'search', 'browse', 'assistant', 'feeds']));
@@ -94,6 +106,16 @@ check('section reorders by drag and keeps Move up / Move down for TalkBack', /Ge
 check('section captions locked tabs "Always shown"', /alwaysShown/.test(section) && /Always shown/.test(read('constants/copy.ts')));
 check('section hides the Assistant row when the assistant is off', /assistant\.enabled/.test(section));
 check('section uses a 44px target', /touch\./.test(section) || /44/.test(section));
+// The bar's height: one source, read live by the bar, its tabs and the notice that floats above it.
+const barStyle = read('components/tabBarStyle.ts');
+const notice = read('components/ui/NoticeHost.tsx');
+check('bar style takes its height from the prefs, plus the system navigation inset', /tabBarHeight\(useTabPrefs\(\)\.showNames\)/.test(barStyle) && /height: barHeight \+ insets\.bottom/.test(barStyle) && !/\b(64|56)\b/.test(barStyle));
+check('each tab is as high as the bar', /tabBarItemStyle: \{ height: barHeight/.test(layout) && /useTabBarHeight\(\)/.test(layout));
+check('each tab gets the saved choice for its name', /showName=\{prefs\.showNames\}/.test(layout));
+check('the notice sits above the bar at its real height', /useTabBarHeight\(\)/.test(notice) && /screen === '\(tabs\)' \? barHeight/.test(notice) && !/\b(56|64|48)\b/.test(notice));
+check('names off removes only the visible label; the spoken name stays', /\{showName \? \(\s*<View style=\{styles\.labelWrap\}/.test(layout) && /tabBarAccessibilityLabel: title/.test(layout) && /aria-label=\{a11yLabel\}/.test(layout));
+check('holding a tab without a visible name shows it', /if \(!showName && Platform\.OS === 'android'\) ToastAndroid\.show\(title/.test(layout));
+check('section has the Show tab names switch', /title=\{tabsCopy\.showNames\.title\}/.test(section) && /value=\{prefs\.showNames\}/.test(section));
 check('section uses no raw hex colours', !/#[0-9a-fA-F]{3,8}\b/.test(section));
 
 console.log(`\n${passed} passed, ${failed} failed`);

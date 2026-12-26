@@ -32,6 +32,13 @@
    takes. The compile of a download or an update first waits, capped, for
    every zombie to end.
 
+   When the APK's texts take over at start, the texts of the switched-on lists
+   the APK doesn't carry are set aside ("kept") and compiled again beside that
+   engine, as a download that needs no request. That compile can fail as well
+   (too slow, or storage full), Android can close Maglev during it, and a
+   switch can cancel it. None of that is the person's doing, so the list stays
+   on, its row says it is waiting, and it is tried again.
+
    Two lists are enough:
      "ads"   bundled in the APK and on by default (stands for all seven);
      "hosts" not bundled and off by default (StevenBlack, or an address you
@@ -77,6 +84,9 @@ VARIABLES
   slot,       \* the current job's compile in Rust: "none" (no compile job), "held" (a download's or an
               \* update's, waiting for every zombie to end), "wait" (waiting for fewer than two to run), "on"
   tries,      \* compiles started at Maglev's start since the last one that went live (saved)
+  kept,       \* switched-on lists that were in use until the APK's texts took over at start; each stays here until it is
+              \* live again or you switch it off (saved, so it survives a restart)
+  gone,       \* the kept lists whose text couldn't be set aside (storage full) or is damaged: they need a download
   kills,      \* ghost: how many times Android closed Maglev for its own reasons
   page,       \* the example page: "none", "waiting" (its main-frame request waits), "loading", or "held"
               \* ("Blocking couldn't start" with Try again: never a page without blocking)
@@ -85,9 +95,10 @@ VARIABLES
   pageOff     \* lists that were switched off when the page started
 
 vars == <<proc, enabled, have, ver, bad, shown, disk, active, job, todo, staged, stagedDud, want, fresh,
-          zombie, zombies, slot, tries, kills, page, pageEng, pageLists, pageOff>>
+          zombie, zombies, slot, tries, kept, gone, kills, page, pageEng, pageLists, pageOff>>
 
 GateVars == <<zombies, slot>>
+AsideVars == <<kept, gone>>
 
 NoEngine == [st |-> "none", lists |-> {}, vers |-> Zero, dud |-> FALSE]
 NoZombie == [on |-> FALSE, eng |-> NoEngine, staged |-> {}]
@@ -108,6 +119,7 @@ TypeOK ==
   /\ stagedDud \in BOOLEAN
   /\ zombie.on \in BOOLEAN /\ zombie.staged \subseteq Lists
   /\ zombies \in 0..3 /\ slot \in {"none", "held", "wait", "on"} /\ (slot = "none" <=> job # "compile")
+  /\ kept \subseteq Lists \ Bundled /\ kept \cap have = {} /\ gone \subseteq kept
   /\ tries \in 0..MaxTries /\ kills \in 0..MaxKills
   /\ page \in {"none", "waiting", "loading", "held"} /\ pageEng \in {"none", "partial", "whole"}
   /\ pageLists \subseteq Lists /\ pageOff \subseteq Lists
@@ -131,6 +143,8 @@ Init ==
   /\ zombies = 0
   /\ slot = "none"
   /\ tries = 0
+  /\ kept = {}
+  /\ gone = {}
   /\ kills = 0
   /\ page = "none"
   /\ pageEng = "none"
@@ -197,8 +211,15 @@ Idle ==
 \* When a job ends without a swap: rebuild if a switch left the engine behind.
 EndJob(z) == IF active.st = "whole" /\ Stale(active) /\ DESIGN # "needsRestart" THEN Rebuild(z) ELSE Idle
 
-\* Go back to the texts in the APK and compile those (only while no engine is in use).
+\* The switched-on lists the APK's texts would drop.
+Dropped == (have \cap enabled) \ FirstHave
+
+\* Go back to the texts in the APK and compile those (only while no engine is in
+\* use). The lists only the stored texts had are set aside; with the storage
+\* full, a text can be lost, and only the list's name stays.
 ToFloor(z) ==
+  /\ kept' = kept \cup Dropped
+  /\ \E full \in BOOLEAN : gone' = IF full THEN gone \cup Dropped ELSE gone \ Dropped
   /\ have' = FirstHave
   /\ ver' = Zero
   /\ shown' = Zero
@@ -211,8 +232,31 @@ ToFloor(z) ==
 \* After a failed compile with an engine in use: the switches go back to the
 \* lists that engine was built from. The screen says "Couldn't apply that
 \* change" and names the list. A list switched on that isn't on the phone and
-\* wasn't part of this compile stays on, waiting for its download.
-Revert == enabled' = active.lists \cup (enabled \ (have \cup want))
+\* wasn't part of this compile stays on, waiting for its download. So does a
+\* kept one that was part of it: you didn't just switch that on, it was in use
+\* before. "revertsAll" (the code before this rule) switches it off, and
+\* "keepsByText" spares it only while its text is on the phone.
+Spared == CASE DESIGN = "revertsAll" -> {}
+            [] DESIGN = "keepsByText" -> kept \ gone
+            [] OTHER -> kept
+Revert == enabled' = active.lists \cup (enabled \ (have \cup (want \ Spared)))
+
+\* A compile beside an engine in use ends with nothing. A rebuild (nothing
+\* staged) cancelled whatever download or compile of a missing list ran
+\* before it, so those start again now. A download or an update that failed
+\* doesn't: it would fail again at once. "leavesCancelled" (the code before
+\* this rule) goes idle after a rebuild too.
+Undo ==
+  /\ Revert
+  /\ IF staged = {} /\ enabled' \ have # {} /\ DESIGN # "leavesCancelled"
+       THEN /\ job' = "fetch"
+            /\ todo' = enabled' \ have
+            /\ slot' = "none"
+            /\ want' = {}
+            /\ staged' = {}
+            /\ stagedDud' = FALSE
+            /\ fresh' = NoEngine
+       ELSE Idle
 
 PageVars == <<page, pageEng, pageLists, pageOff>>
 
@@ -223,6 +267,7 @@ Start ==
                  zombie, tries, kills>>
   /\ UNCHANGED PageVars
   /\ UNCHANGED GateVars
+  /\ UNCHANGED AsideVars
 
 \* Maglev starts: engine.bin of the current generation loads (about 1 ms). If it
 \* is missing (first launch), unreadable (an app update changed the format, or
@@ -237,14 +282,14 @@ Load ==
   /\ IF disk.st = "whole" /\ ~Stale(disk)
        THEN /\ active' = disk
             /\ tries' = 0
-            /\ UNCHANGED <<job, slot, want, staged, stagedDud, todo, fresh, have, ver, shown, bad>>
+            /\ UNCHANGED <<job, slot, want, staged, stagedDud, todo, fresh, have, ver, shown, bad, kept, gone>>
        ELSE /\ have # {}
             /\ UNCHANGED active
             /\ IF DESIGN # "noTries" /\ tries >= MaxTries /\ ~(have = FirstHave /\ ver = Zero)
                  THEN /\ ToFloor(zombies) /\ UNCHANGED tries
                  ELSE /\ Rebuild(zombies)
                       /\ tries' = IF DESIGN = "noTries" THEN tries ELSE IF tries < MaxTries THEN tries + 1 ELSE tries
-                      /\ UNCHANGED <<have, ver, shown, bad>>
+                      /\ UNCHANGED <<have, ver, shown, bad, kept, gone>>
   /\ UNCHANGED <<proc, enabled, disk, zombie, zombies, kills>>
   /\ UNCHANGED PageVars
 
@@ -260,6 +305,7 @@ FirstFetch ==
                  zombie, tries, kills>>
   /\ UNCHANGED PageVars
   /\ UNCHANGED GateVars
+  /\ UNCHANGED AsideVars
 
 ProcessEnds ==
   /\ proc' = "down"
@@ -272,6 +318,7 @@ ProcessEnds ==
   /\ pageLists' = {}
   /\ pageOff' = {}
   /\ UNCHANGED <<enabled, have, ver, bad, shown, disk, tries>>
+  /\ UNCHANGED AsideVars
 
 \* Android closes Maglev for its own reasons. The staging folder is deleted at
 \* the next start.
@@ -301,18 +348,61 @@ EngineFileBreaks ==
                  zombie, tries, kills>>
   /\ UNCHANGED PageVars
   /\ UNCHANGED GateVars
+  /\ UNCHANGED AsideVars
+
+\* The lists an update asks for. A kept one comes after it, in a job of its own
+\* (StartAside): in one compile, a list too big for this phone would hold back
+\* the updates of all the others every day. "asideInUpdate" takes it along.
+Updated == IF DESIGN = "asideInUpdate" THEN enabled ELSE enabled \ kept
 
 \* The daily job (Maglev open or closed), or Update now.
 StartUpdate ==
   /\ proc = "up"
   /\ job = "idle"
   /\ active.st = "whole"
+  /\ Updated # {}
   /\ job' = "fetch"
-  /\ todo' = enabled
+  /\ todo' = Updated
   /\ UNCHANGED <<proc, enabled, have, ver, bad, shown, disk, active, staged, stagedDud, want, fresh,
                  zombie, tries, kills>>
   /\ UNCHANGED PageVars
   /\ UNCHANGED GateVars
+  /\ UNCHANGED AsideVars
+
+\* A kept list is tried again: once an engine is in use after a start, or after
+\* a job that didn't bring it. How long it waits, and which of several goes
+\* first, is SetAside.tla: here there is only one.
+StartAside ==
+  /\ proc = "up"
+  /\ job = "idle"
+  /\ active.st = "whole"
+  /\ kept # {}
+  /\ job' = "fetch"
+  /\ todo' = kept
+  /\ UNCHANGED <<proc, enabled, have, ver, bad, shown, disk, active, staged, stagedDud, want, fresh,
+                 zombie, tries, kills>>
+  /\ UNCHANGED PageVars
+  /\ UNCHANGED GateVars
+  /\ UNCHANGED AsideVars
+
+\* You use the browser and the quick fixes list's copy is over 8 hours old: an
+\* update of that list alone. "ads" stands for it, as for every bundled list.
+\* A list outside the APK is never part of it, so this only shortens an update
+\* whose other answers were all "same": it reaches no state StartUpdate
+\* doesn't. Nothing starts it with Maglev closed. When it stops after compiles
+\* that didn't end in time is QuickFixStop.tla.
+StartQuickFix ==
+  /\ proc = "up"
+  /\ job = "idle"
+  /\ active.st = "whole"
+  /\ enabled \cap Bundled # {}
+  /\ job' = "fetch"
+  /\ todo' = enabled \cap Bundled
+  /\ UNCHANGED <<proc, enabled, have, ver, bad, shown, disk, active, staged, stagedDud, want, fresh,
+                 zombie, tries, kills>>
+  /\ UNCHANGED PageVars
+  /\ UNCHANGED GateVars
+  /\ UNCHANGED AsideVars
 
 \* After the last list of a fetch: compile if anything was staged.
 AfterFetch(st, todoNext) ==
@@ -324,11 +414,12 @@ AfterFetch(st, todoNext) ==
                             THEN /\ job' = "compile" /\ want' = Target /\ todo' = {} /\ fresh' = NoEngine
                             ELSE /\ job' = "idle" /\ want' = {} /\ todo' = {} /\ fresh' = NoEngine
 
-\* One list's answer. "same" is a 304 or a network error: the stored text
-\* stays and nothing changes. "good" passes every check and is staged. "dud"
-\* passes the shape and size checks but no longer blocks known ads (only the
-\* canaries catch it). "corrupt" is cut short, HTML, too small, under half the
-\* one in use, or changes more rules than the per-update cap: refused.
+\* One list's answer. "same" is a 304, a network error, or for the 8-hour
+\* check a text with the very rules in use: the stored text stays and nothing
+\* changes. "good" passes every check and is staged. "dud" passes the shape and
+\* size checks but no longer blocks known ads (only the canaries catch it).
+\* "corrupt" is cut short, HTML, too small, half the one in use or less, or
+\* changes more rules than the per-update cap: refused, or held for three days.
 \* "saveThenCheck" writes it over the stored text before checking it.
 Fetch(l, outcome) ==
   /\ job = "fetch"
@@ -361,6 +452,7 @@ Fetch(l, outcome) ==
              ELSE EnterSlot(zombies)
   /\ UNCHANGED <<proc, enabled, disk, active, zombie, zombies, tries, kills>>
   /\ UNCHANGED PageVars
+  /\ UNCHANGED AsideVars
 
 \* "saveThenCheck": the check after the write finds the text bad and deletes it.
 DeleteBad(l) ==
@@ -372,6 +464,7 @@ DeleteBad(l) ==
                  zombie, tries, kills>>
   /\ UNCHANGED PageVars
   /\ UNCHANGED GateVars
+  /\ UNCHANGED AsideVars
 
 \* The compile ends, into engine.new.bin beside the one in use. "buildInPlace"
 \* loads the new rules into the engine pages are reading, so it is half built
@@ -389,6 +482,7 @@ CompileStep ==
   /\ slot' = "none"
   /\ UNCHANGED <<proc, enabled, have, ver, bad, shown, disk, todo, staged, stagedDud, want, zombie, zombies, tries, kills>>
   /\ UNCHANGED PageVars
+  /\ UNCHANGED AsideVars
 
 \* Any compile fails: a text breaks the parser, or the set runs past the time
 \* or memory budget. The staged texts are dropped and the generation in use
@@ -412,9 +506,9 @@ RebuildFails == \E still \in BOOLEAN :
           THEN ToFloor(z) /\ UNCHANGED enabled
           ELSE IF DESIGN = "noTimeOut"
           THEN /\ IF staged # {} THEN EndJob(z) ELSE Rebuild(z)
-               /\ UNCHANGED <<enabled, have, ver, shown, bad>>
-          ELSE /\ Revert /\ Idle
-               /\ UNCHANGED <<have, ver, shown, bad>>
+               /\ UNCHANGED <<enabled, have, ver, shown, bad, kept, gone>>
+          ELSE /\ Undo
+               /\ UNCHANGED <<have, ver, shown, bad, kept, gone>>
   /\ IF DESIGN = "buildInPlace" /\ active.st = "partial"
        THEN active' = [active EXCEPT !.st = "whole"] ELSE UNCHANGED active
   /\ UNCHANGED <<proc, disk, zombie, tries, kills>>
@@ -438,7 +532,7 @@ Swap ==
        THEN /\ job' = "compile" /\ want' = enabled \cap (have \cup staged) /\ fresh' = NoEngine
             /\ IF DESIGN = "buildInPlace" /\ active.st = "partial"
                  THEN active' = [active EXCEPT !.st = "whole"] ELSE UNCHANGED active
-            /\ UNCHANGED <<have, ver, shown, disk, staged, stagedDud, todo, tries>>
+            /\ UNCHANGED <<have, ver, shown, disk, staged, stagedDud, todo, tries, kept, gone>>
        ELSE /\ active' = fresh
             /\ disk' = fresh
             /\ have' = have2
@@ -446,6 +540,7 @@ Swap ==
             /\ shown' = [l \in Lists |-> IF l \in staged THEN ver[l] + 1 ELSE shown[l]]
             /\ staged' = {} /\ stagedDud' = FALSE /\ fresh' = NoEngine
             /\ tries' = 0
+            /\ kept' = kept \ have2 /\ gone' = gone \ have2
             \* Switched behind at start: compile the current switches now.
             \* Else a list switched on that isn't on the phone yet is fetched.
             /\ IF behind
@@ -469,6 +564,7 @@ CanaryFails ==
   /\ EndJob(zombies)
   /\ UNCHANGED <<proc, enabled, have, ver, bad, shown, disk, zombie, zombies, tries, kills>>
   /\ UNCHANGED PageVars
+  /\ UNCHANGED AsideVars
 
 \* A job of an older epoch finishes its compile. It is refused: its epoch no
 \* longer matches, and its files are deleted. "noEpoch" has no epoch, so a
@@ -487,6 +583,7 @@ ZombieEnds ==
   /\ UNCHANGED <<proc, enabled, bad, job, todo, staged, stagedDud, want, fresh, tries, kills>>
   /\ UNCHANGED PageVars
   /\ UNCHANGED GateVars
+  /\ UNCHANGED AsideVars
 
 \* A given-up compile ends in Rust and frees its memory. Nothing makes this
 \* happen: one may never end.
@@ -497,6 +594,7 @@ RustEnds ==
   /\ UNCHANGED <<proc, enabled, have, ver, bad, shown, disk, active, job, todo, staged, stagedDud, want, fresh,
                  zombie, slot, tries, kills>>
   /\ UNCHANGED PageVars
+  /\ UNCHANGED AsideVars
 
 \* A waiting compile starts in Rust: a download's or an update's once every
 \* zombie ended, any other once fewer than two run.
@@ -509,6 +607,7 @@ CompileStarts ==
   /\ UNCHANGED <<proc, enabled, have, ver, bad, shown, disk, active, job, todo, staged, stagedDud, want, fresh,
                  zombie, zombies, tries, kills>>
   /\ UNCHANGED PageVars
+  /\ UNCHANGED AsideVars
 
 \* The wait of a download's or an update's compile for every zombie to end has
 \* a cap (one may never end): then it waits only for fewer than two to run.
@@ -518,6 +617,7 @@ ZombieWaitEnds ==
   /\ UNCHANGED <<proc, enabled, have, ver, bad, shown, disk, active, job, todo, staged, stagedDud, want, fresh,
                  zombie, zombies, tries, kills>>
   /\ UNCHANGED PageVars
+  /\ UNCHANGED AsideVars
 
 \* You switch a list in Settings, at any time, even while the first engine is
 \* being built. With an engine in use, it is rebuilt from the texts on the
@@ -529,6 +629,8 @@ ZombieWaitEnds ==
 Toggle(l) ==
   /\ proc = "up"
   /\ enabled' = IF l \in enabled THEN enabled \ {l} ELSE enabled \cup {l}
+  \* Switched off: the text set aside goes too.
+  /\ kept' = kept \ {l} /\ gone' = gone \ {l}
   /\ IF DESIGN = "needsRestart"
        THEN UNCHANGED <<job, want, staged, stagedDud, todo, fresh, zombie, zombies, slot>>
        ELSE IF l \notin enabled /\ l \notin have /\ job = "idle" /\ active.st = "whole"
@@ -558,6 +660,7 @@ RequestPage ==
   /\ UNCHANGED <<proc, enabled, have, ver, bad, shown, disk, active, job, todo, staged, stagedDud, want, fresh,
                  zombie, tries, kills, pageEng, pageLists, pageOff>>
   /\ UNCHANGED GateVars
+  /\ UNCHANGED AsideVars
 
 \* The page may start when the engine in use is built from the lists switched
 \* on now. "today" waits at most 3 s, then loads with whatever is there, even
@@ -579,6 +682,7 @@ OpenPage ==
   /\ UNCHANGED <<proc, enabled, have, ver, bad, shown, disk, active, job, todo, staged, stagedDud, want, fresh,
                  zombie, tries, kills>>
   /\ UNCHANGED GateVars
+  /\ UNCHANGED AsideVars
 
 \* The page has waited one compile budget. With an engine in use, the change
 \* being applied is given up (switches go back, "Couldn't apply that change")
@@ -593,18 +697,17 @@ PageTimeOut ==
   /\ ~CanOpen
   /\ IF active.st = "whole"
        THEN /\ GiveUp
-            /\ Revert
-            /\ Idle
+            /\ Undo
             /\ page' = "loading"
             /\ pageEng' = active.st
             /\ pageLists' = active.lists
             /\ pageOff' = Lists \ enabled'
-            /\ UNCHANGED <<have, ver, shown, bad>>
+            /\ UNCHANGED <<have, ver, shown, bad, kept, gone>>
        ELSE /\ job \in {"compile", "test"}
             /\ IF FloorCompile
                  THEN /\ page' = "held"
                       /\ UNCHANGED <<enabled, have, ver, shown, bad, job, todo, staged, stagedDud, want, fresh, zombie,
-                                     zombies, slot>>
+                                     zombies, slot, kept, gone>>
                  ELSE /\ GiveUp /\ ToFloor(ZombiesAfterGiveUp) /\ UNCHANGED <<enabled, page>>
             /\ UNCHANGED <<pageEng, pageLists, pageOff>>
   /\ UNCHANGED <<proc, disk, active, tries, kills>>
@@ -618,9 +721,11 @@ PageDone ==
   /\ UNCHANGED <<proc, enabled, have, ver, bad, shown, disk, active, job, todo, staged, stagedDud, want, fresh,
                  zombie, tries, kills>>
   /\ UNCHANGED GateVars
+  /\ UNCHANGED AsideVars
 
 Next ==
-  \/ Start \/ Load \/ FirstFetch \/ Die \/ CompileKilled \/ EngineFileBreaks \/ StartUpdate
+  \/ Start \/ Load \/ FirstFetch \/ Die \/ CompileKilled \/ EngineFileBreaks \/ StartUpdate \/ StartQuickFix
+  \/ StartAside
   \/ \E l \in Lists, o \in {"same", "good", "dud", "corrupt"} : Fetch(l, o)
   \/ \E l \in Lists : DeleteBad(l)
   \/ CompileStep \/ RebuildFails \/ Swap \/ CanaryFails \/ ZombieEnds \/ ZombieWaitEnds
@@ -676,6 +781,40 @@ ListOffNextPage == page = "loading" => pageLists \cap pageOff = {}
 \* Never more than two compiles run in Rust at once, given-up ones included:
 \* each holds every list's rules, and a 2 GB phone closes Maglev past that.
 TwoCompilesAtMost == zombies + (IF slot = "on" THEN 1 ELSE 0) <= 2
+
+\* A list that was in use is never switched off by Maglev: only you do that. A
+\* list you only just switched on is another matter: it goes back off when it
+\* can't be built (Revert).
+StaysOn == kept \subseteq enabled
+
+\* A kept list never shares a compile with an update of another list.
+AsideAlone == staged \cap kept # {} => staged \subseteq kept
+
+\* The running job brings this list into the engine. A rebuild counts for every
+\* list: one it cancelled is fetched or compiled right after it, whether it goes
+\* live (Swap) or not (Undo).
+Coming(l) ==
+  \/ active.st # "whole"
+  \/ job = "fetch" /\ l \in todo \cup staged
+  \/ job \in {"compile", "test"} /\ (staged = {} \/ l \in want)
+
+\* What the list's row in Settings says: "working" is its rules and "Updated"
+\* line. "rowFromText" (the code before this rule) shows those for every list
+\* whose text is on the phone.
+Row(l) ==
+  CASE l \notin enabled -> "off"
+    [] l \in kept /\ ~Coming(l) /\ DESIGN # "rowFromText" -> "waiting"
+    [] l \in have \cup kept -> "working"
+    [] OTHER -> "nothing"
+
+\* A list shown as working is in the engine, or on its way into it.
+RowTellsTruth == \A l \in Lists : Row(l) = "working" => l \in active.lists \/ Coming(l)
+
+\* A rebuild never ends with nothing running while a list that is on is missing
+\* from the phone: what the rebuild cancelled comes back.
+CancelledComesBack ==
+  [][(proc' = "up" /\ active.st = "whole" /\ job \in {"compile", "test"} /\ staged = {} /\ job' = "idle")
+       => enabled' \subseteq have']_vars
 
 \* Properties: about what eventually happens, checked under Fairness.
 

@@ -43,12 +43,23 @@ on_phone() {
   "${ADB[@]}" shell "$(printf '%q ' "$@")"
 }
 
-card_on_screen() {
-  "${ADB[@]}" shell dumpsys activity activities | grep -E 'topResumedActivity|mResumedActivity' | grep -q 'QuickShareActivity'
-}
-
-app_on_screen() {
-  "${ADB[@]}" shell dumpsys activity activities | grep -E 'topResumedActivity|mResumedActivity' | grep -qE "$PKG/[A-Za-z.]*MainActivity"
+# Android can report the alias that launched the activity instead of its target.
+# Match the exact package so an installed release cannot satisfy a PR check.
+resumed_screen() {
+  local icons
+  icons="$(cd "$(dirname "$0")" && node -e 'const p = require("../../plugins/withAppIcons.js"); console.log(p.ICON_IDS.map(p.aliasName).join(" "))')"
+  "${ADB[@]}" shell dumpsys activity activities | awk -v pkg="$PKG" -v icons="$icons" '
+    BEGIN { n = split(icons, list); for (i = 1; i <= n; i++) launcher[list[i]] = 1 }
+    /topResumedActivity|mResumedActivity/ {
+      for (i = 1; i <= NF; i++) {
+        if (index($i, pkg "/") != 1) continue
+        name = substr($i, length(pkg) + 2)
+        if (substr(name, 1, 1) == ".") name = pkg name
+        if (name == "com.maglev.engine.share.QuickShareActivity" || name == "com.maglev.OpenWebLink") card = 1
+        if (name == "com.maglev.MainActivity" || name == pkg ".MainActivity" || name in launcher) app = 1
+      }
+    }
+    END { print card ? "link" : (app ? "app" : "closed") }'
 }
 
 # row <name> <expected: link|nolink|closed|app> <am start arguments...>
@@ -58,16 +69,28 @@ row() {
   shift 2
   local since
   since="$(on_phone date '+%m-%d %H:%M:%S.000' | tr -d '\r')"
-  on_phone am start -W -n "${ROW_TARGET:-$CARD}" "$@" >/dev/null 2>&1 || true
+  # Android 8.1 waits indefinitely with -W when the rejected route finishes before drawing.
+  local started=yes
+  if [ "$expect" = closed ]; then
+    on_phone am start -n "${ROW_TARGET:-$CARD}" "$@" >/dev/null 2>&1 || started=no
+  else
+    on_phone am start -W -n "${ROW_TARGET:-$CARD}" "$@" >/dev/null 2>&1 || started=no
+  fi
   sleep 2
-  local log
-  log="$("${ADB[@]}" logcat -d -T "$since" -s 'MaglevShare:*' 2>/dev/null | grep -v '^-' || true)"
-  local got="closed"
-  if card_on_screen; then
+  local log read_ok=yes
+  log="$("${ADB[@]}" logcat -d -T "$since" -s 'MaglevShare:*' 2>/dev/null)" || read_ok=no
+  local got
+  got="$(resumed_screen)"
+  if [ "$got" = link ]; then
     # The card logs "No link in a hand-off" when it found nothing; otherwise it found the link.
     if echo "$log" | grep -q 'No link in a hand-off'; then got="nolink"; else got="link"; fi
-  elif app_on_screen; then
-    got="app"
+  fi
+  if [ "$started" = no ]; then
+    got=launch-failed
+  elif [ "$read_ok" = no ] && [ "$expect" != app ]; then
+    got=log-unavailable
+  elif [ "$expect" = closed ] && ! echo "$log" | grep -q 'route rejected'; then
+    got=no-rejection
   fi
   if [ "$got" = "$expect" ]; then
     echo "PASS  $name ($got)"
@@ -128,6 +151,21 @@ ROW_TARGET="$PKG/com.maglev.OpenWebLink" row "Open with, MediaFire"         link
 ROW_TARGET="$PKG/com.maglev.OpenWebLink" row "Open with, OneDrive folder"   link -a android.intent.action.VIEW -d "https://1drv.ms/f/s!AkSxI62eEcpbgQB3Zx9d4yXQnOqR"
 row "Drive share link, BROWSABLE VIEW" link -a android.intent.action.VIEW -c android.intent.category.BROWSABLE -d "https://drive.google.com/file/d/1cKSdgtWrPgvEsBGmjWALOH33taGyVXKb/view?usp=sharing"
 row "OneDrive link, BROWSABLE VIEW"    link -a android.intent.action.VIEW -c android.intent.category.BROWSABLE -d "https://1drv.ms/u/s!AkSxI62eEcpbiHLweuem6riY6lVK"
+# A signed download link whose file name follows a raw space, as some browsers hand it over (issue #1137). The link names a
+# file, so every way in shows the file card, never Maglev's browser with a search for the link. Its host doesn't exist.
+SIGNED_HEAD="https://release-assets.example.com/github-production-release-asset/1/abc?sp=r&sig=ab%2Bc%3D&rscd=attachment;"
+SIGNED_TAIL="filename=Maglev-v1.7-arm64-v8a.apk&rsct=application%2Fvnd.android.package-archive&jwt=eyJ0.eyJl.sig"
+ROW_TARGET="$PKG/com.maglev.OpenWebLink" row "Open with, signed link, raw space" link -a android.intent.action.VIEW -d "$SIGNED_HEAD $SIGNED_TAIL"
+ROW_TARGET="$PKG/com.maglev.OpenWebLink" row "Open with, signed link, %20"       link -a android.intent.action.VIEW -d "$SIGNED_HEAD%20$SIGNED_TAIL"
+row "Typed VIEW, signed link, raw space" link -a android.intent.action.VIEW -c android.intent.category.BROWSABLE -d "$SIGNED_HEAD $SIGNED_TAIL" -t application/vnd.android.package-archive
+row "Share, signed link, raw space" link -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT "$SIGNED_HEAD $SIGNED_TAIL"
+row "VIEW, file path with spaces"   link -a android.intent.action.VIEW -d "https://example.com/files/My Great Movie.mkv"
+# Text with a link and the name of its file is a link and words: the card is about the link alone.
+row "Share, link and a file name"   link -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT "https://gofile.io/d/AbC123 Show.S01E01.mkv"
+# A site with a port and a mail address after it: the card must name nas.example.org, never corp.example.
+row "Share, port and mail address"  link -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT "Server: https://nas.example.org:8443, login admin@corp.example"
+# A page with a raw space in its address is still a page: Maglev's browser opens it.
+ROW_TARGET="$PKG/com.maglev.OpenWebLink" row "Open with, page with a raw space"  app -a android.intent.action.VIEW -d "https://example.com/search?q=two words"
 # A maglev:// route Maglev can't read: the only hand-off allowed to close silently.
 row "Unreadable maglev:// route"   closed -d "maglev://not-a-route"
 

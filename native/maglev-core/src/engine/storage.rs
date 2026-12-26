@@ -95,6 +95,7 @@ impl MaglevEngine {
 
         let progress = Arc::new(MoveProgress::new(total));
         let entry = Arc::new(MoveEntry {
+            private_discovery: state.private_discovery,
             progress: progress.clone(),
             name: if name.is_empty() {
                 "Unnamed torrent".to_string()
@@ -221,7 +222,7 @@ impl MaglevEngine {
                     Some((true, EngineError::new(code, message)))
                 }
                 Ok(()) => match self
-                    .readd_at(&job.id, job.torrent_bytes.clone(), only_files.clone(), new)
+                    .readd_at(&job.id, job.torrent_bytes.clone(), only_files.clone(), new, None)
                     .await
                 {
                     Ok(()) => None,
@@ -238,7 +239,7 @@ impl MaglevEngine {
             {
                 let _tick = self.tick_lock.lock().await;
                 if let Err(back) = self
-                    .readd_at(&job.id, job.torrent_bytes.clone(), only_files, old)
+                    .readd_at(&job.id, job.torrent_bytes.clone(), only_files, old, None)
                     .await
                 {
                     warn!("could not add the torrent back after a failed move: {back}");

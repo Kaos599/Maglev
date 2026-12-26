@@ -16,9 +16,9 @@ import {
 } from 'maglev-engine';
 import { getBrowserPrefs, subscribeBrowserPrefs, updateBrowserPrefs } from '../prefs/browser.ts';
 import { filterConfigOf } from './catalog.ts';
-import { guardedFetch } from '../guardedFetch.ts';
+import { cappedTextFetch } from '../guardedFetch.ts';
 import { getUboLists, refreshUboCatalog, subscribeUboLists } from './catalogStore.ts';
-import { autoSwitchOn, limitedFeed, markApplied, parseLocale, withToggle, type FeedFetch, type PhoneLocale } from './uboCatalog.ts';
+import { FEED_MAX_BYTES, autoSwitchOn, limitedFeed, markApplied, parseLocale, withToggle, type FeedFetch, type PhoneLocale } from './uboCatalog.ts';
 
 export * from './catalog.ts';
 export * from './uboCatalog.ts';
@@ -163,7 +163,7 @@ export function startFilters(): () => void {
  * 15 s abort and a 512 KB cap. No cookies: GitHub and jsDelivr need none.
  */
 export const catalogFeed: FeedFetch = limitedFeed(((url, init) =>
-  guardedFetch(url, { headers: init?.headers, signal: init?.signal as AbortSignal | undefined, credentials: 'omit' })) as FeedFetch);
+  cappedTextFetch(url, { headers: init?.headers, signal: init?.signal as AbortSignal | undefined, credentials: 'omit' }, FEED_MAX_BYTES)) as FeedFetch);
 
 /**
  * Update now. The catalog of lists refreshes after the lists, and only when the update was allowed to start (a failure
@@ -176,11 +176,4 @@ export async function updateFiltersNow(opts: { background?: boolean } = {}): Pro
   if (!res.ok && (res.code === 'BLOCKED' || res.code === 'WAITS_FOR_BROWSER')) return res;
   await refreshUboCatalog(catalogFeed).catch(() => false);
   return res;
-}
-
-/** The newest "Updated" time of the lists that are on, or null when none is known. */
-export function newestUpdate(s: FilterStatus | null): number | null {
-  if (!s) return null;
-  const times = s.lists.filter((l) => l.on && l.updatedAt != null).map((l) => l.updatedAt as number);
-  return times.length ? Math.max(...times) : null;
 }

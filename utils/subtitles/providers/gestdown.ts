@@ -130,23 +130,26 @@ export const gestdown: SubtitleProvider = {
       if (soft(e)) return [];
       throw e;
     }
-    const out: SubtitleCandidate[] = [];
-    const seen = new Set<string>();
-    for (const show of shows) {
-      for (const name of wanted) {
-        let text: string;
+    // One request per show and language, side by side: one after another, a few languages on a slow connection run past
+    // the time a source gets, and everything already found is lost with it.
+    const jobs = shows.flatMap((show) => wanted.map((name) => ({ show, name })));
+    const lists = await Promise.all(
+      jobs.map(async ({ show, name }) => {
         try {
-          text = await httpText(subtitlesUrl(ctx.baseUrl, show.id, ep.season, ep.episode, name), { signal: ctx.signal, accept: 'application/json' });
+          const text = await httpText(subtitlesUrl(ctx.baseUrl, show.id, ep.season, ep.episode, name), { signal: ctx.signal, accept: 'application/json' });
+          return parseSubtitles(text, show.name, ep.season, ep.episode);
         } catch (e) {
-          if (soft(e)) continue;
+          if (soft(e)) return [];
           throw e;
         }
-        for (const c of parseSubtitles(text, show.name, ep.season, ep.episode)) {
-          if (seen.has(c.id)) continue;
-          seen.add(c.id);
-          out.push(c);
-        }
-      }
+      }),
+    );
+    const out: SubtitleCandidate[] = [];
+    const seen = new Set<string>();
+    for (const c of lists.flat()) {
+      if (seen.has(c.id)) continue;
+      seen.add(c.id);
+      out.push(c);
     }
     return out;
   },

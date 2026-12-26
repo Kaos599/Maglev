@@ -1,5 +1,11 @@
 package com.maglev.engine.storage
 
+import androidx.media3.common.C
+import androidx.media3.common.Format
+import androidx.media3.extractor.mp4.Track
+import com.google.common.primitives.ImmutableLongArray.of
+import java.nio.ByteBuffer
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -8,6 +14,98 @@ import org.junit.Test
 
 /** The pure decisions of the muxer. The platform classes themselves need a device. */
 class StreamMuxerTest {
+    @Test fun hybridFilesCannotReceiveTheDelayTwice() {
+        fun box(name: String, data: ByteArray) =
+            ByteBuffer.allocate(data.size + 8).putInt(data.size + 8).put(name.toByteArray()).put(data).array()
+        fun init(count: Int): ByteBuffer {
+            val sizes = box("stsz", ByteBuffer.allocate(12).putInt(8, count).array())
+            val table = box("stbl", sizes)
+            return ByteBuffer.wrap(box("moov", box("trak", box("mdia", box("minf", table)))))
+        }
+        assertTrue(StreamMuxer.emptyInit(init(0)))
+        assertFalse(StreamMuxer.emptyInit(init(1)))
+        assertFalse(StreamMuxer.emptyInit(init(0).apply { limit(limit() - 1) }))
+        assertFalse(StreamMuxer.emptyInit(init(0).apply { putInt(8, 0) }))
+        assertFalse(StreamMuxer.emptyInit(ByteBuffer.wrap(box("moov", byteArrayOf()))))
+    }
+
+    @Test fun fragmentedExtractorAppliesTheDelayOnceAndPreservesTheTrack() {
+        val extractor = StreamMuxer.TimedFragments { true }
+        val video = Track.Builder().setId(7).setType(C.TRACK_TYPE_VIDEO).setFormat(Format.Builder().build())
+            .setMovieTimescale(1000).setTimescale(12288)
+            .setEditListDurations(of(500L, 0L)).setEditListMediaTimes(of(-1L, 0L)).build()
+        assertTrue(StreamMuxer.TimedFragments { false }.modifyTrack(video) === video)
+        val edited = requireNotNull(extractor.modifyTrack(video))
+        assertEquals(of(-6144L), edited.editListMediaTimes)
+        assertEquals(of(0L), edited.editListDurations)
+        assertEquals(7, edited.id)
+        assertTrue(edited.format === video.format)
+        assertTrue(extractor.modifyTrack(edited) === edited)
+        val primed = video.buildUpon().setType(C.TRACK_TYPE_AUDIO)
+            .setEditListDurations(of(0L)).setEditListMediaTimes(of(1024L)).build()
+        assertTrue(extractor.modifyTrack(primed) === primed)
+    }
+
+    @Test fun fragmentedVideoKeepsTheInitialEmptyEditInTrackTicks() {
+        fun delay(scale: Long = 12288, movie: Long = 1000, pause: Long = 500) =
+            StreamMuxer.initialDelayTicks(of(pause, 0L), of(-1L, 0L), scale, movie)
+        assertEquals(6144L, delay())
+        assertEquals(2070L, delay(90000, pause = 23))
+        assertNull(delay(scale = 1000, pause = 1))
+        assertNull(delay(pause = 86400000L))
+        assertNull(delay(movie = 0))
+        assertNull(delay(scale = 0))
+        assertNull(delay(pause = Long.MAX_VALUE))
+        assertNull(delay(pause = -1))
+        assertNull(StreamMuxer.initialDelayTicks(of(0L), of(1024L), 48000, 1000))
+        assertNull(StreamMuxer.initialDelayTicks(of(500L, 0L), of(-1L, 42L), 12288, 1000))
+        assertNull(StreamMuxer.initialDelayTicks(of(500L, 3000L), of(-1L, 0L), 12288, 1000))
+        assertNull(StreamMuxer.initialDelayTicks(null, null, 12288, 1000))
+    }
+
+    private fun nal(header: Int) = byteArrayOf(0, 0, 1, header.toByte(), 0x50)
+
+    @Test fun separateDelimitersAndSetupTravelWithThePictureEvenAtEndOfInput() {
+        val avc = StreamMuxer.AvcSamples()
+        val aud = byteArrayOf(0) + nal(9)
+        val setup = nal(0x67) + nal(0x68) + nal(6)
+        val picture = nal(0x65) + nal(0x65)
+        val reused = ByteBuffer.wrap(aud.copyOf())
+        assertNull(avc.take(reused))
+        reused.array().fill(0)
+        assertNull(avc.take(ByteBuffer.wrap(setup)))
+        assertArrayEquals(aud + setup + picture, avc.take(ByteBuffer.wrap(picture))!!.bytes())
+        assertNull(avc.take(ByteBuffer.wrap(aud)))
+        // No next delimiter or sentinel to trigger a flush. The final picture must already be written.
+        assertArrayEquals(aud + nal(0x41), avc.take(ByteBuffer.wrap(nal(0x41)))!!.bytes())
+    }
+
+    @Test fun completePicturesRemainSeparateWithOrWithoutDelimiters() {
+        val avc = StreamMuxer.AvcSamples()
+        for (picture in listOf(nal(9) + nal(6) + nal(5), nal(1), nal(1) + nal(1))) {
+            assertArrayEquals(picture, avc.take(ByteBuffer.wrap(picture))!!.bytes())
+        }
+        assertNull(avc.take(ByteBuffer.wrap(nal(9))))
+    }
+
+    @Test fun escapedStartCodeAndStaleBytesBeyondTheLimitAreNotSlices() {
+        val avc = StreamMuxer.AvcSamples()
+        val prefix = nal(6) + byteArrayOf(0, 0, 3, 1, 5)
+        val buffer = ByteBuffer.wrap(prefix + nal(1))
+        buffer.limit(prefix.size)
+        assertNull(avc.take(buffer))
+        assertArrayEquals(prefix + nal(5), avc.take(ByteBuffer.wrap(nal(5)))!!.bytes())
+    }
+
+    @Test(expected = StreamMuxer.MuxException::class)
+    fun endlessPrefixCannotGrowWithoutBound() {
+        val avc = StreamMuxer.AvcSamples()
+        val block = nal(6) + ByteArray(65536)
+        repeat(32) { avc.take(ByteBuffer.wrap(block)) }
+    }
+
+    private fun ByteBuffer.bytes() = ByteArray(remaining()).also { get(it) }
+
     @Test fun aStreamIsRewrappedOnlyForTheVideoAndSoundAnMp4PlaysEverywhere() {
         assertTrue(StreamMuxer.canRewrap("video/avc", "audio/mp4a-latm"))
         assertTrue(StreamMuxer.canRewrap("video/hevc", "audio/mp4a-latm"))
@@ -68,7 +166,15 @@ class StreamMuxerTest {
         assertFalse(StreamMuxer.isOutOfSpace(java.io.IOException("Permission denied")))
     }
 
-    @Test fun roomForAJoinCountsTheMuxersExtraSpace() {
+    @Test fun aJoinIsNotStartedWithoutRoomForItsFile() {
+        val gb = 1024L * 1024 * 1024
+        assertFalse(StreamMuxer.roomForDirect(10 * gb, 10 * gb))
+        assertTrue(StreamMuxer.roomForDirect(10 * gb, 10 * gb + gb / 5))
+        // A folder Android can't measure is tried as before.
+        assertTrue(StreamMuxer.roomForDirect(10 * gb, null))
+    }
+
+    @Test fun roomForAJoinThroughAppStorageKeepsSomeToSpare() {
         val gb = 1024L * 1024 * 1024
         assertFalse(StreamMuxer.roomForWork(gb, 2 * gb + 40 * 1024 * 1024, 100 * gb, 0, 100 * gb))
         assertTrue(StreamMuxer.roomForWork(gb, 3 * gb, 100 * gb, 0, 100 * gb))
@@ -90,6 +196,7 @@ class StreamMuxerTest {
                 val sample = java.nio.ByteBuffer.wrap(byteArrayOf(0, 0, 0, 1) + nal)
                 muxer.writeSampleData(track, sample, androidx.media3.muxer.BufferInfo(0, sample.remaining(), 1))
                 try {
+                    muxer.finish()
                     muxer.close()
                 } catch (e: RuntimeException) {
                     throw AssertionError("close failed: $e at ${e.stackTrace.take(6).joinToString(" | ")} cause=${e.cause}", e)

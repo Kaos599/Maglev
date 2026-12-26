@@ -1,5 +1,31 @@
 // Magnet and info-hash helpers.
+import { trackerKey } from '../../modules/maglev-engine/src/trackerUrl.ts';
 import { listTrackers } from '../lists/store.ts';
+
+const PRIVATE_FILE = /^https?:\/\/[^\s#]+#x\.maglev\.private=1&xt=urn:btih:([0-9a-f]{40})$/i;
+
+/**
+ * A private result with no tracker opens with its .torrent link. The restriction and the expected hash go after the "#",
+ * which never reaches the server.
+ */
+export function privateFileSource(url: string, infoHash: string): string {
+  return `${url.split('#', 1)[0]}#x.maglev.private=1&xt=urn:btih:${infoHash.toLowerCase()}`;
+}
+
+/** The hash the file behind a marked .torrent link must have, or null for any other source. */
+export function privateFileHash(source: string | undefined): string | null {
+  return PRIVATE_FILE.exec((source ?? '').trim())?.[1].toLowerCase() ?? null;
+}
+
+/** Recognize the restriction put on a private or unclassified source before it leaves Search. */
+export function privateMagnet(source: string | undefined): boolean {
+  const input = (source ?? '').trim();
+  if (privateFileHash(input)) return true;
+  if (!/^magnet:\?/i.test(input)) return false;
+  return input.slice(input.indexOf('?') + 1).split('&').some(
+    (pair) => pair === 'x.maglev.private=1' || pair === 'x.maglev.private=unknown',
+  );
+}
 
 /** The built-in trackers. A signed source list can replace them: see defaultTrackers(). */
 export const DEFAULT_TRACKERS = [
@@ -60,9 +86,20 @@ export function withTorrentSource(magnet: string, torrentUrl: string | undefined
   return `${magnet}&xs=${encodeURIComponent(torrentUrl)}`;
 }
 
+/** A custom indexer may omit privacy metadata. Do not add public trackers on its behalf. */
+export function bareMagnet(infoHash: string, name: string): string {
+  return `magnet:?xt=urn:btih:${infoHash.toLowerCase()}&dn=${encodeURIComponent(name)}`;
+}
+
+/** Keep the first spelling of each tracker, with provider addresses ahead of defaults. */
 export function buildMagnet(infoHash: string, name: string, extraTrackers: string[] = []): string {
-  const trackers = [...extraTrackers, ...defaultTrackers()];
-  let out = `magnet:?xt=urn:btih:${infoHash.toLowerCase()}&dn=${encodeURIComponent(name)}`;
-  for (const t of trackers) out += `&tr=${encodeURIComponent(t)}`;
+  const seen = new Set<string>();
+  let out = bareMagnet(infoHash, name);
+  for (const tracker of [...extraTrackers, ...defaultTrackers()]) {
+    const key = trackerKey(tracker);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out += `&tr=${encodeURIComponent(tracker)}`;
+  }
   return out;
 }

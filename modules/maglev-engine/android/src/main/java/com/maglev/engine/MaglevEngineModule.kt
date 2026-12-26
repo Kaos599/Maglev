@@ -8,8 +8,11 @@ import android.net.Uri
 import android.os.Build
 import com.maglev.engine.appicon.AppIconManager
 import com.maglev.engine.browser.filters.FilterStore
+import com.maglev.engine.browser.passwords.Passwords
+import com.maglev.engine.browser.passwords.page.PasswordPageLink
 import com.maglev.engine.browser.BrowserData
 import com.maglev.engine.browser.PrivateProfiles
+import com.maglev.engine.share.LinkSignIn
 import com.maglev.engine.browser.HistoryWipe
 import com.maglev.engine.browser.MaglevBrowserView
 import com.maglev.engine.browser.StreamLinkRefresh
@@ -18,6 +21,7 @@ import com.maglev.engine.browser.WebViewSupport
 import com.maglev.engine.debrid.debridFunctions
 import com.maglev.engine.feeds.FeedScheduler
 import com.maglev.engine.network.NetworkWatcher
+import com.maglev.engine.news.News
 import com.maglev.engine.permissions.PermissionHelper
 import com.maglev.engine.schedule.ScheduleManager
 import com.maglev.engine.share.TrustedShare
@@ -75,8 +79,8 @@ class MaglevEngineModule : Module() {
     private val context: Context?
         get() = appContext.reactContext?.applicationContext
 
-    /** Runs [block] on the serialized engine thread and resolves the camelCased result. */
-    private fun engine(promise: Promise, block: () -> Map<String, Any?>) {
+    /** Starts [block] on the serialized engine thread and resolves the camelCased result. */
+    private fun engine(promise: Promise, block: suspend () -> Map<String, Any?>) {
         EngineHost.scope.launch {
             val result = try {
                 block()
@@ -221,7 +225,7 @@ class MaglevEngineModule : Module() {
     override fun definition() = ModuleDefinition {
         Name("MaglevEngine")
 
-        Events("onTelemetry", "onTorrentCompleted", "onNotificationAction", "onStorageStatus", "onUpdateProgress", "onUpdateResult", "onBlocksChanged", "onNetworkChanged", "onFilterStatus", "onWebViewChanged")
+        Events("onTelemetry", "onTorrentCompleted", "onNotificationAction", "onStorageStatus", "onFilesLeft", "onUpdateProgress", "onUpdateResult", "onBlocksChanged", "onNetworkChanged", "onFilterStatus", "onWebViewChanged", "onPasswordsChanged", "onPasswordOffer")
 
         // Network changes are pushed only while JS listens for them.
         OnStartObserving("onNetworkChanged") {
@@ -229,6 +233,10 @@ class MaglevEngineModule : Module() {
             watcher?.start()
         }
         OnStopObserving("onNetworkChanged") { networkWatcher?.stop() }
+
+        // One whole list at a time: the next leaves once JS took this one, however busy its thread is (TelemetryGate).
+        OnStartObserving("onTelemetry") { EngineHost.telemetryListening() }
+        Function("telemetryTaken") { seq: Double -> EngineHost.telemetryTaken(seq.toLong()) }
 
         OnCreate {
             context?.let {
@@ -248,6 +256,9 @@ class MaglevEngineModule : Module() {
             WebViewSupport.settledListener = { ok -> sendEvent("onWebViewChanged", mapOf("available" to ok)) }
             WebViewSupport.warmWhenIdle()
             FilterStore.listener = { body -> sendEvent("onFilterStatus", body) }
+            Passwords.emitter = { name, body -> sendEvent(name, body) }
+            Passwords.activity = { appContext.currentActivity }
+            Passwords.pagesWork = { PasswordPageLink.supported() }
             // Not on a phone without a WebView (no browser to block for), nor with little memory: there it loads when the
             // browser first opens.
             context?.let { FilterStore.warmAtStart(it) }
@@ -258,6 +269,7 @@ class MaglevEngineModule : Module() {
             context?.let { AppIconManager.applyPending(it) }
             EngineHost.emitter = null
             FilterStore.listener = null
+            Passwords.emitter = null
             WebViewSupport.settledListener = null
             pendingPick?.resolve(mapOf("ok" to true, "cancelled" to true))
             pendingPick = null
@@ -266,6 +278,7 @@ class MaglevEngineModule : Module() {
         // "Clear history when I close Maglev": only when the activity is really finishing, not on a rotation.
         OnActivityDestroys {
             val a = appContext.currentActivity
+            Passwords.activityDestroyed(finishing = a != null && a.isFinishing)
             if (a != null && a.isFinishing) {
                 context?.let { HistoryWipe.wipeIfArmed(it) }
                 // Maglev is closing; drop the slept tabs' page states saved so far.
@@ -275,13 +288,17 @@ class MaglevEngineModule : Module() {
 
         OnActivityEntersForeground {
             AppUpdater.inForeground = true
+            Passwords.front(true)
             EngineHost.onForeground()
+            FilterStore.onScreen()
         }
 
         // The launcher icon switch waits until the app is out of sight.
         OnActivityEntersBackground {
             AppUpdater.inForeground = false
+            Passwords.front(false)
             EngineHost.onBackground()
+            FilterStore.leftScreen()
             context?.let { AppIconManager.applyPending(it) }
         }
 
@@ -300,7 +317,12 @@ class MaglevEngineModule : Module() {
         filterFunctions { context }
         siteCheckFunctions()
         subtitleFunctions()
-        browserFunctions()
+        browserDataFunctions()
+        browserViewFunctions()
+        // After the browser view: the first view registered is the module's default one.
+        passwordBoxFunctions { appContext.currentActivity }
+        passwordListFunctions { context }
+        passwordUseFunctions { context }
         updateFunctions()
         boostFunctions()
         governanceFunctions()
@@ -359,6 +381,9 @@ class MaglevEngineModule : Module() {
         AsyncFunction("resolveFreshStreamLink") { frameUrl: String, foundUrl: String, userAgent: String, cookie: String?, referer: String?, timeoutMs: Double, promise: Promise ->
             resolveFreshStreamLink(promise, frameUrl, foundUrl, userAgent, cookie, referer, timeoutMs.toLong())
         }
+        AsyncFunction("downloadConflict") { url: String, options: Map<String, Any?>, promise: Promise ->
+            io(promise) { EngineHost.downloadConflict(url, options) }
+        }
         AsyncFunction("addDownload") { url: String, options: Map<String, Any?>?, promise: Promise ->
             io(promise) { EngineHost.addDownload(url, options ?: emptyMap()) }
         }
@@ -394,6 +419,10 @@ class MaglevEngineModule : Module() {
         }
         AsyncFunction("shareDownload") { id: String, promise: Promise ->
             engine(promise) { EngineHost.shareDownload(id) }
+        }
+        // A rename on the same drive, or a copy of up to a few GB when it is refused: off the main thread.
+        AsyncFunction("moveToPhoneStorage") { id: String, promise: Promise ->
+            io(promise) { EngineHost.moveToPhoneStorage(id) }
         }
         debridFunctions { context }
     }
@@ -436,7 +465,7 @@ class MaglevEngineModule : Module() {
             native(promise) { NativeCore.nativeGetDetail(id) }
         }
         AsyncFunction("pause") { id: String, promise: Promise ->
-            engine(promise) { EngineHost.call { NativeCore.nativePause(id) }.also { EngineHost.pollNow() } }
+            engine(promise) { EngineHost.pauseTorrent(id) }
         }
         AsyncFunction("resume") { id: String, promise: Promise ->
             engine(promise) { EngineHost.resumeTorrent(id) }
@@ -445,7 +474,7 @@ class MaglevEngineModule : Module() {
             engine(promise) { EngineHost.resumeAnyway(id) }
         }
         AsyncFunction("recheck") { id: String, promise: Promise ->
-            io(promise) { EngineHost.call { NativeCore.nativeRecheck(id, true) } }
+            io(promise) { EngineHost.recheckTorrent(id) }
         }
         AsyncFunction("pauseAll") { promise: Promise ->
             // Counted on this thread: queued on the engine thread it would wait behind a Start all that is still going.
@@ -471,7 +500,7 @@ class MaglevEngineModule : Module() {
             io(promise) { EngineHost.deleteTorrent(id, deleteFiles) }
         }
         AsyncFunction("setIncludedFiles") { id: String, indices: List<Int>, promise: Promise ->
-            native(promise) { NativeCore.nativeSetIncludedFiles(id, Json.toJson(indices)) }
+            io(promise) { EngineHost.setIncludedFiles(id, indices) }
         }
         AsyncFunction("setFilePriorities") { id: String, priorities: List<Map<String, Any?>>, promise: Promise ->
             io(promise) { EngineHost.setFilePriorities(id, priorities) }
@@ -527,7 +556,7 @@ class MaglevEngineModule : Module() {
             engine(promise) { EngineHost.setGlobalLimits(down.toLong(), up.toLong()) }
         }
         AsyncFunction("applyConfig") { config: Map<String, Any?>, promise: Promise ->
-            native(promise) { NativeCore.nativeApplyConfig(Json.toJson(Json.snakeify(config))) }
+            engine(promise) { EngineHost.applyConfig(config) }
         }
         AsyncFunction("getEffectiveConfig") { promise: Promise ->
             native(promise) { NativeCore.nativeGetEffectiveConfig() }
@@ -673,6 +702,7 @@ class MaglevEngineModule : Module() {
 
         OnActivityResult { _, payload ->
             if (payload.requestCode == REQ_PICK_FOLDER) handlePickResult(payload.resultCode, payload.data)
+            else Passwords.answered(payload.requestCode, payload.resultCode)
         }
     }
 
@@ -739,9 +769,26 @@ class MaglevEngineModule : Module() {
             promise.resolve(off)
         }
 
+        // These calls must also work when the transfer engine has stopped.
+        AsyncFunction("newsState") { promise: Promise ->
+            promise.resolve(context?.let { News.newsState(it) })
+        }
+        AsyncFunction("setNewsEnabled") { enabled: Boolean, promise: Promise ->
+            promise.resolve(context?.let { News.setNewsEnabled(it, enabled) })
+        }
+        AsyncFunction("noteNewsUse") { kind: String, promise: Promise ->
+            context?.let { News.noteNewsUse(it, kind) }
+            promise.resolve(null)
+        }
+        AsyncFunction("newsReady") { version: String, hasNotes: Boolean, knownHistory: Boolean, used: List<String>, promise: Promise ->
+            context?.let { News.newsReady(it, version, hasNotes, knownHistory, used) }
+            promise.resolve(null)
+        }
         AsyncFunction("openNotificationSettings") { channel: String?, promise: Promise ->
             val c = context
-            val err = if (c == null) "Module is not attached" else if (channel == "problems") {
+            val err = if (c == null) "Module is not attached" else if (channel == "news") {
+                News.openSettings(c)
+            } else if (channel == "problems") {
                 // "problems" names what the screen asks about; those notices now live on Needs you. With Maglev's
                 // notifications off as a whole, a channel page can't turn them on, so the app's own page opens.
                 if (!androidx.core.app.NotificationManagerCompat.from(c).areNotificationsEnabled()) Notifications.openAppSettings(c)
@@ -771,9 +818,21 @@ class MaglevEngineModule : Module() {
             promise.resolve(WebViewSupport.cookies(url))
         }
 
+        // The same jar for a download: {cookie, cookies: [{host, cookie, hostOnly, path, secure}]}, or null when this WebView
+        // can't tell what each cookie was set for (DownloadCookies).
+        // [session]: the private session of a private tab's file. Then only that session's jar is read, and never null:
+        // {closed: true} once it is over.
+        AsyncFunction("getDownloadCookies") { urls: List<String>, page: String?, session: String?, promise: Promise ->
+            val jar = com.maglev.engine.browser.DownloadCookies
+            promise.resolve(if (session != null) jar.readPrivate(urls, page, session) else jar.read(context, urls, page))
+        }
+
         // False when this phone has no working WebView (Chrome and Android System WebView both off or broken): the
         // browser, browser sign-in and the Cloudflare check are hidden. Sync, so a screen can decide before it renders.
         Function("webViewAvailable") { WebViewSupport.available(context) }
+
+        // Whether this is a phone where work ahead of time costs too much memory (WebViewSupport.lowMemory).
+        Function("lowMemory") { context?.let { WebViewSupport.lowMemory(it) } ?: false }
 
         // Asks the WebView again on the main thread, even after a kept load failure, so turning the WebView's app back
         // on and returning to Maglev brings the browser back without closing the app. Resolves the fresh answer.
@@ -815,6 +874,21 @@ class MaglevEngineModule : Module() {
             }
         }
 
+        // Ends this process and opens Maglev again when the engine's start never answered (WebViewSupport.restartStalledStart).
+        // Resolves false when the restart couldn't start. Not queued behind the engine, which is what hangs.
+        AsyncFunction("restartStalledStart") { promise: Promise ->
+            val c = context
+            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                val started = c != null && try {
+                    WebViewSupport.restartStalledStart(c, appContext.currentActivity)
+                } catch (t: Throwable) {
+                    android.util.Log.w("MaglevEngine", "restart of a stalled start failed: ${t.javaClass.simpleName}")
+                    false
+                }
+                promise.resolve(started)
+            }
+        }
+
         // Opens the system page of Chrome or Android System WebView (whichever is installed), else the list of apps.
         AsyncFunction("openWebViewSettings") { promise: Promise ->
             val c = context
@@ -822,9 +896,13 @@ class MaglevEngineModule : Module() {
         }
 
         // The browser's sign-in for a pasted link: {Cookie, User-Agent}, or {} when the jar holds no cookie for that exact
-        // URL, the link is not http(s), or a private session may have used the jar.
+        // URL or the link is not http(s). {private: true} while private browsing holds the sign-in back.
         AsyncFunction("getLinkHeaders") { url: String, promise: Promise ->
-            promise.resolve(runCatching { com.maglev.engine.share.LinkSignIn.headersFor(context, url) }.getOrNull() ?: emptyMap<String, Any?>())
+            promise.resolve(
+                runCatching {
+                    if (LinkSignIn.heldBack(context)) mapOf("private" to true) else LinkSignIn.headersFor(context, url, privateNow = false)
+                }.getOrNull() ?: emptyMap<String, Any?>(),
+            )
         }
 
         // Expires every cookie the jar returns for each URL (hosts the user passed a check on, or a private session
@@ -832,43 +910,64 @@ class MaglevEngineModule : Module() {
         // CookieManager.setCookie(url, value): "Any existing cookie with the same host, path and name will be replaced";
         // an already-expired value (Max-Age=0) is how the Chromium jar deletes. getCookie(url) only returns cookies that
         // match that URL (host-only cookies of www.site.com are NOT returned for https://site.com/), so callers pass
-        // each host they care about. Per name this expires the host-only form and the Domain=.host form, each at "/" and
-        // at every directory of the URL's own path, with Secure set so __Secure-/__Host- cookies are accepted.
+        // each host they care about, and a page's own path for the cookies set below "/". Where the WebView tells how a cookie
+        // was set, exactly that one is expired. Otherwise, per name, the host-only form and the Domain=.host form go, each at
+        // "/" and at every step of the URL's own path, with Secure set so __Secure-/__Host- cookies are accepted.
         // https://developer.android.com/reference/android/webkit/CookieManager#setCookie(java.lang.String,%20java.lang.String)
-        AsyncFunction("clearCookies") { urls: List<String>, promise: Promise ->
-            var removed = 0
-            // First through SignInCookies.expire, which also drops the "signed in here" record of each site it touches (the
-            // jar those records vouched for is being cleared). It holds no lock while it touches CookieManager.
-            runCatching {
-                val c = context
-                val hosts = urls.mapNotNull { SignInSites.hostOf(it) }.distinct()
-                if (c != null && hosts.isNotEmpty()) removed += SignInCookies.expire(c, hosts)
-            }
-            // Then the page-path pass below, which also reaches cookies on the directories of each link's own path.
-            runCatching {
-                val cm = WebViewSupport.cookieManager() ?: return@runCatching
-                for (url in urls) {
-                    val parsed = Uri.parse(url)
-                    val host = parsed.host ?: continue
-                    val names = cm.getCookie(url)?.split(";")?.map { it.substringBefore("=").trim() }?.filter { it.isNotEmpty() }?.distinct() ?: continue
-                    val paths = linkedSetOf("/")
-                    var dir = ""
-                    for (seg in (parsed.path ?: "").split("/").filter { it.isNotEmpty() }.dropLast(1)) {
-                        dir += "/$seg"
-                        paths.add(dir)
-                    }
-                    for (name in names) {
-                        for (path in paths) {
-                            cm.setCookie(url, "$name=; Max-Age=0; Path=$path; Secure")
-                            cm.setCookie(url, "$name=; Domain=.$host; Max-Age=0; Path=$path; Secure")
-                        }
-                        removed++
-                    }
+        // [session]: the private session of a private tab's page. Then only that session's jar is touched, and the answer is
+        // {removed}, with closed: true once it is over and unreadable: true when its jar can't be reached.
+        AsyncFunction("clearCookies") { urls: List<String>, session: String?, promise: Promise ->
+            val hosts = urls.mapNotNull { SignInSites.hostOf(it) }.distinct()
+            // The normal jar, which a private session without a profile uses too.
+            val normal = {
+                var removed = 0
+                // First through SignInCookies.expire, which also drops the "signed in here" record of each site it touches (the
+                // jar those records vouched for is being cleared). It holds no lock while it touches CookieManager.
+                runCatching {
+                    val c = context
+                    if (c != null && hosts.isNotEmpty()) removed += SignInCookies.expire(c, hosts)
                 }
-                cm.flush()
+                runCatching {
+                    val cm = WebViewSupport.cookieManager()
+                    if (cm != null) removed += expireByPath(cm, urls)
+                }
+                removed
             }
-            promise.resolve(removed)
+            if (session == null) {
+                promise.resolve(normal())
+            } else {
+                promise.resolve(
+                    com.maglev.engine.browser.DownloadCookies.clearPrivate(session) { jar ->
+                        if (PrivateProfiles.isPrivateName(session)) SignInCookies.expireIn(jar, hosts) + expireByPath(jar, urls) else normal()
+                    },
+                )
+            }
         }
+    }
+
+    /**
+     * `clearCookies`, the page-path pass: also reaches cookies set for a path of each link, on an address without a name too.
+     * What a link can see of a host that is not in [urls] stays.
+     */
+    private fun expireByPath(cm: android.webkit.CookieManager, urls: List<String>): Int {
+        var removed = 0
+        val hosts = urls.mapNotNull { Uri.parse(it).host?.lowercase() }.toSet()
+        for (url in urls) {
+            val parsed = Uri.parse(url)
+            val host = parsed.host ?: continue
+            removed += SignInCookies.expireSeenBy(cm, url, host, hosts)
+            val names = cm.getCookie(url)?.split(";")?.map { it.substringBefore("=").trim() }?.filter { it.isNotEmpty() }?.distinct() ?: continue
+            val paths = SignInCookies.cookiePaths(parsed.encodedPath ?: "")
+            for (name in names) {
+                for (path in paths) {
+                    cm.setCookie(url, "$name=; Max-Age=0; Path=$path; Secure")
+                    cm.setCookie(url, "$name=; Domain=.$host; Max-Age=0; Path=$path; Secure")
+                }
+                removed++
+            }
+        }
+        cm.flush()
+        return removed
     }
 
     /** Subtitles. */
@@ -905,8 +1004,8 @@ class MaglevEngineModule : Module() {
         }
     }
 
-    /** Browser: data, history wipe, tab states and the browser view. */
-    private fun ModuleDefinitionBuilder.browserFunctions() {
+    /** Browser: data, history wipe and tab states. */
+    private fun ModuleDefinitionBuilder.browserDataFunctions() {
         // Checks a signed list file against the key embedded in the app. Never throws.
         AsyncFunction("verifyListSignature") { body: String, sigB64: String, promise: Promise ->
             promise.resolve(com.maglev.engine.lists.ListSignature.verify(body, sigB64))
@@ -919,6 +1018,30 @@ class MaglevEngineModule : Module() {
                 promise.resolve(Json.failure("ENGINE_UNAVAILABLE", "Module is not attached"))
             } else {
                 BrowserData.clear(c, null, options["cookies"] == true, options["cache"] == true) { promise.resolve(mapOf("ok" to true)) }
+            }
+        }
+
+        // Which hosts may keep a site icon; resolves the files there are. On the icons' own thread, so it runs after the
+        // icons that arrived before it.
+        AsyncFunction("syncSiteIcons") { bookmarks: List<String>, frequent: List<String>?, promise: Promise ->
+            val c = context
+            if (c == null) {
+                promise.resolve(emptyMap<String, String>())
+            } else {
+                com.maglev.engine.browser.SiteIcons.io.execute {
+                    promise.resolve(runCatching { com.maglev.engine.browser.SiteIcons.sync(c, bookmarks, frequent) }.getOrDefault(emptyMap()))
+                }
+            }
+        }
+        AsyncFunction("clearSiteIcons") { promise: Promise ->
+            val c = context
+            if (c == null) {
+                promise.resolve(null)
+            } else {
+                com.maglev.engine.browser.SiteIcons.io.execute {
+                    runCatching { com.maglev.engine.browser.SiteIcons.clear(c) }
+                    promise.resolve(null)
+                }
             }
         }
 
@@ -950,12 +1073,16 @@ class MaglevEngineModule : Module() {
             TabStates.clear()
             promise.resolve(null)
         }
+    }
 
+    /** The browser view. */
+    private fun ModuleDefinitionBuilder.browserViewFunctions() {
         View(MaglevBrowserView::class) {
-            Events("onPage", "onFound", "onBlockedCount", "onDownloadRequest", "onMagnet", "onRefused", "onCrashed", "onPageNote",
+            Events("onPage", "onFound", "onPlayingMedia", "onBlockedCount", "onHttpAuth", "onPasswordFill", "onPasswordCharge", "onDownloadRequest", "onMagnet", "onRefused", "onCrashed", "onPageNote",
                 "onNewWindow", "onPopupRequest", "onPopupBlocked", "onLongPress", "onFindResult", "onMediaHit",
                 "onReloadState", "onBlockedPage", "onLoadError", "onNoWebView")
 
+            Prop("httpAuthEnabled") { view: MaglevBrowserView, enabled: Boolean -> view.httpAuthEnabled = enabled }
             Prop("url") { view: MaglevBrowserView, url: String -> view.setUrl(url) }
             Prop("urlSource") { view: MaglevBrowserView, source: String -> view.setUrlSource(source) }
             Prop("referrer") { view: MaglevBrowserView, value: String? -> view.setReferrer(value) }
@@ -969,10 +1096,13 @@ class MaglevEngineModule : Module() {
             Prop("popupBlockHosts") { view: MaglevBrowserView, hosts: List<String> -> view.setPopupBlockHosts(hosts) }
             Prop("redirectBlockHosts") { view: MaglevBrowserView, hosts: List<String> -> view.setRedirectBlockHosts(hosts) }
             Prop("redirectAllowPairs") { view: MaglevBrowserView, pairs: List<List<String>> -> view.setRedirectAllowPairs(pairs) }
+            Prop("allImages") { view: MaglevBrowserView, value: Boolean -> view.setAllImages(value) }
             Prop("textZoom") { view: MaglevBrowserView, value: Int -> view.setTextZoom(value) }
+            Prop("mediaInspection") { view: MaglevBrowserView, value: Boolean -> view.mediaInspection = value }
             Prop("privateMode") { view: MaglevBrowserView, value: Boolean -> view.setPrivateMode(value) }
             Prop("pullToRefresh") { view: MaglevBrowserView, value: Boolean -> view.setPullToRefresh(value) }
             Prop("blockThirdPartyCookies") { view: MaglevBrowserView, value: Boolean -> view.setBlockThirdPartyCookies(value) }
+            Prop("crossSiteAllowHosts") { view: MaglevBrowserView, hosts: List<String> -> view.setCrossSiteAllowHosts(hosts) }
             Prop("httpsFirst") { view: MaglevBrowserView, value: Boolean -> view.setHttpsFirst(value) }
             Prop("globalPrivacyControl") { view: MaglevBrowserView, value: Boolean -> view.setGlobalPrivacyControl(value) }
             Prop("refreshColor") { view: MaglevBrowserView, value: String -> view.setRefreshColor(value) }
@@ -981,6 +1111,12 @@ class MaglevEngineModule : Module() {
             Prop("darkPages") { view: MaglevBrowserView, value: Boolean -> view.setDarkPages(value) }
             Prop("mediaHitScript") { view: MaglevBrowserView, value: String -> view.setMediaHitScript(value) }
 
+            AsyncFunction("answerHttpAuth") { view: MaglevBrowserView, id: Int, username: String?, password: String, save: Boolean, promise: Promise ->
+                view.answerHttpAuth(id, username, password, save, promise)
+            }
+            AsyncFunction("answerHttpAuthSaved") { view: MaglevBrowserView, id: Int, entryId: String, promise: Promise ->
+                view.answerHttpAuthSaved(id, entryId, promise)
+            }
             AsyncFunction("goBack") { view: MaglevBrowserView -> view.goBack() }
             AsyncFunction("goForward") { view: MaglevBrowserView -> view.goForward() }
             AsyncFunction("reload") { view: MaglevBrowserView -> view.reload() }
@@ -994,12 +1130,14 @@ class MaglevEngineModule : Module() {
             AsyncFunction("clearData") { view: MaglevBrowserView, options: Map<String, Any?> ->
                 view.clearData(options["cookies"] == true, options["cache"] == true)
             }
+            AsyncFunction("retryInterruptedDownload") { view: MaglevBrowserView, ticket: String -> view.retryInterruptedDownload(ticket) }
             AsyncFunction("followRedirect") { view: MaglevBrowserView, url: String, promise: Promise -> view.followRedirect(url, promise) }
             AsyncFunction("openApp") { view: MaglevBrowserView, url: String, promise: Promise -> view.openApp(url, promise) }
             AsyncFunction("clearHistoryList") { view: MaglevBrowserView -> view.clearHistoryList() }
             AsyncFunction("clearSiteStorage") { view: MaglevBrowserView -> view.clearSiteStorage() }
             AsyncFunction("findInPage") { view: MaglevBrowserView, query: String, promise: Promise -> view.findInPage(query, promise) }
             AsyncFunction("findNext") { view: MaglevBrowserView, forward: Boolean, promise: Promise -> view.findNext(forward, promise) }
+            AsyncFunction("savePage") { view: MaglevBrowserView -> view.savePage() }
             AsyncFunction("clearFind") { view: MaglevBrowserView, promise: Promise -> view.clearFind(promise) }
 
             OnViewDidUpdateProps { view: MaglevBrowserView -> view.applyProps() }
@@ -1050,6 +1188,7 @@ class MaglevEngineModule : Module() {
                         linkedMapOf<String, Any?>(
                             "state" to "idle", "downloading" to false, "mobileBps" to 0.0, "usedBytes" to 0.0,
                             "limitBytes" to 0.0, "period" to "day", "mobileConnections" to 0.0,
+                            "hotTempC" to null,
                         )
                     },
                 )
@@ -1091,7 +1230,7 @@ class MaglevEngineModule : Module() {
         AsyncFunction("signInAddSite") { siteOrUrl: String, promise: Promise ->
             signInWork(promise) { c ->
                 val s = site(siteOrUrl)
-                SignInStore.addSite(c, s)
+                SignInStore.addSite(c, s, restamp = true)
                 mapOf("site" to s)
             }
         }
@@ -1287,7 +1426,7 @@ class MaglevEngineModule : Module() {
             }
         }
 
-        // Downloads the newest yt-dlp: `{ ok: true, status: 'updated' | 'current' | 'failed', version }`. Off the main thread.
+        // Downloads the newest yt-dlp: `{ ok: true, status: 'updated' | 'current' | 'failed', version, failure }`. Off the main thread.
         AsyncFunction("videoSitesUpdate") { promise: Promise ->
             val c = context
             if (c == null) {
@@ -1295,7 +1434,7 @@ class MaglevEngineModule : Module() {
             } else {
                 EngineHost.ioScope.launch {
                     val r = VideoSites.update(c, true)
-                    promise.resolve(linkedMapOf("ok" to true, "status" to r.status, "version" to r.version))
+                    promise.resolve(linkedMapOf("ok" to true, "status" to r.status, "version" to r.version, "failure" to r.failure))
                 }
             }
         }
@@ -1576,14 +1715,25 @@ class MaglevEngineModule : Module() {
         }
         // Probing touches the disk, so leave the main thread.
         EngineHost.scope.launch {
-            val persisted = SafStorageManager.takePersistablePermission(c, tree)
+            val persisted = SafStorageManager.takePersistablePermission(c, tree) &&
+                runCatching { SafStorageManager.hasPersistedPermission(c, tree) }.getOrDefault(false)
             val path = SafStorageManager.treeToPosixPath(tree)
             val direct = path != null && StorageManager.probeWritable(File(path))
+            // A temporary grant can disappear before the staged file is ready to copy.
+            if (saves && !direct && !persisted) {
+                promise.resolve(mapOf("cancelled" to true, "permissionPersisted" to false))
+                return@launch
+            }
             val mode = if (direct) "direct" else "staging"
             val name = SafStorageManager.displayName(c, tree)
             if (saves) StorageManager.saveCustomFolder(c, tree.toString(), if (direct) path else null, mode, name)
             // Picking a folder, even the same one again, is how a copy that failed gets tried again.
+            val stagingPath = if (!saves && !direct && persisted) {
+                try { StorageManager.bindPicked(c, tree) } catch (_: Exception) { null }
+            } else null
             if (saves) EngineHost.forgetCopyNoAutoRetry()
+            // Settings can restore the same persisted grant used by a one-off copy.
+            if (persisted && (saves || direct || stagingPath != null)) EngineHost.retryPickedCopies(tree.toString())
             if (saves) com.maglev.engine.storage.GalleryHide.apply(c) // the folder changed: re-check the .nomedia
             promise.resolve(
                 linkedMapOf(
@@ -1593,6 +1743,7 @@ class MaglevEngineModule : Module() {
                     "mode" to mode,
                     "path" to (if (direct) path else null),
                     "permissionPersisted" to persisted,
+                    "stagingPath" to stagingPath,
                 ),
             )
             if (saves) EngineHost.emitStorageStatus(probeTypes = true)

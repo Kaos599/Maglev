@@ -5,6 +5,7 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::time::{Duration, Instant};
 
 use super::machine::Event;
+use super::sidecar::safe_url;
 
 /// The response headers the driver cares about, already read as text.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -17,6 +18,8 @@ pub struct Headers {
     pub last_modified: Option<String>,
     pub content_disposition: Option<String>,
     pub retry_after: Option<String>,
+    /// The answer is clearly a check that a person is there. It only picks the words and the button.
+    pub check: bool,
 }
 
 /// What the `Range: bytes=0-0` probe taught us.
@@ -43,6 +46,8 @@ pub enum ProbeVerdict {
     /// Any other failing status.
     Status(u16),
     Html,
+    /// The site checks for a person first.
+    Check,
     /// An HLS or DASH playlist: a video to save as a stream, not a text file.
     Stream,
 }
@@ -111,6 +116,22 @@ pub fn is_page(content_type: Option<&str>) -> bool {
         .unwrap_or(false)
 }
 
+/// Is this the start of a known check page? Cloudflare, DataDome, Imperva, DDoS-Guard and SiteGround. A page that only
+/// has a check inside a form (a sign-in) is not one, and an unknown check stays a plain refusal.
+///
+/// Imperva puts a script from `/_Incapsula_Resource` in pages it lets through as well. Its block page shows a frame from
+/// the same path, and only that address says so (`SWUDNSAI`, with an `incident_id`).
+pub fn is_check_page(start: &str) -> bool {
+    const MARKS: [&str; 4] = ["_cf_chl_opt", "captcha-delivery.com", "/.well-known/ddos-guard/", "/.well-known/sgcaptcha/"];
+    const IMPERVA: &str = "/_incapsula_resource";
+    let start = start.to_ascii_lowercase();
+    MARKS.iter().any(|m| start.contains(m))
+        || start.match_indices(IMPERVA).any(|(at, m)| {
+            let query = start[at + m.len()..].split(['"', '\'', '<', '>', ' ', '\n']).next().unwrap_or("");
+            query.contains("swudnsai=") || query.contains("incident_id=")
+        })
+}
+
 /// An answer that does not look like file bytes: a page, any text, JSON (an API's `{"error": ...}`), XML (an S3 or
 /// CDN error), or no type at all. Only used on an answer to a resume, where the probe already said what the file is: a host whose link ran
 /// out answers with one of these, often as 200 and often with no length or validator.
@@ -140,6 +161,9 @@ fn is_playlist(content_type: Option<&str>, url: &str) -> bool {
 
 /// Reads the answer to the `Range: bytes=0-0` probe.
 pub fn classify_probe(status: u16, h: &Headers, url: &str) -> ProbeVerdict {
+    if h.check {
+        return ProbeVerdict::Check;
+    }
     match status {
         200 | 206 => {
             // A web page is never the file, whatever the URL looks like (an HTML file download is rare).
@@ -433,6 +457,92 @@ pub struct Space {
 /// the guard allows and flap against its hysteresis. The app keeps the full reserve when it admits a NEW download
 /// (utils/admission.ts). See handbook/engine-boundary.md, "Free space and admission".
 pub const RESERVE_BYTES: u64 = 200 * 1024 * 1024;
+
+/// Is `folder` on a removable card (an SD card or a USB drive): `/storage/<volume id>/…` other than the phone's own
+/// storage (`/storage/emulated`, `/storage/self`), or `/mnt/media_rw/<volume id>/…`. Cards use FAT32 or exFAT, which
+/// can't leave a gap in a file empty: setting the full size at once writes zeros over the whole file before the first
+/// byte arrives (half an hour for 50 GB, with the row at 0 B/s), and a part that writes far ahead fills the gap before
+/// it with zeros the same way. So on a card a download is written in order, over one connection, and never sized
+/// ahead. FAT32's 4 GB limit then shows at the first write past it (EFBIG), with the same "bigger than the card's
+/// format allows" message.
+pub fn on_removable_card(folder: &std::path::Path) -> bool {
+    use std::path::Component;
+    let mut parts = folder.components();
+    if parts.next() != Some(Component::RootDir) {
+        return false;
+    }
+    let mut next = || match parts.next() {
+        Some(Component::Normal(s)) => s.to_str(),
+        _ => None,
+    };
+    match (next(), next(), next()) {
+        (Some("storage"), Some(volume), _) => volume != "emulated" && volume != "self",
+        (Some("mnt"), Some("media_rw"), Some(_)) => true,
+        _ => false,
+    }
+}
+
+/// Is `folder` on a removable card that isn't there now? Android takes the card's own folder away with it.
+pub fn card_is_out(folder: &std::path::Path) -> bool {
+    let depth = if folder.starts_with("/mnt/media_rw") { 4 } else { 3 };
+    on_removable_card(folder) && !folder.components().take(depth).collect::<std::path::PathBuf>().is_dir()
+}
+
+/// The biggest file FAT32 can hold: 4 GiB less one byte.
+pub const FAT32_MAX_FILE: u64 = u32::MAX as u64;
+
+/// Is the removable card holding `folder` formatted FAT (FAT32), read from the mount table (`/proc/self/mounts`)?
+/// An app reaches the card through a FUSE mount at `/storage/<id>`, so the folder's own file system type says
+/// nothing; the card's real file system is the `/mnt/media_rw/<id>` line for the same volume. exFAT, NTFS and
+/// anything not found are not FAT.
+pub fn card_is_fat(folder: &std::path::Path, mounts: &str) -> bool {
+    card_fs_type(folder, mounts).is_some_and(is_fat_type)
+}
+
+/// Samsung’s sdfat driver can also mount exFAT. Only reject a large file on a known FAT volume.
+pub fn is_fat_type(kind: &str) -> bool {
+    matches!(kind, "vfat" | "msdos" | "fat")
+}
+
+/// File system types a card is known to have that are not FAT, so only an unknown one is worth a log line.
+pub fn is_known_card_type(kind: &str) -> bool {
+    is_fat_type(kind) || matches!(kind, "exfat" | "texfat" | "ntfs" | "ntfs3" | "fuseblk" | "ext4" | "f2fs")
+}
+
+/// The real file system type of the removable card holding `folder`, from the mount table: the
+/// `/mnt/media_rw/<id>` line (or a `/storage/<id>` line that is not the FUSE view). None when not on a card or
+/// not found.
+pub fn card_fs_type<'a>(folder: &std::path::Path, mounts: &'a str) -> Option<&'a str> {
+    use std::path::Component;
+    if !on_removable_card(folder) {
+        return None;
+    }
+    let mut parts = folder.components().skip(1).filter_map(|c| match c {
+        Component::Normal(s) => s.to_str(),
+        _ => None,
+    });
+    let volume = match (parts.next(), parts.next(), parts.next()) {
+        (Some("storage"), Some(v), _) => v,
+        (Some("mnt"), Some("media_rw"), Some(v)) => v,
+        _ => return None,
+    };
+    let real = format!("/mnt/media_rw/{volume}");
+    let shown = format!("/storage/{volume}");
+    mounts.lines().find_map(|line| {
+        let mut f = line.split_whitespace();
+        let (_, at, kind) = (f.next(), f.next(), f.next());
+        match (at, kind) {
+            (Some(a), Some(k)) if (a == real || a == shown) && k != "fuse" && k != "sdcardfs" => Some(k),
+            _ => None,
+        }
+    })
+}
+
+/// A file of `size` bytes can never be written to a FAT32 card: it stops at 4 GiB less one byte, so the download is
+/// refused before it starts, not after 4 GB. `card_fat` from [`card_is_fat`].
+pub fn too_big_for_card(size: u64, card_fat: bool) -> bool {
+    card_fat && size > FAT32_MAX_FILE
+}
 
 /// Does the rest of the file fit with the 200 MB floor left over? `free` of `None` (unknown) says yes.
 /// With an unknown `size` only the floor is checked. Only for writes already under way (the size becoming known,
@@ -961,12 +1071,70 @@ pub fn is_secret_key(key: &str) -> bool {
         || k.split(|c: char| !c.is_ascii_alphanumeric()).any(|w| WORDS.contains(&w))
 }
 
+/// Is what this query key names only a token, a signature or the time it runs out? Narrower than `is_secret_key`: a `key`, a
+/// `session` or a `sign` is a secret on one site and names the file on another, and so can any name that isn't known here.
+/// A plain `token` counts, though a site can have one for each file: without it no fresh link would ever be known as one.
+fn is_fresh_key(key: &str) -> bool {
+    let k = key.to_ascii_lowercase();
+    k.starts_with("x-amz-")
+        || k.starts_with("x-goog-")
+        || k.ends_with("signature")
+        // `sig` is Azure's and `hm` Discord's.
+        || matches!(k.as_str(), "token" | "access_token" | "auth_token" | "sig" | "hm" | "jwt" | "expires" | "expire" | "expiry" | "exp")
+}
+
+/// Times and rules that a signed link renews with its signature (Discord's `ex` and `is`, Azure's `st` and `se`), but that
+/// say which file it is on another site: the start of a recording, or an episode.
+fn may_name_the_file(key: &str) -> bool {
+    matches!(key.to_ascii_lowercase().as_str(), "ts" | "timestamp" | "st" | "se" | "is" | "ex" | "policy")
+}
+
+/// Is `b` the same link as `a`, maybe with a fresh token, signature or time?
+pub fn same_but_fresh(a: &str, b: &str) -> bool {
+    same_but_for(a, b, is_fresh_key)
+}
+
+/// The same, but any other secret and any time may differ too. Whether that names another file can't be seen from the link.
+pub fn same_but_secrets(a: &str, b: &str) -> bool {
+    same_but_for(a, b, |k| is_fresh_key(k) || is_secret_key(k) || may_name_the_file(k))
+}
+
+/// Do both links have the same address and the same names in the query, and the same values but for the names that `may`
+/// differ? One that is blank in only one of them is a difference: that link lost its secret.
+fn same_but_for(a: &str, b: &str, may: fn(&str) -> bool) -> bool {
+    let parts = |url: &str| -> Option<(String, Vec<(String, Option<String>)>)> {
+        let u = reqwest::Url::parse(url).ok()?;
+        let query = u.query_pairs().map(|(k, v)| {
+            let v = if may(&k) && !v.is_empty() { None } else { Some(v.into_owned()) };
+            (k.into_owned(), v)
+        });
+        Some((safe_url(url), query.collect()))
+    };
+    parts(a).is_some_and(|a| parts(b) == Some(a))
+}
+
+/// Does this link carry a secret in its query, not only the name of one?
+pub fn holds_secret(url: &str) -> bool {
+    reqwest::Url::parse(url).is_ok_and(|u| u.query_pairs().any(|(k, v)| is_secret_key(&k) && !v.is_empty()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::{overlap_slices, OVERLAP_SLICE};
 
     fn inside(slice: (u64, u64), ranges: &[(u64, u64)]) -> bool {
         ranges.iter().any(|r| slice.0 >= r.0 && slice.0 + slice.1 <= r.1)
+    }
+
+    #[test]
+    fn an_imperva_page_that_was_let_through_is_no_check() {
+        let through = r#"<html><head><script src="/_Incapsula_Resource?SWJIYLWA=719d34d31c8e3a6e6fffd425f7e032f3"></script></head><body>News</body></html>"#;
+        assert!(!is_check_page(through));
+        let block = r#"<html><iframe src="/_Incapsula_Resource?SWUDNSAI=31&xinfo=1-2&incident_id=77-1&edet=12"></iframe></html>"#;
+        assert!(is_check_page(block));
+        // The words elsewhere on the page don't count.
+        assert!(!is_check_page(&format!("{through}<a href=\"/help?incident_id=1\">Help</a>")));
+        assert!(is_check_page("<script>window._cf_chl_opt={}</script>"));
     }
 
     #[test]
@@ -1380,6 +1548,53 @@ mod tests {
         assert!(overruns(5, 6, Some(10)));
         assert!(overruns(10, 1, Some(10)));
         assert!(!overruns(u64::MAX, 1, None));
+    }
+
+    #[test]
+    fn removable_cards_are_told_from_phone_storage() {
+        use std::path::Path;
+        assert!(on_removable_card(Path::new("/storage/1234-ABCD/Download/Maglev")));
+        assert!(on_removable_card(Path::new("/storage/1234-ABCD")));
+        assert!(on_removable_card(Path::new("/mnt/media_rw/1234-ABCD/Movies")));
+        assert!(!on_removable_card(Path::new("/storage/emulated/0/Download/Maglev")));
+        assert!(!on_removable_card(Path::new("/storage/emulated/0/Android/data/com.maglev/files/Download/Staging")));
+        assert!(!on_removable_card(Path::new("/storage/self/primary/Download")));
+        assert!(!on_removable_card(Path::new("/sdcard/Download")));
+        assert!(!on_removable_card(Path::new("/data/user/0/com.maglev/files")));
+        assert!(!on_removable_card(Path::new("/storage")));
+        assert!(!on_removable_card(Path::new("/mnt/media_rw")));
+        assert!(!on_removable_card(Path::new("storage/1234-ABCD/x")));
+    }
+
+    #[test]
+    fn fat32_cards_refuse_files_over_4_gb() {
+        use std::path::Path;
+        let mounts = "\
+/dev/block/vold/public:7,425 /mnt/media_rw/6BB2-130E vfat rw,dirsync,nosuid,nodev,noexec,noatime 0 0
+/dev/fuse /storage/6BB2-130E fuse rw,lazytime,nosuid,nodev,noexec,noatime 0 0
+/dev/block/vold/public:8,1 /mnt/media_rw/1A2B-3C4D exfat rw,dirsync,nosuid,nodev,noexec,noatime 0 0
+/dev/fuse /storage/1A2B-3C4D fuse rw,lazytime,nosuid,nodev,noexec,noatime 0 0
+/dev/block/dm-5 /data ext4 rw,lazytime 0 0
+";
+        // The card is seen through FUSE at /storage/<id>; its real type is on the /mnt/media_rw/<id> line.
+        assert!(card_is_fat(Path::new("/storage/6BB2-130E/Download/Maglev"), mounts));
+        assert!(card_is_fat(Path::new("/mnt/media_rw/6BB2-130E/Movies"), mounts));
+        // exFAT, a card not in the table, and the phone's own storage are not FAT.
+        assert!(!card_is_fat(Path::new("/storage/1A2B-3C4D/Download"), mounts));
+        assert!(!card_is_fat(Path::new("/storage/9999-0000/Download"), mounts));
+        assert!(!card_is_fat(Path::new("/storage/emulated/0/Download"), mounts));
+        assert!(!card_is_fat(Path::new("/storage/6BB2-130"), mounts));
+        assert!(!card_is_fat(Path::new("/storage/6BB2-130E/x"), ""));
+        // The driver name alone cannot distinguish FAT32 from exFAT.
+        let own = "/dev/block/vold/public:179,65 /mnt/media_rw/0F0E-1A2B sdfat rw 0 0\n/dev/fuse /storage/0F0E-1A2B fuse rw 0 0\n";
+        assert!(!card_is_fat(Path::new("/storage/0F0E-1A2B/Download"), own));
+        assert_eq!(card_fs_type(Path::new("/storage/1A2B-3C4D/Download"), mounts), Some("exfat"));
+        assert_eq!(card_fs_type(Path::new("/storage/9999-0000/Download"), mounts), None);
+        assert!(is_known_card_type("exfat") && !is_known_card_type("weirdfs"));
+        // FAT32 holds 4 GiB less one byte; exFAT anything.
+        assert!(!too_big_for_card(FAT32_MAX_FILE, true));
+        assert!(too_big_for_card(FAT32_MAX_FILE + 1, true));
+        assert!(!too_big_for_card(10 * FAT32_MAX_FILE, false));
     }
 
     #[test]
@@ -1944,6 +2159,50 @@ mod tests {
         del.sort();
         assert_eq!(del, vec!["maglev-downloads.corrupt-100.json", "maglev-downloads.corrupt-200.json"]);
         assert!(backups_to_delete(&names[..2], 3).is_empty());
+    }
+
+    #[test]
+    fn a_fresh_link_differs_only_in_its_token_signature_or_time() {
+        for (a, b) in [
+            ("id=1&token=a", "id=1&token=b"),
+            ("access_token=a&expires=1", "access_token=b&expires=2"),
+            ("expires=1&hm=abc", "expires=2&hm=def"),
+            ("sp=r&sig=a", "sp=r&sig=b"),
+            ("X-Amz-Date=1&X-Amz-Expires=60&X-Amz-Signature=a", "X-Amz-Date=2&X-Amz-Expires=60&X-Amz-Signature=b"),
+        ] {
+            assert!(same_but_fresh(&format!("https://x.test/f?{a}"), &format!("https://x.test/f?{b}")), "{b}");
+        }
+        for (a, b) in [
+            ("id=1&token=a", "id=2&token=b"),
+            ("key=a", "key=b"),
+            ("session=a", "session=b"),
+            ("sign=a", "sign=b"),
+            ("token_id=1", "token_id=2"),
+            // The start of a recording, an episode of a season, and a token that names its file.
+            ("cam=1&ts=1&token=a", "cam=1&ts=2&token=a"),
+            ("timestamp=1&token=a", "timestamp=2&token=a"),
+            ("se=1&token=a", "se=2&token=a"),
+            ("st=1&sig=a", "st=2&sig=b"),
+            ("ex=1&hm=a", "ex=2&hm=b"),
+            ("is=1&hm=a", "is=2&hm=b"),
+            ("policy=1&sig=a", "policy=2&sig=b"),
+            ("filetoken=a", "filetoken=b"),
+            ("token=a", "token="),
+            ("token=a", "token=b&part=2"),
+            ("a=1&token=a", "token=a"),
+        ] {
+            assert!(!same_but_fresh(&format!("https://x.test/f?{a}"), &format!("https://x.test/f?{b}")), "{b}");
+        }
+        assert!(!same_but_fresh("https://x.test/f?token=a", "https://x.test/g?token=a"));
+        assert!(!same_but_fresh("https://x.test/f?token=a", "http://x.test/f?token=a"));
+    }
+
+    #[test]
+    fn a_value_that_may_name_the_file_is_left_to_the_file() {
+        for (a, b) in [("ts=1&token=a", "ts=2&token=b"), ("ex=1&is=1&hm=a", "ex=2&is=2&hm=b"), ("st=1&se=1&sig=a", "st=2&se=2&sig=b"), ("policy=1&sig=a", "policy=2&sig=b"), ("filetoken=a", "filetoken=b"), ("key=a", "key=b")] {
+            assert!(same_but_secrets(&format!("https://x.test/f?{a}"), &format!("https://x.test/f?{b}")), "{b}");
+        }
+        assert!(!same_but_secrets("https://x.test/f?id=1&token=a", "https://x.test/f?id=2&token=a"));
     }
 
     #[test]

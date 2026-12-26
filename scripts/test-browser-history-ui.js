@@ -25,9 +25,12 @@ const sugg = read('components/browser/HistorySuggestions.tsx');
 const copy = read('constants/copy.ts');
 
 console.log('recording');
-check('recordVisit is called from onPage', /onPage: \(id, e\) =>[\s\S]{0,3400}recordVisit\(/.test(browser));
-check('recordVisit is guarded by loading === false', /e\.loading === false[^)]*\)\s*\{[^}]*recordVisit\(/.test(browser));
-check('refused and crashed pages are never recorded', /!skipRecord\) \{[^}]*recordVisit/.test(browser) && /skipRecord = d\.crashed \|\| d\.refused != null/.test(browser) && /d\.refused = e\.reason/.test(browser) && /d\.crashed = true/.test(browser));
+// Stop at the handler's closing brace so a call in a neighbouring callback cannot satisfy the check.
+const onPage = browser.match(/^    onPage: \(id, e\) => \{([\s\S]*?)^    \},/m)?.[1] ?? '';
+check('recordVisit is called from onPage', /\brecordVisit\(/.test(onPage));
+check('recordVisit is guarded by loading === false', /e\.loading === false && !skipRecord\) \{\s*recordVisit\(/.test(onPage));
+check('sign-in tabs skip recording', /if \(signInForTab\(id\)\) skipRecord = true;[\s\S]*recordVisit\(/.test(onPage));
+check('refused and crashed pages are never recorded', /skipRecord = d\.crashed \|\| d\.refused != null[\s\S]*recordVisit\(/.test(onPage) && /d\.refused = e\.reason/.test(browser) && /d\.crashed = true/.test(browser));
 check('recordVisit is called nowhere else', (browser.match(/recordVisit\(/g) || []).length === 1);
 
 console.log('browser menu and suggestions');
@@ -55,12 +58,15 @@ check('Clear browsing data uses the shared sheet in browsing-data mode', /setCle
 check('the old confirm sheet and wording are gone', !/saved pages and history/i.test(settings + copy) && !/confirmOpen/.test(settings) && !/clearBrowserData/.test(settings));
 
 console.log('clear sheet');
-check('three checkboxes', /accessibilityRole="checkbox"/.test(sheet) && /copy\.history/.test(sheet) && /copy\.cookies/.test(sheet) && /copy\.cache/.test(sheet));
-check('all three start ticked', /useState<Data>\(\{ history: true, cookies: true, cache: true \}\)/.test(sheet));
-check('Clear is disabled when nothing is ticked', /data\.history \|\| data\.cookies \|\| data\.cache/.test(sheet) && /disabled=\{!chosen \|\| busy\}/.test(sheet));
+check('four checkboxes', /accessibilityRole="checkbox"/.test(sheet) && /copy\.history/.test(sheet) && /copy\.cookies/.test(sheet) && /copy\.cache/.test(sheet));
+check('all start ticked but Passwords', /useState<Data>\(\{ history: true, cookies: true, cache: true, passwords: false \}\)/.test(sheet));
+check('Clear is disabled when nothing is ticked', /data\.history \|\| data\.cookies \|\| data\.cache \|\| data\.passwords/.test(sheet) && /disabled=\{!chosen \|\| busy\}/.test(sheet));
 check('range mode has four ranges and starts with none chosen', /RANGES: ClearRange\[\] = \['hour', 'today', 'week', 'all'\]/.test(sheet) && /useState<ClearRange \| null>\(null\)/.test(sheet));
 check('History clears with clearHistoryRange(all)', /clearHistoryRange\('all'\)/.test(sheet));
 check('cookies and cache go through the bridge', /clearBrowserData\(\{ cookies: data\.cookies, cache: data\.cache \}\)/.test(sheet));
+check('a cookie clear forgets the site checks and keeps saved sign-ins',
+  /if \(data\.cookies\) clearSiteChecks\(\);/.test(sheet) && !/savedSignIns/.test(sheet)
+  && /cookies: 'Cookies and site data'/.test(copy));
 check('Done shows a notice, Failed offers Retry', /notices\.browser\.historyCleared/.test(sheet) && /notices\.browser\.dataCleared/.test(sheet) && /phase === 'failed' \? copy\.retry/.test(sheet));
 check('copy has both notices', /historyCleared: 'History cleared\.'/.test(copy) && /dataCleared: 'Browsing data cleared\.'/.test(copy));
 

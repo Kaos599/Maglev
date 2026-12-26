@@ -24,6 +24,10 @@ check('limit is the shared SliderSetting, no chips', /<SliderSetting/.test(sheet
 check('Custom opens the exact-value field', /customLabel="Custom"/.test(sheet) && /onCustom=\{\(\) => setCustom\('down'\)\}/.test(sheet) && /parseMb\(raw\)/.test(sheet));
 check('SliderSetting Custom can be handled by its owner', /onCustom \? onCustom\(\) : setOpen\(true\)/.test(read('components/settings/SliderSetting.tsx')));
 
+const settingSlider = read('components/settings/SliderSetting.tsx');
+check('large text can move the speed value and Custom below the label',
+  /head: \{[^}]*flexWrap: 'wrap'/.test(settingSlider) && /valueRow: \{[^}]*flexWrap: 'wrap'/.test(settingSlider));
+
 const ds = read('app/download/[id].tsx');
 check('download page imports SpeedLimitSheet', /SpeedLimitSheet/.test(ds));
 check('download page has Speed limit row', /label="Speed limit"/.test(ds));

@@ -76,6 +76,8 @@ Each `.cfg` uses three User-Agents, keeps up to two per found item, and lets TLC
 | `YouStart` | `StreamSheet.tsx` `start`: passes the link and User-Agent that got the 2xx to `downloadHeaders` and `startDownload`, instead of `it.url` and `it.userAgent`. |
 | `Downloading` | The download runs in the engine (`driver.rs` sends the given User-Agent on the playlist, key and segment requests). No sheet code runs. |
 | Every probe's headers | `components/browser/FoundDownload.tsx` `downloadHeaders`: Referer, Origin and cookies come from the item for every candidate; only the User-Agent changes between tries. |
+| [Interactive HLS probing](VariantProbe.md) | `StreamSheet.tsx` and the typed stream check in `app/add-download.tsx` request the list. `driver/options.rs` and `driver/stream_run.rs` pass the opt-in to `stream/mod.rs` where `probe_master` tries at most three advertised child URLs in one round. HTTP 403, 404 and 410 discard failed rows including fragment aliases. Terminal errors stop the round. |
+| [Quality and audio choice](VariantChoice.md) | `stream/plan.rs` preserves original variant IDs and lists each variant's available audio IDs. `streamChoice.ts` and `StreamSheet.tsx` limit choices to that set. `select_hls` resolves the chosen quality without retrying a different rendition. |
 
 ## On a phone
 
@@ -94,3 +96,23 @@ On Android 16:
 - Several found items or several sheets at once. Each sheet runs its own round for its own item.
 - The download's later requests (variant playlist, key, segments). They carry the same token and need the same User-Agent, which `DownloadUsesProbedPair` gives them.
 - How the re-read finds the playlist link inside the page. The model only asks whether it found one that works with the User-Agent it used.
+
+## Cancelling a sheet probe
+
+`ProbeOwner.tla` follows one generation of `StreamSheet` through the longest round. A close, replacement or retry makes its token stale. A pending call may finish. `NoNewWork` requires the number of calls started by that generation to stay fixed from that point onward.
+
+| Model action | Code |
+|---|---|
+| `Close` | Explicit close increments `token.current` before notifying the parent. Layout effect cleanup retires the previous generation on replacement or unmount. The earlier callback passed to `probeStreamWithAgents` now reports stale. |
+| `Start` | In `components/browser/streamProbe.ts`, each candidate and the refreshed URL need headers before the native probe. Three refusals can lead to a cookie lookup and one fresh link read. |
+| `Start` inside headers | `streamProbe.ts` passes the same stale check through `FoundDownload.tsx`’s `streamHeaders` to `downloadHeaders.ts`. The target cookie starts with the header build. Frame and page cookies each need another check before dispatch. |
+| `Finish` | An active round can end at a probe or an unsuccessful refresh. A stale round stops, and the sheet checks its token before using the result. |
+| `Leave` | `onPage` in `app/browser.tsx` sees another document in the stream's tab and `followStreamPage` sets `pageLeft`. The sheet stays open, since an advert or a timed refresh may be what replaced the page. `probeStreamWithAgents` lets the attempt under way finish and tries nothing more. |
+| `MayContinue` | `streamProbe.ts` checks `pageLeft` before each later User-Agent, the page read and the fresh link. The first attempt answers the tap, so it always goes ahead. |
+
+`ProbeAfterHeaders.cfg` lets a native probe start after the sheet closes during header preparation. `RefreshAfterCookie.cfg` lets the fresh read start after the sheet closes during cookie lookup. `ProbeOwnerLateFrame.cfg` and `ProbeOwnerLatePage.cfg` omit the check before the corresponding cookie lookup. Each design violates the rule. `ProbeOwner.cfg` checks the guarded round.
+
+`NoDepartedRetry` allows at most the first attempt to complete after the page is replaced. `AnswersTap` keeps that attempt from being dropped. `ProbeOwnerDeparted.cfg` carries on with the other User-Agents and reads the page again after it has gone. `ProbeOwnerDropFirst.cfg` abandons the round as soon as the page changes, so the tap gets no answer. Try again starts a new round, and a page that had already gone does not shorten it. That is why `FindsItWhenPossible` holds for a round whose page stays, and for one started with Try again.
+The deferred tests in `scripts/test-browser-found-lifecycle.js` also cover shorter rounds and a live replacement.
+
+The model counts the longest header build with three distinct hosts. Missing or repeated hosts skip lookups, and `getDownloadCookies` answers for all of them in one lookup, which is a shorter build with the same check after it. On a WebView that can't answer it, that one lookup comes first and the three follow, each behind its own check. It assumes a monotonic generation and synchronous dispatch between awaits. It does not model React scheduling, interrupt a cookie lookup or native request already started, or prove that an outstanding call returns.

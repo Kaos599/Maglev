@@ -21,6 +21,9 @@ pub struct FileEntry {
 
 #[derive(Debug, Clone, Serialize)]
 pub struct Metadata {
+    /// Only local metadata matching a deferred row may pass the duplicate prompt.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub can_repair: bool,
     pub info_hash: String,
     pub name: String,
     pub total_bytes: u64,
@@ -105,6 +108,8 @@ pub struct Snapshot {
     pub main_file: Option<String>,
     /// Seconds a magnet has been looking for its metadata, or null once it has it.
     pub resolving_secs: Option<i64>,
+    /// The tracker may contain credentials. Do not export a magnet or offer another lookup.
+    pub private_discovery: bool,
     /// Seconds a torrent with metadata has waited with no peer and no byte, or null.
     pub stalled_secs: Option<i64>,
     /// "Resume anyway": the rule pauses (Wi-Fi only, battery, charging, schedule,
@@ -155,6 +160,9 @@ pub struct StatsTag {
     pub site: Option<String>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub no_site: bool,
+    /// The video page of a private add was read with your account, because you asked for it: fresh links may be too.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub account: bool,
 }
 
 /// Reads a length in seconds from any JSON value. A whole or fractional positive number is rounded; anything else
@@ -178,6 +186,7 @@ impl StatsTag {
             batch: text(self.batch, STATS_TEXT_MAX),
             site: text(self.site, STATS_SITE_MAX),
             no_site: self.no_site,
+            account: self.account,
         };
         (tag != StatsTag::default()).then_some(tag)
     }
@@ -227,9 +236,21 @@ pub struct Detail {
     pub piece_length: u32,
 }
 
+// Only omission means an ordinary add. Explicit null is a malformed confirmation.
+fn repair_hash<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+    String::deserialize(d).map(Some)
+}
+
 #[derive(Debug, Clone, Deserialize, Default)]
 #[serde(default)]
 pub struct AddOptions {
+    /// Android releases this ticket after its queue mark is settled.
+    pub host_ticket: Option<String>,
+    /// Pause all count from when Android started this add, before reading its source.
+    pub host_pause_epoch: Option<u64>,
+    /// A Restore confirmation must never fall through to a new transfer.
+    #[serde(default, deserialize_with = "repair_hash")]
+    pub repair_info_hash: Option<String>,
     pub only_files: Option<Vec<u32>>,
     pub paused: bool,
     pub output_folder: Option<String>,
@@ -246,6 +267,9 @@ pub struct AddOptions {
     pub category: Option<String>,
     /// Where the add came from, for the Stats screen. Stored with the torrent as it is.
     pub stats: Option<StatsTag>,
+    /// The source is a private search result's own .torrent file and this is the hash the indexer named. A file with
+    /// another hash is refused, and the torrent uses only its own tracker even without the private flag.
+    pub tracker_only_hash: Option<String>,
     /// Type folder names frozen when the add was made. Set by the engine, never read from JSON.
     #[serde(skip)]
     pub sort_folders: Option<crate::config::SortByTypeFolders>,

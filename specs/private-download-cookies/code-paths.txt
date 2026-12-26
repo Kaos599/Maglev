@@ -1,0 +1,12 @@
+# The code this model stands for (from README.md, "Actions and the code they stand for").
+# A pull request that changes one of these gets a warning naming this model: check the action table still holds.
+app/browser.tsx
+components/browser/downloadHeaders.ts
+modules/maglev-engine/android/src/main/java/com/maglev/engine/MaglevEngineModule.kt
+modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/DownloadCookies.kt
+modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/MaglevBrowserView.kt
+modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/PrivateProfiles.kt
+modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/signin/PrivateMarker.kt
+modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/signin/SignInCookies.kt
+modules/maglev-engine/src/MaglevCookies.ts
+utils/browser/privateHosts.ts

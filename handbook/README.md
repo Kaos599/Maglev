@@ -14,9 +14,10 @@ How Maglev works and how to change it. Start with the page that matches what you
 | Build a screen | [DESIGN.md](../DESIGN.md) |
 | Cut a release, bump a version, or understand signing | [maintaining.md](maintaining.md) |
 | Rehearse an update end to end in a throwaway fork | [updater-rehearsal.md](updater-rehearsal.md) |
-| Build debrid support (TorBox; AllDebrid, Real-Debrid and Offcloud are experimental) | [designs/debrid.md](designs/debrid.md) |
+| Build debrid support (TorBox, AllDebrid, Real-Debrid, Offcloud and Premiumize are experimental) | [designs/debrid.md](designs/debrid.md) |
 | Know what a label on an issue means | [labels.md](labels.md) |
 | Build sort by type (#225), from its approved design | [designs/download-subfolders.md](designs/download-subfolders.md) |
+| Know why a file that answers a sent form can't be saved yet | [designs/form-downloads.md](designs/form-downloads.md) |
 | Build browser tab groups, from their design | [designs/tab-groups.md](designs/tab-groups.md) |
 | Build the network relay for hosts that refuse Maglev but not the browser (#733), from its design | [designs/network-relay.md](designs/network-relay.md) |
 

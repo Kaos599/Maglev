@@ -81,7 +81,7 @@ export function StepsSheet({
       <View style={s.stepsActions}>
         <ButtonPair>
           {shown?.action.route ? <Button label={shown.action.routeLabel ?? shown.action.label} fullWidth onPress={onOpen} /> : null}
-          <Button label="Got it" variant={shown?.action.route ? 'ghost' : 'primary'} fullWidth onPress={onClose} />
+          <Button label="Got it" variant={shown?.action.route ? 'secondary' : 'primary'} fullWidth onPress={onClose} />
         </ButtonPair>
       </View>
     </Sheet>

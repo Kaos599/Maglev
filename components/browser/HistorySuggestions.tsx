@@ -115,7 +115,8 @@ export function HistorySuggestions({ text, skip, pageTitle, pageUrl, copied, onP
       icon: isSearch ? 'search' : 'link',
       accent: true,
       title: t.kind === 'magnet' ? addressCopy.copiedMagnet : isSearch ? addressCopy.copiedText : addressCopy.copiedLink,
-      sub: clip,
+      // With words or raw spaces in it, the link it opens; else the text as it was copied.
+      sub: t.kind === 'url' && !isSearch && /\s/.test(clip) ? t.url : clip,
       pick: clip,
       fill: '',
     };

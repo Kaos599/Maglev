@@ -375,12 +375,19 @@ check(
   }),
 );
 
-console.log('One text input, token font sizes');
+console.log('One text input, one modal primitive, token font sizes');
 check(
   'no raw <TextInput in app/ or components/ outside components/ui/ (use TextField)',
   scan(['app', 'components'], {
     skip: (r) => r.startsWith('components/ui/'),
     test: (line) => (/<TextInput\b/.test(line) ? 'raw <TextInput' : null),
+  }),
+);
+check(
+  'no raw <Modal in app/ or components/ outside components/ui/ (use Sheet or Dialog)',
+  scan(['app', 'components'], {
+    skip: (r) => r.startsWith('components/ui/'),
+    test: (line) => (/<Modal\b/.test(line) ? 'raw <Modal' : null),
   }),
 );
 check(
@@ -404,20 +411,8 @@ console.log('Sheet and dialog footers');
 
 // Two short actions at the end of a Sheet or Dialog go in `ButtonPair` (DESIGN.md).
 // Pre-existing layouts that cannot use ButtonPair (3-action rows, MorphButton, or non-footer inline controls) are listed here with a reason.
-const FOOTER_ROW_ALLOW = new Set([
-  // Copy link + MorphButton Start, with a third Add to queue button above.
-  'components/browser/StreamSheet.tsx',
-  // Up to three actions (Cancel, Use default, Rename) in a wrapping row.
-  'components/settings/RenameTypeFolderSheet.tsx',
-]);
-const BUTTON_PAIR_ALLOW = new Set([
-  // Three-action delete sheet (Remove from list, Delete with files, Cancel) with an inline SD-card hint between buttons 2 and 3.
-  'components/detail/sheets.tsx',
-  // Inline priority controls (Move up / Move down) and Remove indexer + Done in a scrolling settings sheet.
-  'components/search-providers/ProviderSheet.tsx',
-  // Action menu sheet (Sign in / Stop using), not a confirm/cancel footer; its confirmation Dialog uses ButtonPair.
-  'components/settings/SignInSiteSheet.tsx',
-]);
+const FOOTER_ROW_ALLOW = new Set([]);
+const BUTTON_PAIR_ALLOW = new Set([]);
 
 // 1. Hand-rolled `flexDirection: 'row'` + `justifyContent: 'flex-end'` footer styles in Sheet/Dialog files.
 {
@@ -532,6 +527,391 @@ function findStackedSheetButtons(text) {
     }
   }
   check('no unannotated consecutive <Button> pairs inside <Sheet>/<Dialog> outside <ButtonPair>', problems);
+}
+
+// 3. The main action is the lowest button and the only filled one. The JSX is parsed (scripts/lib/button-footers.js).
+const { findFooterProblems, findPairLooks } = require('./lib/button-footers');
+
+// Files that still break the rule: [buttons below the main one, extra filled buttons, why]. A listed file may only get
+// better: one fault more fails, and so does one fewer until its numbers here are lowered or the entry is deleted.
+const FOOTER_ORDER_ALLOW = {
+  'app/add-torrent.tsx': [4, 0, 'debrid cards in the page: Download directly under their main button'],
+  'app/download/[id].tsx': [2, 0, 'in-page action block'],
+  // Cards and pages that are not a footer.
+  'app/debrid/[id].tsx': [1, 0, 'in-page action block'],
+  'app/settings/storage.tsx': [1, 0, 'Use default folder under Change folder'],
+  'components/ErrorScreen.tsx': [1, 0, 'crash screen: Copy details under Reload'],
+  'components/detail/DoneActions.tsx': [1, 0, 'Share and Open folder under Open'],
+  'components/tips/TipCard.tsx': [1, 0, 'end of a topic: the other choice under Next'],
+  'components/transfers/TeachingEmptyState.tsx': [1, 0, 'empty state mid-screen'],
+};
+
+/** Holds what a file has against what the list expects of it: faults the list does not cover, and entries to shrink. */
+function judgeFooterList(allow, found) {
+  const fresh = [];
+  const stale = [];
+  for (const r of new Set([...Object.keys(found), ...Object.keys(allow)])) {
+    const faults = found[r] || [];
+    const [below, two] = allow[r] || [0, 0];
+    const two_ = faults.filter((p) => p.what === 'two filled buttons').length;
+    const below_ = faults.length - two_;
+    if (below_ > below || two_ > two) {
+      const listed = allow[r] ? ` (listed: ${below} below, ${two} filled; now ${below_} and ${two_})` : '';
+      fresh.push(...faults.map((p) => `${r}:${p.line}  ${p.what}${listed}`));
+    } else if (below_ < below || two_ < two) {
+      stale.push(faults.length ? `${r}  now has ${below_} below and ${two_} filled: lower its numbers` : `${r}  no longer breaks the rule`);
+    }
+  }
+  return { fresh, stale };
+}
+
+{
+  const found = {};
+  for (const d of ['app', 'components']) {
+    for (const f of walk(path.join(root, d))) {
+      const r = rel(f);
+      if (isGenerated(r) || !r.endsWith('.tsx') || r.startsWith('components/ui/')) continue;
+      const faults = findFooterProblems(read(f), r);
+      if (faults.length) found[r] = faults;
+    }
+  }
+  const { fresh, stale } = judgeFooterList(FOOTER_ORDER_ALLOW, found);
+  check('sheets, dialogs and footers keep the main action lowest, with one filled button', fresh);
+  check('every footer-order exception is still needed, at its listed numbers', stale);
+
+  // A main button alone in a sheet leaves no way out where the thumb is. These close the sheet themselves.
+  const LONE_ALLOW = {
+    'app/add-links.tsx': 'Done closes the options, which apply as they change',
+    'app/download-options.tsx': 'Done closes the language list, which applies as it changes',
+    'components/assistant/CapabilitiesSheet.tsx': 'Got it closes a text',
+    'components/search/CloudflareSolverSheet.tsx': 'Close, while there is no check to solve',
+    'components/tips/TipsSheets.tsx': 'Got it closes a tip',
+    'components/browser/PopupCard.tsx': 'Block is the safe answer and closes the card',
+  };
+  const lone = {};
+  for (const d of ['app', 'components']) {
+    for (const f of walk(path.join(root, d))) {
+      const r = rel(f);
+      if (isGenerated(r) || !r.endsWith('.tsx') || r.startsWith('components/ui/')) continue;
+      const hits = findFooterProblems(read(f), r, { lone: true });
+      if (hits.length) lone[r] = hits;
+    }
+  }
+  check('a sheet\'s main button has Cancel or Close beside it, or a reason not to', [
+    ...Object.entries(lone).filter(([r]) => !LONE_ALLOW[r]).flatMap(([r, hits]) => hits.map((p) => `${r}:${p.line}  ${p.what}`)),
+    ...Object.keys(LONE_ALLOW).filter((r) => !lone[r]).map((r) => `${r}  has a way out now: take it off the list`),
+    ...(findFooterProblems('const x = () => <Sheet><Button label="Add" /></Sheet>;', 'x.tsx', { lone: true }).length === 1 ? [] : ['the check misses a lone main button']),
+    ...(findFooterProblems('const x = () => <Sheet><ButtonPair><Button label="Add" /><Button label="Cancel" variant="secondary" /></ButtonPair></Sheet>;', 'x.tsx', { lone: true }).length ? ['the check fails a good pair'] : []),
+  ]);
+
+  const below = { line: 1, what: 'a button below the main action' };
+  const listed = { 'a.tsx': [1, 0, 'why'] };
+  const problems = [];
+  const expect = (name, faults, fresh_, stale_) => {
+    const got = judgeFooterList(listed, { 'a.tsx': faults });
+    if (!!got.fresh.length !== fresh_ || !!got.stale.length !== stale_) problems.push(name);
+  };
+  expect('a listed file at its numbers passes', [below], false, false);
+  expect('a new fault in a listed file fails', [below, below], true, false);
+  expect('another kind of fault in a listed file fails', [{ line: 2, what: 'two filled buttons' }], true, false);
+  expect('a fixed file must leave the list', [], false, true);
+  check('the footer list fails on a new fault and on a fixed one', problems);
+}
+
+// The footer check must catch broken footers and pass good ones, or a silent parser change would turn it off.
+{
+  const primary = '<Button label="Start" />';
+  const quiet = '<Button label="Cancel" variant="ghost" />';
+  const samples = [
+    ['a button below the main one in a sheet', `<Sheet>${primary}${quiet}</Sheet>`, 'a button below the main action'],
+    ['a button below the main one in a dialog\'s actions', `<Dialog actions={<>${primary}${quiet}</>} />`, 'a button below the main action'],
+    ['a button below the pair', `<View style={styles.footer}><ButtonPair>${primary}${quiet}</ButtonPair>${quiet}</View>`, 'a button below the main action'],
+    ['a filled button on the Cancel side', `<Sheet><ButtonPair>${quiet}${primary}</ButtonPair></Sheet>`, 'a button below the main action'],
+    ['a button below a delete confirm', `<Sheet><Button label="Delete" variant="danger" />${quiet}</Sheet>`, 'a button below the main action'],
+    ['two filled buttons', `<Sheet>${primary}<ButtonPair>${primary}${quiet}</ButtonPair></Sheet>`, 'two filled buttons'],
+    ['quiet buttons above the pair', `<Sheet>${quiet}<ButtonPair>${primary}${quiet}</ButtonPair></Sheet>`, null],
+    ['either of two main buttons', `<Sheet>{a ? ${primary} : <MorphButton label="Start" />}</Sheet>`, null],
+    ['one main button per state', `<Sheet>{s === 'a' && ${primary}}{(s === 'b' || s === 'c') && ${primary}}</Sheet>`, null],
+    ['a red button on the Cancel side', `<Sheet><ButtonPair>${quiet}<Button label="Remove" variant="danger" /></ButtonPair></Sheet>`, 'a button below the main action'],
+    ['keepOrder with the main button first', `<Sheet><ButtonPair keepOrder>${primary}${quiet}</ButtonPair></Sheet>`, 'a button below the main action'],
+    ['keepOrder with Cancel then the main button', `<Sheet><ButtonPair keepOrder>${quiet}${primary}</ButtonPair></Sheet>`, null],
+    ['a filled variant the check cannot read', `<Sheet>{list.map((b) => <Button variant={b.variant} />)}${quiet}</Sheet>`, 'a button below the main action'],
+    ['a variant held "as const"', `<Sheet><Button variant={'primary' as const} />${quiet}</Sheet>`, 'a button below the main action'],
+    ['a variant held in a variable', `<Sheet><Button variant={kind} />${quiet}</Sheet>`, 'a button below the main action'],
+    ['a button behind ||', `<Sheet>${primary}{busy || ${quiet}}</Sheet>`, 'a button below the main action'],
+    ['a FloatingSheet', `<FloatingSheet><Button variant="danger" />${quiet}</FloatingSheet>`, 'a button below the main action'],
+    ['a state and its opposite', `<Sheet>{s === 'a' && ${primary}}{s !== 'a' && ${primary}}</Sheet>`, null],
+    ['one main button per step number', `<Sheet>{step === 1 && ${primary}}{step === 2 && ${primary}}</Sheet>`, null],
+    ['a filled button drawn by .map', `<Sheet>{['A', 'B'].map((l) => <Button label={l} />)}</Sheet>`, 'two filled buttons'],
+    ['a filled button drawn by Array.from', `<Sheet>{Array.from(list, (l) => <Button label={l} />)}</Sheet>`, 'two filled buttons'],
+    ['a quiet button drawn by .map', `<Sheet>{['A', 'B'].map((l) => <Button label={l} variant="secondary" />)}${primary}</Sheet>`, null],
+    ['the main action picked out of a list', `<Sheet>{list.filter((b) => b.variant === 'primary').map((b) => <Button label={b.label} />)}</Sheet>`, null],
+    ['a filtered list of filled buttons', `<Sheet>{list.filter((b) => b.on).map((b) => <Button label={b.label} />)}</Sheet>`, 'two filled buttons'],
+    ['only the first mapped button filled', `<Sheet>{list.map((l, i) => <Button label={l} variant={i === 0 ? 'primary' : 'secondary'} />)}</Sheet>`, null],
+  ];
+  const problems = [];
+  for (const [name, jsx, want] of samples) {
+    const got = findFooterProblems(`const x = () => ${jsx};`).map((p) => p.what);
+    if (want ? !got.includes(want) : got.length) problems.push(`${name}: expected ${want || 'no problem'}, got ${got.join(', ') || 'no problem'}`);
+  }
+  check('the footer check fails on broken samples and passes good ones', problems);
+}
+
+// In a pair the main button is always filled, red or not, and the other one has an outline, so the place and the look agree.
+{
+  const problems = [];
+  for (const d of ['app', 'components']) {
+    for (const f of walk(path.join(root, d))) {
+      const r = rel(f);
+      if (isGenerated(r) || !r.endsWith('.tsx')) continue;
+      for (const p of findPairLooks(read(f), r)) problems.push(`${r}:${p.line}  ${p.what}`);
+    }
+  }
+  const samples = [
+    ['<ButtonPair><Button label="Remove" variant="danger" /><Button label="Cancel" variant="secondary" /></ButtonPair>', 'a red main button without a fill'],
+    ['<ButtonPair><Button label="Save" /><Button label="Cancel" variant="ghost" /></ButtonPair>', 'a quiet button without an outline'],
+    ['<ButtonPair keepOrder><Button label="Cancel" variant="ghost" /><Button label="Save" /></ButtonPair>', 'a quiet button without an outline'],
+    ["<ButtonPair><Button label=\"Go\" variant={bad ? 'danger' : 'primary'} /><Button label=\"Cancel\" variant=\"secondary\" /></ButtonPair>", 'a red main button without a fill'],
+    ['<ButtonPair><Button label="Delete" variant="dangerFilled" /><Button label="Cancel" variant="secondary" /></ButtonPair>', null],
+  ];
+  for (const [jsx, want] of samples) {
+    const got = findPairLooks(`const x = () => ${jsx};`).map((p) => p.what).join();
+    if (got !== (want || '')) problems.push(`sample ${jsx}: got ${got || 'nothing'}`);
+  }
+  check('in a ButtonPair the main button is filled and the other one is outlined', problems);
+}
+
+// 4. ButtonPair draws Cancel before the main action, so what is seen, read by TalkBack and tabbed through agree:
+// Cancel left of or above the main action. `keepOrder` draws the children as written.
+{
+  const ts = require('typescript');
+  const React = require('react');
+  const source = read(path.join(root, 'components/ui/ButtonPair.tsx'));
+  const js = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.React, esModuleInterop: true } }).outputText;
+  const problems = [];
+  const draw = (stacked, keepOrder, { hug, row, fontScale = 1, window = 360 } = {}) => {
+    const stubs = {
+      react: { ...React, useState: (v) => [v === null ? (stacked ? 1 : null) : row ?? v, () => {}], useRef: (v) => ({ current: v }) },
+      'react-native': { View: 'View', StyleSheet: { create: (s) => s }, useWindowDimensions: () => ({ fontScale, width: window }) },
+      '../../constants/theme': { spacing: { sm: 8 } },
+    };
+    const module = { exports: {} };
+    new Function('require', 'module', 'exports', js)((n) => stubs[n], module, module.exports);
+    const children = [React.createElement('Button', { label: 'main' }), React.createElement('Button', { label: 'cancel' })];
+    const drawn = module.exports.ButtonPair({ children, keepOrder, hug });
+    const style = Object.assign({}, ...[].concat(drawn.props.style).filter(Boolean));
+    if (style.flexDirection !== 'row') problems.push(`flexDirection '${style.flexDirection}' draws the buttons in another order than they are read`);
+    const halves = React.Children.toArray(drawn.props.children);
+    draw.basis = halves.map((half) => Object.assign({}, ...half.props.style).flexBasis).join();
+    return halves.map((half) => half.props.children.props.label).join(', ');
+  };
+  for (const stacked of [false, true]) {
+    for (const [keepOrder, want] of [[false, 'cancel, main'], [true, 'main, cancel']]) {
+      const got = draw(stacked, keepOrder);
+      if (got !== want) problems.push(`${stacked ? 'stacked' : 'side by side'}${keepOrder ? ', keepOrder' : ''}: drawn ${got}; expected ${want}`);
+    }
+  }
+  // `hug`: when two halves do not fit, each button takes the width of its label, and the row wraps only when the two together are too wide.
+  for (const [name, stacked, opts, want] of [
+    ['two halves that fit stay halves', false, { hug: true, row: 320 }, '132,132'],
+    // The first frame, before the row is measured, already has the final layout: a stack that turns into a row is seen as a flash.
+    ['the first frame, 200 percent text at 320 dp', false, { hug: true, window: 320, fontScale: 2 }, 'auto,auto'],
+    ['the first frame, 200 percent text on a wide window', false, { hug: true, window: 800, fontScale: 2 }, '264,264'],
+    ['200 percent text at 320 dp', false, { hug: true, row: 280, fontScale: 2 }, 'auto,auto'],
+    ['a label that needs two lines in its half', true, { hug: true, row: 320 }, 'auto,auto'],
+    ['without hug it stacks', true, { row: 320 }, '100%,100%'],
+  ]) {
+    const got = draw(stacked, false, opts);
+    if (got !== 'cancel, main') problems.push(`${name}: drawn ${got}`);
+    if (draw.basis !== want) problems.push(`${name}: widths ${draw.basis}; expected ${want}`);
+  }
+  check('ButtonPair draws and reads Cancel then the main action, in a row and stacked', [...new Set(problems)]);
+}
+
+// 5. Deleting files: two red buttons in one place, so the second ignores a finger that comes too soon (specs/delete-guard).
+{
+  const ts = require('typescript');
+  const React = require('react');
+  const load = (file, stubs, extra = {}) => {
+    const p = path.join(root, file);
+    if (!fs.existsSync(p)) return {};
+    const js = ts.transpileModule(read(p), { compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.React, esModuleInterop: true } }).outputText;
+    const module = { exports: {} };
+    new Function('require', 'module', 'exports', 'performance', js)((n) => (n in stubs ? stubs[n] : {}), module, module.exports, extra.performance);
+    return module.exports;
+  };
+  const guard = load('components/ui/pressGuard.ts', {});
+  const problems = [];
+  if (!guard.tooSoon) problems.push('components/ui/pressGuard.ts has no tooSoon()');
+  else {
+    if (!guard.tooSoon(1000, 1000) || !guard.tooSoon(1000, 1499)) problems.push('a finger in the first half second is not ignored');
+    if (guard.tooSoon(1000, 1500)) problems.push('a finger after half a second is ignored');
+    if (!guard.fromTouch({ nativeEvent: { touches: [] } })) problems.push('a finger is not seen as a touch');
+    if (guard.fromTouch({ nativeEvent: {} }) || guard.fromTouch(undefined)) problems.push('a TalkBack or switch press is taken for a finger');
+  }
+  check('the press guard ignores a finger for half a second, and never TalkBack or a switch', problems);
+
+  // The real Button, with a clock and hooks that keep their value between renders.
+  const wrong = [];
+  let now = 0;
+  const cells = [];
+  let at = 0;
+  let effects = [];
+  const hooks = {
+    ...React,
+    useMemo: (f) => f(),
+    useEffect: () => {},
+    useRef: (v) => (cells[at] ??= { current: v }, cells[at++]),
+    useLayoutEffect: (f, deps) => { const i = at++; if (!cells[i] || deps.some((d, n) => d !== cells[i][n])) { cells[i] = deps; effects.push(f); } },
+  };
+  let reader = false;
+  const { Button } = load('components/ui/Button.tsx', {
+    react: { ...hooks, default: hooks, __esModule: true },
+    'react-native': { Animated: { Value: class {} }, StyleSheet: { create: (s) => s }, Text: 'Text', View: 'View', useWindowDimensions: () => ({ fontScale: 1 }) },
+    '../../context/ThemeContext': { useTheme: () => ({ colors: {} }) },
+    '../../constants/theme': { motion: { loop: {}, duration: {} }, radius: {}, spacing: {}, type: { size: {} }, touch: {} },
+    '../../constants/perTheme': load('constants/perTheme.ts', {}),
+    '../PixelIcon': { PixelIcon: 'PixelIcon' },
+    './PressableScale': { PressableScale: 'PressableScale' },
+    '../motion': { useReduceMotion: () => false },
+    '../../utils/debug/debugControls': { useDebugButton: () => {} },
+    './useScreenReader': { useScreenReader: () => reader },
+    './pressGuard': guard,
+  }, { performance: { now: () => now } });
+  let pressed = 0;
+  const draw = (props) => {
+    at = 0;
+    effects = [];
+    const el = Button({ label: 'Delete', onPress: () => pressed++, ...props });
+    effects.forEach((f) => f());
+    return el.props;
+  };
+  const tap = (el, down, up) => { pressed = 0; now = down; el.onPressIn?.({}); now = up; el.onPress({ nativeEvent: { touches: [] } }); return pressed; };
+  now = 1000;
+  let el = draw({ guardKey: 'ask' });
+  if (tap(el, 1100, 1150) !== 0) wrong.push('a tap right after the button appears goes through');
+  if (tap(el, 1600, 1650) !== 1) wrong.push('a tap after half a second is lost');
+  now = 2000;
+  el = draw({ guardKey: 'confirm' });
+  if (tap(el, 2100, 2150) !== 0) wrong.push('the second tap of a double tap goes through');
+  if (tap(el, 2400, 2700) !== 0) wrong.push('a finger that came down too soon and lifted later goes through');
+  now = 2900;
+  el = draw({ guardKey: 'confirm', label: 'Delete 3 GB' });
+  if (tap(el, 2950, 3000) !== 1) wrong.push('a new size in the label starts the wait again');
+  now = 4000;
+  el = draw({ guardKey: 'again' });
+  pressed = 0;
+  now = 4010;
+  el.onPress({ nativeEvent: {} });
+  if (pressed !== 1) wrong.push('a switch press is held back');
+  reader = true;
+  el = draw({ guardKey: 'reader' });
+  if (tap(el, 4020, 4030) !== 1) wrong.push('a TalkBack press is held back');
+  reader = false;
+  now = 5000;
+  el = draw({});
+  if (tap(el, 5001, 5002) !== 1) wrong.push('a button without guardKey waits');
+  check('a Button with guardKey drops a tap that began too soon after it appeared or changed', wrong);
+}
+
+// The shared delete sheet, drawn with the real component: what each step shows, and what each button does.
+{
+  const ts = require('typescript');
+  const React = require('react');
+  const js = ts.transpileModule(read(path.join(root, 'components/transfers/DeleteSheet.tsx')), { compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.React, esModuleInterop: true } }).outputText;
+  const cells = [];
+  let at = 0;
+  const hooks = { ...React, useMemo: (f) => f(), useEffect: () => {}, useState: (v) => { const i = at++; if (!(i in cells)) cells[i] = v; return [cells[i], (n) => { cells[i] = n; }]; } };
+  const stubs = {
+    react: { ...hooks, default: hooks, __esModule: true },
+    'react-native': { View: 'View', Text: 'Text', StyleSheet: { create: (s) => s } },
+    '../../constants/copy': { storageCopy: { someMayStay: 'Some may stay.' }, banners: { detail: { deleteFailed: { title: 'Failed' } } } },
+    '../../constants/theme': { spacing: {}, type: { size: {} } },
+    '../../constants/format': { formatBytes: () => '2.9 GB' },
+    '../../constants/haptics': { haptic: () => {} },
+    '../../context/ThemeContext': { useTheme: () => ({ colors: {} }) },
+    '../ui': { Banner: 'Banner', Button: 'Button', ButtonPair: 'ButtonPair', Sheet: 'Sheet' },
+  };
+  const module = { exports: {} };
+  new Function('require', 'module', 'exports', js)((n) => stubs[n], module, module.exports);
+  const said = [];
+  const open = { visible: true, count: 1, bytes: 3e9, onClose: () => said.push('close'), onConfirm: (f) => said.push(f ? 'delete' : 'keep') };
+  const draw = (props) => {
+    let tree;
+    // The step changes while drawing when the sheet opens, as React allows; draw again until it settles.
+    for (let i = 0; i < 3; i++) { at = 0; tree = module.exports.DeleteSheet({ ...open, ...props }); }
+    const buttons = [];
+    const visit = (n, pair) => React.Children.forEach(n, (c) => {
+      if (!c || !c.props) return;
+      if (c.type === 'Button') buttons.push({ ...c.props, pair });
+      else visit(c.props.children, pair || c.type === 'ButtonPair');
+    });
+    visit(tree);
+    return buttons;
+  };
+  const problems = [];
+  const red = (b) => b.filter((x) => x.variant === 'dangerFilled');
+  const labels = (b) => b.map((x) => x.label + (x.pair ? '*' : '')).join(', ');
+  const ask = draw();
+  if (labels(ask) !== 'Keep files, Delete files*, Cancel*') problems.push(`first step shows ${labels(ask)}`);
+  if (red(ask).length !== 1 || !red(ask)[0]?.guardKey) problems.push('the first red button is not filled and guarded');
+  red(ask)[0]?.onPress();
+  const confirm = draw();
+  if (labels(confirm) !== 'Delete 2.9 GB*, Cancel*') problems.push(`second step shows ${labels(confirm)}`);
+  if (red(confirm).length !== 1 || !red(confirm)[0]?.guardKey || red(confirm)[0].guardKey === red(ask)[0]?.guardKey) problems.push('the second red button does not start its own wait');
+  if (said.length) problems.push('the first tap already did something');
+  red(confirm)[0]?.onPress();
+  if (said.join() !== 'delete') problems.push('the second tap does not delete');
+  // Sliding out: a third quick tap does nothing now, and the next sheet starts at the first question.
+  red(draw({ visible: false }))[0]?.onPress();
+  if (said.join() !== 'delete') problems.push('a tap on the closing sheet deletes again');
+  if (!labels(draw()).startsWith('Keep files')) problems.push('opened again, the sheet does not ask the first question');
+  red(draw())[0]?.onPress();
+  const unknown = draw({ bytes: 0 });
+  if (labels(unknown).includes('Delete files')) problems.push('with no known size the second button reads like the first');
+  check('the delete sheet asks twice, in one place, with a second button that reads differently', problems);
+
+  const own = [];
+  for (const f of ['app/torrent/[id].tsx', 'app/download/[id].tsx', 'app/debrid/[id].tsx', 'app/free-space.tsx', 'app/(tabs)/index.tsx']) {
+    if (!/import \{ DeleteSheet \} from '[./]+components\/transfers\/DeleteSheet'/.test(read(path.join(root, f)))) own.push(`${f}  deletes files without the shared DeleteSheet`);
+  }
+  check('every page that deletes files uses the shared delete sheet', own);
+}
+
+// Buttons that arrive under a finger, a footer that must leave room for the page, and a label too long for half a row.
+{
+  const src = (f) => read(path.join(root, f));
+  const button = (text, has) => (text.match(/<Button\b[\s\S]*?\/>/g) || []).find((b) => b.includes(has)) || '';
+  const guard = (f, has) => (/\bguardKey=/.test(button(src(f), has)) ? [] : [`${f}  ${has} takes a tap in its first half second`]);
+  check('Start over, which takes the place of Use link, ignores a double tap', guard('components/transfers/RelinkChoice.tsx', 'label={RELINK.startOver}'));
+  check('Remove on the files sheet ignores the second tap on the Remove that opened it', guard('components/detail/sheets.tsx', 'onPress={onConfirm}'));
+
+  const add = src('app/add-download.tsx');
+  const problems = [];
+  const footers = add.split(/\n    const footer = /).slice(1).map((s) => s.split('\n    return (')[0]);
+  const pages = add.split('footer={footer}>').slice(1).map((s) => s.split('</Screen>')[0]);
+  if (footers.length !== 2 || pages.length !== 2) problems.push(`expected 2 pages with a footer, found ${footers.length} and ${pages.length}`);
+  footers.forEach((s, i) => { if (/Banner/.test(s)) problems.push(`page ${i + 1} pins a warning above its buttons`); });
+  pages.forEach((s, i) => { if (!/<NoSpaceBanner /.test(s)) problems.push(`page ${i + 1} has no warning in the part that scrolls`); });
+  check('Add a link keeps its warnings in the page, so the pinned buttons stay on screen above the keyboard', problems);
+
+  // The message for a failed add is at the end of the page, often below the visible part, while Start stays pinned.
+  const effect = (add.match(/useEffect\(\(\) => \{(?:(?!\n  \})[\s\S])*?scrollToEnd[\s\S]*?\n  \}, \[[^\]]*\]\);/) || [''])[0];
+  const screen = src('components/ui/Screen.tsx');
+  check('Add a link scrolls to the message when an add fails, and not when a quality has no room', [
+    ...(/if \(!addError\) return/.test(effect) && /\[addError\b/.test(effect) ? [] : ['no effect on addError scrolls to the end']),
+    ...(/doesntFit/.test(effect) ? ['picking a quality with no room moves the list'] : []),
+    ...(/animated: !/.test(effect) ? [] : ['the scroll ignores Reduce motion']),
+    ...((add.match(/<Screen [^>]*scrollRef=\{scrollRef\}[^>]*footer=\{footer\}>/g) || []).length === 2 ? [] : ['a page with a footer has no scrollRef']),
+    ...(/<ScrollView ref=\{scrollRef\}/.test(screen) ? [] : ['Screen does not hand scrollRef to its ScrollView']),
+  ]);
+  check('Add a link says why Start is grey beside it, and the line leaves with the keyboard open', footers.flatMap((s, i) =>
+    (/<FooterExtras>[\s\S]*\bnoRoom\b[\s\S]*<\/FooterExtras>/.test(s) ? [] : [`page ${i + 1} greys out Start with no reason in view`]))
+    .concat(/const noRoom = doesntFit \?/.test(add) ? [] : ['noRoom does not follow doesntFit']));
+
+  const signIn = button(src('components/settings/SignInSiteSheet.tsx'), 'onPress={signIn}');
+  check('the signed-in site sheet says Sign in, short enough to sit beside Close, and TalkBack still hears the site',
+    /\slabel=\{signInCopy\.signIn\}/.test(signIn) && /accessibilityLabel=\{signInCopy\.signInTo\(shown\)\}/.test(signIn) && /\n  signIn: 'Sign in',/.test(src('constants/copy.ts').split('export const signInCopy = {')[1] || '') ? [] : ['components/settings/SignInSiteSheet.tsx']);
 }
 
 console.log(failed === 0 ? '\ndesign-system: all checks passed' : `\ndesign-system: ${failed} check(s) failed`);

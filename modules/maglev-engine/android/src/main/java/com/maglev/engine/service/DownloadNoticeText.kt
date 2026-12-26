@@ -118,14 +118,15 @@ object DownloadNoticeText {
      */
     private fun rulesOnly(s: TransferSummary) = s.busy == 0 && s.pausedByRules > 0
 
-    internal fun reasonLabel(reason: String?): String = when (reason) {
+    internal fun reasonLabel(reason: String?): String? = when (reason) {
         "battery" -> "battery"
         "charging_only" -> "charging"
         "storage_full" -> "free space"
         "storage_unavailable" -> "the SD card"
-        "network_unvalidated" -> "internet"
+        "offline", "network_unvalidated" -> "internet"
+        "wifi_only", "seed_metered" -> "Wi-Fi"
         "vpn_required" -> "VPN"
-        else -> "Wi-Fi"
+        else -> null
     }
 
     /**
@@ -140,7 +141,7 @@ object DownloadNoticeText {
             s.seeding > 0 -> if (s.seeding == 1) "Seeding 1 torrent" else "Seeding ${s.seeding} torrents"
             rulesOnly(s) && s.ruleReason == "seed_metered" -> "Paused: seeding waits for Wi-Fi"
             rulesOnly(s) && s.ruleReason == "storage_full" -> StorageGuard.PAUSED_TITLE
-            rulesOnly(s) -> "Paused: waiting for ${reasonLabel(s.ruleReason)}"
+            rulesOnly(s) -> reasonLabel(s.ruleReason)?.let { "Paused: waiting for $it" } ?: "Paused"
             s.busy == 0 && s.pausedBySchedule > 0 -> "Scheduled pause"
             s.busy == 0 && s.pausedByUser > 0 -> if (s.pausedByUser == 1) "Paused · 1 download" else "Paused · ${s.pausedByUser} downloads"
             else -> "Maglev"
@@ -185,7 +186,8 @@ object DownloadNoticeText {
 
     /** "Waiting for Wi-Fi · 45%": a rule holds it and it goes on by itself. */
     fun childWaitingRule(reason: String?, pct: Int): String {
-        val w = "Waiting for ${reasonLabel(reason)}"
+        val label = reasonLabel(reason) ?: return childPaused(pct)
+        val w = "Waiting for $label"
         return if (pct >= 0) "$w$SEP$pct%" else w
     }
 
@@ -221,6 +223,10 @@ object DownloadNoticeText {
     /** The notice for a finished file that could not be moved into the person's folder. Same words as the row. */
     const val COPY_FAILED = "Couldn't save to your folder. Pick the folder again in Storage settings."
     const val STORAGE_SETTINGS = "Storage settings"
+    /** The copy failed because the file is over 4 GB and the card's format (FAT32) can't hold it. Same words as the app's row. */
+    const val COPY_TOO_BIG = "This file is bigger than the card's format allows (4 GB), so it's kept on the phone in Maglev. Move it to phone storage to put it in Download/Maglev."
+    /** The copy failed because the SD card is full. It is tried again. Same words as the app's row. */
+    const val COPY_CARD_FULL = "Your SD card is full. Free up space on it and Maglev tries again."
 
     /** Names in the expanded view: up to 5. */
     const val BATCH_LINES = 5

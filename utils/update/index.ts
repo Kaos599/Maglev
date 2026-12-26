@@ -509,6 +509,33 @@ async function runDownload(info: UpdateInfo, t: UpdateTrigger = 'auto'): Promise
   await routeReady(t);
 }
 
+/**
+ * The quiet window ends by the clock, not by a telemetry tick, and a tick that arrives after it already reads as safe.
+ * So an automatic install that waits for it wakes up once when it ends. Called when the install starts to wait, since
+ * the window may end before the next tick, and on every tick, since a new upload moves the end.
+ */
+function armQuietTimer(now: number): void {
+  const wake = quietWake({
+    waiting: state.kind === 'readyAsk' && getUpdatePrefs().updateMode === 'auto',
+    lastUploadAt,
+    now,
+    timerFor: quietTimer ? quietTimerFor : null,
+  });
+  if (wake !== 'keep') {
+    if (quietTimer) clearTimeout(quietTimer);
+    quietTimer = null;
+    quietTimerFor = null;
+  }
+  if (typeof wake === 'number') {
+    quietTimerFor = lastUploadAt;
+    quietTimer = setTimeout(() => {
+      quietTimer = null;
+      quietTimerFor = null;
+      if (state.kind === 'readyAsk' && getUpdatePrefs().updateMode === 'auto') void routeReady();
+    }, wake);
+  }
+}
+
 /** Ready -> Installing (auto, safe) or ReadyAsk. */
 async function routeReady(t: UpdateTrigger = 'auto'): Promise<void> {
   if (state.kind !== 'ready' && state.kind !== 'readyAsk') return;
@@ -516,8 +543,11 @@ async function routeReady(t: UpdateTrigger = 'auto'): Promise<void> {
   if (stalledSha !== null && stalledSha === state.info.sha256) return;
   // Only a release found through a verified manifest installs without a tap.
   const mode = getUpdatePrefs().updateMode === 'auto' && !isSigned(state.info) ? 'download' : getUpdatePrefs().updateMode;
-  const safe = safeToInstall({ now: Date.now(), lastUploadAt, playerOpen, ...telemetry });
+  // One reading of the clock for both: a window that ends between two readings would leave the install unsafe and no timer.
+  const now = Date.now();
+  const safe = safeToInstall({ now, lastUploadAt, playerOpen, ...telemetry });
   const next = dispatch({ type: 'readyRoute', mode, safe }, t);
+  armQuietTimer(now);
   if (next.kind === 'installing') {
     await sendInstall(next.path, true, next.info.sha256, t);
   } else if (next.kind === 'readyAsk') {
@@ -813,27 +843,7 @@ export function startUpdates(): () => void {
       telemetry = { torrents: e.torrents, downloads: e.downloads ?? [] };
       // An automatic install that was waiting for a quiet moment tries again when transfers stop.
       if (!wasSafe && state.kind === 'readyAsk' && getUpdatePrefs().updateMode === 'auto') void routeReady();
-      // The quiet window ends by the clock, not by a telemetry tick, and a tick that arrives after it already reads
-      // as safe. So wake up once when it ends instead of relying on a tick that sees the change.
-      const wake = quietWake({
-        waiting: state.kind === 'readyAsk' && getUpdatePrefs().updateMode === 'auto',
-        lastUploadAt,
-        now: Date.now(),
-        timerFor: quietTimer ? quietTimerFor : null,
-      });
-      if (wake !== 'keep') {
-        if (quietTimer) clearTimeout(quietTimer);
-        quietTimer = null;
-        quietTimerFor = null;
-      }
-      if (typeof wake === 'number') {
-        quietTimerFor = lastUploadAt;
-        quietTimer = setTimeout(() => {
-          quietTimer = null;
-          quietTimerFor = null;
-          if (state.kind === 'readyAsk' && getUpdatePrefs().updateMode === 'auto') void routeReady();
-        }, wake);
-      }
+      armQuietTimer(Date.now());
     }),
   );
   const app = AppState.addEventListener('change', (next) => {

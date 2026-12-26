@@ -17,9 +17,11 @@ export function downloadTapped(tapAgeMs: number | null, usesSoFar: number, userL
 /** A tap vouches for downloads from the same page (the same document, not navigated away) for this long. Mirrors DownloadRules.VOUCH_MS. */
 const DOWNLOAD_VOUCH_MS = 30_000;
 
-/** Shown when a download is held. A download is never held silently, and the view still lists it in Files. */
-export const DOWNLOAD_HELD_NOTICE = 'A download was held. Open Files to save it.';
+/** Shown when a download is held. A download is never held silently, and the view still lists it in Found. */
+export const DOWNLOAD_HELD_NOTICE = 'A download was held. Open Found to save it.';
 export const DOWNLOAD_HELD_ACTION = 'Open';
+/** The same news while the Found list is already open. */
+export const DOWNLOAD_HELD_LISTED = 'A download was held. You can save it from this list.';
 
 /** The save sheet opens only for a download the user asked for. An event with no `tapped` (an old build) counts as asked for. */
 export const opensSaveSheet = (tapped: boolean | undefined): boolean => tapped !== false;
@@ -144,5 +146,12 @@ export type FoundHintState = 'idle' | 'shown' | 'done';
  */
 export const foundHintDue = (count: number, state: FoundHintState, trayOpen: boolean, loading = false): boolean =>
   count > 0 && state === 'idle' && !trayOpen && !loading;
+
+/**
+ * How the note is given. With the Found button on screen its count says the same thing to the eye, so the note is only
+ * spoken, for screen readers. With the button hidden it shows, unless Say when files are found is off.
+ */
+export const foundNote = (p: { showFilesButton: boolean; sayFilesFound: boolean }): 'spoken' | 'shown' | null =>
+  p.showFilesButton ? 'spoken' : p.sayFilesFound ? 'shown' : null;
 
 export const foundHintText = (count: number): string => `Maglev found ${count} ${count === 1 ? 'file' : 'files'} on this page`;

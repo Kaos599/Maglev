@@ -2,6 +2,20 @@
 // Copy-as-Markdown controls. The inline script mounts them after the page
 // title and every h2/h3, and hides them when the page has no Markdown copy.
 import PixelIcon from './PixelIcon.astro';
+import { getUiStrings } from './uiStrings';
+
+const t = getUiStrings(Astro.locals.starlightRoute?.lang);
+// The inline script cannot read Astro values, so the strings it needs travel
+// with the markup.
+const clientStrings = {
+  copied: t.copied,
+  copyFailed: t.copyFailed,
+  sectionCopied: t.sectionCopied,
+  pageCopied: t.pageCopied,
+  promptCopied: t.promptCopied,
+  copySection: t.copySection,
+  promptIntro: t.copyPromptIntro,
+};
 ---
 
 <template id="maglev-copy-icon"><PixelIcon name="copy" size={12} /></template>
@@ -9,16 +23,17 @@ import PixelIcon from './PixelIcon.astro';
 <div
   class="maglev-md-tools"
   data-md-base={import.meta.env.BASE_URL.replace(/\/+$/, '')}
+  data-md-strings={JSON.stringify(clientStrings)}
   hidden
   style="display: none"
 >
   <button type="button" class="maglev-md-btn" data-md-action="page">
     <PixelIcon name="copy" size={14} class="maglev-md-icon" />
-    <span class="maglev-md-label">Copy page</span>
+    <span class="maglev-md-label">{t.copyPage}</span>
   </button>
   <button type="button" class="maglev-md-btn" data-md-action="prompt">
     <PixelIcon name="assistant" size={14} class="maglev-md-icon" />
-    <span class="maglev-md-label">Copy prompt</span>
+    <span class="maglev-md-label">{t.copyPrompt}</span>
   </button>
   <span
     class="maglev-md-live"
@@ -40,6 +55,13 @@ import PixelIcon from './PixelIcon.astro';
       const timers = new Map();
       let markdown = '';
 
+      // Strings for the page's language, rendered into the markup. The
+      // fallbacks only matter if the attribute is ever missing.
+      const ui = JSON.parse(tools.dataset.mdStrings || '{}');
+      const say = (key, fallback) => ui[key] || fallback;
+      const fill = (template, values) =>
+        template.replace(/\{(\w+)\}/g, (match, key) => (key in values ? values[key] : match));
+
       // A page at /maglev/docs/guides/torrents has its copy at
       // /maglev/docs/guides/torrents.md; the home page is /maglev/docs/index.md.
       function markdownPath() {
@@ -55,7 +77,13 @@ import PixelIcon from './PixelIcon.astro';
       const mdUrl = new URL(mdPath, window.location.origin).href;
 
       function promptText() {
-        return `You are helping me use Maglev, the Android downloader. Read ${mdUrl} and use it to answer my questions about Maglev. Keep answers short and practical. My question: `;
+        return fill(
+          say(
+            'promptIntro',
+            'You are helping me use Maglev, the Android downloader. Read {url} and use it to answer my questions about Maglev. Keep answers short and practical. My question: ',
+          ),
+          { url: mdUrl },
+        );
       }
 
       function announce(message) {
@@ -98,7 +126,7 @@ import PixelIcon from './PixelIcon.astro';
         const label = button.querySelector('.maglev-md-label');
         if (label) {
           if (!label.dataset.mdLabel) label.dataset.mdLabel = label.textContent;
-          label.textContent = 'Copied';
+          label.textContent = say('copied', 'Copied');
         }
         button.classList.add('is-copied');
         window.clearTimeout(timers.get(button));
@@ -116,7 +144,7 @@ import PixelIcon from './PixelIcon.astro';
           flash(button);
           announce(message);
         } else {
-          announce('Could not copy');
+          announce(say('copyFailed', 'Could not copy'));
         }
       }
 
@@ -198,19 +226,35 @@ import PixelIcon from './PixelIcon.astro';
             button.className = 'maglev-md-btn maglev-md-copy';
             const iconTemplate = document.getElementById('maglev-copy-icon');
             if (iconTemplate) button.append(iconTemplate.content.cloneNode(true));
-            button.setAttribute('aria-label', `Copy ${text} as Markdown`);
+            button.setAttribute(
+              'aria-label',
+              fill(say('copySection', 'Copy {heading} as Markdown'), { heading: text }),
+            );
             button.addEventListener('click', () => {
               const section = extractSection(markdown, level, index, text);
-              copyButton(button, section, 'Section copied as Markdown');
+              copyButton(button, section, say('sectionCopied', 'Section copied as Markdown'));
             });
+            // A heading written as HTML (the generated error and tips pages) has no wrapper of its own: give it
+            // the same one, or its button lands beside the first heading on the page.
+            let wrapper = heading.parentElement;
+            if (!wrapper.classList.contains('sl-heading-wrapper')) {
+              wrapper = document.createElement('div');
+              wrapper.className = `sl-heading-wrapper maglev-own-line level-h${level}`;
+              heading.before(wrapper);
+              wrapper.append(heading);
+            }
             // After the anchor, so the heading reads text, #, copy.
-            const anchor = heading.parentElement && heading.parentElement.querySelector('.sl-anchor-link');
+            const anchor = wrapper.querySelector(':scope > .sl-anchor-link');
             (anchor || heading).insertAdjacentElement('afterend', button);
           }
         }
 
-        pageButton.addEventListener('click', () => copyButton(pageButton, markdown, 'Page copied as Markdown'));
-        promptButton.addEventListener('click', () => copyButton(promptButton, promptText(), 'Prompt copied'));
+        pageButton.addEventListener('click', () =>
+          copyButton(pageButton, markdown, say('pageCopied', 'Page copied as Markdown')),
+        );
+        promptButton.addEventListener('click', () =>
+          copyButton(promptButton, promptText(), say('promptCopied', 'Prompt copied')),
+        );
       }
 
       fetch(mdPath, { credentials: 'same-origin' })

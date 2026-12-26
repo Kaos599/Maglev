@@ -230,7 +230,7 @@ const addLinks: Handler = async (args, deps) => {
   return ok({ state: 'added', links: ticked });
 };
 
-const START_BUTTON = /^Start download/;
+const START_BUTTON = /^Start$/;
 const ADD_ANYWAY = /^Add anyway/i;
 const ADD_TORRENT_ROUTE = '/add-torrent';
 
@@ -405,7 +405,7 @@ const sheet: Handler = async (args) => {
 /**
  * Any control on the screen by its label: a button, an icon button (its accessibility label, like "More options"), a
  * switch row (the row's title or the switch's label; it is toggled), a tab, a settings row. The whole label in any
- * case, or a prefix only one control has ("Start download" for "Start download · 1.0 MB").
+ * case, or a prefix only one control has ("Try again" for "Try again (3)").
  */
 const press: Handler = async (args) => {
   const label = str(args.button);

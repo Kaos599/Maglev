@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Maglev APK：Android向け無料動画・ファイル・トレントダウンローダー</title>
-<meta name="description" content="YouTube・Instagram・Xの動画、分割ファイル、マグネットリンク、トレントを1つで保存できる無料オープンソースAndroidアプリ。広告・アカウント不要。">
+<title>Maglev APK：Android向け無料ダウンローダー・トレントクライアント</title>
+<meta name="description" content="Androidで動画、音声、ファイル、マグネットリンクをダウンロード。Maglevは無料で高速なオープンソースのダウンロード管理・トレントアプリ。広告もアカウントも不要。">
 <link rel="canonical" href="https://harshdayal.dev/maglev/ja">
 <link rel="alternate" hreflang="en" href="https://harshdayal.dev/maglev">
 <link rel="alternate" hreflang="fa" href="https://harshdayal.dev/maglev/fa">
@@ -19,6 +19,7 @@
 <link rel="alternate" hreflang="ja" href="https://harshdayal.dev/maglev/ja">
 <link rel="alternate" hreflang="de" href="https://harshdayal.dev/maglev/de">
 <link rel="alternate" hreflang="ko" href="https://harshdayal.dev/maglev/ko">
+<link rel="alternate" hreflang="ru" href="https://harshdayal.dev/maglev/ru">
 <link rel="alternate" hreflang="x-default" href="https://harshdayal.dev/maglev">
 <meta name="theme-color" content="#05070A">
 <meta name="color-scheme" content="dark">
@@ -31,39 +32,59 @@
 <link rel="preload" href="/maglev/assets/fonts/inter-700.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="/maglev/assets/fonts/silkscreen-400.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/maglev/assets/site.css">
+<link rel="alternate" type="text/plain" title="llms.txt" href="/maglev/llms.txt">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Maglev">
-<meta property="og:title" content="Maglev APK：Android向け無料動画・ファイル・トレントダウンローダー">
-<meta property="og:description" content="YouTube・Instagram・Xの動画、分割ファイル、マグネットリンク、トレントを1つで保存できる無料オープンソースAndroidアプリ。広告・アカウント不要。">
+<meta property="og:title" content="Maglev APK：Android向け無料ダウンローダー・トレントクライアント">
+<meta property="og:description" content="Androidで動画、音声、ファイル、マグネットリンクをダウンロード。Maglevは無料で高速なオープンソースのダウンロード管理・トレントアプリ。広告もアカウントも不要。">
 <meta property="og:url" content="https://harshdayal.dev/maglev/ja">
 <meta property="og:image" content="https://harshdayal.dev/maglev/assets/og.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
-<meta property="og:image:alt" content="The Maglev pixel train logo next to the words: Download almost any link. One small app.">
+<meta property="og:image:alt" content="Maglevのピクセル電車のロゴと、「ほぼすべてのリンクをダウンロード。小さなアプリ1つ。」という言葉">
 <meta property="og:locale" content="ja_JP">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="Maglev APK：Android向け無料動画・ファイル・トレントダウンローダー">
-<meta name="twitter:description" content="YouTube・Instagram・Xの動画、分割ファイル、マグネットリンク、トレントを1つで保存できる無料オープンソースAndroidアプリ。広告・アカウント不要。">
+<meta name="twitter:title" content="Maglev APK：Android向け無料ダウンローダー・トレントクライアント">
+<meta name="twitter:description" content="Androidで動画、音声、ファイル、マグネットリンクをダウンロード。Maglevは無料で高速なオープンソースのダウンロード管理・トレントアプリ。広告もアカウントも不要。">
 <meta name="twitter:image" content="https://harshdayal.dev/maglev/assets/og.png">
-<meta name="twitter:image:alt" content="The Maglev pixel train logo next to the words: Download almost any link. One small app.">
+<meta name="twitter:image:alt" content="Maglevのピクセル電車のロゴと、「ほぼすべてのリンクをダウンロード。小さなアプリ1つ。」という言葉">
 <script type="application/ld+json">
 {
   "@context": "https://schema.org",
   "@graph": [
     {
+      "@type": "WebSite",
+      "@id": "https://harshdayal.dev/maglev#website",
+      "url": "https://harshdayal.dev/maglev",
+      "name": "Maglev",
+      "publisher": {
+        "@id": "https://harshdayal.dev/#person"
+      }
+    },
+    {
       "@type": "WebPage",
       "@id": "https://harshdayal.dev/maglev/ja#webpage",
       "url": "https://harshdayal.dev/maglev/ja",
-      "name": "Maglev APK：Android向け無料動画・ファイル・トレントダウンローダー",
-      "description": "YouTube・Instagram・Xの動画、分割ファイル、マグネットリンク、トレントを1つで保存できる無料オープンソースAndroidアプリ。広告・アカウント不要。",
+      "name": "Maglev APK：Android向け無料ダウンローダー・トレントクライアント",
+      "description": "Androidで動画、音声、ファイル、マグネットリンクをダウンロード。Maglevは無料で高速なオープンソースのダウンロード管理・トレントアプリ。広告もアカウントも不要。",
       "inLanguage": "ja",
       "isPartOf": {
         "@id": "https://harshdayal.dev/maglev#website"
       },
       "about": {
-        "@id": "https://harshdayal.dev/maglev#app"
+        "@id": "https://harshdayal.dev/maglev/ja#app"
       },
-      "dateModified": "2026-12-21",
+      "breadcrumb": {
+        "@id": "https://harshdayal.dev/maglev/ja#breadcrumb"
+      },
+      "primaryImageOfPage": {
+        "@type": "ImageObject",
+        "url": "https://harshdayal.dev/maglev/assets/og.png",
+        "width": 1200,
+        "height": 630
+      },
+      "datePublished": "2026-11-12",
+      "dateModified": "2026-12-26",
       "author": {
         "@id": "https://harshdayal.dev/#person"
       }
@@ -74,8 +95,52 @@
       "name": "Harsh Dayal",
       "url": "https://harshdayal.dev",
       "sameAs": [
-        "https://harshdayal.dev",
         "https://github.com/Kaos599"
+      ]
+    },
+    {
+      "@type": [
+        "SoftwareApplication",
+        "MobileApplication"
+      ],
+      "@id": "https://harshdayal.dev/maglev/ja#app",
+      "name": "Maglev",
+      "description": "Androidで動画、音声、ファイル、マグネットリンクをダウンロード。Maglevは無料で高速なオープンソースのダウンロード管理・トレントアプリ。広告もアカウントも不要。",
+      "url": "https://harshdayal.dev/maglev/ja",
+      "applicationCategory": "UtilitiesApplication",
+      "applicationSubCategory": "Download manager",
+      "operatingSystem": "Android 7.0 or later",
+      "softwareVersion": "1.7",
+      "offers": {
+        "@type": "Offer",
+        "price": "0",
+        "priceCurrency": "USD"
+      },
+      "isAccessibleForFree": true,
+      "license": "https://github.com/Kaos599/Maglev/blob/main/LICENSE",
+      "downloadUrl": "https://github.com/Kaos599/Maglev/releases/latest",
+      "installUrl": "https://apps.obtainium.imranr.dev/redirect?r=obtainium://add/https://github.com/Kaos599/Maglev",
+      "inLanguage": "ja",
+      "author": {
+        "@id": "https://harshdayal.dev/#person"
+      }
+    },
+    {
+      "@type": "BreadcrumbList",
+      "@id": "https://harshdayal.dev/maglev/ja#breadcrumb",
+      "itemListElement": [
+        {
+          "@type": "ListItem",
+          "position": 1,
+          "name": "Maglev",
+          "item": "https://harshdayal.dev/maglev"
+        },
+        {
+          "@type": "ListItem",
+          "position": 2,
+          "name": "日本語",
+          "item": "https://harshdayal.dev/maglev/ja"
+        }
       ]
     }
   ]
@@ -88,26 +153,378 @@
   "mainEntity": [
     {
       "@type": "Question",
-      "name": "Maglevは無料で安全ですか？",
+      "name": "Maglevは無料ですか？",
       "acceptedAnswer": {
         "@type": "Answer",
-        "text": "はい。GPL-3.0のオープンソースで、広告もトラッキングもありません。公式のGitHub ReleasesまたはObtainiumからのみ入手してください。"
+        "text": "はい。Maglevは無料でダウンロード・利用でき、広告も買うものもありません。Harsh Dayalが開発した、GNU General Public License v3.0の自由なソフトウェアです。ソースコードはGitHubで公開されているので、誰でもアプリが何をするか確認できます。"
       }
     },
     {
       "@type": "Question",
-      "name": "MaglevのMod APKは必要ですか？",
+      "name": "Maglevに広告はありますか？",
       "acceptedAnswer": {
         "@type": "Answer",
-        "text": "不要です。すべての機能が最初から無料で広告なしです。非公式のMod APKサイトは避けてください。"
+        "text": "いいえ。Maglevには広告も広告SDKもありません。内蔵ブラウザも、お使いの端末上で動くBraveのブロックエンジンとuBlock Originのフィルターリストにより、開いたページの広告とトラッカーをブロックします。1日1回、Maglevはフィルターリストと配布元一覧、検索ソースのアドレス、デフォルトのトラッカーを（harshdayal.dev/maglev/lists/sources.jsonから）更新します。Cookieも識別子も使いません。リストのオン・オフ、独自リストの追加、更新の停止、サイトごとのブロック解除もできます。"
       }
     },
     {
       "@type": "Question",
-      "name": "対応するAndroidバージョンは？",
+      "name": "Maglevは安全にインストールできますか？",
       "acceptedAnswer": {
         "@type": "Answer",
-        "text": "Android 7.0以降に対応しています。"
+        "text": "はい、公式のGitHub Releasesページから入手する場合です。Maglevはオープンソースで、リリースAPKは公開コードからGitHub Actionsでビルドされています。公式APKはすべて同じ鍵で署名されており、そのSHA-256フィンガープリントはc8e15bd47fb39fb2248d8b501a677e61be564d52ba535e31a1608564e35df3c4です。インストール前にapksignerで確認できます。"
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "大きなファイル向けに、Androidで最適なダウンローダーを選ぶには？",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "中断した転送を再開できるダウンロードマネージャーを選びましょう。Maglevはサーバーが対応していれば、直接ダウンロードを再開できます。内蔵トレントクライアントでは、magnetリンクや.torrentファイルから個別のファイルも選べます。"
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Androidでファイルを速くダウンロードするには？",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "対応リンクではBoostをオンにすると、Wi-Fiとモバイルデータを併用できます。予想外の通信量を避けるため、モバイルデータの上限を設定してください。"
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Maglevは最速のトレントダウンローダーですか？",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "どの接続でも最速のトレントクライアントはありません。速度はネットワークとファイルを共有する人の数によって変わります。"
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Maglevを使うのは合法ですか？",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "はい。Maglevはブラウザやダウンロードマネージャーのようなダウンロードツールで、重要なのは何をダウンロードするかと地域の法律です。Maglevはコンテンツをホストも索引もしません。検索は第三者運営の公開インデックスにクエリを送るだけです。保存する権利のあるものだけをダウンロードしてください。"
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Maglevはデータを収集したり解析を使ったりしますか？",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "いいえ。Maglevには解析SDKも広告SDKもありません。通信するのは使った機能だけです：開いたサイト、オンのフィルターリスト、検索した公開ソース、オンにした字幕ソース（キーを追加した場合のみOpenSubtitles）、オンにした場合のみDebridサービス、追加した場合のみカスタム検索エンジン、アシスタント使用時に設定したAIプロバイダー。トレントは他のトレントクライアントと同様にトラッカーやピアにも接続します。ブラウザは、サイトにデータの販売・共有をしないよう求めるGlobal Privacy Controlのシグナルを送信します。"
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "MaglevがGoogle Playストアにないのはなぜですか？",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "まだありません。Google Play向けのビルドは予定されています。それまではGitHub ReleasesからAPKをインストールするか、ObtainiumにMaglevを追加するか、Orion Storeから入手してください。"
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "MaglevはiPhoneで使えますか？",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "いいえ。MaglevはAndroid専用アプリです。Android 7以降のスマホ、タブレット、Chromebook、エミュレーターで動作します。iPhoneやiPad向けのバージョンはありません。"
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "MaglevはAndroid 7で動きますか？",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "はい。MaglevはAndroid 7以降のすべてのバージョンで動作します。Android 16以降では、ダウンロードの進捗がステータスバーのライブチップにも表示されます。"
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "AndroidでWebサイトから動画をダウンロードするには？",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "ページのリンクをMaglevに貼り付けるか共有します（別のアプリでリンクを選択してDownload with Maglevを選んでもかまいません）。画質を選ぶと、Maglevが動画を保存します。サイトを直接読み取れない場合は、Maglevのブラウザでページを開いて動画を再生してください。Maglevがページ内の他のファイルと一緒にFilesトレイへ一覧表示するので、それをタップするとページのCookieとリファラーを使ってダウンロードされます。"
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "AndroidでHLSやm3u8のストリームを保存するには？",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Maglevのブラウザで動画を再生し、Filesトレイのストリームをタップします。画質と音声言語を選んでStartをタップすると、Maglevが断片をダウンロードし、1つの動画ファイルとして保存します。動画が対応していればMP4です。オンデマンドのHLSとDASHストリームを保存でき、標準のAES-128暗号化を使ったHLSにも対応します。"
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Android向けの良いm3u8・HLSダウンローダーは？",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Maglevは無料でオープンソースの選択肢の1つです。ページの再生中にHLS（.m3u8）とDASHストリームを見つけ、画質と音声言語を選んで、断片を1つの動画ファイルとして保存します。動画が対応していればMP4です。オンデマンドのストリーム（AES-128暗号化のHLSを含む）を扱い、DRM保護されたストリームとライブストリームは拒否します。"
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "MaglevはYouTubeの動画をダウンロードできますか？",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "はい。リンクを共有するとすぐにカードが開きます。Downloadをタップするか、最大8種類の画質、Audio only（Best quality、Original、Opus、M4A、MP3）から選べます。Maglevは端末上のyt-dlpで読み取り、吹き替えがある場合は音声言語を選べます。yt-dlpはWi-Fi接続時に1日1回、チェックサムとロールバック保護付きで自動更新されます（Settings → Video sites）。年齢制限やメンバー限定の動画は、MaglevのブラウザでYouTubeにログインしてください。YouTubeダウンローダーガイドもご覧ください。"
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Maglevは字幕をダウンロードできますか？",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "はい。完了したダウンロードやトレントのFilesタブの動画でFind subtitlesをタップするか、Settings → SubtitlesでGet subtitles for new videosをオンにすると、動画を追加するときに検索されます。Maglevにはアカウント不要の無料ソースが21個あり（GestdownとSubf2mがデフォルトでオン、地域別の19個はスイッチ）、無料のAPIキーを登録すればOpenSubtitles.comも使えます（無料アカウントで1日の上限が5回から20回に上がります）。結果はリアルタイムで表示され、検索クエリの編集もでき、明確に一致した字幕はシーズン全体分をワンタップで保存できます。3つのソースはファイルのフィンガープリントで照合し（スペイン語のSubtis、ポーランド語のNapisy24、OpenSubtitles）、残りは名前で照合します。"
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Maglevは写真を保存できますか？",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "はい、Instagram、X、Bluesky、Pinterest、Flickr、Tumblrの投稿から保存できます。投稿のリンクを共有または貼り付けてPhotoを選ぶと、元のサイズのまま1枚ずつ保存されます。カルーセルでは欲しい写真にチェックを入れられ、写真と動画の投稿はAllで開き、すべての写真と動画を保存します。Pinterestのアイデアピンとカルーセルピンはカバー画像のみ、Flickrは公開されている最大サイズ、Tumblrは最大サイズですがすべての投稿が読み取れるわけではありません。Instagramがアカウントを求める場合は、MaglevのブラウザでInstagramにログインしてからもう一度お試しください。"
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "MaglevはInstagramのリールをダウンロードできますか？",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "はい。リンクを貼り付けるか共有し、画質を選ぶと、Maglevが端末上のyt-dlpで動画を読み取ります。Instagramがアカウントを求める場合は、MaglevのブラウザでInstagramにログインしてからもう一度お試しください。Instagramリールのダウンローダーガイドもご覧ください。"
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "MaglevはX（Twitter）の動画をダウンロードできますか？",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "はい。投稿のリンクを貼り付けるか共有し、画質を選ぶと、Maglevが動画を保存します。アカウントが必要な動画は、Maglevのブラウザでサイトにログインしてからもう一度お試しください。X（Twitter）動画ダウンローダーガイドもご覧ください。"
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "MaglevはYouTubeのショートをダウンロードできますか？",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "はい。ショートのリンクを他のYouTubeリンクと同じように貼り付けるか共有し、画質を選んでください。YouTubeダウンローダーガイドもご覧ください。"
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "MaglevはInstagram、X、Reddit、Vimeo、TikTokの動画を保存できますか？",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "はい、ほとんどの動画で保存できます。リンクを貼り付けるか共有し、画質を選んでください。アカウントが必要な動画は、Maglevのブラウザでサイトにログインしてからもう一度お試しください。他のページは、Maglevのブラウザでページを開いて動画を再生してください。Maglevは読み込まれた動画ファイルとオンデマンドのHLS・DASHストリームを保存します。"
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "動画をダウンロードできる広告なしブラウザはAndroidにありますか？",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "はい、Maglevの内蔵ブラウザがその1つです。BraveのブロックエンジンとuBlock Originのフィルターリストで、広告、トラッカー、暗号通貨マイニングのスクリプトを読み込まれる前にブロックし、空の広告枠、Cookieの通知、Open in appバナーを隠します。ページが再生・リンクする動画やファイルを一覧表示し、ページのCookieとリファラーで保存します。タップしていないポップアップやリダイレクトは、Open、Block、Always allow on this siteを選ぶまで待機し、ブックマーク、ダークページ、プライベートブラウジングも使えます。"
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "MaglevはReal-Debrid、TorBox、AllDebrid、Offcloudに対応していますか？",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "はい、試験的な機能として対応しています。Settings → Debrid servicesでサービスをオンにし、トレントを追加するときにDirectかDebridを選びます。サービスがトレントをダウンロードし、Maglevがファイルをスマホに保存します。各サービスにはそれぞれ有料プランが必要ですが、Maglev自体は無料のままです。TorBoxの無料アカウントはアプリからは使えないため、その場合はMaglevが直接ダウンロードします。"
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Maglevの広告ブロッカーはどう動きますか？",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "端末上でBraveのブロックエンジン（adblock-rust）を9つの組み込みフィルターリスト（EasyList、EasyPrivacy、uBlock Originのリストなど）とともに動かします。Settings → Browser → Ads and pop-ups → Filter listsではuBlock Originのすべてのリストも選べ、言語や地域別のリストは自動でオンになります。空の広告枠、Cookieの通知、ポップアップのオーバーレイ、Open in appバナーも隠し、uBlock Originのページ修正を実行し、リンクから追跡パラメータを削除し、⋮メニューにはサイトごとのスイッチもあります。"
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Maglevのブラウザで自分の検索エンジンを使えますか？",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "はい。Settings → Browser → GeneralでDuckDuckGo、Google、Bing、Braveから選ぶか、SearXNGやKagiなど独自のものを追加できます。"
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "トレントとは、簡単に言うと何ですか？",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "トレントは、多くの人と同時にファイルを共有する方法です。1つのサーバーからダウンロードする代わりに、端末はファイルを持っている人たちから小さな断片を受け取り、ダウンロードしながら断片を返します。マグネットリンクや.torrentファイルは、どのファイルを探すかをアプリに伝えます。"
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "MaglevはLibreTorrentやFludの代替になりますか？",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "なる場合があります。LibreTorrentやFludと同様、Maglevもトレントとマグネットリンクをダウンロードし、ファイルを選択でき、ダウンロード中にファイルを移動し、RSSフィードを購読できます。LibreTorrentは.torrentファイルの作成やBitTorrent 2.0にも対応し、Fludにはタブレット向けのレイアウトがあります。Maglevは動画リンク、分割Webダウンロード、ストリーム取得付きの広告なしブラウザ、40以上のソースを対象とするトレント検索、オプションのDebridサービスを追加できます。比較ページには各アプリの公式ページの記載がまとまっています。"
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Maglevはマグネットリンクと.torrentファイルを開けますか？",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "はい。ブラウザ、チャットアプリ、クリップボード、または共有（複数の.torrentファイルを同時に含む）から開けます。開始前にトレント内のすべてのファイルを確認でき、欲しいものだけを選べます。"
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "ダウンロードするトレントはどこで見つけられますか？",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "MaglevのSearchタブです。1回の検索で40以上の組み込み公開トレントインデックスに問い合わせ、重複を1行にまとめ、Best match順に並べます。偽のアップロードで知られるソースには警告が付き、カテゴリ、スライダー、正確なサイズ範囲で絞り込め、独自のJackettやProwlarrのインデクサーも追加できます。"
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "どのAPKファイルをダウンロードすればいいですか？",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "選ぶ必要はありません。「ダウンロード」ボタンが端末に合ったファイルを選びます。自分で選ぶ場合：arm64-v8aはここ6年ほどのほとんどのスマホ、armeabi-v7aは古い32ビット端末、x86_64はエミュレーターやChromebook、よくわからない場合はすべての端末で動くuniversalです。"
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Maglevが必要とする権限とその理由は？",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "ダウンロードに必要なものだけです。通知は進捗と完了したダウンロードを表示します。フォアグラウンドサービスとウェイクロックが画面オフでもダウンロードを続けます。ネットワーク状態はWi-Fi onlyのルールに使います。ストレージの権限はAndroid 10以前でのみ要求されます。Maglevはバッテリー最適化のスキップと再起動後のダウンロード再開を求めることもあります。"
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Maglevを使うにはrootやVPNが必要ですか？",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "いいえ。MaglevにrootもVPNも必要ありません。VPNを使っている場合は、VPN接続中のみダウンロードするよう設定でき、VPNが切れると一時停止します。"
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Maglevをバックアップして新しいスマホで復元できますか？",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "はい。Settings → Backupで、設定、検索ソース、フィード、ブックマーク、トレント、ダウンロード、そしてInclude statsにチェックを入れた場合は統計を1つのファイルにエクスポートできます。APIキーは決して含まれません。新しいスマホでSettings → Backupからファイルを開き、復元するものを選んでください。"
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Maglevはダウンロードしたファイルをどこに保存しますか？",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "スマホのDownload/Maglevフォルダです（Sort by typeがオンの場合は動画や音楽などのフォルダに振り分けられます。新規インストールではオンです）。どのファイルマネージャーからも見つけられます。ダウンロードが完了すると、リストから直接開いたり、共有したり、フォルダを開いたりできます。"
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "ダウンロードを別のフォルダに保存できますか？",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "はい。設定でデフォルトのフォルダを選ぶか、追加画面で1つのダウンロードだけフォルダを変更するか、ダウンロード中のトレントのファイルを別のフォルダに移動できます。"
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "ダウンロードを一時停止して再開できますか？",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "はい。一時停止、再開、自動リトライはトレントと分割Webリンクで機能し、再起動しても引き継がれます。リンクが期限切れの場合や、遅い場合は、開いてChange link（またはUpdate、Paste new link）をタップすると、止まったところから続行できます。"
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "ダウンロードはバックグラウンドで続きますか？",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "はい。画面がオフでもダウンロードは続きます。Androidがアプリを終了しても、Maglevは戻ってきて続行します。通知にはPause all、Resume all、Shut downボタンがあります。"
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Wi-Fi接続時のみダウンロードできますか？",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "はい。MaglevをWi-Fi only、VPN only、充電中のみでダウンロードするよう設定できます。速度制限や、ダウンロードを実行・制限する時間帯のスケジュールも設定できます。"
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Maglevはバッテリーを節約できますか？",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "MaglevのダウンロードエンジンはRustで作られています。バッテリーを節約するには、残量が少ないときにダウンロードを一時停止するか、充電中のみダウンロードしてください。"
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "更新はどうやって受け取りますか？",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Maglevは1日1回自分で更新を確認し（署名済みリリース情報とファイル検証付き）、Wi-Fi接続時にダウンロードしてInstallをタップするまで待つか、Tell meモードで通知します。ObtainiumにMaglevを追加したり、GitHub Releasesからインストールしたりもできます。ダウンロードと設定はそのまま残ります。"
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Maglevは更新を確認しますか？そのとき何が送信されますか？",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "1日1回、そしてCheck nowをタップしたときに、Maglevは最新の署名済みリリース情報をapi.github.com（APIがレート制限されている場合はgithub.com）に問い合わせます。GitHubにはIPアドレスとアプリのバージョンが見えます。Settings → UpdatesでCheck automaticallyをオフにすると、毎日のリクエストが止まります。更新ファイルはGitHubのリリースファイルサーバーからダウンロードされます。"
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "AIアシスタントは何をしますか？必要ですか？",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "必要ありません。アシスタントはオプションの機能で、検索し、結果を比較し、サイズと空き容量を確認し、問題を説明し、常にConfirmをタップするまで待ちます。OpenRouter、OpenAI、Anthropic、Groq、Google Geminiの自分のキー、またはローカルのOllamaやカスタムサーバーで使え、無料モデルも利用できます。キーはAndroidの暗号化ストレージに保存されます。オフにするとタブごと消えます。"
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Maglevはオープンソースですか？",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "はい。MaglevはGNU General Public License v3.0の自由なソフトウェアで、使用、研究、変更、共有ができます。ソースコードはGitHubにあります。トレントエンジンはIgor Katsonによるlibrqbitの改変コピー（Apache License 2.0）です。字幕ソースはBazarr+のプロバイダーカタログ（MIT）から移植されています。"
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Maglevは完成していますか？",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Maglevは安定していて、成長を続けています。新機能と修正は定期的な更新で届きます。問題があればGitHubで報告してください。"
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "バグの報告や機能のリクエストはどうすればいいですか？",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "GitHubでissueを開くか、Settings → AboutのReport a bugをタップしてください。質問や雑談にはRedditのr/MaglevDownloaderに参加してください。Settings → About → Export debug logからデバッグログを添付することもでき、リンク、Cookie、パスワード、トラッカーのキーは事前に取り除かれます。"
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "ブーストモードはモバイルデータを使いますか？",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Wi-Fiで動作している間だけ、しかも上限までです。デフォルトは1日1 GBで、50 MBから1 TBまでの任意の量に変更でき、モバイルデータが無制限のプランならオフにもできます。ブーストモードはデフォルトでオフです。"
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "MaglevのMod APKはありますか？",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Modは必要ありません。Maglevはすでに無料で、GPL-3.0のオープンソースであり、広告も追跡も、ロックされた機能もありません。APKは公式のGitHub releasesページかObtainiumからのみダウンロードし、第三者のMod APKサイトは避けてください。"
       }
     }
   ]
@@ -115,121 +532,800 @@
 </script>
 </head>
 <body>
-<a class="skip" href="#main">Skip to content</a>
-<a class="maker-link strip dither" href="https://harshdayal.dev" rel="author"><span class="wrap strip-in"><span class="plate"><svg class="px" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M11 5H5v2h6V5ZM5 7H3v12h2V7Zm12 12H5v2h12v-2Zm2-6h-2v6h2v-6Zm-8 0H9v2h2v-2Zm2-2h-2v2h2v-2Zm2-2h-2v2h2V9Zm2-2h-2v2h2V7Zm2-2h-2v2h2V5Zm2-2h-2v8h2V3ZM21 3h-8v2h8V3Z"/></svg><span>More by Harsh</span><span class="strip-url">harshdayal.dev</span></span></span></a>
+<a class="skip" href="#main">コンテンツへスキップ</a>
+<aside aria-label="Harshの他の作品"><a class="maker-link strip dither" href="https://harshdayal.dev" rel="author"><span class="wrap strip-in"><span class="plate"><svg class="px" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M11 5H5v2h6V5ZM5 7H3v12h2V7Zm12 12H5v2h12v-2Zm2-6h-2v6h2v-6Zm-8 0H9v2h2v-2Zm2-2h-2v2h2v-2Zm2-2h-2v2h2V9Zm2-2h-2v2h2V7Zm2-2h-2v2h2V5Zm2-2h-2v8h2V3ZM21 3h-8v2h8V3Z"/></svg><span>Harshの他の作品</span><span class="strip-url">harshdayal.dev</span></span></span></a></aside>
 <header class="top">
   <div class="wrap top-in">
-    <a class="brand" href="/maglev"><img src="/maglev/assets/mark.svg" width="46" height="19" alt=""><span class="word">Maglev</span></a>
-    <nav class="links" aria-label="Main">
-      <a href="/maglev#features">Features</a>
-      <a href="/maglev/docs">Docs</a>
-      <a href="/maglev/compare">Compare</a>
-      <a href="/maglev#install">Install</a>
-      <a href="/maglev#faq">FAQ</a>
-      <a href="/maglev/sponsor">Sponsor</a>
+    <a class="brand" href="/maglev/ja"><img src="/maglev/assets/mark.svg" width="46" height="19" alt=""><span class="word">Maglev</span></a>
+    <nav class="links" aria-label="メイン">
+      <a href="/maglev/ja#features">機能</a>
+      <a href="/maglev/docs/ja">ドキュメント</a>
+      <a href="/maglev/ja/compare">比較</a>
+      <a href="/maglev/ja#install">インストール</a>
+      <a href="/maglev/ja#faq">FAQ</a>
+      <a href="/maglev/ja/sponsor">スポンサー</a>
     </nav>
-    <details class="menu">
-      <summary aria-label="Menu"><svg class="px" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M15 3v2h-2V3zm0 8v2h-2v-2zm0 8v2h-2v-2zM13 1v2h-2V1zm0 8v2h-2V9zm0 8v2h-2v-2zM11 3v2H9V3zm0 8v2H9v-2zm0 8v2H9v-2zm2-14v2h-2V5zm0 8v2h-2v-2zm0 8v2h-2v-2z"/></svg><span>Menu</span></summary>
-      <nav aria-label="Main">
-        <a href="/maglev#features">Features</a>
-        <a href="/maglev/docs">Docs</a>
-        <a href="/maglev/compare">Compare</a>
-        <a href="/maglev#install">Install</a>
-        <a href="/maglev#faq">FAQ</a>
-        <a href="/maglev/sponsor">Sponsor</a>
-        <a href="/maglev/privacy">Privacy</a>
+    <details class="lang-menu" name="header">
+      <summary aria-label="JA: 言語">JA<svg class="px" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
+      <nav aria-label="言語">
+        <a href="/maglev" hreflang="en" lang="en">English</a>
+        <a href="/maglev/fa" hreflang="fa" lang="fa">فارسی</a>
+        <a href="/maglev/hi" hreflang="hi" lang="hi">हिन्दी</a>
+        <a href="/maglev/ur" hreflang="ur" lang="ur">اردو</a>
+        <a href="/maglev/bn" hreflang="bn" lang="bn">বাংলা</a>
+        <a href="/maglev/ar" hreflang="ar" lang="ar">العربية</a>
+        <a href="/maglev/pt" hreflang="pt-BR" lang="pt-BR">Português</a>
+        <a href="/maglev/es" hreflang="es" lang="es">Español</a>
+        <a href="/maglev/fr" hreflang="fr" lang="fr">Français</a>
+        <a href="/maglev/zh" hreflang="zh-Hans" lang="zh-Hans">中文</a>
+        <a href="/maglev/ja" hreflang="ja" lang="ja" aria-current="page">日本語</a>
+        <a href="/maglev/de" hreflang="de" lang="de">Deutsch</a>
+        <a href="/maglev/ko" hreflang="ko" lang="ko">한국어</a>
+        <a href="/maglev/ru" hreflang="ru" lang="ru">Русский</a>
       </nav>
     </details>
-    <details class="lang-menu">
-      <summary aria-label="Language">JA<svg class="px" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
-      <nav aria-label="Languages">
-        <a href="/maglev" hreflang="en">English</a>
-        <a href="/maglev/fa" hreflang="fa">فارسی</a>
-        <a href="/maglev/hi" hreflang="hi">हिन्दी</a>
-        <a href="/maglev/ur" hreflang="ur">اردو</a>
-        <a href="/maglev/bn" hreflang="bn">বাংলা</a>
-        <a href="/maglev/ar" hreflang="ar">العربية</a>
-        <a href="/maglev/pt" hreflang="pt-BR">Português</a>
-        <a href="/maglev/es" hreflang="es">Español</a>
-        <a href="/maglev/fr" hreflang="fr">Français</a>
-        <a href="/maglev/zh" hreflang="zh-Hans">中文</a>
-        <a href="/maglev/ja" hreflang="ja" aria-current="page">日本語</a>
-        <a href="/maglev/de" hreflang="de">Deutsch</a>
-        <a href="/maglev/ko" hreflang="ko">한국어</a>
+    <details class="menu" name="header">
+      <summary aria-label="メニュー"><svg class="px" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M20 18H4v-2h16v2Zm0-5H4v-2h16v2Zm0-5H4V6h16v2Z"/></svg><span>メニュー</span></summary>
+      <nav aria-label="メニュー">
+        <a href="/maglev/ja#features">機能</a>
+        <a href="/maglev/docs/ja">ドキュメント</a>
+        <a href="/maglev/ja/compare">比較</a>
+        <a href="/maglev/ja#install">インストール</a>
+        <a href="/maglev/ja#faq">FAQ</a>
+        <a href="/maglev/ja/sponsor">スポンサー</a>
+        <a href="/maglev/ja/privacy">プライバシー</a>
       </nav>
     </details>
     <a class="gh" href="https://github.com/Kaos599/Maglev" rel="noopener" aria-label="GitHub"><svg class="px" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M5 2h4v2H7v2H5V2Zm0 10H3V6h2v6Zm2 2H5v-2h2v2Zm2 2v-2H7v2H3v-2H1v2h2v2h4v4h2v-4h2v-2H9Zm0 0v2H7v-2h2Zm6-12v2H9V4h6Zm4 2h-2V4h-2V2h4v4Zm0 6V6h2v6h-2Zm-2 2v-2h2v2h-2Zm-2 2v-2h2v2h-2Zm0 2h-2v-2h2v2Zm0 0h2v4h-2v-4Z"/></svg><span>GitHub</span></a>
-    <a class="btn primary dl" href="https://github.com/Kaos599/Maglev/releases/download/v1.7/Maglev-v1.7-universal.apk" data-dl="link" rel="noopener"><svg class="px" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M21 15v4h-2v-4zm-2 4v2H5v-2zM5 15v4H3v-4zm8-12v14h-2V3zM7 11v2h10v-2zm2 2v2h2v-2zm4 0v2h2v-2zM15 11v2h2v-2z"/></svg><span>Download</span></a>
+    <a class="btn primary dl" href="https://github.com/Kaos599/Maglev/releases/download/v1.7/Maglev-v1.7-universal.apk" data-dl="link" rel="noopener" aria-label="Maglev 1.7をダウンロード"><svg class="px" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M21 15v4h-2v-4zm-2 4v2H5v-2zM5 15v4H3v-4zm8-12v14h-2V3zM7 11v2h10v-2zm2 2v2h2v-2zm4 0v2h2v-2zM15 11v2h2v-2z"/></svg><span>ダウンロード</span></a>
   </div>
 </header>
 <script src="/maglev/assets/site.js" defer></script>
+<script type="application/json" id="dl-strings">{"use.arm64":"ほとんどのスマートフォン向け","use.universal":"どの端末でも","use.x86_64":"Chromebookとエミュレーター向け","file.arm64-v8a":"過去6年ほどに発売されたほとんどのスマートフォン","file.armeabi-v7a":"古い32ビットのスマートフォン","file.x86_64":"Chromebookとエミュレーター","file.universal":"どの端末でも。迷ったらこれ","button":"最新版をダウンロード","buttonTitle":"Maglev {{VERSION}}をダウンロード","recommended":"おすすめ","picked":"お使いのスマートフォン向けに選択","heading":"Maglev {{VERSION}}をダウンロード中","headingDesktop":"スマートフォンにMaglevを入れる","latest":"最新版：Maglev {{VERSION}}","released":"公開日：{{DATE}}","next":"次へ：ファイルをタップしてインストールします。下の手順2で方法を示します。","pickTitle":"別のファイルを選ぶ","pickTitleDesktop":"またはファイルをダウンロード","olderTitle":"古いバージョン","qrTitle":"Androidスマートフォンで読み取る","qrText":"MaglevはAndroidアプリです。スマートフォンでこれを読み取ると入手できます。","qrAlt":"スマートフォンでこのページを開くQRコード","close":"閉じる","didntStart":"開始しませんでしたか？","again":"もう一度ダウンロード","allReleases":"GitHubのすべてのリリース"}</script>
 <script src="/maglev/assets/download.js" defer></script>
 <main id="main">
-<section class="page-head" aria-labelledby="page-title">
+<section class="hero" aria-labelledby="hero-title">
   <div class="grid-bg" aria-hidden="true"></div>
-  <div class="wrap">
-    <h1 id="page-title">ほぼすべてのリンクを保存。小さくシンプルなアプリ。</h1>
-    <p class="lede">MaglevはYouTube、Instagram、X、Reddit、TikTokの動画、直接リンクのファイル、マグネットリンク、トレントを1つのアプリでダウンロードできる無料のオープンソースAndroidアプリです。広告・トラッキング・アカウント不要。</p>
-    <div class="ctas">
-      <a class="btn primary" href="https://github.com/Kaos599/Maglev/releases/download/v1.7/Maglev-v1.7-universal.apk" data-dl="link" rel="noopener"><svg class="px" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M21 15v4h-2v-4zm-2 4v2H5v-2zM5 15v4H3v-4zm8-12v14h-2V3zM7 11v2h10v-2zm2 2v2h2v-2zm4 0v2h2v-2zM15 11v2h2v-2z"/></svg><span>APKをダウンロード</span></a>
-      <a class="btn" href="https://github.com/Kaos599/Maglev" rel="noopener"><svg class="px" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M5 2h4v2H7v2H5V2Zm0 10H3V6h2v6Zm2 2H5v-2h2v2Zm2 2v-2H7v2H3v-2H1v2h2v2h4v4h2v-4h2v-2H9Zm0 0v2H7v-2h2Zm6-12v2H9V4h6Zm4 2h-2V4h-2V2h4v4Zm0 6V6h2v6h-2Zm-2 2v-2h2v2h-2Zm-2 2v-2h2v2h-2Zm0 2h-2v-2h2v2Zm0 0h2v4h-2v-4Z"/></svg><span>ソースコード</span></a>
-      <a class="btn" href="/maglev/docs"><svg class="px" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M11 5H5v2h6V5ZM5 7H3v12h2V7Zm12 12H5v2h12v-2Zm2-6h-2v6h2v-6Zm-8 0H9v2h2v-2Zm2-2h-2v2h2v-2Zm2-2h-2v2h2V9Zm2-2h-2v2h2V7Zm2-2h-2v2h2V5Zm2-2h-2v8h2V3ZM21 3h-8v2h8V3Z"/></svg><span>ガイド（英語）</span></a>
+  <div class="wrap hero-in">
+    <div class="hero-copy">
+      <div class="hero-art" aria-hidden="true">
+        <img class="mark" src="/maglev/assets/mark.svg" width="428" height="176" alt="">
+        <div class="rails"><i></i><i></i><i></i></div>
+      </div>
+      <h1 id="hero-title">Androidでほぼすべてのリンクをダウンロード。 <strong data-ride="電車のアニメーションを再生">高速ダウンロード。</strong></h1>
+      <p class="lede">YouTube動画、直リンク、トレントを1つのアプリで保存。</p>
+      <div class="ctas">
+        <a class="btn primary" href="https://github.com/Kaos599/Maglev/releases/download/v1.7/Maglev-v1.7-universal.apk" data-dl="main" title="Maglev 1.7をダウンロード" aria-label="最新版Maglev 1.7をダウンロード" rel="noopener"><svg class="px" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M21 15v4h-2v-4zm-2 4v2H5v-2zM5 15v4H3v-4zm8-12v14h-2V3zM7 11v2h10v-2zm2 2v2h2v-2zm4 0v2h2v-2zM15 11v2h2v-2z"/></svg><span data-dl-label>最新版をダウンロード</span></a>
+        <a class="btn" href="https://apps.obtainium.imranr.dev/redirect?r=obtainium://add/https://github.com/Kaos599/Maglev" rel="noopener"><svg class="px" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M16 4h2v6h-2zm-2-2h2v2h-2zm0 2h2v8h-2zM4 8H2v5h2zM4 6h16v2H4zm4 14H6v-6h2zm2 2H8v-2h2zm0-2H8v-8h2zm10-4h2v-5h-2zM20 18H4v-2h16z"/></svg><span>Obtainiumで更新を受け取る</span></a>
+      </div>
+      <p class="cta-note" data-dl-note>Maglevがスマートフォンに合ったファイルを選びます。</p>
+      <p class="cta-note" data-dl-note-desktop hidden>「ダウンロード」を押し、Androidスマートフォンでコードを読み取ります。</p>
+
+      <div class="proof">
+      <ul class="facts" aria-label="概要">
+        <li><svg class="px" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 22h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 16H5v-2h2v2Zm12 0h-2v-2h2v2ZM5 14H3v-2h2v2Zm16 0h-2v-2h2v2ZM3 12H1V6h2v6Zm20 0h-2V6h2v6ZM13 8h-2V6h2v2ZM5 6H3V4h2v2Zm6 0H9V4h2v2Zm4 0h-2V4h2v2Zm6 0h-2V4h2v2ZM9 4H5V2h4v2Zm10 0h-4V2h4v2Z"/></svg>無料</li><li><svg class="px" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M4 2h16v2H4zM2 4h2v10H2zm18 0h2v10h-2zM4 14h2v2H4zm2 2h2v2H6zm4 4h4v2h-4zm10-6h-2v2h2zm-2 2h-2v2h2zm-2 2h-2v2h2zm-6 0H8v2h2z"/></svg>広告なし</li><li><svg class="px" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M11 18H9v-4h2v4Zm-4-1H5v-2h2v2Zm12-2v2h-2v-2h2ZM5 15H3v-2h2v2Zm16 0h-2v-2h2v2Zm-8-1h-2v-4h2v4ZM3 13H1v-2h2v2Zm20 0h-2v-2h2v2ZM5 11H3V9h2v2Zm16 0h-2V9h2v2Zm-6-1h-2V6h2v4ZM7 9H5V7h2v2Zm12 0h-2V7h2v2Z"/></svg>オープンソース、GPL-3.0</li><li><svg class="px" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M6 2h12v2H6zm0 18h12v2H6zM4 4h2v16H4zm14 0h2v16h-2zm-7 13h2v2h-2z"/></svg>Android 7以上</li>
+      </ul>
+      <details class="download-total">
+        <summary>GitHubリリースファイルのダウンロード数：76万</summary>
+        <p><a href="https://github.com/Kaos599/Maglev/releases">GitHubリリースファイルのダウンロード数：758,791</a> · APKのダウンロード数：200,568 · <time datetime="2026-12-26">2026年12月26日</time></p>
+      </details>
+      </div>
+    </div>
+    <div class="hero-phones" aria-hidden="true">
+      <img class="hero-front" src="/maglev/assets/screens/any-link-1080.webp" width="1080" height="2400" alt="" loading="lazy">
+      <img class="hero-back" src="/maglev/assets/screens/stats-1080.webp" width="1080" height="2400" alt="" loading="lazy">
     </div>
   </div>
 </section>
-<section class="prose-sec" aria-labelledby="features-title">
-  <div class="wrap prose">
-    <h2 class="h2" id="features-title">主な機能</h2>
-    <h3 class="h3">動画と音声</h3>
-    <p>yt-dlpで1,000以上のサイトに対応。最大4Kや音声のみ（Opus・M4A・MP3）で保存可能。</p>
-    <h3 class="h3">トレントとマグネット</h3>
-    <p>必要なファイルだけを選択、40以上のソース検索、Wi-Fi限定・VPN限定ルールに対応。</p>
-    <h3 class="h3">分割高速ダウンロード</h3>
-    <p>最大32並列のファイル取得に対応し、一時停止・再開・自動リトライが可能。</p>
-    <h3 class="h3">広告ブロックブラウザ</h3>
-    <p>広告やトラッカーを遮断し、ページ内のHLS・DASHストリームを自動検出します。</p>
-    <p class="meta">詳細なドキュメント・比較表・変更履歴は英語で提供しています。 <a href="/maglev">English</a> · <a href="/maglev/docs">Docs</a> · <a href="/maglev/compare">Compare apps</a></p>
-    <p class="meta">保存する権利のあるコンテンツのみをダウンロードしてください。</p>
+<template id="home-gallery" data-label="Maglevのスクリーンショット" data-previous="前のスクリーンショット" data-next="次のスクリーンショット">
+  <a href="/maglev/assets/screens/any-link-1080.webp" tabindex="-1" aria-hidden="true" aria-label="スクリーンショットを全画面で開く. 動画、写真、書類、トレントと進行状況の一覧。" data-feature="transfers" data-position="1" data-caption="すべてのダウンロード" data-note="ダウンロードを一時停止または再開。"><picture><img src="/maglev/assets/screens/any-link-1080.webp" width="1080" height="2400" alt="動画、写真、書類、トレントと進行状況の一覧。" loading="lazy" decoding="async"></picture></a>
+  <a href="/maglev/assets/screens/quality-1080.webp" tabindex="-1" aria-hidden="true" aria-label="スクリーンショットを全画面で開く. Big Buck Bunny用のリンク追加画面：画質の選択肢は1080p（約255 MB、選択中）、720p、480p、360p、Audio only、そしてStartボタン。" data-feature="video-sites" data-position="2" data-caption="動画または音声" data-note="画質を選ぶか、音声だけを保存します。"><picture>
+          <source type="image/avif" srcset="/maglev/assets/screens/quality-540.avif 540w, /maglev/assets/screens/quality-1080.avif 1080w" sizes="(min-width: 900px) 320px, 260px">
+          <source type="image/webp" srcset="/maglev/assets/screens/quality-540.webp 540w, /maglev/assets/screens/quality-1080.webp 1080w" sizes="(min-width: 900px) 320px, 260px">
+          <img src="/maglev/assets/screens/quality-540.webp" srcset="/maglev/assets/screens/quality-540.webp 540w, /maglev/assets/screens/quality-1080.webp 1080w" sizes="(min-width: 900px) 320px, 260px" width="1080" height="2400" alt="Big Buck Bunny用のリンク追加画面：画質の選択肢は1080p（約255 MB、選択中）、720p、480p、360p、Audio only、そしてStartボタン。" loading="lazy" decoding="async">
+        </picture></a>
+  <a href="/maglev/assets/screens/search-1080.webp" tabindex="-1" aria-hidden="true" aria-label="スクリーンショットを全画面で開く. blender open movieの検索結果：38件がBest match順に並び、それぞれにサイズ、シード数、ピア数、経過日数、由来のソースが表示されている画面。" data-feature="search" data-position="3" data-caption="トレントを探す" data-note="複数のサイトを一度に検索します。"><picture>
+          <source type="image/avif" srcset="/maglev/assets/screens/search-540.avif 540w, /maglev/assets/screens/search-1080.avif 1080w" sizes="(min-width: 900px) 320px, 260px">
+          <source type="image/webp" srcset="/maglev/assets/screens/search-540.webp 540w, /maglev/assets/screens/search-1080.webp 1080w" sizes="(min-width: 900px) 320px, 260px">
+          <img src="/maglev/assets/screens/search-540.webp" srcset="/maglev/assets/screens/search-540.webp 540w, /maglev/assets/screens/search-1080.webp 1080w" sizes="(min-width: 900px) 320px, 260px" width="1080" height="2400" alt="blender open movieの検索結果：38件がBest match順に並び、それぞれにサイズ、シード数、ピア数、経過日数、由来のソースが表示されている画面。" loading="lazy" decoding="async">
+        </picture></a>
+  <a href="/maglev/assets/screens/browser-1080.webp" tabindex="-1" aria-hidden="true" aria-label="スクリーンショットを全画面で開く. Maglevのブラウザーで動画を再生中。ページ内で3つのファイルが見つかっています。" data-feature="browser" data-position="4" data-caption="ページ内の動画を探す" data-note="動画を再生して、保存できるか確認します。"><picture><img src="/maglev/assets/screens/browser-1080.webp" width="1080" height="2400" alt="Maglevのブラウザーで動画を再生中。ページ内で3つのファイルが見つかっています。" loading="lazy" decoding="async"></picture></a>
+  <a href="/maglev/assets/screens/ad-blocker-1080.webp" tabindex="-1" aria-hidden="true" aria-label="スクリーンショットを全画面で開く. news.example.orgのサイト設定を開いたMaglevのブラウザ。Blocking on this siteがオンで、このページで27件ブロック、ポップアップはAskに設定されている画面。" data-feature="browser" data-position="5" data-caption="広告やポップアップをブロック" data-note="広告を表示できるサイトを選びます。"><picture>
+          <source type="image/avif" srcset="/maglev/assets/screens/ad-blocker-540.avif 540w, /maglev/assets/screens/ad-blocker-1080.avif 1080w" sizes="(min-width: 900px) 320px, 260px">
+          <source type="image/webp" srcset="/maglev/assets/screens/ad-blocker-540.webp 540w, /maglev/assets/screens/ad-blocker-1080.webp 1080w" sizes="(min-width: 900px) 320px, 260px">
+          <img src="/maglev/assets/screens/ad-blocker-540.webp" srcset="/maglev/assets/screens/ad-blocker-540.webp 540w, /maglev/assets/screens/ad-blocker-1080.webp 1080w" sizes="(min-width: 900px) 320px, 260px" width="1080" height="2400" alt="news.example.orgのサイト設定を開いたMaglevのブラウザ。Blocking on this siteがオンで、このページで27件ブロック、ポップアップはAskに設定されている画面。" loading="lazy" decoding="async">
+        </picture></a>
+  <a href="/maglev/assets/screens/boost-1080.webp" tabindex="-1" aria-hidden="true" aria-label="スクリーンショットを全画面で開く. ブーストモードがオンのTransfersタブ。モバイルデータで6.10 MB/s、今日1 GB中327 MB使用中の帯、Stopボタン、そしてバーに稲妻アイコンが付き、Wi-Fiとモバイルの矢印が表示された3つのダウンロード。" data-feature="boost" data-position="6" data-caption="ダウンロードを高速化" data-note="対応リンクでWi-Fiとモバイルデータを併用します。"><picture>
+          <source type="image/avif" srcset="/maglev/assets/screens/boost-540.avif 540w, /maglev/assets/screens/boost-1080.avif 1080w" sizes="(min-width: 900px) 320px, 260px">
+          <source type="image/webp" srcset="/maglev/assets/screens/boost-540.webp 540w, /maglev/assets/screens/boost-1080.webp 1080w" sizes="(min-width: 900px) 320px, 260px">
+          <img src="/maglev/assets/screens/boost-540.webp" srcset="/maglev/assets/screens/boost-540.webp 540w, /maglev/assets/screens/boost-1080.webp 1080w" sizes="(min-width: 900px) 320px, 260px" width="1080" height="2400" alt="ブーストモードがオンのTransfersタブ。モバイルデータで6.10 MB/s、今日1 GB中327 MB使用中の帯、Stopボタン、そしてバーに稲妻アイコンが付き、Wi-Fiとモバイルの矢印が表示された3つのダウンロード。" loading="lazy" decoding="async">
+        </picture></a>
+  <a href="/maglev/assets/screens/share-download-1080.webp" tabindex="-1" aria-hidden="true" aria-label="スクリーンショットを全画面で開く. 動画プレーヤーで、下部の小さなバーにAdding to Maglev、Video site、Up to 1080pと表示され、UndoとOpenボタンがある画面。" data-feature="share-download" data-position="7" data-caption="Maglevに共有" data-note="使用中のアプリを離れずに動画を保存。"><picture>
+          <source type="image/avif" srcset="/maglev/assets/screens/share-download-540.avif 540w, /maglev/assets/screens/share-download-1080.avif 1080w" sizes="(min-width: 900px) 320px, 260px">
+          <source type="image/webp" srcset="/maglev/assets/screens/share-download-540.webp 540w, /maglev/assets/screens/share-download-1080.webp 1080w" sizes="(min-width: 900px) 320px, 260px">
+          <img src="/maglev/assets/screens/share-download-540.webp" srcset="/maglev/assets/screens/share-download-540.webp 540w, /maglev/assets/screens/share-download-1080.webp 1080w" sizes="(min-width: 900px) 320px, 260px" width="1080" height="2400" alt="動画プレーヤーで、下部の小さなバーにAdding to Maglev、Video site、Up to 1080pと表示され、UndoとOpenボタンがある画面。" loading="lazy" decoding="async">
+        </picture></a>
+  <a href="/maglev/assets/screens/stream-sheet-1080.webp" tabindex="-1" aria-hidden="true" aria-label="スクリーンショットを全画面で開く. Video streamシート：画質の選択肢は1080p（約580.8 MB）、720p、480p、音声は英語かスペイン語、ファイル名、Copy linkとStartボタン。" data-feature="streams" data-position="8" data-caption="オフラインで視聴" data-note="ストリームを1本の動画として保存します。"><picture>
+          <source type="image/avif" srcset="/maglev/assets/screens/stream-sheet-540.avif 540w, /maglev/assets/screens/stream-sheet-1080.avif 1080w" sizes="(min-width: 900px) 320px, 260px">
+          <source type="image/webp" srcset="/maglev/assets/screens/stream-sheet-540.webp 540w, /maglev/assets/screens/stream-sheet-1080.webp 1080w" sizes="(min-width: 900px) 320px, 260px">
+          <img src="/maglev/assets/screens/stream-sheet-540.webp" srcset="/maglev/assets/screens/stream-sheet-540.webp 540w, /maglev/assets/screens/stream-sheet-1080.webp 1080w" sizes="(min-width: 900px) 320px, 260px" width="1080" height="2400" alt="Video streamシート：画質の選択肢は1080p（約580.8 MB）、720p、480p、音声は英語かスペイン語、ファイル名、Copy linkとStartボタン。" loading="lazy" decoding="async">
+        </picture></a>
+  <a href="/maglev/assets/screens/photos-1080.webp" tabindex="-1" aria-hidden="true" aria-label="スクリーンショットを全画面で開く. 写真4枚と動画2本を含むInstagram投稿のダウンロードオプション。All、Video、Audio、Photoの切り替えがAllにあり、画像とチェックボックス付きの6行（6件中5件を選択）、ファイル名の入力欄、3 photos and 2 videosと表示されたDownloadボタン。" data-feature="photos" data-position="9" data-caption="写真や動画を選ぶ" data-note="投稿から必要なものだけを保存します。"><picture>
+          <source type="image/avif" srcset="/maglev/assets/screens/photos-540.avif 540w, /maglev/assets/screens/photos-1080.avif 1080w" sizes="(min-width: 900px) 320px, 260px">
+          <source type="image/webp" srcset="/maglev/assets/screens/photos-540.webp 540w, /maglev/assets/screens/photos-1080.webp 1080w" sizes="(min-width: 900px) 320px, 260px">
+          <img src="/maglev/assets/screens/photos-540.webp" srcset="/maglev/assets/screens/photos-540.webp 540w, /maglev/assets/screens/photos-1080.webp 1080w" sizes="(min-width: 900px) 320px, 260px" width="1080" height="2400" alt="写真4枚と動画2本を含むInstagram投稿のダウンロードオプション。All、Video、Audio、Photoの切り替えがAllにあり、画像とチェックボックス付きの6行（6件中5件を選択）、ファイル名の入力欄、3 photos and 2 videosと表示されたDownloadボタン。" loading="lazy" decoding="async">
+        </picture></a>
+  <a href="/maglev/assets/screens/subtitles-1080.webp" tabindex="-1" aria-hidden="true" aria-label="スクリーンショットを全画面で開く. Sintel.2010.1080p.mkvの字幕シート：スペイン語を選択、最初の結果にFits this fileの印、さらに3つのリリース、Download Spanish subtitleボタン。" data-feature="subtitles" data-position="10" data-caption="字幕を探す" data-note="言語を選びます。"><picture>
+          <source type="image/avif" srcset="/maglev/assets/screens/subtitles-540.avif 540w, /maglev/assets/screens/subtitles-1080.avif 1080w" sizes="(min-width: 900px) 320px, 260px">
+          <source type="image/webp" srcset="/maglev/assets/screens/subtitles-540.webp 540w, /maglev/assets/screens/subtitles-1080.webp 1080w" sizes="(min-width: 900px) 320px, 260px">
+          <img src="/maglev/assets/screens/subtitles-540.webp" srcset="/maglev/assets/screens/subtitles-540.webp 540w, /maglev/assets/screens/subtitles-1080.webp 1080w" sizes="(min-width: 900px) 320px, 260px" width="1080" height="2400" alt="Sintel.2010.1080p.mkvの字幕シート：スペイン語を選択、最初の結果にFits this fileの印、さらに3つのリリース、Download Spanish subtitleボタン。" loading="lazy" decoding="async">
+        </picture></a>
+  <a href="/maglev/assets/screens/feeds-1080.webp" tabindex="-1" aria-hidden="true" aria-label="スクリーンショットを全画面で開く. Feedsタブ：新着4件を含む5つのフィード、Mark all seenとAuto-download rules、サイズ・経過日数・ダウンロードまたは完了マーク付きの新着リリース。" data-feature="feeds" data-position="11" data-caption="新しいエピソード" data-note="新しい検索結果を自動でダウンロード。"><picture>
+          <source type="image/avif" srcset="/maglev/assets/screens/feeds-540.avif 540w, /maglev/assets/screens/feeds-1080.avif 1080w" sizes="(min-width: 900px) 320px, 260px">
+          <source type="image/webp" srcset="/maglev/assets/screens/feeds-540.webp 540w, /maglev/assets/screens/feeds-1080.webp 1080w" sizes="(min-width: 900px) 320px, 260px">
+          <img src="/maglev/assets/screens/feeds-540.webp" srcset="/maglev/assets/screens/feeds-540.webp 540w, /maglev/assets/screens/feeds-1080.webp 1080w" sizes="(min-width: 900px) 320px, 260px" width="1080" height="2400" alt="Feedsタブ：新着4件を含む5つのフィード、Mark all seenとAuto-download rules、サイズ・経過日数・ダウンロードまたは完了マーク付きの新着リリース。" loading="lazy" decoding="async">
+        </picture></a>
+  <a href="/maglev/assets/screens/assistant-1080.webp" tabindex="-1" aria-hidden="true" aria-label="スクリーンショットを全画面で開く. アシスタント：Sintelを4Kで探して収まるか確認してほしいという依頼、その回答、サイズと残り容量付きでAddかNot nowを待つトレント追加カード。" data-feature="assistant" data-position="12" data-caption="Maglevに質問" data-note="ファイルを探したり、空き容量を確認したりできます。"><picture>
+          <source type="image/avif" srcset="/maglev/assets/screens/assistant-540.avif 540w, /maglev/assets/screens/assistant-1080.avif 1080w" sizes="(min-width: 900px) 320px, 260px">
+          <source type="image/webp" srcset="/maglev/assets/screens/assistant-540.webp 540w, /maglev/assets/screens/assistant-1080.webp 1080w" sizes="(min-width: 900px) 320px, 260px">
+          <img src="/maglev/assets/screens/assistant-540.webp" srcset="/maglev/assets/screens/assistant-540.webp 540w, /maglev/assets/screens/assistant-1080.webp 1080w" sizes="(min-width: 900px) 320px, 260px" width="1080" height="2400" alt="アシスタント：Sintelを4Kで探して収まるか確認してほしいという依頼、その回答、サイズと残り容量付きでAddかNot nowを待つトレント追加カード。" loading="lazy" decoding="async">
+        </picture></a>
+  <a href="/maglev/assets/screens/customize-1080.webp" tabindex="-1" aria-hidden="true" aria-label="スクリーンショットを全画面で開く. ライトとダークのテーマ、色、フォントを選ぶ外観設定。" data-feature="control" data-position="13" data-caption="Maglevを自分好みに" data-note="色とフォントを選べます。"><picture><img src="/maglev/assets/screens/customize-1080.webp" width="1080" height="2400" alt="ライトとダークのテーマ、色、フォントを選ぶ外観設定。" loading="lazy" decoding="async"></picture></a>
+  <a href="/maglev/assets/screens/stats-1080.webp" tabindex="-1" aria-hidden="true" aria-label="スクリーンショットを全画面で開く. 曜日ごとのダウンロード量を示すグラフ。" data-feature="control" data-position="14" data-caption="データ使用量を確認" data-note="1日のダウンロード量を確認できます。"><picture><img src="/maglev/assets/screens/stats-1080.webp" width="1080" height="2400" alt="曜日ごとのダウンロード量を示すグラフ。" loading="lazy" decoding="async"></picture></a>
+</template>
+<div class="wrap" id="screen-links" hidden>
+  <button type="button" data-show="browser"><svg class="px" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M20 17V7h2v10zm-2-2V9h2v6zM2 7h2v10H2zm14 0h2v10h-2zM4 5h12v2H4zm0 12h12v2H4z"/></svg><span><strong>ページ内の動画を探す</strong>動画を再生して、保存できるか確認します。</span><svg class="px" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M16 13v-2h-2v2h2Zm-2-2V9h-2v2h2Zm0 4v-2h-2v2h2Zm-2-6V7h-2v2h2Zm0 8v-2h-2v2h2ZM10 7V5H8v2h2Zm0 12v-2H8v2h2Z"/></svg></button>
+  <button type="button" data-show="ad-blocker"><svg class="px" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M4 2h16v2H4zM2 4h2v10H2zm18 0h2v10h-2zM4 14h2v2H4zm2 2h2v2H6zm4 4h4v2h-4zm10-6h-2v2h2zm-2 2h-2v2h2zm-2 2h-2v2h2zm-6 0H8v2h2z"/></svg><span><strong>広告やポップアップをブロック</strong>広告を表示できるサイトを選びます。</span><svg class="px" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M16 13v-2h-2v2h2Zm-2-2V9h-2v2h2Zm0 4v-2h-2v2h2Zm-2-6V7h-2v2h2Zm0 8v-2h-2v2h2ZM10 7V5H8v2h2Zm0 12v-2H8v2h2Z"/></svg></button>
+  <button type="button" data-show="boost"><svg class="px" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M5 19H3v-2h2v2Zm16 0h-2v-2h2v2ZM3 17H1v-6h2v6Zm11 0h-4v-4h1V5h2v8h1v4Zm9 0h-2v-6h2v6ZM5 11H3V9h2v2Zm16 0h-2V9h2v2ZM9 9H5V7h4v2Zm10 0h-4V7h4v2Z"/></svg><span><strong>ダウンロードを高速化</strong>対応リンクでWi-Fiとモバイルデータを併用します。</span><svg class="px" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M16 13v-2h-2v2h2Zm-2-2V9h-2v2h2Zm0 4v-2h-2v2h2Zm-2-6V7h-2v2h2Zm0 8v-2h-2v2h2ZM10 7V5H8v2h2Zm0 12v-2H8v2h2Z"/></svg></button>
+</div>
+<section id="features" class="features" aria-labelledby="features-title">
+  <div class="wrap">
+    <h2 id="features-title" class="h2">できること</h2>
+    <p class="section-lede">機能を選んで詳しく見る。</p>
+    <div class="ft-list">
+    <article class="ft" id="video-sites">
+      <div class="ft-text">
+        <h3 id="video-sites-title">動画や音声を保存</h3>
+        <p>YouTubeのリンクを貼り付けます。画質を選ぶか、音声だけを保存できます。</p>
+        <details class="more-specs">
+          <summary aria-labelledby="video-sites-details video-sites-title"><span id="video-sites-details">詳細</span></summary>
+          <ul class="specs">
+            <li>最大4Kの画質を選ぶか、Audio onlyをBest quality、Original、Opus、M4A、MP3として保存できます。ビットレートは各サイズを表示する一覧から選べます。</li>
+            <li>プレイリストのリンクを貼り付け、画像付きで表示される動画から欲しいものにチェックを入れると、Maglevがチェックした動画をキューに追加します。</li>
+            <li>MP3やOpusのファイルにはタイトル、アップロード者、カバーアートが付き、サイトの字幕は動画の隣に保存できます。</li>
+            <li>大手サイトだけでなく、yt-dlpが読み取れるサイトのリンクならどれでも試します。</li>
+            <li>吹き替えがある動画では、オリジナル言語か端末の言語を音声言語として選べます。</li>
+            <li>遅い、または止まってしまったダウンロードには別のリンクを渡せます。Change linkでファイルを保持したまま、止まったところから続行します。</li>
+            <li>分かれている動画と音声のファイルは、端末上で自動的に結合されます。</li>
+            <li>Maglevのブラウザで動画を長押しし、Download this videoをタップします。</li>
+            <li>yt-dlpはWi-Fi接続時に1日1回自動で更新され、チェックサム確認と、新しいビルドが失敗したときの自動ロールバックが行われます。</li>
+            <li>アカウントが必要な動画：Maglevのブラウザでサイトにログインするか、cookies.txtファイルを読み込みます。アカウントは指定したサイトでのみ使われます。</li>
+          </ul>
+        </details>
+      </div>
+      <figure class="phone"><a href="/maglev/assets/screens/quality-1080.webp"><picture>
+          <source type="image/avif" srcset="/maglev/assets/screens/quality-540.avif 540w, /maglev/assets/screens/quality-1080.avif 1080w" sizes="(min-width: 900px) 320px, 260px">
+          <source type="image/webp" srcset="/maglev/assets/screens/quality-540.webp 540w, /maglev/assets/screens/quality-1080.webp 1080w" sizes="(min-width: 900px) 320px, 260px">
+          <img src="/maglev/assets/screens/quality-540.webp" srcset="/maglev/assets/screens/quality-540.webp 540w, /maglev/assets/screens/quality-1080.webp 1080w" sizes="(min-width: 900px) 320px, 260px" width="1080" height="2400" alt="Big Buck Bunny用のリンク追加画面：画質の選択肢は1080p（約255 MB、選択中）、720p、480p、360p、Audio only、そしてStartボタン。" loading="lazy" decoding="async">
+        </picture></a></figure>
+    </article>
+    <article class="ft flip" id="share-download">
+      <div class="ft-text">
+        <h3 id="share-download-title">他のアプリから動画を保存</h3>
+        <p>リンクをMaglevに共有します。保存する内容を選ぶか、自動ダウンロードを有効にします。</p>
+        <details class="more-specs">
+          <summary aria-labelledby="share-download-details share-download-title"><span id="share-download-details">詳細</span></summary>
+          <ul class="specs">
+            <li>Settings → Video sitesで画質を設定します。When you share a linkでDownload right awayを選んでください。</li>
+            <li>YouTubeのプレイリストリンクは、動画を選べるようにカードで開きます。画質がAsk each timeになっているときや通知がオフのときも、どのリンクも同様にカードで開きます。</li>
+            <li>すでに追加中の動画が二重に追加されることはありません。</li>
+          </ul>
+        </details>
+      </div>
+      <figure class="phone"><a href="/maglev/assets/screens/share-download-1080.webp"><picture>
+          <source type="image/avif" srcset="/maglev/assets/screens/share-download-540.avif 540w, /maglev/assets/screens/share-download-1080.avif 1080w" sizes="(min-width: 900px) 320px, 260px">
+          <source type="image/webp" srcset="/maglev/assets/screens/share-download-540.webp 540w, /maglev/assets/screens/share-download-1080.webp 1080w" sizes="(min-width: 900px) 320px, 260px">
+          <img src="/maglev/assets/screens/share-download-540.webp" srcset="/maglev/assets/screens/share-download-540.webp 540w, /maglev/assets/screens/share-download-1080.webp 1080w" sizes="(min-width: 900px) 320px, 260px" width="1080" height="2400" alt="動画プレーヤーで、下部の小さなバーにAdding to Maglev、Video site、Up to 1080pと表示され、UndoとOpenボタンがある画面。" loading="lazy" decoding="async">
+        </picture></a></figure>
+    </article>
+    <article class="ft" id="photos">
+      <div class="ft-text">
+        <h3 id="photos-title">投稿から写真を選ぶ</h3>
+        <p>写真や動画をいくつか、または投稿全体を保存します。</p>
+        <details class="more-specs">
+          <summary aria-labelledby="photos-details photos-title"><span id="photos-details">詳細</span></summary>
+          <ul class="specs">
+            <li>すべて選択・すべて解除ができ、Downloadをタップする前に写真と動画が何個になるか確認できます。</li>
+            <li>写真と動画が混在する投稿でAllを選ぶと、写真は写真として、動画はVideo sitesの設定の画質で動画として、順番に保存されます。</li>
+            <li>リールや単体の動画はVideoかAudioのみです。</li>
+            <li>ログインやキーは不要ですが、Instagramがアカウントを求めるときは、MaglevのブラウザでInstagramにログインしてからもう一度お試しください。</li>
+            <li>Pinterestのアイデアピンとカルーセルピンはカバー画像のみ、Flickrは公開されている最大サイズ、Tumblrはすべての投稿が読み取れるわけではありません。</li>
+          </ul>
+        </details>
+      </div>
+      <figure class="phone"><a href="/maglev/assets/screens/photos-1080.webp"><picture>
+          <source type="image/avif" srcset="/maglev/assets/screens/photos-540.avif 540w, /maglev/assets/screens/photos-1080.avif 1080w" sizes="(min-width: 900px) 320px, 260px">
+          <source type="image/webp" srcset="/maglev/assets/screens/photos-540.webp 540w, /maglev/assets/screens/photos-1080.webp 1080w" sizes="(min-width: 900px) 320px, 260px">
+          <img src="/maglev/assets/screens/photos-540.webp" srcset="/maglev/assets/screens/photos-540.webp 540w, /maglev/assets/screens/photos-1080.webp 1080w" sizes="(min-width: 900px) 320px, 260px" width="1080" height="2400" alt="写真4枚と動画2本を含むInstagram投稿のダウンロードオプション。All、Video、Audio、Photoの切り替えがAllにあり、画像とチェックボックス付きの6行（6件中5件を選択）、ファイル名の入力欄、3 photos and 2 videosと表示されたDownloadボタン。" loading="lazy" decoding="async">
+        </picture></a></figure>
+    </article>
+    <article class="ft flip" id="open-with">
+      <div class="ft-text">
+        <h3 id="open-with-title">Maglevでリンクを開く</h3>
+        <p>ファイルや動画にはダウンロード方法が表示されます。他のページはブラウザーで開きます。</p>
+        <details class="more-specs">
+          <summary aria-labelledby="open-with-details open-with-title"><span id="open-with-details">詳細</span></summary>
+          <ul class="specs">
+            <li>Downloadをタップするまで何も追加されません。</li>
+            <li>Settings → Browser → GeneralでOpen links from other appsを確認してください。デフォルトでオンです。</li>
+          </ul>
+        </details>
+      </div>
+      <figure class="phone"><a href="/maglev/assets/screens/browser-1080.webp"><img src="/maglev/assets/screens/browser-1080.webp" width="1080" height="2400" alt="Maglevのブラウザーで動画を再生中。ページ内で3つのファイルが見つかっています。" loading="lazy" decoding="async"></a></figure>
+    </article>
+    <article class="ft" id="transfers">
+      <div class="ft-text">
+        <h3 id="transfers-title">一時停止と再開</h3>
+        <p>すべてのダウンロードを1つのリストで確認できます。サイトが対応していれば、ファイルのダウンロードを再開できます。</p>
+        <details class="more-specs">
+          <summary aria-labelledby="transfers-details transfers-title"><span id="transfers-details">詳細</span></summary>
+          <ul class="specs">
+            <li>+ボタンひとつで、リンクの貼り付け、.torrentファイルの選択、検索、ブラウザを開く操作ができます。</li>
+            <li>マグネット、.torrentファイル（1つでも複数でも）、任意のアプリからのリンクを共有できます。.binや.csvなど不明な拡張子のファイルは、まずサーバーに問い合わせます。</li>
+            <li>リンク、動画、ブラウザ、プレイリストのダウンロードは分割ダウンロード（1〜32パーツ、デフォルト8）に対応し、サーバーが接続を制限すると自動で分割数を減らします。動画のチャンクを同時に読み込む数の設定もあります。</li>
+            <li>ダウンロードのページで期限切れのリンクを更新すると、止まったところから続行できます。失敗したダウンロードは設定したスケジュールで自動リトライされます。</li>
+            <li>トレント内のダウンロードするファイルを選び（Filter filesに入力して探すことができ、合計が空き容量に収まるかは1枚のカードに表示されます）、1つを優先に設定し、ダウンロード中にファイルを移動し、完了前に動画を再生できます。</li>
+            <li>ファイルが移動または削除されたトレントはNeeds your choiceとして待機します。Maglevが確認なしにフォルダを切り替えたり最初からやり直したりすることはありません。</li>
+            <li>トレントはuTPとIPv6でより多くのピアに接続でき、デフォルトで各60接続です。カードには到達可能なピアの数が表示されます。</li>
+            <li>Debridサービス（試験的）：トレントを自分のTorBox、AllDebrid、Real-Debrid、Offcloudアカウントに送り、ファイルをスマホに保存します。各サービスにはそれぞれ有料プランが必要ですが、Maglev自体は無料のままです。</li>
+            <li>ダウンロードが止まっている理由（Wi-Fi only、VPN、バッテリー、スケジュール、ストレージ不足）を表示し、その設定を変更するボタンも表示します。</li>
+            <li>空き容量をどこでも同じ方法で確認し、ファイルがMaglevの外で削除・変更された場合はお知らせします。</li>
+            <li>右にスワイプで一時停止・再開、左にスワイプでリストから削除（元に戻すも可能）。コンパクト表示か詳細表示、ファイル名を1〜3行か全体表示から選べます。</li>
+            <li>バックグラウンドで動作し、通知にはPause all、Resume all、Shut downがあります。Android 16以降ではライブチップも表示されます。</li>
+            <li>不明な時間は推測せずunknownと表示されます。</li>
+          </ul>
+        </details>
+      </div>
+      <figure class="phone"><a href="/maglev/assets/screens/transfers-1080.webp"><picture>
+          <source type="image/avif" srcset="/maglev/assets/screens/transfers-540.avif 540w, /maglev/assets/screens/transfers-1080.avif 1080w" sizes="(min-width: 900px) 320px, 260px">
+          <source type="image/webp" srcset="/maglev/assets/screens/transfers-540.webp 540w, /maglev/assets/screens/transfers-1080.webp 1080w" sizes="(min-width: 900px) 320px, 260px">
+          <img src="/maglev/assets/screens/transfers-540.webp" srcset="/maglev/assets/screens/transfers-540.webp 540w, /maglev/assets/screens/transfers-1080.webp 1080w" sizes="(min-width: 900px) 320px, 260px" width="1080" height="2400" alt="Transfersタブ：All、Downloading、Seedingのフィルター、進捗・残り時間・速度付きの3つのダウンロード、シード中のトレント、完了した動画。" loading="lazy" decoding="async">
+        </picture></a></figure>
+    </article>
+    <article class="ft flip" id="browser">
+      <div class="ft-text">
+        <h3 id="browser-title">広告を減らして閲覧</h3>
+        <p>広告やポップアップをブロックします。動画を再生して保存できるか確認できます。</p>
+        <details class="more-specs">
+          <summary aria-labelledby="browser-details browser-title"><span id="browser-details">詳細</span></summary>
+          <ul class="specs">
+            <li>9つの組み込みフィルターリスト（EasyList、EasyPrivacy、uBlock Originのリストなど）を備えたBraveのブロックエンジン。Settings → Browser → Ads and pop-ups → Filter listsからはuBlock Originのすべてのリストも選べ、言語や地域に応じたリストは自動でオンになります。</li>
+            <li>広告の跡に残る空の枠を隠し、「広告ブロッカーをオフにしてください」という壁にはuBlock Originのページ修正を適用し、Cookieの通知、ポップアップのオーバーレイ、Open in appバナーも隠します。</li>
+            <li>リンクや入力したアドレスから追跡パラメータを削除し、Global Privacy Controlのシグナルを送信します。</li>
+            <li>⋮メニューからサイト単位でブロックをオフにできます。それ自体が広告やトラッカーであるページは、その旨を短く表示するページでブロックされます。</li>
+            <li>自分でタップしていないポップアップやリダイレクトは、Open、Block、Always allowの選択待ちになり、ブロックしたポップアップのログも確認できます。</li>
+            <li>対応している場合はページをHTTPSにアップグレードし、ページが戻る履歴を埋めるのを防ぎ、アプリのインストーラーには警告を表示します。</li>
+            <li>新しいタブにはブックマーク、最近のページ、よく見るサイトが並び、検索できる履歴とプライベートブラウジングも使えます。</li>
+            <li>ダークページモード、文字サイズ調整、ページ内検索、デスクトップ版サイト、アドレスバーの鍵アイコンからサイトごとのデータ削除。</li>
+            <li>アドレスバーを左右にスワイプしてタブを切り替え、下にスワイプしてすべてのタブを表示、下に引いて再読み込み、タップしてコピーしたリンクを開けます。検索エンジンはDuckDuckGo、Google、Bing、Braveから選ぶか、SearXNGやKagiなど独自のものを追加できます。</li>
+            <li>Browserタブは新規インストールではデフォルトでオンです（Settings → Appearance → Tabsでタブのオン・オフを切り替えられます）。</li>
+          </ul>
+        </details>
+      </div>
+      <figure class="phone"><a href="/maglev/assets/screens/ad-blocker-1080.webp"><picture>
+          <source type="image/avif" srcset="/maglev/assets/screens/ad-blocker-540.avif 540w, /maglev/assets/screens/ad-blocker-1080.avif 1080w" sizes="(min-width: 900px) 320px, 260px">
+          <source type="image/webp" srcset="/maglev/assets/screens/ad-blocker-540.webp 540w, /maglev/assets/screens/ad-blocker-1080.webp 1080w" sizes="(min-width: 900px) 320px, 260px">
+          <img src="/maglev/assets/screens/ad-blocker-540.webp" srcset="/maglev/assets/screens/ad-blocker-540.webp 540w, /maglev/assets/screens/ad-blocker-1080.webp 1080w" sizes="(min-width: 900px) 320px, 260px" width="1080" height="2400" alt="news.example.orgのサイト設定を開いたMaglevのブラウザ。Blocking on this siteがオンで、このページで27件ブロック、ポップアップはAskに設定されている画面。" loading="lazy" decoding="async">
+        </picture></a></figure>
+    </article>
+    <article class="ft" id="streams">
+      <div class="ft-text">
+        <h3 id="streams-title">オフラインで視聴</h3>
+        <p>画質と音声を選び、ストリームを1本の動画として保存します。</p>
+        <details class="more-specs">
+          <summary aria-labelledby="streams-details streams-title"><span id="streams-details">詳細</span></summary>
+          <ul class="specs">
+            <li>オンデマンドのHLSとDASHストリームを保存できます。標準のAES-128暗号化を使ったHLSにも対応します。</li>
+            <li>サードパーティの埋め込みプレーヤー内の動画も、プレーヤーのリファラー、Cookie、User-Agentを使って取得します。</li>
+            <li>画像ヘッダーで偽装されたストリームのセグメントを展開し、正常に再生できるようにします。</li>
+            <li>分かれた動画と音声のトラックは再エンコードなしで結合されます。DRM保護されたストリームとライブストリームは、明確な理由とともに拒否されます。</li>
+            <li>1つのトラックとして届くストリームは、以前は.tsで保存されていましたが、今はどこでも再生・共有できるMP4として完成します。再エンコードも、オンにする設定も必要ありません。動画をMP4にできない場合（一部のコーデックや、広告の切れ目のような時間跳びなど）は、Maglevが代わりに.tsファイルのまま保存します。</li>
+          </ul>
+        </details>
+      </div>
+      <figure class="phone"><a href="/maglev/assets/screens/stream-sheet-1080.webp"><picture>
+          <source type="image/avif" srcset="/maglev/assets/screens/stream-sheet-540.avif 540w, /maglev/assets/screens/stream-sheet-1080.avif 1080w" sizes="(min-width: 900px) 320px, 260px">
+          <source type="image/webp" srcset="/maglev/assets/screens/stream-sheet-540.webp 540w, /maglev/assets/screens/stream-sheet-1080.webp 1080w" sizes="(min-width: 900px) 320px, 260px">
+          <img src="/maglev/assets/screens/stream-sheet-540.webp" srcset="/maglev/assets/screens/stream-sheet-540.webp 540w, /maglev/assets/screens/stream-sheet-1080.webp 1080w" sizes="(min-width: 900px) 320px, 260px" width="1080" height="2400" alt="Video streamシート：画質の選択肢は1080p（約580.8 MB）、720p、480p、音声は英語かスペイン語、ファイル名、Copy linkとStartボタン。" loading="lazy" decoding="async">
+        </picture></a></figure>
+    </article>
+    <article class="ft flip" id="subtitles">
+      <div class="ft-text">
+        <h3 id="subtitles-title">字幕を探す</h3>
+        <p>動画1本またはシーズン全体の言語を選べます。</p>
+        <details class="more-specs">
+          <summary aria-labelledby="subtitles-details subtitles-title"><span id="subtitles-details">詳細</span></summary>
+          <ul class="specs">
+            <li>幅広い2つのソース（GestdownとSubf2m）はデフォルトでオン、地域別の19ソースはSettingsのスイッチで切り替えます。</li>
+            <li>OpenSubtitles.comには自分の無料APIキーが必要です（Settings → Subtitles → Add OpenSubtitles）。無料アカウントでログインすると、1日の上限が5回から20回に上がります。</li>
+            <li>結果はソースの応答に合わせてリアルタイムに表示され、Fits this file、Probably fits、May be out of syncにグループ化されます。まだ検索中でもPick nowで選べます。</li>
+            <li>シート上で検索名を直接編集し（年は保持）、一致するリリースをソース間で統合し、自動フォールバックも使えます。</li>
+            <li>複数エピソードのトレントではSee allで全エピソードを確認でき、Use the best matchで明確に一致する字幕をワンタップで保存できます。</li>
+            <li>3つのソースはファイルのフィンガープリントで照合し（スペイン語のSubtis、ポーランド語のNapisy24、OpenSubtitles）、残りは名前で照合します。</li>
+            <li>&lt;動画名&gt;.&lt;言語&gt;.srt（または.ass、.vtt）として保存され、同名ファイルが既にある場合はReplaceかKeep bothを選べます。</li>
+          </ul>
+        </details>
+      </div>
+      <figure class="phone"><a href="/maglev/assets/screens/subtitles-1080.webp"><picture>
+          <source type="image/avif" srcset="/maglev/assets/screens/subtitles-540.avif 540w, /maglev/assets/screens/subtitles-1080.avif 1080w" sizes="(min-width: 900px) 320px, 260px">
+          <source type="image/webp" srcset="/maglev/assets/screens/subtitles-540.webp 540w, /maglev/assets/screens/subtitles-1080.webp 1080w" sizes="(min-width: 900px) 320px, 260px">
+          <img src="/maglev/assets/screens/subtitles-540.webp" srcset="/maglev/assets/screens/subtitles-540.webp 540w, /maglev/assets/screens/subtitles-1080.webp 1080w" sizes="(min-width: 900px) 320px, 260px" width="1080" height="2400" alt="Sintel.2010.1080p.mkvの字幕シート：スペイン語を選択、最初の結果にFits this fileの印、さらに3つのリリース、Download Spanish subtitleボタン。" loading="lazy" decoding="async">
+        </picture></a></figure>
+    </article>
+    <article class="ft" id="search">
+      <div class="ft-text">
+        <h3 id="search-title">トレントを探す</h3>
+        <p>40以上のソースから、検索したいものを選べます。</p>
+        <details class="more-specs">
+          <summary aria-labelledby="search-details search-title"><span id="search-details">詳細</span></summary>
+          <ul class="specs">
+            <li>カテゴリで絞り込み、Best match、シード数、サイズ、日付で並べ替え、スライダーまたはKB、MB、GB、TB単位の正確なサイズ範囲でフィルタリングできます。</li>
+            <li>偽のアップロードで知られるソースには警告が付き、Allには成人向けの結果はオプトインしない限り表示されません。</li>
+            <li>自分のJackettやProwlarrのインデクサーを追加できます（APIキーはAndroidの安全なストレージに保存されます）。</li>
+            <li>ソースのアドレスは署名済みリストから1日1回更新されるので、サイトが移転してもアプリの更新なしで使い続けられます。</li>
+          </ul>
+        </details>
+      </div>
+      <figure class="phone"><a href="/maglev/assets/screens/search-1080.webp"><picture>
+          <source type="image/avif" srcset="/maglev/assets/screens/search-540.avif 540w, /maglev/assets/screens/search-1080.avif 1080w" sizes="(min-width: 900px) 320px, 260px">
+          <source type="image/webp" srcset="/maglev/assets/screens/search-540.webp 540w, /maglev/assets/screens/search-1080.webp 1080w" sizes="(min-width: 900px) 320px, 260px">
+          <img src="/maglev/assets/screens/search-540.webp" srcset="/maglev/assets/screens/search-540.webp 540w, /maglev/assets/screens/search-1080.webp 1080w" sizes="(min-width: 900px) 320px, 260px" width="1080" height="2400" alt="blender open movieの検索結果：38件がBest match順に並び、それぞれにサイズ、シード数、ピア数、経過日数、由来のソースが表示されている画面。" loading="lazy" decoding="async">
+        </picture></a></figure>
+    </article>
+    <article class="ft flip" id="feeds">
+      <div class="ft-text">
+        <h3 id="feeds-title">新しいエピソードを保存</h3>
+        <p>フィードをフォローするか、検索を保存します。新しい検索結果をMaglevが自動でダウンロードできます。</p>
+        <details class="more-specs">
+          <summary aria-labelledby="feeds-details feeds-title"><span id="feeds-details">詳細</span></summary>
+          <ul class="specs">
+            <li>任意のRSSフィードに対応し、包含・除外ルールと重複エピソードの防止機能があります。</li>
+            <li>監視は1時間、6時間、24時間ごとに確認し（デフォルトはWi-Fi、監視ごとにモバイルデータも可）、危険なソースからは許可しない限りダウンロードせず通知します。</li>
+          </ul>
+        </details>
+      </div>
+      <figure class="phone"><a href="/maglev/assets/screens/feeds-1080.webp"><picture>
+          <source type="image/avif" srcset="/maglev/assets/screens/feeds-540.avif 540w, /maglev/assets/screens/feeds-1080.avif 1080w" sizes="(min-width: 900px) 320px, 260px">
+          <source type="image/webp" srcset="/maglev/assets/screens/feeds-540.webp 540w, /maglev/assets/screens/feeds-1080.webp 1080w" sizes="(min-width: 900px) 320px, 260px">
+          <img src="/maglev/assets/screens/feeds-540.webp" srcset="/maglev/assets/screens/feeds-540.webp 540w, /maglev/assets/screens/feeds-1080.webp 1080w" sizes="(min-width: 900px) 320px, 260px" width="1080" height="2400" alt="Feedsタブ：新着4件を含む5つのフィード、Mark all seenとAuto-download rules、サイズ・経過日数・ダウンロードまたは完了マーク付きの新着リリース。" loading="lazy" decoding="async">
+        </picture></a></figure>
+    </article>
+    <article class="ft" id="assistant">
+      <div class="ft-text">
+        <h3 id="assistant-title">Maglevに質問</h3>
+        <p>ファイルを探したり、容量を確認したりできます。ダウンロードするものは自分で選べます。</p>
+        <details class="more-specs">
+          <summary aria-labelledby="assistant-details assistant-title"><span id="assistant-details">詳細</span></summary>
+          <ul class="specs">
+            <li>OpenRouter、OpenAI、Anthropic、Groq、Google Geminiの自分のキー、またはローカルのOllamaやカスタムサーバーで使えます。</li>
+            <li>無料モデルはOpenRouter、Groq、Geminiで利用でき、キーはAndroidの暗号化ストレージに保存されます。</li>
+            <li>タブを切り替えても動作を続け、再起動してもチャットは保存され、オフにすると完全に消えます。</li>
+          </ul>
+        </details>
+      </div>
+      <figure class="phone"><a href="/maglev/assets/screens/assistant-1080.webp"><picture>
+          <source type="image/avif" srcset="/maglev/assets/screens/assistant-540.avif 540w, /maglev/assets/screens/assistant-1080.avif 1080w" sizes="(min-width: 900px) 320px, 260px">
+          <source type="image/webp" srcset="/maglev/assets/screens/assistant-540.webp 540w, /maglev/assets/screens/assistant-1080.webp 1080w" sizes="(min-width: 900px) 320px, 260px">
+          <img src="/maglev/assets/screens/assistant-540.webp" srcset="/maglev/assets/screens/assistant-540.webp 540w, /maglev/assets/screens/assistant-1080.webp 1080w" sizes="(min-width: 900px) 320px, 260px" width="1080" height="2400" alt="アシスタント：Sintelを4Kで探して収まるか確認してほしいという依頼、その回答、サイズと残り容量付きでAddかNot nowを待つトレント追加カード。" loading="lazy" decoding="async">
+        </picture></a></figure>
+    </article>
+    <article class="ft flip" id="control">
+      <div class="ft-text">
+        <h3 id="control-title">ダウンロード方法を選ぶ</h3>
+        <p>Wi-Fiのみを使う、設定をバックアップする、Maglevの外観を変更するなどの設定ができます。</p>
+        <details class="more-specs">
+          <summary aria-labelledby="control-details control-title"><span id="control-details">詳細</span></summary>
+          <ul class="specs">
+            <li>Wi-Fi only、VPN only、充電中のみ、低バッテリー時の一時停止、速度制限、スケジュール</li>
+            <li>検証済みのアプリ更新：署名済みリリース情報による毎日のバックグラウンド確認、ファイルハッシュの厳密な照合、中断可能なダウンロード、github.comへのフォールバック</li>
+            <li>検索ソース、字幕ソース、トラッカー、フィルターリストは、アプリの更新なしでWi-Fi接続時に1日1回更新されます。</li>
+            <li>OLED、Dim、ライト、システムのテーマ、8つのアクセントカラー、Clean、Retro、Monoのフォントスタイル、20種類のランチャーアイコン、カスタマイズ可能なタブ</li>
+            <li>端末内だけで動く統計には週・月・年ごとのPixel Cityビューがあり、設定には76個のヒントも用意されています。</li>
+            <li>1つのファイルでバックアップと復元ができます（設定、ソース、フィード、ブックマーク、転送、オプションの統計。APIキーは決してエクスポートされません）。</li>
+            <li>Download/Maglevまたは任意のSAFフォルダに保存でき、クイック設定タイル、設定の検索、SOCKS5プロキシ、IPブロックリスト、Aboutのプライバシー処理済みデバッグログも利用できます。</li>
+            <li>解析SDKも広告SDKもありません。</li>
+          </ul>
+        </details>
+      </div>
+      <figure class="phone"><a href="/maglev/assets/screens/customize-1080.webp"><img src="/maglev/assets/screens/customize-1080.webp" width="1080" height="2400" alt="ライトとダークのテーマ、色、フォントを選ぶ外観設定。" loading="lazy" decoding="async"></a></figure>
+    </article>
+    <article class="ft" id="boost">
+      <div class="ft-text">
+        <h3 id="boost-title">ダウンロードを高速化</h3>
+        <p>対応リンクではBoostがWi-Fiとモバイルデータを併用します。データ使用量の上限を設定できます。</p>
+        <details class="more-specs">
+          <summary aria-labelledby="boost-details boost-title"><span id="boost-details">詳細</span></summary>
+          <ul class="specs">
+            <li>Settings → Speed and sharingでBoost modeをオンにしてください。サイトが複数の接続を同時に許可している場合に動作します。</li>
+            <li>1つのアドレスからしか使えないサイト（YouTubeを含む）、Debrid、ログインが必要なダウンロードはWi-Fiのままです。</li>
+            <li>モバイルデータの上限はデフォルトでオンで、1日1 GBです。50 MBから1 TBまで任意の量を入力でき、1日単位か月単位で集計されます（月の区切りの日も選べます）。モバイルデータが無制限のプランなら上限をオフにしてください。</li>
+            <li>VPN接続中、ローミング中、プロキシ設定時、Wi-Fi onlyまたはOnly download over a VPNがオンのとき、データセーバーやバッテリーセーバーがオンのとき、端末の温度が高いときはブーストモードはオフになります。</li>
+            <li>充電中のみ動作するように設定でき、ダウンロード終了から30秒後にモバイルデータを解放します。</li>
+            <li>トレントはモバイルデータで少数の追加ピアに接続しますが、ダウンロードのみです。プライベートトレントはWi-Fiのままです。</li>
+            <li>動作中はTransfersに、モバイル速度、上限の使用量、Stopボタンのあるブーストモードの帯が表示されます。</li>
+          </ul>
+        </details>
+      </div>
+      <figure class="phone"><a href="/maglev/assets/screens/boost-1080.webp"><picture>
+          <source type="image/avif" srcset="/maglev/assets/screens/boost-540.avif 540w, /maglev/assets/screens/boost-1080.avif 1080w" sizes="(min-width: 900px) 320px, 260px">
+          <source type="image/webp" srcset="/maglev/assets/screens/boost-540.webp 540w, /maglev/assets/screens/boost-1080.webp 1080w" sizes="(min-width: 900px) 320px, 260px">
+          <img src="/maglev/assets/screens/boost-540.webp" srcset="/maglev/assets/screens/boost-540.webp 540w, /maglev/assets/screens/boost-1080.webp 1080w" sizes="(min-width: 900px) 320px, 260px" width="1080" height="2400" alt="ブーストモードがオンのTransfersタブ。モバイルデータで6.10 MB/s、今日1 GB中327 MB使用中の帯、Stopボタン、そしてバーに稲妻アイコンが付き、Wi-Fiとモバイルの矢印が表示された3つのダウンロード。" loading="lazy" decoding="async">
+        </picture></a></figure>
+    </article>
+    </div>
+    <div class="feature-guides">
+      <h3>ガイド</h3>
+      <div class="directory-links">
+        <a href="/maglev/ja/youtube-downloader-android"><span>Android向けYouTubeダウンローダー</span><svg class="px" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M16 13v-2h-2v2h2Zm-2-2V9h-2v2h2Zm0 4v-2h-2v2h2Zm-2-6V7h-2v2h2Zm0 8v-2h-2v2h2ZM10 7V5H8v2h2Zm0 12v-2H8v2h2Z"/></svg></a>
+        <a href="/maglev/ja/instagram-reels-downloader"><span>Android向けInstagramリールダウンローダー</span><svg class="px" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M16 13v-2h-2v2h2Zm-2-2V9h-2v2h2Zm0 4v-2h-2v2h2Zm-2-6V7h-2v2h2Zm0 8v-2h-2v2h2ZM10 7V5H8v2h2Zm0 12v-2H8v2h2Z"/></svg></a>
+        <a href="/maglev/ja/twitter-video-downloader"><span>Android向けX（Twitter）動画ダウンローダー</span><svg class="px" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M16 13v-2h-2v2h2Zm-2-2V9h-2v2h2Zm0 4v-2h-2v2h2Zm-2-6V7h-2v2h2Zm0 8v-2h-2v2h2ZM10 7V5H8v2h2Zm0 12v-2H8v2h2Z"/></svg></a>
+        <a href="/maglev/ja/torrent-downloader-android"><span>Android向けトレントダウンローダー</span><svg class="px" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M16 13v-2h-2v2h2Zm-2-2V9h-2v2h2Zm0 4v-2h-2v2h2Zm-2-6V7h-2v2h2Zm0 8v-2h-2v2h2ZM10 7V5H8v2h2Zm0 12v-2H8v2h2Z"/></svg></a>
+      </div>
+    </div>
   </div>
 </section>
-<section class="faq" id="faq" aria-labelledby="faq-title">
+
+<section id="docs" class="docs" aria-labelledby="docs-title">
   <div class="wrap">
-    <h2 class="h2" id="faq-title">よくある質問</h2>
-    <div class="faq-list">
+    <h2 id="docs-title" class="h2">ドキュメントを読む</h2>
+    <div class="guide-directory">
+      <a href="/maglev/docs/ja/start/install" title="はじめかたガイドを開く">
+        <svg class="px" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M21 15v4h-2v-4zm-2 4v2H5v-2zM5 15v4H3v-4zm8-12v14h-2V3zM7 11v2h10v-2zm2 2v2h2v-2zm4 0v2h2v-2zM15 11v2h2v-2z"/></svg>
+        <h3>はじめてのダウンロード</h3>
+        <p>Maglevをインストールしてファイルを保存。</p>
+        <svg class="px" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M16 13v-2h-2v2h2Zm-2-2V9h-2v2h2Zm0 4v-2h-2v2h2Zm-2-6V7h-2v2h2Zm0 8v-2h-2v2h2ZM10 7V5H8v2h2Zm0 12v-2H8v2h2Z"/></svg>
+      </a>
+      <a href="/maglev/docs/ja/guides/video-and-audio" title="動画ガイドを開く">
+        <svg class="px" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M20 17V7h2v10zm-2-2V9h2v6zM2 7h2v10H2zm14 0h2v10h-2zM4 5h12v2H4zm0 12h12v2H4z"/></svg>
+        <h3>動画、音楽、写真</h3>
+        <p>画質や音声を選ぶか、写真を個別に選べます。</p>
+        <svg class="px" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M16 13v-2h-2v2h2Zm-2-2V9h-2v2h2Zm0 4v-2h-2v2h2Zm-2-6V7h-2v2h2Zm0 8v-2h-2v2h2ZM10 7V5H8v2h2Zm0 12v-2H8v2h2Z"/></svg>
+      </a>
+      <a href="/maglev/docs/ja/guides/torrents" title="トレントガイドを開く">
+        <svg class="px" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M4 6h7v2H4zm0 10h7v2H4zM2 8h2v8H2zm18-2h-7v2h7zm0 10h-7v2h7zm2-8h-2v8h2zM7 11h10v2H7z"/></svg>
+        <h3>トレント</h3>
+        <p>トレントを探して、保存するファイルを選びます。</p>
+        <svg class="px" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M16 13v-2h-2v2h2Zm-2-2V9h-2v2h2Zm0 4v-2h-2v2h2Zm-2-6V7h-2v2h2Zm0 8v-2h-2v2h2ZM10 7V5H8v2h2Zm0 12v-2H8v2h2Z"/></svg>
+      </a>
+      <a href="/maglev/docs/ja/troubleshooting" title="トラブルシューティングを開く">
+        <svg class="px" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M2 10h2v2H2zm0 4h2v-2H2zm20-4h-2v2h2zm0 4h-2v-2h2zM4 8h2v2H4zm0 8h2v-2H4zm16-8h-2v2h2zm0 8h-2v-2h2zM6 6h2v2H6zm0 12h2v-2H6zM18 6h-2v2h2zm0 12h-2v-2h2zM8 4h2v2H8zm0 16h2v-2H8zm8-16h-2v2h2zm0 16h-2v-2h2zM10 2h2v2h-2zm0 20h2v-2h-2zm4-20h-2v2h2zm0 20h-2v-2h2zm-3-5h2v-2h-2zm0-4h2V7h-2z"/></svg>
+        <h3>問題を解決する</h3>
+        <p>ダウンロードが止まった理由を確認。</p>
+        <svg class="px" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M16 13v-2h-2v2h2Zm-2-2V9h-2v2h2Zm0 4v-2h-2v2h2Zm-2-6V7h-2v2h2Zm0 8v-2h-2v2h2ZM10 7V5H8v2h2Zm0 12v-2H8v2h2Z"/></svg>
+      </a>
+    </div>
+    <div class="directory-actions">
+      <a href="/maglev/docs/ja">すべてのドキュメントを見る<svg class="px" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M16 13v-2h-2v2h2Zm-2-2V9h-2v2h2Zm0 4v-2h-2v2h2Zm-2-6V7h-2v2h2Zm0 8v-2h-2v2h2ZM10 7V5H8v2h2Zm0 12v-2H8v2h2Z"/></svg></a>
+      <a href="/maglev/docs/ja/settings">すべての設定<svg class="px" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M16 13v-2h-2v2h2Zm-2-2V9h-2v2h2Zm0 4v-2h-2v2h2Zm-2-6V7h-2v2h2Zm0 8v-2h-2v2h2ZM10 7V5H8v2h2Zm0 12v-2H8v2h2Z"/></svg></a>
+    </div>
+  </div>
+</section>
+
+<section class="how" aria-labelledby="how-title">
+  <div class="wrap">
+    <details class="more technical">
+      <summary><h2 id="how-title" class="h2">Maglevの仕組み <span>技術情報</span></h2></summary>
+      <div class="how-grid technical-list">
+        <div><h3>トレント</h3><p>Rustで書かれた<a href="https://github.com/ikatson/rqbit" rel="noopener">librqbit</a>の改変コピーで、DHT、トラッカー、ローカルピア探索、Webシードに対応します。</p></div>
+        <div><h3>リンクとストリーム</h3><p>同じRustエンジンが分割HTTPダウンロードとストリームの断片を処理し、再開用データをファイルの隣に保存し、動画と音声のパーツを結合し、開始前に空き容量を確認します。</p></div>
+        <div><h3>ブラウザと動画サイト</h3><p>リクエストを検査するネイティブビュー内のAndroid標準のWebView。広告をブロックしてストリームを取得するため、スマホ上でBraveのブロックエンジン（adblock-rust）が動き、対応する動画ページにはオンデバイスのyt-dlpを組み合わせています。</p></div>
+        <div><h3>Debrid</h3><p>オプションの試験的なステップです：トレントを自分のDebridアカウント（TorBox、AllDebrid、Real-Debrid、Offcloud）に送ると、サービスがダウンロードし、Maglevがサービスからスマホにファイルを保存します。</p></div>
+      </div>
+    </details>
+  </div>
+</section>
+
+<section id="compare" class="compare" aria-labelledby="compare-title">
+  <div class="wrap">
+    <h2 id="compare-title" class="h2">Maglevの比較</h2>
+    <p class="section-lede">各アプリのウェブサイトにある情報（2026年12月2日時点）に基づきます。「いいえ」には、サイトに記載のない機能も含みます。</p>
+    <div class="table-scroll" role="region" aria-label="MaglevとFlud, LibreTorrent, 1DM+, Sealの比較" tabindex="0">
+      <table class="cmp">
+        <caption class="vh">MaglevとFlud, LibreTorrent, 1DM+, Sealの比較</caption>
+        <thead><tr><th scope="col"><span class="vh">機能</span></th><th scope="col" class="me"><a href="https://github.com/Kaos599/Maglev" rel="noopener">Maglev</a><span class="kind">オープンソース</span></th><th scope="col"><a href="https://play.google.com/store/apps/details?id=com.delphicoder.flud" rel="noopener">Flud</a><span class="kind">クローズドソース</span></th><th scope="col"><a href="https://f-droid.org/packages/org.proninyaroslav.libretorrent/" rel="noopener">Libre&shy;Torrent</a><span class="kind">オープンソース</span></th><th scope="col"><a href="https://play.google.com/store/apps/details?id=idm.internet.download.manager.plus" rel="noopener">1DM+</a><span class="kind">クローズドソース</span></th><th scope="col"><a href="https://github.com/JunkFood02/Seal" rel="noopener">Seal</a><span class="kind">オープンソース</span></th></tr></thead>
+        <tbody>
+          <tr><th scope="row"><span class="rl">YouTube、Instagram、X、TikTokなど多くのサイトの動画ページ</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>対応</span></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>非対応</span></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>非対応</span></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>非対応</span></td><td><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>対応</span></td></tr>
+          <tr><th scope="row"><span class="rl">通常のファイルリンク（http/https）</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>対応</span></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>非対応</span></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>非対応</span></td><td><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>対応</span></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>非対応</span></td></tr>
+          <tr><th scope="row"><span class="rl">トレント</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>対応</span></td><td><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>対応</span></td><td><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>対応</span></td><td><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>対応</span></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>非対応</span></td></tr>
+          <tr><th scope="row"><span class="rl">内蔵ブラウザ</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>対応</span></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>非対応</span></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>非対応</span></td><td><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>対応</span></td><td><span class="cv partial"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M5 5h14v14H5zm2 2v10h5V7z"/></svg>一部対応</span></td></tr>
+          <tr><th scope="row"><span class="rl">HLS（m3u8）ストリームを保存</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>対応</span></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>非対応</span></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>非対応</span></td><td><span class="cv partial"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M5 5h14v14H5zm2 2v10h5V7z"/></svg>一部対応</span></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>非対応</span></td></tr>
+          <tr><th scope="row"><span class="rl">保存した動画の字幕を検索</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>対応</span></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>非対応</span></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>非対応</span></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>非対応</span></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>非対応</span></td></tr>
+          <tr><th scope="row"><span class="rl">多くのトレントソースを検索</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>対応</span></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>非対応</span></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>非対応</span></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>非対応</span></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>非対応</span></td></tr>
+          <tr><th scope="row"><span class="rl">広告なし</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>対応</span></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>非対応</span></td><td><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>対応</span></td><td><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>対応</span></td><td><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>対応</span></td></tr>
+          <tr><th scope="row"><span class="rl">オープンソース</span></th><td class="me"><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>対応</span></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>非対応</span></td><td><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>対応</span></td><td><span class="cv no"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7 19H5V17H7V19ZM19 19H17V17H19V19ZM9 15V17H7V15H9ZM17 17H15V15H17V17ZM11 15H9V13H11V15ZM15 15H13V13H15V15ZM13 13H11V11H13V13ZM11 11H9V9H11V11ZM15 11H13V9H15V11ZM9 9H7V7H9V9ZM17 9H15V7H17V9ZM7 7H5V5H7V7ZM19 7H17V5H19V7Z"/></svg>非対応</span></td><td><span class="cv yes"><svg class="px s" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 18H8v-2h2v2Zm-2-2H6v-2h2v2Zm4-2v2h-2v-2h2Zm-6 0H4v-2h2v2Zm8 0h-2v-2h2v2Zm2-2h-2v-2h2v2Zm2-2h-2V8h2v2Zm2-2h-2V6h2v2Z"/></svg>対応</span></td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="directory-actions">
+      <a href="/maglev/ja/compare">詳しい比較を見る<svg class="px" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M16 13v-2h-2v2h2Zm-2-2V9h-2v2h2Zm0 4v-2h-2v2h2Zm-2-6V7h-2v2h2Zm0 8v-2h-2v2h2ZM10 7V5H8v2h2Zm0 12v-2H8v2h2Z"/></svg></a>
+    </div>
+    <details class="more switch-directory">
+      <summary>他のアプリから乗り換えますか？</summary>
+      <div class="directory-links">
+        <a href="/maglev/ja/seal-alternative">Maglev vs Seal</a>
+        <a href="/maglev/ja/ytdlnis-alternative">Maglev vs YTDLnis</a>
+        <a href="/maglev/ja/libretorrent-alternative">Maglev vs LibreTorrent</a>
+        <a href="/maglev/ja/flud-alternative">Maglev vs Flud</a>
+        <a href="/maglev/ja/1dm-alternative">Maglev vs 1DM+</a>
+        <a href="/maglev/ja/adm-alternative">Maglev vs Advanced Download Manager (ADM)</a>
+      </div>
+    </details>
+  </div>
+</section>
+
+
+<section id="install" class="install" aria-labelledby="install-title">
+  <div class="wrap">
+    <h2 id="install-title" class="h2">Maglevのインストール方法</h2>
+    <p class="section-lede">Android 7以降が必要です。</p>
+    <ol class="steps">
+      <li class="card">
+        <span class="n">1</span>
+        <h3>アプリを入手</h3>
+        <p>「ダウンロード」を押してアプリファイル（APK）を保存します。</p>
+        <div class="ctas"><a class="btn primary" href="https://github.com/Kaos599/Maglev/releases/download/v1.7/Maglev-v1.7-universal.apk" data-dl="main" title="Maglev 1.7をダウンロード" aria-label="最新版Maglev 1.7をダウンロード" rel="noopener"><svg class="px" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M21 15v4h-2v-4zm-2 4v2H5v-2zM5 15v4H3v-4zm8-12v14h-2V3zM7 11v2h10v-2zm2 2v2h2v-2zm4 0v2h2v-2zM15 11v2h2v-2z"/></svg><span data-dl-label>最新版をダウンロード</span></a></div>
+      </li>
+      <li class="card">
+        <span class="n">2</span>
+        <h3>アプリをインストール</h3>
+        <p>APKを開きます。Androidから確認されたら、「設定」を押してこの提供元からのインストールを許可します。戻って「インストール」を押してください。Android 7では、設定の「提供元不明のアプリ」を確認してください。</p>
+      </li>
+      <li class="card">
+        <span class="n">3</span>
+        <h3>Maglevを開く</h3>
+        <p>設定手順に従ってください。保存先を変更しない限り、ファイルはDownload/Maglevに保存されます。</p>
+      </li>
+    </ol>
+    <div class="dl-row">
+      <details class="more" id="verify">
+        <summary>本物のMaglevか確認する</summary>
+        <div class="more-body">
+          <p>公式APKは公開ソースからGitHub Actionsでビルドされ、1つの鍵で署名されています。そのSHA-256フィンガープリントは次のとおりです：</p>
+          <div class="fp"><code id="fingerprint">c8e15bd47fb39fb2248d8b501a677e61be564d52ba535e31a1608564e35df3c4</code><button type="button" class="btn small copy" data-copy="fingerprint" hidden><svg class="px" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M8 6h12v2H8zM4 2h12v2H4zm2 6h2v12H6zM2 4h2v12H2zm6 16h12v2H8zM20 8h2v12h-2zm-4-4h2v2h-2zM4 16h2v2H4z"/></svg><span>コピー</span></button></div>
+          <p>Android SDKが入ったパソコンでファイルを確認するには、APKに対して次を実行し、 <code>apksigner verify --print-certs</code> 「Signer #1 certificate SHA-256 digest」の行を上のフィンガープリントと比較してください。一致しない場合はインストールしないでください。</p>
+        </div>
+      </details>
+      <noscript><p class="nojs">その他のファイル： <a href="https://github.com/Kaos599/Maglev/releases/download/v1.7/Maglev-v1.7-arm64-v8a.apk" rel="noopener" title="ここ6年ほどのスマホのほとんど">arm64-v8a</a>, <a href="https://github.com/Kaos599/Maglev/releases/download/v1.7/Maglev-v1.7-armeabi-v7a.apk" rel="noopener" title="古い32ビット端末">armeabi-v7a</a>, <a href="https://github.com/Kaos599/Maglev/releases/download/v1.7/Maglev-v1.7-x86_64.apk" rel="noopener" title="Chromebookとエミュレーター">x86_64</a>, <a href="https://github.com/Kaos599/Maglev/releases/download/v1.7/Maglev-v1.7-universal.apk" rel="noopener" title="どの端末でも動作します。よくわからない場合はこれ">universal</a>. <a href="https://github.com/Kaos599/Maglev/releases" rel="noopener">GitHubのすべてのリリース</a></p></noscript>
+      <a class="btn small" href="https://apps.obtainium.imranr.dev/redirect?r=obtainium://add/https://github.com/Kaos599/Maglev" rel="noopener" aria-label="Obtainiumに追加。GitHubからMaglevの新しいバージョンが出たときにインストールしてくれる無料アプリです"><svg class="px" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M16 4h2v6h-2zm-2-2h2v2h-2zm0 2h2v8h-2zM4 8H2v5h2zM4 6h16v2H4zm4 14H6v-6h2zm2 2H8v-2h2zm0-2H8v-8h2zm10-4h2v-5h-2zM20 18H4v-2h16z"/></svg><span>Obtainiumに追加</span></a>
+    </div>
+  </div>
+</section>
+
+<section id="faq" class="faq" aria-labelledby="faq-title">
+  <div class="wrap narrow">
+    <h2 id="faq-title" class="h2">よくある質問</h2>
     <details>
-      <summary><span class="q">Maglevは無料で安全ですか？</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
-      <div class="a"><p>はい。GPL-3.0のオープンソースで、広告もトラッキングもありません。公式のGitHub ReleasesまたはObtainiumからのみ入手してください。</p></div>
+      <summary><span class="q">Maglevは無料ですか？</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
+      <div class="a"><p>はい。Maglevは無料でダウンロード・利用でき、広告も買うものもありません。<a href="https://harshdayal.dev" rel="author">Harsh Dayal</a>が開発した、GNU General Public License v3.0の自由なソフトウェアです。ソースコードはGitHubで公開されているので、誰でもアプリが何をするか確認できます。</p></div>
     </details>
     <details>
-      <summary><span class="q">MaglevのMod APKは必要ですか？</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
-      <div class="a"><p>不要です。すべての機能が最初から無料で広告なしです。非公式のMod APKサイトは避けてください。</p></div>
+      <summary><span class="q">Maglevに広告はありますか？</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
+      <div class="a"><p>いいえ。Maglevには広告も広告SDKもありません。内蔵ブラウザも、お使いの端末上で動くBraveのブロックエンジンとuBlock Originのフィルターリストにより、開いたページの広告とトラッカーをブロックします。1日1回、Maglevはフィルターリストと配布元一覧、検索ソースのアドレス、デフォルトのトラッカーを（harshdayal.dev/maglev/lists/sources.jsonから）更新します。Cookieも識別子も使いません。リストのオン・オフ、独自リストの追加、更新の停止、サイトごとのブロック解除もできます。</p></div>
     </details>
     <details>
-      <summary><span class="q">対応するAndroidバージョンは？</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
-      <div class="a"><p>Android 7.0以降に対応しています。</p></div>
+      <summary><span class="q">Maglevは安全にインストールできますか？</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
+      <div class="a"><p>はい、公式の<a href="https://github.com/Kaos599/Maglev/releases/latest" rel="noopener">GitHub Releases</a>ページから入手する場合です。Maglevはオープンソースで、リリースAPKは公開コードからGitHub Actionsでビルドされています。公式APKはすべて同じ鍵で署名されており、そのSHA-256フィンガープリントはc8e15bd47fb39fb2248d8b501a677e61be564d52ba535e31a1608564e35df3c4です。インストール前にapksignerで確認できます。</p></div>
     </details>
+    <details>
+      <summary><span class="q">大きなファイル向けに、Androidで最適なダウンローダーを選ぶには？</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
+      <div class="a"><p>中断した転送を再開できるダウンロードマネージャーを選びましょう。Maglevはサーバーが対応していれば、直接ダウンロードを再開できます。内蔵トレントクライアントでは、magnetリンクや.torrentファイルから個別のファイルも選べます。</p></div>
+    </details>
+    <details>
+      <summary><span class="q">Androidでファイルを速くダウンロードするには？</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
+      <div class="a"><p>対応リンクではBoostをオンにすると、Wi-Fiとモバイルデータを併用できます。予想外の通信量を避けるため、モバイルデータの上限を設定してください。</p></div>
+    </details>
+    <details>
+      <summary><span class="q">Maglevは最速のトレントダウンローダーですか？</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
+      <div class="a"><p>どの接続でも最速のトレントクライアントはありません。速度はネットワークとファイルを共有する人の数によって変わります。</p></div>
+    </details>
+    <details class="faq-more">
+      <summary><span class="q">その他の質問</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
+    <details>
+      <summary><span class="q">Maglevを使うのは合法ですか？</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
+      <div class="a"><p>はい。Maglevはブラウザやダウンロードマネージャーのようなダウンロードツールで、重要なのは何をダウンロードするかと地域の法律です。Maglevはコンテンツをホストも索引もしません。検索は第三者運営の公開インデックスにクエリを送るだけです。保存する権利のあるものだけをダウンロードしてください。</p></div>
+    </details>
+    <details>
+      <summary><span class="q">Maglevはデータを収集したり解析を使ったりしますか？</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
+      <div class="a"><p>いいえ。Maglevには解析SDKも広告SDKもありません。通信するのは使った機能だけです：開いたサイト、オンのフィルターリスト、検索した公開ソース、オンにした字幕ソース（キーを追加した場合のみOpenSubtitles）、オンにした場合のみDebridサービス、追加した場合のみカスタム検索エンジン、アシスタント使用時に設定したAIプロバイダー。トレントは他のトレントクライアントと同様にトラッカーやピアにも接続します。ブラウザは、サイトにデータの販売・共有をしないよう求めるGlobal Privacy Controlのシグナルを送信します。</p></div>
+    </details>
+    <details>
+      <summary><span class="q">MaglevがGoogle Playストアにないのはなぜですか？</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
+      <div class="a"><p>まだありません。Google Play向けのビルドは予定されています。それまでは<a href="https://github.com/Kaos599/Maglev/releases/latest" rel="noopener">GitHub Releases</a>からAPKをインストールするか、<a href="https://github.com/ImranR98/Obtainium" rel="noopener">Obtainium</a>にMaglevを追加するか、Orion Storeから入手してください。</p></div>
+    </details>
+    <details>
+      <summary><span class="q">MaglevはiPhoneで使えますか？</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
+      <div class="a"><p>いいえ。MaglevはAndroid専用アプリです。Android 7以降のスマホ、タブレット、Chromebook、エミュレーターで動作します。iPhoneやiPad向けのバージョンはありません。</p></div>
+    </details>
+    <details>
+      <summary><span class="q">MaglevはAndroid 7で動きますか？</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
+      <div class="a"><p>はい。MaglevはAndroid 7以降のすべてのバージョンで動作します。Android 16以降では、ダウンロードの進捗がステータスバーのライブチップにも表示されます。</p></div>
+    </details>
+    <details>
+      <summary><span class="q">AndroidでWebサイトから動画をダウンロードするには？</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
+      <div class="a"><p>ページのリンクをMaglevに貼り付けるか共有します（別のアプリでリンクを選択してDownload with Maglevを選んでもかまいません）。画質を選ぶと、Maglevが動画を保存します。サイトを直接読み取れない場合は、Maglevのブラウザでページを開いて動画を再生してください。Maglevがページ内の他のファイルと一緒にFilesトレイへ一覧表示するので、それをタップするとページのCookieとリファラーを使ってダウンロードされます。</p></div>
+    </details>
+    <details>
+      <summary><span class="q">AndroidでHLSやm3u8のストリームを保存するには？</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
+      <div class="a"><p>Maglevのブラウザで動画を再生し、Filesトレイのストリームをタップします。画質と音声言語を選んでStartをタップすると、Maglevが断片をダウンロードし、1つの動画ファイルとして保存します。動画が対応していればMP4です。オンデマンドのHLSとDASHストリームを保存でき、標準のAES-128暗号化を使ったHLSにも対応します。</p></div>
+    </details>
+    <details>
+      <summary><span class="q">Android向けの良いm3u8・HLSダウンローダーは？</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
+      <div class="a"><p>Maglevは無料でオープンソースの選択肢の1つです。ページの再生中にHLS（.m3u8）とDASHストリームを見つけ、画質と音声言語を選んで、断片を1つの動画ファイルとして保存します。動画が対応していればMP4です。オンデマンドのストリーム（AES-128暗号化のHLSを含む）を扱い、DRM保護されたストリームとライブストリームは拒否します。</p></div>
+    </details>
+    <details>
+      <summary><span class="q">MaglevはYouTubeの動画をダウンロードできますか？</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
+      <div class="a"><p>はい。リンクを共有するとすぐにカードが開きます。Downloadをタップするか、最大8種類の画質、Audio only（Best quality、Original、Opus、M4A、MP3）から選べます。Maglevは端末上のyt-dlpで読み取り、吹き替えがある場合は音声言語を選べます。yt-dlpはWi-Fi接続時に1日1回、チェックサムとロールバック保護付きで自動更新されます（Settings → Video sites）。年齢制限やメンバー限定の動画は、MaglevのブラウザでYouTubeにログインしてください。<a href="/maglev/ja/youtube-downloader-android" rel="noopener">YouTubeダウンローダーガイド</a>もご覧ください。</p></div>
+    </details>
+    <details>
+      <summary><span class="q">Maglevは字幕をダウンロードできますか？</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
+      <div class="a"><p>はい。完了したダウンロードやトレントのFilesタブの動画でFind subtitlesをタップするか、Settings → SubtitlesでGet subtitles for new videosをオンにすると、動画を追加するときに検索されます。Maglevにはアカウント不要の無料ソースが21個あり（GestdownとSubf2mがデフォルトでオン、地域別の19個はスイッチ）、無料のAPIキーを登録すればOpenSubtitles.comも使えます（無料アカウントで1日の上限が5回から20回に上がります）。結果はリアルタイムで表示され、検索クエリの編集もでき、明確に一致した字幕はシーズン全体分をワンタップで保存できます。3つのソースはファイルのフィンガープリントで照合し（スペイン語のSubtis、ポーランド語のNapisy24、OpenSubtitles）、残りは名前で照合します。</p></div>
+    </details>
+    <details>
+      <summary><span class="q">Maglevは写真を保存できますか？</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
+      <div class="a"><p>はい、Instagram、X、Bluesky、Pinterest、Flickr、Tumblrの投稿から保存できます。投稿のリンクを共有または貼り付けてPhotoを選ぶと、元のサイズのまま1枚ずつ保存されます。カルーセルでは欲しい写真にチェックを入れられ、写真と動画の投稿はAllで開き、すべての写真と動画を保存します。Pinterestのアイデアピンとカルーセルピンはカバー画像のみ、Flickrは公開されている最大サイズ、Tumblrは最大サイズですがすべての投稿が読み取れるわけではありません。Instagramがアカウントを求める場合は、MaglevのブラウザでInstagramにログインしてからもう一度お試しください。</p></div>
+    </details>
+    <details>
+      <summary><span class="q">MaglevはInstagramのリールをダウンロードできますか？</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
+      <div class="a"><p>はい。リンクを貼り付けるか共有し、画質を選ぶと、Maglevが端末上のyt-dlpで動画を読み取ります。Instagramがアカウントを求める場合は、MaglevのブラウザでInstagramにログインしてからもう一度お試しください。<a href="/maglev/ja/instagram-reels-downloader" rel="noopener">Instagramリールのダウンローダーガイド</a>もご覧ください。</p></div>
+    </details>
+    <details>
+      <summary><span class="q">MaglevはX（Twitter）の動画をダウンロードできますか？</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
+      <div class="a"><p>はい。投稿のリンクを貼り付けるか共有し、画質を選ぶと、Maglevが動画を保存します。アカウントが必要な動画は、Maglevのブラウザでサイトにログインしてからもう一度お試しください。<a href="/maglev/ja/twitter-video-downloader" rel="noopener">X（Twitter）動画ダウンローダーガイド</a>もご覧ください。</p></div>
+    </details>
+    <details>
+      <summary><span class="q">MaglevはYouTubeのショートをダウンロードできますか？</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
+      <div class="a"><p>はい。ショートのリンクを他のYouTubeリンクと同じように貼り付けるか共有し、画質を選んでください。<a href="/maglev/ja/youtube-downloader-android" rel="noopener">YouTubeダウンローダーガイド</a>もご覧ください。</p></div>
+    </details>
+    <details>
+      <summary><span class="q">MaglevはInstagram、X、Reddit、Vimeo、TikTokの動画を保存できますか？</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
+      <div class="a"><p>はい、ほとんどの動画で保存できます。リンクを貼り付けるか共有し、画質を選んでください。アカウントが必要な動画は、Maglevのブラウザでサイトにログインしてからもう一度お試しください。他のページは、Maglevのブラウザでページを開いて動画を再生してください。Maglevは読み込まれた動画ファイルとオンデマンドのHLS・DASHストリームを保存します。</p></div>
+    </details>
+    <details>
+      <summary><span class="q">動画をダウンロードできる広告なしブラウザはAndroidにありますか？</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
+      <div class="a"><p>はい、Maglevの内蔵ブラウザがその1つです。BraveのブロックエンジンとuBlock Originのフィルターリストで、広告、トラッカー、暗号通貨マイニングのスクリプトを読み込まれる前にブロックし、空の広告枠、Cookieの通知、Open in appバナーを隠します。ページが再生・リンクする動画やファイルを一覧表示し、ページのCookieとリファラーで保存します。タップしていないポップアップやリダイレクトは、Open、Block、Always allow on this siteを選ぶまで待機し、ブックマーク、ダークページ、プライベートブラウジングも使えます。</p></div>
+    </details>
+    <details>
+      <summary><span class="q">MaglevはReal-Debrid、TorBox、AllDebrid、Offcloudに対応していますか？</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
+      <div class="a"><p>はい、試験的な機能として対応しています。Settings → Debrid servicesでサービスをオンにし、トレントを追加するときにDirectかDebridを選びます。サービスがトレントをダウンロードし、Maglevがファイルをスマホに保存します。各サービスにはそれぞれ有料プランが必要ですが、Maglev自体は無料のままです。TorBoxの無料アカウントはアプリからは使えないため、その場合はMaglevが直接ダウンロードします。</p></div>
+    </details>
+    <details>
+      <summary><span class="q">Maglevの広告ブロッカーはどう動きますか？</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
+      <div class="a"><p>端末上でBraveのブロックエンジン（adblock-rust）を9つの組み込みフィルターリスト（EasyList、EasyPrivacy、uBlock Originのリストなど）とともに動かします。Settings → Browser → Ads and pop-ups → Filter listsではuBlock Originのすべてのリストも選べ、言語や地域別のリストは自動でオンになります。空の広告枠、Cookieの通知、ポップアップのオーバーレイ、Open in appバナーも隠し、uBlock Originのページ修正を実行し、リンクから追跡パラメータを削除し、⋮メニューにはサイトごとのスイッチもあります。</p></div>
+    </details>
+    <details>
+      <summary><span class="q">Maglevのブラウザで自分の検索エンジンを使えますか？</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
+      <div class="a"><p>はい。Settings → Browser → GeneralでDuckDuckGo、Google、Bing、Braveから選ぶか、SearXNGやKagiなど独自のものを追加できます。</p></div>
+    </details>
+    <details>
+      <summary><span class="q">トレントとは、簡単に言うと何ですか？</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
+      <div class="a"><p>トレントは、多くの人と同時にファイルを共有する方法です。1つのサーバーからダウンロードする代わりに、端末はファイルを持っている人たちから小さな断片を受け取り、ダウンロードしながら断片を返します。マグネットリンクや.torrentファイルは、どのファイルを探すかをアプリに伝えます。</p></div>
+    </details>
+    <details>
+      <summary><span class="q">MaglevはLibreTorrentやFludの代替になりますか？</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
+      <div class="a"><p>なる場合があります。LibreTorrentやFludと同様、Maglevもトレントとマグネットリンクをダウンロードし、ファイルを選択でき、ダウンロード中にファイルを移動し、RSSフィードを購読できます。LibreTorrentは.torrentファイルの作成やBitTorrent 2.0にも対応し、Fludにはタブレット向けのレイアウトがあります。Maglevは動画リンク、分割Webダウンロード、ストリーム取得付きの広告なしブラウザ、40以上のソースを対象とするトレント検索、オプションのDebridサービスを追加できます。<a href="/maglev/ja/compare" rel="noopener">比較ページ</a>には各アプリの公式ページの記載がまとまっています。</p></div>
+    </details>
+    <details>
+      <summary><span class="q">Maglevはマグネットリンクと.torrentファイルを開けますか？</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
+      <div class="a"><p>はい。ブラウザ、チャットアプリ、クリップボード、または共有（複数の.torrentファイルを同時に含む）から開けます。開始前にトレント内のすべてのファイルを確認でき、欲しいものだけを選べます。</p></div>
+    </details>
+    <details>
+      <summary><span class="q">ダウンロードするトレントはどこで見つけられますか？</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
+      <div class="a"><p>MaglevのSearchタブです。1回の検索で40以上の組み込み公開トレントインデックスに問い合わせ、重複を1行にまとめ、Best match順に並べます。偽のアップロードで知られるソースには警告が付き、カテゴリ、スライダー、正確なサイズ範囲で絞り込め、独自のJackettやProwlarrのインデクサーも追加できます。</p></div>
+    </details>
+    <details>
+      <summary><span class="q">どのAPKファイルをダウンロードすればいいですか？</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
+      <div class="a"><p>選ぶ必要はありません。「ダウンロード」ボタンが端末に合ったファイルを選びます。自分で選ぶ場合：arm64-v8aはここ6年ほどのほとんどのスマホ、armeabi-v7aは古い32ビット端末、x86_64はエミュレーターやChromebook、よくわからない場合はすべての端末で動くuniversalです。</p></div>
+    </details>
+    <details>
+      <summary><span class="q">Maglevが必要とする権限とその理由は？</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
+      <div class="a"><p>ダウンロードに必要なものだけです。通知は進捗と完了したダウンロードを表示します。フォアグラウンドサービスとウェイクロックが画面オフでもダウンロードを続けます。ネットワーク状態はWi-Fi onlyのルールに使います。ストレージの権限はAndroid 10以前でのみ要求されます。Maglevはバッテリー最適化のスキップと再起動後のダウンロード再開を求めることもあります。</p></div>
+    </details>
+    <details>
+      <summary><span class="q">Maglevを使うにはrootやVPNが必要ですか？</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
+      <div class="a"><p>いいえ。MaglevにrootもVPNも必要ありません。VPNを使っている場合は、VPN接続中のみダウンロードするよう設定でき、VPNが切れると一時停止します。</p></div>
+    </details>
+    <details>
+      <summary><span class="q">Maglevをバックアップして新しいスマホで復元できますか？</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
+      <div class="a"><p>はい。Settings → Backupで、設定、検索ソース、フィード、ブックマーク、トレント、ダウンロード、そしてInclude statsにチェックを入れた場合は統計を1つのファイルにエクスポートできます。APIキーは決して含まれません。新しいスマホでSettings → Backupからファイルを開き、復元するものを選んでください。</p></div>
+    </details>
+    <details>
+      <summary><span class="q">Maglevはダウンロードしたファイルをどこに保存しますか？</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
+      <div class="a"><p>スマホのDownload/Maglevフォルダです（Sort by typeがオンの場合は動画や音楽などのフォルダに振り分けられます。新規インストールではオンです）。どのファイルマネージャーからも見つけられます。ダウンロードが完了すると、リストから直接開いたり、共有したり、フォルダを開いたりできます。</p></div>
+    </details>
+    <details>
+      <summary><span class="q">ダウンロードを別のフォルダに保存できますか？</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
+      <div class="a"><p>はい。設定でデフォルトのフォルダを選ぶか、追加画面で1つのダウンロードだけフォルダを変更するか、ダウンロード中のトレントのファイルを別のフォルダに移動できます。</p></div>
+    </details>
+    <details>
+      <summary><span class="q">ダウンロードを一時停止して再開できますか？</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
+      <div class="a"><p>はい。一時停止、再開、自動リトライはトレントと分割Webリンクで機能し、再起動しても引き継がれます。リンクが期限切れの場合や、遅い場合は、開いてChange link（またはUpdate、Paste new link）をタップすると、止まったところから続行できます。</p></div>
+    </details>
+    <details>
+      <summary><span class="q">ダウンロードはバックグラウンドで続きますか？</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
+      <div class="a"><p>はい。画面がオフでもダウンロードは続きます。Androidがアプリを終了しても、Maglevは戻ってきて続行します。通知にはPause all、Resume all、Shut downボタンがあります。</p></div>
+    </details>
+    <details>
+      <summary><span class="q">Wi-Fi接続時のみダウンロードできますか？</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
+      <div class="a"><p>はい。MaglevをWi-Fi only、VPN only、充電中のみでダウンロードするよう設定できます。速度制限や、ダウンロードを実行・制限する時間帯のスケジュールも設定できます。</p></div>
+    </details>
+    <details>
+      <summary><span class="q">Maglevはバッテリーを節約できますか？</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
+      <div class="a"><p>MaglevのダウンロードエンジンはRustで作られています。バッテリーを節約するには、残量が少ないときにダウンロードを一時停止するか、充電中のみダウンロードしてください。</p></div>
+    </details>
+    <details>
+      <summary><span class="q">更新はどうやって受け取りますか？</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
+      <div class="a"><p>Maglevは1日1回自分で更新を確認し（署名済みリリース情報とファイル検証付き）、Wi-Fi接続時にダウンロードしてInstallをタップするまで待つか、Tell meモードで通知します。<a href="https://github.com/ImranR98/Obtainium" rel="noopener">Obtainium</a>にMaglevを追加したり、GitHub Releasesからインストールしたりもできます。ダウンロードと設定はそのまま残ります。</p></div>
+    </details>
+    <details>
+      <summary><span class="q">Maglevは更新を確認しますか？そのとき何が送信されますか？</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
+      <div class="a"><p>1日1回、そしてCheck nowをタップしたときに、Maglevは最新の署名済みリリース情報をapi.github.com（APIがレート制限されている場合はgithub.com）に問い合わせます。GitHubにはIPアドレスとアプリのバージョンが見えます。Settings → UpdatesでCheck automaticallyをオフにすると、毎日のリクエストが止まります。更新ファイルはGitHubのリリースファイルサーバーからダウンロードされます。</p></div>
+    </details>
+    <details>
+      <summary><span class="q">AIアシスタントは何をしますか？必要ですか？</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
+      <div class="a"><p>必要ありません。アシスタントはオプションの機能で、検索し、結果を比較し、サイズと空き容量を確認し、問題を説明し、常にConfirmをタップするまで待ちます。OpenRouter、OpenAI、Anthropic、Groq、Google Geminiの自分のキー、またはローカルのOllamaやカスタムサーバーで使え、無料モデルも利用できます。キーはAndroidの暗号化ストレージに保存されます。オフにするとタブごと消えます。</p></div>
+    </details>
+    <details>
+      <summary><span class="q">Maglevはオープンソースですか？</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
+      <div class="a"><p>はい。MaglevはGNU General Public License v3.0の自由なソフトウェアで、使用、研究、変更、共有ができます。ソースコードは<a href="https://github.com/Kaos599/Maglev" rel="noopener">GitHub</a>にあります。トレントエンジンはIgor Katsonによる<a href="https://github.com/ikatson/rqbit" rel="noopener">librqbit</a>の改変コピー（Apache License 2.0）です。字幕ソースは<a href="https://github.com/LavX/bazarr-provider-catalog" rel="noopener">Bazarr+</a>のプロバイダーカタログ（MIT）から移植されています。</p></div>
+    </details>
+    <details>
+      <summary><span class="q">Maglevは完成していますか？</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
+      <div class="a"><p>Maglevは安定していて、成長を続けています。新機能と修正は定期的な更新で届きます。問題があればGitHubで報告してください。</p></div>
+    </details>
+    <details>
+      <summary><span class="q">バグの報告や機能のリクエストはどうすればいいですか？</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
+      <div class="a"><p><a href="https://github.com/Kaos599/Maglev/issues" rel="noopener">GitHub</a>でissueを開くか、Settings → AboutのReport a bugをタップしてください。質問や雑談にはRedditの<a href="https://www.reddit.com/r/MaglevDownloader/" rel="noopener">r/MaglevDownloader</a>に参加してください。Settings → About → Export debug logからデバッグログを添付することもでき、リンク、Cookie、パスワード、トラッカーのキーは事前に取り除かれます。</p></div>
+    </details>
+    <details>
+      <summary><span class="q">ブーストモードはモバイルデータを使いますか？</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
+      <div class="a"><p>Wi-Fiで動作している間だけ、しかも上限までです。デフォルトは1日1 GBで、50 MBから1 TBまでの任意の量に変更でき、モバイルデータが無制限のプランならオフにもできます。ブーストモードはデフォルトでオフです。</p></div>
+    </details>
+    <details>
+      <summary><span class="q">MaglevのMod APKはありますか？</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
+      <div class="a"><p>Modは必要ありません。Maglevはすでに無料で、GPL-3.0のオープンソースであり、広告も追跡も、ロックされた機能もありません。APKは公式の<a href="https://github.com/Kaos599/Maglev/releases/latest" rel="noopener">GitHub releases</a>ページかObtainiumからのみダウンロードし、第三者のMod APKサイトは避けてください。</p></div>
+    </details>
+    </details>
+  </div>
+</section>
+
+<section id="maker" class="maker" aria-labelledby="maker-title">
+  <div class="wrap narrow">
+    <div class="card maker-card">
+      <h2 id="maker-title" class="h3">開発者について</h2>
+      <p>MaglevはHarsh Dayalが開発しています。</p>
+      <p class="maker-links"><a class="btn" href="https://harshdayal.dev" rel="author"><svg class="px" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M11 5H5v2h6V5ZM5 7H3v12h2V7Zm12 12H5v2h12v-2Zm2-6h-2v6h2v-6Zm-8 0H9v2h2v-2Zm2-2h-2v2h2v-2Zm2-2h-2v2h2V9Zm2-2h-2v2h2V7Zm2-2h-2v2h2V5Zm2-2h-2v8h2V3ZM21 3h-8v2h8V3Z"/></svg><span>harshdayal.dev</span></a> <a class="btn" href="https://github.com/Kaos599" rel="me"><svg class="px" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M5 2h4v2H7v2H5V2Zm0 10H3V6h2v6Zm2 2H5v-2h2v2Zm2 2v-2H7v2H3v-2H1v2h2v2h4v4h2v-4h2v-2H9Zm0 0v2H7v-2h2Zm6-12v2H9V4h6Zm4 2h-2V4h-2V2h4v4Zm0 6V6h2v6h-2Zm-2 2v-2h2v2h-2Zm-2 2v-2h2v2h-2Zm0 2h-2v-2h2v2Zm0 0h2v4h-2v-4Z"/></svg><span>GitHubのKaos599</span></a> <a class="btn" href="/maglev/ja/sponsor"><svg class="px" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 22h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 16H5v-2h2v2Zm12 0h-2v-2h2v2ZM5 14H3v-2h2v2Zm16 0h-2v-2h2v2ZM3 12H1V6h2v6Zm20 0h-2V6h2v6ZM13 8h-2V6h2v2ZM5 6H3V4h2v2Zm6 0H9V4h2v2Zm4 0h-2V4h2v2Zm6 0h-2V4h2v2ZM9 4H5V2h4v2Zm10 0h-4V2h4v2Z"/></svg><span>Maglevを支援する</span></a></p>
     </div>
   </div>
 </section>
 </main>
-<footer class="foot" dir="ltr">
+<footer class="foot">
   <div class="wrap foot-in">
-    <p class="made">Made by <a href="https://harshdayal.dev" rel="author">Harsh Dayal</a></p>
+    <p class="made">開発者 <a href="https://harshdayal.dev" rel="author">Harsh Dayal</a></p>
     <ul class="foot-links">
-      <li><a href="https://github.com/Kaos599/Maglev/releases/download/v1.7/Maglev-v1.7-universal.apk" data-dl="link" rel="noopener">Download</a></li>
-      <li><a href="/maglev/docs">Docs</a></li>
-      <li><a href="https://github.com/Kaos599/Maglev" rel="noopener">Source code</a></li>
-      <li><a href="/maglev/compare">Compare apps</a></li>
-      <li><a href="/maglev#faq">FAQ</a></li>
-      <li><a href="https://github.com/Kaos599/Maglev/issues" rel="noopener">Report a bug</a></li>
+      <li><a href="https://github.com/Kaos599/Maglev/releases/download/v1.7/Maglev-v1.7-universal.apk" data-dl="link" rel="noopener" aria-label="Maglev 1.7をダウンロード APK">ダウンロード</a></li>
+      <li><a href="/maglev/docs/ja">ドキュメント</a></li>
+      <li><a href="https://github.com/Kaos599/Maglev" rel="noopener">ソースコード</a></li>
+      <li><a href="/maglev/ja/compare">アプリを比較</a></li>
+      <li><a href="/maglev/ja#faq">FAQ</a></li>
+      <li><a href="https://github.com/Kaos599/Maglev/issues" rel="noopener">バグを報告</a></li>
       <li><a href="https://www.reddit.com/r/MaglevDownloader/" rel="noopener">Reddit</a></li>
-      <li><a href="/maglev/sponsor">Sponsor</a></li>
-      <li><a href="/maglev/privacy">Privacy</a></li>
-      <li><a href="/maglev/brand">Brand</a></li>
-      <li><a href="https://github.com/Kaos599/Maglev/blob/main/LICENSE" rel="noopener">GPL-3.0 licence</a></li>
+      <li><a href="/maglev/ja/sponsor">スポンサー</a></li>
+      <li><a href="/maglev/ja/privacy">プライバシー</a></li>
+      <li><a href="/maglev/ja/brand">ブランド</a></li>
+      <li><a href="https://github.com/Kaos599/Maglev/blob/main/LICENSE" rel="noopener">GPL-3.0ライセンス</a></li>
     </ul>
-    <p class="fine">Languages: <a href="/maglev" hreflang="en">English</a> · <a href="/maglev/fa" hreflang="fa">فارسی</a> · <a href="/maglev/hi" hreflang="hi">हिन्दी</a> · <a href="/maglev/ur" hreflang="ur">اردو</a> · <a href="/maglev/bn" hreflang="bn">বাংলা</a> · <a href="/maglev/ar" hreflang="ar">العربية</a> · <a href="/maglev/pt" hreflang="pt-BR">Português</a> · <a href="/maglev/es" hreflang="es">Español</a> · <a href="/maglev/fr" hreflang="fr">Français</a> · <a href="/maglev/zh" hreflang="zh-Hans">中文</a> · <a href="/maglev/ja" hreflang="ja">日本語</a> · <a href="/maglev/de" hreflang="de">Deutsch</a> · <a href="/maglev/ko" hreflang="ko">한국어</a></p>
-    <p class="fine">Icons are <a href="https://github.com/halfmage/pixelarticons" rel="noopener">Pixelarticons</a> by Gerrit Halfmann (MIT). Fonts are Inter and Silkscreen (SIL Open Font License), served from this site. Maglev v1.7, page updated 21 December 2026.</p>
+    <details class="languages"><summary>言語</summary><p class="fine" dir="ltr"><a href="/maglev" hreflang="en" lang="en">English</a> · <a href="/maglev/fa" hreflang="fa" lang="fa">فارسی</a> · <a href="/maglev/hi" hreflang="hi" lang="hi">हिन्दी</a> · <a href="/maglev/ur" hreflang="ur" lang="ur">اردو</a> · <a href="/maglev/bn" hreflang="bn" lang="bn">বাংলা</a> · <a href="/maglev/ar" hreflang="ar" lang="ar">العربية</a> · <a href="/maglev/pt" hreflang="pt-BR" lang="pt-BR">Português</a> · <a href="/maglev/es" hreflang="es" lang="es">Español</a> · <a href="/maglev/fr" hreflang="fr" lang="fr">Français</a> · <a href="/maglev/zh" hreflang="zh-Hans" lang="zh-Hans">中文</a> · <a href="/maglev/ja" hreflang="ja" lang="ja">日本語</a> · <a href="/maglev/de" hreflang="de" lang="de">Deutsch</a> · <a href="/maglev/ko" hreflang="ko" lang="ko">한국어</a> · <a href="/maglev/ru" hreflang="ru" lang="ru">Русский</a></p></details>
+    <details class="credits"><summary>クレジット</summary><p class="fine" dir="ltr">アイコンはGerrit Halfmannによる<a href="https://github.com/halfmage/pixelarticons" rel="noopener">Pixelarticons</a>（MIT）です。フォントはInterとSilkscreen（SIL Open Font License）で、このサイトから配信しています。Maglev v1.7、ページ更新日 2026年12月26日。</p></details>
   </div>
 </footer>
 </body>

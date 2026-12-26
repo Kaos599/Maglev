@@ -1,6 +1,6 @@
 /**
- * The origin tag every add path hands the engine, so the finished row knows where it came from. One helper builds it, so Stats
- * being off means nothing is attached anywhere.
+ * The origin tag every add path hands the engine, so the finished row knows where it came from. One helper builds it, so with
+ * Stats off nothing is attached anywhere, except that a download is private: its later reads must not use your account.
  */
 import type { StatsTag } from '../../modules/maglev-engine/src/MaglevEngine.types.ts';
 import { getStatsPrefs } from './prefs.ts';
@@ -9,9 +9,9 @@ const MAX_TEXT = 24;
 const MAX_SITE = 253;
 const MAX_DURATION = 172_800;
 
-/** The tag as the engine takes it, or undefined while Stats are off or when nothing in it is usable. */
+/** The tag as the engine takes it, or undefined when nothing in it is usable. With Stats off only the private marks stay. */
 export function statsTag(tag: StatsTag, keep: boolean = getStatsPrefs().keepStats): StatsTag | undefined {
-  if (!keep) return undefined;
+  if (!keep) return tag.noSite ? { noSite: true, ...(tag.account ? { account: true } : {}) } : undefined;
   const out: StatsTag = {};
   const text = (v: unknown, max: number): string | undefined => (typeof v === 'string' && v.length > 0 && v.length <= max ? v : undefined);
   const via = text(tag.via, MAX_TEXT);
@@ -25,6 +25,7 @@ export function statsTag(tag: StatsTag, keep: boolean = getStatsPrefs().keepStat
   const d = tag.durationSec;
   if (typeof d === 'number' && Number.isFinite(d) && d >= 1 && d <= MAX_DURATION) out.durationSec = Math.round(d);
   if (tag.noSite) out.noSite = true;
+  if (tag.account) out.account = true;
   return Object.keys(out).length > 0 ? out : undefined;
 }
 

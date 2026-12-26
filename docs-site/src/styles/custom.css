@@ -114,6 +114,15 @@ html {
   font-variant-numeric: tabular-nums;
 }
 
+/* A long word, usually in a translation, breaks instead of widening the page. Tables keep whole words and scroll. */
+.content-panel {
+  overflow-wrap: anywhere;
+}
+
+.content-panel table {
+  overflow-wrap: normal;
+}
+
 /* Opaque frosted header & mobile TOC bar so scrolled text never bleeds through */
 header.header {
   background: var(--sl-color-bg-nav);
@@ -127,6 +136,28 @@ mobile-starlight-toc nav {
   backdrop-filter: blur(16px);
   -webkit-backdrop-filter: blur(16px);
   border-bottom: 1px solid var(--sl-color-hairline);
+}
+
+/* The mobile sidebar toggle is the only filled circle in the header. Starlight
+   paints it --sl-color-white (near-white here) with a dark hamburger icon, so
+   on a phone it reads as a white blob. Give it the same dark chrome as the
+   rest of the header; the palette flips it back for the light theme. */
+button.sl-menu-button {
+  background-color: var(--maglev-surface) !important;
+  color: var(--sl-color-white) !important;
+  border: 1px solid var(--sl-color-hairline);
+}
+
+button.sl-menu-button:has(~ :popover-open) {
+  background-color: var(--maglev-surface-hover) !important;
+}
+
+/* Keep the visible circle at 2rem but grow the tap target to 44px with an
+   invisible pseudo-element, the same trick the heading anchors use. */
+button.sl-menu-button::after {
+  content: '';
+  position: absolute;
+  inset: -0.375rem;
 }
 
 /* Brand wordmark in header (Silkscreen used only here) */
@@ -152,6 +183,19 @@ mobile-starlight-toc nav {
   letter-spacing: 0.03em;
   text-transform: uppercase;
   line-height: 1;
+}
+
+/* In em, so it follows the text size: at a large size the mark alone fits, and the words stay the link's name. */
+@media (max-width: 18em) {
+  .maglev-site-title .maglev-wordmark,
+  .maglev-site-title .maglev-docs-badge {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
 }
 
 .maglev-docs-badge {
@@ -295,9 +339,17 @@ h1#_top {
 
 .sl-markdown-content .sl-heading-wrapper {
   display: inline-flex;
+  /* At a large text size the # and the copy button drop to the next line instead of leaving the page. */
+  flex-wrap: wrap;
   align-items: center;
   gap: 0.45rem;
   max-width: 100%;
+}
+
+/* A wrapper added around an HTML heading keeps a line to itself, even right under another heading. */
+.sl-markdown-content .sl-heading-wrapper.maglev-own-line {
+  display: flex;
+  width: fit-content;
 }
 
 /* A release note's h4 is a label under its version, so it takes its own line. */
@@ -315,6 +367,8 @@ h1#_top {
 .sl-markdown-content .sl-heading-wrapper > h4 {
   margin: 0 !important;
   line-height: 1.3 !important;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 /* Heading anchor: a quiet # beside the heading, shown on hover or keyboard
@@ -375,7 +429,8 @@ h1#_top {
    still tappable, without cluttering every heading. */
 @media (hover: none) {
   .sl-markdown-content .sl-heading-wrapper .sl-anchor-link {
-    opacity: 0.3;
+    /* The # is all there is to find it by, so it keeps 3:1 against the page. */
+    opacity: 0.75;
   }
 }
 
@@ -413,6 +468,21 @@ h1#_top {
   color: var(--sl-color-gray-3) !important;
 }
 
+/* On a phone Starlight's 18rem minimum forces one pagination card per row.
+   Two smaller columns fit instead, and auto-fit still lets a lone link span
+   the full width. Titles wrap; the tighter padding keeps them readable. */
+@media (max-width: 30rem) {
+  .pagination-links {
+    grid-template-columns: repeat(auto-fit, minmax(min(9.5rem, 100%), 1fr)) !important;
+    gap: 0.75rem !important;
+  }
+
+  .pagination-links a {
+    min-width: 0;
+    padding: 0.55rem 0.7rem !important;
+  }
+}
+
 /* Home splash keeps full container width for the 2x2 card grid */
 [data-has-hero] .sl-markdown-content {
   max-width: none;
@@ -443,6 +513,7 @@ h1#_top {
 }
 
 .hero h1 {
+  overflow-wrap: anywhere;
   font-size: clamp(2.1rem, 3.8vw, 3rem);
   letter-spacing: -0.035em;
   line-height: 1.08;
@@ -506,6 +577,7 @@ h1#_top {
 
 .maglev-release > summary {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
   gap: 0.6rem;
   min-height: 44px;
@@ -596,9 +668,14 @@ h1#_top {
 }
 
 .maglev-md-copy {
+  /* No paragraph spacing above it when it follows the heading directly. */
+  margin: 0;
+  /* Never squeezed by a long heading, and above the anchor's widened tap area. */
+  position: relative;
+  flex: none;
   width: 24px;
   height: 24px;
-  min-height: 0;
+  min-height: 24px;
   padding: 0;
   border: 0;
   background: transparent;
@@ -622,7 +699,8 @@ h1#_top {
 
 @media (hover: none) {
   .maglev-md-copy {
-    opacity: 0.5;
+    /* An icon with no label or outline: 3:1 against the page in both themes. */
+    opacity: 0.75;
   }
 }
 
@@ -838,6 +916,8 @@ h1#_top {
   padding: 0.1rem 0.35rem;
   font-size: 0.875em;
   color: var(--sl-color-white);
+  direction: ltr;
+  unicode-bidi: isolate;
 }
 
 /* Pure-opacity 1px image outlines */
@@ -874,6 +954,29 @@ h1#_top {
   height: auto;
   border-radius: 14px;
   border: 1px solid var(--sl-color-hairline);
+}
+
+@media (max-width: 30rem) {
+  /* A standalone shot is capped at 320px, so it hugs the left edge unless it
+     is centered. Grid shots are already stretched to their track. */
+  .maglev-shot {
+    margin-inline: auto;
+  }
+
+  /* An odd last shot in the 2-column grid sits alone in the left column:
+     let it span the row and center instead. */
+  .maglev-shots .maglev-shot:last-child:nth-child(odd) {
+    grid-column: 1 / -1;
+    justify-self: center;
+    width: min(100%, 320px);
+  }
+
+  /* Any content image narrower than the column is centered on a phone. */
+  .sl-markdown-content p > img:only-child,
+  .sl-markdown-content p > a:only-child > img:only-child {
+    display: block;
+    margin-inline: auto;
+  }
 }
 
 /* Numbered <Steps> timeline */
@@ -951,6 +1054,7 @@ footer .meta {
 /* Icon cards on the docs home: a pixel icon tile, a title and a line of copy. */
 .icon-card {
   display: flex;
+  flex-wrap: wrap;
   align-items: flex-start;
   gap: 0.8rem;
   padding: 1rem;
@@ -981,6 +1085,10 @@ footer .meta {
   display: flex;
   flex-direction: column;
   gap: 0.35rem;
+  /* Beside the icon while there is room for words, below it at a large text size. */
+  flex: 1 1 8rem;
+  min-width: 0;
+  overflow-wrap: break-word;
 }
 
 .icon-title {

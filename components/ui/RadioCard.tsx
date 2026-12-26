@@ -2,16 +2,19 @@ import React, { useMemo } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, radius, spacing, touch, type } from '../../constants/theme';
+import { perTheme } from '../../constants/perTheme';
 import { PixelIcon, PixelIconName } from '../PixelIcon';
 import { PressableScale } from './PressableScale';
 
 export interface RadioCardProps {
   title: string;
-  description: React.ReactNode;
+  /** Left out when the name says it all: the row is shorter then. */
+  description?: React.ReactNode;
   icon: PixelIconName;
   /** Icon colour. Defaults to the muted text colour. */
   iconColor?: string;
   selected: boolean;
+  disabled?: boolean;
   onPress: () => void;
   /** Dashed, transparent card that fades when not selected (the Skip option). */
   dashed?: boolean;
@@ -33,6 +36,7 @@ export function RadioCard({
   icon,
   iconColor,
   selected,
+  disabled = false,
   onPress,
   dashed,
   titleAccessory,
@@ -44,25 +48,26 @@ export function RadioCard({
   const styles = useMemo(() => makeStyles(colors), [colors]);
   return (
     <PressableScale
+      disabled={disabled}
       onPress={onPress}
       haptic="select"
       testID={testID}
       scaleTo={0.99}
       accessibilityRole="radio"
       accessibilityLabel={accessibilityLabel ?? title}
-      accessibilityState={{ checked: selected, selected }}
-      style={[styles.card, dashed && styles.dashed, selected && styles.selected]}
+      accessibilityState={{ checked: selected, selected, disabled }}
+      style={[styles.card, !description && styles.short, dashed && styles.dashed, selected && styles.selected]}
     >
       <View style={styles.top}>
         <View style={styles.iconBox}>
           <PixelIcon name={icon} size={20} color={iconColor ?? colors.textMuted} />
         </View>
-        <View style={[styles.main, dashed && !selected && styles.faded]}>
+        <View style={[styles.main, !description && styles.nameOnly, dashed && !selected && styles.faded]}>
           <View style={styles.titleRow}>
             <Text style={styles.title}>{title}</Text>
             {titleAccessory}
           </View>
-          <Text style={styles.desc}>{description}</Text>
+          {description ? <Text style={styles.desc}>{description}</Text> : null}
         </View>
         <View style={[styles.radio, selected && styles.radioOn]}>{selected ? <View style={styles.dot} /> : null}</View>
       </View>
@@ -71,7 +76,7 @@ export function RadioCard({
   );
 }
 
-const makeStyles = (c: ThemeColors) =>
+const makeStyles = perTheme((c: ThemeColors) =>
   StyleSheet.create({
     card: {
       gap: spacing.md,
@@ -84,6 +89,7 @@ const makeStyles = (c: ThemeColors) =>
       borderRadius: radius.md,
       backgroundColor: c.bg,
     },
+    short: { minHeight: 48, paddingVertical: spacing.sm },
     top: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
     dashed: { borderStyle: 'dashed', backgroundColor: 'transparent' },
     selected: { borderStyle: 'solid', borderColor: c.selBorder, backgroundColor: c.selBg },
@@ -97,6 +103,8 @@ const makeStyles = (c: ThemeColors) =>
       borderRadius: radius.sm,
     },
     main: { flex: 1, minWidth: touch.min, minHeight: touch.min - 20 },
+    // The name stays level with the icon.
+    nameOnly: { justifyContent: 'center' },
     faded: { opacity: 0.7 },
     titleRow: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: spacing.sm },
     title: { ...type.monoBold, fontSize: type.size.md, color: c.text },
@@ -111,4 +119,5 @@ const makeStyles = (c: ThemeColors) =>
     },
     radioOn: { borderColor: c.accent },
     dot: { width: 8, height: 8, backgroundColor: c.accent },
-  });
+  }),
+);

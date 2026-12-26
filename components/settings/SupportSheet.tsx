@@ -1,3 +1,4 @@
+import { maglevEngine } from 'maglev-engine';
 import React, { useEffect, useMemo, useState } from 'react';
 import { Linking, StyleSheet, Text, View } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
@@ -8,7 +9,7 @@ import { useEngineActions } from '../../context/EngineContext';
 import { ThemeColors, radius, spacing, touch, type } from '../../constants/theme';
 import { KOFI_URL, SPONSORS_URL, UPI_ID, aboutExtrasCopy } from '../../constants/aboutCopy';
 import { UPI_QR_TILE, UPI_QR_XML } from '../../constants/upiQr';
-import { Button, ListRow, PressableScale, Sheet } from '../ui';
+import { Button, ButtonPair, ListRow, PressableScale, Sheet } from '../ui';
 import { PixelIcon } from '../PixelIcon';
 
 const copy = aboutExtrasCopy.support;
@@ -44,6 +45,7 @@ export function SupportSheet({ visible, onClose }: { visible: boolean; onClose: 
 
   // A phone with no browser to take the link must not leave a dead tap: copy the link, or show it if copying fails too.
   const openSponsors = () => {
+    void maglevEngine.noteNewsUse('support');
     Linking.openURL(SPONSORS_URL).catch(async () => {
       const sp = copy.sponsors;
       showNotice({ message: (await copyText(SPONSORS_URL)) ? sp.linkCopied : sp.linkFailed(SPONSORS_URL) });
@@ -110,8 +112,11 @@ export function SupportSheet({ visible, onClose }: { visible: boolean; onClose: 
           <Text style={s.id} selectable>
             {UPI_ID}
           </Text>
-          <Button label={upi.copy} fullWidth onPress={() => void onCopy()} />
           <Text style={s.note}>{upi.note}</Text>
+          <ButtonPair>
+            <Button label={upi.copy} fullWidth onPress={() => void onCopy()} />
+            <Button label="Back" variant="secondary" fullWidth onPress={onBack} />
+          </ButtonPair>
         </View>
       )}
     </Sheet>

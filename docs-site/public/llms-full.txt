@@ -1,7 +1,8 @@
 # Maglev Docs (Full Text)
 
-> Complete plain-Markdown documentation for Maglev on Android.
+> Complete plain-Markdown documentation for Maglev on Android, in English.
 > Index: https://harshdayal.dev/maglev/docs/llms.txt
+> Translated pages are listed per language in the index; this file has the English pages.
 
 ---
 
@@ -98,9 +99,9 @@ Code: NOT_INITIALIZED
 
 URL: https://harshdayal.dev/maglev/docs/errors/debrid
 
-Fix error messages when sending torrents through TorBox, AllDebrid, Real-Debrid, or Offcloud, including API keys, expired plans, and failed jobs.
+Fix error messages when sending torrents through TorBox, AllDebrid, Real-Debrid, Offcloud, or Premiumize, including API keys, expired plans, and failed jobs.
 
-Messages shown when a debrid service stops or refuses a torrent. Every stopped job can fall back to downloading directly. The messages use TorBox as the example service; yours shows its own name.
+Find the message Maglev showed when your service stopped or refused a torrent. Most examples use TorBox. Premiumize has its own messages for account limits and replies Maglev couldn't confirm.
 
 Related: [Debrid services](/maglev/docs/guides/debrid)
 
@@ -145,6 +146,12 @@ Code: DEBRID_TOO_LARGE
 ### Your TorBox account is full
 
 All its active downloads are in use. Try again when one finishes.
+
+Code: DEBRID_LIMIT
+
+### Premiumize reached a limit
+
+Check your fair-use points and service limits on Premiumize, then try again.
 
 Code: DEBRID_LIMIT
 
@@ -196,6 +203,12 @@ Something went wrong. Try again, or download it directly.
 
 Code: DEBRID_UNKNOWN
 
+### Couldn't confirm the Premiumize response
+
+Check your Premiumize account. If the torrent isn't there, remove it here and add it again.
+
+Code: DEBRID_UNKNOWN
+
 ---
 
 # Maglev error messages reference
@@ -210,7 +223,7 @@ Every message Maglev can show, grouped by where it happened. Each entry has the 
 - [Links and files](/maglev/docs/errors/links-and-files): direct file links, cloud share links, streams.
 - [Torrents](/maglev/docs/errors/torrents): magnet links, `.torrent` files, trackers.
 - [Storage](/maglev/docs/errors/storage): free space, SD cards, folders, permissions.
-- [Debrid](/maglev/docs/errors/debrid): TorBox, AllDebrid, Real-Debrid and Offcloud jobs.
+- [Debrid](/maglev/docs/errors/debrid): TorBox, AllDebrid, Real-Debrid, Offcloud and Premiumize jobs.
 - [App startup](/maglev/docs/errors/app): the downloader did not start.
 
 ## Find your message
@@ -527,7 +540,7 @@ Code: SITE_NEEDS_LOGIN
 
 Maglev could not finish reading the video details from this site.
 
-**What to do:** Tap **Try again**. If it still fails, run **Settings → Video sites → Update now**.
+**What to do:** Tap **Try again**. If it still fails, run **Settings → Video sites → Update now**. **Open in another app** passes the link, and nothing else, to another app on your phone.
 
 Code: SITE_FAILED
 
@@ -715,7 +728,15 @@ Maglev could not reach the site over your current connection.
 
 Code: NETWORK
 
-### YouTube needs a part of Maglev that doesn't run on this phone. Reinstalling Maglev may fix it.
+### Restart Maglev to restore the previous video reader. Then open the link again.
+
+Code: SITE_RESTORE_PENDING
+
+### The video reader couldn't start. In Android Settings, open Apps → Maglev → Storage. If Maglev is on an SD card, move the app to internal storage. Leave your download folder as it is. Then try again.
+
+Code: SITE_READER_FAILED
+
+### The YouTube helper failed its check. If Maglev is on an SD card, move the app to internal storage and try again. Leave your download folder as it is.
 
 The helper needed to read this site's page stopped unexpectedly.
 
@@ -900,7 +921,7 @@ URL: https://harshdayal.dev/maglev/docs/for-ai
 
 Paste a ready prompt or point an AI assistant at the plain Markdown pages, llms.txt index, and llms-full.txt bundle for Maglev documentation.
 
-These docs are written for people and for AI assistants. Every page is a normal web page, and the same text is also available as Markdown, so an assistant can read it without guessing from the layout. Nothing here needs an account or a key.
+These docs are written for people and for AI assistants. Every page is a normal web page, and every page that search engines index is also available as Markdown, so an assistant can read it without guessing from the layout. Nothing here needs an account or a key.
 
 ## Paste a prompt
 
@@ -908,9 +929,9 @@ Copy a prompt below, change the topic or the problem to yours, and send it to yo
 
 ## What an assistant can read
 
-- **llms.txt** (the index): https://harshdayal.dev/maglev/docs/llms.txt - a short summary of the site and one line per page, with its title, address and description. Use it to choose a page.
-- **llms-full.txt** (every page in one file): https://harshdayal.dev/maglev/docs/llms-full.txt - the full text of every page in order, each entry starting with its URL. Use it when a question spans several pages.
-- **Per-page Markdown**: every page is also at its address plus `.md`. This page is https://harshdayal.dev/maglev/docs/for-ai, so its Markdown is https://harshdayal.dev/maglev/docs/for-ai.md. The home page is https://harshdayal.dev/maglev/docs/index.md.
+- **llms.txt** (the index): https://harshdayal.dev/maglev/docs/llms.txt - a short summary of the site and one line per page, with its title, address and description, plus a section for each language that has translations. Use it to choose a page.
+- **llms-full.txt** (every English page in one file): https://harshdayal.dev/maglev/docs/llms-full.txt - the full text of every English page in order, each entry starting with its URL. Use it when a question spans several pages.
+- **Per-page Markdown**: an indexable page is also at its address plus `.md`. This page is https://harshdayal.dev/maglev/docs/for-ai, so its Markdown is https://harshdayal.dev/maglev/docs/for-ai.md. The home page is https://harshdayal.dev/maglev/docs/index.md. A page that only shows English text under a language URL is not indexed and may have no Markdown copy.
 - **Sitemap**: https://harshdayal.dev/maglev/docs/sitemap-index.xml - every page address on the site, for a tool that crawls.
 
 No account, API key or private data is needed to read any of them. They are public files, like the pages themselves.
@@ -942,7 +963,7 @@ Maglev's browser blocks ads, trackers and pop-ups with Brave's blocking engine (
 
 Ad blocking is on by default. Open **Settings → Browser → Filter lists** to see what is on:
 
-- **Built in** lists such as EasyList, EasyPrivacy, uBlock Origin filters, badware protection, unbreak fixes, Maglev fixes and HaGeZi's tracker and telemetry list.
+- **Built in** lists such as EasyList, EasyPrivacy, uBlock Origin filters, badware protection, unbreak fixes and Maglev fixes.
 - Groups for **Malware**, **Multipurpose**, **Annoyances** and **Regions**. A list you turn on downloads to your phone then.
 - **Add list address** for a list you found yourself, and **Update now** to refresh everything.
 
@@ -968,6 +989,9 @@ In **Settings → Browser → Privacy and site data**:
 - **Save history**, **Suggest from history** and **Clear history when Maglev closes** control what is kept.
 - **Keep pop-up and ad choices from private tabs** decides whether the choices you make in a private tab survive it.
 - **Clear browsing data** clears cookies, cache and history at once.
+- **Block cookies from other sites** stops other sites from following you across pages.
+
+Some video players and sign-ins sit inside a page but come from another site, and they need those cookies. Open the page, tap **⋮** and turn on **Allow cookies from other sites**. It is for that site only, and the page reloads. When you go there from another page, that page can use those cookies too for a moment, ten seconds at most. When you send a form from there to another site, the page that opens can use them until it starts to show. Turn it off again there, in **Site settings**, or in **Settings → Browser → Ads and pop-ups → Sites with their own setting**. In a private tab it lasts until you close the tab.
 
 Private browsing never sends your signed-in account cookies, so video downloads that need an account are refused there. Use a normal tab or **Sites that use your account**.
 
@@ -1017,6 +1041,8 @@ The body copy and long text stay in Inter for readability.
 ## Tabs
 
 **Tabs** decides which bottom tabs are visible. **Reorder tabs** changes their order. Hiding a tab does not delete anything; its features stay reachable from other screens.
+
+**Show tab names** is on by default. Turn it off to show icons only in a lower bar, which leaves a little more room for your lists. Hold a tab to see its name. Screen readers still say every name.
 
 Feeds is hidden by default on new installs, while Browser takes its place. Turn either one on or off at any time.
 
@@ -1139,6 +1165,7 @@ Type an address or search words in the bar, or tap it to pick a bookmarked or re
 - Pull down on a page to reload it.
 - Tabs can be grouped, and a group collapses into one row.
 - **Find in page**, **Desktop site** and text size live in the page menu and browser settings.
+- **Save as PDF** in the page menu opens Android's print screen for the page. Pick **Save as PDF** there, then a folder. The file is named after the page. Wait for the page to load first, and scroll down once on pages that load as you scroll.
 - **Dark pages** darkens sites that only have a light look.
 - Set your own search engine, such as SearXNG or Kagi, in **Settings → Browser → General**.
 
@@ -1146,14 +1173,25 @@ Type an address or search words in the bar, or tap it to pick a bookmarked or re
 
 Play a video on a page, then open **Find videos** and tap the video to pick a quality or download it. A site that sends the video in small stream pieces is combined into one playable file when it finishes. DRM-protected streams cannot be saved.
 
-Long-press a video or a link for a direct menu too. Files a page offers land in the found-files tray, where you can add them one at a time or in a batch. Downloads keep the page's cookies and referrer, so sites that check where a file came from still work.
+Long-press a video or a link for a direct menu too. Files a page offers land in the **Found** list, where you can add them one at a time or together. A PDF shown inside a page is listed too, whatever its address looks like. The download button over the page opens it. The number is how many files the page has, and the sign follows the files and videos you started from that page, not torrents: a line while they download, a pause sign, a check when one finishes, and a warning if one fails. Downloads keep the page's cookies and referrer, so sites that check where a file came from still work.
+
+In the **Found** list:
+
+- **Scan again** (the circular arrow at the top) looks for files the page added since. Nothing listed goes away, and your order, filters and ticks stay. **Show** takes you to the new files, which are marked **New**. Files you removed stay removed, unless the list is empty.
+- **Select**, then **Select all**, ticks everything your filters show. Streams, apps, files already in Transfers and, with a size limit on, files of unknown size are left out. Tap **Why?** to see how many of each.
+- **Add to queue** puts the ticked files in Transfers under **Not started**, in your usual folder. **Download** lets you check names and the folder first. Many files are fine: they start a few at a time, as set in **Downloads at once**.
+- **Sort and filter** sorts by size, newest, name or the order the files were found in. Turn on **All images** there to list small pictures and page backgrounds too, in this tab.
+
+One page can list 500 files. After that, new files push out the oldest.
 
 ## Tabs, bookmarks and history
 
 - **Bookmarks**: add from the page menu, then search, rename or remove them. Import and export work with other browsers' HTML files.
+- **Folders**: tap **Choose folder** on the "Bookmark added" message, or open a saved bookmark. On the Bookmarks screen, long press to select bookmarks, then **Move to**. Folders are one level deep, and deleting one keeps its bookmarks.
+- **Site icons**: bookmarks and start page tiles show a site's icon after you have opened it in Maglev's browser. Private tabs save none, and no icon service is used. Clearing browsing data removes them.
 - **History**: search it, clear it, or turn saving off. **Clear history when Maglev closes** is in **Settings → Browser → Privacy and site data**.
 - **Private browsing**: keeps no history and does not reopen your tabs. When you turn it off, Maglev signs you out of every site in its browser, so keep it on while you are signed in somewhere you care about. Cookies and cached pages from sites you visited in private mode are cleared; site storage and third-party cookies can stay.
-- **Start page**: bookmarks, the sites you visit most, and recent pages.
+- **Start page**: folders and bookmarks, the sites you visit most, and recent pages.
 
 ## Privacy
 
@@ -1256,7 +1294,7 @@ Whenever a transfer is held by one of these rules, its card explains why and off
 
 URL: https://harshdayal.dev/maglev/docs/guides/debrid
 
-Connect your own TorBox, AllDebrid, Real-Debrid, or Offcloud account to turn torrents into direct downloads inside Maglev without peer sharing.
+Connect your own TorBox, AllDebrid, Real-Debrid, Offcloud, or Premiumize account to turn torrents into direct downloads inside Maglev without peer sharing.
 
 **Quick answer:** Connect your account in **Settings → Debrid services**, then pick **Debrid** when you add a torrent.
 
@@ -1266,8 +1304,8 @@ A **debrid** service downloads a torrent on its own servers, then gives you the 
 
 1. Open **Settings → Debrid services**.
 2. Turn on **Use debrid**.
-3. Tap a service under **Services**: **TorBox**, **AllDebrid**, **Real-Debrid** or **Offcloud**.
-4. Sign in on the service's website with the code or PIN Maglev shows, or paste an API key.
+3. Tap a service under **Services**: **TorBox**, **AllDebrid**, **Real-Debrid**, **Offcloud** or **Premiumize**.
+4. Sign in on the service's website with the code or PIN Maglev shows, or paste an API key. Offcloud and Premiumize use an API key only.
 
 Every debrid service in Maglev is marked Experimental. Each needs a paid plan with that service that allows app access, and may not work for every account. TorBox Free accounts work on TorBox's website; a paid TorBox plan lets Maglev use them.
 
@@ -1279,7 +1317,13 @@ Under **Settings → Debrid services → Adding torrents**:
 
 - **Default for new torrents** is the choice Add torrent starts on. You can change it for each torrent.
 - **If the service doesn't have it** chooses what happens when the service has not cached the torrent yet: **Ask**, **Fetch it there** (uses one of your account's active downloads), or **Download directly**.
-- **Remove from the service after download** frees your account's space once the files are on your phone.
+- **Remove from the service after download** tries to remove transfers Maglev added after saving the files. Turn this off to pick more files later. Premiumize keeps files and folders in your cloud storage.
+
+## Download more files
+
+Turn off **Remove from the service after download** before the transfer finishes. Open the transfer in Maglev and tap **Download more files**. All remaining files start selected. Untick any you don’t want, then tap **Start download**. Your earlier downloads stay in place.
+
+This option needs a retained transfer with a file list, unpicked files and the same connected account. Keep the transfer in your history. If the service has removed its copy, you may need to send the torrent again.
 
 ## Privacy
 
@@ -1447,7 +1491,7 @@ Every guide, grouped by what you want to do. Use search if you know the words.
 - [Saved search watches in Maglev](/maglev/docs/guides/watches): Save a search query as a Watch in Maglev and get an Android notification whenever a matching new copy or release appears across your enabled sources.
 - [Feeds and auto-download](/maglev/docs/guides/feeds): Subscribe to RSS feeds in Maglev on Android, filter items with title rules, and automatically queue matching episodes or releases as they appear.
 - [Speed, queue and sharing](/maglev/docs/guides/speed-and-seeding): Set download and upload speed limits, connections per torrent, active transfer counts, and automatic rules for when torrents stop sharing in Maglev.
-- [Debrid services with Maglev](/maglev/docs/guides/debrid): Connect your own TorBox, AllDebrid, Real-Debrid, or Offcloud account to turn torrents into direct downloads inside Maglev without peer sharing.
+- [Debrid services with Maglev](/maglev/docs/guides/debrid): Connect your own TorBox, AllDebrid, Real-Debrid, Offcloud, or Premiumize account to turn torrents into direct downloads inside Maglev without peer sharing.
 - [Files already on your phone](/maglev/docs/guides/continue-existing-files): What Maglev checks when files for a torrent, link or video are already in the download folder, and what each choice does.
 
 ## Manage
@@ -2374,7 +2418,9 @@ The in-app updater adds these permissions to the manifest. A build made for a st
 
 ## What Maglev does not ask for
 
-Maglev never asks for location. It also does not ask for contacts, camera, microphone, phone, SMS or overlay permissions. The overlay (`SYSTEM_ALERT_WINDOW`), biometric (`USE_BIOMETRIC`) and fingerprint (`USE_FINGERPRINT`) permissions are explicitly blocked, so they stay out of the app even if a library asks for them. Maglev uses none of them.
+Maglev never asks for location. It also does not ask for contacts, camera, microphone, phone, SMS or overlay permissions. The overlay (`SYSTEM_ALERT_WINDOW`) and the old fingerprint (`USE_FINGERPRINT`) permissions are explicitly blocked, so they stay out of the app even if a library asks for them. Maglev uses neither.
+
+Maglev declares `USE_BIOMETRIC` for one thing: Android's own fingerprint or screen-lock prompt before a saved browser password is opened. Android grants it at install, and Maglev never sees your fingerprint.
 
 ---
 
@@ -2788,7 +2834,7 @@ Open the download and tap Change beside Link. Paste a new link, or use Find it o
 
 ### Download through a debrid service
 
-Connect TorBox, AllDebrid, Real-Debrid or Offcloud, then pick Direct or Debrid when you add a torrent. It needs a paid plan with that service. Experimental.
+Connect TorBox, AllDebrid, Real-Debrid, Offcloud or Premiumize, then pick Direct or Debrid when you add a torrent. It needs a paid plan with that service. Experimental.
 
 **Where:** Settings › Debrid services
 
@@ -2934,9 +2980,9 @@ One row lists the ways to support the app. Maglev is free and has no ads.
 
 URL: https://harshdayal.dev/maglev/docs/settings
 
-Complete index of all 39 Settings screens and 245 options in Maglev for Android, with plain-English explanations and defaults.
+Complete index of all 40 Settings screens and 258 options in Maglev for Android, with plain-English explanations and defaults.
 
-Use the search box at the top of the **Settings** tab in Maglev to jump directly to any option and highlight it. This page lists all 245 options across 39 screens.
+Use the search box at the top of the **Settings** tab in Maglev to jump directly to any option and highlight it. This page lists all 258 options across 40 screens.
 
 ## About
 
@@ -2999,6 +3045,7 @@ Use the search box at the top of the **Settings** tab in Maglev to jump directly
 | Speed totals | General | Shows total download and upload speed above your transfers, with Pause all. Default: Off. |
 | Tabs | General | Chooses which tabs appear in the bar and their order; Transfers and Settings always show. Default: Feeds is hidden. The Assistant tab only appears while the Assistant is on in Settings. |
 | Reorder tabs | General | Opens a sheet where you move tabs up or down to change their order. |
+| Show tab names | General | Shows the name under each icon in the bottom bar. When off, the bar shows icons only and is lower. Default: On. With names off, hold a tab to see its name. |
 | App icon | General | Picks the launcher icon Maglev uses on your home screen. Default: Teal. Android only; the change appears after you leave Maglev. |
 | Swipe to pause or remove | General | Lets you swipe a download right to pause or resume it, or left to remove it from the list. Default: On. Removing a download from the list keeps its files. |
 | Vibration | General | Turns short buzzes on taps, on downloads that start and on downloads that finish on or off. Default: On. Notification vibration is set in Android settings instead. |
@@ -3051,6 +3098,7 @@ Use the search box at the top of the **Settings** tab in Maglev to jump directly
 | Import bookmarks | Your pages | Adds bookmarks from an HTML file or a Safari ZIP. |
 | Export bookmarks | Your pages | Saves your bookmarks as an HTML file that other browsers can import. |
 | History | Your pages | Opens the pages you visited, grouped by day. |
+| Passwords | Privacy and safety | Opens the Passwords page, where you choose which app keeps your passwords and manage the ones Maglev saved. |
 | General | Browsing | Opens the browser's general settings: search engine, text size, pages, links and tabs. |
 | Start page | Browsing | Opens the start page settings for often visited sites and bookmarks. |
 | Privacy and site data | Privacy and safety | Opens private browsing, history, cookie and clear-data settings. |
@@ -3066,7 +3114,7 @@ Use the search box at the top of the **Settings** tab in Maglev to jump directly
 | Ask me | Pop-ups and redirects | Asks with a card before a pop-up opens; this is the default. |
 | Always block | Pop-ups and redirects | Blocks pop-ups and redirects without asking. |
 | Always allow | Pop-ups and redirects | Lets pop-ups open in a new tab without asking. |
-| Sites with their own setting | Pop-ups and redirects | Every site where you set pop-up or redirect rules just for that site. |
+| Sites with their own setting | Pop-ups and redirects | Every site where you set pop-up, redirect or cookie rules just for that site. |
 | Filter lists | Ads | Opens the lists that decide what is blocked, with a switch for each. Open it to turn a list on or off, or to update them. |
 | Blocked pop-ups | Pop-ups and redirects | Lists the pop-ups blocked for each site, where you can unblock them or allow them instead. |
 
@@ -3096,7 +3144,7 @@ Use the search box at the top of the **Settings** tab in Maglev to jump directly
 | uBlock Origin quick fixes | Built in | Applies same-day fixes for sites that the other lists break. Default: On. |
 | Adblock Warning Removal List | Built in | Turns off the “turn off your ad blocker” walls some sites show. Default: On. |
 | Maglev fixes | Built in | Catches sign-in pop-ups and open-in-app banners that other lists miss. Default: On. |
-| HaGeZi Pro: trackers and telemetry | Built in | Blocks tracking, telemetry and ad servers that DNS blockers catch. Default: On. |
+| HaGeZi Pro: trackers and telemetry | Built in | Blocks tracking, telemetry and ad servers that DNS blockers catch. Default: Off. Turn it on if you want extra DNS-level tracking coverage beyond the built-in lists. |
 | StevenBlack hosts | Built in | Adds a large hosts list of ad and malware addresses. Default: Off. Turn it on if you want extra coverage beyond the built-in lists. |
 | Malware | Malware | The Malware group of uBlock Origin lists, for sites that spread scams, phishing and malicious downloads. |
 | Multipurpose | Multipurpose | The Multipurpose group of general hosts lists that block ad and tracking servers. |
@@ -3110,8 +3158,10 @@ Use the search box at the top of the **Settings** tab in Maglev to jump directly
 | Option | Section | Notes |
 |---|---|---|
 | Hide small files in Find videos | Found files | Hides video and audio under 1 MB and images under 50 KB in the list of found files. Default: On. |
+| Say when files are found | Found files | Says in a short note how many files a page has, once it has loaded. Only while the Found button is off, since the button already shows the count. Default: On. |
 | Name found files after the page | Found files | Names a found file after the page when the site gives it a meaningless name. Default: On. |
-| Show Files button | Found files | Shows a Files button over web pages. Hold and drag it to move it; Files is always in the page's ⋮ menu too. Default: On. |
+| Show Found button | Found files | Shows a download button over web pages, with the number of files the page has. Its sign shows how the files and videos you started from the page are doing, not torrents. Hold and drag it to move it, or choose its place; Found is always in the page's ⋮ menu too. Default: On. |
+| Found button place | Found files | Puts the Found button at the top, middle or bottom of the left or right side, without dragging it. The note about found files shows there too, even with the button off. Default: Bottom right. |
 | Use https when possible | Security | Tries the secure https address of a page before the plain http one. Default: On. |
 
 ## Browser · General
@@ -3129,11 +3179,22 @@ Use the search box at the top of the **Settings** tab in Maglev to jump directly
 | Open links in this group | Tabs | Puts a link that a tab opens into that tab's group. Default: Off. Turn it on if you keep your tabs in groups. |
 | Dark pages | Pages | Darkens pages that only have a light look while Maglev is dark. Default: On. |
 
+## Browser · Passwords
+
+| Option | Section | Notes |
+|---|---|---|
+| Who saves and fills | General | Choose your phone's password app or Maglev. Only that one offers to save and fill in passwords in the browser. If your phone has a password app set, it stays in charge until you change this. |
+| Ask to save passwords | Saved in Maglev | Turns the question off on every site. Filling in saved passwords still works. Maglev never asks in private tabs or on pages without https. Default: On. |
+| Saved passwords | Saved in Maglev | Search, show, copy, edit and delete saved passwords, or add one by hand. Showing, copying, changing and deleting ask for your fingerprint or screen lock. |
+| Import passwords | Saved in Maglev | Reads a CSV or JSON file from another browser or password app. You see what is in it before anything is added, and you can undo the import. |
+| Export passwords | Saved in Maglev | Writes a CSV file that other browsers can import. Anyone who opens the file can read the passwords in it. |
+| Sites that never ask | Saved in Maglev | Sites where you tapped Never for this site. Remove one to be asked again. |
+
 ## Browser · Privacy and site data
 
 | Option | Section | Notes |
 |---|---|---|
-| Clear browsing data | Cookies and site data | Clears history, cookies, site data and cached pages, each with its own checkbox. Use it when you want to sign out of sites or free space. |
+| Clear browsing data | Cookies and site data | Clears history, cookies, site data and cached pages, each with its own checkbox. Saved passwords stay unless you tick them. Use it when you want to sign out of sites or free space. |
 | Private browsing | History | Keeps no history or open tabs and clears cookies and cached pages when you leave the browser. Default: Off. Turn it on for browsing you don't want saved. |
 | Keep pop-up and ad choices from private tabs | History | Keeps the pop-up and ad choices you make in private tabs after private browsing ends. Default: Off. Turn it on if you want those choices to stick. |
 | Save history | History | Keeps the pages you open on this phone. Default: On. |
@@ -3150,7 +3211,8 @@ Use the search box at the top of the **Settings** tab in Maglev to jump directly
 | Block automatic redirects | General | Stops this site from moving you to another site by itself. Default: Off. Turn it on for a site that keeps redirecting you somewhere. |
 | Add destination | General | Adds an address that this site may redirect you to, even on its own. |
 | Pop-ups | General | Chooses this site's pop-ups: browser default, always allow or always block. Default: Use browser default. |
-| Add site | General | Opens a site's own settings after you type its address. Use it when one site needs its own pop-up or redirect rules. |
+| Allow cookies from other sites | General | Lets other sites use cookies on this site's pages, for a player or sign-in that comes from another site. When you go there from another page, that page can use them too for a moment, ten seconds at most. When you send a form from there to another site, the page that opens can use them until it starts to show. The same switch is in the page's ⋮ menu. Default: Off. Turn it on for a site whose player or sign-in doesn't work. |
+| Add site | General | Opens a site's own settings after you type its address. Use it when one site needs its own pop-up, redirect or cookie rules. |
 | Search sites | General | Filters the site list as you type part of an address. |
 
 ## Browser · Start page
@@ -3170,9 +3232,10 @@ Use the search box at the top of the **Settings** tab in Maglev to jump directly
 | AllDebrid | Services | Opens AllDebrid's sheet to sign in with a PIN or paste an API key, and to disconnect. It is experimental and needs a paid plan. |
 | Real-Debrid | Services | Opens Real-Debrid's sheet to sign in with a code or paste an API token, and to disconnect. It is experimental and needs a paid plan. |
 | Offcloud | Services | Opens Offcloud's sheet to paste an API key and to disconnect. It is experimental and needs a paid plan. |
+| Premiumize | Services | Connect Premiumize with an API key or disconnect it. The account sheet shows available fair use details. This experimental service needs a paid plan. |
 | Default for new torrents | Adding torrents | Sets what Add torrent starts on, Direct or a connected service. Default: Direct. |
 | If the service doesn't have it | Adding torrents | Chooses what happens when the service doesn't have a torrent cached: ask, fetch it there, or download directly. Default: Ask. |
-| Remove from the service after download | Adding torrents | Removes the torrent from your debrid account once the files are on your phone, which frees space. Default: On. |
+| Remove from the service after download | Adding torrents | Tries to remove transfers Maglev added after saving the files. Turn this off to pick more files later. Premiumize keeps files and folders in your cloud storage. Default: On. |
 
 ## Languages
 
@@ -3201,6 +3264,7 @@ Use the search box at the top of the **Settings** tab in Maglev to jump directly
 
 | Option | Section | Notes |
 |---|---|---|
+| Reminders | General | Offers occasional tips, release notes and ways to support Maglev. Download alerts stay the same. Default: Off. Choosing Not now twice in a row stops reminders for this installation. |
 | Finished-download alerts | General | Opens Android's settings for finished-download alerts, where you choose their sound and banners. |
 | Live progress in status bar | General | Shows download progress at the top of your screen on Android 16 and later. The row opens Android's live update settings for Maglev. |
 | How downloads look in notifications | General | Chooses whether downloads share one summary notification or get one each, up to five. Default: One summary. |
@@ -3386,7 +3450,7 @@ URL: https://harshdayal.dev/maglev/docs/start/find-your-way
 
 Tour every tab in Maglev on Android, learn what Transfers, Browser, Search, and Settings do, and see how to customize tabs and search any setting.
 
-Maglev organizes everything into a bottom tab bar. You can hide or reorder tabs in **Settings → Appearance → Tabs**.
+Maglev organizes everything into a bottom tab bar. You can hide or reorder tabs in **Settings → Appearance → Tabs**, or turn off **Show tab names** there for a lower bar with icons only.
 
 ## Tabs
 
@@ -3403,7 +3467,7 @@ Maglev organizes everything into a bottom tab bar. You can hide or reorder tabs 
 
 Open **Settings** and use the search box at the top. Type a word like `folder`, `vpn`, `battery`, or `font` and tap the result to jump straight to that row.
 
-All 240 options are listed on one page in [All settings](/maglev/docs/settings).
+Every option is listed on one page in [All settings](/maglev/docs/settings).
 
 ---
 
@@ -3518,7 +3582,7 @@ URL: https://harshdayal.dev/maglev/docs/start/permissions
 
 See what Maglev's first-launch permission screens ask for on Android, what happens if you allow or skip each one, and where to change them later.
 
-When you open Maglev for the first time, a few short screens set up notifications, the download folder, background running and mobile data. You can accept each one or move on, and every choice can be changed later.
+When you open Maglev for the first time, a few short screens set up notifications, the download folder, background running, mobile data and optional reminders. You can accept each one or move on, and every choice can be changed later.
 
 ## The steps, in order
 
@@ -3530,7 +3594,9 @@ When you open Maglev for the first time, a few short screens set up notification
 
 4. **Keep running.** Android may stop downloads to save battery. **Allow** opens Android's battery settings with a request to exempt Maglev, so downloads can keep going in the background. **Skip** leaves the setting as it is.
 
-5. **Mobile data.** Choose **Wi-Fi only** or **Wi-Fi and mobile data**, then tap **Continue**. **Wi-Fi and mobile data** is selected at first. **Wi-Fi only** makes downloads wait until you are on Wi-Fi. **Continue** saves the choice and finishes setup.
+5. **Mobile data.** Choose **Wi-Fi only** or **Wi-Fi and mobile data**, then tap **Continue**. **Wi-Fi and mobile data** is selected at first. **Wi-Fi only** makes downloads wait until you are on Wi-Fi. **Continue** opens the reminders screen.
+
+6. **Want occasional reminders?** Choose **Keep off** or **Turn on reminders** to finish setup. Reminders offer tips, updates and ways to support Maglev at most once every 14 days. Download alerts stay the same. If you choose **Not now** on two reminders in a row, reminders stop for good on this installation.
 
 ## What the screens look like
 
@@ -3547,6 +3613,7 @@ When you open Maglev for the first time, a few short screens set up notification
 - Battery: Android Settings → Apps → Maglev → Battery, then allow unrestricted background use. The exact label depends on your Android version.
 - Download folder: in Maglev, Settings → Storage.
 - Mobile data: in Maglev, Settings → Network → Wi-Fi only.
+- Reminders: in Maglev, Settings → Notifications → Reminders. After two consecutive dismissals with **Not now**, the switch stays off.
 - Storage access on Android 10 and older: Android Settings → Apps → Maglev → Permissions → Storage.
 
 ---
@@ -3578,19 +3645,19 @@ Keep Maglev downloading reliably when the screen turns off or you switch apps on
 
 Maglev runs an Android foreground service with an ongoing notification so transfers continue when you leave the app or lock your phone. If downloads still pause or stop, work through these checks.
 
-### Battery optimization
+## Battery optimization
 
 Android may pause background apps to save power. Open Android **Settings → Apps → Maglev → Battery** and set it to **Unrestricted**. You can also reopen the battery prompt from onboarding when shown.
 
-### Ongoing notification
+## Ongoing notification
 
 Android requires a visible notification while a transfer runs in the background. If notifications are blocked, the system shuts Maglev down sooner. Check Android **Settings → Apps → Maglev → Notifications** and make sure they are allowed.
 
-### Stop Maglev vs swiping away
+## Stop Maglev vs swiping away
 
 Swiping Maglev away from Recents does **not** stop active downloads. Tapping **Stop Maglev** on the notification shuts down background work until you open the app again.
 
-### Phone-maker app killers
+## Phone-maker app killers
 
 Some Android makers add extra background limits beyond standard Android settings. If downloads still die after a few minutes, look up your phone brand on [dontkillmyapp.com](https://dontkillmyapp.com) and follow its steps for Maglev.
 
@@ -3697,11 +3764,61 @@ Release notes for every version of Maglev on Android, grouped into Stable, Beta,
 
 What changed in each Maglev release, newest first.
 
-## Stable
+## Release notes
 
-1.7 1.6 1.5 1.4 1.3 1.2 1.1.3 1.1.2 1.1.1 1.1 1.0
+### Stable
 
-### 1.7release notes
+1.8 1.7 1.6 1.5 1.4 1.3 1.2 1.1.3 1.1.2 1.1.1 1.1 1.0
+
+### 1.8 release notes
+
+#### 1.8 · What's new
+
+- **The browser’s download button** shows progress beside the file count when the size is known.
+- **The Files list** lets you search, filter and hide files already in Transfers.
+- **Batch downloads** let you rename several files and choose a folder before saving.
+- **Saved passwords** let you fill sign-ins after unlocking, preview imports and undo them.
+- **Blocked downloads** can continue after you sign in or pass a site check.
+- **Bookmarks** now have site icons and folders.
+- **Save as PDF** keeps a copy of a web page on your phone.
+- **Premiumize** joins the experimental torrent services and works with an API key.
+
+#### 1.8 · What's changed
+
+- **Video pages** show more download options and mark the playing video when the browser can identify it.
+- **Photo posts** let you preview pictures and choose which to save.
+- **Duplicate downloads** offer choices when Maglev finds a match, including opening the existing file or keeping both.
+- **Debrid torrents** let you return to a saved transfer and pick more files.
+- **Site settings** let you allow third-party cookies for individual sites.
+- **Reminders** for tips and news are off by default.
+
+#### 1.8 · What's fixed
+
+- **Wi-Fi downloads** can start before Android finishes checking a working connection.
+- **Closing private tabs** keeps you signed in to regular tabs on phones that support separate browser profiles.
+- **Open folder** opens supported folders directly and can fall back to Downloads.
+- **Shared torrents** keep your queue choice if you have to pick the file again.
+- **Debrid downloads** keep the torrent’s folders.
+- **Links with spaces** open as downloads instead of web searches.
+- **Video reader updates** explain what went wrong and how to try again.
+
+**Thanks**
+
+- @confusedjpeg built renaming several files before a download (#1101), the mark on the file that is playing (#1102), and checked models for link downloads and free space (#293).
+- @gietabhi10 built signing in to sites that ask for a name and password in a small box, and keeping those sign-ins (#1043).
+- @Ravanbro reviewed that work and found that clearing browsing data left the sign-ins behind (#1043).
+- @zzzastro suggested most of what changed in the Files list: largest files first, renaming, the playing mark, the smaller "Added" notice and fewer pop-ups (#1061 to #1065).
+- @ImperialXeno reported that debrid downloads lost their folders (#1048) and that Open folder opened the wrong place (#1047), and asked for more files from a debrid torrent (#1051) and for site sign-ins (#1036).
+- @OdyAsh tracked down why yt-dlp wouldn't update, with logs and repeated tests (#740), and asked for the reason to be shown and for opening links in another app (#741).
+- @odopo asked for site icons and bookmark folders (#1097).
+- @abderrahmane-707 reported folders on an SD card that couldn't be picked (#1004).
+- @HexaGhost-09 sent details and a recording about large files on an SD card (#913) and the stuck start screen (#910).
+- @Modder-Linux reported downloads that waited although Wi-Fi worked (#1056).
+- @Sunnu126 asked for a choice when a file is already there: open it, keep both or replace it (#739).
+- @joel4V and @91grayjay reported videos the browser didn't find (#733).
+- @trong2911 reported a very long video that couldn't finish (#1125).
+
+### 1.7 release notes
 
 #### 1.7 · What's new
 
@@ -3736,13 +3853,15 @@ What changed in each Maglev release, newest first.
 - **Safety:** links from feeds, pages and torrents can't reach the devices on your home network, and a broken ad-block list or video can't crash the app.
 - **Also:** automatic updates install once a torrent stops sharing, searching for a torrent opens Add torrent, a link already in Transfers opens instead of adding twice, and clearing Stats history no longer counts old downloads twice.
 
-*- @confusedjpeg found and fixed Instagram sign-in in the browser: Try again with my account now really uses your account, and story, highlight and share links open (#880, #881).
+**Thanks**
+
+- @confusedjpeg found and fixed Instagram sign-in in the browser: Try again with my account now really uses your account, and story, highlight and share links open (#880, #881).
 - @shamilhabeebnelli made sure web pages can't make Maglev reach devices on your home network, however the address is written (#742).
 - @ImperialXeno reported the download dialog hiding behind the keyboard (#841), asked for files to be named after the page they came from (#888), and suggested opening Add torrent from Search and shorter long file names (#839).
 - @Sunnu126 asked for a way out of the "already in Transfers" notice, which now has an Open button (#739).
-- @Modder-Linux asked for Add to queue, so links can wait and start together later (#821).*
+- @Modder-Linux asked for Add to queue, so links can wait and start together later (#821).
 
-### 1.6release notes
+### 1.6 release notes
 
 #### 1.6 · What's new
 - **More sites:** YouTube Music, SoundCloud and many more sites; music sites open on Audio.
@@ -3774,11 +3893,13 @@ What changed in each Maglev release, newest first.
 - yt-dlp: a failed update shows why, and Check now tries again.
 - Also: the Files tab switches smoothly, a fast double tap on Start adds one download, a duplicate add no longer leaves a stuck error, changing Connections per torrent asks for a restart, and Auto-download reads magnet links in more feeds.
 
-*- @gietabhi10 fixed downloads from direct file links in the browser: Maglev no longer sends the file's own address as the page it came from, which some sites refused (#744).
-- @shamilhabeebnelli gave Maglev one rule for an address on your own network, so the link reader, the assistant and Stats all treat forms like 127.1 the same way (#743).
-- @Avithegod2010 made plain "Added" confirmations clear themselves after about 10 seconds, with a new batch replacing the last one instead of piling up (#666), and made the browser tabs check give the same result on a Windows checkout (#665).*
+**Thanks**
 
-### 1.5release notes
+- @gietabhi10 fixed downloads from direct file links in the browser: Maglev no longer sends the file's own address as the page it came from, which some sites refused (#744).
+- @shamilhabeebnelli gave Maglev one rule for an address on your own network, so the link reader, the assistant and Stats all treat forms like 127.1 the same way (#743).
+- @Avithegod2010 made plain "Added" confirmations clear themselves after about 10 seconds, with a new batch replacing the last one instead of piling up (#666), and made the browser tabs check give the same result on a Windows checkout (#665).
+
+### 1.5 release notes
 
 #### 1.5 · What's new
 - **Boost mode:** link, video and torrent downloads use Wi-Fi and mobile data together, with a daily limit on the data it uses.
@@ -3800,10 +3921,12 @@ What changed in each Maglev release, newest first.
 - Settings: long descriptions wrap in full, the Boost limit saves when the keyboard closes, settings search finds Boost mode, and Updates shows when sources were last checked.
 - Also: Stats counts albums, tracks and songs correctly with one clock style, audio-only saves drop the video height from their names, clearer backup notices, compact Free up space buttons, and a complete open-source licences list.
 
-*- @jawz26 added Always allow for blocked redirects, so a site can keep sending you to the places you choose while its other redirects stay blocked (#584).
-- @Avithegod2010 made TalkBack go back to the ⋮ More button after its sheet closes on Transfers (#661).*
+**Thanks**
 
-### 1.4release notes
+- @jawz26 added Always allow for blocked redirects, so a site can keep sending you to the places you choose while its other redirects stay blocked (#584).
+- @Avithegod2010 made TalkBack go back to the ⋮ More button after its sheet closes on Transfers (#661).
+
+### 1.4 release notes
 
 #### 1.4 · What's new
 - A new ad blocker in Maglev's browser, built on Brave's blocking engine (adblock-rust). It uses eight full lists: EasyList, EasyPrivacy, uBlock Origin's own lists including its quick fixes, and HaGeZi's tracker and telemetry list. Settings → Browser → Filter lists shows them and when each was updated.
@@ -3848,7 +3971,7 @@ What changed in each Maglev release, newest first.
 - Update now no longer contacts the list catalog when Wi-Fi only or VPN only forbids it.
 - After Stop adding on a playlist, Try again appears for every video that wasn't added.
 
-### 1.3release notes
+### 1.3 release notes
 
 #### 1.3 · What's new
 - Share a video link to Maglev and a card opens at once, over the app you were in. Tap Download and it downloads in the background at your usual quality, or tap More options to choose.
@@ -3887,9 +4010,11 @@ What changed in each Maglev release, newest first.
 - Copying a finished download into a folder you picked no longer leaves a half-written file, or a second copy with "(1)" in its name, when Android closes Maglev during the copy.
 - Wi-Fi only, VPN only and your other download rules take effect on every download at once, even while a torrent's files are being moved.
 
-*- @confusedjpeg added the file filter on Add torrent, so a torrent with many files is quicker to pick from (#458).*
+**Thanks**
 
-### 1.2release notes
+- @confusedjpeg added the file filter on Add torrent, so a torrent with many files is quicker to pick from (#458).
+
+### 1.2 release notes
 
 #### 1.2 · What's changed
 - Safer app updates. Each release now carries signed update information, and Maglev offers an update only when that signature checks out. The file it downloads must match it exactly before it installs.
@@ -3911,7 +4036,7 @@ What changed in each Maglev release, newest first.
 - Subtitles: rows for another language no longer show up because of a language tag at the end of their name, and Subtitle Cat's original English files are found.
 - Subtitles: Back closes the "Other" list first, before it closes the sheet.
 
-### 1.1.3release notes
+### 1.1.3 release notes
 
 #### 1.1.3 · What's new
 - Subtitles: the sheet has a name field, so you can change what Maglev searches for. While the search runs, a greyed Download bar shows how many sources have been asked ("Asked n of N sources") and then says "Pick a subtitle".
@@ -3926,9 +4051,11 @@ What changed in each Maglev release, newest first.
 - Some sites tie a stream link to your browser's identity (its User-Agent) and refused the download. Maglev now fetches the stream with the same User-Agent the page used, so these download.
 - Subtitle sheet: Download stays above the keyboard while you rename, and the pencil no longer jumps when the name field opens.
 
-*- @confusedjpeg fixed Pause all so it holds torrents a VPN rule or schedule paused (#290), stopped a background tick from undoing a Pause (#291), and made CI run the models first (#292).*
+**Thanks**
 
-### 1.1.2release notes
+- @confusedjpeg fixed Pause all so it holds torrents a VPN rule or schedule paused (#290), stopped a background tick from undoing a Pause (#291), and made CI run the models first (#292).
+
+### 1.1.2 release notes
 
 #### 1.1.2 · What's new
 - Search → Sort and filter has Custom size: type any smallest and largest size in KB, MB, GB or TB, such as 1.5 GB to 4 GB or over 700 MB. A chip above the results shows the range, and tapping its × removes it. The slider still works as before.
@@ -3948,7 +4075,7 @@ What changed in each Maglev release, newest first.
 - The time lists were last updated no longer shows "57 y ago" after a backup restore.
 - Subtitle results that arrive while you're picking one are kept, so the list no longer stops short with "searching" forever.
 
-### 1.1.1release notes
+### 1.1.1 release notes
 
 #### 1.1.1 · What's new
 - Search has a new Best match order, now the default. Results that contain every word you typed come first, then the most shared. Change it in the sort sheet.
@@ -3972,7 +4099,7 @@ What changed in each Maglev release, newest first.
 - A download that took under a second shows "under 1 s" instead of a made-up time.
 - Tips name the real screens and buttons, and the About screen no longer lists web pages as a download type. Subtitle source links point to their current sites.
 
-### 1.1release notes
+### 1.1 release notes
 
 #### 1.1 · What's new
 - Long transfer names can be read in full. A transfer's page shows its whole name under the top buttons: up to 3 lines, then Show more. Select one transfer and its full name shows above Pause, Resume and Delete.
@@ -3991,7 +4118,7 @@ What changed in each Maglev release, newest first.
 - Choosing Custom for a speed limit opens the field with the keyboard up.
 - At large text sizes, menu labels, filter counts and torrent stats are no longer cut off.
 
-### 1.0release notes
+### 1.0 release notes
 
 #### 1.0 · What's new
 - Maglev 1.0: the first stable release.
@@ -4019,16 +4146,16 @@ What changed in each Maglev release, newest first.
 - Downloads from servers that send the whole file in a partial reply now finish.
 - A link or video download without a name no longer shows "Torrent" in its notification.
 
-## Beta
+### Beta
 
 0.33 0.32 0.31 0.30 0.27 0.26 0.25 0.24 0.23 0.22 0.21 0.20
 
-### 0.33release notes
+### 0.33 release notes
 
 #### 0.33 · What's fixed
 - Search results no longer disappear after a search where some sources didn't respond. The sources line under the result count stays one line tall, and the results show below it.
 
-### 0.32release notes
+### 0.32 release notes
 
 #### 0.32 · What's new
 - Bookmarks in the browser. Choose Add bookmark from the page menu, and a bookmark icon in the address bar shows the page is saved. Bookmarks are on a new tab's start page, at the top of address-bar suggestions, and in Bookmarks (page menu or Settings → Browser), where you can search, rename, remove and move one to the top. Backups include them, and restoring adds them to the ones already on your phone.
@@ -4065,7 +4192,7 @@ What changed in each Maglev release, newest first.
 - If restarting the downloader fails after a network change, Maglev tries again.
 - Swipe actions on Transfers rows no longer show at the edges while you aren't swiping.
 
-### 0.31release notes
+### 0.31 release notes
 
 #### 0.31 · What's new
 - Subtitles for a whole season. See all lists one row per episode, like S02E01 · Title, with its size and what happened. Tap an episode to pick its subtitle. When episodes have a clear best match, Use the best match for 23 saves them all in one tap. A match is only saved when the title, season, episode and language agree; the rest stay for you to pick.
@@ -4084,7 +4211,7 @@ What changed in each Maglev release, newest first.
 - On the Stats page, picking an earlier day jumped back to today after a second while something was downloading.
 - The Pixel Train city highlights the building of the day you picked, not always today's.
 
-### 0.30release notes
+### 0.30 release notes
 
 #### 0.30 · What's new
 - Subtitles. Find and save subtitles for your videos, from 21 free sources, with no account. It works while a video is still downloading: Maglev matches by name, then checks for an exact fit once the file finishes. Tap the pencil to change the name it searches for. The subtitle is saved next to the video so players pick it up. If one is already there, you choose Replace or Keep both. Pick languages and sources in Settings > Finding things > Subtitles.
@@ -4122,9 +4249,11 @@ What changed in each Maglev release, newest first.
 - A finished link download's page showed a dash for Time left. It now says Done.
 - Maglev could fail to start after Clear data when files from an earlier install were still in the download folder.
 
-*- @Rahul482694 made `npm test` work on a fresh public checkout: the checks that need the private design documents now skip cleanly when those documents aren't there, so anyone can run the tests before sending a change (#90).*
+**Thanks**
 
-### 0.27release notes
+- @Rahul482694 made `npm test` work on a fresh public checkout: the checks that need the private design documents now skip cleanly when those documents aren't there, so anyone can run the tests before sending a change (#90).
+
+### 0.27 release notes
 
 #### 0.27 · What's new
 - Stats: see what you downloaded, day by day. Open it from Settings > App > Stats. A little train runs along the week; drag it to pick a day. Time spent and average speed count while a download runs, not only when it finishes. Nothing leaves your phone.
@@ -4140,7 +4269,7 @@ What changed in each Maglev release, newest first.
 - A web link typed into Add torrent asked you to tap Get info twice.
 - On Android the keyboard covered the buttons in sheets such as New feed.
 
-### 0.26release notes
+### 0.26 release notes
 
 #### 0.26 · What's new
 - Big link downloads go faster: a file is split into 4 parts that download at the same time. Change it in Settings > Downloads > Parts per download (1, 2, 4 or 8), or for one download in its sheet. A server that can't do this gets one connection, as before.
@@ -4157,7 +4286,7 @@ What changed in each Maglev release, newest first.
 - A paused video showed the same triangle on two buttons. Play now has its own video icon.
 - Tapping Settings very soon after opening the app could close it.
 
-### 0.25release notes
+### 0.25 release notes
 
 #### 0.25 · What's new
 - Search your settings. Type "wifi", "dark" or "sd card" at the top of Settings and tap a result to open its page. Close typos work too.
@@ -4181,7 +4310,7 @@ What changed in each Maglev release, newest first.
 - In Light mode the logo was light green on a light background and hard to see.
 - The Settings row said "Search providers" while its page said "Search sources".
 
-### 0.24release notes
+### 0.24 release notes
 
 #### 0.24 · What's new
 - A new tab shows Recent: the last 6 pages you visited, newest first. Tap one to open it, or See all for the History screen. With Save history off, or nothing visited yet, a new tab looks as before.
@@ -4193,7 +4322,7 @@ What changed in each Maglev release, newest first.
 #### 0.24 · What's fixed
 - History could only be opened from ⋮, and ⋮ didn't work on a new tab, so you couldn't reach your history until a page had loaded.
 
-### 0.23release notes
+### 0.23 release notes
 
 #### 0.23 · What's new
 - Tabs in the browser. Tap the number next to ⋮ to see your tabs, switch between them, open a new one or close them, with Undo. Your tabs come back after a restart.
@@ -4219,7 +4348,7 @@ What changed in each Maglev release, newest first.
 - After you started one download from the browser, the "Added to Transfers." notice with View didn't appear.
 - A page could open many hidden windows at once and slow Maglev down. Now at most three are handled at a time.
 
-### 0.22release notes
+### 0.22 release notes
 
 #### 0.22 · What's new
 - Tabs in the browser. Tap the number next to ⋮ to see your tabs, switch between them, open a new one or close them. Closing a tab, or all of them, can be undone for a few seconds. Your tabs come back after a restart.
@@ -4240,7 +4369,7 @@ What changed in each Maglev release, newest first.
 #### 0.22 · What's fixed
 - A page could open many hidden windows at once and slow Maglev down. Now at most three are handled at a time and the rest are blocked.
 
-### 0.21release notes
+### 0.21 release notes
 
 #### 0.21 · What's new
 - The browser keeps a history of the pages you open. Open it from ⋮ → History, or from Settings → Browser → History. Search it, tap a page to open it again, or remove one page or every page from a site, with Undo.
@@ -4260,7 +4389,7 @@ What changed in each Maglev release, newest first.
 #### 0.21 · What's fixed
 - After you started one download from the browser, the "Added to Transfers." notice with View didn't appear.
 
-### 0.20release notes
+### 0.20 release notes
 
 #### 0.20 · What's new
 - Search results show the full torrent name over two lines, so you can read the resolution, codec and release group before you add one. Pick 1, 2 or 3 lines, or the full name, in Settings → Search sources → Result name lines.
@@ -4276,11 +4405,11 @@ What changed in each Maglev release, newest first.
 - The browser's file list now shows only the files on the page you're looking at. It used to keep files from every page you opened.
 - Maglev no longer asks Android for the "draw over other apps" or fingerprint permissions. It never used them.
 
-## Early builds
+### Early builds
 
 0.19 0.17 0.16 0.15 0.14 0.13 0.12 0.11 0.10 0.9 0.8 0.6 0.5 0.1
 
-### 0.19release notes
+### 0.19 release notes
 
 #### 0.19 · What's new
 - Share a magnet, a .torrent file or a file link to Maglev from any app. A small card shows what it is and adds it with one tap, without opening Maglev.
@@ -4304,7 +4433,7 @@ What changed in each Maglev release, newest first.
 - The Pause, Resume and Delete bar in Transfers no longer has extra space under it.
 - Play on a download paused for storage says to free up space, not to resume it.
 
-### 0.17release notes
+### 0.17 release notes
 
 #### 0.17 · What's new
 - The Assistant shows a small "Thinking…" row while it works, so you can tell it hasn't stalled.
@@ -4320,7 +4449,7 @@ What changed in each Maglev release, newest first.
 - Stop works right away, even while the Assistant is still connecting.
 - Asking for "prime time" now finds Primetime, and no longer shows other films that share one of its words.
 
-### 0.16release notes
+### 0.16 release notes
 
 #### 0.16 · What's new
 - Filter the list in Settings → Search sources by category, such as Movies, Anime or Books.
@@ -4340,7 +4469,7 @@ What changed in each Maglev release, newest first.
 - In the light theme, the text on the GitHub star ticket is easier to read.
 - The peer and tracker lists in a torrent's details keep TalkBack's place when they refresh.
 
-### 0.15release notes
+### 0.15 release notes
 
 #### 0.15 · What's new
 - Each search result shows what kind of file it is (video, music, book, app, game) with an icon, and says how long ago it was uploaded.
@@ -4359,7 +4488,7 @@ What changed in each Maglev release, newest first.
 #### 0.15 · What's fixed
 - Dark app icon previews, such as Mono, no longer blend into the background.
 
-### 0.14release notes
+### 0.14 release notes
 
 #### 0.14 · What's new
 - Choose your app icon from 20 designs in Settings → Appearance → App icon.
@@ -4380,7 +4509,7 @@ What changed in each Maglev release, newest first.
 - Closing the quality picker no longer clears the link you were adding.
 - Items marked new in Feeds stay marked until you've seen them, and Feeds refreshes when you open the tab.
 
-### 0.13release notes
+### 0.13 release notes
 
 #### 0.13 · What's new
 - The + button opens one menu: paste or type a link, open a .torrent file, search, or open the browser.
@@ -4400,7 +4529,7 @@ What changed in each Maglev release, newest first.
 - The download notification no longer disappears when only link downloads are running.
 - Paste link works on the empty Transfers screen.
 
-### 0.12release notes
+### 0.12 release notes
 
 #### 0.12 · What's new
 - A Browser screen with an address bar, back and reload. Its Files tray lists the videos, audio, images and documents on a page, so you can download one.
@@ -4419,7 +4548,7 @@ What changed in each Maglev release, newest first.
 #### 0.12 · What's fixed
 - A recycled row in Transfers no longer shows another torrent's time left.
 
-### 0.11release notes
+### 0.11 release notes
 
 #### 0.11 · What's new
 - The Assistant can browse new or popular torrents by kind and time period.
@@ -4438,7 +4567,7 @@ What changed in each Maglev release, newest first.
 - A search for a title you already have points to that download instead of adding it again.
 - The Assistant ignores search results whose names try to give it instructions.
 
-### 0.10release notes
+### 0.10 release notes
 
 #### 0.10 · What's new
 - Download any web link, not only torrents, with pause, resume and retry.
@@ -4456,7 +4585,7 @@ What changed in each Maglev release, newest first.
 - Pause all now also pauses downloads that your rules had paused.
 - A link blocked by your network settings offers an Open settings button.
 
-### 0.9release notes
+### 0.9 release notes
 
 #### 0.9 · What's new
 - Tap the Maglev mark in the header or on the About screen to send the train across the screen and back, with a light haptic.
@@ -4464,7 +4593,7 @@ What changed in each Maglev release, newest first.
 #### 0.9 · What's changed
 - The train animation is sleeker and fits small sizes better.
 
-### 0.8release notes
+### 0.8 release notes
 
 #### 0.8 · What's new
 - An Assistant tab that can find and add torrents for you. It is off by default, so turn it on in Settings. Connect it with OpenRouter sign-in or your own key.
@@ -4481,7 +4610,7 @@ What changed in each Maglev release, newest first.
 - Icon buttons no longer show a square box when pressed.
 - The file selection bar on a torrent's detail screen wraps to two rows, so its labels fit.
 
-### 0.6release notes
+### 0.6 release notes
 
 #### 0.6 · What's new
 - Add or remove trackers on a torrent while it runs.
@@ -4493,7 +4622,7 @@ What changed in each Maglev release, newest first.
 #### 0.6 · What's changed
 - Private torrents keep their trackers.
 
-### 0.5release notes
+### 0.5 release notes
 
 #### 0.5 · What's new
 - Search for torrents from the Search tab, with categories, sorting and a live list of sources.
@@ -4517,7 +4646,7 @@ What changed in each Maglev release, newest first.
 - Speed limits hold more closely, without a full second of extra burst.
 - Search titles show characters such as & as normal text.
 
-### 0.1release notes
+### 0.1 release notes
 
 #### 0.1 · What's new
 - Add a torrent from a magnet link or a .torrent file, and pick which files to download.

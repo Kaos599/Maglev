@@ -731,7 +731,7 @@
         "fdm": "No"
       },
       "notes": {
-        "maglev": "Lists detected files and embedded-player streams in the Files tray, carrying cookies, Referer, Origin and User-Agent.",
+        "maglev": "Lists detected files and embedded-player streams in the Found list, carrying cookies, Referer, Origin and User-Agent.",
         "adm": "Play listing mentions an advanced media downloader in its browser without details.",
         "fdm": "Video add-on is listed for desktop browsers, not Android."
       }
@@ -1777,7 +1777,7 @@
             "Maglev downloads plain HTTP/HTTPS web files in up to 32 parts with pause, resume, auto-retry and expired-link refreshing.",
             "Maglev reads video pages from YouTube, Instagram, X, Reddit, Vimeo, TikTok and many more sites with yt-dlp, and has an ad-blocking browser that saves on-demand HLS and DASH streams.",
             "Maglev searches 40+ public torrent sources in one box (with Jackett/Prowlarr support and Watches) and searches 22 external subtitle sources (21 free plus OpenSubtitles.com) for saved videos and torrents.",
-            "Maglev also adds VPN-only pause, low-battery/charging-only rules, a Quick Settings tile, full settings/transfer backup and an optional AI assistant."
+            "Maglev also adds a pause when your VPN is off, low-battery/charging-only rules, a Quick Settings tile, full settings/transfer backup and an optional AI assistant."
           ]
         },
         {

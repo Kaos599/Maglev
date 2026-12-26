@@ -17,6 +17,10 @@ pub mod plan;
 
 pub use plan::StreamProbe;
 
+use std::collections::{BTreeMap, HashMap};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+
 use serde::{Deserialize, Serialize};
 
 use crate::error::{
@@ -38,10 +42,19 @@ pub const MAX_SEGMENT_BYTES: u64 = 48 * 1024 * 1024;
 /// is usually 2 to 8 MiB (a joined pair's chunk is `PART_CHUNK`, 8 MiB), so 16 MiB per chunk leaves room for all of
 /// them at their usual size, and the default of six gets the 96 MiB this fetcher always had.
 pub const IN_FLIGHT_BYTES_PER_CHUNK: u64 = 16 * 1024 * 1024;
-/// The hard cap on the bytes of the segments being fetched together, whatever the count: twelve chunks get 192 MiB.
-/// That is the most one stream may hold, and it only fills when the segments are large: at 8 MiB each, twelve in
-/// flight weigh 96 MiB. The cap stays far under what the 48 MiB per-segment limit would allow (576 MiB).
+/// What the segments of all streams together may hold in memory (`SegmentMemory`), and so the most one stream gets,
+/// whatever its count: twelve chunks get 192 MiB, and it only fills when the segments are large.
 pub const MAX_IN_FLIGHT_BYTES: u64 = 192 * 1024 * 1024;
+/// The same on a phone Android calls low on memory.
+pub const LOW_MEMORY_IN_FLIGHT_BYTES: u64 = 96 * 1024 * 1024;
+
+/// Kotlin says so before the engine starts (`nativeSetLowMemory`). Process-wide, because `nativeInit` has no spare
+/// argument.
+static LOW_MEMORY: AtomicBool = AtomicBool::new(false);
+
+pub fn set_low_memory(low: bool) {
+    LOW_MEMORY.store(low, Ordering::Relaxed);
+}
 
 /// The byte budget for `chunks` segments in flight.
 pub fn in_flight_bytes_cap(chunks: u32) -> u64 {
@@ -61,85 +74,178 @@ pub fn segment_weight(range: Option<(u64, u64)>, biggest_seen: u64) -> u64 {
 }
 
 /// True when another segment of `next` bytes may start beside the ones in flight (`weights`), with `chunks` the
-/// stream's setting (pulled into 1 to 12).
-pub fn may_start(weights: &[u64], next: u64, chunks: u32) -> bool {
+/// stream's setting (pulled into 1 to 12) and `cap` the bytes it may hold.
+pub fn may_start(weights: &[u64], next: u64, chunks: u32, cap: u64) -> bool {
     if weights.is_empty() {
         return true;
     }
     let chunks = chunks.clamp(1, MAX_IN_FLIGHT as u32);
-    weights.len() < chunks as usize && weights.iter().sum::<u64>().saturating_add(next) <= in_flight_bytes_cap(chunks)
+    weights.len() < chunks as usize && weights.iter().sum::<u64>().saturating_add(next) <= cap
 }
 
-/// The bytes the segments of one track hold in memory, counted from what each body really is, not from estimates.
+/// How many segments a track may have asked for and not written yet, per chunk of the setting: the open requests and
+/// the segments that have arrived and wait in memory for an earlier one. It bounds what a slow segment lets pile up
+/// behind it when the segments are too small to fill the byte budget, and so what a kill can lose.
+const AHEAD_PER_CHUNK: usize = 4;
+
+/// True when the next segment of the track, of `next` bytes, may be requested beside the `open` requests (their
+/// weights) while the segments that `arrived` (their sizes) wait to be written. Only an open request takes one of the
+/// `chunks`; the memory of both counts. Without `ahead` an arrived segment keeps its place in the count: under a speed
+/// limit, fetching further ahead would only run past the limit.
+pub fn may_open_next(open: &[u64], arrived: &[u64], next: u64, chunks: u32, cap: u64, ahead: bool) -> bool {
+    if open.is_empty() && arrived.is_empty() {
+        return true;
+    }
+    let most = chunks.clamp(1, MAX_IN_FLIGHT as u32) as usize;
+    let waiting = open.len() + arrived.len();
+    let held: u64 = open.iter().chain(arrived).sum();
+    open.len() < most
+        && waiting < if ahead { most * AHEAD_PER_CHUNK } else { most }
+        && held.saturating_add(next) <= cap
+}
+
+/// The bytes the segments of every stream hold in memory, counted from what each body really is, not from estimates.
 ///
-/// `may_start` decides from estimates how many requests to open, and an estimate can be wrong: a segment with no byte
-/// range is guessed at 8 MiB until one is seen, yet may be up to `MAX_SEGMENT_BYTES`. Before a body is read, its
-/// segment takes its whole size here (the size its range or `Content-Length` states, else the 48 MiB limit) and keeps
-/// it until it is written. A segment that would pass the cap waits, its connection open.
+/// `may_start` decides from estimates how many requests to open, and an estimate can be wrong. So a segment takes its
+/// bytes here before its body is read, and keeps them until it is written: the size its range or `Content-Length`
+/// states, else `UNKNOWN_SEGMENT_BYTES`, and then more as the body turns out bigger. One that finds no room waits, its
+/// connection open.
 ///
-/// Segments are written strictly in order, so a waiting front segment could never be let through by the later ones
-/// it waits behind. The front never waits; instead, a later segment takes its bytes only if, for every earlier
-/// segment k, k's size plus what the segments after k hold stays within the cap. Whichever segment is front next
-/// then has room to finish, so the total never passes the cap (or one segment alone, when the cap is smaller than a
-/// segment may be) and the fetch never deadlocks.
-pub struct ByteBudget {
-    cap: u64,
-    segs: parking_lot::Mutex<std::collections::BTreeMap<usize, BudgetSeg>>,
+/// Segments are written strictly in order, so one that waits could never be let through by the later ones behind it.
+/// - The segment next to write of each stream never waits.
+/// - A later one needs room in the whole, and in the equal share of its stream. There, for every earlier segment k, k's
+///   size plus what the segments after k hold stays within the share, so whichever segment is next has room to finish.
+///
+/// So all streams together hold at most `cap`, plus the segment next to write of each stream (at most
+/// `MAX_SEGMENT_BYTES`, usually far less): that one starts although the others may have filled the rest. No stream
+/// waits for another one to go on. `specs/boost-mode` (StreamFront) checks both.
+pub struct SegmentMemory {
+    inner: parking_lot::Mutex<Holdings>,
+    /// One signal for all: what one stream gives back may be what another one waits for.
     freed: tokio::sync::Notify,
+}
+
+struct Holdings {
+    cap: u64,
+    next_id: u64,
+    /// The streams that have asked for a segment and have not ended, each with its segments that are not written yet.
+    streams: HashMap<u64, BTreeMap<usize, BudgetSeg>>,
+}
+
+impl SegmentMemory {
+    pub fn new(cap: u64) -> Arc<SegmentMemory> {
+        let inner = Holdings { cap, next_id: 0, streams: HashMap::new() };
+        Arc::new(SegmentMemory { inner: parking_lot::Mutex::new(inner), freed: tokio::sync::Notify::new() })
+    }
+
+    /// The memory this phone has for it.
+    pub fn for_this_phone() -> Arc<SegmentMemory> {
+        let low = LOW_MEMORY.load(Ordering::Relaxed);
+        SegmentMemory::new(if low { LOW_MEMORY_IN_FLIGHT_BYTES } else { MAX_IN_FLIGHT_BYTES })
+    }
+
+    /// The part of one track of a stream, which never holds more than `most`. It ends when it is dropped.
+    pub fn budget(self: &Arc<Self>, most: u64) -> ByteBudget {
+        let mut inner = self.inner.lock();
+        inner.next_id += 1;
+        ByteBudget { memory: self.clone(), id: inner.next_id, most }
+    }
+
+    /// What all streams hold now.
+    pub fn held(&self) -> u64 {
+        self.inner.lock().held()
+    }
+
+    #[cfg(test)]
+    pub fn set_cap(&self, cap: u64) {
+        self.inner.lock().cap = cap;
+    }
+}
+
+impl Holdings {
+    fn held(&self) -> u64 {
+        self.streams.values().flat_map(|segs| segs.values()).map(|s| s.held).sum()
+    }
+}
+
+/// What one track holds in the `SegmentMemory` of all streams.
+pub struct ByteBudget {
+    memory: Arc<SegmentMemory>,
+    id: u64,
+    most: u64,
 }
 
 #[derive(Debug, Clone, Copy, Default)]
 struct BudgetSeg {
-    /// Its size once known (a byte range, or the reply's `Content-Length`); unknown counts as `MAX_SEGMENT_BYTES`.
+    /// Its size as far as it is known (a byte range, the reply's `Content-Length`, or how much of it there was).
     size: Option<u64>,
     /// What it took; 0 until its body may be read.
     held: u64,
+    /// The bytes of its body that have come in so far.
+    got: u64,
+    /// Its request is open, and there was no room for its body or for more of it.
+    waits: bool,
 }
 
 impl BudgetSeg {
-    fn worst(&self) -> u64 {
-        if self.held > 0 {
-            self.held
-        } else {
-            self.size.unwrap_or(MAX_SEGMENT_BYTES)
-        }
+    /// The room that later segments leave for it.
+    fn needs(&self) -> u64 {
+        self.held.max(self.size.unwrap_or(UNKNOWN_SEGMENT_BYTES))
     }
 }
 
 impl ByteBudget {
+    #[cfg(test)]
     pub fn new(cap: u64) -> ByteBudget {
-        ByteBudget { cap, segs: parking_lot::Mutex::new(Default::default()), freed: tokio::sync::Notify::new() }
+        SegmentMemory::new(cap).budget(cap)
+    }
+
+    /// The equal share of this stream among those that download now.
+    fn share(&self, all: &Holdings) -> u64 {
+        let others = all.streams.keys().filter(|id| **id != self.id).count() as u64;
+        self.most.min(all.cap / (others + 1))
+    }
+
+    /// The most this stream may hold now.
+    pub fn cap(&self) -> u64 {
+        self.share(&self.memory.inner.lock())
     }
 
     /// Segment `seq` is about to be requested; `size` when its range states it. Segments are opened in order.
     pub fn open(&self, seq: usize, size: Option<u64>) {
-        self.segs.lock().insert(seq, BudgetSeg { size, held: 0 });
+        let mut all = self.memory.inner.lock();
+        let seg = all.streams.entry(self.id).or_default().entry(seq).or_default();
+        *seg = BudgetSeg { size: size.or(seg.size), ..Default::default() };
     }
 
-    /// Takes `bytes` for segment `seq` if the rule above allows it now.
+    /// Takes `bytes` in all for segment `seq` if the rule above allows it now. A segment that has some keeps it either way.
     pub fn try_take(&self, seq: usize, bytes: u64) -> bool {
-        let mut segs = self.segs.lock();
-        let ok = {
-            let earlier: Vec<(usize, u64)> = segs.range(..seq).map(|(k, s)| (*k, s.worst())).collect();
-            earlier.iter().all(|(k, worst)| {
-                let after: u64 = segs.range(k + 1..).filter(|(i, _)| **i != seq).map(|(_, s)| s.held).sum();
-                worst.saturating_add(after).saturating_add(bytes) <= self.cap
-            })
-        };
+        let mut all = self.memory.inner.lock();
+        let (cap, share, held) = (all.cap, self.share(&all), all.held());
+        let segs = all.streams.entry(self.id).or_default();
+        let mine = segs.get(&seq).map_or(0, |s| s.held);
+        let next_to_write = segs.range(..seq).next().is_none();
+        let ok = next_to_write
+            || (held - mine + bytes <= cap
+                && segs.range(..seq).all(|(k, s)| {
+                    let after: u64 = segs.range(k + 1..).filter(|(i, _)| **i != seq).map(|(_, s)| s.held).sum();
+                    s.needs() + after + bytes <= share
+                }));
         let seg = segs.entry(seq).or_default();
+        seg.waits = !ok;
         if ok {
             seg.held = bytes;
         } else {
-            // Known now: the earlier segments' checks use the real size instead of the worst case.
+            // Known now: the later segments' checks use the real size instead of the guess.
             seg.size = Some(bytes);
         }
         ok
     }
 
-    /// Waits until segment `seq` may hold `bytes`.
+    /// Waits until segment `seq` may hold `bytes` in all.
     pub async fn take(&self, seq: usize, bytes: u64) {
         loop {
-            let freed = self.freed.notified();
+            let freed = self.memory.freed.notified();
             tokio::pin!(freed);
             freed.as_mut().enable();
             if self.try_take(seq, bytes) {
@@ -149,15 +255,57 @@ impl ByteBudget {
         }
     }
 
-    /// Segment `seq` was written (or dropped): its bytes are free.
-    pub fn release(&self, seq: usize) {
-        self.segs.lock().remove(&seq);
-        self.freed.notify_waiters();
+    /// `bytes` more of segment `seq`'s body have come in.
+    pub fn came(&self, seq: usize, bytes: u64) {
+        self.change(seq, |s| s.got += bytes);
     }
 
-    /// What the segments hold now.
+    /// How much of segment `seq`'s body has come in, 0 before its request.
+    pub fn got(&self, seq: usize) -> u64 {
+        self.read(seq).map_or(0, |s| s.got)
+    }
+
+    /// Segment `seq` only waits for room: its request is open, and nothing is read before earlier segments are written.
+    pub fn waits(&self, seq: usize) -> bool {
+        self.read(seq).is_some_and(|s| s.waits)
+    }
+
+    /// Segment `seq` was refused, or its request ended without all of it: its bytes are free, and it is asked for again
+    /// later. It keeps its place, so the ones behind it go on leaving room for it.
+    pub fn ask_again(&self, seq: usize) {
+        self.change(seq, |s| *s = BudgetSeg { size: s.size, ..Default::default() });
+        self.memory.freed.notify_waiters();
+    }
+
+    /// Segment `seq` was written: its bytes are free.
+    pub fn release(&self, seq: usize) {
+        if let Some(segs) = self.memory.inner.lock().streams.get_mut(&self.id) {
+            segs.remove(&seq);
+        }
+        self.memory.freed.notify_waiters();
+    }
+
+    /// What this stream holds now.
+    #[cfg(test)]
     pub fn held(&self) -> u64 {
-        self.segs.lock().values().map(|s| s.held).sum()
+        self.memory.inner.lock().streams.get(&self.id).map_or(0, |segs| segs.values().map(|s| s.held).sum())
+    }
+
+    fn read(&self, seq: usize) -> Option<BudgetSeg> {
+        self.memory.inner.lock().streams.get(&self.id)?.get(&seq).copied()
+    }
+
+    fn change(&self, seq: usize, f: impl FnOnce(&mut BudgetSeg)) {
+        if let Some(s) = self.memory.inner.lock().streams.get_mut(&self.id).and_then(|segs| segs.get_mut(&seq)) {
+            f(s);
+        }
+    }
+}
+
+impl Drop for ByteBudget {
+    fn drop(&mut self) {
+        self.memory.inner.lock().streams.remove(&self.id);
+        self.memory.freed.notify_waiters();
     }
 }
 
@@ -460,17 +608,38 @@ fn track_of(role: TrackRole, plan: &MediaPlan) -> TrackPlan {
     TrackPlan { role, items: plan.items(), fmp4: plan.fmp4 }
 }
 
+/// A master may still advertise an unavailable quality. Only try other advertised
+/// rows during discovery. A download always resolves the exact ID the user chose.
+async fn probe_master(ctx: &fetch::ReqCtx, mut master: hls::Master, interactive: bool) -> Result<plan::StreamProbe, ResolveFail> {
+    let mut first_error = None;
+    for _ in 0..3 {
+        let Some(best) = plan::best_hls_variant(&master) else { break };
+        match fetch_media(ctx, &best.uri).await {
+            Ok(media) => {
+                if interactive {
+                    master.audio.retain(|a| master.variants.iter().any(|v| v.audio_group.as_ref() == Some(&a.group)));
+                }
+                return Ok(plan::probe_hls_master(&master, media.duration_sec, interactive));
+            }
+            Err(error @ ResolveFail::Fetch(fetch::FetchFail::Status(403 | 404 | 410, _))) if interactive => {
+                first_error.get_or_insert(error);
+                // Keep the parser's original indices, including gaps, for the next master read.
+                // A fragment is never sent to the server. Preserve query strings, which can select a rendition.
+                let unavailable = best.uri.split('#').next().unwrap_or_default().to_owned();
+                master.variants.retain(|v| v.uri.split('#').next() != Some(unavailable.as_str()));
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    Err(first_error.unwrap_or(StreamError::Unsupported.into()))
+}
+
 /// Reads the link the user is about to save: kinds, qualities, audio tracks, estimates.
-pub async fn probe(ctx: &fetch::ReqCtx, url: &str) -> Result<plan::StreamProbe, ResolveFail> {
+pub async fn probe(ctx: &fetch::ReqCtx, url: &str, interactive: bool) -> Result<plan::StreamProbe, ResolveFail> {
     let (text, final_url) = fetch::fetch_text(ctx, url).await?;
     match detect(&text)? {
         Detected::Hls => match hls::parse(&text, &final_url)? {
-            hls::Doc::Master(m) => {
-                // One media playlist is read for the length (and to refuse a live or encrypted stream early).
-                let best = plan::best_hls_variant(&m).ok_or(StreamError::Unsupported)?;
-                let media = fetch_media(ctx, &best.uri).await?;
-                Ok(plan::probe_hls_master(&m, media.duration_sec))
-            }
+            hls::Doc::Master(m) => probe_master(ctx, m, interactive).await,
             hls::Doc::Media(p) => Ok(plan::probe_hls_media(&p)),
         },
         Detected::Dash => {
@@ -548,6 +717,92 @@ pub async fn resolve(ctx: &fetch::ReqCtx, url: &str, spec: &StreamSpec) -> Resul
 mod tests {
     use super::*;
 
+    /// Exercise the same playlist reader the Android quality sheet calls, with no external server.
+    async fn probe_ladder(statuses: &[u16], interactive: bool) -> (Result<plan::StreamProbe, ResolveFail>, Vec<String>) {
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/master.m3u8", listener.local_addr().unwrap());
+        let codes = statuses.to_vec();
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let server = tokio::spawn(async move {
+            while let Ok((mut socket, _)) = listener.accept().await {
+                let mut lines = BufReader::new(&mut socket).lines();
+                let request = lines.next_line().await.unwrap().unwrap();
+                while let Ok(Some(line)) = lines.next_line().await {
+                    if line.is_empty() { break; }
+                }
+                let path = request.split_whitespace().nth(1).unwrap();
+                tx.send(path.to_string()).unwrap();
+                let (status, body) = if path == "/master.m3u8" {
+                    let mut master = String::from("#EXTM3U\n");
+                    for i in 0..codes.len() {
+                        let bandwidth = (codes.len() - i) * 100000;
+                        master.push_str(&format!("#EXT-X-STREAM-INF:BANDWIDTH={bandwidth}\n{i}\n"));
+                        if i == 0 {
+                            master.push_str("#EXT-X-STREAM-INF:BANDWIDTH=1\n0#alias\n");
+                        }
+                    }
+                    (200, master)
+                } else {
+                    let index = path[1..].parse::<usize>().unwrap();
+                    (codes[index], "#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXTINF:4,\na.ts\n#EXT-X-ENDLIST\n".into())
+                };
+                let response = format!("HTTP/1.1 {status} Fixture\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+                socket.write_all(response.as_bytes()).await.unwrap();
+            }
+        });
+        let ctx = fetch::ReqCtx {
+            client: crate::http_dl::client::Client::new(), asked_password: Default::default(), origin_host: "127.0.0.1".into(), origin_https: false, origin_port: None,
+            user_agent: None, referer: None, origin: None, cookie: None, auth: None, host_cookies: Vec::new(),
+        };
+        let result = probe(&ctx, &url, interactive).await;
+        server.abort();
+        let mut requests = Vec::new();
+        while let Ok(path) = rx.try_recv() { requests.push(path); }
+        (result, requests)
+    }
+
+    #[tokio::test]
+    async fn quality_ladder_preserves_accessible_variant_ids() {
+        for status in [403, 404, 410] {
+            let (result, requests) = probe_ladder(&[status, 200], true).await;
+            let probe = result.unwrap();
+            assert_eq!(requests, ["/master.m3u8", "/0", "/1"]);
+            assert_eq!(probe.variants.len(), 1);
+            assert_eq!(probe.variants[0].id, "v2");
+            assert_eq!(probe.duration_sec, 4.0);
+        }
+    }
+
+    #[tokio::test]
+    async fn quality_ladder_stops_on_auth_rate_limit_or_three_failures() {
+        for status in [401, 429, 500] {
+            let (result, requests) = probe_ladder(&[status, 200], true).await;
+            assert!(matches!(result, Err(ResolveFail::Fetch(fetch::FetchFail::Status(s, _))) if s == status));
+            assert_eq!(requests, ["/master.m3u8", "/0"]);
+        }
+        let (result, requests) = probe_ladder(&[403, 404, 410, 200], true).await;
+        assert!(matches!(result, Err(ResolveFail::Fetch(fetch::FetchFail::Status(403, _)))));
+        assert_eq!(requests, ["/master.m3u8", "/0", "/1", "/2"]);
+    }
+
+    #[tokio::test]
+    async fn quality_ladder_does_not_replace_terminal_errors_or_probe_healthy_siblings() {
+        let (result, requests) = probe_ladder(&[200, 403], true).await;
+        assert_eq!(result.unwrap().variants.len(), 3);
+        assert_eq!(requests, ["/master.m3u8", "/0"]);
+        let (result, requests) = probe_ladder(&[404, 429, 200], true).await;
+        assert!(matches!(result, Err(ResolveFail::Fetch(fetch::FetchFail::Status(429, _)))));
+        assert_eq!(requests, ["/master.m3u8", "/0", "/1"]);
+    }
+
+    #[tokio::test]
+    async fn quality_ladder_requires_interactive_opt_in() {
+        let (result, requests) = probe_ladder(&[403, 200], false).await;
+        assert!(matches!(result, Err(ResolveFail::Fetch(fetch::FetchFail::Status(403, _)))));
+        assert_eq!(requests, ["/master.m3u8", "/0"]);
+    }
+
     #[test]
     fn an_old_stream_record_with_no_chunk_count_reads_six() {
         let r: StreamRec = serde_json::from_str(r#"{"kind":"hls","variant_id":"v1","audio_id":null}"#).unwrap();
@@ -559,13 +814,13 @@ mod tests {
         let small = UNKNOWN_SEGMENT_BYTES;
         for chunks in [1u32, 3, 6, 9, 12] {
             let mut w: Vec<u64> = Vec::new();
-            while may_start(&w, small, chunks) {
+            while may_start(&w, small, chunks, in_flight_bytes_cap(chunks)) {
                 w.push(small);
             }
             assert_eq!(w.len(), chunks as usize, "small segments fill the count of {chunks}");
             // Huge segments: the byte cap stops them before the count, but one always runs.
             let mut w: Vec<u64> = Vec::new();
-            while may_start(&w, MAX_SEGMENT_BYTES, chunks) {
+            while may_start(&w, MAX_SEGMENT_BYTES, chunks, in_flight_bytes_cap(chunks)) {
                 w.push(MAX_SEGMENT_BYTES);
             }
             assert_eq!(w.len() as u64, (in_flight_bytes_cap(chunks) / MAX_SEGMENT_BYTES).clamp(1, u64::from(chunks)));
@@ -575,12 +830,146 @@ mod tests {
         assert_eq!(in_flight_bytes_cap(12), MAX_IN_FLIGHT_BYTES);
         assert_eq!(in_flight_bytes_cap(99), MAX_IN_FLIGHT_BYTES, "a count past 12 is pulled to 12");
         assert_eq!(in_flight_bytes_cap(0), IN_FLIGHT_BYTES_PER_CHUNK, "0 is pulled to 1");
-        assert!(may_start(&[], MAX_SEGMENT_BYTES, 1));
+        assert!(may_start(&[], MAX_SEGMENT_BYTES, 1, 0), "the first always may");
+        // Segments that arrived free their requests, up to four per chunk and never past the byte cap.
+        let kib = 1024;
+        let cap = in_flight_bytes_cap(6);
+        assert!(may_open_next(&[small], &[kib; 22], small, 6, cap, true));
+        assert!(!may_open_next(&[small], &[kib; 23], small, 6, cap, true), "24 asked for and not written");
+        assert!(!may_open_next(&[small; 6], &[], kib, 6, cap, true), "six requests are open");
+        assert!(!may_open_next(&[small], &[cap - small], small, 6, cap, true), "no room left in memory");
+        assert!(!may_open_next(&[small], &[kib; 5], kib, 6, cap, false), "with a speed limit an arrived one still counts");
         // An announced range is the weight; an unannounced one follows the biggest seen.
         assert_eq!(segment_weight(Some((0, 1000)), 0), 1000);
         assert_eq!(segment_weight(None, 0), UNKNOWN_SEGMENT_BYTES);
         assert_eq!(segment_weight(None, 30 * 1024 * 1024), 30 * 1024 * 1024);
         assert_eq!(segment_weight(None, u64::MAX), MAX_SEGMENT_BYTES);
+    }
+
+    #[test]
+    fn a_segment_that_waits_for_room_is_known_until_it_gets_some() {
+        let b = ByteBudget::new(MAX_SEGMENT_BYTES);
+        b.open(0, None);
+        b.open(1, None);
+        assert!(!b.waits(1), "not answered yet");
+        assert!(!b.try_take(1, MAX_SEGMENT_BYTES) && b.waits(1));
+        assert!(b.try_take(0, MAX_SEGMENT_BYTES) && !b.waits(0));
+        b.release(0);
+        assert!(b.try_take(1, MAX_SEGMENT_BYTES) && !b.waits(1));
+    }
+
+    const MIB: u64 = 1024 * 1024;
+
+    // The first two segments are refused after the ones behind them were answered. They keep their place, so the third
+    // is not taken for the one next to write and read without room.
+    #[test]
+    fn a_refused_segment_keeps_its_place_until_it_is_written() {
+        let b = ByteBudget::new(16 * MIB);
+        for seq in 0..4 {
+            b.open(seq, Some(8 * MIB));
+        }
+        b.ask_again(0);
+        assert!(b.try_take(2, 8 * MIB), "one beside the first");
+        b.ask_again(1);
+        assert!(!b.try_take(3, 8 * MIB), "the first two were forgotten");
+        assert!(!b.try_take(1, 8 * MIB), "the second is not next to write");
+        b.open(0, None);
+        assert!(b.try_take(0, 8 * MIB), "the first always may");
+        assert_eq!(b.held(), 16 * MIB);
+        b.release(0);
+        // A body that broke gives its bytes back, and what is known of its size stays.
+        assert!(b.try_take(1, 8 * MIB));
+        b.came(1, 5);
+        b.ask_again(1);
+        assert_eq!((b.held(), b.got(1)), (8 * MIB, 0));
+        assert!(!b.try_take(3, 8 * MIB));
+    }
+
+    // Three streams on a phone that is low on memory: with a memory for each they held three times 96 MiB.
+    #[test]
+    fn all_streams_together_stay_within_one_memory() {
+        let memory = SegmentMemory::new(LOW_MEMORY_IN_FLIGHT_BYTES);
+        let streams: Vec<ByteBudget> = (0..3).map(|_| memory.budget(in_flight_bytes_cap(6))).collect();
+        for b in &streams {
+            for seq in 0..12 {
+                b.open(seq, Some(8 * MIB));
+            }
+        }
+        for b in &streams {
+            for seq in (0..12).rev() {
+                b.try_take(seq, 8 * MIB);
+            }
+            assert_eq!(b.held(), 32 * MIB, "an equal share");
+        }
+        assert_eq!(memory.held(), LOW_MEMORY_IN_FLIGHT_BYTES);
+        // Nothing asked for yet, nothing to share.
+        let _idle = memory.budget(in_flight_bytes_cap(6));
+        assert_eq!(streams[0].cap(), 32 * MIB);
+    }
+
+    // One stream has filled the memory when a second begins. The second goes on with its next segment at once, and gets
+    // its share as the first one writes.
+    #[test]
+    fn a_stream_that_begins_when_the_memory_is_full_does_not_wait() {
+        let memory = SegmentMemory::new(64 * MIB);
+        let (a, b) = (memory.budget(u64::MAX), memory.budget(u64::MAX));
+        for seq in 0..9 {
+            a.open(seq, Some(8 * MIB));
+        }
+        for seq in (0..9).rev() {
+            a.try_take(seq, 8 * MIB);
+        }
+        assert_eq!(a.held(), 64 * MIB, "alone it gets all of it");
+        b.open(0, Some(8 * MIB));
+        b.open(1, Some(8 * MIB));
+        assert!(b.try_take(0, 8 * MIB), "the next to write waits for another stream");
+        assert!(!b.try_take(1, 8 * MIB) && b.waits(1));
+        assert_eq!(memory.held(), 72 * MIB, "one segment past the limit");
+        a.release(0);
+        assert!(!b.try_take(1, 8 * MIB), "the first stream still holds the whole");
+        for seq in 1..3 {
+            assert!(a.try_take(seq, 8 * MIB));
+            a.release(seq);
+        }
+        assert!(b.try_take(1, 8 * MIB), "a place is free");
+        assert_eq!((a.cap(), memory.held()), (32 * MIB, 64 * MIB));
+    }
+
+    // A pause, an end or a new run drops the budget: what it held is free, and a segment of another stream that waits
+    // hears about it.
+    #[tokio::test]
+    async fn the_end_of_one_stream_wakes_the_segments_of_another() {
+        let memory = SegmentMemory::new(32 * MIB);
+        let (a, b) = (memory.budget(u64::MAX), Arc::new(memory.budget(u64::MAX)));
+        a.open(0, Some(32 * MIB));
+        assert!(a.try_take(0, 32 * MIB));
+        b.open(0, Some(8 * MIB));
+        b.open(1, Some(8 * MIB));
+        assert!(b.try_take(0, 8 * MIB));
+        let waiter = b.clone();
+        let waiting = tokio::spawn(async move { waiter.take(1, 8 * MIB).await });
+        while !b.waits(1) {
+            tokio::task::yield_now().await;
+        }
+        drop(a);
+        tokio::time::timeout(std::time::Duration::from_secs(5), waiting).await.expect("nobody woke it").unwrap();
+        assert_eq!(memory.held(), 16 * MIB);
+    }
+
+    // A body without a stated size takes the guess, then more as it comes. One further back waits for that too.
+    #[test]
+    fn a_body_that_turns_out_bigger_takes_more_or_waits_with_what_it_has() {
+        let b = ByteBudget::new(24 * MIB);
+        for seq in 0..3 {
+            b.open(seq, None);
+        }
+        assert!(b.try_take(1, UNKNOWN_SEGMENT_BYTES) && b.try_take(2, UNKNOWN_SEGMENT_BYTES));
+        assert!(!b.try_take(1, 9 * MIB) && b.waits(1), "it leaves no room for the first");
+        assert_eq!(b.held(), 16 * MIB, "it lost what it had");
+        // The one next to write never waits, whatever it turns out to be.
+        assert!(b.try_take(0, UNKNOWN_SEGMENT_BYTES) && b.try_take(0, 30 * MIB));
+        b.release(0);
+        assert!(b.try_take(1, 9 * MIB) && !b.waits(1));
     }
 
     // Twelve segments with no byte range, each as big as a segment may be: the estimates would let all twelve start
@@ -590,7 +979,7 @@ mod tests {
         let cap = in_flight_bytes_cap(12);
         assert_eq!(cap, MAX_IN_FLIGHT_BYTES);
         let mut w: Vec<u64> = Vec::new();
-        while may_start(&w, segment_weight(None, 0), 12) {
+        while may_start(&w, segment_weight(None, 0), 12, cap) {
             w.push(segment_weight(None, 0));
         }
         assert_eq!(w.len(), 12, "the estimates alone open all twelve");

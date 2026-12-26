@@ -3,6 +3,7 @@ import { StyleSheet, Text, View } from 'react-native';
 import { maglevEngine, type DetailFile, type PausedBy, type TorrentState } from 'maglev-engine';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, spacing, type } from '../../constants/theme';
+import { perTheme } from '../../constants/perTheme';
 import { formatBytes } from '../../constants/format';
 import { Banner, Button, ButtonPair, ListRow, Sheet } from '../ui';
 import { openLabel } from '../../utils/fileKind';
@@ -11,34 +12,6 @@ import { fileName, isStreamable, streamReadiness } from './torrentLabels';
 import { banners, notices } from '../../constants/copy';
 import { entrySubtitle, type EntryMode } from '../subtitles/flow';
 import { FIND_SUBTITLES } from '../../utils/subtitles/copy';
-
-interface DeleteSheetProps {
-  visible: boolean;
-  name: string;
-  busy: boolean;
-  error: string | null;
-  onClose: () => void;
-  onRemove: () => void;
-  onDeleteFiles: () => void;
-  /** The SD card is gone, so deleting files is off. */
-  storageGone?: boolean;
-}
-
-export function DeleteSheet({ visible, name, busy, error, onClose, onRemove, onDeleteFiles, storageGone = false }: DeleteSheetProps) {
-  const { colors } = useTheme();
-  const styles = useMemo(() => makeStyles(colors), [colors]);
-  return (
-    <Sheet visible={visible} onClose={onClose} title="Delete torrent?" subtitle={name}>
-      {error ? <Banner tone="danger" title={banners.detail.deleteFailed.title} body={error} /> : null}
-      <View style={styles.stack}>
-        <Button label="Remove from list" variant="secondary" fullWidth loading={busy} onPress={onRemove} />
-        <Button label="Delete with files" variant="danger" fullWidth disabled={busy || storageGone} onPress={onDeleteFiles} />
-        {storageGone ? <Text style={styles.hint}>The SD card isn't there.</Text> : null}
-        <Button label="Cancel" variant="ghost" fullWidth disabled={busy} onPress={onClose} />
-      </View>
-    </Sheet>
-  );
-}
 
 interface RemoveFilesSheetProps {
   visible: boolean;
@@ -64,8 +37,8 @@ export function RemoveFilesSheet({ visible, count, bytes, busy, error, onClose, 
       </Text>
       <View style={styles.stack}>
         <ButtonPair>
-          <Button label="Remove" icon="trash" variant="danger" fullWidth loading={busy} onPress={onConfirm} />
-          <Button label="Cancel" variant="ghost" fullWidth disabled={busy} onPress={onClose} />
+          <Button label="Remove" icon="trash" variant="dangerFilled" guardKey="remove-files" fullWidth loading={busy} onPress={onConfirm} />
+          <Button label="Cancel" variant="secondary" fullWidth disabled={busy} onPress={onClose} />
         </ButtonPair>
       </View>
     </Sheet>
@@ -105,8 +78,8 @@ export function SavedTorrentSheet({ saved, onClose }: SavedTorrentSheetProps) {
       <Text style={styles.hint}>The file keeps this torrent's current trackers.</Text>
       <View style={styles.stack}>
         <ButtonPair>
-          <Button label="Share" icon="share" variant="secondary" fullWidth onPress={share} />
-          <Button label="Done" variant="ghost" fullWidth onPress={onClose} />
+          <Button label="Share" icon="share" fullWidth onPress={share} />
+          <Button label="Done" variant="secondary" fullWidth onPress={onClose} />
         </ButtonPair>
       </View>
     </Sheet>
@@ -242,9 +215,10 @@ export function FileActionsSheet({ id, file, torrentState, pausedBy, onResume, o
   );
 }
 
-const makeStyles = (c: ThemeColors) =>
+const makeStyles = perTheme((c: ThemeColors) =>
   StyleSheet.create({
     stack: { gap: spacing.sm, marginTop: spacing.sm },
     remove: { marginTop: spacing.md },
     hint: { ...type.body, fontSize: type.size.md, color: c.textMuted, paddingVertical: spacing.md },
-  });
+  }),
+);

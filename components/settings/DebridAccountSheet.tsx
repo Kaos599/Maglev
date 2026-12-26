@@ -1,26 +1,32 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Linking, StyleSheet, Text, View } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
+import { randomUUID } from 'expo-crypto';
 import { maglevEngine } from 'maglev-engine';
-import type { DebridAccount, DebridConnectStart, DebridService, EngineErrorCode } from 'maglev-engine';
+import type { DebridAccount, DebridConnectStart, DebridService, DebridSignInId, EngineErrorCode } from 'maglev-engine';
 import { useTheme } from '../../context/ThemeContext';
 import { useEngineActions } from '../../context/EngineContext';
 import { ThemeColors, radius, spacing, touch, type } from '../../constants/theme';
 import { haptic } from '../../constants/haptics';
 import { debridSettingsCopy as settingsCopy, debridSheetCopy as copy } from '../../constants/debridSettingsCopy';
-import { DEBRID_NAMES, debridErrorCopy, isExperimentalService } from '../../utils/debridCopy';
+import { accountCheckCopy, DEBRID_NAMES, debridErrorCopy, isExperimentalService } from '../../utils/debridCopy';
 import { activeJobCount, isFreeTorBox, planText } from '../../utils/debridAccounts';
 import { Button, ButtonPair, Sheet, TextField } from '../ui';
 import { useCopied } from '../motion';
 import { copiedCopy } from '../../constants/copy';
 
 type View_ = 'start' | 'code' | 'key' | 'connected';
+type SignInAttempt = { service: DebridService; id: DebridSignInId };
+
 type Problem = 'expired' | 'denied' | 'network' | 'refused' | null;
 
 const DEFAULT_POLL_SEC = 5;
 
-/** Offcloud has no sign-in on its website for apps: only a pasted API key. */
-const KEY_ONLY: ReadonlySet<DebridService> = new Set<DebridService>(['offcloud']);
+/**
+ * Services with no sign-in to offer from here, only a pasted API key: Offcloud has none on its website for apps, and
+ * Premiumize's OAuth device code needs a registered client id Maglev doesn't have yet.
+ */
+const KEY_ONLY: ReadonlySet<DebridService> = new Set<DebridService>(['offcloud', 'premiumize']);
 
 /**
  * One debrid account: connect (sign in on the service's site with a short code or PIN, or paste a key), see the account,
@@ -32,6 +38,7 @@ export function DebridAccountSheet({
   visible,
   service,
   account,
+  vpnOnly,
   onClose,
   onChanged,
 }: {
@@ -39,6 +46,8 @@ export function DebridAccountSheet({
   service: DebridService;
   /** What the page knows about this service; `null` before it has loaded. */
   account: DebridAccount | null;
+  /** "Only download over a VPN" is on: a service that refuses this network needs other words. */
+  vpnOnly: boolean;
   onClose: () => void;
   /** The account changed (connected or disconnected): the page reloads. */
   onChanged: () => void;
@@ -50,22 +59,62 @@ export function DebridAccountSheet({
   const [codeCopied, flashCode] = useCopied();
   const word = copy.codeWord[service];
 
-  const connected = !!account?.connected && account.state === 'ok';
+  const limits = service === 'premiumize' ? copy.limits(account?.limitUsed, account?.boosterPoints) : '';
+  const checking = !!account?.connected && account.state === 'checking';
+  // The user chose to sign in again instead of waiting for the check of the saved key.
+  const [replacing, setReplacing] = useState(false);
+  // Every open starts on the check again, not on a sign-in left behind.
+  useEffect(() => setReplacing(false), [visible]);
+  const [asking, setAsking] = useState(false);
+  const askInFlight = useRef(false);
+  // An account Maglev is still checking is not signed out: the sheet shows it, and Disconnect works.
+  const connected = !!account?.connected && account.state !== 'sign_in' && !(checking && replacing);
+  const checkProblem = checking && account.checkError ? accountCheckCopy(account.checkError, service, { vpnOnly }) : null;
   const [view, setView] = useState<View_>('start');
-  const [session, setSession] = useState<DebridConnectStart | null>(null);
+  const [session, setSession] = useState<(DebridConnectStart & { attempt: SignInAttempt }) | null>(null);
+  const [attempt, setAttempt] = useState<SignInAttempt | null>(null);
   const [problem, setProblem] = useState<Problem>(null);
   const [problemText, setProblemText] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [key, setKey] = useState('');
+  const [key, setRenderedKey] = useState('');
+  const keyDraft = useRef('');
+  const setKey = useCallback((value: string) => {
+    keyDraft.current = value;
+    setRenderedKey(value);
+  }, []);
   const [confirm, setConfirm] = useState<{ jobs: number } | null>(null);
+  const disconnectInFlight = useRef(false);
   // A sign-in that is open. Closing the sheet, or a new start, ends the previous one.
-  const live = useRef(false);
+  const live = useRef<SignInAttempt | null>(null);
+  const generation = useRef(0);
+  const opening = useMemo(() => ({ visible, confirm, service, attempt, view, connected }),
+    [visible, confirm, service, attempt, view, connected]);
+  const committedOpening = useRef<typeof opening | null>(null);
+  const ownsOpening = () => committedOpening.current === opening;
 
   const cancelSession = useCallback(() => {
-    if (!live.current) return;
-    live.current = false;
-    void maglevEngine.debridConnectCancel(service);
+    const current = live.current;
+    if (current && current.service !== service) return;
+    generation.current++;
+    live.current = null;
+    if (current) void maglevEngine.debridConnectCancel(current.service, current.id);
   }, [service]);
+
+  // Queued actions belong to the modal that displayed them until a replacement commits.
+  useLayoutEffect(() => {
+    if (!opening.visible) return;
+    committedOpening.current = opening;
+    return () => { committedOpening.current = null; };
+  }, [opening]);
+
+  const close = () => {
+    if (!ownsOpening() || confirm) return;
+    committedOpening.current = null;
+    cancelSession();
+    onClose();
+  };
+
+  useEffect(() => () => cancelSession(), [cancelSession]);
 
   // Every open starts on the right view; closing drops the sign-in and forgets a half-typed key.
   useEffect(() => {
@@ -85,23 +134,28 @@ export function DebridAccountSheet({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [visible]);
 
-  // The sign-in finished (the page reloaded the account) or the account was disconnected.
-  useEffect(() => {
+  // An account update can arrive while a different sign-in is still awaiting validation.
+  useLayoutEffect(() => {
     if (!visible) return;
     if (connected && view !== 'connected') {
-      live.current = false;
+      if (live.current) {
+        cancelSession();
+        setBusy(false);
+      }
       setSession(null);
       setKey('');
+      setProblem(null);
+      setProblemText(null);
       setView('connected');
     } else if (!connected && view === 'connected') {
       setView('start');
     }
-  }, [connected, view, visible]);
+  }, [connected, view, visible, cancelSession, setKey]);
 
   const fail = useCallback(
     (code: EngineErrorCode | string) => {
-      if (code === 'DEBRID_NETWORK_REFUSED' || code === 'DEBRID_ACCOUNT_CLOSED') {
-        const c = debridErrorCopy(code, service);
+      if (code === 'DEBRID_CONFIRM' || code === 'DEBRID_NETWORK_REFUSED' || code === 'DEBRID_ACCOUNT_CLOSED') {
+        const c = code === 'DEBRID_NETWORK_REFUSED' ? accountCheckCopy(code, service, { vpnOnly }) : debridErrorCopy(code, service);
         setProblem('refused');
         setProblemText(`${c.title}. ${c.body}`);
       } else {
@@ -109,43 +163,54 @@ export function DebridAccountSheet({
         setProblemText(null);
       }
     },
-    [service],
+    [service, vpnOnly],
   );
 
-  const start = useCallback(async () => {
+  const start = async () => {
+    if (!ownsOpening() || confirm || connected) return;
     haptic('tap');
     cancelSession();
+    const current = { service, id: randomUUID() };
+    live.current = current;
+    setAttempt(current);
+    setSession(null);
     setBusy(true);
     setProblem(null);
-    const res = await maglevEngine.debridConnectStart(service);
+    const res = await maglevEngine.debridConnectStart(service, current.id);
+    if (live.current !== current) return;
     setBusy(false);
-    if (!res.ok) return fail(res.code);
-    live.current = true;
-    setSession(res);
+    if (!res.ok) {
+      live.current = null;
+      return fail(res.code);
+    }
+    setSession({ ...res, attempt: current });
     setView('code');
-  }, [service, cancelSession, fail]);
+  };
 
   // Poll at the service's interval while the code is on screen. A poll answers one of four states; nothing is saved
   // until the service gives a key, and the key stays in native code.
   useEffect(() => {
     if (!visible || view !== 'code' || !session || problem) return;
+    const current = session.attempt;
+    if (current.service !== service) return;
     let stop = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const tick = async () => {
-      const res = await maglevEngine.debridConnectPoll(service);
-      if (stop) return;
+      if (stop || live.current !== current) return;
+      const res = await maglevEngine.debridConnectPoll(current.service, current.id);
+      if (stop || live.current !== current) return;
       if (!res.ok) {
-        live.current = false;
+        live.current = null;
         return fail(res.code);
       }
       if (res.state === 'connected') {
-        live.current = false;
+        live.current = null;
         showNotice({ message: copy.connected(name) }, 3000);
         onChanged();
         return;
       }
       if (res.state === 'expired' || res.state === 'denied') {
-        live.current = false;
+        live.current = null;
         setProblem(res.state);
         return;
       }
@@ -176,14 +241,22 @@ export function DebridAccountSheet({
   };
 
   const saveKey = async () => {
+    if (!ownsOpening() || confirm || connected || keyDraft.current !== key) return;
     const k = key.trim();
-    if (!k || busy) return;
+    if (!k || busy || live.current) return;
+    generation.current++;
+    const current = { service, id: randomUUID() };
+    live.current = current;
+    setAttempt(current);
     haptic('commit');
     setBusy(true);
     setProblem(null);
-    const res = await maglevEngine.debridSaveKey(service, k);
+    const res = await maglevEngine.debridSaveKey(service, k, current.id);
+    if (live.current !== current) return;
+    live.current = null;
     setBusy(false);
     if (!res.ok) {
+      if (res.code === 'CANCELLED') return;
       haptic('fail');
       if (res.code === 'DEBRID_SIGN_IN') {
         setProblem('refused');
@@ -196,16 +269,44 @@ export function DebridAccountSheet({
     onChanged();
   };
 
+  const checkAgain = async () => {
+    if (!ownsOpening() || confirm || askInFlight.current) return;
+    haptic('tap');
+    askInFlight.current = true;
+    setAsking(true);
+    await maglevEngine.debridRefreshAccount(service);
+    askInFlight.current = false;
+    setAsking(false);
+    onChanged();
+  };
+  const signInAgain = () => {
+    if (!ownsOpening() || confirm) return;
+    haptic('tap');
+    setReplacing(true);
+  };
+
   const askDisconnect = async () => {
+    if (!ownsOpening() || confirm) return;
     haptic('warn');
-    setConfirm({ jobs: await activeJobCount(service) });
+    const ticket = generation.current;
+    const jobs = await activeJobCount(service);
+    if (ownsOpening() && ticket === generation.current) setConfirm({ jobs });
   };
   const disconnect = async () => {
-    const jobs = confirm?.jobs ?? 0;
+    if (!ownsOpening() || !confirm || busy || disconnectInFlight.current) return;
+    disconnectInFlight.current = true;
+    cancelSession();
+    const ticket = generation.current;
+    const jobs = confirm.jobs;
     setBusy(true);
     const res = await maglevEngine.debridDisconnect(service);
+    disconnectInFlight.current = false;
+    if (ticket !== generation.current) return;
+    committedOpening.current = null;
     setBusy(false);
     if (!res.ok) {
+      setConfirm({ jobs });
+      if (res.code === 'CANCELLED') return;
       haptic('fail');
       showNotice({ message: copy.disconnectFailed }, 4000);
       return;
@@ -217,10 +318,25 @@ export function DebridAccountSheet({
   };
 
   const onBack = () => {
+    if (!ownsOpening() || confirm) return;
     cancelSession();
+    setBusy(false);
+    setKey('');
     setProblem(null);
     setSession(null);
     setView('start');
+  };
+
+  const showKey = () => {
+    if (!ownsOpening() || confirm || connected || busy || live.current) return;
+    setProblem(null);
+    setView('key');
+  };
+
+  const closeConfirm = () => {
+    if (!ownsOpening() || !confirm || busy || disconnectInFlight.current) return;
+    committedOpening.current = null;
+    setConfirm(null);
   };
 
   const problemLine =
@@ -239,7 +355,7 @@ export function DebridAccountSheet({
 
   return (
     <>
-      <Sheet visible={visible && !confirm} onClose={onClose} title={title}>
+      <Sheet visible={visible && !confirm} onClose={close} title={title}>
         <View style={s.body}>
           {view === 'start' ? (
             <>
@@ -248,16 +364,21 @@ export function DebridAccountSheet({
               </Text>
               {isExperimentalService(service) ? <Text style={s.muted}>{copy.experimental(name)}</Text> : null}
               {problemLine ? <Text style={s.problem} accessibilityLiveRegion="polite">{problemLine}</Text> : null}
+              {signedOut ? <Button label={copy.disconnect} variant="danger" onPress={() => void askDisconnect()} /> : null}
               {KEY_ONLY.has(service) ? (
-                <Button label={copy.pasteKeyButton} onPress={() => { setProblem(null); setView('key'); }} disabled={busy} />
+                <ButtonPair>
+                  <Button label={copy.pasteKeyButton} onPress={showKey} disabled={busy} />
+                  <Button label={copy.cancel} variant="secondary" onPress={close} />
+                </ButtonPair>
               ) : (
                 <>
-                  {/* design-exception: vertical sign-in method choices, not a confirm/cancel footer */}
-                  <Button label={copy.signInButton(name)} onPress={() => void start()} loading={busy} />
-                  <Button label={copy.pasteKeyButton} variant="secondary" onPress={() => { setProblem(null); setView('key'); }} disabled={busy} />
+                  <Button label={copy.pasteKeyButton} variant="secondary" onPress={showKey} disabled={busy} />
+                  <ButtonPair>
+                    <Button label={copy.signInButton(name)} onPress={() => void start()} loading={busy} />
+                    <Button label={copy.cancel} variant="secondary" onPress={close} />
+                  </ButtonPair>
                 </>
               )}
-              {signedOut ? <Button label={copy.disconnect} variant="danger" onPress={() => void askDisconnect()} /> : null}
             </>
           ) : null}
 
@@ -270,19 +391,23 @@ export function DebridAccountSheet({
               {problemLine ? (
                 <>
                   <Text style={s.problem} accessibilityLiveRegion="polite">{problemLine}</Text>
-                  <Button label={problem === 'expired' ? copy.newCode(word) : copy.tryAgain} onPress={() => void start()} loading={busy} />
+                  <ButtonPair>
+                    <Button label={problem === 'expired' ? copy.newCode(word) : copy.tryAgain} onPress={() => void start()} loading={busy} />
+                    <Button label={copy.back} variant="secondary" onPress={onBack} />
+                  </ButtonPair>
                 </>
               ) : (
                 <>
-                  {/* design-exception: two stacked workflow steps above expiry note and Back */}
-                  <Button label={copy.openButton(name)} icon="external" onPress={openService} />
-                  <Button label={copy.copyButton(word)} icon={codeCopied ? 'check' : 'copy'} variant="secondary" onPress={() => void copyCode()} />
                   <Text style={s.muted}>
                     {word === 'PIN' ? copy.footerPin : copy.footer(Math.max(1, Math.round((session.expiresInSec || 600) / 60)))}
                   </Text>
+                  <Button label={copy.copyButton(word)} icon={codeCopied ? 'check' : 'copy'} variant="secondary" onPress={() => void copyCode()} />
+                  <ButtonPair>
+                    <Button label={copy.openButton(name)} icon="external" onPress={openService} />
+                    <Button label={copy.back} variant="secondary" onPress={onBack} />
+                  </ButtonPair>
                 </>
               )}
-              <Button label={copy.back} variant="ghost" onPress={onBack} />
             </>
           ) : null}
 
@@ -293,43 +418,64 @@ export function DebridAccountSheet({
                 help={copy.keyHelp[service]}
                 error={problem === 'refused' || problem === 'network' ? (problemLine ?? undefined) : undefined}
                 value={key}
+                editable={!busy}
                 onChangeText={(t) => {
+                  if (!ownsOpening() || busy || live.current) return;
                   setKey(t);
                   if (problem) setProblem(null);
                 }}
                 mono
+                onSurface
                 secureTextEntry
                 onSubmitEditing={() => void saveKey()}
                 returnKeyType="done"
               />
               <ButtonPair>
                 <Button label={copy.connect} fullWidth onPress={() => void saveKey()} loading={busy} disabled={!key.trim()} />
-                <Button label={copy.back} variant="ghost" fullWidth onPress={() => { setKey(''); setProblem(null); setView('start'); }} disabled={busy} />
+                <Button label={copy.back} variant="secondary" fullWidth onPress={onBack} disabled={busy} />
               </ButtonPair>
             </>
           ) : null}
 
           {view === 'connected' && account ? (
             <>
+              {checkProblem ? (
+                <>
+                  <Text style={s.problem} accessibilityLiveRegion="polite">{checkProblem.title}</Text>
+                  <Text style={s.text}>{checkProblem.body}</Text>
+                </>
+              ) : checking ? (
+                <Text style={s.text}>{copy.checkingBody(name)}</Text>
+              ) : null}
               <View style={s.lines}>
                 {account.name ? <Text style={s.text}>{copy.linesName(account.name)}</Text> : null}
+                {limits ? <Text style={s.text}>{limits}</Text> : null}
                 {planText(account) ? <Text style={s.text}>{planText(account)}</Text> : null}
               </View>
               {isFreeTorBox(account) ? <Text style={s.text}>{settingsCopy.torboxFreeNote}</Text> : null}
               {isExperimentalService(service) ? <Text style={s.muted}>{copy.experimental(name)}</Text> : null}
               <Button label={copy.disconnect} variant="danger" onPress={() => void askDisconnect()} />
+              {checking ? (
+                <>
+                  <Button label={copy.signInAgain} variant="secondary" onPress={signInAgain} />
+                  <ButtonPair>
+                    <Button label={copy.checkAgain} onPress={() => void checkAgain()} loading={asking} />
+                    <Button label={copy.close} variant="secondary" onPress={close} />
+                  </ButtonPair>
+                </>
+              ) : null}
             </>
           ) : null}
         </View>
       </Sheet>
 
-      <Sheet visible={visible && !!confirm} onClose={() => setConfirm(null)} title={copy.disconnectTitle(name)}>
+      <Sheet visible={visible && !!confirm} onClose={closeConfirm} title={copy.disconnectTitle(name)}>
         <View style={s.body}>
           <Text style={s.text}>{copy.disconnectBody(name)}</Text>
           {confirm && confirm.jobs > 0 ? <Text style={s.text}>{copy.disconnectJobs(confirm.jobs, name)}</Text> : null}
           <ButtonPair>
             <Button label={copy.disconnect} variant="dangerFilled" fullWidth onPress={() => void disconnect()} loading={busy} />
-            <Button label={copy.cancel} variant="secondary" fullWidth onPress={() => setConfirm(null)} disabled={busy} />
+            <Button label={copy.cancel} variant="secondary" fullWidth onPress={closeConfirm} disabled={busy} />
           </ButtonPair>
         </View>
       </Sheet>

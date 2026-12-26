@@ -4,9 +4,12 @@
 //! math) are in `http_dl::stream`; this file holds what needs the list, the files and the machine:
 //!
 //! - `do_probe_stream`: reads the playlist, picks the name, sets the size estimate (`estBytes`).
-//! - `transfer_stream`: reads the playlist again, then fetches the segments of each track: up to 3 at once, written
-//!   strictly in order, each through the download client (headers, proxy, LAN rules). Retries, stall rule, speed
-//!   limits, free-space checks and governance behave as for any link download.
+//! - `transfer_stream`: reads the playlist again, then fetches the segments of each track: as many at once as the
+//!   setting says, written strictly in order, each through the download client (headers, proxy, LAN rules). A segment
+//!   that has arrived waits in memory for the ones before it and gives its request to the next segment. A server that
+//!   takes fewer requests than the setting gets as many as it takes, each free one at once for the next segment; it is
+//!   only left alone for its `Retry-After` when it refuses the stream itself (`Room`, shared with `segments.rs`).
+//!   Retries, stall rule, speed limits, free-space checks and governance behave as for any link download.
 //! - `finish_mux`: Kotlin joined the video and audio parts (or failed).
 //! - `refresh_stream_url`: a new playlist link for a download that needs one.
 //! - `probe_stream`: the add sheet's probe.
@@ -14,12 +17,17 @@
 //! Keys and links are never logged. AES keys live in the `keys` map of one transfer only.
 
 use std::collections::VecDeque;
+use std::future::Future;
+use std::pin::Pin;
+use std::task::Poll;
 
 use tokio::task::JoinError;
 
+use super::segments::Room;
 use super::*;
 use crate::boost;
 use crate::http_dl::redirect::SendError;
+use crate::http_dl::rules::STALL_WINDOW;
 use crate::http_dl::sidecar::{StreamSide, TrackSide};
 use crate::http_dl::stream::fetch::{self, FetchFail, ReqCtx};
 use crate::http_dl::stream::{
@@ -62,6 +70,7 @@ fn probe_fail_of(r: ResolveFail, typed_host: &str) -> ProbeFail {
     match r {
         ResolveFail::Stream(e) => ProbeFail::Stream(e),
         ResolveFail::Fetch(f) => match f {
+            FetchFail::Page => ProbeFail::Html,
             FetchFail::Status(401, _) => ProbeFail::Auth(401),
             FetchFail::Status(403, _) => ProbeFail::Refused(403),
             FetchFail::Status(s, ra) => ProbeFail::Status(s, ra),
@@ -101,6 +110,7 @@ enum TrackEnd {
 
 fn end_of_fail(f: FetchFail) -> TrackEnd {
     match f {
+        FetchFail::Page => TrackEnd::Fatal(Event::StreamRefused(DlError::NotAFile)),
         FetchFail::Status(s, ra) => TrackEnd::Status(s, ra),
         FetchFail::Send(e) => TrackEnd::Send(e),
         FetchFail::Body(_) | FetchFail::Short | FetchFail::Sink(_) => TrackEnd::Broken,
@@ -114,17 +124,58 @@ type Fetched = Result<Vec<u8>, FetchFail>;
 struct Flight {
     /// The segment's number in its track.
     seq: usize,
-    /// `None` while the segment waits for a Wi-Fi slot after a mobile fetch of it ended, or once its mobile fetch was
-    /// collected into `result`.
+    /// The open request. `None` while the segment waits for a Wi-Fi slot (again), or once its fetch was collected into
+    /// `result`.
     handle: Option<JoinHandle<Fetched>>,
     /// What the request is expected to weigh (decides how many open at once).
     weight: u64,
     /// Fetched (or being fetched) over mobile data.
     mobile: bool,
-    /// A mobile fetch that ended before its turn to be written.
+    /// A fetch that ended and waits for its turn to be written.
     result: Option<Result<Fetched, JoinError>>,
     /// The request slot (`lanes` or `mobile_lanes` in `run_track`) whose client the request went out on.
     lane: usize,
+    /// When its last request was sent.
+    asked: Instant,
+}
+
+impl Flight {
+    /// The bytes that wait in memory, when the segment has arrived.
+    fn arrived(&self) -> Option<u64> {
+        match &self.result {
+            Some(Ok(Ok(b))) => Some(b.len() as u64),
+            _ => None,
+        }
+    }
+
+    /// The status and the `Retry-After` when the server refused it over Wi-Fi for now (429, 503).
+    fn refusal(&self) -> Option<(u16, Option<Duration>)> {
+        match &self.result {
+            Some(Ok(Err(FetchFail::Status(s @ (429 | 503), ra)))) if !self.mobile => Some((*s, *ra)),
+            _ => None,
+        }
+    }
+
+    /// It waits for a Wi-Fi request.
+    fn waits(&self) -> bool {
+        !self.mobile && self.handle.is_none() && self.result.is_none()
+    }
+
+    /// Ends its request and waits until it has ended. A body that was all there by then is kept, with its place in the
+    /// `budget`, and so is a refusal, for `Window::settle`: the server said how long to wait. Anything else is asked for
+    /// again later, over Wi-Fi, and only its bytes are given back.
+    async fn stop(&mut self, budget: &stream::ByteBudget) {
+        if let Some(h) = self.handle.take() {
+            h.abort();
+            self.result = Some(h.await);
+        }
+        if self.arrived().is_some() || self.refusal().is_some() {
+            return;
+        }
+        self.result = None;
+        self.mobile = false;
+        budget.ask_again(self.seq);
+    }
 }
 
 /// A lane of `n` that no open request of that network holds, so two requests never share one lane's connection (one
@@ -150,6 +201,149 @@ impl Drop for Window {
     }
 }
 
+impl Window {
+    /// Waits until a request ends and keeps every result there is. Cancelling it loses nothing. Tells `room` about each
+    /// Wi-Fi request that brought bytes, also one that broke later: the server serves this stream.
+    async fn arrival(&mut self, room: &mut Room, budget: &stream::ByteBudget) {
+        std::future::poll_fn(|cx| {
+            let mut any = false;
+            for f in self.0.iter_mut() {
+                if let Some(Poll::Ready(r)) = f.handle.as_mut().map(|h| Pin::new(h).poll(cx)) {
+                    if !f.mobile && (matches!(r, Ok(Ok(_))) || budget.got(f.seq) > 0) {
+                        room.served(Instant::now());
+                    }
+                    f.handle = None;
+                    f.result = Some(r);
+                    any = true;
+                }
+            }
+            if any { Poll::Ready(()) } else { Poll::Pending }
+        })
+        .await
+    }
+
+    /// Wi-Fi requests that are open, or ended with nobody having looked yet.
+    fn open_wifi(&self) -> usize {
+        self.0.iter().filter(|f| !f.mobile && f.handle.is_some()).count()
+    }
+
+    /// Ends the newest open Wi-Fi request that only waits for memory, and says whether there was one. Memory comes back
+    /// when the segment next to write is written, so when that one needs a request, nothing else would end the wait.
+    async fn free_idle(&mut self, budget: &stream::ByteBudget) -> bool {
+        for f in self.0.iter_mut().rev() {
+            if !f.mobile && f.handle.as_ref().is_some_and(|h| !h.is_finished()) && budget.waits(f.seq) {
+                f.stop(budget).await;
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Ends with one open Wi-Fi request less, for something the segment next to write needs now: one that only waits
+    /// for memory, else the first to end by itself, else the newest after `AHEAD_DROP`.
+    async fn make_way(&mut self, room: &mut Room, budget: &stream::ByteBudget) {
+        let (since, open) = (Instant::now(), self.open_wifi());
+        while !self.free_idle(budget).await {
+            // A segment over mobile data that ends takes nothing off what the Wi-Fi server counts.
+            if tokio::time::timeout(FRONT_WAITS_TICK, self.arrival(room, budget)).await.is_ok() && self.open_wifi() < open {
+                return;
+            }
+            if since.elapsed() >= AHEAD_DROP {
+                if let Some(f) = self.0.iter_mut().rev().find(|f| !f.mobile && f.handle.is_some()) {
+                    f.stop(budget).await;
+                }
+                return;
+            }
+        }
+    }
+
+    /// The bytes that have come over Wi-Fi for the segments behind the first one.
+    fn got_behind(&self, budget: &stream::ByteBudget) -> u64 {
+        self.0.iter().skip(1).filter(|f| !f.mobile).map(|f| budget.got(f.seq)).sum()
+    }
+
+    /// Hands every refusal (429, 503) over Wi-Fi to `room`; its segment waits for a request again. `beside`: requests that
+    /// were open next to it and are not in the window any more. The status when the server refused the stream itself, not
+    /// one request more: nothing may ask it before `Room::rest_left` is over.
+    fn settle(&mut self, room: &mut Room, budget: &stream::ByteBudget, beside: usize) -> Option<u16> {
+        let running = self.open_wifi() + beside;
+        let mut itself = None;
+        for f in self.0.iter_mut() {
+            let Some((status, retry_after)) = f.refusal() else { continue };
+            f.result = None;
+            budget.ask_again(f.seq);
+            if room.refused(running, f.asked, retry_after, Instant::now()) {
+                itself = Some(status);
+            }
+        }
+        itself
+    }
+
+    /// The first segment whose Wi-Fi fetch failed. The track ends there once it is that segment's turn.
+    fn failed(&self) -> Option<usize> {
+        self.0.iter().position(|f| !f.mobile && f.result.as_ref().is_some_and(|r| !matches!(r, Ok(Ok(_)))))
+    }
+
+    /// The track stopped before segment `next` was written: the open requests end, and every segment that has not
+    /// arrived is asked for again by the next run. Those that have arrived stay, so one broken connection does not
+    /// cost the bytes that waited behind it. A refusal among them was about a request beside the one the track stopped
+    /// for: the next run asks for that one, and for no more than it before the server's `Retry-After` is over.
+    async fn give_back(&mut self, next: usize, budget: &stream::ByteBudget, room: &mut Room) {
+        // One that brought bytes and then went silent was served until now, whatever was refused beside it.
+        if self.0.iter().any(|f| !f.mobile && f.handle.is_some() && budget.got(f.seq) > 0) {
+            room.served(Instant::now());
+        }
+        for f in self.0.iter_mut() {
+            f.stop(budget).await;
+        }
+        self.settle(room, budget, 1);
+        if self.0.front().is_some_and(|f| f.seq > next) {
+            budget.ask_again(next);
+            self.0.push_front(Flight { seq: next, handle: None, weight: stream::UNKNOWN_SEGMENT_BYTES, mobile: false, result: None, lane: 0, asked: Instant::now() });
+        }
+    }
+}
+
+/// The key of the segment next to write. Beside open segments this may be one request more than the server takes, so
+/// after a refusal it is asked for again with one of them less, until it is the only one.
+async fn fetch_key(
+    ctx: &ReqCtx,
+    uri: &str,
+    window: &mut Window,
+    room: &mut Room,
+    budget: &stream::ByteBudget,
+) -> Result<[u8; 16], TrackEnd> {
+    loop {
+        let asked = Instant::now();
+        match fetch::fetch_vec(ctx, uri, None, 64).await {
+            Ok(v) => {
+                let unsupported = |_| TrackEnd::Fatal(Event::StreamRefused(DlError::StreamUnsupported));
+                let key = <[u8; 16]>::try_from(v).map_err(unsupported)?;
+                room.served(Instant::now());
+                return Ok(key);
+            }
+            Err(FetchFail::Status(s @ (429 | 503), ra)) => {
+                let open = window.open_wifi();
+                if room.refused(open, asked, ra, Instant::now()) || open == 0 {
+                    return Err(TrackEnd::Status(s, ra));
+                }
+                window.make_way(room, budget).await;
+            }
+            Err(f) => return Err(end_of_fail(f)),
+        }
+    }
+}
+
+/// How long the segments behind the next one to write may have held it up, when it got no byte for `quiet`. Not at all
+/// when that one comes over mobile data: the requests over Wi-Fi don't use its link, and ending them helps nobody.
+fn held_up(window: &Window, quiet: Duration) -> Duration {
+    if window.0.front().is_some_and(|f| f.mobile) {
+        Duration::ZERO
+    } else {
+        quiet
+    }
+}
+
 /// What a failed mobile fetch means.
 enum MobileMiss {
     /// An answer Wi-Fi would call a fallback (401, 403, 410, a range the server ignored, any status that is not a
@@ -166,7 +360,7 @@ fn mobile_miss(r: &Result<Fetched, JoinError>) -> Option<MobileMiss> {
         Ok(Ok(_)) => None,
         Ok(Err(FetchFail::Status(429 | 503, ra))) => Some(MobileMiss::Busy(*ra)),
         Ok(Err(FetchFail::Status(408 | 500 | 502 | 504, _))) => Some(MobileMiss::Lost),
-        Ok(Err(FetchFail::Status(..) | FetchFail::RangeIgnored)) => Some(MobileMiss::Refused),
+        Ok(Err(FetchFail::Status(..) | FetchFail::Page | FetchFail::RangeIgnored)) => Some(MobileMiss::Refused),
         Ok(Err(_)) | Err(_) => Some(MobileMiss::Lost),
     }
 }
@@ -183,6 +377,15 @@ struct StreamBoost {
     /// Kotlin keeps mobile data requested while this is held.
     want: Option<boost::Want>,
 }
+
+/// With no byte of the segment next to write for this long, no segment is fetched further ahead than there are chunks:
+/// on a full link, or at a server that shares one speed between all requests, the ones behind it may be what holds it up.
+const AHEAD_QUIET: Duration = Duration::from_secs(10);
+/// With none for this long, the requests further ahead than that end too. The stall rule would end every request at 40 s;
+/// this gives the segment next to write the link for a while before.
+const AHEAD_DROP: Duration = Duration::from_secs(25);
+/// How often the requests behind the segment next to write are looked at while it waits for the place of one of them.
+const FRONT_WAITS_TICK: Duration = Duration::from_millis(500);
 
 /// Nothing starts on mobile data this long after a mobile fetch broke.
 const MOBILE_LOST_PAUSE: Duration = Duration::from_secs(5);
@@ -206,6 +409,7 @@ impl Downloads {
         let client = self.client_for_id(id).map_err(|_| ProbeFail::Net)?;
         self.update(id, |r, l| ReqCtx {
             client,
+            asked_password: l.asked_password.clone(),
             user_agent: l.user_agent.clone(),
             referer: l.referer.clone(),
             origin: l.origin.clone(),
@@ -213,6 +417,8 @@ impl Downloads {
             host_cookies: l.host_cookies.clone(),
             auth: l.auth.clone(),
             origin_host: host_of(&r.url),
+            origin_https: is_https(&r.url),
+            origin_port: fetch::port_of(&r.url),
         })
         .ok_or(ProbeFail::Net)
     }
@@ -337,6 +543,7 @@ impl Downloads {
         let host = host_of(clean.as_str());
         let ctx = ReqCtx {
             client,
+            asked_password: h.asked_password,
             user_agent: h.user_agent,
             referer: h.referer,
             origin: h.origin,
@@ -344,8 +551,10 @@ impl Downloads {
             host_cookies,
             auth,
             origin_host: host.clone(),
+            origin_https: is_https(clean.as_str()),
+            origin_port: fetch::port_of(clean.as_str()),
         };
-        stream::probe(&ctx, clean.as_str()).await.map_err(|e| probe_error(probe_fail_of(e, &host)))
+        stream::probe(&ctx, clean.as_str(), opts.list_stream_qualities).await.map_err(|e| probe_error(probe_fail_of(e, &host)))
     }
 
     /// Kotlin finished (or failed) joining parts or extracting the audio track into `<name>`.
@@ -372,6 +581,22 @@ impl Downloads {
         }
         self.dispatch_inner(id, Event::MuxFailed, None, message);
         Ok(())
+    }
+
+    /// Kotlin didn't try the join, because it kept closing the app or its start couldn't be saved, or a rewrap ran out
+    /// of memory, which says nothing about the stream. The download fails
+    /// with `message` and keeps its parts, and Retry waits for the join again. Unlike a failed try this goes for a
+    /// rewrap too: nothing says the stream can't be one, so its bytes don't become a `.ts` for good.
+    pub fn stop_mux(self: &Arc<Self>, id: &str, message: &str) -> Result<(), EngineError> {
+        self.state_of(id).ok_or_else(EngineError::not_found)?;
+        warn!("the join wasn't tried: {}", message.chars().take(200).collect::<String>());
+        self.dispatch_if(id, None, Some(message), |r, _| {
+            (r.state == State::Verifying && r.mux_needed).then_some(Event::MuxFailed)
+        })
+        .map(|_| ())
+        .ok_or_else(|| {
+            EngineError::new(ErrorCode::InvalidState, "This download isn't waiting for its video and audio to be joined")
+        })
     }
 
     /// The rewrap of a single MPEG-TS stream into an MP4 failed: the picture or sound can't go into an MP4, the
@@ -444,22 +669,29 @@ impl Downloads {
         auth: Option<(String, String)>,
         opts: DownloadOptions,
     ) -> Result<(), EngineError> {
-        let (spec, known_total, holds, other) = self
+        let (spec, known_total, holds, other, lan) = self
             .update(id, |r, _| {
                 let s = r.stream.as_ref();
-                (s.map(|s| s.spec()), s.map(|s| s.segments_total).unwrap_or(0), s.is_some_and(|s| s.segments_done > 0) || r.held > 0, another_video(r, &opts))
+                // A session asks the link it already has, so a device on your network you allowed for it stays allowed.
+                let lan = (opts.session && r.allow_lan).then(|| r.lan_pinned.clone());
+                (s.map(|s| s.spec()), s.map(|s| s.segments_total).unwrap_or(0), s.is_some_and(|s| s.segments_done > 0) || r.held > 0, another_video(r, &opts), lan)
             })
             .ok_or_else(EngineError::not_found)?;
         let spec = spec.ok_or_else(EngineError::not_found)?;
         if holds && other {
             return Err(EngineError::new(ErrorCode::FileChanged, FILE_CHANGED_MSG));
         }
-        let (client, pinned) = self.scoped_client(clean.as_str(), opts.allow_lan).await?;
+        let allow_lan = opts.allow_lan || lan.is_some();
+        let (client, pinned) = match lan {
+            Some(pinned) if !pinned.is_empty() => (self.client_for(clean.as_str(), true, &pinned)?, pinned),
+            _ => self.scoped_client(clean.as_str(), allow_lan).await?,
+        };
         let h = opts.headers.clone().unwrap_or_default();
         let host_cookies = h.host_cookies();
         let host = host_of(clean.as_str());
         let ctx = ReqCtx {
             client,
+            asked_password: h.asked_password.clone(),
             user_agent: h.user_agent.clone(),
             referer: h.referer.clone(),
             origin: h.origin.clone(),
@@ -467,6 +699,8 @@ impl Downloads {
             host_cookies: host_cookies.clone(),
             auth: auth.clone(),
             origin_host: host.clone(),
+            origin_https: is_https(clean.as_str()),
+            origin_port: fetch::port_of(clean.as_str()),
         };
         if let Some(p) = opts.parts.as_ref() {
             parse_http_url(&p.audio.url)?;
@@ -474,8 +708,12 @@ impl Downloads {
         let resolved = self
             .resolve_stream(id, &ctx, clean.as_str(), &spec, opts.parts.as_ref())
             .await
-            .map_err(|e| probe_error(with_link_login(probe_fail_of(e, &host), auth.is_some())))?;
+            .map_err(|e| session::answer_error(with_link_login(probe_fail_of(e, &host), auth.is_some()), opts.session))?;
         let same = known_total == 0 || resolved.total_items() == known_total;
+        if opts.session && holds && !same {
+            // Another video behind the same link: nothing changes, the saved pieces included.
+            return Err(EngineError::new(ErrorCode::FileChanged, FILE_CHANGED_MSG));
+        }
         let needs_login = auth.is_some() || h.cookie.is_some() || !host_cookies.is_empty() || has_secret_query(clean.as_str());
         // Added again with Add to queue (`paused`): it takes the link and stays paused, as in `refresh_url`. The hold,
         // the new link and the pause run under `start_lock`, so the queue can't start it in between. The link, the hold
@@ -486,6 +724,10 @@ impl Downloads {
             // Only while it still waits for a link (as in `refresh_url`): a concurrent Add to queue relink that already
             // took the link and paused it must not be overwritten, in the hold or in the link.
             if rec.state != State::NeedsLink {
+                return None;
+            }
+            // A session goes with the link it was asked for. One you gave meanwhile stays.
+            if opts.session && rec.url != clean.as_str() {
                 return None;
             }
             // The separate audio link is stored here, with the video link and not before: a relink that loses the race
@@ -510,7 +752,13 @@ impl Downloads {
             rec.status = None;
             rec.needs_login = needs_login;
             rec.link_login = auth.is_some();
-            rec.allow_lan = opts.allow_lan;
+            rec.link_cut = false;
+            // As for a file: the mark of a private tab never comes off, and a link you gave starts the count again.
+            rec.private_tab |= opts.private_tab;
+            if !opts.session {
+                rec.session_tries = 0;
+            }
+            rec.allow_lan = allow_lan;
             rec.lan_pinned = pinned;
             if let Some(p) = clean_page_url(opts.page_url.as_deref()) {
                 rec.page_url = Some(p);
@@ -524,6 +772,7 @@ impl Downloads {
             live.host_cookies = host_cookies;
             live.attempts = 0;
             live.denied = 0;
+            live.session.done();
             Some(Event::NewLink { matches: true })
         });
         if stepped.is_none() {
@@ -570,16 +819,27 @@ impl Downloads {
         }
     }
 
-    fn flush_stream_side(&self, c: &StreamCtx<'_>, runs: &[TrackRun]) {
-        // Skipped when the download was removed meanwhile.
-        let Some((ticket, origin)) =
-            self.side_ticket(c.id, |r| r.video.as_ref().and_then(|v| v.sidecar_origin()))
-        else {
-            return;
-        };
+    /// Saves where every track stands, once its bytes are on storage. None when an event came in between or the download
+    /// was removed. The outer error is a failed sync: the older record stays, and it is the event to stop with
+    /// (`sync_failed`), because the bytes since that record may be gone. The inner one is about the record alone.
+    fn flush_stream_side(&self, c: &StreamCtx<'_>, runs: &[TrackRun]) -> Option<Result<io::Result<()>, Event>> {
+        let (ticket, origin) = self.side_ticket(c.id, |r| r.video.as_ref().and_then(|v| v.sidecar_origin()))?;
         tokio::task::block_in_place(|| {
+            let mut on_storage = true;
             for r in runs {
-                let _ = r.file.sync_data();
+                match self.sync_bytes(c.id, || r.file.sync_data()) {
+                    Ok(synced) => on_storage &= synced == Synced::OnStorage,
+                    Err(ev) => return Some(Err(ev)),
+                }
+            }
+            let path = sidecar_path(c.folder, c.name);
+            // Where nothing can be synced, no track may claim more than the record in place does. One that starts over
+            // claims less, and that has to be written.
+            if !on_storage {
+                let old = Sidecar::load(&path).and_then(|s| s.stream).map(|s| s.tracks).unwrap_or_default();
+                if runs.iter().enumerate().any(|(i, r)| r.bytes > old.get(i).map_or(0, |t| t.bytes)) {
+                    return Some(Ok(Ok(())));
+                }
             }
             let mut sc = Sidecar::new(c.url, c.name, c.est, None);
             sc.stream = Some(StreamSide {
@@ -590,8 +850,20 @@ impl Downloads {
                     .collect(),
             });
             sc.origin = origin;
-            self.save_side(c.id, ticket, &sc, &sidecar_path(c.folder, c.name));
-        });
+            self.put_side(c.id, ticket, &sc, &path).map(Ok)
+        })
+    }
+
+    /// `flush_stream_side` where a record that wasn't written doesn't matter, since the older one stays true. False when
+    /// a sync failed: the download has been stopped, and so must the transfer.
+    fn stream_kept(self: &Arc<Self>, c: &StreamCtx<'_>, runs: &[TrackRun]) -> bool {
+        match self.flush_stream_side(c, runs) {
+            Some(Err(ev)) => {
+                self.sync_failed(c.id, ev);
+                false
+            }
+            _ => true,
+        }
     }
 
     /// The transfer task of a stream download.
@@ -613,7 +885,7 @@ impl Downloads {
                             return;
                         }
                     }
-                    Err(ProbeFail::Auth(s)) | Err(ProbeFail::Refused(s)) => {
+                    Err(ProbeFail::Auth(s)) | Err(ProbeFail::Refused(s)) | Err(ProbeFail::Check(s)) => {
                         if !self.handle_status(&id, s, None).await {
                             return;
                         }
@@ -640,7 +912,9 @@ impl Downloads {
                         return;
                     }
                     Err(ProbeFail::Html) | Err(ProbeFail::Playlist) => {
-                        self.dispatch(&id, Event::NotAFile);
+                        if !self.page_waits(&id) {
+                            self.dispatch(&id, Event::NotAFile);
+                        }
                         return;
                     }
                     // A stream is never a share link; kept so every way a probe ends is handled.
@@ -679,7 +953,7 @@ impl Downloads {
                             return;
                         }
                     }
-                    ProbeFail::Auth(s) | ProbeFail::Refused(s) => {
+                    ProbeFail::Auth(s) | ProbeFail::Refused(s) | ProbeFail::Check(s) => {
                         if !self.handle_status(&id, s, None).await {
                             return;
                         }
@@ -710,7 +984,9 @@ impl Downloads {
                         return;
                     }
                     ProbeFail::Html | ProbeFail::Playlist => {
-                        self.dispatch(&id, Event::NotAFile);
+                        if !self.page_waits(&id) {
+                            self.dispatch(&id, Event::NotAFile);
+                        }
                         return;
                     }
                 },
@@ -765,20 +1041,32 @@ impl Downloads {
                     (done, bytes, last_len) = (0, 0, 0);
                 }
             }
-            if let Err(e) = file.set_len(bytes) {
-                self.dispatch(&id, io_event(&e, 0));
-                return;
-            }
             runs.push(TrackRun { file: Arc::new(file), done, bytes, last_len });
         }
-        self.update(&id, |r, _| r.adopted = false);
+        let c = StreamCtx { id: &id, ctx: &ctx, folder: &folder, name: &name, url: &url, est, tracks };
+        // A track that starts over loses its saved position before its bytes: with Maglev closed in between, that
+        // position would later count for whatever the part holds by then.
+        let behind = side.as_ref().is_some_and(|s| {
+            s.tracks.iter().enumerate().any(|(i, t)| runs.get(i).map_or(true, |r| r.bytes < t.bytes))
+        });
+        while behind {
+            match self.flush_stream_side(&c, &runs) {
+                Some(Ok(Ok(()))) => break,
+                Some(Ok(Err(e))) => {
+                    self.dispatch(&id, storage_event(&e));
+                    return;
+                }
+                Some(Err(ev)) => {
+                    self.sync_failed(&id, ev);
+                    return;
+                }
+                // Paused or removed meanwhile, or only a rule that let it go on: then once more.
+                None if self.state_of(&id) != Some(State::Downloading) => return,
+                None => {}
+            }
+        }
         let held0: u64 = runs.iter().map(|r| r.bytes).sum();
         let done0: usize = runs.iter().map(|r| r.done).sum();
-        let free = tokio::task::block_in_place(|| free_space(&folder));
-        if !fits(est, held0, free) {
-            self.dispatch(&id, Event::Enospc);
-            return;
-        }
         self.update(&id, |r, l| {
             r.held = held0;
             // Bytes already on disk at a start are not this run's, so the stats baseline follows them.
@@ -787,11 +1075,24 @@ impl Downloads {
                 s.segments_done = done0;
             }
         });
+        for r in &runs {
+            if let Err(e) = r.file.set_len(r.bytes) {
+                self.dispatch(&id, io_event(&e, 0));
+                return;
+            }
+        }
+        #[cfg(test)]
+        if crate::moves::refusing::stops_once_sized(&folder) { return; }
+        self.update(&id, |r, _| r.adopted = false);
+        let free = tokio::task::block_in_place(|| free_space(&folder));
+        if !fits(est, held0, free) {
+            self.dispatch(&id, Event::Enospc);
+            return;
+        }
 
-        let c = StreamCtx { id: &id, ctx: &ctx, folder: &folder, name: &name, url: &url, est, tracks };
         // Boost, decided once for the whole download: its fetches may also go over mobile data.
         let mut boost = self.boost_client(&id).map(|client| {
-            let chunks = self.update(&id, |r, _| r.stream.as_ref().map(|s| s.chunks)).flatten().unwrap_or(stream::DEFAULT_IN_FLIGHT as u32);
+            let chunks = self.stream_chunks(&id);
             // The same headers as the Wi-Fi fetches; only the client (the one that reaches mobile data) differs.
             let mut mobile_ctx = ctx.clone();
             mobile_ctx.client = client;
@@ -809,16 +1110,28 @@ impl Downloads {
         });
         let mut keys: HashMap<String, [u8; 16]> = HashMap::new();
         let mut clock = StallClock::new(Instant::now());
+        // How many requests the server takes at once over Wi-Fi. Every track asks the same site, so what one learned the
+        // next one knows.
+        let mut room = Room::new(self.stream_chunks(&id).clamp(1, stream::MAX_IN_FLIGHT as u32) as usize);
         for ti in 0..tracks.len() {
+            // The estimates of `may_open_next` only decide how many requests to open; this counts the real bytes of
+            // every body, in the one memory all streams share. Made before the window, so it ends after the bytes do.
+            let chunks = self.stream_chunks(&id);
+            let budget = Arc::new(self.segment_memory.budget(stream::in_flight_bytes_cap(chunks)));
+            let mut window = Window(VecDeque::new());
             loop {
                 if runs[ti].done >= tracks[ti].items.len() {
                     break;
                 }
-                match self.run_track(&c, ti, &mut runs, &mut keys, &mut clock, &mut boost).await {
+                let end = self.run_track(&c, ti, &mut runs, &mut keys, &mut clock, &mut boost, chunks, &mut window, &budget, &mut room).await;
+                window.give_back(runs[ti].done, &budget, &mut room).await;
+                match end {
                     TrackEnd::Done => break,
                     TrackEnd::Stopped => return,
                     TrackEnd::Broken => {
-                        self.flush_stream_side(&c, &runs);
+                        if !self.stream_kept(&c, &runs) {
+                            return;
+                        }
                         if !self.after_break(&id, &mut clock).await {
                             return;
                         }
@@ -829,13 +1142,20 @@ impl Downloads {
                         }
                     }
                     TrackEnd::Status(s, ra) => {
-                        self.flush_stream_side(&c, &runs);
+                        if !self.stream_kept(&c, &runs) {
+                            return;
+                        }
+                        let waiting_since = Instant::now();
                         if !self.handle_status(&id, s, ra).await {
                             return;
                         }
+                        // The wait was ours (`Retry-After`, or our own pause between tries), not silence.
+                        clock.excuse(waiting_since.elapsed(), Instant::now());
                     }
                     TrackEnd::Send(e) => {
-                        self.flush_stream_side(&c, &runs);
+                        if !self.stream_kept(&c, &runs) {
+                            return;
+                        }
                         if let Some(r) = refusal(&e, &typed_host) {
                             self.dispatch(&id, refusal_event(r));
                             return;
@@ -845,20 +1165,26 @@ impl Downloads {
                         }
                     }
                     TrackEnd::Fatal(ev) => {
-                        self.flush_stream_side(&c, &runs);
-                        self.dispatch(&id, ev);
+                        // Its own reason is the one to show. After a failed sync, only the transfer that still has the
+                        // download may stop it.
+                        if matches!(self.flush_stream_side(&c, &runs), Some(Err(_))) {
+                            self.sync_failed(&id, ev);
+                        } else if ev != Event::StreamRefused(DlError::NotAFile) || !self.page_waits(&id) {
+                            // A web page in place of a piece waits for you instead, with the pieces saved so far.
+                            self.dispatch(&id, ev);
+                        }
                         return;
                     }
                 }
             }
         }
 
-        // Every segment of every track is on disk.
-        tokio::task::block_in_place(|| {
-            for r in &runs {
-                let _ = r.file.sync_all();
-            }
-        });
+        // Every segment of every track is written. The stream is whole only once all of it is on storage.
+        let synced = tokio::task::block_in_place(|| runs.iter().try_for_each(|r| self.sync_bytes(&id, || r.file.sync_all()).map(|_| ())));
+        if let Err(ev) = synced {
+            self.sync_failed(&id, ev);
+            return;
+        }
         let held: u64 = runs.iter().map(|r| r.bytes).sum();
         // The sound is copied (or converted) out of the one part file by Kotlin, so an audio save waits like a join.
         // So does a single MPEG-TS track that Kotlin rewraps into an MP4.
@@ -884,6 +1210,11 @@ impl Downloads {
         if !mux && self.state_of(&id) == Some(State::Verifying) {
             self.dispatch(&id, Event::HashOk);
         }
+    }
+
+    /// The stream's own Video stream chunks setting.
+    fn stream_chunks(&self, id: &str) -> u32 {
+        self.update(id, |r, _| r.stream.as_ref().map(|s| s.chunks)).flatten().unwrap_or(stream::DEFAULT_IN_FLIGHT as u32)
     }
 
     /// Starts the request for one segment of a track on the network `ctx` belongs to.
@@ -923,7 +1254,7 @@ impl Downloads {
             let Some(miss) = f.result.as_ref().and_then(mobile_miss) else { continue };
             f.result = None;
             f.mobile = false;
-            budget.release(f.seq);
+            budget.ask_again(f.seq);
             match miss {
                 MobileMiss::Refused => refused = true,
                 MobileMiss::Busy(ra) => busy = Some(ra),
@@ -952,18 +1283,15 @@ impl Downloads {
             m.pause_until = Some(m.pause_until.unwrap_or(now).max(now + boost::lost_pause(MOBILE_LOST_PAUSE)));
         }
         if refused || !boost::enabled() {
-            for f in window.0.iter_mut().filter(|f| f.mobile) {
-                if let Some(h) = f.handle.take() {
-                    h.abort();
-                    let _ = h.await;
-                    f.mobile = false;
-                    budget.release(f.seq);
-                }
+            for f in window.0.iter_mut().filter(|f| f.mobile && f.handle.is_some()) {
+                f.stop(budget).await;
             }
         }
     }
 
-    /// Fetches the rest of one track: up to the stream's chunk count of segments (and `in_flight_bytes_cap` of them) at once, written strictly in order.
+    /// Fetches the rest of one track: up to `chunks` requests at once, the segments (as many in memory as
+    /// `budget` allows) written strictly in order. `window` holds what an earlier run of the same track had fetched.
+    #[allow(clippy::too_many_arguments)]
     async fn run_track(
         self: &Arc<Self>,
         c: &StreamCtx<'_>,
@@ -972,6 +1300,10 @@ impl Downloads {
         keys: &mut HashMap<String, [u8; 16]>,
         clock: &mut StallClock,
         boost: &mut Option<StreamBoost>,
+        chunks: u32,
+        window: &mut Window,
+        budget: &Arc<stream::ByteBudget>,
+        room: &mut Room,
     ) -> TrackEnd {
         let items = &c.tracks[ti].items;
         let total = items.len();
@@ -993,6 +1325,9 @@ impl Downloads {
                     .and_then(|v| v.to_str().ok())
                     .and_then(|v| crate::http_dl::rules::parse_retry_after(Some(v)));
                 return TrackEnd::Status(status, ra);
+            }
+            if fetch::is_page_response(&resp) {
+                return end_of_fail(FetchFail::Page);
             }
             let prior_bytes: u64 = runs.iter().enumerate().filter(|(i, _)| *i != ti).map(|(_, r)| r.bytes).sum();
             return match self.stream_body_with_base(c.id, resp, &file, 0, None, clock, prior_bytes).await {
@@ -1028,12 +1363,8 @@ impl Downloads {
             };
         }
 
-        let chunks = self.update(c.id, |r, _| r.stream.as_ref().map(|s| s.chunks)).flatten().unwrap_or(stream::DEFAULT_IN_FLIGHT as u32);
-        let mut next = runs[ti].done;
-        let mut window = Window(VecDeque::new());
+        let mut next = runs[ti].done + window.0.len();
         let mut biggest_seen: u64 = 0;
-        // The estimates above only decide how many requests to open; this counts the real bytes of every body.
-        let budget = std::sync::Arc::new(stream::ByteBudget::new(stream::in_flight_bytes_cap(chunks)));
         // One client per request slot, so the segments in flight go over as many connections as the setting asks, also
         // when the server speaks HTTP/2 (one client keeps one HTTP/2 connection per host; see `own_client`).
         let lane = |base: &ReqCtx, mobile: bool| {
@@ -1056,64 +1387,109 @@ impl Downloads {
         let mut report_held: u64 = runs.iter().map(|r| r.bytes).sum();
         let mut bps_smooth = 0.0_f64;
 
-        let mut quiet_for = Duration::ZERO;
+        // When the stall rule last looked, or a segment was last written.
+        let mut looked = Instant::now();
+        // When this run last wrote a segment.
+        let mut wrote: Option<Instant> = None;
+        // The segment next to write: how much of its body was there at the last look, and how much of it the stall clock
+        // has counted. Its bytes count as they come in, so a big segment on a slow link is not taken for a dead one.
+        let mut front_seen: Option<u64> = None;
+        let mut front_counted: u64 = 0;
+        let most = chunks.clamp(1, stream::MAX_IN_FLIGHT as u32) as usize;
+        // Set when the server refused the stream itself: what has arrived is still written, then the track waits.
+        // So does a run that starts within that time, after a stall say.
+        let mut refused: Option<u16> = room.resting(Instant::now()).then_some(429);
 
         loop {
             if self.state_of(c.id) != Some(State::Downloading) {
                 return TrackEnd::Stopped;
             }
             if let Some(m) = boost.as_mut() {
-                self.mobile_housekeeping(c.id, m, &mut window, &budget).await;
+                self.mobile_housekeeping(c.id, m, window, budget).await;
             }
             // A segment mobile data gave back can be the next to write while Wi-Fi's slots are taken by later ones. It
             // must start now, so the newest open Wi-Fi requests behind it are stopped and asked again later; the
-            // number open never passes the setting. Requests already answered hold no connection and are kept.
-            if window.0.front().is_some_and(|f| !f.mobile && f.handle.is_none() && f.result.is_none()) {
+            // number open never passes the setting. Requests already answered hold no connection and are kept. A server
+            // that takes fewer than the setting is not worth that: it may still count the stopped one and refuse the new
+            // one, so the segment takes the next request that is free.
+            if room.now >= room.most && window.0.front().is_some_and(Flight::waits) {
                 let open = |f: &Flight| !f.mobile && f.handle.as_ref().is_some_and(|h| !h.is_finished());
                 loop {
                     let flying: Vec<u64> = window.0.iter().filter(|f| open(f)).map(|f| f.weight).collect();
-                    if stream::may_start(&flying, window.0[0].weight, chunks) {
+                    if stream::may_start(&flying, window.0[0].weight, chunks, stream::in_flight_bytes_cap(chunks)) {
                         break;
                     }
                     let Some(f) = window.0.iter_mut().rev().find(|f| open(f)) else { break };
-                    if let Some(h) = f.handle.take() {
-                        h.abort();
-                        let _ = h.await;
-                    }
-                    budget.release(f.seq);
+                    f.stop(budget).await;
                 }
             }
+            // Segments behind the next one to write are fetched ahead only while that one gets its bytes.
+            let quiet = held_up(window, clock.quiet(Instant::now()));
+            if quiet >= AHEAD_DROP {
+                for f in window.0.iter_mut().filter(|f| !f.mobile).skip(most).filter(|f| f.handle.is_some()) {
+                    f.stop(budget).await;
+                }
+            }
+            let ahead = limit == 0 && self.global_down_bps().is_none() && quiet < AHEAD_QUIET;
+            refused = window.settle(room, budget, 0).or(refused);
+            // The segment next to write is always being fetched, or something that ends by itself is running
+            // (`specs/boost-mode`, StreamFront). A request that waits for memory is neither at work nor ends by itself:
+            // it waits for this very segment. So it gives its place up and is asked for again later.
+            if refused.is_none() && window.open_wifi() >= room.now && window.0.front().is_some_and(Flight::waits) {
+                window.free_idle(budget).await;
+            }
             // Wi-Fi first: a segment that mobile data gave back, then the next new ones, as many as the setting allows
-            // (the next to write is always started, or the track could never go on).
-            for i in 0..window.0.len() {
+            // and the server take (the next to write goes first, or the track could never go on). Behind a segment that
+            // failed nothing starts: the track ends there. Nothing starts at all once the server refused the stream.
+            let failed = window.failed();
+            for i in 0..failed.unwrap_or(window.0.len()) {
+                if refused.is_some() || window.open_wifi() >= room.now {
+                    break;
+                }
                 let f = &window.0[i];
                 if f.mobile || f.handle.is_some() || f.result.is_some() {
                     continue;
                 }
                 let flying: Vec<u64> = window.0.iter().filter(|f| !f.mobile && f.handle.is_some()).map(|f| f.weight).collect();
-                if i != 0 && !stream::may_start(&flying, f.weight, chunks) {
+                let place = window.0.iter().take(i).filter(|f| !f.mobile).count();
+                if i != 0 && ((place >= most && !ahead) || !stream::may_start(&flying, f.weight, chunks, budget.cap())) {
                     break;
                 }
                 let seq = f.seq;
-                let l = free_lane(&window, false, lanes.len());
-                let handle = self.spawn_piece(&lanes[l], &items[seq].url, items[seq].range, seq, &budget);
+                let l = free_lane(window, false, lanes.len());
+                let handle = self.spawn_piece(&lanes[l], &items[seq].url, items[seq].range, seq, budget);
                 window.0[i].handle = Some(handle);
                 window.0[i].lane = l;
+                window.0[i].asked = Instant::now();
             }
-            while next < total {
+            while failed.is_none() && refused.is_none() && next < total && window.open_wifi() < room.now {
                 let weight = stream::segment_weight(items[next].range, biggest_seen);
                 let flying: Vec<u64> = window.0.iter().filter(|f| !f.mobile && f.handle.is_some()).map(|f| f.weight).collect();
-                if !stream::may_start(&flying, weight, chunks) {
+                let arrived: Vec<u64> = window.0.iter().filter(|f| !f.mobile).filter_map(Flight::arrived).collect();
+                if !stream::may_open_next(&flying, &arrived, weight, chunks, budget.cap(), ahead) {
                     break;
                 }
-                let l = free_lane(&window, false, lanes.len());
-                let handle = self.spawn_piece(&lanes[l], &items[next].url, items[next].range, next, &budget);
-                window.0.push_back(Flight { seq: next, handle: Some(handle), weight, mobile: false, result: None, lane: l });
+                let l = free_lane(window, false, lanes.len());
+                let handle = self.spawn_piece(&lanes[l], &items[next].url, items[next].range, next, budget);
+                window.0.push_back(Flight { seq: next, handle: Some(handle), weight, mobile: false, result: None, lane: l, asked: Instant::now() });
                 next += 1;
+            }
+            // After a refusal: one more than the server took, when it may have room again. It served the stream since the
+            // last one, and something waits for a request.
+            if room.now < room.most && failed.is_none() && refused.is_none() && (next < total || window.0.iter().any(Flight::waits)) {
+                let now = Instant::now();
+                let moving = room.rest_left(now).is_none();
+                if room.one_more(window.open_wifi(), moving, now) {
+                    continue;
+                }
+            }
+            if let Some(status) = refused.filter(|_| window.0.front().map_or(next < total, Flight::waits)) {
+                return TrackEnd::Status(status, room.rest_left(Instant::now()));
             }
             // Mobile data takes the next new segments on top of the Wi-Fi slots.
             if let Some(m) = boost.as_ref() {
                 let open = !m.off
+                    && failed.is_none()
                     && boost::enabled()
                     && m.pause_until.is_none_or(|t| Instant::now() >= t)
                     && boost::network_on()
@@ -1124,50 +1500,56 @@ impl Downloads {
                     && !boost::skip_host(&host_lower(&items[next].url))
                 {
                     let weight = stream::segment_weight(items[next].range, biggest_seen);
-                    let l = free_lane(&window, true, mobile_lanes.len());
+                    let l = free_lane(window, true, mobile_lanes.len());
                     let cx = mobile_lanes.get(l).unwrap_or(&m.ctx);
-                    let handle = self.spawn_piece(cx, &items[next].url, items[next].range, next, &budget);
-                    window.0.push_back(Flight { seq: next, handle: Some(handle), weight, mobile: true, result: None, lane: l });
+                    let handle = self.spawn_piece(cx, &items[next].url, items[next].range, next, budget);
+                    window.0.push_back(Flight { seq: next, handle: Some(handle), weight, mobile: true, result: None, lane: l, asked: Instant::now() });
                     next += 1;
                 }
             }
             let running_mobile = window.0.iter().filter(|f| f.mobile && f.handle.is_some()).count() as u32;
             self.update(c.id, |_, live| live.stream_mobile = running_mobile);
-            // With mobile fetches running, a mobile one behind the front is looked at every half second; the stall rule
-            // still runs every `STALL_TICK`.
-            let slice = if window.0.iter().any(|f| f.mobile && f.handle.is_some()) { Duration::from_millis(500) } else { STALL_TICK };
+            // With mobile fetches running, whether mobile data may go on is looked at every half second.
+            let front_waits = window.0.front().is_some_and(Flight::waits);
+            let slice = if window.0.iter().any(|f| f.mobile && f.handle.is_some()) {
+                Duration::from_millis(500)
+            } else if front_waits {
+                FRONT_WAITS_TICK
+            } else {
+                STALL_TICK
+            };
             let Some(front) = window.0.front_mut() else { break };
-            let joined = if let Some(r) = front.result.take() {
-                r
-            } else if let Some(h) = front.handle.as_mut() {
-                match tokio::time::timeout(slice, h).await {
-                    Ok(j) => {
-                        if front.mobile {
-                            // A mobile fetch is judged with the others (a miss goes back to Wi-Fi), at the top.
-                            front.handle = None;
-                            front.result = Some(j);
-                            continue;
-                        }
-                        j
-                    }
-                    Err(_) => {
-                        // Nothing finished for a short while.
-                        quiet_for += slice;
-                        if quiet_for >= STALL_TICK {
-                            quiet_for = Duration::ZERO;
-                            if self.stall_step(c.id, limit, clock) {
-                                self.flush_stream_side(c, runs);
-                                return TrackEnd::Stalled;
-                            }
-                        }
-                        continue;
+            let Some(joined) = front.result.take() else {
+                // Any segment that arrives frees its request, so the loop goes round for it (and judges a mobile one).
+                let behind = window.got_behind(budget);
+                let _ = tokio::time::timeout(slice, window.arrival(room, budget)).await;
+                // It has no request while the server gives all it takes to later segments. It waits for those, so their
+                // bytes count for the stall clock, which never stands still: when none come, the rule ends them all.
+                let came = if front_waits { window.got_behind(budget).saturating_sub(behind) } else { 0 };
+                if came > 0 {
+                    clock.on_bytes(Instant::now(), came);
+                    self.update(c.id, |_, live| live.stalled = false);
+                }
+                let got = budget.got(runs[ti].done);
+                let fresh = front_seen.replace(got).map_or(0, |seen| got.saturating_sub(seen));
+                if fresh > 0 {
+                    clock.on_bytes(Instant::now(), fresh);
+                    front_counted += fresh;
+                    self.update(c.id, |_, live| live.stalled = false);
+                }
+                // The stall rule counts the bytes of the segment next to write, so it also looks while later segments
+                // go on arriving. Bytes that are not written yet never forgive an earlier stall: a server that sends the
+                // same first half again and again would get tries without end.
+                if looked.elapsed() >= STALL_TICK {
+                    looked = Instant::now();
+                    let advanced = wrote.is_some_and(|t| t.elapsed() < STALL_WINDOW);
+                    if self.check_body_stall(c.id, limit, clock, advanced) {
+                        return self.end_track(c, runs, TrackEnd::Stalled);
                     }
                 }
-            } else {
-                // Not reachable: the segment at the front was just started above.
                 continue;
             };
-            quiet_for = Duration::ZERO;
+            looked = Instant::now();
             let was_mobile = window.0.pop_front().is_some_and(|f| f.mobile);
             let bytes = match joined {
                 Err(_) => return TrackEnd::Broken,
@@ -1184,15 +1566,12 @@ impl Downloads {
                     let cached = keys.get(&k.uri).copied();
                     let key = match cached {
                         Some(v) => v,
-                        None => match fetch::fetch_vec(c.ctx, &k.uri, None, 64).await {
-                            Ok(v) if v.len() == 16 => {
-                                let mut a = [0u8; 16];
-                                a.copy_from_slice(&v);
-                                keys.insert(k.uri.clone(), a);
-                                a
+                        None => match fetch_key(c.ctx, &k.uri, window, room, budget).await {
+                            Ok(v) => {
+                                keys.insert(k.uri.clone(), v);
+                                v
                             }
-                            Ok(_) => return TrackEnd::Fatal(Event::StreamRefused(DlError::StreamUnsupported)),
-                            Err(f) => return end_of_fail(f),
+                            Err(end) => return end,
                         },
                     };
                     match tokio::task::block_in_place(|| fetch::decrypt_aes128_cbc(&key, &k.iv, &bytes)) {
@@ -1204,7 +1583,9 @@ impl Downloads {
 
             let slice = if c.tracks[ti].fmp4 { &data[..] } else { strip_ts_prefix(&data) };
             let len = slice.len() as u64;
-            clock.on_bytes(Instant::now(), len);
+            clock.on_bytes(Instant::now(), len.saturating_sub(front_counted));
+            front_seen = None;
+            front_counted = 0;
             // The session's limiter is shared with torrents (same code as `stream_body`).
             if let (Some(session), Some(bps)) = (self.session.as_ref(), self.global_down_bps()) {
                 let step_max = bps.get().min(16 * 1024) as usize;
@@ -1229,6 +1610,7 @@ impl Downloads {
             runs[ti].bytes += len;
             runs[ti].last_len = len;
             runs[ti].done += 1;
+            wrote = Some(Instant::now());
             // Written: its memory goes back to the segments waiting behind it.
             drop(data);
             budget.release(idx);
@@ -1267,21 +1649,21 @@ impl Downloads {
                 });
             }
             if self.stall_step(c.id, limit, clock) {
-                self.flush_stream_side(c, runs);
-                return TrackEnd::Stalled;
+                return self.end_track(c, runs, TrackEnd::Stalled);
             }
             // The final size is unknown: stop when the free space drops below the reserve.
             if last_space.elapsed() >= SIDECAR_FLUSH {
                 last_space = Instant::now();
                 let free = tokio::task::block_in_place(|| free_space(c.folder));
                 if !fits(None, 0, free) {
-                    self.flush_stream_side(c, runs);
                     return TrackEnd::Fatal(Event::Enospc);
                 }
             }
             if last_flush.elapsed() >= SIDECAR_FLUSH {
                 last_flush = Instant::now();
-                self.flush_stream_side(c, runs);
+                if let Some(Err(ev)) = self.flush_stream_side(c, runs) {
+                    return TrackEnd::Fatal(ev);
+                }
             }
             if limit > 0 {
                 let got = runs[ti].bytes;
@@ -1293,8 +1675,16 @@ impl Downloads {
                 }
             }
         }
-        self.flush_stream_side(c, runs);
-        TrackEnd::Done
+        self.end_track(c, runs, TrackEnd::Done)
+    }
+
+    /// Saves where every track stands and ends the run of this one with `end`, or with the storage's error when what was
+    /// written can't be put there.
+    fn end_track(&self, c: &StreamCtx<'_>, runs: &[TrackRun], end: TrackEnd) -> TrackEnd {
+        match self.flush_stream_side(c, runs) {
+            Some(Err(ev)) => TrackEnd::Fatal(ev),
+            _ => end,
+        }
     }
 }
 
@@ -1313,7 +1703,7 @@ mod tests {
             }
             h
         };
-        let flight = |seq, lane, mobile, handle| Flight { seq, handle, weight: 1, mobile, result: None, lane };
+        let flight = |seq, lane, mobile, handle| Flight { seq, handle, weight: 1, mobile, result: None, lane, asked: Instant::now() };
         let mut w = Window(VecDeque::new());
         assert_eq!(free_lane(&w, false, 3), 0);
         w.0.push_back(flight(0, 0, false, Some(open())));
@@ -1333,6 +1723,162 @@ mod tests {
         assert_eq!(free_lane(&w, false, 3), 0);
         drop(w);
         rt.shutdown_background();
+    }
+
+    /// A track can stop (a stall, a broken connection) in the moment a later segment has arrived and nobody has
+    /// collected it yet. That one is there: it is kept, not fetched again.
+    #[test]
+    fn a_segment_that_had_just_arrived_when_the_track_stopped_is_kept() {
+        let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().unwrap();
+        let arrived = rt.spawn(async { Ok(vec![7u8; 3]) as Fetched });
+        while !arrived.is_finished() {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let open = rt.spawn(std::future::pending::<Fetched>());
+        let flight = |seq, handle| Flight { seq, handle: Some(handle), weight: 1, mobile: false, result: None, lane: 0, asked: Instant::now() };
+        let mut w = Window(VecDeque::from([flight(0, open), flight(1, arrived)]));
+        let budget = stream::ByteBudget::new(1024);
+        rt.block_on(w.give_back(0, &budget, &mut Room::new(4)));
+        assert_eq!(w.0.len(), 2);
+        assert!(w.0.iter().all(|f| f.handle.is_none()));
+        assert_eq!(w.0[0].arrived(), None, "an open request ends and is asked for again");
+        assert_eq!(w.0[1].arrived(), Some(3), "the bytes that had arrived are gone");
+        drop(w);
+        rt.shutdown_background();
+    }
+
+    /// The connection of the segment next to write breaks when a later one has just been refused with a `Retry-After`.
+    /// The time still counts for every request beside the one that is needed.
+    #[test]
+    fn a_refusal_that_had_just_come_when_the_track_stopped_still_counts() {
+        let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().unwrap();
+        let refused = rt.spawn(async { Err(FetchFail::Status(429, Some(Duration::from_secs(600)))) as Fetched });
+        while !refused.is_finished() {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let open = rt.spawn(std::future::pending::<Fetched>());
+        let flight = |seq, handle| Flight { seq, handle: Some(handle), weight: 1, mobile: false, result: None, lane: 0, asked: Instant::now() };
+        let mut w = Window(VecDeque::from([flight(0, open), flight(1, refused)]));
+        let (budget, mut room, t0) = (stream::ByteBudget::new(1024), Room::new(4), Instant::now());
+        rt.block_on(w.give_back(0, &budget, &mut room));
+        assert!(w.0.iter().all(Flight::waits), "both are asked for again");
+        assert_eq!(room.now, 1, "only the one that is needed");
+        // It arrives, and still no second request starts before the ten minutes are over.
+        room.served(Instant::now());
+        assert!(!room.one_more(1, true, t0 + Duration::from_secs(599)));
+        assert!(room.one_more(1, true, t0 + Duration::from_secs(660)));
+        drop(w);
+        rt.shutdown_background();
+    }
+
+    /// The server refuses later requests with ten minutes while it serves the segment next to write, and then that one
+    /// goes silent. It was served after the refusals, so a refusal of its own counts alone. Without a byte it was not.
+    #[test]
+    fn a_request_that_brought_bytes_and_then_stalled_ends_the_wait_of_older_refusals() {
+        let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().unwrap();
+        for (got, rests) in [(10, false), (0, true)] {
+            let open = rt.spawn(std::future::pending::<Fetched>());
+            let front = Flight { seq: 0, handle: Some(open), weight: 1, mobile: false, result: None, lane: 0, asked: Instant::now() };
+            let mut w = Window(VecDeque::from([front]));
+            let (budget, mut room, t0) = (stream::ByteBudget::new(1024), Room::new(4), Instant::now());
+            budget.open(0, None);
+            budget.came(0, got);
+            room.refused(1, t0, Some(Duration::from_secs(600)), t0);
+            rt.block_on(w.give_back(0, &budget, &mut room));
+            assert_eq!(room.rest_left(Instant::now()).is_some(), rests, "{got} bytes came");
+        }
+        rt.shutdown_background();
+    }
+
+    /// The server refused the stream over Wi-Fi with ten minutes while the segment next to write came over mobile data,
+    /// and that one stalled. The next run asks nothing over Wi-Fi before the ten minutes are over.
+    #[test]
+    fn a_new_run_of_a_track_waits_out_the_last_ones_refusal() {
+        let (rt, dir, d, file) = super::super::tests::gap_download("stream_rest");
+        let Ok(ctx) = d.req_ctx("dl_a") else { panic!("no request context") };
+        // Nothing listens there: a request would end the run in another way.
+        let items = (0..3).map(|n| stream::Segment::plain(format!("http://127.0.0.1:1/{n}.ts"))).collect();
+        let tracks = [TrackPlan { role: crate::http_dl::stream::TrackRole::Main, items, fmp4: false }];
+        let c = StreamCtx { id: "dl_a", ctx: &ctx, folder: &dir, name: "a.bin", url: "http://127.0.0.1:1/index.m3u8", est: None, tracks: &tracks };
+        let mut runs = vec![TrackRun { file: Arc::new(file), done: 0, bytes: 0, last_len: 0 }];
+        let (budget, mut room, t0) = (Arc::new(stream::ByteBudget::new(1024)), Room::new(4), Instant::now());
+        assert!(room.refused(0, t0, Some(Duration::from_secs(600)), t0));
+        let (mut keys, mut clock, mut boost, mut window) = (HashMap::new(), StallClock::new(t0), None, Window(VecDeque::new()));
+        let end = rt.block_on(d.run_track(&c, 0, &mut runs, &mut keys, &mut clock, &mut boost, 4, &mut window, &budget, &mut room));
+        assert!(matches!(end, TrackEnd::Status(429, Some(left)) if left > Duration::from_secs(500)), "it asked the server");
+        drop(window);
+        rt.shutdown_background();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A mobile segment that arrives takes nothing off what the Wi-Fi server counts, so the key isn't asked for again
+    /// before a Wi-Fi request has ended.
+    #[test]
+    fn a_segment_over_mobile_data_that_arrives_makes_no_way_for_a_key() {
+        let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().unwrap();
+        let mobile = rt.spawn(async { Ok(vec![7u8; 3]) as Fetched });
+        while !mobile.is_finished() {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let wifi = rt.spawn(async {
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            Ok(vec![7u8; 3]) as Fetched
+        });
+        let flight = |seq, mobile, handle| Flight { seq, handle: Some(handle), weight: 1, mobile, result: None, lane: 0, asked: Instant::now() };
+        let mut w = Window(VecDeque::from([flight(1, true, mobile), flight(2, false, wifi)]));
+        let (budget, mut room) = (stream::ByteBudget::new(1024), Room::new(4));
+        rt.block_on(w.make_way(&mut room, &budget));
+        assert_eq!(w.open_wifi(), 0, "as many Wi-Fi requests as before");
+        assert!(w.0.iter().all(|f| f.arrived() == Some(3)), "nothing that arrived is lost");
+        drop(w);
+        rt.shutdown_background();
+    }
+
+    /// A key is refused with ten minutes beside an open request, and then given: the server serves the stream, so the
+    /// ten minutes don't count for a later refusal.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_key_that_comes_ends_the_wait_of_older_refusals() {
+        let d = dir("hls-key-served");
+        let (port, stats) = serve_hls(false).await;
+        stats.refuse_key.store(1, Ordering::SeqCst);
+        let m = Downloads::build(tokio::runtime::Handle::current(), None, &d, &d, None, vec![]);
+        let url = format!("http://127.0.0.1:{port}/key");
+        let Ok((client, _)) = m.scoped_client(&url, false).await else { panic!("no client") };
+        let ctx = ReqCtx {
+            client,
+            asked_password: Default::default(),
+            user_agent: None,
+            referer: None,
+            origin: None,
+            cookie: None,
+            host_cookies: Vec::new(),
+            auth: None,
+            origin_host: "127.0.0.1".into(),
+            origin_https: false,
+            origin_port: None,
+        };
+        // The open request ends without a byte, so only the key says that the server serves the stream.
+        let open = tokio::spawn(async {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            Err(FetchFail::Short) as Fetched
+        });
+        let behind = Flight { seq: 1, handle: Some(open), weight: 1, mobile: false, result: None, lane: 0, asked: Instant::now() };
+        let mut w = Window(VecDeque::from([behind]));
+        let (budget, mut room) = (stream::ByteBudget::new(1024), Room::new(4));
+        let key = fetch_key(&ctx, &url, &mut w, &mut room, &budget).await;
+        assert!(matches!(key, Ok(k) if k == PIECE_KEY));
+        assert_eq!(stats.refused.load(Ordering::SeqCst), 1, "the key was not refused");
+        assert_eq!(room.rest_left(Instant::now()), None, "the refusal still counts");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_segment_over_mobile_data_is_never_held_up_by_the_ones_over_wifi() {
+        let flight = |seq, mobile| Flight { seq, handle: None, weight: 1, mobile, result: None, lane: 0, asked: Instant::now() };
+        let w = Window(VecDeque::from([flight(0, true), flight(1, false), flight(2, false)]));
+        assert_eq!(held_up(&w, AHEAD_DROP), Duration::ZERO);
+        let w = Window(VecDeque::from([flight(0, false), flight(1, true)]));
+        assert_eq!(held_up(&w, AHEAD_DROP), AHEAD_DROP);
     }
 
     #[test]
@@ -1457,16 +2003,50 @@ mod tests {
         let d = dir("join-bad");
         let m = manager_with(&rt, &d, vec![waiting_record("dl_s", &d)]);
         std::fs::write(d.join("Film 1080p.mp4.video.part"), b"v").unwrap();
-        m.finish_mux("dl_s", false, Some("The platform couldn't join the parts (IOException)")).unwrap();
+        m.finish_mux("dl_s", false, Some("Not enough space. Free up some storage, then try again.")).unwrap();
         assert_eq!(m.state_of("dl_s"), Some(State::Error(DlError::MuxFailed)));
         let snap = m.snapshots();
         assert_eq!(snap[0]["error"]["code"], "MUX_FAILED");
-        assert_eq!(snap[0]["error"]["message"], "Couldn't join the video and audio. Try again.");
+        // Kotlin's words reach the card: they say why, and what to do.
+        assert_eq!(snap[0]["error"]["message"], "Not enough space. Free up some storage, then try again.");
         // The parts stay for the retry.
         assert!(d.join("Film 1080p.mp4.video.part").exists());
         m.retry("dl_s").unwrap();
         assert_eq!(m.state_of("dl_s"), Some(State::Verifying));
         assert_eq!(m.snapshots()[0]["mux_needed"], true);
+        // Without a reason there is still one plain line.
+        m.finish_mux("dl_s", false, None).unwrap();
+        assert_eq!(m.snapshots()[0]["error"]["message"], "Couldn't join the video and audio. Try again.");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_rewrap_that_was_not_tried_keeps_its_stream_for_retry_and_makes_no_ts() {
+        let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().unwrap();
+        let d = dir("rewrap-stopped");
+        let part = d.join("Film 1080p.mp4.part");
+        std::fs::write(&part, b"transport stream").unwrap();
+        let m = manager_with(&rt, &d, vec![rewrap_record("dl_r", &d)]);
+        let words = "Maglev closed 3 times while finishing this file. What was downloaded is kept. Try again.";
+        m.stop_mux("dl_r", words).unwrap();
+        assert_eq!(m.state_of("dl_r"), Some(State::Error(DlError::MuxFailed)));
+        let snap = m.snapshots();
+        assert_eq!(snap[0]["error"]["code"], "MUX_FAILED");
+        assert_eq!(snap[0]["error"]["message"], words);
+        assert_eq!(snap[0]["name"], "Film 1080p.mp4");
+        assert!(part.exists());
+        assert!(!d.join("Film 1080p.ts").exists());
+        // It isn't waiting any more, and a download that is gone has nothing to stop.
+        assert_eq!(m.stop_mux("dl_r", words).unwrap_err().code, ErrorCode::InvalidState);
+        assert_eq!(m.stop_mux("dl_nope", words).unwrap_err().code, ErrorCode::NotFound);
+        // Retry waits for the rewrap again, and this time it works.
+        m.retry("dl_r").unwrap();
+        assert_eq!(m.state_of("dl_r"), Some(State::Verifying));
+        let snap = m.snapshots();
+        assert_eq!((snap[0]["mux_needed"].clone(), snap[0]["remux_to_mp4"].clone()), (true.into(), true.into()));
+        std::fs::write(d.join("Film 1080p.mp4"), b"real mp4").unwrap();
+        m.finish_mux("dl_r", true, None).unwrap();
+        assert_eq!(m.state_of("dl_r"), Some(State::Finished));
         let _ = std::fs::remove_dir_all(&d);
     }
 
@@ -1678,6 +2258,46 @@ mod tests {
         wifi_asked: AtomicUsize,
         wifi_now: AtomicUsize,
         wifi_max: AtomicUsize,
+        /// The second segment takes 2 s to begin, and how many segments had been asked for when it did.
+        slow_second: std::sync::atomic::AtomicBool,
+        asked_behind_slow: AtomicUsize,
+        /// The slow second segment then hangs up without an answer, the first time.
+        slow_second_breaks: std::sync::atomic::AtomicBool,
+        /// Over 0: one segment at a time over Wi-Fi, and 429 with this many seconds as `Retry-After` for any other.
+        one_allowed: std::sync::atomic::AtomicU64,
+        serving: std::sync::atomic::AtomicBool,
+        /// Over 0: from the sixth segment asked for, every one gets 429 with this many seconds as `Retry-After` for a
+        /// second and a half.
+        break_secs: std::sync::atomic::AtomicU64,
+        break_since: Mutex<Option<Instant>>,
+        /// This many requests for the first segment get 429 with `Retry-After: 1`, whatever is running.
+        refuse_first: AtomicUsize,
+        /// The segments come without a `Content-Length`.
+        no_length: std::sync::atomic::AtomicBool,
+        /// The segments are encrypted. This many requests for their key get 429 with ten minutes as `Retry-After`.
+        keyed: std::sync::atomic::AtomicBool,
+        refuse_key: AtomicUsize,
+        /// When each segment was asked for, and whether it was refused.
+        asks: Mutex<Vec<(Instant, bool)>>,
+        /// Every body comes over one link (`one_link_answer`): 1 shares it fairly, 2 serves the first segment last.
+        one_link: AtomicUsize,
+        link: tokio::sync::Mutex<()>,
+        /// Bodies on that link, not counting the first segment's.
+        behind: AtomicUsize,
+    }
+
+    struct Behind(Arc<HlsStats>);
+    impl Drop for Behind {
+        fn drop(&mut self) {
+            self.0.behind.fetch_sub(1, Ordering::SeqCst);
+        }
+    }
+
+    struct Serving(Arc<HlsStats>);
+    impl Drop for Serving {
+        fn drop(&mut self) {
+            self.0.serving.store(false, Ordering::SeqCst);
+        }
     }
 
     struct WifiOne(Arc<HlsStats>);
@@ -1692,6 +2312,49 @@ mod tests {
         let mut v: Vec<u8> = (0..PIECE_LEN).map(|i| ((i * 7 + n * 13) & 0xff) as u8).collect();
         v[0] = TS_SYNC_BYTE;
         v
+    }
+
+    const PIECE_KEY: [u8; 16] = *b"0123456789abcdef";
+
+    fn locked(plain: &[u8]) -> Vec<u8> {
+        use aes::cipher::{block_padding::Pkcs7, BlockEncryptMut, KeyIvInit};
+        cbc::Encryptor::<aes::Aes128>::new(&PIECE_KEY.into(), &[0u8; 16].into()).encrypt_padded_vec_mut::<Pkcs7>(plain)
+    }
+
+    /// The segments of the one-link stream: the first is more than four times the size of the others.
+    fn link_piece(n: usize) -> Vec<u8> {
+        let len = if n == 0 { 640 * 1024 } else { 144 * 1024 };
+        let mut v: Vec<u8> = (0..len).map(|i| ((i * 7 + n * 13) & 0xff) as u8).collect();
+        v[0] = TS_SYNC_BYTE;
+        v
+    }
+
+    /// Every body goes over one link of 64 KiB/s whose connections take turns of 8 KiB. With `first_last` the first
+    /// segment gets no turn while any other body is on its way.
+    async fn one_link_answer(mut sock: TcpStream, st: Arc<HlsStats>, n: usize, first_last: bool) -> std::io::Result<()> {
+        let body = link_piece(n);
+        let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nContent-Type: video/mp2t\r\nConnection: close\r\n\r\n", body.len());
+        sock.write_all(head.as_bytes()).await?;
+        let waits = n == 0 && first_last;
+        let _behind = (n != 0).then(|| {
+            st.behind.fetch_add(1, Ordering::SeqCst);
+            Behind(st.clone())
+        });
+        if waits {
+            // The requests that start together are all in by then.
+            tokio::time::sleep(Duration::from_millis(500)).await;
+        }
+        for part in body.chunks(8 * 1024) {
+            while waits && st.behind.load(Ordering::SeqCst) > 0 {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+            {
+                let _turn = st.link.lock().await;
+                tokio::time::sleep(Duration::from_millis(125)).await;
+            }
+            sock.write_all(part).await?;
+        }
+        sock.shutdown().await
     }
 
     async fn hls_answer(mut sock: TcpStream, st: Arc<HlsStats>, refuse_mobile: bool) -> std::io::Result<()> {
@@ -1709,6 +2372,9 @@ mod tests {
         let path = text.split_whitespace().nth(1).unwrap_or("/").to_string();
         if path == "/index.m3u8" {
             let mut m = String::from("#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:2\n");
+            if st.keyed.load(Ordering::SeqCst) {
+                m.push_str("#EXT-X-KEY:METHOD=AES-128,URI=\"key\",IV=0x00000000000000000000000000000000\n");
+            }
             for i in 0..PIECES {
                 m.push_str(&format!("#EXTINF:2,\nseg{i}.ts\n"));
             }
@@ -1718,14 +2384,51 @@ mod tests {
             sock.write_all(m.as_bytes()).await?;
             return sock.shutdown().await;
         }
+        if path == "/key" {
+            let refuse = st.refuse_key.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1)).is_ok();
+            if refuse {
+                st.refused.fetch_add(1, Ordering::SeqCst);
+                sock.write_all(b"HTTP/1.1 429 Too Many Requests\r\nRetry-After: 600\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await?;
+            } else {
+                sock.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 16\r\nConnection: close\r\n\r\n").await?;
+                sock.write_all(&PIECE_KEY).await?;
+            }
+            return sock.shutdown().await;
+        }
         let n: usize = path.trim_start_matches("/seg").trim_end_matches(".ts").parse().unwrap_or(0);
         st.nets.lock().push((path.clone(), mobile));
+        let one_link = st.one_link.load(Ordering::SeqCst);
+        if one_link > 0 {
+            return one_link_answer(sock, st, n, one_link == 2).await;
+        }
         if refuse_mobile && mobile {
             // Refused late, after the first two Wi-Fi segments were written and two more began behind it: the
             // segment it gives back is then the next to write while both of those are still open.
             tokio::time::sleep(Duration::from_millis(400)).await;
             st.refused.fetch_add(1, Ordering::SeqCst);
             sock.write_all(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await?;
+            return sock.shutdown().await;
+        }
+        let one_allowed = st.one_allowed.load(Ordering::SeqCst);
+        let served_alone = (one_allowed > 0 && !st.serving.swap(true, Ordering::SeqCst)).then(|| Serving(st.clone()));
+        let break_secs = st.break_secs.load(Ordering::SeqCst);
+        let front_refused = n == 0
+            && st.refuse_first.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1)).is_ok();
+        let told_to_wait = if front_refused {
+            Some(1)
+        } else if one_allowed > 0 && served_alone.is_none() {
+            Some(one_allowed)
+        } else if break_secs > 0 && st.asks.lock().len() >= 5 {
+            let since = *st.break_since.lock().get_or_insert_with(Instant::now);
+            (since.elapsed() < Duration::from_millis(1500)).then_some(break_secs)
+        } else {
+            None
+        };
+        st.asks.lock().push((Instant::now(), told_to_wait.is_some()));
+        if let Some(secs) = told_to_wait {
+            st.refused.fetch_add(1, Ordering::SeqCst);
+            let head = format!("HTTP/1.1 429 Too Many Requests\r\nRetry-After: {secs}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+            sock.write_all(head.as_bytes()).await?;
             return sock.shutdown().await;
         }
         let _wifi = (!mobile).then(|| {
@@ -1736,16 +2439,25 @@ mod tests {
         // A little time per segment, so several are in flight at once. When mobile data is refused, Wi-Fi's third and
         // fourth requests take long enough to still be open when the refusal comes.
         let asked = if mobile { 0 } else { st.wifi_asked.fetch_add(1, Ordering::SeqCst) };
-        let wait = if refuse_mobile && (2..4).contains(&asked) { 1500 } else { 120 };
+        let slow = n == 1 && st.slow_second.load(Ordering::SeqCst);
+        let wait = if slow { 2000 } else if refuse_mobile && (2..4).contains(&asked) { 1500 } else { 120 };
         // A request the app gave up on ends here, so it is not counted as open.
         tokio::select! {
             _ = tokio::time::sleep(Duration::from_millis(wait)) => {}
             r = sock.read(&mut tmp) => if matches!(r, Ok(0) | Err(_)) { return Ok(()) },
         }
-        let body = piece(n);
-        let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nContent-Type: video/mp2t\r\nConnection: close\r\n\r\n", body.len());
+        if slow {
+            st.asked_behind_slow.fetch_max(st.wifi_asked.load(Ordering::SeqCst), Ordering::SeqCst);
+            if st.slow_second_breaks.swap(false, Ordering::SeqCst) {
+                return Ok(());
+            }
+        }
+        let body = if st.keyed.load(Ordering::SeqCst) { locked(&piece(n)) } else { piece(n) };
+        let length = if st.no_length.load(Ordering::SeqCst) { String::new() } else { format!("Content-Length: {}\r\n", body.len()) };
+        let head = format!("HTTP/1.1 200 OK\r\n{length}Content-Type: video/mp2t\r\nConnection: close\r\n\r\n");
         sock.write_all(head.as_bytes()).await?;
         drop(_wifi);
+        drop(served_alone);
         sock.write_all(&body).await?;
         sock.shutdown().await
     }
@@ -1864,6 +2576,259 @@ mod tests {
         assert!(stats.wifi_max.load(Ordering::SeqCst) <= 2, "Wi-Fi went past its two fetches");
         boost_reset();
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// One slow segment holds one request, not all of them: the ones behind it that have arrived wait in memory, and
+    /// their requests go to the next segments. The file is still written in order, and no more requests than the
+    /// setting are ever open.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn segments_that_arrived_behind_a_slow_one_free_their_requests() {
+        slow_second("hls-slow-second", false).await;
+    }
+
+    /// The slow segment's connection breaks while the ones behind it have arrived: only the broken one is asked for
+    /// again, so a bad connection doesn't cost the bytes of the others twice.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn segments_that_arrived_are_kept_when_the_slow_one_breaks() {
+        let paths = slow_second("hls-slow-breaks", true).await;
+        for i in 2..5 {
+            let p = format!("/seg{i}.ts");
+            assert_eq!(paths.iter().filter(|q| **q == p).count(), 1, "{p} had arrived: {paths:?}");
+        }
+        assert_eq!(paths.iter().filter(|q| *q == "/seg1.ts").count(), 2, "{paths:?}");
+    }
+
+    /// The only download's snapshot once it is finished. There is no Kotlin here to rewrap it, so it ends as `.ts`.
+    async fn stream_finished(m: &Arc<Downloads>, within: Duration) -> Value {
+        let t0 = Instant::now();
+        loop {
+            let cur = m.snapshots().first().cloned().unwrap_or(Value::Null);
+            if cur["state"] == "finished" {
+                return cur;
+            }
+            if cur["state"] == "verifying" && cur["mux_needed"] == true {
+                m.finish_mux(cur["id"].as_str().unwrap(), false, None).unwrap();
+                continue;
+            }
+            assert!(cur["state"] != "error", "stream failed: {cur}");
+            assert!(t0.elapsed() < within, "timed out: {cur}");
+            tokio::time::sleep(Duration::from_millis(15)).await;
+        }
+    }
+
+    /// The test stream, four segments at once, from a server set up by `set`.
+    async fn stream_from(tag: &str, set: impl FnOnce(&HlsStats)) -> Arc<HlsStats> {
+        stream_within(tag, stream::MAX_IN_FLIGHT_BYTES, set).await
+    }
+
+    /// The same on a phone with `memory` bytes for the segments of all streams.
+    async fn stream_within(tag: &str, memory: u64, set: impl FnOnce(&HlsStats)) -> Arc<HlsStats> {
+        let _g = crate::boost::test_lock();
+        boost_reset();
+        let d = dir(tag);
+        let (port, stats) = serve_hls(false).await;
+        set(&*stats);
+        let m = Downloads::build(tokio::runtime::Handle::current(), None, &d, &d, None, vec![]);
+        m.segment_memory.set_cap(memory);
+        let opts = r#"{"stream":{"kind":"hls","variantId":"v0"},"stream_chunks":4}"#;
+        m.add(&format!("http://127.0.0.1:{port}/index.m3u8"), opts).unwrap();
+        let snap = stream_finished(&m, Duration::from_secs(60)).await;
+        assert!(std::fs::read(d.join(snap["name"].as_str().unwrap())).unwrap() == whole_stream(), "{tag}: wrong bytes");
+        let _ = std::fs::remove_dir_all(&d);
+        stats
+    }
+
+    /// The storage can't keep what was written. The next sync works, but Android dropped the bytes of the failed one, so
+    /// the stream isn't finished with them: it stops with the storage's error, and Retry fetches them again.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_stream_whose_sync_failed_is_not_finished_and_a_retry_fetches_it_again() {
+        let _g = crate::boost::test_lock();
+        boost_reset();
+        let d = dir("hls-sync-failed");
+        let (port, stats) = serve_hls(false).await;
+        let m = Downloads::build(tokio::runtime::Handle::current(), None, &d, &d, None, vec![]);
+        *m.sync_fails_test.lock() = Some(libc::EIO);
+        let opts = r#"{"stream":{"kind":"hls","variantId":"v0"},"stream_chunks":4}"#;
+        m.add(&format!("http://127.0.0.1:{port}/index.m3u8"), opts).unwrap();
+        let t0 = Instant::now();
+        let id = loop {
+            let cur = m.snapshots().first().cloned().unwrap_or(Value::Null);
+            if cur["state"] == "error" {
+                break cur["id"].as_str().unwrap().to_string();
+            }
+            assert!(cur["state"] != "verifying" && cur["state"] != "finished", "it was taken for whole: {cur}");
+            assert!(t0.elapsed() < Duration::from_secs(60), "timed out: {cur}");
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        };
+        assert_eq!(m.state_of(&id), Some(State::Error(DlError::StorageUnavailable)));
+        m.retry(&id).unwrap();
+        let snap = stream_finished(&m, Duration::from_secs(60)).await;
+        assert!(std::fs::read(d.join(snap["name"].as_str().unwrap())).unwrap() == whole_stream(), "wrong bytes");
+        assert!(stats.nets.lock().iter().filter(|(p, _)| p == "/seg0.ts").count() > 1, "the lost bytes were not fetched again");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// A server that allows one connection and tells every other one to come back in ten minutes: the next segment is
+    /// asked for as soon as the connection is free. Also when the connection of the segment next to write breaks.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn one_allowed_connection_goes_from_segment_to_segment_without_a_wait() {
+        for breaks in [false, true] {
+            let stats = stream_from(&format!("hls-one-allowed-{breaks}"), |s| {
+                s.one_allowed.store(600, Ordering::SeqCst);
+                s.slow_second.store(breaks, Ordering::SeqCst);
+                s.slow_second_breaks.store(breaks, Ordering::SeqCst);
+            })
+            .await;
+            // The first burst only: no other connection is tried before the ten minutes are over.
+            let refused = stats.refused.load(Ordering::SeqCst);
+            assert!((1..=5).contains(&refused), "breaks {breaks}: the server refused {refused}");
+            assert_eq!(stats.nets.lock().len(), PIECES + refused + usize::from(breaks), "breaks {breaks}");
+        }
+    }
+
+    /// Memory for three segments of unstated size, which count as 8 MiB each until they are written.
+    const ROOM_FOR_THREE: u64 = 3 * stream::UNKNOWN_SEGMENT_BYTES;
+
+    /// The first segment is refused twice. By then the next two have arrived and hold the memory it leaves, and the
+    /// fourth holds the only request the server takes and waits for memory, which is free only once the first is written.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn requests_that_wait_for_memory_make_way_for_the_segment_next_to_write() {
+        let stats = stream_within("hls-memory-front", ROOM_FOR_THREE, |s| {
+            s.no_length.store(true, Ordering::SeqCst);
+            s.refuse_first.store(2, Ordering::SeqCst);
+        })
+        .await;
+        assert_eq!(stats.refused.load(Ordering::SeqCst), 2, "the first segment was not refused twice");
+    }
+
+    /// The same for the key of the first segment: the second, a slow one, is answered when the ones around it hold the
+    /// memory, so it waits for the first to be written while that one waits for its key. A refusal beside it is no reason
+    /// to leave the server alone for ten minutes.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn requests_that_wait_for_memory_make_way_for_a_key() {
+        let stats = stream_within("hls-memory-key", ROOM_FOR_THREE, |s| {
+            s.no_length.store(true, Ordering::SeqCst);
+            s.keyed.store(true, Ordering::SeqCst);
+            s.slow_second.store(true, Ordering::SeqCst);
+            s.refuse_key.store(2, Ordering::SeqCst);
+        })
+        .await;
+        assert_eq!(stats.refused.load(Ordering::SeqCst), 2, "the key was not refused twice");
+    }
+
+    /// Two streams on a phone with memory for two segments in all. Each goes on one segment at a time at worst, and
+    /// together they never hold more than that and the segment next to write of each.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn two_streams_share_the_memory_and_both_finish() {
+        let _g = crate::boost::test_lock();
+        boost_reset();
+        let d = dir("hls-shared-memory");
+        let m = Downloads::build(tokio::runtime::Handle::current(), None, &d, &d, None, vec![]);
+        let one = stream::UNKNOWN_SEGMENT_BYTES;
+        m.segment_memory.set_cap(2 * one);
+        for i in 0..2 {
+            let (port, stats) = serve_hls(false).await;
+            stats.no_length.store(true, Ordering::SeqCst);
+            let opts = json!({ "folder": d.join(i.to_string()), "stream": { "kind": "hls", "variantId": "v0" }, "stream_chunks": 4 });
+            m.add(&format!("http://127.0.0.1:{port}/index.m3u8"), &opts.to_string()).unwrap();
+        }
+        let (t0, mut most) = (Instant::now(), 0);
+        loop {
+            most = most.max(m.segment_memory.held());
+            let all = m.snapshots();
+            for cur in all.iter().filter(|c| c["state"] == "verifying" && c["mux_needed"] == true) {
+                m.finish_mux(cur["id"].as_str().unwrap(), false, None).unwrap();
+            }
+            if all.len() == 2 && all.iter().all(|c| c["state"] == "finished") {
+                for cur in &all {
+                    let file = PathBuf::from(cur["folder"].as_str().unwrap()).join(cur["name"].as_str().unwrap());
+                    assert!(std::fs::read(file).unwrap() == whole_stream(), "wrong bytes");
+                }
+                break;
+            }
+            assert!(all.iter().all(|c| c["state"] != "error"), "a stream failed: {all:?}");
+            assert!(t0.elapsed() < Duration::from_secs(60), "timed out: {all:?}");
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        assert!(most <= 4 * one, "{most} bytes held at once");
+        assert_eq!(m.segment_memory.held(), 0, "the streams ended and still hold memory");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// Without a request of its own the front segment waits for the ones behind it, so their bytes are what the stall
+    /// clock counts, and only theirs over Wi-Fi.
+    #[test]
+    fn the_bytes_behind_the_front_segment_are_counted() {
+        let flight = |seq, mobile| Flight { seq, handle: None, weight: 1, mobile, result: None, lane: 0, asked: Instant::now() };
+        let w = Window(VecDeque::from([flight(4, false), flight(5, false), flight(6, true), flight(7, false)]));
+        let budget = stream::ByteBudget::new(1024);
+        for (seq, bytes) in [(4, 1), (5, 10), (6, 100), (7, 1000)] {
+            budget.open(seq, None);
+            budget.came(seq, bytes);
+        }
+        assert_eq!(w.got_behind(&budget), 1010);
+    }
+
+    /// The server served the stream and then refuses every request: that is about the stream itself, so nothing is asked
+    /// for before the whole `Retry-After` is over, although the server would have answered sooner.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_server_that_refuses_the_whole_stream_gets_its_whole_break() {
+        let stats = stream_from("hls-break", |s| s.break_secs.store(4, Ordering::SeqCst)).await;
+        let asks = stats.asks.lock();
+        let last = asks.iter().rposition(|(_, refused)| *refused).expect("the server refused nothing");
+        let gap = asks[last + 1].0 - asks[last].0;
+        assert!(gap >= Duration::from_secs(4), "asked again after {gap:?}");
+        // One burst and a try on the connection that was free: a server in a break is not asked again and again.
+        assert!(asks.iter().filter(|(_, refused)| *refused).count() <= 8, "{asks:?}");
+    }
+
+    /// The segment next to write is a big one, and the ones behind it take the link: a fair share of it, so its bytes
+    /// need a minute, or all of it, so it gets none until they are done. The stall rule gives up after 40 s without a
+    /// written byte, which would throw away the big segment and every half-fetched one. Neither may happen: each segment
+    /// is asked for once. (The whole stream takes about 62 s on this link in any order.)
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_big_segment_next_to_write_is_never_cut_for_the_ones_behind_it() {
+        let one = |mode: usize| async move {
+            let d = dir(&format!("hls-one-link-{mode}"));
+            let (port, stats) = serve_hls(false).await;
+            stats.one_link.store(mode, Ordering::SeqCst);
+            let m = Downloads::build(tokio::runtime::Handle::current(), None, &d, &d, None, vec![]);
+            let opts = r#"{"stream":{"kind":"hls","variantId":"v0"},"stream_chunks":6}"#;
+            m.add(&format!("http://127.0.0.1:{port}/index.m3u8"), opts).unwrap();
+            let snap = stream_finished(&m, Duration::from_secs(180)).await;
+            let want: Vec<u8> = (0..PIECES).flat_map(link_piece).collect();
+            assert!(std::fs::read(d.join(snap["name"].as_str().unwrap())).unwrap() == want, "mode {mode}: wrong bytes");
+            let mut asked: Vec<String> = stats.nets.lock().iter().map(|(p, _)| p.clone()).collect();
+            assert_eq!(asked.iter().filter(|p| *p == "/seg0.ts").count(), 1, "mode {mode}: the first segment was cut: {asked:?}");
+            let total = asked.len();
+            asked.sort();
+            asked.dedup();
+            assert_eq!((asked.len(), total), (PIECES, PIECES), "mode {mode}: segments were fetched twice");
+            let _ = std::fs::remove_dir_all(&d);
+        };
+        tokio::join!(one(1), one(2));
+    }
+
+    /// Downloads the test stream, four segments at once, with a slow second one. Returns every segment asked for.
+    async fn slow_second(tag: &str, breaks: bool) -> Vec<String> {
+        let _g = crate::boost::test_lock();
+        boost_reset();
+        let d = dir(tag);
+        let (port, stats) = serve_hls(false).await;
+        stats.slow_second.store(true, Ordering::SeqCst);
+        stats.slow_second_breaks.store(breaks, Ordering::SeqCst);
+        let m = Downloads::build(tokio::runtime::Handle::current(), None, &d, &d, None, vec![]);
+        let opts = r#"{"stream":{"kind":"hls","variantId":"v0"},"stream_chunks":4}"#;
+        m.add(&format!("http://127.0.0.1:{port}/index.m3u8"), opts).unwrap();
+        let snap = stream_finished(&m, Duration::from_secs(60)).await;
+        assert_eq!(std::fs::read(d.join(snap["name"].as_str().unwrap())).unwrap(), whole_stream());
+        assert!(stats.wifi_max.load(Ordering::SeqCst) <= 4, "more requests open than the setting");
+        // The first, the slow second, and more than the three that fit beside it.
+        let asked = stats.asked_behind_slow.load(Ordering::SeqCst);
+        assert!(asked > 5, "only {asked} segments were asked for while the second one was slow");
+        let _ = std::fs::remove_dir_all(&d);
+        let nets = stats.nets.lock();
+        nets.iter().map(|(p, _)| p.clone()).collect()
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1986,6 +2951,203 @@ mod tests {
         assert_eq!(snap_410["error"]["http_status"], 410);
 
         m.shutdown();
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    // ---- what a track kept from before is checked with ----
+
+    /// Sends a file of `total` bytes, zeros but for its last 64 KiB of `end`. Keeps the range of every request it got.
+    async fn serve_file(total: u64, end: u8, ranges: bool) -> (u16, Arc<Mutex<Vec<Option<(u64, u64)>>>>) {
+        let seen: Arc<Mutex<Vec<Option<(u64, u64)>>>> = Arc::default();
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let log = seen.clone();
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut sock, _)) = listener.accept().await else { return };
+                let log = log.clone();
+                tokio::spawn(async move {
+                    let (mut buf, mut tmp) = (Vec::new(), [0u8; 2048]);
+                    while !buf.windows(4).any(|w| w == b"\r\n\r\n") {
+                        match sock.read(&mut tmp).await {
+                            Ok(n) if n > 0 => buf.extend_from_slice(&tmp[..n]),
+                            _ => return,
+                        }
+                    }
+                    let text = String::from_utf8_lossy(&buf).to_ascii_lowercase();
+                    let asked = text.lines().find_map(|l| l.strip_prefix("range: bytes=")).and_then(|r| {
+                        let (a, b) = r.trim().split_once('-')?;
+                        Some((a.parse().ok()?, b.parse().ok()?))
+                    });
+                    log.lock().push(asked);
+                    let (a, b, head) = match asked.filter(|(a, b)| ranges && a <= b && *a < total) {
+                        Some((a, b)) => {
+                            let b = b.min(total - 1);
+                            (a, b, format!("HTTP/1.1 206 Partial Content\r\nContent-Range: bytes {a}-{b}/{total}\r\n"))
+                        }
+                        None => (0, total - 1, "HTTP/1.1 200 OK\r\n".to_string()),
+                    };
+                    let mut body = vec![0u8; (b - a + 1) as usize];
+                    let from = total.saturating_sub(65_536).saturating_sub(a) as usize;
+                    if from < body.len() { body[from..].fill(end); }
+                    let _ = sock.write_all(format!("{head}Content-Length: {}\r\nConnection: close\r\n\r\n", body.len()).as_bytes()).await;
+                    let _ = sock.write_all(&body).await;
+                    let _ = sock.shutdown().await;
+                });
+            }
+        });
+        (port, seen)
+    }
+
+    /// Whether a finished one-file track of `held` bytes on disk is taken for what the server has.
+    async fn finished_track_holds(tag: &str, held: u64, port: u16) -> bool {
+        finished_track_with(tag, held, 0, port).await
+    }
+
+    /// The same with `middle` in the 64 KiB around the middle of the file on disk, where the server has zeros.
+    async fn finished_track_with(tag: &str, held: u64, middle: u8, port: u16) -> bool {
+        let d = dir(tag);
+        let path = d.join("track.part");
+        let file = OpenOptions::new().read(true).write(true).create(true).truncate(false).open(&path).unwrap();
+        file.set_len(held).unwrap();
+        let end = held.saturating_sub(65_536);
+        write_all_at(&file, &vec![5u8; (held - end) as usize], end).unwrap();
+        if middle != 0 {
+            write_all_at(&file, &vec![middle; 65_536], (held - 65_536) / 2).unwrap();
+        }
+        let m = Downloads::build(tokio::runtime::Handle::current(), None, &d, &d, None, vec!["wifi_only".into()]);
+        {
+            let mut inner = m.inner.lock();
+            inner.live.insert("dl_s".into(), Live::default());
+            inner.records.insert("dl_s".into(), DlRecord { url: format!("http://127.0.0.1:{port}/film.mpd"), ..waiting_record("dl_s", &d) });
+        }
+        let ctx = m.req_ctx("dl_s").unwrap_or_else(|_| panic!("no client"));
+        let item = stream::Segment { url: format!("http://127.0.0.1:{port}/film.mp4"), range: None, key: None, whole_file: true };
+        let track = stream::TrackPlan { role: stream::TrackRole::Main, items: vec![item], fmp4: true };
+        let saved = TrackSide { done: 1, bytes: held, total: 1, last_len: Some(held) };
+        let holds = m.last_segment_holds(&ctx, &track, &saved, &file, held).await;
+        let _ = std::fs::remove_dir_all(&d);
+        holds
+    }
+
+    const FILM: u64 = stream::MAX_SEGMENT_BYTES + 1_000_000;
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_large_finished_track_is_checked_by_its_size_and_its_end() {
+        let (port, seen) = serve_file(FILM, 5, true).await;
+        assert!(finished_track_holds("track-large", FILM, port).await);
+        let asked = seen.lock().clone();
+        assert!(!asked.is_empty() && asked.iter().all(|r| r.is_some_and(|(a, b)| b - a < 1024 * 1024)), "never fetched whole: {asked:?}");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_small_finished_track_is_not_fetched_whole_when_ranges_work() {
+        let (port, seen) = serve_file(1_000_000, 5, true).await;
+        assert!(finished_track_holds("track-small", 1_000_000, port).await);
+        assert!(seen.lock().iter().all(|r| r.is_some()), "{:?}", seen.lock());
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_finished_track_that_was_not_checked_is_never_taken() {
+        // Another length, other bytes at the end, and a large file from a server that can only send it whole.
+        for (what, total, end, ranges) in [("longer", FILM + 1, 5, true), ("shorter", FILM - 1, 5, true), ("bytes", FILM, 6, true), ("no ranges", FILM, 5, false)] {
+            let (port, _) = serve_file(total, end, ranges).await;
+            assert!(!finished_track_holds("track-refused", FILM, port).await, "{what}");
+        }
+        // Without ranges a small one can still be compared whole.
+        for (total, end, holds) in [(1_000_000, 5, true), (1_000_000, 6, false), (1_000_001, 5, false)] {
+            let (port, _) = serve_file(total, end, false).await;
+            assert_eq!(finished_track_holds("track-whole", 1_000_000, port).await, holds, "{total} {end}");
+        }
+    }
+
+    // Two sound tracks of one length can both end in silence.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_finished_track_that_differs_only_in_its_middle_is_never_taken() {
+        let (port, _) = serve_file(FILM, 5, true).await;
+        assert!(finished_track_with("track-middle-same", FILM, 0, port).await);
+        assert!(!finished_track_with("track-middle", FILM, 9, port).await);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_saved_length_no_file_has_is_refused_before_any_memory_is_taken() {
+        let (port, seen) = serve_file(1000, 5, true).await;
+        let d = dir("track-length");
+        std::fs::write(d.join("track.part"), vec![5u8; 1000]).unwrap();
+        let file = std::fs::File::open(d.join("track.part")).unwrap();
+        let m = Downloads::build(tokio::runtime::Handle::current(), None, &d, &d, None, vec!["wifi_only".into()]);
+        {
+            let mut inner = m.inner.lock();
+            inner.live.insert("dl_s".into(), Live::default());
+            inner.records.insert("dl_s".into(), DlRecord { url: format!("http://127.0.0.1:{port}/film.mpd"), ..waiting_record("dl_s", &d) });
+        }
+        let ctx = m.req_ctx("dl_s").unwrap_or_else(|_| panic!("no client"));
+        for whole_file in [false, true] {
+            let item = stream::Segment { url: format!("http://127.0.0.1:{port}/1.m4s"), range: None, key: None, whole_file };
+            let track = stream::TrackPlan { role: stream::TrackRole::Main, items: vec![item], fmp4: true };
+            let saved = TrackSide { done: 1, bytes: u64::MAX, total: 1, last_len: Some(u64::MAX) };
+            assert!(!m.last_segment_holds(&ctx, &track, &saved, &file, u64::MAX).await);
+        }
+        assert!(seen.lock().is_empty(), "nothing to ask the server for");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// A stream taken over from an earlier add, one segment in, whose part holds another rendition's bytes.
+    async fn taken_over_with_other_bytes(d: &Path) -> (Arc<Downloads>, PathBuf) {
+        let (port, _) = serve_hls(false).await;
+        let m = Downloads::build(tokio::runtime::Handle::current(), None, d, d, None, vec![]);
+        let url = format!("http://127.0.0.1:{port}/index.m3u8");
+        {
+            let mut inner = m.inner.lock();
+            let mut r = DlRecord { url: url.clone(), state: State::Downloading, mux_needed: false, adopted: true, held: PIECE_LEN as u64, ..waiting_record("dl_s", d) };
+            r.stream.as_mut().unwrap().variant_id = "v0".into();
+            inner.live.insert("dl_s".into(), Live::default());
+            inner.records.insert("dl_s".into(), r);
+        }
+        let name = "Film 1080p.mp4";
+        let part = d.join(plan::part_file_name(name, stream::TrackRole::Main));
+        std::fs::write(&part, vec![9u8; PIECE_LEN]).unwrap();
+        let mut sc = Sidecar::new(&url, name, None, None);
+        let kept = TrackSide { done: 1, bytes: PIECE_LEN as u64, total: PIECES, last_len: Some(PIECE_LEN as u64) };
+        sc.stream = Some(StreamSide { tracks: vec![kept] });
+        sc.save(&sidecar_path(d, name)).unwrap();
+        (m, part)
+    }
+
+    // The part taken over holds another rendition. Android closes Maglev right after it is emptied: a record that still
+    // names the old position would later go on behind the new rendition's bytes.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_refused_track_loses_its_saved_position_before_its_bytes() {
+        let _g = crate::boost::test_lock();
+        let d = dir("track-reset");
+        let (m, part) = taken_over_with_other_bytes(&d).await;
+        let name = "Film 1080p.mp4";
+        let _stop = crate::moves::refusing::stop_after_sizing(&d);
+        m.clone().transfer_stream("dl_s".into()).await;
+        assert_eq!(std::fs::metadata(&part).unwrap().len(), 0, "emptied");
+        let now = Sidecar::load(&sidecar_path(&d, name)).and_then(|s| s.stream).unwrap();
+        assert_eq!((now.tracks[0].done, now.tracks[0].bytes), (0, 0));
+        assert_eq!(m.update("dl_s", |r, _| r.held), Some(0), "the row counts what the parts hold now");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    // The disk is full just when the track's saved position has to go. It is a storage pause, which goes on by itself once
+    // there is room, and the part is only touched after that.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_full_disk_while_a_track_starts_over_pauses_for_storage() {
+        let _g = crate::boost::test_lock();
+        let d = dir("track-full");
+        let (m, part) = taken_over_with_other_bytes(&d).await;
+        let side = sidecar_path(&d, "Film 1080p.mp4");
+        let before = std::fs::read(&side).unwrap();
+        {
+            let _full = crate::moves::refusing::full(&d);
+            m.clone().transfer_stream("dl_s".into()).await;
+        }
+        assert_eq!(m.state_of("dl_s"), Some(State::Paused(PauseReason::Storage)));
+        assert_eq!(m.update("dl_s", |r, _| r.paused_tag.clone()).flatten().as_deref(), Some(crate::scheduler::TAG_STORAGE_FULL));
+        assert_eq!(std::fs::metadata(&part).unwrap().len(), PIECE_LEN as u64, "not touched");
+        assert_eq!(std::fs::read(&side).unwrap(), before);
         let _ = std::fs::remove_dir_all(&d);
     }
 }

@@ -6,7 +6,9 @@ import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, radius, spacing, type } from '../../constants/theme';
 import { PLAYLIST_COPY as C, linkBatchCopy as BC, quickShareCopy, signInCopy, workRowCopy } from '../../constants/copy';
 import { Button, PressableScale, ProgressBar, type ButtonVariant } from '../ui';
-import { addedCount, alreadyCount, blocksRetry, canTryWithAccount, needAccountCount, notAddedCount } from '../../utils/videoPlaylist';
+import { OPTIONS_COPY } from '../../utils/downloadOptions';
+import { addedCount, alreadyCount, blocksRetry, canTryWithAccount, isPlaylistUrl, reselectPost, needAccountCount, notAddedCount } from '../../utils/videoPlaylist';
+import { CARD_TOO_BIG_TEXT } from '../../utils/downloadCopy';
 import { isPostLink, videoSiteErrorMessage } from '../../utils/videoSites';
 import { isSignInCode } from '../../utils/signIn';
 import { openBrowser } from '../../utils/browser/openBrowser';
@@ -71,7 +73,7 @@ export function useWorkRows(work: VideoWork): WorkRow[] {
           working: false,
           paused: true,
           name: q.title || (q.batch ? workRowCopy.links : C.title),
-          line: workRowCopy.paused,
+          line: q.omittedVideos ? workRowCopy.paused + '\n' + C.omittedVideos(q.omittedVideos) : workRowCopy.paused,
           tone: 'muted',
           progress: null,
           indeterminate: false,
@@ -96,13 +98,15 @@ export function useWorkRows(work: VideoWork): WorkRow[] {
         Object.keys(q.stoppedSites ?? {}).forEach((site) => extra.push(BC.siteStopped(site)));
       } else {
         const added = addedCount(q.entries);
+        const requested = q.total + (q.omittedVideos ?? 0);
         const already = alreadyCount(q.entries);
         line =
           q.state === 'full'
-            ? C.summary.full(added, q.total, already)
+            ? C.summary.full(added, requested, already)
             : q.state === 'stopped'
-              ? C.summary.stopped(added, q.total, already)
-              : C.summary.done(added, q.total, notAddedCount(q.entries), already);
+              ? C.summary.stopped(added, requested, already)
+              : C.summary.done(added, requested, notAddedCount(q.entries), already);
+        if (q.omittedVideos) extra.push(C.omittedVideos(q.omittedVideos));
         const need = needAccountCount(q);
         if (need > 0) extra.push(signInCopy.queueNeedAccount(need));
         const stopped = listStoppedLine(q);
@@ -113,10 +117,12 @@ export function useWorkRows(work: VideoWork): WorkRow[] {
         failedCount = q.entries.filter((e) => (e.result === 'failed' || e.result === 'timeout') && !blocksRetry(e.code)).length;
       }
       // Only a finished list runs its failed videos again where it is; a stopped or full one is started over from its screen.
-      const canRetryFailed = !q.batch && q.state === 'done' && failedCount > 0;
+      const reopen = reselectPost(q);
+      if (reopen) extra.push(C.oldSelection);
+      const canRetryFailed = !reopen && !q.batch && q.state === 'done' && failedCount > 0;
       const buttons: RowButton[] = [];
       if (canRetryFailed) buttons.push({ label: C.tryAgainFailed(failedCount), variant: 'secondary', onPress: () => void work.retryFailed(q.id) });
-      if (canTryWithAccount(q)) buttons.push({ label: signInCopy.queueTryWithAccount, variant: 'secondary', onPress: () => void work.tryWithAccount(q.id) });
+      if (!reopen && canTryWithAccount(q)) buttons.push({ label: signInCopy.queueTryWithAccount, variant: 'secondary', onPress: () => void work.tryWithAccount(q.id) });
       if (buttons.length === 0) buttons.push({ label: C.showDetails, variant: 'secondary', onPress: () => openQueue(q.id) });
       // Remove would forget the saved batch that Undo needs, so it waits for the window to end.
       if (!canUndo) buttons.push({ label: workRowCopy.remove, variant: 'ghost', onPress: () => void work.dismiss(q.id) });
@@ -145,7 +151,8 @@ export function filterRows(rows: readonly WorkRow[], filter: TransferFilter, que
 
 function jobFix(j: VideoJob, router: ReturnType<typeof useRouter>): RowButton | null {
   const b = (label: string, onPress: () => void): RowButton => ({ label, onPress, variant: 'secondary' });
-  switch (j.action) {
+  // Jobs saved before the file limit had its own action can still say Try again.
+  switch (j.code === 'FILE_TOO_LARGE' ? 'storage' : j.action) {
     case 'open_browser':
       return b(quickShareCopy.video.openInBrowser, () => openBrowser(router, { url: j.url }));
     case 'open':
@@ -189,7 +196,9 @@ function jobRow(j: VideoJob, router: ReturnType<typeof useRouter>, work: VideoWo
       key: 'j:' + j.id,
       working: true,
       name,
-      line: j.state === 'reading' ? C.jobReading : j.state === 'adding' ? C.jobAdding : C.jobWaiting,
+      line: j.state === 'reading'
+        ? isPlaylistUrl(j.url) ? C.reading : OPTIONS_COPY.readingFor(j.url, false)
+        : j.state === 'adding' ? C.jobAdding : C.jobWaiting,
       tone: 'muted',
       progress: 0,
       indeterminate: true,
@@ -204,6 +213,10 @@ function jobRow(j: VideoJob, router: ReturnType<typeof useRouter>, work: VideoWo
   if (isSignInCode(j.code)) {
     const key = j.code === 'SIGN_IN_MISSING' && j.source === 'file' ? 'SIGN_IN_MISSING_FILE' : (j.code as string);
     line = (quickShareCopy.video.errorTitles as Record<string, string | undefined>)[key] ?? C.jobFailedTitle;
+  } else if (j.code === 'NO_SPACE') {
+    line = quickShareCopy.video.noSpaceTitle;
+  } else if (j.code === 'FILE_TOO_LARGE') {
+    line = CARD_TOO_BIG_TEXT;
   } else if (j.action === 'storage') {
     // A download folder the engine can't write to is not the video's fault: say what to fix instead.
     line = quickShareCopy.video.storageBody;

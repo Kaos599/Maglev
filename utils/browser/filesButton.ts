@@ -1,5 +1,5 @@
 /**
- * Where the browser's floating Files button rests. It sits on the left or right edge of the page area, at a share of the
+ * Where the browser's floating Found button rests. It sits on the left or right edge of the page area, at a share of the
  * free height (0 = top, 1 = bottom), so it lands in the same place on any screen size and moves up with the page area
  * when the keyboard opens instead of hiding behind it.
  *
@@ -33,6 +33,24 @@ export function normalizeFilesButtonSpot(v: unknown): FilesButtonSpot {
 export function otherSide(side: FilesButtonSide): FilesButtonSide {
   'worklet';
   return side === 'left' ? 'right' : 'left';
+}
+
+/** The places Settings offers, for people who cannot hold and drag. The sides are the ones seen on screen. */
+export const FILES_BUTTON_PLACES = ['top-left', 'top-right', 'middle-left', 'middle-right', 'bottom-left', 'bottom-right'] as const;
+export type FilesButtonPlace = (typeof FILES_BUTTON_PLACES)[number];
+
+/** The spot to store for a place. `rtl`: the stored side is mirrored in a right-to-left layout. */
+export function spotForPlace(place: FilesButtonPlace, rtl: boolean): FilesButtonSpot {
+  const [row, seen] = place.split('-') as ['top' | 'middle' | 'bottom', FilesButtonSide];
+  return { side: rtl ? otherSide(seen) : seen, y: row === 'top' ? 0 : row === 'middle' ? 0.5 : 1 };
+}
+
+/** The place a stored spot is, or null when it was dragged to a height between them. */
+export function placeOfSpot(spot: FilesButtonSpot, rtl: boolean): FilesButtonPlace | null {
+  return FILES_BUTTON_PLACES.find((p) => {
+    const s = spotForPlace(p, rtl);
+    return s.side === spot.side && s.y === spot.y;
+  }) ?? null;
 }
 
 /**

@@ -4,7 +4,7 @@ import { Stack, useRouter } from 'expo-router';
 import { maglevEngine } from 'maglev-engine';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, spacing, type } from '../../constants/theme';
-import { Banner, Button, ListRow, Toggle } from '../../components/ui';
+import { Banner, Button, ButtonPair, ListRow, Toggle } from '../../components/ui';
 import { Caption, Card, SettingsPage } from '../../components/settings/SettingsParts';
 import { backupCopy as copy } from '../../constants/copy';
 import { DEFAULT_SORT_FOLDERS } from '../../modules/maglev-engine/src/sortFolders';
@@ -185,13 +185,17 @@ export default function BackupSettings() {
           {step.confirming ? (
             <Banner tone="warning" title={copy.settingsConfirm.title} body={copy.settingsConfirm.body} />
           ) : null}
-          <Button
-            label={step.confirming ? copy.settingsConfirm.action : copy.restoreAction}
-            variant={step.confirming ? 'danger' : 'primary'}
-            disabled={step.parts.length === 0 && !step.stats}
-            onPress={() => onRestore(step)}
-          />
-          <Button label="Cancel" variant="ghost" onPress={() => setStep({ kind: 'idle' })} />
+          <ButtonPair>
+            <Button
+              label={step.confirming ? copy.settingsConfirm.action : copy.restoreAction}
+              variant={step.confirming ? 'dangerFilled' : 'primary'}
+              guardKey={step.confirming ? 'confirm' : undefined}
+              fullWidth
+              disabled={step.parts.length === 0 && !step.stats}
+              onPress={() => onRestore(step)}
+            />
+            <Button label="Cancel" variant="secondary" fullWidth onPress={() => setStep({ kind: 'idle' })} />
+          </ButtonPair>
         </>
       ) : null}
 
@@ -217,6 +221,7 @@ function Done({ st, onStart, onClose }: { st: Extract<Step, { kind: 'done' }>; o
   if (r.downloadsQueued > 0) lines.push(`${copy.queued(r.downloadsQueued)}.`);
   if (r.downloadsExpired > 0) lines.push(`${copy.expired(r.downloadsExpired)}.`);
   for (const service of r.debridSignIn) lines.push(`${copy.signInAgain(DEBRID_NAMES[service as DebridService] ?? service)}.`);
+  for (const kind of r.secretsRemoved) lines.push(copy.secretRemoved[kind]);
   if (r.defaultFolderCount > 0) lines.push(`${copy.defaultFolder(r.defaultFolderCount)}.`);
   if (r.resetSortFolders.length > 0) {
     lines.push(copy.sortFoldersReset(r.resetSortFolders.map((id) => DEFAULT_SORT_FOLDERS[id])));
@@ -232,9 +237,11 @@ function Done({ st, onStart, onClose }: { st: Extract<Step, { kind: 'done' }>; o
       ))}
       {r.debridSignIn.length > 0 ? <Button label={copy.openDebrid} variant="secondary" onPress={() => router.push('/settings/debrid')} /> : null}
       <Caption>{copy.restartNote}</Caption>
-      {addedAny && st.started === null ? <Button label={copy.startAll} onPress={onStart} /> : null}
       {st.started !== null ? <Caption>{copy.started(st.started)}</Caption> : null}
-      <Button label={copy.done} variant="ghost" onPress={onClose} />
+      <ButtonPair>
+        {addedAny && st.started === null ? <Button label={copy.startAll} fullWidth onPress={onStart} /> : null}
+        <Button label={copy.done} variant="secondary" fullWidth onPress={onClose} />
+      </ButtonPair>
     </>
   );
 }

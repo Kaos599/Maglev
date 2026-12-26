@@ -143,10 +143,7 @@ pub fn map_error(status: u16, code: Option<&str>) -> DebridError {
 pub fn envelope(reply: &HttpReply) -> Result<Value, DebridError> {
     let v: Value = match serde_json::from_str(&reply.body) {
         Ok(v) => v,
-        Err(_) => {
-            let code = code_from_status(reply.status);
-            return Err(DebridError::new(S, code, Some(reply.status), None).with_retry_after(reply.retry_after));
-        }
+        Err(_) => return Err(reply.not_json(S)),
     };
     if v.get("status").and_then(Value::as_str) == Some("success") {
         return Ok(v.get("data").cloned().unwrap_or(Value::Null));
@@ -337,14 +334,52 @@ pub fn parse_status_one(reply: &HttpReply) -> Result<MagnetStatus, DebridError> 
     m.as_ref().and_then(parse_magnet).ok_or_else(|| DebridError::unreadable(S, Some(reply.status)))
 }
 
+fn status_rows(data: &Value) -> Option<Vec<&Value>> {
+    match data.get("magnets") {
+        Some(Value::Array(a)) => Some(a.iter().collect()),
+        Some(Value::Object(o)) => Some(o.values().collect()),
+        _ => None,
+    }
+}
+
 pub fn parse_status_all(reply: &HttpReply) -> Result<Vec<MagnetStatus>, DebridError> {
     let d = envelope(reply)?;
-    match d.get("magnets") {
-        Some(Value::Array(a)) => Ok(a.iter().filter_map(parse_magnet).collect()),
-        Some(Value::Object(o)) => Ok(o.values().filter_map(parse_magnet).collect()),
-        Some(Value::Null) | None => Ok(Vec::new()),
-        _ => Err(DebridError::unreadable(S, Some(reply.status))),
+    status_rows(&d).and_then(|rows| rows.into_iter().map(parse_magnet).collect())
+        .ok_or_else(|| DebridError::unreadable(S, Some(reply.status)))
+}
+
+/// Upload ownership depends on every prior ID, including rows without hashes.
+/// Only a unique hash match can supply the status of an existing transfer.
+pub(super) fn inventory(reply: &HttpReply, hash: &str) -> Result<(Vec<i64>, Option<MagnetStatus>), DebridError> {
+    let d = envelope(reply)?;
+    let bad = || DebridError::unreadable(S, Some(reply.status));
+    let rows = status_rows(&d).ok_or_else(bad)?;
+    let ids = rows.iter()
+        .map(|row| row.get("id").and_then(Value::as_i64))
+        .collect::<Option<Vec<_>>>()
+        .ok_or_else(bad)?;
+
+    let mut found = None;
+    for row in rows {
+        let listed = match row.get("hash") {
+            None | Some(Value::Null) => continue,
+            Some(Value::String(s)) if s.trim().is_empty() => continue,
+            Some(value) => value.as_str().and_then(crate::source::normalize_btih),
+        };
+        let Some(listed) = listed else {
+            // Preserve the old strict check for a malformed, nonempty hash.
+            parse_magnet(row).ok_or_else(bad)?;
+            continue;
+        };
+        if !listed.eq_ignore_ascii_case(hash) {
+            continue;
+        }
+        if found.is_some() {
+            return Err(bad());
+        }
+        found = Some(parse_magnet(row).ok_or_else(bad)?);
     }
+    Ok((ids, found))
 }
 
 pub fn find_by_hash<'a>(list: &'a [MagnetStatus], hash: &str) -> Option<&'a MagnetStatus> {
@@ -374,7 +409,7 @@ fn flatten(nodes: &[Value], prefix: &str, out: &mut FlatFiles) {
     }
 }
 
-pub fn parse_files(reply: &HttpReply) -> Result<FlatFiles, DebridError> {
+pub fn parse_files(reply: &HttpReply, expected: i64) -> Result<FlatFiles, DebridError> {
     let d = envelope(reply)?;
     let m = d
         .get("magnets")
@@ -383,6 +418,10 @@ pub fn parse_files(reply: &HttpReply) -> Result<FlatFiles, DebridError> {
         .ok_or_else(|| DebridError::unreadable(S, Some(reply.status)))?;
     if let Some(e) = m.get("error") {
         return Err(map_error(reply.status, e.get("code").and_then(Value::as_str)));
+    }
+    let id = m.get("id").and_then(|v| v.as_i64().or_else(|| v.as_str()?.parse().ok()));
+    if id != Some(expected) {
+        return Err(DebridError::unreadable(S, Some(reply.status)));
     }
     let nodes = m.get("files").and_then(Value::as_array).ok_or_else(|| DebridError::unreadable(S, Some(reply.status)))?;
     let mut out = FlatFiles { files: Vec::new(), missing_links: 0 };
@@ -546,7 +585,8 @@ mod tests {
             {"n":"ubuntu.iso","s":5665497088,"l":"https://alldebrid.com/f/aaa"},
             {"n":"extras","e":[{"n":"a.txt","s":4,"l":"https://alldebrid.com/f/bbb"},{"n":"b.txt","s":5}]}
         ]}]}}"#;
-        let f = parse_files(&reply(body)).unwrap();
+        assert!(parse_files(&reply(body), 456).is_err());
+        let f = parse_files(&reply(body), 123).unwrap();
         assert_eq!(f.files.len(), 2);
         assert_eq!(f.files[1].path, "extras/a.txt");
         assert_eq!(f.files[1].id, "https://alldebrid.com/f/bbb");

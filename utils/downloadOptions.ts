@@ -1,6 +1,8 @@
+import { sha256Hex } from './search/sha256.ts';
 import { sizeLabel } from '../constants/format.ts';
+import { photoCopy } from '../constants/copy.ts';
 import type { AudioFormatPref } from './audioLadder.ts';
-import { languageName, type VideoSiteOption, type VideoSiteSubtitle } from './videoSites.ts';
+import { isMusicLink, languageName, photoIdentity, photoPage, photoPosition, type VideoSiteInfo, type VideoSiteOption, type VideoSitePhoto, type VideoSitePostVideo, type VideoSiteSubtitle } from './videoSites.ts';
 
 /**
  * What one download is: the picture and sound, the sound alone, a post's photos, or every item of a post with photos
@@ -63,7 +65,7 @@ export function optionKey(o: Pick<VideoSiteOption, 'audioOnly' | 'height' | 'hdr
  */
 export function modeChoices(options: readonly VideoSiteOption[], photoCount = 0, videoItemCount = 0): ModeChoices {
   const hasVideo = options.some((o) => !o.audioOnly);
-  return { hasVideo, hasAudio: options.some((o) => o.audioOnly), hasPhoto: photoCount > 0, hasAll: hasVideo && photoCount > 0 && videoItemCount > 0 };
+  return { hasVideo, hasAudio: options.some((o) => o.audioOnly), hasPhoto: photoCount > 0, hasAll: photoCount > 0 && videoItemCount > 0 };
 }
 
 /**
@@ -72,8 +74,8 @@ export function modeChoices(options: readonly VideoSiteOption[], photoCount = 0,
  * ([picked] false: you haven't touched the switch yet).
  */
 export function activeModeOf(mode: DownloadMode, c: ModeChoices, picked = true): DownloadMode {
-  if (!c.hasVideo && !c.hasAudio) return 'photo';
   if (c.hasAll && (!picked || mode === 'all')) return 'all';
+  if (!c.hasVideo && !c.hasAudio) return 'photo';
   if (mode === 'photo') return c.hasPhoto ? 'photo' : c.hasVideo ? 'video' : 'audio';
   if (mode === 'all') return c.hasVideo ? 'video' : 'audio';
   return !c.hasAudio ? 'video' : !c.hasVideo ? 'audio' : mode;
@@ -163,12 +165,18 @@ export function splitSubtitles(all: readonly VideoSiteSubtitle[]): { own: VideoS
 /** `maglev://download-options?url=&holder=&since=` as the router path. The holder is the read the Quick card handed over, `since` when it began (epoch ms). */
 export const OPTIONS_COPY = {
   title: 'Download options',
-  reading: 'Reading the video…',
-  readAgain: 'Checking the video again…',
-  readThis: 'Read this video',
+  /** A video saved as audio is still a video. Only music links get song labels. */
+  readingFor(url: string, again: boolean): string {
+    if (isMusicLink(url)) return again ? 'Checking the song again…' : 'Reading the song…';
+    return again ? 'Checking the video again…' : 'Reading the video…';
+  },
+  /** Show the host before the user chooses to read a link. */
+  readPrompt(url: string, host: string) {
+    const song = isMusicLink(url);
+    const label = song ? 'Read this song' : 'Read this video';
+    return { label, title: `${label} from ${host}`, icon: song ? 'file-audio' : 'file-video' } as const;
+  },
   readThisBody: 'Maglev reads the page to find the sizes you can pick.',
-  /** The site's address is on the card, so the one tap reads a link you have seen. */
-  readThisFrom: (host: string) => `Read this video from ${host}`,
   pickLanguage: 'Pick a subtitle language, or turn Save subtitles off.',
   updated: 'Updated. Tap Download again.',
   video: 'Video',
@@ -194,4 +202,129 @@ export const OPTIONS_COPY = {
   download: 'Download',
   tryAgain: 'Try again',
   close: 'Close',
+  openElsewhere: 'Open in another app',
+  noOtherApp: 'No other app on this phone can take this link.',
+  openElsewhereFailed: "Couldn't open the list of apps. Try again.",
 } as const;
+
+/** The text of a length in seconds, "4:12" or "1:02:03". */
+export function clockText(sec: number): string {
+  const h = Math.floor(sec / 3600);
+  const m = Math.floor((sec % 3600) / 60);
+  const s = Math.floor(sec % 60);
+  const two = (n: number) => String(n).padStart(2, '0');
+  return h > 0 ? `${h}:${two(m)}:${two(s)}` : `${m}:${two(s)}`;
+}
+
+/** One tile of a post's preview grid: a photo or a video, in its place, with what the tile says and shows. */
+export interface PostItemTile {
+  selectable: boolean;
+  identity: string;
+  /** The item's place in the post (1-based, counting both kinds): its key, and the place the queue saves. */
+  position: number;
+  kind: 'photo' | 'video';
+  /** "Photo 3 of 6": its place among the post's items of that kind, and how many there are. */
+  name: string;
+  /** The photo's size ("1080 × 1350", "Full size"), or the video's length ("Video · 4:12"). */
+  detail: string;
+  /** The picture the tile shows: a photo's preview or a video's thumbnail. Null when the read gave none. */
+  preview: string | null;
+  /** Ticked to save, or not. */
+  checked: boolean;
+  /** What a screen reader says: "Photo 3 of 6, ticked". */
+  label: string;
+}
+
+/**
+ * The grid follows post order. All includes videos alongside the photos.
+ * Each tile is named by its place among its kind, says its size or length, and carries its tick state in its
+ * screen-reader label. [off] holds the places the person unticked.
+ */
+export function postItemTiles(
+  photos: readonly VideoSitePhoto[],
+  videos: readonly VideoSitePostVideo[] = [],
+  off: readonly number[] = [],
+): PostItemTile[] {
+  const count = { photo: photos.length, video: videos.length };
+  const seen = { photo: 0, video: 0 };
+  return [
+    ...photos.map((p) => ({ position: p.position, kind: 'photo' as const, identity: photoIdentity(p), preview: p.preview?.split('#')[0] === p.url.split('#')[0] ? null : p.preview, detail: photoCopy.size(p.width, p.height) })),
+    ...videos.map((v) => ({ position: v.position, kind: 'video' as const, identity: v.mediaId?.trim() ? sha256Hex(v.mediaId.trim()) : '', preview: v.thumbnail, detail: v.durationSec ? `${OPTIONS_COPY.video} · ${clockText(v.durationSec)}` : OPTIONS_COPY.video })),
+  ]
+    .sort((a, b) => a.position - b.position)
+    .map((it) => {
+      const place = ++seen[it.kind];
+      const name = photoCopy.tileName(it.kind, place, count[it.kind]);
+      const selectable = it.kind === 'photo' || !!it.identity;
+      const checked = selectable && !off.includes(it.position);
+      const detail = selectable ? it.detail : photoCopy.unknownVideo;
+      const state = checked ? photoCopy.ticked : photoCopy.notTicked;
+      return { ...it, name, detail, selectable, checked, label: `${name}, ${selectable ? state : detail}` };
+    });
+}
+
+/** Carry only unambiguous picks across a fresh read, including items in hidden modes. */
+export function reconcilePostOff(before: readonly PostItemTile[], after: readonly PostItemTile[], off: readonly number[]): number[] {
+  const key = (t: PostItemTile) => t.kind + ':' + t.identity;
+  function uniquePositions(tiles: readonly PostItemTile[]) {
+    const positions = new Map<string, number | null>();
+    for (const t of tiles) {
+      const id = key(t);
+      positions.set(id, !t.identity || positions.has(id) ? null : t.position);
+    }
+    return positions;
+  }
+  const old = uniquePositions(before);
+  const current = uniquePositions(after);
+  const excluded = new Set(off);
+  return after.filter(t => {
+    const position = old.get(key(t));
+    return position == null || excluded.has(position) || current.get(key(t)) == null;
+  }).map(t => t.position);
+}
+
+/** Bulk changes apply to the visible mode only. */
+export function bulkOff(off: readonly number[], tiles: readonly PostItemTile[], clear: boolean): number[] {
+  const visible = new Set(tiles.filter(t => t.selectable).map(t => t.position));
+  const hidden = off.filter((p) => !visible.has(p));
+  return clear ? [...hidden, ...visible] : hidden;
+}
+
+/** Keep original positions even when only one picture of a carousel was picked. */
+export function postEntries(tiles: readonly PostItemTile[], url: string, base: string, all: boolean) {
+  return tiles.filter((t) => t.selectable && t.checked).map((it) => ({
+    id: postId(it),
+    title: `${base} ${it.position}`,
+    url: photoPage(url, it.position, tiles.length),
+    ...(all ? { kind: it.kind } : {}),
+  }));
+}
+
+/** Shared format for queue entry ids and direct photo origins. */
+export function postId(t: PostItemTile): string {
+  return t.kind + '-' + t.position + '@' + t.identity;
+}
+
+/**
+ * The mark for a mixed post's video saved on its own, so a later save of the whole post finds it. The read's formats belong
+ * to one item: mark it only when its id and any place in the link point at that item. As `PostMediaAdmission.fromVideoRead` in Kotlin.
+ */
+export function postVideoOrigin(info: Pick<VideoSiteInfo, 'id' | 'photos' | 'videoItems'>, url: string): string | undefined {
+  const id = info.id.trim();
+  const own = info.videoItems.filter((v) => !!id && v.mediaId === id);
+  if (info.photos.length === 0 || own.length !== 1) return undefined;
+  const place = photoPosition(url);
+  if (place !== null && place !== own[0].position) return undefined;
+  return postId(postItemTiles([], own)[0]);
+}
+
+/** A tap confirms the whole post, including the originals the person declined. */
+export function postPickKey(mode: DownloadMode, tiles: readonly PostItemTile[]): string {
+  if (mode !== 'photo' && mode !== 'all') return '';
+  return [mode, ...tiles.map(t => (t.checked ? '+' : '-') + postId(t))].join(',');
+}
+
+/** Whether a fresh read shows another post than the one on screen. A video that was already unavailable is no change. */
+export function postChangedSince(before: readonly PostItemTile[], after: readonly PostItemTile[]): boolean {
+  return postPickKey('all', before) !== postPickKey('all', after);
+}

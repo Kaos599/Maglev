@@ -2,7 +2,7 @@ import React, { useMemo } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, radius, spacing, type } from '../../constants/theme';
-import { Button, Sheet } from '../ui';
+import { Button, Sheet, useNarrowText } from '../ui';
 import { useCopied } from '../motion';
 import { copiedCopy } from '../../constants/copy';
 import { LinkFields } from './LinkFields';
@@ -53,14 +53,15 @@ export function ChangeLinkSheet({
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const [copied, flashCopied] = useCopied();
+  const narrow = useNarrowText();
   return (
     <Sheet visible={visible} onClose={onClose} title={RELINK.sheetTitle} subtitle={pausedWhile ? RELINK.pausedWhile : undefined} stableHeight testID="change-link-sheet">
       <View style={styles.stack}>
         {choice ? null : (
-          <View style={styles.current} accessible={false}>
-            <View style={styles.currentText}>
+          <View style={[styles.current, narrow && styles.currentStacked]} accessible={false}>
+            <View style={narrow ? undefined : styles.currentText}>
               <Text style={styles.currentLabel}>{RELINK.currentLink}</Text>
-              <Text style={styles.currentHost} numberOfLines={1}>
+              <Text style={styles.currentHost} numberOfLines={narrow ? 2 : 1}>
                 {host}
               </Text>
             </View>
@@ -77,10 +78,7 @@ export function ChangeLinkSheet({
         {choice ? (
           <RelinkChoice message={choice.message} link={choice.url} busy={busy} onKeep={onClose} onStartOver={onStartOver} />
         ) : (
-          <>
-            <LinkFields onSurface value={value} error={error} busy={busy} canFromPage={canFromPage} onChangeText={onChangeText} onPaste={onPaste} onUse={onUse} onFromPage={onFromPage} />
-            <Button label="Cancel" variant="ghost" fullWidth disabled={busy} onPress={onClose} />
-          </>
+          <LinkFields onSurface value={value} error={error} busy={busy} canFromPage={canFromPage} onChangeText={onChangeText} onPaste={onPaste} onUse={onUse} onFromPage={onFromPage} onCancel={onClose} />
         )}
       </View>
     </Sheet>
@@ -102,6 +100,8 @@ const makeStyles = (c: ThemeColors) =>
       paddingRight: spacing.sm,
       paddingVertical: spacing.sm,
     },
+    // Beside the button the host gets a few letters' width at large text, so Copy link moves under it.
+    currentStacked: { flexDirection: 'column', alignItems: 'stretch', gap: spacing.sm },
     currentText: { flex: 1, minWidth: 0 },
     currentLabel: { ...type.body, fontSize: type.size.sm, color: c.textMuted },
     currentHost: { ...type.body, fontSize: type.size.md, color: c.text },

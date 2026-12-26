@@ -77,7 +77,7 @@ function check(name, cond, extra) {
   check('notification taps with a link, shares, magnets, files and deep links are not plain', notPlain.every((u) => !H.isPlainLaunch(u)), notPlain.filter((u) => H.isPlainLaunch(u)).join(','));
   check('a launcher start is plain', [null, undefined, '', '  ', 'maglev://', 'maglev:///', 'MAGLEV://'].every((u) => H.isPlainLaunch(u)));
   const ni = read('app/+native-intent.tsx');
-  const rx = /\.test\(appPath\(raw\)/.exec(ni) ? new RegExp('^\\/?from\\/(tile|notification)\\/?$', 'i') : null;
+  const rx = /const plain = plainRoute\(raw\);[\s\S]*notification\)\$\/i\.test\(plain\.split/.test(ni) ? new RegExp('^\\/from\\/(tile|notification)$', 'i') : null;
   check('the tile and notification markers open Transfers (native intent maps them to "/")', !!rx && /from\\\/\(tile\|notification\)/.test(ni) && /return '\/';/.test(ni.slice(ni.indexOf('from\\/(tile|notification)'))) && ['/from/tile', '/from/notification'].every((p) => rx.test(p)));
   const sh = read('components/HighlightSheet.tsx');
   check('a link that arrives while running also blocks it', /addEventListener\('url', \(\) => \{[\s\S]*?setPlain\(false\)/.test(sh));

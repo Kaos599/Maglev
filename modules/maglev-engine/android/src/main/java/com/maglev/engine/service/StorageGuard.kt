@@ -12,6 +12,14 @@ object StorageGuard {
     const val HYSTERESIS_BYTES = 200L * 1024 * 1024
     const val POLL_MS = 15_000L
 
+    /** Rust checks the default separately from picked and reopened destinations.
+     * Only providers without a filesystem path fall back to the staging volume. */
+    internal fun targetFreeUpdate(fs: Map<String, Any?>): Long = when {
+        fs["ok"] != true -> -2L
+        fs["mode"] != "staging" -> -1L
+        else -> (fs["targetFreeBytes"] as? Number)?.toLong() ?: if (fs["targetPath"] == null) -1L else -2L
+    }
+
     /** `min(1 GiB, max(500 MiB, 2% of the volume))`. An unknown size (0) gives the floor. */
     fun reserve(total: Long): Long = minOf(CAP_BYTES, maxOf(FLOOR_BYTES, total / DIVISOR))
 
