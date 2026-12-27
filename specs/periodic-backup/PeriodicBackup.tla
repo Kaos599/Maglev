@@ -6,10 +6,10 @@ CONSTANT Broken
 Windows == {1, 2}
 Docs == Windows \cup {0}
 VARIABLES enabled, hour, claims, workers, run, valid, phase, orphan, probe,
-          files, verified, authorized, current, journal, stale, wrongDelete
+          complete, files, verified, authorized, current, journal, stale, wrongDelete
 schedule == <<enabled, hour, claims>>
 job == <<workers, run, valid, phase>>
-disk == <<files, verified, authorized, current, journal, stale, wrongDelete>>
+disk == <<complete, files, verified, authorized, current, journal, stale, wrongDelete>>
 vars == <<schedule, job, disk, orphan, probe>>
 
 Init ==
@@ -17,7 +17,7 @@ Init ==
   /\ enabled = FALSE /\ hour = 1 /\ claims = 0
   /\ workers = 0 /\ run = 0 /\ valid = FALSE /\ phase = "idle"
   /\ current \in {{}, {0}}
-  /\ files = current /\ verified = current /\ authorized = current
+  /\ complete = current /\ files = current /\ verified = current /\ authorized = current
   /\ journal = {} /\ stale = FALSE /\ wrongDelete = FALSE
 
 \* Enabling requires completed setup. Re-enabling cannot revive a revoked run.
@@ -37,9 +37,17 @@ Claim ==
   /\ run' = hour /\ valid' = TRUE /\ phase' = "collect"
   /\ UNCHANGED <<probe, orphan, enabled, hour, disk>>
 
+Collect ==
+  /\ phase = "collect" /\ valid
+  /\ phase' \in {"ready", "incomplete"}
+  /\ complete' = IF phase' = "ready" THEN complete \cup {run} ELSE complete
+  /\ UNCHANGED <<probe, orphan, schedule, workers, run, valid, files, verified,
+                 authorized, current, journal, stale, wrongDelete>>
+
 \* A provider alias is rejected before opening a stream for writing.
 Create ==
-  /\ phase = "collect" /\ valid
+  /\ valid
+  /\ phase = "ready" \/ (phase = "incomplete" /\ Broken = "partial")
   /\ phase' = "created"
   /\ UNCHANGED <<probe, orphan, schedule, workers, run, valid, disk>>
 
@@ -49,14 +57,14 @@ SavePending ==
                 ELSE IF Broken = "adopt" /\ orphan # {} THEN orphan ELSE {run}
   /\ files' = files \cup journal'
   /\ phase' = "reserved"
-  /\ UNCHANGED <<probe, orphan, schedule, workers, run, valid, verified,
+  /\ UNCHANGED <<probe, orphan, schedule, workers, run, valid, complete, verified,
                  authorized, current, stale, wrongDelete>>
 
 Write ==
   /\ phase = "reserved" /\ valid
   /\ verified' = verified \ journal
   /\ phase' = "writing"
-  /\ UNCHANGED <<probe, orphan, schedule, workers, run, valid, files, authorized, current,
+  /\ UNCHANGED <<probe, orphan, schedule, workers, run, valid, complete, files, authorized, current,
                  journal, stale, wrongDelete>>
 
 Advance(before, after) ==
@@ -67,7 +75,7 @@ Advance(before, after) ==
 Verify ==
   /\ phase = "reopened" /\ valid
   /\ verified' = verified \cup journal /\ phase' = "checked"
-  /\ UNCHANGED <<probe, orphan, schedule, workers, run, valid, files, authorized,
+  /\ UNCHANGED <<probe, orphan, schedule, workers, run, valid, complete, files, authorized,
                  current, journal, stale, wrongDelete>>
 
 Stop ==
@@ -80,7 +88,7 @@ Publish ==
   /\ enabled /\ (valid \/ Broken = "staleConsent")
   /\ authorized' = IF valid THEN authorized \cup journal ELSE authorized
   /\ current' = journal /\ journal' = current /\ Stop
-  /\ UNCHANGED <<probe, orphan, schedule, files, verified, stale, wrongDelete>>
+  /\ UNCHANGED <<probe, orphan, schedule, complete, files, verified, stale, wrongDelete>>
 
 \* A crash or failed operation never promotes an abandoned candidate.
 Interrupt ==
@@ -88,12 +96,12 @@ Interrupt ==
   /\ probe' = "unknown"
   /\ orphan' = IF phase = "created" THEN orphan \cup {run} ELSE orphan
   /\ Stop /\ journal' = IF Broken = "forget" THEN {} ELSE journal
-  /\ UNCHANGED <<schedule, files, verified, authorized, current, stale, wrongDelete>>
+  /\ UNCHANGED <<schedule, complete, files, verified, authorized, current, stale, wrongDelete>>
 
 \* The provider now resolves the recorded identity to something else.
 Changed ==
   /\ workers = 0 /\ journal # {} /\ stale' = TRUE
-  /\ UNCHANGED <<probe, orphan, schedule, job, files, verified, authorized, current, journal, wrongDelete>>
+  /\ UNCHANGED <<probe, orphan, schedule, job, complete, files, verified, authorized, current, journal, wrongDelete>>
 
 \* Only former current documents have a publication record. A candidate
 \* interrupted after verification but before commit has none.
@@ -110,15 +118,15 @@ Remove ==
   /\ ~stale \/ Broken = "name"
   /\ ~Previous \/ probe = "verified" \/ (Broken = "trustCommit" /\ probe \in {"missing", "unreadable"})
   /\ files' = files \ journal /\ wrongDelete' = stale
-  /\ UNCHANGED <<probe, orphan, schedule, job, verified, authorized, current, journal, stale>>
+  /\ UNCHANGED <<probe, orphan, schedule, job, complete, verified, authorized, current, journal, stale>>
 
 Acknowledge ==
   /\ workers = 0 /\ journal # {} /\ ~stale /\ journal \cap files = {}
   /\ journal' = {} /\ probe' = "unknown"
-  /\ UNCHANGED <<orphan, schedule, job, files, verified, authorized, current, stale, wrongDelete>>
+  /\ UNCHANGED <<orphan, schedule, job, complete, files, verified, authorized, current, stale, wrongDelete>>
 
 Next ==
-  \/ Toggle \/ Tick \/ Claim \/ Create \/ SavePending \/ Write
+  \/ Toggle \/ Tick \/ Claim \/ Collect \/ Create \/ SavePending \/ Write
   \/ Advance("writing", "closed") \/ Advance("closed", "reopened")
   \/ Verify \/ Publish \/ Interrupt \/ Changed \/ CheckReplacement \/ Remove \/ Acknowledge
 
@@ -126,13 +134,15 @@ Spec == Init /\ [][Next]_vars
 TypeOK ==
   /\ enabled \in BOOLEAN /\ valid \in BOOLEAN /\ stale \in BOOLEAN /\ wrongDelete \in BOOLEAN
   /\ hour \in Windows /\ run \in Docs /\ workers \in Nat /\ claims \in Nat
-  /\ phase \in {"idle", "collect", "created", "reserved", "writing", "closed", "reopened", "checked"}
+  /\ phase \in {"idle", "collect", "ready", "incomplete", "created", "reserved", "writing", "closed", "reopened", "checked"}
   /\ probe \in {"unknown", "missing", "unreadable", "verified"}
   /\ orphan \subseteq Windows
+  /\ complete \subseteq Docs
   /\ files \subseteq Docs /\ verified \subseteq Docs /\ authorized \subseteq Docs
   /\ current \subseteq Docs /\ journal \subseteq Docs
   /\ Cardinality(current) <= 1 /\ Cardinality(journal) <= 1
 
+CompleteFirst == (phase = "created" => run \in complete) /\ current \subseteq complete
 VerifiedFirst == current \subseteq verified
 ConsentAtCommit == current \subseteq authorized
 OwnedOnly == ~wrongDelete /\ orphan \cap (files \cup journal) = {}

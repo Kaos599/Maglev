@@ -4,7 +4,17 @@ const { publishPeriodicBackup, recoverPeriodicBackup } = require('../utils/backu
 
 const previous = { id: 'previous', verifiedAt: 100, fingerprint: 'initial' };
 const unrelated = { id: 'unrelated' };
-const serialized = 'next backup';
+const { buildBackup, serializeBackup } = require('../utils/backup/export.ts');
+const { parseBackup } = require('../utils/backup/migrate.ts');
+const { PREF_KEYS } = require('../utils/backup/format.ts');
+const options = { parts: ['browser', 'torrents', 'downloads'], includeStats: false };
+const source = {
+  requireTorrentDetails: true, requireWholeDownloadLinks: true,
+  appVersion: 'test', now: () => 100, settings: null,
+  readPref: key => key === PREF_KEYS.browser ? { desktopMode: true } : undefined,
+  torrents: [], downloads: [], torrentData: async () => null,
+};
+const collect = opts => buildBackup(source, opts);
 
 class Interrupted extends Error {}
 
@@ -115,7 +125,7 @@ function fixture({ current = previous, pending = null, cleanup = null, enabled =
 
   return {
     state, documents, calls, faults,
-    publish: () => publishPeriodicBackup(ports, { revision: 7, serialized }),
+    publish: (read = collect, selection = options) => publishPeriodicBackup(ports, { revision: 7, collect: read, options: selection }),
     recover: () => recoverPeriodicBackup(ports),
   };
 }
@@ -156,7 +166,7 @@ test('interrupted publication recovers the abandoned candidate before rotating a
   delete f.faults.interrupt;
   assert.equal(await f.publish(), 'saved');
   assert.equal(f.state.current.id, 'candidate-2');
-  assert.deepEqual(f.documents, new Map([[unrelated.id, 'user file'], ['candidate-2', serialized]]));
+  assert.deepEqual(f.documents, new Map([[unrelated.id, 'user file'], ['candidate-2', serializeBackup(await collect(options))]]));
 });
 
 test('an interruption after commit preserves the replacement and leaves debt to reconcile', async () => {
@@ -165,7 +175,7 @@ test('an interruption after commit preserves the replacement and leaves debt to 
     f.faults.interrupt = step;
     await runUntilInterrupted(f);
     assert.equal(f.state.current.id, 'candidate-1');
-    assert.equal(f.documents.get('candidate-1'), serialized);
+    assert.equal(f.documents.get('candidate-1'), serializeBackup(await collect(options)));
     assert.equal(f.state.cleanup.id, previous.id);
     delete f.faults.interrupt;
     assert.equal(await f.recover(), true);
@@ -275,7 +285,7 @@ test('failed cleanup keeps debt and blocks the next rotation', async () => {
   assert.equal(await f.publish(), 'cleanup-pending');
   assert.equal(f.state.cleanup.id, previous.id);
   assert.equal(f.documents.get(previous.id), 'existing backup');
-  assert.equal(f.documents.get('candidate-1'), serialized);
+  assert.equal(f.documents.get('candidate-1'), serializeBackup(await collect(options)));
   assert.equal(await f.recover(), false);
   assert.equal(await f.publish(), 'skipped');
   assert.equal(f.calls.filter((call) => call === 'create').length, 1);
@@ -289,7 +299,7 @@ test('first publication and rotation both retain one verified scheduled copy', a
     assert.deepEqual(f.state.current, { id: 'candidate-1', verifiedAt: 200, fingerprint: 'initial' });
     assert.equal(f.state.pending, null);
     assert.equal(f.state.cleanup, null);
-    assert.deepEqual(f.documents, new Map([[unrelated.id, 'user file'], ['candidate-1', serialized]]));
+    assert.deepEqual(f.documents, new Map([[unrelated.id, 'user file'], ['candidate-1', serializeBackup(await collect(options))]]));
     const write = f.calls.indexOf('write');
     const read = f.calls.indexOf('read:candidate-1');
     const commit = f.calls.indexOf('commit');
@@ -334,4 +344,173 @@ test('only confirmed absence clears an interrupted removal with a missing replac
   assert.equal(await f.recover(), true);
   assert.equal(f.state.cleanup, null);
   assert.equal(f.calls.filter((call) => call.startsWith('remove:')).length, 1);
+});
+
+const listed = {
+  id: 'a'.repeat(40), backupInstanceId: 'e'.repeat(32), addedAt: 10,
+  metadataKnown: true, privateDiscovery: false, name: 'Public', state: 'PAUSED',
+};
+const video = {
+  fromRead: true, privateTab: false, name: 'video.mp4', addedAt: 10, state: 'paused',
+  urlDisplay: 'https://example.com/video.mp4', backupLinkWhole: true,
+};
+
+for (const [label, rows, checkManual] of [
+  ['public detail missing privacy evidence', {
+    torrents: [listed],
+    torrentData: async () => ({ ...listed, privateDiscovery: undefined, trackers: [], files: [] }),
+  }, b => assert.equal(b.torrents.length, 0)],
+  ['unverified media page', {
+    downloads: [{ ...video, pageUrl: 'https://example.com/watch', backupPageWhole: false }],
+  }, b => assert.equal(b.omittedDownloadLinks, 1)],
+  ['video with no restorable page', { downloads: [video] }, b => assert.equal(b.downloads[0].video.page, null)],
+]) {
+  test('manual export stays readable but scheduled rotation refuses ' + label, async () => {
+    const read = opts => buildBackup({ ...source, ...rows }, opts);
+    const text = serializeBackup(await read(options));
+    const manual = parseBackup(text);
+    assert.equal(manual.ok, true);
+    assert.equal(manual.backup.prefs[PREF_KEYS.browser].desktopMode, true);
+    checkManual(manual.backup);
+    const f = fixture();
+    await assert.rejects(f.publish(read), /incomplete scheduled backup/i);
+    assert.deepEqual(f.calls, []);
+    assertPrevious(f);
+  });
+}
+
+test('scheduled rotation refuses empty, rejected, truncated or unrequested sections before creation', async () => {
+  const base = await collect(options);
+  for (const changes of [
+    { prefs: {} }, { parts: ['browser'] }, { downloads: [{ url: 'file:///bad' }] },
+    { torrents: [{ infoHash: 'bad' }] }, { statsRejected: true }, { prefs: { [PREF_KEYS.browser]: 1 } },
+    { stats: { v: 2, records: [], daily: [], monthly: [] } },
+  ]) {
+    const f = fixture();
+    await assert.rejects(f.publish(async () => ({ ...base, ...changes })), /incomplete scheduled backup/i);
+    assert.deepEqual(f.calls, []);
+    assertPrevious(f);
+  }
+  for (const selection of [{ ...options, includeStats: true }, { ...options, parts: ['browser', 'settings'] },
+    { ...options, parts: ['browser', 'history'] }, { ...options, parts: ['browser', 'unknown'] }]) {
+    const f = fixture();
+    await assert.rejects(f.publish(async () => ({ ...base, parts: selection.parts }), selection), /incomplete scheduled backup/i);
+    assert.deepEqual(f.calls, []);
+    assertPrevious(f);
+  }
+});
+
+test('collection cannot outlive the revision that authorized it', async () => {
+  const f = fixture();
+  assert.equal(await f.publish(async opts => {
+    f.state.revision++;
+    return collect(opts);
+  }), 'skipped');
+  assert.deepEqual(f.calls, []);
+  assertPrevious(f);
+});
+
+test('a complete mixed archive can rotate while respecting private rows and empty preferences', async () => {
+  const f = fixture();
+  const read = opts => buildBackup({
+    ...source, torrents: [listed, { privateDiscovery: true }],
+    torrentData: async id => {
+      assert.equal(id, listed.id);
+      return { ...listed, trackers: [], files: [{ index: 0, included: true }] };
+    },
+    downloads: [{ ...video, pageUrl: 'https://example.com/watch', backupPageWhole: true }, { privateTab: true }],
+  }, opts);
+  assert.equal(await f.publish(read, { ...options, parts: [...options.parts, 'bookmarks'] }), 'saved');
+  const result = parseBackup(f.documents.get(f.state.current.id));
+  assert.equal(result.backup.torrents.length, 1);
+  assert.equal(result.backup.downloads.length, 1);
+});
+
+test('a collector cannot silently add an unselected preference or transfer', async () => {
+  const selection = { parts: ['browser'], includeStats: false };
+  const base = await collect(selection);
+  for (const changes of [
+    { prefs: { ...base.prefs, [PREF_KEYS.feeds]: [] } },
+    { downloads: [{ url: 'https://example.com/file.zip' }] },
+    { debridServices: ['torbox'] },
+    { history: { url: 'https://example.com/' } },
+  ]) {
+    const f = fixture();
+    await assert.rejects(f.publish(async () => ({ ...base, ...changes }), selection), /incomplete scheduled backup/i);
+    assert.deepEqual(f.calls, []);
+    assertPrevious(f);
+  }
+});
+
+test('scheduled collection always requests complete transfer evidence', async () => {
+  const f = fixture();
+  await assert.rejects(f.publish(opts => buildBackup({
+    ...source, requireWholeDownloadLinks: false,
+    downloads: [{ privateTab: false, urlDisplay: 'https://example.com/file', name: 'file' }],
+  }, opts)));
+  assert.deepEqual(f.calls, []);
+  assertPrevious(f);
+});
+
+test('scheduled history selection stops before the collector reads any data', async () => {
+  const f = fixture();
+  let reads = 0;
+  const read = opts => {
+    reads++;
+    return buildBackup({ ...source, readHistory: async () => [] }, opts);
+  };
+  await assert.rejects(f.publish(read, { parts: ['browser', 'history'], includeStats: false }), /incomplete scheduled backup/i);
+  assert.equal(reads, 0);
+  assert.deepEqual(f.calls, []);
+  assertPrevious(f);
+});
+
+test('a missing privacy flag cannot silently drop a listed torrent from a mixed scheduled backup', async () => {
+  const read = opts => buildBackup({ ...source, torrents: [{ ...listed, privateDiscovery: undefined }] }, opts);
+  assert.equal((await read(options)).torrents.length, 0);
+  const f = fixture();
+  await assert.rejects(f.publish(read), /incomplete scheduled backup/i);
+  assert.deepEqual(f.calls, []);
+  assertPrevious(f);
+});
+
+for (const [label, key, value] of [
+  ['only nonportable browser choices', PREF_KEYS.browser, { saveHistory: true }],
+  ['invalid browser choice', PREF_KEYS.browser, { desktopMode: 'invalid' }],
+  ['partially invalid browser choices', PREF_KEYS.browser, { desktopMode: true, filesButtonSpot: { y: 2 } }],
+  ['invalid bookmark', PREF_KEYS.bookmarks, [{}]],
+  ['missing bookmark folder', PREF_KEYS.bookmarks, [{ id: 'x', url: 'https://example.com/', folder: 'Lost' }]],
+  ['invalid bookmark folder', PREF_KEYS.bookmarkFolders, ['  ']],
+]) {
+  test('scheduled backup rejects ' + label + ' without changing manual export', async () => {
+    const selection = { parts: [key === PREF_KEYS.browser ? 'browser' : 'bookmarks'], includeStats: false };
+    const read = opts => buildBackup({ ...source, readPref: k => k === key ? value : undefined }, opts);
+    assert.deepEqual((await read(selection)).prefs[key], value);
+    const f = fixture();
+    await assert.rejects(f.publish(read, selection), /incomplete scheduled backup/i);
+    assert.deepEqual(f.calls, []);
+    assertPrevious(f);
+  });
+}
+
+test('portable browser choices and bookmarks in a valid folder survive a scheduled rotation', async () => {
+  const prefs = {
+    [PREF_KEYS.browser]: { desktopMode: false, saveHistory: true, filesButtonSpot: { y: 0, side: 'left' } },
+    [PREF_KEYS.bookmarks]: [{ id: 'x', url: 'https://example.com/', folder: 'News' }],
+    [PREF_KEYS.bookmarkFolders]: ['News'],
+  };
+  const read = opts => buildBackup({ ...source, readPref: key => prefs[key] }, opts);
+  const f = fixture();
+  assert.equal(await f.publish(read, { parts: ['browser', 'bookmarks'], includeStats: false }), 'saved');
+});
+
+test('scheduled validation accepts the legacy best quality restored as 1080p and rejects unknown values', async () => {
+  const selection = { parts: ['browser'], includeStats: false };
+  const read = streamQuality => opts => buildBackup({ ...source, readPref: () => ({ streamQuality }) }, opts);
+  const f = fixture();
+  await assert.rejects(f.publish(read('unknown'), selection), /incomplete scheduled backup/i);
+  assert.deepEqual(f.calls, []);
+  assert.equal(await f.publish(read('best'), selection), 'saved');
+  const saved = parseBackup(f.documents.get(f.state.current.id));
+  assert.equal(saved.backup.prefs[PREF_KEYS.browser].streamQuality, 'best');
 });

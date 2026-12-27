@@ -1,3 +1,5 @@
+import { collectScheduledBackup, type ScheduledRun } from './scheduled.ts';
+
 type DocumentRef = { id: string };
 type VerifiedCopy = DocumentRef & { verifiedAt: number; fingerprint: string };
 
@@ -41,12 +43,14 @@ async function discard(store: BackupStore, document: DocumentRef) {
 /** Keep the last good copy until its replacement is durable and verified. */
 export async function publishPeriodicBackup(
   store: BackupStore,
-  { revision, serialized }: { revision: number; serialized: string },
+  { revision, collect, options }: ScheduledRun,
 ) {
+  const ready = (state: Awaited<ReturnType<BackupStore['load']>>) =>
+    state.enabled && state.revision === revision && !state.pending && !state.cleanup;
+  if (!ready(await store.load())) return 'skipped';
+  const serialized = await collectScheduledBackup(collect, options);
   const state = await store.load();
-  if (!state.enabled || state.revision !== revision || state.pending || state.cleanup || !serialized) {
-    return 'skipped';
-  }
+  if (!ready(state)) return 'skipped';
 
   const { current } = state;
   const pending = await store.create();
