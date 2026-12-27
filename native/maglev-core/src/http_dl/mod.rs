@@ -19,6 +19,7 @@ pub mod cookies;
 pub mod driver;
 pub mod existing;
 pub mod machine;
+mod probe_html;
 pub mod redirect;
 pub mod rules;
 pub mod share_link;

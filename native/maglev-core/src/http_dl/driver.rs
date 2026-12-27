@@ -2099,6 +2099,17 @@ async fn probe_request(
     auth: Option<&(String, String)>,
     hdrs: &LinkHeaders,
 ) -> Result<ProbeReply, ProbeFail> {
+    probe_request_observed(client, url, auth, hdrs, &mut false).await
+}
+
+async fn probe_request_observed(
+    client: &Client,
+    url: &str,
+    auth: Option<&(String, String)>,
+    hdrs: &LinkHeaders,
+    html: &mut bool,
+) -> Result<ProbeReply, ProbeFail> {
+    *html = false;
     let mut b = hdrs.apply(client.get(url).header(ACCEPT_ENCODING, "identity").header(RANGE, "bytes=0-0"), url);
     if let Some((u, p)) = auth {
         b = b.basic_auth(u, Some(p));
@@ -2125,7 +2136,10 @@ async fn probe_request(
         ProbeVerdict::Auth => Err(ProbeFail::Auth(status)),
         ProbeVerdict::Refused => Err(with_link_login(ProbeFail::Refused(status), auth.is_some())),
         ProbeVerdict::Status(s) => Err(ProbeFail::Status(s, parse_retry_after(headers.retry_after.as_deref()))),
-        ProbeVerdict::Html => Err(ProbeFail::Html),
+        ProbeVerdict::Html => {
+            *html = super::probe_html::positive_html_response(status, headers.content_type.as_deref(), headers.check);
+            Err(ProbeFail::Html)
+        },
         ProbeVerdict::Check => Err(ProbeFail::Check(status)),
         ProbeVerdict::Stream => Err(ProbeFail::Playlist),
     }
@@ -2275,6 +2289,14 @@ fn probe_error(f: ProbeFail) -> EngineError {
     }
 }
 
+/// Attach positive evidence only to the file probe's own HTML result.
+fn file_probe_error(f: ProbeFail, html: bool) -> EngineError {
+    let observed = html && matches!(&f, ProbeFail::Html);
+    let mut error = probe_error(f);
+    error.probe_html = observed;
+    error
+}
+
 /// Reads a share link to its file's own address (`share_link::resolve`), with the link's user agent and the cookies it
 /// came with (a download started in Maglev's browser carries the page's sign-in, which a file shared only with that
 /// account needs). The probe, Change link and the transfer all come here, so each request for bytes starts from a
@@ -2302,8 +2324,19 @@ async fn probe_any(
     auth: Option<&(String, String)>,
     hdrs: &LinkHeaders,
 ) -> Result<(ProbeReply, Option<Resolved>), ProbeFail> {
+    probe_any_observed(client, url, auth, hdrs, &mut false).await
+}
+
+async fn probe_any_observed(
+    client: &Client,
+    url: &str,
+    auth: Option<&(String, String)>,
+    hdrs: &LinkHeaders,
+    html: &mut bool,
+) -> Result<(ProbeReply, Option<Resolved>), ProbeFail> {
+    *html = false;
     let Some(link) = share_link::recognise(url) else {
-        return probe_request(client, url, auth, hdrs).await.map(|r| (r, None));
+        return probe_request_observed(client, url, auth, hdrs, html).await.map(|r| (r, None));
     };
     let found = read_share(client, &link, url, hdrs).await?;
     let mut reply = probe_request(client, &found.url, None, &hdrs.for_direct(&found)).await?;

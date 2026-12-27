@@ -1305,3 +1305,33 @@ async fn post_photo_uses_the_served_type_before_claiming_a_filename() {
     assert!(!dir.join("My trip.東京 2.png").exists());
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn file_probe_html_fact_is_only_attached_to_a_known_html_response() {
+    for (failure, positive, expected) in [
+        (ProbeFail::Html, true, true),
+        (ProbeFail::Html, false, false),
+        (ProbeFail::Auth(401), true, false),
+        (ProbeFail::Refused(403), true, false),
+        (ProbeFail::Status(429, None), true, false),
+        (ProbeFail::Status(503, None), true, false),
+        (ProbeFail::Check(200), true, false),
+        (ProbeFail::Playlist, true, false),
+        (ProbeFail::Net, true, false),
+        (ProbeFail::LocalRedirect, true, false),
+        (ProbeFail::LanAddress, true, false),
+    ] {
+        let error = file_probe_error(failure, positive);
+        let json: serde_json::Value = serde_json::from_str(&error.to_json()).unwrap();
+        assert_eq!(json.get("probe_html").and_then(|v| v.as_bool()), expected.then_some(true));
+        if expected {
+            assert_eq!(error.code, ErrorCode::NotAFile);
+            assert_eq!(json["ok"], false);
+        }
+    }
+    // Other calls that map the same broad failure do not claim positive file-probe evidence.
+    let broad = probe_error(ProbeFail::Html);
+    let json: serde_json::Value = serde_json::from_str(&broad.to_json()).unwrap();
+    assert_eq!(broad.code, ErrorCode::NotAFile);
+    assert!(json.get("probe_html").is_none());
+}

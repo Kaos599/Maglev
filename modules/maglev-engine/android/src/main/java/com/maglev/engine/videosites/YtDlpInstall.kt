@@ -55,6 +55,7 @@ object YtDlpInstall {
     private const val REASON_CHARS = 1200
 
     private val lock = ReentrantReadWriteLock()
+    private val readerGuard = ReaderGuard(lock)
     private val killer = Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "maglev-ytdlp-test").apply { isDaemon = true } }
 
     private const val PLUGIN_ASSET = "yt-dlp-plugins"
@@ -98,6 +99,17 @@ object YtDlpInstall {
     /** Runs [block] while no swap can happen. Many reads can run together. */
     fun <T> reading(context: Context, block: () -> T): T = reading(prevFile(context), block)
 
+    /** Call while the matcher still holds [reading], so a swap cannot separate the verdict and ticket. */
+    internal fun matchedTicket(url: String): String = readerGuard.issue(url)
+
+    internal fun takeMatchedTicket(id: String): ReaderGuard.Ticket? = readerGuard.take(id)
+
+    /** Holds the same lock across the privacy check and the complete guarded read. */
+    internal fun <T> readMatched(context: Context, ticket: ReaderGuard.Ticket, url: String, block: () -> T): T =
+        readerGuard.run(ticket, url, {
+            extractorPrivacyStatus(true) { com.maglev.engine.share.LinkSignIn.heldBack(context) }
+        }, { reading(prevFile(context), block) })
+
     /** An installation is provisional as long as startup would restore the previous copy. */
     internal fun discardBackup(backup: File): Boolean = !backup.exists() || backup.delete()
 
@@ -125,6 +137,8 @@ object YtDlpInstall {
         val w = lock.writeLock()
         w.lock()
         try {
+            readerGuard.rotate()
+            check(ExtractorMatcher.invalidate()) { "matcher did not stop" }
             val prev = prevFile(context)
             if (prev.isFile) {
                 try {
@@ -198,6 +212,8 @@ object YtDlpInstall {
         val w = lock.writeLock()
         if (!w.tryLock(SWAP_WAIT_MS, TimeUnit.MILLISECONDS)) return InstallResult(Outcome.BUSY)
         try {
+            readerGuard.rotate()
+            if (!ExtractorMatcher.invalidate()) return InstallResult(Outcome.BUSY)
             val current = file(context)
             val next = downloadFile(context)
             val prev = prevFile(context)

@@ -64,6 +64,17 @@ export async function getLinkHeaders(url: string): Promise<{ Cookie?: string; 'U
   }
 }
 
+/** Browser privacy at this instant; unknown never establishes a regular session. */
+export async function getLinkPrivacyStatus(): Promise<'regular' | 'private' | 'unknown'> {
+  try {
+    if (typeof Native?.getLinkPrivacyStatus !== 'function') return 'unknown';
+    const status = await Native.getLinkPrivacyStatus();
+    return status === 'regular' || status === 'private' ? status : 'unknown';
+  } catch {
+    return 'unknown';
+  }
+}
+
 /** Expires all cookies the normal jar holds for each URL. Returns how many were removed. */
 export async function clearCookies(urls: string[]): Promise<number> {
   try {

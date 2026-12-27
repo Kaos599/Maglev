@@ -25,7 +25,7 @@ import {
   type TorrentCompletedEvent,
   type TorrentDetailData,
   type TorrentTelemetry,
-  type UrlProbe,
+  type UrlProbeResult,
 } from 'maglev-engine';
 import { afterFirstFrame } from '../utils/afterFirstFrame';
 import { etaSecs, smoothRate } from '../utils/rates';
@@ -259,7 +259,7 @@ interface EngineContextType {
   /** Torrents sent to a debrid service. Empty with no account. The link downloads they start are in `downloads` with `debridJobId`. */
   debridJobs: readonly DebridJob[];
   /** Never throws: returns the Result envelope. Nothing is stored. */
-  probeUrl: (url: string, options?: DownloadOptions) => Promise<EngineResult<UrlProbe>>;
+  probeUrl: (url: string, options?: DownloadOptions) => Promise<UrlProbeResult>;
   /** Qualities, audio tracks and size estimates of an HLS or DASH link. Nothing is stored. */
   probeStream: (url: string, options?: DownloadOptions) => Promise<EngineResult<StreamProbe>>;
   /** Reads a found stream's player page once with one User-Agent and returns a fresh link to the same playlist. Never throws. */

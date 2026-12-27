@@ -1446,6 +1446,9 @@ export interface UrlProbe {
   /** The server's Content-Type. Names a file whose link has no extension. */
   contentType?: string | null;
 }
+/** An HTML response is evidence of its declared type, not that the page is public or safe to read. */
+export type UrlProbeResult = Extract<EngineResult<UrlProbe>, { ok: true }> |
+  (Extract<EngineResult<UrlProbe>, { ok: false }> & { probeHtml?: true });
 export interface TorrentCompletedEvent {
   id: string;
   name: string;
@@ -1813,7 +1816,7 @@ export interface MaglevEngineApi {
   addBlocksListener(listener: (blocks: ActiveBlock[]) => void): () => void;
   // URL downloads
   downloadConflict(url: string, options: DownloadOptions): Promise<EngineResult<{ conflict: DownloadConflict | null; plan?: string }>>;
-  probeUrl(url: string, options: DownloadOptions, timeoutMs: number): Promise<EngineResult<UrlProbe>>;
+  probeUrl(url: string, options: DownloadOptions, timeoutMs: number): Promise<UrlProbeResult>;
   /** Errors: STREAM_PROTECTED, STREAM_LIVE, STREAM_UNSUPPORTED, plus the probeUrl ones. */
   probeStream(url: string, options: DownloadOptions, timeoutMs: number): Promise<EngineResult<StreamProbe>>;
   addDownload(url: string, options: DownloadOptions): Promise<EngineResult<{ id: string }>>;
@@ -1836,6 +1839,8 @@ export interface MaglevEngineApi {
    * skips the cache (a refresh of expired links, or Try again).
    */
   videoSitesResolve(url: string, readId?: string, fresh?: boolean, signIn?: SignInMode): Promise<EngineResult<{ json: string; readAt?: number; signIn: SignInUse }>>;
+  /** Local-only advisory match; callers must independently authorize any read. */
+  videoSitesMatch(url: string, readId: string): Promise<EngineResult<{ match: 'specific' | 'unknown'; ticket?: string | null }>>;
   /**
    * Download options' read. Like `videoSitesResolve`, plus `takeOver`: the holder the Quick card handed its running read
    * to, moved to `readId` in one step. `readAt` is when the answer was read (epoch ms), so the screen can tell when it is

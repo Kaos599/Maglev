@@ -407,6 +407,9 @@ object VideoSites {
         }
     }
 
+    /** Initializes the same installed reader for an offline match, which has its own cancellation holder. */
+    internal fun prepareMatcher(context: Context, stopped: () -> Boolean) = ensureReadReady(context, stopped)
+
     private fun ensureReadReady(context: Context, stopped: () -> Boolean) {
         if (!ready) {
             val app = context.applicationContext
@@ -468,6 +471,7 @@ object VideoSites {
         /** The queue whose grant an entry's read may use, or null. */
         val queueId: String? = null,
         val fresh: Boolean = false,
+        val matchTicket: ReaderGuard.Ticket? = null,
     ) {
         val holders = HashSet<String>()
         val done = java.util.concurrent.CountDownLatch(1)
@@ -601,6 +605,20 @@ object VideoSites {
     fun read(
         context: Context, url: String, holder: String = newHolder(), fresh: Boolean = false, takeOver: String? = null,
         signIn: String? = null, queueId: String? = null,
+    ): Answer = readInternal(context, url, holder, fresh, takeOver, signIn, queueId, null)
+
+    /** Internal only: the proposed caller must also establish public-page and request-policy evidence. */
+    internal fun readMatched(context: Context, url: String, holder: String, ticketId: String): Answer {
+        val ticket = ExtractorMatcher.take(ticketId) ?: run {
+            synchronized(readsLock) { reserved -= holder; cancelledEarly -= holder }
+            throw VideoSitesException("SITE_MATCH_STALE", "The video reader changed. Try again.")
+        }
+        return readInternal(context, url, holder, true, null, SIGN_IN_OFF, null, ticket)
+    }
+
+    private fun readInternal(
+        context: Context, url: String, holder: String, fresh: Boolean, takeOver: String?,
+        signIn: String?, queueId: String?, matchTicket: ReaderGuard.Ticket?,
     ): Answer {
         val clean = validateFor(holder, url)
         val began = android.os.SystemClock.elapsedRealtime()
@@ -612,7 +630,7 @@ object VideoSites {
         } else {
             "-"
         }
-        val key = joinKey(clean, mode, queueId, startSource)
+        val key = if (matchTicket != null) "" else joinKey(clean, mode, queueId, startSource)
         val read: Read
         val starts: Boolean
         val hit: Answer?
@@ -622,14 +640,19 @@ object VideoSites {
         try {
             synchronized(readsLock) {
                 claimLocked(holder)
+                if (matchTicket != null && readsByHolder[holder]?.let { !it.finished && !it.killing } == true) {
+                    throw VideoSitesException("SITE_MATCH_STALE", "The video reader changed. Try again.")
+                }
                 // A hold already on a live read (the card's read handed to a job before the job began) is that read's: a
                 // second read would overwrite the holder's entry and leave the first one nobody can cancel.
-                val handed = (takeOver != null && handOverLocked(takeOver, holder)) ||
-                    readsByHolder[holder]?.let { !it.finished && !it.killing } == true
+                val handed = matchTicket == null && ((takeOver != null && handOverLocked(takeOver, holder)) ||
+                    readsByHolder[holder]?.let { !it.finished && !it.killing } == true)
                 // A read taken over is joined as it is; otherwise a fresh cache entry answers before any running read.
                 // A read with your account has its own cache (`signin/reads/`), looked in where its source is known.
-                hit = if (!handed && !fresh && mode != SIGN_IN_ON) cachedAnswer(context, clean) else null
-                val running = if (handed) readsByHolder[holder] else readsByKey[key]?.takeIf { !it.killing && !it.finished }
+                hit = ReaderGuard.cached(matchTicket != null, !handed && !fresh && mode != SIGN_IN_ON) { cachedAnswer(context, clean) }
+                val running = ReaderGuard.running(matchTicket != null) {
+                    if (handed) readsByHolder[holder] else readsByKey[key]?.takeIf { !it.killing && !it.finished }
+                }
                 if (hit != null) {
                     read = Read(clean, "maglev-read-cache")
                     starts = false
@@ -637,8 +660,8 @@ object VideoSites {
                     read = running
                     starts = false
                 } else {
-                    read = Read(clean, "maglev-read-${readSeq.incrementAndGet()}", key, mode, queueId, fresh)
-                    readsByKey[key] = read
+                    read = Read(clean, "maglev-read-${readSeq.incrementAndGet()}", key, mode, queueId, fresh, matchTicket)
+                    if (matchTicket == null) readsByKey[key] = read
                     starts = true
                 }
                 if (hit == null) {
@@ -705,27 +728,11 @@ object VideoSites {
     /** Records one answer for every remaining holder. */
     private fun run(context: Context, read: Read) {
         try {
-            val host = VideoHosts.hostOf(read.url)
-            val id = readId(read)
-            val began = ReadTiming.now()
-            ensureReadReady(context) { read.killing } // never downloads here: a read must not wait on yt-dlp's download (VideoSitesUpdater does that)
-            ReadTiming.mark(id, host, "init", began)
-            if (read.killing) throw VideoSitesException(CANCELLED, "Stopped.")
-            if (VideoHosts.isSnapchat(read.url)) {
-                val page = snapchatPage(read)
-                if (page != null) {
-                    val text = trim(page).toString()
-                    if (read.killing) throw VideoSitesException(CANCELLED, "Stopped.")
-                    store(context, read.url, text)
-                    read.answer = Answer(text, SignInUse(false, SignInSites.siteOf(read.url) ?: "", null, false))
-                    return
-                }
-            }
-            read.answer = withPolicy(
-                context, read,
-                plain = { photosOr(context, read) { videoOnce(context, read, null) } },
-                account = { site, need -> viaAccount(context, read, site, need) { acct -> photosOr(context, read) { videoOnce(context, read, acct) } } },
-            )
+            val ticket = read.matchTicket
+            if (ticket == null) runBody(context, read)
+            else YtDlpInstall.readMatched(context, ticket, read.url) { runBody(context, read) }
+        } catch (_: ReaderGuard.Rejected) {
+            read.error = VideoSitesException("SITE_MATCH_STALE", "The video reader or browsing state changed. Try again.")
         } catch (e: VideoSitesException) {
             read.error = e
         } catch (t: Throwable) {
@@ -733,6 +740,30 @@ object VideoSites {
         } finally {
             completeRead(read)
         }
+    }
+
+    private fun runBody(context: Context, read: Read) {
+        val host = VideoHosts.hostOf(read.url)
+        val id = readId(read)
+        val began = ReadTiming.now()
+        ensureReadReady(context) { read.killing } // never downloads here: a read must not wait on yt-dlp's download (VideoSitesUpdater does that)
+        ReadTiming.mark(id, host, "init", began)
+        if (read.killing) throw VideoSitesException(CANCELLED, "Stopped.")
+        if (VideoHosts.isSnapchat(read.url)) {
+            val page = snapchatPage(read)
+            if (page != null) {
+                val text = trim(page).toString()
+                if (read.killing) throw VideoSitesException(CANCELLED, "Stopped.")
+                store(context, read.url, text)
+                read.answer = Answer(text, SignInUse(false, SignInSites.siteOf(read.url) ?: "", null, false))
+                return
+            }
+        }
+        read.answer = withPolicy(
+            context, read,
+            plain = { photosOr(context, read) { videoOnce(context, read, null) } },
+            account = { site, need -> viaAccount(context, read, site, need) { acct -> photosOr(context, read) { videoOnce(context, read, acct) } } },
+        )
     }
 
     /** A missing clip, a refused request and a transient failure have different recovery actions. */
