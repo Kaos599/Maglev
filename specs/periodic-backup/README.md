@@ -1,0 +1,42 @@
+# Hourly backup rotation
+
+A scheduled backup replaces the last good copy only after Maglev can read it back. Check the model with `node scripts/check-models.js specs/periodic-backup --jobs 1`.
+
+```mermaid
+stateDiagram-v2
+  [*] --> Off
+  Off --> Waiting: finish setup
+  Waiting --> Collecting: claim a due window
+  Collecting --> Empty: create a distinct document
+  Empty --> Pending: save its identity
+  Pending --> Writing: write encrypted bytes
+  Writing --> Closed: close
+  Closed --> Reopened: read back
+  Reopened --> Checked: authenticate, compare and parse
+  Checked --> Cleanup: commit if still authorized
+  Pending --> Cleanup: interrupted before commit
+  Cleanup --> Waiting: confirm removal or no debt
+  Cleanup --> Cleanup: identity uncertain or removal failed
+```
+
+## Rules and rejected designs
+
+| Rule | What would break it |
+|---|---|
+| `OncePerWindow`, `SingleWriter` | `RepeatWindow` accepts a duplicate wake. `Overlap` starts another run when the hour changes during collection. |
+| `VerifiedFirst`, `ConsentAtCommit` | `PublishOnClose` skips verification. `ReenableOldRun` revives a cancelled run after setup changes. |
+| `PreserveFallback` | `TrustCommit` deletes the previous copy even when the replacement is now missing or unreadable. |
+| `LastGoodSurvives` | `OverwriteLive` journals the current document as its own replacement. |
+| `JournalCoversFiles`, `ReconcileFirst` | `ForgetOnCrash` loses cleanup work. `RotateWithDebt` starts collecting with cleanup outstanding. |
+| `OwnedOnly` | `DeleteByName` removes a changed target. `AdoptUnknown` reuses an unrecognized empty file. |
+| `TypeOK` | The model allows at most one current identity and one cleanup target. |
+
+## Implementation obligations
+
+- `Toggle`, `Tick`, `Claim` represent completed opt-in, a due window and a durable claim. Serialize claims across workers. Disabling invalidates the active run even if the user immediately enables backups again.
+- After `collectBackup` in `utils/backup/io.ts` succeeds, `Create` and `SavePending` require a distinct empty document and a durable identity before `Write`. A crash in between can leave one unknown empty document per attempt. Never identify it by name.
+- `Advance` closes and reopens the stream. `Verify` requires authenticated bytes matching `serializeBackup` and a successful `parseBackup`. `Publish` must atomically check consent, record the new identity and success time, and retain the old identity for cleanup.
+- `Interrupt` covers process death and failed operations at any step. Before publication the journal points to the candidate. Afterwards it points to the previous copy. `Changed` represents stale ownership evidence. `Remove` requires an unchanged owned target at deletion. `Acknowledge` requires confirmed absence, including after a crash during cleanup. An empty read or lost grant cannot establish absence.
+- In `utils/backup/rotation.ts`, both `publishPeriodicBackup` and `recoverPeriodicBackup` must check the replacement before removing a former current copy. `CheckReplacement` requires a fresh verified read of the committed identity. An interruption discards that evidence. A never-published candidate can be discarded without a replacement, even on the first run.
+
+Two wake windows and an optional existing copy cover overlap, retries and replacement. Document numbers stand for distinct identities. The model tracks Maglev’s removals in `files` and external loss or read failures as provider observations in `probe`. It assumes the replacement remains intact between successful verification and removal. The model assumes reliable atomic local updates and a provider that can establish identity through deletion. It cannot prove those capabilities, actual Android timing, archive contents, encryption, notifications or eventual cleanup. Uncertain ownership can block rotation indefinitely.
