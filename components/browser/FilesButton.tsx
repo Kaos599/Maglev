@@ -12,7 +12,7 @@ import { PixelIcon } from '../PixelIcon';
 import { useFocusRing } from '../ui/useFocusRing';
 import { NEVER_DP } from '../motion';
 import { useMotion } from '../ui/useMotion';
-import { useNoticeObstacle } from '../ui/noticeObstacles';
+import { useNoticeLift } from '../ui/noticeObstacles';
 import { foundHintText } from '../../utils/browser/hardening';
 import { FOUND_SIGNS, foundSign, foundTag } from '../../utils/browser/foundButton';
 import { useFoundCounts, useFoundPercent } from './useFoundButton';
@@ -102,7 +102,7 @@ export function FilesButton({ found, pageUrl, showButton, spot, onMove, onOpen, 
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const { disabled, base, easing } = useMotion();
-  // The app's notice is lifted to about where the hint sits, so the hint waits for it to go.
+  // The button moves up for the app's notice, to about where the hint sits, so the hint waits for it to go.
   const { notice } = useEngineNotice();
   const hint = notice ? null : due;
   // Both change only when a download starts, stops or ends. The progress is read by the line alone.
@@ -127,14 +127,14 @@ export function FilesButton({ found, pageUrl, showButton, spot, onMove, onOpen, 
   const still = useSharedValue(disabled);
   const ready = area.w > 0 && area.h > 0 && group.w > 0 && group.h > 0;
   const place = onScreen(spot);
-  // The app's notice stays clear of the button, wherever it rests.
+  // The button moves up while the app's notice is at its height.
   const areaRef = useRef<ComponentRef<typeof View>>(null);
-  useNoticeObstacle(
+  const lift = useNoticeLift(
     areaRef,
     (areaY) => {
       if (!ready) return null;
       const top = areaY + spotToPoint(place, area, group, EDGE).y;
-      return { top, bottom: top + group.h };
+      return { top, bottom: top + group.h, limit: areaY + EDGE };
     },
     `${ready}:${spot.y}:${area.h}:${group.h}`,
   );
@@ -240,7 +240,7 @@ export function FilesButton({ found, pageUrl, showButton, spot, onMove, onOpen, 
     }
   };
 
-  const groupStyle = useAnimatedStyle(() => ({ transform: [{ translateX: x.value }, { translateY: y.value }] }));
+  const groupStyle = useAnimatedStyle(() => ({ transform: [{ translateX: x.value }, { translateY: y.value - lift.value }] }));
   // The note sits above the button in the lower half of the page and below it in the upper half, on the button's side.
   // With the button turned off, nothing is drawn there, so the note takes the button's own place.
   const occupied = ready;

@@ -76,6 +76,20 @@ export function noticeBottom(bottom: number, height: number, spans: readonly Not
   return Math.min(at, Math.max(0, top - height));
 }
 
+/**
+ * How far a floating button moves up so the notice can keep its place: its bottom edge goes `gap` above the notice.
+ * 0 when the two are apart. Edges are in window coordinates, which grow downwards. It never passes `top`.
+ */
+export function liftOverNotice(
+  button: { top: number; bottom: number },
+  notice: { top: number; bottom: number } | null,
+  gap: number,
+  top = -Infinity,
+): number {
+  if (!notice || button.bottom + gap <= notice.top || button.top >= notice.bottom + gap) return 0;
+  return Math.max(0, Math.min(button.bottom + gap - notice.top, button.top - top));
+}
+
 /** How far (dp), or how fast (dp/s), a sideways swipe has to go to dismiss. */
 const SWIPE_DISTANCE = 60;
 const SWIPE_VELOCITY = 600;
