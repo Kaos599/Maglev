@@ -478,6 +478,8 @@ impl MediaPlan {
 pub enum TrackRole {
     /// One track holds everything (muxed audio).
     Main,
+    /// A standalone audio representation has no picture to rewrap.
+    SoundOnly,
     Vtt,
     Ttml,
     Video,
@@ -803,6 +805,11 @@ pub async fn resolve_for_mode(ctx: &fetch::ReqCtx, url: &str, spec: &StreamSpec,
                 }
                 let no_video_dimensions = m.variants.iter().filter(|v| v.uri == sel.video_uri)
                     .all(|v| v.width.is_none() && v.height.is_none());
+                if no_video_dimensions && sel.audio_uri.is_none()
+                    && sel.codecs.as_deref().is_some_and(|cs| cs.split(',').all(plan::hls_audio_codec))
+                {
+                    tracks[0].role = TrackRole::SoundOnly;
+                }
                 let tagged = tagged_aac(sel.codecs.as_deref(), sel.audio_language.as_deref(),
                     sel.audio_uri.is_none() && no_video_dimensions);
                 Ok(Resolved { tagged_aac_audio_only: tagged, tracks, audio_language: sel.audio_language, duration_sec: video.duration_sec, est_bytes: est, height: sel.height })
@@ -844,6 +851,7 @@ pub async fn resolve_for_mode(ctx: &fetch::ReqCtx, url: &str, spec: &StreamSpec,
                         est = Some(v + x);
                     }
                 }
+                None if d.video.is_empty() => tracks.push(track_of(TrackRole::SoundOnly, &vp)),
                 None => tracks.push(track_of(TrackRole::Main, &vp)),
             }
             // In an audio-only MPD the first selected representation is itself the sound track.

@@ -641,7 +641,7 @@ impl Downloads {
         // A video stream of one MPEG-TS track is rewrapped into an MP4 after the download, so it is named `.mp4` from
         // the start. A `.ts` plays in few gallery and chat apps; the rewrap keeps every byte of picture and sound.
         let fragmented = !extract && st.kind != StreamKind::Parts && matches!(&resolved.tracks[..],
-            [track] if track.fmp4 && track.items.iter().any(|s| !s.whole_file));
+            [track] if track.role == stream::TrackRole::Main && track.fmp4 && track.items.iter().any(|s| !s.whole_file));
         let rewrap = !extract && (resolved.remuxable_ts(st.kind) || fragmented);
         let ext = match (extract, convert) {
             (true, Some(e)) => e,

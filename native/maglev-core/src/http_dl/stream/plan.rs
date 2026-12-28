@@ -104,7 +104,7 @@ pub fn best_hls_variant(m: &Master) -> Option<&Variant> {
 }
 
 /// Match codec families, not substrings. Some masters list audio before video.
-fn hls_audio_codec(codecs: &str) -> bool {
+pub(super) fn hls_audio_codec(codecs: &str) -> bool {
     codecs.split(',').any(|token| {
         let family = token.trim().split('.').next().unwrap_or_default();
         matches!(
@@ -432,7 +432,7 @@ pub fn output_name(base: &str, height: Option<u32>, ext: &str) -> String {
 /// The part file of a track: `<name>.part` for a single track, `<name>.video.part` / `<name>.audio.part` otherwise.
 pub fn part_file_name(name: &str, role: TrackRole) -> String {
     match role {
-        TrackRole::Main | TrackRole::Vtt | TrackRole::Ttml => format!("{name}.part"),
+        TrackRole::Main | TrackRole::SoundOnly | TrackRole::Vtt | TrackRole::Ttml => format!("{name}.part"),
         TrackRole::Video => format!("{name}.video.part"),
         TrackRole::Audio => format!("{name}.audio.part"),
     }
