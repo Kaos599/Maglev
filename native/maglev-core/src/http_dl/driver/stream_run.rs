@@ -26,6 +26,7 @@ use tokio::task::JoinError;
 use super::segments::Room;
 use super::*;
 use crate::boost;
+use crate::error::MediaReason;
 use crate::http_dl::redirect::SendError;
 use crate::http_dl::rules::STALL_WINDOW;
 use crate::http_dl::sidecar::{StreamSide, TrackSide};
@@ -64,7 +65,28 @@ pub(super) fn stream_dl_error(e: StreamError) -> DlError {
     match e {
         StreamError::Protected => DlError::StreamProtected,
         StreamError::Live => DlError::StreamLive,
-        StreamError::Unsupported => DlError::StreamUnsupported,
+        StreamError::Empty | StreamError::Nested | StreamError::ChangedInit | StreamError::Unsupported => DlError::StreamUnsupported,
+    }
+}
+
+/// Preserve the specific failure before converting it to a shared download error.
+fn media_reason(failure: &ResolveFail) -> MediaReason {
+    match failure {
+        ResolveFail::Stream(error) => match error {
+            StreamError::Empty => MediaReason::Empty,
+            StreamError::Nested => MediaReason::Nested,
+            StreamError::ChangedInit => MediaReason::ChangedInit,
+            StreamError::Live => MediaReason::Live,
+            StreamError::Protected => MediaReason::Protected,
+            StreamError::Unsupported => MediaReason::Unsupported,
+        },
+        ResolveFail::Fetch(error) => match error {
+            FetchFail::Page => MediaReason::Page,
+            FetchFail::Status(..) => MediaReason::Http,
+            FetchFail::TooBig => MediaReason::TooLarge,
+            FetchFail::RangeIgnored => MediaReason::Unsupported,
+            FetchFail::Send(_) | FetchFail::Body(_) | FetchFail::Short | FetchFail::Sink(_) => MediaReason::Network,
+        },
     }
 }
 
@@ -103,7 +125,7 @@ struct TrackRun {
 
 /// One sequence for the shared request window, memory reservations and retries.
 /// Alternate pending segments until one track ends. Whole files stream directly
-/// to disk and keep their own pass. No per-segment allocation or URL copies.
+/// to disk and keep their own pass. The order stores only offsets and lengths.
 struct TrackOrder {
     first: usize,
     start: [usize; 2],
@@ -111,9 +133,25 @@ struct TrackOrder {
 }
 
 impl TrackOrder {
+    /// A successful response clears the shared server backoff. Never let a video
+    /// server do that for a different audio server, even partway through a playlist.
+    fn can_pair(tracks: &[TrackPlan], runs: &[TrackRun]) -> bool {
+        if tracks.len() != 2 || tracks.iter().zip(runs).any(|(t, r)| r.done >= t.items.len()) {
+            return false;
+        }
+        let Ok(first) = reqwest::Url::parse(&tracks[0].items[runs[0].done].url) else { return false };
+        if !matches!(first.scheme(), "http" | "https") { return false; }
+        let origin = first.origin();
+        // The common case is already canonical. The slash includes the full authority.
+        let prefix = format!("{}/", origin.ascii_serialization());
+        tracks.iter().zip(runs).all(|(track, run)| track.items[run.done..].iter().all(|s| {
+            !s.whole_file && (s.url.starts_with(&prefix)
+                || reqwest::Url::parse(&s.url).is_ok_and(|url| url.origin() == origin))
+        }))
+    }
+
     fn new(first: usize, tracks: &[TrackPlan], runs: &[TrackRun]) -> Self {
-        let pair = first == 0 && tracks.len() == 2
-            && tracks.iter().all(|t| !t.items.first().is_some_and(|s| s.whole_file));
+        let pair = first == 0 && Self::can_pair(tracks, runs);
         let mut order = Self { first, start: [0; 2], left: [0; 2] };
         for lane in 0..=usize::from(pair) {
             let i = first + lane;
@@ -705,7 +743,12 @@ impl Downloads {
             origin_https: is_https(clean.as_str()),
             origin_port: fetch::port_of(clean.as_str()),
         };
-        stream::probe(&ctx, clean.as_str(), opts.list_stream_qualities).await.map_err(|e| probe_error(probe_fail_of(e, &host)))
+        stream::probe(&ctx, clean.as_str(), opts.list_stream_qualities).await.map_err(|(stage, failure)| {
+            let reason = media_reason(&failure);
+            let mut err = probe_error(probe_fail_of(failure, &host));
+            err.media = Some((stage, reason));
+            err
+        })
     }
 
     /// Kotlin finished (or failed) joining parts or extracting the audio track into `<name>`.
@@ -1373,8 +1416,7 @@ impl Downloads {
         });
         let mut keys: HashMap<String, [u8; 16]> = HashMap::new();
         let mut clock = StallClock::new(Instant::now());
-        // How many requests the server takes at once over Wi-Fi. Every track asks the same site, so what one learned the
-        // next one knows.
+        // One Wi-Fi limit for the download. Only tracks sharing an origin can occupy it together.
         let mut room = Room::new(self.stream_chunks(&id).clamp(1, stream::MAX_IN_FLIGHT as u32) as usize);
         let mut lanes = [StreamLanes::default(), StreamLanes::default()];
         for ti in 0..tracks.len() {
@@ -2010,6 +2052,59 @@ mod tests {
         let old = StreamSpec { variant_id: "v1".into(), ..choice.clone() };
         assert!(!confirms_stream(&old, Some(&choice)));
         assert!(confirms_stream(&old, None));
+    }
+
+    #[test]
+    fn another_origin_cannot_clear_audio_retry_after() {
+        let (rt, dir, d, file) = super::super::tests::gap_download("audio_retry_after");
+        let Ok(ctx) = d.req_ctx("dl_a") else { panic!("no request context") };
+        rt.block_on(async {
+            let video = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let audio = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let segment = |socket: &TcpListener| stream::Segment::plain(format!("http://{}/one.ts", socket.local_addr().unwrap()));
+            let tracks = [
+                TrackPlan { role: stream::TrackRole::Video, items: vec![segment(&video)], fmp4: false },
+                TrackPlan { role: stream::TrackRole::Audio, items: vec![segment(&audio)], fmp4: false },
+            ];
+            tokio::spawn(async move {
+                let (mut socket, _) = video.accept().await.unwrap();
+                socket.read(&mut [0u8; 2048]).await.unwrap();
+                tokio::time::sleep(Duration::from_millis(150)).await;
+                socket.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 3\r\nConnection: close\r\n\r\nabc").await.unwrap();
+            });
+            let requests = Arc::new(AtomicUsize::new(0));
+            let count = requests.clone();
+            tokio::spawn(async move {
+                while let Ok((mut socket, _)) = audio.accept().await {
+                    socket.read(&mut [0u8; 2048]).await.unwrap();
+                    count.fetch_add(1, Ordering::SeqCst);
+                    socket.write_all(b"HTTP/1.1 429 Busy\r\nRetry-After: 60\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await.unwrap();
+                }
+            });
+            let c = StreamCtx { id: "dl_a", ctx: &ctx, folder: &dir, name: "a.bin", url: &tracks[0].items[0].url, est: None, tracks: &tracks };
+            let mut runs = [file, File::create(dir.join("sound.part")).unwrap()].into_iter()
+                .map(|f| TrackRun { needs_sync: true, file: Arc::new(f), done: 0, bytes: 0, last_len: 0 }).collect::<Vec<_>>();
+            let mut room = Room::new(2);
+            let mut delayed = false;
+            for i in 0..2 {
+                let order = TrackOrder::new(i, &tracks, &runs);
+                let end = d.run_track(
+                    &c, &order, &mut runs, &mut HashMap::new(), &mut StallClock::new(Instant::now()), &mut None,
+                    2, &mut Window(VecDeque::new()), &Arc::new(stream::ByteBudget::new(stream::in_flight_bytes_cap(2))), &mut room, &mut Default::default(),
+                ).await;
+                if matches!(end, TrackEnd::Status(429, Some(left)) if left > Duration::from_secs(50)) {
+                    delayed = true;
+                    break;
+                }
+                assert!(matches!(end, TrackEnd::Done));
+            }
+            assert!(delayed, "the full retry delay must reach the scheduler");
+            assert_eq!(requests.load(Ordering::SeqCst), 1, "another origin must not allow an early retry");
+            assert_eq!(runs[0].bytes, 3);
+            assert_eq!(runs[1].bytes, 0);
+        });
+        rt.shutdown_background();
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
@@ -2790,7 +2885,21 @@ mod tests {
                 _ => {}
             }
         }
-        let audio_manifest = match path.as_str() {
+        let fixture_manifest = match path.as_str() {
+            "/diagnostic-nested.m3u8?secret=CANARY" => Some("#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=10\nmaster.m3u8\n"),
+            "/diagnostic-child.m3u8" => Some("#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=10\ndiagnostic-empty.m3u8\n"),
+            "/diagnostic-empty.m3u8" => Some("#EXTM3U\n#EXT-X-ENDLIST\n"),
+            "/diagnostic-broken.m3u8" => Some("#EXTM3U\n#EXT-X-MAP:URI=\"a.mp4\"\n#EXTINF:2,\na.m4s\n#EXT-X-MAP:URI=\"b.mp4\"\n#EXTINF:2,\nb.m4s\n#EXT-X-ENDLIST"),
+            "/diagnostic-live.m3u8" => Some("#EXTM3U\n#EXTINF:4,\na.ts\n"),
+            "/diagnostic-locked.m3u8" => Some("#EXTM3U\n#EXT-X-KEY:METHOD=SAMPLE-AES,URI=\"unknown\"\n#EXTINF:1,\na.ts\n#EXT-X-ENDLIST"),
+            "/diagnostic-page.m3u8" => Some("<html>CANARY</html>"),
+            "/diagnostic-malformed.m3u8" => Some("unrecognised CANARY"),
+            "/diagnostic-large.m3u8" | "/diagnostic-short.m3u8" => {
+                let length = if path == "/diagnostic-large.m3u8" { stream::MAX_PLAYLIST_BYTES + 1 } else { 12 };
+                let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n");
+                sock.write_all(head.as_bytes()).await?;
+                return sock.shutdown().await;
+            }
             "/sound.m3u8" => Some(r#"#EXTM3U
 #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="a",NAME="French",LANGUAGE="fr-CA"
 #EXT-X-STREAM-INF:BANDWIDTH=96000,CODECS="mp4a.40.2",AUDIO="a"
@@ -2810,7 +2919,7 @@ index.m3u8
             }
             _ => None,
         };
-        if let Some(m3u8) = audio_manifest {
+        if let Some(m3u8) = fixture_manifest {
             let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nContent-Type: application/vnd.apple.mpegurl\r\nConnection: close\r\n\r\n", m3u8.len());
             sock.write_all(head.as_bytes()).await?;
             sock.write_all(m3u8.as_bytes()).await?;
@@ -2980,6 +3089,44 @@ index.m3u8
             }
         });
         (port, st)
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn probe_media_diagnostics_preserve_codes_and_exclude_page_data() {
+        let d = dir("probe-media-diagnostics");
+        let (port, _) = serve_hls(false).await;
+        let m = Downloads::build(tokio::runtime::Handle::current(), None, &d, &d, None, vec![]);
+        for (path, code, stage, reason) in [
+            ("diagnostic-nested.m3u8?secret=CANARY", ErrorCode::StreamUnsupported, "quality", "nested"),
+            ("diagnostic-child.m3u8", ErrorCode::StreamUnsupported, "quality", "empty"),
+            ("diagnostic-empty.m3u8", ErrorCode::StreamUnsupported, "root", "empty"),
+            ("diagnostic-broken.m3u8", ErrorCode::StreamUnsupported, "root", "changed_init"),
+            ("diagnostic-live.m3u8", ErrorCode::StreamLive, "root", "live"),
+            ("diagnostic-locked.m3u8", ErrorCode::StreamProtected, "root", "protected"),
+            ("diagnostic-page.m3u8", ErrorCode::NotAFile, "root", "page"),
+            ("diagnostic-malformed.m3u8", ErrorCode::StreamUnsupported, "root", "unsupported"),
+            ("diagnostic-large.m3u8", ErrorCode::StreamUnsupported, "root", "too_large"),
+            ("diagnostic-short.m3u8", ErrorCode::Network, "root", "network"),
+        ] {
+            let url = format!("http://127.0.0.1:{port}/{path}");
+            let err = m.probe_stream(&url, r#"{"list_stream_qualities":true}"#).await.unwrap_err();
+            assert_eq!(err.code, code, "{path}");
+            let raw = err.to_json();
+            assert!(!raw.contains("CANARY") && !raw.contains("127.0.0.1"));
+            let v: serde_json::Value = serde_json::from_str(&raw).unwrap();
+            assert_eq!(v["media_stage"], stage, "{path}");
+            assert_eq!(v["media_reason"], reason, "{path}");
+        }
+        let port = serve_status(503).await;
+        let url = format!("http://127.0.0.1:{port}/index.m3u8");
+        let err = m.probe_stream(&url, "{}").await.unwrap_err();
+        assert_eq!(err.code, ErrorCode::HttpStatus);
+        let v: serde_json::Value = serde_json::from_str(&err.to_json()).unwrap();
+        assert_eq!(v["http_status"], 503);
+        assert_eq!(v["media_stage"], "root");
+        assert_eq!(v["media_reason"], "http");
+        assert!(!EngineError::not_found().to_json().contains("media_"));
+        let _ = std::fs::remove_dir_all(d);
     }
 
     async fn assert_tagged_audio_save(kind: &str, manifest: &str, tagged_aac: bool) {

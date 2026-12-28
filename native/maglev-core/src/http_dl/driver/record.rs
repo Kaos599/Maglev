@@ -80,6 +80,7 @@ pub struct DlRecord {
     pub resumable: bool,
     pub added_at: i64,
     pub down_limit_bps: u64,
+    /// Zero keeps the experimental automatic connection mode across restarts.
     pub segments: u32,
     /// The probe answered `Range: bytes=0-0` with 206 and the server says `Accept-Ranges: bytes`.
     pub parts_ok: bool,

@@ -232,7 +232,7 @@ export default function SettingsIndex() {
   const providers = `${searchPrefs.enabled.length} on`;
   const auto = feedAutomationSummary(feedAuto);
 
-  const downloadsValue = linkPrefs.downloadParts === 1 ? '1 part' : `${linkPrefs.downloadParts} parts`;
+  const downloadsValue = linkPrefs.downloadParts === 'auto' ? 'Parts · Auto' : linkPrefs.downloadParts === 1 ? '1 part' : `${linkPrefs.downloadParts} parts`;
   const alerts = permissionStatus?.notifications === 'granted' ? 'On' : 'Off';
 
   const generalRows: RowSpec[] = [

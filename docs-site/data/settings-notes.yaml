@@ -449,10 +449,9 @@ downloads-offer-links:
   default: On
   when: Android shows a notice when Maglev reads the clipboard.
 downloads-parts:
-  summary: Sets how many connections a link download uses.
+  summary: Sets how many parts to split a link download into.
   default: "8"
-  when: More parts can be faster; some servers refuse many at once and Maglev then
-    uses one.
+  when: Choose up to 256 parts. Maglev requests up to 32 at once, plus up to four with Boost. Auto (experimental) adjusts up to eight connections. Servers without range support use one.
 downloads-resume-restart:
   summary: Continues downloads after the phone restarts or Maglev updates.
   default: On

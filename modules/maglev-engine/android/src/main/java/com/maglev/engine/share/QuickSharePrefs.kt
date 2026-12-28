@@ -26,7 +26,7 @@ object QuickSharePrefs {
 
     /** The Parts setting before the app ever pushed one. */
     const val DEFAULT_DOWNLOAD_PARTS = 8
-    val DOWNLOAD_PARTS_RANGE = 1..256
+    val DOWNLOAD_PARTS_RANGE = 0..256
 
     /** The Video stream chunks setting before the app ever pushed one. */
     const val DEFAULT_STREAM_CHUNKS = 6

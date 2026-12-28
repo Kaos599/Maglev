@@ -3,6 +3,7 @@
   "version": "1.8.0",
   "main": "index.ts",
   "scripts": {
+    "capture:rules": "node scripts/capture-rules.js",
     "start": "expo start",
     "android": "expo start --android",
     "ios": "expo start --ios",
@@ -31,7 +32,7 @@
     "test:done-actions": "node scripts/test-done-actions.js",
     "test:url-download": "node scripts/test-url-download.js",
     "test:update": "node scripts/test-update.js && node scripts/test-update-native.js",
-    "posttest": "node scripts/test-browser-handoff.js && node scripts/test-browser-found-identity.js",
+    "posttest": "node scripts/test-browser-handoff.js && node scripts/test-browser-found-identity.js && node scripts/test-capture-rules.js && node scripts/test-file-registry.js && node scripts/test-incremental-scan.js && node scripts/test-media-diagnostics.js && node scripts/test-ext-selectors.js && node scripts/test-list-recipes.js && node scripts/test-adaptive-prefs.js",
     "test:manifest-permissions": "node scripts/test-manifest-permissions.js",
     "check": "node scripts/run-checks.js",
     "check:bridge": "node scripts/check-bridge.js",

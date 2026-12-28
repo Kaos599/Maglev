@@ -24,7 +24,7 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 
 use crate::error::{
-    ErrorCode, STREAM_LIVE_MSG, STREAM_PROTECTED_MSG, STREAM_UNSUPPORTED_MSG,
+    ErrorCode, MediaStage, STREAM_LIVE_MSG, STREAM_PROTECTED_MSG, STREAM_UNSUPPORTED_MSG,
 };
 
 /// A playlist (m3u8 or MPD) larger than this is refused.
@@ -401,6 +401,9 @@ impl StreamRec {
 pub enum StreamError {
     Protected,
     Live,
+    Empty,
+    Nested,
+    ChangedInit,
     Unsupported,
 }
 
@@ -409,7 +412,7 @@ impl StreamError {
         match self {
             StreamError::Protected => ErrorCode::StreamProtected,
             StreamError::Live => ErrorCode::StreamLive,
-            StreamError::Unsupported => ErrorCode::StreamUnsupported,
+            StreamError::Empty | StreamError::Nested | StreamError::ChangedInit | StreamError::Unsupported => ErrorCode::StreamUnsupported,
         }
     }
 
@@ -417,7 +420,7 @@ impl StreamError {
         match self {
             StreamError::Protected => STREAM_PROTECTED_MSG,
             StreamError::Live => STREAM_LIVE_MSG,
-            StreamError::Unsupported => STREAM_UNSUPPORTED_MSG,
+            StreamError::Empty | StreamError::Nested | StreamError::ChangedInit | StreamError::Unsupported => STREAM_UNSUPPORTED_MSG,
         }
     }
 }
@@ -643,7 +646,7 @@ fn media_of(doc: hls::Doc) -> Result<MediaPlan, StreamError> {
     match doc {
         hls::Doc::Media(m) => Ok(m),
         // Nested playlists go one level deep only.
-        hls::Doc::Master(_) => Err(StreamError::Unsupported),
+        hls::Doc::Master(_) => Err(StreamError::Nested),
     }
 }
 
@@ -683,15 +686,19 @@ async fn probe_master(ctx: &fetch::ReqCtx, mut master: hls::Master, interactive:
 }
 
 /// Reads the link the user is about to save: kinds, qualities, audio tracks, estimates.
-pub async fn probe(ctx: &fetch::ReqCtx, url: &str, interactive: bool) -> Result<plan::StreamProbe, ResolveFail> {
-    let (text, final_url) = fetch::fetch_text(ctx, url).await?;
-    match detect(&text)? {
-        Detected::Hls => match hls::parse(&text, &final_url)? {
-            hls::Doc::Master(m) => probe_master(ctx, m, interactive).await,
+pub async fn probe(ctx: &fetch::ReqCtx, url: &str, interactive: bool) -> Result<plan::StreamProbe, (MediaStage, ResolveFail)> {
+    fn root(error: impl Into<ResolveFail>) -> (MediaStage, ResolveFail) {
+        (MediaStage::Root, error.into())
+    }
+
+    let (text, final_url) = fetch::fetch_text(ctx, url).await.map_err(root)?;
+    match detect(&text).map_err(root)? {
+        Detected::Hls => match hls::parse(&text, &final_url).map_err(root)? {
+            hls::Doc::Master(m) => probe_master(ctx, m, interactive).await.map_err(|e| (MediaStage::Quality, e)),
             hls::Doc::Media(p) => Ok(plan::probe_hls_media(&p, &final_url)),
         },
         Detected::Dash => {
-            let d = dash::parse(&text, &final_url)?;
+            let d = dash::parse(&text, &final_url).map_err(root)?;
             Ok(plan::probe_dash(&d))
         }
     }
@@ -860,7 +867,7 @@ mod tests {
             client: crate::http_dl::client::Client::new(), asked_password: Default::default(), origin_host: "127.0.0.1".into(), origin_https: false, origin_port: None,
             user_agent: None, referer: None, origin: None, cookie: None, auth: None, host_cookies: Vec::new(),
         };
-        let result = probe(&ctx, &url, interactive).await;
+        let result = probe(&ctx, &url, interactive).await.map_err(|(_, failure)| failure);
         server.abort();
         let mut requests = Vec::new();
         while let Ok(path) = rx.try_recv() { requests.push(path); }

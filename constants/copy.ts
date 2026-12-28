@@ -906,15 +906,15 @@ export const partsRow = {
   close: 'Close',
   defaultTag: 'default',
   thisFile: 'this file',
-  chipDefault: (n: number) => `${n} default`,
+  chipDefault: (n: number | string) => `${n} default`,
   decided: {
     sizeUnknown: 'size unknown',
     oneServer: "this server can't be split safely",
     small: 'small file',
   },
   /** Screen reader text: the row reads as one sentence, and Change stays its own button. */
-  readDefault: (n: number) => `Parts, ${n}, your default`,
-  readPicked: (n: number) => `Parts, ${n}, this download only`,
+  readDefault: (n: number | string) => `Parts, ${n}, your default`,
+  readPicked: (n: number | string) => `Parts, ${n}, this download only`,
   readDecided: (n: number, why: string) => `Parts, ${n}, ${why}`,
 } as const;
 

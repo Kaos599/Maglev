@@ -179,7 +179,8 @@ async function main() {
 
   check('ftp is INVALID_SOURCE', (await m.add('ftp://x.test/a', {})).code === 'INVALID_SOURCE');
   check('magnet is INVALID_SOURCE', (await m.add('magnet:?xt=urn:btih:abc', {})).code === 'INVALID_SOURCE');
-  check('segments 0 is INVALID_ARGUMENT', (await m.add('https://x.test/a.bin', { segments: 0 })).code === 'INVALID_ARGUMENT');
+  check('Auto accepts zero', (await m.add('https://x.test/auto.bin', { segments: 0 })).ok === true);
+  check('negative parts are invalid', (await m.add('https://x.test/a.bin', { segments: -1 })).code === 'INVALID_ARGUMENT');
   check('segments 257 is INVALID_ARGUMENT', (await m.add('https://x.test/a.bin', { segments: 257 })).code === 'INVALID_ARGUMENT');
   check('segments 256 is accepted', (await m.add('https://x.test/b.bin', { segments: 256 })).ok === true);
   check('a checksum is UNSUPPORTED', (await m.add('https://x.test/a.bin', { expectedHash: { alg: 'sha256', hex: 'ab' } })).code === 'UNSUPPORTED');

@@ -10,7 +10,7 @@ import {
 } from 'maglev-engine';
 import { setHapticsEnabled } from '../constants/haptics';
 import { getBrowserPrefs, subscribeBrowserPrefs } from '../utils/prefs/browser';
-import { getLinkDownloadPrefs, subscribeLinkDownloadPrefs } from '../utils/prefs/linkDownloads';
+import { getLinkDownloadPrefs, segmentCount, subscribeLinkDownloadPrefs } from '../utils/prefs/linkDownloads';
 
 interface SettingsContextType {
   settings: MaglevSettings;
@@ -96,7 +96,7 @@ export const SettingsProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     // feeds), and Kotlin adds those with no JS running: send it now and on every change.
     const push = () => {
       const p = getLinkDownloadPrefs();
-      void maglevEngine.setDownloadParts(p.downloadParts);
+      void maglevEngine.setDownloadParts(segmentCount(p.downloadParts));
       void maglevEngine.setStreamChunks(p.streamChunks);
     };
     push();

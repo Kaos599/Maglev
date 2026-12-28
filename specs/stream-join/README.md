@@ -8,9 +8,9 @@ Android also restarts Maglev by itself after it closes in the background, and th
 
 ## Fetching both tracks
 
-For separate HLS renditions, Maglev requests the two selected media playlists together. The stream driver alternates pending video and audio segments in one request window. Each track starts from its own saved count. When either track finishes, the other can use every slot. A track that has to be read as a whole file still gets its own pass.
+For separate HLS renditions, Maglev requests the two selected media playlists together. The stream driver alternates pending video and audio segments in one request window when all pending segment addresses share a scheme, host and port. Different origins get separate passes so a video response cannot cancel an audio server’s retry delay. Each track starts from its own saved count. When either track finishes, the other can use every slot. A track that has to be read as a whole file still gets its own pass.
 
-`TrackWindow.tla` models the shared request limit, out-of-order arrivals, ordered writes and recovery from a refusal. It allows a retry to discard all pending requests. The implementation also keeps completed responses when possible. `StreamFront.tla` in `specs/boost-mode` checks the memory rule. The Rust test `resolves_selected_hls_playlists_concurrently` covers playlist concurrency. The test `restored_hls_confirms_only_the_saved_video_and_sound_after_reorder` withholds each first missing segment until the sibling request arrives, then checks both files byte for byte.
+`TrackWindow.tla` models the shared request limit, out-of-order arrivals, ordered writes and recovery from a refusal. It allows a retry to discard all pending requests. The implementation also keeps completed responses when possible. `StreamFront.tla` in `specs/boost-mode` checks the memory rule. The Rust test `resolves_selected_hls_playlists_concurrently` covers playlist concurrency. The two-server test `another_origin_cannot_clear_audio_retry_after` checks that an audio refusal keeps its delay. The test `restored_hls_confirms_only_the_saved_video_and_sound_after_reorder` withholds each first missing segment until the sibling request arrives, then checks both files byte for byte.
 
 Check it:
 
