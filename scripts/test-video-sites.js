@@ -92,11 +92,26 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
     /cachedAccount\(context, read\.url, source, site\)\?\.let \{ cached ->[\s\S]*?if \(SignInGrants\.allows\(context, site, need\)\) return cached[\s\S]*?throw VideoSitesException\(SignInCodes\.NEEDS_LOGIN/.test(playlistSites));
 
   const playlistQueue = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/PlaylistQueue.kt');
-  check('only a definite same-site account retry can prefer a live queue grant',
+  check('initial and stopped entries can prefer only an approved same-site queue grant',
+    playlistQueue.includes('if (useAccount) QueueRetryRules.accountHint(url, usedSite)') &&
+    playlistQueue.includes('r == "listStopped" && ownSite != null && ownSite in again') &&
     /knownSite == SignInSites\.siteOf\(x\.optString\("url"\)\)/.test(playlistQueue) &&
     /accountRetrySite = e\.optString\("accountRetrySite"\)/.test(playlistQueue) &&
     /retrySite == linkSite[\s\S]*?Need\.Grant\(read\.queueId, grantOnly = true\)/.test(playlistSites) &&
     /e\.code != SignInCodes\.NEEDS_LOGIN \|\| SignInGrants\.allows\(context, retrySite, need\)/.test(playlistSites));
+
+  check('playlist lookahead shares the active read budget and consumes its own entry in order',
+    playlistQueue.includes('VideoJobs.readSlots.acquire(token, budget)') &&
+    playlistQueue.includes('VideoJobs.readSlots.release(token)') &&
+    playlistQueue.includes('it.entry == eid') && playlistQueue.includes('it.url == url && !failedCopy') &&
+    playlistQueue.includes('pending?.answer?.get()?.getOrThrow()') &&
+    playlistQueue.includes('SignInGrants.allows(c, answer.signIn.site') &&
+    playlistQueue.includes('if (cancelRead) cancelReads(id)'));
+  check('only public reads retain direct caption options, with extractor fallback',
+    playlistSites.includes('acct == null && !read.memoryOnly && !keepsCookies && !read.killing') &&
+    playlistSites.includes('read.publishCaptions = captionLinks.stage(read.url, raw)') &&
+    /read\.cache\.release\(last = read\.holders\.isEmpty\(\)\)[\s\S]*?if \(write != null\) \{\s*read\.publishCaptions/.test(playlistSites) &&
+    /captionLinks\.save\(clean, languages, dir\)[\s\S]*?if \(files != null\) return files[\s\S]*?ensureReadReady/.test(playlistSites));
 
   const V = await import('../utils/videoSites.ts');
   const { defaultVideoOption } = V;
