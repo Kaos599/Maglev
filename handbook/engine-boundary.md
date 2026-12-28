@@ -1667,3 +1667,9 @@ When a completed Photo or All card or a private Quick card job becomes a queue, 
 `resolveFreshStreamLink` may return a unique renewed HLS or DASH address on the same origin for the same asset path and selection parameters when only recognized signature and expiry fields change. Ambiguous results still require the user to choose again.
 
 A single fragmented MP4 video can request the same `remux_to_mp4` finishing job as MPEG-TS. If flattening fails, keep the original fragmented MP4 with its MP4 extension. Only MPEG-TS falls back to a TS filename.
+
+Stream probes include optional `subtitleTracks` with an opaque `id`, a display
+`name`, an optional `lang` and a `format` of vtt or ttml. Selecting one sends
+its id as the stream variant without an audio id. The original manifest is
+read again to resolve the exact choice. The result is a separate subtitle file.
+Caption URLs and signed query parameters stay out of the probe response.

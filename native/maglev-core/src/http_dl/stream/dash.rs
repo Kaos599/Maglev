@@ -22,6 +22,7 @@ pub struct Dash {
     /// Video representations, in manifest order. Ids are `v<adaptation>.<representation>`.
     pub video: Vec<DashRep>,
     pub audio: Vec<AudioSet>,
+    pub subtitles: Vec<super::captions::Caption>,
 }
 
 /// One audio `AdaptationSet` (an id is `a<index>`).
@@ -463,6 +464,7 @@ pub fn parse(text: &str, base: &str) -> Result<Dash, StreamError> {
 
     let (mpd_base, mpd_has) = base_of(root, base);
     let (period_base, period_has) = base_of(period, &mpd_base);
+    let mut subtitles = Vec::new();
     let mut video = Vec::new();
     let mut audio = Vec::new();
     let adapts = period.children().filter(|c| c.is_element() && c.tag_name().name() == "AdaptationSet");
@@ -474,6 +476,22 @@ pub fn parse(text: &str, base: &str) -> Result<Dash, StreamError> {
         for (ri, rep) in reps.enumerate() {
             let kind = kind_of(adapt, rep);
             if kind == Kind::Other {
+                // A text BaseURL is a complete sidecar. Fragmented MP4 text
+                // needs a sample demuxer and cannot be saved as raw XML.
+                let nodes = [rep, adapt, period];
+                let format = match inherited(&nodes, "mimeType") {
+                    Some("text/vtt") => "vtt",
+                    Some("application/ttml+xml" | "application/dfxp+xml") => "ttml",
+                    _ => continue,
+                };
+                if subtitles.len() >= 64 || nodes.iter().any(|&n| ["SegmentTemplate", "SegmentList", "SegmentBase"]
+                    .iter().any(|tag| child(n, tag).is_some())) { continue; }
+                let (uri, direct) = base_of(rep, &adapt_base);
+                if direct || (adapt_has && child(rep, "BaseURL").is_none() && !uri.ends_with('/')) {
+                    let label = child(adapt, "Label").and_then(|n| n.text());
+                    let caption = super::captions::Caption::new(uri, inherited(&nodes, "lang"), label, format);
+                    if !subtitles.contains(&caption) { subtitles.push(caption); }
+                }
                 continue;
             }
             set_kind = kind;
@@ -500,7 +518,7 @@ pub fn parse(text: &str, base: &str) -> Result<Dash, StreamError> {
     if video.is_empty() && audio.is_empty() {
         return Err(StreamError::Unsupported);
     }
-    Ok(Dash { duration_sec, title, video, audio })
+    Ok(Dash { duration_sec, title, video, audio, subtitles })
 }
 
 #[cfg(test)]

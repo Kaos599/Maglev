@@ -10,6 +10,7 @@
 //!
 //! Nothing here logs a link, and no key ever leaves memory.
 
+pub mod captions;
 pub mod dash;
 pub mod fetch;
 pub mod hls;
@@ -477,6 +478,8 @@ impl MediaPlan {
 pub enum TrackRole {
     /// One track holds everything (muxed audio).
     Main,
+    Vtt,
+    Ttml,
     Video,
     Audio,
 }
@@ -533,6 +536,13 @@ impl Resolved {
 
     /// `ts` only for a single MPEG-TS track; everything else ends up as `mp4`.
     pub fn extension(&self) -> &'static str {
+        if let [track] = &self.tracks[..] {
+            match track.role {
+                TrackRole::Vtt => return "vtt",
+                TrackRole::Ttml => return "ttml",
+                _ => {}
+            }
+        }
         if self.mux_needed() || self.tracks.iter().any(|t| t.fmp4) {
             "mp4"
         } else {
@@ -754,6 +764,12 @@ pub async fn resolve_for_mode(ctx: &fetch::ReqCtx, url: &str, spec: &StreamSpec,
     match found {
         Detected::Hls => match hls::parse(&text, &final_url)? {
             hls::Doc::Master(m) => {
+                if spec.variant_id.starts_with("sub1") {
+                    let c = captions::select(&m.subtitles, spec, audio_only)?;
+                    let p = fetch_media(ctx, &c.uri).await?;
+                    if p.init.is_some() || p.fmp4 { return Err(StreamError::Unsupported.into()); }
+                    return Ok(captions::resolve(c, p.segments, p.duration_sec));
+                }
                 let sel = plan::select_hls(&m, spec)?;
                 if !audio_only && sel.audio_uri.is_some() && incompatible_join_audio(sel.codecs.as_deref()) {
                     return Err(StreamError::Unsupported.into());
@@ -808,6 +824,10 @@ pub async fn resolve_for_mode(ctx: &fetch::ReqCtx, url: &str, spec: &StreamSpec,
         },
         Detected::Dash => {
             let d = dash::parse(&text, &final_url)?;
+            if spec.variant_id.starts_with("sub1") {
+                let c = captions::select(&d.subtitles, spec, audio_only)?;
+                return Ok(captions::resolve(c, vec![Segment::plain(c.uri.clone())], d.duration_sec));
+            }
             let (video, audio) = plan::select_dash(&d, spec)?;
             if !audio_only && audio.is_some_and(|a| incompatible_join_audio(a.codecs.as_deref())) {
                 return Err(StreamError::Unsupported.into());

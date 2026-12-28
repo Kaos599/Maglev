@@ -46,6 +46,7 @@ pub struct StreamProbe {
     pub duration_sec: f64,
     pub variants: Vec<VariantOut>,
     pub audio_tracks: Vec<AudioOut>,
+    pub subtitle_tracks: Vec<super::captions::Caption>,
 }
 
 /// Longest duration a size is estimated for: 24 hours. A video-on-demand playlist that adds up to more has a wrong
@@ -142,7 +143,7 @@ fn group_audio<'a>(m: &'a Master, v: &Variant) -> Vec<&'a AudioEntry> {
 }
 
 // IDs cross the bridge and are persisted. Keep addresses and credentials out of them.
-fn identity(kind: &str, parts: &str) -> String {
+pub(super) fn identity(kind: &str, parts: &str) -> String {
     use sha1w::ISha1;
     let mut hash = sha1w::Sha1::new();
     hash.update(kind.as_bytes());
@@ -243,7 +244,7 @@ pub fn probe_hls_master(m: &Master, duration_sec: f64, _interactive: bool) -> St
     let audio_tracks = m.audio.iter().filter(|a| a.uri.is_some()).map(|a| AudioOut {
         id: audio_identity(a), lang: a.lang.clone(), name: a.name.clone(), bandwidth: None,
     }).collect();
-    StreamProbe { kind: StreamKind::Hls, title: None, duration_sec, variants, audio_tracks }
+    StreamProbe { kind: StreamKind::Hls, title: None, duration_sec, variants, audio_tracks, subtitle_tracks: m.subtitles.clone() }
 }
 
 /// A media playlist opened on its own: one variant.
@@ -264,6 +265,7 @@ pub fn probe_hls_media(p: &MediaPlan, url: &str) -> StreamProbe {
             audio: "muxed",
         }],
         audio_tracks: vec![],
+        subtitle_tracks: vec![],
     }
 }
 
@@ -371,7 +373,7 @@ pub fn probe_dash(d: &Dash) -> StreamProbe {
             })
             .collect()
     };
-    StreamProbe { kind: StreamKind::Dash, title: d.title.clone(), duration_sec: d.duration_sec, variants, audio_tracks }
+    StreamProbe { kind: StreamKind::Dash, title: d.title.clone(), duration_sec: d.duration_sec, variants, audio_tracks, subtitle_tracks: d.subtitles.clone() }
 }
 
 /// The video representation for `spec.variant_id` and the audio one (the best of the set `spec.audio_id` names,
@@ -430,7 +432,7 @@ pub fn output_name(base: &str, height: Option<u32>, ext: &str) -> String {
 /// The part file of a track: `<name>.part` for a single track, `<name>.video.part` / `<name>.audio.part` otherwise.
 pub fn part_file_name(name: &str, role: TrackRole) -> String {
     match role {
-        TrackRole::Main => format!("{name}.part"),
+        TrackRole::Main | TrackRole::Vtt | TrackRole::Ttml => format!("{name}.part"),
         TrackRole::Video => format!("{name}.video.part"),
         TrackRole::Audio => format!("{name}.audio.part"),
     }

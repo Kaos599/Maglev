@@ -46,6 +46,7 @@ pub struct AudioEntry {
 pub struct Master {
     pub variants: Vec<Variant>,
     pub audio: Vec<AudioEntry>,
+    pub subtitles: Vec<super::captions::Caption>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -189,6 +190,7 @@ pub fn parse(text: &str, base: &str) -> Result<Doc, StreamError> {
 
 fn parse_master(lines: &[&str], base: &str) -> Result<Master, StreamError> {
     let mut variants: Vec<Variant> = Vec::new();
+    let mut subtitles = Vec::new();
     let mut audio: Vec<AudioEntry> = Vec::new();
     let mut i = 0;
     while i < lines.len() {
@@ -226,6 +228,12 @@ fn parse_master(lines: &[&str], base: &str) -> Result<Master, StreamError> {
         }
         if let Some(rest) = l.strip_prefix("#EXT-X-MEDIA:") {
             let attrs = parse_attrs(rest);
+            if attr(&attrs, "TYPE") == Some("SUBTITLES") && subtitles.len() < 64 {
+                if let Some(uri) = attr(&attrs, "URI").filter(|u| !u.is_empty()).and_then(|u| resolve_url(base, u)) {
+                    let caption = super::captions::Caption::new(uri, attr(&attrs, "LANGUAGE"), attr(&attrs, "NAME"), "vtt");
+                    if !subtitles.contains(&caption) { subtitles.push(caption); }
+                }
+            }
             if attr(&attrs, "TYPE") == Some("AUDIO") {
                 let uri = match attr(&attrs, "URI").filter(|u| !u.is_empty()) {
                     Some(u) => Some(resolve_url(base, u).ok_or(StreamError::Unsupported)?),
@@ -248,7 +256,7 @@ fn parse_master(lines: &[&str], base: &str) -> Result<Master, StreamError> {
     if variants.is_empty() {
         return Err(StreamError::Empty);
     }
-    Ok(Master { variants, audio })
+    Ok(Master { variants, audio, subtitles })
 }
 
 fn parse_media(lines: &[&str], base: &str) -> Result<MediaPlan, StreamError> {

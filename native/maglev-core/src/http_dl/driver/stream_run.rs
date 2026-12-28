@@ -1917,7 +1917,14 @@ impl Downloads {
                 }
             };
 
-            let slice = if c.tracks[ti].fmp4 { &data[..] } else { strip_ts_prefix(&data) };
+            let role = c.tracks[ti].role;
+            let data = if matches!(role, stream::TrackRole::Vtt | stream::TrackRole::Ttml) {
+                let Some(text) = stream::captions::text(role, idx, &data) else {
+                    return TrackEnd::Fatal(Event::StreamRefused(DlError::StreamUnsupported));
+                };
+                text
+            } else { data };
+            let slice = if c.tracks[ti].fmp4 || matches!(role, stream::TrackRole::Vtt | stream::TrackRole::Ttml) { &data[..] } else { strip_ts_prefix(&data) };
             let len = slice.len() as u64;
             clock.on_bytes(Instant::now(), len.saturating_sub(front_counted));
             front_seen = None;
