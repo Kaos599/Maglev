@@ -79,12 +79,8 @@ pub fn segment_weight(range: Option<(u64, u64)>, biggest_seen: u64) -> u64 {
 
 /// True when another segment of `next` bytes may start beside the ones in flight (`weights`), with `chunks` the
 /// stream's setting (pulled into 1 to 12) and `cap` the bytes it may hold.
-pub fn may_start(weights: &[u64], next: u64, chunks: u32, cap: u64) -> bool {
-    if weights.is_empty() {
-        return true;
-    }
-    let chunks = chunks.clamp(1, MAX_IN_FLIGHT as u32);
-    weights.len() < chunks as usize && weights.iter().sum::<u64>().saturating_add(next) <= cap
+pub fn may_start(weights: impl IntoIterator<Item = u64>, next: u64, chunks: u32, cap: u64) -> bool {
+    may_open_next(weights, [], next, chunks, cap, false)
 }
 
 /// How many segments a track may have asked for and not written yet, per chunk of the setting: the open requests and
@@ -96,16 +92,30 @@ const AHEAD_PER_CHUNK: usize = 4;
 /// weights) while the segments that `arrived` (their sizes) wait to be written. Only an open request takes one of the
 /// `chunks`; the memory of both counts. Without `ahead` an arrived segment keeps its place in the count: under a speed
 /// limit, fetching further ahead would only run past the limit.
-pub fn may_open_next(open: &[u64], arrived: &[u64], next: u64, chunks: u32, cap: u64, ahead: bool) -> bool {
-    if open.is_empty() && arrived.is_empty() {
-        return true;
-    }
+pub fn may_open_next(
+    open: impl IntoIterator<Item = u64>,
+    arrived: impl IntoIterator<Item = u64>,
+    next: u64,
+    chunks: u32,
+    cap: u64,
+    ahead: bool,
+) -> bool {
     let most = chunks.clamp(1, MAX_IN_FLIGHT as u32) as usize;
-    let waiting = open.len() + arrived.len();
-    let held: u64 = open.iter().chain(arrived).sum();
-    open.len() < most
-        && waiting < if ahead { most * AHEAD_PER_CHUNK } else { most }
-        && held.saturating_add(next) <= cap
+    let max_waiting = if ahead { most * AHEAD_PER_CHUNK } else { most };
+    let mut held = next;
+    let mut waiting = 0;
+    for weight in open {
+        waiting += 1;
+        held = held.saturating_add(weight);
+        if waiting >= most || held > cap { return false; }
+    }
+    for size in arrived {
+        waiting += 1;
+        held = held.saturating_add(size);
+        if waiting >= max_waiting || held > cap { return false; }
+    }
+    // An empty window always admits the first segment, even when it exceeds the share.
+    true
 }
 
 /// The bytes the segments of every stream hold in memory, counted from what each body really is, not from estimates.
@@ -228,13 +238,19 @@ impl ByteBudget {
         let (cap, share, held) = (all.cap, self.share(&all), all.held());
         let segs = all.streams.entry(self.id).or_default();
         let mine = segs.get(&seq).map_or(0, |s| s.held);
-        let next_to_write = segs.range(..seq).next().is_none();
-        let ok = next_to_write
-            || (held - mine + bytes <= cap
-                && segs.range(..seq).all(|(k, s)| {
-                    let after: u64 = segs.range(k + 1..).filter(|(i, _)| **i != seq).map(|(_, s)| s.held).sum();
-                    s.needs() + after + bytes <= share
-                }));
+        // Scan backwards once. Each earlier segment must fit beside the
+        // proposed reservation and everything already held after it.
+        let mut after = bytes;
+        let ok = segs.first_key_value().is_none_or(|(&first, _)| first >= seq)
+            || (held - mine + bytes <= cap && segs.iter().rev().all(|(&idx, s)| {
+                if idx < seq && s.needs() + after > share {
+                    return false;
+                }
+                if idx != seq {
+                    after += s.held;
+                }
+                true
+            }));
         let seg = segs.entry(seq).or_default();
         seg.waits = !ok;
         if ok {
@@ -980,13 +996,13 @@ mod tests {
         let small = UNKNOWN_SEGMENT_BYTES;
         for chunks in [1u32, 3, 6, 9, 12] {
             let mut w: Vec<u64> = Vec::new();
-            while may_start(&w, small, chunks, in_flight_bytes_cap(chunks)) {
+            while may_start(w.iter().copied(), small, chunks, in_flight_bytes_cap(chunks)) {
                 w.push(small);
             }
             assert_eq!(w.len(), chunks as usize, "small segments fill the count of {chunks}");
             // Huge segments: the byte cap stops them before the count, but one always runs.
             let mut w: Vec<u64> = Vec::new();
-            while may_start(&w, MAX_SEGMENT_BYTES, chunks, in_flight_bytes_cap(chunks)) {
+            while may_start(w.iter().copied(), MAX_SEGMENT_BYTES, chunks, in_flight_bytes_cap(chunks)) {
                 w.push(MAX_SEGMENT_BYTES);
             }
             assert_eq!(w.len() as u64, (in_flight_bytes_cap(chunks) / MAX_SEGMENT_BYTES).clamp(1, u64::from(chunks)));
@@ -996,20 +1012,47 @@ mod tests {
         assert_eq!(in_flight_bytes_cap(12), MAX_IN_FLIGHT_BYTES);
         assert_eq!(in_flight_bytes_cap(99), MAX_IN_FLIGHT_BYTES, "a count past 12 is pulled to 12");
         assert_eq!(in_flight_bytes_cap(0), IN_FLIGHT_BYTES_PER_CHUNK, "0 is pulled to 1");
-        assert!(may_start(&[], MAX_SEGMENT_BYTES, 1, 0), "the first always may");
+        assert!(may_start([], MAX_SEGMENT_BYTES, 1, 0), "the first always may");
         // Segments that arrived free their requests, up to four per chunk and never past the byte cap.
         let kib = 1024;
         let cap = in_flight_bytes_cap(6);
-        assert!(may_open_next(&[small], &[kib; 22], small, 6, cap, true));
-        assert!(!may_open_next(&[small], &[kib; 23], small, 6, cap, true), "24 asked for and not written");
-        assert!(!may_open_next(&[small; 6], &[], kib, 6, cap, true), "six requests are open");
-        assert!(!may_open_next(&[small], &[cap - small], small, 6, cap, true), "no room left in memory");
-        assert!(!may_open_next(&[small], &[kib; 5], kib, 6, cap, false), "with a speed limit an arrived one still counts");
+        assert!(may_open_next([small], [kib; 22], small, 6, cap, true));
+        assert!(!may_open_next([small], [kib; 23], small, 6, cap, true), "24 asked for and not written");
+        assert!(!may_open_next([small; 6], [], kib, 6, cap, true), "six requests are open");
+        assert!(!may_open_next([small], [cap - small], small, 6, cap, true), "no room left in memory");
+        assert!(!may_open_next([small], [kib; 5], kib, 6, cap, false), "with a speed limit an arrived one still counts");
         // An announced range is the weight; an unannounced one follows the biggest seen.
         assert_eq!(segment_weight(Some((0, 1000)), 0), 1000);
         assert_eq!(segment_weight(None, 0), UNKNOWN_SEGMENT_BYTES);
         assert_eq!(segment_weight(None, 30 * 1024 * 1024), 30 * 1024 * 1024);
         assert_eq!(segment_weight(None, u64::MAX), MAX_SEGMENT_BYTES);
+    }
+
+    #[test]
+    fn budget_matches_the_per_predecessor_rule_with_gaps_and_resized_requests() {
+        for mask in 0u32..32 {
+            for seq in 0..=10 {
+                let b = ByteBudget::new(32);
+                for i in 0..5 {
+                    if mask & (1 << i) != 0 {
+                        b.open(i * 2, Some(4 + i as u64));
+                        assert!(b.try_take(i * 2, 2 + i as u64));
+                    }
+                }
+                for bytes in [1, 10, 17, 31, 33, 3] {
+                    let expected = {
+                        let all = b.memory.inner.lock();
+                        all.streams.get(&b.id).is_none_or(|segs| {
+                            let other = |start| segs.range(start..).filter(|(i, _)| **i != seq)
+                                .map(|(_, s)| s.held).sum::<u64>();
+                            segs.range(..seq).next().is_none() || (other(0) + bytes <= 32 &&
+                                segs.range(..seq).all(|(k, s)| s.needs() + other(k + 1) + bytes <= 32))
+                        })
+                    };
+                    assert_eq!(b.try_take(seq, bytes), expected, "mask={mask}, seq={seq}, bytes={bytes}");
+                }
+            }
+        }
     }
 
     #[test]
@@ -1145,7 +1188,7 @@ mod tests {
         let cap = in_flight_bytes_cap(12);
         assert_eq!(cap, MAX_IN_FLIGHT_BYTES);
         let mut w: Vec<u64> = Vec::new();
-        while may_start(&w, segment_weight(None, 0), 12, cap) {
+        while may_start(w.iter().copied(), segment_weight(None, 0), 12, cap) {
             w.push(segment_weight(None, 0));
         }
         assert_eq!(w.len(), 12, "the estimates alone open all twelve");

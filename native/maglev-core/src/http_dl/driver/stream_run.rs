@@ -101,6 +101,51 @@ struct TrackRun {
     last_len: u64,
 }
 
+/// One sequence for the shared request window, memory reservations and retries.
+/// Alternate pending segments until one track ends. Whole files stream directly
+/// to disk and keep their own pass. No per-segment allocation or URL copies.
+struct TrackOrder {
+    first: usize,
+    start: [usize; 2],
+    left: [usize; 2],
+}
+
+impl TrackOrder {
+    fn new(first: usize, tracks: &[TrackPlan], runs: &[TrackRun]) -> Self {
+        let pair = first == 0 && tracks.len() == 2
+            && tracks.iter().all(|t| !t.items.first().is_some_and(|s| s.whole_file));
+        let mut order = Self { first, start: [0; 2], left: [0; 2] };
+        for lane in 0..=usize::from(pair) {
+            let i = first + lane;
+            order.start[lane] = runs[i].done;
+            order.left[lane] = tracks[i].items.len().saturating_sub(runs[i].done);
+        }
+        order
+    }
+
+    fn len(&self) -> usize {
+        self.left[0] + self.left[1]
+    }
+
+    fn position(&self, seq: usize) -> (usize, usize) {
+        let pairs = self.left[0].min(self.left[1]);
+        let (lane, offset) = if seq < pairs * 2 {
+            (seq % 2, seq / 2)
+        } else {
+            (usize::from(self.left[1] > self.left[0]), seq - pairs)
+        };
+        (self.first + lane, self.start[lane] + offset)
+    }
+
+    fn written(&self, runs: &[TrackRun]) -> usize {
+        let mut count = runs[self.first].done - self.start[0];
+        if self.left[1] > 0 {
+            count += runs[self.first + 1].done - self.start[1];
+        }
+        count
+    }
+}
+
 enum TrackEnd {
     Done,
     Stopped,
@@ -1333,19 +1378,21 @@ impl Downloads {
         let mut room = Room::new(self.stream_chunks(&id).clamp(1, stream::MAX_IN_FLIGHT as u32) as usize);
         let mut lanes = [StreamLanes::default(), StreamLanes::default()];
         for ti in 0..tracks.len() {
+            let order = TrackOrder::new(ti, tracks, &runs);
+            if order.len() == 0 { continue; }
             // The estimates of `may_open_next` only decide how many requests to open; this counts the real bytes of
             // every body, in the one memory all streams share. Made before the window, so it ends after the bytes do.
             let chunks = self.stream_chunks(&id);
             let budget = Arc::new(self.segment_memory.budget(stream::in_flight_bytes_cap(chunks)));
             let mut window = Window(VecDeque::new());
             loop {
-                if runs[ti].done >= tracks[ti].items.len() {
+                if order.written(&runs) >= order.len() {
                     break;
                 }
                 let end = self.run_track(
-                    &c, ti, &mut runs, &mut keys, &mut clock, &mut boost, chunks, &mut window, &budget, &mut room, &mut lanes,
+                    &c, &order, &mut runs, &mut keys, &mut clock, &mut boost, chunks, &mut window, &budget, &mut room, &mut lanes,
                 ).await;
-                window.give_back(runs[ti].done, &budget, &mut room).await;
+                window.give_back(order.written(&runs), &budget, &mut room).await;
                 match end {
                     TrackEnd::Done => break,
                     TrackEnd::Stopped => return,
@@ -1525,7 +1572,7 @@ impl Downloads {
     async fn run_track(
         self: &Arc<Self>,
         c: &StreamCtx<'_>,
-        ti: usize,
+        order: &TrackOrder,
         runs: &mut Vec<TrackRun>,
         keys: &mut HashMap<String, [u8; 16]>,
         clock: &mut StallClock,
@@ -1536,9 +1583,11 @@ impl Downloads {
         room: &mut Room,
         lanes: &mut [StreamLanes; 2],
     ) -> TrackEnd {
-        let items = &c.tracks[ti].items;
-        let total = items.len();
-        let file = runs[ti].file.clone();
+        let total = order.len();
+        let item = |seq| {
+            let (track, index) = order.position(seq);
+            &c.tracks[track].items[index]
+        };
 
         // A proxy change can replace the cached client during a retry wait.
         let Ok(client) = self.client_for_id(c.id) else {
@@ -1547,8 +1596,10 @@ impl Downloads {
         let mut wifi_ctx = c.ctx.clone();
         wifi_ctx.client = client;
         // One whole file (DASH `SegmentBase`): streamed to disk, not held in memory.
-        if total == 1 && items[0].whole_file {
-            let resp = match wifi_ctx.send(&items[0].url, None).await {
+        if total == 1 && item(0).whole_file {
+            let ti = order.first;
+            let file = runs[ti].file.clone();
+            let resp = match wifi_ctx.send(&item(0).url, None).await {
                 Ok(r) => r,
                 Err(e) => return TrackEnd::Send(e),
             };
@@ -1605,7 +1656,8 @@ impl Downloads {
             };
         }
 
-        let mut next = runs[ti].done + window.0.len();
+        let mut written = order.written(runs);
+        let mut next = written + window.0.len();
         let mut biggest_seen: u64 = 0;
         let [wifi_lanes, mobile_lanes] = lanes;
         wifi_lanes.use_client(wifi_ctx.client.clone());
@@ -1615,7 +1667,7 @@ impl Downloads {
             mobile_lanes.use_client(client);
         }
         let mut limit = self.update(c.id, |r, _| r.down_limit_bps).unwrap_or(0);
-        let start_bytes = runs[ti].bytes;
+        let start_bytes: u64 = runs.iter().map(|r| r.bytes).sum();
         let mut pacer = Pacer::default();
         let mut paced = start_bytes;
         let mut last_flush = Instant::now();
@@ -1652,8 +1704,8 @@ impl Downloads {
             if room.now >= room.most && window.0.front().is_some_and(Flight::waits) {
                 let open = |f: &Flight| !f.mobile && f.handle.as_ref().is_some_and(|h| !h.is_finished());
                 loop {
-                    let flying: Vec<u64> = window.0.iter().filter(|f| open(f)).map(|f| f.weight).collect();
-                    if stream::may_start(&flying, window.0[0].weight, chunks, stream::in_flight_bytes_cap(chunks)) {
+                    let flying = window.0.iter().filter(|f| open(f)).map(|f| f.weight);
+                    if stream::may_start(flying, window.0[0].weight, chunks, stream::in_flight_bytes_cap(chunks)) {
                         break;
                     }
                     let Some(f) = window.0.iter_mut().rev().find(|f| open(f)) else { break };
@@ -1687,27 +1739,27 @@ impl Downloads {
                 if f.mobile || f.handle.is_some() || f.result.is_some() {
                     continue;
                 }
-                let flying: Vec<u64> = window.0.iter().filter(|f| !f.mobile && f.handle.is_some()).map(|f| f.weight).collect();
+                let flying = window.0.iter().filter(|f| !f.mobile && f.handle.is_some()).map(|f| f.weight);
                 let place = window.0.iter().take(i).filter(|f| !f.mobile).count();
-                if i != 0 && ((place >= most && !ahead) || !stream::may_start(&flying, f.weight, chunks, budget.cap())) {
+                if i != 0 && ((place >= most && !ahead) || !stream::may_start(flying, f.weight, chunks, budget.cap())) {
                     break;
                 }
                 let seq = f.seq;
                 let (l, cx) = wifi_lanes.context(&wifi_ctx, window, false, most + 1);
-                let handle = self.spawn_piece(cx, &items[seq].url, items[seq].range, seq, budget);
+                let handle = self.spawn_piece(cx, &item(seq).url, item(seq).range, seq, budget);
                 window.0[i].handle = Some(handle);
                 window.0[i].lane = l;
                 window.0[i].asked = Instant::now();
             }
             while failed.is_none() && refused.is_none() && next < total && window.open_wifi() < room.now {
-                let weight = stream::segment_weight(items[next].range, biggest_seen);
-                let flying: Vec<u64> = window.0.iter().filter(|f| !f.mobile && f.handle.is_some()).map(|f| f.weight).collect();
-                let arrived: Vec<u64> = window.0.iter().filter(|f| !f.mobile).filter_map(Flight::arrived).collect();
-                if !stream::may_open_next(&flying, &arrived, weight, chunks, budget.cap(), ahead) {
+                let weight = stream::segment_weight(item(next).range, biggest_seen);
+                let flying = window.0.iter().filter(|f| !f.mobile && f.handle.is_some()).map(|f| f.weight);
+                let arrived = window.0.iter().filter(|f| !f.mobile).filter_map(Flight::arrived);
+                if !stream::may_open_next(flying, arrived, weight, chunks, budget.cap(), ahead) {
                     break;
                 }
                 let (l, cx) = wifi_lanes.context(&wifi_ctx, window, false, most + 1);
-                let handle = self.spawn_piece(cx, &items[next].url, items[next].range, next, budget);
+                let handle = self.spawn_piece(cx, &item(next).url, item(next).range, next, budget);
                 window.0.push_back(Flight { seq: next, handle: Some(handle), weight, mobile: false, result: None, lane: l, asked: Instant::now() });
                 next += 1;
             }
@@ -1735,11 +1787,11 @@ impl Downloads {
                 while open
                     && next < total
                     && window.0.iter().filter(|f| f.mobile).count() < m.cap
-                    && !boost::skip_host(&host_lower(&items[next].url))
+                    && !boost::skip_host(&host_lower(&item(next).url))
                 {
-                    let weight = stream::segment_weight(items[next].range, biggest_seen);
+                    let weight = stream::segment_weight(item(next).range, biggest_seen);
                     let (l, cx) = mobile_lanes.context(&m.ctx, window, true, m.cap.max(1));
-                    let handle = self.spawn_piece(cx, &items[next].url, items[next].range, next, budget);
+                    let handle = self.spawn_piece(cx, &item(next).url, item(next).range, next, budget);
                     window.0.push_back(Flight { seq: next, handle: Some(handle), weight, mobile: true, result: None, lane: l, asked: Instant::now() });
                     next += 1;
                 }
@@ -1767,7 +1819,7 @@ impl Downloads {
                     clock.on_bytes(Instant::now(), came);
                     self.update(c.id, |_, live| live.stalled = false);
                 }
-                let got = budget.got(runs[ti].done);
+                let got = budget.got(written);
                 let fresh = front_seen.replace(got).map_or(0, |seen| got.saturating_sub(seen));
                 if fresh > 0 {
                     clock.on_bytes(Instant::now(), fresh);
@@ -1796,8 +1848,9 @@ impl Downloads {
             biggest_seen = biggest_seen.max(bytes.len() as u64);
 
             // Decrypt (HLS AES-128). The key is fetched once per link and kept in memory only.
-            let idx = runs[ti].done;
-            let data = match &items[idx].key {
+            let (ti, idx) = order.position(written);
+            debug_assert_eq!(runs[ti].done, idx);
+            let data = match &c.tracks[ti].items[idx].key {
                 None => bytes,
                 Some(k) => {
                     let cached = keys.get(&k.uri).copied();
@@ -1839,7 +1892,7 @@ impl Downloads {
             }
             let pos = runs[ti].bytes;
             runs[ti].needs_sync = true;
-            if let Err(e) = tokio::task::block_in_place(|| write_all_at(&file, slice, pos)) {
+            if let Err(e) = tokio::task::block_in_place(|| write_all_at(&runs[ti].file, slice, pos)) {
                 let n = self.update(c.id, |_, l| l.attempts).unwrap_or(0);
                 self.flush_stream_side(c, runs);
                 let ev = io_event(&e, n);
@@ -1851,7 +1904,8 @@ impl Downloads {
             wrote = Some(Instant::now());
             // Written: its memory goes back to the segments waiting behind it.
             drop(data);
-            budget.release(idx);
+            budget.release(written);
+            written += 1;
 
             let held: u64 = runs.iter().map(|r| r.bytes).sum();
             let done_sum: usize = runs.iter().map(|r| r.done).sum();
@@ -1904,7 +1958,7 @@ impl Downloads {
                 }
             }
             if limit > 0 {
-                let got = runs[ti].bytes;
+                let got = held;
                 let wait = pacer.reserve(Instant::now(), got - paced, limit);
                 paced = got;
                 if !wait.is_zero() {
@@ -1956,6 +2010,22 @@ mod tests {
         let old = StreamSpec { variant_id: "v1".into(), ..choice.clone() };
         assert!(!confirms_stream(&old, Some(&choice)));
         assert!(confirms_stream(&old, None));
+    }
+
+    #[test]
+    fn both_tracks_keep_their_own_order_across_uneven_resumes() {
+        for video in 0..6 {
+            for audio in 0..6 {
+                let order = TrackOrder { first: 0, start: [4, 7], left: [video, audio] };
+                let mut next = order.start;
+                for seq in 0..order.len() {
+                    let (lane, idx) = order.position(seq);
+                    assert_eq!(idx, next[lane]);
+                    next[lane] += 1;
+                }
+                assert_eq!(next, [4 + video, 7 + audio]);
+            }
+        }
     }
 
     #[test]
@@ -2072,7 +2142,7 @@ mod tests {
         let (mut keys, mut clock, mut boost, mut window) = (HashMap::new(), StallClock::new(t0), None, Window(VecDeque::new()));
         let mut lanes = Default::default();
         let end = rt.block_on(d.run_track(
-            &c, 0, &mut runs, &mut keys, &mut clock, &mut boost, 4, &mut window, &budget, &mut room, &mut lanes,
+            &c, &TrackOrder::new(0, c.tracks, &runs), &mut runs, &mut keys, &mut clock, &mut boost, 4, &mut window, &budget, &mut room, &mut lanes,
         ));
         assert!(matches!(end, TrackEnd::Status(429, Some(left)) if left > Duration::from_secs(500)), "it asked the server");
         drop(window);
@@ -2230,7 +2300,7 @@ mod tests {
         let mut boost = None;
         let mut window = Window(VecDeque::new());
         let mut lanes = Default::default();
-        let end = rt.block_on(d.run_track(&c, 0, &mut runs, &mut keys, &mut clock, &mut boost, 1, &mut window, &budget, &mut room, &mut lanes));
+        let end = rt.block_on(d.run_track(&c, &TrackOrder::new(0, c.tracks, &runs), &mut runs, &mut keys, &mut clock, &mut boost, 1, &mut window, &budget, &mut room, &mut lanes));
         assert!(matches!(end, TrackEnd::Done));
         let side = Sidecar::load(&sidecar_path(&dir, "a.bin")).unwrap().stream.unwrap();
         assert_eq!((side.tracks[0].done, side.tracks[0].bytes), (1, 128 * 1024));
@@ -2580,6 +2650,8 @@ mod tests {
 
     #[derive(Default)]
     struct HlsStats {
+        paired: AtomicBool,
+        first_pieces: AtomicUsize,
         playlists: AtomicUsize,
         expire_plan: AtomicBool,
         redistribute: std::sync::atomic::AtomicBool,
@@ -2689,6 +2761,15 @@ mod tests {
         sock.shutdown().await
     }
 
+    async fn wait_for_pair(mask: &AtomicUsize, bit: usize) -> std::io::Result<()> {
+        mask.fetch_or(bit, Ordering::SeqCst);
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while mask.load(Ordering::SeqCst) != 3 {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        }).await.map_err(|_| std::io::Error::other("tracks were fetched serially"))
+    }
+
     async fn hls_answer(mut sock: TcpStream, st: Arc<HlsStats>, refuse_mobile: bool) -> std::io::Result<()> {
         let mobile = crate::boost::test_is_relay_port(sock.peer_addr()?.port());
         let mut buf = Vec::new();
@@ -2702,6 +2783,13 @@ mod tests {
         }
         let text = String::from_utf8_lossy(&buf).into_owned();
         let path = text.split_whitespace().nth(1).unwrap_or("/").to_string();
+        if st.paired.load(Ordering::SeqCst) {
+            match path.as_str() {
+                "/seg1.ts" => wait_for_pair(&st.first_pieces, 1).await?,
+                p if p == format!("/seg{}.ts", 2 * PIECES + 1) => wait_for_pair(&st.first_pieces, 2).await?,
+                _ => {}
+            }
+        }
         let audio_manifest = match path.as_str() {
             "/sound.m3u8" => Some(r#"#EXTM3U
 #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="a",NAME="French",LANGUAGE="fr-CA"
@@ -3790,6 +3878,7 @@ index.m3u8
         assert!(matches!(m.state_of("dl_s"), Some(State::Paused(_))));
         verify(&fresh);
         assert!(stats.nets.lock().is_empty(), "no media requests before Resume");
+        stats.paired.store(true, Ordering::SeqCst);
         m.resume("dl_s").unwrap();
         let start = Instant::now();
         loop {
@@ -3815,6 +3904,7 @@ index.m3u8
         let mut asked: Vec<String> = stats.nets.lock().iter().map(|(path, _)| path.clone()).collect();
         asked.sort();
         wanted.sort();
+        assert_eq!(stats.first_pieces.load(Ordering::SeqCst), 3);
         assert_eq!(asked, wanted, "only the missing segments of the selected tracks");
         {
             let inner = m.inner.lock();
