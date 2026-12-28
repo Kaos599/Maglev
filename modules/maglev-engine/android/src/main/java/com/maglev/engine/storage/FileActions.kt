@@ -2,6 +2,7 @@ package com.maglev.engine.storage
 
 import android.app.DownloadManager
 import android.content.ActivityNotFoundException
+import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -10,6 +11,8 @@ import android.provider.DocumentsContract
 import androidx.core.content.FileProvider
 import androidx.documentfile.provider.DocumentFile
 import java.io.File
+import java.io.FileNotFoundException
+import java.io.IOException
 
 /** Open, share and reveal files through FileProvider (POSIX paths) or document URIs (SAF). */
 object FileActions {
@@ -105,6 +108,135 @@ object FileActions {
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         val chooser = Intent.createChooser(send, null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         return start(context, chooser, "Sharing is not available")
+    }
+
+    internal data class ShareSource(
+        val folder: String,
+        val path: String,
+        val length: Long?,
+        val tree: String? = null,
+        val treePath: String? = null,
+        val savedUri: Uri? = null,
+        val torrentProof: SafStorageManager.TorrentDocumentProof? = null,
+    )
+
+    internal enum class ShareResult { Launched, Missing, NoAccess, Refused }
+
+    /** Read every selected file before handing the exact URI set to Android. */
+    internal fun shareSelection(context: Context, files: List<ShareSource>): ShareResult {
+        val cache = SafStorageManager.SafDocumentCache()
+        val uris = ArrayList<Uri>(files.size)
+        val seen = HashSet<Uri>()
+        val types = ArrayList<String>(files.size)
+        try {
+            for (file in files) {
+                val (uri, name) = shareSourceUri(context, file, cache)
+                if (!seen.add(uri)) return ShareResult.Missing
+                val descriptor = context.contentResolver.openAssetFileDescriptor(uri, "r")
+                    ?: return ShareResult.NoAccess
+                descriptor.use {
+                    if (it.length >= 0 && file.length != null && it.length != file.length) {
+                        return ShareResult.Missing
+                    }
+                }
+                uris.add(uri)
+                types.add(SafStorageManager.intentMimeFor(name))
+            }
+        } catch (_: FileNotFoundException) {
+            return ShareResult.Missing
+        } catch (_: SecurityException) {
+            return ShareResult.NoAccess
+        } catch (_: IOException) {
+            return ShareResult.NoAccess
+        } catch (_: RuntimeException) {
+            return ShareResult.NoAccess
+        }
+        if (uris.isEmpty()) return ShareResult.Missing
+
+        val send = Intent(if (uris.size == 1) Intent.ACTION_SEND else Intent.ACTION_SEND_MULTIPLE)
+            .setType(ShareSelection.commonMime(types))
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        if (uris.size == 1) {
+            send.putExtra(Intent.EXTRA_STREAM, uris.first())
+        } else {
+            send.putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
+        }
+        val clip = ClipData.newRawUri(null, uris.first())
+        for (uri in uris.drop(1)) clip.addItem(ClipData.Item(uri))
+        send.clipData = clip
+        return try {
+            context.startActivity(Intent.createChooser(send, null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            ShareResult.Launched
+        } catch (_: RuntimeException) {
+            ShareResult.Refused
+        }
+    }
+
+    private fun shareSourceUri(
+        context: Context,
+        source: ShareSource,
+        cache: SafStorageManager.SafDocumentCache,
+    ): Pair<Uri, String> {
+        if (!ShareSelection.isRelativePath(source.path)) throw FileNotFoundException()
+        source.savedUri?.let { uri ->
+            if (uri.scheme != "content" || !DocumentsContract.isDocumentUri(context, uri)) {
+                throw FileNotFoundException()
+            }
+            val tree = DocumentsContract.buildTreeDocumentUri(
+                requireNotNull(uri.authority), DocumentsContract.getTreeDocumentId(uri),
+            )
+            requireShareGrant(context, tree)
+            val type = context.contentResolver.getType(uri)
+            if (type == DocumentsContract.Document.MIME_TYPE_DIR) throw FileNotFoundException()
+            return uri to source.path
+        }
+
+        if (source.treePath != null) return shareTorrentDocument(context, source, cache)
+
+        val root = File(source.folder)
+        if (!root.isAbsolute) throw FileNotFoundException()
+        val local = File(root.canonicalFile, source.path)
+        // FileProvider canonicalizes its input. A replaced symlink must not grant a different file.
+        if (local != local.canonicalFile || !local.isFile ||
+            (source.length != null && local.length() != source.length)
+        ) throw FileNotFoundException()
+        if (!local.canRead()) throw SecurityException()
+        return try {
+            FileProvider.getUriForFile(context, authority(context), local) to source.path
+        } catch (_: IllegalArgumentException) {
+            throw SecurityException()
+        }
+    }
+
+    private fun shareTorrentDocument(
+        context: Context,
+        source: ShareSource,
+        cache: SafStorageManager.SafDocumentCache,
+    ): Pair<Uri, String> {
+        val tree = source.tree?.let(Uri::parse) ?: throw FileNotFoundException()
+        val path = source.treePath?.takeIf(ShareSelection::isRelativePath) ?: throw FileNotFoundException()
+        requireShareGrant(context, tree)
+        source.torrentProof?.let { proof ->
+            val uri = Uri.parse(proof.uri)
+            if (uri.scheme != "content" || uri.authority != tree.authority ||
+                DocumentsContract.getTreeDocumentId(uri) != DocumentsContract.getTreeDocumentId(tree) ||
+                !SafStorageManager.proofHolds(context, proof)
+            ) throw FileNotFoundException()
+            return uri to path
+        }
+        val documentRoot = cache.root(context, tree) ?: throw FileNotFoundException()
+        if (!documentRoot.canRead()) throw SecurityException()
+        val doc = exactDirectory(documentRoot, path) { parent, segment ->
+            cache.findChildExact(context, parent, parent.uri.toString(), segment)?.node
+        } ?: throw FileNotFoundException()
+        if (!doc.isFile || (source.length != null && doc.length() != source.length)) throw FileNotFoundException()
+        return doc.uri to path
+    }
+
+    private fun requireShareGrant(context: Context, tree: Uri) {
+        if (context.contentResolver.persistedUriPermissions.none { it.uri == tree && it.isReadPermission }) {
+            throw SecurityException()
+        }
     }
 
     /** Shares a file at a POSIX path the FileProvider covers. Returns null on success or a plain-English error. */

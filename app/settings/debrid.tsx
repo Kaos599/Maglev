@@ -9,6 +9,7 @@ import { ThemeColors, spacing, type } from '../../constants/theme';
 import { debridSettingsCopy as copy } from '../../constants/debridSettingsCopy';
 import { Banner, ListRow, SectionHeader, Toggle } from '../../components/ui';
 import { Card, ChipGroup, SettingsPage } from '../../components/settings/SettingsParts';
+import { FocusAnchor, rowKey, sectionKey } from '../../components/settings/settingsFocus';
 import { DebridAccountSheet } from '../../components/settings/DebridAccountSheet';
 import { DEBRID_NAMES, DEBRID_SITES, debridDetailCopy, debridFailText, isExperimentalService } from '../../utils/debridCopy';
 import { DEBRID_SERVICES, isFreeTorBox, serviceSubtitle, sheetSubtitle, useDebridAccounts } from '../../utils/debridAccounts';
@@ -63,46 +64,53 @@ export default function DebridSettings() {
     if (a) sheetSubs[service] = sheetSubtitle(a);
   }
 
+  const warnings = DEBRID_SERVICES.map((service) => {
+    const pending = debridJobs.filter(
+      (job) => job.service === service && job.phase === 'cancelled' && job.privateDiscovery && job.stillOnService,
+    );
+    if (!pending.length) return null;
+    const dismiss = async () => {
+      for (const job of pending) {
+        const result = await maglevEngine.debridJobAction(job.id, 'forget');
+        if (!result.ok) {
+          showNotice({ message: debridFailText(result.code, service) });
+          return;
+        }
+      }
+    };
+    return (
+      <Banner
+        key={service}
+        tone="warning"
+        title={debridDetailCopy.checkCopies(service)}
+        actionLabel={debridDetailCopy.openService(service)}
+        onAction={() => void Linking.openURL(DEBRID_SITES[service]).catch(() => undefined)}
+        onDismiss={() => void dismiss()}
+      />
+    );
+  });
+  const hasWarnings = warnings.some(Boolean);
+  const intro = <Text style={s.body}>{copy.intro}</Text>;
+
   return (
     <SettingsPage title={copy.pageTitle}>
       <Stack.Screen options={{ headerShown: false }} />
-      <Text style={s.body}>{copy.intro}</Text>
+      {hasWarnings ? intro : <FocusAnchor anchorKey={rowKey(copy.pageTitle)}>{intro}</FocusAnchor>}
 
-      <Card>
-        <ListRow
-          title={copy.useDebridTitle}
-          subtitle={copy.useDebridSubtitle}
-          accessory={
-            <Toggle value={enabled} onValueChange={(v) => setDebrid({ enabled: v })} accessibilityLabel={copy.useDebridTitle} />
-          }
-        />
-      </Card>
-
-      {DEBRID_SERVICES.map((service) => {
-        const pending = debridJobs.filter(
-          (job) => job.service === service && job.phase === 'cancelled' && job.privateDiscovery && job.stillOnService,
-        );
-        if (!pending.length) return null;
-        const dismiss = async () => {
-          for (const job of pending) {
-            const result = await maglevEngine.debridJobAction(job.id, 'forget');
-            if (!result.ok) {
-              showNotice({ message: debridFailText(result.code, service) });
-              return;
+      {/* With services hidden, a search for a service points at the switch that reveals it. */}
+      <FocusAnchor anchorKey={sectionKey(enabled ? copy.pageTitle : copy.servicesHeader)}>
+        <Card>
+          <ListRow
+            title={copy.useDebridTitle}
+            subtitle={copy.useDebridSubtitle}
+            accessory={
+              <Toggle value={enabled} onValueChange={(v) => setDebrid({ enabled: v })} accessibilityLabel={copy.useDebridTitle} />
             }
-          }
-        };
-        return (
-          <Banner
-            key={service}
-            tone="warning"
-            title={debridDetailCopy.checkCopies(service)}
-            actionLabel={debridDetailCopy.openService(service)}
-            onAction={() => void Linking.openURL(DEBRID_SITES[service]).catch(() => undefined)}
-            onDismiss={() => void dismiss()}
           />
-        );
-      })}
+        </Card>
+      </FocusAnchor>
+
+      {hasWarnings ? <FocusAnchor anchorKey={rowKey(copy.pageTitle)}>{warnings}</FocusAnchor> : null}
 
       {enabled && signedOut ? (
         <Banner

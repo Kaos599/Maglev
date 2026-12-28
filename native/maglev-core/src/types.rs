@@ -33,6 +33,10 @@ pub struct Metadata {
 #[derive(Debug, Clone, Serialize)]
 pub struct Snapshot {
     pub id: String,
+    /// Internal per-addition identity; absent when its provenance is unknown.
+    pub backup_instance_id: Option<String>,
+    #[serde(rename = "transferInstance")]
+    pub transfer_instance: Option<String>,
     pub name: String,
     pub state: TorrentState,
     pub paused_by: Option<String>,
@@ -110,6 +114,8 @@ pub struct Snapshot {
     pub resolving_secs: Option<i64>,
     /// The tracker may contain credentials. Do not export a magnet or offer another lookup.
     pub private_discovery: bool,
+    /// Whether the live handle can determine privacy (including a known restriction); false for synthetic snapshots.
+    pub metadata_known: bool,
     /// Seconds a torrent with metadata has waited with no peer and no byte, or null.
     pub stalled_secs: Option<i64>,
     /// "Resume anyway": the rule pauses (Wi-Fi only, battery, charging, schedule,
@@ -251,6 +257,10 @@ pub struct AddOptions {
     /// A Restore confirmation must never fall through to a new transfer.
     #[serde(default, deserialize_with = "repair_hash")]
     pub repair_info_hash: Option<String>,
+    /// Claim a fresh magnet without merging trackers into an existing row.
+    pub restore_from_backup: bool,
+    /// Android sets this for a supplied saved directory before filling in the active target.
+    pub restore_folder_exact: bool,
     pub only_files: Option<Vec<u32>>,
     pub paused: bool,
     pub output_folder: Option<String>,

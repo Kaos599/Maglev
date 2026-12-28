@@ -70,7 +70,7 @@ export default function DebridScreen() {
 
   const [moreOpen, setMoreOpen] = useState(false);
   const moreRef = useRef<any>(null);
-  const [removeOpen, setRemoveOpen] = useState(false);
+  const [removeRow, setRemoveRow] = useState<DebridRow | null>(null);
   const [busy, setBusy] = useState(false);
   // Ticks are the files' places in the service's list; they become path keys only when sent.
   const [picked, setPicked] = useState<ReadonlySet<number>>(() => new Set());
@@ -176,7 +176,7 @@ export default function DebridScreen() {
       if (!row || busy) return;
       if (kind === 'remove') {
         haptic('warn');
-        setRemoveOpen(true);
+        setRemoveRow(row);
         return;
       }
       setBusy(true);
@@ -227,9 +227,7 @@ export default function DebridScreen() {
   const buttons = all.filter((a) => a.kind !== 'remove' && a.kind !== 'chooseFiles' && a.kind !== 'pause' && a.kind !== 'resume' && !(doneOne && a.kind === 'share'));
   const headerAction = all.find((a) => a.kind === 'pause' || a.kind === 'resume') ?? null;
   const archiveLine = job.phase === 'done' ? debridArchiveLine(job) : null;
-  const removeNote = debridRemoveNote(job);
   const childById = new Map<string, DownloadSnapshot>(row.children.map((d) => [d.id, d]));
-  const sized = row.children.reduce((n, d) => n + d.downloaded, 0);
   const listed = choices ?? [];
   const pickedBytes = listed.reduce((n, f) => (picked.has(f.index) ? n + (f.size ?? 0) : n), 0);
   const totalBytes = listed.reduce((n, f) => n + (f.size ?? 0), 0);
@@ -400,19 +398,20 @@ export default function DebridScreen() {
           onPress={() => {
             setMoreOpen(false);
             haptic('warn');
-            afterSheetCloses(() => setRemoveOpen(true));
+            afterSheetCloses(() => setRemoveRow(row));
           }}
         />
       </Sheet>
       <DeleteSheet
-        visible={removeOpen}
+        visible={!!removeRow}
         count={1}
-        bytes={sized}
-        note={removeNote}
-        onClose={() => setRemoveOpen(false)}
+        bytes={removeRow?.children.reduce((n, d) => n + d.downloaded, 0) ?? 0}
+        note={removeRow ? debridRemoveNote(removeRow.job) : null}
+        onClose={() => setRemoveRow(null)}
         onConfirm={(deleteFiles) => {
-          setRemoveOpen(false);
-          void actions.remove(row, deleteFiles).then((ok) => {
+          setRemoveRow(null);
+          if (!removeRow) return;
+          void actions.remove(removeRow, deleteFiles).then((ok) => {
             if (ok) leave();
           });
         }}

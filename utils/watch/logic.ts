@@ -368,3 +368,29 @@ export function filtersLine(w: Watch): string {
 export function intervalLabel(h: IntervalHours): string {
   return h === 1 ? 'Every hour' : h === 24 ? 'Every day' : `Every ${h} hours`;
 }
+
+// Preserve non-Latin titles, which the ordinary ASCII match can collapse to an empty string.
+export function watchIdentity(w: Watch): string {
+  const query = w.query.normalize('NFC').toLowerCase();
+  return JSON.stringify([w.category, query.replace(/[^a-z0-9\u0080-\uffff]+/g, '') || query]);
+}
+
+/** Validate the whole batch before the tolerant watch reader can drop or truncate rows. */
+export function checkedWatches(raw: unknown): Watch[] {
+  if (!Array.isArray(raw) || raw.length > MAX_WATCHES) throw new Error('Invalid watch list');
+  const rows = normalizeWatches(raw);
+  if (rows.length !== raw.length) throw new Error('Unreadable watch');
+  const ids = new Set<string>();
+  const titles = new Set<string>();
+  rows.forEach((row, i) => {
+    const original = raw[i];
+    if (!row.id.trim() || ids.has(row.id) || titles.has(watchIdentity(row)) ||
+        original.query.trim().replace(/\s+/g, ' ') !== row.query ||
+        (original.category !== undefined && original.category !== row.category)) {
+      throw new Error('Ambiguous watch');
+    }
+    ids.add(row.id);
+    titles.add(watchIdentity(row));
+  });
+  return rows;
+}

@@ -3722,8 +3722,7 @@ mod tests {
         let mut side = Sidecar::new("https://x.test/a.bin", "a.bin", Some(1000), Some("\"v\"".into()));
         side.segments = at(50, 550);
         side.save(&path).unwrap();
-        let bad = File::open("/dev/null").unwrap();
-        assert!(bad.sync_data().is_err(), "this system syncs a device file");
+        let bad = super::super::stop_sync_tests::no_sync_here(&d, &dir);
         let shared = PartsShared::new(bad, at(400, 700), 1000, "\"v\"".into(), 0, Arc::default());
         d.flush_parts("dl_a", &shared, &mut side, &path);
         assert_eq!(Sidecar::load(&path).unwrap().segments, at(50, 550));

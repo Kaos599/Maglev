@@ -1,6 +1,7 @@
 // Error → action mapping for the torrent detail error banner, and for a debrid job's stop.
 // Pure TS: no React import. Unknown codes fall back to the INTERNAL row (a debrid code, to DEBRID_UNKNOWN).
 
+import { notices } from '../../constants/copy.ts';
 import type { DebridService } from 'maglev-engine';
 import { ERROR_ACTION_KIND, debridErrorCopy, type DebridRowActionKind } from '../../utils/debridCopy.ts';
 
@@ -28,6 +29,7 @@ export function actionsFor(code: string, ctx: { pausedBy?: string | null }): Err
   if (ctx.pausedBy === 'storage_unavailable') return { ...STORAGE_UNAVAILABLE };
   if (ctx.pausedBy === 'storage_full') return { ...DISK_FULL };
   if (code === 'DISK_FULL') return { ...DISK_FULL };
+  if (code === 'MEMBER_ACCESS_DENIED') return { message: notices.inline.openFileFailed, primary: 'retry' };
   if (code === 'PERMISSION') return { ...PERMISSION };
   if (code === 'FILES_MISSING') return { ...FILES_MISSING };
   if (code === 'NETWORK' || code.includes('TRACKER')) return { ...NETWORK };

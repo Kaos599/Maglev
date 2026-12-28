@@ -2,7 +2,7 @@
 
 _Guias, solução de problemas, mensagens de erro e referência de configurações do Maglev, o baixador grátis de vídeos, arquivos e torrents para Android._
 
-Latest: **1.7**. Barra de link copiado, torrents concluídos que abrem na hora, nomes de arquivos melhores.
+Latest: **1.8**
   Ler notas de versão
 
   Referência rápida

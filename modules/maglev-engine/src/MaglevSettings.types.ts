@@ -34,8 +34,8 @@ export type AutoRetryMode = 'off' | 'after';
 /** Whole minutes to wait before a failed download tries again, 1 to AUTO_RETRY_MAX_MIN. */
 export type AutoRetryDelayMin = number;
 /** "Stop waiting for peers after", minutes. 0 = never. */
-export type PeerTimeoutMins = 0 | 10 | 30 | 60 | 360;
-export const PEER_TIMEOUT_OPTIONS: readonly PeerTimeoutMins[] = [10, 30, 60, 360, 0];
+export const PEER_TIMEOUT_OPTIONS = [5, 10, 30, 60, 180, 360, 720, 0] as const;
+export type PeerTimeoutMins = (typeof PEER_TIMEOUT_OPTIONS)[number];
 export const DEFAULT_PEER_TIMEOUT_MINS: PeerTimeoutMins = 10;
 /** The stops on the slider. Any whole number of minutes up to the max can also be typed. */
 export const AUTO_RETRY_DELAYS: readonly AutoRetryDelayMin[] = [1, 5, 15, 30, 60];

@@ -81,7 +81,7 @@ One action is one call into the tab store (`utils/browser/tabStore.ts`), which r
 | `OpenLink` | `app/browser.tsx` `linkGroup`, used by `openLinkInTab`, the new-window handler and the pop-up card's Open |
 | `OpenLinkInGroup` | `tabs.ts` `openInGroup`; the row in `components/browser/LinkMenu.tsx`, hidden on a normal tab while private browsing is on |
 | `Swipe` | `tabs.ts` `swipeStrip`, passed as `strip` to `components/browser/AddressSwipe.tsx` from `app/browser.tsx`; `utils/browser/tabSwipe.ts` stops at the ends |
-| strip (`StripMatchesTab`) | `tabs.ts` `activeGroup`, read on every render of `app/browser.tsx` to show `components/browser/GroupStrip.tsx` |
+| strip (`StripMatchesTab`) | `tabs.ts` `activeGroup`, read on every render of `app/browser.tsx` to show `components/browser/GroupStrip.tsx`. Its optional icon buttons dispatch `Select` for an inactive tab and `CloseTab` for the current one. Scrolling the strip makes no tab transition |
 | `ToggleLinkPref` | `utils/prefs/browser.ts` `openLinksInGroup` and its row in `app/settings/browser-general.tsx` |
 | `PrivateOn`, `PrivateOff` | `tabStore.ts` `onPrefs` (deletes the saved tabs and groups, or drops them; bumps the Undo epoch so the Undo window ends) |
 | `Save`, group writes | `tabStore.ts` `commit` (a change to groups calls `saveNow`, others the 500 ms save); `utils/history/index.ts` `saveTabsNow`; `utils/history/store.ts` `saveTabs` (tabs and groups in one transaction) |

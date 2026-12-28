@@ -1,10 +1,15 @@
 /**
- * What floats over the bottom of a screen (the Found button, the add button, the selection bar), so the app's one notice
- * can sit above it. Each tells where it is when asked; nothing is measured while no notice is up.
+ * Keeps the app's one notice and what floats at the bottom of a screen apart. A bar (the selection bar, the group strip)
+ * tells where it is and the notice sits above it. A button (the add button, the Found button) moves up instead, so the
+ * notice keeps its place. Nothing is measured while no notice is up.
  */
-import { useEffect, useRef, type RefObject, type ComponentRef } from 'react';
+import { useEffect, useRef, useSyncExternalStore, type RefObject, type ComponentRef } from 'react';
 import type { View } from 'react-native';
 import { useIsFocused } from 'expo-router';
+import { useSharedValue, withTiming, type SharedValue } from 'react-native-reanimated';
+import { spacing } from '../../constants/theme';
+import { liftOverNotice } from '../../utils/viewNotice';
+import { useMotion } from './useMotion';
 
 /** Top and bottom edges in window coordinates. */
 export interface ObstacleEdges {
@@ -56,4 +61,48 @@ export function useNoticeObstacle(
       noticeObstaclesChanged();
     };
   }, [focused, moved, ref]);
+}
+
+let notice: ObstacleEdges | null = null;
+const noticeListeners = new Set<() => void>();
+const onNotice = (listener: () => void) => {
+  noticeListeners.add(listener);
+  return () => { noticeListeners.delete(listener); };
+};
+const noticeNow = () => notice;
+
+/** Where the notice is, or null when there is none. Only NoticeHost calls this. */
+export function noticeIsAt(edges: ObstacleEdges | null): void {
+  if (notice?.top === edges?.top && notice?.bottom === edges?.bottom) return;
+  notice = edges;
+  noticeListeners.forEach((l) => l());
+}
+
+/**
+ * How far up a floating button has to be drawn, animated. `ref` is a view that does not move with it, and `edges` turns
+ * that view's place into the button's own at rest (null: nothing is drawn) with the highest it may go.
+ */
+export function useNoticeLift(
+  ref: RefObject<ComponentRef<typeof View> | null>,
+  edges: (y: number, height: number) => (ObstacleEdges & { limit?: number }) | null,
+  moved: string,
+): SharedValue<number> {
+  const focused = useIsFocused();
+  const at = useSyncExternalStore(onNotice, noticeNow, noticeNow);
+  const { disabled, base, easing } = useMotion();
+  const lift = useSharedValue(0);
+  const latest = useRef(edges);
+  latest.current = edges;
+  useEffect(() => {
+    let current = true;
+    const go = (to: number) => { lift.value = disabled ? to : withTiming(to, { duration: base, easing }); };
+    if (!focused || !at) go(0);
+    else ref.current?.measureInWindow((_x, y, _w, h) => {
+      if (!current) return;
+      const button = latest.current(y, h);
+      go(button ? liftOverNotice(button, at, spacing.sm, button.limit) : 0);
+    });
+    return () => { current = false; };
+  }, [focused, at, moved, disabled, base, easing, lift, ref]);
+  return lift;
 }

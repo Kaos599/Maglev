@@ -441,6 +441,20 @@ async function main() {
   check('a blank title adds no site host either', !/site\.test/.test(said(mk('a', { pageTitle: '  ' })).text) && !/example/.test(said(mk('a', { pageTitle: '', pageUrl: 'https://m.news.example.co.uk/x' })).text));
   check('a file never names the CDN host', !/cdn\.test/.test(said(mk('a', { pageTitle: '' })).text));
   check('a stream of unknown quality still names its host, to tell two apart', /cdn\.test/.test(said(mk('s', { stream: 'hls', ext: 'm3u8' })).text));
+  {
+    const one = mk('one', { name: 'Film', stream: 'hls', ext: 'm3u8', url: 'https://one.test/master.m3u8', height: null });
+    const two = mk('two', { name: 'Film', stream: 'hls', ext: 'm3u8', url: 'https://two.test/master.m3u8', height: null });
+    const labels = row.streamRowLabels([one, two]);
+    const details = [one, two].map(item => row.foundRowMeta(item, { size: null, estimate: false, height: 720, pending: false }, false, labels.get(item.id)));
+    check('equal probed qualities keep different stream hosts on screen and spoken', details[0].text !== details[1].text && details[0].spoken !== details[1].spoken && /one\.test/.test(details[0].text) && /two\.test/.test(details[1].text));
+  }
+  {
+    const hls = mk('hls', { name: 'Film', stream: 'hls', ext: 'm3u8', url: 'https://cdn.test/master.m3u8', height: null });
+    const dash = mk('dash', { name: 'Film', stream: 'dash', ext: 'mpd', url: 'https://cdn.test/master.mpd', height: null });
+    const labels = row.streamRowLabels([hls, dash]);
+    const [one, two] = [hls, dash].map(item => row.foundRowMeta(item, { size: null, estimate: false, height: 720, pending: false }, false, labels.get(item.id)));
+    check('same-host streams with different formats stay distinct after learning the same quality', one.text !== two.text && one.spoken !== two.spoken);
+  }
   check('a dash while a size may still come, words once nobody would tell', said(mk('a'), { pending: true }).text === '— · MP4' && said(mk('a')).text.startsWith('Size unknown'));
   check('an estimate is "~" on screen and "about" aloud', /^~2\.0 MB/.test(said(mk('s', { stream: 'hls', ext: 'm3u8' }), { size: 2 * MB, estimate: true }).text) && /^about 2\.0 MB, /.test(said(mk('s', { stream: 'hls', ext: 'm3u8' }), { size: 2 * MB, estimate: true }).spoken));
   check('nothing is read for a size still on its way', said(mk('a'), { pending: true }).spoken === 'MP4');

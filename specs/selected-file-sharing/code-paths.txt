@@ -1,0 +1,7 @@
+app/(tabs)/index.tsx
+app/torrent/[id].tsx
+components/detail/torrentFileSharing.ts
+components/transfers/BulkBar.tsx
+modules/maglev-engine/android/src/main/java/com/maglev/engine/EngineHost.kt
+modules/maglev-engine/android/src/main/java/com/maglev/engine/storage/FileActions.kt
+modules/maglev-engine/android/src/main/java/com/maglev/engine/storage/ShareSelection.kt

@@ -72,7 +72,7 @@ appearance-swipe-actions:
 appearance-tab-names:
   summary: Shows the name under each icon in the bottom bar. When off, the bar
     shows icons only and is lower.
-  default: On
+  default: Off
   when: With names off, hold a tab to see its name.
 appearance-tabs:
   summary: Chooses which tabs appear in the bar and their order; Transfers and
@@ -111,36 +111,43 @@ assistant-tokens:
   summary: The tokens the Assistant has sent and received on this phone, with
     input and output on the second line. It appears only after the first use.
 backup-export:
-  summary: Saves your settings, bookmarks, lists, torrents and downloads to one
-    backup file, without passwords, API keys or tokens.
-  when: Do it before changing phones or after setting things up the way you like.
+  summary: Saves the parts you select to one unencrypted file.
+  when: Anyone with the file can read it. Keep it somewhere private.
 backup-include-stats:
-  summary: Adds your download stats to the backup, including the names of what you
-    downloaded and the sites they came from.
+  summary: Daily and monthly totals include private activity. Stats can also
+    include names and sites for public transfers you back up.
   default: Off
+  when: Maglev remembers your export choice. Turn Stats on separately when restoring.
 backup-part-assistant:
-  summary: Restores your assistant preferences.
+  summary: Saves your assistant preferences. Chat history stays on this phone.
+backup-part-bookmarks:
+  summary: Adds saved bookmarks and folders to the ones on this phone.
+backup-part-browser:
+  summary: Saves browser preferences such as text size and video quality.
+    Site exceptions stay on this phone.
 backup-part-downloads:
-  summary: Adds the backup's downloads again, paused.
-  when: Files are not in the backup, so Maglev checks the saved folder first.
+  summary: Saves download records. Restored downloads start paused.
+  when: Copy the files separately.
 backup-part-feeds:
-  summary: Restores your feeds, their auto-download rules and the titles you watch.
+  summary: Saves your feeds, their rules and the titles you watch.
+  when: Turn on any new rules in Feeds after restoring.
+backup-part-history:
+  summary: Saves sites and page paths from normal browsing, with visit times
+    and counts. Page titles and private browsing history stay out.
+  default: Off
+  when: Select this for each export and again on restore.
 backup-part-schedule:
-  summary: Restores your scheduled downloads and their rules.
+  summary: Restoring a schedule replaces the one on this phone.
 backup-part-search:
-  summary: Restores your search sources and which ones are on.
+  summary: Saves your search sources and which ones are on.
 backup-part-settings:
-  summary: Restores your settings, browser preferences, bookmarks and your update
-    and list choices.
-  when: It replaces the settings on this phone after you confirm.
-backup-part-stats:
-  summary: Restores the stats saved in the backup file.
-  when: It only shows when the file has stats.
+  summary: Saves app settings, including update and list preferences.
+  when: Confirm before replacing settings on this phone. Browser preferences and bookmarks have separate switches.
 backup-part-torrents:
-  summary: Adds the backup's torrents again, paused.
-  when: Files are not in the backup, so Maglev checks the saved folder first.
+  summary: Saves public torrent records. Restored torrents start paused.
+  when: Copy the files separately.
 backup-restore:
-  summary: Opens a backup file and shows what it holds so you can pick what to restore.
+  summary: Opens a backup so you can review its contents and choose what to restore.
 browser-ad-blocking:
   summary: Blocks ads and trackers on the pages you open.
   default: On
@@ -212,6 +219,8 @@ passwords-saved:
 passwords-import:
   summary: Reads a CSV or JSON file from another browser or password app. You
     see what is in it before anything is added, and you can undo the import.
+passwords-undo:
+  summary: For 24 hours after an import, you can remove passwords it added and restore passwords it replaced. Passwords you edited afterward stay as they are.
 passwords-export:
   summary: Writes a CSV file that other browsers can import. Anyone who opens
     the file can read the passwords in it.
@@ -267,6 +276,9 @@ browser-keep-private-site-choices:
     browsing ends.
   default: Off
   when: Turn it on if you want those choices to stick.
+browser-group-tab-icons:
+  summary: Shows site icons in tabs, groups, bookmarks, history and on the start page. In the bottom bar, tap another icon to switch tabs or the current icon to close it. Turning this off shows site names in the bar and hides site icons throughout the browser.
+  default: On
 browser-links-in-group:
   summary: Puts a link that a tab opens into that tab's group.
   default: Off

@@ -11,6 +11,7 @@ pub enum ErrorCode {
     InvalidSource,
     Duplicate,
     MetadataTimeout,
+    MemberAccessDenied,
     Network,
     NotFound,
     DiskFull,
@@ -26,6 +27,8 @@ pub enum ErrorCode {
     InvalidArgument,
     /// The torrent has no metadata yet (a magnet that is still resolving).
     NotReady,
+    StaleTransfer,
+    NotActive,
     /// The torrent is moving or checking, so the call can't run now.
     InvalidState,
     Internal,
@@ -102,6 +105,7 @@ impl ErrorCode {
         match self {
             ErrorCode::InvalidSource => "INVALID_SOURCE",
             ErrorCode::Duplicate => "DUPLICATE",
+            ErrorCode::MemberAccessDenied => "MEMBER_ACCESS_DENIED",
             ErrorCode::MetadataTimeout => "METADATA_TIMEOUT",
             ErrorCode::Network => "NETWORK",
             ErrorCode::NotFound => "NOT_FOUND",
@@ -115,6 +119,8 @@ impl ErrorCode {
             ErrorCode::Unsupported => "UNSUPPORTED",
             ErrorCode::InvalidArgument => "INVALID_ARGUMENT",
             ErrorCode::NotReady => "NOT_READY",
+            ErrorCode::StaleTransfer => "STALE_TRANSFER",
+            ErrorCode::NotActive => "NOT_ACTIVE",
             ErrorCode::InvalidState => "INVALID_STATE",
             ErrorCode::Internal => "INTERNAL",
             ErrorCode::Cancelled => "CANCELLED",
@@ -502,6 +508,8 @@ mod tests {
             serde_json::to_string(&ErrorCode::MetadataTimeout).unwrap(),
             "\"METADATA_TIMEOUT\""
         );
+        assert_eq!(serde_json::to_string(&ErrorCode::MemberAccessDenied).unwrap(), "\"MEMBER_ACCESS_DENIED\"");
+        assert_eq!(ErrorCode::MemberAccessDenied.as_str(), "MEMBER_ACCESS_DENIED");
         assert_eq!(ErrorCode::MetadataTimeout.as_str(), "METADATA_TIMEOUT");
         assert_eq!(
             serde_json::to_string(&ErrorCode::Cancelled).unwrap(),

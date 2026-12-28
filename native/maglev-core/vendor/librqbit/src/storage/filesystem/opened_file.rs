@@ -9,6 +9,7 @@ use anyhow::Context;
 use parking_lot::{RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 use crate::Error;
+use super::directories::Directories;
 
 pub trait OurFileExt {
     fn pwrite_all_vectored(&self, offset: u64, bufs: [IoSlice<'_>; 2]) -> anyhow::Result<usize>;
@@ -18,17 +19,13 @@ pub trait OurFileExt {
 
 impl OurFileExt for File {
     #[cfg(unix)]
-    fn pwrite_all_vectored(&self, offset: u64, bufs: [IoSlice<'_>; 2]) -> anyhow::Result<usize> {
-        // off_t is 32 bits on 32-bit Android (and on 32-bit Linux built without
-        // _FILE_OFFSET_BITS=64), so pwritev cannot address anything past 2 GiB there.
-        // pwrite_all goes through pwrite64 and takes the u64 as is, so past that point
-        // write the two buffers one after the other instead.
-        match nix::libc::off_t::try_from(offset) {
-            Ok(offset) => {
-                nix::sys::uio::pwritev(self, &bufs, offset).context("error calling pwritev")
-            }
-            Err(_) => pwrite_all_unvectored(self, offset, bufs),
-        }
+    fn pwrite_all_vectored(&self, offset: u64, mut bufs: [IoSlice<'_>; 2]) -> anyhow::Result<usize> {
+        write_all_at(
+            offset,
+            &mut bufs,
+            |offset, bufs| pwrite_vectored_at(self, offset, bufs),
+            |_| Ok(()),
+        )
     }
 
     #[cfg(not(unix))]
@@ -115,26 +112,111 @@ impl OurFileExt for File {
     }
 }
 
-/// What pwrite_all_vectored() falls back to when the offset does not fit the platform's
-/// pwritev: the same bytes, in two plain positional writes.
 #[cfg(unix)]
-fn pwrite_all_unvectored(
-    file: &File,
-    mut offset: u64,
-    bufs: [IoSlice<'_>; 2],
-) -> anyhow::Result<usize> {
-    for buf in &bufs {
-        file.pwrite_all(offset, buf)?;
-        offset += buf.len() as u64;
+fn pwrite_vectored_at(file: &File, offset: u64, bufs: &[IoSlice<'_>]) -> anyhow::Result<usize> {
+    match nix::libc::off_t::try_from(offset) {
+        Ok(offset) => nix::sys::uio::pwritev(file, bufs, offset).context("error calling pwritev"),
+        // On 32-bit Android pwritev cannot address offsets past 2 GiB. FileExt
+        // uses pwrite64 there, so write the remaining slices one at a time.
+        Err(_) => pwrite_first_slice_at(file, offset, bufs),
     }
-    Ok(bufs[0].len() + bufs[1].len())
+}
+
+#[cfg(unix)]
+fn pwrite_first_slice_at(file: &File, offset: u64, bufs: &[IoSlice<'_>]) -> anyhow::Result<usize> {
+    use std::os::unix::fs::FileExt;
+
+    let buf = bufs.iter().find(|buf| !buf.is_empty()).expect("write needs a nonempty slice");
+    Ok(file.write_at(buf, offset)?)
+}
+
+#[cfg(unix)]
+fn write_all_at(
+    mut offset: u64,
+    mut bufs: &mut [IoSlice<'_>],
+    mut write: impl FnMut(u64, &[IoSlice<'_>]) -> anyhow::Result<usize>,
+    mut checkpoint: impl FnMut(Option<u64>) -> anyhow::Result<()>,
+) -> anyhow::Result<usize> {
+    let len: usize = bufs.iter().map(|buf| buf.len()).sum();
+    let mut remaining = len;
+    while remaining != 0 {
+        let written = match write(offset, bufs) {
+            Ok(written) => written,
+            Err(error) => {
+                if error.downcast_ref::<std::io::Error>().is_some_and(|io_error| {
+                    io_error.kind() == std::io::ErrorKind::Interrupted
+                }) || error.downcast_ref::<nix::errno::Errno>() == Some(&nix::errno::Errno::EINTR)
+                {
+                    checkpoint(None)?;
+                    continue;
+                }
+                return Err(error);
+            }
+        };
+        if written == 0 {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::WriteZero,
+                "failed to write whole buffer",
+            )
+            .into());
+        }
+        remaining -= written;
+        if remaining != 0 {
+            // Capture this successful write before the next syscall can fail.
+            offset = offset.checked_add(written as u64).context("write offset overflow")?;
+            checkpoint(Some(offset))?;
+            IoSlice::advance_slices(&mut bufs, written);
+        }
+    }
+    Ok(len)
+}
+
+#[cfg(unix)]
+#[derive(Debug, PartialEq, Eq)]
+struct FileVersion {
+    device: u64,
+    inode: u64,
+    size: u64,
+    modified: (i64, i64),
+    changed: (i64, i64),
+}
+
+#[cfg(unix)]
+impl FileVersion {
+    fn from_metadata(metadata: std::fs::Metadata) -> Option<Self> {
+        use std::os::unix::fs::MetadataExt;
+
+        metadata.is_file().then(|| Self {
+            device: metadata.dev(),
+            inode: metadata.ino(),
+            size: metadata.len(),
+            modified: (metadata.mtime(), metadata.mtime_nsec()),
+            changed: (metadata.ctime(), metadata.ctime_nsec()),
+        })
+    }
+
+    fn read(file: &File) -> Option<Self> {
+        file.metadata().ok().and_then(Self::from_metadata)
+    }
+
+    fn matches_write(&self, before: &Self, end: u64) -> bool {
+        self.device == before.device
+            && self.inode == before.inode
+            && self.size == before.size.max(end)
+    }
 }
 
 #[derive(Default, Debug)]
 struct OpenedFileLocked {
+    directories: Option<std::sync::Arc<Directories>>,
     #[allow(unused)]
     path: PathBuf,
     fd: Option<File>,
+    #[cfg(unix)]
+    version: Option<FileVersion>,
+    /// A changed version after a failed write can identify the retry target, never authorize deletion.
+    #[cfg(unix)]
+    retry_only: bool,
     #[cfg(windows)]
     tried_marking_sparse: bool,
 }
@@ -159,41 +241,82 @@ pub(crate) struct OpenedFile {
 }
 
 impl OpenedFile {
-    pub fn new(path: PathBuf, f: File) -> Self {
+    /// A skipped or missing member has no descriptor until its first use.
+    pub(super) fn new(path: PathBuf, fd: Option<File>, directories: std::sync::Arc<Directories>) -> Self {
         Self {
             file: RwLock::new(OpenedFileLocked {
                 path,
-                fd: Some(f),
-                #[cfg(windows)]
-                tried_marking_sparse: false,
+                #[cfg(unix)]
+                version: fd.as_ref().and_then(FileVersion::read),
+                fd,
+                directories: Some(directories),
+                ..Default::default()
             }),
         }
     }
 
     pub fn new_dummy() -> Self {
-        Self {
-            file: RwLock::new(Default::default()),
-        }
-    }
-
-    /// MAGLEV PATCH (hunk 25, see MAGLEV_PATCH.md): a file that is not opened yet. It is opened on first
-    /// use (`lock_or_open`) by its path. Used for files the user skipped.
-    pub fn new_lazy(path: PathBuf) -> Self {
-        Self {
-            file: RwLock::new(OpenedFileLocked {
-                path,
-                fd: None,
-                #[cfg(windows)]
-                tried_marking_sparse: false,
-            }),
-        }
+        Self { file: RwLock::new(Default::default()) }
     }
 
     /// MAGLEV PATCH (hunk 25): drops the open handle but keeps the path, so the next `lock_or_open`
     /// opens (and, for writes, creates) the file by path again. Waits for readers and writers that
     /// hold the handle. A no-op for a padding file or a file that was taken on pause.
     pub fn close(&self) {
-        self.file.write().fd = None;
+        let mut state = self.file.write();
+        state.fd = None;
+        #[cfg(unix)]
+        {
+            state.version = None;
+        }
+    }
+
+    /// Only used on storage taken out of service. Never pin an unlinked file while waiting for space.
+    #[cfg(unix)]
+    pub fn detach_after_failure(&self) {
+        let mut state = self.file.write();
+        if let Some(file) = state.fd.take() {
+            if state.version.is_some() && FileVersion::read(&file) != state.version {
+                state.version = None;
+                state.retry_only = true;
+            }
+        }
+    }
+
+    /// Lazy skipped members may have no prior version. Lost evidence for a previously
+    /// tracked member is different and cannot be treated as a new selection.
+    #[cfg(unix)]
+    pub fn check_for_retry(&self) -> anyhow::Result<()> {
+        let state = self.file.read();
+        if state.version.is_some() || state.retry_only {
+            Self::check_selected_locked(&state, &state.path, true)?;
+        }
+        Ok(())
+    }
+
+    /// Keep the version of an exclusive creation even if another member fails later.
+    /// An existing occupant never becomes new deletion proof on a failed retry.
+    #[cfg(unix)]
+    pub fn open_for_retry(&self, max_len: u64) -> anyhow::Result<File> {
+        let mut state = self.file.write();
+        let mut options = std::fs::OpenOptions::new();
+        options.read(true).write(true);
+        match options.open(&state.path) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                let file = options.create_new(true).open(&state.path).map_err(super::MemberAccessDenied::classify)?;
+                state.version = FileVersion::read(&file);
+                state.retry_only = false;
+                Ok(file)
+            }
+            Ok(file) => {
+                let actual = FileVersion::read(&file).ok_or(crate::storage::StaleSelectedFile)?;
+                if actual.size > max_len || state.version.as_ref().map_or(state.retry_only, |v| v != &actual) {
+                    return Err(crate::storage::StaleSelectedFile.into());
+                }
+                Ok(file)
+            }
+            Err(e) => Err(super::MemberAccessDenied::classify(e)),
+        }
     }
 
     /// MAGLEV PATCH (hunk 25): opens the file by its path when it has no handle. `create` makes a
@@ -209,18 +332,28 @@ impl OpenedFile {
         }
         if create {
             if let Some(parent) = g.path.parent() {
-                std::fs::create_dir_all(parent)
-                    .with_context(|| format!("error creating folder {parent:?}"))?;
+                g.directories.as_ref().ok_or(Error::FsFileIsNone)?.prepare(parent)?;
             }
         }
-        let f = std::fs::OpenOptions::new()
-            .create(create)
-            .truncate(false)
-            .read(true)
-            .write(true)
-            .open(&g.path)
-            .with_context(|| format!("error opening {:?} in read/write mode", g.path))?;
-        g.fd = Some(f);
+        let mut options = std::fs::OpenOptions::new();
+        options.read(true).write(true);
+        if create {
+            match options.clone().create_new(true).open(&g.path) {
+                Ok(file) => {
+                    #[cfg(unix)]
+                    {
+                        g.version = FileVersion::read(&file);
+                        g.retry_only = false;
+                    }
+                    g.fd = Some(file);
+                    return Ok(());
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+                Err(error) => return Err(error.into()),
+            }
+        }
+        g.fd = Some(options.open(&g.path)
+            .with_context(|| format!("error opening {:?} in read/write mode", g.path))?);
         Ok(())
     }
 
@@ -231,6 +364,160 @@ impl OpenedFile {
             self.reopen(create)?;
         }
         Ok(self.lock_read()?)
+    }
+
+    #[cfg(unix)]
+    pub fn pwrite_all(&self, offset: u64, buf: &[u8]) -> anyhow::Result<()> {
+        self.write_all_at(offset, &mut [IoSlice::new(buf)], pwrite_first_slice_at)?;
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    pub fn pwrite_all_vectored(
+        &self, offset: u64, mut bufs: [IoSlice<'_>; 2],
+    ) -> anyhow::Result<usize> {
+        self.write_all_at(offset, &mut bufs, pwrite_vectored_at)
+    }
+
+    #[cfg(unix)]
+    fn write_all_at(
+        &self,
+        offset: u64,
+        bufs: &mut [IoSlice<'_>],
+        mut write: impl FnMut(&File, u64, &[IoSlice<'_>]) -> anyhow::Result<usize>,
+    ) -> anyhow::Result<usize> {
+        let len: usize = bufs.iter().map(|buf| buf.len()).sum();
+        let write_end = if len == 0 {
+            None
+        } else {
+            Some(offset.checked_add(len as u64).context("write offset overflow")?)
+        };
+        self.modify_with_progress(true, write_end, |file, checkpoint| {
+            write_all_at(offset, bufs, |offset, bufs| write(file, offset, bufs), checkpoint)
+        })
+    }
+
+    #[cfg(unix)]
+    pub fn modify<T>(
+        &self, create: bool, write: impl FnOnce(&File) -> anyhow::Result<T>,
+    ) -> anyhow::Result<T> {
+        self.modify_with_progress(create, None, |file, _| write(file))
+    }
+
+    /// Advance the expected version only across a write that started from known bytes.
+    /// A nonempty positioned write may grow the file only through its final offset.
+    #[cfg(unix)]
+    fn modify_with_progress<T>(
+        &self,
+        create: bool,
+        write_end: Option<u64>,
+        write: impl FnOnce(&File, &mut dyn FnMut(Option<u64>) -> anyhow::Result<()>) -> anyhow::Result<T>,
+    ) -> anyhow::Result<T> {
+        if self.file.read().fd.is_none() {
+            self.reopen(create)?;
+        }
+        let mut state = self.file.write();
+        let file = state.fd.as_ref().ok_or(Error::FsFileIsNone)?;
+        let mut known = state.version.is_some() && FileVersion::read(file) == state.version;
+        let mut progress = None;
+        let result = write(file, &mut |written_end| {
+            if known {
+                let before = progress.as_ref().or(state.version.as_ref()).unwrap();
+                let current = FileVersion::read(file);
+                known = current.as_ref().is_some_and(|current| match written_end {
+                    // A short write can only extend the file through the bytes it reported.
+                    Some(end) => current.matches_write(before, end),
+                    // An interrupted syscall reported no bytes. It cannot explain a change.
+                    None => current == before,
+                });
+                if !known {
+                    return Err(crate::storage::StaleSelectedFile.into());
+                }
+                progress = current;
+            }
+            Ok(())
+        });
+        let mut after = known.then(|| FileVersion::read(file)).flatten();
+        let expected = progress.as_ref().or(state.version.as_ref());
+        let result = result.and_then(|value| {
+            if let Some((before, end)) = expected.zip(write_end).filter(|_| known) {
+                if !after.as_ref().is_some_and(|current| current.matches_write(before, end)) {
+                    after = None;
+                    return Err(crate::storage::StaleSelectedFile.into());
+                }
+            }
+            Ok(value)
+        });
+        if state.version.is_some() && (after.is_none() || (result.is_err() && after.as_ref() != expected)) {
+            state.retry_only = true;
+        }
+        state.version = after;
+        result
+    }
+
+    /// Only failed storage retains a version without a descriptor. Ordinary close clears both.
+    pub fn check_selected(&self, path: &std::path::Path) -> anyhow::Result<()> {
+        let state = self.file.read();
+        Self::check_selected_locked(&state, path, false).map(|_| ())
+    }
+
+    pub fn remove_selected(&self, path: &std::path::Path) -> anyhow::Result<bool> {
+        let mut state = self.file.write();
+        let named = Self::check_selected_locked(&state, path, false)?;
+        if named {
+            std::fs::remove_file(path)?;
+        }
+        #[cfg(unix)]
+        {
+            state.version = None;
+            if let Some(file) = state.fd.as_ref().filter(|file| is_unlinked(file)) {
+                // Boundary pieces still need the descriptor. Reclaim space only after the
+                // filesystem confirms that this inode has no names left, including aliases.
+                if named {
+                    if let Err(error) = file.set_len(0) {
+                        tracing::warn!(%error, "could not reclaim blocks from an unlinked file");
+                    }
+                }
+                return Ok(named);
+            }
+        }
+        state.fd = None;
+        Ok(named)
+    }
+
+    fn check_selected_locked(
+        state: &OpenedFileLocked, path: &std::path::Path, for_retry: bool,
+    ) -> anyhow::Result<bool> {
+        use crate::storage::StaleSelectedFile;
+
+        if state.path != path {
+            return Err(StaleSelectedFile.into());
+        }
+        let metadata = match std::fs::symlink_metadata(path) {
+            Ok(metadata) => metadata,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                if state.fd.is_none() {
+                    return Ok(false);
+                }
+                #[cfg(unix)]
+                if state.fd.as_ref().is_some_and(is_unlinked) {
+                    return Ok(false);
+                }
+                return Err(StaleSelectedFile.into());
+            }
+            Err(_) => return Err(StaleSelectedFile.into()),
+        };
+        #[cfg(unix)]
+        if let Some(named) = FileVersion::from_metadata(metadata) {
+            if (for_retry || !state.retry_only) && state.version.as_ref() == Some(&named)
+                && state.fd.as_ref().is_none_or(|file| FileVersion::read(file).as_ref() == Some(&named))
+            {
+                return Ok(true);
+            }
+        }
+        #[cfg(not(unix))]
+        let _ = (metadata, for_retry);
+        Err(StaleSelectedFile.into())
     }
 
     pub fn take_clone(&self) -> anyhow::Result<Self> {
@@ -273,6 +560,13 @@ impl OpenedFile {
         let g = parking_lot::RwLockWriteGuard::downgrade(g);
         Ok(RwLockReadGuard::try_map(g, |f| f.fd.as_ref()).ok().unwrap())
     }
+}
+
+#[cfg(unix)]
+fn is_unlinked(file: &File) -> bool {
+    use std::os::unix::fs::MetadataExt;
+
+    file.metadata().is_ok_and(|metadata| metadata.nlink() == 0)
 }
 
 #[cfg(test)]
@@ -357,7 +651,249 @@ mod tests {
         check_pwrite_all_vectored(
             "test_pwrite_all_unvectored_past_2gib",
             (1u64 << 31) + 12345,
-            super::pwrite_all_unvectored,
+            |file, offset, mut bufs| {
+                super::write_all_at(
+                    offset,
+                    &mut bufs,
+                    |offset, bufs| super::pwrite_first_slice_at(file, offset, bufs),
+                    |_| Ok(()),
+                )
+            },
         );
+    }
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn partial_write_retry_rejects_replacement_even_of_same_length() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("member");
+    let member = OpenedFile::new(path.clone(), Some(File::create_new(&path)?), Directories::new(dir.path().to_owned()));
+    let err = member.modify(false, |file| -> anyhow::Result<()> {
+        file.pwrite_all(0, b"partial")?;
+        Err(std::io::Error::from_raw_os_error(nix::libc::ENOSPC).into())
+    }).unwrap_err();
+    assert_eq!(err.downcast_ref::<std::io::Error>().unwrap().raw_os_error(), Some(nix::libc::ENOSPC));
+    member.detach_after_failure();
+    assert!(member.check_selected(&path).is_err(), "partial progress is not deletion proof");
+    drop(member.open_for_retry(16)?);
+    std::fs::rename(&path, dir.path().join("original"))?;
+    std::fs::write(&path, b"another")?;
+    assert!(member.open_for_retry(16).is_err(), "retry adopted a replacement");
+    assert!(member.remove_selected(&path).is_err());
+    assert_eq!(std::fs::read(&path)?, b"another");
+    Ok(())
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn short_write_then_disk_full_preserves_only_verified_deletion() -> anyhow::Result<()> {
+    use std::os::unix::fs::FileExt;
+
+    let dir = tempfile::tempdir()?;
+    for case in [
+        "same",
+        "replacement",
+        "changed during failed write",
+        "changed during short write",
+        "interrupted",
+        "changed during interrupted write",
+    ] {
+        let path = dir.path().join(case);
+        let member = OpenedFile::new(path.clone(), Some(File::create_new(&path)?), Directories::new(dir.path().to_owned()));
+        let mut bufs = [IoSlice::new(b"partial"), IoSlice::new(b"remaining")];
+        let mut interrupted = false;
+        let err = member
+            .write_all_at(0, &mut bufs, |file, offset, bufs| {
+                if offset == 0 {
+                    assert_eq!(bufs[0].len(), 7);
+                    let written = file.write_at(&bufs[0][..4], offset)?;
+                    assert_eq!(written, 4);
+                    if case == "changed during short write" {
+                        std::fs::OpenOptions::new().write(true).open(&path)?.set_len(5)?;
+                    }
+                    return Ok(written);
+                }
+                assert_eq!(offset, 4);
+                assert_eq!(&*bufs[0], b"ial");
+                assert_eq!(&*bufs[1], b"remaining");
+                if !interrupted && case == "interrupted" {
+                    interrupted = true;
+                    return Err(anyhow::Error::new(nix::errno::Errno::EINTR).context("error calling pwritev"));
+                }
+                if !interrupted && case == "changed during interrupted write" {
+                    interrupted = true;
+                    std::fs::OpenOptions::new().write(true).open(&path)?.set_len(5)?;
+                    return Err(std::io::Error::from_raw_os_error(nix::libc::EINTR).into());
+                }
+                if matches!(case, "changed during short write" | "changed during interrupted write") {
+                    return Ok(file.write_at(&bufs[0], offset)?);
+                }
+                if case == "changed during failed write" {
+                    file.set_len(5)?;
+                }
+                Err(std::io::Error::from_raw_os_error(nix::libc::ENOSPC).into())
+            })
+            .unwrap_err();
+        if matches!(case, "changed during short write" | "changed during interrupted write") {
+            assert!(err.is::<crate::storage::StaleSelectedFile>());
+        } else {
+            assert_eq!(err.downcast_ref::<std::io::Error>().unwrap().raw_os_error(), Some(nix::libc::ENOSPC));
+        }
+        member.detach_after_failure();
+        assert!(member.lock_read().is_err());
+
+        match case {
+            "same" | "interrupted" => {
+                assert_eq!(std::fs::read(&path)?, b"part");
+                member.remove_selected(&path)?;
+                assert!(!path.exists());
+            }
+            "replacement" => {
+                std::fs::rename(&path, dir.path().join("original"))?;
+                std::fs::write(&path, b"safe")?;
+                assert!(member.remove_selected(&path).is_err());
+                assert_eq!(std::fs::read(&path)?, b"safe");
+            }
+            _ => {
+                assert!(member.remove_selected(&path).is_err());
+                assert_eq!(std::fs::read(&path)?, b"part\0");
+            }
+        }
+    }
+    Ok(())
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn final_write_rejects_unexplained_growth() -> anyhow::Result<()> {
+    use std::{io::Write, os::unix::fs::FileExt};
+
+    let dir = tempfile::tempdir()?;
+    for (case, short_first, vectored) in [
+        ("full scalar write", false, false),
+        ("scalar continuation", true, false),
+        ("full vectored write", false, true),
+        ("vectored continuation", true, true),
+    ] {
+        let path = dir.path().join(case);
+        let file = File::create_new(&path)?;
+        file.set_len(16)?;
+        let member = OpenedFile::new(
+            path.clone(),
+            Some(file),
+            Directories::new(dir.path().to_owned()),
+        );
+        let bytes = b"abcdefghijklmnop";
+        let mut single = [IoSlice::new(bytes)];
+        let mut double = [IoSlice::new(&bytes[..7]), IoSlice::new(&bytes[7..])];
+        let bufs: &mut [IoSlice<'_>] = if vectored { &mut double } else { &mut single };
+        let result = member.write_all_at(0, bufs, |file, offset, bufs| {
+            if short_first && offset == 0 {
+                file.write_all_at(&bufs[0][..4], offset)?;
+                return Ok(4);
+            }
+
+            let written = if vectored {
+                pwrite_vectored_at(file, offset, bufs)?
+            } else {
+                pwrite_first_slice_at(file, offset, bufs)?
+            };
+            if offset + written as u64 == 16 {
+                std::fs::OpenOptions::new().append(true).open(&path)?.write_all(b"!")?;
+            }
+            Ok(written)
+        });
+        assert!(result.is_err_and(|error| error.is::<crate::storage::StaleSelectedFile>()), "{case}");
+        member.detach_after_failure();
+        assert!(member.remove_selected(&path).is_err(), "{case}");
+        assert_eq!(std::fs::read(&path)?, b"abcdefghijklmnop!", "{case}");
+    }
+    Ok(())
+}
+
+#[cfg(all(test, unix))]
+mod directory_receipts {
+    use super::{Directories, File, OpenedFile};
+    use std::{fs, os::unix::fs::symlink, path::Path};
+
+    #[test]
+    fn eager_member_recreates_owned_parents_after_close_and_keeps_siblings() -> anyhow::Result<()> {
+        let root = tempfile::tempdir()?;
+        let dirs = Directories::new(root.path().to_owned());
+        let user = root.path().join("user");
+        fs::create_dir(&user)?;
+        let parent = user.join("owned/deep");
+        dirs.prepare(&parent)?;
+        let first = parent.join("a");
+        let member = OpenedFile::new(first.clone(), Some(File::create_new(&first)?), dirs.clone());
+        assert!(member.remove_selected(&first)?);
+        dirs.prune(Path::new("user/owned/deep/a"));
+        assert!(!user.join("owned").try_exists()?);
+
+        // Removal can keep an unlinked handle for boundary pieces. Force a fresh open.
+        member.close();
+        let member = member.take_clone()?;
+        member.pwrite_all(0, b"again")?;
+        assert_eq!(fs::read(&first)?, b"again");
+        let second = parent.join("b");
+        let sibling = OpenedFile::new(second.clone(), None, dirs.clone());
+        sibling.pwrite_all(0, b"other")?;
+        assert!(member.remove_selected(&first)?);
+        dirs.prune(Path::new("user/owned/deep/a"));
+        assert_eq!(fs::read(&second)?, b"other");
+        assert!(sibling.remove_selected(&second)?);
+        dirs.prune(Path::new("user/owned/deep/b"));
+        assert!(!user.join("owned").try_exists()?);
+        assert!(user.is_dir());
+        Ok(())
+    }
+
+    #[test]
+    fn missing_and_replaced_members_do_not_report_an_unlink() -> anyhow::Result<()> {
+        let root = tempfile::tempdir()?;
+        let dirs = Directories::new(root.path().to_owned());
+        let path = root.path().join("owned/a");
+        let member = OpenedFile::new(path.clone(), None, dirs);
+        member.pwrite_all(0, b"mine")?;
+        fs::remove_file(&path)?;
+        assert!(!member.remove_selected(&path)?);
+        assert!(root.path().join("owned").is_dir());
+        fs::write(&path, b"safe")?;
+        assert!(member.remove_selected(&path).is_err());
+        assert_eq!(fs::read(&path)?, b"safe");
+        Ok(())
+    }
+
+    #[test]
+    fn pruning_rechecks_directory_identity_and_refuses_linked_ancestors() -> anyhow::Result<()> {
+        for linked in [false, true] {
+            let root = tempfile::tempdir()?;
+            let dirs = Directories::new(root.path().to_owned());
+            let relative = Path::new("parent/leaf/a");
+            let path = root.path().join(relative);
+            let member = OpenedFile::new(path.clone(), None, dirs.clone());
+            member.pwrite_all(0, b"mine")?;
+            assert!(member.remove_selected(&path)?);
+
+            // Change the tree between payload unlink and the independent directory walk.
+            let parent = root.path().join("parent");
+            let saved = root.path().join("saved");
+            if linked {
+                fs::rename(&parent, &saved)?;
+                symlink(&saved, &parent)?;
+                dirs.prune(relative);
+                assert!(saved.join("leaf").is_dir(), "followed a link to the original inode");
+                assert!(parent.is_symlink());
+            } else {
+                let leaf = parent.join("leaf");
+                fs::rename(&leaf, &saved)?;
+                fs::create_dir(&leaf)?;
+                dirs.prune(relative);
+                assert!(leaf.is_dir(), "removed an empty replacement");
+                assert!(saved.is_dir());
+            }
+        }
+        Ok(())
     }
 }

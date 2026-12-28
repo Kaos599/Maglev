@@ -46,6 +46,7 @@ function FileListRowBase({ file, label = file.path, selecting, selected, hasActi
   const pct = Math.floor(frac * 100);
   const size = formatBytes(file.length);
   const iconColor = skipped ? colors.textFaint : done ? colors.success : paused ? colors.paused : colors.download;
+  const tapHint = done && !skipped && !missing ? 'Show file options' : 'Change priority';
   const priorityWord = file.priority === 'first' ? 'download first' : skipped ? 'skipped' : 'normal priority';
 
   return (
@@ -54,7 +55,11 @@ function FileListRowBase({ file, label = file.path, selecting, selected, hasActi
       onLongPress={() => onLongPress(file)}
       accessibilityRole={selecting ? 'checkbox' : 'button'}
       accessibilityLabel={`${label}, ${formatBytes(file.length)}, ${skipped ? 'skipped' : missing ? 'missing' : `${pct} percent`}, ${priorityWord}`}
-      accessibilityHint={selecting ? undefined : done && !skipped && !missing ? 'Show file options' : 'Change priority'}
+      accessibilityHint={selecting ? undefined : `${tapHint}. Use the Select file action to start selecting.`}
+      accessibilityActions={selecting ? undefined : [{ name: 'selectFile', label: 'Select file' }]}
+      onAccessibilityAction={selecting ? undefined : (event) => {
+        if (event.nativeEvent.actionName === 'selectFile') onLongPress(file);
+      }}
       accessibilityState={selecting ? { checked: selected } : undefined}
       scaleTo={0.99}
       style={[styles.card, skipped && styles.cardSkipped, selected && styles.cardSelected]}

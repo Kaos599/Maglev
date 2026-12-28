@@ -61,6 +61,7 @@ object NativeCore {
     // Debrid jobs and sign-in. `nativeDebridSignInPoll` is the only answer that holds a key; Kotlin saves it and never forwards it.
     @JvmStatic external fun nativeAddDebridTorrent(source: String, optionsJson: String): String
     @JvmStatic external fun nativeDebridJobAction(id: String, action: String): String
+    @JvmStatic external fun nativeDebridCancelJob(id: String, childInstancesJson: String): String
     @JvmStatic external fun nativeDebridChooseFiles(id: String, filesJson: String): String
     @JvmStatic external fun nativeDebridToTorrent(id: String): String
     @JvmStatic external fun nativeDebridRefreshLink(id: String): String
@@ -99,6 +100,7 @@ object NativeCore {
     @JvmStatic external fun nativeNewsAck(keysJson: String): String
     @JvmStatic external fun nativeGetDetail(id: String): String
     @JvmStatic external fun nativePause(id: String): String
+    @JvmStatic external fun nativePauseByHand(id: String): String
     @JvmStatic external fun nativeResume(id: String): String
     @JvmStatic external fun nativeResumeAnyway(id: String): String
     /** Default SAF free bytes (-3 retains the last reading) and all measured one-off staging roots. */
@@ -107,10 +109,12 @@ object NativeCore {
     @JvmStatic external fun nativeSetRetrying(idsJson: String): String
     /** [user]: the Recheck the user tapped (it answers missing files); false for Maglev's own check. */
     @JvmStatic external fun nativeRecheck(id: String, user: Boolean): String
-    @JvmStatic external fun nativeDelete(id: String, deleteFiles: Boolean): String
+    @JvmStatic external fun nativeResumeRestoredTorrent(id: String, instance: String, stagingFreedAtStop: Boolean): String
+    @JvmStatic external fun nativeRecheckRestoredTorrent(id: String, instance: String): String
+    @JvmStatic external fun nativeDeleteInstance(id: String, deleteFiles: Boolean, transferInstance: String, onlyUnfinished: Boolean): String
     @JvmStatic external fun nativeSetIncludedFiles(id: String, indicesJson: String): String
     @JvmStatic external fun nativeSetFilePriorities(id: String, json: String): String
-    @JvmStatic external fun nativeRemoveFiles(id: String, indicesJson: String): String
+    @JvmStatic external fun nativeRemoveFiles(id: String, filesJson: String, transferInstance: String): String
     @JvmStatic external fun nativeReannounce(id: String): String
     @JvmStatic external fun nativeAddTrackers(id: String, urlsJson: String): String
     @JvmStatic external fun nativeRemoveTracker(id: String, url: String): String
@@ -136,7 +140,7 @@ object NativeCore {
     @JvmStatic external fun nativeReleaseToHealth(id: String): String
     @JvmStatic external fun nativeScanFileHealth(): String
     @JvmStatic external fun nativeFileHealth(id: String): String
-    @JvmStatic external fun nativeResolveFiles(id: String, action: String, indicesJson: String, dir: String): String
+    @JvmStatic external fun nativeResolveFiles(id: String, action: String, indicesJson: String, dir: String, selectionJson: String): String
     @JvmStatic external fun nativeStreamUrl(id: String, fileIndex: Int): String
     // URL downloads
     @JvmStatic external fun nativeProbeUrl(url: String, optionsJson: String, timeoutMs: Long): String
@@ -145,13 +149,15 @@ object NativeCore {
     @JvmStatic external fun nativeDownloadConflict(url: String, optionsJson: String): String
     @JvmStatic external fun nativeAddDownload(url: String, optionsJson: String): String
     @JvmStatic external fun nativePauseDownload(id: String): String
+    @JvmStatic external fun nativePauseDownloadByHand(id: String): String
+    @JvmStatic external fun nativeResumeRestoredDownload(id: String, instance: String): String
     @JvmStatic external fun nativeResumeDownload(id: String): String
     @JvmStatic external fun nativeResumeDownloadAnyway(id: String): String
     @JvmStatic external fun nativeResolveExistingDownload(id: String, action: String): String
     @JvmStatic external fun nativeRetryDownload(id: String, auto: Boolean): String
-    @JvmStatic external fun nativeRemoveDownload(id: String, deleteFiles: Boolean): String
+    @JvmStatic external fun nativeDownloadAgain(id: String, transferInstance: String): String
+    @JvmStatic external fun nativeRemoveDownloadInstance(id: String, deleteFiles: Boolean, transferInstance: String, onlyUnfinished: Boolean, deleteCurrentFile: Boolean): String
     /** Removes an unfinished download with its partial file; refuses one that has finished. */
-    @JvmStatic external fun nativeCancelDownload(id: String): String
     @JvmStatic external fun nativeRefreshDownloadUrl(id: String, url: String, optionsJson: String): String
 
     /** Which address and area ask for the sign-in of a waiting download. Null data when a saved password can't answer. */

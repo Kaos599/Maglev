@@ -4,13 +4,13 @@ import { useRouter } from 'expo-router';
 import type { VideoJob, VideoQueue } from 'maglev-engine';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, radius, spacing, type } from '../../constants/theme';
-import { PLAYLIST_COPY as C, linkBatchCopy as BC, quickShareCopy, signInCopy, workRowCopy } from '../../constants/copy';
+import { PLAYLIST_COPY as C, linkBatchCopy as BC, quickShareCopy, signInCopy, videoReadErrorTitle, workRowCopy } from '../../constants/copy';
 import { Button, PressableScale, ProgressBar, type ButtonVariant } from '../ui';
 import { OPTIONS_COPY } from '../../utils/downloadOptions';
-import { addedCount, alreadyCount, blocksRetry, canTryWithAccount, isPlaylistUrl, reselectPost, needAccountCount, notAddedCount } from '../../utils/videoPlaylist';
+import { addedCount, alreadyCount, bulkRetryCount, safeBulkRetryCount, canTryWithAccount, failedCount, isPlaylistUrl, reselectPost, needAccountCount, notAddedCount, unreachedCount } from '../../utils/videoPlaylist';
 import { CARD_TOO_BIG_TEXT } from '../../utils/downloadCopy';
-import { isPostLink, videoSiteErrorMessage } from '../../utils/videoSites';
-import { isSignInCode } from '../../utils/signIn';
+import { isMusicLink, isPostLink, linkKind, videoSiteErrorMessage } from '../../utils/videoSites';
+import { BROWSER_ACTION_ACCESSIBILITY_LABEL, isSignInCode } from '../../utils/signIn';
 import { openBrowser } from '../../utils/browser/openBrowser';
 import type { TransferFilter } from './model';
 import { batchCanUndo, listStoppedLine, queueAllAdded, queueLive, queuePaused, type VideoWork } from './useVideoWork';
@@ -23,6 +23,7 @@ interface RowButton {
   variant: ButtonVariant;
   /** A call for this queue is in flight: one tap at a time. */
   disabled?: boolean;
+  accessibilityLabel?: string;
 }
 
 export interface WorkRow {
@@ -65,7 +66,7 @@ export function useWorkRows(work: VideoWork): WorkRow[] {
     const openQueue = (id: string) => router.push({ pathname: '/choose-videos', params: { queue: id } });
     const rows: WorkRow[] = [];
     queues.forEach((q) => {
-      if (queueAllAdded(q)) return;
+      if (queueAllAdded(q) && !q.cleanupPending) return;
       // Held by Stop Maglev: nothing runs, so it says Paused (not Adding) until Resume or Resume all.
       if (queuePaused(q)) {
         rows.push({
@@ -90,8 +91,11 @@ export function useWorkRows(work: VideoWork): WorkRow[] {
       const name = q.title || (q.batch ? workRowCopy.links : C.title);
       let line: string;
       const extra: string[] = [];
-      let failedCount = 0;
-      if (q.batch) {
+      let failures = 0;
+      let unreached = 0;
+      if (q.state === 'undoIncomplete') {
+        line = BC.summaryUndoIncomplete;
+      } else if (q.batch) {
         const c = q.counts;
         const failed = (c?.failed ?? 0) + (c?.timeout ?? 0);
         line = BC.summary(c?.added ?? 0, q.total, failed);
@@ -114,18 +118,25 @@ export function useWorkRows(work: VideoWork): WorkRow[] {
         if (retryRefused[q.id]) extra.push(signInCopy.queueRetryFailed);
         // Only the videos that failed or took too long: the ones the list never reached are not counted as failed.
         // A site that blocks the reader isn't counted: Try again would only meet the same block.
-        failedCount = q.entries.filter((e) => (e.result === 'failed' || e.result === 'timeout') && !blocksRetry(e.code)).length;
+        failures = failedCount(q.entries, q.stoppedWhy);
+        unreached = unreachedCount(q);
       }
       // Only a finished list runs its failed videos again where it is; a stopped or full one is started over from its screen.
-      const reopen = reselectPost(q);
+      const reopen = q.state === 'undoIncomplete' ? null : reselectPost(q);
       if (reopen) extra.push(C.oldSelection);
-      const canRetryFailed = !reopen && !q.batch && q.state === 'done' && failedCount > 0;
+      const bulkCount = bulkRetryCount(q);
+      const canRetryFailed = !reopen && !q.batch && q.state === 'done' && (bulkCount ?? safeBulkRetryCount(q)) > 0;
       const buttons: RowButton[] = [];
-      if (canRetryFailed) buttons.push({ label: C.tryAgainFailed(failedCount), variant: 'secondary', onPress: () => void work.retryFailed(q.id) });
-      if (!reopen && canTryWithAccount(q)) buttons.push({ label: signInCopy.queueTryWithAccount, variant: 'secondary', onPress: () => void work.tryWithAccount(q.id) });
+      if (q.state === 'undoIncomplete' && q.undoRetryable) buttons.push({ label: C.tryAgain, variant: 'secondary', onPress: () => void work.undo(q.id, true) });
+      if (q.cleanupPending) {
+        extra.push(C.cleanupFailed);
+        buttons.push({ label: C.showDetails, variant: 'secondary', onPress: () => openQueue(q.id) });
+      }
+      if (canRetryFailed) buttons.push({ label: unreached > 0 ? workRowCopy.resume : bulkCount === null ? C.tryAgain : C.tryAgainFailed(failures), variant: 'secondary', onPress: () => void work.retryFailed(q.id) });
+      if (q.state !== 'undoIncomplete' && !reopen && canTryWithAccount(q)) buttons.push({ label: signInCopy.queueTryWithAccount, variant: 'secondary', onPress: () => void work.tryWithAccount(q.id) });
       if (buttons.length === 0) buttons.push({ label: C.showDetails, variant: 'secondary', onPress: () => openQueue(q.id) });
       // Remove would forget the saved batch that Undo needs, so it waits for the window to end.
-      if (!canUndo) buttons.push({ label: workRowCopy.remove, variant: 'ghost', onPress: () => void work.dismiss(q.id) });
+      if (!canUndo && !q.cleanupPending && !q.undoRetryable) buttons.push({ label: workRowCopy.remove, variant: 'ghost', onPress: () => void work.dismiss(q.id) });
       rows.push({
         key: 'q:' + q.id,
         working: false,
@@ -150,21 +161,23 @@ export function filterRows(rows: readonly WorkRow[], filter: TransferFilter, que
 }
 
 function jobFix(j: VideoJob, router: ReturnType<typeof useRouter>): RowButton | null {
-  const b = (label: string, onPress: () => void): RowButton => ({ label, onPress, variant: 'secondary' });
+  const b = (label: string, onPress: () => void, accessibilityLabel?: string): RowButton => ({ label, onPress, variant: 'secondary', accessibilityLabel });
+  // Old jobs can still carry a browser action. A private link stays private even after its tab closes.
+  const action = j.private && j.action === 'open_browser' ? 'open' : j.action;
   // Jobs saved before the file limit had its own action can still say Try again.
-  switch (j.code === 'FILE_TOO_LARGE' ? 'storage' : j.action) {
+  switch (j.code === 'FILE_TOO_LARGE' ? 'storage' : action) {
     case 'open_browser':
-      return b(quickShareCopy.video.openInBrowser, () => openBrowser(router, { url: j.url }));
+      return b(quickShareCopy.video.openInBrowser, () => openBrowser(router, { url: j.url }), BROWSER_ACTION_ACCESSIBILITY_LABEL);
     case 'open':
-      return b(C.openJob, () => router.push({ pathname: '/download-options', params: { url: j.url } }));
+      return b(C.openJob, () => router.push({ pathname: '/download-options', params: { url: j.url, ...(j.private ? { private: '1' } : {}) } }));
     case 'try_again':
-      return b(C.tryAgain, () => router.push({ pathname: '/add-download', params: { url: j.url } }));
+      return b(C.tryAgain, () => router.push({ pathname: '/add-download', params: { url: j.url, ...(j.private ? { private: '1' } : {}) } }));
     case 'free_space':
       return b(workRowCopy.freeSpace, () => router.push('/free-space'));
     case 'update':
       return b(workRowCopy.update, () => router.push('/settings/updates'));
     case 'choose_videos':
-      return b(C.title, () => router.push({ pathname: '/choose-videos', params: { url: j.url } }));
+      return b(C.title, () => router.push({ pathname: '/choose-videos', params: { url: j.url, ...(j.private ? { private: '1' } : {}) } }));
     case 'storage':
       return b(quickShareCopy.video.openStorage, () => router.push('/settings/storage'));
     default:
@@ -212,7 +225,10 @@ function jobRow(j: VideoJob, router: ReturnType<typeof useRouter>, work: VideoWo
   let line: string;
   if (isSignInCode(j.code)) {
     const key = j.code === 'SIGN_IN_MISSING' && j.source === 'file' ? 'SIGN_IN_MISSING_FILE' : (j.code as string);
-    line = (quickShareCopy.video.errorTitles as Record<string, string | undefined>)[key] ?? C.jobFailedTitle;
+    // On a post the refusal is about seeing it, not watching it, as the notification says.
+    line = j.code === 'SITE_SIGN_IN_REFUSED'
+      ? videoReadErrorTitle(j.code, isPostLink(j.url))
+      : (quickShareCopy.video.errorTitles as Record<string, string | undefined>)[key] ?? C.jobFailedTitle;
   } else if (j.code === 'NO_SPACE') {
     line = quickShareCopy.video.noSpaceTitle;
   } else if (j.code === 'FILE_TOO_LARGE') {
@@ -221,7 +237,7 @@ function jobRow(j: VideoJob, router: ReturnType<typeof useRouter>, work: VideoWo
     // A download folder the engine can't write to is not the video's fault: say what to fix instead.
     line = quickShareCopy.video.storageBody;
   } else {
-    line = videoSiteErrorMessage(j.code ?? undefined, j, isPostLink(j.url));
+    line = videoSiteErrorMessage(j.code ?? undefined, j, isPostLink(j.url), isMusicLink(j.url), linkKind(j.url) === 'page');
   }
   return {
     key: 'j:' + j.id,
@@ -270,7 +286,7 @@ export function WorkRows({ rows }: { rows: WorkRow[] }) {
             )}
             <View style={styles.actions}>
               {r.buttons.map((b) => (
-                <Button key={b.label} label={b.label} variant={b.variant} disabled={b.disabled} onPress={b.onPress} />
+                <Button key={b.label} label={b.label} accessibilityLabel={b.accessibilityLabel} variant={b.variant} disabled={b.disabled} onPress={b.onPress} />
               ))}
             </View>
           </View>

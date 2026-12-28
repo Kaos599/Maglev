@@ -2,7 +2,7 @@ import { useSyncExternalStore } from 'react';
 import Storage from 'expo-sqlite/kv-store';
 import { maglevEngine } from 'maglev-engine';
 import type { FeedAutomationConfig, FeedRule } from 'maglev-engine';
-import { loadFeeds } from '../feeds';
+import { loadFeeds, type Feed } from '../feeds';
 
 /** Mirrors the feed automation config that Kotlin runs while the app is closed. */
 const KEY = 'maglev.feeds.automation.v1';
@@ -58,8 +58,8 @@ export function getFeedAutomation(): FeedAutomationPrefs {
 }
 
 /** The config Kotlin receives: prefs plus the current feed list. A rule whose chosen feeds are all gone is sent disabled, never as "all feeds". */
-function buildNativeConfig(p: FeedAutomationPrefs = getFeedAutomation()): FeedAutomationConfig {
-  const feeds = loadFeeds().map((f) => ({ id: f.id, url: f.url, name: f.name }));
+function buildNativeConfig(p: FeedAutomationPrefs, list: Feed[]): FeedAutomationConfig {
+  const feeds = list.map((f) => ({ id: f.id, url: f.url, name: f.name }));
   const ids = new Set(feeds.map((f) => f.id));
   const rules = p.rules.map((r) => {
     if (r.feedIds.length === 0) return r;
@@ -69,13 +69,34 @@ function buildNativeConfig(p: FeedAutomationPrefs = getFeedAutomation()): FeedAu
   return { enabled: p.enabled, intervalMins: p.intervalMins, feeds, rules };
 }
 
-/** Pushes to Kotlin. Call at app start, on every change here, and after the Feeds tab changes the feed list. */
+// The bridge runs calls on IO threads. Serialize startup, edits and restores
+// so an older push cannot complete last and replace a newer configuration.
+let pending: Promise<boolean> = Promise.resolve(true);
+
+/** Only a positive engine acknowledgement counts. A failed push never blocks the next one. */
+function push(config: FeedAutomationConfig): Promise<boolean> {
+  pending = pending.then(async () => {
+    try {
+      return (await maglevEngine.setFeedAutomation(config)).ok === true;
+    } catch {
+      return false;
+    }
+  });
+  return pending;
+}
+
+/** Always resubmit on engine-ready startup, including after a crash between SQLite and Kotlin. */
 export async function syncFeedAutomationToNative(): Promise<void> {
-  try {
-    await maglevEngine.setFeedAutomation(buildNativeConfig());
-  } catch {
-    // Native side unavailable: the next change or app start retries.
-  }
+  await push(buildNativeConfig(getFeedAutomation(), loadFeeds()));
+}
+
+/** SQLite has committed both lists. Publish once and send that pair without a second, unchecked write. */
+export async function syncRestoredFeeds(feeds: Feed[], mergedRules?: FeedRule[]): Promise<void> {
+  const current = getFeedAutomation();
+  if (mergedRules) cache = { ...current, rules: mergedRules };
+  const synced = push(buildNativeConfig(getFeedAutomation(), feeds));
+  if (mergedRules) listeners.forEach((l) => l());
+  if (!await synced) throw new Error('Feed configuration was not synced');
 }
 
 export function updateFeedAutomation(

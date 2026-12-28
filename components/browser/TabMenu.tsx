@@ -15,6 +15,7 @@ export interface TabMenuProps {
   canGroup: boolean;
   onAddToGroup: () => void;
   onRemoveFromGroup: () => void;
+  onOpen: () => void;
   onCloseTab: () => void;
   /** Opened from a group page: move the tab one place in the group. Left out at the top or bottom, and on the tab list. */
   onMoveUp?: () => void;
@@ -25,13 +26,14 @@ export interface TabMenuProps {
 }
 
 /** A tab row's ⋮ button or a long press: the menu rows behind the gestures, so nothing is gesture-only. */
-export function TabMenu({ visible, title, grouped, canGroup, onAddToGroup, onRemoveFromGroup, onCloseTab, onMoveUp, onMoveDown, onClose, returnFocusRef }: TabMenuProps) {
+export function TabMenu({ visible, title, grouped, canGroup, onAddToGroup, onRemoveFromGroup, onOpen, onCloseTab, onMoveUp, onMoveDown, onClose, returnFocusRef }: TabMenuProps) {
   const run = (fn: () => void) => () => {
     haptic('select');
     fn();
   };
   return (
     <Sheet visible={visible} onClose={onClose} title={title} returnFocusRef={returnFocusRef} testID="tab-menu">
+      <ListRow icon="browser" title={G.openTab} onPress={run(onOpen)} />
       {onMoveUp ? <ListRow icon="arrow-up" title={G.moveUp} onPress={run(onMoveUp)} /> : null}
       {onMoveDown ? <ListRow icon="arrow-down" title={G.moveDown} onPress={run(onMoveDown)} /> : null}
       {canGroup ? <ListRow icon="grid-3x2" title={G.addToGroup} onPress={run(onAddToGroup)} /> : null}

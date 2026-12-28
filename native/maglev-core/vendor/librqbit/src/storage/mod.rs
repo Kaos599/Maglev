@@ -129,6 +129,10 @@ impl<U: StorageFactory + ?Sized> StorageFactory for Box<U> {
     }
 }
 
+#[derive(Debug, thiserror::Error)]
+#[error("the selected file changed or its bytes could not be verified")]
+pub struct StaleSelectedFile;
+
 pub trait TorrentStorage: Send + Sync {
     // Create/open files etc.
     fn init(
@@ -165,6 +169,30 @@ pub trait TorrentStorage: Send + Sync {
 
     /// Remove a file from the storage. If not supported, or it doesn't matter, just return Ok(())
     fn remove_file(&self, file_id: usize, filename: &Path) -> anyhow::Result<()>;
+
+    /// Drop all handles. Only storage with version checks can be retained for recovery.
+    fn detach_after_failure(&self) -> bool {
+        false
+    }
+
+    /// Open tentative handles without replacing the detached versions until checking succeeds.
+    fn open_retry(
+        &self,
+        _shared: &ManagedTorrentShared,
+        _metadata: &TorrentMetadata,
+    ) -> anyhow::Result<Box<dyn TorrentStorage>> {
+        Err(StaleSelectedFile.into())
+    }
+
+    /// Checks the local bytes without opening or modifying the named file.
+    fn check_selected_file(&self, _file_id: usize, _filename: &Path) -> anyhow::Result<()> {
+        Err(StaleSelectedFile.into())
+    }
+
+    /// Removes a selected file only if it still passes the local storage check.
+    fn remove_selected_file(&self, _file_id: usize, _filename: &Path) -> anyhow::Result<()> {
+        Err(StaleSelectedFile.into())
+    }
 
     fn remove_directory_if_empty(&self, path: &Path) -> anyhow::Result<()>;
 
@@ -209,6 +237,26 @@ impl<U: TorrentStorage + ?Sized> TorrentStorage for Box<U> {
 
     fn remove_file(&self, file_id: usize, filename: &Path) -> anyhow::Result<()> {
         (**self).remove_file(file_id, filename)
+    }
+
+    fn detach_after_failure(&self) -> bool {
+        (**self).detach_after_failure()
+    }
+
+    fn open_retry(
+        &self,
+        shared: &ManagedTorrentShared,
+        metadata: &TorrentMetadata,
+    ) -> anyhow::Result<Box<dyn TorrentStorage>> {
+        (**self).open_retry(shared, metadata)
+    }
+
+    fn check_selected_file(&self, file_id: usize, filename: &Path) -> anyhow::Result<()> {
+        (**self).check_selected_file(file_id, filename)
+    }
+
+    fn remove_selected_file(&self, file_id: usize, filename: &Path) -> anyhow::Result<()> {
+        (**self).remove_selected_file(file_id, filename)
     }
 
     fn ensure_file_length(&self, file_id: usize, length: u64) -> anyhow::Result<()> {

@@ -39,7 +39,7 @@ function makeContainer() {
  * `realUi` the app's own components/ui and icons are drawn too, down to Android's View and Text, so a check can count those.
  * `morphMs` is how long a start button takes to become the bar; without it that is over at once.
  */
-function createApp({ stubs = {}, engine = {}, params = {}, sheets = [], firstRows = false, realUi = false, morphMs = 0 } = {}) {
+function createApp({ stubs = {}, engine = {}, params = {}, sheets = [], firstRows = false, realUi = false, morphMs = 0, fontScale = 1, extraSlots = [] } = {}) {
   globalThis.window ??= { HTMLIFrameElement: class {} };
   globalThis.IS_REACT_ACT_ENVIRONMENT = true;
   globalThis.__DEV__ = false;
@@ -50,7 +50,7 @@ function createApp({ stubs = {}, engine = {}, params = {}, sheets = [], firstRow
   const draws = {};
   const live = new Set();
   const WORDS = ['title', 'label', 'body', 'subtitle', 'value', 'caption', 'message', 'actionLabel'];
-  const SLOTS = ['ListHeaderComponent', 'leading', 'trailing', 'accessory', 'extraAction', 'children', 'footer', 'ListFooterComponent'];
+  const SLOTS = ['ListHeaderComponent', 'leading', 'trailing', 'accessory', 'extraAction', 'children', 'footer', 'ListFooterComponent', ...extraSlots];
   const primitives = new Map();
   /** A stand-in for a drawing primitive: counted by name, found by its props. */
   function primitive(name) {
@@ -64,7 +64,8 @@ function createApp({ stubs = {}, engine = {}, params = {}, sheets = [], firstRow
       // The tab bar names its tabs as children; which of them shows is the router's work, so none is drawn here.
       if (props.visible === false || name === 'Tabs') return null;
       const words = WORDS.map((k) => props[k]).filter((v) => typeof v === 'string');
-      const slots = SLOTS.map((k) => (typeof props[k] === 'function' ? null : props[k]));
+      const slots = SLOTS.filter((k) => k !== 'headerActions' || name !== 'Sheet' || !props.titleSlot)
+        .map((k) => (typeof props[k] === 'function' ? null : props[k]));
       return React.createElement(React.Fragment, null, ...words, ...slots);
     };
     C.displayName = name;
@@ -157,11 +158,11 @@ function createApp({ stubs = {}, engine = {}, params = {}, sheets = [], firstRow
       FlatList, Easing, Animated, Platform: { OS: 'android', Version: 34, select: (o) => o.android ?? o.default },
       StyleSheet: { create: (s) => { if (realUi) sheetsBuilt.push(/app:\/\/([^)\s]+)/.exec(new Error().stack)?.[1]); return s; }, flatten: (s) => (realUi && Array.isArray(s) ? Object.assign({}, ...s.flat(9).filter(Boolean)) : s), hairlineWidth: 1, absoluteFill: {}, absoluteFillObject: {} },
       AppState: { get currentState() { return appState.currentState; }, addEventListener: (_e, fn) => { appState.listeners.add(fn); return { remove: () => appState.listeners.delete(fn) }; } },
-      AccessibilityInfo: { getRecommendedTimeoutMillis: async (ms) => ms, isScreenReaderEnabled: async () => { asked.push('isScreenReaderEnabled'); return false; }, isReduceMotionEnabled: async () => { asked.push('isReduceMotionEnabled'); return false; }, addEventListener: (event) => { asked.push(event); return subscription(); }, announceForAccessibility: (text) => asides.push(['said', text]), setAccessibilityFocus: () => asides.push(['focus']) },
+      AccessibilityInfo: { getRecommendedTimeoutMillis: async (ms) => ms, isScreenReaderEnabled: async () => { asked.push('isScreenReaderEnabled'); return false; }, isReduceMotionEnabled: async () => { asked.push('isReduceMotionEnabled'); return false; }, addEventListener: (event) => { asked.push(event); return subscription(); }, announceForAccessibility: (text) => asides.push(['said', text]), setAccessibilityFocus: (handle) => asides.push(['focus', handle]) },
       BackHandler: { addEventListener: subscription }, Keyboard: { addListener: subscription, dismiss: noop }, Linking: { addEventListener: subscription, getInitialURL: async () => null },
-      Dimensions: { get: () => ({ width: 400, height: 800, scale: 2, fontScale: 1 }), addEventListener: subscription },
-      useWindowDimensions: () => ({ width: 400, height: 800, scale: 2, fontScale: 1 }), PixelRatio: { getFontScale: () => 1, get: () => 2, roundToNearestPixel: (n) => n },
-      NativeModules: {}, InteractionManager: { runAfterInteractions: (fn) => { fn?.(); return { cancel: noop }; } },
+      Dimensions: { get: () => ({ width: 400, height: 800, scale: 2, fontScale }), addEventListener: subscription },
+      useWindowDimensions: () => ({ width: 400, height: 800, scale: 2, fontScale }), PixelRatio: { getFontScale: () => fontScale, get: () => 2, roundToNearestPixel: (n) => n },
+      findNodeHandle: (node) => node?.nativeHandle, NativeModules: {}, InteractionManager: { runAfterInteractions: (fn) => { fn?.(); return { cancel: noop }; } },
     }),
     'expo-router': loose({
       router, useRouter: () => router, useLocalSearchParams: () => params, useGlobalSearchParams: () => params, useRoute: () => route, useNavigation: () => navigation,
@@ -244,7 +245,16 @@ function createApp({ stubs = {}, engine = {}, params = {}, sheets = [], firstRow
   function engineModule() {
     if (engineExports) return engineExports;
     const real = {};
-    engineExports = new Proxy(real, { get: (t, k) => (k === 'maglevEngine' ? maglevEngine : k === '__esModule' ? true : loaded()[k]), has: () => true });
+    engineExports = new Proxy(real, {
+      get: (t, k) => (k === 'maglevEngine' ? maglevEngine : k === '__esModule' ? true : loaded()[k]),
+      has: () => true,
+      // Namespace spreads must see the same exports as direct reads, including the saved-password methods.
+      ownKeys: () => Reflect.ownKeys(loaded()),
+      getOwnPropertyDescriptor(_, key) {
+        const descriptor = Reflect.getOwnPropertyDescriptor(loaded(), key);
+        return descriptor && { ...descriptor, configurable: true };
+      },
+    });
     let mod;
     const loaded = () => (mod ??= load(path.join(root, 'modules/maglev-engine/src/index.ts')));
     return engineExports;
@@ -256,6 +266,14 @@ function createApp({ stubs = {}, engine = {}, params = {}, sheets = [], firstRow
   const use = (file) => load(find(path.join(root, file)));
   return {
     React, use, draws, routes, calls, asides, appState, primitive, rows, asked, sheetsBuilt,
+    /** Set this app's screen measurements before loading a screen and its dependencies. */
+    setWindowDimensions(dimensions) {
+      const native = packages['react-native'];
+      const window = { ...native.Dimensions.get('window'), ...dimensions };
+      native.Dimensions.get = native.useWindowDimensions = () => window;
+      native.PixelRatio.getFontScale = () => window.fontScale;
+      native.PixelRatio.get = () => window.scale;
+    },
     /** The app's own files loaded so far. */
     get files() { return [...cache.keys()].map((f) => path.relative(root, f)); },
     get text() { return container.textContent; },

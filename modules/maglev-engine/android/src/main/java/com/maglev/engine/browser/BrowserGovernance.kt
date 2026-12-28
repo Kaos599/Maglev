@@ -12,19 +12,19 @@ import com.maglev.engine.EngineHost
  */
 object BrowserGovernance {
     /** A plain-English reason when a rule forbids the update right now, or null when it may go ahead. */
-    fun blockedReason(context: Context): String? {
+    fun blockedReason(context: Context, requireKnown: Boolean = false): String? {
         val p = context.getSharedPreferences(EngineHost.GOV_PREFS, Context.MODE_PRIVATE)
         val wifiOnly = p.getBoolean("wifiOnly", false)
         val vpnOnly = p.getBoolean("vpnOnly", false)
         if (!wifiOnly && !vpnOnly) return null
-        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return null
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
         val found: NetworkCapabilities? = try {
-            cm.activeNetwork?.let { cm.getNetworkCapabilities(it) }
+            cm?.activeNetwork?.let { cm.getNetworkCapabilities(it) }
         } catch (_: Exception) {
             null
         }
-        // No network, or unknown: let the fetch fail as NETWORK.
-        val caps = found ?: return null
+        // Never start a list request when the active restriction cannot be verified.
+        val caps = found ?: return if (requireKnown) "Couldn't check the connection. Try again." else null
         if (wifiOnly) {
             val unmetered = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) &&
                 (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) || caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET))

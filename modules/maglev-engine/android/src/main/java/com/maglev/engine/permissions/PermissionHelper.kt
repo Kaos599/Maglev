@@ -102,13 +102,12 @@ object PermissionHelper {
 
     /** Opens the Live Updates page of this app's settings. Returns an error message or null. */
     fun openLiveUpdateSettings(context: Context): String? {
-        val pkg = Uri.parse("package:" + context.packageName)
         if (Build.VERSION.SDK_INT >= 36) {
             try {
                 context.startActivity(
-                    // Literal of Settings.ACTION_MANAGE_APP_PROMOTED_NOTIFICATIONS (API 36), so compile
-                    // never depends on the SDK stub carrying the constant; the catch falls back.
-                    Intent("android.settings.MANAGE_APP_PROMOTED_NOTIFICATIONS").setData(pkg).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                    Intent(Settings.ACTION_APP_NOTIFICATION_PROMOTION_SETTINGS)
+                        .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
                 )
                 return null
             } catch (_: Exception) {

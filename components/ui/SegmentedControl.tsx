@@ -1,7 +1,7 @@
 import React, { useMemo, useRef, useState } from 'react';
 import { LayoutChangeEvent, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { useTheme } from '../../context/ThemeContext';
-import { ThemeColors, radius, type, touch } from '../../constants/theme';
+import { ThemeColors, alpha, radius, type, touch } from '../../constants/theme';
 import { perTheme } from '../../constants/perTheme';
 import { PixelIcon, type PixelIconName } from '../PixelIcon';
 import { PressableScale } from './PressableScale';
@@ -25,6 +25,8 @@ export interface SegmentedControlProps<T extends string> {
   value: T;
   onChange: (value: T) => void;
   accessibilityLabel?: string;
+  /** The tab bar's dark tint for the selected segment instead of the solid accent, for a switch at the top of a screen. */
+  quiet?: boolean;
   testID?: string;
 }
 
@@ -33,6 +35,7 @@ export function SegmentedControl<T extends string>({
   value,
   onChange,
   accessibilityLabel,
+  quiet,
   testID,
 }: SegmentedControlProps<T>) {
   const { colors } = useTheme();
@@ -57,10 +60,11 @@ export function SegmentedControl<T extends string>({
     <View style={[styles.wrap, stack && styles.wrapStack]} onLayout={onLayout} accessibilityRole="radiogroup" accessibilityLabel={accessibilityLabel} testID={testID}>
       {options.map((o) => {
         const active = o.value === value;
-        const color = active ? colors.onAccent : colors.textMuted;
+        const color = !active ? colors.textMuted : quiet ? colors.text : colors.onAccent;
+        const chosen = quiet ? styles.activeQuiet : styles.active;
         const face = (
           <>
-            {o.icon ? <PixelIcon name={o.icon} size={20} color={color} /> : null}
+            {o.icon ? <PixelIcon name={o.icon} size={20} color={active && quiet ? colors.accentText : color} /> : null}
             <Text
               style={[styles.label, { color }]}
               // Side by side a label that needs a second line (or breaks inside a word) is the cue to stack. onTextLayout
@@ -82,7 +86,7 @@ export function SegmentedControl<T extends string>({
             // Clipped inside styles.seg (overflow: 'hidden') when trailing is present; inset by 2 dp to stay unclipped.
             focusRingOffset={o.trailing ? -2 : 0}
             containerStyle={o.trailing ? styles.mainOuter : stack ? styles.segOuterStack : styles.segOuter}
-            style={(pressed) => [styles.face, !o.trailing && (active ? styles.active : pressed && styles.pressed)]}
+            style={(pressed) => [styles.face, !o.trailing && (active ? chosen : pressed && styles.pressed)]}
           >
             {face}
           </PressableScale>
@@ -92,7 +96,7 @@ export function SegmentedControl<T extends string>({
         // collapsable={false} keeps Android from flattening the wrapper while it draws nothing: re-creating it on
         // selection could drop its corner radius, so the selected Debrid side showed square corners.
         return (
-          <View key={o.value} collapsable={false} style={[styles.seg, stack && styles.segStack, active && styles.active]}>
+          <View key={o.value} collapsable={false} style={[styles.seg, stack && styles.segStack, active && chosen]}>
             {main}
             <PressableScale
               onPress={o.trailing.onPress}
@@ -133,6 +137,7 @@ const makeStyles = perTheme((c: ThemeColors) =>
     trailingOuter: { width: touch.min, alignSelf: 'stretch' },
     face: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, borderRadius: radius.sm + 1 }, // design-exception: icon-to-label gap tighter than spacing.sm so the Debrid segment fits a narrow phone
     active: { backgroundColor: c.accent },
+    activeQuiet: { backgroundColor: alpha(c.accent, 0.16) },
     pressed: { backgroundColor: c.surfaceRaised },
     label: { ...type.bodyStrong, fontSize: type.size.md, flexShrink: 1 },
   }),

@@ -73,8 +73,7 @@ object FoundClassifier {
     const val MAX_ITEMS = 500
 
     private val urlRe = Regex("^(https?)://([^/?#]*)([^?#]*)(\\?[^#]*)?(#.*)?$", RegexOption.IGNORE_CASE)
-    // A byte range, and what a low-latency HLS player adds to each reload of its playlist (RFC 8216bis, delivery
-    // directives). Neither says which file it is. Keep the same as DROP_RANGE_PARAMS in foundFilter.ts.
+    // For ordinary file URLs only. Any of these fields can select or authorize an HLS response.
     private val dropParams = setOf("range", "bytes", "_hls_msn", "_hls_part", "_hls_skip")
 
     /**
@@ -83,6 +82,21 @@ object FoundClassifier {
      * (so `blob:` and `data:` are skipped).
      */
     fun normalize(url: String?): String? = address(url?.trim(), navigation = false)
+
+    /** Identity of a request: keep its raw query, including delivery parameters and empty fields. */
+    internal fun requestAddress(url: String?): String? {
+        val m = urlRe.matchEntire(url?.trim() ?: return null) ?: return null
+        val authority = m.groupValues[2]
+        val at = authority.lastIndexOf('@')
+        val user = if (at >= 0) authority.substring(0, at + 1) else ""
+        val host = authority.substring(at + 1).lowercase()
+        if (host.isEmpty()) return null
+        return "${m.groupValues[1].lowercase()}://$user$host${m.groupValues[3].ifEmpty { "/" }}${m.groupValues[4]}"
+    }
+
+    /** A fixed-size in-memory key; addresses, including signatures, do not become map keys. */
+    internal fun boundedKey(value: String): String = MessageDigest.getInstance("SHA-256")
+        .digest(value.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
 
     /**
      * WebView can rewrite the authority. Navigation still needs the exact path and query. A typed address can hold
@@ -198,9 +212,8 @@ object FoundClassifier {
 
     /**
      * A request the WebView made. Video, audio and streams only: images are not taken from
-     * the network. A numbered `.ts` counts only when no HLS playlist has been seen on this page ([hlsSeen]), because then
-     * it is a segment, wherever it is served from. When the path has no known extension, an `Accept` that names video/ or audio/ on a ranged request
-     * decides ([accept], [hasRange]).
+     * the network. A numbered `.ts` after an HLS playlist is held back as a possible segment: even a whole-range request
+     * can be a segment. For a path with no known extension, a ranged video/ or audio/ Accept decides.
      */
     fun classifyNetwork(url: String, accept: String? = null, hasRange: Boolean = false, hlsSeen: Boolean = false): Classified? {
         if (normalize(url) == null) return null
@@ -269,14 +282,11 @@ object FoundClassifier {
         }
     }
 
-    /**
-     * The address without its query: scheme, lowercase host and path. Two playlist hits that differ only in a
-     * rotating token are the same stream.
-     */
+    /** The query-free address is used for segment placement heuristics, never to identify a stream. */
     fun streamKey(url: String): String? = normalize(url)?.substringBefore('?')
 
-    /** [url] with its query and fragment cut off, for logs: tokens in playlist links are credentials. */
-    fun forLog(url: String?): String = url?.substringBefore('#')?.substringBefore('?').orEmpty()
+    /** A media address can carry credentials in any component, including its path and host. */
+    fun forLog(url: String?): String = if (url.isNullOrEmpty()) "" else "<media address>"
 
     /**
      * A URL the page scan found. [hint] is the kind the tag implies (`video`, `audio`, `image`);
@@ -318,8 +328,10 @@ object FoundClassifier {
         asked: Long? = null,
     ): FoundItem? {
         val n = normalize(url) ?: return null
+        // A file may prove to be HLS. Its id can remember the exact request without keeping a second URL.
+        val identity = requestAddress(url) ?: return null
         return FoundItem(
-            id = idOf(n), url = n, kind = c.kind, mime = mime, ext = c.ext, name = name?.takeIf { it.isNotBlank() } ?: nameOf(n),
+            id = idOf(identity), url = if (c.stream == "hls") url else n, kind = c.kind, mime = mime, ext = c.ext, name = name?.takeIf { it.isNotBlank() } ?: nameOf(n),
             size = size, width = width, height = height, source = source, stream = c.stream,
             pageUrl = pageUrl, pageTitle = pageTitle, playerTitle = playerTitle,
             referer = httpHeaderUrl(referer),
@@ -432,8 +444,8 @@ class FoundTracker(
     // another, so on a full page a scan would swap files the person can see.
     private val madeRoom = LinkedHashSet<String>()
     private val removed = mutableSetOf<String>()
-    // What the app's list holds. Only a row it holds needs withdrawing.
-    private val sent = mutableSetOf<String>()
+    // Whether the last row sent for this id was a file. Only a row the app holds needs withdrawing.
+    private val sentAsFile = mutableMapOf<String, Boolean>()
     // Files the page itself names or a media element loaded: never a piece of a stream.
     private val own = mutableSetOf<String>()
     // Pieces of a stream, kept out of the list. Worked out again for every batch, so they return if their stream goes.
@@ -475,7 +487,10 @@ class FoundTracker(
      */
     @Synchronized
     fun add(hit: FoundItem, frame: Any? = null, slot: Int = 0): Boolean {
-        val item = if (hit.asked != null) hit else hit.copy(asked = askedAt(hit.url))
+        // A normalized file URL can point at a different request with its own place in the queue.
+        val item = if (hit.asked != null) hit else hit.copy(asked = askedAt(hit.url)?.takeIf {
+            hit.stream == "hls" || FoundClassifier.idOf(hit.url) == hit.id
+        })
         val prev = items[item.id]
         if (prev == null && item.source != "network" && item.stream == null && items.size >= cap && item.id in madeRoom) return false
         // A small picture that only "Show all images" lists never takes a file's place, and one page adds only so many.
@@ -510,7 +525,7 @@ class FoundTracker(
             if (!promote && !shown && provisional == prev.provisional && playerTitle == prev.playerTitle &&
                 nextNoReferer == prev.noReferer && nextReferer == prev.referer && asked == prev.asked &&
                 list == prev.userAgents && nextUserAgent == prev.userAgent) return returns
-            val base = if (promote) prev.copy(kind = item.kind, ext = item.ext, stream = item.stream, mime = item.mime ?: prev.mime, source = item.source)
+            val base = if (promote) prev.copy(url = item.url, kind = item.kind, ext = item.ext, stream = item.stream, mime = item.mime ?: prev.mime, source = item.source)
                 else if (shown) prev.copy(source = item.source, width = item.width ?: prev.width, height = item.height ?: prev.height)
                 else prev
             val merged = base.copy(
@@ -548,7 +563,7 @@ class FoundTracker(
         if (madeRoom.size > MAX_NAMED) madeRoom.remove(madeRoom.first())
         requestUas.remove(id)
         pending.removeAll { it.id == id }
-        if (sent.remove(id)) removed.add(id)
+        if (sentAsFile.remove(id) != null) removed.add(id)
     }
 
     /** Drops files that turned out to be pieces. One the page itself names or a player loaded stays. True when a row goes. */
@@ -559,7 +574,7 @@ class FoundTracker(
             items.remove(id)
             requestUas.remove(id)
             pieces.remove(id)
-            if (sent.remove(id)) removed.add(id)
+            if (sentAsFile.remove(id) != null) removed.add(id)
         }
         pending.removeAll { it.id in gone }
         return gone.isNotEmpty()
@@ -572,17 +587,17 @@ class FoundTracker(
     /** A video or audio element loaded this address by itself, so it is a whole file. True when a row returns. */
     @Synchronized
     fun loadedAlone(url: String): Boolean {
-        val id = FoundClassifier.normalize(url)?.let(FoundClassifier::idOf) ?: return false
+        val id = FoundClassifier.requestAddress(url)?.let(FoundClassifier::idOf) ?: return false
         return id in items && own.add(id) && id in pieces
     }
 
     /** The playlist at [main] names those at [parts]. The first main playlist to do so stands. True when a row learns of it. */
     @Synchronized
     fun names(main: String, parts: Collection<String>): Boolean {
-        val mainId = FoundClassifier.normalize(main)?.let(FoundClassifier::idOf) ?: return false
+        val mainId = FoundClassifier.requestAddress(main)?.let(FoundClassifier::idOf) ?: return false
         var changed = false
         for (part in parts) {
-            val id = FoundClassifier.normalize(part)?.let(FoundClassifier::idOf) ?: continue
+            val id = FoundClassifier.requestAddress(part)?.let(FoundClassifier::idOf) ?: continue
             if (id == mainId || id in mainOf || mainOf.size >= MAX_NAMED) continue
             mainOf[id] = mainId
             val item = items[id] ?: continue
@@ -599,7 +614,7 @@ class FoundTracker(
         pieces.clear()
         pieces.addAll(now)
         pending.removeAll { it.id in now }
-        for (id in now) if (sent.remove(id)) removed.add(id)
+        for (id in now) if (sentAsFile.remove(id) != null) removed.add(id)
         for (id in back) items[id]?.let { if (pending.none { p -> p.id == id }) pending.add(it) }
     }
 
@@ -616,7 +631,7 @@ class FoundTracker(
                 owners.remove()
                 items.remove(id)
                 requestUas.remove(id)
-                sent.remove(id)
+                sentAsFile.remove(id)
                 own.remove(id)
                 pieces.remove(id)
                 gone.add(id)
@@ -648,7 +663,12 @@ class FoundTracker(
         if (pending.isEmpty()) return emptyList()
         val out = pending.map { if (it.id in mainOf) it.copy(partOf = mainOf[it.id]) else it }
         pending.clear()
-        out.forEach { sent.add(it.id) }
+        // The list retains a row's URL on update. Withdraw the file with its replacement, even when
+        // the response arrived between the previous drain and drainRemoved.
+        for (item in out) {
+            val wasFile = sentAsFile.put(item.id, item.stream == null)
+            if (wasFile == true && item.stream == "hls") removed.add(item.id)
+        }
         return out
     }
 
@@ -681,7 +701,7 @@ class FoundTracker(
         settingsUa = null
         frameOwners.clear()
         removed.clear()
-        sent.clear()
+        sentAsFile.clear()
         pieces.clear()
         counted.clear()
         own.clear()
@@ -724,7 +744,7 @@ class RecentRequestHeaders(cap: Int = 256, rangedCap: Int = 64) {
     /** Kept even with no Referer: a request seen without one must not get one made up later. */
     @Synchronized
     fun put(url: String, referer: String?, userAgent: String?, hasRange: Boolean = false, asked: Long? = null, whole: Boolean = false, byGet: Boolean = true) {
-        val key = FoundClassifier.normalize(url) ?: return
+        val key = FoundClassifier.requestAddress(url)?.let(FoundClassifier::boundedKey) ?: return
         // A player asks for a live playlist again and again. Its first request is the one that says what came first.
         val first = map[key]?.asked ?: ranged[key]?.asked ?: asked
         val all = whole || ranged[key]?.whole == true
@@ -734,11 +754,11 @@ class RecentRequestHeaders(cap: Int = 256, rangedCap: Int = 64) {
     }
 
     @Synchronized
-    fun get(url: String): SeenHeaders? = FoundClassifier.normalize(url)?.let { map[it] }
+    fun get(url: String): SeenHeaders? = FoundClassifier.requestAddress(url)?.let(FoundClassifier::boundedKey)?.let { map[it] }
 
     /** Null unless this address was requested with a Range header. */
     @Synchronized
-    fun getRanged(url: String): SeenHeaders? = FoundClassifier.normalize(url)?.let { ranged[it] }
+    fun getRanged(url: String): SeenHeaders? = FoundClassifier.requestAddress(url)?.let(FoundClassifier::boundedKey)?.let { ranged[it] }
 
     @Synchronized
     fun clear() {
@@ -777,23 +797,52 @@ class SentRequests(private val cap: Int = 256) {
 }
 
 /**
- * Which playlists found by their type become items, per page load. A player asks for the same playlist again with a
- * fresh token every few seconds, and some fetch a new master each time you switch server, so: one item per address
- * (the query ignored), and at most [perHost] per host. Thread-safe.
+ * Which playlists found by their type become items, per page load. Exact request identities are distinct; the group
+ * limit reserves room for other candidates without claiming that rotating addresses are the same stream. Thread-safe.
  */
 class StreamSniffGate(private val perHost: Int = MAX_PER_HOST) {
     private val keys = HashSet<String>()
     private val hosts = HashMap<String, Int>()
+    private val groups = HashMap<String, Int>()
+
+    // This limits admission only. A matching bucket does not establish that its addresses name the same stream.
+    private fun fairnessGroup(url: String): String? {
+        val address = url.trim().substringBefore('#')
+        if ('?' !in address) return null
+        val base = FoundClassifier.normalize(address.substringBefore('?')) ?: return null
+        val parts = address.substringAfter('?').split('&')
+        val names = parts.map { it.substringBefore('=') }
+        // Duplicate or encoded names have ambiguous meaning; do not guess which values can vary.
+        if (names.any { it.isEmpty() || '%' in it } || names.map { it.lowercase() }.toSet().size != names.size) return null
+        if (names.none { it.lowercase() in VOLATILE_FIELDS }) return null
+        val group = buildString {
+            append(base.length).append(':').append(base)
+            for (part in parts) {
+                val name = part.substringBefore('=')
+                val value = if (name.lowercase() in VOLATILE_FIELDS && '=' in part) name + "=" else part
+                append(value.length).append(':').append(value)
+            }
+        }
+        return FoundClassifier.boundedKey(group)
+    }
 
     @Synchronized
     fun admit(url: String): Boolean {
-        val key = FoundClassifier.streamKey(url) ?: return false
+        val address = FoundClassifier.requestAddress(url) ?: return false
+        val key = FoundClassifier.boundedKey(address)
         if (key in keys) return false
-        val host = key.substringAfter("://").substringBefore('/')
-        val n = hosts[host] ?: 0
+        if (keys.size >= MAX_PER_PAGE) return false
+        val host = try { java.net.URI(address).host?.lowercase() } catch (_: Exception) { null }
+            ?: address.substringAfter("://").substringBefore('/').substringAfterLast('@').substringBefore(':')
+        if (host.isEmpty()) return false
+        val hostKey = FoundClassifier.boundedKey(host)
+        val n = hosts[hostKey] ?: 0
         if (n >= perHost) return false
+        val group = fairnessGroup(url)
+        if (group != null && (groups[group] ?: 0) >= MAX_PER_GROUP) return false
         keys.add(key)
-        hosts[host] = n + 1
+        hosts[hostKey] = n + 1
+        if (group != null) groups[group] = (groups[group] ?: 0) + 1
         return true
     }
 
@@ -801,10 +850,14 @@ class StreamSniffGate(private val perHost: Int = MAX_PER_HOST) {
     fun clear() {
         keys.clear()
         hosts.clear()
+        groups.clear()
     }
 
     companion object {
         const val MAX_PER_HOST = 8
+        const val MAX_PER_PAGE = 100
+        const val MAX_PER_GROUP = 4
+        private val VOLATILE_FIELDS = setOf("token", "signature", "_hls_msn", "_hls_part", "_hls_skip")
     }
 }
 

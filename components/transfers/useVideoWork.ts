@@ -3,7 +3,7 @@ import { useIsFocused } from 'expo-router';
 import { maglevEngine, type VideoJob, type VideoQueue } from 'maglev-engine';
 import { linkBatchCopy, messageBarCopy, signInCopy } from '../../constants/copy';
 import { useEngineActions } from '../../context/EngineContext';
-import { addedCount, alreadyCount, retryableEntries } from '../../utils/videoPlaylist';
+import { addedCount, alreadyCount, keepsWaiting, retryableEntries } from '../../utils/videoPlaylist';
 import { UNDO_BASE_MS, batchUndoWindowMs } from '../../utils/undoWindow';
 import { refreshBatchUndoTimeout } from '../../utils/batchUndoNative';
 import { markSeenQueues, seenQueues } from '../../utils/prefs/seenQueues';
@@ -57,28 +57,33 @@ export function endedWithProblems(q: VideoQueue): boolean {
  * from before a restart is not news), and every one but the newest of its kind (a batch or a playlist), so an "Added 3
  * of 5" never stacks under a later one. A batch inside its Undo window stays, since Undo needs the saved list, and so
  * does one whose Needs you notice is still in the shade: its Show details opens that queue, which must still be there.
+ * One with entries that still wait, for their site or for space, stays too (keepsWaiting): they are only in that list, and the person was told to come
+ * back later. Pending cleanup keeps the row until the cleanup result is known.
  */
 export function staleQueueIds(queues: readonly VideoQueue[], carried: ReadonlySet<string>, now: number): string[] {
   // An omission has no failed entry to revisit. Keep its explanation until explicitly dismissed.
-  const ended = queues.filter(q => !q.omittedVideos && endedWithProblems(q));
+  const ended = queues.filter(q => !q.omittedVideos && q.state !== 'undoIncomplete' && endedWithProblems(q));
   const newest = (batch: boolean) => Math.max(-1, ...ended.filter((q) => !!q.batch === batch).map((q) => q.createdAt ?? 0));
   return ended
-    .filter((q) => !batchCanUndo(q, now) && q.noticeShowing !== true && (carried.has(q.id) || (q.createdAt ?? 0) < newest(!!q.batch)))
+    .filter((q) => !q.cleanupPending && !batchCanUndo(q, now) && q.noticeShowing !== true && !keepsWaiting(q) && (carried.has(q.id) || (q.createdAt ?? 0) < newest(!!q.batch)))
     .map((q) => q.id);
 }
 
 /** True while the batch's Undo is still offered: its window has not ended and it is not already being undone. */
 export function batchCanUndo(q: VideoQueue, now: number): boolean {
-  return !!q.batch && q.state !== 'undoing' && q.state !== 'undone' && typeof q.createdAt === 'number' && now < q.createdAt + batchUndoWindowMs();
+  return !!q.batch && q.state !== 'undoing' && q.state !== 'undone' && q.state !== 'undoIncomplete' && typeof q.createdAt === 'number' && now < q.createdAt + batchUndoWindowMs();
 }
 
 /**
- * The reason line when the list stopped itself, built from the code that stopped it. Null when it didn't, and the bare
- * "The list stopped" when the code has no reason of its own (or the site that asked is unknown).
+ * The reason line when the list stopped itself, built from the code that stopped it. Null when it didn't, and while one
+ * entry runs again alone or after that run ended on Stop adding or full storage, which the result says already. The bare
+ * "The list stopped" when the code has no reason of its own (or the site that asked is unknown), and when the entry that
+ * gave the reason has since gone in or failed on something else: the reason no longer holds. Mirrors `QueueText.stoppedLine`.
  */
 export function listStoppedLine(q: VideoQueue): string | null {
-  if (!q.listStoppedBy) return null;
+  if (!q.listStoppedBy || q.state !== 'done') return null;
   const by = q.listStoppedBy;
+  if (!q.entries.some((e) => e.result === 'failed' && e.code === by)) return signInCopy.queueListStopped;
   const reason =
     by === 'SIGN_IN_MISSING'
       ? q.listStoppedSite
@@ -113,7 +118,7 @@ export interface VideoWork {
   dismiss: (id: string) => Promise<void>;
   cancel: (id: string) => Promise<void>;
   stop: (id: string) => Promise<void>;
-  undo: (id: string) => Promise<void>;
+  undo: (id: string, explicitRetry?: boolean) => Promise<void>;
   tryWithAccount: (id: string) => Promise<void>;
   /** A finished playlist runs its failed videos again in the same list; what went in stays. */
   retryFailed: (id: string) => Promise<void>;
@@ -203,6 +208,7 @@ export function useVideoWork(onAllAdded: (q: VideoQueue, sawItAdding: boolean, e
     for (const q of res.queues) {
       if (q.state === 'undoing') removing.current.add(q.id);
       else if (q.state === 'undone' && removing.current.delete(q.id)) showNotice({ message: linkBatchCopy.summaryUndone });
+      else if (q.state === 'undoIncomplete' && removing.current.delete(q.id)) showNotice({ message: linkBatchCopy.summaryUndoIncomplete, error: true });
       if (told.has(q.id) || !queueAllAdded(q)) continue;
       told.add(q.id);
       // An Undo says "Removed …" itself; only a real "everything went in" is told.
@@ -211,6 +217,7 @@ export function useVideoWork(onAllAdded: (q: VideoQueue, sawItAdding: boolean, e
         onAllAddedRef.current(q, wasLive.has(q.id), watched && !wasLive.has(q.id) && !(prev?.ids.has(q.id) ?? false), othersAdding);
       }
     }
+    for (const id of removing.current) if (!lastRead.current.ids.has(id)) removing.current.delete(id);
     // A "failed" job whose code is DUPLICATE is left from a build that treated "already in Transfers" as a failure.
     // It is no failure: forget it (which also takes its notice down), so its red line never stays across restarts.
     const stale = res.jobs.filter((j) => j.state === 'failed' && j.code === 'DUPLICATE');
@@ -247,7 +254,7 @@ export function useVideoWork(onAllAdded: (q: VideoQueue, sawItAdding: boolean, e
     const wait = batchUndoWindowMs();
     let next: number | null = null;
     for (const q of queues) {
-      if (!queueAllAdded(q) || batchCanUndo(q, now)) {
+      if (q.cleanupPending || !queueAllAdded(q) || batchCanUndo(q, now)) {
         delete seen[q.id];
         continue;
       }
@@ -291,10 +298,21 @@ export function useVideoWork(onAllAdded: (q: VideoQueue, sawItAdding: boolean, e
     }
   }, []);
 
-  const cancel = useCallback((id: string) => withBusy(id, async () => {
-        await maglevEngine.videoWorkCancel(id);
-        await load();
-      }), [load, withBusy]);
+  const cancel = useCallback(function cancelVideo(id: string): Promise<void> {
+    return withBusy(id, async () => {
+      const res = await maglevEngine.videoWorkCancel(id);
+      if (res.ok && res.pending) removing.current.add(id);
+      await load();
+      if (res.ok) return;
+      const { code, details } = res;
+      const message = details?.rowRemoved ? messageBarCopy.notices.videoCancelPartial : messageBarCopy.notices.videoCancelFailed;
+      if (details?.rowRemoved || code === 'STALE_TRANSFER' || code === 'NOT_FOUND' || code === 'INVALID_STATE' || code === 'TIMEOUT') {
+        showNotice({ message, error: true });
+      } else {
+        showNotice({ message, actionLabel: messageBarCopy.tryAgain, onAction: () => void cancelVideo(id), error: true }, UNDO_BASE_MS);
+      }
+    });
+  }, [load, showNotice, withBusy]);
   const resume = useCallback((id: string) => withBusy(id, async () => {
         await maglevEngine.videoWorkResume(id);
         await load();
@@ -308,24 +326,32 @@ export function useVideoWork(onAllAdded: (q: VideoQueue, sawItAdding: boolean, e
   // why, with Try again, since the batch's downloads keep running after a failed Undo. Once the batch's window has
   // ended the request is not sent: the saved batch may already be forgotten, so the engine would accept and do nothing,
   // and Try again could never work. That says the links stay, with no Try again.
-  const undoRef = useRef<(id: string) => Promise<void>>(async () => {});
+  const undoRef = useRef<VideoWork['undo']>(async () => {});
   const queuesRef = useRef(queues);
   queuesRef.current = queues;
   const undo = useCallback(
-    (id: string) =>
+    (id: string, explicitRetry = false) =>
       withBusy(id, async () => {
         const q = queuesRef.current.find((o) => o.id === id);
-        if (q && q.state !== 'undoing' && q.state !== 'undone' && !batchCanUndo(q, Date.now())) {
+        const retryingIncomplete = explicitRetry && q?.state === 'undoIncomplete' && q.undoRetryable === true;
+        if (q?.state === 'undoIncomplete' && !retryingIncomplete) {
+          showNotice({ message: linkBatchCopy.summaryUndoIncomplete, error: true });
+          return;
+        }
+        if (q && !retryingIncomplete && q.state !== 'undoing' && q.state !== 'undone' && !batchCanUndo(q, Date.now())) {
           showNotice({ message: messageBarCopy.notices.undoEnded, error: true });
           return;
         }
-        const res = await maglevEngine.linkQueueUndo(id).catch(() => ({ ok: false as const, code: undefined }));
+        const request = retryingIncomplete && !q?.batch ? maglevEngine.videoWorkCancel(id) : maglevEngine.linkQueueUndo(id);
+        const res = await request.catch(() => ({ ok: false as const, code: undefined }));
         if (res.ok) removing.current.add(id);
         await load();
         if (res.ok) return;
         // INVALID_STATE: this list can't be undone at all, so Try again would be refused the same way.
         if (res.code === 'INVALID_STATE') showNotice({ message: messageBarCopy.notices.undoEnded, error: true });
-        else showNotice({ message: messageBarCopy.notices.undoFailed, actionLabel: messageBarCopy.tryAgain, onAction: () => void undoRef.current(id), error: true }, UNDO_BASE_MS);
+        else if (res.code === 'STALE_TRANSFER' || res.code === 'TIMEOUT' || res.code === 'NOT_FOUND') {
+          showNotice({ message: linkBatchCopy.summaryUndoIncomplete, error: true });
+        } else showNotice({ message: messageBarCopy.notices.undoFailed, actionLabel: messageBarCopy.tryAgain, onAction: () => void undoRef.current(id, explicitRetry), error: true }, UNDO_BASE_MS);
       }),
     [load, withBusy, showNotice],
   );

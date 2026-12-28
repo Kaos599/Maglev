@@ -63,7 +63,7 @@ const withFolder = (b: Bookmark, folder: string): Bookmark => {
 };
 
 /** Reads whatever was stored and keeps only well-formed rows, in stored order. Corrupt JSON gives []. */
-export function parseBookmarks(raw: string | null | undefined): Bookmark[] {
+export function parseBookmarks(raw: string | null | undefined, preserveLocalFields = false): Bookmark[] {
   if (!raw) return [];
   let data: unknown;
   try {
@@ -82,7 +82,9 @@ export function parseBookmarks(raw: string | null | undefined): Bookmark[] {
     if (!key || seen.has(key)) continue;
     seen.add(key);
     const host = hostFrom(o.url);
+    const { folder: _folder, ...localFields } = o;
     out.push({
+      ...(preserveLocalFields ? localFields : {}),
       id: o.id,
       url: o.url,
       title: cleanTitle(typeof o.title === 'string' ? o.title : '', host),
@@ -420,7 +422,7 @@ export function listBookmarks(): Bookmark[] {
   } catch {
     // Unreadable: start empty for this session.
   }
-  cache = parseBookmarks(raw);
+  cache = parseBookmarks(raw, true);
   return cache;
 }
 
@@ -544,18 +546,112 @@ export function removeBookmarkByUrl(url: string): { bookmark: Bookmark; index: n
 
 /** Merges bookmarks from a backup into the list. Returns how many were added; screens refresh through the usual listeners. */
 export function importBookmarks(incoming: unknown): number {
-  const before = listBookmarks();
+  const { store, bookmarks: before, folders, rawBookmarks, rawBookmarkRows, atomic } = readForRestore();
   const next = mergeBookmarks(before, incoming);
   if (next.length === before.length) return 0;
-  commit(next);
+  commitRestoreLists(store, [[BOOKMARKS_KEY, rawBookmarks, JSON.stringify([...rawBookmarkRows, ...next.slice(before.length)])]], atomic);
+  cache = next;
+  folderCache = folders;
+  listeners.forEach((l) => l());
   return next.length - before.length;
 }
 
 /** Merges a backup's folder list into this phone's. */
 export function importFolders(incoming: unknown): void {
-  const before = listFolders();
+  if (incoming && typeof incoming === 'object' && !Array.isArray(incoming) &&
+      (incoming as { kind?: unknown }).kind === 'maglev-bookmark-restore-v1') {
+    const bundle = incoming as { bookmarks?: unknown; folders?: unknown };
+    if (!Array.isArray(bundle.bookmarks) || !Array.isArray(bundle.folders)) throw new Error('Unreadable bookmark backup');
+    importBookmarkCategory(bundle.bookmarks, bundle.folders);
+    return;
+  }
+  const { store, bookmarks, folders: before, rawFolders, rawFolderRows, atomic } = readForRestore();
   const next = mergeFolders(before, incoming);
-  if (next.length !== before.length) commit(listBookmarks(), next);
+  if (next.length === before.length) return;
+  commitRestoreLists(store, [[FOLDERS_KEY, rawFolders, JSON.stringify([...rawFolderRows, ...next.slice(before.length)])]], atomic);
+  cache = bookmarks;
+  folderCache = next;
+  listeners.forEach((l) => l());
+}
+
+/** Restores both lists in one database transaction after checking the current lists. */
+function importBookmarkCategory(incomingBookmarks: unknown[], incomingFolders: unknown[]): void {
+  const { store, bookmarks, folders, rawBookmarks, rawFolders, rawBookmarkRows, rawFolderRows, atomic } = readForRestore();
+  const nextBookmarks = mergeBookmarks(bookmarks, incomingBookmarks);
+  const nextFolders = mergeFolders(folders, incomingFolders);
+  if (nextBookmarks.length === bookmarks.length && nextFolders.length === folders.length) return;
+  commitRestoreLists(store, [
+    [BOOKMARKS_KEY, rawBookmarks, nextBookmarks.length > bookmarks.length
+      ? JSON.stringify([...rawBookmarkRows, ...nextBookmarks.slice(bookmarks.length)]) : rawBookmarks],
+    [FOLDERS_KEY, rawFolders, nextFolders.length > folders.length
+      ? JSON.stringify([...rawFolderRows, ...nextFolders.slice(folders.length)]) : rawFolders],
+  ], atomic);
+  cache = nextBookmarks;
+  folderCache = nextFolders;
+  listeners.forEach((l) => l());
+}
+
+/** Verify every write inside Expo's updater transaction before publishing either list. */
+function commitRestoreLists(
+  store: ReturnType<typeof readForRestore>['store'],
+  entries: [string, string | null, string | null][],
+  atomic: boolean,
+): void {
+  const changed = entries.find(([, before, after]) => before !== after);
+  if (!changed || changed[2] === null) return;
+  const [anchor, , anchorValue] = changed;
+  const verify = ([key, , value]: typeof changed) => {
+    if (store.getItemSync(key) !== value) throw new Error('Bookmarks were not saved');
+  };
+  if (!atomic) {
+    if (entries.length !== 1) throw new Error('Atomic bookmark storage unavailable');
+    store.setItemSync(anchor, anchorValue);
+    verify(changed);
+    return;
+  }
+  store.setItemSync(anchor, () => {
+    for (const [key, before, after] of entries) {
+      if (store.getItemSync(key) !== before) throw new Error('Bookmarks changed');
+      if (after !== null && after !== before) store.setItemSync(key, after);
+    }
+    entries.forEach(verify);
+    return anchorValue;
+  });
+}
+
+/** A restore must not turn an unavailable or malformed local list into an empty one. */
+function readForRestore(): { store: { getItemSync(key: string): string | null; setItemSync(key: string, value: string | ((current: string | null) => string)): void }; bookmarks: Bookmark[]; folders: string[]; rawBookmarks: string | null; rawFolders: string | null; rawBookmarkRows: unknown[]; rawFolderRows: unknown[]; atomic: boolean } {
+  let store: { getItemSync(key: string): string | null; setItemSync(key: string, value: string | ((current: string | null) => string)): void };
+  let atomic = true;
+  try {
+    const mod = require('expo-sqlite/kv-store');
+    store = mod?.default ?? mod?.Storage ?? mod;
+    if (!store || typeof store.getItemSync !== 'function' || typeof store.setItemSync !== 'function') throw new Error('Storage unavailable');
+  } catch (error) {
+    // The pure Node checks have no device database. Device and web restores must fail closed.
+    if (typeof process === 'undefined' || process.release?.name !== 'node') throw error;
+    atomic = false;
+    store = { getItemSync: kvGet, setItemSync: (key, value) => {
+      if (typeof value !== 'string') throw new Error('Atomic bookmark storage unavailable');
+      kvSet(key, value);
+    } };
+  }
+  const rawBookmarks = store.getItemSync(BOOKMARKS_KEY);
+  const rawFolders = store.getItemSync(FOLDERS_KEY);
+  const readArray = (raw: string | null): unknown[] => {
+    if (raw === null) return [];
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) throw new Error('Unreadable bookmarks');
+    return parsed;
+  };
+  const savedBookmarks = readArray(rawBookmarks);
+  const savedFolders = readArray(rawFolders);
+  const bookmarks = parseBookmarks(JSON.stringify(savedBookmarks), true);
+  const folders = mergeFolders([], savedFolders);
+  if (bookmarks.length !== savedBookmarks.length || folders.length !== savedFolders.length) throw new Error('Unreadable bookmarks');
+  if ((cache && JSON.stringify(cache) !== JSON.stringify(bookmarks)) ||
+      (folderCache && JSON.stringify(folderCache) !== JSON.stringify(folders))) throw new Error('Bookmarks changed');
+  return { store, bookmarks, folders, rawBookmarks, rawFolders, rawBookmarkRows: savedBookmarks, rawFolderRows: savedFolders, atomic };
 }
 
 /** Adds links read from a bookmarks file after the saved ones. One write and one refresh, however many. */

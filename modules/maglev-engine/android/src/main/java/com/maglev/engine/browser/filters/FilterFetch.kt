@@ -35,6 +35,9 @@ class Fetched(val text: String?, val validators: Validators?, val mirror: Boolea
  * https on a public host name, so a list's host can't send the phone to its own network.
  */
 object FilterFetch {
+    /** A connection change is a hold, not a host failure or a reason to try another mirror. */
+    class PolicyBlocked : Exception()
+
     const val MAX_BYTES = 10 * 1024 * 1024
     private const val TIMEOUT_MS = 30_000
     private const val MAX_REDIRECTS = 5
@@ -69,17 +72,19 @@ object FilterFetch {
      *
      * [fallback] false leaves jsDelivr's day-old copy out when the list's own host fails.
      */
-    fun fetch(list: FilterList, validators: Validators?, now: Long = System.currentTimeMillis(), haveCopy: Boolean = true, user: Boolean = false, fallback: Boolean = true): Fetched {
+    fun fetch(list: FilterList, validators: Validators?, now: Long = System.currentTimeMillis(), haveCopy: Boolean = true, user: Boolean = false, fallback: Boolean = true, allowed: () -> Boolean): Fetched {
         val host = hostOf(list.url)
         if (list.pinnedFirst && list.github != null) {
             val sha: String? = try {
-                pinnedCommit(list.github, now)
+                pinnedCommit(list.github, now, allowed)
+            } catch (e: PolicyBlocked) {
+                throw e
             } catch (_: Exception) {
                 null
             }
             if (sha != null) {
                 try {
-                    val pinned = fetchFrom("https://cdn.jsdelivr.net/gh/${list.github.repo}@$sha/${list.github.path}", validators, list.format, host)
+                    val pinned = fetchFrom("https://cdn.jsdelivr.net/gh/${list.github.repo}@$sha/${list.github.path}", validators, list.format, host, allowed)
                     return Fetched(pinned.text, pinned.validators, mirror = true)
                 } catch (e: FetchException) {
                     if (haveCopy || !user) throw e
@@ -89,19 +94,21 @@ object FilterFetch {
             }
         }
         return try {
-            fetchFrom(list.url, validators, list.format, host)
+            fetchFrom(list.url, validators, list.format, host, allowed)
         } catch (e: FetchException) {
             if (e.code != "NETWORK" && e.code != "HTTP_STATUS") throw e
             if (list.pinnedFirst || !fallback) throw e
             val gh = list.github ?: throw e
             val pinned: String? = try {
-                pinnedCommit(gh, now)
+                pinnedCommit(gh, now, allowed)
+            } catch (e: PolicyBlocked) {
+                throw e
             } catch (_: Exception) {
                 null
             }
             val sha = pinned ?: throw e
             try {
-                val mirrored = fetchFrom("https://cdn.jsdelivr.net/gh/${gh.repo}@$sha/${gh.path}", null, list.format, host)
+                val mirrored = fetchFrom("https://cdn.jsdelivr.net/gh/${gh.repo}@$sha/${gh.path}", null, list.format, host, allowed)
                 Fetched(mirrored.text, null, mirror = true)
             } catch (_: FetchException) {
                 throw e
@@ -109,12 +116,12 @@ object FilterFetch {
         }
     }
 
-    private fun fetchFrom(url: String, validators: Validators?, format: String, host: String?): Fetched {
-        val (code, text, v) = get(url, validators, host)
+    private fun fetchFrom(url: String, validators: Validators?, format: String, host: String?, allowed: () -> Boolean): Fetched {
+        val (code, text, v) = get(url, validators, host, allowed = allowed)
         if (code == 304) return Fetched(null, validators, mirror = false)
         val body = text ?: ""
         if (body.trimStart().startsWith("<")) throw FetchException("LIST_INVALID", "The list address sent a web page, not a list.", host)
-        val expanded = if (format == "standard") expandIncludes(body, url.substring(0, url.lastIndexOf('/') + 1), host) else body
+        val expanded = if (format == "standard") expandIncludes(body, url.substring(0, url.lastIndexOf('/') + 1), host, allowed) else body
         if (byteCount(expanded) > MAX_BYTES) throw FetchException("LIST_TOO_LARGE", "That list is too big (over 10 MB).", host)
         return Fetched(expanded, v, mirror = false)
     }
@@ -139,7 +146,7 @@ object FilterFetch {
      * them together stay under [MAX_BYTES], so a list can't make the phone fetch a chain of files that adds up to
      * more than one list may be.
      */
-    private fun expandIncludes(text: String, folder: String, host: String?): String {
+    private fun expandIncludes(text: String, folder: String, host: String?, allowed: () -> Boolean): String {
         if (!text.contains("!#include")) return text
         val out = StringBuilder(text.length * 2)
         var total = byteCount(text)
@@ -154,7 +161,7 @@ object FilterFetch {
             // Same folder only, as uBlock Origin itself allows; one level, which is all its lists use.
             if (!SAME_FOLDER.matches(name)) continue
             if (++includes > MAX_INCLUDES) throw FetchException("LIST_TOO_LARGE", "That list includes too many files.", host)
-            val (_, sub, _) = get(folder + name, null, host)
+            val (_, sub, _) = get(folder + name, null, host, allowed = allowed)
             total += byteCount(sub ?: "")
             if (total > MAX_BYTES) throw FetchException("LIST_TOO_LARGE", "That list is too big (over 10 MB).", host)
             out.append(INCLUDE_MARK).append(name).append(" ***\n")
@@ -168,7 +175,7 @@ object FilterFetch {
      * least a day old. Asked for the repository, not the file, so a repository with sixty lists costs one call a day;
      * the answer is kept for 24 h, and a failed lookup for an hour. Null when GitHub names none.
      */
-    fun pinnedCommit(gh: GitHubSource, now: Long): String? {
+    fun pinnedCommit(gh: GitHubSource, now: Long, allowed: () -> Boolean): String? {
         val key = "${gh.repo}@${gh.branch}"
         synchronized(pins) {
             val hit = pins[key]
@@ -179,7 +186,9 @@ object FilterFetch {
             }
         }
         val sha = try {
-            lookupCommit(gh, now)
+            lookupCommit(gh, now, allowed)
+        } catch (e: PolicyBlocked) {
+            throw e
         } catch (e: Exception) {
             synchronized(pins) { pins[key] = now to null }
             throw e
@@ -188,10 +197,10 @@ object FilterFetch {
         return sha
     }
 
-    private fun lookupCommit(gh: GitHubSource, now: Long): String? {
+    private fun lookupCommit(gh: GitHubSource, now: Long, allowed: () -> Boolean): String? {
         val until = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).apply { timeZone = TimeZone.getTimeZone("UTC") }.format(Date(now - DAY_MS))
         val url = "https://api.github.com/repos/${gh.repo}/commits?sha=${enc(gh.branch)}&until=${enc(until)}&per_page=1"
-        val (_, text, _) = get(url, null, "api.github.com", accept = "application/vnd.github+json")
+        val (_, text, _) = get(url, null, "api.github.com", accept = "application/vnd.github+json", allowed = allowed)
         val a = JSONArray(text ?: "[]")
         if (a.length() == 0) return null
         val sha = a.getJSONObject(0).optString("sha")
@@ -200,11 +209,12 @@ object FilterFetch {
 
     private fun enc(s: String) = java.net.URLEncoder.encode(s, "UTF-8")
 
-    private fun get(start: String, validators: Validators?, host: String?, accept: String = "text/plain, */*"): Triple<Int, String?, Validators?> {
+    private fun get(start: String, validators: Validators?, host: String?, accept: String = "text/plain, */*", allowed: () -> Boolean): Triple<Int, String?, Validators?> {
         var url = start
         var hops = 0
         while (true) {
             if (!url.startsWith("https://", ignoreCase = true)) throw FetchException("NETWORK", "The list address isn't https.", host)
+            if (!allowed()) throw PolicyBlocked()
             val conn = try {
                 URL(url).openConnection() as HttpURLConnection
             } catch (_: Exception) {

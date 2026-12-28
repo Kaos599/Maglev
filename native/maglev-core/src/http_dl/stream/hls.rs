@@ -14,7 +14,7 @@ use super::{is_http, resolve_url, MediaPlan, SegKey, Segment, StreamError, MAX_S
 /// One `#EXT-X-STREAM-INF` entry of a master playlist.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Variant {
-    /// Position among the stream entries (the id is `v<index>`).
+    /// Original position among the stream entries.
     pub index: usize,
     pub uri: String,
     pub bandwidth: u64,
@@ -23,12 +23,14 @@ pub struct Variant {
     pub height: Option<u32>,
     pub codecs: Option<String>,
     pub audio_group: Option<String>,
+    /// Advertised rendition attributes, independent of their order in the manifest.
+    pub identity_attrs: Vec<(String, String)>,
 }
 
 /// One `#EXT-X-MEDIA:TYPE=AUDIO` entry.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AudioEntry {
-    /// Position among the audio entries (the id is `a<index>`).
+    /// Original position among the audio entries.
     pub index: usize,
     pub group: String,
     pub name: Option<String>,
@@ -36,6 +38,8 @@ pub struct AudioEntry {
     /// `None` when the audio is inside the video segments.
     pub uri: Option<String>,
     pub default: bool,
+    /// Rendition attributes except the mutable default flag and separately resolved URI.
+    pub identity_attrs: Vec<(String, String)>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -91,6 +95,14 @@ pub fn parse_attrs(s: &str) -> Vec<(String, String)> {
         }
         out.push((key.trim().to_ascii_uppercase(), val));
     }
+    out
+}
+
+// Attribute order is immaterial only when every name is unique: the reader uses the first duplicate.
+fn identity_attrs(attrs: &[(String, String)], omit: &[&str]) -> Vec<(String, String)> {
+    let mut out: Vec<_> = attrs.iter().filter(|(key, _)| !omit.contains(&key.as_str())).cloned().collect();
+    let repeated = out.iter().enumerate().any(|(i, (key, _))| out[..i].iter().any(|(previous, _)| previous == key));
+    if !repeated { out.sort(); }
     out
 }
 
@@ -194,6 +206,7 @@ fn parse_master(lines: &[&str], base: &str) -> Result<Master, StreamError> {
                 Some((w, h)) => (w.trim().parse().ok(), h.trim().parse().ok()),
                 None => (None, None),
             };
+            let identity_attrs = identity_attrs(&attrs, &[]);
             variants.push(Variant {
                 index: variants.len(),
                 uri,
@@ -203,6 +216,7 @@ fn parse_master(lines: &[&str], base: &str) -> Result<Master, StreamError> {
                 height,
                 codecs: attr(&attrs, "CODECS").map(str::to_string).filter(|c| !c.is_empty()),
                 audio_group: attr(&attrs, "AUDIO").map(str::to_string),
+                identity_attrs,
             });
             if variants.len() > 200 {
                 return Err(StreamError::Unsupported);
@@ -217,6 +231,7 @@ fn parse_master(lines: &[&str], base: &str) -> Result<Master, StreamError> {
                     Some(u) => Some(resolve_url(base, u).ok_or(StreamError::Unsupported)?),
                     None => None,
                 };
+                let identity_attrs = identity_attrs(&attrs, &["DEFAULT", "URI"]);
                 audio.push(AudioEntry {
                     index: audio.len(),
                     group: attr(&attrs, "GROUP-ID").unwrap_or("").to_string(),
@@ -224,6 +239,7 @@ fn parse_master(lines: &[&str], base: &str) -> Result<Master, StreamError> {
                     lang: attr(&attrs, "LANGUAGE").map(str::to_string),
                     uri,
                     default: attr(&attrs, "DEFAULT") == Some("YES"),
+                    identity_attrs,
                 });
             }
         }

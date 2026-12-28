@@ -107,6 +107,11 @@ export const notices = {
   },
   /** Multi-select actions on Transfers. */
   bulk: {
+    removed: (count: string | number) => `Removed ${toName(count)}.`,
+    unconfirmedFiles: (count: string | number) => `Couldn't confirm file cleanup for ${toName(count)}.`,
+    unconfirmedRemoval: (count: number) => count === 1
+      ? "Couldn't confirm removal. Check Transfers before trying again."
+      : `Couldn't confirm ${toName(count)} removals. Check Transfers before trying again.`,
     someFailed: (done: string | number, failed: string | number, verb: string | number) =>
       `${toName(verb)} ${toName(done)}. Couldn't finish ${toName(failed)}.`,
     allFailed: (failed: string | number, verb: string | number) => `Couldn't ${toName(verb)} ${toName(failed)}.`,
@@ -583,14 +588,44 @@ export const browserTabs = {
   tabButtonMany: ':D',
   switcher: {
     title: 'Tabs',
+    view: 'Show tabs or groups',
+    openCount: (n: number) => `Open (${n})`,
+    groupCount: (n: number) => `Groups (${n})`,
+    searchTabs: 'Search open tabs',
+    searchGroups: 'Search groups and their tabs',
+    clearSearch: 'Clear search',
+    noGroups: 'No groups open',
+    noTabs: 'No open tabs',
+    noResults: 'No matches',
+    optionsFor: (title: string) => `Options for ${title}`,
+    selectTabs: 'Select tabs',
+    selected: (count: number) => `${count} selected`,
+    selectTab: (name: string) => `Select ${name}`,
+    selectAll: 'Select all',
+    deselectAll: 'Deselect all',
+    cancelSelection: 'Cancel selection',
+    group: 'Group',
+    close: 'Close',
+    groupSelected: 'Group selected tabs',
+    ungroupSelected: 'Ungroup selected tabs',
+    closeSelected: 'Close selected tabs',
+    oneKind: 'Select regular and private tabs separately.',
+    selectAgain: 'Tabs changed. Select tabs again.',
     newTab: 'New tab',
     menuLabel: 'Tab options',
-    closeAll: 'Close all tabs',
+    closeAll: 'Close all',
+    closeAllGroups: 'Close all groups',
+    confirmAll: (n: number) => n === 1 ? 'Close this tab?' : `Close all ${n} tabs?`,
+    confirmGroups: (n: number) => n === 1 ? 'Close this group?' : `Close all ${n} groups?`,
+    groupsOnly: 'Tabs outside groups stay open.',
+    includesGroups: 'This includes all tab groups.',
+    cancel: 'Cancel',
     closeTabLabel: (title: string | number) => `Close ${title}`,
     blankTitle: 'New tab',
   },
   closedTab: 'Tab closed.',
   closedAll: 'All tabs closed.',
+  closedGroups: 'All groups closed.',
   undo: 'Undo',
   capNotice: 'You have 50 tabs open. Close some to open more.',
   longPress: {
@@ -663,17 +698,31 @@ export const browserTabs = {
     rename: 'Rename',
     changeColour: 'Change color',
     ungroup: 'Ungroup',
+    closeGroup: 'Close group',
+    openTab: 'Open tab',
     deleteGroup: 'Delete group',
+    confirmDelete: (name: string) => name ? `Delete ${name}?` : 'Delete this group?',
+    deleteDetail: 'This removes the group and its tabs from the library.',
+    recent: 'Recently closed',
+    reopen: 'Reopen',
+    reopenLabel: (name: string, n: number) => `Reopen ${name}, ${n === 1 ? '1 tab' : `${n} tabs`}`,
+    open: 'Open',
+    closedSelected: (n: number) => n === 1 ? 'Tab closed.' : `${n} tabs closed.`,
+    ungrouped: 'Tabs ungrouped.',
+    reopenCap: 'Close some tabs to reopen this group.',
     menuLabel: 'Group options',
     tabMenuLabel: (title: string, at: number, of: number) => `Options for ${title}, ${at} of ${of}`,
     moveUp: 'Move up',
     moveDown: 'Move down',
-    deleted: (name: string) => (name ? `Deleted ${name}.` : 'Deleted group.'),
+    deleted: (name: string) => (name ? `Deleted ${name}.` : 'Group deleted.'),
+    closed: (name: string) => (name ? `Closed ${name}.` : 'Group closed.'),
     added: (name: string) => (name ? `Added to ${name}.` : 'Added to group.'),
     openedInGroup: (name: string) => (name ? `Opened in ${name}.` : 'Opened in group.'),
     setting: 'Open links in this group',
     settingSubtitle: 'New tabs opened from a tab in a group join that group.',
     settingsSection: 'Tabs',
+    stripSetting: 'Site icons',
+    stripSubtitle: 'Show icons in tabs, bookmarks, history and on the start page. Turn off to see site names in the bottom bar.',
     colours: {
       blue: 'Blue',
       purple: 'Purple',
@@ -683,11 +732,12 @@ export const browserTabs = {
       yellow: 'Yellow',
       green: 'Green',
       cyan: 'Cyan',
+      brown: 'Brown',
       grey: 'Gray',
     },
     cardLabel: (name: string, n: number, colour: string) =>
       name ? `${name}, group, ${n === 1 ? '1 tab' : `${n} tabs`}, ${colour.toLowerCase()}` : `Group, ${n === 1 ? '1 tab' : `${n} tabs`}, ${colour.toLowerCase()}`,
-    deleteGroupLabel: (name: string) => (name ? `Delete group ${name}` : 'Delete group'),
+    deleteGroupLabel: (name: string) => (name ? `Close group ${name}` : 'Close group'),
     colourDotLabel: (colour: string) => `Color: ${colour.toLowerCase()}. Change color`,
     titleLabel: (title: string) => `${title}. Rename group`,
     newTabInLabel: (name: string) => (name ? `New tab in ${name}` : 'New tab in group'),
@@ -1002,6 +1052,7 @@ export const linkBatchCopy = {
     serviceOn: 'Your saved service is on. Add this on its own.',
     torrentFile: (host: string) => `Torrent file · ${host}`,
     video: (host: string) => `Video page · ${host}`,
+    post: (host: string) => `Post · ${host}`,
     stream: (host: string) => `Stream · ${host}`,
     file: (host: string) => `File · ${host}`,
     link: (host: string) => `Link · ${host}`,
@@ -1035,7 +1086,7 @@ export const linkBatchCopy = {
   /** The Transfers line for a batch. */
   line: {
     adding: (at: number, total: number) => `Adding links: ${at} of ${total}`,
-    videos: (n: number) => `${n} video ${n === 1 ? 'page is' : 'pages are'} read one at a time.`,
+    videos: (n: number) => `${n} ${n === 1 ? 'page is' : 'pages are'} read one at a time.`,
     waitingWifi: 'Waiting for Wi-Fi',
     waitingOnline: 'No internet connection',
     waitingTurn: 'Waiting for the list before it',
@@ -1058,8 +1109,11 @@ export const linkBatchCopy = {
   summary: (added: number, total: number, failed: number) =>
     failed > 0 ? `Added ${added} of ${total}. ${failed} couldn't be added.` : `Added ${added} of ${total}.`,
   summaryUndone: 'Removed the links you added.',
+  removalUnconfirmed: "Removal unconfirmed",
+  undoRetryFailed: "Couldn't finish removing the downloads.",
+  summaryUndoIncomplete: "Couldn't confirm everything was removed. Check Transfers.",
   detailsTitle: 'Links',
-  notAFile: 'Not a file, and no video on the page.',
+  notAFile: 'Not a file, and no media on the page.',
   /** A link that isn't a video page and couldn't be added, by its kind, on the details screen. */
   failedByKind: {
     file: "Couldn't download this file. Try again.",
@@ -1292,42 +1346,65 @@ export const backupCopy = {
   restoredQueueTitle: 'Restored downloads',
   export: { title: 'Export backup', subtitle: 'Save your settings, bookmarks and lists to one file.' },
   restore: { title: 'Restore from backup', subtitle: 'Pick a backup file from this phone.' },
-  includeStats: { title: 'Include stats', restore: 'Stats', note: 'Stats include the names of what you downloaded and the sites they came from.' },
+  includeStats: {
+    title: 'Include stats', restore: 'Stats',
+    note: 'Daily and monthly totals include private activity. Statistics for selected public transfers can include names and sites.',
+    restoreNote: 'Totals include private activity. Statistics can restore names and sites even when Downloads is off.',
+  },
+  exportPartsHeader: 'What to back up',
+  selectNone: 'Select none',
+  selectStandard: 'Select standard',
+  exportAction: (n: number) => `Export backup (${n})`,
+  historyNote: 'Includes sites you visited. Anyone with the file can read them.',
+  fileAccess: 'This backup is not encrypted. Anyone with the file can read what you include.',
   last: (when: string) => `Last backup ${when}`,
   never: 'No backup yet',
-  secrets: 'Passwords, API keys and tokens are never saved in a backup.',
-  notIncluded: 'Backups exclude private torrents, torrents with unknown privacy, downloaded files, browsing history, chat history and the crash log.',
+  secrets: 'Passwords from the password manager are never saved in a backup. Maglev removes cookies, keys and tokens it recognizes. Links can still contain private information.',
+  notIncluded: 'Private browsing history, private torrents, torrents with unknown privacy, downloaded files, chat history and the crash log stay out of backups.',
   exportDone: 'Backup saved',
   /** The file name goes in the body with break points after each dash and dot, so a narrow screen wraps it between words, not inside one. */
   exportDoneName: (name: string) => name.replace(/([-.])/g, '$1\u{200b}'),
+  exportOmittedDownloads: (n: number) => n === 1
+    ? '1 download link was left out of this backup.'
+    : `${n} download links were left out of this backup.`,
   exportFailed: "Couldn't save the backup",
   exportFailedFolder: "That folder isn't there any more. Pick another one.",
+  exportEmpty: "There's nothing to back up in this selection. Choose another category.",
+  exportTransfersFailed: "Couldn't read all the selected transfers. Try again or leave them out.",
   exportFailedOther: 'Try again, or pick another folder.',
   readFailed: "Couldn't read that file",
+  restoreFailed: "Couldn't restore the backup",
   previewTitle: 'Restore this backup',
   partsHeader: 'What to restore',
   parts: {
     settings: 'Settings',
+    browser: 'Browser preferences',
+    bookmarks: 'Bookmarks and folders',
+    history: 'Browsing history',
     search: 'Search sources',
     feeds: 'Feeds, rules and watched titles',
     schedule: 'Schedule',
-    assistant: 'Assistant',
+    assistant: 'Assistant settings',
     torrents: 'Torrents',
     downloads: 'Downloads',
   },
-  torrentsNote: 'Torrents and downloads are added paused. Files are not in the backup, so Maglev checks the saved folder first.',
+  scheduleNote: 'This replaces the schedule on this phone.',
+  feedRulesNote: 'New feed rules start off. Turn them on in Feeds.',
+  torrentsNote: 'Torrents and downloads are added paused. Files are not in the backup. Maglev checks saved folders first. Missing folders and temporary copies for the default location use this phone’s default folder.',
   settingsConfirm: {
     title: 'Replace your settings?',
-    body: 'The settings in this backup replace the ones on this phone. Bookmarks are added to yours.',
+    body: 'The settings in this backup replace the ones on this phone.',
     action: 'Replace and restore',
   },
   restoreAction: 'Restore',
+  preparing: 'Preparing backup',
+  opening: 'Opening backup',
   restoring: 'Restoring',
   doneTitle: 'Restore finished',
   added: (n: number) => `${n} added`,
   skipped: (n: number) => `${n} already here, skipped`,
   failed: (n: number) => `${n} couldn't be added`,
-  queued: (n: number) => (n === 1 ? '1 video download is being read and will show in Downloads when it is ready' : `${n} video downloads are being read and will show in Downloads when they are ready`),
+  queued: (n: number) => (n === 1 ? '1 download is being read and will show in Downloads when it is ready' : `${n} downloads are being read and will show in Downloads when they are ready`),
   expired: (n: number) => (n === 1 ? "1 download couldn't be restored because its link expired" : `${n} downloads couldn't be restored because their links expired`),
   signInAgain: (name: string) => `Sign in again to ${name}`,
   openDebrid: 'Open Debrid services',
@@ -1336,9 +1413,10 @@ export const backupCopy = {
     assistantKey: "The Assistant's saved key was removed, because this backup uses another provider or address. Add a key in Settings › Assistant.",
     proxyLogin: 'The proxy username and password were removed, because this backup uses another proxy address. Add them in Settings › Network › Advanced.',
     proxyLoginNoProxy: "The proxy username and password were removed, because this backup doesn't use a proxy. To use one again, set it up in Settings › Network › Advanced.",
-    feedKey: 'Feeds with a private key in their link need that link again, because keys are never saved in a backup. In Feeds, remove each one and add it with its full link.',
+    feedKey: 'Some feed links are missing a private key or other sign-in details. In Feeds, remove each affected feed and add it with its full link.',
   },
-  defaultFolder: (n: number) => `${n} saved to the default folder, because the old folder isn't on this phone`,
+  defaultFolder: (n: number) => `${n} set to use this phone's default folder`,
+  folderUnavailable: "Couldn't verify a saved folder. Pick the folder again and retry the restore.",
   sortFoldersReset: (defaults: string[]) =>
     defaults.length === 1
       ? `Restored. One folder name wasn't valid, so ${defaults[0]} went back to its default.`
@@ -1346,6 +1424,7 @@ export const backupCopy = {
   restartNote: 'Some changes show after you restart Maglev.',
   startAll: 'Start all',
   started: (n: number) => `Started ${n}`,
+  restoredTorrentsNotStarted: (n: number) => `Couldn't start ${n} restored ${n === 1 ? 'torrent' : 'torrents'}. Check Transfers.`,
   done: 'Done',
 } as const;
 
@@ -1572,7 +1651,7 @@ export const quickShareCopy = {
   downloadAnyway: 'Download anyway',
   openInMaglev: 'Open in Maglev',
   freeUpSpace: 'Free up space',
-  findVideos: 'Find videos on this page',
+  findVideos: 'Find media on this page',
   close: 'Close',
   webPage: 'This is a web page, not a file',
   /** A link whose name doesn't say what it is, while the card asks its server (at most 5 s). */
@@ -1616,7 +1695,7 @@ export const quickShareCopy = {
    */
   bar: {
     startsLater: 'It starts when you open the app.',
-    already: 'Already adding this video',
+    already: 'Already adding this link',
     cancelled: 'Canceled',
     undo: 'Undo',
     open: 'Open',
@@ -1626,6 +1705,9 @@ export const quickShareCopy = {
     experimental: 'Experimental',
     readingVideo: 'Reading the video…',
     lookingForVideo: 'Looking for a video on this page…',
+    /** Before the read of a post or an unknown page, which can hold photos, a video or sound. */
+    readingMedia: 'Reading the media…',
+    lookingForMedia: 'Looking for media on this page…',
     readingPlaylist: 'Reading the playlist…',
     stillReading: 'Still reading. Some sites take a while.',
     downloadAfterRead: "Download saves it as soon as it's read.",
@@ -1634,10 +1716,14 @@ export const quickShareCopy = {
     pickQuality: 'Pick a quality',
     readThisVideo: 'Read this video',
     pageLinkTitle: 'A link to a video page',
+    lookForMedia: 'Look for media',
+    pageMediaTitle: 'A page that may have media',
+    /** The left half of the switch while a post or an unknown page is read. */
+    media: 'Media',
     partOfPlaylist: 'Part of a playlist',
     getPlaylist: 'Get the playlist',
     chooseVideos: 'Choose videos',
-    openInBrowser: "Open in Maglev's browser",
+    openInBrowser: 'Browser',
     updateNow: 'Update now',
     addingToMaglev: 'Adding to Maglev',
     slowTitle: 'This site is taking too long',
@@ -1645,7 +1731,7 @@ export const quickShareCopy = {
     playlistTitle: 'This link is a playlist',
     playlistBody: 'Choose which videos to download.',
     tooLongBody: "Try again, or open it in Maglev's browser.",
-    noSpaceTitle: 'Not enough space for this video',
+    noSpaceTitle: 'Not enough space for this download',
     alreadyBody: "It's in Transfers.",
     /** A background job whose add the engine refused because the download folder can't be written. */
     storageTitle: "Maglev can't save to your download folder",
@@ -1658,12 +1744,13 @@ export const quickShareCopy = {
     /** Under the title when Download right away is on but notifications are off, so the card opened. */
     needsNotifications: 'Download right away needs notifications. Turn them on in Settings.',
     upTo: (quality: string) => `Up to ${quality === '720p' ? '720p' : '1080p'}`,
+    videosAndPhotos: (quality: string) => `Videos up to ${quality === '720p' ? '720p' : '1080p'}, photos full size`,
     postVideos: (n: number) => `This post has ${n} videos. Maglev saves the first.`,
     tooLong: (host: string) => `${host} took too long to answer`,
     freeUp: (size: string) => `Free up ${size} to download it.`,
     /** Error titles, banner style. The bodies are VIDEO_SITE_MESSAGES' wording. */
     errorTitles: {
-      SITE_NOT_SUPPORTED: 'No video Maglev can read here',
+      SITE_NOT_SUPPORTED: 'No media Maglev can save here',
       SITE_STREAM_ONLY: "Save this one from Maglev's browser",
       SITE_NO_FORMAT: "Maglev can't save this video",
       SITE_PROTECTED: 'This video is locked',
@@ -1671,7 +1758,8 @@ export const quickShareCopy = {
       SITE_NEEDS_LOGIN: 'Needs your account',
       SITE_SIGN_IN_REFUSED: "Your account can't watch this",
       SITE_BLOCKED_WITH_SIGN_IN: 'YouTube blocked it',
-      SITE_RATE_LIMITED: 'Too many videos for now',
+      SITE_RATE_LIMITED: 'Too many downloads for now',
+      SITE_MAY_NEED_LOGIN: 'May need your account',
       SIGN_IN_PRIVATE: 'Private browsing is on',
       SIGN_IN_BROWSER_UNSUPPORTED: "Can't use Maglev's browser",
       SIGN_IN_MISSING: 'Needs your account',
@@ -1679,7 +1767,7 @@ export const quickShareCopy = {
       SIGN_IN_MISSING_FILE: 'Not in your cookies file',
       SIGN_IN_FILE_UNREADABLE: 'Import your cookies file again',
       SIGN_IN_UNAVAILABLE: "Couldn't use your account",
-      SITE_NO_VIDEO: 'No video in this post',
+      SITE_NO_VIDEO: 'No media here',
       SITE_SNAPCHAT_DOWN: snapchatCopy.downTitle,
       SITE_SNAPCHAT_STORY: snapchatCopy.storyTitle,
       STREAM_LIVE: 'This is a live stream',
@@ -1927,6 +2015,7 @@ export const remindersCopy = {
   title: 'Want occasional reminders?',
   choose: 'Occasional reminders',
   body: 'Tips, updates and ways to support Maglev. At most once every 14 days. Download alerts stay the same.',
+  settingsBody: 'Occasional tips, updates and ways to support Maglev.',
   stop: 'Choose “Not now” twice in a row to stop reminders for good.',
   locked: 'Off · Locked. You chose “Not now” twice. Reminders have stopped for good.',
   blocked: 'Android has blocked these reminders.',
@@ -2250,6 +2339,9 @@ export const customSizeCopy = {
 
 /** Playlists: the Choose videos screen, its result list and the lines on Transfers. */
 export const PLAYLIST_COPY = {
+  stopFailed: "Couldn't stop adding.",
+  cleanupFailed: "Couldn't finish stopping. Try again.",
+  accountStopFailed: "Couldn't stop using your account.",
   chooseAgain: 'Choose again',
   oldSelection: 'This older list saved only item positions. Open the post and choose what to download again.',
   omittedVideos: (n: number) => `Maglev skipped ${n === 1 ? '1 unavailable video' : n + ' unavailable videos'}.`,
@@ -2302,8 +2394,8 @@ export const PLAYLIST_COPY = {
     timeout: 'Took too long',
     no_space: 'Not added: storage full',
     stopped: 'Not added: you stopped',
-    /** An entry that never ran because the list stopped itself. The queue card's line is `signInCopy.queueListStoppedLine`. */
-    listStopped: 'The list stopped',
+    /** An entry that never ran because the list stopped itself: it has not failed, and Resume goes on with it. Why is said once, above the list (`signInCopy.queueListStoppedLine`). */
+    listStopped: 'Waiting',
     waiting: 'Waiting',
     reading: 'Reading…',
     adding: 'Adding…',
@@ -2325,7 +2417,7 @@ export const PLAYLIST_COPY = {
   openJob: 'Open',
   jobWaiting: 'Waiting to start…',
   jobAdding: 'Adding to Maglev',
-  jobFailedTitle: "Couldn't add the video",
+  jobFailedTitle: "Couldn't add this download",
   /** On a job's banner while it waits, reads or adds: stops it. */
   cancelJob: 'Cancel',
 } as const;
@@ -2357,6 +2449,7 @@ export const signInCopy = {
   needsTitle: 'This video needs your account',
   needsTitleShort: 'Needs your account',
   needsBody: (site: string) => `${site} only shows this video to people who are signed in.`,
+  mayNeedAccountBody: 'This post may need a sign-in, or it may have been removed.',
   signInTo: (site: string) => `Sign in to ${site}`,
   /** Half of a button pair; the sheet's title already names the site. */
   signIn: 'Sign in',
@@ -2373,6 +2466,8 @@ export const signInCopy = {
   optionsRow: 'Your account',
   optionsDontUse: "Don't use",
   optionsUse: 'Use my account',
+  optionsExpired: 'Your account choice has expired',
+  optionsExpiredBody: 'This page was read with your account. Use it again to download from it.',
   tabBar: 'Signed in? Back to the video',
   tabNotPrivate: "This tab isn't private, so you stay signed in. Your private tabs stay private.",
   privateSignInTitle: 'Private browsing is on',
@@ -2465,13 +2560,15 @@ export const signInCopy = {
     SITE_NEEDS_LOGIN: 'This video needs your account',
     SITE_SIGN_IN_REFUSED: "Your account can't watch this",
     SITE_BLOCKED_WITH_SIGN_IN: 'YouTube blocked it',
-    SITE_RATE_LIMITED: 'Too many videos for now',
+    SITE_RATE_LIMITED: 'Too many downloads for now',
+    SITE_MAY_NEED_LOGIN: 'May need your account',
     SIGN_IN_PRIVATE: 'Private browsing is on',
     SIGN_IN_BROWSER_UNSUPPORTED: "Can't use Maglev's browser",
     SIGN_IN_MISSING: 'This video needs your account',
     SIGN_IN_FILE_UNREADABLE: 'Import your cookies file again',
     SIGN_IN_UNAVAILABLE: "Couldn't use your account",
   },
+  openInBrowser: 'Browser',
   notInCookiesFile: 'Not in your cookies file',
 } as const;
 // endregion sign-in
@@ -2480,17 +2577,19 @@ export const signInCopy = {
  * The title of the error card when reading a video's options fails, by what went wrong: a slow site is not an
  * unusable link, and a missing video is not an outdated reader. Other codes get the general title.
  */
-export function videoReadErrorTitle(code: string | null | undefined, post = false, song = false): string {
+export function videoReadErrorTitle(code: string | null | undefined, post = false, song = false, page = false): string {
   switch (code) {
     case 'NETWORK':
       return "You're offline";
     case 'READ_TIMEOUT':
       return 'The site took too long';
     case 'SITE_UNAVAILABLE':
-      return "This video isn't available";
+      return post ? "This post isn't available" : "This video isn't available";
     case 'SITE_NEEDS_LOGIN':
       return signInCopy.needsTitle;
     case 'SITE_SIGN_IN_REFUSED':
+      return post ? "Your account can't see this" : signInCopy.titles.SITE_SIGN_IN_REFUSED;
+    case 'SITE_MAY_NEED_LOGIN':
     case 'SITE_BLOCKED_WITH_SIGN_IN':
     case 'SITE_RATE_LIMITED':
     case 'SIGN_IN_PRIVATE':
@@ -2506,7 +2605,7 @@ export function videoReadErrorTitle(code: string | null | undefined, post = fals
     case 'STREAM_LIVE':
       return "This video isn't ready yet";
     case 'SITE_NO_VIDEO':
-      return post ? "Couldn't read this post" : 'No video here';
+      return post ? "Couldn't read this post" : 'No media here';
     case 'SITE_SNAPCHAT_DOWN':
       return snapchatCopy.downTitle;
     case 'SITE_SNAPCHAT_STORY':
@@ -2530,6 +2629,7 @@ export function videoReadErrorTitle(code: string | null | undefined, post = fals
       return empty.addDownload.badLink.title;
     default:
       if (song) return "Couldn't read this song";
+      if (page) return "Couldn't read this link";
       return post ? "Couldn't read this post" : "Couldn't read this video";
   }
 }
@@ -2946,6 +3046,8 @@ export const messageBarCopy = {
     /** Once, for someone who had blocked the old Problems channel: where those notices went. */
     needsYou: "Videos and links that couldn't be added now send a notification.",
     undoFailed: "Couldn't remove the links you added. Try again.",
+    videoCancelFailed: "Couldn't remove the video. Check Transfers.",
+    videoCancelPartial: "Removed the video from Transfers. Couldn't confirm file cleanup.",
     /** Undo was tapped after the batch's window ended (or on a list that can't be undone): nothing to try again. */
     undoEnded: 'Undo has ended. The links you added stay.',
     /** A batch or playlist where everything went in: the one toast it gets. */

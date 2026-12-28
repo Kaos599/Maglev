@@ -12,7 +12,7 @@
 //                                                      code-paths.txt) changed between <base> and HEAD
 //
 // A model's inputs are its .cfg, every .tla in its folder (the spec and its helper modules), the TLC jar, this script
-// and the Java version. TLC reads nothing else, so the same inputs give the same result, and a model whose inputs
+// and the Node and Java versions. TLC reads nothing else, so the same inputs give the same result, and a model whose inputs
 // match a run where it passed is skipped: that run left a marker named by their hash in .cache/models/passed/. A
 // changed .tla runs every .cfg in its folder again, rejected designs included, so the reason each was rejected stays
 // checked; a changed .cfg runs only itself; a README runs nothing.
@@ -313,13 +313,16 @@ function writeTimings(timings) {
 
 /** The options after the script name. Stops with a message on anything else. */
 function parseArgs(argv) {
-  const opts = { target: null, jobs: null, skipUnchanged: false, mustPass: false, mappedCode: null };
+  const opts = { target: null, jobs: null, skipUnchanged: false, mustPass: false, mappedCode: null, ciReport: null };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--skip-unchanged') {
       opts.skipUnchanged = true;
     } else if (a === '--must-pass') {
       opts.mustPass = true;
+    } else if (a === '--ci-report') {
+      opts.ciReport = argv[++i];
+      if (!opts.ciReport) stop('--ci-report needs an output path.');
     } else if (a === '--mapped-code') {
       opts.mappedCode = argv[++i];
       if (!opts.mappedCode) stop('--mapped-code needs the commit to compare HEAD with.');
@@ -346,7 +349,7 @@ function featureDir(file) {
 
 /**
  * The marker name for a model as it is now: a hash of everything TLC reads for it (its .cfg and every .tla in its
- * folder), the TLC jar, this script and the Java that runs it. README files and code-paths.txt are left out.
+ * folder), the TLC jar, this script, Node and Java. README files and code-paths.txt are left out.
  */
 function markerFor(cfg, env) {
   const dir = path.dirname(cfg);
@@ -359,6 +362,22 @@ function markerFor(cfg, env) {
     h.update(fs.readFileSync(path.join(dir, tla)));
   }
   return `cfg-${h.digest('hex').slice(0, 32)}`;
+}
+
+/** Current model inputs and toolchain, used to verify worker reports at the gate. */
+function modelEnvironment(java) {
+  return `tlc ${TLA_VERSION} ${JAR_SHA256}\nscript ${sha256(__filename)}\nnode ${process.version}\njava ${java.text}\n`;
+}
+
+function expectedForCheckout() {
+  const java = javaVersion();
+  if (!java || java.major < 11) throw new Error('Java 11 or newer is required to verify model results');
+  const env = modelEnvironment(java);
+  return findCfgs(SPECS).map(cfg => {
+    const m = planModel(cfg);
+    if (m.problem) throw new Error(`${m.name}: ${m.problem}`);
+    return { name: m.name, marker: markerFor(cfg, env), expected: m.expect.kind };
+  });
 }
 
 /** The paths a feature folder's code-paths.txt lists (a trailing / means a whole folder), or [] when it has none. */
@@ -545,7 +564,7 @@ async function main() {
   }
   await ensureJar();
 
-  const env = `tlc ${TLA_VERSION} ${JAR_SHA256}\nscript ${sha256(__filename)}\njava ${java.text}\n`;
+  const env = modelEnvironment(java);
   const planned = cfgs.map(planModel);
   const dirs = [...new Set(planned.map((m) => featureDir(m.cfg)))].sort();
   const markers = new Map(planned.map((m) => [m, markerFor(m.cfg, env)]));
@@ -573,6 +592,12 @@ async function main() {
   rememberPassed(planned, markers, passedBefore, models, results, target === SPECS);
   const failed = results.filter((r) => !r.ok).length;
   const skipped = planned.length - models.length;
+  if (opts.ciReport) {
+    if (failed || missing.length || skipped || opts.mustPass) throw new Error('Cannot report an incomplete or failed model run');
+    const report = models.map((m, i) => ({ name: m.name, marker: markers.get(m), expected: m.expect.kind, ok: results[i].ok, elapsed: results[i].elapsed }));
+    fs.mkdirSync(path.dirname(opts.ciReport), { recursive: true });
+    fs.writeFileSync(opts.ciReport, JSON.stringify(report), { flag: 'wx' });
+  }
   console.log(`\n${models.length - failed} of ${models.length} models gave the expected result.`);
   console.log(`(${((Date.now() - t0) / 1000).toFixed(0)}s on ${cores} cores${skipped ? `; ${skipped} not run` : ''})`);
   process.exit(failed || missing.length ? 1 : 0);
@@ -604,4 +629,5 @@ function indent(text) {
   return text.split('\n').map((l) => `    ${l}`).join('\n');
 }
 
-main().catch((e) => stop(e.message));
+if (require.main === module) main().catch((e) => stop(e.message));
+module.exports = { expectedForCheckout };

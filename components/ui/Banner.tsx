@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { StyleSheet, Text, TextLayoutEvent, View, useWindowDimensions } from 'react-native';
+import { StyleSheet, Text, type TextProps, TextLayoutEvent, View, useWindowDimensions } from 'react-native';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, alpha, radius, spacing, touch, type } from '../../constants/theme';
 import { PixelIcon, PixelIconName } from '../PixelIcon';
@@ -35,6 +35,8 @@ export interface BannerProps {
    */
   compact?: boolean;
   testID?: string;
+  /** The title can dismiss a transient banner through TalkBack. */
+  titleAccessibility?: Pick<TextProps, 'accessible' | 'accessibilityActions' | 'onAccessibilityAction'>;
 }
 
 /**
@@ -55,7 +57,7 @@ const ICONS: Record<BannerTone, PixelIconName> = {
   neutral: 'about',
 };
 
-export function Banner({ tone = 'info', title, body, actionLabel, onAction, onDismiss, extraAction, actionBeside, floating, compact, testID }: BannerProps) {
+export function Banner({ tone = 'info', title, body, actionLabel, onAction, onDismiss, extraAction, actionBeside, floating, compact, testID, titleAccessibility }: BannerProps) {
   const { colors } = useTheme();
   const { fontScale } = useWindowDimensions();
   const styles = useMemo(() => makeStyles(colors), [colors]);
@@ -96,6 +98,7 @@ export function Banner({ tone = 'info', title, body, actionLabel, onAction, onDi
         <View style={styles.compactRow}>
           <Text
             style={styles.compactTitle}
+            {...titleAccessibility}
             numberOfLines={hasAction ? undefined : 2}
             onTextLayout={hasAction && !stacked ? (e: TextLayoutEvent) => { if (e.nativeEvent.lines.length > INLINE_MAX_LINES) setStackedKey(textKey); } : undefined}
           >
@@ -119,7 +122,7 @@ export function Banner({ tone = 'info', title, body, actionLabel, onAction, onDi
         <PixelIcon name={ICONS[tone]} size={20} color={tint} />
       </View>
       <View style={styles.text}>
-        <Text style={styles.title} onTextLayout={onTitleLayout}>{title}</Text>
+        <Text style={styles.title} onTextLayout={onTitleLayout} {...titleAccessibility}>{title}</Text>
         {/* Balanced line breaks: a two-line body splits evenly instead of leaving one word on the last line. */}
         {body ? <Text style={styles.body} textBreakStrategy="balanced" onTextLayout={onBodyLayout}>{body}</Text> : null}
         {actionRow ? (

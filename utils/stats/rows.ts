@@ -7,6 +7,7 @@ export type RecRow = {
   added_at: number; finished_at: number; retries: number;
   via?: string | null; host?: string | null; media?: string | null; format?: string | null; duration_secs?: number | null;
   batch?: string | null; boost_mobile_bytes?: number | null; no_site?: number | null;
+  backup_instance_id?: string | null; backup_public?: number | null;
 };
 export type DayRow = {
   day: string; downloaded: number; uploaded: number; mobile: number; wifi: number; finished: number; failed: number; cancelled: number;
@@ -24,6 +25,8 @@ export const toRecord = (r: RecRow): StatsRecord => ({
   via: r.via ?? null, host: r.host ?? null, media: r.media ?? null, format: r.format ?? null,
   durationSecs: r.duration_secs == null ? null : Number(r.duration_secs), batch: r.batch ?? null,
   boostMobileBytes: Number(r.boost_mobile_bytes ?? 0), noSite: Number(r.no_site ?? 0) === 1 ? 1 : 0,
+  ...(r.backup_public === 1 && typeof r.backup_instance_id === 'string' && /^[0-9a-f]{32}$/.test(r.backup_instance_id)
+    ? { backupInstanceId: r.backup_instance_id, backupPublic: true as const } : {}),
 });
 
 export const toDaily = (r: DayRow): DailyRow => ({

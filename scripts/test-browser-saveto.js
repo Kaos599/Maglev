@@ -65,7 +65,7 @@ async function main() {
   check('the download sheet uses the one-download choice', /<SaveToCard/.test(sheet) && !/<SaveToRow/.test(sheet));
   const stream = read('components/browser/StreamSheet.tsx');
   check('the stream sheet uses the one-download choice, never the global picker', /<SaveToCard/.test(stream) && !/<SaveToRow|pickDownloadFolder/.test(stream));
-  check('the stream sheet passes the choice to startDownload', /startDownload\(startUrl,[^;]*saveOptions\(save\.target\)/.test(stream));
+  check('the stream sheet passes the choice to startDownload', /startDownload\(target\.url,[^;]*saveOptions\(save\.target\)/.test(stream));
   check('the stream sheet previews Music by isAudioOnly, not by a null height', /isAudioOnly\(variant\)/.test(stream) && !/height === null/.test(stream));
   check('the subfolder root is the real storage path, not the unwritten default', !/storage\.defaultPath/.test(sheet) && /saveRoot\(/.test(hook) && /defaultStoragePath/.test(hook));
   check('the guarded context add gets the choice', /startDownload\(t\.url,[^;]*duplicateAction: 'check'[^;]*saveOptions\(save\.target\)/.test(sheet));

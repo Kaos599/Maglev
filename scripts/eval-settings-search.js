@@ -21,6 +21,30 @@ const DEFAULT_INTENTS_PATH = path.join(
 );
 const GATE_MIN_HIT3 = 0.85;
 
+// Current settings and nested actions added or changed since v1.7. Keep the fixture intact so its historical
+// expectations remain visible; these additional cases measure the current rows and their reachable parent actions.
+const CURRENT_SETTINGS_INTENTS = [
+  { query: 'clear passwords', expect: ['browser-clear-data'] },
+  { query: 'donation reminders', expect: ['notifications-reminders'] },
+  { query: 'open reminder settings', expect: ['notifications-reminders'] },
+  { query: 'update trackers', expect: ['updates-sources'] },
+  { query: 'update filters', expect: ['updates-ad-list'] },
+  { query: 'check filter lists now', expect: ['updates-ad-list'] },
+  { query: 'check search sources and trackers now', expect: ['updates-sources'] },
+  { query: 'seeding time', expect: ['speed-share-for'] },
+  { query: 'seeding ratio', expect: ['speed-upload-until-shared'] },
+  { query: 'add password', expect: ['passwords-saved'] },
+  { query: 'restore previous password', expect: ['passwords-saved'] },
+  { query: 'undo the last import', expect: ['passwords-undo'] },
+  { query: 'premiumize paste api key', expect: ['debrid-premiumize'] },
+  { query: 'check debrid copies', expect: ['debrid-services'] },
+  { query: 'found button corner', expect: ['browser-files-button-place'] },
+  { query: 'clear robot check passes', expect: ['search-clear-checks'] },
+  { query: 'site cookies exception', expect: ['browser-site-cookies'] },
+  { query: 'restore backup downloads', expect: ['backup-restore'] },
+  { query: 'download alerts sound', expect: ['notifications-finished'] },
+];
+
 const args = process.argv.slice(2);
 const GATE = args.includes("--gate");
 const pathArg = args.find((a) => !a.startsWith("--"));
@@ -53,7 +77,8 @@ async function main() {
   const { searchSettings, SETTINGS_INDEX } = await import(
     pathToFileURL(path.join(ROOT, "utils", "settingsIndex.ts")).href
   );
-  const intents = JSON.parse(fs.readFileSync(INTENTS_PATH, "utf8"));
+  const fixture = JSON.parse(fs.readFileSync(INTENTS_PATH, "utf8"));
+  const intents = pathArg ? fixture : [...fixture, ...CURRENT_SETTINGS_INTENTS];
   const byId = new Map(SETTINGS_INDEX.map((e) => [e.id, e]));
 
   const rows = intents.map((intent, i) => {
@@ -103,6 +128,15 @@ async function main() {
   if (GATE) {
     const hit3Rate = positives.length ? (hit1 + hit3) / positives.length : 0;
     const failures = [];
+    // The added cases must never dilute the original fixture's gate.
+    if (!pathArg) {
+      const original = rows.slice(0, fixture.length).filter((r) => r.intent.expect !== null);
+      const originalHits = original.filter((r) => r.status === "HIT@1" || r.status === "HIT@3").length;
+      const originalRate = original.length ? originalHits / original.length : 0;
+      console.log(`fixture hit@3: ${originalHits}/${original.length} = ${(100 * originalRate).toFixed(1)}%`);
+      if (originalRate < GATE_MIN_HIT3)
+        failures.push(`fixture hit@3 ${(100 * originalRate).toFixed(1)}% is below ${100 * GATE_MIN_HIT3}%`);
+    }
     if (hit3Rate < GATE_MIN_HIT3)
       failures.push(
         `hit@3 ${(100 * hit3Rate).toFixed(1)}% is below ${100 * GATE_MIN_HIT3}%`,

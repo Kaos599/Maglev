@@ -96,9 +96,9 @@ function checkGuardedFolderChoice(source) {
   const choice = source.split('private fun resolveFilesOwned(')[1]?.split('\n    }')[0] || '';
   assert.equal((source.match(/\bresolveFilesOwned\(/g) || []).length, 2, 'folder choice must have exactly one caller');
   assert.match(entry, /val extra = when \{\s*dir\.startsWith\("content:\/\/"\) -> SafStorageManager\.treeToPosixPath\(Uri\.parse\(dir\)\)\s*\?\.let \{ copyTargets\(it\) \} \?: setOf\("\*"\)\s*dir\.isNotBlank\(\) -> copyTargets\(dir\)\s*else -> emptySet\(\)\s*\}/);
-  assert.match(entry, /return admitting \{\s*copying\.startRows\(transferTargets\(id\) \+ extra\) \{ resolveFilesOwned\(id, action, indices, dir\) \} \?: cleanupBusy\(\)\s*\}/);
+  assert.match(entry, /return admitting \{\s*copying\.startRows\(transferTargets\(id\) \+ extra\) \{ resolveFilesOwned\(id, action, indices, dir, selectionJson\) \} \?: cleanupBusy\(\)\s*\}/);
   assert.match(choice, /val foreignChoice = if \(isImporting && action == "folder"\) \{[\s\S]*?snapshot\?\.get\("health"\) == "files_foreign"\s*\} else false\s*if \(isImporting && !foreignChoice\) stagedImportBusy\(id, recoverUntracked = false\)\?\.let \{ return it \}/);
-  assert.match(choice, /if \(foreignChoice\) \{\s*NotStarted\.held \{\s*if \(hostPauseAll\.importIsActive\(key\)\) return@held false\s*hostPauseAll\.releaseImportForChoice\(key\)\s*\}\.let \{ allowed -> if \(!allowed\) return importSaveFailure\(\) \}\s*\}[\s\S]*?NativeCore\.nativeResolveFiles\(id, action, Json\.toJson\(indices\), target\)/);
+  assert.match(choice, /if \(foreignChoice\) \{\s*NotStarted\.held \{\s*if \(hostPauseAll\.importIsActive\(key\)\) return@held false\s*hostPauseAll\.releaseImportForChoice\(key\)\s*\}\.let \{ allowed -> if \(!allowed\) return importSaveFailure\(\) \}\s*\}[\s\S]*?NativeCore\.nativeResolveFiles\(id, action, Json\.toJson\(indices\), target, selectionJson\)/);
   assert.equal((choice.match(/\bNativeCore\.nativeResolveFiles\(/g) || []).length, 1);
 }
 

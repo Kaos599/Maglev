@@ -286,6 +286,7 @@ async fn a_download_from_a_private_tab_never_takes_a_session() {
     let opts = r#"{"segments":1,"page_url":"https://page.test/files","private_tab":true}"#;
     let id = d.add(&format!("http://127.0.0.1:{port}/a.bin"), opts).unwrap().id;
     let snap = wait_state(&d, "needs_link").await;
+    assert_eq!(snap["private_tab"], true, "backups need the flag even with no stats tag");
     assert_eq!(snap["session_wait"], Value::Null);
     let hits = st.hits.load(SeqCst);
     assert_eq!(d.refresh_url(&id, "", &session("ok")).await.unwrap_err().code, ErrorCode::InvalidState);
@@ -708,4 +709,26 @@ fn a_record_from_before_the_marks_takes_no_session() {
     old.as_object_mut().unwrap().remove("link_cut");
     let before: DlRecord = serde_json::from_value(old).unwrap();
     assert_eq!(session::session_wait(&before), None);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn backup_only_gets_whole_link_proof_without_a_query_or_sign_in() {
+    let dir = tmpdir("backup-link-proof");
+    let d = engine(&dir);
+    d.set_blocked(&["wifi".to_string()]);
+    let plain = d.add("https://example.invalid/plain.bin", "{}").unwrap().id;
+    let query = d.add("https://example.invalid/query.bin?select=one", "{}").unwrap().id;
+    let authenticated = d.add("https://user:pass@example.invalid/auth.bin", "{}").unwrap().id;
+    let private = d.add("https://example.invalid/private.bin", r#"{"private_tab":true}"#).unwrap().id;
+    let cut = d.add("https://example.invalid/cut.bin", "{}").unwrap().id;
+    d.inner.lock().records.get_mut(&cut).unwrap().link_cut = true;
+
+    let snapshots = d.snapshots();
+    let get = |id: &str| snapshots.iter().find(|snapshot| snapshot["id"].as_str() == Some(id)).unwrap();
+    assert_eq!(get(&plain)["backup_link_whole"], true);
+    assert_eq!(get(&query)["url_display"], "https://example.invalid/query.bin");
+    for id in [query, authenticated, private, cut] {
+        assert_eq!(get(&id)["backup_link_whole"], false);
+    }
+    let _ = std::fs::remove_dir_all(&dir);
 }

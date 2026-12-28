@@ -30,6 +30,12 @@ const PRUNE_EVERY_SAVES = 50;
 
 const DAY = 86_400_000;
 const HOUR = 3_600_000;
+
+/** Oldest last visit kept by browser history. */
+export function historyCutoff(now: number): number {
+  return now - RETENTION_DAYS * DAY;
+}
+
 /** Stay well under SQLite's variable limit. */
 const CHUNK = 400;
 
@@ -141,7 +147,7 @@ export function createHistoryStore(db: HistoryDb, prefs: () => HistoryPrefs) {
   };
 
   async function prune(now: number = Date.now()): Promise<number> {
-    const old = await db.run('DELETE FROM pages WHERE last_visited < ?', [now - RETENTION_DAYS * DAY]);
+    const old = await db.run('DELETE FROM pages WHERE last_visited < ?', [historyCutoff(now)]);
     const extra = await db.run(
       'DELETE FROM pages WHERE url NOT IN (SELECT url FROM pages ORDER BY last_visited DESC, url DESC LIMIT ?)',
       [MAX_ROWS],

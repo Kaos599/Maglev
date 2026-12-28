@@ -40,10 +40,16 @@ check('the policy checks read one resolved implementation of each handler',
 
 for (const fn of ['resumeAnyway', 'resumeDownloadAnyway']) {
   check(`module exposes ${fn}`, new RegExp(`AsyncFunction\\("${fn}"\\)`).test(mod));
-  check(`TS interface declares ${fn}`, new RegExp(`${fn}\\(id: string\\): Promise<(EngineResult|ResumeResult)>`).test(types));
+  const result = fn === 'resumeDownloadAnyway' ? 'DownloadResumeResult' : '(?:EngineResult|ResumeResult)';
+  check(`TS interface declares ${fn}`, new RegExp(`${fn}\\(id: string\\): Promise<${result}>`).test(types));
   check(`bridge implements ${fn}`, new RegExp(`public ${fn}\\(`).test(bridge));
   check(`mock engine implements ${fn}`, new RegExp(`public async ${fn}\\(`).test(mock));
 }
+const downloadResume = /export type DownloadResumeResult = EngineResult<\{([^}]*)\}>;/.exec(types)?.[1] ?? '';
+check('the download resume result reports storage holds and admits only a positive start receipt',
+  /\bheld\?: boolean;/.test(downloadResume) &&
+  /\bforOthers\?: boolean;/.test(downloadResume) &&
+  /\bstarted\?: true\s*;?\s*$/.test(downloadResume));
 check('NativeCore declares both JNI calls', /nativeResumeAnyway/.test(nativeCore) && /nativeResumeDownloadAnyway/.test(nativeCore));
 check('Rust exports both JNI calls', /NativeCore_nativeResumeAnyway/.test(jni) && /NativeCore_nativeResumeDownloadAnyway/.test(jni));
 check('snapshots carry allowedAnyway (torrent and download)', (types.match(/allowedAnyway\?: boolean/g) || []).length >= 3);

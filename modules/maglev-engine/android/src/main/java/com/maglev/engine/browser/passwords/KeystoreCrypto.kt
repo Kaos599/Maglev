@@ -49,13 +49,23 @@ internal class KeystoreCrypto(private val context: Context) : PasswordCrypto {
     private fun listKey(block: () -> ByteArray): ByteArray = try {
         block()
     } catch (e: Exception) {
-        val gone = e.has<AEADBadTagException>() || try { !keyStore().containsAlias(LIST) } catch (_: Exception) { false }
+        val gone = e.has<AEADBadTagException>() || listKeyGone()
         fail(if (gone) PwCode.STORE_UNREADABLE else PwCode.BUSY)
     }
 
-    private fun makeListKey(): SecretKey = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, STORE).run {
+    private fun listKeyGone(): Boolean = try {
+        !keyStore().containsAlias(LIST) && try {
+            answers.listKeyGone { makeListKey(it) }
+        } finally {
+            keyStore().deleteEntry(LIST + KeyAnswers.CHECK)
+        }
+    } catch (_: Exception) {
+        false
+    }
+
+    private fun makeListKey(name: String = LIST): SecretKey = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, STORE).run {
         init(
-            KeyGenParameterSpec.Builder(LIST, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+            KeyGenParameterSpec.Builder(name, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
                 .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
                 .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
                 .setKeySize(256)

@@ -12,7 +12,15 @@ import kotlin.math.pow
  * reads scripts/test-video-sites.js uses, so the two picks can't drift apart unseen.
  */
 object VideoSiteInfo {
-    data class Part(val url: String, val headers: Map<String, String>, val size: Long?)
+    data class Part(
+        val url: String,
+        val headers: Map<String, String>,
+        val size: Long?,
+        val streamSoundConflict: StreamSoundConflict? = null,
+    )
+
+    /** Two identified languages share the reader's HLS URL and height. The selected row can itself be unlabelled. */
+    data class StreamSoundConflict(val selectedLanguage: String?)
 
     data class Option(
         val id: String,
@@ -353,10 +361,43 @@ object VideoSiteInfo {
         }
     }
 
-    private fun streamPart(f: JSONObject): Part {
+    private val unknownLanguage = setOf("und", "mul", "zxx", "unknown")
+
+    /** Reader and HLS probe labels must agree exactly after case and separator normalization. */
+    internal fun identifiedLanguage(value: Any?): String? {
+        val tag = (value as? String)?.trim()?.lowercase()?.replace('_', '-') ?: return null
+        return tag.takeIf { it.isNotEmpty() && it.substringBefore('-') !in unknownLanguage }
+    }
+
+    private data class HlsSoundTarget(val url: String, val audioOnly: Boolean, val height: Double?)
+
+    private fun hlsSoundTarget(f: JSONObject): HlsSoundTarget? {
+        if (streamKindOf(f) != "hls") return null
+        val url = streamUrlOf(f) ?: return null
+        val kind = kindOf(f)
+        if (kind == Kind.VIDEO) return null
+        val audioOnly = kind == Kind.AUDIO
+        return HlsSoundTarget(url, audioOnly, if (audioOnly) null else num(f, "height"))
+    }
+
+    /** Find language conflicts before the reader filters formats to the chosen sound. */
+    private fun streamSoundConflicts(streams: List<Cand>): Set<HlsSoundTarget> {
+        val languages = mutableMapOf<HlsSoundTarget, String>()
+        val conflicts = mutableSetOf<HlsSoundTarget>()
+        for (candidate in streams) {
+            val target = hlsSoundTarget(candidate.f) ?: continue
+            val language = identifiedLanguage(candidate.f.opt("language")) ?: continue
+            val first = languages.putIfAbsent(target, language)
+            if (first != null && first != language) conflicts += target
+        }
+        return conflicts
+    }
+
+    private fun streamPart(f: JSONObject, soundConflicts: Set<HlsSoundTarget>): Part {
         val headers = LinkedHashMap<String, String>()
         f.optJSONObject("http_headers")?.let { h -> h.keys().forEach { k -> headers[k] = h.optString(k) } }
-        return Part(streamUrlOf(f) ?: "", headers, null)
+        val conflict = if (hlsSoundTarget(f) in soundConflicts) StreamSoundConflict(identifiedLanguage(f.opt("language"))) else null
+        return Part(streamUrlOf(f) ?: "", headers, null, conflict)
     }
 
     /** A stream's size is never stated: the bitrate (audio gives `abr`) times the length, or null when either is unknown. */
@@ -371,8 +412,19 @@ object VideoSiteInfo {
         val v = str(f, "vcodec")
         if (v == "none") return Kind.AUDIO
         if (str(f, "acodec") == "none" && !v.isNullOrEmpty()) return Kind.VIDEO
-        return Kind.SINGLE
+        return if (isUnmarkedSound(f)) Kind.AUDIO else Kind.SINGLE
     }
+
+    /** Extensions that only ever name a sound file. As `SOUND_EXT` in utils/videoSites.ts. */
+    private val SOUND_EXT = setOf("mp3", "m4a", "aac", "ogg", "oga", "opus", "flac", "wav")
+
+    /**
+     * A sound file the site didn't mark as one: a plain file (not a playlist) with a sound extension, no picture codec and
+     * no picture size. A file with any other extension is not guessed to be sound. As `isUnmarkedSound` in utils/videoSites.ts.
+     */
+    private fun isUnmarkedSound(f: JSONObject): Boolean =
+        str(f, "vcodec").isNullOrEmpty() && num(f, "width") == null && num(f, "height") == null && streamKindOf(f) == null &&
+            (str(f, "ext") ?: "").lowercase() in SOUND_EXT
 
     private fun quality(c: Cand): Double = num(c.f, "tbr") ?: num(c.f, "abr") ?: 0.0
 
@@ -501,7 +553,9 @@ object VideoSiteInfo {
             ac == "mp3" -> "mp3"
             ac == "flac" -> "flac"
             ac.startsWith("pcm") || ext == "wav" -> "wav"
-            ac.isEmpty() && ext == "m4a" -> "aac"
+            // QingTing names the extension as the codec.
+            (ac.isEmpty() || ac == "m4a") && ext == "m4a" -> "aac"
+            ac.isEmpty() && (ext == "mp3" || ext == "opus" || ext == "flac") -> ext
             else -> null
         }
     }
@@ -521,38 +575,27 @@ object VideoSiteInfo {
     }
 
     /**
-     * The sound ladder's sources, as `audioSourcesOf` in utils/videoSites.ts: every sound-only plain file of the track the
-     * rows use ([trackKey]; the original when that track has none here), any saved codec, no `-drc` copies, no locked file,
-     * stereo when the track has any. With no plain file, a site that only streams gives its AAC playlists.
+     * The ladder's already-matched sources: plain files of the selected track, or its AAC playlists, preferring stereo.
      */
-    private fun audioSourcesOf(all: List<Cand>, streams: List<Cand>, trackKey: String?, duration: Double?, description: (Cand) -> Boolean, keyOf: (Cand) -> String): List<AudioLadder.Source> {
+    private fun audioSourcesOf(all: List<Cand>, streams: List<Cand>, duration: Double?, soundConflicts: Set<HlsSoundTarget>): List<AudioLadder.Source> {
         val plain = all.filter {
             kindOf(it.f) == Kind.AUDIO && !(str(it.f, "format_id") ?: "").endsWith("-drc") && !it.f.optBoolean("has_drm", false) && audioCodecOf(it.f) != null
         }
         if (plain.isEmpty()) {
             return streams.filter { kindOf(it.f) == Kind.AUDIO && PLAYABLE_SOUND.containsMatchIn(str(it.f, "acodec") ?: "") }.map { c ->
                 AudioLadder.Source(
-                    str(c.f, "format_id") ?: "audio-${c.index}", "aac", kbpsOf(c.f), "m4a", streamSizeOf(c.f, duration), false, streamPart(c.f), streamKindOf(c.f),
+                    str(c.f, "format_id") ?: "audio-${c.index}", "aac", kbpsOf(c.f), "m4a", streamSizeOf(c.f, duration), false, streamPart(c.f, soundConflicts), streamKindOf(c.f),
                 )
             }
         }
-        val ranked = plain.any { rankOf(it) != null }
-        val groupOf = { c: Cand -> if (ranked) keyOf(c) else "default" }
-        var key = trackKey
-        if (key == null || plain.none { groupOf(it) == key }) {
-            val top = plain.mapNotNull { rankOf(it) }.maxOrNull()
-            val lead = plain.filter { top == null || rankOf(it) == top }
-            key = groupOf(lead.firstOrNull { !description(it) } ?: lead.first())
-        }
-        val track = plain.filter { groupOf(it) == key }
-        val stereo = track.filter { (num(it.f, "audio_channels") ?: 2.0) <= 2 }
-        return (if (stereo.isNotEmpty()) stereo else track).map { audioSource(it, audioCodecOf(it.f)!!, duration) }
+        val stereo = plain.filter { (num(it.f, "audio_channels") ?: 2.0) <= 2 }
+        return (if (stereo.isNotEmpty()) stereo else plain).map { audioSource(it, audioCodecOf(it.f)!!, duration) }
     }
 
     /**
      * The quality list of a trimmed read, as utils/videoSites.ts builds it. [phoneLanguage] ("en") is set when the
-     * Sound language setting is "Phone's language": a track in that language is used when the video has one, else
-     * the original, as `phoneTrackKey` does on the screen. [support] is what this phone decodes (`CodecProbe.get`): each
+     * Sound language setting is "Phone's language": a usable track in that language is used when available without
+     * losing the only known video option. [support] is what this phone decodes (`CodecProbe.get`): each
      * height takes the picture it plays best and a height with nothing it can play is marked [Option.wontPlay]; null
      * counts every format as playable.
      */
@@ -569,47 +612,84 @@ object VideoSiteInfo {
             }
         }
         val isX = str(r, "extractor_key") == "Twitter"
-        val all = raw.mapIndexed { i, f -> Cand(f, i) }.filter { isFile(it.f) }
+        val all = raw.mapIndexed { i, f -> Cand(f, i) }.filter { isFile(it.f) && !it.f.optBoolean("has_drm", false) }
+        val streams = raw.mapIndexed { i, f -> Cand(f, i) }.filter { isStream(it.f) }
+        val soundConflicts = streamSoundConflicts(streams)
         val savableAudio = all.filter {
             kindOf(it.f) == Kind.AUDIO && (str(it.f, "ext") == "m4a" || (str(it.f, "acodec") ?: "").startsWith("mp4a")) &&
                 !(str(it.f, "format_id") ?: "").endsWith("-drc")
         }
         fun topOf(list: List<Cand>): Double? = list.mapNotNull { rankOf(it) }.maxOrNull()
-        val topRank = topOf(all.filter { kindOf(it.f) == Kind.AUDIO })
+        val referenceAudio = (all + streams).filter { kindOf(it.f) == Kind.AUDIO }.sortedBy { it.index }
+        val topRank = topOf(referenceAudio)
         fun isTop(c: Cand, rank: Double?) = rank == null || rankOf(c) == rank
-        val savableRank = if (savableAudio.any { isTop(it, topRank) }) topRank else topOf(savableAudio)
-        val ranked = savableAudio.any { rankOf(it) != null }
         // The default track: the original's language (or the top rank's), never an audio description.
         val description = { c: Cand -> Regex("descri", RegexOption.IGNORE_CASE).containsMatchIn(str(c.f, "format_note") ?: "") }
-        val pool0 = savableAudio.filter { isTop(it, savableRank) }
-        val ownLanguage = if (ranked) {
-            val lead = pool0.firstOrNull { !description(it) } ?: pool0.firstOrNull()
-            val key = lead?.let { (str(it.f, "language") ?: "").lowercase() to description(it) }
-            pool0.filter { key == null || ((str(it.f, "language") ?: "").lowercase() to description(it)) == key }
-        } else {
-            pool0
+        val ranked = savableAudio.any { rankOf(it) != null || !(str(it.f, "language") ?: "").isBlank() || description(it) }
+        val originalLead = referenceAudio.firstOrNull { isTop(it, topRank) && !description(it) }
+            ?: referenceAudio.firstOrNull { isTop(it, topRank) }
+        fun sameSound(a: Cand, b: Cand): Boolean {
+            if (description(a) != description(b)) return false
+            val aLang = (str(a.f, "language") ?: "").trim().lowercase()
+            val bLang = (str(b.f, "language") ?: "").trim().lowercase()
+            if (aLang.isNotEmpty() || bLang.isNotEmpty()) return aLang.isNotEmpty() && aLang == bLang
+            return rankOf(a) == rankOf(b)
         }
-        // Phone's language: a ranked, non-description track in that language replaces the original's, unless the
-        // original already is in it.
-        val phone = phoneLanguage?.trim()?.lowercase()?.takeIf { ranked && it.isNotEmpty() }
-        fun baseLang(c: Cand) = (str(c.f, "language") ?: "").lowercase().substringBefore('-')
-        val phonePool = if (phone != null && ownLanguage.none { baseLang(it) == phone && !description(it) }) {
-            savableAudio.filter { baseLang(it) == phone && !description(it) }
-        } else {
-            emptyList()
+        val singleFiles = all.filter { kindOf(it.f) == Kind.SINGLE && (str(it.f, "ext") == "mp4" || str(it.f, "ext") == "m4v") }
+        val pictureStreams = streams.filter { kindOf(it.f) == Kind.SINGLE }
+        val plainSounds = all.filter {
+            kindOf(it.f) == Kind.AUDIO && !(str(it.f, "format_id") ?: "").endsWith("-drc") && audioCodecOf(it.f) in setOf("mp3", "flac", "wav")
         }
-        val phoneLead = phonePool.maxByOrNull { rankOf(it) ?: Double.NEGATIVE_INFINITY }
-        val phoneLangFull = phoneLead?.let { (str(it.f, "language") ?: "").lowercase() }
-        val stereoSource = if (phoneLead != null) phonePool.filter { (str(it.f, "language") ?: "").lowercase() == phoneLangFull } else ownLanguage
+        val videos = all.filter {
+            kindOf(it.f) == Kind.VIDEO && pictureJoins(str(it.f, "vcodec"), str(it.f, "dynamic_range")) && shortEdge(it.f) != null
+        }
+        val phone = phoneLanguage?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
+        fun baseLang(c: Cand) = (str(c.f, "language") ?: "").trim().lowercase().substringBefore('-')
+        val groupCount = referenceAudio.map { (str(it.f, "language") ?: "").trim().lowercase() to description(it) }.distinct().size
+        val defaultLead = if (originalLead != null && originalLead in all &&
+            savableAudio.none { sameSound(it, originalLead) } && streams.none { sameSound(it, originalLead) }) {
+            savableAudio.filter { description(it) == description(originalLead) }
+                .maxByOrNull { rankOf(it) ?: Double.NEGATIVE_INFINITY } ?: originalLead
+        } else originalLead
+        // Opus can supply the audio ladder but cannot make a Quick card row on its own.
+        val phoneLead = if (phone != null && groupCount > 1) {
+            val joinablePicture = videos.any { (shortEdge(it.f) ?: 0) <= MAX_VIDEO_HEIGHT }
+            val combined = (singleFiles + pictureStreams).filter { (shortEdge(it.f) ?: 0) <= MAX_VIDEO_HEIGHT }
+            fun hasVideo(lead: Cand): Boolean = combined.any { sameSound(it, lead) } ||
+                (joinablePicture && savableAudio.any { sameSound(it, lead) })
+            val originalHasVideo = defaultLead?.let(::hasVideo) == true
+            val streamSounds = streams.filter { kindOf(it.f) == Kind.AUDIO && streamSavable(it.f) }
+            val rowSounds = savableAudio + plainSounds + streamSounds + combined
+            referenceAudio.filter { lead ->
+                baseLang(lead) == phone && !description(lead) && rowSounds.any { sameSound(it, lead) } &&
+                    (!originalHasVideo || hasVideo(lead))
+            }.maxByOrNull { rankOf(it) ?: Double.NEGATIVE_INFINITY }
+        } else null
+        val selectedLead = phoneLead ?: defaultLead
+        val stereoSource = if (selectedLead == null) emptyList() else savableAudio.filter { sameSound(it, selectedLead) }
         val stereo = stereoSource.filter { (num(it.f, "audio_channels") ?: 2.0) <= 2 }
         val audioPool = if (stereo.isNotEmpty()) stereo else stereoSource
         val audio = best(audioPool)
         val lowest = smallest(audioPool)
         val smallAudio = if (audio != null && lowest != null && quality(lowest) <= quality(audio) * 0.75) lowest else audio
-        val videos = all.filter {
-            kindOf(it.f) == Kind.VIDEO && pictureJoins(str(it.f, "vcodec"), str(it.f, "dynamic_range")) && shortEdge(it.f) != null
+        val selectedLanguage = (str(selectedLead?.f ?: JSONObject(), "language") ?: "").trim().lowercase()
+        val selectedRank = selectedLead?.let(::rankOf)
+        val selectedDescription = selectedLead?.let(description) ?: false
+        fun matchesSound(c: Cand): Boolean {
+            val language = (str(c.f, "language") ?: "").trim().lowercase()
+            val rank = rankOf(c)
+            if (description(c) != selectedDescription) return false
+            if (selectedLanguage.isNotEmpty() && language.isNotEmpty()) return language == selectedLanguage
+            if (selectedLanguage.isNotEmpty()) return phoneLead == null && rank == null
+            if (selectedRank != null && rank != null) return rank == selectedRank
+            if (selectedRank != null) return phoneLead == null && language.isEmpty() && rank == null
+            return phoneLead == null
         }
-        val singles = all.filter { kindOf(it.f) == Kind.SINGLE && (str(it.f, "ext") == "mp4" || str(it.f, "ext") == "m4v") && (if (phoneLead != null) (str(it.f, "language") ?: "").lowercase() == phoneLangFull else isTop(it, topRank)) }
+        fun knownMatch(c: Cand): Boolean {
+            val language = (str(c.f, "language") ?: "").trim().lowercase()
+            return if (selectedLanguage.isNotEmpty()) language == selectedLanguage else selectedRank != null && rankOf(c) == selectedRank
+        }
+        val singles = singleFiles.filter(::matchesSound)
 
         val heights = LinkedHashSet<Int?>()
         singles.forEach { heights += shortEdge(it.f) }
@@ -618,7 +698,7 @@ object VideoSiteInfo {
 
         val duration = num(r, "duration")
         val options = ArrayList<Option>()
-        val extractable = ArrayList<Option>()
+        val extractable = ArrayList<Pair<Cand, Option>>()
         fun rank(c: Cand) = PLAY_ORDER.getValue(decodeLevel(str(c.f, "vcodec"), support))
         // The formats of a list this phone plays best (all of them without a probe), as `bestPlaying` in utils/videoSites.ts.
         fun bestPlaying(list: List<Cand>): List<Cand> {
@@ -634,14 +714,16 @@ object VideoSiteInfo {
             val plain = here.filter { StreamMuxer.mimeForCodec(str(it.f, "vcodec")) == "video/avc" }
             val joined = best(plain.ifEmpty { here })
             // A single file wins its height, unless the phone can't play it and the joined picture there plays.
-            val oneFile = best(bestPlaying(singles.filter { shortEdge(it.f) == h }))
+            val playableSingles = bestPlaying(singles.filter { shortEdge(it.f) == h })
+            val knownSingles = playableSingles.filter(::knownMatch)
+            val oneFile = best(knownSingles.ifEmpty { playableSingles })
             val single = if (oneFile != null && !plays(oneFile) && audio != null && plays(joined)) null else oneFile
             val video = if (single != null) null else joined
             if (single != null) {
                 val est = (if (isX) xSizeOf(single.f, raw, duration) else sizeOf(single.f)) ?: sizeOrRate(single.f, duration)
                 val o = Option(str(single.f, "format_id") ?: "single-${single.index}", h, false, false, str(single.f, "ext") ?: "mp4", est, part(single.f), null, est != null && isExactSize(single.f), wontPlay = !plays(single))
                 options += o
-                if (canExtractM4a(single.f)) extractable += o
+                if (canExtractM4a(single.f)) extractable += single to o
             } else if (video != null && audio != null) {
                 val sound = if (h != null && h <= SMALL_SOUND_MAX_HEIGHT && smallAudio != null) smallAudio else audio
                 val v = sizeOf(video.f)
@@ -658,7 +740,8 @@ object VideoSiteInfo {
             options += Option("audio-${str(audio.f, "format_id") ?: audio.index}", null, true, false, "m4a", sizeOf(audio.f), part(audio.f), null, sizeOf(audio.f) != null && isExactSize(audio.f))
         } else if (extractable.isNotEmpty()) {
             var from: Option? = null
-            for (o in extractable) {
+            val safe = if (selectedLead != null) extractable.filter { sameSound(it.first, selectedLead) } else extractable
+            for ((_, o) in safe) {
                 val p = from
                 if (p == null) { from = o; continue }
                 if (o.estBytes != null && (p.estBytes == null || o.estBytes < p.estBytes)) { from = o; continue }
@@ -668,32 +751,32 @@ object VideoSiteInfo {
         }
         // A site that only streams (SoundCloud, some Twitch videos) has no plain file for a kind: the best stream of that
         // kind stands in, saved by the stream path. Plain files always win. As the same step in buildVideoSiteInfo.
-        val streams = raw.mapIndexed { i, f -> Cand(f, i) }.filter { isStream(it.f) }
         if (options.none { !it.audioOnly }) {
-            val pictures = streams.filter { kindOf(it.f) == Kind.SINGLE }
+            val pictures = pictureStreams.filter(::matchesSound)
             val rows = LinkedHashSet<Int?>().also { set -> pictures.forEach { set += shortEdge(it.f) } }
                 .filter { it == null || it <= MAX_VIDEO_HEIGHT }.sortedByDescending { it ?: -1 }.take(MAX_QUALITIES)
                 .mapNotNull { h ->
-                    val c = best(bestPlaying(pictures.filter { shortEdge(it.f) == h })) ?: return@mapNotNull null
+                    val atHeight = pictures.filter { shortEdge(it.f) == h }
+                    val known = atHeight.filter(::knownMatch)
+                    val c = best(bestPlaying(known.ifEmpty { atHeight })) ?: return@mapNotNull null
                     Option(str(c.f, "format_id") ?: "stream-${c.index}", h, false, false, "mp4", streamSizeOf(c.f, duration),
-                        streamPart(c.f), null, false, streamKindOf(c.f), wontPlay = !plays(c))
+                        streamPart(c.f, soundConflicts), null, false, streamKindOf(c.f), wontPlay = !plays(c))
                 }
             options.addAll(0, rows)
         }
         if (options.none { it.audioOnly }) {
             // AAC and MP3 tracks play as saved; others (Opus in Ogg) are left out rather than saved as a file that won't play.
-            val sounds = streams.filter { kindOf(it.f) == Kind.AUDIO && PLAYABLE_SOUND.containsMatchIn(str(it.f, "acodec") ?: "") }
+            val sounds = streams.filter { kindOf(it.f) == Kind.AUDIO && (selectedLead == null || sameSound(it, selectedLead)) && matchesSound(it) && PLAYABLE_SOUND.containsMatchIn(str(it.f, "acodec") ?: "") }
             best(sounds)?.let { c ->
-                options += Option("audio-${str(c.f, "format_id") ?: c.index}", null, true, false, "m4a", streamSizeOf(c.f, duration), streamPart(c.f), null, false, streamKindOf(c.f))
+                options += Option("audio-${str(c.f, "format_id") ?: c.index}", null, true, false, "m4a", streamSizeOf(c.f, duration), streamPart(c.f, soundConflicts), null, false, streamKindOf(c.f))
             }
         }
-        // A page whose only sound is a plain MP3 file (Bandcamp) has no row yet, so no screen could save it: offer that
-        // file as it is (an MP3 plays as saved; Opus stays left out). Only when nothing else is offered, so no other site's list changes. As the same step in buildVideoSiteInfo.
+        // A page whose only sound is a plain MP3 file (Bandcamp), or a FLAC or WAV one, has no row yet, so no screen could
+        // save it: offer that file as it is (it plays as saved; Opus stays left out). Only when nothing else is offered, so no other site's list changes. As the same step in buildVideoSiteInfo.
         if (options.isEmpty()) {
-            val plainSounds = all.filter {
-                kindOf(it.f) == Kind.AUDIO && !(str(it.f, "format_id") ?: "").endsWith("-drc") && !it.f.optBoolean("has_drm", false) && audioCodecOf(it.f) == "mp3"
-            }
-            best(plainSounds)?.let { c ->
+            val sounds = plainSounds.filter { (selectedLead == null || sameSound(it, selectedLead)) && matchesSound(it) }
+            val mp3 = sounds.filter { audioCodecOf(it.f) == "mp3" }
+            best(mp3.ifEmpty { sounds })?.let { c ->
                 val est = sizeOf(c.f) ?: streamSizeOf(c.f, duration)
                 options += Option("audio-${str(c.f, "format_id") ?: c.index}", null, true, false, str(c.f, "ext")?.ifEmpty { null } ?: SOURCE_EXT.getValue(audioCodecOf(c.f)!!), est, part(c.f), null, est != null && isExactSize(c.f))
             }
@@ -707,18 +790,17 @@ object VideoSiteInfo {
             return if (description(c)) "$base#ad" else base
         }
         val trackGroups = if (ranked) savableAudio.groupBy { trackKey(it) } else emptyMap()
-        val chosenLead = phoneLead ?: pool0.firstOrNull { !description(it) } ?: pool0.firstOrNull()
+        val chosenLead = selectedLead?.let { lead -> savableAudio.firstOrNull { sameSound(it, lead) } }
         val soundName = if (trackGroups.size > 1 && chosenLead != null) {
             val first = trackGroups[trackKey(chosenLead)]?.minByOrNull { it.index }
             first?.let { languageName(str(it.f, "language")?.trim()).ifEmpty { "Track ${it.index + 1}" } }
         } else {
             null
         }
-        val chosenKey = chosenLead?.let { if (ranked) trackKey(it) else "default" }
         return Info(
             (str(r, "title") ?: "").trim(), id, str(r, "extractor_key") ?: "", str(r, "thumbnail")?.ifEmpty { null }, duration, options, soundName,
             str(r, "uploader")?.trim()?.ifEmpty { null },
-            audioSourcesOf(all, streams, chosenKey, duration, description, ::trackKey),
+            if (selectedLead == null) emptyList() else audioSourcesOf(all.filter { sameSound(it, selectedLead) }, streams.filter { sameSound(it, selectedLead) }, duration, soundConflicts),
             photosOf(r),
             videoItemsOf(r),
             artistOf(r),

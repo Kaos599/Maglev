@@ -5,6 +5,7 @@ import type { FoundItem } from 'maglev-engine';
 import { spacing } from '../../constants/theme';
 import { useEngineTelemetry } from '../../context/EngineContext';
 import { FoundRow, type FoundRowProps } from './FoundRow';
+import { streamRowLabels } from './foundRowText';
 import { matchTransfers } from './foundTransfers';
 import { NONE_PLAYING, movingIds } from './nowPlaying';
 
@@ -89,10 +90,12 @@ export const FoundRows = memo(function FoundRows({ shown, nameOf, transfers, pla
     scrollTo(goTo.id);
   }, [goTo, listed, scrollTo]);
   const selecting = picked !== null;
+  const streamLabels = useMemo(() => streamRowLabels(shown), [shown]);
   const renderItem = useCallback(({ item }: { item: FoundItem }) => (
     <FoundRow
       item={item}
       name={nameOf(item)}
+      streamLabel={streamLabels.get(item.id)}
       userAgent={userAgent}
       inTransfers={transfers.has(item.id)}
       playing={playingIds.has(item.id)}
@@ -110,7 +113,7 @@ export const FoundRows = memo(function FoundRows({ shown, nameOf, transfers, pla
       onTest={onTest}
       onNode={onNode}
     />
-  ), [nameOf, userAgent, transfers, playingIds, moving, refused, selecting, picked, smallIds, outsideIds, newIds, tinted, tint, onPress, onLongPress, onRemove, onTest, onNode]);
+  ), [nameOf, streamLabels, userAgent, transfers, playingIds, moving, refused, selecting, picked, smallIds, outsideIds, newIds, tinted, tint, onPress, onLongPress, onRemove, onTest, onNode]);
   return (
     <FlatList
       ref={list}

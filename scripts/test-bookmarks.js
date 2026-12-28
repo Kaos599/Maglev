@@ -277,7 +277,22 @@ function check(name, cond, extra) {
   const icons = read('components/icons.generated.ts');
   check('bookmark icon exists', /"?bookmark"?:\s*"/.test(icons));
   const fmt = read('utils/backup/format.ts');
-  check('bookmarks travel in the backup (the user\'s own choices), history does not', /bookmarks: 'maglev\.browser\.bookmarks\.v1'/.test(fmt) && !/history/i.test(fmt.replace(/Browsing history[^\n]*/g, '')));
+  const { buildBackup } = await import('../utils/backup/export.ts');
+  const bookmarkKey = 'maglev.browser.bookmarks.v1';
+  const mark = { id: 'page', title: 'Saved page', url: 'https://example.org/saved', created: 1 };
+  let historyReads = 0;
+  const fixture = {
+    settings: null, appVersion: 'test', now: () => 1, torrents: [], downloads: [],
+    readPref: (key) => key === bookmarkKey ? [mark] : undefined,
+    readHistory: async () => { historyReads++; return []; },
+  };
+  const normal = await buildBackup(fixture);
+  check('default backup includes saved bookmarks', /bookmarks: 'maglev\.browser\.bookmarks\.v1'/.test(fmt) && normal.prefs[bookmarkKey]?.[0]?.url === mark.url);
+  const marksOnly = await buildBackup(fixture, { parts: ['bookmarks'] });
+  const browserOnly = await buildBackup(fixture, { parts: ['browser'] });
+  check('bookmarks are independent of browser settings', marksOnly.prefs[bookmarkKey]?.[0]?.url === mark.url && !(bookmarkKey in browserOnly.prefs));
+  check('history is never collected by default or as part of bookmarks or browser settings',
+    historyReads === 0 && [normal, marksOnly, browserOnly].every((file) => !('history' in file) && !file.parts.includes('history')));
   const screen = read('app/browser-bookmarks.tsx');
   const hub = read('app/settings/browser.tsx');
   const xfer = read('utils/browser/bookmarkTransfer.ts');

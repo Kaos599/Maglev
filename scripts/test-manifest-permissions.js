@@ -5,6 +5,7 @@
 // USE_BIOMETRIC is declared on purpose: Android's own prompt before Maglev opens a saved password needs it on Android 11
 // and later (browser/passwords/PhoneUnlock.kt). It is granted at install and asks nothing.
 const assert = require('assert');
+const fs = require('fs');
 const path = require('path');
 
 const android = require(path.join('..', 'app.json')).expo.android;
@@ -63,5 +64,18 @@ assert((require(path.join('..', 'app.json')).expo.plugins || []).includes('./plu
 // isAtLeastTargetSdk36), so with predictive back on, Back closes the app on Android 13-15 (facebook/react-native #58407).
 // Turn it on again only once ReactActivity registers its callback on API 33+.
 assert.strictEqual(require(path.join('..', 'app.json')).expo.android.predictiveBackGestureEnabled, false, 'predictive back stays off until React Native handles Back on Android 13-15');
+
+const engineAndroid = path.join(__dirname, '..', 'modules', 'maglev-engine', 'android', 'src', 'main');
+const engineManifest = fs.readFileSync(path.join(engineAndroid, 'AndroidManifest.xml'), 'utf8');
+const permissionHelper = fs.readFileSync(path.join(engineAndroid, 'java', 'com', 'maglev', 'engine', 'permissions', 'PermissionHelper.kt'), 'utf8');
+const liveSettings = permissionHelper.match(/fun openLiveUpdateSettings\(context: Context\): String\? \{([\s\S]*?)\n    \}/)?.[1] ?? '';
+assert.match(engineManifest, /<uses-permission android:name="android\.permission\.POST_PROMOTED_NOTIFICATIONS"/);
+assert.match(liveSettings, /if \(Build\.VERSION\.SDK_INT >= 36\) \{[\s\S]*?Intent\(Settings\.ACTION_APP_NOTIFICATION_PROMOTION_SETTINGS\)/,
+  'Live progress must open the SDK promotion settings action on Android 16 and newer');
+assert.match(liveSettings, /\.putExtra\(Settings\.EXTRA_APP_PACKAGE, context\.packageName\)/,
+  'Android promotion settings require the app package extra');
+assert.doesNotMatch(liveSettings, /setData\(|Uri\.parse\(/, 'the promotion action expects a package extra instead of a data URI');
+assert.match(liveSettings, /catch \(_:\s*Exception\) \{[\s\S]*?return com\.maglev\.engine\.service\.Notifications\.openAppSettings\(context\)/,
+  'use standard app notification settings when the promotion page cannot be opened');
 
 console.log(`manifest permissions OK: ${declared.length} declared, ${blocked.length} blocked`);

@@ -21,6 +21,8 @@ export interface DeleteSheetProps {
   note?: string | null;
   /** The caller knows no file exists (a download that failed before its first byte). Zero bytes alone is not proof: a preallocated or partial file still deletes. */
   noFiles?: boolean;
+  /** At least one transfer cannot reopen its files. Keep the whole selection intact. */
+  keepOnly?: boolean;
   /** The removal runs: the sheet stays open and its buttons wait. */
   busy?: boolean;
   /** Why the last try failed. */
@@ -33,7 +35,7 @@ export interface DeleteSheetProps {
  * Remove keeps files and acts at once (the screen offers Undo). Deleting files asks again, with the size. Both red
  * buttons sit in the main place, so each ignores a finger that comes too soon (specs/delete-guard).
  */
-export function DeleteSheet({ visible, count, bytes, onClose, onConfirm, about, note = null, noFiles = false, busy = false, error = null, storageGone = false }: DeleteSheetProps) {
+export function DeleteSheet({ visible, count, bytes, onClose, onConfirm, about, note = null, noFiles = false, keepOnly = false, busy = false, error = null, storageGone = false }: DeleteSheetProps) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const [step, setStep] = useState<'ask' | 'confirm'>('ask');
@@ -50,7 +52,7 @@ export function DeleteSheet({ visible, count, bytes, onClose, onConfirm, about, 
 
   const noun = count === 1 ? '1 transfer' : `${count} transfers`;
   const size = bytes > 0 ? formatBytes(bytes) : null;
-  const confirming = step === 'confirm' && !noFiles;
+  const confirming = step === 'confirm' && !noFiles && !keepOnly;
 
   const title = confirming ? `Delete ${noun} and files?` : `Remove ${noun}?`;
   const first = about ?? (noFiles ? 'Nothing was downloaded, so there are no files to delete.' : 'Downloaded files can stay on your device or be deleted too.');
@@ -59,18 +61,18 @@ export function DeleteSheet({ visible, count, bytes, onClose, onConfirm, about, 
     : note ? `${first} ${note}` : first;
 
   // Three different labels for the red button, so the second step never reads like the first.
-  const main = noFiles
-    ? { label: 'Remove', act: () => onConfirm(false) }
+  const main = keepOnly || noFiles
+    ? { label: keepOnly ? 'Keep files' : 'Remove', act: () => onConfirm(false) }
     : confirming
       ? { label: size ? `Delete ${size}` : 'Delete for good', act: () => onConfirm(true) }
       : { label: 'Delete files', act: () => { haptic('warn'); setStep('confirm'); } };
 
   return (
-    <Sheet visible={visible} onClose={onClose} title={title} subtitle={subtitle}>
+    <Sheet visible={visible} onClose={onClose} title={title} subtitle={keepOnly ? undefined : subtitle}>
       {error ? <Banner tone="danger" title={banners.detail.deleteFailed.title} body={error} /> : null}
       <View style={styles.stack}>
-        {storageGone && !noFiles ? <Text style={styles.hint}>The SD card isn't there.</Text> : null}
-        {noFiles || confirming ? null : (
+        {storageGone && !noFiles && !keepOnly ? <Text style={styles.hint}>The SD card isn't there.</Text> : null}
+        {noFiles || keepOnly || confirming ? null : (
           <Button label="Keep files" variant="secondary" fullWidth loading={busy} onPress={whileOpen(() => onConfirm(false))} />
         )}
         <ButtonPair>
@@ -79,8 +81,8 @@ export function DeleteSheet({ visible, count, bytes, onClose, onConfirm, about, 
             variant="dangerFilled"
             fullWidth
             guardKey={step}
-            loading={busy && (confirming || noFiles)}
-            disabled={busy || (storageGone && !noFiles)}
+            loading={busy && (confirming || noFiles || keepOnly)}
+            disabled={busy || (storageGone && !noFiles && !keepOnly)}
             onPress={whileOpen(main.act)}
           />
           <Button label="Cancel" variant="secondary" fullWidth disabled={busy} onPress={whileOpen(onClose)} />

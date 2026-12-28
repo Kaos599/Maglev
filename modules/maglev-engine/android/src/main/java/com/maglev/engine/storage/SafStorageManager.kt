@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Environment
+import android.os.ParcelFileDescriptor
 import android.provider.DocumentsContract
 import android.system.Os
 import android.system.OsConstants
@@ -733,19 +734,33 @@ object SafStorageManager {
     data class TorrentDocumentProof(
         val uri: String, val device: Long, val inode: Long, val size: Long, val modified: Long, val changed: Long,
         val changedNanos: Long = -1L,
+        val contentSha256: String? = null,
     ) {
         internal fun sameFile(other: TorrentDocumentProof?): Boolean =
             other != null && device == other.device && inode == other.inode
 
-        internal fun canDelete(current: TorrentDocumentProof?): Boolean = this == current
+        internal fun sameMetadata(other: TorrentDocumentProof?): Boolean =
+            other != null && copy(contentSha256 = null) == other.copy(contentSha256 = null)
+
+        internal fun canDelete(current: TorrentDocumentProof?): Boolean = contentSha256 != null && this == current
     }
 
-    private fun torrentDocumentProof(context: Context, uri: Uri): TorrentDocumentProof? = runCatching {
-        context.contentResolver.openFileDescriptor(uri, "r")?.use { fd ->
-            val stat = Os.fstat(fd.fileDescriptor)
-            if (!OsConstants.S_ISREG(stat.st_mode) || stat.st_ino == 0L) null
-            else TorrentDocumentProof(uri.toString(), stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime, stat.st_ctime,
-                if (android.os.Build.VERSION.SDK_INT >= 27) stat.st_ctim.tv_nsec else -1L)
+    private fun torrentDocumentProof(
+        context: Context, uri: Uri, expectedContentOf: TorrentDocumentProof? = null,
+    ): TorrentDocumentProof? = runCatching {
+        val fd = context.contentResolver.openFileDescriptor(uri, "r") ?: return null
+        ParcelFileDescriptor.AutoCloseInputStream(fd).use { input ->
+            fun metadata(): TorrentDocumentProof? {
+                val stat = Os.fstat(fd.fileDescriptor)
+                if (!OsConstants.S_ISREG(stat.st_mode) || stat.st_ino == 0L) return null
+                return TorrentDocumentProof(uri.toString(), stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime, stat.st_ctime,
+                    if (android.os.Build.VERSION.SDK_INT >= 27) stat.st_ctim.tv_nsec else -1L)
+            }
+            val before = metadata() ?: return null
+            if (expectedContentOf?.contentSha256 == null || !expectedContentOf.sameMetadata(before)) return before
+            // A provider can return identical metadata for a file edited within the same timestamp tick.
+            val content = sha256(input, before.size).proofHex()
+            before.copy(contentSha256 = content).takeIf { metadata() == before }
         }
     }.getOrNull()
 
@@ -768,24 +783,24 @@ object SafStorageManager {
 
     /** True while the document is exactly the one [proof] was made for. */
     internal fun proofHolds(context: Context, proof: TorrentDocumentProof): Boolean =
-        proof.canDelete(torrentDocumentProof(context, Uri.parse(proof.uri)))
+        proof.canDelete(torrentDocumentProof(context, Uri.parse(proof.uri), proof))
 
     /** Whether [proof] has to be kept after a delete was tried: its file is still there, or can't be checked right now. */
     internal fun removalStillOwed(context: Context, tree: Uri, proof: TorrentDocumentProof): Boolean {
         if (!hasPersistedPermission(context, tree)) return true
         val uri = Uri.parse(proof.uri)
-        return TorrentPublications.proofStillNeeded(proof, torrentDocumentProof(context, uri)) { documentGone(context, uri) }
+        return TorrentPublications.proofStillNeeded(proof, torrentDocumentProof(context, uri, proof)) { documentGone(context, uri) }
     }
 
     /** True only when the folder itself answers and the document doesn't exist. A provider that fails says nothing. */
     private fun documentGone(context: Context, uri: Uri): Boolean {
-        fun exists(doc: Uri): Boolean = context.contentResolver.query(
+        fun exists(doc: Uri): Boolean? = context.contentResolver.query(
             doc, arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID), null, null, null,
-        )?.use { it.count > 0 } ?: false
+        )?.use { it.count > 0 }
         return try {
             val root = DocumentsContract.buildDocumentUriUsingTree(uri, DocumentsContract.getTreeDocumentId(uri))
-            // A missing document comes back as no cursor, an empty one, or an illegal argument, depending on the provider.
-            exists(root) && !(try { exists(uri) } catch (_: IllegalArgumentException) { false }) && exists(root)
+            // A null cursor can also mean a failed query. Keep the receipt until the provider confirms absence.
+            exists(root) == true && (try { exists(uri) } catch (_: IllegalArgumentException) { false }) == false && exists(root) == true
         } catch (_: Exception) {
             false
         }
@@ -835,7 +850,7 @@ object SafStorageManager {
         if (!hasPersistedPermission(context, tree)) return false
         val uri = Uri.parse(proof.uri)
         if (uri.authority != tree.authority) return false
-        if (!proof.canDelete(torrentDocumentProof(context, uri))) return false
+        if (!proof.canDelete(torrentDocumentProof(context, uri, proof))) return false
         return deleteDocument(context, uri)
     }
 
@@ -901,7 +916,7 @@ object SafStorageManager {
             else findChildIgnoreCase(context, dir, it)?.let { doc -> SafTreeCache.Entry(doc, doc.name ?: it) }
         }?.takeIf { it.node.isFile }
         val provenOld = earlierProof?.takeIf { proof ->
-            ownEntry?.node?.uri?.toString() == proof.uri && torrentDocumentProof(context, Uri.parse(proof.uri)) == proof
+            ownEntry?.node?.uri?.toString() == proof.uri && proofHolds(context, proof)
         }
         // Not found in a folder that doesn't answer says nothing. The flag allows one more walk, for a stale folder handle.
         if (ownName != null && ownEntry == null && listChildrenOrNull(context, dir) == null) {
@@ -1038,10 +1053,7 @@ object SafStorageManager {
             }
         }
         if (pendingKey != null) {
-            // An earlier run made this copy and died before it was marked copied. Only the exact document it made, in the
-            // folder it made it in, is looked at. A mark from another folder (the download folder changed since), one
-            // whose document is gone or renamed, or a mark from an older build that holds only a name is cleared and
-            // nothing is touched, so a file of the user's that only shares the name is never adopted or deleted.
+            // A pending URI can be reused. A byte match can recover the copy, but a mismatch never authorizes deletion.
             val pending = StorageManager.pendingFinal(context, pendingKey)
             if (pending != null) {
                 val inRoot = !requireSubfolder && dir != root && pending.folder == root.uri.toString()
@@ -1051,14 +1063,10 @@ object SafStorageManager {
                     ?.let { try { DocumentFile.fromSingleUri(context, Uri.parse(it)) } catch (_: Exception) { null } }
                     ?.takeIf { try { it.isFile && it.name == pending.name } catch (_: Exception) { false } }
                 if (done != null) {
-                    when (landed(context, done.uri, source.length())) {
-                        Landed.WHOLE -> return CopyOutcome(null, done.uri, pending.name, fellBack || inRoot, if (inRoot) null else actualSub)
-                        // It may well be whole, so it stays with its mark and the phone copy stays; the next run checks it again.
-                        Landed.UNREADABLE -> return CopyOutcome(unreadable(pending.name), null, null)
-                        // Proven cut off, and Maglev made it, so it goes. When it can't, the mark stays for the next run.
-                        Landed.SHORT -> if (!deleteDocument(context, done.uri)) {
-                            return CopyOutcome(notWhole(pending.name), null, null, notWhole = true)
-                        }
+                    when (wholeOrNull(context, done, source)) {
+                        true -> return CopyOutcome(null, done.uri, pending.name, fellBack || inRoot, if (inRoot) null else actualSub)
+                        null -> return CopyOutcome(unreadable(pending.name), null, null)
+                        false -> Unit
                     }
                 }
                 StorageManager.clearPendingFinal(context, pendingKey)
@@ -1081,11 +1089,17 @@ object SafStorageManager {
      * What [writeVerified] found: [error] is null when the copy is all there; [short] when it was proven cut off;
      * [unreadable] when it was written in full but couldn't be read back, so it may well be whole.
      */
-    private data class Written(val error: String?, val short: Boolean = false, val unreadable: Boolean = false)
+    private data class Written(
+        val error: String?, val short: Boolean = false, val unreadable: Boolean = false, val contentSha256: String? = null,
+    )
 
     /** Streams [source] into the document at [doc] and checks that the copy is really all there ([landed]). */
-    private fun writeVerified(context: Context, doc: DocumentFile, source: File, label: String, onProgress: ((Long) -> Unit)? = null): Written {
+    private fun writeVerified(
+        context: Context, doc: DocumentFile, source: File, label: String, onProgress: ((Long) -> Unit)? = null,
+        proveTorrent: Boolean = false,
+    ): Written {
         return try {
+            val digest = if (proveTorrent) java.security.MessageDigest.getInstance("SHA-256") else null
             context.contentResolver.openOutputStream(doc.uri, "wt")?.use { out ->
                 source.inputStream().use { input ->
                     val buf = ByteArray(256 * 1024)
@@ -1095,6 +1109,7 @@ object SafStorageManager {
                         val n = input.read(buf)
                         if (n < 0) break
                         out.write(buf, 0, n)
+                        digest?.update(buf, 0, n)
                         done += n
                         onProgress?.invoke(done)
                     }
@@ -1105,7 +1120,7 @@ object SafStorageManager {
             val found = landed(context, doc.uri, source.length())
             if (found != Landed.WHOLE) android.util.Log.w(LOG_TAG, "copy check after the write: $found")
             when (found) {
-                Landed.WHOLE -> Written(null)
+                Landed.WHOLE -> Written(null, contentSha256 = digest?.digest()?.proofHex())
                 Landed.SHORT -> Written(notWhole(label), short = true)
                 Landed.UNREADABLE -> Written(unreadable(label), unreadable = true)
             }
@@ -1250,10 +1265,14 @@ object SafStorageManager {
         proveTorrent: Boolean = false,
         onCreated: ((actualName: String, attempt: PublicationAttempt) -> Boolean)? = null,
     ): CopyOutcome {
+        // A direct write records its recovery receipt before sending the first byte.
+        val expectedContent = if (proveTorrent) runCatching {
+            source.inputStream().use { sha256(it).proofHex() }
+        }.getOrNull() else null
         val target = dir.createFile(mimeFor(name), name) ?: return CopyOutcome("Couldn't create $name in your folder.", null, null, createFailed = true)
-        val origin = if (proveTorrent) torrentDocumentProof(context, target.uri) else null
+        val origin = if (proveTorrent) torrentDocumentProof(context, target.uri)?.copy(contentSha256 = expectedContent) else null
         fun proof() = origin?.let { initial ->
-            torrentDocumentProof(context, target.uri)?.takeIf(initial::sameFile)
+            torrentDocumentProof(context, target.uri)?.takeIf(initial::sameFile)?.copy(contentSha256 = initial.contentSha256)
         }
         val actualName = target.name ?: name
         cache?.putChild(dirKey, actualName, target)
@@ -1351,7 +1370,6 @@ object SafStorageManager {
         cache?.putChild(dirKey, actualTmpName, tmp)
         val tmpKey = tmp.uri.toString()
         val origin = if (onTarget != null) torrentDocumentProof(context, tmp.uri) else null
-        fun proof(uri: Uri) = origin?.let { initial -> torrentDocumentProof(context, uri)?.takeIf(initial::sameFile) }
         StorageManager.recordTemp(context, tmpKey, pendingKey ?: StorageManager.NO_LINK)
         // A direct write has its document only after its name is recorded, so it reports the name again with the document.
         val onCreated = onTarget?.let { record ->
@@ -1375,7 +1393,7 @@ object SafStorageManager {
             }
         }
 
-        val written = writeVerified(context, tmp, source, first, reportProgress)
+        val written = writeVerified(context, tmp, source, first, reportProgress, proveTorrent = origin != null)
         if (written.error != null) {
             // Even a temp that can't be read back goes: it holds nothing the phone copy doesn't, and keeping one per
             // try would fill the folder with copies that never get a real name.
@@ -1383,6 +1401,9 @@ object SafStorageManager {
             return CopyOutcome(written.error, null, null, notWhole = written.short)
         }
 
+        fun proof(uri: Uri) = origin?.let { initial ->
+            torrentDocumentProof(context, uri)?.takeIf(initial::sameFile)?.copy(contentSha256 = written.contentSha256)
+        }
         // Name choice, clearing the old file and the rename run under one lock per folder, so two copies that finish
         // with the same name cannot pick the same free name or delete the file the other just placed. The byte copy
         // above stays outside it.
@@ -1556,14 +1577,20 @@ object SafStorageManager {
         }
     }
 
-    private fun sha256(input: java.io.InputStream): ByteArray {
+    private fun ByteArray.proofHex(): String = joinToString("") { "%02x".format(it) }
+
+    private fun sha256(input: java.io.InputStream, expectedSize: Long? = null): ByteArray {
         val md = java.security.MessageDigest.getInstance("SHA-256")
         val buf = ByteArray(256 * 1024)
+        var total = 0L
         while (true) {
             val n = input.read(buf)
             if (n < 0) break
+            total += n
+            if (expectedSize != null && total > expectedSize) throw IOException("Document length changed during verification")
             md.update(buf, 0, n)
         }
+        if (expectedSize != null && total != expectedSize) throw IOException("Document length changed during verification")
         return md.digest()
     }
 

@@ -104,6 +104,57 @@ function milestone(raw: unknown): MilestoneRow | null {
   return { key, at, seen: raw.seen === 1 ? 1 : 0 };
 }
 
+const DETAIL_COUNTERS = ['size', 'activeSecs', 'sessionBytes', 'uploaded', 'bytesWifi', 'bytesMobile',
+  'retries', 'boostMobileBytes', 'durationSecs'] as const;
+
+/** Check verified details against the raw values before normalization can turn malformed counters into zero. */
+export function validStatsDetails(section: StatsSection, rawRecords: readonly unknown[]): boolean {
+  const verified = new Map<string, { row: StatsRecord; content: string }>();
+  for (const row of section.records) {
+    if (!Number.isFinite(new Date(row.finishedAt * 1000).getTime())) return false;
+    const content = JSON.stringify(row);
+    const old = verified.get(row.id);
+    if (old && old.content !== content) return false;
+    verified.set(row.id, { row, content });
+  }
+  return rawRecords.every((raw) => {
+    if (!isPlainObject(raw) || typeof raw.id !== 'string') return true;
+    const row = verified.get(raw.id)?.row;
+    if (!row || raw.kind !== row.kind || raw.addedAt !== row.addedAt || raw.finishedAt !== row.finishedAt) return true;
+    return DETAIL_COUNTERS.every((key) => {
+      const value = raw[key];
+      return value === undefined || (key === 'durationSecs' && value === null) ||
+        (typeof value === 'number' && value >= 0 && value <= Number.MAX_SAFE_INTEGER);
+    });
+  });
+}
+
+/** Aggregate totals replace lower local values, so validate every supplied counter before a merge. */
+export function validStatsTotals(raw: Record<string, unknown>): boolean {
+  return (['daily', 'monthly'] as const).every((table) => {
+    const rows = raw[table];
+    if (rows === undefined) return true;
+    if (!Array.isArray(rows) || rows.length > MAX_SECTION_ROWS) return false;
+    const key = table === 'daily' ? 'day' : 'month';
+    const totals = new Map<string, string>();
+    return rows.every((row) => {
+      if (!isPlainObject(row)) return false;
+      const value = row[key];
+      if (typeof value !== 'string' || !(table === 'daily' ? /^\d{4}-\d{2}-\d{2}$/ : MONTH).test(value)) return false;
+      const day = table === 'daily' ? value : value + '-01';
+      const time = Date.parse(day);
+      if (!Number.isFinite(time) || new Date(time).toISOString().slice(0, 10) !== day ||
+          !Object.entries(row).every(([field, n]) => field === key || (typeof n === 'number' && n >= 0 && n <= Number.MAX_SAFE_INTEGER))) return false;
+      if (table === 'daily') return true;
+      const normalized = JSON.stringify(monthly(row));
+      const existing = totals.get(value);
+      if (existing !== undefined) return existing === normalized;
+      totals.set(value, normalized);
+      return true;
+    });
+  });
+}
+
 /** Null when the value is not a stats section this app can read: missing, newer than version 2, or past the sanity cap. A version 1 section reads with the new lists empty. */
 export function parseStatsSection(raw: unknown): StatsSection | null {
   if (!isPlainObject(raw) || (raw.v !== 1 && raw.v !== 2)) return null;

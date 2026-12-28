@@ -1,4 +1,6 @@
 import type {
+  ShareTorrentFile,
+  ShareDownloadFile,
   ActiveBlock,
   NewsState,
   NewsUse,
@@ -18,6 +20,7 @@ import type {
   Detail,
   DownloadConflict,
   DownloadOptions,
+  DownloadResumeResult,
   StreamProbe,
   EngineErrorCode,
   EngineResult,
@@ -44,6 +47,8 @@ import type {
   PickFolderResult,
   ResolveActivity,
   ResolveFilesAction,
+  FileRemovalEntry,
+  FileRemovalSelection,
   ScheduleConfig,
   ScheduleStatus,
   Snapshot,
@@ -70,6 +75,7 @@ import type {
   UpdateResultEvent,
   UrlProbe,
   VideoQueueRequest,
+  VideoQueueStartAllResult,
   LinkQueueRequest,
   LinkQueueCounts,
   VideoQueueEntry,
@@ -120,7 +126,15 @@ class MaglevEngineError extends Error {
   }
 }
 
+interface MockBatchAddition {
+  kind: 'torrent' | 'download';
+  id: string;
+  entryId: string;
+  transferInstance?: string;
+}
+
 interface TorrentMeta {
+  transferInstance?: string;
   pausedBy: PausedBy | null;
   /** Added with Add to queue and not started since. */
   queued?: boolean;
@@ -380,7 +394,7 @@ export class MaglevMockEngine implements MaglevEngineApi {
   private defaultStoragePath = '/storage/emulated/0/Android/data/com.maglev/files/Download';
 
   /** URL downloads. They follow the same governance as torrents. */
-  private batches = new Map<string, { queue: VideoQueue; entries: VideoQueueEntry[]; added: { kind: 'torrent' | 'download'; id: string }[] }>();
+  private batches = new Map<string, { queue: VideoQueue; entries: VideoQueueEntry[]; added: MockBatchAddition[] }>();
   private batchSeq = 0;
   private downloads: MockDownloads = new MockDownloads({
     blockedReason: () => {
@@ -667,7 +681,7 @@ export class MaglevMockEngine implements MaglevEngineApi {
 
     this.pieceMatrices.set(id, new Uint8Array(256));
     this.torrents.set(id, newTorrent);
-    this.meta.set(id, { pausedBy: paused ? 'user' : null, queued: !!options.queued, addedAt: Math.floor(Date.now() / 1000) });
+    this.meta.set(id, { transferInstance: `mock-torrent-${++this.transferSequence}`, pausedBy: paused ? 'user' : null, queued: !!options.queued, addedAt: Math.floor(Date.now() / 1000) });
     this.recalculateGovernance();
     this.broadcast();
     return { ok: true, id, infoHash: id };
@@ -709,10 +723,12 @@ export class MaglevMockEngine implements MaglevEngineApi {
   /** Goes up with every Pause all, so a Start all still working through its rows stops there. */
   private pauseAlls = 0;
   private leaving = new Set<string>();
-  public async setLeaving(keys: readonly string[], on: boolean): Promise<void> {
+  private transferSequence = 0;
+  public async setLeaving(keys: readonly string[], on: boolean, transferInstance: string): Promise<void> {
     for (const key of keys) {
-      if (on) this.leaving.add(key);
-      else this.leaving.delete(key);
+      const marker = JSON.stringify([key, transferInstance]);
+      if (on) this.leaving.add(marker);
+      else this.leaving.delete(marker);
     }
   }
 
@@ -852,6 +868,7 @@ export class MaglevMockEngine implements MaglevEngineApi {
       m = { pausedBy: null, addedAt: Math.floor(Date.now() / 1000) };
       this.meta.set(id, m);
     }
+    m.transferInstance ??= `mock-torrent-${++this.transferSequence}`;
     return m;
   }
 
@@ -859,6 +876,7 @@ export class MaglevMockEngine implements MaglevEngineApi {
     const m = this.metaOf(t.id);
     return {
       id: t.id,
+      transferInstance: m.transferInstance,
       name: t.name,
       state: t.state,
       // The finished edge never fires while files are missing.
@@ -1087,7 +1105,14 @@ export class MaglevMockEngine implements MaglevEngineApi {
   public async addDebridTorrent(source: string, options: AddDebridOptions) {
     return this.debrid.add(source, options);
   }
-  public async debridJobAction(jobId: string, action: DebridJobAction) {
+  public async debridJobAction(jobId: string, action: DebridJobAction, childInstances?: Record<string, string> | null) {
+    if (action === 'cancel') {
+      const children = this.downloads.snapshots().filter((row) => row.debridJobId === jobId);
+      if (!childInstances || children.length !== Object.keys(childInstances).length ||
+        children.some((row) => !row.transferInstance || row.transferInstance !== childInstances[row.id])) {
+        return fail('STALE_TRANSFER', 'The transfer changed.');
+      }
+    }
     return this.debrid.action(jobId, action);
   }
   public async debridChooseFiles(jobId: string, files: 'all' | string[]) {
@@ -1159,7 +1184,7 @@ export class MaglevMockEngine implements MaglevEngineApi {
     if (req.entries.length === 0 || req.entries.length > LINK_QUEUE_MAX_ENTRIES) return { ok: false, code: 'INVALID_ARGUMENT', debugMessage: `A batch holds 1 to ${LINK_QUEUE_MAX_ENTRIES} links.` };
     const id = `lq_${(++this.batchSeq).toString(16).padStart(6, '0')}`;
     const entries: VideoQueueEntry[] = req.entries.map((e, i) => ({ id: `e${i}`, title: e.title ?? e.url, url: e.url, kind: e.kind, result: 'waiting' }));
-    const added: { kind: 'torrent' | 'download'; id: string }[] = [];
+    const added: MockBatchAddition[] = [];
     for (let i = 0; i < entries.length; i++) {
       const e = entries[i];
       if (e.kind === 'video') {
@@ -1173,7 +1198,9 @@ export class MaglevMockEngine implements MaglevEngineApi {
           : await this.addDownload(e.url, { paused: req.paused, origin: `${id}:${e.id}`, ...(req.folder ? { folder: req.folder } : {}) });
       if (res.ok) {
         e.result = 'added';
-        added.push({ kind: e.kind === 'torrent' ? 'torrent' : 'download', id: res.id });
+        const torrent = e.kind === 'torrent';
+        const transferInstance = torrent ? this.meta.get(res.id)?.transferInstance : this.downloads.instanceOf(res.id);
+        added.push({ kind: torrent ? 'torrent' : 'download', id: res.id, entryId: e.id, transferInstance });
       } else {
         e.result = res.code === 'DUPLICATE' ? 'duplicate' : 'failed';
         if (e.result === 'duplicate') e.preexisting = true;
@@ -1199,17 +1226,23 @@ export class MaglevMockEngine implements MaglevEngineApi {
   public async linkQueueUndo(id: string): Promise<EngineResult<{}>> {
     const b = this.batches.get(id);
     if (!b) return { ok: false, code: 'NOT_FOUND', debugMessage: 'No such batch.' };
+    if (b.queue.state === 'undoIncomplete') return fail('STALE_TRANSFER', 'The original transfer changed.');
     if (b.queue.state === 'undone' || b.queue.state === 'undoing') return { ok: true };
+    b.queue.state = 'undoing';
+    const removed = new Set<string>();
+    const attempted = new Set(b.added.map((a) => a.entryId));
     for (const a of b.added) {
-      if (a.kind === 'torrent') this.deleteTorrent(a.id, true);
-      else await this.downloads.remove(a.id, true);
+      if (!a.transferInstance) continue;
+      const result = await (a.kind === 'torrent' ? this.delete(a.id, true, a.transferInstance) : this.removeDownload(a.id, true, a.transferInstance));
+      if (result.ok) removed.add(a.entryId);
     }
     for (const e of b.entries) {
-      if (e.result === 'added') e.result = 'removed';
+      if (removed.has(e.id)) e.result = 'removed';
+      else if (attempted.has(e.id)) e.undoUnconfirmed = true;
       else if (e.result === 'waiting') e.result = 'stopped';
     }
+    b.queue.state = removed.size === b.added.length ? 'undone' : 'undoIncomplete';
     b.added = [];
-    b.queue.state = 'undone';
     b.queue.counts = countResults(b.entries);
     return { ok: true };
   }
@@ -1222,7 +1255,7 @@ export class MaglevMockEngine implements MaglevEngineApi {
   public linkShareTake(_id: string): Promise<EngineResult<{ text: string }>> {
     return Promise.resolve({ ok: false, code: 'NOT_FOUND', debugMessage: 'No shared text.' });
   }
-  public videoQueueStartAll(_id: string): Promise<EngineResult<{ started: number }>> {
+  public videoQueueStartAll(_id: string): Promise<VideoQueueStartAllResult> {
     return Promise.resolve({ ok: true, started: 0 });
   }
   public signInStatus(_siteOrUrl: string): Promise<EngineResult<SignInStatus>> {
@@ -1279,6 +1312,9 @@ export class MaglevMockEngine implements MaglevEngineApi {
     this.batches.delete(id);
     return Promise.resolve({ ok: true });
   }
+  public videoWorkSeen(_id: string): Promise<EngineResult<{}>> {
+    return Promise.resolve({ ok: true });
+  }
   public setTransfersOnScreen(_onScreen: boolean): Promise<void> {
     return Promise.resolve();
   }
@@ -1306,7 +1342,7 @@ export class MaglevMockEngine implements MaglevEngineApi {
   public async pauseDownload(id: string): Promise<EngineResult> {
     return this.downloads.pause(id);
   }
-  public async resumeDownload(id: string): Promise<EngineResult> {
+  public async resumeDownload(id: string): Promise<DownloadResumeResult> {
     return this.downloads.resume(id);
   }
   public async startQueued(rows: readonly StartQueuedRow[]): Promise<StartQueuedResult> {
@@ -1316,7 +1352,9 @@ export class MaglevMockEngine implements MaglevEngineApi {
     const skipped: string[] = [];
     for (const row of rows) {
       if (this.pauseAlls !== pausesBefore) return { ok: true, started, held: 0, heldForOthers: 0, failed, stopped: true, skipped };
-      if (this.leaving.has(`${row.kind === 'torrent' ? 't' : 'd'}:${row.id}`)) {
+      const instance = row.kind === 'torrent' ? this.meta.get(row.id)?.transferInstance : this.downloads.instanceOf(row.id);
+      const marker = JSON.stringify([`${row.kind === 'torrent' ? 't' : 'd'}:${row.id}`, instance]);
+      if (instance && this.leaving.has(marker)) {
         skipped.push(row.id);
         continue;
       }
@@ -1340,13 +1378,14 @@ export class MaglevMockEngine implements MaglevEngineApi {
     // The mock never finds a file already in a folder.
     return { ok: true };
   }
-  public async resumeDownloadAnyway(id: string): Promise<EngineResult> {
+  public async resumeDownloadAnyway(id: string): Promise<DownloadResumeResult> {
     return this.downloads.resumeAnyway(id);
   }
   public async retryDownload(id: string): Promise<EngineResult> {
     return this.downloads.retry(id);
   }
-  public async removeDownload(id: string, deleteFiles: boolean): Promise<EngineResult> {
+  public async removeDownload(id: string, deleteFiles: boolean, transferInstance: string): Promise<EngineResult> {
+    if (!transferInstance || this.downloads.instanceOf(id) !== transferInstance) return fail('INVALID_STATE', 'The download changed.');
     return this.downloads.remove(id, deleteFiles);
   }
   public async allowLanHost(id: string): Promise<EngineResult> {
@@ -1366,6 +1405,10 @@ export class MaglevMockEngine implements MaglevEngineApi {
   }
   public async shareDownload(id: string): Promise<EngineResult> {
     return this.downloads.snapshots().some((d) => d.id === id) ? { ok: true } : { ok: false, code: 'NOT_FOUND', debugMessage: 'No such download.' };
+  }
+
+  public async shareDownloads(_files: readonly ShareDownloadFile[]): Promise<EngineResult> {
+    return fail('UNSUPPORTED', 'Sharing files requires Android.');
   }
   public async moveToPhoneStorage(id: string): Promise<EngineResult<{ folder: string; name?: string }>> {
     return this.downloads.snapshots().some((d) => d.id === id) ? { ok: true, folder: 'Download/Maglev' } : { ok: false, code: 'NOT_FOUND', debugMessage: 'No such download.' };
@@ -1516,7 +1559,8 @@ export class MaglevMockEngine implements MaglevEngineApi {
     return ok();
   }
 
-  public async delete(id: string, deleteFiles: boolean): Promise<EngineResult> {
+  public async delete(id: string, deleteFiles: boolean, transferInstance: string): Promise<EngineResult> {
+    if (!transferInstance || this.meta.get(id)?.transferInstance !== transferInstance) return fail('INVALID_STATE', 'The torrent changed.');
     return this.deleteTorrent(id, deleteFiles) ? ok() : fail('NOT_FOUND', 'Torrent not found.');
   }
 
@@ -1558,18 +1602,20 @@ export class MaglevMockEngine implements MaglevEngineApi {
    * The mock tracks progress for the whole torrent, so a removed file frees `length * progress` bytes and
    * leaves the totals (and `finished`) consistent. Dev and web builds only.
    */
-  public async removeFiles(id: string, indices: number[]): Promise<EngineResult<{ freedBytes: number }>> {
+  public async removeFiles(id: string, files: readonly FileRemovalEntry[], transferInstance: string): Promise<EngineResult<{ freedBytes: number }>> {
     const t = this.torrents.get(id);
-    if (!t) return fail('NOT_FOUND', 'Torrent not found.');
+    if (!t || !transferInstance || this.meta.get(id)?.transferInstance !== transferInstance) {
+      return fail('STALE_TRANSFER', 'These files changed.');
+    }
     if (t.state === 'MOVING') return fail('UNSUPPORTED', 'Wait for the move to finish.');
     if (t.state === 'CHECKING') return fail('UNSUPPORTED', 'Wait until the torrent has been checked, then remove files.');
-    if (!Array.isArray(indices) || indices.length === 0) return fail('INVALID_SOURCE', 'Pick at least one file to remove.');
+    if (!Array.isArray(files) || files.length === 0) return fail('INVALID_SOURCE', 'Pick at least one file to remove.');
     const remove = new Set<number>();
-    for (const i of indices) {
-      if (!Number.isInteger(i) || !t.files.some((f) => f.index === i)) {
-        return fail('INVALID_SOURCE', "One of those files isn't in the torrent.");
-      }
-      remove.add(i);
+    for (const { index, path } of files) {
+      const file = t.files.find((f) => f.index === index);
+      if (!file) return fail('INVALID_SOURCE', "One of those files isn't in the torrent.");
+      if (file.path !== path) return fail('STALE_TRANSFER', 'These files changed.');
+      remove.add(index);
     }
     const kept = t.files.filter((f) => f.priority > 0 && !remove.has(f.index));
     if (kept.length === 0) return fail('INVALID_SOURCE', 'Keep at least one file in the torrent.');
@@ -1692,9 +1738,14 @@ export class MaglevMockEngine implements MaglevEngineApi {
     id: string,
     action: ResolveFilesAction,
     indices: number[],
-    dir: string
+    dir: string,
+    selection?: FileRemovalSelection
   ): Promise<EngineResult> {
     const t = this.torrents.get(id);
+    if (action === 'stop' && (!t || !selection?.transferInstance ||
+        this.meta.get(id)?.transferInstance !== selection.transferInstance)) {
+      return fail('STALE_TRANSFER', 'These files changed.');
+    }
     if (!t) return fail('NOT_FOUND', 'Torrent not found.');
     if (t.state === 'MOVING') return fail('INVALID_STATE', 'This torrent is moving. Wait for the move to finish.');
     if (t.state === 'CHECKING') return fail('INVALID_STATE', 'Wait until the torrent has been checked.');
@@ -1708,6 +1759,12 @@ export class MaglevMockEngine implements MaglevEngineApi {
         }
       }
       if (action === 'stop') {
+        const paths = new Map(selection?.files.map(({ index, path }) => [index, path]));
+        if (paths.size !== indices.length || indices.some((index) =>
+          states.get(index) !== 'missing' || !t.files.some((f) => f.index === index && f.path === paths.get(index))
+        )) {
+          return fail('STALE_TRANSFER', 'These files changed.');
+        }
         const left = t.files.filter((f) => f.priority > 0 && !indices.includes(f.index));
         if (left.length === 0) return fail('INVALID_SOURCE', 'Keep at least one file in the torrent.');
         for (const f of t.files) if (indices.includes(f.index)) f.priority = 0;
@@ -2029,6 +2086,10 @@ export class MaglevMockEngine implements MaglevEngineApi {
     return this.openFile(id, fileIndex);
   }
 
+  public async shareFiles(_id: string, _files: readonly ShareTorrentFile[]): Promise<EngineResult> {
+    return fail('UNSUPPORTED', 'Sharing files requires Android.');
+  }
+
   public async openFolder(id: string): Promise<EngineResult> {
     return this.openFile(id, 0);
   }
@@ -2095,7 +2156,7 @@ export class MaglevMockEngine implements MaglevEngineApi {
     return this.updateUnavailable();
   }
   public async getUpdateNetwork(): Promise<EngineResult<UpdateNetwork>> {
-    return { ok: true, connected: true, metered: false, vpn: false };
+    return { ok: true, connected: true, wifiOrEthernet: true, metered: false, vpn: false };
   }
   /** Dev and web: no embedded key, so nothing verifies and no list is applied. */
   public async verifyListSignature(): Promise<boolean> {

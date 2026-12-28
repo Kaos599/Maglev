@@ -1,0 +1,6 @@
+app/browser.tsx
+components/browser/GroupStrip.tsx
+components/browser/GroupPage.tsx
+components/browser/TabSwitcher.tsx
+components/browser/TabPreviewCard.tsx
+utils/browser/tabs.ts

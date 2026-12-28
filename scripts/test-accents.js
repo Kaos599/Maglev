@@ -126,9 +126,9 @@ const hueGap = (a, b) => {
   }
 
   console.log('tab group colours (>= 3 on page, cards and raised surface)');
-  const GROUP_NAMES = ['blue', 'purple', 'pink', 'red', 'orange', 'yellow', 'green', 'cyan', 'grey'];
+  const GROUP_NAMES = ['blue', 'purple', 'pink', 'red', 'orange', 'yellow', 'green', 'cyan', 'brown', 'grey'];
   const { GROUP_COLORS } = await import('../utils/browser/tabs.ts');
-  check('the nine group colours, in the same order as the tab state', JSON.stringify([...GROUP_COLORS]) === JSON.stringify(GROUP_NAMES));
+  check('the ten group colours, in the same order as the tab state', JSON.stringify([...GROUP_COLORS]) === JSON.stringify(GROUP_NAMES));
   check('lime is not a group colour', !GROUP_NAMES.includes('lime') && !Object.values(theme.groupColors).some((v) => v.dark === accents.lime.bright));
   for (const mode of MODES) {
     for (const pureBlack of mode === 'oled' ? [false, true] : [false]) {

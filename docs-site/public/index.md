@@ -2,7 +2,7 @@
 
 _Guides, troubleshooting, error messages and settings reference for Maglev, the free Android video, file and torrent downloader._
 
-Latest: **1.7**. Copied link bar, open finished torrents, better file names.
+Latest: **1.8**
   Read release notes
 
   Quick reference

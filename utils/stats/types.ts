@@ -28,6 +28,9 @@ export interface StatsRecord {
   batch?: string | null;
   boostMobileBytes?: number;
   noSite?: 0 | 1;
+  /** Local-only evidence for a torrent's public completion. Never exported. */
+  backupInstanceId?: string;
+  backupPublic?: true;
 }
 
 /** What `addDaily` and `commitPlan` add to one day beyond the day counts. */

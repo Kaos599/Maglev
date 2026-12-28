@@ -28,12 +28,18 @@ object VideoStreams {
         list.maxWithOrNull(compareBy<Map<String, Any?>>({ d(it["height"]) }, { d(it["bandwidth"]) }))
 
     /**
-     * The `options.stream` for a probe's answer, or null when it holds no variant. A media playlist has one variant; a
-     * master playlist gives the picture at the row's [height] (the tallest at or below it; when every variant is taller, the shortest), and for
-     * [audioOnly] the sound-only variant, else the one with the most bandwidth. A variant whose sound is its own track
-     * takes the first track.
+     * The `options.stream` for a probe's answer, or null when no variant or required audio track matches.
+     * Pick the tallest picture at or below [height], or the shortest if all are taller. For [audioOnly],
+     * prefer sound-only variants and pick the highest bandwidth. Mixed groups defer to a verified external default or stop.
+     * Other separate audio takes the first track
+     * in probe order that belongs to the chosen variant. DASH and older HLS probes share all tracks.
      */
-    internal fun selection(probe: Map<String, Any?>, height: Int?, audioOnly: Boolean): Map<String, Any?>? {
+    internal fun selection(
+        probe: Map<String, Any?>,
+        height: Int?,
+        audioOnly: Boolean,
+        soundConflict: VideoSiteInfo.StreamSoundConflict? = null,
+    ): Map<String, Any?>? {
         @Suppress("UNCHECKED_CAST")
         val variants = (probe["variants"] as? List<Map<String, Any?>>).orEmpty()
         if (variants.isEmpty()) return null
@@ -50,10 +56,35 @@ object VideoStreams {
             }
         }) ?: return null
         val sel = linkedMapOf<String, Any?>("kind" to probe["kind"], "variantId" to picked["id"])
+        if (soundConflict != null && (probe["kind"] != "hls" || picked["audio"] != "separate")) return null
         if (picked["audio"] == "separate") {
             @Suppress("UNCHECKED_CAST")
             val tracks = (probe["audio_tracks"] as? List<Map<String, Any?>>) ?: (probe["audioTracks"] as? List<Map<String, Any?>>).orEmpty()
-            sel["audioId"] = tracks.firstOrNull()?.get("id")
+            if (soundConflict != null) {
+                val language = soundConflict.selectedLanguage ?: return null
+                val ids = (picked["audio_track_ids"] ?: picked["audioTrackIds"]) as? List<*> ?: return null
+                val scoped = ids.toHashSet()
+                // A default or a track from another variant cannot prove the reader's selected language.
+                val track = tracks.singleOrNull { it["id"] in scoped && VideoSiteInfo.identifiedLanguage(it["lang"]) == language }
+                val id = (track?.get("id") as? String)?.takeIf { it.isNotBlank() } ?: return null
+                if (ids.count { it == id } != 1 || tracks.count { it["id"] == id } != 1) return null
+                return sel + ("audioId" to id)
+            }
+            if (probe["kind"] == "hls" && ("mixed_audio" in picked || "mixedAudio" in picked)) {
+                val mixed = (picked["mixed_audio"] ?: picked["mixedAudio"]) as? Map<*, *> ?: return null
+                val id = (mixed["default_id"] ?: mixed["defaultId"]) as? String ?: return null
+                val ids = (picked["audio_track_ids"] ?: picked["audioTrackIds"]) as? List<*> ?: return null
+                if (id.isBlank() || ids.count { it == id } != 1 || tracks.count { it["id"] == id } != 1) return null
+                // No language was pressed. Leave audioId absent so the engine rechecks its recorded default.
+                return sel
+            }
+            sel["audioId"] = if (probe["kind"] == "hls" && ("audio_track_ids" in picked || "audioTrackIds" in picked)) {
+                val ids = (picked["audio_track_ids"] ?: picked["audioTrackIds"]) as? List<*> ?: return null
+                val group = ids.toHashSet()
+                tracks.firstNotNullOfOrNull { track -> (track["id"] as? String)?.takeIf { it in group } } ?: return null
+            } else {
+                tracks.firstOrNull()?.get("id")
+            }
         }
         return sel
     }
@@ -65,13 +96,19 @@ object VideoStreams {
      * [extra] goes into the options after them (an MP3's format, bitrate, title, artist and cover).
      */
     fun add(info: VideoSiteInfo.Info, option: VideoSiteInfo.Option, pageUrl: String, folder: String?, extra: Map<String, Any?> = emptyMap(), batch: String? = null, format: String? = null, noSite: Boolean = false, account: Boolean = false): Map<String, Any?> =
-        addStream(VideoSiteInfo.addOptions(info, option, pageUrl, folder, batch, format, noSite = noSite, account = account) + extra, option.video.url, option.height, option.audioOnly)
+        addStream(VideoSiteInfo.addOptions(info, option, pageUrl, folder, batch, format, noSite = noSite, account = account) + extra, option.video.url, option.height, option.audioOnly, option.video.streamSoundConflict)
 
     /**
      * The same for a playlist at [streamUrl] with the finished [opts]: the Audio plan's stream source comes in here, since
      * it is not one of the info's rows. [height] picks the picture of a master playlist; [audioOnly] takes its sound.
      */
-    fun addStream(opts: Map<String, Any?>, streamUrl: String, height: Int?, audioOnly: Boolean): Map<String, Any?> {
+    fun addStream(
+        opts: Map<String, Any?>,
+        streamUrl: String,
+        height: Int?,
+        audioOnly: Boolean,
+        soundConflict: VideoSiteInfo.StreamSoundConflict? = null,
+    ): Map<String, Any?> {
         val probe = EngineHost.probeStream(streamUrl, mapOf("headers" to opts["headers"]), PROBE_MS)
         // The background job and the queue word a failure by its read code, so a locked or unreadable playlist takes the
         // site codes' wording ("This video is locked", "Maglev can't save this video"); a live one keeps `STREAM_LIVE`.
@@ -82,7 +119,7 @@ object VideoStreams {
                 else -> probe
             }
         }
-        val stream = selection(probe, height, audioOnly)
+        val stream = selection(probe, height, audioOnly, soundConflict)
             ?: return mapOf("ok" to false, "code" to "SITE_NO_FORMAT", "message" to "Maglev can't save this kind of stream yet.")
         // A sound row is saved as an `.m4a`: the engine copies the sound out of the saved stream (as `startVideoSiteStream` asks).
         val withSound = if (audioOnly) opts + ("extractAudio" to true) else opts
@@ -135,7 +172,7 @@ internal object AudioAdd {
         if (plan != null) {
             val opts = AudioLadder.addOptions(info, plan, pageUrl, folder, coverPath, batch, noSite, account) + extra
             val source = plan.source
-            return if (source.stream != null) VideoStreams.addStream(opts, source.part.url, null, true)
+            return if (source.stream != null) VideoStreams.addStream(opts, source.part.url, null, true, source.part.streamSoundConflict)
             else EngineHost.addDownload(source.part.url, opts)
         }
         val row = choice.row ?: return mapOf("ok" to false, "code" to "SITE_NO_FORMAT")
@@ -156,7 +193,7 @@ internal object AudioAdd {
         mp3.putAll(AudioLadder.tagOptions(info, coverPath))
         // The caller's options go last, as on the other routes (a playlist's track number is only sent when the read has none).
         mp3.putAll(extra)
-        return if (row.stream != null) VideoStreams.addStream(base + mp3, row.video.url, row.height, true)
+        return if (row.stream != null) VideoStreams.addStream(base + mp3, row.video.url, row.height, true, row.video.streamSoundConflict)
         else EngineHost.addDownload(row.video.url, base + mp3)
     }
 }

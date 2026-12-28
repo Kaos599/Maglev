@@ -2,7 +2,7 @@
 
 _Android 7.0以降にMaglevを1分以内でインストールできます。スマホのアーキテクチャに合ったAPKの選び方、署名キーの確認、最新版の維持について説明します。_
 
-**要点：** Maglev-v1.7-universal.apkをダウンロードし（Android 7.0以上の端末ならどれでも動作します）、開いて**Install**をタップします。無料でオープンソース、アカウントは不要です。
+**要点：** Maglev-v1.8-universal.apkをダウンロードし（Android 7.0以上の端末ならどれでも動作します）、開いて**Install**をタップします。無料でオープンソース、アカウントは不要です。
 
 ## 4ステップでインストール
 
@@ -25,15 +25,15 @@ Maglev内で**Settings → Updates → Check for updates**を開くと、新し�
 
   ### どのAPKファイルを選べばいいですか？（ダウンロードサイズを小さくしたい場合）
 
-GitHubの各リリースには4つのファイルが含まれています。現在のバージョン：**1.7**。
+GitHubの各リリースには4つのファイルが含まれています。現在のバージョン：**1.8**。
 
         ファイル
         選ぶ目安
 
-      - `Maglev-v1.7-arm64-v8a.apk`: Most phones from the last six years
-- `Maglev-v1.7-armeabi-v7a.apk`: Older 32-bit phones
-- `Maglev-v1.7-x86_64.apk`: Chromebooks and emulators
-- `Maglev-v1.7-universal.apk`: Any device, if you are not sure
+      - `Maglev-v1.8-arm64-v8a.apk`: Most phones from the last six years
+- `Maglev-v1.8-armeabi-v7a.apk`: Older 32-bit phones
+- `Maglev-v1.8-x86_64.apk`: Chromebooks and emulators
+- `Maglev-v1.8-universal.apk`: Any device, if you are not sure
 
   ### Obtainiumで自動更新する
 

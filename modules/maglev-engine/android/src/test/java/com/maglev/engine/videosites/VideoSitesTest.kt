@@ -19,6 +19,148 @@ import org.junit.rules.TemporaryFolder
 import org.junit.Test
 
 class VideoSitesTest {
+    @Test fun cleanupRetryTicketsCannotOutliveTheirRun() {
+        val gate = QueueCloseRetryGate()
+        val first = gate.arm("q")
+        val pending = java.util.concurrent.CompletableFuture<Unit>()
+        first.future = pending
+        gate.cancel("q")
+        assertTrue(pending.isCancelled)
+        val second = gate.arm("q")
+        assertFalse(gate.take("q", first))
+        assertTrue(gate.take("q", second))
+        assertFalse(gate.take("q", second))
+        val other = gate.arm("q")
+        gate.cancel("q")
+        assertFalse(gate.take("q", other))
+    }
+
+    @Test fun queueCleanupDoesNotCatchFatalErrors() {
+        var retried = false
+        try {
+            PlaylistQueue.attemptClose({ throw AssertionError("fatal") }) { retried = true }
+            throw AssertionError("fatal error was swallowed")
+        } catch (e: AssertionError) {
+            assertEquals("fatal", e.message)
+        }
+        assertFalse(retried)
+    }
+
+    @Test fun unknownQueueGrantKeepsStopAvailable() {
+        assertTrue(VideoWork.mayUseAccount(true, false) { throw java.io.IOException("synthetic failure") })
+        assertTrue(VideoWork.mayUseAccount(true, false) { true })
+        assertFalse(VideoWork.mayUseAccount(true, false) { false })
+        assertFalse(VideoWork.mayUseAccount(false, false) { throw AssertionError("not queried") })
+        assertFalse(VideoWork.mayUseAccount(true, true) { throw AssertionError("not queried") })
+    }
+
+    @Test fun aFailedQueueCleanupDoesNotBlockOtherQueuesAndCanRetry() {
+        var attempts = 0
+        var scheduled: (() -> Unit)? = null
+        var otherRan = false
+        var cleaned = false
+        val cleanup = {
+            attempts++
+            if (attempts == 1) throw java.io.IOException("synthetic failure")
+            cleaned = true
+        }
+        assertFalse(PlaylistQueue.attemptClose(cleanup) { scheduled = { cleanup() } })
+        otherRan = true
+        assertTrue(otherRan)
+        assertFalse(cleaned)
+        assertTrue(scheduled != null)
+        scheduled!!()
+        assertTrue(cleaned)
+        assertEquals(2, attempts)
+        scheduled = null
+        assertTrue(PlaylistQueue.attemptClose(cleanup) { scheduled = { cleanup() } })
+        assertNull(scheduled)
+    }
+
+    private val privateLink = "https://example.test/one"
+    private val completedAccount = VideoSites.Answer("{}", VideoSites.SignInUse(true, "example.test", "browser", false))
+
+    @Test fun completedPrivateOptionsTakeExactlyOneAnswerAtItsOriginalAge() {
+        val handoffs = VideoSites.CompletedPrivateAnswers()
+        val holder = handoffs.issue(privateLink, completedAccount, 100, 200)!!
+        val taken = handoffs.take(holder, privateLink, true, 250)!!
+        assertEquals(100L, taken.readAt)
+        assertTrue(taken.answer === completedAccount)
+        assertNull(handoffs.take(holder, privateLink, true, 250))
+    }
+
+    @Test fun aCompletedAnswerRequiresAnAccountAndTheSamePrivateOptionsLink() {
+        val handoffs = VideoSites.CompletedPrivateAnswers()
+        val ordinary = VideoSites.Answer("{}", VideoSites.SignInUse(false, "example.test", null, false))
+        assertNull(handoffs.issue(privateLink, ordinary, 100, 200))
+        for ((link, privateOptions) in listOf("https://example.test/two" to true, privateLink to false)) {
+            val holder = handoffs.issue(privateLink, completedAccount, 100, 200)!!
+            assertNull(handoffs.take(holder, link, privateOptions, 250))
+            assertNull(handoffs.take(holder, privateLink, true, 250))
+        }
+    }
+
+    @Test fun aCompletedAnswerExpiresAndCanBeCancelled() {
+        val handoffs = VideoSites.CompletedPrivateAnswers()
+        val expiry = VideoJobs.READ_LIMIT_MS
+        val timed = handoffs.issue(privateLink, completedAccount, 100, 200)!!
+        assertNull(handoffs.take(timed, privateLink, true, 200 + expiry))
+        val stale = handoffs.issue(privateLink, completedAccount, 100, VideoSites.FRESH_MS)!!
+        assertNull(handoffs.take(stale, privateLink, true, 100 + VideoSites.FRESH_MS))
+        assertNull(handoffs.issue(privateLink, completedAccount, 100, 100 + VideoSites.FRESH_MS))
+        val cancelled = handoffs.issue(privateLink, completedAccount, 100, 200)!!
+        assertTrue(handoffs.discard(cancelled))
+        assertNull(handoffs.take(cancelled, privateLink, true, 250))
+    }
+
+    @Test fun completionBeforeTheHandoffCanBePromotedOnce() {
+        val handoffs = VideoSites.CompletedPrivateAnswers()
+        handoffs.stageCard("card", privateLink, completedAccount, 100)
+        val holder = handoffs.promoteCard("card", privateLink, 200)!!
+        assertNull(handoffs.promoteCard("card", privateLink, 201))
+        assertNull(VideoSites.CompletedPrivateAnswers().take(holder, privateLink, true, 250))
+        assertEquals(100L, handoffs.take(holder, privateLink, true, 250)?.readAt)
+        handoffs.stageCard("cancelled", privateLink, completedAccount, 300)
+        assertTrue(handoffs.discard("cancelled"))
+        assertNull(handoffs.promoteCard("cancelled", privateLink, 301))
+    }
+
+    @Test fun optionsCanStartAnExplicitReadOnlyOnceForTheSamePrivateLink() {
+        val handoffs = VideoSites.CompletedPrivateAnswers()
+        val now = 100L
+        val token = handoffs.issueStartup(privateLink, now)!!
+        val taken = handoffs.take(token, privateLink, true, now + 1)!!
+        assertNull(taken.answer)
+        assertNull(handoffs.take(token, privateLink, true, now + 2))
+
+        for ((link, privateOptions) in listOf("https://example.test/two" to true, privateLink to false)) {
+            val wrong = handoffs.issueStartup(privateLink, now)!!
+            assertNull(handoffs.take(wrong, link, privateOptions, now + 1))
+            assertNull(handoffs.take(wrong, privateLink, true, now + 2))
+        }
+    }
+
+    @Test fun startupTokensExpireAndAreForgottenAfterCancelOrRestart() {
+        val handoffs = VideoSites.CompletedPrivateAnswers()
+        val token = handoffs.issueStartup(privateLink, 100)!!
+        assertNull(handoffs.take(token, privateLink, true, 100 + VideoJobs.READ_LIMIT_MS))
+        val cancelled = handoffs.issueStartup(privateLink, 200)!!
+        assertTrue(handoffs.discard(cancelled))
+        assertNull(handoffs.take(cancelled, privateLink, true, 201))
+        val restarted = handoffs.issueStartup(privateLink, 300)!!
+        assertNull(VideoSites.CompletedPrivateAnswers().take(restarted, privateLink, true, 301))
+    }
+
+    @Test fun onlyAFreshCompletedCardAnswerProvesAJobChoiceForTheLink() {
+        val handoffs = VideoSites.CompletedPrivateAnswers()
+        handoffs.stageCard("card", privateLink, completedAccount, 100)
+        assertTrue(handoffs.hasCard("card", privateLink, 200))
+        assertFalse(handoffs.hasCard("card", "https://example.test/two", 200))
+        assertFalse(handoffs.hasCard("card", privateLink, 100 + VideoSites.FRESH_MS))
+        handoffs.discard("card")
+        assertFalse(handoffs.hasCard("card", privateLink, 200))
+    }
+
     @Test fun onePageSpelledTwoWaysIsOnePage() {
         val watch = VideoWork.PageLink("https://www.youtube.com/watch?v=abc123")
         assertTrue(watch.matches("https://youtu.be/abc123?si=XyZ"))
@@ -154,6 +296,64 @@ class VideoSitesTest {
         val f = out.getJSONArray("formats").getJSONObject(0)
         assertEquals(720, f.getInt("height"))
         assertFalse(f.has("fragments"))
+    }
+
+    private val oneAddress = JSONObject(File("../../../scripts/fixtures/video-sites/one-address.json").readText())
+
+    /** JSON as maps and lists, so two objects compare by what they hold and not by the order of their keys. */
+    private fun plain(v: Any?): Any? = when (v) {
+        is JSONObject -> v.keys().asSequence().associateWith { plain(v.get(it)) }
+        is org.json.JSONArray -> (0 until v.length()).map { plain(v.get(it)) }
+        is Number -> v.toDouble()
+        else -> v
+    }
+
+    @Test fun oneAddressBecomesAListOfOne() {
+        for (site in oneAddress.keys()) {
+            val c = oneAddress.getJSONObject(site)
+            val out = VideoSites.trim(JSONObject(c.getJSONObject("raw").toString()))
+            assertEquals(site, plain(c.getJSONObject("read")), plain(out))
+            assertEquals(site, null, VideoSites.checkReadable(out))
+        }
+    }
+
+    @Test fun oneAddressInAListIsAVideoLikeAnyOther() {
+        val raw = oneAddress.getJSONObject("nekohacker").getJSONObject("raw")
+        assertEquals("1713", VideoSites.trim(raw, 2).getString("id"))
+        assertFalse(VideoSites.requestedVideoMissing(raw, 2))
+        assertTrue(VideoSites.requestedVideoMissing(raw, 3))
+        val single = oneAddress.getJSONObject("tmz").getJSONObject("raw")
+        assertFalse(VideoSites.requestedVideoMissing(single, 1))
+        assertTrue(VideoSites.requestedVideoMissing(single, 2))
+        // An entry with nothing to save is passed over for the first one with an address.
+        val gap = JSONObject("""{"_type":"playlist","entries":[{"id":"a","title":"A"},{"id":"b","title":"B","url":"https://a.test/b.mp3","ext":"mp3","protocol":"https"}]}""")
+        assertEquals("b", VideoSites.trim(gap).getString("id"))
+    }
+
+    @Test fun anAddressOfAnotherPageIsNoFile() {
+        for (type in listOf("url", "url_transparent")) {
+            val raw = JSONObject().put("_type", type).put("id", "1").put("title", "T").put("url", "https://other.test/watch/1")
+            assertEquals(type, 0, VideoSites.trim(raw).getJSONArray("formats").length())
+            val list = JSONObject().put("_type", "playlist").put("entries", org.json.JSONArray().put(raw))
+            assertEquals(type, 0, VideoSites.trim(list).getJSONArray("formats").length())
+        }
+        // With a formats list, even an empty one, the top address is not a file of its own.
+        assertEquals(0, VideoSites.trim(JSONObject("""{"url":"https://a.test/x.mp4","formats":[]}""")).getJSONArray("formats").length())
+        assertEquals(1, VideoSites.trim(JSONObject("""{"url":"https://a.test/x.mp4","formats":[{"format_id":"1","url":"https://a.test/1.mp4"}]}""")).getJSONArray("formats").length())
+    }
+
+    @Test fun oneAddressGetsTheSameChecksAsAList() {
+        fun one(extra: String) = JSONObject("""{"id":"1","title":"T","url":"https://a.test/1.mp3","ext":"mp3","protocol":"https"$extra}""")
+        assertEquals(VideoSites.LIVE, VideoSites.checkReadable(VideoSites.trim(one(""","is_live":true""")))?.code)
+        assertEquals(VideoSites.PROTECTED, VideoSites.checkReadable(VideoSites.trim(one(""","has_drm":true""")))?.code)
+        assertEquals(null, VideoSites.checkReadable(VideoSites.trim(one(""))))
+        val cookies = HashMap<String, String>()
+        val out = VideoSites.trim(one(""","cookies":"a=b; Domain=.a.test; Path=/","http_headers":{"Referer":"https://a.test/","Cookie":"secret=1"}"""), null, cookies)
+        assertEquals("a=b; Domain=.a.test; Path=/", cookies["https://a.test/1.mp3"])
+        val f = out.getJSONArray("formats").getJSONObject(0)
+        assertFalse(f.has("cookies") || out.has("cookies") || out.has("url"))
+        assertEquals("https://a.test/", f.getJSONObject("http_headers").getString("Referer"))
+        assertFalse(f.getJSONObject("http_headers").has("Cookie"))
     }
 
     // A TikTok format as yt-dlp lists it (yt-dlp issue 9997): the link is signed for the page's `tt_chain_token`.
@@ -318,7 +518,8 @@ class VideoSitesTest {
     @Test fun everyHostPatternReadsInJava() {
         val text = java.io.File("../../../constants/videoHosts.json").readText()
         val list = VideoHosts.parse(text)
-        assertEquals(JSONObject(text).getJSONArray("hosts").length(), list.size)
+        val rows = JSONObject(text).getJSONArray("hosts")
+        assertEquals((0 until rows.length()).sumOf { 1 + (rows.getJSONObject(it).optJSONArray("also")?.length() ?: 0) }, list.size)
         fun page(u: String) = VideoHosts.videoPage(list, u)?.name
         assertEquals("YouTube", page("https://m.youtube.com/watch?v=dQw4w9WgXcQ"))
         assertEquals(null, page("https://www.youtube.com/@channel"))
@@ -559,6 +760,12 @@ class VideoSitesTest {
         assertEquals(2, VideoSiteInfo.build(out).photos.size)
     }
 
+    @Test fun aPhotoIsNotNamedAsAVideo() {
+        assertEquals("Photo by someone", VideoSites.photoTitle("Video by someone"))
+        assertEquals("Pinterest photo #123", VideoSites.photoTitle("Pinterest video #123"))
+        assertEquals("My Video by night", VideoSites.photoTitle("My Video by night"))
+    }
+
     @Test fun onlyInstagramPostsHavePhotos() {
         val raw = JSONObject().put("extractor_key", "Twitter").put("formats", org.json.JSONArray()).put("thumbnails", thumbs(640))
         assertFalse(VideoSites.trim(raw).has("images"))
@@ -673,6 +880,166 @@ class VideoSitesTest {
         assertEquals("$post/photo/4?s=20", VideoHosts.photoLink("$post/photo/1?s=20", 4))
         assertEquals("$post/photo/1", com.maglev.engine.share.QuickVideoFlow.photoPage(post, 1, 2))
         assertEquals("png", VideoSiteInfo.photoExtOf("https://pbs.twimg.com/media/A?format=png&name=orig"))
+    }
+
+    /** A country site and a link with words in it are the same pin; a look-alike host is not Pinterest at all. */
+    @Test fun aPinIsReadAtItsPlainAddress() {
+        val list = VideoHosts.parse(java.io.File("../../../constants/videoHosts.json").readText())
+        val plain = "https://www.pinterest.com/pin/12/"
+        for (u in listOf("https://www.pinterest.fr/pin/12/", "https://pinterest.co.uk/pin/12", "https://de.pinterest.com/pin/ein-bild%C3%A4--12/?x=1", "https://www.pinterest.com/pin/12/sent/?invite_code=a")) {
+            assertEquals(u, plain, VideoHosts.pinterestLink(u))
+            assertEquals(u, "Pinterest", VideoHosts.videoPage(list, u)?.name)
+            assertEquals(u, VideoHosts.Kind.POST, VideoHosts.kind(list, u))
+        }
+        assertEquals(plain + "?img_index=2", VideoHosts.pinterestLink("https://pinterest.de/pin/a--12/?x=1&img_index=2"))
+        assertEquals("https://www.pinterest.com/alice/garden/?a=1", VideoHosts.pinterestLink("https://pinterest.at/alice/garden/?a=1"))
+        for (u in listOf("https://pin.it/abc", "https://pinterest.evil.com/pin/12/", "https://pinterest.fr.evil.com/pin/12/", "https://evilpinterest.fr/pin/12/")) assertEquals(u, VideoHosts.pinterestLink(u))
+        for (u in listOf("https://pinterest.evil.com/pin/12/", "https://pinterest.fr.evil.com/pin/12/", "https://evilpinterest.fr/pin/12/")) {
+            assertFalse(u, VideoHosts.isPinterest(u))
+            assertNull(u, VideoHosts.siteOf(list, u))
+            assertEquals(u, VideoHosts.Kind.PAGE, VideoHosts.kind(list, u))
+        }
+        assertEquals(VideoHosts.Kind.VIDEO, VideoHosts.kind(list, "https://youtu.be/dQw4w9WgXcQ"))
+        assertEquals(VideoHosts.Kind.SONG, VideoHosts.kind(list, "https://www.jiosaavn.com/song/a/b"))
+        // On Facebook, TikTok and VK only a video's own page is called a video.
+        for (u in listOf("https://www.facebook.com/photo/?fbid=1", "https://www.facebook.com/share/p/abc/", "https://www.tiktok.com/@a/photo/1", "https://vm.tiktok.com/ZMabc/", "https://vk.com/wall-1_2")) {
+            assertEquals(u, VideoHosts.Kind.PAGE, VideoHosts.kind(list, u))
+        }
+        for (u in listOf("https://www.tiktok.com/@a/video/1", "https://www.facebook.com/reel/1", "https://vk.com/video-1_2")) {
+            assertEquals(u, VideoHosts.Kind.VIDEO, VideoHosts.kind(list, u))
+        }
+    }
+
+    /** Every picture of a carousel or an idea pin, in order, each with its original; one picture or a video is left to yt-dlp. */
+    @Test fun aPinWithSeveralPicturesGivesThemAll() {
+        fun sizes(name: String, original: Boolean = true) = JSONObject()
+            .put("236x", JSONObject().put("url", "https://i.pinimg.com/236x/a/$name.jpg").put("width", 236).put("height", 420))
+            .put("736x", JSONObject().put("url", "https://i.pinimg.com/736x/a/$name.jpg").put("width", 736).put("height", 1308))
+            .also { if (original) it.put("originals", JSONObject().put("url", "https://i.pinimg.com/originals/a/$name.jpg").put("width", 1080).put("height", 1920)) }
+        fun block(name: String) = JSONObject().put("type", "story_pin_image_block").put("image", JSONObject().put("images", sizes(name)))
+        fun page(vararg blocks: JSONObject) = JSONObject().put("blocks", JSONArray(blocks.toList()))
+        fun story(vararg pages: JSONObject) = JSONObject().put("id", "12").put("story_pin_data", JSONObject().put("pages", JSONArray(pages.toList())))
+        val text = JSONObject().put("type", "story_pin_paragraph_block").put("text", "words")
+
+        val three = PhotoReader.pinImages(story(page(block("one"), text), page(block("two")), page(block("three"))))!!
+        assertEquals(listOf(1, 2, 3), (0 until 3).map { three.getJSONObject(it).getInt("position") })
+        assertEquals("Pinterest:12/two", three.getJSONObject(1).getString("media_id"))
+        val photos = VideoSiteInfo.photosOf(JSONObject().put("extractor_key", "Pinterest").put("images", three))
+        assertEquals(listOf("one", "two", "three").map { "https://i.pinimg.com/originals/a/$it.jpg" }, photos.map { it.url })
+
+        val slots = JSONArray().put(JSONObject().put("images", sizes("a", original = false))).put(JSONObject().put("images", sizes("b", original = false)))
+        val carousel = PhotoReader.pinImages(JSONObject().put("id", "13").put("carousel_data", JSONObject().put("carousel_slots", slots)))!!
+        val largest = carousel.getJSONObject(1).getJSONArray("candidates")
+        assertEquals("https://i.pinimg.com/736x/a/b.jpg", largest.getJSONObject(largest.length() - 1).getString("url"))
+
+        assertNull(PhotoReader.pinImages(story(page(block("one")))))
+        assertNull(PhotoReader.pinImages(story(page(block("one")), page(block("one")))))
+        assertNull(PhotoReader.pinImages(story(page(block("one")), page(JSONObject().put("type", "story_pin_video_block").put("video", JSONObject())), page(block("two")))))
+        assertNull(PhotoReader.pinImages(JSONObject().put("id", "14")))
+        // Only Pinterest's own pictures: an answer can't send the download elsewhere.
+        val stray = JSONObject().put("images", JSONObject().put("originals", JSONObject().put("url", "https://i.pinimg.com.evil.com/originals/x.jpg").put("width", 9).put("height", 9)))
+        assertNull(PhotoReader.pinImages(JSONObject().put("id", "15").put("carousel_data", JSONObject().put("carousel_slots", JSONArray().put(stray).put(stray)))))
+    }
+
+    /** A refusal is said as one: an account where that can help, Maglev's browser where it can't, never "no photos". */
+    @Test fun aPostSiteThatRefusesIsNotAFailedRead() {
+        val pin = "ERROR: [Pinterest] 12: Unable to download JSON metadata: HTTP Error 404: Not Found (caused by <HTTPError 404: Not Found>)"
+        val hidden = VideoSites.classify(pin, linkSite = "pinterest.com")
+        assertEquals(VideoSites.MAY_NEED_LOGIN, hidden.code)
+        assertEquals("pinterest.com", hidden.site)
+        assertEquals(VideoSites.MAY_NEED_LOGIN, VideoSites.classify("ERROR: [Pinterest] 12: 'NoneType' object is not subscriptable").code)
+        assertEquals(VideoSites.MAY_NEED_LOGIN, VideoSites.classify("ERROR: [Tumblr] 5: Unable to download webpage: HTTP Error 403: Forbidden").code)
+        assertEquals(VideoSites.NEEDS_LOGIN, VideoSites.classify("ERROR: [Tumblr] 5: Cannot get data for dashboard-only post without access token").code)
+        assertEquals(VideoSites.NEEDS_LOGIN, VideoSites.classify("ERROR: [Reddit] a: Account authentication is required. Use --cookies, --cookies-from-browser").code)
+        assertEquals(VideoSites.BLOCKS_READER, VideoSites.classify("ERROR: [Reddit] a: Your IP address is unable to access the Reddit API").code)
+        // A missing page elsewhere, or a broken answer, stays a failed read.
+        assertEquals(VideoSites.FAILED, VideoSites.classify("ERROR: [Tumblr] 5: Unable to download webpage: HTTP Error 404: Not Found").code)
+        assertEquals(VideoSites.FAILED, VideoSites.classify("ERROR: [generic] x: HTTP Error 403: Forbidden").code)
+        // A page a post links to is not the post site: its refusal, or its being gone, says nothing about an account there.
+        for ((site, tag) in listOf("reddit.com" to "generic", "pinterest.com" to "generic", "pinterest.com" to "Streamable", "tumblr.com" to "generic")) {
+            assertEquals(VideoSites.FAILED, VideoSites.classify("ERROR: [$tag] x: HTTP Error 403: Forbidden", linkSite = site).code)
+            assertEquals(VideoSites.FAILED, VideoSites.classify("ERROR: [$tag] x: HTTP Error 429: Too Many Requests", linkSite = site).code)
+        }
+        // The site's own short and share links are opened by the plain reader, whose line holds the end of the link it was given.
+        fun plain(id: String, code: Int, site: String, link: String) =
+            VideoSites.classify("ERROR: [generic] $id: Unable to download webpage: HTTP Error $code: Refused (caused by <HTTPError $code: Refused>)", linkSite = site, link = link, mediaSite = true)
+        assertEquals(VideoSites.MAY_NEED_LOGIN, plain("x", 404, "pinterest.com", "https://pin.it/x").code)
+        for (link in listOf("https://www.reddit.com/r/pics/s/aB3", "https://redd.it/aB3", "https://www.reddit.com/u/someone/s/aB3/")) {
+            assertEquals(VideoSites.MAY_NEED_LOGIN, plain("aB3", 403, "reddit.com", link).code)
+            assertEquals("reddit.com", plain("aB3", 403, "reddit.com", link).site)
+            assertEquals(VideoSites.RATE_LIMITED, plain("aB3", 429, "reddit.com", link).code)
+        }
+        assertEquals(VideoSites.RATE_LIMITED, plain("aB3?share_id=a b", 429, "reddit.com", "https://www.reddit.com/r/pics/s/aB3?share_id=a%20b").code)
+        // An outside page that such a link leads to has a line of its own.
+        assertEquals(VideoSites.FAILED, plain("clip", 404, "pinterest.com", "https://pin.it/x").code)
+        assertEquals(VideoSites.FAILED, plain("clip", 403, "reddit.com", "https://www.reddit.com/r/pics/s/aB3").code)
+        // A board has a reader of its own, and one yt-dlp adds later is told by its name.
+        for (tag in listOf("PinterestCollection", "PinterestSomethingNew")) {
+            fun board(code: Int) = VideoSites.classify("ERROR: [$tag] no-such-board: Unable to download JSON metadata: HTTP Error $code: Not Found", linkSite = "pinterest.com")
+            for (code in listOf(403, 404)) assertEquals(VideoSites.MAY_NEED_LOGIN, board(code).code)
+            assertEquals(VideoSites.RATE_LIMITED, board(429).code)
+            assertEquals("pinterest.com", board(429).site)
+        }
+        // yt-dlp puts no name before a crash on an empty answer.
+        assertEquals(VideoSites.MAY_NEED_LOGIN, VideoSites.classify("ERROR: 'NoneType' object is not subscriptable", linkSite = "pinterest.com").code)
+        // With an account, "not found" means the pin is gone; only a refusal is about the account.
+        val pinAccount = VideoSites.AccountUse("pinterest.com", SignInSource.BROWSER, emptyList())
+        for (gone in listOf(pin, "ERROR: [Pinterest] 12: 'NoneType' object is not subscriptable")) {
+            assertEquals(VideoSites.VIDEO_UNAVAILABLE, VideoSites.classify(gone, pinAccount, "pinterest.com").code)
+        }
+        assertEquals(VideoSites.SIGN_IN_REFUSED, VideoSites.classify("ERROR: [Pinterest] 12: HTTP Error 403: Forbidden", pinAccount, "pinterest.com").code)
+        // A refusal is about the account on every post site, so it never says the site blocks Maglev, which has no Try again.
+        for ((tag, site) in listOf("Reddit" to "reddit.com", "Tumblr" to "tumblr.com")) for (code in listOf(401, 403)) {
+            val e = VideoSites.classify("ERROR: [$tag] 5: HTTP Error $code: Refused", VideoSites.AccountUse(site, SignInSource.BROWSER, emptyList()), site)
+            assertEquals(VideoSites.SIGN_IN_REFUSED, e.code)
+            assertEquals(site, e.site)
+        }
+        assertEquals(VideoSites.FAILED, VideoSites.classify("ERROR: [Pinterest] 12: HTTP Error 500: Server Error").code)
+
+        fun after(site: String, code: String, signedIn: Boolean = false) = VideoSites.refusedPhotos(site, VideoSites.VideoSitesException(code, "x"), signedIn).code
+        assertEquals(VideoSites.PHOTOS_REFUSED, after("X", VideoSites.NO_VIDEO))
+        assertEquals(VideoSites.PHOTOS_REFUSED, after("X", VideoSites.NO_VIDEO, signedIn = true))
+        assertEquals(VideoSites.FAILED, after("X", VideoSites.FAILED))
+        assertEquals(VideoSites.MAY_NEED_LOGIN, after("Tumblr", VideoSites.NO_VIDEO))
+        assertEquals(VideoSites.BLOCKS_READER, after("Tumblr", VideoSites.NO_VIDEO, signedIn = true))
+        assertEquals(VideoSites.NO_VIDEO, after("Flickr", VideoSites.NO_VIDEO))
+
+        assertTrue(PhotoReader.isCheckPage("<html><title>Checking your browser...</title></html>"))
+        assertTrue(PhotoReader.isCheckPage("<title>Reddit</title><script>e.elements.namedItem(\"solution\").value=n,e.requestSubmit()</script>"))
+        assertFalse(PhotoReader.isCheckPage("<title>A post about a solution</title><p>checking your browser</p>"))
+    }
+
+    /** 429 is the site limiting this phone or account: never a sign-in matter, and it stops a list. */
+    @Test fun tooManyRequestsIsNeverAnAccountMatter() {
+        for ((tag, site) in listOf("Pinterest" to "pinterest.com", "Reddit" to "reddit.com", "Tumblr" to "tumblr.com")) {
+            val line = "ERROR: [$tag] 1: Unable to download webpage: HTTP Error 429: Too Many Requests"
+            val withAccount = VideoSites.AccountUse(site, SignInSource.BROWSER, emptyList())
+            for (use in listOf(null, withAccount)) {
+                val e = VideoSites.classify(line, use, site)
+                assertEquals(VideoSites.RATE_LIMITED, e.code)
+                assertEquals(site, e.site)
+            }
+        }
+    }
+
+    /** Any page can answer 429. Only a media site's stops a list; an ordinary page stays a failed read that can be tried again and proves no video. */
+    @Test fun tooManyRequestsOnAnOrdinaryPageIsAFailedRead() {
+        val plain = "ERROR: [generic] page: Unable to download webpage: HTTP Error 429: Too Many Requests"
+        val ordinary = VideoSites.classify(plain, linkSite = "blog.example")
+        assertEquals(VideoSites.FAILED, ordinary.code)
+        assertFalse(BatchRules.provesVideo(ordinary.code))
+        assertEquals(VideoSites.FAILED, VideoSites.classify("ERROR: HTTP Error 429: Too Many Requests", linkSite = "blog.example").code)
+        // Another site's reader on that page doesn't name the page.
+        assertEquals(VideoSites.FAILED, VideoSites.classify("ERROR: [Streamable] x: HTTP Error 429: Too Many Requests", linkSite = "blog.example").code)
+        // A site on Maglev's list, whatever reader ran, and one whose own reader says so.
+        val listed = VideoSites.classify(plain, linkSite = "streamable.com", mediaSite = true)
+        assertEquals(VideoSites.RATE_LIMITED, listed.code)
+        assertEquals("streamable.com", listed.site)
+        assertTrue(BatchRules.provesVideo(listed.code))
+        assertEquals(VideoSites.RATE_LIMITED, VideoSites.classify("ERROR: [Dailymotion] x: HTTP Error 429: Too Many Requests", linkSite = "blog.example").code)
+        val named = VideoSites.classify("ERROR: [Rutube] x: HTTP Error 429: Too Many Requests", linkSite = "rutube.ru")
+        assertEquals(VideoSites.RATE_LIMITED, named.code)
+        assertEquals("rutube.ru", named.site)
     }
 
     @Test fun aPinterestPhotoPinKeepsItsSizes() {
@@ -818,6 +1185,34 @@ class VideoSitesTest {
         assertEquals(VideoSites.RATE_LIMITED, BatchRules.guessStoppedBy("youtube.com", VideoSites.RATE_LIMITED))
         assertNull(BatchRules.guessStoppedBy("youtube.com", ""))
         assertNull(BatchRules.guessStoppedBy("", VideoSites.RATE_LIMITED))
+    }
+
+    /** What a list never reached goes on whatever stopped it; only a missing account keeps it for its own button. */
+    @Test fun theRestOfAStoppedListGoesOn() {
+        assertTrue(BatchRules.restGoesOn("other", withAccount = false))
+        assertTrue(BatchRules.restGoesOn("account", withAccount = true))
+        assertFalse(BatchRules.restGoesOn("account", withAccount = false))
+    }
+
+    /** yt-dlp's other readers of a site name that site; a reader of another site never does. */
+    @Test fun everyReaderOfASiteNamesIt() {
+        for ((tag, site) in listOf(
+            "PinterestCollection" to "pinterest.com", "vm.tiktok" to "tiktok.com", "Bilibili category extractor" to "bilibili.com", "BiliBiliBangumi" to "bilibili.com",
+            "nicovideo:search" to "nicovideo.jp", "SoundcloudEmbed" to "soundcloud.com", "youtube:tab" to "youtube.com",
+        )) {
+            assertEquals(site, SignInSites.siteForExtractor(tag))
+            assertEquals(site, VideoSites.classify("ERROR: [$tag] x: HTTP Error 429: Too Many Requests").site)
+        }
+        for (tag in listOf("generic", "VKPlay", "NiconicoChannelPlus", "web.archive:youtube")) assertNull(SignInSites.siteForExtractor(tag))
+    }
+
+    /** A request waits for the connection and then for the answer: both together stay inside the lookup's limit. */
+    @Test fun aShortPhotoLookupKeepsItsLimit() {
+        val stop = PhotoReader.Stop()
+        stop.begin(6_000)
+        assertTrue(stop.wait() in 1..3_000)
+        stop.begin()
+        assertEquals(15_000, stop.wait())
     }
 
     @Test fun batchCountsAndUndoTargets() {
@@ -1224,13 +1619,33 @@ class VideoSitesTest {
         val done = PlaylistQueue.finishUndoWith(
             q = q,
             snap = emptyMap(),
-            remove = { _, _, _ -> removeCalled = true; mapOf("ok" to true) },
+            remove = { _, _, _, _ -> removeCalled = true; mapOf("ok" to true) },
             retryDelay = {},
-            commit = { _, _ -> commitCalled = true },
+            commit = { _, _, _ -> commitCalled = true },
         )
         assertFalse(done)
         assertFalse(removeCalled)
         assertFalse(commitCalled)
+    }
+
+    @Test fun finishUndoNeedsACompleteSnapshotForTheEntryKind() {
+        val q = makeQueue("queue-undo-torrent", batch = true, entryCount = 1, kind = "torrent", state = "undoing")
+        q.getJSONArray("entries").getJSONObject(0)
+            .put("result", "added").put("downloadId", "hash").put("transferInstance", "instance")
+        val incomplete = listOf(mapOf("ok" to true), mapOf("ok" to true, "torrents" to listOf(mapOf("name" to "missing ID"))))
+        for (snap in incomplete) assertFalse(PlaylistQueue.finishUndoWith(
+            q, snap, remove = { _, _, _, _ -> error("incomplete data cannot establish ownership") },
+            retryDelay = {}, commit = { _, _, _ -> error("incomplete data cannot settle the receipt") },
+        ))
+        assertTrue(PlaylistQueue.finishUndoWith(
+            q, mapOf("ok" to true, "torrents" to emptyList<Any>()),
+            remove = { _, _, _, _ -> error("absent row cannot authorize deletion") },
+            retryDelay = {}, commit = { removed, unconfirmed, status ->
+                assertEquals(PlaylistQueue.UndoStatus.INCOMPLETE, status)
+                assertTrue(removed.isEmpty())
+                assertEquals(1, unconfirmed.size)
+            },
+        ))
     }
 
     @Test fun settleTreatsRefreshedFlagAsDuplicateEvenWithEmptySnap() {

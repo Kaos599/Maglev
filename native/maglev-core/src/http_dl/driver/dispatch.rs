@@ -372,19 +372,24 @@ impl Downloads {
         self.blocked.lock().iter().any(|t| t == OFFLINE_TAG)
     }
 
-    /// The downloads that belong to one debrid job, as `(download id, file key)`, whatever their state. A debrid job
-    /// calls this at load to find a download that was started but never written into the job (the app was killed
-    /// between the two saves), so the file is not started a second time.
-    pub fn children_of_job(&self, job_id: &str) -> Vec<(String, String)> {
-        let inner = self.inner.lock();
-        let mut out: Vec<(String, String)> = inner
-            .records
-            .values()
-            .filter(|r| r.debrid_job_id.as_deref() == Some(job_id) && r.state != State::Gone)
-            .map(|r| (r.id.clone(), r.file_key.clone().unwrap_or_default()))
-            .collect();
-        out.sort();
-        out
+    fn debrid_records<'a>(inner: &'a Inner, job_id: &'a str) -> impl Iterator<Item = &'a DlRecord> {
+        inner.records.values().filter(move |rec| {
+            rec.debrid_job_id.as_deref() == Some(job_id) && rec.state != State::Gone
+        })
+    }
+
+    /// Recover a child still in the link store when the process died before the job saved its receipt.
+    pub(crate) fn debrid_children(&self, job_id: &str) -> Vec<crate::debrid::machine::Child> {
+        Self::debrid_records(&self.inner.lock(), job_id).map(|rec| crate::debrid::machine::Child {
+            file_key: rec.file_key.clone().unwrap_or_default(),
+            download_id: rec.id.clone(),
+            transfer_instance: rec.debrid_owner_instance.clone(),
+        }).collect()
+    }
+
+    pub(crate) fn debrid_child_instances(&self, job_id: &str) -> BTreeMap<String, Option<String>> {
+        Self::debrid_records(&self.inner.lock(), job_id)
+            .map(|rec| (rec.id.clone(), rec.transfer_instance.clone())).collect()
     }
 
     /// Unties downloads from debrid jobs that no longer exist: every download whose job id `keep` rejects. Such a
@@ -398,6 +403,7 @@ impl Downloads {
             for r in inner.records.values_mut() {
                 if r.debrid_job_id.as_deref().map(|j| !keep(j)).unwrap_or(false) {
                     r.debrid_batch_id = r.debrid_job_id.take();
+                    r.debrid_owner_instance = None;
                     r.file_key = None;
                     n += 1;
                 }
@@ -506,47 +512,17 @@ impl Downloads {
         accepts: impl FnOnce(&Inner) -> bool,
         prepare: impl FnOnce(&mut DlRecord, &mut Live) -> Option<Event>,
     ) -> Option<(State, Vec<Effect>)> {
-        let (state, effects, changed) = self.step_unsaved(id, tag, err_msg, accepts, prepare)?;
+        let (state, effects, changed, _) = self.step_unsaved(id, tag, err_msg, accepts, prepare)?;
         if changed {
             self.save();
         }
         Some((state, effects))
     }
 
-    /// `dispatch_guarded` without its save, and whether the list has one owed. Only for a rule pass, which moves many
-    /// downloads and saves once at its end (`govern.rs`): what it decides, the next start decides again. Anything else
-    /// has to be on disk before it goes on, or before it answers.
-    pub(super) fn step_unsaved(
-        self: &Arc<Self>,
-        id: &str,
-        tag: Option<&str>,
-        err_msg: Option<&str>,
-        accepts: impl FnOnce(&Inner) -> bool,
-        prepare: impl FnOnce(&mut DlRecord, &mut Live) -> Option<Event>,
-    ) -> Option<(State, Vec<Effect>, bool)> {
-        let mut guard = self.inner.lock();
-        let inner = &mut *guard;
-        if !accepts(inner) {
-            return None;
-        }
-        let rec = inner.records.get_mut(id)?;
-        let live = inner.live.entry(id.to_string()).or_default();
-        let ev = prepare(rec, live)?;
-        live.sidecar_changed();
+    /// Apply the machine's state to a record. Download again uses a copy until its first save succeeds.
+    pub(super) fn set_record_state(&self, rec: &mut DlRecord, next: State, tag: Option<&str>) {
         let before = rec.state;
-        let (next, effects) = step(before, ev);
         rec.state = next;
-        // Audio-extraction downloads always hold in Verifying with mux_needed = true until Kotlin finishes or removes them.
-        if rec.extract_audio && next == State::Verifying {
-            rec.mux_needed = true;
-            // Only on the way in: an event that leaves a running conversion in `Verifying` must not wipe its percent.
-            if before != State::Verifying {
-                rec.mux_progress = None;
-            }
-        }
-        // Count what the stretch that is ending downloaded, before the effects touch `held`.
-        account_leave(rec, live, before, self.metered.load(Ordering::Relaxed));
-
         match next {
             State::Paused(PauseReason::User) => rec.paused_tag = Some("user".to_string()),
             State::Paused(PauseReason::Storage) => {
@@ -559,6 +535,59 @@ impl Downloads {
             }
             _ => rec.paused_tag = None,
         }
+        if matches!(next, State::Downloading | State::Queued | State::Resolving | State::Verifying | State::Finished) {
+            rec.error = None;
+            rec.page_on_resume = false;
+            rec.unproven_whole = false;
+        }
+    }
+
+    /// `dispatch_guarded` without its save, and whether the list has one owed. Only for a rule pass, which moves many
+    /// downloads and saves once at its end (`govern.rs`): what it decides, the next start decides again. Anything else
+    /// has to be on disk before it goes on, or before it answers.
+    pub(super) fn step_unsaved(
+        self: &Arc<Self>,
+        id: &str,
+        tag: Option<&str>,
+        err_msg: Option<&str>,
+        accepts: impl FnOnce(&Inner) -> bool,
+        prepare: impl FnOnce(&mut DlRecord, &mut Live) -> Option<Event>,
+    ) -> Option<(State, Vec<Effect>, bool, bool)> {
+        let mut guard = self.inner.lock();
+        let inner = &mut *guard;
+        if !accepts(inner) {
+            return None;
+        }
+        self.step_locked(inner, id, tag, err_msg, prepare)
+    }
+
+    /// Checked removal keeps the records locked from the snapshot through the transition.
+    pub(super) fn step_locked(
+        self: &Arc<Self>,
+        inner: &mut Inner,
+        id: &str,
+        tag: Option<&str>,
+        err_msg: Option<&str>,
+        prepare: impl FnOnce(&mut DlRecord, &mut Live) -> Option<Event>,
+    ) -> Option<(State, Vec<Effect>, bool, bool)> {
+        let rec = inner.records.get_mut(id)?;
+        let live = inner.live.entry(id.to_string()).or_default();
+        let ev = prepare(rec, live)?;
+        live.sidecar_changed();
+        let before = rec.state;
+        let (next, effects) = step(before, ev);
+        // Audio-extraction downloads always hold in Verifying with mux_needed = true until Kotlin finishes or removes them.
+        if rec.extract_audio && next == State::Verifying {
+            rec.mux_needed = true;
+            // Only on the way in: an event that leaves a running conversion in `Verifying` must not wipe its percent.
+            if before != State::Verifying {
+                rec.mux_progress = None;
+            }
+        }
+        // Count what the stretch that is ending downloaded, before the effects touch `held`.
+        account_leave(rec, live, before, self.metered.load(Ordering::Relaxed));
+
+        self.set_record_state(rec, next, tag);
         if next == State::Finished {
             rec.allowed_anyway = false;
         }
@@ -586,11 +615,6 @@ impl Downloads {
                     rec.error = Some(why.info(rec.status));
                 }
             }
-            State::Downloading | State::Queued | State::Resolving | State::Verifying | State::Finished => {
-                rec.error = None;
-                rec.page_on_resume = false;
-                rec.unproven_whole = false;
-            }
             _ => {}
         }
         // Whatever leaves the wait for a link (a pause, an error, a removal path) ends what the wait was about. The pause
@@ -617,6 +641,7 @@ impl Downloads {
             live.stalled = false;
         }
 
+        let mut files_confirmed = true;
         for e in &effects {
             match e {
                 Effect::Probe => {
@@ -654,7 +679,7 @@ impl Downloads {
                     }
                 }
                 Effect::DeletePartIf(delete) => {
-                    delete_files(rec, *delete, before == State::Finished);
+                    files_confirmed = delete_files(rec, *delete, before == State::Finished);
                 }
                 _ => {}
             }
@@ -666,11 +691,6 @@ impl Downloads {
         // A debrid child is a delivered file. Its parent and temporary parts never count.
         if final_state == State::Finished && before != State::Finished {
             inner.news_dirty |= inner.news.finish(id, &self.staging, &self.session_dir, Path::new(&rec.folder));
-        } else if before == State::Finished && final_state != State::Finished && final_state != State::Gone {
-            // Explicit redownload of a missing file reuses the row id, unlike retry.
-            inner.news.remove(id);
-            inner.news.register(id, false, "h");
-            inner.news_dirty = true;
         }
         if final_state == State::Gone {
             inner.news.remove(id);
@@ -679,7 +699,7 @@ impl Downloads {
             inner.live.remove(id);
         }
         let changed = before != next || !effects.is_empty();
-        Some((final_state, effects, changed))
+        Some((final_state, effects, changed, files_confirmed))
     }
 
     pub(super) fn update<R>(&self, id: &str, f: impl FnOnce(&mut DlRecord, &mut Live) -> R) -> Option<R> {
@@ -731,6 +751,9 @@ impl Downloads {
         }
         #[cfg(test)]
         let sync = || {
+            if self.sync_unsupported_test.load(Ordering::Relaxed) {
+                return Err(io::Error::from_raw_os_error(libc::EINVAL));
+            }
             let code = self.sync_fails_test.lock().take();
             code.map_or_else(&sync, |code| Err(io::Error::from_raw_os_error(code)))
         };

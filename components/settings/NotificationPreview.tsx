@@ -28,11 +28,11 @@ export function NotificationPreview({ kind, bigOwn = false }: { kind: Notificati
         <MaglevMark height={9} />
         <Text style={s.app}>{copy.appName}</Text>
       </View>
-      <Text style={s.title} numberOfLines={2}>
+      <Text style={s.title}>
         {title}
       </Text>
       {text ? (
-        <Text style={s.text} numberOfLines={1}>
+        <Text style={s.text}>
           {text}
         </Text>
       ) : null}
@@ -42,7 +42,7 @@ export function NotificationPreview({ kind, bigOwn = false }: { kind: Notificati
         </View>
       ) : null}
       {rows.map((r) => (
-        <Text key={r.file} style={s.text} numberOfLines={1}>
+        <Text key={r.file} style={s.text}>
           {r.pct < 0 ? r.file : `${r.file} · ${r.pct}%`}
         </Text>
       ))}
@@ -144,6 +144,6 @@ const makeStyles = (c: ThemeColors) =>
     fill: { height: 4, backgroundColor: c.download },
     tight: { gap: 1, paddingVertical: spacing.xs + 2 },
     actionsTight: { marginTop: 2 },
-    actions: { flexDirection: 'row', gap: spacing.md, marginTop: spacing.xs },
-    action: { ...type.bodyStrong, fontSize: type.size.sm, color: c.accentText },
+    actions: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.md, marginTop: spacing.xs },
+    action: { flexShrink: 1, ...type.bodyStrong, fontSize: type.size.sm, color: c.accentText },
   });

@@ -200,6 +200,7 @@ object PrDebugHooks {
             val err = t["error"] as? Map<*, *>
             linkedMapOf<String, Any?>(
                 "id" to t["id"], "name" to t["name"], "kind" to (t["kind"] ?: kind), "state" to t["state"],
+                "transferInstance" to t["transferInstance"],
                 "pausedBy" to (t["pausedBy"] ?: t["paused_by"]),
                 "progressBytes" to (t["progressBytes"] ?: t["progress_bytes"]),
                 "totalBytes" to (t["totalBytes"] ?: t["total_bytes"]),

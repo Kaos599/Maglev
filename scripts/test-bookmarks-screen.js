@@ -91,6 +91,14 @@ check('Back leaves the selection, then the folder, then the screen', /hardwareBa
 check('folders list with a count, rename, delete with Undo, and Move to', /F\.pages\(item\.count\)/.test(screen) && /F\.rename/.test(screen) && /restoreFolder\(removed\)/.test(screen) && /moveToFolder\(ids, folder\)/.test(screen));
 check('start page shows folders', /folderTiles\.map/.test(start) && /params: \{ folder: f \}/.test(start));
 check('site icons on both screens, with the letter until one loads', /<SiteIcon/.test(screen) && /<SiteIcon/.test(start) && /siteInitial\(host\)/.test(icon) && !/fetch\(|https?:\/\//.test(icon + read('utils/browser/siteIcons.ts')));
+check('bookmarks disable lookup and remove site icons in both row modes', /useSiteIcons\(null, prefs\.showSiteIcons\)/.test(screen) &&
+  /const siteIcon = prefs\.showSiteIcons \? <SiteIcon[^\n]+ : null;/.test(screen) &&
+  /leading=\{siteIcon\}/.test(screen) && /\{siteIcon\}\s*<View style=\{styles\.rowText\}>/.test(screen) &&
+  /extraData=\{\[picked, icons, prefs\.showSiteIcons\]\}/.test(screen));
+check('start page disables lookup and omits both site tile icons while preserving folder glyphs',
+  /useSiteIcons\([\s\S]*?,\s*prefs\.showSiteIcons,\s*\)/.test(start) &&
+  (start.match(/icon=\{prefs\.showSiteIcons \? <SiteIcon[^\n]+ : null\}/g) || []).length === 2 &&
+  /<PixelIcon name="folder"/.test(start));
 const view = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/MaglevBrowserView.kt');
 const store = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/SiteIcons.kt');
 check('a private tab keeps no icon', /onReceivedIcon\(view: WebView, icon: Bitmap\?\) \{[\s\S]{0,200}privateMode[\s\S]{0,60}return/.test(view));

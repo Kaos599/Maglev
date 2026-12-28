@@ -66,7 +66,7 @@ function appendGroup(heading, groupVersions) {
     const anchor = `v${ver.replace(/\./g, '-')}`;
     // One collapsible block per release: the newest in each channel starts open.
     lines.push(`<details class="maglev-release" id="${anchor}"${i === 0 ? ' open' : ''}>`);
-    lines.push(`<summary><span class="maglev-release-ver">${ver}</span><span class="maglev-release-meta">release notes</span></summary>`, '');
+    lines.push(`<summary><span class="maglev-release-ver">${ver}</span> <span class="maglev-release-meta">release notes</span></summary>`, '');
 
     let body = fs.readFileSync(path.join(rnDir, `${ver}.md`), 'utf8').trim();
     // The app's notes use an em dash as the unknown-value glyph; the docs spell it out in words.
@@ -81,7 +81,11 @@ function appendGroup(heading, groupVersions) {
     if (fs.existsSync(thanksPath)) {
       const thanks = fs.readFileSync(thanksPath, 'utf8').trim();
       if (thanks) {
-        lines.push(`*${thanks}*`, '');
+        if (/^[-+*]\s/.test(thanks)) {
+          lines.push('**Thanks**', '', thanks, '');
+        } else {
+          lines.push(`*${thanks}*`, '');
+        }
       }
     }
     lines.push('</details>', '');

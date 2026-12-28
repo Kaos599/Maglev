@@ -34,10 +34,11 @@ const CHUNK = 300;
 const BASELINE_RESUMED_KEY = 'baseline_resumed';
 
 const ROW_SQL = `INSERT OR IGNORE INTO stats (id, kind, name, size, category, source, active_secs, session_bytes, uploaded, bytes_wifi, bytes_mobile, added_at, finished_at, retries,
-  via, host, media, format, duration_secs, batch, boost_mobile_bytes, no_site) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
+  via, host, media, format, duration_secs, batch, boost_mobile_bytes, no_site, backup_instance_id, backup_public) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
 const rowParams = (r: StatsRecord) => [
   r.id, r.kind, r.name, r.size, r.category, r.source, r.activeSecs, r.sessionBytes, r.uploaded, r.bytesWifi, r.bytesMobile, r.addedAt, r.finishedAt, r.retries,
   r.via ?? null, r.host ?? null, r.media ?? null, r.format ?? null, r.durationSecs ?? null, r.batch ?? null, r.boostMobileBytes ?? 0, r.noSite ?? 0,
+  r.backupInstanceId ?? null, r.backupPublic === true ? 1 : null,
 ];
 
 /** One day's additions: the day counts plus the extras that only the recorder writes. */
@@ -98,6 +99,44 @@ export interface ImportResult {
 
 const DAY_COLS = ['downloaded', 'uploaded', 'mobile', 'wifi', 'finished', 'failed', 'cancelled', 'active_secs', 'torrent_downloaded', 'blocked', 'blocked_trackers', 'cookies_hidden'] as const;
 
+interface MonthContribution {
+  session_bytes: number;
+  uploaded: number;
+  bytes_wifi: number;
+  bytes_mobile: number;
+  active_secs: number;
+  retries: number;
+  finished_at: number;
+}
+
+const detailContribution = (row: MonthContribution): number[] =>
+  [row.session_bytes, row.uploaded, row.bytes_wifi, row.bytes_mobile, 1, row.active_secs, row.retries > 0 ? 1 : 0];
+
+const monthTotals = (row: MonRow): number[] =>
+  [row.downloaded, row.uploaded, row.wifi, row.mobile, row.finished, row.active_secs, row.retried];
+
+/** Keep the exact SQLite counters representable when the store reads them as JavaScript numbers. */
+function addMonthTotals(current: readonly number[], incoming: readonly number[]): number[] {
+  return incoming.map((value, index) => {
+    const base = current[index] ?? 0;
+    if (!(base >= 0 && value >= 0 && value <= Number.MAX_SAFE_INTEGER - base)) {
+      throw new Error('Stats month totals are outside the supported range');
+    }
+    return base + value;
+  });
+}
+
+async function verifyFoldableTotals(t: StatsDb, tz?: number): Promise<void> {
+  const combined = new Map((await t.all<MonRow>('SELECT * FROM stats_monthly')).map((row) => [row.month, monthTotals(row)]));
+  const details = await t.all<MonthContribution>(
+    'SELECT session_bytes, uploaded, bytes_wifi, bytes_mobile, active_secs, retries, finished_at FROM stats',
+  );
+  for (const row of details) {
+    const month = dayKey(row.finished_at * 1000, tz).slice(0, 7);
+    combined.set(month, addMonthTotals(combined.get(month) ?? [], detailContribution(row)));
+  }
+}
+
 /** The month `delta` months after `month` (YYYY-MM). */
 export function addMonths(month: string, delta: number): string {
   const [y, m] = month.split('-').map(Number);
@@ -126,8 +165,14 @@ export function createStatsStore(db: StatsDb, _prefs: () => StatsPrefs) {
   let generation = 0;
 
   async function writeMeta(t: StatsDb, key: string, value: string | null): Promise<void> {
-    if (value === null) await t.run('DELETE FROM stats_meta WHERE key = ?', [key]);
-    else await t.run('INSERT INTO stats_meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value', [key, value]);
+    if (value === null) {
+      await t.run('DELETE FROM stats_meta WHERE key = ?', [key]);
+      return;
+    }
+    const write = await t.run('INSERT INTO stats_meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value', [key, value]);
+    if (write.changes === 0 && !(await t.all('SELECT 1 FROM stats_meta WHERE key = ? AND value = ?', [key, value])).length) {
+      throw new Error('Stats metadata was not saved');
+    }
   }
 
   async function writeBaselineIn(t: StatsDb, b: Baseline | null): Promise<void> {
@@ -273,7 +318,10 @@ export function createStatsStore(db: StatsDb, _prefs: () => StatsPrefs) {
     const hits = checkMilestones({ daily, rows, finishes: [], parts }, checkStamped, nowSec, tz);
     if (night50At !== null) hits.push({ key: 'night50', at: night50At });
     for (const h of hits) {
-      await t.run('INSERT OR IGNORE INTO stats_milestones (key, at, seen) VALUES (?, ?, 0)', [h.key, h.at]);
+      const write = await t.run('INSERT OR IGNORE INTO stats_milestones (key, at, seen) VALUES (?, ?, 0)', [h.key, h.at]);
+      if (write.changes === 0 && !(await t.all('SELECT 1 FROM stats_milestones WHERE key = ?', [h.key])).length) {
+        throw new Error('Stats milestone was not saved');
+      }
       stamped.add(h.key);
     }
     return { count: hits.length, nextCache: { tz, tzOffset, tzId, stamped, downloaded, finished, nightCount, maxNightAt } };
@@ -379,7 +427,10 @@ export function createStatsStore(db: StatsDb, _prefs: () => StatsPrefs) {
     }
 
     for (const h of hits) {
-      await t.run('INSERT OR IGNORE INTO stats_milestones (key, at, seen) VALUES (?, ?, 0)', [h.key, h.at]);
+      const write = await t.run('INSERT OR IGNORE INTO stats_milestones (key, at, seen) VALUES (?, ?, 0)', [h.key, h.at]);
+      if (write.changes === 0 && !(await t.all('SELECT 1 FROM stats_milestones WHERE key = ?', [h.key])).length) {
+        throw new Error('Stats milestone was not saved');
+      }
       stamped.add(h.key);
     }
     return { count: hits.length, nextCache: { tz, tzOffset, tzId, stamped, downloaded, finished, nightCount, maxNightAt } };
@@ -409,33 +460,42 @@ export function createStatsStore(db: StatsDb, _prefs: () => StatsPrefs) {
       tot.active += r.activeSecs;
       if (r.retries > 0) tot.retried += 1;
     }
-    await t.run(
+    const [previous] = await t.all<MonRow>('SELECT * FROM stats_monthly WHERE month = ?', [month]);
+    const contribution = [tot.downloaded, tot.uploaded, tot.wifi, tot.mobile, rows.length, tot.active, tot.retried];
+    addMonthTotals(previous ? monthTotals(previous) : [], contribution);
+    const summary = await t.run(
       `INSERT INTO stats_monthly (month, downloaded, uploaded, wifi, mobile, finished, active_secs, retried) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(month) DO UPDATE SET downloaded = downloaded + excluded.downloaded, uploaded = uploaded + excluded.uploaded,
          wifi = wifi + excluded.wifi, mobile = mobile + excluded.mobile, finished = finished + excluded.finished,
          active_secs = active_secs + excluded.active_secs, retried = retried + excluded.retried`,
-      [month, tot.downloaded, tot.uploaded, tot.wifi, tot.mobile, rows.length, tot.active, tot.retried],
+      [month, ...contribution],
     );
+    if (summary.changes !== 1) throw new Error('Stats month summary was not saved');
     for (const p of capHosts(partsOfRows(rows, tz), HOST_PARTS_MAX)) {
-      await t.run(
+      const part = await t.run(
         `INSERT INTO stats_monthly_part (month, dim, key, count, bytes, secs) VALUES (?, ?, ?, ?, ?, ?)
          ON CONFLICT(month, dim, key) DO UPDATE SET count = count + excluded.count, bytes = bytes + excluded.bytes, secs = secs + excluded.secs`,
         [month, p.dim, p.key, p.count, p.bytes, p.secs],
       );
+      if (part.changes !== 1) throw new Error('Stats month breakdown was not saved');
     }
     const best = bestOfRows(rows);
     for (const kind of BEST_KINDS) {
       const b = best[kind];
       if (!b) continue;
-      await t.run(
+      const write = await t.run(
         `INSERT INTO stats_monthly_best (month, what, value, via, host, at) VALUES (?, ?, ?, ?, ?, ?)
          ON CONFLICT(month, what) DO UPDATE SET value = excluded.value, via = excluded.via, host = excluded.host, at = excluded.at WHERE excluded.value > value`,
         [month, kind, b.value, b.via, b.host, b.at],
       );
+      if (write.changes === 0 && !(await t.all(
+        'SELECT 1 FROM stats_monthly_best WHERE month = ? AND what = ? AND value >= ?', [month, kind, b.value],
+      )).length) throw new Error('Stats month record was not saved');
     }
     for (let i = 0; i < rows.length; i += CHUNK) {
       const ids = rows.slice(i, i + CHUNK).map((r) => r.id);
-      await t.run(`DELETE FROM stats WHERE id IN (${ids.map(() => '?').join(',')})`, ids);
+      const removed = await t.run(`DELETE FROM stats WHERE id IN (${ids.map(() => '?').join(',')})`, ids);
+      if (removed.changes !== ids.length) throw new Error('Stats details were not removed after folding');
     }
     await writeMeta(t, 'last_fold', nowMonth);
     return rows.length;
@@ -639,50 +699,84 @@ export function createStatsStore(db: StatsDb, _prefs: () => StatsPrefs) {
         const rowMonths = new Set((await t.all<{ finished_at: number }>('SELECT finished_at FROM stats')).map((r) => dayKey(Number(r.finished_at) * 1000, tz).slice(0, 7)));
         for (const r of s.records) {
           if (phoneMonths.has(dayKey(r.finishedAt * 1000, tz).slice(0, 7))) continue;
-          o.records += (await t.run(ROW_SQL, rowParams(r))).changes;
+          const write = await t.run(ROW_SQL, rowParams(r));
+          // The local copy's metadata wins, but the same ID can identify a different completion.
+          if (write.changes === 0 && !(await t.all(
+            'SELECT 1 FROM stats WHERE id = ? AND kind = ? AND added_at = ? AND finished_at = ? AND no_site = ?',
+            [r.id, r.kind, r.addedAt, r.finishedAt, r.noSite ?? 0],
+          )).length) throw new Error('Stats detail was not restored');
+          o.records += write.changes;
         }
         for (const d of s.daily) {
           const v = [d.downloaded, d.uploaded, d.mobile, d.wifi, d.finished, d.failed, d.cancelled, d.activeSecs ?? 0, d.torrentDownloaded ?? 0, d.blocked ?? 0, d.blockedTrackers ?? 0, d.cookiesHidden ?? 0];
           const before = await t.all('SELECT 1 AS x FROM stats_daily WHERE day = ?', [d.day]);
-          await t.run(
+          const written = await t.run(
             `INSERT INTO stats_daily (day, ${DAY_COLS.join(', ')}) VALUES (?, ${DAY_COLS.map(() => '?').join(', ')})
              ON CONFLICT(day) DO UPDATE SET ${DAY_COLS.map((c) => `${c} = max(${c}, excluded.${c})`).join(', ')}`,
             [d.day, ...v],
           );
+          if (written.changes === 0) {
+            // An ignored write is only harmless if this day already has every requested total.
+            const [saved] = await t.all<Record<(typeof DAY_COLS)[number], number>>(
+              `SELECT ${DAY_COLS.join(', ')} FROM stats_daily WHERE day = ?`, [d.day],
+            );
+            if (!saved || DAY_COLS.some((col, i) => !(saved[col] >= v[i]))) throw new Error('Stats day was not restored');
+          }
           if (before.length === 0) o.daily += 1;
         }
         const accepted = new Set<string>();
         for (const m of s.monthly) {
-          if (phoneMonths.has(m.month) || rowMonths.has(m.month)) continue;
-          o.monthly += (
-            await t.run(
-              'INSERT OR IGNORE INTO stats_monthly (month, downloaded, uploaded, wifi, mobile, finished, active_secs, retried) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-              [m.month, m.downloaded, m.uploaded, m.wifi, m.mobile, m.finished, m.activeSecs, m.retried],
-            )
-          ).changes;
+          if (phoneMonths.has(m.month) || rowMonths.has(m.month) || accepted.has(m.month)) continue;
+          const written = await t.run(
+            'INSERT OR IGNORE INTO stats_monthly (month, downloaded, uploaded, wifi, mobile, finished, active_secs, retried) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+            [m.month, m.downloaded, m.uploaded, m.wifi, m.mobile, m.finished, m.activeSecs, m.retried],
+          );
+          if (written.changes !== 1) throw new Error('Stats month was not restored');
+          o.monthly++;
           accepted.add(m.month);
         }
         for (const p of s.parts) {
           if (!accepted.has(p.month)) continue;
-          o.parts += (await t.run('INSERT OR IGNORE INTO stats_monthly_part (month, dim, key, count, bytes, secs) VALUES (?, ?, ?, ?, ?, ?)', [p.month, p.dim, p.key, p.count, p.bytes, p.secs])).changes;
+          const values = [p.month, p.dim, p.key, p.count, p.bytes, p.secs];
+          const write = await t.run(
+            'INSERT OR IGNORE INTO stats_monthly_part (month, dim, key, count, bytes, secs) VALUES (?, ?, ?, ?, ?, ?)', values,
+          );
+          if (write.changes === 0 && !(await t.all(
+            'SELECT 1 FROM stats_monthly_part WHERE month = ? AND dim = ? AND key = ? AND count = ? AND bytes = ? AND secs = ?', values,
+          )).length) throw new Error('Stats month breakdown was not restored');
+          o.parts += write.changes;
         }
         for (const b of s.best) {
           if (!accepted.has(b.month)) continue;
-          o.best += (await t.run('INSERT OR IGNORE INTO stats_monthly_best (month, what, value, via, host, at) VALUES (?, ?, ?, ?, ?, ?)', [b.month, b.what, b.value, b.via, b.host, b.at])).changes;
+          const values = [b.month, b.what, b.value, b.via, b.host, b.at];
+          const write = await t.run(
+            'INSERT OR IGNORE INTO stats_monthly_best (month, what, value, via, host, at) VALUES (?, ?, ?, ?, ?, ?)', values,
+          );
+          if (write.changes === 0 && !(await t.all(
+            'SELECT 1 FROM stats_monthly_best WHERE month = ? AND what = ? AND value = ? AND via IS ? AND host IS ? AND at = ?', values,
+          )).length) throw new Error('Stats month record was not restored');
+          o.best += write.changes;
         }
         for (const m of s.milestones) {
-          await t.run(
+          const write = await t.run(
             'INSERT INTO stats_milestones (key, at, seen) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET at = min(at, excluded.at), seen = max(seen, excluded.seen)',
             [m.key, m.at, m.seen],
           );
-          o.milestones += 1;
+          if (write.changes === 0 && !(await t.all(
+            'SELECT 1 FROM stats_milestones WHERE key = ? AND at <= ? AND seen >= ?', [m.key, m.at, m.seen],
+          )).length) throw new Error('Stats milestone was not restored');
+          o.milestones += write.changes;
         }
         if (s.meta.blocked_since) {
-          await t.run(
+          const write = await t.run(
             "INSERT INTO stats_meta (key, value) VALUES ('blocked_since', ?) ON CONFLICT(key) DO UPDATE SET value = CASE WHEN excluded.value < value THEN excluded.value ELSE value END",
             [s.meta.blocked_since],
           );
+          if (write.changes === 0 && !(await t.all(
+            "SELECT 1 FROM stats_meta WHERE key = 'blocked_since' AND value <= ?", [s.meta.blocked_since],
+          )).length) throw new Error('Stats block history date was not restored');
         }
+        await verifyFoldableTotals(t, tz);
         return o;
       });
       milestoneCache = null;

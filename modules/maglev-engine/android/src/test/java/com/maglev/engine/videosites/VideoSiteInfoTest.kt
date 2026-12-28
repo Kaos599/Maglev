@@ -10,6 +10,145 @@ import org.junit.Test
 class VideoSiteInfoTest {
     private fun fixture(name: String) = JSONObject(java.io.File("../../../scripts/fixtures/video-sites/$name.json").readText())
 
+    @Test fun formatSafetyMatchesTheApp() {
+        val cases = fixture("format-safety")
+        for (name in cases.keys()) {
+            val row = cases.getJSONObject(name)
+            val info = VideoSiteInfo.build(row.getJSONObject("read"), row.optString("phoneLanguage").ifBlank { null })
+            fun expected(key: String): List<String> = row.getJSONArray(key).let { a -> (0 until a.length()).map(a::getString) }
+            // An unlabelled picture cannot prove it carries the ranked sound track.
+            val options = if (name in setOf("rankedFlac", "rankedMp3", "unrankedPictureWithRankedDub")) expected("options").filter { it != "audio-extract-picture" } else expected("options")
+            assertEquals(name, options, info.options.map { it.id })
+            assertEquals(name, expected("sounds"), info.audioSources.map { it.id })
+            assertTrue(name, info.options.all { !it.video.url.contains("locked") && it.audio?.url?.contains("locked") != true })
+        }
+    }
+
+    @Test fun phoneLanguageMatchingDefaultDoesNotUseUnknownOrWrongCombinedFiles() {
+        val read = JSONObject("""{"formats":[
+          {"format_id":"unknown","url":"https://media.test/u.mp4","protocol":"https","ext":"mp4","height":720,"vcodec":"avc1.4d401f","acodec":"mp4a.40.2"},
+          {"format_id":"wrong","url":"https://media.test/de.m3u8","protocol":"m3u8_native","ext":"mp4","height":720,"vcodec":"avc1.4d401f","acodec":"mp4a.40.2","language":"de"},
+          {"format_id":"en","url":"https://media.test/en.m4a","protocol":"https","ext":"m4a","vcodec":"none","acodec":"mp4a.40.2","language":"en","language_preference":10},
+          {"format_id":"de","url":"https://media.test/de.m4a","protocol":"https","ext":"m4a","vcodec":"none","acodec":"mp4a.40.2","language":"de","language_preference":-1}
+        ]}""")
+        assertEquals(listOf("unknown", "audio-en"), VideoSiteInfo.build(read).options.map { it.id })
+        assertEquals(listOf("audio-en"), VideoSiteInfo.build(read, "en").options.map { it.id })
+        assertEquals(listOf("wrong", "audio-de"), VideoSiteInfo.build(read, "de").options.map { it.id })
+    }
+
+    @Test fun phoneLanguageFallsBackWhenOnlyItsOpusIsAvailable() {
+        val read = JSONObject("""{"formats":[
+          {"format_id":"picture","url":"https://media.test/picture.mp4","protocol":"https","ext":"mp4","height":720,"vcodec":"avc1.4d401f","acodec":"none"},
+          {"format_id":"en","url":"https://media.test/en.m4a","protocol":"https","ext":"m4a","vcodec":"none","acodec":"mp4a.40.2","language":"en","language_preference":10},
+          {"format_id":"de-opus","url":"https://media.test/de.opus","protocol":"https","ext":"opus","vcodec":"none","acodec":"opus","language":"de","language_preference":-1}
+        ]}""")
+        val fallback = VideoSiteInfo.build(read, "de")
+        assertEquals(listOf("picture+en", "audio-en"), fallback.options.map { it.id })
+        assertEquals(listOf("en"), fallback.audioSources.map { it.id })
+        assertEquals("https://media.test/en.m4a", fallback.options.first().audio?.url)
+
+        fun withSound(ext: String, codec: String, protocol: String = "https") = JSONObject(read.toString()).also {
+            it.getJSONArray("formats").put(JSONObject("""{
+              "format_id":"de-$ext","url":"https://media.test/de.$ext","protocol":"$protocol","ext":"$ext",
+              "vcodec":"none","acodec":"$codec","language":"de","language_preference":-1
+            }"""))
+        }
+        assertEquals(listOf("picture+de-m4a", "audio-de-m4a"), VideoSiteInfo.build(withSound("m4a", "mp4a.40.2"), "de").options.map { it.id })
+        val opusStream = withSound("m3u8", "opus", "m3u8_native")
+        opusStream.getJSONArray("formats").remove(0)
+        assertEquals(listOf("audio-en"), VideoSiteInfo.build(opusStream, "de").options.map { it.id })
+
+        val plain = withSound("flac", "flac")
+        val stream = withSound("m3u8", "mp4a.40.2", "m3u8_native")
+        for ((read, preferred) in listOf(plain to "audio-de-flac", stream to "audio-de-m3u8")) {
+            assertEquals(listOf("picture+en", "audio-en"), VideoSiteInfo.build(read, "de").options.map { it.id })
+            read.getJSONArray("formats").remove(0)
+            assertEquals(listOf(preferred), VideoSiteInfo.build(read, "de").options.map { it.id })
+        }
+        val originalCombined = withSound("m4a", "mp4a.40.2")
+        val picture = originalCombined.getJSONArray("formats").getJSONObject(0)
+        picture.put("acodec", "mp4a.40.2").put("language", "en")
+        assertEquals(listOf("picture", "audio-en"), VideoSiteInfo.build(originalCombined, "de").options.map { it.id })
+        val locked = withSound("m4a", "mp4a.40.2")
+        locked.getJSONArray("formats").getJSONObject(3).put("has_drm", true)
+        assertEquals(listOf("picture+en", "audio-en"), VideoSiteInfo.build(locked, "de").options.map { it.id })
+
+        val combined = JSONObject(read.toString())
+        combined.getJSONArray("formats").put(JSONObject("""{
+          "format_id":"combined-de","url":"https://media.test/de.mp4","protocol":"https","ext":"mp4",
+          "height":720,"vcodec":"avc1.4d401f","acodec":"mp4a.40.2","language":"de"
+        }"""))
+        assertEquals(listOf("combined-de", "audio-extract-combined-de"), VideoSiteInfo.build(combined, "de").options.map { it.id })
+    }
+
+    @Test fun unrankedLabeledSoundsDoNotMix() {
+        val read = JSONObject("""{"formats":[
+          {"format_id":"en","url":"https://media.test/en.m4a","protocol":"https","ext":"m4a","vcodec":"none","acodec":"mp4a.40.2","language":"en","abr":128},
+          {"format_id":"de","url":"https://media.test/de.m4a","protocol":"https","ext":"m4a","vcodec":"none","acodec":"mp4a.40.2","language":"de","abr":256}
+        ]}""")
+        assertEquals(listOf("audio-en"), VideoSiteInfo.build(read).options.map { it.id })
+        assertEquals(listOf("en"), VideoSiteInfo.build(read).audioSources.map { it.id })
+        assertEquals(listOf("audio-de"), VideoSiteInfo.build(read, "de").options.map { it.id })
+    }
+
+    @Test fun streamOnlySoundsStayInTheDefaultLanguage() {
+        val read = JSONObject("""{"formats":[
+          {"format_id":"en","url":"https://media.test/en.m3u8","protocol":"m3u8_native","ext":"m4a","vcodec":"none","acodec":"mp4a.40.2","language":"en","language_preference":10,"abr":64},
+          {"format_id":"de","url":"https://media.test/de.m3u8","protocol":"m3u8_native","ext":"m4a","vcodec":"none","acodec":"mp4a.40.2","language":"de","language_preference":-1,"abr":256}
+        ]}""")
+        val info = VideoSiteInfo.build(read)
+        assertEquals(listOf("audio-en"), info.options.map { it.id })
+        assertEquals(listOf("en"), info.audioSources.map { it.id })
+    }
+
+    @Test fun mixedPlainAndStreamKeepTheSelectedLanguageAndDescription() {
+        val read = JSONObject("""{"formats":[
+          {"format_id":"en-hls","url":"https://media.test/en.m3u8","protocol":"m3u8_native","ext":"m4a","vcodec":"none","acodec":"mp4a.40.2","language":"en","language_preference":10,"abr":64},
+          {"format_id":"de-aac","url":"https://media.test/de.m4a","protocol":"https","ext":"m4a","vcodec":"none","acodec":"mp4a.40.2","language":"de","language_preference":-1,"abr":128},
+          {"format_id":"unknown","url":"https://media.test/u.opus","protocol":"https","ext":"opus","vcodec":"none","acodec":"opus","abr":256}
+        ]}""")
+        val original = VideoSiteInfo.build(read)
+        assertEquals(listOf("audio-en-hls"), original.options.map { it.id })
+        assertEquals(listOf("en-hls"), original.audioSources.map { it.id })
+        assertEquals("en-hls", AudioLadder.plan(original, "best", "best", "variable")?.source?.id)
+        val german = VideoSiteInfo.build(read, "de")
+        assertEquals(listOf("audio-de-aac"), german.options.map { it.id })
+        assertEquals(listOf("de-aac"), german.audioSources.map { it.id })
+        // An unavailable phone language falls back to the known original, never the unlabelled file.
+        assertEquals(listOf("en-hls"), VideoSiteInfo.build(read, "fr").audioSources.map { it.id })
+        val unranked = JSONObject(read.toString())
+        val formats = unranked.getJSONArray("formats")
+        for (i in 0 until formats.length()) formats.getJSONObject(i).remove("language_preference")
+        assertEquals(listOf("en-hls"), VideoSiteInfo.build(unranked).audioSources.map { it.id })
+        val descriptions = JSONObject("""{"formats":[
+          {"format_id":"en-hls","url":"https://media.test/en.m3u8","protocol":"m3u8_native","ext":"m4a","vcodec":"none","acodec":"mp4a.40.2","language":"en","language_preference":10},
+          {"format_id":"en-ad","url":"https://media.test/ad.flac","protocol":"https","ext":"flac","vcodec":"none","acodec":"flac","language":"en","language_preference":-10,"format_note":"audio description"}
+        ]}""")
+        assertEquals(listOf("en-hls"), VideoSiteInfo.build(descriptions).audioSources.map { it.id })
+        val selectedDescription = JSONObject("""{"formats":[
+          {"format_id":"ad-hls","url":"https://media.test/ad.m3u8","protocol":"m3u8_native","ext":"m4a","vcodec":"none","acodec":"mp4a.40.2","language":"en","language_preference":10,"format_note":"audio description"},
+          {"format_id":"normal","url":"https://media.test/normal.m4a","protocol":"https","ext":"m4a","vcodec":"none","acodec":"mp4a.40.2","language":"en","language_preference":-1}
+        ]}""")
+        val selected = VideoSiteInfo.build(selectedDescription)
+        assertEquals(listOf("audio-ad-hls"), selected.options.map { it.id })
+        assertEquals(listOf("ad-hls"), selected.audioSources.map { it.id })
+        assertEquals("ad-hls", AudioLadder.plan(selected, "best", "best", "variable")?.source?.id)
+    }
+
+    @Test fun stringMarkedLockedSoundIsNotOffered() {
+        val read = JSONObject("""{"formats":[{"format_id":"locked","url":"https://media.test/locked.m4a","protocol":"https","ext":"m4a","vcodec":"none","acodec":"mp4a.40.2","has_drm":"true"}]}""")
+        val info = VideoSiteInfo.build(read)
+        assertTrue(info.options.isEmpty())
+        assertTrue(info.audioSources.isEmpty())
+    }
+
+    @Test fun unknownDefaultRemainsWhenItIsTheOnlyPlayablePicture() {
+        val read = fixture("format-safety").getJSONObject("knownMatchWinsOverUnknown").getJSONObject("read")
+        read.getJSONArray("formats").getJSONObject(1).put("vcodec", "vp09.00.41.08")
+        val info = VideoSiteInfo.build(read, null, mapOf("avc" to "hardware", "vp9" to "none"))
+        assertEquals(listOf("unknown", "audio-english"), info.options.map { it.id })
+    }
+
     @Test fun cardLimitUsesTheSelectedUnchangedFileOnly() {
         val big = 5_000_000_000L
         val part = VideoSiteInfo.Part("https://example.org/v.mp4", emptyMap(), big)
@@ -211,6 +350,29 @@ class VideoSiteInfoTest {
         assertTrue(a3 == null && v3?.height == 480)
     }
 
+    @Test fun oneAddressAndUnmarkedSoundMatchTheApp() {
+        fun row(o: VideoSiteInfo.Option) = "${o.id} ${o.ext} ${if (o.audioOnly) "sound" else o.stream ?: "${o.height}p"}"
+        for (set in listOf("one-address", "unmarked-sound")) {
+            val all = fixture(set)
+            for (site in all.keys()) {
+                val c = all.getJSONObject(site)
+                fun want(k: String) = c.getJSONArray(k).let { a -> (0 until a.length()).joinToString(",") { a.getString(it) } }
+                val info = VideoSiteInfo.build(c.getJSONObject("read"))
+                assertEquals(site, want("options"), info.options.joinToString(",") { row(it) })
+                assertEquals(site, want("sounds"), info.audioSources.joinToString(",") { "${it.id} ${it.codec} ${it.ext}" })
+            }
+        }
+    }
+
+    @Test fun aPodcastEpisodeFollowsTheAudioSettings() {
+        val info = VideoSiteInfo.build(fixture("one-address").getJSONObject("iheart").getJSONObject("read"))
+        val asIs = AudioAdd.choose(info, com.maglev.engine.share.QuickSharePrefs.AudioPrefs("best", "best", "variable"))!!
+        assertEquals("mp3", asIs.plan!!.save.ext)
+        assertEquals(null, asIs.plan!!.save.audioFormat)
+        val mp3 = AudioAdd.choose(info, com.maglev.engine.share.QuickSharePrefs.AudioPrefs("mp3", "best", "128"))!!
+        assertEquals(128, mp3.plan!!.save.mp3Bitrate)
+    }
+
     @Test fun anMp3PlaylistIsNotAnAudioRow() {
         // Only AAC is copied into an .m4a; an MP3 playlist would be saved as something no player opens.
         val raw = JSONObject("""{"title":"x","formats":[{"format_id":"m","url":"https://s.test/m.m3u8","ext":"mp3","vcodec":"none","acodec":"mp3","abr":128,"protocol":"m3u8_native"}]}""")
@@ -276,6 +438,15 @@ class VideoSiteInfoTest {
         assertEquals("1080:high!,720:compatible", ids(streamed))
         assertEquals("compatible", VideoSiteInfo.pick(streamed, "1080p")?.id)
         assertEquals("1080:high,720:fast", ids(VideoSiteInfo.build(streams)))
+        val languageStreams = JSONObject("""{"formats":[
+            {"format_id":"en-audio","vcodec":"none","acodec":"mp4a.40.2","language":"en","language_preference":10,"tbr":64,"url":"https://s.test/en-audio.m3u8","protocol":"m3u8_native"},
+            {"format_id":"en-fast","height":720,"vcodec":"av01.0.05M.08","acodec":"mp4a.40.2","language":"en","tbr":3000,"url":"https://s.test/en-fast.m3u8","protocol":"m3u8_native"},
+            {"format_id":"en-compatible","height":720,"vcodec":"avc1.64001f","acodec":"mp4a.40.2","language":"en","tbr":1000,"url":"https://s.test/en-compatible.m3u8","protocol":"m3u8_native"},
+            {"format_id":"unknown","height":720,"vcodec":"avc1.64001f","acodec":"mp4a.40.2","tbr":5000,"url":"https://s.test/unknown.m3u8","protocol":"m3u8_native"},
+            {"format_id":"de","height":720,"vcodec":"avc1.64001f","acodec":"mp4a.40.2","language":"de","tbr":6000,"url":"https://s.test/de.m3u8","protocol":"m3u8_native"}
+        ]}""")
+        assertEquals("720:en-compatible", ids(VideoSiteInfo.build(languageStreams, null, phone())))
+        assertEquals("720:en-fast", ids(VideoSiteInfo.build(languageStreams)))
         assertTrue(ids(old), ids(old).startsWith("2160:315+140!,1440:308+140!,1080:299+140,"))
         assertEquals(1080, VideoSiteInfo.pick(old, "2160p")?.height)
         assertTrue(ids(VideoSiteInfo.build(fixture("youtube"), null, phone("vp9" to "software", "av1" to "hardware"))).startsWith("2160:401+140,1440:400+140,1080:299+140,"))

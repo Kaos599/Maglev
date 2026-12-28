@@ -24,6 +24,13 @@ import java.security.SecureRandom
 object SignInFiles {
     /** Shared by [PrivateMarker], [SignInGrants] and [SignInStore]. Held for disk work only. */
     val lock = Any()
+    private val readGeneration = java.util.concurrent.atomic.AtomicLong()
+
+    internal fun readCacheGeneration(): Long = readGeneration.get()
+
+    internal fun invalidateReadGeneration() {
+        readGeneration.incrementAndGet()
+    }
 
     private const val DIR = "signin"
     private const val RUN_DIR = "run"
@@ -76,6 +83,7 @@ object SignInFiles {
 
     /** Deletes the cached reads that used your account. Called when the site list or the cookies file changes. */
     fun clearReadCache(c: Context) {
+        invalidateReadGeneration()
         try { readsDir(c).listFiles()?.forEach { it.delete() } } catch (_: Throwable) { }
     }
 

@@ -118,6 +118,10 @@ export const MIGRATIONS: readonly (readonly Step[])[] = [
     'CREATE TABLE IF NOT EXISTS stats_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)',
     backfillMedia,
   ],
+  [
+    (db) => addColumn(db, 'stats', 'backup_instance_id', 'TEXT'),
+    (db) => addColumn(db, 'stats', 'backup_public', 'INTEGER'),
+  ],
 ];
 
 export const STATS_VERSION = MIGRATIONS.length;

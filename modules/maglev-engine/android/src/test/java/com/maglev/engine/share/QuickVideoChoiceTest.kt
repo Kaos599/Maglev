@@ -58,6 +58,19 @@ class QuickVideoChoiceTest {
         assertFalse(queuePost(photoOnly, audio.getString("quality"), audioOnly = audio.getBoolean("audioOnly")))
     }
 
+    @Test fun mediaTappedBeforeTheReadAsksForNoFormat() {
+        // Audio and back to Media on a post or unknown page: a photo must stay downloadable.
+        val picked = QuickVideoFlow.pickedByTap(Kind.VIDEO, read = false, media = true)
+        assertNull(picked)
+        assertEquals(Kind.PHOTO, QuickVideoFlow.kindAfterRead(picked, Kind.VIDEO, listOf(Kind.PHOTO)))
+        assertEquals(Kind.ALL, QuickVideoFlow.kindAfterRead(picked, Kind.VIDEO, listOf(Kind.ALL, Kind.VIDEO, Kind.PHOTO)))
+        // On a video site the half says Video, and after the read it is the video that was there.
+        assertEquals(Kind.VIDEO, QuickVideoFlow.pickedByTap(Kind.VIDEO, read = false, media = false))
+        assertEquals(Kind.VIDEO, QuickVideoFlow.pickedByTap(Kind.VIDEO, read = true, media = true))
+        assertEquals(Kind.AUDIO, QuickVideoFlow.pickedByTap(Kind.AUDIO, read = false, media = true))
+        assertNull(QuickVideoFlow.pickedByTap(Kind.PHOTO, read = true, media = true))
+    }
+
     @Test fun replacingTheJobLeavesExactlyOneOwnedReceiptAfterReload() {
         val directory = disk.newFolder()
         val id = "job-trip"
@@ -303,62 +316,158 @@ class QuickVideoChoiceTest {
         ))
     }
 
-    @Test fun postUndoAdoptsOnlyProvenAddsAndNeverRemovesPreexisting() {
+    @Test fun postUndoRemovesOnlyRecordedInstancesAndNeverRemovesPreexisting() {
         val qid = "job-trip"
         fun entry(id: String, result: String, download: String? = null, preexisting: Boolean = false) = JSONObject()
             .put("id", id).put("kind", "video").put("result", result).put("downloadId", download).put("preexisting", preexisting)
         val entries = JSONArray(listOf(
             entry("cut-off", "adding"), entry("stopped-add", "stopped"),
-            entry("live", "added", "own-live"), entry("retried", "added", "existing", preexisting = true),
-            entry("stale-id", "added", "different-queue"),
+            entry("live", "added", "own-live").put("transferInstance", "own-live"),
+            entry("retried", "added", "existing", preexisting = true).put("transferInstance", "existing"),
+            entry("stale-id", "added", "different-queue").put("transferInstance", "different-queue"),
+            entry("reused", "added", "same-id").put("transferInstance", "retired"),
+            entry("legacy", "added", "legacy-id"),
         ))
         val queue = JSONObject().put("id", qid).put("kind", "queue").put("parentJob", qid)
             .put("state", "undoing").put("entries", entries)
-        fun row(id: String, origin: String) = mapOf("id" to id, "origin" to origin)
+        fun row(id: String, origin: String) = mapOf("id" to id, "origin" to origin, "transferInstance" to id)
         val snapshot = mapOf("ok" to true, "downloads" to listOf(
             row("own-cut-off", "$qid:cut-off") + ("kept_existing" to false),
             row("own-stopped", "$qid:stopped-add") + ("kept_existing" to true),
             row("own-live", "$qid:live"),
             row("existing", "$qid:retried"), row("different-queue", "queue-other:stale-id"),
-            row("same-item", "cut-off"),
+            row("same-item", "cut-off"), row("same-id", "$qid:reused"), row("legacy-id", "$qid:legacy"),
         ))
         val deleted = mutableListOf<Pair<String, Boolean>>()
         var committed: Set<String> = emptySet()
         val done = PlaylistQueue.finishUndoWith(
             q = queue,
             snap = snapshot,
-            remove = { id, _, withFiles -> deleted.add(id to withFiles); mapOf("ok" to true) },
+            remove = { id, _, withFiles, instance -> assertEquals(id, instance); deleted.add(id to withFiles); mapOf("ok" to true) },
             retryDelay = {},
-            commit = { ids, finished -> assertTrue(finished); committed = ids },
+            commit = { ids, unconfirmed, status ->
+                assertEquals(PlaylistQueue.UndoStatus.INCOMPLETE, status)
+                assertEquals(setOf("cut-off", "stopped-add", "stale-id", "reused", "legacy"), unconfirmed)
+                committed = ids
+            },
         )
         assertTrue(done)
-        assertEquals(listOf("own-cut-off" to true, "own-stopped" to false, "own-live" to false), deleted)
-        assertEquals(setOf("cut-off", "stopped-add", "live"), committed)
+        assertEquals(listOf("own-live" to false), deleted)
+        assertEquals(setOf("live"), committed)
     }
 
     @Test fun postUndoWaitsForEngineAndKeepsFailedRemovesForRetry() {
         val qid = "job-interrupted"
         val directory = disk.newFolder()
         val q = JSONObject().put("id", qid).put("kind", "queue").put("parentJob", qid).put("state", "undoing")
-            .put("entries", JSONArray(listOf(JSONObject().put("id", "clip").put("result", "stopped"))))
+            .put("entries", JSONArray(listOf(JSONObject().put("id", "clip").put("result", "added")
+                .put("downloadId", "ours").put("transferInstance", "ours:first"))))
         WorkStore().save(directory, q)
         assertFalse(PlaylistQueue.finishUndoWith(
-            q = q, snap = mapOf("ok" to true), remove = { _, _, _ -> error("snapshot is incomplete") },
-            retryDelay = {}, commit = { _, _ -> error("receipt must remain") },
+            q = q, snap = mapOf("ok" to true), remove = { _, _, _, _ -> error("snapshot is incomplete") },
+            retryDelay = {}, commit = { _, _, _ -> error("receipt must remain") },
         ))
-        val snapshot = mapOf("ok" to true, "downloads" to listOf(mapOf("id" to "ours", "origin" to "$qid:clip")))
+        val snapshot = mapOf("ok" to true, "downloads" to listOf(mapOf("id" to "ours", "origin" to "$qid:clip", "transferInstance" to "ours:first")))
         assertFalse(PlaylistQueue.finishUndoWith(
             q = checkNotNull(WorkStore().load(directory, qid)), snap = snapshot,
-            remove = { id, _, _ -> assertEquals("ours", id); mapOf("ok" to false, "code" to "MOVING") },
-            retryDelay = {}, commit = { _, _ -> error("failed remove must remain recoverable") },
+            remove = { id, _, _, instance -> assertEquals("ours", id); assertEquals("ours:first", instance); mapOf("ok" to false, "code" to "MOVING") },
+            retryDelay = {}, commit = { _, _, _ -> error("failed remove must remain recoverable") },
         ))
         val restored = checkNotNull(WorkStore().load(directory, qid))
         assertEquals("undoing", restored.getString("state"))
         assertTrue(PlaylistQueue.finishUndoWith(
             q = restored, snap = snapshot,
-            remove = { id, _, _ -> assertEquals("ours", id); mapOf("ok" to true) },
-            retryDelay = {}, commit = { ids, finished -> assertEquals(setOf("clip"), ids); assertTrue(finished) },
+            remove = { id, _, _, instance ->
+                assertEquals("ours", id)
+                assertEquals("ours:first", instance)
+                mapOf("ok" to false, "details" to mapOf("row_removed" to true))
+            },
+            retryDelay = {}, commit = { ids, unconfirmed, status ->
+                assertTrue(ids.isEmpty())
+                assertEquals(setOf("clip"), unconfirmed)
+                assertEquals(PlaylistQueue.UndoStatus.INCOMPLETE, status)
+            },
         ))
+    }
+
+    @Test fun mixedUndoPersistsTerminalPartialWithoutRepeatingItWhileAnotherEntryWaits() {
+        val q = JSONObject().put("id", "batch").put("batch", true).put("entries", JSONArray(
+            listOf("partial", "busy", "removed").map { id ->
+                JSONObject().put("id", id).put("result", "added").put("downloadId", id).put("transferInstance", id)
+            },
+        ))
+        val rows = listOf("partial", "busy", "removed").map { id -> mapOf("id" to id, "transferInstance" to id) }
+        val calls = mutableListOf<String>()
+        val snap = mapOf("ok" to true, "downloads" to rows)
+        assertFalse(PlaylistQueue.finishUndoWith(q, snap, remove = { id, _, _, _ ->
+            calls += id
+            when (id) {
+                "partial" -> mapOf("ok" to false, "details" to mapOf("row_removed" to true))
+                "removed" -> mapOf("ok" to true)
+                else -> mapOf("ok" to false, "code" to "MOVING")
+            }
+        }, retryDelay = {}, commit = { removed, unconfirmed, status ->
+            assertEquals(PlaylistQueue.UndoStatus.RETRY, status)
+            assertEquals(setOf("removed"), removed)
+            assertEquals(setOf("partial"), unconfirmed)
+            q.getJSONArray("entries").getJSONObject(0).put("undoUnconfirmed", true)
+            q.getJSONArray("entries").getJSONObject(2).put("result", "removed")
+        }))
+        assertEquals(listOf("partial", "busy", "busy", "busy", "removed"), calls)
+        calls.clear()
+        assertTrue(PlaylistQueue.finishUndoWith(q, snap, remove = { id, _, _, _ ->
+            calls += id
+            mapOf("ok" to true)
+        }, retryDelay = {}, commit = { removed, unconfirmed, status ->
+            assertEquals(PlaylistQueue.UndoStatus.INCOMPLETE, status)
+            assertEquals(setOf("busy"), removed)
+            assertEquals(setOf("partial"), unconfirmed)
+        }))
+        assertEquals(listOf("busy"), calls)
+    }
+
+    @Test fun undoOffersOneAutomaticRetryThenKeepsTheRemainingReceiptForAnExplicitAttempt() {
+        val queue = JSONObject().put("id", "batch").put("state", "undoing").put("entries", JSONArray(
+            listOf(JSONObject().put("id", "confirmed").put("result", "removed"),
+                JSONObject().put("id", "unconfirmed").put("undoUnconfirmed", true)),
+        ))
+        assertTrue(PlaylistQueue.deferUndoState(queue))
+        val restarted = JSONObject(queue.toString())
+        assertEquals("undoing", restarted.getString("state"))
+        assertFalse(PlaylistQueue.deferUndoState(restarted))
+        assertEquals("undoIncomplete", restarted.getString("state"))
+        assertTrue(restarted.getBoolean("undoRetryable"))
+        assertEquals(queue.getJSONArray("entries").toString(), restarted.getJSONArray("entries").toString())
+    }
+
+    @Test fun undoOfAReplacedNamedFileCannotTargetTheReplacement() {
+        val receipt = VideoJobs.RecentAdd("named", "original", 0)
+        val reply = receipt.cancel(1) { id, instance ->
+            assertEquals("named", id)
+            assertEquals("original", instance)
+            mapOf("ok" to false, "code" to "STALE_TRANSFER")
+        }
+        assertEquals("STALE_TRANSFER", reply["code"])
+        assertEquals(reply, receipt.cancel(2) { _, _ -> error("must not delete the replacement") })
+    }
+
+    @Test fun recentVideoUndoKeepsTheInstanceForRetryAndDoesNotRedoPartialCleanup() {
+        val add = VideoJobs.RecentAdd("link", "original", 0)
+        var calls = 0
+        val remove: (String, String) -> Map<String, Any?> = { id, instance ->
+            assertEquals("link", id)
+            assertEquals("original", instance)
+            calls++
+            if (calls == 1) mapOf("ok" to false, "code" to "MOVING")
+            else mapOf("ok" to false, "details" to mapOf("row_removed" to true))
+        }
+        assertEquals("MOVING", add.cancel(0, remove)["code"])
+        assertEquals(false, add.cancel(30_000, remove)["ok"])
+        assertEquals(false, add.cancel(30_001, remove)["ok"])
+        assertEquals(2, calls)
+        assertEquals("STALE_TRANSFER", VideoJobs.RecentAdd("legacy", null, 0).cancel(0) { _, _ ->
+            error("legacy job receipt cannot dispatch a removal")
+        }["code"])
     }
 
     @Test fun allKeepsOnlyCheckedItemsAndPhotoModeExcludesVideo() {

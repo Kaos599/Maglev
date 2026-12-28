@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
-import { getCookies, getDownloadCookies, maglevEngine, sanitizeFileName, type DownloadOptions, type DownloadSnapshot, type UrlProbe } from 'maglev-engine';
+import { getCookies, getDownloadCookies, maglevEngine, sanitizeFileName, type DownloadOptions, type DownloadSnapshot, type SortPreviewRequest, type UrlProbe } from 'maglev-engine';
 import { useTheme } from '../../context/ThemeContext';
 import { isEngineStopped } from '../../utils/addErrorNotice';
 import { useEngineActions, useEngineState } from '../../context/EngineContext';
@@ -134,7 +134,7 @@ export function FoundDownloadSheet({
   /** The address is a device on the user's network: the error's button allows it instead of trying again. */
   const [needsAllow, setNeedsAllow] = useState(false);
   const [tries, setTries] = useState(0);
-  const [previewFolder, setPreviewFolder] = useState<string | null>(null);
+  const [preview, setPreview] = useState<{ request: SortPreviewRequest; folder: string | null } | null>(null);
   // The engine refused the link for the paused download: Keep the old link or Start over.
   const [choice, setChoice] = useState<string | null>(null);
   const [relinking, setRelinking] = useState(false);
@@ -211,10 +211,19 @@ export function FoundDownloadSheet({
 
   const size = probe?.size ?? t?.size ?? null;
   const effectiveName = (name.trim() || probe?.name || t?.name || '').trim();
+  const cleanName = sanitizeFileName(effectiveName);
+  const contentType = probe?.contentType;
+  const previewName = effectiveName ? cleanName : null;
   // The check can learn the real name later than the browser did.
   const installer = warnsInstaller(t?.installer, [probe?.name, effectiveName]);
   const sortEnabled = settings.storage.sortByType.enabled;
   const sortFolders = settings.storage.sortByType.folders;
+  const sortRequest = useMemo<SortPreviewRequest | null>(
+    () => url && sortEnabled ? { name: previewName, contentType } : null,
+    [url, tries, sortEnabled, sortFolders, previewName, contentType],
+  );
+  // Until these inputs are classified, let the checked add sort by the current name and MIME.
+  const previewFolder = preview && preview.request === sortRequest ? preview.folder : null;
 
   // Where this file goes. The card shows it and Start sends exactly that (`save.target`). Every hook runs before the
   // early return below, and the choice starts again for each file tapped.
@@ -225,27 +234,19 @@ export function FoundDownloadSheet({
   resetSave.current = () => save.select(null);
 
   useEffect(() => {
-    if (!target || !sortEnabled) {
-      setPreviewFolder(null);
-      return;
-    }
+    if (!sortRequest) return;
     let alive = true;
-    maglevEngine
-      .sortPreview({ name: effectiveName || null })
-      .then((r) => {
-        if (alive) setPreviewFolder(r.known ? r.folder : null);
-      })
-      .catch(() => {
-        if (alive) setPreviewFolder(null);
-      });
+    maglevEngine.sortPreview(sortRequest).then((result) => {
+      if (alive) setPreview({ request: sortRequest, folder: result.known ? result.folder : null });
+    }).catch(() => {});
     return () => {
       alive = false;
     };
-  }, [target, sortEnabled, sortFolders, effectiveName]);
+  }, [sortRequest]);
 
   const duplicate = useDownloadConflict(
-    phase === 'ready' && probe ? url ?? '' : '', sanitizeFileName(effectiveName),
-    saveOptions(save.target), probe?.contentType, target != null,
+    phase === 'ready' && probe ? url ?? '' : '', cleanName,
+    saveOptions(save.target), contentType, target != null,
   );
 
   // Every hook runs before the early return: the sheet renders with no target first, and a hook that only ran once a
@@ -302,7 +303,6 @@ export function FoundDownloadSheet({
     setPhase('adding');
     setMessage(null);
     try {
-      const clean = sanitizeFileName(effectiveName);
       const headers = await downloadHeaders(t);
       if (mine !== token.current) return;
       const res = await startDownload(t.url, {
@@ -312,7 +312,7 @@ export function FoundDownloadSheet({
         ...partsSegments(),
         ...(t.isPrivate ? {} : pageUrlOption(t.pageUrl)),
         ...statsOption(browserTag(t.isPrivate || getBrowserPrefs().privateBrowsing)),
-        name: clean, duplicateAction: 'check', duplicatePlan: duplicate.plan, duplicateMime: probe?.contentType, ...decision,
+        name: cleanName, duplicateAction: 'check', duplicatePlan: duplicate.plan, duplicateMime: contentType, ...decision,
         ...saveOptions(save.target),
         ...(queued ? { paused: true, queued: true } : {}),
       });
@@ -394,7 +394,7 @@ export function FoundDownloadSheet({
         <NoSpaceBanner admission={space} leave={(go) => { dismiss(); afterSheetCloses(go); }} stay={relink != null} />
         {message ? <Banner tone="danger" title={message} /> : null}
         {phase === 'error' && !stoppedProbe ? (
-          <ExistingAfterError url={t.url} name={sanitizeFileName(effectiveName)} target={saveOptions(save.target)}
+          <ExistingAfterError url={t.url} name={cleanName} target={saveOptions(save.target)}
             onView={id => { dismiss(); afterSheetCloses(() => onView?.(id)); }} />
         ) : null}
         {phase === 'error' && stoppedProbe ? (

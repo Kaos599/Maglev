@@ -4,6 +4,7 @@ import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import * as Clipboard from 'expo-clipboard';
 import { isDownloadLink, maglevEngine, normalizeIncoming, type DownloadOptions, type DownloadSnapshot } from 'maglev-engine';
 import { useTheme } from '../../context/ThemeContext';
+import { removalTarget } from '../../utils/transferRemoval';
 import { useEngineActions, useEngineTelemetry } from '../../context/EngineContext';
 import { ThemeColors, spacing, type } from '../../constants/theme';
 import { formatSpeed } from '../../constants/format';
@@ -113,7 +114,7 @@ export default function DownloadScreen() {
   // Counts taps on Choose, which brings back the "already here" sheet after Not now.
   const [asked, setAsked] = useState(0);
   const moreRef = useRef<any>(null);
-  const [removeOpen, setRemoveOpen] = useState(false);
+  const [removeRow, setRemoveRow] = useState<DownloadSnapshot | null>(null);
   /** A saved name that can answer the site is on the page. */
   const [nameOffered, setNameOffered] = useState(false);
   const inFront = useRef(true);
@@ -489,7 +490,6 @@ export default function DownloadScreen() {
   const limit = limitPending ?? d.downLimitBps;
   const limitText = limit > 0 ? formatLimit(limit) : 'No limit';
   const subtitleRow = downloadRowFacts(d, subtitleAvail);
-  const copy = removeCopy(d);
   const finished = d.state === 'finished';
   // Share and the big Open need the file; a file deleted outside Maglev offers Download again and Remove from list instead.
   const fileThere = finished && !d.fileMissing;
@@ -508,11 +508,9 @@ export default function DownloadScreen() {
   // The Link row names the page the user added for a video-site download, not the stream server behind it.
   const rowHost = sourceHost(shownLink(d));
 
-  const removeNow = (deleteFiles: boolean) => {
-    setRemoveOpen(false);
-    void actions.remove(d.id, deleteFiles);
-    // Remove: after removing, go back.
-    goBack();
+  const removeNow = async (row: DownloadSnapshot, deleteFiles: boolean) => {
+    setRemoveRow(null);
+    if (await actions.remove(removalTarget('download', row), deleteFiles)) goBack();
   };
 
   const headerActions = (
@@ -646,7 +644,7 @@ export default function DownloadScreen() {
             variant={i === 0 && !openSite && !(problem && a.kind === 'restart') ? 'primary' : 'secondary'}
             size={finished && i === 0 ? 'lg' : undefined}
             fullWidth
-            onPress={() => (a.kind === 'remove' ? removeNow(false) : a.kind === 'chooseExisting' ? setAsked((n) => n + 1) : actions.run(d, a))}
+            onPress={() => (a.kind === 'remove' ? void removeNow(d, false) : a.kind === 'chooseExisting' ? setAsked((n) => n + 1) : actions.run(d, a))}
           />
         ))}
         {fileThere ? (
@@ -781,7 +779,7 @@ export default function DownloadScreen() {
         }}
         onDelete={() => {
           setMoreOpen(false);
-          afterSheetCloses(() => setRemoveOpen(true));
+          afterSheetCloses(() => setRemoveRow(d));
         }}
         onChangeLink={
           canChange && heldReason == null
@@ -798,13 +796,13 @@ export default function DownloadScreen() {
         }}
       />
       <DeleteSheet
-        visible={removeOpen}
+        visible={!!removeRow}
         count={1}
-        bytes={d.downloaded}
-        about={noFile ? undefined : copy.subtitle}
-        noFiles={noFile || !copy.canDelete}
-        onClose={() => setRemoveOpen(false)}
-        onConfirm={removeNow}
+        bytes={removeRow?.downloaded ?? 0}
+        about={removeRow ? removeCopy(removeRow).subtitle : undefined}
+        noFiles={removeRow ? ((removeRow.state === 'error' || removeRow.state === 'needs_link') && removeRow.downloaded <= 0) || !removeCopy(removeRow).canDelete : false}
+        onClose={() => setRemoveRow(null)}
+        onConfirm={(deleteFiles) => { if (removeRow) void removeNow(removeRow, deleteFiles); }}
       />
       <SpeedLimitSheet visible={limitOpen} mode="download" onClose={() => setLimitOpen(false)} limits={{ downBps: limit, upBps: 0 }} onChange={(l) => setLimit(d.id, l.downBps)} />
       <SubtitleSheet

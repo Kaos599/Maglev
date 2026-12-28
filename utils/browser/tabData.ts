@@ -9,6 +9,7 @@ import { emptyPopups, type PopupsState } from './popups.ts';
 import type { FoundHintState } from './hardening.ts';
 import { newFilesView, type FilesView } from '../../components/browser/foundList.ts';
 
+import type { Tab } from './tabs.ts';
 import type { BlockedRedirect } from './blockedRedirects.ts';
 
 /** What the screen knows about one tab. */
@@ -45,6 +46,15 @@ export type TabData = {
   /** The person is in a sign-in box with no saved names, and nothing has said yet which app is in charge. */
   passwordCharge?: ChargeEvent;
 };
+
+/** The page a tab's picture may be drawn from: any page a normal tab shows. */
+export function previewDocument(tab: Tab, data: TabData, permitted: boolean): string {
+  const p = data.page;
+  if (!permitted || tab.state !== 'live' || tab.private !== false || !tab.url || p?.url !== tab.url ||
+      p.private !== false || p.session || !p.committed || p.loadFailed || p.sslRefused ||
+      data.blockedPage || data.loadError || data.loadRetrying || data.crashed || data.refused) return '';
+  return p.documentId || '';
+}
 
 const newTabData = (): TabData => ({ page: null, found: [], playing: null, dismissed: new Set(), files: newFilesView(), blocked: 0, crashed: false, refused: null, lastUrl: '', notes: new Set(), hint: 'idle', blockedPage: null, loadError: null, loadRetrying: false });
 

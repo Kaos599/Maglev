@@ -53,6 +53,8 @@ export interface StatsItem {
   bytesWifi: number;
   bytesMobile: number;
   addedAt: number;
+  backupInstanceId?: string;
+  backupPublic?: true;
   /** Downloading right now (not paused, queued, checking, resolving, seeding or failed). */
   downloading: boolean;
 }
@@ -69,6 +71,9 @@ export function toItems(torrents: readonly Snapshot[], downloads: readonly Downl
       activeSecs: n(x.activeSecs), finishedAt: n(x.finishedAt), sessionBytes: n(x.sessionBytes), uploaded: n(t.uploadedBytes),
       bytesWifi: n(x.bytesWifi), bytesMobile: n(x.bytesMobile), addedAt: n(t.addedAt),
       downloading: t.state === 'DOWNLOADING' && t.error == null,
+      ...(t.metadataKnown === true && t.privateDiscovery === false && !t.stats?.noSite &&
+        typeof t.backupInstanceId === 'string' && /^[0-9a-f]{32}$/.test(t.backupInstanceId)
+        ? { backupInstanceId: t.backupInstanceId, backupPublic: true as const } : {}),
     });
   }
   for (const d of downloads) {
@@ -190,6 +195,7 @@ export function planWrites(baseline: Baseline | null, items: readonly StatsItem[
         addedAt: i.addedAt, finishedAt: i.finishedAt, retries,
         via: x.via, host: x.host, media, format: x.format ?? (media === 'photo' ? photoFormatOf(file) : null), durationSecs: x.durationSecs, batch: x.batch,
         boostMobileBytes: x.boostMobileBytes, noSite: x.noSite,
+        ...(i.backupPublic === true && i.backupInstanceId ? { backupInstanceId: i.backupInstanceId, backupPublic: true as const } : {}),
       });
     }
     next[i.id] = entryOf(i, retries, c);

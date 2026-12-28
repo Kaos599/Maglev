@@ -1,0 +1,338 @@
+{
+  "vocaroo": {
+    "raw": {
+      "_type": "video",
+      "id": "1de8yA3LNe77",
+      "title": "Vocaroo video #1de8yA3LNe77",
+      "webpage_url": "https://vocaroo.com/1de8yA3LNe77",
+      "extractor_key": "Vocaroo",
+      "format_id": "0",
+      "url": "https://media1.vocaroo.com/mp3/1de8yA3LNe77",
+      "ext": "mp3",
+      "protocol": "https",
+      "vcodec": "none",
+      "acodec": "mp3",
+      "upload_date": "20230130",
+      "http_headers": {
+        "User-Agent": "Mozilla/5.0",
+        "Referer": "https://vocaroo.com/"
+      }
+    },
+    "read": {
+      "id": "1de8yA3LNe77",
+      "title": "Vocaroo video #1de8yA3LNe77",
+      "extractor_key": "Vocaroo",
+      "webpage_url": "https://vocaroo.com/1de8yA3LNe77",
+      "_type": "video",
+      "upload_date": "20230130",
+      "formats": [
+        {
+          "format_id": "0",
+          "url": "https://media1.vocaroo.com/mp3/1de8yA3LNe77",
+          "ext": "mp3",
+          "vcodec": "none",
+          "acodec": "mp3",
+          "protocol": "https",
+          "http_headers": {
+            "User-Agent": "Mozilla/5.0",
+            "Referer": "https://vocaroo.com/"
+          }
+        }
+      ]
+    },
+    "options": [
+      "audio-0 mp3 sound"
+    ],
+    "sounds": [
+      "0 mp3 mp3"
+    ]
+  },
+  "iheart": {
+    "raw": {
+      "_type": "video",
+      "id": "70346499",
+      "title": "Part One: Alexander Lukashenko: The Dictator of Belarus",
+      "webpage_url": "https://www.iheart.com/podcast/105-behind-the-bastards-29236323/episode/part-one-alexander-lukashenko-the-dictator-70346499/",
+      "extractor_key": "IHeartRadio",
+      "format_id": "0",
+      "url": "https://podtrac.com/pts/redirect.mp3/traffic.omny.fm/d/clips/e73c998e/e5f91208/987f82c0/audio.mp3",
+      "ext": "mp3",
+      "protocol": "https",
+      "acodec": "mp3",
+      "duration": 3826
+    },
+    "read": {
+      "id": "70346499",
+      "title": "Part One: Alexander Lukashenko: The Dictator of Belarus",
+      "duration": 3826,
+      "extractor_key": "IHeartRadio",
+      "webpage_url": "https://www.iheart.com/podcast/105-behind-the-bastards-29236323/episode/part-one-alexander-lukashenko-the-dictator-70346499/",
+      "_type": "video",
+      "formats": [
+        {
+          "format_id": "0",
+          "url": "https://podtrac.com/pts/redirect.mp3/traffic.omny.fm/d/clips/e73c998e/e5f91208/987f82c0/audio.mp3",
+          "ext": "mp3",
+          "acodec": "mp3",
+          "protocol": "https"
+        }
+      ]
+    },
+    "options": [
+      "audio-0 mp3 sound"
+    ],
+    "sounds": [
+      "0 mp3 mp3"
+    ]
+  },
+  "applePodcasts": {
+    "raw": {
+      "_type": "video",
+      "id": "1000748574256",
+      "title": "URBANA PODCAST 724 BY DAVID PENN",
+      "webpage_url": "https://podcasts.apple.com/us/podcast/urbana-podcast-724-by-david-penn/id1531349107?i=1000748574256",
+      "extractor_key": "ApplePodcasts",
+      "format_id": "0",
+      "url": "https://www.music-zone.es/PodcastDP/UrbanaRS724.m4a",
+      "ext": "m4a",
+      "protocol": "https",
+      "vcodec": "none",
+      "duration": 3602
+    },
+    "read": {
+      "id": "1000748574256",
+      "title": "URBANA PODCAST 724 BY DAVID PENN",
+      "duration": 3602,
+      "extractor_key": "ApplePodcasts",
+      "webpage_url": "https://podcasts.apple.com/us/podcast/urbana-podcast-724-by-david-penn/id1531349107?i=1000748574256",
+      "_type": "video",
+      "formats": [
+        {
+          "format_id": "0",
+          "url": "https://www.music-zone.es/PodcastDP/UrbanaRS724.m4a",
+          "ext": "m4a",
+          "vcodec": "none",
+          "protocol": "https"
+        }
+      ]
+    },
+    "options": [
+      "audio-0 m4a sound"
+    ],
+    "sounds": [
+      "0 aac m4a"
+    ]
+  },
+  "qingting": {
+    "raw": {
+      "_type": "video",
+      "id": "22257411",
+      "title": "Qingting 22257411",
+      "webpage_url": "https://www.qingting.fm/channels/378005/programs/22257411/",
+      "extractor_key": "QingTing",
+      "format_id": "0",
+      "url": "https://audio.qtfm.cn/audiostream/redirect/378005/22257411",
+      "ext": "m4a",
+      "protocol": "https",
+      "vcodec": "none",
+      "acodec": "m4a"
+    },
+    "read": {
+      "id": "22257411",
+      "title": "Qingting 22257411",
+      "extractor_key": "QingTing",
+      "webpage_url": "https://www.qingting.fm/channels/378005/programs/22257411/",
+      "_type": "video",
+      "formats": [
+        {
+          "format_id": "0",
+          "url": "https://audio.qtfm.cn/audiostream/redirect/378005/22257411",
+          "ext": "m4a",
+          "vcodec": "none",
+          "acodec": "m4a",
+          "protocol": "https"
+        }
+      ]
+    },
+    "options": [
+      "audio-0 m4a sound"
+    ],
+    "sounds": [
+      "0 aac m4a"
+    ]
+  },
+  "hypergryph": {
+    "raw": {
+      "_type": "video",
+      "id": "514562",
+      "title": "Flame Shadow",
+      "webpage_url": "https://monster-siren.hypergryph.com/music/514562",
+      "extractor_key": "MonsterSirenHypergryphMusic",
+      "format_id": "0",
+      "url": "https://res01.hycdn.cn/siren/audio/20221215/acab906a03e264da649040704f37e776.wav",
+      "ext": "wav",
+      "protocol": "https",
+      "vcodec": "none"
+    },
+    "read": {
+      "id": "514562",
+      "title": "Flame Shadow",
+      "extractor_key": "MonsterSirenHypergryphMusic",
+      "webpage_url": "https://monster-siren.hypergryph.com/music/514562",
+      "_type": "video",
+      "formats": [
+        {
+          "format_id": "0",
+          "url": "https://res01.hycdn.cn/siren/audio/20221215/acab906a03e264da649040704f37e776.wav",
+          "ext": "wav",
+          "vcodec": "none",
+          "protocol": "https"
+        }
+      ]
+    },
+    "options": [
+      "audio-0 wav sound"
+    ],
+    "sounds": [
+      "0 wav wav"
+    ]
+  },
+  "tmz": {
+    "raw": {
+      "_type": "video",
+      "id": "http://www.tmz.com/videos/0-cegprt2p/",
+      "title": "No Charges Against Hillary Clinton? Harvey Says It Ain't Over Yet",
+      "webpage_url": "http://www.tmz.com/videos/0-cegprt2p/",
+      "extractor_key": "TMZ",
+      "format_id": "0",
+      "url": "https://ovp.tmz.com/video/32/o/2022/12/27/326797321996495aa0101feb5c482982.mp4",
+      "ext": "mp4",
+      "protocol": "https",
+      "width": 560,
+      "height": 315,
+      "duration": 772
+    },
+    "read": {
+      "id": "http://www.tmz.com/videos/0-cegprt2p/",
+      "title": "No Charges Against Hillary Clinton? Harvey Says It Ain't Over Yet",
+      "duration": 772,
+      "extractor_key": "TMZ",
+      "webpage_url": "http://www.tmz.com/videos/0-cegprt2p/",
+      "_type": "video",
+      "formats": [
+        {
+          "format_id": "0",
+          "url": "https://ovp.tmz.com/video/32/o/2022/12/27/326797321996495aa0101feb5c482982.mp4",
+          "ext": "mp4",
+          "height": 315,
+          "width": 560,
+          "protocol": "https"
+        }
+      ]
+    },
+    "options": [
+      "0 mp4 315p",
+      "audio-extract-0 m4a sound"
+    ],
+    "sounds": []
+  },
+  "fuyin": {
+    "raw": {
+      "_type": "video",
+      "id": "44129",
+      "title": "Fuyin 44129",
+      "webpage_url": "https://www.fuyin.tv/html/2733/44129.html",
+      "extractor_key": "FuyinTV",
+      "format_id": "0",
+      "url": "https://vod-hls-pc.sanmanuela.com/01.mp4/index.m3u8",
+      "ext": "mp4",
+      "protocol": "m3u8_native"
+    },
+    "read": {
+      "id": "44129",
+      "title": "Fuyin 44129",
+      "extractor_key": "FuyinTV",
+      "webpage_url": "https://www.fuyin.tv/html/2733/44129.html",
+      "_type": "video",
+      "formats": [
+        {
+          "format_id": "0",
+          "url": "https://vod-hls-pc.sanmanuela.com/01.mp4/index.m3u8",
+          "ext": "mp4",
+          "protocol": "m3u8_native"
+        }
+      ]
+    },
+    "options": [
+      "0 mp4 hls"
+    ],
+    "sounds": []
+  },
+  "nekohacker": {
+    "raw": {
+      "_type": "playlist",
+      "id": "nekoverse",
+      "title": "Nekoverse",
+      "webpage_url": "https://nekohacker.com/nekoverse/",
+      "extractor_key": "NekoHacker",
+      "entries": [
+        {
+          "id": "1712",
+          "title": "Spaceship",
+          "webpage_url": "https://nekohacker.com/nekoverse/",
+          "extractor_key": "NekoHacker",
+          "format_id": "0",
+          "url": "https://nekohacker.com/wp-content/uploads/2022/11/01-Spaceship.mp3",
+          "ext": "mp3",
+          "protocol": "https",
+          "vcodec": "none",
+          "acodec": "mp3",
+          "duration": 195,
+          "album": "Nekoverse",
+          "track_number": 1
+        },
+        {
+          "id": "1713",
+          "title": "City Runner",
+          "webpage_url": "https://nekohacker.com/nekoverse/",
+          "extractor_key": "NekoHacker",
+          "format_id": "0",
+          "url": "https://nekohacker.com/wp-content/uploads/2022/11/02-City-Runner.mp3",
+          "ext": "mp3",
+          "protocol": "https",
+          "vcodec": "none",
+          "acodec": "mp3",
+          "duration": 148,
+          "album": "Nekoverse",
+          "track_number": 2
+        }
+      ]
+    },
+    "read": {
+      "id": "1712",
+      "title": "Spaceship",
+      "duration": 195,
+      "extractor_key": "NekoHacker",
+      "webpage_url": "https://nekohacker.com/nekoverse/",
+      "album": "Nekoverse",
+      "track_number": 1,
+      "playlist_count": 2,
+      "formats": [
+        {
+          "format_id": "0",
+          "url": "https://nekohacker.com/wp-content/uploads/2022/11/01-Spaceship.mp3",
+          "ext": "mp3",
+          "vcodec": "none",
+          "acodec": "mp3",
+          "protocol": "https"
+        }
+      ]
+    },
+    "options": [
+      "audio-0 mp3 sound"
+    ],
+    "sounds": [
+      "0 mp3 mp3"
+    ]
+  }
+}

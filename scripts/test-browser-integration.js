@@ -57,7 +57,12 @@ check('pref: darkPages defaults on and only false turns it off', /darkPages: boo
 check('screen: darkPages is the pref and the app being dark', /darkPages=\{prefs\.darkPages && dark\}/.test(scr) && /const \{ colors, dark \} = useTheme\(\)/.test(scr));
 check('settings: a Dark pages row with a caption', /browserTabs\.settings\.darkPages\}\s+subtitle=\{browserTabs\.settings\.darkPagesSubtitle\}/.test(settings) && /darkPages: 'Dark pages'/.test(copy) && /Darken pages that only have a light look, when Maglev is dark\./.test(copy));
 check('settings index: Dark pages with keywords', /"browser-dark-pages",\s*"Dark pages",\s*"browser-general",\s*"Browser · General",\s*\[[^\]]*"dark"[^\]]*"night"[^\]]*"pages"[^\]]*"websites"[^\]]*"theme"/.test(index));
-check('backup restores the pref through normalizeBrowserPrefs', /normalizeBrowserPrefs\(value\)/.test(read('utils/backup/io.ts')));
+
+const backupBrowser = read('utils/backup/io.ts').split('case PREF_KEYS.browser: {')[1]?.split('case PREF_KEYS.update:')[0] ?? '';
+check('backup normalizes Dark pages before applying browser preferences',
+  /const incoming = normalizeBrowserPrefs\(\{\s*\.\.\.proposed,/.test(backupBrowser) &&
+  /for \(const field of BROWSER_RESTORE_KEYS\)/.test(backupBrowser) &&
+  /BROWSER_RESTORE_KEYS = \[[^\]]*'darkPages'/.test(read('utils/backup/format.ts')));
 
 // ---- clear this site's data ----
 check('the site clear keeps saved sign-ins and says so', !/savedSignIns/.test(scr) && /clearSiteSignIns/.test(scr));

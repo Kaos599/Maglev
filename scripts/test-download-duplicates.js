@@ -85,7 +85,19 @@ async function lookupKeepsPlace(source) {
   url = link;
   open = true;
   assert.equal(draw().recovery, null, 'the same file opened again starts with no answer');
-  assert.match(read('components/browser/FoundDownload.tsx'), /useDownloadConflict\([^;]*probe\?\.contentType, target != null,\s*\);/);
+  const foundDownload = read('components/browser/FoundDownload.tsx');
+  assert.match(foundDownload, /const contentType = probe\?\.contentType;/,
+    'the browser download takes its MIME from the server probe');
+  const sortMemo = foundDownload.match(/const sortRequest = useMemo<SortPreviewRequest \| null>\(\s*\(\) => url && sortEnabled \? \{ name: previewName, contentType \} : null,\s*\[([^\]]*)\]/);
+  assert.ok(sortMemo?.[1].split(',').map(dep => dep.trim()).includes('contentType'),
+    'the browser download includes MIME in sort preview inputs and memo dependencies');
+  const sortEffect = foundDownload.match(/maglevEngine\.sortPreview\(sortRequest\)[\s\S]*?^  \}, (.*)\);/m);
+  assert.equal(sortEffect?.[1], '[sortRequest]',
+    'the browser download sends the MIME-bearing sort request to the engine and runs when it changes');
+  assert.match(foundDownload, /useDownloadConflict\([^;]*saveOptions\(save\.target\), contentType, target != null,\s*\);/,
+    'the browser duplicate lookup uses the same MIME and runs only while a target is open');
+  assert.match(foundDownload, /await startDownload\(t\.url, \{[^;]*\bduplicateMime: contentType,/,
+    'the browser checked Start passes the same MIME');
   console.log('PASS a new name keeps the buttons and the last answer in place');
 }
 

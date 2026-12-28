@@ -1,0 +1,5 @@
+app/browser.tsx
+components/browser/TabSwitcher.tsx
+components/browser/useTabs.ts
+utils/browser/tabStore.ts
+utils/browser/tabs.ts

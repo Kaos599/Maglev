@@ -13,11 +13,11 @@ Related: [Videos and audio](/maglev/docs/guides/video-and-audio) · [Sign in for
 
 ## Messages
 
-<h3 id="site-not-supported">No video Maglev can read here. Open it in Maglev's browser to find the video.</h3>
+<h3 id="site-not-supported">No media Maglev can save here. Open it in Maglev's browser to look there.</h3>
 
 Maglev's video reader did not recognize a supported video on this link.
 
-**What to do:** Open the link in Maglev's **Browser** tab, play the video, and check **Find videos**.
+**What to do:** Open the link in Maglev's **Browser** tab, play the video, and check **Found**.
 
 <p class="maglev-err-code">Code: <code>SITE_NOT_SUPPORTED</code></p>
 
@@ -37,7 +37,7 @@ Maglev could not finish reading the video details from this site.
 
 <p class="maglev-err-code">Code: <code>SITE_FAILED</code></p>
 
-<h3 id="site-no-video">There's no video in this post. Open it in Maglev's browser to see it.</h3>
+<h3 id="site-no-video">There's no media Maglev can save here. Open it in Maglev's browser to see it.</h3>
 
 This link points to a post without a downloadable video (for example text or images only).
 
@@ -69,11 +69,11 @@ The bundled video reader is older than what the site currently requires.
 
 <p class="maglev-err-code">Code: <code>VIDEO_SITES_OUTDATED</code></p>
 
-<h3 id="site-stream-only">This site sends the video in small pieces. Open it in Maglev's browser, play it, then tap the video in Find videos.</h3>
+<h3 id="site-stream-only">This site sends the video in small pieces. Open it in Maglev's browser, play it, then tap the video in Found.</h3>
 
 This site delivers the video in small stream pieces instead of one direct file.
 
-**What to do:** Open the page in Maglev's **Browser** tab, press play, then tap the video inside **Find videos**.
+**What to do:** Open the page in Maglev's **Browser** tab, press play, then tap the video inside **Found**.
 
 <p class="maglev-err-code">Code: <code>SITE_STREAM_ONLY</code></p>
 
@@ -125,7 +125,7 @@ The website took too long to respond.
 
 <p class="maglev-err-code">Code: <code>READ_TIMEOUT</code></p>
 
-<h3 id="lan-address">Maglev doesn't read video from addresses on your own network.</h3>
+<h3 id="lan-address">Maglev doesn't read media from addresses on your own network.</h3>
 
 Maglev does not fetch video pages from addresses on your home network.
 
@@ -240,3 +240,19 @@ The helper needed to read this site's page stopped unexpectedly.
 <h3 id="site-blocks-reader">This site isn't letting Maglev read this page right now. Open it in Maglev's browser instead.</h3>
 
 <p class="maglev-err-code">Code: <code>SITE_BLOCKS_READER</code></p>
+
+<h3 id="site-may-need-login">This site didn't show this post. It may need an account, or it was removed.</h3>
+
+A post site did not show the post without an account and did not say why.
+
+**What to do:** Open the post in Maglev's **Browser** tab to see whether it is still there, or sign in under **Settings → Video sites → Sites that use your account** and try again.
+
+<p class="maglev-err-code">Code: <code>SITE_MAY_NEED_LOGIN</code></p>
+
+<h3 id="site-photos-refused">There's no video in this post. If it has photos, X doesn't let Maglev read them. Open it in Maglev's browser to see them.</h3>
+
+X gives the video of a post but does not let Maglev read its photos.
+
+**What to do:** Open the post in Maglev's **Browser** tab to see the photos.
+
+<p class="maglev-err-code">Code: <code>SITE_PHOTOS_REFUSED</code></p>

@@ -39,10 +39,11 @@ class SignInException(
 
 /**
  * Why a read may use your account (spec step 0). [Explicit]: you tapped it. [Listed]: an `auto` read, so the site must
- * be on the list. [Grant]: a queue entry, so the site is listed or the queue has a grant for it.
+ * be on the list. [Grant]: a queue entry, so a private queue needs its own grant. Ordinary queues also accept listed sites.
  */
 sealed class Need {
     object Explicit : Need()
+    data class Handoff(val postGeneration: String, val readGeneration: Long? = null) : Need()
     object Listed : Need()
-    data class Grant(val queueId: String) : Need()
+    data class Grant(val queueId: String, val grantOnly: Boolean = false) : Need()
 }

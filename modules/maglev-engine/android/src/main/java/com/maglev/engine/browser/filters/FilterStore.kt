@@ -1175,6 +1175,7 @@ object FilterStore {
         val answered = LinkedHashSet<String>()
         /** Any list was answered, by its own host or by the fallback. */
         var reached = false
+        var blocked = false
         var staged = 0
         var live = false
         var stale = false
@@ -1220,11 +1221,15 @@ object FilterStore {
         }
         emit()
         val outcome = try {
-            runFetch(e, todo, "update")
+            runFetch(e, todo, "update", byHand = !background)
         } catch (t: Throwable) {
             abortFetch(e, t)
             emit()
             return mapOf("ok" to false, "code" to "OTHER", "message" to "The update stopped unexpectedly. Try again.")
+        }
+        if (outcome.blocked) {
+            synchronized(lock) { startAsideLocked() }
+            return mapOf("ok" to false, "code" to "BLOCKED", "message" to "List updates are paused on this connection.")
         }
         val result = synchronized(lock) {
             val r = resultOf(outcome, enabled - (active?.have ?: emptySet()))
@@ -1346,7 +1351,7 @@ object FilterStore {
 
     /** [unused]: lists that are on and not in the engine in use. With one, not everything is up to date, though nothing newer came. */
     private fun resultOf(o: FetchOutcome, unused: Set<String> = emptySet()): Map<String, Any?> = when {
-        o.stale -> mapOf("kind" to "stopped", "lists" to emptyList<String>(), "hosts" to emptyList<String>())
+        o.stale || o.blocked -> mapOf("kind" to "stopped", "lists" to emptyList<String>(), "hosts" to emptyList<String>())
         o.failed.isNotEmpty() -> mapOf("kind" to "failed", "lists" to o.failed.toList(), "hosts" to o.failedHosts.toList())
         o.refused.isNotEmpty() -> mapOf("kind" to "refused", "lists" to o.refused.toList(), "hosts" to emptyList<String>())
         o.live -> mapOf("kind" to "updated", "lists" to emptyList<String>(), "hosts" to emptyList<String>())
@@ -1413,7 +1418,7 @@ object FilterStore {
     /** Wi-Fi only or VPN only forbids a download now, or nobody asked for it and "Update lists automatically" is off. */
     private fun downloadHeld(asked: Boolean): Boolean {
         val c = app ?: return true
-        return BrowserGovernance.blockedReason(c) != null || (!asked && !ListsUpdater.autoOn(c))
+        return BrowserGovernance.blockedReason(c, requireKnown = true) != null || (!asked && !ListsUpdater.autoOn(c))
     }
 
     /**
@@ -1452,6 +1457,10 @@ object FilterStore {
         val base = synchronized(lock) { active }
         val staged = LinkedHashMap<String, Staged>()
         val left = ids.toMutableSet()
+        // Waiting for a previous compile, another list or a redirect can outlive the original connection.
+        val allowed = {
+            synchronized(lock) { e == epoch } && !downloadHeld(byHand) && (byHand || !metered(c))
+        }
         for (id in ids) {
             val current = synchronized(lock) {
                 if (e == epoch) fetching = left + staged.keys
@@ -1510,7 +1519,7 @@ object FilterStore {
             try {
                 val hasIncludes = oldFile != null && oldFile.useLines { lines -> lines.any { it.startsWith(FilterFetch.INCLUDE_MARK) } }
                 val v = if (old != null && !hasIncludes) Validators(old.etag, old.lastModified) else null
-                val f = FilterFetch.fetch(list, v, haveCopy = old != null, user = user, fallback = kind != "quickFix")
+                val f = FilterFetch.fetch(list, v, haveCopy = old != null, user = user, fallback = kind != "quickFix", allowed = allowed)
                 o.reached = true
                 val now = System.currentTimeMillis()
                 // The copy from jsDelivr that stands in for the list's own host, not a list whose route it is.
@@ -1551,6 +1560,13 @@ object FilterStore {
                     Meta(null, f.validators?.etag, f.validators?.lastModified, checked.rules, checked.bad, sha),
                     at = if (fallback) now - ListChange.FALLBACK_AGE_MS else null,
                 )
+            } catch (_: FilterFetch.PolicyBlocked) {
+                if (kind == "download") {
+                    synchronized(lock) { if (e == epoch) waiting = waiting + id }
+                    continue
+                }
+                o.blocked = true
+                break
             } catch (x: FetchException) {
                 Log.w(TAG, "$id: ${x.code} ${x.message}")
                 if (x.code == "NETWORK" || x.code == "HTTP_STATUS") {
@@ -1573,10 +1589,13 @@ object FilterStore {
                 staging.deleteRecursively()
                 return o
             }
-            if (kind == "update") failedUpdate = (failedUpdate - ids) + o.failed + o.refused
-            // Its host answers again and the copy in use stands, so an earlier "Couldn't update" is over. What this check
-            // couldn't do itself is no news for the row; a list still to be compiled loses the mark when it goes live.
-            if (kind == "quickFix") failedUpdate = failedUpdate - (o.answered - o.refused - staged.keys)
+            // Do not publish a partial update or clear prior failures after a policy change.
+            if (!o.blocked) {
+                if (kind == "update") failedUpdate = (failedUpdate - ids) + o.failed + o.refused
+                // Its host answers again and the copy in use stands, so an earlier "Couldn't update" is over. What this check
+                // couldn't do itself is no news for the row; a list still to be compiled loses the mark when it goes live.
+                if (kind == "quickFix") failedUpdate = failedUpdate - (o.answered - o.refused - staged.keys)
+            }
             if (kind == "download") {
                 // A first download that failed says so on its row. Only a switch the user tapped goes back off; a list
                 // that came with the migration stays on and is tried again with the next update. Done here, before the
@@ -1587,7 +1606,7 @@ object FilterStore {
                     if (user) switchOffLocked(bad)
                 }
             }
-            if (staged.isEmpty()) {
+            if (o.blocked || staged.isEmpty()) {
                 // AfterFetch with nothing staged: rebuild if a switch left the engine behind, else idle.
                 staging.deleteRecursively()
                 endJobLocked()

@@ -4,16 +4,22 @@
  * store, so they always agree. No React and no native imports: the history database, the prefs and the native wipe
  * counter come in through `bindTabStore`, so tests can run it with fakes.
  */
+import { hasUrlSecret } from '../backup/format.ts';
 import {
   addToGroup,
   addToNewGroup,
   closeAll as closeAllTabs,
+  closeAllGroups as closeGroupedTabs,
+  closeMany,
   closeTab,
   createGroup,
   createTabsState,
   deleteGroup,
+  getGroup,
   getTab,
+  MAX_TABS,
   moveInGroup,
+  moveSelected,
   openInGroup,
   openTab,
   removeFromGroup,
@@ -22,18 +28,41 @@ import {
   toRows,
   undoClose,
   undoMove,
+  undoSelected,
   ungroup,
   updateGroup,
   updateTab,
+  type CloseResult,
   type GroupMeta,
   type GroupRow,
   type OpenOpts,
   type OpenResult,
+  type Tab,
+  type TabGroup,
   type TabRow,
   type TabsState,
   type UndoClose,
   type UndoMove,
+  type UndoSelection,
 } from './tabs.ts';
+
+/** Do not extend the lifetime of a signed address beyond the ordinary short Undo window. */
+function carriesCredentials(value: string): boolean {
+  if (!value) return false;
+  if (hasUrlSecret(value)) return true;
+  if (!/[?#&].*=/.test(value)) return false;
+  // Redirects can also deliver a one-time code or access token in the fragment.
+  try {
+    return /[?#&](?:code|password|auth|access_token|id_token|refresh_token|token|session(?:id)?|signature|secret|api[-_]?key)=/i.test(decodeURIComponent(value));
+  } catch {
+    return true;
+  }
+}
+
+/** Deliberately separate from TabsState and all persistence paths. */
+type RecentGroup = { group: TabGroup; tabs: Tab[]; replacement?: Tab };
+type UndoForget = { previous: RecentGroup[]; epoch: number };
+type UndoTabs = UndoClose & { previous: RecentGroup[] };
 
 export type TabStoreDeps = {
   /** Saved tabs and groups, or none. Never throws. */
@@ -86,10 +115,8 @@ export function createTabStore(initialDeps: TabStoreDeps = noDeps) {
   let lastWipe: number | null = null;
   const listeners = new Set<() => void>();
 
-  /**
-   * Bumped when private browsing turns on or off. An Undo payload carries the epoch it was made in, and one from an
-   * earlier epoch does nothing: turning private browsing on or off ends the Undo window.
-   */
+  let recent: RecentGroup[] = [];
+  // One Undo notice. Replacing it or clearing history also cancels an old callback still held by another screen.
   let epoch = 0;
   const emit = () => listeners.forEach((l) => l());
 
@@ -125,7 +152,44 @@ export function createTabStore(initialDeps: TabStoreDeps = noDeps) {
     emit();
   }
 
-  const stamp = <T extends { epoch?: number }>(u: T | null): T | null => (u ? { ...u, epoch } : null);
+  /** Invalidate pending restoration even when there are no closed groups to display. */
+  function clearRecent(): void {
+    epoch++;
+    if (!recent.length) return;
+    recent = [];
+    emit();
+  }
+
+  /** Keep whole groups, newest closures first. The combined limit is the same as the live tab list. */
+  function remember(undo: UndoClose): void {
+    if (isPriv() || !deps.saveHistory() || !undo.groups.length) return;
+    const added: RecentGroup[] = [];
+    for (const { group } of undo.groups) {
+      const tabs = undo.closed.filter(({ tab }) => tab.group === group.id).map(({ tab }) => tab);
+      if (group.private || !tabs.length || tabs.some((t) =>
+        t.private || deps.isEphemeral?.(t.id) || carriesCredentials(t.url) || carriesCredentials(t.title))) continue;
+      added.push({ group, tabs, replacement: undo.replacement });
+    }
+    let remaining = MAX_TABS;
+    recent = [...added, ...recent].filter(({ tabs }) => (remaining -= tabs.length) >= 0);
+  }
+
+  /** Check sign-in ownership before commit, while the screen still knows which windows disappear. */
+  function finishClose(result: CloseResult, archive: boolean, offerUndo = true): UndoTabs | null {
+    if (!result.undo) return null;
+    const previous = recent;
+    const closed = result.undo.closed.filter(({ tab }) => !deps.isEphemeral?.(tab.id));
+    if (archive) remember(result.undo);
+    const payload = { ...result.undo, closed, previous, epoch: offerUndo && closed.length ? ++epoch : epoch };
+    commit(result.state);
+    return offerUndo && closed.length ? payload : null;
+  }
+
+  /** A stale selection must not silently operate on fewer tabs than the user chose. */
+  function canSelect(ids: string[]): boolean {
+    const current = state;
+    return !!current && ids.length > 0 && ids.every((id) => !!getTab(current, id) && !deps.isEphemeral?.(id));
+  }
 
   /** Reacts to the "Save history" setting: off deletes the saved rows, on saves the current tabs again. */
   function onPrefs(): void {
@@ -133,7 +197,7 @@ export function createTabStore(initialDeps: TabStoreDeps = noDeps) {
     const wasPriv = lastPrivate;
     lastPrivate = priv;
     if (wasPriv !== null && wasPriv !== priv) {
-      epoch += 1;
+      clearRecent();
       if (priv) {
         void deps.deleteSaved(); // nothing from before survives next to a private session
       } else if (state) {
@@ -147,6 +211,7 @@ export function createTabStore(initialDeps: TabStoreDeps = noDeps) {
     const was = lastSaveHistory;
     lastSaveHistory = on;
     if (was === null) return;
+    clearRecent();
     if (!on) void deps.deleteSaved();
     else if (state) persist(state);
   }
@@ -163,6 +228,8 @@ export function createTabStore(initialDeps: TabStoreDeps = noDeps) {
     },
 
     getState: (): TabsState | null => state,
+    getRecent: () => recent,
+    clearRecent,
 
     /** Saves the current tabs again. Used after a tab becomes ephemeral, so the row written when it opened is replaced. */
     resave(): void {
@@ -215,6 +282,7 @@ export function createTabStore(initialDeps: TabStoreDeps = noDeps) {
       }
       if (n === lastWipe) return;
       lastWipe = n;
+      clearRecent();
       if (state) commit(createTabsState(env()));
     },
 
@@ -231,20 +299,81 @@ export function createTabStore(initialDeps: TabStoreDeps = noDeps) {
     update(id: string, patch: { url?: string; title?: string }): void {
       if (state) commit(updateTab(state, id, patch));
     },
-    close(id: string): UndoClose | null {
-      if (!state) return null;
-      const r = closeTab(state, id, env());
-      if (r.undo) commit(r.state);
-      return stamp(r.undo);
+    close(id: string, options?: { offerUndo?: boolean }) {
+      return state ? finishClose(closeTab(state, id, env()), false, options?.offerUndo !== false) : null;
     },
-    closeAll(): UndoClose | null {
-      if (!state) return null;
-      const r = closeAllTabs(state, env());
+    closeAll() {
+      return state ? finishClose(closeAllTabs(state, env()), true) : null;
+    },
+    closeAllGroups() {
+      return state ? finishClose(closeGroupedTabs(state, env()), true) : null;
+    },
+    closeGroup(groupId: string) {
+      return state ? finishClose(deleteGroup(state, groupId, env()), true) : null;
+    },
+    deleteGroup(groupId: string) {
+      return state ? finishClose(deleteGroup(state, groupId, env()), false) : null;
+    },
+    closeSelected(ids: string[]) {
+      return state && canSelect(ids) ? finishClose(closeMany(state, ids, env()), false) : null;
+    },
+    undo(payload: UndoTabs): boolean {
+      if (!state || payload.epoch !== epoch) return false;
+      const next = undoClose(state, payload, env());
+      if (payload.closed.some(({ tab }) => !getTab(next, tab.id))) return false;
+      epoch++;
+      recent = payload.previous;
+      commit(next);
+      return true;
+    },
+
+    /** Restore the entire group, or leave it available until enough tabs have been closed. */
+    reopenGroup(id: string): 'ok' | 'cap' | 'missing' {
+      const entry = recent.find((r) => r.group.id === id);
+      if (!state || !entry || isPriv() || !deps.saveHistory() || getGroup(state, id)) return 'missing';
+      const current = state;
+      if (entry.tabs.some((t) => getTab(current, t.id) || deps.isEphemeral?.(t.id))) return 'missing';
+      // Merely inspecting the group must not wake its pages behind the switcher.
+      const active = getTab(current, current.activeId);
+      const replacement = active === entry.replacement ? active : undefined;
+      const next = undoClose(current, {
+        groups: [{ group: entry.group, index: current.groups.length }],
+        closed: entry.tabs.map((tab, i) => ({ tab, index: current.tabs.length + i })),
+        replacement,
+        blankId: replacement?.id ?? null,
+        previousActiveId: replacement ? entry.tabs[0].id : current.activeId,
+      }, env());
+      if (entry.tabs.some((t) => !getTab(next, t.id))) return 'cap';
+      epoch++;
+      recent = recent.filter((r) => r !== entry);
+      commit(next);
+      return 'ok';
+    },
+    forgetGroup(id: string): UndoForget | null {
+      if (!recent.some((r) => r.group.id === id)) return null;
+      const undo = { previous: recent, epoch: ++epoch };
+      recent = recent.filter((r) => r.group.id !== id);
+      emit();
+      return undo;
+    },
+    undoForget(payload: UndoForget): void {
+      if (payload.epoch !== epoch || isPriv() || !deps.saveHistory()) return;
+      epoch++;
+      recent = payload.previous;
+      emit();
+    },
+    moveSelected(ids: string[], target: string | GroupMeta | null) {
+      if (!state || !canSelect(ids)) return null;
+      const r = moveSelected(state, ids, target, env());
+      if (!r) return null;
+      const undo = { ...r.undo, epoch: ++epoch };
       commit(r.state);
-      return stamp(r.undo);
+      return { undo, groupId: r.groupId };
     },
-    undo(payload: UndoClose): void {
-      if (state && (payload.epoch ?? epoch) === epoch) commit(undoClose(state, payload, env()));
+    undoSelected(payload: UndoSelection): void {
+      if (!state || payload.epoch !== epoch || !canSelect(payload.members.map((t) => t.id))) return;
+      epoch++;
+      commit(undoSelected(state, payload));
     },
 
     // ---- groups (specs/tab-groups) ----
@@ -258,37 +387,37 @@ export function createTabStore(initialDeps: TabStoreDeps = noDeps) {
     },
     /** "Open in new tab in group" from the tab `openerId`. `meta` names the group made when the opener has none. */
     openInGroup(openerId: string, url: string, meta?: GroupMeta): { id: string | null; groupId: string | null; result: 'ok' | 'cap' } {
-      if (!state) return { id: null, groupId: null, result: 'ok' };
+      if (!state || deps.isEphemeral?.(openerId)) return { id: null, groupId: null, result: 'ok' };
       const r = openInGroup(state, openerId, url, { private: isPriv(), meta }, env());
       if (r.result === 'ok' && r.id) commit(r.state);
       return { id: r.id, groupId: r.groupId, result: r.result };
     },
     addToGroup(tabId: string, groupId: string): UndoMove | null {
-      if (!state) return null;
+      if (!state || deps.isEphemeral?.(tabId)) return null;
       const r = addToGroup(state, tabId, groupId);
-      if (r.undo) commit(r.state);
-      return stamp(r.undo);
+      if (!r.undo) return null;
+      const undo = { ...r.undo, epoch: ++epoch };
+      commit(r.state);
+      return undo;
     },
     addToNewGroup(tabId: string, meta: GroupMeta): { undo: UndoMove | null; groupId: string | null } {
-      if (!state) return { undo: null, groupId: null };
+      if (!state || deps.isEphemeral?.(tabId)) return { undo: null, groupId: null };
       const r = addToNewGroup(state, tabId, meta, env());
-      if (r.undo) commit(r.state);
-      return { undo: stamp(r.undo), groupId: r.undo ? r.groupId : null };
+      if (!r.undo) return { undo: null, groupId: null };
+      const undo = { ...r.undo, epoch: ++epoch };
+      commit(r.state);
+      return { undo, groupId: r.groupId };
     },
     undoMove(payload: UndoMove): void {
-      if (state && (payload.epoch ?? epoch) === epoch) commit(undoMove(state, payload));
+      if (!state || payload.epoch !== epoch) return;
+      epoch++;
+      commit(undoMove(state, payload));
     },
     removeFromGroup(tabId: string): void {
       if (state) commit(removeFromGroup(state, tabId));
     },
     ungroup(groupId: string): void {
       if (state) commit(ungroup(state, groupId));
-    },
-    deleteGroup(groupId: string): UndoClose | null {
-      if (!state) return null;
-      const r = deleteGroup(state, groupId, env());
-      if (r.undo) commit(r.state);
-      return stamp(r.undo);
     },
     updateGroup(groupId: string, meta: GroupMeta): void {
       if (state) commit(updateGroup(state, groupId, meta));

@@ -1,6 +1,7 @@
 package com.maglev.engine.videosites.signin
 
 import android.content.Context
+import com.maglev.engine.videosites.VideoSites
 import org.json.JSONObject
 import java.io.File
 
@@ -73,13 +74,19 @@ object PrivateMarker {
     /** True while [name] is the private session open now: its own downloads may read the one jar it uses. */
     fun isOpen(name: String): Boolean = synchronized(SignInFiles.lock) { name == session }
 
+    /** True while a private view on the shared jar is open. */
+    fun anyOpen(): Boolean = synchronized(SignInFiles.lock) { session != null }
+
     /**
      * `PrivateOff`: from `setPrivateMode(false)` and the view's destroy. Count - 1. Returns true when no private view is
      * left and the marker is set, so the caller should run [runCleanup].
      */
     fun unmark(c: Context): Boolean = synchronized(SignInFiles.lock) {
         if (count > 0) count--
-        if (count == 0) session = null
+        if (count == 0) {
+            session = null
+            VideoSites.listAnswers.clear()
+        }
         count == 0 && stateLocked(c).dirty
     }
 

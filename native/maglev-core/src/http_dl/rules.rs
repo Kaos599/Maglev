@@ -583,6 +583,25 @@ impl Admitted {
     pub const GO: Admitted = Admitted { held: false, for_others: false };
 }
 
+/// An HTTP Resume receipt distinguishes admitting work from a successful no-op.
+#[derive(Debug, Clone, Copy, serde::Serialize)]
+pub struct ResumeReceipt {
+    pub held: bool,
+    pub for_others: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub started: bool,
+}
+
+impl ResumeReceipt {
+    pub fn new(admission: Admitted, started: bool) -> Self {
+        Self { held: admission.held, for_others: admission.for_others, started }
+    }
+
+    pub fn admission(self) -> Admitted {
+        Admitted { held: self.held, for_others: self.for_others }
+    }
+}
+
 /// The resume admission's answer: [`resume_fits_space`], and when that says no, whether the transfer would have fit
 /// without `others`.
 pub fn resume_room(size: Option<u64>, held: u64, others: u64, space: Option<Space>, guard_blocked: bool) -> Admitted {

@@ -30,9 +30,10 @@ class TorrentPublicationRecoveryTest {
             Doc(name, "uri:$name", bytes, next++, 1L, next).also { docs.add(it) }
 
         fun proof(doc: Doc): TorrentDocumentProof? = if (!identity || !readable || doc !in docs) null else
-            TorrentDocumentProof(doc.uri, doc.device, doc.inode, doc.bytes.length.toLong(), doc.modified, doc.modified)
+            TorrentDocumentProof(doc.uri, doc.device, doc.inode, doc.bytes.length.toLong(), doc.modified, doc.modified,
+                contentSha256 = digest(doc.bytes))
 
-        fun attempt(doc: Doc) = PublicationAttempt(doc.uri, proof(doc))
+        fun attempt(doc: Doc) = PublicationAttempt(doc.uri, proof(doc)?.copy(contentSha256 = digest(whole)))
 
         fun save(path: String, attempt: PublicationAttempt?, proof: TorrentDocumentProof? = null) {
             saved = TorrentPublications.encode(listOf(slot to TorrentPublicationReceipt(path, proof, attempt)))
@@ -56,6 +57,9 @@ class TorrentPublicationRecoveryTest {
 
         fun names() = docs.map { it.name }.toSet()
     }
+
+    private fun digest(bytes: String): String = java.security.MessageDigest.getInstance("SHA-256")
+        .digest(bytes.toByteArray()).joinToString("") { "%02x".format(it) }
 
     private val temp = SafCopyTemp.tempName("movie.mkv", "abcd1234")
 
@@ -154,7 +158,19 @@ class TorrentPublicationRecoveryTest {
         }
         made.bytes = whole
         made.modified++
-        assertTrue(folder.recover() is PublicationRecovery.Finish)
+        val recovered = folder.recover() as PublicationRecovery.Finish
+        assertTrue(recovered.proof.canDelete(folder.proof(made)))
+    }
+
+    @Test fun recoveringAnOlderAttemptDoesNotUpgradeItsDeletionProof() {
+        val folder = Folder()
+        val made = folder.create(temp, whole)
+        val attempt = folder.attempt(made)
+        folder.save("movie.mkv", attempt.copy(identity = attempt.identity?.copy(contentSha256 = null)))
+        folder.rename(made, "movie.mkv")
+        val recovered = folder.recover() as PublicationRecovery.Finish
+        assertNull(recovered.proof.contentSha256)
+        assertFalse(recovered.proof.canDelete(folder.proof(made)))
     }
 
     @Test fun aSavedFileWhoseIdentityChangedIsUsedWithoutTheRightToDeleteIt() {
@@ -213,7 +229,7 @@ class TorrentPublicationRecoveryTest {
     }
 
     @Test fun receiptsSurviveARestartWithTheirAttempt() {
-        val proof = TorrentDocumentProof("uri", 1, 2, 3, 4, 5, 6)
+        val proof = TorrentDocumentProof("uri", 1, 2, 3, 4, 5, 6, digest("proof"))
         val rows = listOf(
             slot to TorrentPublicationReceipt("a", proof),
             slot.copy(relativePath = "b") to TorrentPublicationReceipt("b"),
@@ -231,7 +247,7 @@ class TorrentPublicationRecoveryTest {
     }
 
     @Test fun aFailedDeleteKeepsItsProofUntilTheFileIsKnownToBeGone() {
-        val proof = TorrentDocumentProof("uri", 1, 2, 3, 4, 5)
+        val proof = TorrentDocumentProof("uri", 1, 2, 3, 4, 5, contentSha256 = digest("old"))
         // The provider said no, or said yes and left the file.
         assertTrue(TorrentPublications.proofStillNeeded(proof, proof) { error("the file was read") })
         // Lost access or a provider error: nothing can be read, and nothing says the file is gone.
@@ -241,4 +257,28 @@ class TorrentPublicationRecoveryTest {
         // Changed since: the proof can never match again, and the file is not Maglev's to delete.
         assertFalse(TorrentPublications.proofStillNeeded(proof, proof.copy(changed = 9)) { error("the file was read") })
     }
+
+    @Test fun sameSecondSameInodeEditCannotBeDeletedAtAnyTimestampPrecision() {
+        for (nanos in listOf(-1L, 0L, 100L)) {
+            val original = TorrentDocumentProof("uri", 1, 2, 6, 4, 5, nanos, digest("before"))
+            val edited = original.copy(contentSha256 = digest("edited"))
+            assertTrue(original.canDelete(original.copy()))
+            assertFalse(original.canDelete(edited))
+            assertFalse(original.canDelete(original.copy(contentSha256 = null)))
+            assertFalse(TorrentPublications.proofStillNeeded(original, edited) { error("edited file was read") })
+            assertTrue(TorrentPublications.proofStillNeeded(original, original.copy(contentSha256 = null)) { error("metadata only") })
+        }
+    }
+
+    @Test fun metadataOnlyReceiptSurvivesDecodeButNeverAuthorizesRemoval() {
+        val raw = """[["tree","movie.mkv","movie.mkv",["uri",1,2,6,4,5,0]]]"""
+        val legacy = checkNotNull(TorrentPublications.decode(raw).single().second.proof)
+        val current = legacy.copy(contentSha256 = digest("edited"))
+        assertFalse(legacy.canDelete(legacy.copy()))
+        assertFalse(legacy.canDelete(current))
+        assertTrue(TorrentPublications.proofStillNeeded(legacy, current) { error("document is present") })
+        assertFalse(TorrentPublications.proofStillNeeded(legacy, null) { true })
+        assertEquals(EarlierFile.BORROWED, TorrentPublications.earlierFile(legacy, current, { true }, { true }))
+    }
+
 }

@@ -79,7 +79,9 @@ internal object TorrentPublications {
                 if (SafCopyTemp.isTempName(file.name)) return PublicationRecovery.StartAgain
                 return when (file.whole()) {
                     // Read again after the bytes, so the saved proof is of the file that was compared.
-                    true -> if (file.identity() == now) PublicationRecovery.Finish(file.name, now) else PublicationRecovery.Later
+                    true -> if (file.identity() == now) {
+                        PublicationRecovery.Finish(file.name, now.copy(contentSha256 = made.contentSha256))
+                    } else PublicationRecovery.Later
                     false -> PublicationRecovery.StartAgain
                     null -> PublicationRecovery.Later
                 }
@@ -109,10 +111,12 @@ internal object TorrentPublications {
      * Whether a proof is still needed after a delete was tried. The provider's own answer is not trusted either way: it
      * can report failure for a file it removed, and success for one that is still there. [now] is the document's identity
      * read afterwards, null when it can't be read, and then only a folder that answers and has no such file counts as
-     * [gone]. A document that changed can never match this proof again, so there is nothing left to keep.
+     * [gone]. An older receipt without a content witness remains ambiguous until the document is gone.
      */
     fun proofStillNeeded(proof: TorrentDocumentProof, now: TorrentDocumentProof?, gone: () -> Boolean): Boolean =
-        if (now != null) proof.canDelete(now) else !gone()
+        if (now == null) !gone()
+        else proof.contentSha256 == null ||
+            (proof.sameMetadata(now) && (now.contentSha256 == null || proof.canDelete(now)))
 
     fun encode(entries: Collection<Pair<TorrentPublicationKey, TorrentPublicationReceipt>>): String =
         JSONArray(entries.map { (slot, receipt) ->
@@ -143,8 +147,11 @@ internal object TorrentPublications {
     }
 
     private fun encodeProof(v: TorrentDocumentProof) =
-        JSONArray(listOf(v.uri, v.device, v.inode, v.size, v.modified, v.changed, v.changedNanos))
+        JSONArray(listOf(v.uri, v.device, v.inode, v.size, v.modified, v.changed, v.changedNanos)).apply {
+            v.contentSha256?.let { put(it) }
+        }
 
     private fun decodeProof(it: JSONArray) = TorrentDocumentProof(it.getString(0), it.getLong(1), it.getLong(2),
-        it.getLong(3), it.getLong(4), it.getLong(5), it.optLong(6, -1L))
+        it.getLong(3), it.getLong(4), it.getLong(5), it.optLong(6, -1L),
+        it.optString(7).takeIf { hash -> hash.length == 64 && hash.all { c -> c in '0'..'9' || c in 'a'..'f' } })
 }

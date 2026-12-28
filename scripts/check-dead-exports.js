@@ -23,7 +23,6 @@ const ALLOW = {
   // ==== PENDING REMOVAL ====================================================================================
   // Dead on dev when this check was added. A separate change deletes these exports; remove each entry with its export.
   'utils/videoSites.ts#BEST_HEIGHT': 'pending removal',
-  'utils/backup/format.ts#SETTINGS_STORE_KEY': 'pending removal',
   'utils/linkBatch.ts#RowState': 'pending removal',
   // ==== END PENDING REMOVAL ================================================================================
   // ---- Kept on purpose: add entries here, one reason each.

@@ -188,7 +188,7 @@ The runner is `PlaylistQueue`'s loop, generalised (`LinkQueue`; the file can kee
 | .txt over 2 MB | "This file is too big to read. Split it and try again." |
 | Engine stopped at Add | The screen stays with the engine-stopped banner and **Start engine**, as Add a link does today. Nothing is written. |
 | One link fails | Its entry gets `failed` with a code; the batch carries on. The summary counts it; Show details names why (the one-link messages: `probeErrorView`, `videoSiteErrorMessage`). |
-| Storage full | The 1.3 rule: before each entry the runner checks for a `storage_full` pause and, when the size is known, the free space. Either stops the batch: every entry left is "Not added: storage full". |
+| Storage full | The 1.3 rule: before each entry the runner checks for a `storage_full` pause and, when the size is known, the free space. Either stops the batch: every entry left is "Not added: storage full". The list stays, and its Try again runs them once there is space. |
 | Rate limit or sign-in on one site | Entries on that site stop with the reason; others carry on. **Try these with my account** works as for a playlist, for that site. |
 | A link added from elsewhere while the batch waits | The check before the add finds it: `duplicate`, counted as "already in Transfers" in the summary, not as a failure. |
 | Wi-Fi only on, no Wi-Fi | The batch waits (`waitingNetwork`) with "Waiting for Wi-Fi" (or "No internet connection" when no network is up) and carries on when Wi-Fi is back. Stop adding and Undo work while it waits. |

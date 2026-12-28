@@ -117,6 +117,9 @@ pub struct JobFile {
 pub struct Child {
     pub file_key: String,
     pub download_id: String,
+    /// The instance this job added, or an instance explicitly selected for cancellation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub transfer_instance: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

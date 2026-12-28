@@ -16,7 +16,7 @@ async function probeOwnership() {
   const { probeStreamWithAgents } = await import('../components/browser/streamProbe.ts');
   const target = { url: 'https://cdn.test/a.m3u8', pageUrl: 'https://page.test/', referer: 'https://frame.test/',
     userAgents: ['first', 'retry'], settingsUa: 'webview', allowLan: true };
-  const fresh = 'https://cdn.test/b.m3u8';
+  const fresh = 'https://cdn.test/a.m3u8#renewed';
   const order = ['headers first', 'probe first', 'headers retry', 'probe retry', 'cookie', 'refresh', 'headers new', 'probe new'];
   const refused = { ok: false, code: 'LINK_REFUSED', httpStatus: 403, debugMessage: 'refused' };
   const success = { ok: true, kind: 'hls', variants: [], audioTracks: [], durationSec: 10 };
@@ -136,6 +136,37 @@ async function probeOwnership() {
       result?.res === (accepted || pause === 'probe new' ? success : refused));
   }
 
+  {
+    const original = 'https://cdn.test/manifest?channel=one';
+    const other = 'https://cdn.test/manifest?channel=two';
+    const requests = [];
+    const result = await probeStreamWithAgents({
+      headersFor: async () => ({}), cookieFor: async () => null,
+      probeStream: async url => { requests.push(url); return url === original ? refused : success; },
+      resolveFreshStreamLink: async () => ({ ok: true, url: other, userAgent: 'webview' }),
+    }, { ...target, url: original, userAgents: ['first'] });
+    check('a refreshed link selecting another channel is never probed', requests.join() === original && result?.res === refused);
+  }
+
+  {
+    const calls = [];
+    await probeStreamWithAgents({
+      headersFor: async () => ({}), probeStream: async () => refused,
+      cookieFor: async () => { calls.push('cookie'); return null; },
+      resolveFreshStreamLink: async () => { calls.push('page'); return { ok: false }; },
+    }, { ...target, isPrivate: true, userAgents: ['first'] });
+    check('a refused private stream does not replay its player page', calls.length === 0);
+  }
+
+  {
+    let probes = 0;
+    await probeStreamWithAgents({
+      headersFor: async () => ({}), probeStream: async () => { probes++; return refused; },
+      cookieFor: async () => null, resolveFreshStreamLink: async () => ({ ok: false }),
+    }, { ...target, isPrivate: true, userAgents: ['first', 'retry'] });
+    check('a refused private stream is not probed again under another agent', probes === 1);
+  }
+
   const firstHeaders = Promise.withResolvers();
   const sent = [];
   let generation = 1;
@@ -249,7 +280,7 @@ check('both sniff listeners require the current reply channel and document',
 check('one identity accompanies page, tray and playback deliveries including same-address loads',
   (view.match(/"documentId" to documentId/g) ?? []).length === 3 &&
   /documentId = java.util.UUID.randomUUID/.test(block(view, /private fun newNonce\(/)) &&
-  (wrapper.match(/documentId\?: string/g) ?? []).length === 3);
+  (wrapper.replace(/^type ThumbnailProps = .*$/m, '').match(/documentId\?: string/g) ?? []).length === 3);
 check('main scan rejects an outgoing DOM before updating page headers',
   /PageScan.parse\(json, page, docUrl\) \?: return[\s\S]*tracker.setPageUserAgents/.test(view));
 check('the document url is tracked from onPageStarted', /pageState = pageState\.starts\(pageHost, url, privateMode\)/.test(block(view, /override fun onPageStarted\(/)));
@@ -451,7 +482,7 @@ async function screen() {
   check('undo of a clear keeps an earlier remove hidden', d.visibleFound(items, d.restoreIds(all.next, all.added)).every((i) => i.id !== 'b'));
   check('helpers return new sets', one.next !== all.next && d.restoreIds(all.next, []) !== all.next);
   const hlsA = mk('m', { stream: 'hls', url: 'https://cdn.test/v/master.m3u8' });
-  const hlsB = mk('v', { stream: 'hls', url: 'https://cdn.test/v/720/index.m3u8' });
+  const hlsB = mk('v', { stream: 'hls', url: 'https://cdn.test/v/720/index.m3u8', partOf: 'm' });
   check('a hidden variant stays hidden after its master is dismissed', d.visibleFound([hlsA, hlsB], d.dismissIds(new Set(), [hlsA], ['m']).next).length === 0);
   {
     const f = await import('../components/browser/foundFilter.ts');
@@ -586,8 +617,8 @@ async function screen() {
   check('Scan again is the first button of the header, not while selecting', /onScanAgain/.test(tray) && /testing \? null : !selecting \? \(\s*<IconButton icon="retry" accessibilityLabel=\{foundTray\.scanAgainLabel\}/.test(tray));
   check('the list raises no notice, which would sit behind it', !/showNotice/.test(tray));
   check('the empty tray offers Scan again too', /<EmptyBlock [^\n]*empty\.browser\.noFiles\.title[^\n]*onPress: scanAgain \}/.test(tray) && /const scanAgain = \(\) => \{\s*onScanAgain\(\);/.test(tray));
-  check('Undo sits in the line that is always there, so no row moves when it comes or goes', /text: undo\.message, live: true, end: \{ label: foundTray\.undo, onPress: undoNow/.test(tray) && !/undoRow/.test(tray));
-  check('Undo stays longer when Android asks for it', /setTimeout\(\(\) => setUndo\(null\), undoWindowMs\(undoTimeout\.current, UNDO_MS\)\)/.test(scr) && /getRecommendedTimeoutMillis\(UNDO_MS\)/.test(scr));
+  check('Undo sits in the line that is always there, so no row moves when it comes or goes', /text: undo\.message,\s*live: true,\s*end: \{ label: foundTray\.undo, onPress: undoNow/.test(tray) && !/undoRow/.test(tray));
+  check('Undo stays longer when Android asks for it', /setTimeout\(\(\) => setUndo\(\(current\) => current === next \? null : current\), undoWindowMs\(undoTimeout\.current, UNDO_MS\)\)/.test(scr) && /getRecommendedTimeoutMillis\(UNDO_MS\)/.test(scr));
   check('Scan again asks again for sizes nobody would tell', /forgetUnknownSizes\(\)/.test(block(scr, /const scanAgain = useCallback/)));
   check('a new page starts the list afresh: filters, search and ticks', /if \(movedDocument\) d\.files = newFilesView\(d\.allImages && d\.files\.showSmall\)/.test(block(scr, /onPage: \(id, e\) =>/)) && /d\.files = newFilesView\(d\.allImages && d\.files\.showSmall\)/.test(block(scr, /onLoadError: \(id, e\) =>/)));
   check('the end of private browsing forgets every address whose size was looked up', (scr.match(/endPrivateSiteChoices\(\);\s*clearFoundSizes\(\);/g) ?? []).length === 2 && (scr.match(/endPrivateSiteChoices\(\);/g) ?? []).length === 2);

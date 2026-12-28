@@ -80,6 +80,8 @@ export interface TabWebViewProps {
   /** Private browsing: the view bypasses the page cache. */
   privateMode: boolean;
   mediaInspection: boolean;
+  previewDocument?: string;
+  showSiteIcons: boolean;
   popupPolicy: PopupPolicy;
   popupAllowHosts: string[];
   /** Sites whose pop-ups are always refused. */
@@ -176,7 +178,7 @@ export function PageSlot({ slot, offset, pageWidth, pointerEvents, children }: P
  * ignores touches but stays mounted, so switching back is instant. A neighbour of the active tab is shown beside it
  * during a swipe, still paused (native `active` false) and without touches.
  */
-export const TabWebView = React.memo(function TabWebView({ id, url, urlSource, referrer, active, slot, offset, pageWidth, adBlock, allowAdsHosts, desktopMode, allImages = false, textZoom, privateMode, mediaInspection, popupPolicy, popupAllowHosts, popupBlockHosts, redirectBlockHosts, redirectAllowPairs, pullToRefresh, blockThirdPartyCookies = true, crossSiteAllowHosts, httpsFirst = true, globalPrivacyControl = true, refreshColor, refreshBackground, appDark, darkPages, handlers: h, register }: TabWebViewProps) {
+export const TabWebView = React.memo(function TabWebView({ id, url, urlSource, referrer, active, slot, offset, pageWidth, adBlock, allowAdsHosts, desktopMode, allImages = false, textZoom, privateMode, mediaInspection, previewDocument, showSiteIcons, popupPolicy, popupAllowHosts, popupBlockHosts, redirectBlockHosts, redirectAllowPairs, pullToRefresh, blockThirdPartyCookies = true, crossSiteAllowHosts, httpsFirst = true, globalPrivacyControl = true, refreshColor, refreshBackground, appDark, darkPages, handlers: h, register }: TabWebViewProps) {
   const ref = useRef<MaglevBrowserRef>(null);
   const [auth, setAuth] = React.useState<Exclude<BrowserHttpAuthEvent, { cancelled: true }>>();
   const closeAuth = React.useCallback(() => {
@@ -232,6 +234,8 @@ export const TabWebView = React.memo(function TabWebView({ id, url, urlSource, r
       textZoom={textZoom}
       privateMode={privateMode}
       mediaInspection={mediaInspection}
+      previewDocument={auth ? '' : previewDocument}
+      showSiteIcons={showSiteIcons}
       popupPolicy={popupPolicy}
       popupAllowHosts={popupAllowHosts}
       popupBlockHosts={popupBlockHosts}

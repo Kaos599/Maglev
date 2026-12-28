@@ -1,3 +1,4 @@
+import { SwipeNotice, noticeDismissAccessibility } from '../ui/SwipeNotice';
 import React, { useMemo, useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useTheme } from '../../context/ThemeContext';
@@ -49,22 +50,23 @@ export interface FoundLineProps {
   whole?: boolean;
   /** Read out when it appears. */
   live?: boolean;
+  dismiss?: { identity: object; onDismiss: () => void; onAccessibilityDismiss: () => void };
 }
 
 /**
  * The one line under the chips. Every message takes its turn here, so nothing pushes the rows down. It never gets
  * shorter while it is on screen: with large text a message can need two lines and the next one only one.
  */
-export function FoundLine({ text, onText, start, end, more, whole = false, live = false }: FoundLineProps) {
+export function FoundLine({ text, onText, start, end, more, whole = false, live = false, dismiss, covered }: FoundLineProps & { covered: boolean }) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const [tallest, setTallest] = useState<number>(touch.min);
   const button = (a: LineAction) => (
-    <PressableScale pressableRef={a.nodeRef} onPress={a.onPress} haptic="select" accessibilityRole="button" accessibilityLabel={a.spoken ?? a.label} style={styles.button}>
+    <PressableScale pressableRef={a.nodeRef} disabled={covered} onPress={covered ? undefined : a.onPress} haptic="select" accessibilityRole="button" accessibilityLabel={a.spoken ?? a.label} style={styles.button}>
       <Text style={styles.action}>{a.label}</Text>
     </PressableScale>
   );
-  return (
+  const row = (guard = (action: () => void) => action, dismissNow?: () => void) => (
     <View
       style={[styles.line, start ? styles.wrap : null, { minHeight: tallest }]}
       accessibilityLiveRegion={live ? 'polite' : 'none'}
@@ -77,16 +79,17 @@ export function FoundLine({ text, onText, start, end, more, whole = false, live 
     >
       {start ? button(start) : null}
       {onText ? (
-        <PressableScale pressableRef={onText.nodeRef} onPress={onText.onPress} haptic="select" accessibilityRole="button" accessibilityLabel={onText.spoken ?? text} containerStyle={styles.words} style={styles.wordsBox}>
+        <PressableScale pressableRef={onText.nodeRef} disabled={covered} onPress={covered ? undefined : onText.onPress} haptic="select" accessibilityRole="button" accessibilityLabel={onText.spoken ?? text} containerStyle={styles.words} style={styles.wordsBox}>
           <Text style={styles.text} numberOfLines={2}>{text}</Text>
         </PressableScale>
       ) : (
-        <Text style={[styles.text, start ? styles.gap : styles.words, whole ? styles.message : null]} numberOfLines={whole ? undefined : 2}>{text ?? ''}</Text>
+        <Text style={[styles.text, start ? styles.gap : styles.words, whole ? styles.message : null]} numberOfLines={whole ? undefined : 2} {...noticeDismissAccessibility(dismissNow)}>{text ?? ''}</Text>
       )}
-      {end ? button(end) : null}
+      {end ? button({ ...end, onPress: guard(end.onPress) }) : null}
       {more ? button(more) : null}
     </View>
   );
+  return dismiss ? <SwipeNotice {...dismiss}>{row}</SwipeNotice> : row();
 }
 
 const styles = StyleSheet.create({

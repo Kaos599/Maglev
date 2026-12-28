@@ -12,7 +12,9 @@
   <a href="#building-from-source"><strong>Build</strong></a>
 </p>
 
-<h3>Download YouTube, Instagram, and X videos, web files, magnets, and torrents on Android. Free, open source, no ads.</h3>
+<h3>Download YouTube, Instagram, and X videos, web files, magnets, and torrents on Android at blazingly fast speeds.</h3>
+
+<h3>Free, open source, no ads, no telemetry.</h3>
 
 <p>
   <a href="https://github.com/Kaos599/Maglev/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/Kaos599/Maglev/ci.yml?style=flat-square&label=CI&labelColor=05070A"></a>
@@ -60,10 +62,10 @@ Needs Android 7.0 or later. Not sure which one? Take the first. You can also see
 
 | APK | For | Link |
 | --- | --- | --- |
-| `Maglev-v1.7-arm64-v8a.apk` | Most phones (recommended) | [Download](https://github.com/Kaos599/Maglev/releases/download/v1.7/Maglev-v1.7-arm64-v8a.apk) |
-| `Maglev-v1.7-armeabi-v7a.apk` | Older 32-bit phones | [Download](https://github.com/Kaos599/Maglev/releases/download/v1.7/Maglev-v1.7-armeabi-v7a.apk) |
-| `Maglev-v1.7-x86_64.apk` | Emulators and Chromebooks | [Download](https://github.com/Kaos599/Maglev/releases/download/v1.7/Maglev-v1.7-x86_64.apk) |
-| `Maglev-v1.7-universal.apk` | Any device | [Download](https://github.com/Kaos599/Maglev/releases/download/v1.7/Maglev-v1.7-universal.apk) |
+| `Maglev-v1.8-arm64-v8a.apk` | Most phones (recommended) | [Download](https://github.com/Kaos599/Maglev/releases/download/v1.8/Maglev-v1.8-arm64-v8a.apk) |
+| `Maglev-v1.8-armeabi-v7a.apk` | Older 32-bit phones | [Download](https://github.com/Kaos599/Maglev/releases/download/v1.8/Maglev-v1.8-armeabi-v7a.apk) |
+| `Maglev-v1.8-x86_64.apk` | Emulators and Chromebooks | [Download](https://github.com/Kaos599/Maglev/releases/download/v1.8/Maglev-v1.8-x86_64.apk) |
+| `Maglev-v1.8-universal.apk` | Any device | [Download](https://github.com/Kaos599/Maglev/releases/download/v1.8/Maglev-v1.8-universal.apk) |
 
 <details>
 <summary>Verify APK signature and SHA-256 checksums</summary>
@@ -74,7 +76,7 @@ Every release APK is built by GitHub Actions and signed with the same key. Its S
 c8e15bd47fb39fb2248d8b501a677e61be564d52ba535e31a1608564e35df3c4
 ```
 
-Run `apksigner verify --print-certs <file.apk>` and match the `SHA-256 digest` line against that fingerprint. Each release also includes a [`SHA256SUMS`](https://github.com/Kaos599/Maglev/releases/download/v1.7/SHA256SUMS) file:
+Run `apksigner verify --print-certs <file.apk>` and match the `SHA-256 digest` line against that fingerprint. Each release also includes a [`SHA256SUMS`](https://github.com/Kaos599/Maglev/releases/download/v1.8/SHA256SUMS) file:
 
 ```bash
 sha256sum -c --ignore-missing SHA256SUMS
@@ -101,7 +103,8 @@ The full user guide, every setting and every error message are in [Maglev Docs](
 - Follow RSS feeds and get new episodes on their own.
 
 **Files and streams**
-- Download any file link in parts at the same time, and pause or resume whenever you like.
+- On supported sites, Maglev can download several parts of a large file at once.
+- Pause and pick up where you left off if the site supports resuming.
 - When a link runs out, swap in a new one and carry on.
 - Save a video stream from a web page as one file, usually MP4.
 

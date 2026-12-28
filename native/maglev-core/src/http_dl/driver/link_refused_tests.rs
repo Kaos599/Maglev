@@ -1025,6 +1025,25 @@ async fn serve_media(mime: &'static str, partial: bool) -> u16 {
                         ("application/vnd.apple.mpegurl", list.into_bytes())
                     }
                     "/master.m3u8" => ("application/vnd.apple.mpegurl", b"#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=50000\nchild.m3u8\n".to_vec()),
+                    "/master-audio.m3u8" | "/master-audio-reordered.m3u8" => {
+                        let audio = [
+                            "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"sound\",NAME=\"English\",LANGUAGE=\"en\",DEFAULT=YES,URI=\"sound-en.m3u8\"\n",
+                            "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"sound\",NAME=\"French\",LANGUAGE=\"fr\",URI=\"sound-fr.m3u8\"\n",
+                        ];
+                        let video = [
+                            "#EXT-X-STREAM-INF:BANDWIDTH=100000,RESOLUTION=640x360,AUDIO=\"sound\"\nvideo-low.m3u8\n",
+                            "#EXT-X-STREAM-INF:BANDWIDTH=300000,RESOLUTION=1920x1080,AUDIO=\"sound\"\nvideo-high.m3u8\n",
+                        ];
+                        let order = if path.contains("reordered") { [1, 0] } else { [0, 1] };
+                        let body = format!("#EXTM3U\n{}{}{}{}", audio[order[0]], audio[order[1]], video[order[0]], video[order[1]]);
+                        ("application/vnd.apple.mpegurl", body.into_bytes())
+                    }
+                    "/video-low.m3u8" | "/video-high.m3u8" | "/sound-en.m3u8" | "/sound-fr.m3u8" => {
+                        let segment = path.trim_start_matches('/').replace(".m3u8", ".ts");
+                        let body = format!("#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXTINF:4,\n{segment}\n#EXT-X-ENDLIST\n");
+                        ("text/html", body.into_bytes())
+                    }
+
                     "/blocked.m3u8" => ("text/plain", b"#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=50000\nblocked.css\n".to_vec()),
                     "/two-qualities.m3u8" => ("text/plain", concat!(
                         "#EXTM3U\n",
@@ -1096,18 +1115,66 @@ async fn a_web_page_instead_of_a_playlist_returns_not_a_file() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+async fn media_case_options(downloads: &Downloads, url: &str, dash: bool) -> String {
+    if dash {
+        r#"{"stream":{"kind":"dash","variantId":"v0.0"}}"#.to_string()
+    } else {
+        // Use the inspected ID: this URL can be a master or a standalone media playlist.
+        let probe = downloads.probe_stream(url, "{}").await.unwrap();
+        assert_eq!(probe.variants.len(), 1);
+        serde_json::json!({"stream":{"kind":"hls","variantId":probe.variants[0].id},"stream_chunks":3}).to_string()
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+async fn hls_media_fixture_submits_the_inspected_master_variant() {
+    let dir = tmpdir("hls-inspected-fixture");
+    let port = serve_media("video/mp2t", false).await;
+    let d = Downloads::build(tokio::runtime::Handle::current(), None, &dir, &dir, None, Vec::new());
+    let url = format!("http://127.0.0.1:{port}/master.m3u8");
+    let probe = d.probe_stream(&url, "{}").await.unwrap();
+    assert_eq!(probe.variants.len(), 1);
+    let options = parse_options(&media_case_options(&d, &url, false).await).unwrap();
+    assert_eq!(options.stream.unwrap().variant_id, probe.variants[0].id);
+    d.shutdown();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+async fn hls_master_reorder_resolves_the_inspected_video_and_audio_ids() {
+    use crate::http_dl::stream::{self, fetch::ReqCtx, ResolveFail, StreamError, StreamKind, StreamSpec};
+    let port = serve_media("video/mp2t", false).await;
+    let origin = format!("http://127.0.0.1:{port}");
+    let ctx = ReqCtx {
+        client: crate::http_dl::client::Client::new(), asked_password: Default::default(),
+        origin_host: "127.0.0.1".into(), origin_https: false, origin_port: None,
+        user_agent: None, referer: None, origin: None, cookie: None, auth: None, host_cookies: Vec::new(),
+    };
+    let before = stream::probe(&ctx, &format!("{origin}/master-audio.m3u8"), true).await.unwrap();
+    let high = before.variants.iter().find(|v| v.height == Some(1080)).unwrap();
+    let french = before.audio_tracks.iter().find(|a| a.lang.as_deref() == Some("fr")).unwrap();
+    assert!(high.audio_track_ids.as_ref().unwrap().contains(&french.id));
+    let spec = StreamSpec { kind: StreamKind::Hls, variant_id: high.id.clone(), audio_id: Some(french.id.clone()) };
+    let reordered = format!("{origin}/master-audio-reordered.m3u8");
+    for _ in 0..2 {
+        let resolved = stream::resolve(&ctx, &reordered, &spec).await.unwrap();
+        assert_eq!(resolved.tracks.len(), 2);
+        assert_eq!(resolved.tracks[0].items[0].url, format!("{origin}/video-high.ts"));
+        assert_eq!(resolved.tracks[1].items[0].url, format!("{origin}/sound-fr.ts"));
+    }
+    let missing = StreamSpec { audio_id: Some("missing".into()), ..spec };
+    assert!(matches!(stream::resolve(&ctx, &reordered, &missing).await, Err(ResolveFail::Stream(StreamError::Unsupported))));
+}
+
 /// Check the retained bytes as well as the state, including a valid segment before a page.
 async fn media_case(path: &str, mime: &'static str, partial: bool, reject: bool) {
     let dir = tmpdir(&format!("{path}-reject-{reject}-partial-{partial}"));
     let port = serve_media(mime, partial).await;
     let d = Downloads::build(tokio::runtime::Handle::current(), None, &dir, &dir, None, Vec::new());
     let dash = path.ends_with(".mpd");
-    let opts = if dash {
-        r#"{"stream":{"kind":"dash","variantId":"v0.0"}}"#
-    } else {
-        r#"{"stream":{"kind":"hls","variantId":"v0"},"stream_chunks":3}"#
-    };
-    d.add(&format!("http://127.0.0.1:{port}/{path}"), opts).unwrap();
+    let url = format!("http://127.0.0.1:{port}/{path}");
+    let opts = media_case_options(&d, &url, dash).await;
+    d.add(&url, &opts).unwrap();
     let start = Instant::now();
     loop {
         let cur = d.snapshots().first().cloned().unwrap_or(Value::Null);
@@ -1145,8 +1212,10 @@ async fn a_found_stream_waits_for_you_when_a_page_comes_in_place_of_a_piece() {
     let dir = tmpdir("found-stream");
     let port = serve_media("text/html", false).await;
     let d = Downloads::build(tokio::runtime::Handle::current(), None, &dir, &dir, None, Vec::new());
-    let opts = r#"{"stream":{"kind":"hls","variantId":"v0"},"stream_chunks":3,"page_url":"https://page.test/watch"}"#;
-    d.add(&format!("http://127.0.0.1:{port}/media.m3u8"), opts).unwrap();
+    let url = format!("http://127.0.0.1:{port}/media.m3u8");
+    let opts = r#"{"stream":{"kind":"hls","variantId":"v0"},"stream_chunks":3,"page_url":"https://page.test/watch"}"#
+        .replace("v0", &crate::http_dl::stream::plan::media_variant_id(&url));
+    d.add(&url, &opts).unwrap();
     let start = Instant::now();
     loop {
         let cur = d.snapshots().first().cloned().unwrap_or(Value::Null);
@@ -1214,7 +1283,9 @@ async fn a_stream_paused_before_the_restart_stays_paused_for_the_page_read_and_r
     let dir = tmpdir("stream-paused-before");
     let d = Downloads::build(tokio::runtime::Handle::current(), None, &dir, &dir, None, Vec::new());
     let url = format!("http://127.0.0.1:{port}/fmp4.m3u8");
-    let id = d.add(&url, r#"{"name":"Clip","paused":true,"stream":{"kind":"hls","variant_id":"v0"}}"#).unwrap().id;
+    let opts = r#"{"name":"Clip","paused":true,"stream":{"kind":"hls","variant_id":"v0"}}"#
+        .replace("v0", &crate::http_dl::stream::plan::media_variant_id(&url));
+    let id = d.add(&url, &opts).unwrap().id;
     wait_state(&d, "paused").await;
     let wait_marked = |d: &Arc<Downloads>| {
         d.update(&id, |r, _| {
@@ -1242,7 +1313,9 @@ async fn only_a_single_ts_track_video_stream_waits_to_be_rewrapped_into_mp4() {
     // A video stream of one MPEG-TS track: named `.mp4` from the start, and it waits for Kotlin's rewrap.
     let dir = tmpdir("rewrap-ts");
     let d = Downloads::build(tokio::runtime::Handle::current(), None, &dir, &dir, None, Vec::new());
-    let id = d.add(&format!("http://127.0.0.1:{port}/ts.m3u8"), r#"{"name":"Clip","stream":{"kind":"hls","variant_id":"v0"}}"#).unwrap().id;
+    let url = format!("http://127.0.0.1:{port}/ts.m3u8");
+    let opts = r#"{"name":"Clip","stream":{"kind":"hls","variant_id":"v0"}}"#.replace("v0", &crate::http_dl::stream::plan::media_variant_id(&url));
+    let id = d.add(&url, &opts).unwrap().id;
     let snap = wait_state(&d, "verifying").await;
     assert_eq!(snap["name"], "Clip.mp4");
     assert_eq!(snap["mux_needed"], true);
@@ -1260,7 +1333,9 @@ async fn only_a_single_ts_track_video_stream_waits_to_be_rewrapped_into_mp4() {
     // An audio save of the same stream is never rewrapped: it waits for the sound copy, as `.m4a`.
     let dir = tmpdir("rewrap-audio");
     let d = Downloads::build(tokio::runtime::Handle::current(), None, &dir, &dir, None, Vec::new());
-    d.add(&format!("http://127.0.0.1:{port}/ts.m3u8"), r#"{"name":"Clip","extract_audio":true,"stream":{"kind":"hls","variant_id":"v0"}}"#).unwrap();
+    let url = format!("http://127.0.0.1:{port}/ts.m3u8");
+    let opts = r#"{"name":"Clip","extract_audio":true,"stream":{"kind":"hls","variant_id":"v0"}}"#.replace("v0", &crate::http_dl::stream::plan::media_variant_id(&url));
+    d.add(&url, &opts).unwrap();
     let snap = wait_state(&d, "verifying").await;
     assert_eq!(snap["name"], "Clip.m4a");
     assert_eq!((snap["mux_needed"].clone(), snap["remux_to_mp4"].clone()), (true.into(), false.into()));
@@ -1270,7 +1345,9 @@ async fn only_a_single_ts_track_video_stream_waits_to_be_rewrapped_into_mp4() {
     // An fMP4 stream is already an MP4: a plain finish, no wait and no rewrap.
     let dir = tmpdir("rewrap-fmp4");
     let d = Downloads::build(tokio::runtime::Handle::current(), None, &dir, &dir, None, Vec::new());
-    d.add(&format!("http://127.0.0.1:{port}/fmp4.m3u8"), r#"{"name":"Clip","stream":{"kind":"hls","variant_id":"v0"}}"#).unwrap();
+    let url = format!("http://127.0.0.1:{port}/fmp4.m3u8");
+    let opts = r#"{"name":"Clip","stream":{"kind":"hls","variant_id":"v0"}}"#.replace("v0", &crate::http_dl::stream::plan::media_variant_id(&url));
+    d.add(&url, &opts).unwrap();
     let snap = wait_state(&d, "finished").await;
     assert_eq!(snap["name"], "Clip.mp4");
     assert_eq!(snap["remux_to_mp4"], false);

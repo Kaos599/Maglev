@@ -5,7 +5,6 @@ import android.net.Uri
 import android.util.Log
 import androidx.documentfile.provider.DocumentFile
 import com.maglev.engine.EngineHost
-import com.maglev.engine.storage.SafStorageManager
 import com.maglev.engine.storage.StorageManager
 import com.maglev.engine.subtitles.SubtitleFiles
 import kotlinx.coroutines.launch
@@ -131,27 +130,12 @@ object SubtitleStaging {
 
     private fun placedPrefs(context: Context) = context.getSharedPreferences("subtitle-placed", Context.MODE_PRIVATE)
 
-    /**
-     * Delete files on a video also removes the subtitle files Maglev wrote next to it, and only those: the paths or
-     * document URIs [placeOne] recorded. A subtitle the user added by hand, or another video's, is never touched.
-     * The record is dropped either way, since the download is gone.
-     */
-    fun removePlaced(context: Context, downloadId: String, deleteFiles: Boolean) {
+    /** Retire location-only receipts. A path or URI alone cannot authorize deleting a subtitle. */
+    fun removePlaced(context: Context, downloadId: String, deleteFiles: Boolean): Boolean = synchronized(lock) {
         val prefs = placedPrefs(context)
-        val saved = synchronized(lock) {
-            val set = prefs.getStringSet(downloadId, null)?.toList() ?: emptyList()
-            prefs.edit().remove(downloadId).apply()
-            set
-        }
-        if (!deleteFiles) return
-        for (where in saved) {
-            try {
-                if (where.startsWith("content://")) SafStorageManager.deleteDocument(context, Uri.parse(where))
-                else File(where).delete()
-            } catch (t: Throwable) {
-                Log.w(TAG, "could not delete a subtitle: ${t.javaClass.simpleName}")
-            }
-        }
+        val hasPlaced = !prefs.getStringSet(downloadId, null).isNullOrEmpty()
+        prefs.edit().remove(downloadId).apply()
+        !deleteFiles || !hasPlaced
     }
 
     /** The download was removed: stop its fetch and delete what it fetched. */
@@ -240,7 +224,7 @@ object SubtitleStaging {
                     }
                 }
                 if (files.isEmpty()) wrote = false
-                // Remembered so removing the download with its files can take these away too.
+                // Remember the location so removal can report that the subtitle was kept.
                 if (written.isNotEmpty()) placedPrefs(context).edit().putStringSet(id, written).apply()
             }
         }

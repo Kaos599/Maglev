@@ -12,7 +12,7 @@ use std::{
 };
 
 use crate::{
-    ApiError, CreateTorrentOptions, FileInfos, ManagedTorrent, ManagedTorrentShared,
+    ApiError, CreateTorrentOptions, ManagedTorrent, ManagedTorrentShared,
     api::TorrentIdOrHash,
     api_error::WithStatus,
     bitv_factory::{BitVFactory, NonPersistentBitVFactory},
@@ -111,6 +111,7 @@ struct DeferredRestore {
     folder: PathBuf,
     held: bool,
     recheck: Option<RecheckView>,
+    member_denied: bool,
 }
 
 /// Input to the engine's list while a saved torrent is changing handles.
@@ -1329,10 +1330,20 @@ impl Session {
     ) -> anyhow::Result<bool> {
         let hash = *st.info_hash();
         let key = hash.as_string();
-        self.deferred_restores.write().insert(key.clone(), DeferredRestore {
-            id, folder: st.output_folder.clone(), held, recheck: None,
-        });
-        let (add, mut opts) = st.into_add_torrent()?;
+        {
+            // Keep the last failure visible until this retry has an outcome.
+            let mut rows = self.deferred_restores.write();
+            let member_denied = manual && rows.get(&key).is_some_and(|row| row.member_denied);
+            rows.insert(key.clone(), DeferredRestore {
+                id, folder: st.output_folder.clone(), held, recheck: None, member_denied,
+            });
+        }
+        let record_failure = |err: &anyhow::Error| {
+            if let Some(row) = self.deferred_restores.write().get_mut(&key) {
+                row.member_denied = err.is::<crate::storage::filesystem::MemberAccessDenied>();
+            }
+        };
+        let (add, mut opts) = st.into_add_torrent().inspect_err(record_failure)?;
         opts.preferred_id = Some(id);
         opts.restore_deadline = Some(deadline);
         opts.restore_hash = Some(hash);
@@ -1341,33 +1352,33 @@ impl Session {
         opts.paused |= held || manual;
         opts.keep_missing_files = held;
         let add = replacement.map(AddTorrent::TorrentFileBytes).unwrap_or(add);
-        self.add_torrent(add, Some(opts)).await?;
+        self.add_torrent(add, Some(opts)).await.inspect_err(record_failure)?;
         if !manual {
             self.deferred_restores.write().remove(&key);
         }
         Ok(saved_pause)
     }
 
-    pub fn deferred_folders(&self) -> Vec<(String, PathBuf)> {
+    pub fn deferred_folders(&self) -> Vec<(String, PathBuf, bool)> {
         self.deferred_restores.read().iter()
-            .map(|(key, row)| (key.clone(), row.folder.clone())).collect()
+            .map(|(key, row)| (key.clone(), row.folder.clone(), row.member_denied)).collect()
     }
 
     /// Sample both owners under the same lock as detachment.
     pub fn with_torrent_list<R>(
         &self,
-        read: impl FnOnce(&mut dyn Iterator<Item = &ManagedTorrentHandle>, Vec<(String, PathBuf, Option<RecheckView>)>) -> R,
+        read: impl FnOnce(&mut dyn Iterator<Item = &ManagedTorrentHandle>, Vec<(String, PathBuf, Option<RecheckView>, bool)>) -> R,
     ) -> R {
         let db = self.db.read();
         let deferred = self.deferred_restores.read().iter()
-            .map(|(key, row)| (key.clone(), row.folder.clone(), row.recheck.clone()))
+            .map(|(key, row)| (key.clone(), row.folder.clone(), row.recheck.clone(), row.member_denied))
             .collect();
         read(&mut db.torrents.values(), deferred)
     }
 
-    /// Whether a deferred row came from Recheck, or None for a live or absent row.
-    pub fn deferred_is_recheck(&self, id: &str) -> Option<bool> {
-        self.deferred_restores.read().get(id).map(|row| row.recheck.is_some())
+    /// Recheck ownership and member access failure, sampled under one lock.
+    pub fn deferred_status(&self, id: &str) -> Option<(bool, bool)> {
+        self.deferred_restores.read().get(id).map(|row| (row.recheck.is_some(), row.member_denied))
     }
 
     /// A paused initialization can remain in that state after its checksum
@@ -1410,6 +1421,7 @@ impl Session {
                 id,
                 folder: saved.output_folder,
                 held: false,
+                member_denied: false,
                 recheck: Some(RecheckView { asked, all_skipped, name: handle.name() }),
             });
             db.torrents.remove(&id);
@@ -1755,25 +1767,7 @@ impl Session {
         // Even a paused handle sizes its included files during initialization.
         // Check the saved destination before opening storage, including on the next boot.
         if opts.restore_hash.is_some() {
-            self.spawner.block_in_place(|| -> std::io::Result<()> {
-                for (idx, file) in metadata.file_infos.iter().enumerate() {
-                    if file.attrs.padding || only_files.as_ref().is_some_and(|ids| !ids.contains(&idx)) {
-                        continue;
-                    }
-                    match std::fs::metadata(output_folder.join(&file.relative_filename)) {
-                        Ok(m) if m.is_file() && m.len() > file.len => {
-                            return Err(std::io::Error::new(
-                                std::io::ErrorKind::FileTooLarge,
-                                "saved file exceeds torrent length",
-                            ));
-                        }
-                        Ok(_) => {}
-                        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                        Err(e) => return Err(e),
-                    }
-                }
-                Ok(())
-            })?;
+            self.spawner.block_in_place(|| metadata.check_member_lengths(&output_folder, only_files.as_deref()))?;
         }
 
         let (managed_torrent, metadata) = {
@@ -1835,6 +1829,8 @@ impl Session {
             let handle = Arc::new(ManagedTorrent {
                 locked: RwLock::new(ManagedTorrentLocked {
                     paused: opts.paused,
+                    notice_removal: false,
+                    failed_files: None,
                     state: ManagedTorrentState::Initializing(initializing),
                     only_files,
                 }),
@@ -1890,18 +1886,38 @@ impl Session {
     }
 
     pub async fn delete(&self, id: TorrentIdOrHash, delete_files: bool) -> anyhow::Result<()> {
-        self.delete_with(id, delete_files, false).await
+        self.delete_with(id, delete_files, false, false, || Ok(())).await
     }
 
     // MAGLEV PATCH (hunk 34): the person removes the torrent, which also works on a full phone. `delete` keeps it when
     // the session can't be saved, for a caller that adds it back.
-    pub async fn remove_for_good(&self, id: TorrentIdOrHash, delete_files: bool) -> anyhow::Result<()> {
-        self.delete_with(id, delete_files, true).await
+    pub async fn remove_for_good(
+        &self, id: TorrentIdOrHash, delete_files: bool,
+        before_delete: impl FnOnce() -> anyhow::Result<()>,
+    ) -> anyhow::Result<()> {
+        self.delete_with(id, delete_files, true, false, before_delete).await
     }
 
-    async fn delete_with(&self, id: TorrentIdOrHash, delete_files: bool, when_full: bool) -> anyhow::Result<()> {
+    pub async fn remove_unfinished(
+        &self, id: TorrentIdOrHash, before_delete: impl FnOnce() -> anyhow::Result<()>,
+    ) -> anyhow::Result<()> {
+        self.delete_with(id, false, true, true, before_delete).await
+    }
+
+    async fn delete_with(
+        &self, id: TorrentIdOrHash, delete_files: bool, when_full: bool, only_unfinished: bool,
+        before_delete: impl FnOnce() -> anyhow::Result<()>,
+    ) -> anyhow::Result<()> {
         let _membership = self.membership_changes.write().await;
-        let id = self.get(id).context("no such torrent in db")?.id();
+        let torrent = self.get(id).context("no such torrent in db")?;
+        let id = torrent.id();
+        let _notice = if only_unfinished {
+            Some(torrent.freeze_unfinished()?.ok_or(TorrentNotUnfinished)?)
+        } else {
+            None
+        };
+        let checked = delete_files.then(|| torrent.freeze_file_removal()).transpose()?;
+        before_delete()?;
         if let Some(store) = self.persistence.as_ref() {
             // Keep the live handle and its files when persistence fails. The
             // JSON store finishes its commit within one poll, so a cancelled
@@ -1920,50 +1936,27 @@ impl Session {
             debug!("error pausing torrent before deletion: {e:#}")
         }
 
-        let metadata = removed.metadata.load_full().expect("TODO");
-
-        let storage = removed
-            .with_state_mut(|s| match s.take() {
-                ManagedTorrentState::Initializing(p) => p.files.take().ok(),
-                ManagedTorrentState::Paused(p) => Some(p.files),
-                ManagedTorrentState::Live(l) => l
-                    .pause()
-                    // inspect_err not available in 1.75
-                    .map_err(|e| {
-                        warn!(?id, "error pausing torrent: {e:#}");
-                        e
-                    })
-                    .ok()
-                    .map(|p| p.files),
-                _ => None,
-            })
-            .map(Ok)
-            .unwrap_or_else(|| {
-                removed
-                    .shared
-                    .storage_factory
-                    .create(removed.shared(), &metadata)
-            });
-
-        match (storage, delete_files) {
-            (Err(e), true) => return Err(e).context("torrent deleted, but could not delete files"),
-            (Ok(storage), true) => {
-                debug!("will delete files");
-                remove_files_and_dirs(&metadata.file_infos, &storage);
-                if removed.shared().options.output_folder != self.output_folder
-                    && let Err(e) = storage.remove_directory_if_empty(Path::new(""))
-                {
-                    warn!(
-                        ?id,
-                        "error removing {:?}: {e:#}",
-                        removed.shared().options.output_folder
-                    )
-                }
-            }
-            (_, false) => {
-                debug!("not deleting files")
-            }
+        // Never reconstruct storage from a path after the handle is gone. A new
+        // descriptor would silently accept a replacement as the original file.
+        let (state, failed_files) = {
+            let mut g = removed.locked.write();
+            (g.state.take(), g.failed_files.take())
         };
+        if let ManagedTorrentState::Initializing(init) = &state {
+            let _ = init.files.take();
+        }
+        if let Some((_guard, included)) = checked {
+            let files = match state {
+                ManagedTorrentState::Paused(paused) => paused.files,
+                ManagedTorrentState::Error(_) => failed_files.ok_or(TorrentFilesUnconfirmed)?,
+                _ => return Err(TorrentFilesUnconfirmed.into()),
+            };
+            let metadata = removed.metadata.load_full().ok_or(TorrentFilesUnconfirmed)?;
+            for index in included {
+                let path = &metadata.file_infos[index].relative_filename;
+                files.remove_selected_file(index, path).context(TorrentFilesUnconfirmed)?;
+            }
+        }
 
         info!(id, "deleted torrent");
         Ok(())
@@ -2198,40 +2191,6 @@ pub(crate) struct ResolveMagnetResult {
     pub seen_peers: Vec<SocketAddr>,
 }
 
-fn remove_files_and_dirs(infos: &FileInfos, files: &dyn TorrentStorage) {
-    let mut all_dirs = HashSet::new();
-    for (id, fi) in infos.iter().enumerate() {
-        if fi.attrs.padding {
-            continue;
-        }
-        let mut fname = &*fi.relative_filename;
-        if let Err(e) = files.remove_file(id, fname) {
-            warn!(?fi.relative_filename, error=?e, "could not delete file");
-        } else {
-            debug!(?fi.relative_filename, "deleted the file")
-        }
-        while let Some(parent) = fname.parent() {
-            if parent != Path::new("") {
-                all_dirs.insert(parent);
-            }
-            fname = parent;
-        }
-    }
-
-    let all_dirs = {
-        let mut v = all_dirs.into_iter().collect::<Vec<_>>();
-        v.sort_unstable_by_key(|p| std::cmp::Reverse(p.as_os_str().len()));
-        v
-    };
-    for dir in all_dirs {
-        if let Err(e) = files.remove_directory_if_empty(dir) {
-            warn!("error removing {dir:?}: {e:#}");
-        } else {
-            debug!("removed {dir:?}")
-        }
-    }
-}
-
 // Ad adapter for converting stats into the format that tracker_comms accepts.
 struct PeerRxTorrentInfo {
     info_hash: Id20,
@@ -2368,3 +2327,28 @@ mod tests {
         assert_eq!(parsed_trackers, get_trackers(&generated_parsed));
     }
 }
+
+
+/// A notification cannot retire a torrent that finished or failed before admission.
+#[derive(Debug)]
+pub struct TorrentNotUnfinished;
+
+impl std::fmt::Display for TorrentNotUnfinished {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("the torrent is no longer unfinished")
+    }
+}
+
+impl std::error::Error for TorrentNotUnfinished {}
+
+/// The row is retired but some requested file deletions were not confirmed.
+#[derive(Debug)]
+pub struct TorrentFilesUnconfirmed;
+
+impl std::fmt::Display for TorrentFilesUnconfirmed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("could not delete files")
+    }
+}
+
+impl std::error::Error for TorrentFilesUnconfirmed {}

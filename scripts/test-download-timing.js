@@ -125,6 +125,17 @@ async function main() {
   let blocked = null;
   let metered = false;
   const m = new MockDownloads({ blockedReason: () => blocked, folder: () => '/d', changed: () => {}, metered: () => metered });
+  const restored = await m.add('https://x.test/files/restored.bin', { paused: true, restoreFromBackup: true });
+  const restoredRow = () => m.snapshots().find((d) => d.id === restored.id);
+  check('restored link waits paused before probing', restoredRow()?.state === 'paused');
+  check('admitting a restored link reports an actual start', m.resume(restored.id).started === true);
+  check('repeating resume on an active link has no start receipt', m.resume(restored.id).started === undefined);
+  m.remove(restored.id, false);
+  const probing = await m.add('https://x.test/files/probing.bin', { paused: true });
+  check('releasing an initial pause during probing reports one start', m.resume(probing.id).started === true && m.resume(probing.id).started === undefined);
+  m.step(1);
+  check('the first probe continues after its pause is released', m.snapshots().find((d) => d.id === probing.id)?.state === 'downloading');
+  m.remove(probing.id, false);
   const url = 'https://x.test/files/a.bin';
   const r = await m.add(url, {});
   check('download added', r.ok === true);
@@ -143,7 +154,7 @@ async function main() {
   m.step(5);
   d = dget();
   check('a paused download counts nothing', d.activeSecs === before.activeSecs && d.sessionBytes === before.sessionBytes);
-  m.resume(r.id);
+  check('resuming a paused link reports an actual start', m.resume(r.id).started === true);
   blocked = 'wifi_only';
   m.step(5);
   d = dget();
@@ -161,6 +172,7 @@ async function main() {
   d = dget();
   check('the download finished', d.state === 'finished', d.state);
   check('finished_at is set once it finishes', d.finishedAt > 0);
+  check('resuming a finished link has no start receipt', m.resume(r.id).started === undefined);
   const dstamp = d.finishedAt;
   m.step(30);
   check('finished_at never changes', dget().finishedAt === dstamp);

@@ -79,6 +79,10 @@ const tsNames = ((/APP_ACTIONS = \[([^\]]*)\]/.exec(actionsTs) || [])[1] || '').
 check('the catalog lists the first set of actions', ['open', 'add_link', 'add_links', 'add_torrent', 'share_text', 'set_setting', 'transfer', 'undo', 'stop_maglev', 'sheet', 'press', 'back', 'list_actions'].every((n) => catalog.some((e) => e.name === n)));
 check('every app action in the catalog has a JS handler, and no handler is missing from the catalog', JSON.stringify([...tsNames].sort()) === JSON.stringify(appNames));
 check('receiver checks its action name and PrDebugHooks.enabled', /intent\.action != DebugActions\.ACTION/.test(receiverKt) && /!PrDebugHooks\.enabled\(context\)/.test(receiverKt));
+check('a debug removal requires the instance from the selected PR dump row',
+  actionsKt.includes('transferInstance (required for removal, from the selected row in the dump)') &&
+  /"transferInstance" to t\["transferInstance"\]/.test(read(dbg + 'PrDebugHooks.kt')) &&
+  /transferInstance = str\(args\.transferInstance\)[\s\S]*?if \(!transferInstance\) return fail\([\s\S]*?e\.removeTransfer\(target, true\)/.test(actionsTs));
 check('the app side answers only in a build with hooks', /PrDebugHooks\.enabled\(it\)\) DebugActions\.finishFromApp/.test(debugModuleKt) && /ready && \(context\?\.let \{ PrDebugHooks\.enabled\(it\) \}/.test(debugModuleKt));
 check('an app action with no app running says so in its answer file', /app_not_ready/.test(actionsKt) && /app_no_answer/.test(actionsKt) && /action-\$id\.json/.test(actionsKt));
 check('answers are cleaned like the dump', /DebugLogRedactor\.redact\(o\.toString\(2\), secrets\)/.test(actionsKt));

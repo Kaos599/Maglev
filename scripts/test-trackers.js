@@ -33,8 +33,16 @@ async function main() {
     /let private = self\.meta\.lock\(\)\.get\(id\)\.is_some_and\(\|m\| m\.private_discovery\);\s*let opts = AddTorrentOptions \{[^}]*\.\.Self::readd_options\([^;]*, private\)/.test(control));
   check('a Restore adds the torrent back with its restriction and keeps it on the record',
     control.includes('m.private_discovery = m.private_discovery || private;'));
-  check('an existing public transfer never inherits a private tracker',
-    /if m\.discovery != Discovery::Normal \{\s*return Err\(EngineError::duplicate\(id\)\);\s*\}\s*let merged = self\.merge_duplicate_trackers/.test(add));
+  const magnetDuplicate = /if self\.is_known\(&id, hash\) \{\s*if ([^\n{]+) \{\s*return Err\(EngineError::duplicate\(id\)\);\s*\}\s*let merged = self\.merge_duplicate_trackers\(&id, &m\.trackers\);\s*return Err\(EngineError::duplicate_merged\(id, merged\)\);/.exec(add);
+  const refusedMagnetDuplicates = magnetDuplicate?.[1].split('||').map((part) => part.trim());
+  check('an existing public transfer never inherits an unclassified or private tracker',
+    refusedMagnetDuplicates?.includes('m.discovery != Discovery::Normal'));
+  check('a backup duplicate leaves the existing tracker list alone',
+    refusedMagnetDuplicates?.includes('opts.restore_from_backup'));
+  check('ordinary public duplicates still merge their trackers and return the merge count',
+    refusedMagnetDuplicates?.length === 2 &&
+    refusedMagnetDuplicates.includes('m.discovery != Discovery::Normal') &&
+    refusedMagnetDuplicates.includes('opts.restore_from_backup'));
 
   const vendor = require('node:path').join(__dirname, '../native/maglev-core/vendor/librqbit/src');
   const source = (name) => require('node:fs').readFileSync(require('node:path').join(vendor, name), 'utf8');

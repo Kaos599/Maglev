@@ -169,9 +169,10 @@ object SignInStore {
             val j = readSites(c)
             val sites = siteList(j)
             val had = sites.removeAll { it.site == site }
+            // Refuse the operation before changing the site when grants cannot be inspected.
+            SignInGrants.revokeLocked(c, site)
             putSites(j, sites)
             writeSites(c, j)
-            SignInGrants.revokeLocked(c, site)
             had
         }
         SignInFiles.clearReadCache(c)

@@ -1,0 +1,16 @@
+utils/backup/io.ts
+utils/backup/history.ts
+utils/prefs/search.ts
+utils/stats/prefs.ts
+utils/watch/store.ts
+utils/prefs/feedAutomation.ts
+utils/watch/storeCore.ts
+scripts/test-backup-preservation.js
+scripts/test-backup-read-errors.js
+scripts/test-backup-restore-reads.js
+utils/backup/export.ts
+utils/browser/bookmarks.ts
+app/settings/backup.tsx
+scripts/test-backup-selection-ui.js
+utils/backup/import.ts
+utils/backup/migrate.ts

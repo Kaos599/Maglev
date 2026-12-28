@@ -1,3 +1,4 @@
+import { removalTarget, type RemovalOutcome } from '../../utils/transferRemoval';
 import { useCallback, useMemo } from 'react';
 import { useRouter } from 'expo-router';
 import { maglevEngine, type DebridService, type EngineResult } from 'maglev-engine';
@@ -17,6 +18,7 @@ export interface DebridActions {
    * unfinished files); one that is over just leaves the list. Finished files stay on the phone unless `deleteFiles`.
    */
   remove: (row: DebridRow, deleteFiles: boolean) => Promise<boolean>;
+  removeWithOutcome: (row: DebridRow, deleteFiles: boolean) => Promise<RemovalOutcome>;
   /** "Clear finished": finished jobs leave the list, their files stay. */
   clearFinished: (rows: readonly DebridRow[]) => Promise<void>;
   /** Copies nothing itself: answers the magnet link of a job, or null. */
@@ -27,7 +29,7 @@ export interface DebridActions {
 /** The handlers behind a debrid row, shared by the Transfers list and the detail screen. */
 export function useDebridActions(): DebridActions {
   const router = useRouter();
-  const { showNotice, pauseDownload, resumeDownload, removeDownload } = useEngineActions();
+  const { showNotice, pauseDownload, resumeDownload, removeTransfer } = useEngineActions();
 
   const fail = useCallback(
     (res: EngineResult<unknown>, service: DebridService) => {
@@ -130,27 +132,50 @@ export function useDebridActions(): DebridActions {
     [fail, router, setPaused, openFiles, openFolder, showNotice],
   );
 
-  const remove = useCallback(
-    async (row: DebridRow, deleteFiles: boolean) => {
+  const removeWithOutcome = useCallback(
+    async (row: DebridRow, deleteFiles: boolean): Promise<RemovalOutcome> => {
       const over = row.job.phase === 'done';
-      const drop = () =>
-        Promise.all(row.children.filter((d) => over || d.state === 'finished').map((d) => removeDownload(d.id, deleteFiles).catch(() => false)));
-      // A job that is over loses its files from the list first, then the job: if the app dies in between, a job with no
-      // files is left, never files tied to a job that is gone. (The engine also unties any it finds.)
-      if (over) await drop();
-      const res = await maglevEngine.debridJobAction(row.job.id, over ? 'forget' : 'cancel');
+      const drop = (finishedWhileCancelling: readonly string[] = []) => Promise.all(row.children
+        .filter((d) => over || d.state === 'finished' || finishedWhileCancelling.includes(d.id))
+        .map((d) => removeTransfer(removalTarget('download', d), deleteFiles)));
+      // A finished job leaves after its children, so an interrupted action cannot leave files tied to a missing job.
+      const first = over ? await drop() : [];
+      const childInstances: Record<string, string> = {};
+      if (!over) {
+        for (const child of row.children) {
+          if (!child.transferInstance) {
+            showNotice({ message: debridRowCopy.removeChanged, error: true });
+            return 'failed';
+          }
+          childInstances[child.id] = child.transferInstance;
+        }
+      }
+      const res = await maglevEngine.debridJobAction(row.job.id, over ? 'forget' : 'cancel', over ? undefined : childInstances);
       if (!res.ok && row.job.waitingForAnswer) {
         showNotice({ message: debridRowCopy.waitingForAnswerNotice(row.job.service) });
-        return false;
+        return 'failed';
       }
-      if (!fail(res, row.job.service)) return false;
-      // Cancel already drops the unfinished files. Finished ones are ordinary downloads again once the row is gone, so
-      // they leave the list here too (keeping their files unless asked).
-      if (!over) await drop();
-      return true;
+      if (!res.ok) {
+        if (first.some((result) => result === 'partial' || result === 'unconfirmed')) {
+          showNotice({ message: debridRowCopy.removeJobStayedUnconfirmed, error: true });
+        } else if (first.includes('removed')) {
+          showNotice({ message: debridRowCopy.removeJobStayed, error: true });
+        } else if (res.code === 'STALE_TRANSFER') {
+          showNotice({ message: debridRowCopy.removeChanged, error: true });
+        } else fail(res, row.job.service);
+        return 'failed';
+      }
+      const results = over ? first : await drop(res.finishedChildren);
+      return res.childrenUnconfirmed || results.some((result) => result !== 'removed') ? 'partial' : 'removed';
     },
-    [fail, removeDownload],
+    [fail, removeTransfer, showNotice],
   );
+
+  const remove = useCallback(async (row: DebridRow, deleteFiles: boolean) => {
+    const result = await removeWithOutcome(row, deleteFiles);
+    if (result === 'partial') showNotice({ message: debridRowCopy.removePartial, error: true });
+    return result !== 'failed';
+  }, [removeWithOutcome, showNotice]);
 
   const clearFinished = useCallback(
     async (rows: readonly DebridRow[]) => {
@@ -166,5 +191,5 @@ export function useDebridActions(): DebridActions {
 
   const openJob = useCallback((id: string) => router.push({ pathname: '/debrid/[id]', params: { id } }), [router]);
 
-  return useMemo(() => ({ run, setPaused, remove, clearFinished, magnet, openJob }), [run, setPaused, remove, clearFinished, magnet, openJob]);
+  return useMemo(() => ({ run, setPaused, remove, removeWithOutcome, clearFinished, magnet, openJob }), [run, setPaused, remove, removeWithOutcome, clearFinished, magnet, openJob]);
 }

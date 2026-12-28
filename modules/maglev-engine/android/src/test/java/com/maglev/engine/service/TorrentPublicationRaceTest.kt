@@ -145,7 +145,9 @@ class TorrentPublicationRaceTest {
             duringProviderCall()
             finalDocument = File(tree, actualName)
             check(!finalDocument.exists() && temp.renameTo(finalDocument))
-            createdProof = TorrentDocumentProof(finalDocument.path, 1, 1, finalDocument.length(), 1, 1)
+            val digest = java.security.MessageDigest.getInstance("SHA-256").digest(finalDocument.readBytes())
+                .joinToString("") { "%02x".format(it) }
+            createdProof = TorrentDocumentProof(finalDocument.path, 1, 1, finalDocument.length(), 1, 1, contentSha256 = digest)
             currentProof = createdProof
             return true
         }

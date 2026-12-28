@@ -4,6 +4,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -61,6 +62,43 @@ class VideoNoticesTest {
         assertEquals("Stopped. Added 1 of 4. 1 already in Maglev.", QueueText.result("stopped", QueueText.Counts(4, 1, 2, already = 1)))
         // A batch keeps its own words: a link already in Transfers counts as in.
         assertEquals("Added all 3 links.", QueueText.result("done", QueueText.Counts(3, 1, 0, already = 2), batch = true))
+    }
+
+    /** The notice says why a list stopped, with the site that stopped it. */
+    @Test fun aStoppedListSaysWhy() {
+        fun line(by: String?, site: String? = null, batch: Boolean = false, state: String = "done", code: String? = by) =
+            QueueText.stoppedLine(
+                JSONObject().put("state", state).put("listStoppedBy", by).put("listStoppedSite", site).put("batch", batch)
+                    .put("entries", JSONArray(listOf(JSONObject().put("result", if (code == null) "added" else "failed").put("code", code), JSONObject().put("result", "listStopped")))),
+            )
+        assertEquals("The list stopped. pinterest.com is limiting your account or connection for now.", line("SITE_RATE_LIMITED", "pinterest.com"))
+        assertEquals("The list stopped. YouTube is limiting your account for up to an hour.", line("SITE_RATE_LIMITED"))
+        assertEquals("The list stopped. Maglev isn't signed in to pinterest.com.", line("SIGN_IN_MISSING", "pinterest.com"))
+        assertEquals("The list stopped", line("SIGN_IN_MISSING"))
+        assertEquals("The list stopped. Private browsing is on.", line("SIGN_IN_PRIVATE"))
+        assertNull(line(null))
+        assertNull(line("SITE_RATE_LIMITED", "pinterest.com", batch = true))
+        // The entry that gave the reason went in since, tried alone, or failed on something else.
+        assertEquals("The list stopped", line("SIGN_IN_MISSING", "pinterest.com", code = null))
+        assertEquals("The list stopped", line("SITE_RATE_LIMITED", "pinterest.com", code = "SITE_FAILED"))
+        // You stopped it, or the disk filled, while one entry ran alone: the result says that already.
+        assertNull(line("SITE_RATE_LIMITED", "pinterest.com", state = "stopped"))
+        assertNull(line("SITE_RATE_LIMITED", "pinterest.com", state = "full"))
+    }
+
+    /** What a list never reached has not failed: 1 of 31 failed, not 27, and the list isn't "all added" either. */
+    @Test fun aStoppedListCountsOnlyWhatFailed() {
+        fun queue(vararg results: String) = JSONObject().put("entries", JSONArray(results.map { JSONObject().put("result", it) }))
+        val stopped = QueueText.counts(queue("added", "added", "failed", "listStopped", "listStopped"))
+        assertEquals(QueueText.Counts(5, 2, 1, unreached = 2), stopped)
+        assertEquals("Added 2 of 5. 1 couldn't be downloaded.", QueueText.result("done", stopped))
+        // A batch of links can't go on with what a site stopped, so there they are not added.
+        assertEquals("Added 2 of 5. 3 couldn't be added.", QueueText.result("done", stopped, batch = true))
+        assertEquals("Added 1 of 2. 1 couldn't be added.", QueueText.result("done", QueueText.counts(queue("duplicate", "listStopped")), batch = true))
+        val afterRetry = QueueText.counts(queue("added", "duplicate", "listStopped"))
+        assertEquals("Added 1 of 3. 1 already in Maglev.", QueueText.result("done", afterRetry))
+        assertEquals("Added 1 of 2.", QueueText.result("done", QueueText.counts(queue("added", "listStopped"))))
+        assertFalse(QueueText.allAdded("done", afterRetry))
     }
 
     @Test fun theResultWordsStayAsTheyWere() {

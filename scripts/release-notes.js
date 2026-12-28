@@ -8,7 +8,7 @@
  *
  * A release shows only the sections its file has: What's new, What's changed, What's fixed.
  * An optional release-notes/<version>.thanks.md (one "- " line per person) adds a Thanks section to the GitHub
- * release only. The app's own notes leave it out, because an @handle means nothing there.
+ * release only. An optional release-notes/full/<version>.md adds a full changelog after the install steps.
  */
 const fs = require('fs');
 const path = require('path');
@@ -74,7 +74,7 @@ function build(tag) {
   const people = thanks(version);
   const body = sections.map((s) => `## ${s.title}\n${s.items.map((x) => `- ${x}`).join('\n')}`).join('\n\n')
     + (people.length ? `\n\n## Thanks\n${people.map((x) => `- ${x}`).join('\n')}` : '');
-  return [
+  const releaseBody = [
     `# Maglev ${tag}`,
     '',
     `${TAGLINE}${beta}`,
@@ -93,6 +93,11 @@ function build(tag) {
     '3. Allow notifications so downloads keep running in the background.',
     '',
   ].join('\n');
+
+  const changelogPath = path.join(NOTES_DIR, 'full', `${version}.md`);
+  const changelog = fs.existsSync(changelogPath) ? fs.readFileSync(changelogPath, 'utf8').trim() : '';
+  // Installed versions show the first 4,000 characters of the release body in the update offer.
+  return changelog ? `${releaseBody}\n## Full changelog\n\n${changelog}\n` : releaseBody;
 }
 
 function draft() {

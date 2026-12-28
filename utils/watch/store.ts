@@ -2,9 +2,9 @@ import { maglevEngine } from 'maglev-engine';
 // The watch list for the app: expo-sqlite kv-store, a live hook, and the sync to the background job.
 import { useSyncExternalStore } from 'react';
 import Storage from 'expo-sqlite/kv-store';
-import { createWatchStore } from './storeCore';
+import { createWatchStore, WATCH_KEY } from './storeCore';
 import { cancelWatchNotification } from './native';
-import { MAX_WATCHES, normalizeWatches, sameWatch, type AddResult, type Watch, type WatchInput } from './logic';
+import { MAX_WATCHES, checkedWatches, watchIdentity, sameWatch, type AddResult, type Watch, type WatchInput } from './logic';
 
 const core = createWatchStore(Storage);
 
@@ -57,17 +57,31 @@ export function removeWatchFromStore(id: string): void {
   commit(core.remove(id));
 }
 
-/** Backup restore: adds the saved watches this phone does not have yet (same id or same search), up to the limit. */
+/** Restore is never permission for a background search or a mobile data request. */
 export function importWatches(raw: unknown): void {
-  const next = [...core.list()];
-  for (const w of normalizeWatches(raw)) {
-    if (next.length >= MAX_WATCHES) break;
-    if (next.some((x) => x.id === w.id || sameWatch(x, w))) continue;
-    next.push(w);
+  const saved = Storage.getItemSync(WATCH_KEY);
+  const parsed = saved === null ? [] : JSON.parse(saved);
+  const current = checkedWatches(parsed);
+  const added: Watch[] = [];
+  for (const w of checkedWatches(raw)) {
+    const match = current.find(x => x.id === w.id || watchIdentity(x) === watchIdentity(w));
+    if (match) {
+      if (match.id !== w.id || watchIdentity(match) !== watchIdentity(w)) throw new Error('Conflicting watch');
+      continue;
+    }
+    added.push({ ...w, paused: true, mobileData: false, seen: [], lastCheckedAt: 0, lastNewAt: 0, lastNewName: '' });
   }
-  if (next.length) void maglevEngine.noteNewsUse('watches');
-  core.save(next);
-  commit(next);
+  if (!added.length) return;
+  if (current.length + added.length > MAX_WATCHES) throw new Error('Watch list full');
+  // Keep local rows byte-for-field, including fields unknown to this version.
+  const encoded = JSON.stringify([...parsed, ...added]);
+  Storage.setItemSync(WATCH_KEY, latest => {
+    if (latest !== saved) throw new Error('Watches changed during restore');
+    return encoded;
+  });
+  if (Storage.getItemSync(WATCH_KEY) !== encoded) throw new Error('Watch write failed');
+  commit([...current, ...added]);
+  void maglevEngine.noteNewsUse('watches');
 }
 
 /** What the Assistant's runner needs (ToolRunnerDeps.watch). */

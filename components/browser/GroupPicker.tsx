@@ -12,6 +12,7 @@ const G = browserTabs.groups;
 
 export interface GroupPickerProps {
   visible: boolean;
+  title?: string;
   /** The tab's title, under the sheet title. */
   tabTitle: string;
   /** Only groups of the tab's own kind (`pickerGroups`), each with its tab count. */
@@ -26,11 +27,11 @@ export interface GroupPickerProps {
 }
 
 /** "Add tab to group": "New group" first, then the groups. An unnamed group reads "Unnamed group" here. */
-export function GroupPicker({ visible, tabTitle, groups, currentId, onPick, onNewGroup, onClose, returnFocusRef }: GroupPickerProps) {
+export function GroupPicker({ visible, title = G.addToGroup, tabTitle, groups, currentId, onPick, onNewGroup, onClose, returnFocusRef }: GroupPickerProps) {
   const { colors } = useTheme();
   const s = useMemo(() => makeStyles(colors), [colors]);
   return (
-    <Sheet visible={visible} onClose={onClose} title={G.addToGroup} subtitle={tabTitle} returnFocusRef={returnFocusRef} testID="group-picker">
+    <Sheet visible={visible} onClose={onClose} title={title} subtitle={tabTitle} returnFocusRef={returnFocusRef} testID="group-picker">
       <ListRow icon="plus" title={G.newGroupRow} onPress={onNewGroup} />
       {groups.map(({ group, count }) => {
         const current = group.id === currentId;

@@ -8,6 +8,7 @@ class QuickShareTextTest {
         assertEquals("Couldn't read this song", QuickShareText.errorTitle("SITE_FAILED", song = true))
         assertEquals("Couldn't read this post", QuickShareText.errorTitle("SITE_FAILED", post = true))
         assertEquals("Couldn't read this video", QuickShareText.errorTitle("SITE_FAILED"))
+        assertEquals("Couldn't read this link", QuickShareText.errorTitle("SITE_FAILED", page = true))
     }
 
     @Test fun aListSaysHowManyEntriesCameWithoutALink() {

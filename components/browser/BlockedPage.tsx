@@ -5,7 +5,7 @@ import { ThemeColors, radius, spacing, type } from '../../constants/theme';
 import { blockedPageCopy } from '../../constants/copy';
 import { filterListName } from '../../constants/filterListsCopy';
 import { PixelIcon } from '../PixelIcon';
-import { Button } from '../ui';
+import { Button, ButtonPair } from '../ui';
 
 /** Lists of trackers: a page they block is usually a tracking link on the way somewhere else. */
 const TRACKER_LISTS = new Set(['easyprivacy', 'ubo-privacy']);
@@ -50,8 +50,10 @@ export function BlockedPage({ url, reason, list, onGoBack, onOpenAnyway, onTryAg
           <Text style={s.body}>{c.couldntStartBody}</Text>
         </ScrollView>
         <View style={s.footer}>
-          <Button label={c.goBack} variant="secondary" fullWidth onPress={onGoBack} />
-          <Button label={c.tryAgain} icon="retry" fullWidth onPress={onTryAgain} />
+          <ButtonPair>
+            <Button label={c.tryAgain} icon="retry" fullWidth onPress={onTryAgain} />
+            <Button label={c.goBack} variant="secondary" fullWidth onPress={onGoBack} />
+          </ButtonPair>
         </View>
       </View>
     );
@@ -82,8 +84,10 @@ export function BlockedPage({ url, reason, list, onGoBack, onOpenAnyway, onTryAg
         <Text style={s.body}>{c.openOnce}</Text>
       </ScrollView>
       <View style={s.footer}>
-        <Button label={c.openAnyway} variant="secondary" fullWidth onPress={onOpenAnyway} />
-        <Button label={c.goBack} icon="back" fullWidth onPress={onGoBack} />
+        <ButtonPair>
+          <Button label={c.goBack} icon="back" fullWidth onPress={onGoBack} />
+          <Button label={c.openAnyway} variant="secondary" fullWidth onPress={onOpenAnyway} />
+        </ButtonPair>
       </View>
     </View>
   );

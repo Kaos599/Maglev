@@ -2,7 +2,7 @@
 
 _Installez Maglev sur Android 7.0 ou version ultérieure en moins d’une minute, choisissez l’APK adapté, vérifiez la clé de signature et restez à jour._
 
-**Réponse rapide :** Téléchargez Maglev-v1.7-universal.apk (compatible avec n’importe quel téléphone sous Android 7.0 ou version ultérieure), ouvrez-le et appuyez sur **Installer**. Gratuit, open source et sans compte.
+**Réponse rapide :** Téléchargez Maglev-v1.8-universal.apk (compatible avec n’importe quel téléphone sous Android 7.0 ou version ultérieure), ouvrez-le et appuyez sur **Installer**. Gratuit, open source et sans compte.
 
 ## Installer en 4 étapes
 
@@ -25,15 +25,15 @@ Ouvrez **Réglages → Mises à jour → Vérifier les mises à jour** dans Magl
 
   ### Quel fichier APK choisir ? (téléchargements plus légers)
 
-Chaque version sur GitHub comprend quatre fichiers. Version actuelle : **1.7**.
+Chaque version sur GitHub comprend quatre fichiers. Version actuelle : **1.8**.
 
         Fichier
         Choisissez-le pour
 
-      - `Maglev-v1.7-arm64-v8a.apk`: Most phones from the last six years
-- `Maglev-v1.7-armeabi-v7a.apk`: Older 32-bit phones
-- `Maglev-v1.7-x86_64.apk`: Chromebooks and emulators
-- `Maglev-v1.7-universal.apk`: Any device, if you are not sure
+      - `Maglev-v1.8-arm64-v8a.apk`: Most phones from the last six years
+- `Maglev-v1.8-armeabi-v7a.apk`: Older 32-bit phones
+- `Maglev-v1.8-x86_64.apk`: Chromebooks and emulators
+- `Maglev-v1.8-universal.apk`: Any device, if you are not sure
 
   ### Mise à jour automatique avec Obtainium
 

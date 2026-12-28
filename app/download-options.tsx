@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { FlatList, Image, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { useLinkParams } from '../utils/useLinkParams';
@@ -32,7 +32,7 @@ import { audioFormatOf, statsOption, videoFormat } from '../utils/stats/tag';
 import { photoFormatOf } from '../utils/stats/media';
 import { NextTimeQuestion, SignInErrorBlock, useNextTimeQuestion } from '../components/videoSites/SignInBlock';
 import { VideoReadFailed } from '../components/videoSites/VideoReadFailed';
-import { isSignInCode, openSignInTab, privateReadMode, startFailureText, takeSignedInBack } from '../utils/signIn';
+import { BROWSER_ACTION_ACCESSIBILITY_LABEL, isSignInCode, openSignInTab, privateReadMode, startFailureText, takeAccountPress, takeSignedInBack } from '../utils/signIn';
 import { signInCopy } from '../constants/copy';
 import { readerStartHelp, videoSitesCopy } from '../constants/selfUpdateCopy';
 import { startFailedNotice } from '../utils/startFailedNotice';
@@ -47,9 +47,9 @@ import {
 } from '../utils/audioLadder';
 import { coverPath, dropCover, fetchCover } from '../utils/audioCover';
 import {
-  applySoundQuality, baseNameProblem, buildVideoSiteInfo, defaultSoundQuality, defaultVideoOption, defaultSubtitlePicks, engineHeaders, errorEndsHere,
-  languageName, partsOption, phoneTrackKey, soundAfterLanguageChange, soundLanguageLabel, soundLanguageName, soundLanguageTag, suggestedBaseName,
-  offersOtherApps, videoSiteErrorAction, videoSiteErrorMessage, isMusicLink, isPostLink, siteDisplayName, photoBaseName, photoPage, postLink, videoTagsOf, type SoundQuality, type VideoSiteErrorDetails,
+  READ_WITH_ACCOUNT, applySoundQuality, baseNameProblem, buildVideoSiteInfo, defaultSoundQuality, defaultVideoOption, defaultSubtitlePicks, engineHeaders, errorEndsHere,
+  languageName, optionSoundIdentity, partsOption, phoneTrackKey, soundAfterLanguageChange, soundLanguageLabel, soundLanguageName, soundLanguageTag, suggestedBaseName,
+  linkKind, offersOtherApps, videoSiteErrorAction, videoSiteErrorMessage, isMusicLink, isPostLink, siteDisplayName, photoBaseName, photoPage, postLink, videoTagsOf, type SoundQuality, type VideoSiteErrorDetails,
   type VideoSiteOption, type VideoSitePhoto,
 } from '../utils/videoSites';
 import { startVideoSiteStream } from '../utils/videoSiteStream';
@@ -69,16 +69,23 @@ const dotExt = (ext: string) => (ext ? `.${ext}` : '');
  * Download options: every choice for one video link (picture quality, sound language and quality, subtitles, file
  * name, folder). Opened by the Quick card's More options (`?url=&holder=`, which takes over the card's running read) or
  * from a link. The read is killed when the screen is left, and it never waits more than 3 minutes. Choices apply to
- * this download only.
+ * this download only. With `file=1` the server had already named a file to the card: a read without a video ends on that file.
+ * `private=1`: private browsing was open at the tap, so the link is read and saved as one from a private tab.
  */
 export default function DownloadOptionsScreen() {
-  const params = useLinkParams<{ url?: string; holder?: string; since?: string; signInTicket?: string; from?: string; account?: string; fresh?: string; private?: string; foundOn?: string }>();
+  const params = useLinkParams<{ url?: string; holder?: string; since?: string; signInTicket?: string; from?: string; account?: string; fresh?: string; private?: string; foundOn?: string; file?: string }>();
   const router = useRouter();
   const url = typeof params.url === 'string' ? params.url.trim() : '';
-  const ticket = typeof params.signInTicket === 'string' ? params.signInTicket.trim() : '';
+  const ticket = params.private !== '1' && typeof params.signInTicket === 'string' ? params.signInTicket.trim() : '';
   // The Quick card's Sign in to {site} arrives with a one-shot ticket. The ticket leaves the route first, so a remount,
   // a rotation or the read after Back to the video never fires it again; then the engine says which site it was for.
   const ticketTaken = useRef(false);
+  // Clearing the ticket param is part of the handoff. A change of URL or privacy ends it.
+  const ticketUrl = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    ticketUrl.current = params.private === '1' ? null : url;
+    return () => { ticketUrl.current = null; };
+  }, [url, params.private]);
   // The site the ticket named: the screen under the sign-in tab is idle (not on a block), so it needs the site to take the word back.
   const ticketSite = useRef<string | null>(null);
   useEffect(() => {
@@ -86,7 +93,7 @@ export default function DownloadOptionsScreen() {
     ticketTaken.current = true;
     router.setParams({ signInTicket: undefined });
     void maglevEngine.signInTakeTicket(ticket).then((res) => {
-      if (res.ok && res.site) {
+      if (ticketUrl.current === url && res.ok && res.site) {
         ticketSite.current = res.site;
         openSignInTab(router, res.site, url, url);
       }
@@ -99,14 +106,15 @@ export default function DownloadOptionsScreen() {
   // Add a link hands a post with photos over with `from=add-link`. The app's own links never carry `from` from outside
   // (the native intent strips it), so it vouches for the link like the Quick card does: the read starts without a second tap.
   // `account` is the account choice (on or off) the person made there, `fresh=1` is Try again (read the page again, not the engine's cached answer),
-  // and the old line follows: `account=on` is the account choice that read already succeeded with, and `private=1` keeps the host out of Stats.
+  // and `private=1` overrides the account choice and keeps the host out of Stats.
   const handoff = params.from === 'add-link';
   return (
     <DownloadOptions
-      key={`${url}|${holder ?? ''}`}
+      key={`${url}|${holder ?? ''}|${params.private === '1'}`}
       url={url}
       holder={holder}
       since={since}
+      file={params.file === '1'}
       handoff={handoff}
       ticketSite={ticketSite}
       account={handoff && (params.account === 'on' || params.account === 'off') ? params.account : null}
@@ -131,7 +139,7 @@ function SpotlightNotice({ url, page, sound }: { url: string; page: string; soun
   return saved ? <Banner tone="info" title={notices.addDownload.alreadyDownloaded} body={JSON.parse(saved)} /> : null;
 }
 
-function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fresh, privateOpen, foundOn }: { url: string; holder: string | null; since: number | null; handoff: boolean; ticketSite: { current: string | null }; account: SignInMode | null; fresh: boolean; privateOpen: boolean; foundOn?: string }) {
+function DownloadOptions({ url, holder, since, file, handoff, ticketSite, account, fresh, privateOpen, foundOn }: { url: string; holder: string | null; since: number | null; file: boolean; handoff: boolean; ticketSite: { current: string | null }; account: SignInMode | null; fresh: boolean; privateOpen: boolean; foundOn?: string }) {
   const { colors } = useTheme();
   // Edge-to-edge Android does not resize for the keyboard, so lift the list and the Download button by what it covers.
   const { ref: kbRef, inset: kbInset } = useKeyboardInset();
@@ -167,6 +175,7 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fre
   // Photo and All: the places in the post you unticked (every photo and video starts ticked).
   const previousTiles = useRef<PostItemTile[] | null>(null);
   const requestedPost = useRef('');
+  const requestedTrack = useRef<ReturnType<typeof optionSoundIdentity>>(null);
   const [visibleItems, setVisibleItems] = useState<Set<number>>(() => new Set());
   const showItems = useCallback(({ viewableItems }: { viewableItems: { item: PostItemTile }[] }) => {
     setVisibleItems(new Set(viewableItems.map(({ item }) => item.position)));
@@ -193,11 +202,15 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fre
   const [refresh, setRefresh] = useState<'checking' | null>(null);
   // Your account: what the last read said, whether the Your account row shows, and the person's pick for this screen.
   const [signInUse, setSignInUse] = useState<SignInUse | null>(null);
+  const [postGeneration, setPostGeneration] = useState<string | undefined>(undefined);
   const [accountSite, setAccountSite] = useState<string | null>(null);
   const [accountOn, setAccountOn] = useState(false);
   // The account mode later reads keep (the stale-answer read must not undo a pick); null until the person picks one, or
   // off for a post from a private tab.
   const accountModeRef = useRef<SignInMode | null>(privateReadMode(null, privateOpen) ?? null);
+  // Private browsing: the answer on the form was read with your account. Only a choice on this screen may read with it again.
+  const accountAnswerRef = useRef(false);
+  const [accountExpired, setAccountExpired] = useState(false);
   const nextTime = useNextTimeQuestion(signInUse);
 
   // One read at a time: a new start kills the old read and makes its late answer count for nothing.
@@ -218,8 +231,8 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fre
   // callbacks below are created once.
   const nameTouchedRef = useRef(nameTouched);
   nameTouchedRef.current = nameTouched;
-  const modeRef = useRef({ mode, touched: modeTouched });
-  modeRef.current = { mode, touched: modeTouched };
+  const modeRef = useRef({ mode, touched: modeTouched, pickKey });
+  modeRef.current = { mode, touched: modeTouched, pickKey };
   const subtitleSettingsRef = useRef(settings.subtitles);
   subtitleSettingsRef.current = settings.subtitles;
 
@@ -294,6 +307,7 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fre
       : null;
   const picked: VideoSiteOption | null =
     activeMode === 'audio' ? (ladderMode ? audioPicked : audioRow) : (videoRows.find((o) => optionKey(o) === pickKey) ?? defaultVideoOption(displayed, videoPrefs.streamQuality) ?? displayed[0] ?? null);
+  const qualityPick = activeMode === 'audio' && rung ? `${audioFormat}:${rung.kbps}:${rung.lossless}` : picked ? optionKey(picked) : '';
   const activeTier: SoundQuality = tier ?? defaultSoundQuality(picked, info?.audioOptions ?? []);
   const track = info?.audioTracks.find((t) => t.key === info.trackKey) ?? null;
   // A photo's size is not known before it downloads, so Photo has no space check here (the engine still has its own).
@@ -310,9 +324,23 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fre
     async (fresh: boolean, takeOver: string | null, quiet = false, fromDownload = false, mode?: SignInMode) => {
       // A check never starts under a Download that is already adding: it would replace the links that add is using.
       if (quiet && addingRef.current) return;
+      // The form stays, but nothing starts from it: a read without the account could show another version of the page, and
+      // the download would then be that one.
+      const accountRanOut = () => {
+        startAfterReadRef.current = false;
+        setStartAfterRead(false);
+        setRefresh(null);
+        setAddError(null);
+        setAccountExpired(true);
+        setPhase('open');
+      };
+      if (privateOpen && quiet && !mode && accountAnswerRef.current && accountModeRef.current !== 'on') {
+        accountRanOut();
+        return;
+      }
       cancelRead();
       const mine = ++token.current;
-      const readId = `options-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+      const readId = `options-${privateOpen ? 'private-' : ''}${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
       readIdRef.current = readId;
       let timedOut = false;
       refreshingRef.current = quiet;
@@ -322,6 +350,7 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fre
         setPhase('reading');
       }
       setAddError(null);
+      setAccountExpired(false);
       // A read handed over by the card has used part of its 3 minutes already.
       const limit = takeOver ? msLeftOfReadLimit(since, Date.now()) : msLeftOfReadLimit(null, Date.now());
       limitTimer.current = setTimeout(() => {
@@ -331,13 +360,31 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fre
         readIdRef.current = null;
         if (id) void maglevEngine.videoSitesCancel(id);
       }, limit);
-      if (mode) accountModeRef.current = privateReadMode(mode, privateOpen);
+      // A route parameter cannot turn on a private account. A verified card handoff supplies one answer;
+      // only an explicit account choice in Options can authorize another read.
+      if (privateOpen) {
+        if (mode === 'off' || accountModeRef.current !== 'on') accountModeRef.current = 'off';
+      } else if (mode) accountModeRef.current = mode;
       if (!quiet && !privateOpen) void maglevEngine.noteNewsUse('video');
       const res = await maglevEngine.videoSitesOptions(url, readId, takeOver, fresh, takeOver ? since : null, accountModeRef.current ?? undefined);
       if (mine !== token.current) return;
       dropLimit();
       if (readIdRef.current === readId) readIdRef.current = null;
       refreshingRef.current = false;
+      // Add a link asks the server for the file and shows it. `file=1` there means the page was read already, and `ended` how
+      // that read ended: it is shown when the server names no file after all.
+      const endOnFile = (ended: string, details?: VideoSiteErrorDetails | null) => {
+        if (!file || quiet) return false;
+        router.replace({
+          pathname: '/add-download',
+          params: {
+            url, from: 'share', file: '1', ended,
+            ...(details?.site ? { endedSite: details.site } : {}), ...(details?.source ? { endedSource: details.source } : {}),
+            ...(privateOpen ? { private: '1' } : {}),
+          },
+        });
+        return true;
+      };
       const fail = (code: string, details?: VideoSiteErrorDetails | null) => {
         if (startAfterReadRef.current) {
           startAfterReadRef.current = false;
@@ -350,24 +397,41 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fre
         }
         setRefresh(null);
         setErrorCode(code);
-        setErrorText(videoSiteErrorMessage(code, details, isPostLink(url), isMusicLink(url)));
+        setErrorText(videoSiteErrorMessage(code, details, isPostLink(url), isMusicLink(url), linkKind(url) === 'page'));
         setErrorDetails(details ?? null);
         setPhase('error');
       };
-      if (!res.ok) {
-        // The engine ends a read at the limit itself (CANCELLED): nothing else cancels a read this screen still waits for.
-        const limitHit = timedOut || res.code === 'CANCELLED';
-        fail(limitHit ? 'READ_TIMEOUT' : (res.code ?? 'SITE_FAILED'), limitHit ? null : res.details);
+      if (timedOut) {
+        if (!endOnFile('READ_TIMEOUT')) fail('READ_TIMEOUT');
         return;
       }
-      let parsed: { _type?: string; formats?: unknown } | null = null;
+      if (!res.ok) {
+        // The engine ends a read at the limit itself (CANCELLED): nothing else cancels a read this screen still waits for.
+        const limitHit = res.code === 'CANCELLED';
+        const code = limitHit ? 'READ_TIMEOUT' : (res.code ?? 'SITE_FAILED');
+        const details = limitHit ? null : res.details;
+        if (!endOnFile(code, details)) fail(code, details);
+        return;
+      }
+      let parsed: { _type?: string; formats?: unknown; [READ_WITH_ACCOUNT]?: boolean } | null = null;
       try {
         parsed = JSON.parse(res.json);
       } catch {
         parsed = null;
       }
+      // An automatic retry also reports used. Only native code can mark a handoff as explicitly requested.
+      const consent = privateOpen && !!takeOver && res.signIn?.used === true && res.signIn.explicit === true;
+      if (privateOpen && !consent && accountModeRef.current !== 'on' && (res.signIn?.used || parsed?.[READ_WITH_ACCOUNT])) {
+        if (!endOnFile('SITE_FAILED')) fail('SITE_FAILED');
+        return;
+      }
+      if (privateOpen && accountAnswerRef.current && mode !== 'off' && !res.signIn?.used) {
+        accountRanOut();
+        return;
+      }
       // A playlist goes to Choose videos: its picker has its own quality row.
       if (parsed?._type === 'playlist') {
+        if (endOnFile('PLAYLIST')) return;
         router.replace({ pathname: '/choose-videos', params: { url, ...(privateOpen ? { private: '1' } : {}) } });
         return;
       }
@@ -375,9 +439,12 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fre
       const support = await loadPlaybackSupport();
       if (mine !== token.current) return;
       const built = parsed ? buildVideoSiteInfo(parsed, {}, support) : null;
+      const none = !Array.isArray(parsed?.formats) || parsed.formats.length === 0;
+      const nothing = none ? 'SITE_NO_VIDEO' : 'SITE_NO_FORMAT';
+      // Pictures are no video, so they don't replace a file.
+      if (!built?.options.length && endOnFile(built?.photos.length ? 'PHOTOS' : nothing)) return;
       if (!parsed || !built || (built.options.length === 0 && built.photos.length === 0)) {
-        const none = !Array.isArray(parsed?.formats) || parsed.formats.length === 0;
-        fail(none ? 'SITE_NO_VIDEO' : 'SITE_NO_FORMAT');
+        fail(nothing);
         return;
       }
       const previous = previousTiles.current;
@@ -400,15 +467,20 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fre
       // A read again after the answer went stale keeps what you chose, where the new read still offers it.
       // The first read starts from the Sound language setting: the phone's language track when the video has one.
       const phoneKey = videoPrefs.soundLanguage === 'phone' ? phoneTrackKey(built) : null;
-      setTrackKey((k) => (k && built.audioTracks.some((t) => t.key === k) ? k : phoneKey));
+      setTrackKey((key) => {
+        if (!key) return phoneKey;
+        if (built.audioTracks.some((t) => t.key === key)) return key;
+        // A language can lose its plain AAC files and still have a playable playlist.
+        return buildVideoSiteInfo(parsed, { track: key }, support).options.length ? key : phoneKey;
+      });
       const start = defaultVideoOption(built.options, videoPrefs.streamQuality) ?? built.options[0] ?? null;
       setPickKey((k) => (k && built.options.some((o) => !o.audioOnly && optionKey(o) === k) ? k : start ? optionKey(start) : null));
-      // A post of photos only opens on Photo and one with photos and videos on All, so its name is the post's (no height in it).
-      const itemsFirst = !start || (built.photos.length > 0 && built.videoItems.length > 0);
-      // A screen that opens on Audio (the Save as setting) names the file from the sound, which carries no height.
-      const opensOnAudio = activeModeOf(modeRef.current.mode, modeChoices(built.options, built.photos.length, built.videoItems.length), modeRef.current.touched) === 'audio';
-      const nameRow = opensOnAudio ? built.options.find((o) => o.audioOnly) ?? start : start;
-      setBaseName((n) => (n && nameTouchedRef.current ? n : itemsFirst || !nameRow ? photoBaseName(built) : suggestedBaseName(built, nameRow)));
+      // The name follows what the screen shows: a post's name on Photo and All (no height in it), the sound's on Audio (no
+      // height either), else the quality you picked when this read still has it. A read again must not name a 288p file 1080p.
+      const shown = activeModeOf(modeRef.current.mode, modeChoices(built.options, built.photos.length, built.videoItems.length), modeRef.current.touched);
+      const keptRow = built.options.find((o) => !o.audioOnly && optionKey(o) === modeRef.current.pickKey) ?? start;
+      const nameRow = shown === 'photo' || shown === 'all' ? null : shown === 'audio' ? built.options.find((o) => o.audioOnly) ?? start : keptRow;
+      setBaseName((n) => (n && nameTouchedRef.current ? n : nameRow ? suggestedBaseName(built, nameRow) : photoBaseName(built)));
       setSubLangs((l) => (l.length > 0 ? l.filter((x) => built.subtitles.some((s) => s.language === x)) : defaultSubtitlePicks(built, effectiveLanguages(subtitleSettingsRef.current))));
       // The person already tapped Download for this check, so it starts now instead of asking for a second tap.
       const startNow = startAfterReadRef.current || (quiet && fromDownload && !mode);
@@ -418,9 +490,16 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fre
         setStartAfterRead(true);
         setStartTick((n) => n + 1);
       }
-      const use = res.signIn ?? null;
+      const privateAccount = privateOpen && (consent || (accountModeRef.current === 'on' && !!res.signIn?.used));
+      if (privateOpen) {
+        accountAnswerRef.current = privateAccount;
+        setPostGeneration(privateAccount ? res.signIn?.postGeneration : undefined);
+        if (privateAccount && res.signIn?.site) setAccountSite(res.signIn.site);
+      }
+      // A per-video choice never asks about saving the site or looks up the browser's account status.
+      const use = privateOpen ? null : res.signIn ?? null;
       setSignInUse(use);
-      setAccountOn(accountModeRef.current === 'on' || (accountModeRef.current !== 'off' && !!use?.used));
+      setAccountOn(privateAccount || accountModeRef.current === 'on' || (accountModeRef.current !== 'off' && !!use?.used));
       // The Your account row shows when the read used your account, the site is listed, or Maglev knows you're signed
       // in. Once shown it stays, so choosing Don't use doesn't take the row away.
       if (use?.site) {
@@ -432,7 +511,7 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fre
     },
     // Refs carry what changes between renders (the typed name, the subtitle settings); a changed value must not restart a read.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [url, since, router, cancelRead, privateOpen],
+    [url, since, file, router, cancelRead, privateOpen],
   );
 
   // Update now: the person asked, so this may use mobile data even with "Update on mobile data" off. Then the same
@@ -460,7 +539,7 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fre
   // on the video instead of on the sign-in block again. A tap on Back that recorded nothing leaves the block as it is.
   // From the Quick card's ticket the screen is idle ('ask') under the tab, so the ticket's site takes the word too; takeSignedInBack is once-only.
   const blockedSite = phase === 'error' && errorCode && isSignInCode(errorCode) ? errorDetails?.site?.trim() || null : null;
-  const backSite = blockedSite ?? (phase === 'ask' ? ticketSite.current : null);
+  const backSite = privateOpen ? null : blockedSite ?? (phase === 'ask' ? ticketSite.current : null);
   useFocusEffect(
     useCallback(() => {
       if (backSite && url && takeSignedInBack(backSite, url)) void startRead(true, null, false, false, 'on');
@@ -481,7 +560,10 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fre
     }
     let alive = true;
     if (handoff) {
-      void startRead(fresh, holder, false, false, account ?? undefined);
+      // A route can't turn on the account in private; a press on Add a link for this link can.
+      const pressed = privateOpen && takeAccountPress(url);
+      if (pressed) accountModeRef.current = 'on';
+      void startRead(fresh, holder, false, false, pressed ? 'on' : account ?? undefined);
       return;
     }
     void consumeTrustedShare(url).then((trusted) => {
@@ -597,15 +679,18 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fre
       setAddError(stopped ? engineStoppedBody(res) : startFailureText(res));
       return false;
     }
+    // A private card's explicit retry can grant the queue access while page reads stay off.
+    const privateQueueGrant = privateOpen && accountOn && accountSite && postGeneration;
     const res = await maglevEngine.videoQueueStart({
       title: info.title || base,
       pageUrl: postLink(url),
       quality: all ? allQueueQuality(videoPrefs.streamQuality) : 'photo',
       // A queue can only say a folder, so the card offers only choices that can be said as one.
       ...(save.queue().folder ? { folder: save.queue().folder as string } : {}),
-      signIn: accountModeRef.current === 'off' ? 'off' : 'auto',
+      signIn: accountModeRef.current === 'off' && !privateQueueGrant ? 'off' : 'auto',
       // The queue reads the post again for each item, so the account this read used travels as the queue's grant.
       ...(accountSite && accountOn ? { usedSite: accountSite, useAccount: true } : {}),
+      ...(privateOpen && postGeneration ? { postGeneration } : {}),
       // Private browsing: the queue's adds (photos and videos) ask Stats to store no host.
       ...(privateOpen ? { noSite: true } : {}),
       entries: postEntries(itemTiles, url, base, all),
@@ -629,19 +714,13 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fre
     if (itemMode && itemCount === 0) return;
     requestedPost.current = postPickKey(activeMode, itemTiles);
     setQueuedAdd(queued);
-    if (refreshingRef.current) {
-      // The answer is being checked again: wait for it, then start (see the effect below).
+    if (!answerIsFresh(readAt, Date.now()) || refreshingRef.current) {
+      // Keep the track the person saw at the tap, even if the refresh already started behind the form.
+      requestedTrack.current = itemMode ? null : optionSoundIdentity(picked, qualityPick);
       queuedAfterReadRef.current = queued;
       startAfterReadRef.current = true;
       setStartAfterRead(true);
-      return;
-    }
-    if (!answerIsFresh(readAt, Date.now())) {
-      // The links may have expired: read again behind the form, then the download starts by itself.
-      queuedAfterReadRef.current = queued;
-      startAfterReadRef.current = true;
-      setStartAfterRead(true);
-      void startRead(true, null, true, true);
+      if (!refreshingRef.current) void startRead(true, null, true, true);
       return;
     }
     startAfterReadRef.current = false;
@@ -667,7 +746,7 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fre
       const rowM4a = !!(picked.extractAudio || picked.stream || picked.ext.toLowerCase() === 'm4a');
       const savedConversion = audioSave ? audioSave.audioFormat : audioFormat === 'mp3' ? 'mp3' : rowM4a ? 'm4a' : null;
       const convertTo = activeMode === 'audio' && !joined ? savedConversion : null;
-      const cover = convertTo ? await fetchCover(info.thumbnail, info.id || String(readAt)) : null;
+      const cover = convertTo && !privateOpen ? await fetchCover(info.thumbnail, info.id || String(readAt)) : null;
       const coverFile = coverPath(cover);
       let res;
       try {
@@ -690,7 +769,8 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fre
           ...(queued ? { paused: true, queued: true } : {}),
           // A video Maglev joins (or rewraps from a stream) carries its title, channel, date, description, chapters and
           // thumbnail inside the file, with the subtitles asked for below, when the Video sites setting says so.
-          ...(activeMode === 'video' && (joined || picked.stream) && videoPrefs.embedInVideo ? { videoTags: videoTagsOf(info) } : {}),
+          // VideoEmbed fetches the thumbnail separately, so leave its address out on a private save.
+          ...(activeMode === 'video' && (joined || picked.stream) && videoPrefs.embedInVideo ? { videoTags: videoTagsOf(privateOpen ? { ...info, thumbnail: null } : info) } : {}),
         };
         // A site that only streams: the row is a playlist, saved by the stream path. Its MP3 and tag options go along,
         // since the sound is converted or tagged after the stream is saved, just as for a plain file.
@@ -708,7 +788,7 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fre
               ...(info.lyricsTrack ? { lyricsTrack: info.lyricsTrack } : {}),
               ...(info.artist ? { lyricsArtist: info.artist } : {}),
               ...(info.lyricsLead ? { lyricsLead: info.lyricsLead } : {}),
-              ...(info.lyricsPrivate ? { lyricsPrivate: true } : {}),
+              ...(privateOpen || info.lyricsPrivate ? { lyricsPrivate: true } : {}),
             }
           : {};
         res = picked.stream
@@ -730,7 +810,7 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fre
         haptic('commit');
         save.remember();
         // The subtitles are fetched in the background and saved next to the video when it finishes.
-        if (activeMode === 'video' && subsOn && subLangs.length > 0) void maglevEngine.videoSitesSubtitles(url, subLangs, res.id, accountModeRef.current === 'off' ? 'off' : 'auto');
+        if (activeMode === 'video' && subsOn && subLangs.length > 0) void maglevEngine.videoSitesSubtitles(url, subLangs, res.id, privateOpen || accountModeRef.current === 'off' ? 'off' : 'auto');
         if (queued) showNotice(queuedNotice());
         else await settleMorph();
         if (leftRef.current) return;
@@ -760,7 +840,22 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fre
 
   // The check a tap waited for is in: start the download it asked for, on the new answer.
   useEffect(() => {
-    if (startTick === 0 || !startAfterReadRef.current || refreshingRef.current || addingRef.current || !info || (!picked && !itemMode)) return;
+    if (startTick === 0 || !startAfterReadRef.current || refreshingRef.current || addingRef.current || !info) return;
+    // A sound with a name must keep it. One the site never named goes on while the same kind and quality are picked; a name
+    // that came or went is a change the person hasn't seen.
+    const asked = requestedTrack.current;
+    const sound = itemMode ? null : optionSoundIdentity(picked, qualityPick);
+    if (!itemMode && (!sound || asked?.key !== sound.key)) {
+      startAfterReadRef.current = false;
+      setStartAfterRead(false);
+      setAddStopped(false);
+      const notice = sound?.label
+        ? `The sound track is now ${sound.label}.`
+        : sound && asked && !asked.label ? C.qualityChanged : "We couldn't confirm the sound track.";
+      setAddError(`${notice} Tap Download or Add to queue again to confirm.`);
+      return;
+    }
+    if (!picked && !itemMode) return;
     if (requestedPost.current !== postPickKey(activeMode, itemTiles) || (itemMode && itemTiles.some(t => t.checked && !t.identity))) {
       startAfterReadRef.current = false;
       setStartAfterRead(false);
@@ -803,6 +898,11 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fre
   }
 
   // ---------- Error ----------
+  // Your account for this link, by your press. In private only such a press turns it on.
+  const readWithAccount = (behindForm: boolean) => {
+    accountModeRef.current = 'on';
+    void startRead(true, null, behindForm, behindForm, 'on');
+  };
   if (phase === 'error' && errorCode && isSignInCode(errorCode)) {
     return (
       <Screen title={C.title} onBack={close} scroll>
@@ -810,8 +910,9 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fre
           code={errorCode}
           details={errorDetails}
           pageUrl={url}
+          privateLink={privateOpen}
           rereadsOnReturn
-          onTryWithAccount={() => void startRead(true, null, false, false, 'on')}
+          onTryWithAccount={() => readWithAccount(false)}
           onRetry={() => void startRead(true, null, false, false, 'auto')}
           onClose={close}
         />
@@ -819,12 +920,12 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fre
     );
   }
   if (phase === 'error' || !info || (!picked && !itemMode)) {
-    if (url && offersOtherApps(errorCode ?? undefined)) {
+    if (url && offersOtherApps(errorCode ?? undefined) && !privateOpen) {
       return (
         <Screen title={C.title} onBack={close}>
           <VideoReadFailed
-            title={videoReadErrorTitle(errorCode, isPostLink(url), isMusicLink(url))}
-            body={errorText ?? videoSiteErrorMessage(errorCode ?? undefined, null, isPostLink(url), isMusicLink(url))}
+            title={videoReadErrorTitle(errorCode, isPostLink(url), isMusicLink(url), linkKind(url) === 'page')}
+            body={errorText ?? videoSiteErrorMessage(errorCode ?? undefined, null, isPostLink(url), isMusicLink(url), linkKind(url) === 'page')}
             url={url}
             onTryAgain={() => void startRead(true, null)}
             onBrowser={() => openBrowser(router, { url }, 'replace')}
@@ -834,23 +935,27 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fre
     }
     const action = videoSiteErrorAction(errorCode ?? undefined);
     const canRetry = action.primary === 'retry' || action.secondary === 'retry';
-    const toBrowser = action.primary === 'browser' || action.secondary === 'browser';
+    // A private link's page opens only in a private tab: the browser's tabs are private while private browsing is on.
+    const toBrowser = (action.primary === 'browser' || action.secondary === 'browser') && (!privateOpen || (!!url && videoPrefs.privateBrowsing));
+    const browserButton = { label: signInCopy.openInBrowser, accessibilityLabel: BROWSER_ACTION_ACCESSIBILITY_LABEL, onPress: () => openBrowser(router, { url }, 'replace') };
     return (
       <Screen title={C.title} onBack={close}>
         <EmptyBlock
           icon="warning"
           error
-          title={url ? videoReadErrorTitle(errorCode, isPostLink(url), isMusicLink(url)) : empty.addDownload.badLink.title}
-          body={errorText ?? videoSiteErrorMessage(errorCode ?? undefined, null, isPostLink(url), isMusicLink(url))}
+          title={url ? videoReadErrorTitle(errorCode, isPostLink(url), isMusicLink(url), linkKind(url) === 'page') : empty.addDownload.badLink.title}
+          body={errorText ?? videoSiteErrorMessage(errorCode ?? undefined, null, isPostLink(url), isMusicLink(url), linkKind(url) === 'page')}
           primary={
             action.primary === 'update'
               ? { label: videoSitesCopy.add.updateNow, onPress: () => void updateReader() }
               : canRetry
                 ? { label: C.tryAgain, onPress: () => void startRead(true, null) }
                 : toBrowser
-                  ? { label: "Open in Maglev's browser", onPress: () => openBrowser(router, { url }, 'replace') }
+                  ? browserButton
                   : { label: C.close, onPress: close }
           }
+          // A private link isn't offered to other apps, so Try again and the browser are both here.
+          secondary={privateOpen && canRetry && toBrowser ? browserButton : undefined}
         />
       </Screen>
     );
@@ -879,7 +984,15 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fre
       <SaveToCard save={save} disabled={adding} textFont="body" />
     </>
   );
-  const addErrorBlock = addError ? (
+  const addErrorBlock = accountExpired ? (
+    <Banner
+      tone="warning"
+      title={signInCopy.optionsExpired}
+      body={signInCopy.optionsExpiredBody}
+      actionLabel={signInCopy.optionsUse}
+      onAction={() => readWithAccount(true)}
+    />
+  ) : addError ? (
     addStopped ? (
       <Banner
         tone="danger"
@@ -905,6 +1018,7 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fre
           onChange={(next) => {
             haptic('select');
             if ((next === 'on') !== accountOn && !adding && refresh !== 'checking') {
+              if (privateOpen) accountModeRef.current = next;
               setAccountOn(next === 'on');
               void startRead(true, null, true, true, next);
             }

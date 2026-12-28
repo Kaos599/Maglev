@@ -1,6 +1,6 @@
 # Release notes
 
-One file per version, named after `app.json` `expo.version` (for example `0.14.md`, or `1.0.1.md` for a fix release). The release workflow turns it into the GitHub release text, between a fixed intro and the install steps.
+One compact file per version, named after `app.json` `expo.version` (for example `0.14.md`, or `1.0.1.md` for a fix release). The release workflow turns it into the GitHub release text, between a fixed intro and the install steps.
 
 A fix release (`1.1.1`) reaches only apps from 1.1 on, because 1.0 and older can't read a tag with a patch number. Those apps read only GitHub's latest release, so a fix release is published without the latest mark and the last `<major>.<minor>` release stays the latest. Apps from 1.1 on read the 20 most recent releases and pick the highest one they can install, so they still get the fix.
 
@@ -15,3 +15,5 @@ Use any of these sections, in this order, and leave out the ones a release doesn
 ```
 
 Each section is a list of `- ` lines written for people who use the app: what they can do now and where to find it, not how it was built. Keep each section to 8 short lines at most, one thing per line, with related changes grouped; the full rule is in [handbook/maintaining.md](../handbook/maintaining.md#release-notes). `node scripts/release-notes.js check` (part of `npm test`) fails if the file for the current version is missing or uses any other heading. `node scripts/release-notes.js draft` lists the commits since the last tag, sorted into the three sections, as a starting point.
+
+An optional `full/<version>.md` adds a **Full changelog** section to the GitHub release after the install steps. Use level-three headings (`###`) inside the companion. The installed release notes use the compact file. Update offers on existing versions show the first 4,000 characters of the GitHub release body.

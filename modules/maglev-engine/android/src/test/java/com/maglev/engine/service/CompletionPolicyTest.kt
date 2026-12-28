@@ -531,6 +531,33 @@ class DownloadNoticeModelTest {
         assertEquals(DownloadNoticeModel.Phase.READING, items[7].phase)
     }
 
+    private fun pausedLinkChild(reason: String, size: Long? = 100L): DownloadNoticeModel.Child {
+        val row = mapOf("id" to "dl_1", "state" to "paused", "paused_by" to reason, "downloaded" to 45L, "size" to size)
+        val link = m.items(emptyList(), listOf(row), emptyList()).single()
+        assertEquals(DownloadNoticeModel.Phase.PAUSED_RULE, link.phase)
+        return m.childOf(link)
+    }
+
+    @Test fun offlineLinkWaitsForInternetAndKeepsItsProgress() {
+        val child = pausedLinkChild("offline")
+        assertEquals("Waiting for internet · 45%", child.text)
+        assertEquals(45, child.pct)
+        assertEquals("1 download · 45%", child.publicText)
+        assertEquals("Waiting for internet", pausedLinkChild("offline", null).text)
+        assertEquals("Waiting for internet · 45%", pausedLinkChild("network_unvalidated").text)
+    }
+
+    @Test fun wifiOnlyLinkStillWaitsForWifi() {
+        assertEquals("Waiting for Wi-Fi · 45%", pausedLinkChild("wifi_only").text)
+    }
+
+    @Test fun unnamedHoldsKeepTheNeutralPauseText() {
+        assertEquals("Paused · 45%", pausedLinkChild("startup").text)
+        assertEquals("Paused", pausedLinkChild("unknown", null).text)
+        assertEquals("Paused", build(emptyList(), summary(rules = 1)).title)
+        assertEquals("Paused", build(emptyList(), summary(rules = 1, reason = "unknown")).title)
+    }
+
     @Test fun aTapOpensTheTorrentRouteForBothKinds() {
         assertEquals("torrent" to "abc", m.routeOf("t:abc"))
         assertEquals("torrent" to "dl_1", m.routeOf("d:dl_1"))

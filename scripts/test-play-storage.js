@@ -115,7 +115,7 @@ async function main() {
   check('largest first, then unknown sizes last', rows.map((r) => r.id).join() === 't2,dl_a,t1,dl_c,t4' || rows.map((r) => r.id).join() === 't2,dl_a,t1,t4,dl_c', rows.map((r) => r.id).join());
   check('unknown size is null, never 0', rows.filter((r) => r.id === 't4' || r.id === 'dl_c').every((r) => r.size === null));
   check('rows carry the kind', rows.find((r) => r.id === 'dl_a')?.kind === 'download' && rows.find((r) => r.id === 't2')?.kind === 'torrent');
-  check('selected bytes add known sizes only', selectedBytes(rows, new Set(['t2', 'dl_c', 'dl_a'])) === 14000);
+  check('selected bytes add known sizes only', selectedBytes(rows, new Set(rows.filter((row) => ['t2', 'dl_c', 'dl_a'].includes(row.id)).map((row) => row.key))) === 14000);
 
   // Copy strings.
   check('paused title matches the notification', copy.storageCopy.pausedTitle === 'Paused: phone storage is almost full');
@@ -187,12 +187,18 @@ async function main() {
       saf.includes('context, dir, targetLeaf, source, replaceExisting = false') &&
       place.includes('cache != null -> FreeName.pick(name) { cache.hasChild(context, dir, dirKey, it) }') &&
       place.includes('else -> FreeName.pick(name) { dir.findFile(it) != null }') && !place.includes('-> ownName'));
+    const proofRead = saf.slice(saf.indexOf('private fun torrentDocumentProof('), saf.indexOf('internal fun filesStillIn('));
+    const provenDelete = saf.slice(saf.indexOf('fun deleteProvenTorrentDocument('), saf.indexOf('internal fun copyTorrentFileIntoTree('));
     check('a torrent path hint never authorizes replacement or deletion',
       place.includes('if (!replaceExisting) return null') &&
-      saf.includes('ownEntry?.node?.uri?.toString() == proof.uri && torrentDocumentProof(context, Uri.parse(proof.uri)) == proof') &&
+      saf.includes('ownEntry?.node?.uri?.toString() == proof.uri && proofHolds(context, proof)') &&
+      saf.includes('proof.canDelete(torrentDocumentProof(context, Uri.parse(proof.uri), proof))') &&
       saf.includes('FileCopy(null, relOf(ownEntry.name), proof = provenOld)') &&
       saf.includes('FileCopy(null, relOf(sameEntry.name))') &&
-      saf.includes('if (!proof.canDelete(torrentDocumentProof(context, uri))) return false'));
+      /if \(!hasPersistedPermission\(context, tree\)\) return false[\s\S]*?if \(uri\.authority != tree\.authority\) return false[\s\S]*?if \(!proof\.canDelete\(torrentDocumentProof\(context, uri, proof\)\)\) return false\s+return deleteDocument\(context, uri\)/.test(provenDelete));
+    check('a torrent receipt authorizes deletion only after rechecking its saved content and stable metadata',
+      /fun canDelete\(current: TorrentDocumentProof\?\): Boolean = contentSha256 != null && this == current/.test(saf) &&
+      /if \(expectedContentOf\?\.contentSha256 == null \|\| !expectedContentOf\.sameMetadata\(before\)\) return before\s+[\s\S]*?val content = sha256\(input, before\.size\)\.proofHex\(\)\s+before\.copy\(contentSha256 = content\)\.takeIf \{ metadata\(\) == before \}/.test(proofRead));
     check('the written path is recorded before the rename', place.indexOf('onTarget?.invoke(target)') > 0 && place.indexOf('onTarget?.invoke(target)') < place.indexOf('renameDocument'));
     const tcopy = saf.slice(saf.indexOf('fun copyTorrentFileIntoTree('), saf.indexOf('data class CopyOutcome'));
     check('a file is skipped only when its bytes match, never on an equal size alone', /ownEntry != null && sameBytes\(context, ownEntry\.node, source\)/.test(tcopy) && /sameBytes\(context, sameEntry\.node, source\)/.test(tcopy) && !/\.length\(\) == source\.length\(\)/.test(tcopy) && /MessageDigest\.getInstance\("SHA-256"\)/.test(saf) && /fun copyMatches[\s\S]*?sameBytes\(/.test(saf));
@@ -231,9 +237,9 @@ async function main() {
     check('a pending copy records its document before writing and stops if the commit fails',
       /!StorageManager\.markPendingFinal\(context, pendingKey, actualName, dir\.uri\.toString\(\), target\.uri\.toString\(\)\)/.test(saf) &&
       saf.indexOf('!StorageManager.markPendingFinal(context, pendingKey, actualName') < saf.indexOf('writeVerified(context, target, source, name, onProgress)'));
-    check('cancelled copies only delete a document owned by the current attempt',
-      /StorageManager\.cancelledCopyTargets\([\s\S]*?outcome\.createdThisAttempt/.test(host) &&
-      /owned != null && recorded && SafStorageManager\.deleteDocument/.test(host));
+    check('cancelled link publication retains current attempt evidence without deleting by URI',
+      /if \(!ownedByWorker\) \{[\s\S]*?val unresolved = outcome\.unresolvedThisAttempt \?: outcome\.createdThisAttempt[\s\S]*?StorageManager\.rememberCancelledCopyDelete\(c, key, unresolved/.test(host) &&
+      !/owned != null && recorded && SafStorageManager\.deleteDocument/.test(host));
     check('a slow folder picker shares the status probe',
       /statusProbe\.pickerName\(treeUri\.toString\(\), treeUri\.lastPathSegment\)/.test(saf));
     check('the engine reads a staging folder\'s files in before the torrent starts, never over a staged file', /readTreeFilesIn\(/.test(host) && /if \(dest\.exists\(\)\) return false/.test(saf) && /opts\["paused"\] = true/.test(host));
@@ -247,7 +253,8 @@ async function main() {
     check('readers use the recorded path and no guess when one exists', /copiedFiles\(c, key\)\?\.let \{ return listOfNotNull\(it\[rel\]\) \}/.test(cand) && /copiedUri\(c, key\) != null\) return emptyList/.test(cand));
     const rm = host.slice(host.indexOf('fun removeFiles('), host.indexOf('fun reannounce('));
     check('Remove file only deletes selected documents with proof and never guesses a path',
-      rm.includes('indices.contains((f["index"] as? Number)?.toInt())') &&
+      /if \(!RemovalIdentity\.matches\(transferInstance, instance\)\) return@admitting before to staleTransfer\(\)\s+val result = call \{ NativeCore\.nativeRemoveFiles\(id, Json\.toJson\(files\), transferInstance\) \}/.test(rm) &&
+      rm.includes('val rels = files.mapNotNull { it["path"] as? String }') &&
       rm.includes('if (isOk(res) && c != null && folder != null && StorageManager.isStagingPath(c, folder))') &&
       rm.includes('.filterKeys { it.relativePath in rels }') &&
       rm.includes('for (proof in selected.values) SafStorageManager.deleteProvenTorrentDocument(c, treeUri, proof)') &&
@@ -258,7 +265,7 @@ async function main() {
       del.includes('if (deleteFiles && recordedTree != null)') && del.includes('val recordedTree = StorageManager.copiedFilesTree(c, id)') &&
       del.includes('copies = SafStorageManager.torrentProofsInTree(receipts, recordedTree, recordedTree).values.distinct()') &&
       saf.includes('if (!hasPersistedPermission(context, tree)) return false') &&
-      del.includes('val toDelete = copies') && del.includes('launchCleanup(lease)') &&
+      del.includes('val toDelete = copies') && del.includes('val copiesSettled = cleanCopies()') && del.includes('copying.finishCleanup(lease)') &&
       del.includes('for (proof in toDelete) SafStorageManager.deleteProvenTorrentDocument(c, recordedTree, proof)') &&
       !/deleteFromTree\(|deleteDocument\(/.test(del) &&
       del.indexOf('if (deleteFiles && recordedTree != null)') < del.indexOf('rowRetired = true'));

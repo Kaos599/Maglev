@@ -23,7 +23,7 @@ export function exportOptions(includeStats: boolean): { includeStats: boolean } 
 
 /** Whether the picked file carries a stats section worth offering. */
 export function hasStats(b: Backup): boolean {
-  return b.stats !== undefined && b.stats !== null;
+  return b.stats != null || b.statsRejected === true;
 }
 
 /** The parts to restore: the ticked ones, plus stats only when the file has them and they are ticked. */

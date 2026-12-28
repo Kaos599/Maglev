@@ -15,7 +15,7 @@ class PlayingMediaTest {
 
     private fun read(o: JSONObject) = StreamSniff.parse(o.toString(), "A")?.playing
 
-    @Test fun parsesDirectPlayingUrlsAndNormalizes() {
+    @Test fun parsesDirectPlayingUrlsWithoutRewritingTheirRequests() {
         val playing = read(
             message(
                 listOf(
@@ -25,13 +25,14 @@ class PlayingMediaTest {
                 ),
             ),
         )
-        assertEquals(setOf("https://cdn.example.com/video/clip.mp4?token=abc", "http://media.test/song.mp3"), playing!!.urls)
+        assertEquals(setOf("HTTPS://CDN.Example.com/video/clip.mp4?token=abc&range=0-100#t=12",
+            "https://cdn.example.com/video/clip.mp4?token=abc&bytes=0-100", "http://media.test/song.mp3"), playing!!.urls)
         assertEquals(emptySet<String>(), playing.streams)
     }
 
     @Test fun parsesPlaylistsBehindMediaSourcePlayers() {
         val playing = read(message(streams = listOf("https://cdn.example.com/v/master.m3u8#x")))
-        assertEquals(Playing(streams = setOf("https://cdn.example.com/v/master.m3u8")), playing)
+        assertEquals(Playing(streams = setOf("https://cdn.example.com/v/master.m3u8#x")), playing)
     }
 
     @Test fun aPlaylistAtTheRootOfItsHostIsNamed() {

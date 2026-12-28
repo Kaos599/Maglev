@@ -31,6 +31,7 @@ tsc|all|The whole project type-checks.
 test-plist-compat|build|The Expo Xcode dependency reads and writes XML and binary property lists.
 test-svg-selector-compat|build,ui|SVG inline styles and selector matching work with the installed CSS dependencies.
 test-abi-splits|build|APK splits and the versionCode scheme agree for every ABI.
+test-check-runner|build|The check runner reports errors, skips and child failures without false positives.
 test-p3-reality-contracts|engine,build|Reality contracts: no simulator in release, permissions, storage, service and persistence rules.
 test-feeds|feeds|Feed rules give the same answers as the shared vectors the Kotlin side uses.
 test-rates|transfers|Speed smoothing and ETA labels.
@@ -52,6 +53,8 @@ test-link-text|downloads,browser|A link that holds raw spaces is one link in eve
 test-transfer-filters|transfers|Link downloads sit under the right Transfers filter and are counted the same way.
 test-transfers-render|transfers|Transfers re-render helpers and the low-space banner.
 test-done-actions|transfers|Which file the Open action on a finished download opens.
+test-torrent-file-sharing|transfers|Share completed files selected inside a torrent.
+test-transfer-file-sharing|transfers|Share selected finished downloads together.
 test-motion|ui|Motion tokens, press scale, sheet drag-to-dismiss limits.
 test-search-skeleton|search|Skeleton rows, stable order while sources answer, one background file-list read.
 test-follow|feeds|Follow this: result to rule, feed choice, and saving through the real stores.
@@ -64,7 +67,9 @@ test-browser-contract|browser,engine|Browser Kotlin view, module registration, T
 test-browser-ui|browser|Address bar parsing, browser prefs, found-files tray and screen wiring.
 test-browser-found-files|browser|Found-files list: sizes, Clear, remove, reset on navigation, size probe limits.
 test-password-page|browser|Sign-in forms on small made-up pages: which boxes count, what was sent, whether it worked, what a fill may touch, and a page that gets in the way.
-test-browser-playing|browser|Now-playing indicator on detected media icons: URL matching, StreamSniff playback, and contracts.
+test-browser-playing|browser|Now-playing indicator on detected media icons: request identity, StreamSniff playback, and contracts.
+test-browser-handoff|browser|Stream selection and refresh ownership across deferred probes and replaced handoffs.
+test-browser-found-identity|browser|Exact request identity, stream promotion and distinct stream labels.
 test-stream-contract|engine,downloads|HLS and DASH saving: JNI names, error codes and the join-before-copy order agree across layers.
 test-route-guards|ui|Every route is inside a Stack.Protected block, so a fresh install opens onboarding.
 test-onboarding-layout|ui|Onboarding step columns keep their width, so no step renders blank.
@@ -76,6 +81,7 @@ test-cached-startup|engine,transfers|Saved transfers remain accessible during a 
 test-download-native|downloads,engine|Link download native actions: open folder, completion Open, notification routing.
 test-download-gaps|downloads|Open folder everywhere, Saved to row, Clear finished, undo for link removal.
 test-add-menu|downloads,ui|Add menu sheet and the add-download rename.
+test-notice-dismissal|downloads,ui|Swipe dismisses only its own transient notice and leaves actions available for taps.
 test-ux-014-adds|downloads,ui|One notice host, mobile-data note and folder row in the browser sheets.
 test-ux-014-search-feeds|search,feeds|Search rows and preview, Feeds refresh and new markers, plain settings wording.
 test-ux-014-transfers|transfers|Resume anyway, Done while seeding, Open on finished cards, one merged list.
@@ -99,6 +105,9 @@ test-crash-safety|engine|Local crash log, redaction, report, global handler and 
 test-018-bugs|engine|A call made during engine start waits for it; before any start it fails fast; no mock fallback in release.
 test-play-storage|downloads|Play while downloading and the low-storage protection rules.
 test-backup|settings|Backup and restore modules round-trip the data they own.
+test-backup-selection-ui|settings|Backup screens reset history consent and show partial restore failures.
+test-backup-preservation|settings|Backup validation and imports preserve existing choices and reject ambiguous updates.
+test-backup-restore-reads|settings|A failed read blocks restoration before it can replace local data.
 test-quick-share|downloads|Quick share card: manifest output, setting round trip, link classification.
 test-watch|watch|Watch for a title: matching, new vs seen, schedule, store, notification text, background cycle.
 test-manifest-permissions|build|The release manifest declares only permissions Maglev uses on purpose.
@@ -190,6 +199,7 @@ test-textfield|ui|The TextField component keeps its source contract.
 test-session-hand-off|downloads,browser|A download a site stopped goes on after you do its check or sign in on its page: one try per changed session, never from a private tab.
 test-link-refused|downloads,engine|A 403 with no sign-in is "site refused this link", with its copy and action.
 test-private-browsing|browser|Private browsing stops history and saved tabs and wipes site cookies on exit.
+test-add-download-private-pages|browser,downloads|Page reads hold back normal accounts and covers when private browsing is open or unknown.
 test-share-tabs|browser,downloads|Share to Find videos opens the Browser tab; a cold link keeps the tabs.
 test-share-while-adding|downloads,torrents|A link shared while an add screen is finishing the one before it is never lost.
 test-bookmarks|browser|Bookmark logic, persistence, frequent sites, start page and sheet.
@@ -246,6 +256,14 @@ test-sources-books|search|Gutenberg and LibriVox providers.
 test-sources-feeds|search,feeds|ShowRSS, DistroWatch and the trusted-uploader filter.
 test-sources-anime-adult-games|search|acgrip and u3c3 providers.
 test-ux-027|updates,ui|Add torrent hands a plain web link to Add a link, which runs Get info once.
+test-browser-tab-icons|browser|Tab icons use only icons already received from ordinary pages.
+test-browser-group-grid|browser|Group preview cards keep tab actions and drag reordering.
+test-browser-tab-library|browser|Keep closed groups in memory and move a selection without mixing private and normal tabs.
+test-browser-tab-overview|browser|Search and reopen groups without losing the working tab list.
+test-browser-tab-selection|browser|Select, close and group eligible tabs without mixing private and regular tabs.
+test-browser-tab-previews|browser|Only eligible live documents request previews, with local site icons respecting privacy settings.
+test-browser-tab-rows|browser|Tabs, groups and history show site icons with a local fallback.
+test-browser-group-strip|browser|Optional tab icons, selection, closing and scrolling in a group.
 test-browser-tabs-native|browser,engine|Browser tabs, link menu, pop-ups and redirects in the Kotlin source.
 test-sort-classifier|engine,downloads|File-type classifier and sortPreview contract and vectors match the Rust table.
 `.trim().split('\n').reduce((m, l) => {
@@ -256,7 +274,7 @@ test-sort-classifier|engine,downloads|File-type classifier and sortPreview contr
 
 // Output lines that mean a check failed even if the exit code says otherwise. Anchored to the start of the
 // line so a passing test that merely mentions the word FAIL does not trip it. "not ok" is the TAP form.
-const FAIL_LINE = /^\s*(?:[✗✘❌x]\s*)?(?:FAIL|FAILED|Error:)\b|^\s*❌|^\s*not ok\b/;
+const FAIL_LINE = /^\s*(?:[✗✘❌x]\s*)?(?:(?:FAIL|FAILED)\b|(?:Type|Syntax|Range|Reference|Assertion|Aggregate|URI|Eval)?Error(?: \[\w+\])?:)|^\s*❌|^\s*not ok\b/;
 // Output lines that mean part of a check did not run. Only the two skip markers the checks print count:
 // "⏭️  SKIP: <why>" (the reality contracts). A test name that contains the word "skip" is not one.
 const SKIP_LINE = /^\s*⏭️?\s*SKIP:\s/;
@@ -282,7 +300,7 @@ const value = (n, d) => {
   return i >= 0 && args[i + 1] && !args[i + 1].startsWith('-') ? args[i + 1] : d;
 };
 
-const inTest = new Set([...chain('test'), ...chain('test:search'), ...chain('test:assistant')]);
+const inTest = new Set([...chain('test'), ...chain('posttest'), ...chain('test:search'), ...chain('test:assistant')]);
 // Checks outside `npm test`: the search and updater chains, plus any test-*.js that no npm script lists at all.
 const listed = new Set(Object.keys(pkg.scripts).flatMap(chain));
 const orphans = fs
@@ -332,21 +350,23 @@ function run(check) {
   return new Promise((resolve) => {
     const t0 = Date.now();
     const p = spawn(check.cmd[0], check.cmd.slice(1), { cwd: root, env: process.env });
-    let out = '';
+    let stdout = '';
+    let stderr = '';
     let timedOut = false;
     const timer = setTimeout(() => {
       timedOut = true;
       p.kill('SIGKILL');
     }, check.timeoutMs || CHECK_TIMEOUT_MS);
-    p.stdout.on('data', (d) => (out += d));
-    p.stderr.on('data', (d) => (out += d));
+    p.stdout.setEncoding('utf8').on('data', (d) => (stdout += d));
+    p.stderr.setEncoding('utf8').on('data', (d) => (stderr += d));
     p.on('error', (e) => {
       clearTimeout(timer);
       resolve({ check, code: 1, out: String(e), secs: 0 });
     });
-    p.on('close', (code) => {
+    p.on('close', (code, signal) => {
       clearTimeout(timer);
-      resolve({ check, code, out, timedOut, secs: (Date.now() - t0) / 1000 });
+      const out = [stdout, stderr].filter(Boolean).join('\n');
+      resolve({ check, code, signal, out, timedOut, secs: (Date.now() - t0) / 1000 });
     });
   });
 }
@@ -356,7 +376,7 @@ function judge(r) {
   const failLines = lines.filter((l) => FAIL_LINE.test(l));
   const skipLines = lines.filter((l) => SKIP_LINE.test(l));
   if (r.timedOut) return { status: 'FAIL', note: `timed out after ${(r.check.timeoutMs || CHECK_TIMEOUT_MS) / 1000}s`, evidence: lines.filter(Boolean).slice(-6) };
-  if (r.code !== 0) return { status: 'FAIL', note: `exit ${r.code}`, evidence: failLines.length ? failLines : lines.filter(Boolean).slice(-6) };
+  if (r.code !== 0) return { status: 'FAIL', note: r.signal ? `signal ${r.signal}` : `exit ${r.code}`, evidence: failLines.length ? failLines : lines.filter(Boolean).slice(-6) };
   // tsc prints errors as "file(1,2): error TS..." and exits non-zero, so exit 0 is enough for it.
   if (failLines.length) return { status: 'FAIL', note: 'exit 0 but printed FAIL', evidence: failLines };
   if (skipLines.length) {

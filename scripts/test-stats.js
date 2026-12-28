@@ -103,7 +103,7 @@ async function main() {
       await require('vm').runInNewContext(submit + '\nstart()', {
         privateOpen, privateReadMode, modeRef: { current: undefined }, startingRef: { current: false }, count: 1, entries: [entry], picked: new Set([entry.url]),
         total: 1, title: 'Playlist', url: 'https://example.org/list', chosen: '720p', prefs: {}, C: { addLimit: 10 },
-        accountSite: null, setStarting() {}, setStartError() {}, haptic() {}, settleMorph() {}, router: { replace() {} }, leave: go => go(), inFront: () => true, token: { current: 0 }, showNotice() {},
+        accountSite: null, privateSite: null, setStarting() {}, setStartError() {}, haptic() {}, settleMorph() {}, router: { replace() {} }, leave: go => go(), inFront: () => true, token: { current: 0 }, showNotice() {},
         maglevEngine: { videoQueueStart(spec) { queue = spec; return { ok: true, id: 'q' }; } },
       });
       const mode = privateOpen ? 'private' : 'ordinary';
@@ -391,7 +391,7 @@ async function main() {
   check('v3 adds the day columns', ['torrent_downloaded', 'blocked', 'blocked_trackers', 'cookies_hidden'].every((c) => dayCols.includes(c)));
   const t3 = (await v2.all("SELECT name FROM sqlite_master WHERE type='table'")).map((r) => r.name);
   check('v3 adds the new tables', ['stats_monthly_part', 'stats_monthly_best', 'stats_milestones', 'stats_meta'].every((t) => t3.includes(t)));
-  check('v3 is the version', (await v2.all('PRAGMA user_version'))[0].user_version === 3 && Schema.STATS_VERSION === 3);
+  check('v4 records provenance columns', ['backup_instance_id', 'backup_public'].every(c => statsCols.includes(c)) && (await v2.all('PRAGMA user_version'))[0].user_version === 4 && Schema.STATS_VERSION === 4);
   const bf = await v2.all('SELECT id, media, format FROM stats ORDER BY id');
   check('old rows get media, photos get a format', eq(bf.map((r) => [r.media, r.format]), [['video', null], ['photo', 'jpeg'], ['file', null]]), JSON.stringify(bf));
   check('old rows keep via empty (shown as unknown)', (await v2.all('SELECT via FROM stats WHERE via IS NOT NULL')).length === 0);
@@ -403,7 +403,7 @@ async function main() {
   await half3.exec('ALTER TABLE stats ADD COLUMN via TEXT');
   let threw3 = false;
   try { await Schema.migrate(half3); } catch { threw3 = true; }
-  check('a half-applied v3 finishes on the next start', !threw3 && (await half3.all('PRAGMA user_version'))[0].user_version === 3);
+  check('a half-applied v3 finishes on the next start', !threw3 && (await half3.all('PRAGMA user_version'))[0].user_version === 4);
   // a failing step rolls the whole version back, version bump included
   const bad = fakeDb();
   for (const step of Schema.MIGRATIONS.slice(0, 2).flat()) await (typeof step === 'string' ? bad.exec(step) : step(bad));
@@ -645,8 +645,142 @@ async function main() {
   const added = await stB.importSection(sec);
   check('restore adds missing, keeps existing', added.records === 3 && (await stB.listRecords()).length === 4 && (await stB.listDaily()).length === 5);
   check('restore twice adds nothing', (await stB.importSection(sec)).records === 0);
+  {
+    const local = fakeDb();
+    await Schema.migrate(local);
+    const restoreStore = Store.createStatsStore(local, () => ({ keepStats: true, mobileLimitMb: null }));
+    const day = '2026-11-16';
+    await restoreStore.addDaily(day, { downloaded: 900 });
+    const restore = (days, months = []) => restoreStore.importSection(
+      Bk.parseStatsSection({ v: 2, daily: days, monthly: months }), { now: T0, tz: 0 },
+    );
+    for (const [table, predicate, days, months] of [
+      ['stats_daily', "new.day = '2026-11-17'", [{ day, downloaded: 950 }, { day: '2026-11-17', downloaded: 300 }], []],
+      ['stats_monthly', "new.month = '2026-10'", [{ day, downloaded: 950 }], [{ month: '2026-10', downloaded: 300 }]],
+    ]) {
+      local.raw.exec(`CREATE TRIGGER ignore_aggregate BEFORE INSERT ON ${table} WHEN ${predicate} BEGIN SELECT RAISE(IGNORE); END`);
+      let rejected = false;
+      try { await restore(days, months); } catch { rejected = true; }
+      const retained = await restoreStore.listDaily();
+      check('ignored new ' + table + ' row rolls back earlier Stats updates',
+        rejected && retained.length === 1 && retained[0].downloaded === 900);
+      local.raw.exec('DROP TRIGGER ignore_aggregate');
+    }
+    local.raw.exec("CREATE TRIGGER ignore_replay BEFORE INSERT ON stats_daily BEGIN SELECT RAISE(IGNORE); END");
+    check('ignored daily replay succeeds if the requested values already exist',
+      (await restore([{ day, downloaded: 700 }])).daily === 0);
+    local.raw.exec('DROP TRIGGER ignore_replay');
+    const retry = await restore([{ day, downloaded: 950 }, { day: '2026-11-17', downloaded: 300 }]);
+    check('Stats retry commits after removing the ignored insert fault', retry.daily === 1 &&
+      (await restoreStore.listDaily()).find(row => row.day === day).downloaded === 950);
+    local.raw.close();
+  }
+  {
+    const month = '2025-11';
+    const day = '2026-11-16';
+    const record = { ...rec, id: 'restore-detail', name: 'Remote title' };
+    const section = Bk.parseStatsSection({ v: 2, records: [record],
+      daily: [{ day, downloaded: 950 }], monthly: [{ month, downloaded: 300 }],
+      parts: [{ month, dim: 'via', key: 'link', count: 1, bytes: 300, secs: 1 }],
+      best: [{ month, what: 'biggest', value: 300, at: S(T0) }],
+      milestones: [{ key: 'gb100', at: S(T0), seen: 1 }], meta: { blocked_since: day },
+    });
+    for (const table of ['stats', 'stats_monthly_part', 'stats_monthly_best', 'stats_milestones', 'stats_meta']) {
+      const local = fakeDb();
+      await Schema.migrate(local);
+      const restoreStore = Store.createStatsStore(local, () => ({ keepStats: true, mobileLimitMb: null }));
+      await restoreStore.addDaily(day, { downloaded: 900 });
+      const before = await restoreStore.exportSection();
+      local.raw.exec(`CREATE TRIGGER ignore_detail BEFORE INSERT ON ${table} BEGIN SELECT RAISE(IGNORE); END`);
+      let rejected = false;
+      try { await restoreStore.importSection(section, { now: T0, tz: 0 }); } catch { rejected = true; }
+      check('ignored ' + table + ' write rolls back Stats import', rejected && eq(await restoreStore.exportSection(), before));
+      local.raw.exec('DROP TRIGGER ignore_detail');
+      const retry = await restoreStore.importSection(section, { now: T0, tz: 0 });
+      check('Stats retries after a failed ' + table + ' write', retry.records === 1 && retry.monthly === 1);
+      local.raw.close();
+    }
+    const local = fakeDb();
+    await Schema.migrate(local);
+    const restoreStore = Store.createStatsStore(local, () => ({ keepStats: true, mobileLimitMb: null }));
+    await restoreStore.recordFinished({ ...record, name: 'Local title' }, 0);
+    check('Stats detail replay keeps local metadata for the same completion',
+      (await restoreStore.importSection(section, { now: T0, tz: 0 })).records === 0 &&
+      (await restoreStore.listRecords())[0].name === 'Local title');
+    const before = await restoreStore.exportSection();
+    let rejected = false;
+    try {
+      await restoreStore.importSection({ ...section, records: [{ ...record, finishedAt: record.finishedAt + 1 }] }, { now: T0, tz: 0 });
+    } catch { rejected = true; }
+    check('Stats detail with a reused ID cannot masquerade as an exact completion replay',
+      rejected && eq(await restoreStore.exportSection(), before));
+    local.raw.close();
+  }
+  {
+    const local = fakeDb();
+    await Schema.migrate(local);
+    const retentionStore = Store.createStatsStore(local, () => ({ keepStats: true, mobileLimitMb: null }));
+    await retentionStore.recordFinished(old, 0);
+    const before = await retentionStore.exportSection();
+    for (const [operation, table] of [
+      ['INSERT', 'stats_monthly'], ['INSERT', 'stats_monthly_part'], ['INSERT', 'stats_monthly_best'],
+      ['DELETE', 'stats'], ['INSERT', 'stats_meta'],
+    ]) {
+      local.raw.exec(`CREATE TRIGGER ignore_fold BEFORE ${operation} ON ${table} BEGIN SELECT RAISE(IGNORE); END`);
+      let rejected = false;
+      try { await retentionStore.foldOld(T0, 0); } catch { rejected = true; }
+      check('ignored ' + operation + ' on ' + table + ' cannot delete detail or partially fold Stats',
+        rejected && eq(await retentionStore.exportSection(), before));
+      local.raw.exec('DROP TRIGGER ignore_fold');
+    }
+    check('Stats fold retries with the original detail intact', await retentionStore.foldOld(T0, 0) === 1 &&
+      (await retentionStore.listRecords()).length === 0 && (await retentionStore.listMonthly())[0].finished === 1);
+    local.raw.close();
+  }
+  for (const mode of ['incoming month', 'two details', 'local detail', 'local month plus late detail']) {
+    const local = fakeDb();
+    await Schema.migrate(local);
+    const restoreStore = Store.createStatsStore(local, () => ({ keepStats: true, mobileLimitMb: null }));
+    const end = S(Date.UTC(2020, 0, 15, 12));
+    const monthly = { month: '2020-01', downloaded: Number.MAX_SAFE_INTEGER };
+    const detail = (id, sessionBytes) => ({ ...rec, id, addedAt: end - 100, finishedAt: end, sessionBytes });
+    const section = (records, months = []) => Bk.parseStatsSection({ v: 2, records, monthly: months,
+      daily: [{ day: '2026-11-16', downloaded: 951 }] });
+    await restoreStore.addDaily('2026-11-16', { downloaded: 900 });
+    if (mode === 'local detail') await restoreStore.recordFinished(detail('local', Number.MAX_SAFE_INTEGER), 0);
+    if (mode === 'local month plus late detail') {
+      await restoreStore.importSection(section([], [monthly]), { now: T0, tz: 0 });
+      await restoreStore.recordFinished(detail('late local', 1), 0);
+    }
+    const before = await restoreStore.exportSection();
+    const incoming = mode === 'local month plus late detail' ? [detail('other', 1)] :
+      mode === 'two details' ? [detail('incoming', Number.MAX_SAFE_INTEGER), detail('another', 1)] : [detail('incoming', 1)];
+    let rejected = false;
+    try {
+      await restoreStore.importSection(section(incoming, mode === 'incoming month' ? [monthly] : []), { now: T0, tz: 0 });
+    } catch { rejected = true; }
+    check('unsafe Stats monthly sum rolls back before commit: ' + mode,
+      rejected && eq(await restoreStore.exportSection(), before));
+    local.raw.close();
+  }
   const back = await stB.exportSection();
   check('export section from store', back.records.length === 4 && back.v === 2);
+  {
+    const id = 'f'.repeat(32);
+    const local = fakeDb();
+    await Schema.migrate(local);
+    const store = Store.createStatsStore(local, () => ({ keepStats: true, mobileLimitMb: null }));
+    const base = { id: 'provenance-check', addedAt: 10, finishedAt: 20, metadataKnown: true, privateDiscovery: false, backupInstanceId: id };
+    const finish = (over = {}) => Rec.planWrites({}, T({ ...base, ...over }), ctx(T0)).finished[0];
+    const recorded = finish();
+    await store.recordFinished(recorded, 0);
+    const row = (await store.exportSection()).records.find((r) => r.id === 'provenance-check');
+    check('public completion records provenance through the recorder and database', row?.backupInstanceId === id && row?.backupPublic === true);
+    for (const over of [{ privateDiscovery: true }, { metadataKnown: false }, { metadataKnown: undefined }, { backupInstanceId: undefined }, { stats: { noSite: true } }]) {
+      const unproven = finish(over);
+      check('restricted or uncertain completion cannot acquire provenance', unproven.backupPublic !== true && !unproven.backupInstanceId);
+    }
+  }
 
   // ---- backup wiring (optional section, off by default)
   const BE = await import('../utils/backup/export.ts');
@@ -655,13 +789,105 @@ async function main() {
   const baseDeps = { appVersion: '0.26', now: () => 1, settings: (await import('../modules/maglev-engine/src/MaglevSettings.types.ts')).DEFAULT_SETTINGS, readPref: () => undefined, torrents: [], downloads: [], torrentData: async () => null };
   const without = await BE.buildBackup(baseDeps);
   check('backup has no stats unless asked', !('stats' in without) && !BE.serializeBackup(without).includes('"stats"'));
-  const withStats = await BE.buildBackup({ ...baseDeps, stats: parsed });
+  const totalsOnly = await BE.buildBackup({ ...baseDeps, stats: parsed }, { parts: [], includeStats: true });
+  check('stats alone cannot identify excluded transfers', totalsOnly.stats.records.length === 0 && eq(totalsOnly.stats.daily, parsed.daily) && eq(totalsOnly.stats.monthly, parsed.monthly));
+  const torrentRecord = parsed.records.find((r) => r.kind === 'torrent');
+  check('stats privacy fixture includes a torrent record', !!torrentRecord);
+  if (torrentRecord) {
+    for (const [label, torrents, detail] of [
+      ['pending', [{ ...torrentRecord, privateDiscovery: false, metadataKnown: false }], { privateDiscovery: false, trackers: [], files: [] }],
+      ['old engine', [{ ...torrentRecord, privateDiscovery: false }], { privateDiscovery: false, trackers: [], files: [] }],
+      ['detail lost metadata', [{ ...torrentRecord, privateDiscovery: false, metadataKnown: true }], { privateDiscovery: false, metadataKnown: false, trackers: [], files: [] }],
+      ['removed', [], null],
+      ['changed to private', [{ ...torrentRecord, privateDiscovery: false, metadataKnown: true }], { privateDiscovery: true, trackers: [], files: [] }],
+      ['detail unavailable', [{ ...torrentRecord, privateDiscovery: false, metadataKnown: true }], null],
+    ]) {
+      const unsafe = await BE.buildBackup({ ...baseDeps, stats: parsed, torrents, torrentData: async () => detail },
+        { parts: ['torrents'], includeStats: true });
+      check(label + ' torrents do not expose identifying stats', !unsafe.stats.records.some((r) => r.id === torrentRecord.id));
+      check(label + ' stats retain aggregate totals', eq(unsafe.stats.daily, parsed.daily) && eq(unsafe.stats.monthly, parsed.monthly));
+    }
+  }
+  {
+    const hash = 'a'.repeat(40);
+    const active = { id: hash, backupInstanceId: 'f'.repeat(32), name: 'Public', addedAt: 40, finishedAt: 80, privateDiscovery: false, metadataKnown: true };
+    const detail = { ...active, trackers: [], files: [] };
+    const transfer = { ...parsed.records[0], id: hash, backupInstanceId: active.backupInstanceId, backupPublic: true, kind: 'torrent', addedAt: 40, finishedAt: 80, noSite: 0 };
+    const build = (record, snapshot = active, fresh = detail) => BE.buildBackup({ ...baseDeps,
+      stats: { ...parsed, records: [record] }, torrents: [snapshot], torrentData: async () => fresh },
+    { parts: ['torrents'], includeStats: true });
+    for (const [label, row, list, fresh] of [
+      ['private source re-added publicly', { addedAt: 10, finishedAt: 20 }],
+      ['unknown addition', { addedAt: 0 }, { addedAt: 0 }, { addedAt: 0 }],
+      ['different finish for same second', { finishedAt: 60 }],
+      ['privacy withheld by snapshot', {}, { stats: { noSite: true } }],
+      ['re-added between list and detail', {}, {}, { addedAt: 90 }],
+      ['detail for another hash', {}, {}, { id: 'b'.repeat(40) }],
+    ]) {
+      const output = await build({ ...transfer, source: 'PRIVATE_SOURCE', ...row }, { ...active, ...list }, { ...detail, ...fresh });
+      check(label + ' leaves no identifying stats', !BE.serializeBackup(output).includes('PRIVATE_SOURCE') &&
+        output.stats.records.length === 0 && eq(output.stats.daily, parsed.daily));
+    }
+    const good = await build(transfer);
+    const mixed = await BE.buildBackup({ ...baseDeps, torrents: [active], torrentData: async () => detail,
+      stats: { ...parsed, records: [transfer, { ...transfer, id: 'b'.repeat(40), noSite: 1, source: 'PRIVATE_SOURCE' }] } },
+    { parts: ['torrents'], includeStats: true });
+    check('mixed exports retain only the verified finish and all totals', mixed.stats.records.length === 1 &&
+      mixed.stats.records[0].id === hash && !BE.serializeBackup(mixed).includes('PRIVATE_SOURCE') && eq(mixed.stats.daily, parsed.daily));
+    const roundTrip = BM.parseBackup(BE.serializeBackup(good)).backup;
+    check('a verified public add retains identifying stats', roundTrip.stats.records[0]?.id === hash);
+    for (const mutate of [
+      b => { delete b.torrents[0].publicStats; },
+      b => { b.stats.records[0].addedAt--; },
+      b => { b.torrents[0].addedAt += 0.5; },
+      b => { b.torrents[0].privateDiscovery = true; },
+      b => { b.torrents[0].metadataKnown = false; },
+      b => { delete b.stats.records[0].noSite; },
+      b => { b.torrents.push({ ...b.torrents[0], magnet: b.torrents[0].magnet + '&x.maglev.private=1' }); },
+      b => { b.parts = []; },
+    ]) {
+      const changed = JSON.parse(BE.serializeBackup(good));
+      mutate(changed);
+      const filtered = BM.parseBackup(JSON.stringify(changed)).backup;
+      check('recheck stats evidence after reading the file', filtered.stats.records.length === 0);
+      check('discarded records leave no finish metadata behind', !filtered.torrents.some(t => t.publicStats));
+    }
+    for (const change of [{ v: 1 }, { statsRedacted: false }, {
+      torrents: [...good.torrents, { infoHash: hash, magnet: good.torrents[0].magnet + '&x.maglev.private=1' }],
+    }]) {
+      let applied;
+      await BI.restoreBackup({ ...good, ...change }, new Set(['stats']), { applyStats: async (s) => { applied = s; } });
+      check('the apply boundary rejects stale provenance and restricted aliases', applied?.records.length === 0);
+    }
+    const link = { id: 'link', urlDisplay: 'https://example.org/file', name: 'public', privateTab: false, addedAt: 40, finishedAt: 80 };
+    for (const [kind, addedAt] of [['link', 10], ['stream', 40]]) {
+      const output = await BE.buildBackup({ ...baseDeps, downloads: [link],
+        stats: { ...parsed, records: [{ ...transfer, id: 'link', kind, addedAt }] } }, { parts: ['downloads'], includeStats: true });
+      check('link stats require the same kind and time of addition', output.stats.records.length === 0);
+    }
+  }
+  // Round-trip all four fixture rows with real transfer identities.
+  // The analytics fixtures use zero times and non-hash ids, which cannot
+  // establish that an old finish belongs to the currently public transfer.
+  const publicSection = { ...parsed, records: parsed.records.map((r, i) => ({
+    ...r, ...(r.kind === 'torrent' ? { backupInstanceId: String(i + 5).repeat(32), backupPublic: true } : {}), id: r.kind === 'torrent' ? String(i + 1).repeat(40) : r.id, addedAt: r.finishedAt - 100,
+  })) };
+  const portableSection = { ...publicSection, records: publicSection.records.map(({ backupInstanceId, backupPublic, ...r }) => r.kind === 'torrent' ? { ...r, source: null, category: null, host: null, batch: null, format: null } : r) };
+  const publicTorrents = publicSection.records.filter(r => r.kind === 'torrent')
+    .map(r => ({ ...r, privateDiscovery: false, metadataKnown: true }));
+  const withStats = await BE.buildBackup({
+    ...baseDeps, stats: publicSection, torrents: publicTorrents,
+    torrentData: async (id) => ({ ...publicTorrents.find(t => t.id === id), trackers: [], files: [] }),
+    downloads: publicSection.records.filter(r => r.kind !== 'torrent').map(r => ({
+      ...r, privateTab: false, urlDisplay: 'https://example.org/' + r.id, stream: r.kind === 'stream' ? { kind: 'hls' } : null,
+    })),
+  });
   const reparsed = BM.parseBackup(BE.serializeBackup(withStats));
-  check('backup with stats round trips', reparsed.ok && eq(reparsed.backup.stats, parsed));
+  check('backup with stats round trips', reparsed.ok && eq(reparsed.backup.stats, portableSection));
   const reNo = BM.parseBackup(BE.serializeBackup(without));
   check('old backup parses without stats', reNo.ok && !('stats' in reNo.backup));
   let applied = 0;
-  const rdeps = { engine: {}, folderExists: () => true, existingHashes: new Set(), existingUrls: [], currentSettings: baseDeps.settings, applySettings() {}, applyPref() {}, applyStats: async () => { applied++; } };
+  const rdeps = { engine: {}, folderExists: () => true, existingHashes: new Set(), existingUrls: [], currentSettings: baseDeps.settings, applySettings() {}, applyPref() {}, applyStats: async (rows) => { applied++; check('verified records reach the store', eq(rows, portableSection)); } };
   await BI.restoreBackup(reparsed.backup, new Set(['settings']), rdeps);
   check('stats not restored unless ticked', applied === 0);
   await BI.restoreBackup(reparsed.backup, new Set(['stats']), rdeps);

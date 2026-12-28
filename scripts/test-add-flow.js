@@ -76,10 +76,10 @@ check('batch: every .torrent source (http, https, content, file) is read once an
 check('batch: a fetched .torrent link goes through the saved SOCKS5 proxy, and an unreadable proxy fails the fetch', /TorrentFetcher\.socksFrom\(config\["proxy_url"\] as\? String\)/.test(hostKt) && /savedConfig\(\) \?: return source to Json\.failure/.test(hostKt) && /if \(badProxy != null\) return source to badProxy/.test(hostKt) && /OwnNetwork\.open\(url, socks\?\.proxy, TIMEOUT_MS\)/.test(read('modules', 'maglev-engine', 'android', 'src', 'main', 'java', 'com', 'maglev', 'engine', 'util', 'TorrentFetcher.kt')));
 check('batch: a magnet with percent-encoded colons still yields its hash', /xt=urn\(\?::\|%3A\)btih\(\?::\|%3A\)/.test(read('modules', 'maglev-engine', 'android', 'src', 'main', 'java', 'com', 'maglev', 'engine', 'share', 'ShareClassify.kt')));
 check('batch: a file link is never matched against the shortened saved link', !/url_display/.test(queueKt.slice(queueKt.indexOf('private fun claimLink'), queueKt.indexOf('private fun adoptByMark'))));
-check('batch: Undo deletes a torrent\'s files only when none was on disk before the add', /deleteTorrent\(target, withFiles\)/.test(queueKt) && /torrentFilesOurs\(row: Map<String, Any\?>\?\): Boolean = row\?\.get\("files_were_there"\) == false/.test(queueKt) && /m\.files_were_there = Some\(were_there\)/.test(readRustModule('native/maglev-core/src/engine.rs')));
-check('batch: Undo keeps a video file the engine only reused (kept, not fetched)', /removeDownload\(target, withFiles\)/.test(queueKt) && /downloadFilesOurs\(row: Map<String, Any\?>\?\): Boolean = row\?\.get\("kept_existing"\) != true/.test(queueKt) && /r\.kept_existing = true;/.test(readRustModule('native/maglev-core/src/http_dl/driver/existing_run.rs')) && /"kept_existing": r\.kept_existing/.test(readRustModule('native/maglev-core/src/http_dl/driver/actions.rs')));
+check('batch: Undo deletes a torrent\'s files only when none was on disk before the add', /deleteTorrent\(target, withFiles, instance\)/.test(queueKt) && /torrentFilesOurs\(row: Map<String, Any\?>\?\): Boolean = row\?\.get\("files_were_there"\) == false/.test(queueKt) && /m\.files_were_there = Some\(were_there\)/.test(readRustModule('native/maglev-core/src/engine.rs')));
+check('batch: Undo keeps a video file the engine only reused (kept, not fetched)', /removeDownload\(target, withFiles, instance\)/.test(queueKt) && /downloadFilesOurs\(row: Map<String, Any\?>\?\): Boolean = row\?\.get\("kept_existing"\) != true/.test(queueKt) && /r\.kept_existing = true;/.test(readRustModule('native/maglev-core/src/http_dl/driver/existing_run.rs')) && /"kept_existing": r\.kept_existing/.test(readRustModule('native/maglev-core/src/http_dl/driver/actions.rs')));
 check('batches and failed videos are rows in the list, not boxes above it', /ListHeaderComponent=\{listHeader\}/.test(read('app', '(tabs)', 'index.tsx')) && /<WorkRows rows=/.test(read('app', '(tabs)', 'index.tsx')));
-check('a finished batch row offers no Remove while Undo is offered', /if \(!canUndo\) buttons\.push\(\{ label: workRowCopy\.remove/.test(read('components', 'transfers', 'WorkRows.tsx')));
+check('a finished batch row offers Remove only after Undo expires and both cleanup and retry settle', /if \(!canUndo && !q\.cleanupPending && !q\.undoRetryable\) buttons\.push\(\{ label: workRowCopy\.remove/.test(read('components', 'transfers', 'WorkRows.tsx')));
 check('batch results: a link that is no file and no video says so', /code === 'NOT_A_FILE_NO_VIDEO'\) return BC\.notAFile/.test(read('app', 'choose-videos.tsx')) && /"NOT_A_FILE_NO_VIDEO"/.test(queueKt));
 check('review rows are at least 64 tall and never use a side stripe', /minHeight: 64/.test(links) && !/borderLeft|borderRight|borderStart/.test(links));
 
@@ -168,6 +168,19 @@ async function finder() {
   const again = started.ok ? await eng.linkQueueUndo(started.id) : null;
   const after = started.ok ? await eng.linkQueueGet(started.id) : null;
   check('mock Undo removes what the batch added, twice is fine', undone.ok && again.ok && eng.downloads.snapshots().length === 0 && after.queue.state === 'undone' && after.queue.entries[0].result === 'removed');
+
+  const magnet = 'magnet:?xt=urn:btih:abcdef0123456789abcdef0123456789abcdef01&dn=Batch';
+  const torrentBatch = await eng.linkQueueStart({ title: 'Torrent', paused: true, quality: 'best', entries: [{ kind: 'torrent', url: magnet }] });
+  const original = (await eng.listTorrents()).torrents.find((row) => row.name === 'Batch');
+  const removedOriginal = original && (await eng.delete(original.id, false, original.transferInstance)).ok;
+  const readded = await eng.addTorrent(magnet, { paused: true });
+  const replacement = (await eng.listTorrents()).torrents.find((row) => row.id === original?.id);
+  if (torrentBatch.ok) await eng.linkQueueUndo(torrentBatch.id);
+  const afterStale = torrentBatch.ok ? await eng.linkQueueGet(torrentBatch.id) : null;
+  check('mock Undo keeps a same-ID replacement and marks the original entry unconfirmed',
+    removedOriginal && readded.ok && replacement?.transferInstance !== original?.transferInstance &&
+    (await eng.listTorrents()).torrents.some((row) => row.transferInstance === replacement?.transferInstance) &&
+    afterStale?.queue.state === 'undoIncomplete' && afterStale.queue.entries[0].undoUnconfirmed === true);
 
   const id = putLinkBatch(f);
   check('the handoff is one-time', takeLinkBatch(id) === f && takeLinkBatch(id) === null);

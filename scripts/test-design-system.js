@@ -541,6 +541,7 @@ const FOOTER_ORDER_ALLOW = {
   'app/debrid/[id].tsx': [1, 0, 'in-page action block'],
   'app/settings/storage.tsx': [1, 0, 'Use default folder under Change folder'],
   'components/ErrorScreen.tsx': [1, 0, 'crash screen: Copy details under Reload'],
+  'components/videoSites/SignInBlock.tsx': [1, 0, 'missing site: preserve retry then Browser order'],
   'components/detail/DoneActions.tsx': [1, 0, 'Share and Open folder under Open'],
   'components/tips/TipCard.tsx': [1, 0, 'end of a topic: the other choice under Next'],
   'components/transfers/TeachingEmptyState.tsx': [1, 0, 'empty state mid-screen'],
@@ -867,6 +868,10 @@ function judgeFooterList(allow, found) {
   if (said.join() !== 'delete') problems.push('a tap on the closing sheet deletes again');
   if (!labels(draw()).startsWith('Keep files')) problems.push('opened again, the sheet does not ask the first question');
   red(draw())[0]?.onPress();
+  const restricted = draw({ count: 2, keepOnly: true });
+  if (labels(restricted) !== 'Keep files*, Cancel*') problems.push('an inaccessible member must restrict the whole selection');
+  restricted[0]?.onPress();
+  if (said.join() !== 'delete,keep') problems.push('a restricted confirmation can only keep files');
   const unknown = draw({ bytes: 0 });
   if (labels(unknown).includes('Delete files')) problems.push('with no known size the second button reads like the first');
   check('the delete sheet asks twice, in one place, with a second button that reads differently', problems);

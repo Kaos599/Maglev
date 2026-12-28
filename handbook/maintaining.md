@@ -176,12 +176,14 @@ Each section is a list of `- ` lines for people who use the app: what they can d
 - Start each line with a short bold name, then the outcome: `- **Boost:** link and video downloads use Wi-Fi and mobile data together.`
 - Put related changes on one line: every photo site together, every browser download fix together.
 - Leave out how it works: list names, part counts, engine or library names, every setting path. Name one place to find a feature at most.
-- Small things go on a last `- **Also:** …` line, or are left out. The full detail belongs in the README, the site and the handbook, not here.
+- Small things go on a last `- **Also:** …` line or in the full changelog.
 
 - `npm test` checks the notes through `scripts/test-release-notes.js`, which fails when the file for the current version is missing or uses another heading. `node scripts/release-notes.js check [version]` runs the same version check alone.
 - `node scripts/release-notes.js draft` lists the commits since the last tag, sorted into the three sections, as a starting point.
 
 The same files feed the in-app What's new screen through `constants/releaseNotes.generated.ts`. Regenerate it with `node scripts/gen-licenses.js` after you add or edit a notes file.
+
+An optional `release-notes/full/<version>.md` adds a **Full changelog** section to the GitHub release after the install steps. Write its section headings at level three (`###`). The installed release notes use the compact file. Update offers on existing versions show the first 4,000 characters of the GitHub release body, which can include the opening lines of the full changelog.
 
 ## Signing
 

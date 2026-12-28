@@ -1,0 +1,4 @@
+site/assets/site.js
+site/assets/site.css
+site/build/build-site.mjs
+site/build/verify.mjs

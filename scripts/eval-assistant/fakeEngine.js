@@ -46,6 +46,7 @@ function initialTransfers() {
       files: [file(0, '1953_Movie_Trailers_Coming/trailers.mp4', 310 * MB, { progressBytes: 310 * MB })],
     },
   ];
+  for (const row of T) row.snap.transferInstance = `eval-${row.snap.id}`;
   return T;
 }
 
@@ -84,7 +85,15 @@ function createWorld(opts = {}) {
     },
     async pause(id) { log('pause', id); const t = find(id); if (t) { t.snap.state = 'PAUSED'; t.snap.pausedBy = 'user'; } return { ok: true }; },
     async resume(id) { log('resume', id); const t = find(id); if (t) { t.snap.state = 'DOWNLOADING'; t.snap.pausedBy = null; } return { ok: true }; },
-    async removeFiles(id, idx) { log('removeFiles', id, idx); return { ok: true, freedBytes: 0 }; },
+    async removeFiles(id, files, transferInstance) {
+      log('removeFiles', id, files, transferInstance);
+      const row = find(id);
+      if (!row || row.snap.transferInstance !== transferInstance ||
+          !files.every(({ index, path }) => row.files.some((f) => f.index === index && f.path === path))) {
+        return { ok: false, code: 'STALE_TRANSFER' };
+      }
+      return { ok: true, freedBytes: 0 };
+    },
     async delete(id, del) { log('delete', id, del); const i = transfers.findIndex((t) => t.snap.id === id); if (i >= 0) transfers.splice(i, 1); return { ok: true }; },
     async getFreeSpace() { return { ok: true, path: '/storage/emulated/0/Download/Maglev', freeBytes, totalBytes: 128 * GB, mode: 'direct' }; },
     async pauseDownload(id) { log('pauseDownload', id); return { ok: true }; },

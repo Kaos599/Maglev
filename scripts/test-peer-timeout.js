@@ -27,7 +27,7 @@ async function main() {
 
   console.log('settings');
   check('default is 10 minutes', DEFAULT_SETTINGS.bandwidth.peerTimeoutMins === 10);
-  check('options are 10, 30, 60, 360 and Never (0)', JSON.stringify([...PEER_TIMEOUT_OPTIONS]) === '[10,30,60,360,0]');
+  check('slider stops from 5 minutes through 12 hours, then Never', JSON.stringify([...PEER_TIMEOUT_OPTIONS]) === '[5,10,30,60,180,360,720,0]');
   check('missing value reads as 10', migrateSettings({ settings: { bandwidth: { maxActiveDownloads: 2 } } }).bandwidth.peerTimeoutMins === 10);
   check('empty payload reads as 10', migrateSettings(null).bandwidth.peerTimeoutMins === 10);
   for (const bad of [7, -1, '30', null, 1e9, NaN]) {
@@ -47,6 +47,12 @@ async function main() {
     s.bandwidth.peerTimeoutMins = mins;
     return toNativeConfig(s);
   };
+  const { nearestStop } = await import('../utils/sliderStops.ts');
+  for (const [i, minutes] of [5, 10, 30, 60, 180, 360, 720, 0].entries()) {
+    const restored = migrateSettings({ settings: { bandwidth: { peerTimeoutMins: minutes } } }).bandwidth.peerTimeoutMins;
+    check('restored value maps to slider stop ' + i, nearestStop(PEER_TIMEOUT_OPTIONS, restored) === i);
+    check(minutes + ' minutes survives to native seconds', cfg(restored).peer_timeout_secs === minutes * 60);
+  }
   check('default sends 600 s', cfg(10).peer_timeout_secs === 600);
   check('30 min sends 1800 s', cfg(30).peer_timeout_secs === 1800);
   check('1 hour sends 3600 s', cfg(60).peer_timeout_secs === 3600);
@@ -66,7 +72,9 @@ async function main() {
   console.log('settings row and search');
   const q = read('components/settings/QueueSection.tsx');
   check('row label', /label="Stop a stuck torrent after"/.test(q));
-  check('options 10 min, 30 min, 1 hour, 6 hours, Never', ['10 min', '30 min', '1 hour', '6 hours', 'Never'].every((l) => q.includes(`label: '${l}'`)));
+  check('timeout uses the shared slider and persisted stops', /<SliderSetting\s+label="Stop a stuck torrent after"[^>]*stops=\{PEER_TIMEOUT_OPTIONS\}/.test(q));
+  check('ratio and duration keep their buttons', ['RATIOS', 'DURATIONS'].every(name => q.split('<ChipGroup').slice(1).some(part => part.split('/>')[0].includes('options={' + name + '}'))));
+  check('labels are available for every minute value', ['5 min', '10 min', '30 min', '1 hour', '3 hours', '6 hours', '12 hours', 'Never'].every((l, i) => q.includes(PEER_TIMEOUT_OPTIONS[i] + ": '" + l + "'")));
   check('row writes peerTimeoutMins', /peerTimeoutMins: v/.test(q));
   const entry = SETTINGS_INDEX.find((x) => x.title === 'Stop a stuck torrent after');
   check('search entry exists on the speed page', !!entry && entry.page === 'speed');

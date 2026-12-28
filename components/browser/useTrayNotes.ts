@@ -33,6 +33,8 @@ const PLAIN_MS = 5000;
 const MIN_ACTION_MS = 1000;
 const endsAt = (note: TrayNote) => note.expiresAt ?? Number.MAX_SAFE_INTEGER;
 
+const firstNote = (notes: readonly TrayNote[]) => notes.find((n) => !n.busy) ?? notes[0] ?? null;
+
 /**
  * Messages of the browser screen that belong to the Files list. A notice is drawn at the app's root, behind an open
  * sheet, so while the list is open they wait their turn in its own line instead.
@@ -40,39 +42,68 @@ const endsAt = (note: TrayNote) => note.expiresAt ?? Number.MAX_SAFE_INTEGER;
 export function useTrayNotes(open: boolean) {
   const { showNotice } = useEngineActions();
   const [notes, setNotes] = useState<readonly TrayNote[]>([]);
+  // Callbacks can end or take the note before React commits the next row.
+  const pendingNotes = useRef<readonly TrayNote[]>([]);
+  const settled = useRef(new WeakSet<TrayNote>());
   const isOpen = useRef(open);
   isOpen.current = open;
-  const end = useCallback((note: TrayNote) => setNotes((n) => n.filter((x) => x !== note)), []);
+  const end = useCallback((note: TrayNote) => {
+    const pending = pendingNotes.current;
+    if (!pending.includes(note)) return;
+    pendingNotes.current = pending.filter((n) => n !== note);
+    setNotes(pendingNotes.current);
+  }, []);
+  const dismiss = useCallback((note: TrayNote) => {
+    settled.current.add(note);
+    end(note);
+  }, [end]);
+  const consume = useCallback((note: TrayNote, action?: () => void) => {
+    if (settled.current.has(note) || endsAt(note) <= Date.now()) return;
+    dismiss(note);
+    action?.();
+  }, [dismiss]);
+  const act = useCallback((note: TrayNote) => {
+    if (isOpen.current && firstNote(pendingNotes.current) === note) consume(note, note.onAction);
+  }, [consume]);
+  const noticeFor = useCallback((note: TrayNote) => {
+    const notice = asNotice(note);
+    const action = notice.onAction;
+    return action ? { ...notice, dismissOnAction: true, onAction: () => consume(note, action) } : notice;
+  }, [consume]);
   const say = useCallback((note: TrayNote, ms: number) => {
     if (isOpen.current) {
       // A page can start any number of downloads: the same words are not told twice while they wait. One with a button is
       // never dropped, because each button does its own work.
-      setNotes((n) => (!note.onAction && !note.busy && n.some((x) => !x.onAction && !x.busy && x.message === note.message) ? n : [...n, note]));
+      const pending = pendingNotes.current;
+      if (!note.onAction && !note.busy && pending.some((n) => !n.onAction && !n.busy && n.message === note.message)) return;
+      pendingNotes.current = [...pending, note];
+      setNotes(pendingNotes.current);
       if (note.expiresAt != null) setTimeout(() => end(note), Math.max(0, note.expiresAt - Date.now()));
-    } else if (!note.busy) showNotice(asNotice(note), ms);
-  }, [showNotice, end]);
-  const left = useRef(notes);
-  left.current = notes;
+    } else if (!note.busy) showNotice(noticeFor(note), ms);
+  }, [showNotice, noticeFor, end]);
   const seen = useRef(new WeakSet<TrayNote>());
   const noteSeen = useCallback((note: TrayNote) => void seen.current.add(note), []);
   const handOver = useCallback((unseen: boolean) => {
     // Each one takes the screen and the one before it comes back after it, so the button that ends first is told last.
-    const kept = left.current.filter((n) => n.keep).sort((a, b) => endsAt(b) - endsAt(a));
+    const kept = pendingNotes.current.filter((n) => n.keep).sort((a, b) => endsAt(b) - endsAt(a));
     // Notes wait while files are picked or the keyboard is up, so some were never in view.
-    const rest = unseen ? left.current.filter((n) => !n.keep && !n.busy && !seen.current.has(n)) : [];
-    left.current = [];
+    const rest = unseen ? pendingNotes.current.filter((n) => !n.keep && !n.busy && !seen.current.has(n)) : [];
+    pendingNotes.current = [];
     if (!kept.length && !rest.length) return;
     afterSheetCloses(() => {
       kept.forEach((n) => {
+        if (settled.current.has(n)) return;
         const ms = Math.min(ANSWER_MS, endsAt(n) - Date.now());
-        if (ms >= MIN_ACTION_MS) showNotice(asNotice(n), ms);
+        if (ms >= MIN_ACTION_MS) showNotice(noticeFor(n), ms);
         else showNotice({ message: n.message, error: true }, PLAIN_MS);
       });
-      rest.forEach((n) => showNotice({ ...asNotice(n), wait: true }, PLAIN_MS));
+      rest.forEach((n) => {
+        if (!settled.current.has(n)) showNotice({ ...noticeFor(n), wait: true }, PLAIN_MS);
+      });
     });
-  }, [showNotice]);
+  }, [showNotice, noticeFor]);
   useEffect(() => {
-    if (open || !left.current.length) return;
+    if (open || !pendingNotes.current.length) return;
     handOver(true);
     setNotes([]);
   }, [open, handOver]);
@@ -83,5 +114,5 @@ export function useTrayNotes(open: boolean) {
     handOver(false);
   }, [handOver]);
   // What is still going on gives way to anything that is over.
-  return { note: notes.find((n) => !n.busy) ?? notes[0] ?? null, say, end, noteSeen };
+  return { note: firstNote(notes), say, end, dismiss, act, noteSeen };
 }

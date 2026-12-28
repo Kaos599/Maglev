@@ -35,6 +35,7 @@ object DownloadNoticeModel {
         val complete: Boolean = false,
         /** A link download checking or converting its file: the engine ignores Pause then, so no Pause button is offered. */
         val verifying: Boolean = false,
+        val transferInstance: String? = null,
     ) {
         /** Every byte is in: a torrent paused by a rule in this state is a seed waiting, not a download. */
         val finished: Boolean get() = complete || (total > 0 && done >= total)
@@ -155,6 +156,7 @@ object DownloadNoticeModel {
                     downBps = long(t["down_bps"]), upBps = long(t["up_bps"]),
                     etaSecs = (t["eta_secs"] as? Number)?.toLong() ?: -1L,
                     addedAt = long(t["added_at"]), errored = errored, pausedBy = t["paused_by"] as? String,
+                    transferInstance = t["transferInstance"] as? String,
                     complete = t["finished"] == true,
                 ),
             )
@@ -180,6 +182,7 @@ object DownloadNoticeModel {
                     downBps = long(d["down_bps"]), upBps = 0,
                     etaSecs = (d["eta"] as? Number)?.toLong() ?: -1L,
                     addedAt = long(d["added_at"]), errored = errored, pausedBy = d["paused_by"] as? String,
+                    transferInstance = d["transferInstance"] as? String,
                     verifying = state == "verifying",
                 ),
             )
@@ -307,6 +310,7 @@ object DownloadNoticeModel {
         val pct: Int,
         val action: ChildAction,
         val publicText: String,
+        val transferInstance: String?,
     ) {
         /** Same content, same key: the poster skips a post whose key hasn't changed. */
         val contentKey: String get() = toString()
@@ -336,6 +340,7 @@ object DownloadNoticeModel {
                 else -> ChildAction.PAUSE
             },
             publicText = DownloadNoticeText.publicChild(pct),
+            transferInstance = i.transferInstance,
         )
     }
 

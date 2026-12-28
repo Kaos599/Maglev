@@ -225,6 +225,10 @@ export function debridActionLabel(kind: DebridRowActionKind, service: DebridServ
 
 /** The status line of a row, one phrase per phase (the error table has the rest). */
 export const debridRowCopy = {
+  removeChanged: 'This transfer changed. Select it again.',
+  removePartial: "Removed the job. Couldn't confirm file cleanup.",
+  removeJobStayed: "The job is still in Transfers. Some of its downloads were removed.",
+  removeJobStayedUnconfirmed: "The job is still in Transfers. Couldn't confirm cleanup for some of its downloads.",
   via: (service: DebridService) => `via ${DEBRID_NAMES[service]}`,
   checking: (service: DebridService) => `Checking ${DEBRID_NAMES[service]}`,
   adding: (service: DebridService) => `Sending to ${DEBRID_NAMES[service]}`,

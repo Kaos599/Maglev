@@ -20,6 +20,7 @@ pub struct TorrentStatePaused {
 pub struct RemovedFilesData {
     /// Verified bytes the removed files held.
     pub freed_bytes: u64,
+    pub only_files: HashSet<usize>,
     /// The first error met while deleting files from disk. The chunk tracker was already updated,
     /// so the torrent never claims bytes that are gone even when this is set.
     pub io_error: Option<anyhow::Error>,
@@ -59,56 +60,35 @@ impl TorrentStatePaused {
 
     /// MAGLEV PATCH (hunk 24): drops the data of `remove` (see MAGLEV_PATCH.md).
     ///
-    /// Order: chunk tracker first (selection, have bits, per-file bytes, totals), then the files on
-    /// disk, then a flush of the persisted bitfield. Each removed file is first cut to length 0 through
-    /// its open handle, so the space returns at once even if a descriptor outlives the unlink, and then
-    /// unlinked. A file that is already gone is not an error. Subfolders left empty are removed.
+    /// Check the full batch before changing files. If an unlink fails, only the
+    /// already removed files can lose their selection and verified pieces.
     pub(crate) fn remove_files_data(
         &mut self,
-        new_only_files: &HashSet<usize>,
+        mut only_files: HashSet<usize>,
         remove: &HashSet<usize>,
     ) -> anyhow::Result<RemovedFilesData> {
-        let freed_bytes = self.chunk_tracker.remove_files_data(
-            &self.metadata.file_infos,
-            new_only_files,
-            remove,
-        )?;
-
-        let mut io_error: Option<anyhow::Error> = None;
+        for &index in remove {
+            self.files.check_selected_file(index, &self.metadata.file_infos[index].relative_filename)?;
+        }
+        let mut io_error = None;
+        let mut removed = HashSet::new();
         let mut indices: Vec<usize> = remove.iter().copied().collect();
         indices.sort_unstable();
-        for idx in indices {
-            let fi = &self.metadata.file_infos[idx];
-            if fi.attrs.padding {
-                continue;
-            }
-            if let Err(e) = self.files.ensure_file_length(idx, 0) {
-                tracing::debug!(idx, "could not cut the file before removing it: {e:#}");
-            }
-            if let Err(e) = self.files.remove_file(idx, &fi.relative_filename) {
-                let not_found = e
-                    .downcast_ref::<std::io::Error>()
-                    .map(|io| io.kind() == std::io::ErrorKind::NotFound)
-                    .unwrap_or(false);
-                if !not_found && io_error.is_none() {
-                    io_error = Some(e);
+        for index in indices {
+            let file = &self.metadata.file_infos[index];
+            if let Err(error) = self.files.remove_selected_file(index, &file.relative_filename) {
+                if removed.is_empty() {
+                    return Err(error);
                 }
+                io_error = Some(error);
+                break;
             }
-            // Folders the file leaves empty, nearest first. The torrent's own folder is never
-            // touched: `ancestors()` ends with the empty path, which is skipped.
-            for dir in fi.relative_filename.ancestors().skip(1) {
-                if dir.as_os_str().is_empty() {
-                    break;
-                }
-                let full = self.shared.options.output_folder.join(dir);
-                let empty = std::fs::read_dir(&full)
-                    .map(|mut it| it.next().is_none())
-                    .unwrap_or(false);
-                if !empty || self.files.remove_directory_if_empty(dir).is_err() {
-                    break;
-                }
-            }
+            removed.insert(index);
+            only_files.remove(&index);
         }
+        let freed_bytes = self.chunk_tracker.remove_files_data(
+            &self.metadata.file_infos, &only_files, &removed,
+        )?;
 
         if let Err(e) = self.chunk_tracker.get_have_pieces_mut().flush(false) {
             if io_error.is_none() {
@@ -117,6 +97,7 @@ impl TorrentStatePaused {
         }
         Ok(RemovedFilesData {
             freed_bytes,
+            only_files,
             io_error,
         })
     }

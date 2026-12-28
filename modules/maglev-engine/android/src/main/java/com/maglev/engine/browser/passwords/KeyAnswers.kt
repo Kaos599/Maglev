@@ -41,6 +41,20 @@ internal class KeyAnswers(
      */
     fun mayBeDead(id: String): Boolean = api >= Build.VERSION_CODES.S && madeOn(id) < Build.VERSION_CODES.S
 
+    /**
+     * Whether the list key itself is gone for good. "No such key" doesn't prove it: every Android says that for a failure that
+     * passes too. A failed list of names is empty, or ends early in the order of the names. So [make] adds a key whose name
+     * comes right after the list key's: a list with that one and without the list key is whole.
+     */
+    fun listKeyGone(make: (String) -> Unit): Boolean = try {
+        val check = listKey + CHECK
+        make(check)
+        val names = ask.names()
+        check in names && listKey !in names
+    } catch (_: Exception) {
+        false
+    }
+
     private fun answer(id: String, lock: Boolean): KeyState = try {
         if (ask.open(id)) KeyState.ALIVE else missing(id)
     } catch (e: Exception) {
@@ -96,6 +110,7 @@ internal class KeyAnswers(
 
     companion object {
         private const val MADE_ON = "_on"
+        const val CHECK = "_check"
 
         /** The name says which Android made the key: nothing else does later. */
         fun name(alias: String, api: Int) = alias + MADE_ON + api

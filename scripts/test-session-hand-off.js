@@ -436,11 +436,11 @@ async function main() {
   check('the options and the snapshot field are typed', /\n  session\?: boolean;/.test(types) && /\n  sessionTap\?: boolean;/.test(types) && /pub session_tap: bool,/.test(read('native/maglev-core/src/http_dl/driver/options.rs')) && /\n  privateTab\?: boolean;/.test(types) && /\n  sessionWait\?: 'open' \| 'over' \| null;/.test(types));
   const card = read(KT + 'share/QuickShareAdd.kt');
   check('the share card reads a check as it read the refusal', /"LINK_REFUSED", "SITE_CHECK" -> Answer\.Forbidden/.test(card));
-  check('and marks a link shared while private browsing holds the sign-in back', /EngineHost\.addDownload\(url, login \+ heldMark\(c\) \+ mapOf\(/.test(card) && /fun heldMark\(c: Context\)[^=]*=\s+if \(LinkSignIn\.heldBack\(c\)\) mapOf\("privateTab" to true\) else emptyMap\(\)/.test(card));
+  check('and marks a link shared while private browsing holds the sign-in back', /val held = LinkSignIn\.heldBack\(c\)\s+EngineHost\.addDownload\(url, login \+ heldMark\(held\) \+ mapOf\(\s+"stats" to shareTag\(held\)/.test(card) && /fun heldMark\(held: Boolean\)[^=]*=\s+if \(held\) mapOf\("privateTab" to true\) else emptyMap\(\)/.test(card));
   const queue = read(KT + 'videosites/PlaylistQueue.kt');
   check('so does a batch', /"NOT_A_FILE", "LINK_REFUSED", "SITE_CHECK" ->/.test(queue));
   check('a batch from a private tab marks its downloads', /fun batchExtra[\s\S]{0,700}if \(q\.optBoolean\("noSession", false\)\) put\("privateTab", true\)/.test(queue));
-  check('and so does Add a link: a page behind a check is still read for a video', /code === 'NOT_A_FILE' \|\| code === 'LINK_REFUSED' \|\| code === 'SITE_CHECK'/.test(read('app/add-download.tsx')));
+  check('and so does Add a link: a page behind a check is still read for a video', (await import('../utils/readerSites.ts')).afterCheck({ ok: false, code: 'SITE_CHECK' }, false) === 'page' && /afterCheck\(res, mayBePage\)/.test(read('app/add-download.tsx')));
 
   console.log('wiring');
   const br = read('app/browser.tsx');
@@ -478,7 +478,7 @@ async function main() {
     check(`${f} gives a waiting download the found link`, /relinkOutcome\(/.test(src) && /RELINK\.useForThis/.test(src));
   }
   check('another stream that takes over the open sheet starts with its buttons usable', /const mine = \+\+token\.current;[\s\S]{0,200}?setRelinking\(false\);/.test(read('components/browser/StreamSheet.tsx')));
-  check('a link pasted while private browsing holds the sign-in back is marked for good, also when it updates a download', /linkHeadersRef\.current = \{ \.\.\.\(privateLink \? \{ privateTab: true \} : \{\}\)/.test(read('app/add-download.tsx')) && /headers=\{async \(\) => \(\{ \.\.\.linkHeadersRef\.current,/.test(read('app/add-download.tsx')));
+  check('a link pasted while private browsing holds the sign-in back is marked for good, also when it updates a download', /linkHeadersRef\.current = privateLink \? \{ privateTab: true \} :/.test(read('app/add-download.tsx')) && /headers=\{async \(\) => \(\{ \.\.\.linkHeadersRef\.current,/.test(read('app/add-download.tsx')));
   check('files added together are marked too', /privateTab: true/.test(read('components/browser/startFound.ts')));
   const { stripSignInParams } = await import('../utils/signIn.ts');
   check('a link from outside can not start a hand-off', stripSignInParams('/browser?url=x&relink=dl1&session=1&why=check') === '/browser?url=x&relink=dl1&why=check' && stripSignInParams('/browser?url=x&%73ession=1') === '/browser?url=x');

@@ -14,10 +14,10 @@
  * - run() never throws. Failures become `{ok:false,error:{code,message}}` content.
  */
 import { formatBytes, formatSpeed } from '../../constants/format.ts';
-import { keptLinkCopy } from '../../constants/copy.ts';
+import { keptLinkCopy, notices } from '../../constants/copy.ts';
 import type {
   Detail, DetailFile, DownloadSnapshot, EngineResult, FilePriorityEntry, FreeSpace, MaglevEngineApi, Metadata,
-  MetadataFile, PlaybackSupport, Snapshot,
+  FileRemovalEntry, MetadataFile, PlaybackSupport, Snapshot,
 } from '../../modules/maglev-engine/src/MaglevEngine.types.ts';
 import { ADMISSION_RESERVE_BYTES, admissionFree, admissionSpace, admit, cardOwedOf, pendingNeedOf } from '../admission.ts';
 import type { AdmissionOutcome } from '../admission.ts';
@@ -118,6 +118,7 @@ function plainEngineError(code: string): string {
     case 'NETWORK':
     case 'TRACKER': return "Can't reach anyone right now.";
     case 'NOT_FOUND': return GONE;
+    case 'TIMEOUT': return notices.bulk.unconfirmedRemoval(1);
     case 'DISK_FULL': return 'Storage full.';
     case 'PERMISSION': return "Maglev can't write to this folder.";
     case 'FILES_MISSING': return 'Some files are missing.';
@@ -355,8 +356,8 @@ type Action =
   | { kind: 'add'; hash: string; indices: number[]; firsts: number[]; sequential: boolean; selectedBytes: number; fileCount: number }
   | { kind: 'select'; ref: TransferRef; entries: FilePriorityEntry[]; fileCount: number }
   | { kind: 'pause' | 'resume'; ref: TransferRef }
-  | { kind: 'remove_files'; ref: TransferRef; indices: number[] }
-  | { kind: 'delete'; ref: TransferRef; deleteFiles: boolean }
+  | { kind: 'remove_files'; ref: TransferRef; files: FileRemovalEntry[]; transferInstance: string }
+  | { kind: 'delete'; ref: TransferRef; deleteFiles: boolean; transferInstance: string }
   | { kind: 'watch'; query: string; category: string; minResolution?: number; maxSizeGb?: number };
 
 interface Built {
@@ -1865,10 +1866,12 @@ export function createToolRunner(deps: ToolRunnerDeps): ToolRunner {
     if (!ref) return { error: 'That download is not in this chat. Check list_transfers.' };
     const d = await detailOf(ref);
     if ('error' in d) return d;
+    const transferInstance = d.snapshot.transferInstance;
+    if (d.snapshot.id !== ref.id || !transferInstance) return { error: 'This download is not ready to remove files. Ask for a fresh card.' };
     const indices = [...new Set((args.file_indices as number[]) ?? [])].sort((a, b) => a - b);
     const byIndex = new Map(d.files.map((f) => [f.index, f] as const));
     if (indices.length === 0) return { error: 'No files were chosen.' };
-    if (indices.some((i) => !byIndex.has(i))) return { error: 'One of those file numbers is not in this download. Look at list_transfers with transfer_id.' };
+    if (indices.some((i) => !byIndex.get(i)?.path)) return { error: 'One of those file numbers is not in this download. Look at list_transfers with transfer_id.' };
     if (d.files.filter((f) => f.included && !indices.includes(f.index)).length === 0) {
       return { error: 'That would remove every file. To remove the whole download, propose removing the download instead.' };
     }
@@ -1881,7 +1884,7 @@ export function createToolRunner(deps: ToolRunnerDeps): ToolRunner {
     const more = indices.length - names.length;
     const n = indices.length;
     return {
-      action: { kind: 'remove_files', ref, indices },
+      action: { kind: 'remove_files', ref, files: indices.map((index) => ({ index, path: byIndex.get(index)!.path })), transferInstance },
       title: `Remove ${plural(n, 'file')}?`,
       confirmLabel: `Remove ${plural(n, 'file')}`,
       sourceName: `${names.join(', ')}${more > 0 ? ` and ${more} more` : ''}`,
@@ -1904,6 +1907,8 @@ export function createToolRunner(deps: ToolRunnerDeps): ToolRunner {
     if (!ref) return { error: 'That download is not in this chat. Check list_transfers.' };
     const row = rowFor(space, ref);
     if (!row) return { error: GONE };
+    const transferInstance = (ref.kind === 'link' ? space.downloads : space.torrents).find((item) => item.id === ref.id)?.transferInstance;
+    if (!transferInstance) return { error: 'This download is not ready to remove. Ask for a fresh card.' };
     const deleteFiles = args.delete_files === true;
     const name = clean(row.name);
     const facts: string[] = [];
@@ -1919,7 +1924,7 @@ export function createToolRunner(deps: ToolRunnerDeps): ToolRunner {
       facts.push('The files stay on your phone.');
     }
     return {
-      action: { kind: 'delete', ref, deleteFiles },
+      action: { kind: 'delete', ref, deleteFiles, transferInstance },
       title: 'Remove download?',
       confirmLabel: deleteFiles ? 'Remove and delete files' : 'Remove download',
       facts,
@@ -2050,14 +2055,20 @@ export function createToolRunner(deps: ToolRunnerDeps): ToolRunner {
       case 'remove_files': {
         const d = await detailOf(a.ref);
         if ('error' in d) return d.error;
-        const valid = new Set(d.files.map((f) => f.index));
-        if (a.indices.some((i) => !valid.has(i))) return 'The file list changed. Ask me for a fresh card.';
-        if (d.files.filter((f) => f.included && !a.indices.includes(f.index)).length === 0) return 'That would remove every file.';
+        if (d.snapshot.id !== a.ref.id || d.snapshot.transferInstance !== a.transferInstance) {
+          return 'The download changed. Ask me for a fresh card.';
+        }
+        const paths = new Map(d.files.map((f) => [f.index, f.path]));
+        if (a.files.some(({ index, path }) => paths.get(index) !== path)) return 'The file list changed. Ask me for a fresh card.';
+        const removed = new Set(a.files.map(({ index }) => index));
+        if (!d.files.some((f) => f.included && !removed.has(f.index))) return 'That would remove every file.';
         if (d.snapshot.state === 'MOVING' || d.snapshot.state === 'CHECKING') return plainEngineError('INVALID_STATE');
         return null;
       }
-      case 'delete':
-        return rowFor(space, a.ref) ? null : GONE;
+      case 'delete': {
+        const instance = (a.ref.kind === 'link' ? space.downloads : space.torrents).find((row) => row.id === a.ref.id)?.transferInstance;
+        return instance === a.transferInstance ? null : GONE;
+      }
       case 'watch':
         return watchProblem(a.query, a.category);
     }
@@ -2125,12 +2136,17 @@ export function createToolRunner(deps: ToolRunnerDeps): ToolRunner {
         return res.ok ? { ok: true, summary: pause ? 'Paused.' : 'Resumed.' } : failed(res.code);
       }
       case 'remove_files': {
-        const res = await callEngine(() => eng.removeFiles(a.ref.id, a.indices));
+        const res = await callEngine(() => eng.removeFiles(a.ref.id, a.files, a.transferInstance));
+        if (!res.ok && res.code === 'STALE_TRANSFER') {
+          return { ok: false, code: res.code, message: 'The selected files changed. Ask me for a fresh card.' };
+        }
         return res.ok ? { ok: true, summary: `Freed ${formatBytes(res.freedBytes)}.` } : failed(res.code);
       }
       case 'delete': {
-        const res = await callEngine(() => a.ref.kind === 'link' ? eng.removeDownload(a.ref.id, a.deleteFiles) : eng.delete(a.ref.id, a.deleteFiles));
-        return res.ok ? { ok: true, summary: a.deleteFiles ? 'Removed and deleted the files.' : 'Removed.' } : failed(res.code);
+        const res = await callEngine(() => a.ref.kind === 'link' ? eng.removeDownload(a.ref.id, a.deleteFiles, a.transferInstance) : eng.delete(a.ref.id, a.deleteFiles, a.transferInstance));
+        if (res.ok) return { ok: true, summary: a.deleteFiles ? 'Removed and deleted the files.' : 'Removed.' };
+        if (res.details?.rowRemoved) return { ok: true, summary: "Removed. Couldn't confirm file cleanup." };
+        return res.code === 'STALE_TRANSFER' ? { ok: false, code: res.code, message: 'The download changed. Ask me for a fresh card.' } : failed(res.code);
       }
       case 'watch': {
         const res = deps.watch?.add({ query: a.query, category: a.category, minResolution: a.minResolution, maxSizeGb: a.maxSizeGb });

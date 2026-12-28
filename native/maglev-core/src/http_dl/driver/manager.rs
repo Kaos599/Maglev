@@ -101,6 +101,7 @@ impl Downloads {
             counter: AtomicU64::new(1),
             max_active: AtomicU32::new(DEFAULT_MAX_ACTIVE_DOWNLOADS),
             start_lock: Mutex::new(()),
+            backup_start_lock: Mutex::new(()),
             metered: AtomicBool::new(false),
             last_save: Mutex::new(Instant::now()),
             sort_config: Mutex::new(crate::config::SortByTypeConfig::default()),
@@ -114,9 +115,13 @@ impl Downloads {
             #[cfg(test)]
             list_writes_test: AtomicU32::new(0),
             #[cfg(test)]
+            list_write_limit_test: AtomicU32::new(u32::MAX),
+            #[cfg(test)]
             stop_sync_test: Mutex::new(None),
             #[cfg(test)]
             sync_fails_test: Mutex::new(None),
+            #[cfg(test)]
+            sync_unsupported_test: AtomicBool::new(false),
             admission: Mutex::new(()),
             // Unknown until Kotlin's first figure. Unit tests have no Kotlin to send one, so they start as not staging.
             targets: Mutex::new(TargetSpaces::default()),
@@ -316,6 +321,17 @@ impl Downloads {
                 };
                 if let Some(sc) = checkpoint {
                     rec.held = if sc.stream.is_some() { sc.stream_held() } else { sc.held() };
+                    // The stream checkpoint can be newer than the list after a process stop.
+                    // Its byte and segment counts must describe the same prefix.
+                    if let (Some(stream), Some(side)) = (&mut rec.stream, &sc.stream) {
+                        if stream.kind == StreamKind::Hls && sc.name == rec.name
+                            && side.tracks.iter().all(|t| t.done <= t.total)
+                        {
+                            if let Some(done) = side.tracks.iter().try_fold(0usize, |n, t| n.checked_add(t.done)) {
+                                stream.segments_done = done;
+                            }
+                        }
+                    }
                 }
             }
             // The password, cookie or signed query lived in memory only: ask for the link again. A join that has all its
@@ -379,6 +395,51 @@ impl Downloads {
         json!({ "gen": gen, "links": kept_set(&inner.records), "waiting": waiting_set(&inner.records) })
     }
 
+    /// A recovered stream can only run with the identity and byte-check flag a restart will see.
+    /// Hold SAVE_LOCK then inner until the replacement list lands. Neither the live request nor
+    /// the old waiting record changes on failure.
+    pub(super) fn commit_stream_recovery(
+        &self,
+        id: &str,
+        prepare: impl FnOnce(&mut DlRecord, &Live) -> Option<()>,
+        publish: impl FnOnce(&mut Live),
+    ) -> Result<bool, EngineError> {
+        let _save = SAVE_LOCK.lock();
+        let mut guard = self.inner.lock();
+        let inner = &mut *guard;
+        let (Some(row), Some(live)) = (inner.records.get(id), inner.live.get_mut(id)) else { return Ok(false) };
+        let mut next = row.clone();
+        if prepare(&mut next, live).is_none() {
+            return Ok(false);
+        }
+        // NeedsLink -> Queued only rebinds the URL. Add to queue also takes UserPause, with no task in between.
+        next.state = step(next.state, Event::NewLink { matches: true }).0;
+        next.error = None;
+        next.page_on_resume = false;
+        next.unproven_whole = false;
+        next.resume_paused = false;
+        next.wait_for = None;
+        next.asks_password = false;
+        next.paused_tag = None;
+        if next.start_paused {
+            next.start_paused = false;
+            next.state = step(next.state, Event::UserPause).0;
+            next.paused_tag = Some("user".to_string());
+        }
+        let records = inner.records.values().map(|row| persisted(if row.id == id { &next } else { row })).collect();
+        if !self.write_snapshot(records, &inner.news) {
+            return Err(EngineError::new(ErrorCode::StorageUnavailable, "Couldn't save the new link. Try again."));
+        }
+        publish(live);
+        live.sidecar_changed();
+        live.bps = 0;
+        live.stalled = false;
+        account_settle(&mut next, live, now_secs());
+        inner.records.insert(id.to_string(), next);
+        self.snapshot_committed(inner);
+        Ok(true)
+    }
+
     /// Keeps the newest 3 `maglev-downloads.corrupt-*` copies.
     fn prune_backups(&self) {
         let Ok(dir) = std::fs::read_dir(&self.session_dir) else { return };
@@ -390,34 +451,130 @@ impl Downloads {
 
     /// `false` when the list could not be written.
     pub(super) fn save(&self) -> bool {
+        self.save_record(None).0
+    }
+
+    /// Restore returns a usable ID only after its paused row and notification record are on disk.
+    /// The caller holds SAVE_LOCK then inner, so a failed write never publishes a duplicate to a retry.
+    pub(super) fn commit_restored(
+        &self, inner: &mut Inner, mut rec: DlRecord, live: Live,
+    ) -> Result<AddedDownload, EngineError> {
+        let id = rec.id.clone();
+        let transfer_instance = Some(rec.instance_candidate.clone().ok_or_else(crate::transfer_instance::not_saved)?);
+        rec.transfer_instance = transfer_instance.clone();
+        let mut news = inner.news.clone();
+        news.register(&id, false, "h");
+        let downloads = inner.records.values().chain(std::iter::once(&rec)).map(persisted).collect();
+        if !self.write_snapshot(downloads, &news) {
+            return Err(EngineError::internal("Couldn't save this download. Try again."));
+        }
+        inner.live.insert(id.clone(), live);
+        inner.records.insert(id.clone(), rec);
+        inner.news = news;
+        self.snapshot_committed(inner);
+        Ok(AddedDownload { id, transfer_instance, refresh_link: false })
+    }
+
+    /// Notify the phone when its encrypted link set needs refreshing.
+    fn note_kept_links(&self, print: u64) {
+        if std::mem::replace(&mut *self.kept_print.lock(), print) != print {
+            self.kept_gen.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+
+    /// When acknowledging an add, the receipt is captured from the exact record written by this save.
+    pub(super) fn save_record(&self, added: Option<(&str, &str)>) -> (bool, Option<String>) {
         // One save at a time, snapshot and write together: two saves racing would let an older list land after a newer
         // one, and a removed download would come back after a restart.
         let _one_at_a_time = SAVE_LOCK.lock();
         *self.last_save.lock() = Instant::now();
-        let (downloads, print, news) = {
-            let inner = self.inner.lock();
-            (inner.records.values().map(persisted).collect(), kept_print(&inner.records), inner.news.clone())
-        };
-        // Kotlin reads the whole links again only when this moves (`kept_links_since`).
-        if std::mem::replace(&mut *self.kept_print.lock(), print) != print {
-            self.kept_gen.fetch_add(1, Ordering::SeqCst);
-        }
-        if !self.write_snapshot(downloads, &news) {
-            return false;
-        }
         let mut inner = self.inner.lock();
+        let mut assigned = Vec::new();
+        for (id, rec) in &mut inner.records {
+            if rec.transfer_instance.is_none() {
+                let token = rec.instance_candidate.clone().or_else(crate::transfer_instance::new);
+                if let Some(token) = token {
+                    rec.transfer_instance = Some(token);
+                    assigned.push(id.clone());
+                }
+            }
+        }
+        let downloads = inner.records.values().map(persisted).collect();
+        let print = kept_print(&inner.records);
+        let news = inner.news.clone();
+        let receipt = added.and_then(|(id, candidate)| {
+            inner.records.get(id)?.transfer_instance.as_ref()
+                .filter(|token| token.as_str() == candidate)
+                .cloned()
+        });
+        // A new token stays under the records lock until its write succeeds.
+        // Once every record has an identity, the normal save leaves the records available during disk I/O.
+        let mut held = if assigned.is_empty() {
+            drop(inner);
+            None
+        } else {
+            Some(inner)
+        };
+        self.note_kept_links(print);
+        if !self.write_snapshot(downloads, &news) {
+            if let Some(inner) = held.as_mut() {
+                for id in assigned {
+                    if let Some(rec) = inner.records.get_mut(&id) {
+                        rec.transfer_instance = None;
+                    }
+                }
+            }
+            return (false, None);
+        }
+        let mut inner = held.unwrap_or_else(|| self.inner.lock());
         if inner.news_dirty && inner.news == news {
             inner.news_cache = None;
             inner.news_dirty = false;
         }
-        true
+        (true, receipt)
+    }
+
+    /// The caller holds SAVE_LOCK then inner. The transfer and completion record change together.
+    pub(super) fn commit_redownload(&self, inner: &mut Inner, next: DlRecord) -> Result<(), EngineError> {
+        let id = next.id.as_str();
+        let mut news = inner.news.clone();
+        news.remove(id);
+        news.register(id, false, "h");
+        let records = inner.records.values().map(|row| persisted(if row.id == id { &next } else { row })).collect();
+        if !self.write_snapshot(records, &news) {
+            return Err(crate::transfer_instance::not_saved());
+        }
+        inner.news = news;
+        inner.records.insert(id.to_string(), next);
+        self.snapshot_committed(inner);
+        Ok(())
+    }
+
+    /// The saved list and the live records now agree under both locks.
+    pub(super) fn snapshot_committed(&self, inner: &mut Inner) {
+        inner.news_cache = None;
+        inner.news_dirty = false;
+        self.note_kept_links(kept_print(&inner.records));
     }
 
     /// The caller holds SAVE_LOCK and supplies receipts from the same snapshot as the records.
     /// Replacement and name claims already hold inner, so this writer never locks it.
     pub(super) fn write_snapshot(&self, downloads: Vec<DlRecord>, news: &crate::news::Book) -> bool {
+        match self.stage_snapshot(downloads, news).and_then(crate::meta::Staged::commit) {
+            Ok(()) => true,
+            Err(e) => {
+                warn!("could not save the downloads list: {e}");
+                false
+            }
+        }
+    }
+
+    /// A removal can flush the replacement list before attempting a user-requested unlink.
+    pub(super) fn stage_snapshot(&self, downloads: Vec<DlRecord>, news: &crate::news::Book) -> std::io::Result<crate::meta::Staged> {
         #[cfg(test)]
-        self.list_writes_test.fetch_add(1, Ordering::Relaxed);
+        if self.list_writes_test.fetch_add(1, Ordering::Relaxed) >= self.list_write_limit_test.load(Ordering::Relaxed) {
+            return Err(std::io::Error::other("test list write limit"));
+        }
         #[derive(Serialize)]
         struct Saved<'a> {
             #[serde(flatten)]
@@ -425,19 +582,8 @@ impl Downloads {
             news: &'a crate::news::Book,
         }
         let file = Saved { file: StoreFile { version: 1, downloads }, news };
-        match serde_json::to_vec(&file) {
-            Ok(bytes) => match write_atomic(&self.store_path(), &bytes) {
-                Ok(()) => true,
-                Err(e) => {
-                    warn!("could not save the downloads list: {e}");
-                    false
-                }
-            },
-            Err(e) => {
-                warn!("could not encode the downloads list: {e}");
-                false
-            }
-        }
+        let bytes = serde_json::to_vec(&file).map_err(std::io::Error::other)?;
+        crate::meta::stage_atomic(&self.store_path(), &bytes)
     }
 
     /// The cap on working link downloads (`max_active_downloads`, 0 = no limit). Raising it starts waiting downloads;

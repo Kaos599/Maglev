@@ -5,7 +5,7 @@ export const WATCH_KEY = 'maglev.watch.v1';
 
 export interface SyncStorage {
   getItemSync(key: string): string | null;
-  setItemSync(key: string, value: string): void;
+  setItemSync(key: string, value: string | ((previous: string | null) => string)): void;
 }
 
 export interface WatchStore {
@@ -34,7 +34,21 @@ export function createWatchStore(storage: SyncStorage, key = WATCH_KEY): WatchSt
   };
   return {
     list: read,
-    save: write,
+    // A background check owns only the progress fields. Merge into the latest
+    // list inside SQLite so it cannot revert a restore, pause or removal.
+    save(list) {
+      storage.setItemSync(key, latest => {
+        const raw = latest === null ? [] : JSON.parse(latest);
+        const current = normalizeWatches(raw);
+        if (!Array.isArray(raw) || current.length !== raw.length) throw new Error('Unreadable watches');
+        return JSON.stringify(current.map((w, index) => {
+          const check = list.find(row => row.id === w.id && row.query === w.query && row.category === w.category);
+          if (!check || w.paused || check.lastCheckedAt <= w.lastCheckedAt) return raw[index];
+          const { lastCheckedAt, lastNewAt, lastNewName, seen } = check;
+          return { ...raw[index], lastCheckedAt, lastNewAt, lastNewName, seen };
+        }));
+      });
+    },
     add(input, now = Date.now()) {
       const r = addWatch(read(), input, now);
       if (r.ok) write(r.list);

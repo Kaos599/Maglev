@@ -1,0 +1,140 @@
+{
+  "jamendo": {
+    "read": {
+      "_type": "video",
+      "id": "196219",
+      "title": "Stories from Emona I",
+      "extractor_key": "Jamendo",
+      "webpage_url": "https://www.jamendo.com/track/196219/stories-from-emona-i",
+      "duration": 210,
+      "formats": [
+        {
+          "format_id": "mp31",
+          "url": "https://mp3l.jamendo.com/?trackid=196219&format=mp31",
+          "ext": "mp3",
+          "acodec": "mp3",
+          "protocol": "https"
+        },
+        {
+          "format_id": "mp32",
+          "url": "https://mp3d.jamendo.com/?trackid=196219&format=mp32",
+          "ext": "mp3",
+          "acodec": "mp3",
+          "protocol": "https"
+        },
+        {
+          "format_id": "ogg1",
+          "url": "https://ogg.jamendo.com/?trackid=196219&format=ogg1",
+          "ext": "ogg",
+          "protocol": "https"
+        },
+        {
+          "format_id": "flac",
+          "url": "https://flac.jamendo.com/?trackid=196219&format=flac",
+          "ext": "flac",
+          "acodec": "flac",
+          "protocol": "https"
+        }
+      ]
+    },
+    "options": [
+      "audio-mp32 mp3 sound"
+    ],
+    "sounds": [
+      "mp31 mp3 mp3",
+      "mp32 mp3 mp3",
+      "flac flac flac"
+    ]
+  },
+  "freesound": {
+    "read": {
+      "_type": "video",
+      "id": "194503",
+      "title": "gulls in the city.wav",
+      "extractor_key": "Freesound",
+      "webpage_url": "https://www.freesound.org/people/miklovan/sounds/194503/",
+      "formats": [
+        {
+          "format_id": "0",
+          "url": "https://cdn.freesound.org/previews/194/194503_224081-lq.mp3",
+          "ext": "mp3",
+          "acodec": "mp3",
+          "protocol": "https"
+        },
+        {
+          "format_id": "1",
+          "url": "https://cdn.freesound.org/previews/194/194503_224081-hq.mp3",
+          "ext": "mp3",
+          "acodec": "mp3",
+          "protocol": "https"
+        }
+      ]
+    },
+    "options": [
+      "audio-1 mp3 sound"
+    ],
+    "sounds": [
+      "0 mp3 mp3",
+      "1 mp3 mp3"
+    ]
+  },
+  "tunein": {
+    "read": {
+      "_type": "video",
+      "id": "t236404354",
+      "title": "MrBeast: Future of YouTube",
+      "extractor_key": "TuneInPodcastEpisode",
+      "webpage_url": "https://tunein.com/podcasts/Technology-Podcasts/p1153019/?topicId=236404354",
+      "duration": 8330,
+      "formats": [
+        {
+          "format_id": "0",
+          "url": "https://media.blubrry.com/takeituneasy/content.blubrry.com/takeituneasy/lex_ai_mrbeast.mp3",
+          "ext": "mp3",
+          "acodec": "mp3",
+          "protocol": "https",
+          "abr": 20
+        }
+      ]
+    },
+    "options": [
+      "audio-0 mp3 sound"
+    ],
+    "sounds": [
+      "0 mp3 mp3"
+    ]
+  },
+  "unknownFile": {
+    "read": {
+      "_type": "video",
+      "id": "1",
+      "title": "A file nobody named",
+      "extractor_key": "Example",
+      "webpage_url": "https://site.test/1",
+      "formats": [
+        {
+          "format_id": "bin",
+          "url": "https://site.test/1.bin",
+          "ext": "unknown_video",
+          "protocol": "https"
+        },
+        {
+          "format_id": "webm",
+          "url": "https://site.test/1.webm",
+          "ext": "webm",
+          "protocol": "https"
+        },
+        {
+          "format_id": "pic",
+          "url": "https://site.test/1.ogg",
+          "ext": "ogg",
+          "protocol": "https",
+          "width": 640,
+          "height": 360
+        }
+      ]
+    },
+    "options": [],
+    "sounds": []
+  }
+}

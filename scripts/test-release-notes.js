@@ -2,6 +2,7 @@
 /** Release notes: sections are optional and ordered, the current version has notes, and the release uses them. */
 const fs = require('fs');
 const path = require('path');
+const os = require('os');
 const { parse, build, thanks, SECTIONS } = require('./release-notes.js');
 
 const root = path.resolve(__dirname, '..');
@@ -41,6 +42,36 @@ const people = thanks(version);
 t('thanks lines appear on the release page when the file exists', people.length === 0 ? !body.includes('## Thanks') : body.includes('## Thanks') && people.every((p) => body.includes(`- ${p}`)));
 t('a version with no thanks file has no Thanks section', thanks('0.0').length === 0);
 t('thanks files are not bundled as app notes', !fs.readdirSync(path.join(root, 'release-notes')).filter((f) => /^\d+\.\d+(\.\d+)?\.md$/.test(f)).some((f) => f.includes('thanks')));
+
+const fixture = fs.mkdtempSync(path.join(os.tmpdir(), 'maglev-release-notes-'));
+try {
+  const fixtureNotes = path.join(fixture, 'release-notes');
+  fs.mkdirSync(fixtureNotes);
+  // The builder resolves notes from its parent directory.
+  const fixtureScripts = path.join(fixture, 'scripts');
+  fs.mkdirSync(fixtureScripts);
+  const builder = path.join(fixtureScripts, 'release-notes.js');
+  fs.copyFileSync(path.join(__dirname, 'release-notes.js'), builder);
+  const { build: buildFixture } = require(builder);
+
+  fs.writeFileSync(path.join(fixtureNotes, '2.0.md'), "## What's new\n- Short notes.\n");
+  fs.writeFileSync(path.join(fixtureNotes, '2.0.thanks.md'), '- @contributor\n');
+  const shortBody = buildFixture('v2.0');
+
+  const fullDir = path.join(fixtureNotes, 'full');
+  fs.mkdirSync(fullDir);
+  const companion = path.join(fullDir, '2.0.md');
+  fs.writeFileSync(companion, ' \n');
+  t('a blank companion leaves the release body unchanged', buildFixture('v2.0') === shortBody);
+
+  const detail = '### Downloads\n\n' + '- Detail with [a link](https://example.com).\n'.repeat(100).trimEnd();
+  fs.writeFileSync(companion, detail + '\n');
+  const fullBody = buildFixture('v2.0');
+  t('the full changelog appends to the intact release body', fullBody === shortBody + '\n## Full changelog\n\n' + detail + '\n');
+  t('the legacy 4,000-character prefix retains the whole original body', fullBody.length > 4000 && fullBody.slice(0, 4000).startsWith(shortBody));
+} finally {
+  fs.rmSync(fixture, { recursive: true, force: true });
+}
 
 const wf = fs.readFileSync(path.join(root, '.github/workflows/release-apk.yml'), 'utf8');
 t('release workflow checks notes before building', /release-notes\.js build "\$\{\{ github\.ref_name \}\}" > \/dev\/null/.test(wf));

@@ -53,14 +53,18 @@ export async function getDownloadCookies(urls: string[], page?: string, session?
 /**
  * The in-app browser's sign-in for a pasted or shared file link: its cookies for that exact URL and the browser's user
  * agent. Empty when there is none or the link is not http(s). `private` alone: private browsing holds the sign-in back, and
- * everything asked for this link must then go without it.
+ * everything asked for this link must then go without it. An unavailable privacy check is held back the same way.
  */
 export async function getLinkHeaders(url: string): Promise<{ Cookie?: string; 'User-Agent'?: string; private?: boolean }> {
   try {
-    if (typeof Native?.getLinkHeaders !== 'function') return {};
-    return (await Native.getLinkHeaders(url)) ?? {};
+    if (typeof Native?.getLinkHeaders !== 'function') return { private: true };
+    const result = await Native.getLinkHeaders(url);
+    if (!result || typeof result !== 'object' || Array.isArray(result)) return { private: true };
+    if (result.private === true) return { private: true };
+    if (result.private != null && result.private !== false) return { private: true };
+    return result;
   } catch {
-    return {};
+    return { private: true };
   }
 }
 

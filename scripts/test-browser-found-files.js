@@ -28,6 +28,7 @@ const mk = (id, over = {}) => ({
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 async function main() {
+  await require('./test-browser-found-identity.js')();
   const f = await import('../components/browser/foundFilter.ts');
   const s = await import('../utils/foundSize.ts');
   const d = await import('../components/browser/defaultName.ts');
@@ -52,7 +53,7 @@ async function main() {
   const { visibleFound } = await import('../components/browser/foundDismiss.ts');
   {
     const master = mk('m', { url: 'https://cdn.test/v/master.m3u8', stream: 'hls', ext: 'm3u8' });
-    const variant = mk('v', { url: 'https://cdn.test/v/720/index.m3u8', stream: 'hls', ext: 'm3u8' });
+    const variant = mk('v', { url: 'https://cdn.test/v/720/index.m3u8', stream: 'hls', ext: 'm3u8', partOf: 'm' });
     const all = [master, variant];
     check('premise: the variant is hidden behind its master', visibleFound(all, new Set()).length === 1);
     check('dismissing a master does not surface its variants', visibleFound(all, new Set(['m'])).length === 0);
@@ -102,8 +103,8 @@ async function main() {
     {
       const tok = sniff;
       const renew = f.mergeFound([], [tok('a', 'https://cdnx.test/uwu/v1.AAAAAAAA'), tok('b', 'https://cdnx.test/uwu/v1.BBBBBBBB'), tok('c', 'https://cdnx.test/s/x.txt?t=1'), tok('d', 'https://cdnx.test/s/x.txt?t=2')]);
-      check('a renewed playlist address folds into one row with the newest address', visibleFound(renew, new Set()).map((i) => i.id).join() === 'b,d');
-      check('dismissing the renewed row does not bring the old address back', visibleFound(renew, new Set(['b'])).every((i) => i.id !== 'a'));
+      check('opaque paths and query-selected playlists stay separate', visibleFound(renew, new Set()).map((i) => i.id).join() === 'a,b,c,d');
+      check('dismissing one opaque path keeps the other', visibleFound(renew, new Set(['b'])).some((i) => i.id === 'a'));
       const apart = f.mergeFound([], [tok('a', 'https://cdnx.test/video-a/TOKENAAAAAAA'), tok('b', 'https://cdnx.test/video-b/TOKENBBBBBBB')]);
       check('different paths on one CDN stay two videos', visibleFound(apart, new Set()).length === 2);
       const two = f.mergeFound([], [tok('a', 'https://cdnx.test/v1.AAAAAAAA'), tok('b', 'https://cdnx.test/v1.BBBBBBBB', { pageUrl: 'https://animex.test/watch/other', pageTitle: 'Other Show' })]);
@@ -125,6 +126,10 @@ async function main() {
   {
     const scanKt = pageScanSource();
     const viewKt = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/MaglevBrowserView.kt');
+    check('whole ranges do not prove a transport-stream request is standalone',
+      /c\.ext != "ts" && FoundClassifier\.asksForAll\(range\) && tracker\.loadedAlone\(url\)/.test(viewKt));
+
+
     const sniffJs = /private fun script\(obj: String\) = """([\s\S]*?)"""/.exec(scanKt)?.[1] ?? '';
     check('the sniff reads resource timing, buffered, and never wraps fetch or XHR',
       /new PerformanceObserver\(/.test(sniffJs) && /buffered: first/.test(sniffJs) && /contentType/.test(sniffJs)
@@ -1755,6 +1760,17 @@ async function main() {
     && found({ ...player, mime: 'video/mp4', itemName: 'ConferenceProceedings2026.27.mp4' }) === 'ConferenceProceedings2026.27.mp4'
     && found({ ...player, mime: 'video/mp4', itemName: 'Concert.27.PQAZXCV' }) === 'Concert.27.PQAZXCV');
   const row = await import('../components/browser/foundRowText.ts');
+  {
+    const a = mk('q1', { stream: 'hls', name: 'Film', url: 'https://cdn.test/manifest?channel=one&token=secret-a' });
+    const b = mk('q2', { stream: 'hls', name: 'Film', url: 'https://cdn.test/manifest?channel=two&token=secret-b' });
+    const labels = row.streamRowLabels?.([a, b]);
+    const unknown = { size: null, estimate: false, height: null, pending: false };
+    const first = row.foundRowMeta(a, unknown, false, labels?.get('q1'));
+    const second = row.foundRowMeta(b, unknown, false, labels?.get('q2'));
+    check('similar streams get distinct safe visible and spoken labels', labels?.get('q1') === '1 / 2' && labels?.get('q2') === '2 / 2' && first.text !== second.text && first.spoken !== second.spoken && !JSON.stringify([first, second]).includes('secret'));
+    const zero = row.streamRowLabels?.([{ ...a, height: 0 }, { ...b, height: null }]);
+    check('equal rendered quality labels still distinguish zero from missing metadata', zero?.size === 2);
+  }
   const named = mk('title', { name: 'videoplayback', pageTitle: 'Orchard: episode 3' });
   check('a row named after its page does not say the page again when the title has filename punctuation',
     row.foundRowName(named, true, (n) => n.replace(':', '_')) === 'Orchard_ episode 3.mp4'
@@ -1971,7 +1987,7 @@ async function main() {
     everyOrder('a main playlist with no ending stands for what it names', [list('main', V + 'list?id=5', { asked: 11, source: 'stream-sniff' }), ...parts], 'main');
     everyOrder('even on another server', [list('main', V + 'list?id=5', { asked: 11 }), proven('hi', 'https://video.test/x/hi.m3u8', { asked: 12 })], 'main');
     everyOrder('one asked for after its sound', [proven('snd', V + 'snd.m3u8', { asked: 5 }), list('main', V + 'film.m3u8', { asked: 9 })], 'main');
-    everyOrder('one called master that only the page names', [list('main', V + 'master.m3u8', { asked: null, source: 'page' }), ...parts.map((i) => ({ ...i, partOf: null }))], 'main');
+    everyOrder('an unread master does not claim other playlists', [list('main', V + 'master.m3u8', { asked: null, source: 'page' }), ...parts.map((i) => ({ ...i, partOf: null }))], 'hi,lo,main,snd');
     everyOrder('the main playlist asked for again with a new token', [list('main', V + 'main.m3u8?t=1', { asked: 11 }), parts[0], list('main2', V + 'main.m3u8?t=2', { asked: 20 })], 'main,main2');
     {
       // A low-latency player asks for the playlist it plays again and again, with new delivery directives each time.
@@ -1979,16 +1995,33 @@ async function main() {
       const addresses = [V + 'lo.m3u8?t=1', reload(1), reload(2), reload(3), V + 'lo.m3u8?_hls_msn=9&t=1'];
       check('reloads of a low-latency playlist have one address', addresses.every((u) => f.normalizeMediaUrl(u) === addresses[0]), addresses.map(f.normalizeMediaUrl).join(' '));
       check('any other query still tells two films apart', f.normalizeMediaUrl(V + 'lo.m3u8?t=2&_HLS_msn=1') === V + 'lo.m3u8?t=2' && f.normalizeMediaUrl(V + 'lo.m3u8?_HLS_other=1') === V + 'lo.m3u8?_HLS_other=1');
-      const live = [1, 2, 3].reduce((rows, n) => f.mergeFound(rows, [proven(f.normalizeMediaUrl(reload(n)), f.normalizeMediaUrl(reload(n)), { partOf: null, asked: 11 + n })]), []);
-      check('reloads of one quality are one row', visibleFound(live, new Set()).length === 1, live.length);
-      check('the row of a low-latency playlist is marked while it plays', f.isItemPlaying(live[0], [reload(9)]));
+      const live = [1, 2, 3].reduce((rows, n) => f.mergeFound(rows, [proven(reload(n), reload(n), { partOf: null, asked: 11 + n })]), []);
+      check('different low-latency requests keep their own rows', visibleFound(live, new Set()).length === 3, live.length);
+      check('playback indicators can recognize a low-latency reload', f.isItemPlaying(live[0], [reload(9)]));
       const dropped = (src, name) => [...new RegExp(name + '[^\\n]*?\\(\\[?([^)\\]]+)').exec(src)[1].matchAll(/["']([^"']+)["']/g)].map((m) => m[1]).sort().join();
       const kotlin = dropped(read('modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/FoundClassifier.kt'), 'val dropParams = setOf');
       check('the app and Android leave the same parameters out of an address', kotlin.includes('_hls_msn') && kotlin === dropped(read('components/browser/foundFilter.ts'), 'const DROP_RANGE_PARAMS = new Set'), kotlin);
     }
+    everyOrder('extensionless playlists selected by query remain separate', [
+      list('one', V + 'manifest?channel=one&quality=720', { asked: 1, name: 'Harbour at dawn' }),
+      list('two', V + 'manifest?channel=two&quality=720', { asked: 2, name: 'Harbour at dawn' }),
+      list('hi', V + 'manifest?channel=one&quality=1080', { asked: 3, name: 'Harbour at dawn' }),
+    ], 'hi,one,two');
+    everyOrder('extensionless DASH playlists selected by query remain separate', [
+      list('dash1', V + 'dash?channel=one', { stream: 'dash', ext: 'mpd', name: 'Harbour at dawn' }),
+      list('dash2', V + 'dash?channel=two', { stream: 'dash', ext: 'mpd', name: 'Harbour at dawn' }),
+    ], 'dash1,dash2');
+    everyOrder('an unread master does not hide an unproven stream', [
+      list('main', V + 'master.m3u8', { asked: 1 }),
+      list('other', V + 'independent.m3u8', { asked: 2 }),
+    ], 'main,other');
+    everyOrder('opaque paths can select different qualities', [
+      list('low', V + 'v1.quality_low', { asked: 1, name: 'Harbour at dawn' }),
+      list('high', V + 'v1.quality_high', { asked: 2, name: 'Harbour at dawn' }),
+    ], 'high,low');
     // A row too many is better than a film nobody can reach, so the order of requests hides nothing.
     everyOrder('a short film asked for before the one called master', [list('main', V + 'master.m3u8', { asked: 9 }), list('ident', V + 'ident.m3u8', { asked: 5 }), { ...parts[0], asked: 12 }], 'ident,main');
-    everyOrder('the same before anything was read', [list('main', V + 'master.m3u8', { asked: 9 }), list('ident', V + 'ident.m3u8', { asked: 5 })], 'main');
+    everyOrder('the same before anything was read', [list('main', V + 'master.m3u8', { asked: 9 }), list('ident', V + 'ident.m3u8', { asked: 5 })], 'ident,main');
     everyOrder('one asked for before a master in a folder below', [list('main', V + 'f1/master.m3u8', { asked: 9 }), list('ident', V + 'ident.m3u8', { asked: 5 })], 'ident,main');
     everyOrder('two films of one folder', [list('a', V + 'a.m3u8', { asked: 1 }), list('b', V + 'b.m3u8', { asked: 2 })], 'a,b');
     everyOrder('a film below a playlist that does not name it', [list('a', V + 'film.m3u8', { asked: 1 }), list('b', V + 'q/hi.m3u8', { asked: 2 })], 'a,b');
@@ -2002,7 +2035,7 @@ async function main() {
     {
       const token = (id, asked) => list(id, 'https://cdn.test/uwu/v1.' + id.repeat(8), { asked, source: 'stream-sniff', name: 'Harbour at dawn' });
       const rows = perms([token('A', 1), token('B', 5), token('C', 9)]).map((p) => ids(visibleFound(p, new Set())));
-      check('a renewed address is one row with the newest address, whatever arrives first', rows.every((r) => r === 'C'), rows.join(' '));
+      check('opaque addresses remain separate in any arrival order', rows.every((r) => r.split(',').sort().join() === 'A,B,C'), rows.join(' '));
       const { rowOf } = foldStreams([parts[0], list('main', V + 'list?id=5', { asked: 11 })]);
       check('a playing quality marks the main row', rowOf.get('hi').id === 'main');
       const named = f.mergeFound([], [list('main', V + 'film.m3u8', { asked: 11 }), list('hi', V + 'hi.m3u8', { asked: 12 })]);

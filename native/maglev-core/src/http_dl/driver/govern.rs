@@ -18,7 +18,7 @@ impl<'a> Pass<'a> {
 
     /// `Downloads::dispatch_if`, saved by `finish`.
     fn step(&mut self, id: &str, tag: Option<&str>, prepare: impl FnOnce(&mut DlRecord) -> Option<Event>) -> Option<State> {
-        let (state, _, changed) = self.list.step_unsaved(id, tag, None, |_| true, |rec, _| prepare(rec))?;
+        let (state, _, changed, _) = self.list.step_unsaved(id, tag, None, |_| true, |rec, _| prepare(rec))?;
         self.unsaved |= changed;
         Some(state)
     }

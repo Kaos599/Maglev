@@ -74,19 +74,47 @@ jobs:
     name: What changed
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    env:
+      FULL_MODELS: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.compare_to == '') || github.base_ref == 'main' || github.ref == 'refs/heads/main' }}
     outputs:
+      model_matrix: ${{ steps.partition.outputs.matrix }}
+      model_ref: ${{ steps.source.outputs.commit }}
+      full_models: ${{ steps.partition.outputs.full }}
       code: ${{ steps.diff.outputs.code }}
       # Kotlin, Gradle files or plugins/ changed (the Android Lint job's trigger). True whenever everything runs.
       native: ${{ steps.diff.outputs.native }}
+      ui_only: ${{ steps.scope.outputs.ui_only }}
     steps:
       - name: Checkout repository
+        id: source
         uses: actions/checkout@v7
         with:
           ref: ${{ env.SOURCE_REF }}
           # A pull request's merge commit and its first parent, the base. A run by hand that names a branch to compare
           # with needs the history (without file contents) to find where the two split.
-          fetch-depth: ${{ (github.event_name == 'workflow_dispatch' && inputs.compare_to != '') && 0 || 2 }}
+          fetch-depth: ${{ (github.event_name == 'workflow_dispatch' && inputs.compare_to != '') && '0' || '2' }}
           filter: blob:none
+
+      # The host Rust tests also read Kotlin, plugin and fixture files. Skip only
+      # known frontend paths on dev PRs. A move out of native/ counts as a deletion.
+      - name: Check whether only presentation files changed
+        id: scope
+        if: github.event_name == 'pull_request' && github.base_ref == 'dev'
+        run: |
+          set -euo pipefail
+          paths="$RUNNER_TEMP/changed-paths"
+          if ! git diff --no-renames --name-only -z HEAD^1 HEAD > "$paths"; then
+            echo "::warning::Cannot determine scope. Running Rust tests."
+            exit 0
+          fi
+          [[ -s "$paths" ]] || exit 0
+          while IFS= read -r -d '' file; do
+            case "$file" in
+              site/*|docs-site/*|app/*.tsx|components/*.tsx|context/*.tsx) ;;
+              *) exit 0 ;;
+            esac
+          done < "$paths"
+          echo "ui_only=true" >> "$GITHUB_OUTPUT"
 
       - name: Docs only? And which models' code changed?
         id: diff
@@ -110,13 +138,28 @@ jobs:
             echo "native=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          CHANGED=$(git diff --name-only "$BASE" HEAD)
-          echo "Changed since $BASE:"; echo "$CHANGED" | awk '{print "  " $0}'
-          if echo "$CHANGED" | grep -qE '\.(kt|kts|gradle)$|^plugins/'; then echo "native=true" >> "$GITHUB_OUTPUT"; else echo "native=false" >> "$GITHUB_OUTPUT"; fi
-          # Docs: any .md file, docs/, screens/, handbook/ and LICENSE. Nothing the APK, the Rust crate, the contract
-          # tests or TLC reads is among them; the JS tests that read .md files run either way.
-          NOT_DOCS=$(echo "$CHANGED" | grep -vE '\.md$|^(docs|screens|handbook)/|^LICENSE$' || true)
-          if [ -n "$CHANGED" ] && [ -z "$NOT_DOCS" ]; then
+          paths="$RUNNER_TEMP/changed-paths"
+          if ! git diff --no-renames --name-only -z "$BASE" HEAD > "$paths"; then
+            echo "::error::Cannot determine which files changed."
+            exit 1
+          fi
+          echo "Changed since $BASE:"
+          native=false
+          docs_only=true
+          while IFS= read -r -d '' file; do
+            printf '  %q\n' "$file"
+            case "$file" in
+              *.kt|*.kts|*.gradle|plugins/*) native=true ;;
+            esac
+            # Nothing the APK, the Rust crate, the contracts or TLC reads is among these paths.
+            # The JS tests that read .md files run either way.
+            case "$file" in
+              *.md|docs/*|screens/*|handbook/*|LICENSE) ;;
+              *) docs_only=false ;;
+            esac
+          done < "$paths"
+          echo "native=$native" >> "$GITHUB_OUTPUT"
+          if [[ -s "$paths" && "$docs_only" == true ]]; then
             echo "Docs only: Rust, the Android build, contract tests and models skip."
             echo "code=false" >> "$GITHUB_OUTPUT"
           else
@@ -125,8 +168,30 @@ jobs:
           # A warning (never a failure) for each changed file a model's code-paths.txt lists.
           node scripts/check-models.js --mapped-code "$BASE"
 
-  models:
-    name: Models
+      # Plan once. Choosing partitions from each runner's local timings could leave
+      # holes when a different cache becomes available between two restores.
+      - name: Restore model timings
+        if: env.FULL_MODELS == 'true'
+        uses: actions/cache/restore@v6
+        with:
+          path: .cache/models
+          key: models-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: models-
+
+      - name: Plan model checks
+        id: partition
+        run: |
+          node scripts/ci/model-shards.test.js
+          if [ "$FULL_MODELS" = true ]; then
+            matrix=$(node scripts/ci/model-shards.js --plan)
+          else
+            matrix='[{"shard":0}]'
+          fi
+          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+          echo "full=$FULL_MODELS" >> "$GITHUB_OUTPUT"
+
+  model-checks:
+    name: ${{ matrix.shard == 0 && 'Changed models' || format('Full models {0}', matrix.shard) }}
     # On a push to main whose tree is exactly the pull request's, that pull request's CI already checked every model
     # on this tree (a pull request into main runs them all), so they don't run twice: the job `reuse` found that run.
     # Whenever main builds for itself instead (no such run), the models run here as everywhere else. A docs-only pull
@@ -134,16 +199,28 @@ jobs:
     needs: [changes, reuse]
     if: ${{ !cancelled() && needs.reuse.outputs.found != 'true' && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-latest
-    # Nothing waits for it except the job `sign`, so the builds start at once. A failing model still fails the run
-    # and blocks the merge (CI / Models is a required check), and no build is signed with the release key after it.
-    # The full model set (over 800 models) takes about 27 minutes, and more on a busy runner. Too short a limit would
-    # stop the release pull request, which runs every model, without one having failed.
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.changes.outputs.model_matrix) }}
     timeout-minutes: 60
     steps:
+      - name: Require a consistent model worker mode
+        env:
+          MODEL_MODE: ${{ needs.changes.outputs.full_models }}
+          MODEL_SHARD: ${{ matrix.shard }}
+          MODEL_SHARDS: ${{ strategy.job-total }}
+        run: |
+          case "$MODEL_MODE:$MODEL_SHARD:$MODEL_SHARDS" in
+            false:0:1|true:[1-5]:5) ;;
+            *) echo "Invalid model worker mode"; exit 1 ;;
+          esac
+
       - name: Checkout repository
         uses: actions/checkout@v7
         with:
-          ref: ${{ env.SOURCE_REF }}
+          # Nightly uses dev. Do not let a concurrent push change the folder indexes.
+          ref: ${{ needs.changes.outputs.model_ref }}
 
       - name: Setup Node.js
         uses: actions/setup-node@v7
@@ -165,32 +242,118 @@ jobs:
           path: .cache/tla
           key: tla-1.7.4
 
-      # Which models passed, by a hash of their inputs (and how long each model took, to start the slowest first).
-      # Restored from the newest run this branch can read, saved by every run that passes. A pull request can't
-      # change what dev or main read: its saves stay in its own scope.
+      # Only the single incremental runner writes the complete marker set.
+      # A shard's partial state must never displace it.
       - name: Remember which models passed
+        if: matrix.shard == 0
         uses: actions/cache@v6
         with:
           path: .cache/models
           key: models-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: models-
 
-      - name: Check the models
-        # Every model on a pull request into main (the release), on main itself, nightly and by hand. Everywhere else
-        # (pull requests into dev, pushes to dev, a run by hand with compare_to) only the models whose inputs changed
-        # since they last passed: check-models.js --skip-unchanged. Unchanged inputs give the same result, so running
-        # them again would tell us nothing; the nightly run and the release pull request still run every model.
+      - name: Restore timing hints for full checks
+        if: matrix.shard != 0
+        uses: actions/cache/restore@v6
+        with:
+          path: .cache/models
+          key: models-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: models-
+
+      - name: Check changed models
+        if: matrix.shard == 0
+        run: node scripts/check-models.js --skip-unchanged
+
+      - name: Check every model in this shard
+        if: matrix.shard != 0
         env:
-          FULL: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.compare_to == '') || github.base_ref == 'main' || github.ref == 'refs/heads/main' }}
+          INDEXES: ${{ matrix.indexes }}
+          MODEL_REVISION: ${{ needs.changes.outputs.model_ref }}
+          MODEL_RUN: ${{ github.run_id }}
+          MODEL_ATTEMPT: ${{ github.run_attempt }}
+          MODEL_SHARD: ${{ matrix.shard }}
+          MODEL_SHARDS: ${{ strategy.job-total }}
+        run: node scripts/ci/model-shards.js "$INDEXES"
+
+      - name: Upload completed model results
+        if: matrix.shard != 0
+        uses: actions/upload-artifact@v7
+        with:
+          name: model-results-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.shard }}
+          path: .cache/model-results/shard-${{ matrix.shard }}/result.json
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 1
+
+  # Keep the required check and signing dependency stable across matrix sizes.
+  models:
+    name: Models
+    needs: [changes, reuse, model-checks]
+    if: ${{ !cancelled() && needs.reuse.outputs.found != 'true' && needs.changes.outputs.code != 'false' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require every model job to pass
+        env:
+          MODEL_MODE: ${{ needs.changes.outputs.full_models }}
+          MODEL_RESULT: ${{ needs.model-checks.result }}
         run: |
-          if [ "$FULL" = true ]; then node scripts/check-models.js; else node scripts/check-models.js --skip-unchanged; fi
+          case "$MODEL_MODE" in
+            true|false) test "$MODEL_RESULT" = success ;;
+            *) echo "Missing or invalid model mode"; exit 1 ;;
+          esac
+
+      - name: Checkout checked model inputs
+        if: needs.changes.outputs.full_models == 'true'
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.changes.outputs.model_ref }}
+
+      - name: Setup Java for model fingerprints
+        if: needs.changes.outputs.full_models == 'true'
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Setup Node.js for model fingerprints
+        if: needs.changes.outputs.full_models == 'true'
+        uses: actions/setup-node@v7
+        with:
+          node-version: '22.18'
+
+      - name: Download this attempt's model results
+        if: needs.changes.outputs.full_models == 'true'
+        uses: actions/download-artifact@v8
+        with:
+          pattern: model-results-${{ github.run_id }}-${{ github.run_attempt }}-*
+          path: .cache/model-artifacts
+
+      - name: Verify all results and prepare model cache
+        if: needs.changes.outputs.full_models == 'true'
+        env:
+          MODEL_REVISION: ${{ needs.changes.outputs.model_ref }}
+          MODEL_RUN: ${{ github.run_id }}
+          MODEL_ATTEMPT: ${{ github.run_attempt }}
+          MODEL_MATRIX: ${{ needs.changes.outputs.model_matrix }}
+        run: |
+          MODEL_SHARDS=$(node -e 'process.stdout.write(String(JSON.parse(process.env.MODEL_MATRIX).length))')
+          export MODEL_SHARDS
+          node scripts/ci/model-shards.js --merge .cache/model-artifacts
+
+      - name: Save complete model cache
+        if: needs.changes.outputs.full_models == 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: .cache/models
+          key: models-${{ github.run_id }}-${{ github.run_attempt }}
 
   rust-test:
     name: Rust tests (no JNI feature)
     # Skipped on a docs-only pull request, and on a push to main whose tree the pull request's run already tested
     # (the job `reuse` found it).
     needs: [changes, reuse]
-    if: ${{ !cancelled() && needs.reuse.outputs.found != 'true' && needs.changes.outputs.code != 'false' }}
+    if: ${{ !cancelled() && needs.reuse.outputs.found != 'true' && needs.changes.outputs.code != 'false' && needs.changes.outputs.ui_only != 'true' }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -227,6 +390,23 @@ jobs:
           MAGLEV_FILTER_LISTS: ${{ runner.temp }}/filter-lists
           MAGLEV_FILTER_RESOURCES: ${{ runner.temp }}/filter-resources.json
         run: cargo test --manifest-path native/maglev-core/Cargo.toml --no-default-features
+
+      - name: Test torrent file writes and deletion
+        shell: bash
+        run: |
+          # A dependency's own tests and patch table are outside the engine test target.
+          core=native/maglev-core
+          vendor="$core/vendor/librqbit"
+          # Seed the independent test graph without changing the engine lock.
+          if [[ ! -e "$vendor/Cargo.lock" ]]; then cp "$core/Cargo.lock" "$vendor/Cargo.lock"; fi
+          log="$RUNNER_TEMP/torrent-storage-tests.log"
+          cargo test --manifest-path "$vendor/Cargo.toml" --lib --target-dir "$core/target" \
+            --no-default-features --features rust-tls \
+            --config 'patch.crates-io.librqbit-core.path="native/maglev-core/vendor/librqbit-core"' \
+            --config 'patch.crates-io.rustls-platform-verifier.path="native/maglev-core/vendor/rustls-platform-verifier"' \
+            -- storage::filesystem:: torrent_state::whole_delete_after_fatal_write --test-threads=1 | tee "$log"
+          grep -Fx 'test storage::filesystem::opened_file::short_write_then_disk_full_preserves_only_verified_deletion ... ok' "$log"
+          grep -Fx 'test torrent_state::whole_delete_after_fatal_write_checks_original_included_files ... ok' "$log"
 
       - name: Run TLS verifier shim tests
         run: cargo test --manifest-path native/maglev-core/vendor/rustls-platform-verifier/Cargo.toml
@@ -503,17 +683,7 @@ jobs:
 
       - name: Accept Android SDK licenses
         run: |
-          yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses 2>/dev/null || true
-
-      - name: Install NDK (retries a corrupt download)
-        # Must match the ndkVersion React Native pins; Gradle would otherwise fetch it mid-build with no retry.
-        run: |
-          NDK="ndk;27.1.12297006"
-          for i in 1 2 3; do
-            yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --install "$NDK" >/dev/null && break
-            echo "NDK install attempt $i failed, retrying"; rm -rf "$ANDROID_HOME/ndk/27.1.12297006"; sleep 15
-          done
-          test -f "$ANDROID_HOME/ndk/27.1.12297006/source.properties" || { echo "NDK install failed"; exit 1; }
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses 2>/dev/null || true
 
       - name: Restore C++ compile cache (ccache)
         uses: hendrikmuhs/ccache-action@v1.2.28
@@ -544,17 +714,80 @@ jobs:
           done
           ls -l modules/maglev-engine/android/src/main/jniLibs/*/
 
-      - name: Install dependencies
-        run: npm ci --legacy-peer-deps || npm install --legacy-peer-deps
+      - name: Prepare APK inputs in parallel
+        # SDK, npm and the two built-in Node scripts write to separate locations.
+        # Finish all four before Expo reads the dependency tree and Android assets.
+        run: |
+          (
+            version="27.1.12297006"
+            ndk_dir="${ANDROID_HOME:?}/ndk/$version"
+            toolchain="$ndk_dir/toolchains/llvm/prebuilt/linux-x86_64"
+            ndk_is_ready() {
+              # A corrupt download can leave metadata behind without the compiler or sysroot.
+              test -s "$ndk_dir/build/cmake/android.toolchain.cmake" &&
+                test -s "$toolchain/bin/clang" && test -x "$toolchain/bin/clang" &&
+                test -s "$toolchain/sysroot/usr/include/stdlib.h" &&
+                test -f "$ndk_dir/source.properties" &&
+                awk -F '[[:space:]]*=[[:space:]]*' -v version="$version" '
+                  NF == 2 && $1 == "Pkg.Revision" && $2 == version { matches++ }
+                  $1 == "Pkg.Revision" { revisions++ }
+                  END { exit !(revisions == 1 && matches == 1) }
+                ' "$ndk_dir/source.properties"
+            }
+            if ndk_is_ready; then
+              exit 0
+            fi
+            rm -rf "$ndk_dir"
+            for attempt in 1 2 3; do
+              # Only sdkmanager's exit status matters when yes receives SIGPIPE.
+              if (set +o pipefail; yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;$version" >/dev/null) &&
+                 ndk_is_ready; then
+                exit 0
+              fi
+              echo "NDK install attempt $attempt failed"
+              rm -rf "$ndk_dir"
+              if [ "$attempt" -lt 3 ]; then
+                sleep 15
+              fi
+            done
+            exit 1
+          ) &
+          ndk=$!
+          (npm ci --legacy-peer-deps || npm ci --legacy-peer-deps) &
+          dependencies=$!
+          node scripts/build-filter-lists.js &
+          lists=$!
+          node scripts/build-filter-resources.js &
+          resources=$!
 
-      - name: Fetch the filter lists the APK carries
-        run: node scripts/build-filter-lists.js
-
-      - name: Build the scriptlet and redirect resources the APK carries
-        run: node scripts/build-filter-resources.js
+          failed=0
+          wait "$ndk" || { echo "::error::NDK installation failed"; failed=1; }
+          wait "$dependencies" || { echo "::error::Dependency installation failed"; failed=1; }
+          wait "$lists" || { echo "::error::Filter list generation failed"; failed=1; }
+          wait "$resources" || { echo "::error::Filter resource generation failed"; failed=1; }
+          exit "$failed"
 
       - name: Prebuild Android project
-        run: npx expo prebuild --platform android --clean
+        run: |
+          npx expo prebuild --platform android --clean --no-install
+          git diff --exit-code HEAD -- package-lock.json
+          node <<'JS'
+          const assert = require('node:assert/strict');
+          const { execFileSync } = require('node:child_process');
+          const fs = require('node:fs');
+          const original = execFileSync('git', ['show', 'HEAD:package.json']);
+          const before = JSON.parse(original);
+          const after = JSON.parse(fs.readFileSync('package.json'));
+          // Expo normalizes these two launch scripts even with --no-install.
+          for (const platform of ['android', 'ios']) {
+            if (before.scripts?.[platform] === `expo start --${platform}` &&
+                after.scripts?.[platform] === `expo run:${platform}`) {
+              after.scripts[platform] = before.scripts[platform];
+            }
+          }
+          assert.deepStrictEqual(after, before, 'Expo prebuild changed package.json');
+          fs.writeFileSync('package.json', original);
+          JS
 
       - name: Build release APKs
         # Signed with the test key (job env, plugins/withReleaseSigning.js).
@@ -1154,11 +1387,19 @@ jobs:
           BASE: ${{ github.event.pull_request.base.sha }}
         run: |
           set -euo pipefail
-          if git diff --name-only "$BASE" HEAD | grep -qE '^(scripts/bump-version\.js|plugins/withAbiSplits\.js|utils/update/|modules/maglev-engine/android/src/main/java/com/maglev/engine/update/|\.github/workflows/release-apk\.yml|\.github/workflows/pull-release\.yml|scripts/check-updater-reach\.js|scripts/update-manifest\.js|scripts/lib/releases\.js|app\.json)'; then
-            echo "run=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "Nothing the updater guards depend on changed."
+          paths="$RUNNER_TEMP/changed-paths"
+          if ! git diff --no-renames --name-only -z "$BASE" HEAD > "$paths"; then
+            echo "::error::Cannot determine whether the updater or release changed."
+            exit 1
           fi
+          updater_paths='^(scripts/bump-version\.js|plugins/withAbiSplits\.js|utils/update/|modules/maglev-engine/android/src/main/java/com/maglev/engine/update/|\.github/workflows/release-apk\.yml|\.github/workflows/pull-release\.yml|scripts/check-updater-reach\.js|scripts/update-manifest\.js|scripts/lib/releases\.js|app\.json)'
+          while IFS= read -r -d '' file; do
+            if [[ "$file" =~ $updater_paths ]]; then
+              echo "run=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          done < "$paths"
+          echo "Nothing the updater guards depend on changed."
 
       - name: Install TypeScript for the updater guard
         if: steps.touched.outputs.run == 'true'
@@ -1238,7 +1479,16 @@ jobs:
           LINES=$(echo "$NEEDS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"')
           echo "$LINES"
           { echo '```'; echo "$LINES"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
-          BAD=$(echo "$NEEDS" | jq -r '[to_entries[] | select(.value.result != "success" and .value.result != "skipped") | .key] | join(" ")')
+          BAD=$(echo "$NEEDS" | jq -r '
+            def model_skip_allowed:
+              .changes.outputs.code == "false" or
+              (.reuse.result == "success" and .reuse.outputs.found == "true");
+            [
+              (to_entries[] | select(.key != "models" and .value.result != "success" and .value.result != "skipped") | .key),
+              (select(.models.result != "success" and
+                (.models.result != "skipped" or (model_skip_allowed | not))) | "models")
+            ] | join(" ")
+          ')
           if [ "$MUST_SIGN" = true ] && [ "$(echo "$NEEDS" | jq -r '.sign.result')" != success ]; then BAD="$BAD sign (no release signature)"; fi
           if [ -n "$BAD" ]; then
             echo "::error::Not passed: $BAD"

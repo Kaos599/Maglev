@@ -430,11 +430,16 @@ pub(crate) enum TorrentTicketFinish {
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct AddResult {
+    #[serde(rename = "transferInstance", skip_serializing_if = "Option::is_none")]
+    pub transfer_instance: Option<String>,
     /// Matching metadata repaired an existing row. Its saved folder and pause intent win.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub repaired: bool,
     pub id: String,
     pub info_hash: String,
+    /// Identity captured under the fresh add's claim, never read back by hash after publication.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub backup_instance_id: Option<String>,
     /// `files_foreign` when the torrent's folder holds its files from an earlier install: it waits for the
     /// user's folder choice and nothing was added to the session. Missing otherwise.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1183,7 +1188,7 @@ impl MaglevEngine {
         if session.has_deferred_restores() {
             config_warning = Some(join_warnings(
                 config_warning.take(),
-                "Some torrents couldn’t load. Tap Retry or open the original .torrent file.".into(),
+                "Some torrents couldn’t load. Tap Retry.".into(),
             ));
         }
 
@@ -1413,8 +1418,14 @@ impl MaglevEngine {
     }
 
     pub fn add_download(&self, url: &str, options_json: &str) -> Result<AddedDownload, EngineError> {
-        // Interactive adds must surface even a waiting link for an explicit decision.
-        if serde_json::from_str::<serde_json::Value>(options_json).is_ok_and(|o| o["duplicate_action"].is_string()) {
+        // Checked adds surface a decision. Backup adds and restored queues leave the existing link alone.
+        if serde_json::from_str::<serde_json::Value>(options_json)
+            .is_ok_and(|o| {
+                o["duplicate_action"].is_string()
+                    || o["restore_from_backup"] == true
+                    || o["skip_waiting_link_refresh"] == true
+            })
+        {
             return self.downloads.add(url, options_json);
         }
         match self.downloads.add(url, options_json) {
@@ -1422,7 +1433,7 @@ impl MaglevEngine {
             // has no signed query): nothing is added, and the caller gives that download the link (`refresh_download_url`).
             // The refresh reads the network for up to a minute, so it is not done here, inside the caller's add.
             Err(e) if e.code == ErrorCode::Duplicate && e.id.as_deref().is_some_and(|id| self.downloads.is_needs_link(id)) => {
-                Ok(AddedDownload { id: e.id.clone().unwrap_or_default(), refresh_link: true })
+                Ok(AddedDownload { id: e.id.clone().unwrap_or_default(), transfer_instance: None, refresh_link: true })
             }
             other => other,
         }
@@ -1433,11 +1444,21 @@ impl MaglevEngine {
         self.run(Duration::from_secs(15), self.downloads.allow_lan_host(id))?
     }
 
+    pub fn pause_download_by_hand(&self, id: &str) -> Result<(), EngineError> {
+        self.downloads.pause_by_hand(id)
+    }
+
+    pub fn resume_restored_download(
+        &self, id: &str, instance: &str,
+    ) -> Result<crate::http_dl::rules::ResumeReceipt, EngineError> {
+        self.downloads.resume_restored(id, instance)
+    }
+
     pub fn pause_download(&self, id: &str) -> Result<(), EngineError> {
         self.downloads.pause(id)
     }
 
-    pub fn resume_download(&self, id: &str) -> Result<control::Admitted, EngineError> {
+    pub fn resume_download(&self, id: &str) -> Result<crate::http_dl::rules::ResumeReceipt, EngineError> {
         self.downloads.resume(id)
     }
 
@@ -1471,13 +1492,14 @@ impl MaglevEngine {
         if auto { self.downloads.retry_auto(id) } else { self.downloads.retry(id) }
     }
 
-    pub fn remove_download(&self, id: &str, delete_files: bool) -> Result<(), EngineError> {
-        self.downloads.remove(id, delete_files)
+    pub fn remove_download_instance(
+        &self, id: &str, delete_files: bool, transfer_instance: &str, only_unfinished: bool, delete_current_file: bool,
+    ) -> Result<serde_json::Value, EngineError> {
+        self.downloads.remove_instance(id, delete_files, transfer_instance, only_unfinished, delete_current_file)
     }
 
-    /// Cancel from a download's own notification: never touches a download that has already finished.
-    pub fn cancel_download(&self, id: &str) -> Result<(), EngineError> {
-        self.downloads.cancel_unfinished(id)
+    pub fn download_again(&self, id: &str, transfer_instance: &str) -> Result<control::Admitted, EngineError> {
+        self.downloads.redownload(id, transfer_instance)
     }
 
     pub fn refresh_download_url(&self, id: &str, url: &str, options_json: &str) -> Result<(), EngineError> {

@@ -23,7 +23,7 @@ export function useTell() {
     const f = failure(reply);
     if (!f) return;
     haptic('fail');
-    const run = f.action === 'settings' ? () => void openScreenLockSettings() : f.action && (actions[f.action] ?? (f.action === 'retryOrDelete' ? actions.retry : undefined));
+    const run = f.action === 'settings' ? () => void openScreenLockSettings() : f.action && actions[f.action];
     showNotice({ message: f.text, ...(run ? { actionLabel: f.label, onAction: run } : {}) }, NOTICE_MS);
   }, [showNotice]);
 }

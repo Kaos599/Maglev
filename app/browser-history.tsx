@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ScrollView, SectionList, StyleSheet, Text, View } from 'react-native';
-import { useRouter } from 'expo-router';
+import { ScrollView, SectionList, StyleSheet, Text, View, type ListViewToken } from 'react-native';
+import { useIsFocused, useRouter } from 'expo-router';
 import { useTheme } from '../context/ThemeContext';
 import { useEngineActions } from '../context/EngineContext';
 import { ThemeColors, spacing, touch, type } from '../constants/theme';
@@ -8,6 +8,8 @@ import { haptic } from '../constants/haptics';
 import { empty, historyCopy, notices } from '../constants/copy';
 import { Chip, EmptyBlock, IconButton, ListRow, PressableScale, Screen, Sheet, TextField } from '../components/ui';
 import { PixelIcon } from '../components/PixelIcon';
+import { SiteIcon } from '../components/browser/SiteIcon';
+import { usePageIcons } from '../utils/browser/siteIcons';
 import { ClearHistorySheet } from '../components/browser/ClearHistorySheet';
 import { useBrowserPrefs } from '../utils/prefs/browser';
 import {
@@ -26,6 +28,8 @@ const PAGE = 100;
 /** How long Undo stays after a removal. */
 const UNDO_MS = 5000;
 const SEARCH_DEBOUNCE_MS = 200;
+// Avoid looking up every passing row during a fling.
+const ICON_VIEWABILITY = { minimumViewTime: 100, itemVisiblePercentThreshold: 1 };
 
 /** Loading, then Ready (Empty, List, NoResults) or Failed. Paging and removing happen inside Ready. */
 type Status = 'loading' | 'ready' | 'failed';
@@ -125,6 +129,7 @@ export default function BrowserHistoryScreen() {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const router = useRouter();
+  const focused = useIsFocused();
   const { showNotice } = useEngineActions();
   const [prefs] = useBrowserPrefs();
   const version = useHistoryVersion();
@@ -267,6 +272,14 @@ export default function BrowserHistoryScreen() {
 
   const sections = useMemo(() => group(rows, Date.now(), collapsed, more), [rows, collapsed, more]);
 
+  const [visibleHosts, setVisibleHosts] = useState<string[]>([]);
+  const onViewable = useCallback(({ viewableItems }: { viewableItems: ListViewToken[] }) => {
+    // Headers and footers are also reported by SectionList, with a null index.
+    setVisibleHosts(viewableItems.filter((v) => v.index != null).map((v) => v.item.host));
+  }, []);
+  const loadIcons = prefs.showSiteIcons && focused && status === 'ready' && rows.length > 0 && !prefs.privateBrowsing;
+  const icons = usePageIcons(loadIcons ? visibleHosts : []);
+
   const toggleDay = useCallback((day: number) => {
     haptic('select');
     setCollapsed((prev) => {
@@ -310,6 +323,9 @@ export default function BrowserHistoryScreen() {
     return (
       <SectionList
         sections={sections}
+        onViewableItemsChanged={onViewable}
+        viewabilityConfig={ICON_VIEWABILITY}
+        extraData={prefs.showSiteIcons ? icons : null}
         keyExtractor={(i) => i.url}
         stickySectionHeadersEnabled
         keyboardShouldPersistTaps="handled"
@@ -346,12 +362,15 @@ export default function BrowserHistoryScreen() {
               accessibilityLabel={`${item.title || item.host}, ${item.host}, ${timeLabel(item.lastVisited)}`}
               style={styles.rowMain}
             >
-              <Text style={styles.title} numberOfLines={1}>
-                {item.title || item.host}
-              </Text>
-              <Text style={styles.meta} numberOfLines={1}>
-                {item.host} · {timeLabel(item.lastVisited)}
-              </Text>
+              {prefs.showSiteIcons ? <SiteIcon compact host={item.host} uri={icons[item.host]} /> : null}
+              <View style={styles.labels}>
+                <Text style={styles.title} numberOfLines={1}>
+                  {item.title || item.host}
+                </Text>
+                <Text style={styles.meta} numberOfLines={1}>
+                  {item.host} · {timeLabel(item.lastVisited)}
+                </Text>
+              </View>
             </PressableScale>
             <IconButton
               icon="more"
@@ -449,7 +468,8 @@ const makeStyles = (c: ThemeColors) =>
     headerTitle: { ...type.heading, fontSize: type.size.md, color: c.textMuted, flex: 1, minWidth: 0 },
     headerCount: { ...type.mono, fontSize: type.size.sm, color: c.textMuted },
     row: { flexDirection: 'row', alignItems: 'center', paddingLeft: spacing.lg, paddingRight: spacing.xs },
-    rowMain: { flex: 1, minHeight: 56, justifyContent: 'center', minWidth: 0 },
+    rowMain: { flex: 1, minHeight: 56, flexDirection: 'row', gap: spacing.md, alignItems: 'center' },
+    labels: { flex: 1 },
     title: { ...type.body, fontSize: type.size.md, color: c.text },
     meta: { ...type.mono, fontSize: type.size.sm, color: c.textMuted },
     more: { ...type.mono, fontSize: type.size.sm, color: c.textMuted, textAlign: 'center', padding: spacing.lg },

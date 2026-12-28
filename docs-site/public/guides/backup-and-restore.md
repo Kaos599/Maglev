@@ -2,39 +2,45 @@
 
 _Export your Maglev settings, bookmarks, saved folders, feeds, and source lists to one backup file, and choose what to restore on a new Android phone._
 
-**Quick answer:** **Settings → Backup and restore → Export backup** saves your setup to one file. Restore lets you pick what to bring back.
+**Quick answer:** Open **Settings → Backup and restore**, choose what to save and tap **Export backup**. Copy downloaded files separately.
 
-A backup is one file with your Maglev setup, so a new phone does not start from zero.
+**Keep the backup private.** Maglev saves an unencrypted file. Anyone with a copy can read the names, links and folder paths it contains.
 
 ## Make a backup
 
 1. Open **Settings → Backup and restore**.
-2. Tap **Export backup**.
-3. Pick where to save the file.
+2. Under **What to back up**, choose the parts you want. To save just your bookmarks, tap **Select none**, then turn on **Bookmarks and folders**.
+3. Check **Stats** and **Browsing history** before you export.
+4. Tap **Export backup** and choose where to save the file.
 
-**Include stats** adds your download history to the file. Stats include the names of what you downloaded and the sites they came from, so leave it off if you would not want to share that file.
+**Select standard** includes everything except Stats and Browsing history. It appears when nothing is selected.
 
-The screen remembers when you last made one ("Last backup 2 d ago") and says "No backup yet" until you do.
+- **Browsing history** starts off. Turn it on for each export if you want to save sites, page paths, visit times and visit counts from normal browsing. Maglev leaves out page titles and skips some addresses that may contain private information.
+- **Stats** starts off. Maglev remembers your choice for future exports. Daily and monthly totals include private activity. Stats can also include names and sites for public transfers you back up. To save just the totals, tap **Select none** and turn on **Stats**.
+
+If an export fails and Maglev reports a partial file, check the folder you chose. The file may still contain readable information. Delete it if you do not need it.
 
 ## Restore a backup
 
 1. Tap **Restore from backup** and pick the file.
-2. Maglev shows what the file holds and how much of each part.
-3. Under **What to restore**, turn off anything you do not want: **Settings**, **Search sources**, **Feeds, rules and watched titles**, **Schedule**, **Assistant**, **Torrents**, **Downloads**, and **Stats** if the file has them.
-4. Tap **Restore**.
+2. Under **What to restore**, review the parts in the file. **Stats** and **Browsing history** both start off, even if you included them when exporting.
+3. Turn on the parts you want and turn off any you want to skip. **Settings**, **Browser preferences** and **Bookmarks and folders** have separate switches.
+4. Tap **Restore**. If you selected **Settings**, tap **Replace and restore** to confirm.
 
-Restoring settings replaces the settings on this phone, so Maglev asks **Replace your settings?** first. Bookmarks are added to yours instead of replaced. Torrents and downloads are added paused, and because the files themselves are not in the backup, Maglev checks the saved folder first.
+Maglev adds bookmarks and folders to yours. Restoring browsing history adds missing pages and keeps your existing visits. Restoring a schedule replaces the one on this phone. New feed rules start off. You can turn them on in **Feeds**.
+
+Maglev adds torrents and downloads paused. Check the restore summary and download folders before tapping **Start all**. If a saved folder is missing, Maglev may use the default folder on this phone. Some video links need to be read again, and expired links may need replacing.
 
 ## What stays on your phone
 
-A backup holds your setup, not your secrets. Passwords, API keys and tokens stay on the phone. Downloaded files, browsing history, chat history and the crash log stay there too.
+Maglev leaves out passwords from the password manager, private browsing history, site exceptions, chat history and the crash log. It only backs up torrents it can identify as public.
 
-That also means a restored debrid, assistant or OpenSubtitles connection needs its key again.
+Maglev removes cookies, keys and tokens it recognizes. Links can still contain private information. You may need to sign in again or enter your API keys on the new phone.
 
 ## Move to a new phone
 
-1. On the old phone, export a backup.
-2. Copy the file to the new phone.
-3. Install Maglev there and go through the first-launch steps.
-4. Restore the backup and pick what you want.
-5. Re-enter any API keys, and set your download folder again if it is a different device.
+1. Export a backup on your old phone.
+2. Copy the backup and any downloaded files you want to keep to the new phone.
+3. Install Maglev and finish setup.
+4. Restore the parts you want and check your download folder.
+5. Restart Maglev if some changes do not appear right away.

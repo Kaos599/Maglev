@@ -66,6 +66,12 @@ const notif = read('app/settings/notifications.tsx');
 check('notifications.tsx has both moved rows', /Finished-download alerts/.test(notif) && /Live progress in status bar/.test(notif));
 check('notifications.tsx uses SettingsPage and Card', /<SettingsPage title="Notifications"/.test(notif) && /Card/.test(notif));
 check('notifications.tsx keeps the API 36 gate', /Platform\.Version/.test(notif));
+const notificationPreview = read('components/settings/NotificationPreview.tsx');
+check('preview action labels can wrap to a new line within the illustration', /actions: \{[^}]*flexWrap: 'wrap'/.test(notificationPreview) && /action: \{[^}]*flexShrink: 1/.test(notificationPreview));
+check('the preview summary title can display its entire message', /<Text style=\{s.title\}>/.test(notificationPreview));
+const listRow = read('components/ui/ListRow.tsx');
+check('big-download notification title opts out of the two-line cap', /title=\{copy.bigTitle\}\s+titleNumberOfLines=\{0\}/.test(notif) && /titleNumberOfLines = 2/.test(listRow) && /numberOfLines=\{titleNumberOfLines\}/.test(listRow));
+
 
 // Speed and sharing.
 const speed = read('app/settings/speed.tsx');
@@ -89,5 +95,35 @@ const walk = (d) => fs.readdirSync(path.join(root, d), { withFileTypes: true }).
 const stale = ['app', 'components', 'constants', 'utils'].flatMap(walk).filter((f) => /\.(tsx?|js)$/.test(f) && /When to download/.test(fs.readFileSync(path.join(root, f), 'utf8')));
 check('no "When to download" string', stale.length === 0);
 
-console.log(failed ? `\nsettings groups: ${failed} failed` : '\nsettings groups: all passed');
-process.exit(failed ? 1 : 0);
+/** Both cross-fade layers are mounted. Neither may truncate progress when text grows. */
+async function checkPreviewProgress() {
+  const { createApp } = require('./lib/render-screen');
+  const app = createApp({ stubs: {
+    'components/ui/useMotion': { useMotion: () => ({ disabled: true }) },
+    'components/brand/MaglevMark': { MaglevMark: () => null },
+  } });
+  const { NotificationPreview } = app.use('components/settings/NotificationPreview');
+  const { files } = app.use('constants/copy').notificationPreviewCopy;
+  const preview = (bigOwn) => app.React.createElement(NotificationPreview, { kind: 'summary', bigOwn });
+  const wraps = (text) => {
+    const line = app.find('Text', (props) => props.children === text);
+    return line && !line.numberOfLines && line.allowFontScaling !== false;
+  };
+  await app.mount(preview(false));
+  try {
+    check('summary file names and percentages can wrap', files.slice(0, 3).every((f) => wraps(f.file + ' · ' + f.pct + '%')));
+    check('individual progress and speed can wrap', files.slice(0, 2).every((f) => wraps(f.text)));
+    await app.show(preview(true));
+    check('the separate big download can wrap its progress and speed', wraps(files[2].text));
+  } finally {
+    await app.unmount();
+  }
+}
+
+checkPreviewProgress().then(() => {
+  console.log(failed ? `\nsettings groups: ${failed} failed` : '\nsettings groups: all passed');
+  process.exitCode = failed ? 1 : 0;
+}).catch((error) => {
+  console.error(error);
+  process.exitCode = 1;
+});

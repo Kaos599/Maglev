@@ -24,6 +24,11 @@ export function normalizeStatsPrefs(raw: unknown): StatsPrefs {
 let cache: StatsPrefs | null = null;
 const listeners = new Set<() => void>();
 
+// Restore already read SQLite strictly. Looking at the cache must not populate it with defaults.
+export function cachedStatsPrefs(): StatsPrefs | null {
+  return cache;
+}
+
 export function getStatsPrefs(): StatsPrefs {
   if (cache) return cache;
   let parsed: unknown = null;
@@ -44,8 +49,14 @@ export function setStatsPrefs(next: Partial<StatsPrefs>): StatsPrefs {
   } catch {
     // Kept in memory only.
   }
+  return publishStatsPrefs(cache);
+}
+
+/** Publish a verified local snapshot without another best-effort write. */
+export function publishStatsPrefs(next: StatsPrefs): StatsPrefs {
+  cache = next;
   listeners.forEach((l) => l());
-  return cache;
+  return next;
 }
 
 const subscribe = (l: () => void) => {

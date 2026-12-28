@@ -47,7 +47,9 @@ export interface GuardedInit {
    * the own network. Left off for every address read from a site's answer, which is refused when it points there.
    */
   allowOwnStart?: boolean;
-  /** Asked before every hop with that hop's address: headers and cookie use for that host only. */
+  /** List updates may cross network changes between redirects. Check just before transport. */
+  beforeRequest?: (hop: number) => Promise<void>;
+  /** Headers and cookie policy for this hop only. */
   perHop?: (url: string) => HopOptions | undefined;
 }
 
@@ -102,12 +104,18 @@ export async function guardedFetch(url: string, init: GuardedInit = {}): Promise
   let current = url;
   let own = isOwnNetworkLink(current);
   if (own && !init.allowOwnStart) throw new LinkRefused(OWN_NETWORK_REFUSED);
+  // The optional React Native global follows redirects inside XHR, before policy can run again.
+  const transport: typeof fetch = init.beforeRequest ? (require('expo/fetch') as typeof import('expo/fetch')).fetch : fetch;
   let method = (init.method ?? 'GET').toUpperCase();
   let body = init.body;
   let headers: Record<string, string> = { ...init.headers };
   for (let hop = 0; ; hop++) {
+    if (init.beforeRequest) {
+      await init.beforeRequest(hop);
+      if (init.signal?.aborted) throw new Error('aborted');
+    }
     const extra = init.perHop?.(current);
-    const res = await fetch(current, {
+    const res = await transport(current, {
       method,
       headers: { ...headers, ...extra?.headers },
       body,
@@ -171,9 +179,9 @@ export function stoppable(signal: AbortSignal): { signal: AbortSignal; stop: () 
 
 /**
  * The body of [res] as bytes, or null once it passes [maxBytes]. A stated length past the cap is refused before reading.
- * The body is read in pieces and dropped at the cap, so an endless answer never fills memory. The app's global `fetch` is
- * Expo's streaming one (expo/src/winter/runtime.native.ts); a body that is no stream could only be measured once it is all
- * in memory, so it is refused unread. The pieces are counted after decompression, so a small compressed reply that unpacks
+ * The body is read in pieces and dropped at the cap, so an endless answer never fills memory. List checks use Expo's
+ * streaming transport. A body without a stream could only be measured once it is all in memory, so it is refused unread.
+ * The pieces are counted after decompression, so a small compressed reply that unpacks
  * to a huge one is stopped too. [stop] ends the request when the body is refused.
  */
 export async function readCapped(res: Response, maxBytes: number, stop?: () => void): Promise<Uint8Array | null> {

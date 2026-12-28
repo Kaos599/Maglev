@@ -2,6 +2,7 @@ import type {
   DownloadError,
   DownloadConflict,
   DownloadOptions,
+  DownloadResumeResult,
   DownloadSnapshot,
   EngineErrorCode,
   EngineResult,
@@ -181,7 +182,9 @@ export class MockDownloads {
       .sort((a, b) => a.addedAt - b.addedAt || (a.id < b.id ? -1 : 1))
       .map((i) => ({
         id: i.id,
+        transferInstance: i.transferInstance,
         urlDisplay: i.urlDisplay,
+        backupLinkWhole: !i.privateTab && !i.debridJobId && i.urlDisplay === i.url,
         name: i.name,
         state: i.state,
         pausedBy: i.state === 'paused' ? i.pausedBy : null,
@@ -211,6 +214,7 @@ export class MockDownloads {
         bytesWifi: i.bytesWifi ?? 0,
         bytesMobile: i.bytesMobile ?? 0,
         boostMobileBytes: i.boostMobileBytes ?? 0,
+        privateTab: i.privateTab === true,
         ...(i.debridJobId ? { debridJobId: i.debridJobId, fileKey: i.fileKey ?? null, secretLink: true } : {}),
       }));
   }
@@ -222,6 +226,10 @@ export class MockDownloads {
       i.debridJobId = jobId;
       i.fileKey = fileKey;
     }
+  }
+
+  instanceOf(id: string): string | undefined {
+    return this.items.get(id)?.transferInstance;
   }
 
   stateOf(id: string): DownloadSnapshot['state'] | null {
@@ -322,9 +330,11 @@ export class MockDownloads {
         return fail('DUPLICATE', 'This link is already in your downloads', { id: i.id });
       }
     }
-    const id = `dl_${(++this.seq).toString(16).padStart(12, '0')}`;
+    const idDigits = options.restoreFromBackup ? 32 : 12;
+    const id = `dl_${(++this.seq).toString(16).padStart(idDigits, '0')}`;
     const item: Item = {
       id,
+      transferInstance: `mock-${id}`,
       url: check.url,
       urlDisplay: check.display,
       name,
@@ -359,7 +369,7 @@ export class MockDownloads {
     };
     if (options?.paused || options?.queued) item.pausedBy = 'user';
     if (options?.queued) item.queued = true;
-    if (item.pausedBy === 'user' && options.duplicateAction === 'check') item.state = 'paused';
+    if (item.pausedBy === 'user' && (options.duplicateAction === 'check' || options.restoreFromBackup)) item.state = 'paused';
     this.items.set(id, item);
     this.hooks.changed();
     return { ok: true, id };
@@ -379,21 +389,27 @@ export class MockDownloads {
   }
 
   /** Resume and exempt the item from the rule pauses until it finishes or the user pauses it. */
-  resumeAnyway(id: string): EngineResult {
+  resumeAnyway(id: string): DownloadResumeResult {
     const i = this.items.get(id);
     if (!i) return fail('NOT_FOUND', "That download isn't in your list");
     i.allowedAnyway = true;
     return this.resume(id);
   }
 
-  resume(id: string): EngineResult {
+  resume(id: string): DownloadResumeResult {
     const i = this.items.get(id);
     if (!i) return fail('NOT_FOUND', "That download isn't in your list");
     i.queued = false;
+    if (i.state === 'resolving' && i.pausedBy === 'user') {
+      i.pausedBy = null;
+      this.hooks.changed();
+      return { ok: true, started: true };
+    }
     if (i.state === 'paused') {
       i.state = i.resolveTicks > 0 ? 'resolving' : 'queued';
       i.pausedBy = null;
       this.hooks.changed();
+      return { ok: true, started: true };
     }
     return { ok: true };
   }

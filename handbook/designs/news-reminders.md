@@ -65,9 +65,9 @@ Open [the installed release notes](../../app/settings/whats-new.tsx) at `/settin
 
 > **Reminders**　 Off
 >
-> Tips, updates and ways to support Maglev. At most once every 14 days. Download alerts stay the same.
+> Occasional tips, updates and ways to support Maglev.
 
-When on, show “Choose ‘Not now’ twice in a row to stop reminders for good.” After two refusals, show “Off · Locked” and “You chose ‘Not now’ twice. Reminders have stopped for good.”
+Use the same short description on and off. Keep the frequency, download alert reassurance and permanent stop explanation in onboarding. After two refusals, show “Off · Locked” and “You chose ‘Not now’ twice. Reminders have stopped for good.”
 
 Add one switch row to [Notifications](../../app/settings/notifications.tsx) and the identical title to [Settings search](../../utils/settingsIndex.ts) with news, reminders, Reddit, star, sponsor, tips and release notes. Search must scroll to and highlight the row. Use theme fonts and colours. Expose one switch name, checked state and disabled reason. Give the whole row at least 48 dp of height. Keep any Android settings action separate. Allow wrapping at 200% text. Test TalkBack order from title through body and actions, dark and light themes, narrow screens and expanded system controls.
 

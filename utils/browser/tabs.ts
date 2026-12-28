@@ -33,8 +33,8 @@ export type Tab = {
   private: boolean;
 };
 
-/** Chrome's nine group colours, in Chrome's picker order. The values live in constants/theme.ts `groupColors`. */
-export const GROUP_COLORS = ['blue', 'purple', 'pink', 'red', 'orange', 'yellow', 'green', 'cyan', 'grey'] as const;
+/** Chrome's nine group colours in its picker order, with brown before grey. The values live in constants/theme.ts `groupColors`. */
+export const GROUP_COLORS = ['blue', 'purple', 'pink', 'red', 'orange', 'yellow', 'green', 'cyan', 'brown', 'grey'] as const;
 export type GroupColor = (typeof GROUP_COLORS)[number];
 /** A group name is at most this many characters. */
 export const GROUP_NAME_MAX = 40;
@@ -101,7 +101,7 @@ export function toGroupColor(v: unknown): GroupColor {
 }
 const cleanName = (name: unknown): string => (typeof name === 'string' ? Array.from(name.trim()).slice(0, GROUP_NAME_MAX).join('') : '');
 
-/** The colour a new group starts with: the first of the nine no group uses, else blue. */
+/** The colour a new group starts with: the first one no group uses, else blue. */
 export function nextGroupColor(s: TabsState): GroupColor {
   const used = new Set(groupsOf(s).map((g) => g.color));
   return GROUP_COLORS.find((c) => !used.has(c)) ?? 'blue';
@@ -210,6 +210,8 @@ export type UndoClose = {
   previousActiveId: string;
   /** Set when the close left a fresh blank tab behind; Undo removes it. */
   blankId: string | null;
+  /** The original immutable tab. Updating, grouping or reselecting it gives the user ownership of it. */
+  replacement?: Tab;
   /** The whole record of every group the close deleted (name, colour, kind, place), so Undo makes it again as it was. */
   groups: HeldGroup[];
   /** Set by the tab store: an Undo from before private browsing turned on or off does nothing. */
@@ -233,7 +235,7 @@ export function closeTab(s: TabsState, id: string, env: TabsEnv): CloseResult {
  * recently active tab becomes active. Closing every tab leaves one blank tab. A group the close empties is deleted, and
  * its whole record goes into the Undo payload. `undo` is null when none of the ids is open.
  */
-function closeMany(s: TabsState, ids: string[], env: TabsEnv): CloseResult {
+export function closeMany(s: TabsState, ids: string[], env: TabsEnv): CloseResult {
   const gone = new Set(ids);
   const closed = s.tabs.map((tab, index) => ({ tab, index })).filter(({ tab }) => gone.has(tab.id));
   if (closed.length === 0) return { state: s, undo: null };
@@ -248,6 +250,7 @@ function closeMany(s: TabsState, ids: string[], env: TabsEnv): CloseResult {
   if (rest.length === 0) {
     const fresh = createTabsState(env);
     undo.blankId = fresh.activeId;
+    undo.replacement = fresh.tabs[0];
     return { state: fresh, undo };
   }
   if (!gone.has(s.activeId)) return { state: settled.state, undo };
@@ -265,12 +268,21 @@ export function closeAll(s: TabsState, env: TabsEnv): CloseResult {
       closed: s.tabs.map((tab, index) => ({ tab: closing(tab), index })),
       previousActiveId: s.activeId,
       blankId: fresh.activeId,
+      replacement: fresh.tabs[0],
       groups: groupsOf(s).map((group, index) => ({ group, index })),
     },
   };
 }
 
-/** "Delete group": closes its tabs and deletes it. Undo brings back the group (same name, colour, order) and its tabs. */
+/**
+ * Resolve members at confirmation time. Closing them together gives one Undo payload with the original positions.
+ */
+export function closeAllGroups(s: TabsState, env: TabsEnv): CloseResult {
+  const ids = s.tabs.filter((t) => getGroup(s, t.group)).map((t) => t.id);
+  return closeMany(s, ids, env);
+}
+
+/** Closing or deleting a group removes its open tabs. Undo brings back the group (same name, colour, order) and its tabs. */
 export function deleteGroup(s: TabsState, groupId: string, env: TabsEnv): CloseResult {
   if (!getGroup(s, groupId)) return { state: s, undo: null };
   return closeMany(s, groupTabs(s, groupId).map((t) => t.id), env);
@@ -288,12 +300,11 @@ function putBackGroups(groups: TabGroup[], held: HeldGroup[]): TabGroup[] {
 
 /**
  * Undo: puts the closed tabs back where they were. The previous active tab is active again when it came back,
- * and wakes. Closed tabs return asleep, except the one that becomes active. The blank tab a close-all or
- * close-last left behind goes away, but only while it is still blank.
+ * and wakes. Closed tabs return asleep, except the one that becomes active. The replacement tab goes away only
+ * while it is the untouched blank left by the close.
  */
 export function undoClose(s: TabsState, undo: UndoClose, env: TabsEnv): TabsState {
-  // The blank tab goes only while it is still blank; a tab the user typed into is kept.
-  const tabs = undo.blankId ? s.tabs.filter((t) => !(t.id === undo.blankId && isBlank(t))) : [...s.tabs];
+  const tabs = s.tabs.filter((t) => t !== undo.replacement);
   // The groups the close deleted come back whole. A tab whose group is gone by now (ungrouped meanwhile) comes back in
   // no group, and one whose group is of the other kind too.
   const groups = putBackGroups(groupsOf(s), undo.groups ?? []);
@@ -304,7 +315,9 @@ export function undoClose(s: TabsState, undo: UndoClose, env: TabsEnv): TabsStat
     tabs.splice(Math.min(index, tabs.length), 0, { ...tab, state: 'asleep', group: g && kindsMatch(tab, g) ? g.id : null });
   }
   if (tabs.length === 0) return createTabsState(env);
-  const restoredActive = tabs.some((t) => t.id === undo.previousActiveId) && undo.closed.some((c) => c.tab.id === undo.previousActiveId);
+  // A replacement the user has claimed must remain active while its closed tabs return.
+  const claimedActive = undo.replacement && s.activeId === undo.replacement.id && getTab(s, s.activeId) !== undo.replacement;
+  const restoredActive = !claimedActive && tabs.some((t) => t.id === undo.previousActiveId) && undo.closed.some((c) => c.tab.id === undo.previousActiveId);
   const activeId = restoredActive ? undo.previousActiveId : tabs.some((t) => t.id === s.activeId) ? s.activeId : tabs[tabs.length - 1].id;
   // A group whose tabs could not come back (the tab cap) is not made again empty.
   const settled = settleGroups({ tabs, activeId, groups }).state;
@@ -318,6 +331,7 @@ export type UndoMove = {
   tabId: string;
   /** The group the tab was in, or null. */
   from: string | null;
+  to: string | null;
   /** The whole record of the group the move deleted (it had no other tab), if any. */
   groups: HeldGroup[];
   epoch?: number;
@@ -330,7 +344,7 @@ function moveTab(s: TabsState, tabId: string, groupId: string | null): MoveResul
   const tab = getTab(s, tabId);
   if (!tab || (tab.group ?? null) === groupId) return { state: s, undo: null };
   const settled = settleGroups({ ...s, tabs: s.tabs.map((t) => (t.id === tabId ? { ...t, group: groupId } : t)) });
-  return { state: settled.state, undo: { tabId, from: tab.group ?? null, groups: settled.dead } };
+  return { state: settled.state, undo: { tabId, from: tab.group ?? null, to: groupId, groups: settled.dead } };
 }
 
 /** "Add tab to group", an existing group. Only a group of the tab's own kind; anything else changes nothing. */
@@ -398,11 +412,47 @@ export function openInGroup(
 /** Undo after "Added to <name>.": the tab goes back to its old group (made again when the move had deleted it), or to no group. */
 export function undoMove(s: TabsState, undo: UndoMove): TabsState {
   const tab = getTab(s, undo.tabId);
-  if (!tab) return s;
+  if (!tab || tab.group !== undo.to) return s;
   const groups = putBackGroups(groupsOf(s), undo.groups ?? []);
   const back = groups.find((g) => g.id === undo.from);
   const target = back && kindsMatch(tab, back) ? back.id : null;
   const tabs = s.tabs.map((t) => (t.id === undo.tabId ? { ...t, group: target } : t));
+  return settleGroups({ ...s, tabs, groups }).state;
+}
+
+/** A selection can span several groups. Keep membership only, so Undo never rewinds a page visit. */
+export type UndoSelection = {
+  to: string | null;
+  members: { id: string; group: string | null }[];
+  groups: HeldGroup[];
+  epoch?: number;
+};
+
+/** One move for the whole selection. A missing tab, a stale destination or a mixed selection cancels it. */
+export function moveSelected(s: TabsState, ids: string[], target: string | GroupMeta | null, env: TabsEnv) {
+  const selected = new Set(ids);
+  const tabs = s.tabs.filter((t) => selected.has(t.id));
+  if (!tabs.length || tabs.length !== selected.size || tabs.some((t) => t.private !== tabs[0].private)) return null;
+  const created = target && typeof target === 'object' ? newGroup(s, target, tabs[0].private, env) : null;
+  const group = created ?? (typeof target === 'string' ? getGroup(s, target) : null);
+  if (target !== null && (!group || !kindsMatch(tabs[0], group))) return null;
+  const groupId = group?.id ?? null;
+  if (tabs.every((t) => t.group === groupId)) return null;
+  const result = settleGroups({
+    ...s,
+    groups: created ? [...groupsOf(s), created] : groupsOf(s),
+    tabs: s.tabs.map((t) => selected.has(t.id) ? { ...t, group: groupId } : t),
+  });
+  const undo: UndoSelection = { to: groupId, members: tabs.map(({ id, group }) => ({ id, group })), groups: result.dead };
+  return { state: result.state, groupId, undo };
+}
+
+/** Restore the memberships in one change, including groups emptied by the move. */
+export function undoSelected(s: TabsState, undo: UndoSelection): TabsState {
+  if (undo.members.some(({ id }) => getTab(s, id)?.group !== undo.to)) return s;
+  const groups = putBackGroups(groupsOf(s), undo.groups);
+  const prior = new Map(undo.members.map(({ id, group }) => [id, group]));
+  const tabs = s.tabs.map((t) => prior.has(t.id) ? { ...t, group: prior.get(t.id) ?? null } : t);
   return settleGroups({ ...s, tabs, groups }).state;
 }
 

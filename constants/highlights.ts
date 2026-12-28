@@ -83,4 +83,17 @@ export const HIGHLIGHTS: Record<string, Highlight> = {
     note: 'Plus a lot more. See the release notes for everything new.',
     notesLabel: 'See everything new',
   },
+  '1.8': {
+    title: 'Maglev is faster and better!',
+    body: 'Tab groups now have a bottom strip. Switch tabs with one tap.',
+    points: [
+      'Search and filter videos to find what’s playing',
+      'Save passwords in the browser',
+      'Choose what to back up and restore',
+    ],
+    icon: 'download',
+    tryRoute: '/browser',
+    tryLabel: 'Open browser',
+    notesLabel: 'See everything new',
+  },
 };

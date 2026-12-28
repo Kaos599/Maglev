@@ -37,6 +37,7 @@ export function snapshotToTelemetry(s: Snapshot): TorrentTelemetry {
   const progressPercent = s.totalBytes > 0 ? Math.min(100, (s.progressBytes / s.totalBytes) * 100) : 0;
   return {
     id: s.id,
+    transferInstance: s.transferInstance,
     name: s.name,
     state: s.state,
     finished: s.finished,

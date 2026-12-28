@@ -50,7 +50,11 @@ object VideoHosts {
             val list = if (listText.isEmpty()) null else try { Regex(listText) } catch (e: Exception) { null }
             val queryText = o.optString("query", "")
             val query = if (queryText.isEmpty()) null else try { Regex(queryText) } catch (e: Exception) { null }
-            out += Host(host, o.optString("name", host), re, o.optBoolean("music", false), list, query)
+            val site = Host(host, o.optString("name", host), re, o.optBoolean("music", false), list, query)
+            out += site
+            // More hosts of the same site (Pinterest's country sites), each written out in the file.
+            val also = o.optJSONArray("also")
+            if (also != null) for (k in 0 until also.length()) also.optString(k, "").lowercase().takeIf { it.isNotEmpty() }?.let { out += site.copy(host = it) }
         }
         return out.sortedByDescending { it.host.length }
     }
@@ -75,13 +79,42 @@ object VideoHosts {
      * `isPostLink` in utils/videoSites.ts (the same sites in constants/videoHosts.json).
      */
     private val POST_HOSTS = listOf(
-        "x.com", "twitter.com", "instagram.com", "reddit.com", "tumblr.com", "linkedin.com", "pinterest.com", "pin.it", "bsky.app", "flickr.com",
+        "x.com", "twitter.com", "instagram.com", "reddit.com", "tumblr.com", "linkedin.com", "pin.it", "bsky.app", "flickr.com",
     )
+
+    /**
+     * Pinterest's sites, as its own certificate names them (and constants/videoHosts.json lists them). Every one is written
+     * out: an open pattern would also take a look-alike such as pinterest.evil.com.
+     */
+    private val PINTEREST_HOSTS = setOf(
+        "pinterest.com",
+        "pinterest.at", "pinterest.be", "pinterest.ca", "pinterest.ch", "pinterest.cl", "pinterest.co", "pinterest.co.at",
+        "pinterest.co.in", "pinterest.co.kr", "pinterest.co.nz", "pinterest.co.uk", "pinterest.com.au", "pinterest.com.bo", "pinterest.com.ec",
+        "pinterest.com.mx", "pinterest.com.pe", "pinterest.com.py", "pinterest.com.uy", "pinterest.com.vn", "pinterest.de", "pinterest.dk",
+        "pinterest.ec", "pinterest.es", "pinterest.fr", "pinterest.hu", "pinterest.id", "pinterest.ie", "pinterest.in",
+        "pinterest.it", "pinterest.jp", "pinterest.kr", "pinterest.mx", "pinterest.nl", "pinterest.nz", "pinterest.pe",
+        "pinterest.ph", "pinterest.pt", "pinterest.se", "pinterest.th", "pinterest.tw", "pinterest.uk", "pinterest.vn",
+    )
+
+    /** What a link is before anything is read, which decides the words: "video", "song", "post" or "media". */
+    enum class Kind { VIDEO, SONG, POST, PAGE }
+
+    /** A post can hold photos or a video and an unknown page anything, so only a video site's link is called a video. Mirrors `linkKind` in utils/videoSites.ts. */
+    fun kind(list: List<Host>, url: String?): Kind = when {
+        isMusic(list, url) -> Kind.SONG
+        isPostLink(url) -> Kind.POST
+        else -> siteOf(list, url).let { if (it == null || (it.host in MIXED_HOSTS && videoPage(list, url) == null)) Kind.PAGE else Kind.VIDEO }
+    }
+
+    /** Sites that hold photos, walls and posts beside videos, and short links to either: only a video's own page is called a video. */
+    private val MIXED_HOSTS = setOf("facebook.com", "tiktok.com", "vk.com", "vk.ru")
+
+    fun kind(context: Context, url: String?): Kind = kind(all(context), url)
 
     /** True for a link to a post site, so an error says "post" and not "video". */
     fun isPostLink(url: String?): Boolean {
         val h = hostOf(url) ?: return false
-        return POST_HOSTS.any { h == it || h.endsWith(".$it") }
+        return isPinterest(url) || POST_HOSTS.any { h == it || h.endsWith(".$it") }
     }
 
     /** The known video site [url] is on, whatever its path. */
@@ -174,10 +207,34 @@ object VideoHosts {
         return h == "instagram.com" || h.endsWith(".instagram.com")
     }
 
-    /** True for pinterest.com and its subdomains (in.pinterest.com and so on), and its pin.it short links, which yt-dlp follows. */
+    /** True for Pinterest: pinterest.com, its country sites, their subdomains (in.pinterest.com and so on), and its pin.it short links, which yt-dlp follows. */
     fun isPinterest(url: String?): Boolean {
         val h = hostOf(url) ?: return false
-        return h == "pinterest.com" || h.endsWith(".pinterest.com") || h == "pin.it"
+        return h == "pin.it" || PINTEREST_HOSTS.any { h == it || h.endsWith(".$it") }
+    }
+
+    private val PIN_PATH = Regex("^/pin/(?:[^/]+--)?(\\d+)(?:/|$)")
+
+    /** The number of a pin's own page (`/pin/123/`, also with words before it: `/pin/blue-nails--123/`). Null for a board, a short link and any other site. */
+    fun pinId(url: String?): String? {
+        if (!isPinterest(url) || hostOf(url) == "pin.it") return null
+        return PIN_PATH.find(pathOf(url!!))?.groupValues?.get(1)
+    }
+
+    /**
+     * A Pinterest link on the one host every reader knows. The country sites only redirect there, the reader doesn't know
+     * all of them, and words in a pin's link can hold letters it doesn't expect. A picked picture's place stays. Any other
+     * link, and a short link, comes back as it was.
+     */
+    fun pinterestLink(url: String): String {
+        if (!isPinterest(url) || hostOf(url) == "pin.it") return url
+        val pin = pinId(url)
+        if (pin != null) {
+            val place = queryOf(url).split('&').firstOrNull(::isImageIndex)
+            return "https://www.pinterest.com/pin/$pin/" + if (place != null) "?$place" else ""
+        }
+        val query = queryOf(url)
+        return "https://www.pinterest.com" + pathOf(url) + if (query.isEmpty()) "" else "?$query"
     }
 
     private fun isX(url: String): Boolean {

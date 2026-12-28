@@ -8,22 +8,14 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class CancelledCopyCleanupTest {
-    @Test fun deleteUsesTheExactPendingDocumentWhenReadbackFailed() {
-        assertEquals(setOf("content://owned"), StorageManager.cancelledCopyTargets(true, "content://owned"))
-    }
-
-    @Test fun keepNeverSchedulesDeletion() {
-        assertEquals(emptySet<String>(), StorageManager.cancelledCopyTargets(
-            false, "content://owned",
-        ))
-    }
-
-    @Test fun aPriorProcessUriAloneNeverProvesOwnership() {
-        assertEquals(emptySet<String>(), StorageManager.cancelledCopyTargets(true, null))
-    }
-
-    @Test fun emptyUrisCannotIdentifyAFileToDelete() {
-        assertEquals(emptySet<String>(), StorageManager.cancelledCopyTargets(true, ""))
+    @Test fun pendingPublicationWithoutSettledUriStillProtectsItsTempFromStartupSweep() {
+        val prefs = Preferences()
+        assertTrue(StorageManager.rememberCancelledCopyDelete(prefs.value, "dl:1", null))
+        assertEquals(setOf("dl:1"), prefs.values["cancelled_copy_deletes"])
+        assertEquals(null, prefs.values["cancelled_copy_uri:dl:1"])
+        assertEquals(emptySet<String>(), StorageManager.sweepableTemps(setOf("content://pending"), setOf("dl:1")) {
+            "dl:1"
+        })
     }
 
     @Test fun unreadableDirectOrRenamedDocumentKeepsProofUntilTheFirstDelete() {

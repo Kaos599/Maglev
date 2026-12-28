@@ -5,6 +5,7 @@ process.removeAllListeners('warning');
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
+const { createHash } = require('node:crypto');
 
 const root = path.join(__dirname, '..');
 const read = (rel) => fs.readFileSync(path.join(root, rel), 'utf8');
@@ -198,6 +199,17 @@ async function main() {
     f.tick(5000);
     assert.deepStrictEqual(f.said, []);
   });
+  check('direct playback reports retain the request query across source changes', () => {
+    const first = cdn + 'clip.mp4?range=1-10&bytes=5-8';
+    const second = cdn + 'clip.mp4?bytes=5-8&range=1-10';
+    const video = media('VIDEO', first);
+    const frame = openFrame(assemble);
+    frame.play(video);
+    assert.deepStrictEqual(frame.last(), [[first], []]);
+    frame.open(video, second);
+    frame.play(video);
+    assert.deepStrictEqual(frame.last(), [[second], []]);
+  });
   check('currentSrc takes priority over attr src and fallback <source> children', () => {
     const chosen = media('VIDEO', cdn + 'chosen.mp4', {
       src: cdn + 'attr-fallback.mp4', getAttribute: (a) => (a === 'src' ? cdn + 'attr-fallback.mp4' : null),
@@ -328,6 +340,21 @@ async function main() {
     f.load([cdn + 'v/two/index.m3u8', HLS]);
     f.play(video);
     assert.deepStrictEqual(f.last(), [[], [cdn + 'v/list.m3u8?id=1']]);
+  });
+  check('a segment after competing playlist requests does not name the last query', () => {
+    for (const queries of [['?id=one', '?id=two'], ['?range=1-10', '?range=2-11'], ['?bytes=1-10', '?bytes=2-11'], ['', '?']]) {
+      for (const order of [queries, [...queries].reverse()]) {
+        for (const prefetched of [false, true]) {
+          const frame = openFrame(assemble), video = media('VIDEO', '');
+          if (prefetched) frame.load([cdn + 'v/list.m3u8' + order[0], HLS]);
+          frame.open(video, 'blob:https://site.test/ambiguous');
+          for (const query of prefetched ? order.slice(1) : order) frame.load([cdn + 'v/list.m3u8' + query, HLS]);
+          frame.load([cdn + 'v/one/seg1.ts']);
+          frame.play(video);
+          assert.deepStrictEqual(frame.last() ?? [[], []], [[], []]);
+        }
+      }
+    }
   });
   const atRoot = (playlists, requests, type = HLS) => {
     const f = openFrame(assemble), video = media('VIDEO', '');
@@ -584,11 +611,43 @@ async function main() {
     const { visibleFound } = await import('../components/browser/foundDismiss.ts');
     const page = 'https://site.test/watch/1';
     const row = (id, url, stream = 'hls', name = url.split('/').pop()) => ({ id, url, stream, name, kind: 'video', mime: null, ext: null, size: null, width: null, height: null, source: 'network', pageUrl: page, pageTitle: '' });
-    const ids = (found, playing, dismissed = new Set()) => [...playingIds(found, visibleFound(found, dismissed), { urls: [], streams: [], ...playing })];
-    const master = row('m', cdn + 'v/master.m3u8'), low = row('l', cdn + 'v/360/index.m3u8'), high = row('h', cdn + 'v/1080/index.m3u8');
+    const requestId = (url) => createHash('sha256').update(url.split('#')[0]).digest('hex').slice(0, 16);
+    const playback = ({ urls = [], streams = [] }) => ({
+      ids: urls.map(requestId), streamIds: streams.map(requestId),
+    });
+    const ids = (found, playing, dismissed = new Set()) => {
+      const nativeId = (item) => requestId(item.url);
+      const oldIds = new Map(found.map((item) => [item.id, nativeId(item)]));
+      const native = found.map((item) => ({ ...item, id: nativeId(item), partOf: oldIds.get(item.partOf) }));
+      const shown = visibleFound(native, new Set([...dismissed].map((id) => oldIds.get(id))));
+      return [...playingIds(native, shown, playback(playing))].map((id) => found.find((item) => nativeId(item) === id)?.id);
+    };
+    const master = row('m', cdn + 'v/master.m3u8'), low = { ...row('l', cdn + 'v/360/index.m3u8'), partOf: 'm' }, high = { ...row('h', cdn + 'v/1080/index.m3u8'), partOf: 'm' };
     const clip = row('c', cdn + 'clip.mp4', null), song = row('s', cdn + 'song.mp3', null);
+    check('different signed requests never mark the other visible stream', () => {
+      const first = row('first', cdn + 'v/list.m3u8?utm_source=one&sig=a%2Fb&&');
+      const second = row('second', cdn + 'v/list.m3u8?utm_source=two&sig=a%2Fb&&');
+      assert.deepStrictEqual(ids([first, second], { urls: [second.url] }), ['second']);
+      assert.deepStrictEqual(ids([first, second], { urls: [first.url] }), ['first']);
+      assert.deepStrictEqual(ids([first, second], { urls: [second.url.replace('%2F', '%2f')] }), []);
+      assert.deepStrictEqual(ids([first, second], { urls: [second.url.replace('&&', '&')] }), []);
+      assert.deepStrictEqual(ids([first, second], { urls: [second.url] }, new Set(['second'])), []);
+    });
+    check('delivery parameters and query order are part of the playing request', () => {
+      const one = row('one', cdn + 'v/list.m3u8?channel=one&_HLS_msn=1');
+      const two = row('two', cdn + 'v/list.m3u8?channel=one&_HLS_msn=2');
+      assert.deepStrictEqual(ids([one, two], { urls: [two.url] }), ['two']);
+      assert.deepStrictEqual(ids([one, two], { urls: [cdn + 'v/list.m3u8?_HLS_msn=2&channel=one'] }), []);
+      assert.deepStrictEqual(ids([one, two], { urls: [two.url + '#section'] }), ['two']);
+    });
+    check('an address listed in incompatible categories is not guessed', () => {
+      const stream = row('stream', cdn + 'v/list.m3u8?sig=one');
+      const file = row('file', stream.url, null);
+      assert.deepStrictEqual(ids([stream, file], { urls: [stream.url] }), []);
+    });
     check('a master, and any variant of it, marks the one visible row', () => {
-      for (const url of [master.url, low.url, high.url, cdn + 'v/480/index.m3u8']) assert.deepStrictEqual(ids([master, low, high, clip], { streams: [url] }), ['m']);
+      for (const url of [master.url, low.url, high.url]) assert.deepStrictEqual(ids([master, low, high, clip], { streams: [url] }), ['m']);
+      assert.deepStrictEqual(ids([master, low, high, clip], { streams: [cdn + 'v/480/index.m3u8'] }), []);
       assert.deepStrictEqual(ids([master, low, high], { urls: [low.url] }), ['m']);
     });
     check('a playlist in the folder of another film leaves both unmarked', () => {
@@ -596,35 +655,74 @@ async function main() {
       const ident = row('i', cdn + 'v/ident.m3u8'), part = { ...high, partOf: 'm' };
       assert.deepStrictEqual(ids([ident, master, part], { streams: [ident.url] }), []);
       assert.deepStrictEqual(ids([ident, master, part], { urls: [ident.url] }), ['i']);
-      assert.deepStrictEqual(ids([ident, master], { streams: [ident.url] }), ['m']);
+      assert.deepStrictEqual(ids([ident, master], { streams: [ident.url] }), []);
     });
-    check('a listed variant is marked when its master was not listed again', () => {
-      assert.deepStrictEqual(ids([low], { streams: [master.url] }), ['l']);
+    check('inferred playback stays unmarked when two requests share the playlist path', () => {
+      for (const key of ['id', 'range', 'bytes']) {
+        const first = row('a', cdn + 'v/list.m3u8?' + key + '=1');
+        const second = row('b', cdn + 'v/list.m3u8?' + key + '=2');
+        for (const items of [[first, second], [second, first]]) {
+          assert.deepStrictEqual(ids(items, { streams: [first.url] }), []);
+          assert.deepStrictEqual(ids(items, { streams: [second.url] }), []);
+          assert.deepStrictEqual(ids(items, { urls: [first.url] }), ['a']);
+          assert.deepStrictEqual(ids(items, { streams: [first.url] }, new Set(['b'])), []);
+        }
+      }
+    });
+    check('an unlisted master does not guess which variant plays', () => {
+      assert.deepStrictEqual(ids([low], { streams: [master.url] }), []);
       const apart = [row('x', cdn + 'v/one/a.m3u8'), row('y', cdn + 'v/two/b.m3u8')];
       assert.deepStrictEqual(ids(apart, { streams: [master.url] }), []);
     });
-    check('a renewed playlist address marks the row it folds into', () => {
+    check('an unlisted unrelated stream never marks a row by folder', () => {
+      assert.deepStrictEqual(ids([master], { streams: [cdn + 'v/other.m3u8'] }), []);
+    });
+    check('opaque addresses stay separate when the playing film is ambiguous', () => {
       const old = row('o', cdn + 'uwu/v1.abcdefgh', 'hls', 'Episode 1'), fresh = row('n', cdn + 'uwu/v1.ijklmnop', 'hls', 'Episode 1');
-      assert.deepStrictEqual(ids([old, fresh], { streams: [old.url] }), ['n']);
+      assert.deepStrictEqual(ids([old, fresh], { streams: [old.url] }), []);
+    });
+    check('an unobserved file request cannot mark a similar row', () => {
+      assert.deepStrictEqual(ids([clip], { urls: [clip.url + '?range=0-99'] }), []);
+      const shared = row('u', clip.url + '?utm_source=x', null);
+      assert.deepStrictEqual(ids([clip, shared], { urls: [shared.url] }), []);
     });
     check('a file marks its own row only, however the address was shared', () => {
-      assert.deepStrictEqual(ids([clip, song, master], { urls: [clip.url + '?range=0-99#t=3'] }), ['c']);
+      assert.deepStrictEqual(ids([clip, song, master], { urls: [clip.url + '#t=3'] }), ['c']);
       const shared = row('u', clip.url + '?utm_source=x', null);
-      assert.deepStrictEqual(ids([clip, shared], { urls: [shared.url] }), ['c']);
+      assert.deepStrictEqual(ids([clip, shared], { urls: [shared.url] }), []);
       assert.deepStrictEqual(ids([master], { urls: [cdn + 'v/clip.mp4'] }), []);
     });
     check('a removed row is not marked, and its mark does not move to another', () => {
       assert.deepStrictEqual(ids([master, low, clip], { streams: [low.url] }, new Set(['m'])), []);
     });
+    check('range and bytes requests mark only their exact listed ID', () => {
+      const requests = ['', '?range=1-10', '?range=2-11', '?bytes=1-10', '?bytes=2-11',
+        '?range=1-10&bytes=4-9', '?bytes=4-9&range=1-10'];
+      for (const first of requests) {
+        const firstRow = row(requestId(clip.url + first), clip.url, null);
+        for (const second of requests.filter((query) => query !== first)) {
+          const secondRow = row(requestId(clip.url + second), clip.url, null);
+          for (const found of [[firstRow], [firstRow, secondRow]]) {
+            const shown = visibleFound(found, new Set());
+            assert.deepStrictEqual([...playingIds(found, shown, playback({ urls: [clip.url + first] }))], [firstRow.id]);
+            assert.deepStrictEqual([...playingIds(found, shown, playback({ urls: [clip.url + second] }))], []);
+          }
+        }
+      }
+    });
+    check('a redirect or another path cannot alias a request with the same filename', () => {
+      assert.deepStrictEqual(ids([clip], { urls: ['https://redirect.test/clip.mp4'] }), []);
+      assert.deepStrictEqual(ids([clip], { urls: [cdn + 'other/clip.mp4'] }), []);
+    });
     check('a long list reads each address once', () => {
       let reads = 0;
       const many = Array.from({ length: 500 }, (_, i) => {
         const url = cdn + 'f/' + i + '.mp4?tok=' + 'x'.repeat(200);
-        return Object.defineProperty(row('i' + i, url, null), 'url', { get() { reads++; return url; } });
+        return Object.defineProperty(row(requestId(url), url, null), 'url', { get() { reads++; return url; } });
       });
       const listed = [...many];
       const urls = Array.from({ length: 40 }, (_, i) => cdn + 'f/' + i * 10 + '.mp4?tok=' + 'x'.repeat(200));
-      assert.strictEqual(playingIds(many, listed, { urls, streams: urls }).size, 40);
+      assert.strictEqual(playingIds(many, listed, playback({ urls, streams: urls })).size, 40);
       assert.ok(reads <= 500 * 6, reads + ' reads for 500 rows');
     });
     check('nothing playing marks nothing', () => {
@@ -659,12 +757,16 @@ async function main() {
 
   check('handbook/engine-boundary.md documents onPlayingMedia', () => {
     assert.ok(doc.includes('onPlayingMedia'), 'missing onPlayingMedia');
-    assert.ok(doc.includes('`{ documentId, urls: string[], streams: string[] }`'), 'missing payload shape');
+    assert.ok(doc.includes('`{ documentId, ids: string[], streamIds: string[] }`'), 'missing payload shape');
   });
   check('a playback report is read with a cap and normalized addresses', () => {
     assert.ok(/MAX_PLAYING_URLS\s*=\s*10/.test(pageScan), 'MAX_PLAYING_URLS missing');
     assert.ok(/"p"\s*->/.test(pageScan), '"p" branch missing in parse');
     assert.ok(/raw\.length <= PageScan\.MAX_URL_CHARS/.test(pageScan) && /FoundClassifier\.normalize\(raw\)/.test(pageScan), 'address checks missing');
+  });
+  check('the bridge derives playing IDs using the full found request address', () => {
+    assert.match(body('tellPlaying'), /FoundClassifier\.requestAddress[\s\S]*FoundClassifier::idOf/);
+    assert.match(body('tellPlaying'), /"ids" to [^,]+now\.urls[\s\S]*"streamIds" to [^,]+now\.streams/);
   });
   check('a request never touches what plays', () => {
     assert.ok(body('noteNetwork').length > 500 && body('onSniffMessage').length > 500);
@@ -672,11 +774,28 @@ async function main() {
     assert.strictEqual((view.match(/playing\.report\(/g) || []).length, 1);
     assert.ok(/playing\.report\(reply, m\.playing\)/.test(body('onSniffMessage')), 'a report must belong to its own frame channel');
   });
+  check('network and response reports share admission without stopping requests or playback', () => {
+    const network = body('noteNetwork'), sniff = body('onSniffMessage'), reset = body('resetPageState');
+    assert.ok(/c\.stream != null && !manifestAdmissions\.admit\(url\)/.test(network));
+    assert.ok(/sniffDocument != documentId[\s\S]*!manifestAdmissions\.admit\(url\)/.test(sniff));
+    assert.ok(sniff.indexOf('playing.report(reply, m.playing)') < sniff.indexOf('manifestAdmissions.admit(url)'));
+    assert.ok(reset.indexOf('manifestAdmissions.clear()') < reset.indexOf('noteNetwork(early.url'));
+    assert.ok(/noteNetwork\(url, request\.requestHeaders[\s\S]*?return null/.test(view));
+  });
   check('a new document drops every report and the event names its document', () => {
     assert.ok(/"onPlayingMedia"/.test(mod) && /private val onPlayingMedia by EventDispatcher/.test(view));
     assert.ok(/playing\.clear\(\)/.test(body('newNonce')) && /playing\.clear\(\)/.test(body('tearDown')));
     assert.ok(/"documentId" to documentId/.test(body('tellPlaying')));
     assert.ok(/data\.playing\?\.documentId === page\?\.documentId/.test(browser));
+  });
+  check('a late report cannot replace the current document’s playback state', () => {
+    const handler = /onPlayingMedia: (\(id, e\) => \{[\s\S]*?^    \}),/m.exec(browser)?.[1];
+    const current = { documentId: 'new', ids: ['now'], streamIds: [] };
+    const data = { page: { documentId: 'new' }, playing: null };
+    const onPlayingMedia = new Function('patch', 'return ' + handler)((id, update) => update(data));
+    onPlayingMedia('tab', current);
+    onPlayingMedia('tab', { documentId: 'old', ids: ['then'], streamIds: [] });
+    assert.strictEqual(data.playing, current);
   });
   check('the tray hears of playback at most once per wait, and never from the page itself', () => {
     assert.ok(/removeCallbacks\(playingRunnable\)\s*mainHandler\.postAtTime\(playingRunnable, playingTold \+ StreamSniff\.PLAYING_WAIT_MS\)/.test(body('schedulePlaying')));
@@ -696,7 +815,7 @@ async function main() {
     assert.ok(fs.existsSync(path.join(root, 'modules/maglev-engine/android/src/test/java/com/maglev/engine/browser/PlayingMediaTest.kt')));
   });
   check('MaglevBrowser.tsx, TabWebView.tsx, tabData.ts and browser.tsx wire onPlayingMedia', () => {
-    assert.ok(/export type BrowserPlayingMediaEvent = \{ documentId\?: string; urls: string\[\]; streams: string\[\] \}/.test(binding));
+    assert.ok(/export type BrowserPlayingMediaEvent = \{ documentId\?: string; ids: string\[\]; streamIds: string\[\] \}/.test(binding));
     assert.ok(/onPlayingMedia\?:/.test(binding));
     assert.ok(/onPlayingMedia\(id: string, e: BrowserPlayingMediaEvent\): void/.test(tabView));
     assert.ok(/playing: BrowserPlayingMediaEvent \| null/.test(tabData));

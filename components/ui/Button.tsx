@@ -30,6 +30,8 @@ export interface ButtonProps {
    */
   guardKey?: string;
   fullWidth?: boolean;
+  /** Raise the touch target to match another measured control. */
+  minHeight?: number;
   /** Icon above a smaller label, for two or three equal buttons in one row where a side-by-side label would wrap. */
   stacked?: boolean;
   /** Tighter side padding, for a half-width button in a `ButtonPair`. The label stays on one line, and `onLabelWrap` fires if it still needs two. */
@@ -89,6 +91,7 @@ export function Button({
   held = false,
   guardKey,
   fullWidth = false,
+  minHeight,
   stacked = false,
   compact = false,
   onLabelWrap,
@@ -102,6 +105,7 @@ export function Button({
   const { fontScale } = useWindowDimensions();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const inactive = disabled || held || loading;
+  const sizeStyle = size === 'lg' ? styles.lg : inPair ? styles.pair : styles.md;
   const reader = useScreenReader();
   const shownAt = useRef(0);
   const early = useRef(false);
@@ -139,8 +143,9 @@ export function Button({
       accessibilityState={{ disabled: inactive, busy: loading }}
       style={(pressed) => [
         styles.base,
-        size === 'lg' ? styles.lg : inPair ? styles.pair : styles.md,
+        sizeStyle,
         fullWidth && styles.full,
+        minHeight !== undefined && { minHeight: Math.max(minHeight, sizeStyle.minHeight) },
         stacked && styles.stacked,
         compact && styles.compact,
         styles[variant],

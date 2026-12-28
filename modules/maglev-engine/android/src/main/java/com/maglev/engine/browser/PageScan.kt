@@ -545,6 +545,16 @@ $after
         return out
     }
 
+    /** A response type can identify an opaque or text playlist, but cannot override a known file type. */
+    internal fun classifyDownload(url: String, mime: String?): Classified? {
+        val named = FoundClassifier.classifyPage(url)
+        if (named == null || named.ext == "txt") {
+            val playlist = FoundClassifier.classifyByMime(url, mime)?.takeIf { it.stream == "hls" }
+            if (playlist != null) return playlist
+        }
+        return named
+    }
+
     /**
      * Turns a scan entry into an item, or null when it doesn't qualify. [referer] is the origin of the frame that
      * declared it: a player inside another site's frame fetches its file with that frame as Referer, not the top page.
@@ -726,7 +736,7 @@ object StreamSniff {
       var dash = t === 'application/dash+xml' || /\.mpd$/i.test(p.pathname);
       var list = dash || !!TYPES[t] || /\.m3u8$/i.test(p.pathname);
       if (!list && !lists.length) return;
-      var at = p.origin + p.pathname, full = at + p.search;
+      var at = p.origin + p.pathname, full = u.split('#', 1)[0];
       var owned = null;
       if (!list) {
         // A segment counts only when one playlist can own it.
@@ -741,10 +751,13 @@ object StreamSniff {
         var same = lists.findIndex(function(l){ return l.at === at; });
         if (same >= 0 && lists[same].u === full) return;
         if (same < 0 && lists.length >= 50) { crowded = true; return; }
-        // One path with a new query is the same playlist with a new token, so the newest address stands for it.
+        // A new query can name a different playlist. A segment at this path cannot choose between requests.
+        // A previous request already attributed to a player can give way to a new one, such as after a token renewal.
+        var previous = lists[same];
+        var ambiguous = !!previous && !Array.from(opened.values()).some(function(o){ return o.list === previous; });
         var root = p.pathname.lastIndexOf('/') <= 0, stem = at.replace(/\.(?:m3u8|mpd)$/i, '');
         lists[same < 0 ? lists.length : same] = {
-          u: full, at: at, dash: dash,
+          u: full, at: at, dash: dash, ambiguous: ambiguous,
           dir: root ? '' : at.slice(0, at.lastIndexOf('/') + 1),
           stem: root && stem.slice(-1) !== '/' ? stem : ''
         };
@@ -757,7 +770,7 @@ object StreamSniff {
       held.forEach(function(u){
         var o = opened.get(u);
         if (!o || o.list || o.mixed || start < o.since) return;
-        if (held.length > 1 || (o.proof && o.proof.at !== l.at)) o.mixed = true;
+        if (held.length > 1 || (!o.proof && l.ambiguous) || (o.proof && o.proof.at !== l.at)) o.mixed = true;
         // The first address stays: a page can fetch its next video from the same path.
         else if (!o.proof) o.proof = l;
         else return;
@@ -1596,7 +1609,7 @@ object StreamSniff {
         val out = LinkedHashSet<String>()
         for (i in 0 until list.length()) {
             val raw = list.opt(i) as? String ?: return null
-            if (raw.length <= PageScan.MAX_URL_CHARS) FoundClassifier.normalize(raw)?.let { out.add(it) }
+            if (raw.length <= PageScan.MAX_URL_CHARS && FoundClassifier.normalize(raw) != null) out.add(raw)
         }
         return out
     }

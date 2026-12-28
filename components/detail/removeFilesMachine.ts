@@ -1,12 +1,22 @@
 // Remove files. Pure: no React, no IO. The component runs the effects.
 // Anything not in the transition table is a no-op.
 import { formatBytes } from '../../constants/format.ts';
+import type { FileRemovalEntry, FileRemovalSelection } from '../../modules/maglev-engine/src/MaglevEngine.types.ts';
+
+interface FileSelectionSource {
+  id: string;
+  transferInstance?: string;
+}
+
+export interface FileRemovalTarget extends FileRemovalSelection {
+  id: string;
+}
 
 export type RemoveFilesKind = 'idle' | 'confirming' | 'removing' | 'done' | 'failed';
 
 export interface RemoveFilesState {
   kind: RemoveFilesKind;
-  indices: number[];
+  target: FileRemovalTarget | null;
   bytes: number;
   error?: string;
   freed?: number;
@@ -15,13 +25,13 @@ export interface RemoveFilesState {
 export type RemoveFilesEvent =
   | {
       type: 'REQUEST';
-      /** Files to delete: included files, and skipped files that still hold bytes on disk. */
-      indices: number[];
+      /** Exact row and files shown in this confirmation. */
+      target: FileRemovalTarget | null;
       bytes: number;
       /** How many files the user picked, before the empty skipped ones were dropped. */
       requested?: number;
     }
-  | { type: 'CONFIRM' }
+  | { type: 'CONFIRM'; target: FileRemovalTarget | null }
   | { type: 'CANCEL' }
   | { type: 'RESULT_OK'; freedBytes: number }
   | { type: 'RESULT_ERR'; code: string; message: string }
@@ -33,21 +43,22 @@ export type RemoveFilesEffect =
   | { type: 'clearSelection' }
   | { type: 'notice'; text: string; tone: 'info' | 'danger' }
   | { type: 'haptic'; style: 'success' | 'warning' }
-  | { type: 'call'; fn: 'removeFiles'; indices: number[] };
+  | { type: 'call'; fn: 'removeFiles'; target: FileRemovalTarget };
 
 export interface RemoveFilesStep {
   state: RemoveFilesState;
   effects: RemoveFilesEffect[];
 }
 
-export const REMOVE_FILES_INITIAL: RemoveFilesState = { kind: 'idle', indices: [], bytes: 0 };
+export const REMOVE_FILES_INITIAL: RemoveFilesState = { kind: 'idle', target: null, bytes: 0 };
 
 const IDLE: RemoveFilesState = REMOVE_FILES_INITIAL;
 
 export const NOTHING_TO_REMOVE = "Nothing to remove. Those files aren't on your phone.";
 
-export interface RemovableFile {
-  index: number;
+export const STALE_FILE_SELECTION = 'These files changed. Choose them again.';
+
+export interface RemovableFile extends FileRemovalEntry {
   progressBytes: number;
   /** Size on disk of a skipped file (preallocated or partial data). */
   onDiskBytes?: number;
@@ -60,27 +71,39 @@ export interface RemovableFile {
  * nothing the machine shows a short notice.
  */
 export function buildRemoveRequest(
-  files: RemovableFile[],
+  source: FileSelectionSource | null,
+  files: readonly RemovableFile[],
   picked: number[],
 ): Extract<RemoveFilesEvent, { type: 'REQUEST' }> {
-  const byIndex = new Map(files.map((f) => [f.index, f]));
-  const indices: number[] = [];
+  const target = captureFileSelection(source, files, picked);
+  if (!target) return { type: 'REQUEST', target: null, bytes: 0, requested: picked.length };
+  const byIndex = new Map(files.map((file) => [file.index, file]));
   let bytes = 0;
-  for (const i of picked) {
-    const f = byIndex.get(i);
-    if (!f) continue;
-    const skipped = f.priority === 'skip';
-    const held = Math.max(f.progressBytes, f.onDiskBytes ?? 0);
-    if (skipped && held <= 0) continue;
-    indices.push(i);
+  const selected = target.files.filter(({ index }) => {
+    const file = byIndex.get(index)!;
+    const held = Math.max(file.progressBytes, file.onDiskBytes ?? 0);
+    if (file.priority === 'skip' && held <= 0) return false;
     bytes += held;
+    return true;
+  });
+  return { type: 'REQUEST', target: { ...target, files: selected }, bytes, requested: picked.length };
+}
+
+/** Read the exact file paths from the displayed row and refuse incomplete selections. */
+export function captureFileSelection(
+  source: FileSelectionSource | null,
+  files: readonly FileRemovalEntry[],
+  indices: readonly number[],
+): FileRemovalTarget | null {
+  if (!source?.id || !source.transferInstance) return null;
+  const byIndex = new Map(files.map(({ index, path }) => [index, path]));
+  const selected = [];
+  for (const index of indices) {
+    const path = byIndex.get(index);
+    if (!path) return null;
+    selected.push({ index, path });
   }
-  return {
-    type: 'REQUEST',
-    indices,
-    bytes,
-    requested: picked.length,
-  };
+  return { id: source.id, transferInstance: source.transferInstance, files: selected };
 }
 
 /** Copy for a failed removal. Known codes get fixed text; anything else shows the native message. */
@@ -90,6 +113,8 @@ export function removeErrorCopy(code: string, message: string): string {
       return 'Wait until the move or check finishes.';
     case 'IO_ERROR':
       return "Couldn't delete the files. Check the folder still exists.";
+    case 'STALE_TRANSFER':
+      return STALE_FILE_SELECTION;
     case 'NOT_FOUND':
       return 'This torrent is gone.';
     default:
@@ -103,7 +128,10 @@ export function removeFilesStep(state: RemoveFilesState, event: RemoveFilesEvent
   switch (state.kind) {
     case 'idle': {
       if (event.type !== 'REQUEST') return same;
-      if (event.indices.length === 0) {
+      if (!event.target && (event.requested ?? 0) > 0) {
+        return { state, effects: [{ type: 'notice', text: STALE_FILE_SELECTION, tone: 'danger' }] };
+      }
+      if (!event.target || event.target.files.length === 0) {
         // Everything picked was skipped and has nothing on disk: say so instead of doing nothing.
         if ((event.requested ?? 0) > 0) {
           return { state, effects: [{ type: 'notice', text: NOTHING_TO_REMOVE, tone: 'info' }] };
@@ -113,16 +141,16 @@ export function removeFilesStep(state: RemoveFilesState, event: RemoveFilesEvent
       // Removing every included file is allowed: the torrent stays in Transfers with every file skipped, and a
       // file can be ticked again later.
       return {
-        state: { kind: 'confirming', indices: event.indices, bytes: event.bytes },
+        state: { kind: 'confirming', target: event.target, bytes: event.bytes },
         effects: [{ type: 'openSheet' }],
       };
     }
     case 'confirming': {
       if (event.type === 'CANCEL') return { state: IDLE, effects: [{ type: 'closeSheet' }] };
-      if (event.type === 'CONFIRM') {
+      if (event.type === 'CONFIRM' && state.target && event.target === state.target) {
         return {
           state: { ...state, kind: 'removing', error: undefined },
-          effects: [{ type: 'call', fn: 'removeFiles', indices: state.indices }],
+          effects: [{ type: 'call', fn: 'removeFiles', target: state.target }],
         };
       }
       return same;
@@ -130,7 +158,7 @@ export function removeFilesStep(state: RemoveFilesState, event: RemoveFilesEvent
     case 'removing': {
       if (event.type === 'RESULT_OK') {
         return {
-          state: { kind: 'done', indices: [], bytes: 0, freed: event.freedBytes },
+          state: { kind: 'done', target: null, bytes: 0, freed: event.freedBytes },
           effects: [
             { type: 'closeSheet' },
             { type: 'clearSelection' },
@@ -148,10 +176,10 @@ export function removeFilesStep(state: RemoveFilesState, event: RemoveFilesEvent
       return same;
     }
     case 'failed': {
-      if (event.type === 'CONFIRM') {
+      if (event.type === 'CONFIRM' && state.target && event.target === state.target) {
         return {
           state: { ...state, kind: 'removing', error: undefined },
-          effects: [{ type: 'call', fn: 'removeFiles', indices: state.indices }],
+          effects: [{ type: 'call', fn: 'removeFiles', target: state.target }],
         };
       }
       if (event.type === 'CANCEL') return { state: IDLE, effects: [{ type: 'closeSheet' }] };
