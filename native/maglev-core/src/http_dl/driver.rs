@@ -173,8 +173,8 @@ fn parse_options(json: &str) -> Result<DownloadOptions, EngineError> {
     let mut o: DownloadOptions = serde_json::from_str(t)
         .map_err(|_| EngineError::new(ErrorCode::InvalidArgument, "Those download options aren't valid"))?;
     if let Some(s) = o.segments {
-        if !(1..=segments::MAX_PARTS).contains(&s) {
-            return Err(EngineError::new(ErrorCode::InvalidArgument, "Use 1 to 32 connections"));
+        if s > segments::MAX_PARTS {
+            return Err(EngineError::new(ErrorCode::InvalidArgument, "Use 1 to 256 parts or Auto"));
         }
     }
     // A stream count outside the range is not an error: the setting only ever offers 3 to 12, so anything else is a
@@ -1158,12 +1158,19 @@ async fn resolve_ips(host: &str) -> Result<Vec<String>, EngineError> {
 /// Downloads Boost never touches: a debrid link, anything signed in (a cookie, basic auth) that a second address
 /// would not be allowed to use, and hosts that sign links for one address.
 fn boost_skips(r: &DlRecord, live: &Live) -> bool {
-    r.secret_link
-        || r.debrid_job_id.is_some()
-        || live.cookie.is_some()
+    boost_session(live) || boost_link(r)
+}
+
+fn boost_session(live: &Live) -> bool {
+    live.cookie.is_some()
         || !live.host_cookies.is_empty()
         || live.auth.is_some()
         || live.sign_in.is_some()
+}
+
+fn boost_link(r: &DlRecord) -> bool {
+    r.secret_link
+        || r.debrid_job_id.is_some()
         || boost::skip_host(&host_of(&r.url))
         || r.final_url.as_deref().is_some_and(|u| boost::skip_host(&host_of(u)))
 }
@@ -1766,9 +1773,8 @@ fn write_all_at(f: &File, mut buf: &[u8], mut off: u64) -> io::Result<()> {
 
 /// How much one connection collects before it writes. One `pwrite` per network chunk (a few KiB) is thousands of
 /// calls a second, and on Android shared storage every one goes through FUSE. Memory is bounded by this times the
-/// connection count: at most `MAX_PARTS` (32) buffers, 16 MiB in the worst case. It is half of what it was when 16
-/// was the most, so the worst case stays the same. Each connection carries a small share of the speed at 32 parts, so
-/// it mostly writes on the age timer below, not on a full buffer, and the write count hardly changes.
+/// active request count. A split download uses up to 32 primary buffers (16 MiB)
+/// plus at most four mobile buffers (2 MiB). Queued ranges need no write buffer.
 pub(super) const WRITE_BUF_BYTES: usize = 512 * 1024;
 /// A part-filled buffer is written once it has waited this long, so a slow link still shows true progress and
 /// loses at most this much on an abort.

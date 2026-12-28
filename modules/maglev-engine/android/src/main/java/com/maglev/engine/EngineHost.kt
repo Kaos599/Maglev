@@ -5088,6 +5088,7 @@ object EngineHost {
     /** Reads an HLS or DASH link: qualities, audio tracks and size estimates. */
     fun probeStream(url: String, options: Map<String, Any?>, timeoutMs: Long): Map<String, Any?> {
         val result = call { NativeCore.nativeProbeStream(url, Json.toJson(Json.snakeify(options - "mediaDiagnostics")), timeoutMs) }
+        if (options["mediaDiagnostics"] != true) return result - "media_stage" - "media_reason"
         if (ctx?.packageName == "com.maglev.pr" && options["mediaDiagnostics"] == true) {
             val ok = isOk(result)
             val status = (result["http_status"] as? Number)?.toInt()?.takeIf { it in 100..599 }

@@ -175,9 +175,11 @@ fn options_accept_video_site_parts() {
 
 #[test]
 fn options_reject_bad_segments_and_unsupported_hash() {
-    assert_eq!(parse_options(r#"{"segments":0}"#).unwrap_err().code, ErrorCode::InvalidArgument);
-    assert_eq!(parse_options(r#"{"segments":33}"#).unwrap_err().code, ErrorCode::InvalidArgument);
-    assert_eq!(parse_options(r#"{"segments":32}"#).unwrap().segments, Some(32));
+    assert_eq!(parse_options("{}").unwrap().segments, None);
+    assert_eq!(parse_options(r#"{"segments":0}"#).unwrap().segments, Some(0));
+    assert_eq!(parse_options(r#"{"segments":-1}"#).unwrap_err().code, ErrorCode::InvalidArgument);
+    assert_eq!(parse_options(r#"{"segments":257}"#).unwrap_err().code, ErrorCode::InvalidArgument);
+    assert_eq!(parse_options(r#"{"segments":256}"#).unwrap().segments, Some(256));
     assert_eq!(parse_options(r#"{"segments":17}"#).unwrap().segments, Some(17));
     // The stream chunk count is pulled into 1 to 12, never refused.
     assert_eq!(parse_options("{}").unwrap().stream_chunks, None);
@@ -3778,5 +3780,32 @@ fn manual_link_failed_resume_anyway_preserves_network_rule() {
     assert_eq!(d.state_of(&id), Some(State::Paused(PauseReason::Network)));
     assert!(d.resume_restored(&id, &token).is_err());
     drop(d);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn snapshots_order_ties_and_keep_session_details_private() {
+    let (rt, dir) = (rt(), tmp("snapshot_frame"));
+    let d = manager(&rt, &dir, &[]);
+    for id in ["dl_b", "dl_a"] {
+        put(&d, id, State::Downloading, |r| {
+            r.added_at = 123;
+            r.size = Some(110);
+            r.held = 10;
+        });
+    }
+    d.update("dl_a", |_, live| {
+        live.cookie = Some("hidden_cookie".into());
+        live.bps = 20;
+    });
+    d.inner.lock().live.remove("dl_b");
+    let rows = d.snapshots();
+    assert_eq!(rows[0]["id"], "dl_a");
+    assert_eq!(rows[0]["eta"], 5);
+    assert_eq!(rows[0]["boost_off"], true);
+    assert!(!rows[0].to_string().contains("hidden_cookie"));
+    assert_eq!(rows[1]["id"], "dl_b");
+    assert_eq!(rows[1]["down_bps"], 0);
+    assert_eq!(rows[1]["segments_active"], 1);
     let _ = std::fs::remove_dir_all(dir);
 }

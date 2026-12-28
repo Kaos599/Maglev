@@ -155,6 +155,30 @@ impl ErrorCode {
     }
 }
 
+/// Which playlist the interactive stream probe was reading.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MediaStage {
+    Root,
+    Quality,
+}
+
+/// Only fixed categories cross the bridge, never playlist contents or addresses.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum MediaReason {
+    Empty,
+    Nested,
+    ChangedInit,
+    Page,
+    Live,
+    Protected,
+    Unsupported,
+    Http,
+    Network,
+    TooLarge,
+}
+
 /// A failure that is turned into `{"ok":false,"code":...,"message":...}`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct EngineError {
@@ -168,6 +192,7 @@ pub struct EngineError {
     pub merged_trackers: Option<usize>,
     /// Set for `HTTP_STATUS`: the status the server answered.
     pub http_status: Option<u16>,
+    pub(crate) media: Option<(MediaStage, MediaReason)>,
 }
 
 impl EngineError {
@@ -179,6 +204,7 @@ impl EngineError {
             retry_after_secs: None,
             merged_trackers: None,
             http_status: None,
+            media: None,
         }
     }
 
@@ -206,6 +232,7 @@ impl EngineError {
             retry_after_secs: None,
             merged_trackers: None,
             http_status: None,
+            media: None,
         }
     }
 
@@ -264,6 +291,10 @@ impl EngineError {
         }
         if let Some(status) = self.http_status {
             m.insert("http_status".into(), Value::from(status));
+        }
+        if let Some((stage, reason)) = self.media {
+            m.insert("media_stage".into(), json!(stage));
+            m.insert("media_reason".into(), json!(reason));
         }
         Value::Object(m).to_string()
     }

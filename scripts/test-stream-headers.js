@@ -164,8 +164,8 @@ check('the phone reads the scope of each cookie, and nothing while private cooki
 });
 
 check('a stream\'s password goes to the exact origin of its link', () => {
-  assert(/if self\.at_origin\(url\) \{\s*if let Some\(\(u, p\)\) = &self\.auth/.test(fetchRs), 'the password is added by host alone');
-  assert(/host_lower\(url\) == self\.origin_host\.to_ascii_lowercase\(\) && is_https\(url\) == self\.origin_https && port_of\(url\) == self\.origin_port/.test(fetchRs));
+  assert(/if let Some\(\(u, p\)\) = &self\.auth \{\s*if self\.at_origin\(url\) \{\s*b = b\.basic_auth/.test(fetchRs));
+  assert(/target\.host_str\(\)\.is_some_and\(\|host\| host\.eq_ignore_ascii_case\(&self\.origin_host\)\)\s*&& target\.scheme\(\) == if self\.origin_https \{ "https" \} else \{ "http" \}\s*&& target\.port_or_known_default\(\) == self\.origin_port/.test(fetchRs));
 });
 
 check('Rust picks by scope and scheme in one place, for a request and for every redirect', () => {

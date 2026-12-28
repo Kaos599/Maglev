@@ -2604,7 +2604,7 @@ const ALL_SETTINGS: SettingEntry[] = [
     "Parts per download",
     "downloads",
     "Adding and finishing",
-    ["parts", "threads", "split", "segments", "connections", "faster", "speed", "link"],
+    ["parts", "threads", "split", "segments", "connections", "faster", "speed", "link", "auto", "automatic", "adaptive", "experimental"],
     "Link downloads",
   ),
   e(

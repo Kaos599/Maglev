@@ -246,6 +246,13 @@ test-assistant-models|assistant|OpenRouter model list: parse, filter, sort, cach
 test-assistant-capabilities|assistant|What the Assistant can do copy helpers.
 test-assistant-017|assistant|Working phase, instant Stop, live step detail, unseen reply.
 test-assistant-chat-save|assistant|The chat is saved and restored; an interrupted turn offers Retry.
+test-capture-rules|browser|Replay the browser capture rules on local examples.
+test-file-registry|browser|File types stay consistent across the page scan, Android and saved files.
+test-incremental-scan|browser|Changed links, full scan fallbacks and page limits.
+test-media-diagnostics|browser|Media explanations leave out private and identifying information.
+test-ext-selectors|search|Ext keeps the right results when page attributes move.
+test-list-recipes|lists,search|Only validated source selectors reach a known search provider.
+test-adaptive-prefs|settings,downloads|Automatic connections require an explicit choice and survive a restart.
 test-search|search|Search core: parsing, ranking and merging on mocked fetch.
 test-search-general|search|General torrent providers parse recorded pages.
 test-search-dht|search|DHT and meta providers parse recorded pages.

@@ -221,3 +221,7 @@ It leaves out segments over mobile data (they have places of their own and never
 - Battery saver, heat, Data Saver and a proxy. Each one is another reason `want` is false in `KotlinActs`, the same as roaming. Heat is worked out from two readings, the battery's temperature and Android's thermal status (`BoostHeat` in `BoostController.kt`), and between 40 and 42 °C the battery keeps its last answer. Both readings are recorded under the lock `evaluate` runs in, and only the one answer reaches `want`, so the rules hold whichever reading comes first.
 - Speeds and the share of parts each network gets. They change how fast, not what is allowed.
 - The 60-second wait after a VPN goes down and the 30-second release when idle. Timers only delay a step the model already has.
+
+### Large part counts
+
+PartWindow models the full primary window with queued ranges, including a resumed layout with 32 extra tails. It checks request limits and unfinished work when mobile data drops. PartTakeover and BoostMode cover byte ownership, refusals and network policy separately. The large window model assumes a server accepting all requests and makes no throughput guarantee.

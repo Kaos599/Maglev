@@ -46,7 +46,7 @@ object DebugActions {
     /** The JS handlers in utils/debug/debugActions.ts must name exactly the "app" entries (scripts/test-debug-log.js checks). */
     private val catalog = listOf(
         Entry("open", "route (a path like /settings/network), params? {k:v}; or link (a maglev:// link)", "app", "Go to a screen through the router and answer with the route it landed on. Fails with unknown_route for a path no screen has, and with redirected when the app sent you elsewhere (onboarding, for one); the landed route is in result."),
-        Entry("add_link", "url, quality? (a height like 720, or audio), parts? (1, 2, 4, 8, 16 or 32), folder? (a path), start? (default true)", "app", "Add a link through the Add a link screen: read it, set the options, press Start."),
+        Entry("add_link", "url, quality? (a height like 720, or audio), parts? (1, 2, 4, 8, 16, 32, 64, 128 or 256), folder? (a path), start? (default true)", "app", "Add a link through the Add a link screen: read it, set the options, press Start."),
         Entry("add_links", "urls [..], review? (stop at the review list), quality?, paused?", "app", "Add several links through Add multiple links and its review list."),
         Entry("add_torrent", "source (magnet, .torrent link or file path), start? (default true), anyway? (press Add anyway when the screen offers it, for a duplicate or a magnet with no metadata yet)", "app", "Open Add torrent with the source and press its start button. A torrent the app starts by itself (Add without asking) counts as started."),
         Entry("share_text", "text", "native", "Send text to Maglev's share entry, as a share from another app does."),
