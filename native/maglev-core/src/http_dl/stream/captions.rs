@@ -40,7 +40,10 @@ pub fn resolve(c: &Caption, items: Vec<Segment>, duration_sec: f64) -> Resolved 
 pub fn text(role: TrackRole, index: usize, data: &[u8]) -> Option<Vec<u8>> {
     let raw = std::str::from_utf8(data).ok()?.trim_start_matches('\u{feff}');
     if role == TrackRole::Ttml {
-        let doc = roxmltree::Document::parse(raw).ok()?;
+        if data.len() as u64 > crate::subtitle_cues::MAX_FILE_BYTES { return None; }
+        let doc = roxmltree::Document::parse_with_options(raw, roxmltree::ParsingOptions {
+            nodes_limit: 250_000, ..Default::default()
+        }).ok()?;
         return (index == 0 && doc.root_element().tag_name().name() == "tt").then(|| data.to_vec());
     }
     let normalized = raw.replace("\r\n", "\n");

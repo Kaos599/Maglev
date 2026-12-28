@@ -2333,7 +2333,7 @@ object VideoSites {
         return if (out.length() > 0) out else null
     }
 
-    private val SUBTITLE_EXTS = setOf("vtt", "srt", "ttml", "srv1", "srv2", "srv3", "json3")
+    private val SUBTITLE_EXTS = setOf("vtt", "srt", "ttml", "dfxp", "srv1", "srv2", "srv3", "json3")
 
     // endregion
 
@@ -2642,10 +2642,10 @@ object VideoSites {
                         it.addOption("--write-subs")
                         it.addOption("--write-auto-subs")
                         it.addOption("--sub-langs", languages.filter { l -> SUBTITLE_LANG.matches(l) }.joinToString(","))
-                        it.addOption("--sub-format", "vtt/srt/best")
+                        it.addOption("--sub-format", "vtt/srt/ttml/dfxp/best")
                         it.addOption("-o", java.io.File(dir, "sub.%(ext)s").absolutePath)
                     },
-                    finish = { _, _ -> dir.listFiles()?.filter { it.isFile && (it.name.endsWith(".vtt") || it.name.endsWith(".srt")) } ?: emptyList() },
+                    finish = { _, _ -> dir.listFiles()?.filter { it.isFile && (it.extension in setOf("vtt", "srt", "ttml", "dfxp")) } ?: emptyList() },
                     onRunning = onRunning,
                 )
             }
