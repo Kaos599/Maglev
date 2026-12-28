@@ -1,0 +1,89 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, symlinkSync, truncateSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { generateKeyPairSync, sign } from 'node:crypto';
+import { stage } from './stage.mjs';
+
+const keys = generateKeyPairSync('ec', { namedCurve: 'P-256' });
+function fixture(t) {
+  const root = mkdtempSync(join(tmpdir(), 'maglev-cf-test-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const src = join(root, 'site'), dest = join(root, 'out');
+  mkdirSync(join(src, 'docs'), { recursive: true });
+  mkdirSync(join(src, 'lists'));
+  mkdirSync(join(src, 'fdroid'));
+  writeFileSync(join(src, 'index.html'), 'landing');
+  writeFileSync(join(src, 'docs', 'index.html'), 'docs');
+  const body = Buffer.from('{"serial":42}\n');
+  writeFileSync(join(src, 'lists', 'sources.json'), body);
+  writeFileSync(join(src, 'lists', 'sources.json.sig'), sign('sha256', body, keys.privateKey).toString('base64'));
+  writeFileSync(join(src, 'fdroid', 'big.apk'), 'exclude');
+  return { root, src, dest, key: keys.publicKey };
+}
+
+test('copies the complete site and signed bytes, excludes F-Droid, adds preview noindex', t => {
+  const f = fixture(t); const result = stage(f.src, f.dest, f.key);
+  assert.equal(readFileSync(join(f.dest, 'index.html'), 'utf8'), 'landing');
+  assert.equal(readFileSync(join(f.dest, 'docs', 'index.html'), 'utf8'), 'docs');
+  for (const name of ['sources.json', 'sources.json.sig']) assert.deepEqual(readFileSync(join(f.dest, 'lists', name)), readFileSync(join(f.src, 'lists', name)));
+  assert.equal(existsSync(join(f.dest, 'fdroid')), false);
+  assert.match(readFileSync(join(f.dest, '_headers'), 'utf8'), /X-Robots-Tag: noindex/);
+  assert.equal(result.serial, 42);
+});
+
+test('rejects missing docs and altered signed bytes before creating output', t => {
+  const f = fixture(t); rmSync(join(f.src, 'docs'), { recursive: true });
+  assert.throws(() => stage(f.src, f.dest, f.key), /docs/); assert.equal(existsSync(f.dest), false);
+  mkdirSync(join(f.src, 'docs')); writeFileSync(join(f.src, 'docs', 'index.html'), 'docs');
+  writeFileSync(join(f.src, 'lists', 'sources.json'), '{}');
+  assert.throws(() => stage(f.src, f.dest, f.key), /signature/); assert.equal(existsSync(f.dest), false);
+});
+
+test('rejects symlinks and oversize files', t => {
+  const f = fixture(t); symlinkSync('/etc/passwd', join(f.src, 'link'));
+  assert.throws(() => stage(f.src, f.dest, f.key), /unsafe|symlink/i);
+  rmSync(join(f.src, 'link')); writeFileSync(join(f.src, 'big'), ''); truncateSync(join(f.src, 'big'), 25 * 1024 * 1024 + 1);
+  assert.throws(() => stage(f.src, f.dest, f.key), /size|large/i);
+  assert.equal(existsSync(f.dest), false);
+});
+
+test('refuses existing or overlapping destinations and conflicting preview headers', t => {
+  const f = fixture(t); mkdirSync(f.dest); writeFileSync(join(f.dest, 'keep'), 'keep');
+  assert.throws(() => stage(f.src, f.dest, f.key));
+  assert.equal(readFileSync(join(f.dest, 'keep'), 'utf8'), 'keep');
+  assert.throws(() => stage(f.src, join(f.src, 'nested'), f.key), /overlap/i);
+  writeFileSync(join(f.src, '_headers'), 'existing');
+  assert.throws(() => stage(f.src, join(f.root, 'other'), f.key), /headers/i);
+});
+
+test('rejects more than 20,000 files', t => {
+  const f = fixture(t); mkdirSync(join(f.src, 'many'));
+  for (let i = 0; i < 20000; i++) writeFileSync(join(f.src, 'many', String(i)), '');
+  assert.throws(() => stage(f.src, f.dest, f.key), /count|many/i);
+  assert.equal(existsSync(f.dest), false);
+});
+
+test('stable assets get a bounded browser lifetime, pages and signed files revalidate', t => {
+  const f = fixture(t);
+  stage(f.src, f.dest, f.key, 'production');
+  const headers = readFileSync(join(f.dest, '_headers'), 'utf8');
+  assert.match(headers, /\/maglev\/assets\/\*\n  Cache-Control: public, max-age=3600/);
+  assert.doesNotMatch(headers, /noindex|immutable|\/maglev\/lists|\/maglev\/\*/);
+  assert.throws(() => stage(f.src, join(f.root, 'typo'), f.key, 'prod'), /target/);
+});
+
+test('production passes F-Droid and unrelated requests to the existing origin only', async () => {
+  const { useOrigin } = await import('./fallback.mjs');
+  for (const path of ['/maglevx', '/maglev/fdroid', '/maglev/fdroid/repo/index.jar', '/']) assert(useOrigin(path));
+  for (const path of ['/maglev', '/maglev/', '/maglev/docs/missing', '/maglev/fdroid-other']) assert(!useOrigin(path));
+});
+
+test('Pages deploys only a verified preview before any production upload', () => {
+  const workflow = readFileSync(new URL('../.github/workflows/pages.yml', import.meta.url), 'utf8');
+  const deploy = workflow.slice(workflow.indexOf('      - name: Stage Cloudflare preview'));
+  assert.match(deploy, /github.ref == 'refs\/heads\/main'/);
+  assert.match(deploy, /steps.links.outcome == 'success'/);
+  assert.match(deploy, /stage.mjs _site preview[\s\S]*deploy --config cloudflare\/wrangler.jsonc[\s\S]*verify.mjs[\s\S]*MAGLEV_CLOUDFLARE_PRODUCTION == 'true'[\s\S]*stage.mjs _site production[\s\S]*deploy --config cloudflare\/production.jsonc/);
+});

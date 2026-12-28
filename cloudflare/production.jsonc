@@ -1,0 +1,13 @@
+{
+  "name": "maglev-static",
+  "compatibility_date": "2026-12-26",
+  "main": "./fallback.mjs",
+  "workers_dev": false,
+  "preview_urls": false,
+  "assets": {
+    "directory": "./_production",
+    "binding": "ASSETS",
+    "base_path": "/maglev",
+    "html_handling": "drop-trailing-slash"
+  }
+}

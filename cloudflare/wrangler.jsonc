@@ -1,0 +1,9 @@
+{
+  "name": "maglev-static-preview",
+  "compatibility_date": "2026-12-26",
+  "assets": {
+    "directory": "./_cf-site",
+    "base_path": "/maglev",
+    "html_handling": "drop-trailing-slash"
+  }
+}
