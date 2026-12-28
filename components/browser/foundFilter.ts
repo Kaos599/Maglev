@@ -2,6 +2,7 @@
  * Pure logic for the found-files tray: merge, count, filter, sort.
  * Items arrive in the order they were found, so a higher index is newer.
  */
+import { INSTALLER_EXT } from '../../constants/fileRegistry.ts';
 import type { FoundItem, FoundKind } from '../../modules/maglev-engine/src/MaglevBrowser';
 import { tokenVideoExtension } from './defaultName.ts';
 import { formatBytes } from '../../constants/format.ts';
@@ -10,7 +11,6 @@ import { foundStreamItemName, stripSiteSuffix, usablePageTitle, usablePlayerTitl
 
 /** The most files one page's list holds: the native tracker's limit too (FoundClassifier.MAX_ITEMS). */
 export const MAX_FOUND = 500;
-const INSTALLER_EXT = new Set(['apk', 'exe', 'msi', 'dmg', 'bat', 'cmd', 'scr']);
 
 /** The most User-Agent candidates one item keeps. Matches the native side. */
 export const MAX_USER_AGENTS = 3;
