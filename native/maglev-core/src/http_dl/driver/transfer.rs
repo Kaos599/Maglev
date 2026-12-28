@@ -1179,7 +1179,7 @@ impl Downloads {
         let mut pacer = Pacer::default();
         let mut paced = offset;
         let mut last_report = Instant::now();
-        let mut last_flush = Instant::now();
+        let mut checkpoint = Checkpoint::new(offset);
         let mut report_pos = wb.received();
         let mut bps_smooth: f64 = 0.0;
         let mut limit = self.update(id, |r, _| r.down_limit_bps).unwrap_or(0);
@@ -1336,7 +1336,7 @@ impl Downloads {
             }
 
             // Unknown size: stop with Storage full when the free space drops below the reserve.
-            if total.is_none() && last_space.elapsed() >= SIDECAR_FLUSH {
+            if total.is_none() && last_space.elapsed() >= SPACE_CHECK {
                 last_space = Instant::now();
                 let free = tokio::task::block_in_place(|| free_space(&folder));
                 if !fits(None, 0, free) {
@@ -1380,8 +1380,7 @@ impl Downloads {
                     return Streamed::Stopped;
                 }
             }
-            if last_flush.elapsed() >= SIDECAR_FLUSH {
-                last_flush = Instant::now();
+            if checkpoint.due(wb.received(), Instant::now()) {
                 if let Err(e) = wb.flush(&mut write) {
                     return self.write_failed(id, &e, &mut side, &side_path, file, wb.written(), resumable);
                 }

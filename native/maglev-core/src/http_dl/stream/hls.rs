@@ -262,6 +262,8 @@ fn parse_media(lines: &[&str], base: &str) -> Result<MediaPlan, StreamError> {
     let mut endlist = false;
     let mut duration = 0.0_f64;
     let mut segments: Vec<Segment> = Vec::new();
+    let mut later_maps = Vec::new();
+    let mut discontinuity = false;
     let mut map_key_seq: Option<u64> = None;
 
     for l in lines {
@@ -281,10 +283,13 @@ fn parse_media(lines: &[&str], base: &str) -> Result<MediaPlan, StreamError> {
                 None => None,
             };
             let next = (uri, range, key.clone());
-            // A second distinct initialization section cannot be represented by one output init segment.
-            // Refuse it before transfer instead of writing a corrupt file using only the final map.
             if !segments.is_empty() && map.as_ref() != Some(&next) {
-                return Err(StreamError::ChangedInit);
+                if !discontinuity || key.is_some() || !matches!(&map, Some((_, _, None))) || later_maps.len() >= 16 {
+                    return Err(StreamError::ChangedInit);
+                }
+                let check = Segment { url: next.0, range, key: None, whole_file: false };
+                if !later_maps.contains(&check) { later_maps.push(check); }
+                continue;
             }
             if map.as_ref() != Some(&next) {
                 map = Some(next);
@@ -295,6 +300,9 @@ fn parse_media(lines: &[&str], base: &str) -> Result<MediaPlan, StreamError> {
             pending_dur = d.parse().unwrap_or(0.0);
         } else if let Some(rest) = l.strip_prefix("#EXT-X-BYTERANGE:") {
             pending_range = Some(parse_byterange(rest).ok_or(StreamError::Unsupported)?);
+        } else if *l == "#EXT-X-DISCONTINUITY" {
+            discontinuity = true;
+            last_range_end = None;
         } else if l.starts_with("#EXT-X-ENDLIST") {
             endlist = true;
         } else if l.starts_with("#EXT-X-I-FRAMES-ONLY") {
@@ -303,6 +311,7 @@ fn parse_media(lines: &[&str], base: &str) -> Result<MediaPlan, StreamError> {
             // #EXT-X-DISCONTINUITY, #EXT-X-TARGETDURATION, #EXT-X-VERSION, comments: nothing to do.
             // TS segments are simply concatenated across a discontinuity.
         } else {
+            discontinuity = false;
             if segments.len() >= MAX_SEGMENTS {
                 return Err(StreamError::Unsupported);
             }
@@ -342,7 +351,7 @@ fn parse_media(lines: &[&str], base: &str) -> Result<MediaPlan, StreamError> {
         None => None,
     };
     let fmp4 = init.is_some() || segments.first().map(|s| is_fmp4_name(&s.url)).unwrap_or(false);
-    Ok(MediaPlan { init, segments, duration_sec: duration, fmp4 })
+    Ok(MediaPlan { init, later_maps, segments, duration_sec: duration, fmp4 })
 }
 
 #[cfg(test)]
@@ -395,9 +404,12 @@ https://other.test/360.m3u8\n";
     }
 
     #[test]
-    fn a_changed_init_map_is_rejected_before_download() {
+    fn a_changed_init_map_requires_a_discontinuity_and_byte_verification() {
         let text = "#EXTM3U\n#EXT-X-MAP:URI=\"a.mp4\"\n#EXTINF:2,\na.m4s\n#EXT-X-DISCONTINUITY\n#EXT-X-MAP:URI=\"b.mp4\"\n#EXTINF:2,\nb.m4s\n#EXT-X-ENDLIST";
-        assert_eq!(parse(text, BASE), Err(StreamError::ChangedInit));
+        let checked = media(text).unwrap();
+        assert_eq!(checked.later_maps.len(), 1);
+        assert!(checked.later_maps[0].url.ends_with("b.mp4"));
+        assert_eq!(parse(&text.replace("#EXT-X-DISCONTINUITY", ""), BASE), Err(StreamError::ChangedInit));
         let same = text.replace("b.mp4", "a.mp4");
         let Doc::Media(plan) = parse(&same, BASE).unwrap() else { panic!("not media") };
         assert!(plan.init.unwrap().url.ends_with("a.mp4"));

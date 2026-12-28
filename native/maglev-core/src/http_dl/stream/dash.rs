@@ -353,12 +353,14 @@ impl DashRep {
     pub fn plan(&self) -> Result<MediaPlan, StreamError> {
         match &self.src {
             SegSource::Single(url) => Ok(MediaPlan {
+                later_maps: vec![],
                 init: None,
                 segments: vec![Segment { url: url.clone(), range: None, key: None, whole_file: true }],
                 duration_sec: self.period_dur,
                 fmp4: true,
             }),
             SegSource::List { init, items } => Ok(MediaPlan {
+                later_maps: vec![],
                 init: init.clone(),
                 segments: items.clone(),
                 duration_sec: self.period_dur,
@@ -423,7 +425,7 @@ impl DashRep {
                     }
                     None => None,
                 };
-                Ok(MediaPlan { init, segments, duration_sec: self.period_dur, fmp4: true })
+                Ok(MediaPlan { later_maps: vec![], init, segments, duration_sec: self.period_dur, fmp4: true })
             }
         }
     }

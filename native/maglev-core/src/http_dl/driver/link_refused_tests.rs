@@ -1337,7 +1337,7 @@ async fn a_stream_paused_before_the_restart_stays_paused_for_the_page_read_and_r
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn only_a_single_ts_track_video_stream_waits_to_be_rewrapped_into_mp4() {
+async fn single_track_video_rewrap_falls_back_to_the_original_container() {
     let port = serve_hls().await;
     // A video stream of one MPEG-TS track: named `.mp4` from the start, and it waits for Kotlin's rewrap.
     let dir = tmpdir("rewrap-ts");
@@ -1372,12 +1372,17 @@ async fn only_a_single_ts_track_video_stream_waits_to_be_rewrapped_into_mp4() {
     d.shutdown();
     let _ = std::fs::remove_dir_all(&dir);
 
-    // An fMP4 stream is already an MP4: a plain finish, no wait and no rewrap.
+    // Flatten an fMP4 for tagging. A failed attempt must never rename its bytes to .ts.
     let dir = tmpdir("rewrap-fmp4");
     let d = Downloads::build(tokio::runtime::Handle::current(), None, &dir, &dir, None, Vec::new());
     let url = format!("http://127.0.0.1:{port}/fmp4.m3u8");
     let opts = r#"{"name":"Clip","stream":{"kind":"hls","variant_id":"v0"}}"#.replace("v0", &crate::http_dl::stream::plan::media_variant_id(&url));
-    d.add(&url, &opts).unwrap();
+    let id = d.add(&url, &opts).unwrap().id;
+    let pending = wait_state(&d, "verifying").await;
+    assert_eq!(pending["remux_to_mp4"], true);
+    let original = std::fs::read(dir.join("Clip.mp4.part")).unwrap();
+    d.finish_mux(&id, false, Some("Unsupported codec")).unwrap();
+    assert_eq!(std::fs::read(dir.join("Clip.mp4")).unwrap(), original);
     let snap = wait_state(&d, "finished").await;
     assert_eq!(snap["name"], "Clip.mp4");
     assert_eq!(snap["remux_to_mp4"], false);

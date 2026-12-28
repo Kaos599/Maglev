@@ -71,7 +71,41 @@ pub const TARGET_UNKNOWN: i64 = -2;
 /// How long one wait for the next chunk lasts before the stall rule looks at the clock again.
 const STALL_TICK: Duration = Duration::from_secs(5);
 const STORE_FILE: &str = "maglev-downloads.json";
-const SIDECAR_FLUSH: Duration = Duration::from_secs(2);
+const SPACE_CHECK: Duration = Duration::from_secs(2);
+
+/// Bound periodic disk barriers on slow links. Stop, pause and completion still
+/// force their own checkpoint, independent of this transfer's byte budget.
+struct Checkpoint {
+    since: Instant,
+    bytes: u64,
+}
+
+impl Checkpoint {
+    fn new(bytes: u64) -> Self { Self { since: Instant::now(), bytes } }
+
+    fn due(&mut self, bytes: u64, now: Instant) -> bool {
+        let age = now.duration_since(self.since);
+        if age < Duration::from_secs(2)
+            || (age < Duration::from_secs(10) && bytes.saturating_sub(self.bytes) < 16 * 1024 * 1024)
+        {
+            return false;
+        }
+        self.since = now;
+        self.bytes = bytes;
+        true
+    }
+}
+
+#[test]
+fn checkpoints_bound_both_barrier_frequency_and_slow_link_replay() {
+    let mut c = Checkpoint::new(100);
+    let start = c.since;
+    let large = 100 + 16 * 1024 * 1024;
+    assert!(!c.due(large, start + Duration::from_secs(1)));
+    assert!(c.due(large, start + Duration::from_secs(2)));
+    assert!(!c.due(large + 1, start + Duration::from_secs(11)));
+    assert!(c.due(large + 1, start + Duration::from_secs(12)));
+}
 /// How long the shutdown waits for the part files of the downloads it stopped to reach the storage.
 const SHUTDOWN_SYNC_WAIT: Duration = Duration::from_secs(5);
 /// How long a look for the same file waits for a download that has just stopped to save where it stopped.

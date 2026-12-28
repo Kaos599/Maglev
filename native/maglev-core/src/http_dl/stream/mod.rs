@@ -453,6 +453,8 @@ impl Segment {
 #[derive(Debug, Clone, PartialEq)]
 pub struct MediaPlan {
     pub init: Option<Segment>,
+    /// Additional HLS initialization sections must describe the same track.
+    pub later_maps: Vec<Segment>,
     pub segments: Vec<Segment>,
     pub duration_sec: f64,
     /// fMP4 / CMAF (has an init segment or `.m4s`-like names). Otherwise MPEG-TS.
@@ -650,9 +652,27 @@ fn media_of(doc: hls::Doc) -> Result<MediaPlan, StreamError> {
     }
 }
 
+// Distinct CDN addresses can serve identical initialization data. Only
+// collapse them after comparing the bytes. A codec change needs a new file.
+async fn verify_maps(ctx: &fetch::ReqCtx, plan: &MediaPlan) -> Result<(), ResolveFail> {
+    if plan.later_maps.is_empty() { return Ok(()); }
+    let first = plan.init.as_ref().ok_or(StreamError::ChangedInit)?;
+    const LIMIT: u64 = 1024 * 1024;
+    let init = fetch::fetch_vec(ctx, &first.url, first.range, LIMIT).await?;
+    if init.is_empty() { return Err(StreamError::ChangedInit.into()); }
+    for map in &plan.later_maps {
+        if fetch::fetch_vec(ctx, &map.url, map.range, LIMIT).await? != init {
+            return Err(StreamError::ChangedInit.into());
+        }
+    }
+    Ok(())
+}
+
 async fn fetch_media(ctx: &fetch::ReqCtx, url: &str) -> Result<MediaPlan, ResolveFail> {
     let (text, final_url) = fetch::fetch_text(ctx, url).await?;
-    Ok(media_of(hls::parse(&text, &final_url)?)?)
+    let plan = media_of(hls::parse(&text, &final_url)?)?;
+    verify_maps(ctx, &plan).await?;
+    Ok(plan)
 }
 
 fn track_of(role: TrackRole, plan: &MediaPlan) -> TrackPlan {
@@ -772,6 +792,7 @@ pub async fn resolve_for_mode(ctx: &fetch::ReqCtx, url: &str, spec: &StreamSpec,
                 Ok(Resolved { tagged_aac_audio_only: tagged, tracks, audio_language: sel.audio_language, duration_sec: video.duration_sec, est_bytes: est, height: sel.height })
             }
             hls::Doc::Media(p) => {
+                verify_maps(ctx, &p).await?;
                 if !plan::matches_hls_media(&final_url, spec) {
                     return Err(StreamError::Unsupported.into());
                 }

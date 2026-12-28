@@ -1024,7 +1024,7 @@ impl Downloads {
         let mut clock = StallClock::new(Instant::now());
         let mut tick = tokio::time::interval(REPORT_EVERY);
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-        let mut last_flush = Instant::now();
+        let mut checkpoint = Checkpoint::new(held_of(&side.segments));
         let mut last_report = Instant::now();
         let mut last_bytes = 0u64;
         let mut bps_smooth: f64 = 0.0;
@@ -1071,6 +1071,9 @@ impl Downloads {
             let mut refused_itself = 0u32;
             // A tail got a check with nothing else left to do, and is asked for once more.
             let mut tail_checked = false;
+            // One periodic snapshot at a time. Drain it before any terminal
+            // flush or change of layout owner.
+            let mut saves: JoinSet<(Sidecar, Option<Event>)> = JoinSet::new();
             let outcome = loop {
                 let now = Instant::now();
                 if running.is_empty() && waiting.is_empty() {
@@ -1143,6 +1146,13 @@ impl Downloads {
                     break Outcome::AllDone;
                 }
                 tokio::select! {
+                    saved = saves.join_next(), if !saves.is_empty() => {
+                        match saved {
+                            Some(Ok((saved, None))) => side = saved,
+                            Some(Ok((_, Some(ev)))) => break Outcome::Event(ev),
+                            _ => break Outcome::Event(Event::StorageGone),
+                        }
+                    }
                     joined = set.join_next_with_id(), if !set.is_empty() => {
                         let (tid, res) = match joined {
                             None => continue,
@@ -1354,11 +1364,16 @@ impl Downloads {
                         if alive != Some(true) {
                             break Outcome::Stopped;
                         }
-                        if last_flush.elapsed() >= SIDECAR_FLUSH {
-                            last_flush = Instant::now();
-                            if let Some(ev) = self.checkpoint_changes(id, &shared, &layout, &mut side, &side_path) {
-                                break Outcome::Event(ev);
-                            }
+                        if saves.is_empty() && checkpoint.due(held, Instant::now()) && layout != side.segments {
+                            // Capture the generation before the snapshot. A delayed worker must
+                            // never acquire the ticket belonging to a later pause or restart.
+                            let Some((ticket, ())) = self.side_ticket(id, |_| ()) else { break Outcome::Stopped };
+                            let (manager, key, parts) = (self.clone(), id.to_owned(), shared.clone());
+                            let (mut copy, path) = (side.clone(), side_path.clone());
+                            saves.spawn_blocking(move || {
+                                let error = manager.sync_parts(&key, &parts, &mut copy, &path, ticket);
+                                (copy, error)
+                            });
                         }
                         for r in running.values() {
                             if r.trial && r.started.elapsed() >= ROOM_ANSWER && !r.moved(&layout) && stopped.insert(r.idx()) {
@@ -1455,6 +1470,12 @@ impl Downloads {
             set.abort_all();
             while set.join_next().await.is_some() {}
             drop(set);
+            let outcome = match saves.join_next().await {
+                Some(Ok((saved, None))) => { side = saved; outcome }
+                Some(Ok((_, Some(ev)))) => Outcome::Event(ev),
+                Some(Err(_)) => Outcome::Event(Event::StorageGone),
+                None => outcome,
+            };
 
             let outcome = if matches!(outcome, Outcome::Refused) {
                 // The bytes are saved first: asking can take a few seconds.
@@ -1744,6 +1765,7 @@ impl Downloads {
     /// A paced part can spend many ticks filling a write buffer or waiting for Retry-After.
     /// Compare the entire layout, since moving a boundary need not change the total held.
     /// Stop and final flushes always go through the unconditional path.
+    #[cfg(test)]
     fn checkpoint_changes(
         &self, id: &str, shared: &PartsShared, layout: &[Segment], side: &mut Sidecar, path: &Path,
     ) -> Option<Event> {
@@ -1755,23 +1777,25 @@ impl Downloads {
     /// and what comes back is the event to stop with (`sync_failed`).
     fn flush_parts(&self, id: &str, shared: &PartsShared, side: &mut Sidecar, path: &Path) -> Option<Event> {
         let (ticket, ()) = self.side_ticket(id, |_| ())?;
-        tokio::task::block_in_place(|| {
-            // Snapshot first, then sync: a position only advances after its bytes are written, so every byte the
-            // snapshot claims is on disk once sync_data succeeds. Syncing first could record bytes written after it.
-            let segments = shared.snapshot();
-            match self.sync_bytes(id, || shared.file.sync_data()) {
-                Ok(Synced::OnStorage) => {
-                    side.segments = segments;
-                    if !self.save_side(id, ticket, side, path) {
-                        // Retry publication even if no further bytes arrive.
-                        side.segments.clear();
-                    }
-                    None
+        tokio::task::block_in_place(|| self.sync_parts(id, shared, side, path, ticket))
+    }
+
+    fn sync_parts(&self, id: &str, shared: &PartsShared, side: &mut Sidecar, path: &Path, ticket: u64) -> Option<Event> {
+        // Snapshot first, then sync: a position only advances after its bytes are written, so every byte the
+        // snapshot claims is on disk once sync_data succeeds. Syncing first could record bytes written after it.
+        let segments = shared.snapshot();
+        match self.sync_bytes(id, || shared.file.sync_data()) {
+            Ok(Synced::OnStorage) => {
+                side.segments = segments;
+                if !self.save_side(id, ticket, side, path) {
+                    // Retry publication even if no further bytes arrive.
+                    side.segments.clear();
                 }
-                Ok(Synced::NoSyncHere) => None,
-                Err(ev) => Some(ev),
+                None
             }
-        })
+            Ok(Synced::NoSyncHere) => None,
+            Err(ev) => Some(ev),
+        }
     }
 
     /// The ranged GET of one segment, with the same headers as every other request of the download.

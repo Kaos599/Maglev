@@ -14,7 +14,7 @@ import { foundFormat, isInstaller, MAX_FOUND } from './foundFilter.ts';
 export type FileType = 'video' | 'audio' | 'image' | 'subtitle' | 'document' | 'archive' | 'app' | 'other';
 export const TYPE_ORDER: readonly FileType[] = ['video', 'audio', 'image', 'subtitle', 'document', 'archive', 'app', 'other'];
 
-const SUBTITLE_MIME = new Set(['text/vtt', 'application/x-subrip', 'text/srt', 'text/x-ssa', 'text/x-ass']);
+const SUBTITLE_MIME = new Set(['text/vtt', 'application/ttml+xml', 'application/dfxp+xml', 'application/x-subrip', 'text/srt', 'text/x-ssa', 'text/x-ass']);
 const ARCHIVE_MIME = new Set([
   'application/zip', 'application/x-zip-compressed', 'application/x-rar-compressed', 'application/vnd.rar', 'application/x-7z-compressed',
   'application/x-tar', 'application/gzip', 'application/x-gzip', 'application/x-bzip2', 'application/x-xz', 'application/zstd',
