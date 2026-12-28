@@ -114,7 +114,6 @@ export const notices = {
     scheme: 'Blocked a link that opens another app.',
     permission: 'Blocked a request for your camera, mic or location.',
     drm: "This video is protected. Maglev can't save it.",
-    blob: "This player streams in a way Maglev can't save.",
     /** Copying a file the page built itself (a Download or Export button). */
     fileBusy: 'Getting the file from the page.',
     fileFailed: "Couldn't save this file from this page.",

@@ -104,7 +104,7 @@ export type BrowserDownloadRequestEvent = {
 export type BrowserMagnetEvent = { uri: string };
 export type BrowserRefusedEvent = { url: string; reason: BrowserRefusalReason };
 /**
- * `drm`: the page uses protected video. `blob`: the player streams in a way Maglev can't save.
+ * `drm`: the page uses protected video. `blob`: the player uses a local address. A playlist can still appear later.
  * `fileBusy`, `fileFailed`, `fileTooBig`, `fileNoSpace`: copying a file the page built itself (it is working, couldn't, is over the size limit, doesn't fit).
  */
 export type BrowserNoteEvent = { note: 'drm' | 'blob' | 'fileBusy' | 'fileFailed' | 'fileTooBig' | 'fileNoSpace' };

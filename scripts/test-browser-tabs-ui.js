@@ -25,6 +25,22 @@ const popupSites = read('app/settings/browser-popup-sites.tsx');
 const copy = read('constants/copy.ts');
 const pkg = read('package.json');
 
+// A playlist may arrive after the native blob hint. The hint alone must stay silent.
+{
+  const ts = require('typescript');
+  const noteHandler = scr.split('onPageNote: (id, e) => {')[1]?.split('onNewWindow:')[0] ?? '';
+  const messages = [];
+  const data = { notes: new Set() };
+  const mapping = scr.slice(scr.indexOf('const PAGE_NOTE'), scr.indexOf('/** How long the Undo'));
+  const source = mapping + '\nconst handlers = { onPageNote: (id, e) => {' + noteHandler + '};';
+  const js = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+  const onNote = new Function('notices', 'getData', 'activeIdRef', 'showNotice', js + 'return handlers.onPageNote;')(
+    { browser: { blob: 'blob', drm: 'protected', fileFailed: 'failed' } }, () => data, { current: 'tab' }, n => messages.push(n.message));
+  for (const note of ['blob', 'drm', 'drm', 'fileFailed']) onNote('tab', { note });
+  check('a blob never declares a player unsupported, while protection and file errors still show',
+    messages.join(',') === 'protected,failed');
+}
+
 console.log('one view per live tab');
 check('the screen maps liveTabs to TabWebView', /liveTabs\(tabsState\)[\s\S]{0,600}<TabWebView/.test(scr));
 check('each view is keyed by its tab id and gets active={t.id === activeId}', /key=\{t\.id\}/.test(scr) && /active=\{focused && appForeground && t\.id === activeId\}/.test(scr));

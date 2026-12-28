@@ -34,6 +34,23 @@ class FoundClassifierTest {
         }
     }
 
+    @Test fun aBlobPlayerCanStillExposeAPlaylistInFound() {
+        val page = "https://example.com/play"
+        assertNull(net("blob:$page/player"))
+        for ((path, stream) in listOf("hls/movie/local.m3u8" to "hls", "dash/movie/index_web.mpd" to "dash")) {
+            val url = "https://cdn.example.com/$path"
+            val tracker = FoundTracker()
+            val request = net(url, "*/*")!!
+            val item = FoundClassifier.item(url, request, "network", page, "Film", referer = page)!!
+            assertTrue(tracker.add(item))
+            val found = tracker.drain().single()
+            assertEquals(stream, found.stream)
+            assertEquals(url, found.url)
+            assertEquals(page, found.referer)
+        }
+    }
+
+
     @Test fun hlsPlaylistIsAVideoStream() {
         val c = net("https://cdn.example.com/live/master.m3u8")!!
         assertEquals("video", c.kind)
