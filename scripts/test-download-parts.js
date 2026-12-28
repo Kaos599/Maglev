@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Feature 5: parts per link download. The pref (1, 2, 4 or 8, default 4) lives in utils/prefs/linkDownloads.ts,
+// Feature 5: parts per link download. The pref (Auto or a fixed count, default 8) lives in utils/prefs/linkDownloads.ts,
 // PartsSection renders it on Settings > Downloads, and add-download passes `segments` with every plain-file add.
 // Streams (HLS/DASH) go through StreamSheet and get no parts control.
 // Needs Node 22.18+ (runs the TypeScript source directly via type stripping).
@@ -51,10 +51,10 @@ async function main() {
   check('takes no props', /PartsSection\(\s*\)\s*\{/.test(parts));
   check('uses the Parts per download label', parts.includes('label="Parts per download"'));
   check('uses SliderSetting', /SliderSetting/.test(parts) && /from '\.\/SliderSetting'/.test(parts));
-  check('offers the PART_CHOICES values (1, 2, 4, 8, 16, 32)', /stops=\{PART_CHOICES\}/.test(parts) && /PART_CHOICES/.test(read('utils/prefs/linkDownloads.ts')));
+  check('offers Auto and every manual count in order', /stops=\{partStops\}/.test(parts) && /DOWNLOAD_PART_CHOICES\.map\(segmentCount\)/.test(parts) && P.DOWNLOAD_PART_CHOICES.map(P.segmentCount).join() === '0,1,2,4,8,16,32');
   check('link part sliders omit the speed explanations', !/More can be faster|Faster on a fast connection/.test(parts));
   check('both link part sliders are caption-free', (parts.match(/<SliderSetting\b/g) || []).length === 2 && !/\bcaption\s*=/.test(parts));
-  check('writes through the pref hook updater', /useLinkDownloadPrefs\(\)/.test(parts) && /update\(\{ downloadParts: v as DownloadParts \}\)/.test(parts));
+  check('writes through the pref hook updater', /useLinkDownloadPrefs\(\)/.test(parts) && /update\(\{ downloadParts: v === 0 \? 'auto' : normalizeDownloadParts\(v\) \}\)/.test(parts));
   check('no hex colours outside constants', !/#[0-9a-fA-F]{3,8}\b/.test(parts));
 
   console.log('add-download');
@@ -75,7 +75,7 @@ async function main() {
   console.log('parts reach the engine');
   check('no PARTS_ENABLED flag left', !('PARTS_ENABLED' in P) && !/PARTS_ENABLED/.test(add));
   check('default is 8 parts', P.DEFAULT_DOWNLOAD_PARTS === 8);
-  check('add-download sends the override or the pref', /const parts: DownloadParts = partsOverride \?\? linkPrefs\.downloadParts;/.test(add) && /segments: parts/.test(add));
+  check('add-download sends the override or the pref', /const parts = segmentCount\(partsOverride \?\? linkPrefs\.downloadParts\);/.test(add) && /segments: parts/.test(add));
   check('add-download shows the Parts row', /<PartsRow defaultParts=\{linkPrefs\.downloadParts\} picked=\{partsOverride\}/.test(add));
   check('the file decides: no size, no resume, under 8 MiB', P.partsDecidedByFile({ size: null, resumable: true }) === 'sizeUnknown' && P.partsDecidedByFile({ size: 50e6, resumable: false }) === 'oneServer' && P.partsDecidedByFile({ size: 1e6, resumable: true }) === 'small' && P.partsDecidedByFile({ size: 8 * 1024 * 1024, resumable: true }) === null);
   check('the file decides: a server that resumes but allows no split reads as one part', P.partsDecidedByFile({ size: 50e6, resumable: true, splittable: false }) === 'oneServer' && P.partsDecidedByFile({ size: 50e6, resumable: true, splittable: true }) === null && /splittable: r\.ranges_ok && r\.info\.resumable && r\.info\.validator/.test(read('native/maglev-core/src/http_dl/driver/actions.rs')));
@@ -92,7 +92,7 @@ async function main() {
   check('browser found file passes segments', /\.\.\.partsSegments\(\)/.test(read('components/browser/FoundDownload.tsx')));
   // The batch helper names no count, so the Kotlin funnel below gives it the setting (it stays free of app imports).
   check('browser batch (startFound) leaves the count to Kotlin', !/segments/.test(read('components/browser/startFound.ts')));
-  check('the setting is pushed to Kotlin for adds with no JS', /setDownloadParts\(p\.downloadParts\)/.test(read('context/SettingsContext.tsx')));
+  check('the setting is pushed to Kotlin for adds with no JS', /setDownloadParts\(segmentCount\(p\.downloadParts\)\)/.test(read('context/SettingsContext.tsx')));
   const hostAll = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/EngineHost.kt');
   // Only link downloads read `segments` and `stream_chunks`, so the defaults must sit in addDownload, before its
   // native call. addTorrent hands them to the torrent engine, which ignores both.
@@ -105,8 +105,8 @@ async function main() {
   check('Kotlin reads 8 before the app has pushed one', /DEFAULT_DOWNLOAD_PARTS = 8/.test(read('modules/maglev-engine/android/src/main/java/com/maglev/engine/share/QuickSharePrefs.kt')));
   check('the mock engine accepts 32 and refuses 33', /o\.segments > 32/.test(read('modules/maglev-engine/src/MaglevMockDownloads.ts')));
   const idx = await import('../utils/settingsIndex.ts');
-  check('Kotlin takes 1 to 32 parts and keeps 8 as the default', /DOWNLOAD_PARTS_RANGE = 1\.\.32/.test(read('modules/maglev-engine/android/src/main/java/com/maglev/engine/share/QuickSharePrefs.kt')));
-  check('Rust takes 1 to 32 parts', /MAX_PARTS: u32 = 32/.test(read('native/maglev-core/src/http_dl/driver/segments.rs')) && /Use 1 to 32 connections/.test(readRustModule('native/maglev-core/src/http_dl/driver.rs')));
+  check('Kotlin takes Auto or 1 to 32 parts', /DOWNLOAD_PARTS_RANGE = 0\.\.32/.test(read('modules/maglev-engine/android/src/main/java/com/maglev/engine/share/QuickSharePrefs.kt')));
+  check('Rust takes Auto or 1 to 32 parts', /MAX_PARTS: u32 = 32/.test(read('native/maglev-core/src/http_dl/driver/segments.rs')) && /Use 1 to 32 connections or Auto/.test(readRustModule('native/maglev-core/src/http_dl/driver.rs')));
 
   // Video stream chunks: the stream twin of the Parts setting.
   console.log('stream chunks');

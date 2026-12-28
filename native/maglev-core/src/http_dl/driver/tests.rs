@@ -175,7 +175,9 @@ fn options_accept_video_site_parts() {
 
 #[test]
 fn options_reject_bad_segments_and_unsupported_hash() {
-    assert_eq!(parse_options(r#"{"segments":0}"#).unwrap_err().code, ErrorCode::InvalidArgument);
+    assert_eq!(parse_options("{}").unwrap().segments, None);
+    assert_eq!(parse_options(r#"{"segments":0}"#).unwrap().segments, Some(0));
+    assert_eq!(parse_options(r#"{"segments":-1}"#).unwrap_err().code, ErrorCode::InvalidArgument);
     assert_eq!(parse_options(r#"{"segments":33}"#).unwrap_err().code, ErrorCode::InvalidArgument);
     assert_eq!(parse_options(r#"{"segments":32}"#).unwrap().segments, Some(32));
     assert_eq!(parse_options(r#"{"segments":17}"#).unwrap().segments, Some(17));

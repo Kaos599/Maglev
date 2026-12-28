@@ -451,8 +451,7 @@ downloads-offer-links:
 downloads-parts:
   summary: Sets how many connections a link download uses.
   default: "8"
-  when: More parts can be faster; some servers refuse many at once and Maglev then
-    uses one.
+  when: Auto (experimental) adjusts connections during a download, up to eight. A server that cannot split a file uses one.
 downloads-resume-restart:
   summary: Continues downloads after the phone restarts or Maglev updates.
   default: On

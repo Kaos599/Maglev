@@ -476,6 +476,9 @@ export type EngineResult<T = object> =
       mergedTrackers?: number;
       /** Set with `HTTP_STATUS` (and `AUTH_REQUIRED`, `LINK_REFUSED`): the status the server answered. */
       httpStatus?: number;
+      /** Optional stream probe context. No request data or server text. */
+      mediaStage?: 'root' | 'quality';
+      mediaReason?: 'empty' | 'nested' | 'changed_init' | 'page' | 'live' | 'protected' | 'unsupported' | 'http' | 'network' | 'too_large';
       /** Set by a failed update check or install: epoch ms when GitHub's wait ends, when known. */
       retryAt?: number;
       /** Set by a refused update download or install: the check that turned the file away, in the engine's own words. */
@@ -1354,7 +1357,7 @@ export interface DownloadOptions {
   paused?: boolean;
   /** Add to queue: adds it paused and marks it `notStarted` until it is started. Kotlin reads it, Rust never sees it. */
   queued?: boolean;
-  /** 1 to 32 connections. Left out, the engine uses the Parts setting Kotlin was last given (8 before the first push). */
+  /** 0 for Auto or 1 to 32 connections. Left out, the engine uses the Parts setting Kotlin was last given (8 before the first push). */
   segments?: number;
   headers?: {
     Cookie?: string;

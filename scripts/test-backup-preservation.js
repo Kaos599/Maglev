@@ -1271,6 +1271,23 @@ function ordinary(f) {
   m['../subtitles/opensubtitlesApp']={openSubtitlesPrefs:subs.createOpenSubtitlesPrefsStore({getItem:kv.kvGet,setItem:kv.kvSet},{})};
   return prefs => ioModule(m).applyBackup({prefs,settings:null,torrents:[],downloads:[]},new Set(['settings']));
 }
+test('restoring Auto applies the explicit choice and rejects a stored wire value', async t => {
+  const f = fixture(t);
+  f.seed(K.linkDownloads, { downloadParts: 16, streamChunks: 9 });
+  const restore = ordinary(f);
+  const prefs = f.mocks['../prefs/linkDownloads'];
+  const changes = [];
+  prefs.subscribeLinkDownloadPrefs(() => changes.push(prefs.partsSegments().segments));
+  const put = downloadParts => restore({ [K.linkDownloads]: { downloadParts } });
+  assert.deepEqual((await put('auto')).prefsApplied, [K.linkDownloads]);
+  assert.deepEqual(f.read(K.linkDownloads), { downloadParts: 'auto', streamChunks: 9 });
+  assert.deepEqual((await put(0)).prefsApplied, []);
+  assert.deepEqual(f.read(K.linkDownloads), { downloadParts: 'auto', streamChunks: 9 });
+  assert.deepEqual((await put(4)).prefsApplied, [K.linkDownloads]);
+  assert.deepEqual(f.read(K.linkDownloads), { downloadParts: 4, streamChunks: 9 });
+  assert.deepEqual(changes, [0, 4]);
+});
+
 test('restoring a sort updates the mounted Transfers preference', async t => {
   const f = fixture(t);
   const restore = ordinary(f);
