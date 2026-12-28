@@ -10,7 +10,7 @@ Android also restarts Maglev by itself after it closes in the background, and th
 
 For separate HLS renditions, Maglev requests the two selected media playlists together. The stream driver alternates pending video and audio segments in one request window. Each track starts from its own saved count. When either track finishes, the other can use every slot. A track that has to be read as a whole file still gets its own pass.
 
-`TrackWindow.tla` models the shared request limit, out-of-order arrivals, ordered writes and recovery from a refusal. It allows a retry to discard all pending requests. The implementation also keeps completed responses when possible. `StreamFront.tla` in `specs/boost-mode` checks the memory rule. The Rust test `restored_hls_confirms_only_the_saved_video_and_sound_after_reorder` withholds each selected playlist and each first missing segment until the sibling request arrives, then checks both files byte for byte.
+`TrackWindow.tla` models the shared request limit, out-of-order arrivals, ordered writes and recovery from a refusal. It allows a retry to discard all pending requests. The implementation also keeps completed responses when possible. `StreamFront.tla` in `specs/boost-mode` checks the memory rule. The Rust test `resolves_selected_hls_playlists_concurrently` covers playlist concurrency. The test `restored_hls_confirms_only_the_saved_video_and_sound_after_reorder` withholds each first missing segment until the sibling request arrives, then checks both files byte for byte.
 
 Check it:
 
