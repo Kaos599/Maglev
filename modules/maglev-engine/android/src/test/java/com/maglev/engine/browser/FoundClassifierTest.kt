@@ -26,6 +26,15 @@ class FoundClassifierTest {
         }
     }
 
+    @Test fun networkCaptionsAreFilesAndCannotTurnAnInstallerIntoACaption() {
+        for (ext in listOf("ttml", "dfxp", "srt", "vtt")) {
+            val url = "https://cdn.test/en.$ext?language=en"
+            assertEquals("other", net(url)?.kind)
+            assertEquals(ext, PageScan.toItem(ScanEntry(url, "caption", 0, 0), "", "")?.ext)
+        }
+        assertNull(PageScan.toItem(ScanEntry("https://cdn.test/x.apk", "caption", 0, 0), "", ""))
+    }
+
     @Test fun networkAudioExtensions() {
         for (e in listOf("mp3", "m4a", "aac", "flac", "ogg", "opus", "wav")) {
             val c = net("https://cdn.example.com/a/track.$e")
