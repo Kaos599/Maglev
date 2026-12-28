@@ -2,6 +2,8 @@ import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 're
 import { StyleSheet, Text, View } from 'react-native';
 import { useNavigation } from 'expo-router';
 import { getCookies, getDownloadCookies, sanitizeFileName, type FoundItem, type StreamProbe, type StreamSelection } from 'maglev-engine';
+import { explainStreamFailure, mediaHelp } from '../../constants/mediaDiagnostics';
+import { MediaDetails } from './MediaDetails';
 import { useTheme } from '../../context/ThemeContext';
 import { useEngineActions, useEngineState } from '../../context/EngineContext';
 import { ThemeColors, spacing, type } from '../../constants/theme';
@@ -113,8 +115,11 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
   const selectionOwner = useMemo(() => ({}), [item?.id, item?.url, item?.pageUrl, selected?.selectedTab, ownerDocument.current, selected?.selectionOccurrence, item?.private, item?.session]);
 
   // Read when each request goes out. A change to either must not start another read or clear the quality that was picked.
-  const diagnosticsNow = useRef(diagnosticsAllowed);
-  diagnosticsNow.current = diagnosticsAllowed;
+  const [detail, setDetail] = useState<string | null>(null);
+  const permitted = diagnosticsAllowed && !!item && !item.private && !item.session && !pageLeft;
+  const scope = useMemo(() => permitted ? {} : null, [permitted, selectionOwner]);
+  const diagnosticsNow = useRef(scope);
+  diagnosticsNow.current = scope;
   const pageLeftNow = useRef(pageLeft);
   pageLeftNow.current = pageLeft;
 
@@ -158,12 +163,13 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
     accepted.current = null;
     // Try again after the page has gone is a request of its own, so it gets a full round.
     const alreadyLeft = pageLeftNow.current;
+    const requested = diagnosticsNow.current;
     void (async () => {
       const outcome = await probeStreamWithAgents(
         {
           headersFor: streamHeaders,
           probeStream: (link, options) => {
-            const mediaDiagnostics = diagnosticsNow.current;
+            const mediaDiagnostics = !!requested && diagnosticsNow.current === requested;
             return probeStream(link, { ...options, mediaDiagnostics, listStreamQualities: true });
           },
           resolveFreshStreamLink,
@@ -198,14 +204,13 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
       }
       const secret = await privateRefusalText({ isPrivate: item.private === true, session: item.session }, res);
       if (mine !== token.current) return;
+      if (requested && diagnosticsNow.current === requested) setDetail(explainStreamFailure(res));
       const known = STREAM_BANNERS[res.code as keyof typeof STREAM_BANNERS];
-      if (known) {
-        setMessage(res.debugMessage || known);
+      if (typeof known === 'string') {
+        setMessage(known);
         setCanRetry(false);
       } else {
-        // The engine's refusal words send people to "Maglev's browser", which is where they already are.
-        const refused = (res.code ?? '').toUpperCase() === 'LINK_REFUSED';
-        setMessage(secret ?? ((!refused && res.debugMessage) || probeErrorView(res.code, res.debugMessage, res.httpStatus, 'sheet').body));
+        setMessage(secret ?? probeErrorView(res.code, mediaHelp.unreadable, res.httpStatus, 'sheet').body);
         setCanRetry(true);
       }
       setPhase('error');
@@ -217,6 +222,8 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
     // The item object changes on every render. Its identity, link, referer and an explicit retry decide a new probe.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [url, referer, tries, item?.id, item?.pageUrl, selectionOwner, probeStream, resolveFreshStreamLink]);
+
+  useLayoutEffect(() => { setDetail(null); }, [scope, tries, referer]);
 
   // A replacement hand-off must remain usable while an earlier refresh settles.
   useLayoutEffect(() => {
@@ -256,6 +263,7 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
   };
   if (!it) return null;
   const adding = phase === 'adding';
+  const explanation = phase === 'error' && scope && detail ? <MediaDetails label={mediaHelp.failed} detail={detail} /> : null;
   const mobileNote = phase === 'ready' ? mobileDataLine(onMeteredNetwork, settings.network.wifiOnly, variant?.estBytes ?? null, false) : null;
   const tracks = probe ? audioTracksFor(variant, probe.audioTracks) : [];
   const shownAudio = displayedAudio(variant, tracks, audioId);
@@ -414,6 +422,7 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
       <FloatingSheet visible={item != null} onClose={closeSheet} title={name} subtitle={hostOf(it.url)}>
         <View style={styles.body}>
           {message ? <Banner tone="danger" title={message} /> : null}
+          {explanation}
           <ButtonPair>
             <Button label={RELINK.useForThis} accessibilityLabel={RELINK.useForThisLabel} icon="link" fullWidth loading={relinking} onPress={() => void giveLink()} />
             <Button label="Cancel" variant="secondary" fullWidth disabled={relinking} onPress={closeSheet} />
@@ -500,6 +509,7 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
         {mobileNote ? <NoteRow text={mobileNote} /> : null}
         <NoSpaceBanner admission={space} leave={(go) => { closeSheet(); afterSheetCloses(go); }} />
         {message ? <Banner tone="danger" title={message} /> : null}
+        {explanation}
 
         <View style={styles.footer}>
           {/* The quieter actions sit above the pair, so Start stays the lowest button. */}

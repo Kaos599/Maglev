@@ -26,6 +26,7 @@ use tokio::task::JoinError;
 use super::segments::Room;
 use super::*;
 use crate::boost;
+use crate::error::MediaReason;
 use crate::http_dl::redirect::SendError;
 use crate::http_dl::rules::STALL_WINDOW;
 use crate::http_dl::sidecar::{StreamSide, TrackSide};
@@ -64,7 +65,28 @@ pub(super) fn stream_dl_error(e: StreamError) -> DlError {
     match e {
         StreamError::Protected => DlError::StreamProtected,
         StreamError::Live => DlError::StreamLive,
-        StreamError::Unsupported => DlError::StreamUnsupported,
+        StreamError::Empty | StreamError::Nested | StreamError::ChangedInit | StreamError::Unsupported => DlError::StreamUnsupported,
+    }
+}
+
+/// Preserve the specific failure before converting it to a shared download error.
+fn media_reason(failure: &ResolveFail) -> MediaReason {
+    match failure {
+        ResolveFail::Stream(error) => match error {
+            StreamError::Empty => MediaReason::Empty,
+            StreamError::Nested => MediaReason::Nested,
+            StreamError::ChangedInit => MediaReason::ChangedInit,
+            StreamError::Live => MediaReason::Live,
+            StreamError::Protected => MediaReason::Protected,
+            StreamError::Unsupported => MediaReason::Unsupported,
+        },
+        ResolveFail::Fetch(error) => match error {
+            FetchFail::Page => MediaReason::Page,
+            FetchFail::Status(..) => MediaReason::Http,
+            FetchFail::TooBig => MediaReason::TooLarge,
+            FetchFail::RangeIgnored => MediaReason::Unsupported,
+            FetchFail::Send(_) | FetchFail::Body(_) | FetchFail::Short | FetchFail::Sink(_) => MediaReason::Network,
+        },
     }
 }
 
@@ -656,7 +678,12 @@ impl Downloads {
             origin_https: is_https(clean.as_str()),
             origin_port: fetch::port_of(clean.as_str()),
         };
-        stream::probe(&ctx, clean.as_str(), opts.list_stream_qualities).await.map_err(|e| probe_error(probe_fail_of(e, &host)))
+        stream::probe(&ctx, clean.as_str(), opts.list_stream_qualities).await.map_err(|(stage, failure)| {
+            let reason = media_reason(&failure);
+            let mut err = probe_error(probe_fail_of(failure, &host));
+            err.media = Some((stage, reason));
+            err
+        })
     }
 
     /// Kotlin finished (or failed) joining parts or extracting the audio track into `<name>`.
@@ -2698,7 +2725,21 @@ mod tests {
         }
         let text = String::from_utf8_lossy(&buf).into_owned();
         let path = text.split_whitespace().nth(1).unwrap_or("/").to_string();
-        let audio_manifest = match path.as_str() {
+        let fixture_manifest = match path.as_str() {
+            "/diagnostic-nested.m3u8?secret=CANARY" => Some("#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=10\nmaster.m3u8\n"),
+            "/diagnostic-child.m3u8" => Some("#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=10\ndiagnostic-empty.m3u8\n"),
+            "/diagnostic-empty.m3u8" => Some("#EXTM3U\n#EXT-X-ENDLIST\n"),
+            "/diagnostic-broken.m3u8" => Some("#EXTM3U\n#EXT-X-MAP:URI=\"a.mp4\"\n#EXTINF:2,\na.m4s\n#EXT-X-MAP:URI=\"b.mp4\"\n#EXTINF:2,\nb.m4s\n#EXT-X-ENDLIST"),
+            "/diagnostic-live.m3u8" => Some("#EXTM3U\n#EXTINF:4,\na.ts\n"),
+            "/diagnostic-locked.m3u8" => Some("#EXTM3U\n#EXT-X-KEY:METHOD=SAMPLE-AES,URI=\"unknown\"\n#EXTINF:1,\na.ts\n#EXT-X-ENDLIST"),
+            "/diagnostic-page.m3u8" => Some("<html>CANARY</html>"),
+            "/diagnostic-malformed.m3u8" => Some("unrecognised CANARY"),
+            "/diagnostic-large.m3u8" | "/diagnostic-short.m3u8" => {
+                let length = if path == "/diagnostic-large.m3u8" { stream::MAX_PLAYLIST_BYTES + 1 } else { 12 };
+                let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n");
+                sock.write_all(head.as_bytes()).await?;
+                return sock.shutdown().await;
+            }
             "/sound.m3u8" => Some(r#"#EXTM3U
 #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="a",NAME="French",LANGUAGE="fr-CA"
 #EXT-X-STREAM-INF:BANDWIDTH=96000,CODECS="mp4a.40.2",AUDIO="a"
@@ -2718,7 +2759,7 @@ index.m3u8
             }
             _ => None,
         };
-        if let Some(m3u8) = audio_manifest {
+        if let Some(m3u8) = fixture_manifest {
             let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nContent-Type: application/vnd.apple.mpegurl\r\nConnection: close\r\n\r\n", m3u8.len());
             sock.write_all(head.as_bytes()).await?;
             sock.write_all(m3u8.as_bytes()).await?;
@@ -2888,6 +2929,44 @@ index.m3u8
             }
         });
         (port, st)
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn probe_media_diagnostics_preserve_codes_and_exclude_page_data() {
+        let d = dir("probe-media-diagnostics");
+        let (port, _) = serve_hls(false).await;
+        let m = Downloads::build(tokio::runtime::Handle::current(), None, &d, &d, None, vec![]);
+        for (path, code, stage, reason) in [
+            ("diagnostic-nested.m3u8?secret=CANARY", ErrorCode::StreamUnsupported, "quality", "nested"),
+            ("diagnostic-child.m3u8", ErrorCode::StreamUnsupported, "quality", "empty"),
+            ("diagnostic-empty.m3u8", ErrorCode::StreamUnsupported, "root", "empty"),
+            ("diagnostic-broken.m3u8", ErrorCode::StreamUnsupported, "root", "changed_init"),
+            ("diagnostic-live.m3u8", ErrorCode::StreamLive, "root", "live"),
+            ("diagnostic-locked.m3u8", ErrorCode::StreamProtected, "root", "protected"),
+            ("diagnostic-page.m3u8", ErrorCode::NotAFile, "root", "page"),
+            ("diagnostic-malformed.m3u8", ErrorCode::StreamUnsupported, "root", "unsupported"),
+            ("diagnostic-large.m3u8", ErrorCode::StreamUnsupported, "root", "too_large"),
+            ("diagnostic-short.m3u8", ErrorCode::Network, "root", "network"),
+        ] {
+            let url = format!("http://127.0.0.1:{port}/{path}");
+            let err = m.probe_stream(&url, r#"{"list_stream_qualities":true}"#).await.unwrap_err();
+            assert_eq!(err.code, code, "{path}");
+            let raw = err.to_json();
+            assert!(!raw.contains("CANARY") && !raw.contains("127.0.0.1"));
+            let v: serde_json::Value = serde_json::from_str(&raw).unwrap();
+            assert_eq!(v["media_stage"], stage, "{path}");
+            assert_eq!(v["media_reason"], reason, "{path}");
+        }
+        let port = serve_status(503).await;
+        let url = format!("http://127.0.0.1:{port}/index.m3u8");
+        let err = m.probe_stream(&url, "{}").await.unwrap_err();
+        assert_eq!(err.code, ErrorCode::HttpStatus);
+        let v: serde_json::Value = serde_json::from_str(&err.to_json()).unwrap();
+        assert_eq!(v["http_status"], 503);
+        assert_eq!(v["media_stage"], "root");
+        assert_eq!(v["media_reason"], "http");
+        assert!(!EngineError::not_found().to_json().contains("media_"));
+        let _ = std::fs::remove_dir_all(d);
     }
 
     async fn assert_tagged_audio_save(kind: &str, manifest: &str, tagged_aac: bool) {

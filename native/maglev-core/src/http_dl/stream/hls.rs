@@ -246,7 +246,7 @@ fn parse_master(lines: &[&str], base: &str) -> Result<Master, StreamError> {
         i += 1;
     }
     if variants.is_empty() {
-        return Err(StreamError::Unsupported);
+        return Err(StreamError::Empty);
     }
     Ok(Master { variants, audio })
 }
@@ -284,7 +284,7 @@ fn parse_media(lines: &[&str], base: &str) -> Result<MediaPlan, StreamError> {
             // A second distinct initialization section cannot be represented by one output init segment.
             // Refuse it before transfer instead of writing a corrupt file using only the final map.
             if !segments.is_empty() && map.as_ref() != Some(&next) {
-                return Err(StreamError::Unsupported);
+                return Err(StreamError::ChangedInit);
             }
             if map.as_ref() != Some(&next) {
                 map = Some(next);
@@ -326,7 +326,7 @@ fn parse_media(lines: &[&str], base: &str) -> Result<MediaPlan, StreamError> {
         }
     }
     if segments.is_empty() {
-        return Err(StreamError::Unsupported);
+        return Err(StreamError::Empty);
     }
     if !endlist {
         return Err(StreamError::Live);
@@ -397,7 +397,7 @@ https://other.test/360.m3u8\n";
     #[test]
     fn a_changed_init_map_is_rejected_before_download() {
         let text = "#EXTM3U\n#EXT-X-MAP:URI=\"a.mp4\"\n#EXTINF:2,\na.m4s\n#EXT-X-DISCONTINUITY\n#EXT-X-MAP:URI=\"b.mp4\"\n#EXTINF:2,\nb.m4s\n#EXT-X-ENDLIST";
-        assert_eq!(parse(text, BASE), Err(StreamError::Unsupported));
+        assert_eq!(parse(text, BASE), Err(StreamError::ChangedInit));
         let same = text.replace("b.mp4", "a.mp4");
         let Doc::Media(plan) = parse(&same, BASE).unwrap() else { panic!("not media") };
         assert!(plan.init.unwrap().url.ends_with("a.mp4"));
@@ -538,7 +538,7 @@ https://other.test/360.m3u8\n";
 
     #[test]
     fn empty_and_odd_input_is_unsupported() {
-        assert_eq!(media("#EXTM3U\n#EXT-X-ENDLIST"), Err(StreamError::Unsupported));
+        assert_eq!(media("#EXTM3U\n#EXT-X-ENDLIST"), Err(StreamError::Empty));
         assert!(parse("<html>", BASE).is_err());
         assert!(parse("#EXTM3U\n#EXT-X-I-FRAMES-ONLY\n#EXTINF:1,\na.ts\n#EXT-X-ENDLIST", BASE).is_err());
     }
