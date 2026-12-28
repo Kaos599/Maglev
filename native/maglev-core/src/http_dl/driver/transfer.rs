@@ -1148,7 +1148,7 @@ impl Downloads {
         self.stream_response(id, resp, file, offset, total, clock, base_held, &mut BodyProgress::default()).await
     }
 
-    /// Writes the body at `offset`. Reports progress every 250 ms, flushes the sidecar every 2 s, honours the
+    /// Writes the body at `offset`. Reports progress every 250 ms, periodically flushes the sidecar, honours the
     /// global and per-download limits. Errors are fed to the machine here.
     #[allow(clippy::too_many_arguments)]
     async fn stream_response(

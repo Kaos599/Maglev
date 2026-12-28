@@ -5,7 +5,7 @@
 //! a strong validator (a strong ETag, else Last-Modified).
 //!
 //! - The part file is pre-allocated and every segment writes at its own offsets (`pwrite`), so there is no
-//!   re-assembly. The sidecar holds one `{start, end, pos}` per segment and is flushed at most every 2 s.
+//!   re-assembly. The sidecar holds one `{start, end, pos}` per segment and is periodically checkpointed after progress.
 //! - One task per segment, all inside the download's one transfer task (a `JoinSet`): pausing or removing the
 //!   download aborts the transfer task, which drops the set and so stops every segment.
 //! - The per-download speed limit is paced against the bytes of ALL segments together. The global limit is the
@@ -1364,16 +1364,8 @@ impl Downloads {
                         if alive != Some(true) {
                             break Outcome::Stopped;
                         }
-                        if saves.is_empty() && checkpoint.due(held, Instant::now()) && layout != side.segments {
-                            // Capture the generation before the snapshot. A delayed worker must
-                            // never acquire the ticket belonging to a later pause or restart.
-                            let Some((ticket, ())) = self.side_ticket(id, |_| ()) else { break Outcome::Stopped };
-                            let (manager, key, parts) = (self.clone(), id.to_owned(), shared.clone());
-                            let (mut copy, path) = (side.clone(), side_path.clone());
-                            saves.spawn_blocking(move || {
-                                let error = manager.sync_parts(&key, &parts, &mut copy, &path, ticket);
-                                (copy, error)
-                            });
+                        if saves.is_empty() && checkpoint.due(held, Instant::now()) {
+                            self.checkpoint_changes(id, &shared, &layout, &side, &side_path, &mut saves);
                         }
                         for r in running.values() {
                             if r.trial && r.started.elapsed() >= ROOM_ANSWER && !r.moved(&layout) && stopped.insert(r.idx()) {
@@ -1765,12 +1757,20 @@ impl Downloads {
     /// A paced part can spend many ticks filling a write buffer or waiting for Retry-After.
     /// Compare the entire layout, since moving a boundary need not change the total held.
     /// Stop and final flushes always go through the unconditional path.
-    #[cfg(test)]
     fn checkpoint_changes(
-        &self, id: &str, shared: &PartsShared, layout: &[Segment], side: &mut Sidecar, path: &Path,
-    ) -> Option<Event> {
-        if layout == side.segments { return None; }
-        self.flush_parts(id, shared, side, path)
+        self: &Arc<Self>, id: &str, shared: &Arc<PartsShared>, layout: &[Segment], side: &Sidecar, path: &Path,
+        saves: &mut JoinSet<(Sidecar, Option<Event>)>,
+    ) {
+        if layout == side.segments || !saves.is_empty() { return; }
+        // Capture the generation before the snapshot. A delayed worker must
+        // never acquire the ticket belonging to a later pause or restart.
+        let Some((ticket, ())) = self.side_ticket(id, |_| ()) else { return };
+        let (manager, key, parts) = (self.clone(), id.to_owned(), shared.clone());
+        let (mut copy, path) = (side.clone(), path.to_owned());
+        saves.spawn_blocking(move || {
+            let error = manager.sync_parts(&key, &parts, &mut copy, &path, ticket);
+            (copy, error)
+        });
     }
 
     /// Saves the layout of a split run, once its bytes are on storage. When they can't be put there the older record stays,
@@ -4133,11 +4133,21 @@ mod tests {
         assert!(d.flush_parts("dl_a", &shared, &mut side, &path).is_none());
         assert_eq!(Sidecar::load(&path).unwrap().segments, shared.snapshot());
         *d.sync_fails_test.lock() = Some(libc::ENOSPC);
-        for _ in 0..5 {
-            assert!(d.checkpoint_changes("dl_a", &shared, &shared.snapshot(), &mut side, &path).is_none());
-        }
-        *shared.segs.lock() = vec![Segment { start: 0, end: 799, pos: 600 }, Segment { start: 800, end: 999, pos: 800 }];
-        assert!(d.checkpoint_changes("dl_a", &shared, &shared.snapshot(), &mut side, &path).is_some());
+        let shared = Arc::new(shared);
+        _rt.block_on(async {
+            let mut saves = JoinSet::new();
+            for _ in 0..5 {
+                d.checkpoint_changes("dl_a", &shared, &shared.snapshot(), &side, &path, &mut saves);
+                assert!(saves.is_empty());
+            }
+            *shared.segs.lock() = vec![Segment { start: 0, end: 799, pos: 600 }, Segment { start: 800, end: 999, pos: 800 }];
+            for _ in 0..2 {
+                d.checkpoint_changes("dl_a", &shared, &shared.snapshot(), &side, &path, &mut saves);
+            }
+            assert_eq!(saves.len(), 1);
+            let (_, error) = saves.join_next().await.unwrap().unwrap();
+            assert!(matches!(error, Some(Event::Enospc)));
+        });
         assert_eq!(Sidecar::load(&path).unwrap().segments.len(), 1);
         let _ = std::fs::remove_dir_all(&dir);
     }
