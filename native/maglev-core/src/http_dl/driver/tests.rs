@@ -176,8 +176,8 @@ fn options_accept_video_site_parts() {
 #[test]
 fn options_reject_bad_segments_and_unsupported_hash() {
     assert_eq!(parse_options(r#"{"segments":0}"#).unwrap_err().code, ErrorCode::InvalidArgument);
-    assert_eq!(parse_options(r#"{"segments":33}"#).unwrap_err().code, ErrorCode::InvalidArgument);
-    assert_eq!(parse_options(r#"{"segments":32}"#).unwrap().segments, Some(32));
+    assert_eq!(parse_options(r#"{"segments":257}"#).unwrap_err().code, ErrorCode::InvalidArgument);
+    assert_eq!(parse_options(r#"{"segments":256}"#).unwrap().segments, Some(256));
     assert_eq!(parse_options(r#"{"segments":17}"#).unwrap().segments, Some(17));
     // The stream chunk count is pulled into 1 to 12, never refused.
     assert_eq!(parse_options("{}").unwrap().stream_chunks, None);

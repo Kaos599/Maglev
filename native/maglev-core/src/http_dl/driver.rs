@@ -174,7 +174,7 @@ fn parse_options(json: &str) -> Result<DownloadOptions, EngineError> {
         .map_err(|_| EngineError::new(ErrorCode::InvalidArgument, "Those download options aren't valid"))?;
     if let Some(s) = o.segments {
         if !(1..=segments::MAX_PARTS).contains(&s) {
-            return Err(EngineError::new(ErrorCode::InvalidArgument, "Use 1 to 32 connections"));
+            return Err(EngineError::new(ErrorCode::InvalidArgument, "Use 1 to 256 parts"));
         }
     }
     // A stream count outside the range is not an error: the setting only ever offers 3 to 12, so anything else is a
@@ -1766,9 +1766,8 @@ fn write_all_at(f: &File, mut buf: &[u8], mut off: u64) -> io::Result<()> {
 
 /// How much one connection collects before it writes. One `pwrite` per network chunk (a few KiB) is thousands of
 /// calls a second, and on Android shared storage every one goes through FUSE. Memory is bounded by this times the
-/// connection count: at most `MAX_PARTS` (32) buffers, 16 MiB in the worst case. It is half of what it was when 16
-/// was the most, so the worst case stays the same. Each connection carries a small share of the speed at 32 parts, so
-/// it mostly writes on the age timer below, not on a full buffer, and the write count hardly changes.
+/// active request count. A split download uses up to 32 primary buffers (16 MiB)
+/// plus at most four mobile buffers (2 MiB). Queued ranges need no write buffer.
 pub(super) const WRITE_BUF_BYTES: usize = 512 * 1024;
 /// A part-filled buffer is written once it has waited this long, so a slow link still shows true progress and
 /// loses at most this much on an abort.

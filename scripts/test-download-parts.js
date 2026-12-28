@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Feature 5: parts per link download. The pref (1, 2, 4 or 8, default 4) lives in utils/prefs/linkDownloads.ts,
+// Feature 5: parts per link download. The pref (powers of two up to 256, default 8) lives in utils/prefs/linkDownloads.ts,
 // PartsSection renders it on Settings > Downloads, and add-download passes `segments` with every plain-file add.
 // Streams (HLS/DASH) go through StreamSheet and get no parts control.
 // Needs Node 22.18+ (runs the TypeScript source directly via type stripping).
@@ -24,10 +24,10 @@ function check(name, cond, extra) {
 async function main() {
   console.log('pref');
   const P = await import('../utils/prefs/linkDownloads.ts');
-  check('allowed values are 1, 2, 4, 8, 16, 32', JSON.stringify([...P.PART_CHOICES]) === '[1,2,4,8,16,32]', JSON.stringify(P.PART_CHOICES));
+  check('allowed values are 1, 2, 4, 8, 16, 32, 64, 128, 256', JSON.stringify([...P.PART_CHOICES]) === '[1,2,4,8,16,32,64,128,256]', JSON.stringify(P.PART_CHOICES));
   check('default is 8', P.DEFAULT_DOWNLOAD_PARTS === 8);
   check('fresh install reads 8', P.getLinkDownloadPrefs().downloadParts === 8);
-  check('normalize keeps 1, 2, 4, 8, 16 and 32', [1, 2, 4, 8, 16, 32].every((n) => P.normalizeDownloadParts(n) === n));
+  check('normalize keeps every supported choice', [1, 2, 4, 8, 16, 32, 64, 128, 256].every((n) => P.normalizeDownloadParts(n) === n));
   check('normalize rejects 3 and falls back to 8', P.normalizeDownloadParts(3) === 8);
   check('normalize rejects 17 and falls back to 8', P.normalizeDownloadParts(17) === 8);
   check('normalize rejects 33 and falls back to 8', P.normalizeDownloadParts(33) === 8);
@@ -51,7 +51,7 @@ async function main() {
   check('takes no props', /PartsSection\(\s*\)\s*\{/.test(parts));
   check('uses the Parts per download label', parts.includes('label="Parts per download"'));
   check('uses SliderSetting', /SliderSetting/.test(parts) && /from '\.\/SliderSetting'/.test(parts));
-  check('offers the PART_CHOICES values (1, 2, 4, 8, 16, 32)', /stops=\{PART_CHOICES\}/.test(parts) && /PART_CHOICES/.test(read('utils/prefs/linkDownloads.ts')));
+  check('offers the PART_CHOICES values (1, 2, 4, 8, 16, 32, 64, 128, 256)', /stops=\{PART_CHOICES\}/.test(parts) && /PART_CHOICES/.test(read('utils/prefs/linkDownloads.ts')));
   check('link part sliders omit the speed explanations', !/More can be faster|Faster on a fast connection/.test(parts));
   check('both link part sliders are caption-free', (parts.match(/<SliderSetting\b/g) || []).length === 2 && !/\bcaption\s*=/.test(parts));
   check('writes through the pref hook updater', /useLinkDownloadPrefs\(\)/.test(parts) && /update\(\{ downloadParts: v as DownloadParts \}\)/.test(parts));
@@ -103,10 +103,10 @@ async function main() {
   check('addTorrent no longer gives the link-download defaults', addTor.length > 0 && !/QuickSharePrefs\.(downloadParts|streamChunks)/.test(addTor));
   check('Kotlin gives every add with no count the setting (Quick card, playlists, feeds)', /!opts\.containsKey\("segments"\)[\s\S]{0,120}QuickSharePrefs\.downloadParts\(c\)/.test(host));
   check('Kotlin reads 8 before the app has pushed one', /DEFAULT_DOWNLOAD_PARTS = 8/.test(read('modules/maglev-engine/android/src/main/java/com/maglev/engine/share/QuickSharePrefs.kt')));
-  check('the mock engine accepts 32 and refuses 33', /o\.segments > 32/.test(read('modules/maglev-engine/src/MaglevMockDownloads.ts')));
+  check('the mock engine accepts 256 and refuses 257', /o\.segments > 256/.test(read('modules/maglev-engine/src/MaglevMockDownloads.ts')));
   const idx = await import('../utils/settingsIndex.ts');
-  check('Kotlin takes 1 to 32 parts and keeps 8 as the default', /DOWNLOAD_PARTS_RANGE = 1\.\.32/.test(read('modules/maglev-engine/android/src/main/java/com/maglev/engine/share/QuickSharePrefs.kt')));
-  check('Rust takes 1 to 32 parts', /MAX_PARTS: u32 = 32/.test(read('native/maglev-core/src/http_dl/driver/segments.rs')) && /Use 1 to 32 connections/.test(readRustModule('native/maglev-core/src/http_dl/driver.rs')));
+  check('Kotlin takes 1 to 256 parts and keeps 8 as the default', /DOWNLOAD_PARTS_RANGE = 1\.\.256/.test(read('modules/maglev-engine/android/src/main/java/com/maglev/engine/share/QuickSharePrefs.kt')));
+  check('Rust takes 1 to 256 parts', /MAX_PARTS: u32 = 256/.test(read('native/maglev-core/src/http_dl/driver/segments.rs')) && /Use 1 to 256 parts/.test(readRustModule('native/maglev-core/src/http_dl/driver.rs')));
 
   // Video stream chunks: the stream twin of the Parts setting.
   console.log('stream chunks');
@@ -117,7 +117,7 @@ async function main() {
   check('normalize rejects 4, 13, 0, a string and null', [4, 13, 0, '6', null].every((v) => P.normalizeStreamChunks(v) === 6));
   check('update stores an allowed chunk count', (P.updateLinkDownloadPrefs({ streamChunks: 12 }), P.getLinkDownloadPrefs().streamChunks === 12));
   check('update with a bad chunk count is coerced to 6', (P.updateLinkDownloadPrefs({ streamChunks: 5 }), P.getLinkDownloadPrefs().streamChunks === 6));
-  check('changing chunks leaves parts alone', (P.updateLinkDownloadPrefs({ downloadParts: 32, streamChunks: 9 }), P.getLinkDownloadPrefs().downloadParts === 32 && P.getLinkDownloadPrefs().streamChunks === 9));
+  check('changing chunks leaves parts alone', (P.updateLinkDownloadPrefs({ downloadParts: 256, streamChunks: 9 }), P.getLinkDownloadPrefs().downloadParts === 256 && P.getLinkDownloadPrefs().streamChunks === 9));
   P.updateLinkDownloadPrefs({ downloadParts: 8, streamChunks: 6 });
   check('PartsSection offers the chunk choices with a plain label only', /stops=\{STREAM_CHUNK_CHOICES\}/.test(parts) && parts.includes('label="Video stream parts at once"') && /update\(\{ streamChunks: v as StreamChunks \}\)/.test(parts) && !/Uses more memory/.test(parts));
   check('both settings are sliders', (parts.match(/<SliderSetting/g) || []).length === 2);

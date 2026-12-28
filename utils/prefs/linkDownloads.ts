@@ -1,13 +1,13 @@
 /**
- * Link download prefs: how many parts (connections) a plain-file link download uses, and how many chunks of a
+ * Link download prefs: how many byte ranges a plain-file link download uses, and how many chunks of a
  * video stream are fetched at once.
- * The engine accepts 1 to 32 parts and falls back to 1 when a server does not support ranges.
+ * The engine accepts 1 to 256 parts with up to 32 primary requests at once and falls back to 1 when a server does not support ranges.
  * Persisted in the kv store and read through a hook, like utils/prefs/lists.ts.
  */
 import { useSyncExternalStore } from 'react';
 import { kvGet, kvSet } from './kv.ts';
 
-export const PART_CHOICES = [1, 2, 4, 8, 16, 32] as const;
+export const PART_CHOICES = [1, 2, 4, 8, 16, 32, 64, 128, 256] as const;
 export type DownloadParts = (typeof PART_CHOICES)[number];
 
 /**
@@ -40,7 +40,7 @@ export type StreamChunks = (typeof STREAM_CHUNK_CHOICES)[number];
 export const DEFAULT_STREAM_CHUNKS: StreamChunks = 6;
 
 export interface LinkDownloadPrefs {
-  /** Parts per download (links, video sites, the browser, playlists): 1, 2, 4, 8, 16 or 32. */
+  /** Parts per download (links, video sites, the browser, playlists): 1, 2, 4, 8, 16, 32, 64, 128 or 256. */
   downloadParts: DownloadParts;
   /** Chunks of a video stream (HLS, DASH, or a joined video and sound pair) fetched at once: 3, 6, 9 or 12. */
   streamChunks: StreamChunks;

@@ -26,7 +26,7 @@ object QuickSharePrefs {
 
     /** The Parts setting before the app ever pushed one. */
     const val DEFAULT_DOWNLOAD_PARTS = 8
-    val DOWNLOAD_PARTS_RANGE = 1..32
+    val DOWNLOAD_PARTS_RANGE = 1..256
 
     /** The Video stream chunks setting before the app ever pushed one. */
     const val DEFAULT_STREAM_CHUNKS = 6
@@ -63,8 +63,8 @@ object QuickSharePrefs {
     }
 
     /**
-     * The Parts setting: connections for a download added with no count of its own. Before the app ever pushed one, or
-     * for a saved value outside 1 to 32: 8.
+     * The Parts setting: byte ranges for a download added with no count of its own. Before the app ever pushed one, or
+     * for a saved value outside 1 to 256: 8.
      */
     fun downloadParts(c: Context): Int {
         val v = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getInt(KEY_DOWNLOAD_PARTS, DEFAULT_DOWNLOAD_PARTS)

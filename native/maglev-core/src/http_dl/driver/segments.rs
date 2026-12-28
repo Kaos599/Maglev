@@ -41,7 +41,7 @@
 //!   whatever it sends instead, the tail waits until the other parts are done (`aside` in `run_parts`): the download
 //!   needed no such request before the takeover, so it must not lose its split or stop over one. Model:
 //!   specs/boost-mode/PartTakeover.tla.
-//! - Boost: when the download may use mobile data, the file is planned in up to twice as many parts as connections and
+//! - Boost: when the download may use mobile data, a short queue is expanded if file size allows and
 //!   Wi-Fi keeps exactly its own connections; mobile data gets extra slots of its own. A mobile part is never retried
 //!   in place: when it breaks, it goes back to the queue from its written position. When mobile data answers a part
 //!   in a way Wi-Fi's answer would call a fallback, the download stops using mobile data for good (`boost_off`) instead
@@ -64,11 +64,16 @@ pub(super) const MIN_SPLIT_BYTES: u64 = 8 * 1024 * 1024;
 /// A part is never smaller than this, so a file just over `MIN_SPLIT_BYTES` is not cut into slivers whose
 /// request overhead outweighs the gain.
 pub(super) const MIN_PART_BYTES: u64 = 1024 * 1024;
-/// The most connections one download may use (the options accept 1 to 32). `MIN_PART_BYTES` still applies, so a
-/// small file never gets 32 slivers.
-pub(super) const MAX_PARTS: u32 = 32;
-/// A layout may grow past `MAX_PARTS` when the tail of a slow part goes to another connection; this bounds it.
-const MAX_LAYOUT_PARTS: usize = 64;
+/// The setting controls range granularity. Only active requests own clients and write buffers.
+pub(super) const MAX_PARTS: u32 = 256;
+const MAX_PRIMARY: usize = 32;
+/// Keep room for the same 32 additional tail cuts even at the largest setting.
+const MAX_LAYOUT_PARTS: usize = MAX_PARTS as usize + 32;
+
+fn primary_limit(layout_len: usize, requested: usize) -> usize {
+    layout_len.min(requested).clamp(1, MAX_PRIMARY)
+}
+
 /// Nothing starts on mobile data this long after a mobile connection broke or was refused, so a relay that refuses
 /// (no handle, limit reached) does not spin.
 const MOBILE_LOST_PAUSE: Duration = Duration::from_secs(5);
@@ -116,7 +121,7 @@ pub(super) struct SplitFacts<'a> {
     pub split_off: bool,
 }
 
-/// How many connections to use, or `None` for one.
+/// How many ranges to plan, or `None` for one.
 pub(super) fn split_count(f: &SplitFacts) -> Option<u32> {
     let size = f.size?;
     if f.requested < 2 || f.split_off || !f.probe_ok || !f.resumable || size < MIN_SPLIT_BYTES {
@@ -184,7 +189,7 @@ pub(super) fn valid_layout(segs: &[Segment], total: u64) -> bool {
         return false;
     }
     let mut sorted: Vec<&Segment> = segs.iter().collect();
-    sorted.sort_by_key(|s| s.start);
+    sorted.sort_unstable_by_key(|s| s.start);
     let mut next = 0u64;
     for s in sorted {
         if s.start != next || s.end < s.start || s.end >= total || s.pos < s.start || s.pos > s.end.saturating_add(1) {
@@ -697,8 +702,8 @@ fn put_back(shared: &PartsShared, waiting: &mut VecDeque<usize>, idx: usize, cut
 
 /// Whether a run is over: no part and no taken tail set aside is left to ask for, no part has a task (`asking`: only a
 /// taker, if anything), and that taker is dropped only once every part is written.
-fn nothing_left(waiting: usize, aside: usize, asking: bool, tasks: usize, layout: &[Segment]) -> bool {
-    waiting == 0 && aside == 0 && asking && (tasks == 0 || layout.iter().all(|s| s.pos > s.end))
+fn nothing_left(waiting: usize, aside: usize, asking: bool, tasks: usize, complete: impl FnOnce() -> bool) -> bool {
+    waiting == 0 && aside == 0 && asking && (tasks == 0 || complete())
 }
 
 pub(super) enum Parts {
@@ -879,21 +884,20 @@ impl Downloads {
                 }
             }
         }
-        // Wi-Fi runs at most the connections the setting gives, also on a layout from disk: one saved while Boost was
-        // on has up to twice as many parts (more after a tail cut), and resuming it with Boost off must not open a
-        // connection per part. Boost is decided once for the run; a fresh plan is cut into twice as many parts so
-        // mobile data has parts to take beside Wi-Fi's.
+        // Never turn a large plan or a saved layout with extra tails into one socket per range.
         let boost_client = self.boost_client(id);
         let mut segs = segs;
-        let mut conns = segs.len().max(1);
-        if !fresh {
-            let requested = self.update(id, |r, _| r.segments).unwrap_or(1) as usize;
-            conns = conns.min(requested.max(1));
-        }
-        if boost_client.is_some() && fresh {
+        let requested = if fresh { segs.len() } else {
+            self.update(id, |r, _| r.segments).unwrap_or(1) as usize
+        };
+        let conns = primary_limit(segs.len(), requested);
+        if boost_client.is_some() && fresh && segs.len() < conns * 2 {
+            // Leave work for the relay at 32 primary slots too. Larger plans already have a queue.
             let by_size = usize::try_from(total / MIN_PART_BYTES).unwrap_or(usize::MAX);
-            let planned = (conns * 2).min(MAX_PARTS as usize).min(by_size).max(conns);
-            segs = plan_split(total, planned as u32);
+            let planned = (conns * 2).min(by_size);
+            if planned > segs.len() {
+                segs = plan_split(total, planned as u32);
+            }
         }
         let validator_key = validator.clone().unwrap_or_default();
         let side_path = sidecar_path(&folder, &name);
@@ -968,7 +972,9 @@ impl Downloads {
             let mut set: JoinSet<(usize, SegEnd)> = JoinSet::new();
             let mut running: HashMap<Id, Running> = HashMap::new();
             let (mut wifi_n, mut mobile_n) = (0usize, 0usize);
-            let mut waiting: VecDeque<usize> = (0..shared.segs.lock().len()).collect();
+            // Queue only unfinished ranges so completed ones cannot skew mobile admission on resume.
+            let mut waiting: VecDeque<usize> = shared.segs.lock().iter().enumerate()
+                .filter_map(|(idx, s)| (s.pos <= s.end).then_some(idx)).collect();
             // Parts whose mobile task was told to stop. Each goes back to the queue only once that task has ended, so
             // a part never has a Wi-Fi task and a mobile task writing at once.
             let mut stopped: HashSet<usize> = HashSet::new();
@@ -1042,7 +1048,9 @@ impl Downloads {
                 }
                 // Only a taker still waiting for its answer may be left once every part is written.
                 let asking = running.values().all(|r| r.idx() == NO_PART);
-                if nothing_left(waiting.len(), aside.len(), asking, set.len(), &shared.snapshot()) {
+                if nothing_left(waiting.len(), aside.len(), asking, set.len(), || {
+                    shared.segs.lock().iter().all(|s| s.pos > s.end)
+                }) {
                     break Outcome::AllDone;
                 }
                 tokio::select! {
@@ -2004,7 +2012,7 @@ mod tests {
         let even = plan_split(80, 8);
         assert!(even.iter().all(|s| s.end - s.start + 1 == 10));
         // More parts than the cap are cut to the cap; more parts than bytes to one byte each.
-        assert_eq!(plan_split(1000, 40).len(), 32);
+        assert_eq!(plan_split(1000, 40).len(), 40);
         assert_eq!(plan_split(3, 8).len(), 3);
     }
 
@@ -2040,7 +2048,6 @@ mod tests {
         let mut f = facts(Some("\"v\""));
         f.split_off = true;
         assert_eq!(split_count(&f), None);
-        // Thirty-two is the most.
         let mut f = facts(Some("\"v\""));
         f.requested = 8;
         assert_eq!(split_count(&f), Some(8));
@@ -2049,8 +2056,32 @@ mod tests {
         assert_eq!(split_count(&f), Some(16));
         f.requested = 32;
         assert_eq!(split_count(&f), Some(32));
-        f.requested = 33;
-        assert_eq!(split_count(&f), Some(32));
+        f.requested = 256;
+        assert_eq!(split_count(&f), Some(100));
+    }
+
+    #[test]
+    fn large_plans_preserve_resume_offsets_and_bound_primary_requests() {
+        let total = 256 * MIN_PART_BYTES + 73;
+        for count in [32, 64, 128, 256] {
+            let mut f = facts(Some("\"v\""));
+            f.requested = count;
+            f.size = Some(total);
+            assert_eq!(split_count(&f), Some(count));
+            let mut plan = plan_split(total, count);
+            assert_eq!(plan.len(), count as usize);
+            for (i, part) in plan.iter_mut().enumerate() {
+                part.pos = if i % 2 == 0 { part.end + 1 } else { part.start + 37 };
+            }
+            let mut side = Sidecar::new("https://x.test/big", "big", Some(total), None);
+            side.segments = plan;
+            let saved: Sidecar = serde_json::from_slice(&serde_json::to_vec(&side).unwrap()).unwrap();
+            assert_eq!(saved.segments, side.segments);
+            assert!(valid_layout(&saved.segments, total));
+            assert_eq!(primary_limit(saved.segments.len(), count as usize), 32);
+            assert_eq!(primary_limit(saved.segments.len(), 8), 8);
+        }
+        assert_eq!(primary_limit(MAX_LAYOUT_PARTS, 256), 32);
     }
 
     #[test]
@@ -2060,7 +2091,7 @@ mod tests {
         assert_eq!(plan.len(), 32);
         assert!(plan.iter().all(|s| s.end - s.start + 1 == big / 32));
         assert!(valid_layout(&plan, big));
-        assert_eq!(plan_split(big, 33).len(), 32, "33 is clamped to 32");
+        assert_eq!(plan_split(big, 257).len(), 256);
 
         let small = 9 * 1024 * 1024;
         let mut f = facts(Some("\"v\""));
@@ -3243,16 +3274,22 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn each_segment_resumes_from_its_own_saved_offset() {
-        let dir = tmpdir("resume");
+        for count in [4, 64, 128, 256] {
+            resume_saved_ranges(count).await;
+        }
+    }
+
+    async fn resume_saved_ranges(count: u32) {
+        let dir = tmpdir(&format!("resume-{count}"));
         let data = Arc::new(sample(BIG));
         let total = BIG as u64;
         let (port, stats) = serve(data.clone(), Mode::Normal).await;
         let url = format!("http://127.0.0.1:{port}/big.bin");
-        let mut segs = plan_split(total, 4);
+        let mut segs = plan_split(total, count);
         segs[0].pos = segs[0].end + 1; // done
         segs[1].pos = segs[1].start + 1000;
         // segment 2 has not started
-        segs[3].pos = segs[3].start + 777_777;
+        segs[3].pos = segs[3].start + 777_777.min(segs[3].end - segs[3].start);
         // The bytes that were "saved" are right; everything else in the file is junk that must be overwritten.
         let mut part = vec![0xAAu8; BIG];
         for s in &segs {
@@ -3277,7 +3314,7 @@ mod tests {
             validator: Some(ETAG.into()),
             resumable: true,
             parts_ok: true,
-            segments: 4,
+            segments: count,
             ..DlRecord::default()
         };
         {
@@ -3290,7 +3327,8 @@ mod tests {
         assert_eq!(std::fs::read(dir.join("big.bin")).unwrap(), *data);
         // Only what was missing was asked for, from each segment's own offset; the finished one not at all.
         let want: Vec<(u64, u64)> = segs.iter().filter(|s| s.pos <= s.end).map(|s| (s.pos, s.end)).collect();
-        assert_eq!(want.len(), 3);
+        assert_eq!(want.len(), count as usize - 1);
+        assert!(stats.wifi_max.load(Ordering::SeqCst) <= primary_limit(count as usize, count as usize));
         assert_eq!(closed_ranges(&stats), want);
         assert!(!stats.ranges.lock().iter().any(|r| r == "0-0"), "no probe on resume");
         let _ = std::fs::remove_dir_all(&dir);
@@ -3718,8 +3756,8 @@ mod tests {
         ];
         assert!(valid_layout(&cut, 150));
         assert_eq!(contiguous_prefix(&cut), 60);
-        let many: Vec<Segment> = (0..65).map(|i| Segment { start: i, end: i, pos: i }).collect();
-        assert!(!valid_layout(&many, 65), "more than the layout limit is not trusted");
+        let many: Vec<Segment> = (0..=MAX_LAYOUT_PARTS as u64).map(|i| Segment { start: i, end: i, pos: i }).collect();
+        assert!(!valid_layout(&many, many.len() as u64), "more than the layout limit is not trusted");
     }
 
     // The periodic write of a split run, and the collapse to one connection, are flushed with the list unlocked: a pause,
@@ -3863,6 +3901,91 @@ mod tests {
         assert!(boost_skips(&rec, &Live { auth: Some(("u".into(), "p".into())), ..Live::default() }));
         let tube = DlRecord { url: "https://rr3---sn-abc.googlevideo.com/videoplayback".into(), ..DlRecord::default() };
         assert!(boost_skips(&tube, &Live::default()));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn queued_parts_survive_mobile_loss_and_server_throttling() {
+        let _g = boost::test_lock();
+        let size = if std::env::var_os("MAGLEV_LARGE_PARTS").is_some() { 256 } else { 64 };
+        let data = queued_body(size);
+        for mobile in [true, false] {
+            let tag = format!("queued-recovery-{mobile}");
+            let dir = tmpdir(&tag);
+            boost_reset();
+            if mobile { boost_on(&tag); }
+            let mode = if mobile { Mode::SlowMobile } else { Mode::LimitFor(4, 1) };
+            let (port, stats) = serve(data.clone(), mode).await;
+            let d = if mobile { boosted(&dir) } else { manager(&dir) };
+            d.add(&format!("http://127.0.0.1:{port}/big.bin"), &json!({"segments": size}).to_string()).unwrap();
+            if mobile {
+                tokio::time::timeout(Duration::from_secs(15), async {
+                    while mobile_requests(&stats) == 0 || used_bytes() == 0 {
+                        tokio::time::sleep(Duration::from_millis(10)).await;
+                    }
+                }).await.expect("no active relay traffic");
+                boost::set_network(0);
+            }
+            let snap = wait_for(&d, "finished").await;
+            assert_eq!(snap["downloaded"].as_u64(), Some(data.len() as u64));
+            assert!(std::fs::read(dir.join("big.bin")).unwrap() == *data, "{tag}");
+            if !mobile {
+                assert!(stats.refused.load(Ordering::SeqCst) > 0);
+                assert!(stats.wifi_max.load(Ordering::SeqCst) <= 4);
+            }
+            boost_reset();
+            let _ = std::fs::remove_dir_all(dir);
+        }
+    }
+
+    fn queued_body(size: usize) -> Arc<Vec<u8>> {
+        // Give even MiB-aligned ranges distinct content to catch misplaced writes.
+        let mut body = sample(size * 1024 * 1024 + 73);
+        for (i, chunk) in body.chunks_mut(4096).enumerate() {
+            chunk[..8].copy_from_slice(&(i as u64).to_le_bytes());
+        }
+        Arc::new(body)
+    }
+
+    // Set MAGLEV_LARGE_PARTS to exercise every setting on the same 256 MiB body.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn queued_parts_reach_both_networks_and_reassemble_exactly() {
+        let _g = boost::test_lock();
+        let large = std::env::var_os("MAGLEV_LARGE_PARTS").is_some();
+        let size = if large { 256 } else { 64 };
+        let data = queued_body(size);
+        // Warm up both paths, then rotate the starting setting and alternate network order.
+        let counts: &[usize] = if large {
+            &[8, 32, 64, 128, 256, 64, 128, 256, 32, 128, 256, 32, 64, 256, 32, 64, 128]
+        } else {
+            &[32, 64]
+        };
+        for (i, &parts) in counts.iter().enumerate() {
+            let boost_first = large && (i.saturating_sub(1) / 4) % 2 == 1;
+            for mobile in [boost_first, !boost_first] {
+                let tag = format!("queued-{parts}-{mobile}");
+                let dir = tmpdir(&tag);
+                boost_reset();
+                if mobile { boost_on(&tag); }
+                let (port, stats) = serve(data.clone(), Mode::Normal).await;
+                let d = if mobile { boosted(&dir) } else { manager(&dir) };
+                let start = Instant::now();
+                d.add(&format!("http://127.0.0.1:{port}/big.bin"), &json!({"segments": parts}).to_string()).unwrap();
+                let snap = wait_for(&d, "finished").await;
+                let elapsed = start.elapsed();
+                let peak = stats.wifi_max.load(Ordering::SeqCst);
+                let relay = mobile_requests(&stats);
+                eprintln!("parts,{parts},{mobile},{},{peak},{relay}", elapsed.as_millis());
+                assert_eq!(snap["downloaded"].as_u64(), Some(data.len() as u64));
+                assert!(std::fs::read(dir.join("big.bin")).unwrap() == *data, "{tag}");
+                assert!(peak <= MAX_PRIMARY && peak > 0);
+                assert_eq!(relay > 0, mobile);
+                assert_eq!(snap["boost_mobile_bytes"].as_u64().unwrap() > 0, mobile);
+                let planned = if mobile { parts.max(2 * parts.min(MAX_PRIMARY)) } else { parts };
+                assert!(closed_ranges(&stats).len() >= planned);
+                boost_reset();
+                let _ = std::fs::remove_dir_all(dir);
+            }
+        }
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -4233,14 +4356,13 @@ mod tests {
     /// A taken tail set aside is still to be fetched, also when the parts that were left in the queue turn out to be done.
     #[test]
     fn a_run_is_not_over_while_a_taken_tail_is_set_aside() {
-        let done = Segment { start: 0, end: 9, pos: 10 };
-        let tail = Segment { start: 10, end: 19, pos: 12 };
-        assert!(!nothing_left(0, 1, true, 0, &[done.clone(), tail.clone()]));
-        assert!(!nothing_left(1, 0, true, 0, &[done.clone(), tail.clone()]));
-        assert!(!nothing_left(0, 0, false, 1, &[done.clone(), tail.clone()]), "a part has a task");
-        assert!(!nothing_left(0, 0, true, 1, &[done.clone(), tail]), "a taker may still get the tail");
-        assert!(nothing_left(0, 0, true, 1, &[done.clone()]), "a taker that has nothing to take");
-        assert!(nothing_left(0, 0, true, 0, &[done]));
+        let unexpected = || panic!("layout inspected while work was still queued or already finished");
+        assert!(!nothing_left(0, 1, true, 0, unexpected));
+        assert!(!nothing_left(1, 0, true, 0, unexpected));
+        assert!(!nothing_left(0, 0, false, 1, unexpected), "a part has a task");
+        assert!(!nothing_left(0, 0, true, 1, || false), "a taker may still get the tail");
+        assert!(nothing_left(0, 0, true, 1, || true), "a taker that has nothing to take");
+        assert!(nothing_left(0, 0, true, 0, unexpected));
     }
 
     /// The connection that took a tail breaks, and the server answers the next request for it with a refusal, says the
