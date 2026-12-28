@@ -44,6 +44,19 @@ async function testFoundIdentity() {
   }, { url: selected, pageUrl: 'https://page.invalid/watch', isPrivate: false, userAgents: ['ua'], settingsUa: 'ua' });
   assert.deepEqual(probes, [selected], 'a different signed query is never probed as the selected stream');
   assert.equal(outcome.url, selected, 'refusal keeps the selected address');
+  const signed = 'https://cdn.test/title42/main.m3u8?q=720&expires=1700000000&sig=aaaaaaaaaaaaaaaa';
+  const rotated = signed.replace('1700', '1800').replace('aaaaaaaaaaaaaaaa', 'bbbbbbbbbbbbbbbb');
+  for (const candidate of [rotated, rotated.replace('720', '1080'), rotated.replace('title42', 'title43'),
+    rotated.replace('1800', '1600'), rotated.replace('cdn.test', 'other.test')]) {
+    const requests = [];
+    await probeStreamWithAgents({
+      headersFor: async () => ({}),
+      probeStream: async url => { requests.push(url); return { ok: false, code: 'LINK_REFUSED' }; },
+      cookieFor: async () => null,
+      resolveFreshStreamLink: async () => ({ ok: true, url: candidate, userAgent: 'ua' }),
+    }, { url: signed, pageUrl: 'https://page.invalid/watch', isPrivate: false, userAgents: ['ua'], settingsUa: 'ua' });
+    assert.deepEqual(requests, candidate === rotated ? [signed, rotated] : [signed]);
+  }
   const add = fs.readFileSync(path.join(__dirname, '../app/add-download.tsx'), 'utf8');
   assert.equal((add.match(/setStreamItem\(selectStream\(/g) ?? []).length, 2, 'both direct-entry paths assign an occurrence');
   const view = fs.readFileSync(path.join(__dirname, '../modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/MaglevBrowserView.kt'), 'utf8');

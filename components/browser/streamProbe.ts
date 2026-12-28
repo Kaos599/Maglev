@@ -53,6 +53,38 @@ export function isRefused(res: StreamProbeResult): boolean {
   return res.httpStatus === 401 || res.httpStatus === 403 || res.code === 'LINK_REFUSED' || res.code === 'AUTH_REQUIRED';
 }
 
+// The native resolver checks uniqueness across the page and its frames. Recheck the selected
+// asset here before rebuilding headers for the new URL. Keep raw parameter order and values.
+function signedManifest(raw: string) {
+  if (raw.length > 2048 || !/^https:\/\/[a-z0-9.-]+(?::\d+)?\/(?:[a-z0-9_-]+\/)+[a-z0-9_.-]+\.(?:m3u8|mpd)\?[^<>\s]+$/i.test(raw)) return null;
+  const at = raw.indexOf('?');
+  let token = '', expires = 0;
+  const path = raw.slice(0, at).replace(/\/(token|signature)\/([a-z0-9_~-]{16,512})(?=\/[^/]+\/)/i,
+    (_, label, value) => { token = value; return '/' + label + '/<signature>'; });
+  const fields: string[] = [];
+  for (const field of raw.slice(at + 1).split('&')) {
+    const exp = /^(exp|expires)=(\d{10})$/i.exec(field);
+    const sig = /^(signature|sig|token)=([a-z0-9_~-]{16,512}={0,2})$/i.exec(field);
+    if (exp) {
+      if (expires) return null;
+      expires = Number(exp[2]);
+      fields.push(exp[1] + '=<value>');
+    } else if (sig) {
+      if (token) return null;
+      token = sig[2];
+      fields.push(sig[1] + '=<value>');
+    } else fields.push(field);
+  }
+  return token && expires ? { key: path + '?' + fields.join('&'), expires, token } : null;
+}
+
+function sameSelection(original: string, fresh: string): boolean {
+  const before = original.split('#', 1)[0], after = fresh.split('#', 1)[0];
+  if (before === after) return true;
+  const a = signedManifest(before), b = signedManifest(after);
+  return !!a && !!b && a.key === b.key && b.expires > a.expires && b.token !== a.token;
+}
+
 export async function probeStreamWithAgents(
   deps: StreamProbeDeps,
   t: { url: string; pageUrl: string; referer?: string | null; noReferer?: boolean; isPrivate: boolean; session?: string | null; userAgents: string[]; settingsUa: string; allowLan?: boolean },
@@ -94,7 +126,7 @@ export async function probeStreamWithAgents(
   if (pageLeft()) return failed;
   const fresh = await deps.resolveFreshStreamLink(frameUrl, t.url, ua, { cookie: cookie || null, referer: frameUrl === t.pageUrl ? null : t.pageUrl });
   if (isStale()) return null;
-  if (!fresh.ok || fresh.url.split('#', 1)[0] !== t.url.split('#', 1)[0]) return failed;
+  if (!fresh.ok || !sameSelection(t.url, fresh.url)) return failed;
   const second = await probeWith(fresh.url, fresh.userAgent || ua, stopped);
   if (isStale()) return null;
   if (!second) return failed;
