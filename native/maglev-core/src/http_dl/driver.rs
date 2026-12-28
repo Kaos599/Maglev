@@ -1158,12 +1158,19 @@ async fn resolve_ips(host: &str) -> Result<Vec<String>, EngineError> {
 /// Downloads Boost never touches: a debrid link, anything signed in (a cookie, basic auth) that a second address
 /// would not be allowed to use, and hosts that sign links for one address.
 fn boost_skips(r: &DlRecord, live: &Live) -> bool {
-    r.secret_link
-        || r.debrid_job_id.is_some()
-        || live.cookie.is_some()
+    boost_session(live) || boost_link(r)
+}
+
+fn boost_session(live: &Live) -> bool {
+    live.cookie.is_some()
         || !live.host_cookies.is_empty()
         || live.auth.is_some()
         || live.sign_in.is_some()
+}
+
+fn boost_link(r: &DlRecord) -> bool {
+    r.secret_link
+        || r.debrid_job_id.is_some()
         || boost::skip_host(&host_of(&r.url))
         || r.final_url.as_deref().is_some_and(|u| boost::skip_host(&host_of(u)))
 }
@@ -1910,7 +1917,8 @@ fn build_one(proxy: Option<&str>, scope: LanScope, loopback_direct: bool, proto:
         .read_timeout(Duration::from_secs(45))
         .tcp_nodelay(true)
         .tcp_keepalive(Duration::from_secs(60))
-        .http2_adaptive_window(true)
+        // Keep short HTTP/2 ranges out of slow start within the default connection window.
+        .http2_initial_stream_window_size(4 * 1024 * 1024)
         // Every connection, redirects included, goes through the address check. A proxy resolves names itself.
         .dns_resolver(Arc::new(GuardedResolver { scope }))
         .user_agent(USER_AGENT_DEFAULT);

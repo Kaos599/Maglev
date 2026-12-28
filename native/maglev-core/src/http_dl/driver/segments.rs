@@ -213,7 +213,7 @@ pub(super) struct Room {
     /// Refusals that count toward the wait. One that was taken since takes one off.
     refusals: u32,
     /// The last one tried was not refused so far.
-    trying: bool,
+    trial_since: Option<Instant>,
     next_try: Option<Instant>,
     /// Until when the server was last seen to serve the download. A refused request sent before that came beside a
     /// connection the server had taken.
@@ -226,7 +226,7 @@ pub(super) struct Room {
 
 impl Room {
     pub(super) fn new(most: usize) -> Self {
-        Room { most, now: most, refusals: 0, trying: false, next_try: None, served: None, rest: None, alone: 0 }
+        Room { most, now: most, refusals: 0, trial_since: None, next_try: None, served: None, rest: None, alone: 0 }
     }
 
     /// A connection that brought bytes was open until `at`.
@@ -250,7 +250,7 @@ impl Room {
             self.alone = self.alone.saturating_add(1);
         }
         self.now = self.now.min(running.max(1));
-        let tried = std::mem::take(&mut self.trying);
+        let tried = self.trial_since.take().is_some();
         if tried || self.next_try.is_none_or(|t| now >= t) {
             self.refusals = self.refusals.saturating_add(1);
         }
@@ -259,6 +259,16 @@ impl Room {
         let until = now + wait.mul_f64(1.0 + 0.25 * jitter()).max(retry_after.unwrap_or_default());
         self.next_try = Some(self.next_try.map_or(until, |t| t.max(until)));
         itself
+    }
+
+    /// Accelerate recovery only when a request opened since the last increase has
+    /// actually finished. A new refusal cancels the trial and owns the full backoff.
+    pub(super) fn completed(&mut self, asked: Instant, now: Instant) {
+        if let (Some(opened), Some(deadline)) = (self.trial_since, self.next_try) {
+            if self.now < self.most && asked >= opened && now < deadline {
+                self.next_try = Some(now.max(opened + Duration::from_millis(250)));
+            }
+        }
     }
 
     /// How long the refusals since the server last served the download ask to leave it alone.
@@ -283,7 +293,7 @@ impl Room {
         if self.now >= self.most || running < self.now || !moving || self.next_try.is_some_and(|t| now < t) {
             return false;
         }
-        if std::mem::replace(&mut self.trying, true) {
+        if self.trial_since.replace(now).is_some() {
             self.refusals = self.refusals.saturating_sub(1);
         }
         self.now += 1;
@@ -1078,6 +1088,9 @@ impl Downloads {
                         // A connection that brought bytes: the server serves this download. For a part that broke and
                         // was then refused, that was before it asked again.
                         if !info.mobile && info.moved(&shared.snapshot()) {
+                            if matches!(res, Ok(SegEnd::Done)) {
+                                room.completed(info.started, Instant::now());
+                            }
                             room.served(match &res {
                                 Ok(SegEnd::Refused { asked, .. }) => *asked,
                                 _ => Instant::now(),
@@ -2208,6 +2221,27 @@ mod tests {
         for s in [408u16, 500, 502, 504] {
             assert!(matches!(judge_part(s, &h, 0, 9, 10, "v"), PartReply::Retry { .. }), "{s}");
         }
+    }
+
+    #[test]
+    fn fast_completed_trials_restore_slots_without_shortening_retry_after() {
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        let mut room = Room::new(6);
+        room.refused(1, start, Some(Duration::from_secs(10)), start);
+        room.completed(start, at(100));
+        assert!(!room.one_more(1, true, at(9999)));
+        assert!(room.one_more(1, true, at(10000)));
+        room.completed(at(9000), at(10100));
+        assert!(!room.one_more(2, true, at(10300)), "an old lane finished");
+        room.completed(at(10000), at(10301));
+        assert!(room.one_more(2, true, at(10301)));
+        room.completed(at(10301), at(10320));
+        assert!(!room.one_more(3, true, at(10550)));
+        assert!(room.one_more(3, true, at(10551)));
+        room.refused(3, at(10551), Some(Duration::from_secs(60)), at(10560));
+        room.completed(at(10551), at(10600));
+        assert!(!room.one_more(3, true, at(70559)));
     }
 
     #[test]

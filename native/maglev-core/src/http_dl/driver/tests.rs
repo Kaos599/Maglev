@@ -3780,3 +3780,30 @@ fn manual_link_failed_resume_anyway_preserves_network_rule() {
     drop(d);
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn snapshots_order_ties_and_keep_session_details_private() {
+    let (rt, dir) = (rt(), tmp("snapshot_frame"));
+    let d = manager(&rt, &dir, &[]);
+    for id in ["dl_b", "dl_a"] {
+        put(&d, id, State::Downloading, |r| {
+            r.added_at = 123;
+            r.size = Some(110);
+            r.held = 10;
+        });
+    }
+    d.update("dl_a", |_, live| {
+        live.cookie = Some("hidden_cookie".into());
+        live.bps = 20;
+    });
+    d.inner.lock().live.remove("dl_b");
+    let rows = d.snapshots();
+    assert_eq!(rows[0]["id"], "dl_a");
+    assert_eq!(rows[0]["eta"], 5);
+    assert_eq!(rows[0]["boost_off"], true);
+    assert!(!rows[0].to_string().contains("hidden_cookie"));
+    assert_eq!(rows[1]["id"], "dl_b");
+    assert_eq!(rows[1]["down_bps"], 0);
+    assert_eq!(rows[1]["segments_active"], 1);
+    let _ = std::fs::remove_dir_all(dir);
+}

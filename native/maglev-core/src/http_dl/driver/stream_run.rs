@@ -246,7 +246,11 @@ impl Window {
             for f in self.0.iter_mut() {
                 if let Some(Poll::Ready(r)) = f.handle.as_mut().map(|h| Pin::new(h).poll(cx)) {
                     if !f.mobile && (matches!(r, Ok(Ok(_))) || budget.got(f.seq) > 0) {
-                        room.served(Instant::now());
+                        let now = Instant::now();
+                        if matches!(r, Ok(Ok(_))) {
+                            room.completed(f.asked, now);
+                        }
+                        room.served(now);
                     }
                     f.handle = None;
                     f.result = Some(r);
