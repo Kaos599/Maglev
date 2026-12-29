@@ -294,3 +294,51 @@ class RecoveryReportTest(unittest.TestCase):
             self.assertRaises(ValueError, compare, rows + rows[:1])
             rows[0]['ok'] = False
             self.assertEqual(compare(rows)[0][2], 'incomplete')
+
+    def test_archive_rejects_substituted_shards_seeds_and_binary_manifests(self):
+        from hashlib import sha256
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from recovery_inputs import check_inputs
+
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            folder = root / 'pilot'
+            folder.mkdir()
+            paths = [folder / f'speed-{i}.jsonl' for i in range(4)]
+            for i, path in enumerate(paths):
+                path.write_text(str(i))
+            settings = folder / 'settings.txt'
+            settings.write_text('rounds=4\nseed=91573\n')
+            binaries = folder / 'binaries.sha256'
+            binaries.write_text('a  baseline\nb  maglev\nc  measure\n')
+            (root / binaries.name).write_bytes(binaries.read_bytes())
+            manifest = folder / 'inputs.sha256'
+
+            def save_hashes():
+                manifest.write_text(''.join(f'{sha256(p.read_bytes()).hexdigest()}  {p.name}\n'
+                                            for p in [settings, binaries, *paths]))
+
+            save_hashes()
+            check_inputs(paths, 'pilot')
+            paths[0].write_text('substitute')
+            self.assertRaises(ValueError, check_inputs, paths, 'pilot')
+            paths[0].write_text('0')
+            settings.write_text('rounds=4\nseed=1\n')
+            save_hashes()
+            self.assertRaises(ValueError, check_inputs, paths, 'pilot')
+            settings.write_text('rounds=4\nseed=91573\n')
+            binaries.write_text('a  baseline\nz  maglev\nc  measure\n')
+            save_hashes()
+            self.assertRaises(ValueError, check_inputs, paths, 'pilot')
+
+    def test_refusal_counts_use_the_next_matching_offset_within_each_transfer(self):
+        from unseen_report import offset_retries
+
+        def event(t, offset, active, delay=None):
+            return dict(t=t, offset=offset, active_before=active, refused=delay is not None, wait_s=delay)
+
+        rows = [dict(decisions=[event(0, 8, 3, 1), event(.1, 9, 2, 1), event(.2, 8, 2),
+                                event(.3, 8, 3), event(.4, 9, 2), event(.5, 10, 2, 1)]),
+                dict(decisions=[event(0, 10, 2), event(1, 4, 1, 3), event(4, 4, 1)])]
+        self.assertEqual(offset_retries(rows), (4, 2, 1))

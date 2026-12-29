@@ -41,6 +41,8 @@ def collect(root, shard):
 
 
 def report(root):
+    from recovery_inputs import check_inputs
+    check_inputs([root / f"speed-{i}.jsonl" for i in range(4)], "turnover")
     cells = {}
     for shard in range(4):
         for row in map(json.loads, (root / f'speed-{shard}.jsonl').read_text().splitlines()):

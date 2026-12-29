@@ -8,6 +8,7 @@ Each delta is the median of four candidate Auto minus reference times from launc
 
 | Case | vs reviewed Auto s | Change | Faster | vs candidate eight s | Change | Faster |
 |---|---:|---:|---:|---:|---:|---:|
+| date-hint | — | — | — | — | — | — |
 | early-small | +0.0554 | +1.2% | 1/4 | -0.0631 | -1.4% | 4/4 |
 | early-wide | -0.0988 | -2.2% | 3/4 | -0.1421 | -3.1% | 3/4 |
 | late-small | -0.0654 | -1.4% | 3/4 | -0.0299 | -0.6% | 2/4 |
@@ -16,11 +17,44 @@ Each delta is the median of four candidate Auto minus reference times from launc
 | fixed-three | +0.0444 | +1.6% | 1/4 | +0.1874 | +7.2% | 0/4 |
 | flat-rate | -0.0043 | -0.1% | 2/4 | +0.2136 | +5.7% | 0/4 |
 | no-hint | +0.0511 | +1.2% | 0/4 | -0.1490 | -3.2% | 4/4 |
-| date-hint | +0.1919 | +4.6% | 1/4 | -0.0925 | -2.0% | 3/4 |
 | cycling | -0.1406 | -2.1% | 3/4 | -0.5149 | -7.4% | 4/4 |
 | slow-survivor | -0.0364 | -0.8% | 3/4 | -0.6847 | -13.7% | 4/4 |
 | empty-queue | +0.0146 | +2.0% | 0/4 | +0.0014 | +0.2% | 2/4 |
 | broken-hop | +0.1360 | +10.8% | 1/4 | +0.5119 | +58.2% | 0/4 |
+
+## Calendar delay diagnostic
+
+Date headers have one-second precision. The actual requested waits depend on the clock at refusal, so date-hint is excluded from speed comparisons. Times below are the requested delays in seconds at the origin, in refusal order.
+
+| Round | Mode | Requested waits |
+|---:|---|---|
+| 1 | baseline | 1.2420, 1.2414, 1.2410 |
+| 1 | maglev | 1.0646, 1.0643, 1.0640 |
+| 1 | old8 | 1.6988, 1.6984, 1.6983, 1.6968, 1.6965, 1.6961, 1.6959 |
+| 1 | default | 1.0544, 1.0541, 1.0537, 1.0535, 1.0532, 1.0531, 1.0529 |
+| 2 | baseline | 1.8878, 1.8874, 1.8873 |
+| 2 | maglev | 1.7883, 1.7881, 1.7879 |
+| 2 | old8 | 1.2639, 1.2638, 1.2634, 1.2633, 1.2631, 1.2629, 1.2628 |
+| 2 | default | 1.6179, 1.6177, 1.6174, 1.6170, 1.6166, 1.6165, 1.6164 |
+| 3 | baseline | 1.1588, 1.1582, 1.1581 |
+| 3 | maglev | 1.9791, 1.9788, 1.9787 |
+| 3 | old8 | 1.2179, 1.2174, 1.2172, 1.2169, 1.2167, 1.2164, 1.2163 |
+| 3 | default | 1.5544, 1.5542, 1.5540, 1.5537, 1.5532, 1.5530, 1.5527 |
+| 4 | baseline | 1.3058, 1.3056, 1.3054 |
+| 4 | maglev | 1.8226, 1.8146, 1.8140 |
+| 4 | old8 | 1.9007, 1.8996, 1.8993, 1.8992, 1.8991, 1.8989, 1.8989 |
+| 4 | default | 1.0475, 1.0469, 1.0467, 1.0466, 1.0466, 1.0464, 1.0462 |
+
+## Retrying a refused range
+
+Count the next request at the same starting offset after a 429 with a delay. Early means before the requested time at the origin. The final column counts early requests where at least as many bodies were still active as at refusal. A smaller count is consistent with slot reuse. The fixture measures server occupancy, not client decisions.
+
+| Mode | Hinted refusals | Early | Early with no occupancy drop |
+|---|---:|---:|---:|
+| baseline | 131 | 14 | 2 |
+| maglev | 126 | 11 | 0 |
+| old8 | 298 | 67 | 1 |
+| default | 297 | 64 | 1 |
 
 ## Timing medians
 
@@ -60,10 +94,10 @@ baseline and old8 are reviewed Auto and manual eight. maglev and default are can
 | no-hint | maglev | 4.5284 | 0.2127 | 17.13 | 20.0 | 3.0 | 3.5 | 1.0 |
 | no-hint | old8 | 4.5079 | 0.2242 | 17.43 | 16.0 | 7.0 | 3.0 | 1.0 |
 | no-hint | default | 4.6498 | 0.2040 | 17.98 | 16.0 | 7.0 | 3.0 | 1.0 |
-| date-hint | baseline | 4.2732 | 0.1601 | 16.91 | 20.0 | 3.0 | 4.0 | 1.0 |
-| date-hint | maglev | 4.4183 | 0.1885 | 16.28 | 20.0 | 3.0 | 4.0 | 1.0 |
-| date-hint | old8 | 4.6289 | 0.1858 | 17.31 | 16.0 | 7.0 | 3.0 | 1.0 |
-| date-hint | default | 4.6388 | 0.1884 | 17.30 | 16.0 | 7.0 | 3.0 | 1.0 |
+| date-hint | baseline | — | 0.1601 | 16.91 | 20.0 | 3.0 | 4.0 | 1.0 |
+| date-hint | maglev | — | 0.1885 | 16.28 | 20.0 | 3.0 | 4.0 | 1.0 |
+| date-hint | old8 | — | 0.1858 | 17.31 | 16.0 | 7.0 | 3.0 | 1.0 |
+| date-hint | default | — | 0.1884 | 17.30 | 16.0 | 7.0 | 3.0 | 1.0 |
 | cycling | baseline | 6.5534 | 0.3540 | 17.08 | 21.0 | 3.0 | 3.0 | 1.0 |
 | cycling | maglev | 6.4510 | 0.3261 | 17.08 | 21.0 | 3.0 | 3.0 | 1.0 |
 | cycling | old8 | 6.6991 | 0.2749 | 17.27 | 17.0 | 7.0 | 3.0 | 1.0 |
@@ -83,7 +117,7 @@ baseline and old8 are reviewed Auto and manual eight. maglev and default are can
 
 ## Four concurrent processes
 
-The memory pass uses its own executable copies. Four cold processes use independent loopback origins. These Linux measurements cannot establish Android memory use. Values in MiB are medians of sampled process-tree peaks. Components come from each round’s peak PSS sample. RSS can double count shared pages. File PSS excludes unmapped page cache. Polling every 25 ms plus scan time can miss peaks. A round needs three observations with all four roots. Missing fields or insufficient samples give unknown.
+The memory pass uses its own executable copies. Four cold processes use independent loopback origins. These Linux measurements cannot establish Android memory use. Values in MiB are medians of sampled process-tree peaks. Components come from each round’s peak PSS sample. RSS can double count shared pages. File PSS excludes unmapped page cache. Polling every 25 ms plus scan time can miss peaks. A round needs three observations with all four roots. A descendant that exits or has an unreadable rollup can be missed. Missing fields or insufficient samples give unknown.
 
 | Case | Mode | RSS | PSS | Anonymous PSS | File PSS | Shared memory PSS |
 |---|---|---:|---:|---:|---:|---:|

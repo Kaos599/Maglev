@@ -3,6 +3,8 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 dest=${1:?choose a fresh results directory}
+parent=$(realpath "$(dirname "$dest")")
+(cd "${MAGLEV_BENCH_ENGINES:?provide uninstrumented binaries}"; sha256sum -c "$parent/binaries.sha256")
 mkdir "$dest"
 git rev-parse HEAD > "$dest/candidate.txt"
 git rev-parse "${MAGLEV_BASELINE_REF:?select the reviewed control}" > "$dest/control.txt"
@@ -23,4 +25,6 @@ status=0
 for pid in "${pids[@]}"; do wait "$pid" || status=$?; done
 ((status == 0)) || exit "$status"
 read -ra cases <<< "${groups[*]}"
+printf "rounds=4\nseed=91573\n" > "$dest/settings.txt"
+(cd "$dest"; sha256sum speed-*.jsonl settings.txt binaries.sha256 > inputs.sha256)
 python3 paired_recovery.py pilot "$dest"/speed-*.jsonl --cases "${cases[@]}" > "$dest/paired.md"

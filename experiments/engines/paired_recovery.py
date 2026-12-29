@@ -52,6 +52,8 @@ if __name__ == '__main__':
     parser.add_argument('paths', nargs='+', type=Path)
     parser.add_argument('--cases', nargs='+')
     args = parser.parse_args()
+    from recovery_inputs import check_inputs
+    check_inputs(args.paths, args.suite)
     modes = ['baseline', 'maglev', 'old8', 'default']
     rounds = 4
     if args.suite == 'expanded':
