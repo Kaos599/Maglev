@@ -223,6 +223,19 @@ async function main() {
   merged = agg.mergeResults([mk('archive', undefined), mk('tpb', 3)], ['archive', 'tpb']);
   const keepT = agg.mergeResults([mk('tpb', 9), mk('knaben', 2, { torrentUrl: 'https://k.test/a.torrent' })], ['tpb', 'knaben']);
   check('mergeResults keeps a torrentUrl the winning row lacks', keepT[0].providerId === 'tpb' && keepT[0].torrentUrl === 'https://k.test/a.torrent');
+  const stable = agg.mergeResults([
+    mk('other', undefined, { name: 'first', sizeBytes: 12, torrentUrl: 'https://first.test/a', leechers: 2, publishedAt: 20 }),
+    mk('other', undefined, { name: 'second', sizeBytes: 15, torrentUrl: 'https://second.test/a', leechers: 5, publishedAt: 10 }),
+    mk('private', 1, { name: 'private', trackerPolicy: 'private', sizeBytes: undefined, torrentUrl: undefined }),
+  ], ['private', 'other'])[0];
+  check('merge preserves privacy, first size, counts, dates and source order', stable.name === 'private' && stable.torrentUrl === undefined && stable.sizeBytes === 12 && stable.leechers === 5 && stable.publishedAt === 10 && stable.sources.join() === 'private,other');
+  const torrentRank = agg.mergeResults([
+    mk('winner', 30), mk('low', 1, { torrentUrl: 'https://low.test/a' }),
+    mk('high', 5, { torrentUrl: 'https://high.test/a' }),
+  ], ['winner', 'low', 'high'])[0];
+  check('merge picks the highest ranked available torrent', torrentRank.torrentUrl === 'https://high.test/a');
+  const tied = agg.mergeResults([mk('other', undefined, { name: 'first', torrentUrl: 'https://first.test/a' }), mk('other', undefined, { name: 'second', torrentUrl: 'https://second.test/a' })], [])[0];
+  check('merge keeps first row and torrent on equal ranks', tied.name === 'first' && tied.torrentUrl === 'https://first.test/a');
   check('undefined seeders do not beat a count', merged[0].providerId === 'tpb' && merged[0].seeders === 3);
   merged = agg.mergeResults([mk('archive', 3, { name: 'Handbook by Rapha&euml;l Hertzog &ndash; 2nd &amp; final' })], ['archive']);
   check('names are entity-decoded (JSON providers too)', merged[0].name === 'Handbook by Raphaël Hertzog – 2nd & final', merged[0].name);
