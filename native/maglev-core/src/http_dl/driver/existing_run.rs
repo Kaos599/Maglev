@@ -79,6 +79,13 @@ impl Downloads {
             // A stream record of the same video is a different layout, never a single file's offset.
             if same_link && side.stream.is_none() && held > 0 && len >= last_end && side.total == reply.info.size {
                 if origin.is_none() {
+                    // An orphaned sidecar has no private target key. Its redacted link cannot
+                    // establish that a redirect with the same tag still names these bytes.
+                    if side.validator.as_deref().is_some_and(crate::http_dl::rules::strong_etag)
+                        && target_key(&side.url) != reply.target
+                    {
+                        return Inspect::Fresh;
+                    }
                     return Inspect::Adopt;
                 }
                 // A video's media link is signed anew on every read, so its validator may differ: the last bytes of

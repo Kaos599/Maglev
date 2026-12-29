@@ -208,7 +208,7 @@ impl Downloads {
         let inner = &mut *guard;
         if let Some(r) = inner.records.get_mut(id) {
             let live = inner.live.entry(id.to_string()).or_default();
-            if !Self::before_new_facts(r, live, reply.info.size, reply.info.validator.as_deref(), &reply.final_url) {
+            if !Self::before_new_facts(r, live, &reply) {
                 return Ok(());
             }
         }
@@ -230,6 +230,7 @@ impl Downloads {
             rec.resumable = reply.info.resumable;
             rec.parts_ok = reply.ranges_ok;
             rec.final_url = Some(reply.final_url.clone());
+            rec.validator_target = Some(reply.target);
             if let Some(name) = kept {
                 rec.name = name;
             // Reserve exactly the name inspected above. A resumed transfer keeps its existing part.
@@ -594,7 +595,10 @@ impl Downloads {
                     return;
                 }
             }
-            let reply = if bare_changed {
+            let changed_target = matches!(status, 200 | 206)
+                && validator.as_deref().is_some_and(crate::http_dl::rules::strong_etag)
+                && self.update(&id, |r, live| response_matches(r, live, resp.url().as_str())) != Some(true);
+            let reply = if bare_changed || changed_target {
                 Reply::Event(Event::ValidatorChanged)
             } else if sent_whole {
                 Reply::Event(Event::Got200OnResume)

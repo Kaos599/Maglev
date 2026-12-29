@@ -38,6 +38,9 @@ pub struct DlRecord {
     /// The link without user name, password, or fragment.
     pub url: String,
     pub final_url: Option<String>,
+    /// The effective request URI may include a signed query. Keep only its digest in private state.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) validator_target: Option<[u8; 32]>,
     /// Empty until the probe has run.
     pub name: String,
     pub requested_name: Option<String>,
@@ -277,6 +280,7 @@ impl Default for DlRecord {
             instance_candidate: None,
             url: String::new(),
             final_url: None,
+            validator_target: None,
             name: String::new(),
             requested_name: None,
             keep_pending: false,

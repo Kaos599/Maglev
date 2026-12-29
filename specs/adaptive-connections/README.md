@@ -39,3 +39,11 @@ The tick-only design can violate both opportunity and rollback. Its control isol
 The model scales four and eight slots down to two and four. It abstracts the other workers as productive,
 treats time and volume as inputs and omits the ceiling already checked in AdaptiveConnections.
 It checks the refill decision between ticks. It cannot establish a speedup.
+
+## Redirect targets and interrupted waits
+
+An ETag is scoped to a resource. In RangeSafety, Body models accepting the rest of a saved prefix. The same tag on another target fails OneTarget when TrustTag is enabled. The driver checks the effective request URI, including the query, before any validated split or single response contributes bytes. The display URL alone cannot establish identity.
+
+Wait and Reconnect model a longer refusal followed by a shorter one. The current request must have written bytes for the coordinator to count it as served. Cancel models a split falling back while a worker waits after an error. The coordinator joins all workers and keeps the latest applicable deadline before replacing the split. The Stale and Forget controls each violate Deadline.
+
+The model abstracts a saved prefix and one affected replacement. The loopback tests check actual response ordering and progress on independent ranges. The model does not predict speed or represent a complete HTTP client.

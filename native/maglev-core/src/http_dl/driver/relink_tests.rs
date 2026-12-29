@@ -569,9 +569,9 @@ async fn start_over_on_a_download_resumed_meanwhile_changes_nothing() {
     put(&d, &dir, port, State::Queued);
     let url = reqwest::Url::parse(&format!("http://127.0.0.1:{port}/other.bin")).unwrap();
     let opts = DownloadOptions::default();
-    let bind = NewLinkBind { clean: &url, final_url: url.as_str(), auth: None, opts: &opts, allow_lan: false, pinned: vec![] };
+    let bind = NewLinkBind { clean: &url, final_url: url.as_str(), target: target_key(url.as_str()), auth: None, opts: &opts, allow_lan: false, pinned: vec![] };
     let info = ProbeInfo { size: Some((LEN + 7) as u64), validator: Some("\"v2\"".into()), resumable: true, probe_was_206: true };
-    let reply = ProbeReply { info, ranges_ok: true, name: "other.bin".into(), final_url: url.to_string(), content_type: None };
+    let reply = ProbeReply { info, ranges_ok: true, name: "other.bin".into(), final_url: url.to_string(), target: target_key(url.as_str()), content_type: None };
     let e = d.start_over("dl_a", &bind, &reply).unwrap_err();
     assert_eq!(e.code, ErrorCode::InvalidState);
     let r = rec(&d);
@@ -3290,10 +3290,10 @@ async fn a_kept_copy_stopped_before_its_first_save_goes_on() {
     }
 }
 
-// Try again can be sent to another mirror. The same file goes on from its bytes, another one starts over.
+// A mirror can assign the same tag to different bytes. A new target starts over even if the tag matches.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_kept_copy_sent_to_another_mirror_still_ends() {
-    for (path, goes_on) in [("/kept-elsewhere.bin", true), ("/mirror.bin", false), ("/mirror-stuck.bin", false)] {
+    for path in ["/kept-elsewhere.bin", "/mirror.bin", "/mirror-stuck.bin"] {
         let (dir, port) = (tmp("kept-mirror"), serve().await);
         let d = build(&dir, &[]);
         let old = Some("https://old.example/a.bin".to_string());
@@ -3303,9 +3303,8 @@ async fn a_kept_copy_sent_to_another_mirror_still_ends() {
         let r = ended(&d).await;
         assert_eq!(r.state, State::Finished, "{path} {:?}", r.error);
         assert_eq!(std::fs::read(dir.join(&r.name)).unwrap(), vec![7; LEN], "{path}");
-        if goes_on {
-            let asked = RANGES.lock().unwrap().iter().any(|(p, range)| p == path && range.starts_with("bytes=1000-"));
-            assert!(asked, "{path}: from the bytes it has");
+        if path == "/kept-elsewhere.bin" {
+            assert!(!ranges_of(path).iter().any(|range| range.starts_with("bytes=1000-")));
         }
         let _ = std::fs::remove_dir_all(dir);
     }

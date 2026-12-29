@@ -1948,6 +1948,7 @@ dependencies = [
  "mp3lame-sys",
  "parking_lot",
  "reqwest",
+ "ring",
  "roxmltree",
  "serde",
  "serde_json",

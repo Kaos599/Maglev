@@ -632,3 +632,18 @@ async fn a_date_only_media_link_can_request_one_whole_bounded_body() {
     assert_eq!(req.headers()[RANGE], "bytes=0-7");
     assert!(!append && !chunked);
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn equal_tag_on_a_different_redirect_target_cannot_extend_a_saved_prefix() {
+    let fixture = Fixture::start(false).await;
+    let (mut first, _) = fixture.request().await;
+    first.write_all(b"HTTP/1.1 302 Found\r\nLocation: /videoplayback?other\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await.unwrap();
+    let (mut next, request) = fixture.request().await;
+    assert!(request.starts_with("get /videoplayback?other "));
+    assert!(request.contains("range: bytes=4-\r\n"));
+    next.write_all(b"HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 4-7/8\r\nETag: \"fixture\"\r\nContent-Length: 4\r\nConnection: close\r\n\r\nxxxx").await.unwrap();
+    fixture.wait_for_stop().await;
+    assert_eq!(fixture.downloads.state_of(ID), Some(State::Error(DlError::FileChanged)));
+    fixture.assert_partial();
+    assert!(!final_path(&fixture.dir, NAME).exists());
+}

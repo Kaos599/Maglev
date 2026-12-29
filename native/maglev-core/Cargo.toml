@@ -37,6 +37,7 @@ tracing = "0.1"
 # h2 and http/1.1 (ALPN) too and lets the server pick.
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "socks", "http2"] }
 httpdate = "1"
+ring = "0.17"
 # statvfs for the free-space check of URL downloads (no helper existed). Already in the graph through tokio and librqbit.
 libc = "0.2"
 # HLS and DASH downloads. `roxmltree` parses the MPD: read-only, no unsafe, no

@@ -882,7 +882,7 @@ impl Downloads {
             Some(d) => (d.url.clone(), LinkHeaders::from_options(&h).for_direct(d)),
             None => (clean.to_string(), LinkHeaders::from_options(&h)),
         };
-        let bind = NewLinkBind { clean: &clean, final_url: &reply.final_url, auth, opts: &opts, allow_lan, pinned };
+        let bind = NewLinkBind { clean: &clean, final_url: &reply.final_url, target: reply.target, auth, opts: &opts, allow_lan, pinned };
 
         // A pause just before this may still be saving where it stopped. Everything below goes by that record.
         let (me, of) = (self.clone(), id.to_string());
@@ -891,6 +891,12 @@ impl Downloads {
         if opts.restart {
             return self.start_over(id, &bind, &reply);
         }
+        // Rechecking the original URL must not rebind saved bytes to a different redirect.
+        let changed_target = |r: &DlRecord| {
+            clean.as_str() == r.url && r.held > 0 && r.validator == reply.info.validator
+                && r.validator.as_deref().is_some_and(crate::http_dl::rules::strong_etag)
+                && !same_target(r, reply.target)
+        };
         if state == State::NeedsLink && decision.is_none() {
             // As it always was: the old comparison, the record's facts untouched. After a link that may lead to another file,
             // the bytes on disk have to agree too when nothing else can tell.
@@ -902,7 +908,7 @@ impl Downloads {
                 Compared::Unknown => return Err(EngineError::new(ErrorCode::AddAgain, ADD_AGAIN_MSG)),
                 Compared::Same | Compared::Differs => {}
             }
-            let same = matches!(bytes, Compared::Same) && link_matches(size, validator.as_deref(), &reply.info);
+            let mut same = matches!(bytes, Compared::Same) && link_matches(size, validator.as_deref(), &reply.info);
             if opts.session && !same {
                 // You gave it no other link: the download's own answered with something else, perhaps a page of a sign-in
                 // that isn't done. It goes on waiting with its bytes.
@@ -937,6 +943,11 @@ impl Downloads {
                 // A kept link given back is checked again in the step that takes it: the wait it was kept for and the
                 // saved path, so a link pasted while it was probed is never overwritten by the stored one.
                 if opts.kept_link && !(lost_kept_link(rec) && safe_url(clean.as_str()) == rec.url) {
+                    return None;
+                }
+                if changed_target(rec) {
+                    waited = true;
+                    same = false;
                     return None;
                 }
                 if !same && rec.link_unproven {
@@ -1021,7 +1032,7 @@ impl Downloads {
             // Even without a validator or any saved bytes, contradictory sizes
             // rule out the proposed duplicate. Leave ordinary manual relinks alone.
             let different_size = rec.size.zip(reply.info.size).is_some_and(|(old, new)| old != new);
-            if decision.is_some() && (different_size || (rec.held > 0 && overlap != Some(true))) {
+            if changed_target(rec) || (decision.is_some() && (different_size || (rec.held > 0 && overlap != Some(true)))) {
                 refusal = Some(EngineError::new(ErrorCode::FileChanged, FILE_CHANGED_MSG));
                 return None;
             }

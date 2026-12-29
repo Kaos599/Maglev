@@ -295,6 +295,28 @@ impl Live {
     }
 }
 
+fn target_key(url: &str) -> [u8; 32] {
+    let uri = url.split_once('#').map_or(url, |(uri, _)| uri);
+    let mut key = [0; 32];
+    key.copy_from_slice(ring::digest::digest(&ring::digest::SHA256, uri.as_bytes()).as_ref());
+    key
+}
+
+// An entity tag identifies a representation of one resource. A display URL loses the query.
+fn response_matches(rec: &DlRecord, live: &Live, actual: &str) -> bool {
+    // A share resolver renews the address of the same file ID. A further HTTP redirect
+    // from that signed address still has to match the target that answered the probe.
+    let key = if live.direct.as_ref().is_some_and(|d| d.url == actual) { &rec.url } else { actual };
+    same_target(rec, target_key(key))
+}
+
+fn same_target(rec: &DlRecord, actual: [u8; 32]) -> bool {
+    match rec.validator_target {
+        Some(expected) => expected == actual,
+        None => target_key(rec.final_url.as_deref().unwrap_or(&rec.url)) == actual,
+    }
+}
+
 /// The address a request for bytes goes to: the share link's file address when one was found, else the link itself.
 fn target_url(rec: &DlRecord, live: &Live) -> String {
     live.direct.as_ref().map(|d| d.url.clone()).unwrap_or_else(|| rec.url.clone())
@@ -1208,6 +1230,7 @@ const CHANGED_MEANWHILE_MSG: &str = "The download changed while the link was che
 struct NewLinkBind<'a> {
     clean: &'a reqwest::Url,
     final_url: &'a str,
+    target: [u8; 32],
     auth: Option<(String, String)>,
     opts: &'a DownloadOptions,
     /// The local-network permission the link goes on with: asked for now, or carried from the old link.
@@ -1226,6 +1249,7 @@ impl NewLinkBind<'_> {
         let host_cookies = h.host_cookies();
         rec.url = self.clean.to_string();
         rec.final_url = Some(self.final_url.to_string());
+        rec.validator_target = Some(self.target);
         rec.status = None;
         rec.needs_login = self.auth.is_some()
             || h.cookie.is_some()
@@ -2020,6 +2044,7 @@ struct ProbeReply {
     ranges_ok: bool,
     name: String,
     final_url: String,
+    target: [u8; 32],
     content_type: Option<String>,
 }
 
@@ -2219,7 +2244,11 @@ async fn probe_with_body(
                 && !resp.headers().contains_key(reqwest::header::CONTENT_ENCODING)
                 && !headers.content_type.as_deref().unwrap_or_default().to_ascii_lowercase().starts_with("multipart/"))
                 .then(|| Box::new(resp));
-            Ok((ProbeReply { info, ranges_ok, name, final_url: display_url(&final_url), content_type: headers.content_type }, body))
+            let reply = ProbeReply {
+                info, ranges_ok, name, target: target_key(&final_url),
+                final_url: display_url(&final_url), content_type: headers.content_type,
+            };
+            Ok((reply, body))
         }
         ProbeVerdict::Auth => Err(ProbeFail::Auth(status)),
         ProbeVerdict::Refused => Err(with_link_login(ProbeFail::Refused(status), auth.is_some())),
@@ -2406,6 +2435,9 @@ async fn probe_any(
     };
     let found = read_share(client, &link, url, hdrs).await?;
     let mut reply = probe_request(client, &found.url, None, &hdrs.for_direct(&found)).await?;
+    if reply.target == target_key(&found.url) {
+        reply.target = target_key(url);
+    }
     reply.final_url = url.to_string();
     Ok((reply, Some(found)))
 }

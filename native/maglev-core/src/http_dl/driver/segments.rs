@@ -524,7 +524,7 @@ pub(super) struct PartsShared {
     /// Segment tasks that wait before they ask again (a refusal, a broken connection, no network).
     resting: AtomicU32,
     /// An explicit per-range Retry-After must survive an aggregate stall check.
-    server_waits: AtomicU32,
+    retry_until: Mutex<Option<Instant>>,
     early_reconnect_used: AtomicBool,
     /// Segment tasks that run over mobile data right now (they are part of `active` too).
     mobile_active: AtomicU32,
@@ -549,7 +549,7 @@ impl PartsShared {
             piece: None,
             taken: Mutex::new(HashSet::new()),
             resting: AtomicU32::new(0),
-            server_waits: AtomicU32::new(0),
+            retry_until: Mutex::new(None),
             early_reconnect_used: AtomicBool::new(false),
             mobile_active: AtomicU32::new(0),
             mobile_bytes,
@@ -1195,9 +1195,7 @@ impl Downloads {
                     if room.now < room.most && !waiting.is_empty() {
                         let layout = shared.snapshot();
                         let moving = shared.resting.load(Ordering::Relaxed) == 0
-                            && running.values().filter(|r| !r.mobile).all(|r| {
-                                if automatic { r.part.current_request_moved(&layout) } else { r.moved(&layout) }
-                            });
+                            && running.values().filter(|r| !r.mobile).all(|r| r.part.current_request_moved(&layout));
                         if (!automatic || !limited) && room.one_more(wifi_n, moving, now) {
                             // This deadline follows an admitted trial, never a refusal.
                             // A new 429/503 replaces it with the full server backoff.
@@ -1262,11 +1260,10 @@ impl Downloads {
                         let idx = info.idx();
                         let was_stopped = stopped.remove(&idx);
                         let cut_it = cutting.remove(&idx);
-                        // A connection that brought bytes: the server serves this download. For a part that broke and
-                        // was then refused, that was before it asked again.
+                        // Bytes from before a reconnect cannot clear a sibling's refusal deadline.
                         let layout = shared.snapshot();
                         let moved = info.moved(&layout);
-                        if !info.mobile && moved {
+                        if !info.mobile && info.part.current_request_moved(&layout) {
                             if matches!(res, Ok(SegEnd::Done)) {
                                 let now = Instant::now();
                                 room.completed(info.started, now);
@@ -1275,7 +1272,7 @@ impl Downloads {
                                     slots.sample_before_refill(&mut room, now, bytes, wifi_n, waiting.len(), || {
                                         mobile.is_none() && !was_taker && resume_at.is_none() && limit == 0
                                             && shared.resting.load(Ordering::Relaxed) == 0
-                                            && shared.server_waits.load(Ordering::Relaxed) == 0
+                                            && shared.retry_until.lock().is_none_or(|t| t <= now)
                                             && shared.wait_ms.load(Ordering::Relaxed) == 0
                                             && layout.len() < MAX_LAYOUT_PARTS && info.part.current_request_moved(&layout)
                                             && running.values().all(|r| r.part.current_request_moved(&layout))
@@ -1285,10 +1282,7 @@ impl Downloads {
                                     });
                                 }
                             }
-                            room.served(match &res {
-                                Ok(SegEnd::Refused { asked, .. }) => *asked,
-                                _ => Instant::now(),
-                            });
+                            room.served(Instant::now());
                         }
                         // The server refused the download itself, not one connection more.
                         let mut refused = false;
@@ -1430,7 +1424,7 @@ impl Downloads {
                             clock.on_bytes(now, delta);
                         }
                         // Waiting out the server's Retry-After, tick by tick, is not a stall either.
-                        let held_back = resume_at.is_some() || shared.server_waits.load(Ordering::Relaxed) > 0;
+                        let held_back = resume_at.is_some() || shared.retry_until.lock().is_some_and(|t| t > now);
                         if held_back {
                             clock.excuse(last_report.elapsed(), now);
                         }
@@ -1563,13 +1557,24 @@ impl Downloads {
             // A connection that brought bytes and is ended here (a stall) counts as served too, so an older refusal, which
             // was about one more beside it, says nothing about the next request.
             let layout = shared.snapshot();
-            if running.values().any(|r| !r.mobile && r.moved(&layout)) {
+            if running.values().any(|r| !r.mobile && r.part.current_request_moved(&layout)) {
                 room.served(Instant::now());
             }
             // Every segment task is over before anything else happens: no late write can land after this.
             set.abort_all();
             while set.join_next().await.is_some() {}
             drop(set);
+
+            // A fallback GET can cover every unfinished range. Wait only at this transition,
+            // after all workers have joined. Independent ranges can run during normal retries.
+            if matches!(outcome, Outcome::Fallback | Outcome::Refused | Outcome::Expired | Outcome::Stalled)
+                || (matches!(outcome, Outcome::Page) && held_of(&layout) == 0)
+            {
+                let deadline = *shared.retry_until.lock();
+                if let Some(until) = deadline.max(resume_at).filter(|t| *t > Instant::now()) {
+                    tokio::time::sleep_until(until.into()).await;
+                }
+            }
 
             let outcome = if matches!(outcome, Outcome::Refused) {
                 // The bytes are saved first: asking can take a few seconds.
@@ -1919,7 +1924,11 @@ impl Downloads {
     /// One failed attempt of a segment: wait the backoff, say whether to go on. Offline does not use up tries.
     async fn part_retry(&self, shared: &PartsShared, attempts: &mut u32, retry_after: Option<Duration>) -> bool {
         let _resting = Resting::new(&shared.resting);
-        let _server_wait = retry_after.filter(|d| !d.is_zero()).map(|_| Resting::new(&shared.server_waits));
+        // The worker can be cancelled by a sibling. Its replacement still covers these bytes.
+        if let Some(delay) = retry_after.filter(|d| !d.is_zero()) {
+            let mut deadline = shared.retry_until.lock();
+            *deadline = (*deadline).max(Some(Instant::now() + delay));
+        }
         if self.is_offline() {
             tokio::time::sleep(Duration::from_secs(2).max(retry_after.unwrap_or_default())).await;
             return true;
@@ -2049,6 +2058,11 @@ impl Downloads {
                 }
             }
             let mut reply = judge_part(status, &headers, pos, end, shared.total, &shared.validator);
+            if matches!(reply, PartReply::Body) && !shared.validator.is_empty()
+                && self.update(id, |r, live| response_matches(r, live, resp.url().as_str())) != Some(true)
+            {
+                return SegEnd::Fatal(Event::ValidatorChanged);
+            }
             if let Some(t) = take.take() {
                 match t.answered(shared, reply) {
                     Ok(part) => (idx, reply) = (part, PartReply::Body),
@@ -3470,6 +3484,24 @@ mod tests {
             assert_eq!(d.state_of("dl_a"), Some(State::Paused(PauseReason::Storage)));
         });
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn cancelling_workers_keeps_the_longest_range_wait_for_fallback() {
+        let (rt, dir, d, file) = super::super::tests::gap_download("fallback_delay");
+        let shared = PartsShared::new(file, plan_split(1024, 2), 1024, ETAG.into(), 0, Arc::default());
+        let start = Instant::now();
+        rt.block_on(async {
+            for delay in [30, 2] {
+                let mut attempts = 0;
+                let retry = d.part_retry(&shared, &mut attempts, Some(Duration::from_secs(delay)));
+                tokio::pin!(retry);
+                assert!(futures::poll!(retry.as_mut()).is_pending());
+            }
+        });
+        assert_eq!(shared.resting.load(Ordering::Relaxed), 0);
+        assert!(shared.retry_until.lock().is_some_and(|t| t >= start + Duration::from_secs(30)));
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
