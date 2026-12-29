@@ -26,19 +26,19 @@ const row = (o) => ({
 
 /** The background job itself (task.ts), with the native packages and the search stack stubbed. */
 async function jobAtStart() {
-  const job = { saved: new Map(), registered: null, fail: true, calls: 0 };
+  const job = { saved: new Map(), registered: null, fail: true, calls: 0, keyReads: 0, keys: [], torznab: [{ id: 'private-provider' }] };
   globalThis.__job = job;
   const stubs = {
     'expo-background-task': `export const BackgroundTaskResult = {}; export const registerTaskAsync = async (name, o) => { __job.calls++; if (__job.fail) throw new Error('busy'); __job.registered = o; }; export const unregisterTaskAsync = async () => { __job.registered = null; };`,
-    'expo-task-manager': 'export const defineTask = () => {}; export const isTaskRegisteredAsync = async () => __job.registered !== null;',
+    'expo-task-manager': 'export const defineTask = (_, fn) => { __job.run = fn; }; export const isTaskRegisteredAsync = async () => __job.registered !== null;',
     'expo-sqlite/kv-store': 'export default { getItemSync: (k) => __job.saved.get(k) ?? null, setItemSync: (k, v) => { __job.saved.set(k, v); } };',
     react: 'export const useSyncExternalStore = () => null;',
     'maglev-engine': 'export const maglevEngine = { noteNewsUse: async () => {} };',
-    './native': 'export const postWatchNotification = 0, watchNetwork = 0, cancelWatchNotification = () => {};',
-    '../../components/search/extra': 'export const loadExtraProviders = 0;',
-    '../../components/search/meta': 'export const providerMap = 0;',
-    '../prefs/search': 'export const getSearchPrefs = 0;',
-    '../search/aggregate': 'export const searchAll = 0;',
+    './native': 'export const postWatchNotification = async () => true, watchNetwork = async () => ({ connected: true, unmetered: true, globalWifiOnly: false }), cancelWatchNotification = () => {};',
+    '../../components/search/extra': 'export const loadExtraProviders = async (providers, key) => Promise.all(providers.map(p => key(p.id)));',
+    '../../components/search/meta': 'export const providerMap = () => new Map();',
+    '../prefs/search': 'export const getSearchPrefs = () => ({ enabled: [], torznab: __job.torznab }); export const getTorznabApiKey = async () => String(++__job.keyReads);',
+    '../search/aggregate': 'export const searchAll = async (q, c, opts) => { __job.keys.push(opts.extraProviders[0]); if (__job.changeSources) { __job.changeSources = false; __job.torznab = [{ id: "replacement" }]; } return { sources: [{ state: "empty" }], results: [] }; };',
     '../search/safety': 'export const riskySources = 0;',
   };
   require('node:module').registerHooks({
@@ -60,6 +60,22 @@ async function jobAtStart() {
   await task.syncWatchTask?.();
   check('and removes a job that has nothing left to watch', job.registered === null);
   check('the app syncs the job when it starts', /void syncWatchTask\(\);/.test(require('fs').readFileSync(require('path').join(__dirname, '../app/_layout.tsx'), 'utf8')));
+  const fill = () => {
+    job.saved.clear();
+    store.addWatchToStore({ query: 'First title', category: 'movies', intervalHours: 1 });
+    store.addWatchToStore({ query: 'Second title', category: 'movies', intervalHours: 1 });
+  };
+  fill();
+  await job.run();
+  check('two due watches share one credential read', job.keyReads === 1 && job.keys.join() === '1,1', job.keys);
+  fill();
+  await job.run();
+  check('a new background cycle reads credentials again', job.keyReads === 2 && job.keys.join() === '1,1,2,2', job.keys);
+  fill();
+  job.changeSources = true;
+  await job.run();
+  check('replacing the source list drops the previous credentials', job.keyReads === 4 && job.keys.slice(-2).join() === '3,4', job.keys);
+
 }
 
 async function main() {

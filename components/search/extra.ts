@@ -8,6 +8,6 @@ export function buildExtraProviders(torznab: SearchPrefs['torznab']): SearchProv
 }
 
 /** Torznab providers with keys read from secure storage: for real searches and Test now. */
-export async function loadExtraProviders(torznab: SearchPrefs['torznab']): Promise<SearchProvider[]> {
-  return Promise.all(torznab.map(async (t) => createTorznabProvider(t, await getTorznabApiKey(t.id))));
+export async function loadExtraProviders(torznab: SearchPrefs['torznab'], loadKey = getTorznabApiKey): Promise<SearchProvider[]> {
+  return Promise.all(torznab.map(async (t) => createTorznabProvider(t, await loadKey(t.id))));
 }

@@ -8,7 +8,7 @@ import * as TaskManager from 'expo-task-manager';
 import Storage from 'expo-sqlite/kv-store';
 import { loadExtraProviders } from '../../components/search/extra';
 import { providerMap } from '../../components/search/meta';
-import { getSearchPrefs } from '../prefs/search';
+import { getSearchPrefs, getTorznabApiKey, type SearchPrefs } from '../prefs/search';
 import { searchAll } from '../search/aggregate';
 import { riskySources } from '../search/safety';
 import { runWatchCycle, type CycleDeps } from './cycle';
@@ -23,10 +23,9 @@ const WATCH_TASK = 'maglev-watch-check';
  * Searches the way the Search tab does, never adult, and fails when no source answered. The prefs go in whole, so
  * "Trusted uploaders only" drops the same uploads here as in Search.
  */
-async function searchOnce(query: string, category: Watch['category']) {
-  const prefs = getSearchPrefs();
+async function searchOnce(query: string, category: Watch['category'], prefs: SearchPrefs, loadKey: typeof getTorznabApiKey) {
   const providers = providerMap(prefs);
-  const extraProviders = await loadExtraProviders(prefs.torznab);
+  const extraProviders = await loadExtraProviders(prefs.torznab, loadKey);
   const ac = new AbortController();
   const update = await searchAll(query, category === 'adult' ? 'all' : category, {
     ...prefs,
@@ -52,12 +51,30 @@ function watchSafety(): WatchSafety {
 
 function liveDeps(): CycleDeps {
   const store = createWatchStore(Storage);
+  // Read credentials only when a due search needs them. Changes to the source list or a new cycle drop the keys.
+  let sources: SearchPrefs['torznab'] | undefined;
+  const keys = new Map<string, string>();
+  const loadKey = async (id: string) => {
+    const cached = keys.get(id);
+    if (cached !== undefined) return cached;
+    const key = await getTorznabApiKey(id);
+    // An empty read can also be a temporary failure to reach secure storage.
+    if (key) keys.set(id, key);
+    return key;
+  };
   return {
     now: () => Date.now(),
     list: store.list,
     save: store.save,
     network: watchNetwork,
-    search: searchOnce,
+    search: (query, category) => {
+      const prefs = getSearchPrefs();
+      if (prefs.torznab !== sources) {
+        sources = prefs.torznab;
+        keys.clear();
+      }
+      return searchOnce(query, category, prefs, loadKey);
+    },
     notify: postWatchNotification,
     safety: watchSafety,
   };
