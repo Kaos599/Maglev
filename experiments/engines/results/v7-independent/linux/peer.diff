@@ -1,0 +1,10 @@
+--- instrumented/torrent.py
++++ peer-harness/torrent.py
+@@ -93 +93,3 @@
+-    peer = Server((bind, 0), Peer)
++    peer_bind = "198.51.100.1"
++    __import__("network_gate").active_interfaces()
++    peer = Server((peer_bind, 0), Peer)
+@@ -96 +98 @@
+-            body = _encode({b'interval': 60, b'peers': socket.inet_aton(bind) + struct.pack('>H', peer.server_address[1])})
++            body = _encode({b'interval': 60, b'peers': socket.inet_aton(peer_bind) + struct.pack('>H', peer.server_address[1])})

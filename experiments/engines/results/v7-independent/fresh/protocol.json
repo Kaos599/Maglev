@@ -1,0 +1,12 @@
+{"seed":8726391,"rounds":5,"payload":"random.Random(seed+round_index).randbytes(int(size*1048576))","order":"rotate left by (case_index+round_index) modulo 4 per build comparison","engines":["baseline","maglev","old8","default"],"groups":["v6 vs frozen","v6 vs integrated"],"memory":{"processes":4,"rounds":4,"cases":["ferry","relay","plateau"]},"profiles":{
+"ferry":{"size":15.3125,"delay":0.067,"shared":8.875,"decisions":true},
+"relay":{"size":11.1875,"delay":0.043,"redirect":true,"redirect_delay":0.131,"rate":6.125,"drop":true,"decisions":true},
+"sluice":{"size":21.0625,"delay":0.019,"rate":3.125,"caps":[[0,1],[1.73,7],[2.37,3]],"decisions":true},
+"flap":{"size":25.4375,"delay":0.091,"rate":4.75,"caps":[[0,5],[0.56,2],[1.32,9],[2.78,1]],"decisions":true},
+"plateau":{"size":37.8125,"delay":0.008,"rate":8.625,"shared":21.375,"slow":1.8125,"decisions":true},
+"edge":{"size":8.03125,"delay":0.144,"rate":3.875,"decisions":true},
+"narrow":{"size":7.96875,"delay":0.144,"rate":3.875,"decisions":true},
+"embargo":{"size":13.5625,"delay":0.037,"busy":true,"retry_after":2,"rate":5.375,"decisions":true},
+"fracture":{"size":17.8125,"delay":0.116,"drop":true,"shared":7.25,"caps":[[0,3],[1.58,6]],"retry_after":"date","decisions":true},
+"orbit":{"size":19.6875,"delay":0.213,"rate":7.125,"redirect":true,"redirect_delay":0.073,"decisions":true}
+}}

@@ -1,0 +1,8 @@
+suite,cases,rows,valid,downloads
+suite,26,650,650,650
+pilot,9,144,144,144
+regressions,12,192,192,192
+unseen,13,208,208,208
+turnover,16,128,128,128
+regressions-memory,4,64,64,256
+unseen-memory,3,48,48,192
