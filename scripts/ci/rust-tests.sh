@@ -6,31 +6,31 @@
 set -euo pipefail
 export RUST_TEST_THREADS=2
 
-logs=$(mktemp -d)
-trap 'rm -rf "$logs"' EXIT
 suite=(cargo test --manifest-path native/maglev-core/Cargo.toml --no-default-features)
 # Compile once up front so a compiler error fails immediately with a live log.
 "${suite[@]}" --no-run
-groups=(engine:: http_dl::driver::segments:: http_dl::driver::stream_run::)
+
+run_group() {
+  local label=$1
+  shift
+  # Stream both channels even if another group hangs. pipefail preserves Cargo failures.
+  "${suite[@]}" -- "$@" 2>&1 | sed -u "s/^/[$label] /"
+}
+
 skip=()
 pids=()
-for group in "${groups[@]}"; do
+for group in engine:: http_dl::driver::segments:: http_dl::driver::stream_run::; do
   # A test matching two filters belongs to the first one. Apply the same
   # partition to every Cargo target, including integration and doc tests.
-  "${suite[@]}" -- "$group" "${skip[@]}" > "$logs/$group" 2>&1 &
+  run_group "$group" "$group" "${skip[@]}" &
   pids+=("$!")
   skip+=(--skip "$group")
 done
-"${suite[@]}" -- "${skip[@]}" > "$logs/remaining" 2>&1 &
+run_group remaining "${skip[@]}" &
 pids+=("$!")
-groups+=(remaining)
 
 failed=0
-for i in "${!pids[@]}"; do
-  group=${groups[i]}
-  echo "::group::Rust tests ($group)"
-  wait "${pids[i]}" || failed=1
-  cat "$logs/$group"
-  echo "::endgroup::"
+for pid in "${pids[@]}"; do
+  wait "$pid" || failed=1
 done
 exit "$failed"

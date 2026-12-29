@@ -410,7 +410,9 @@ jobs:
         env:
           MAGLEV_FILTER_LISTS: ${{ runner.temp }}/filter-lists
           MAGLEV_FILTER_RESOURCES: ${{ runner.temp }}/filter-resources.json
-        run: bash scripts/ci/rust-tests.sh
+        run: |
+          bash scripts/ci/rust-tests.test.sh
+          bash scripts/ci/rust-tests.sh
 
       - name: Test torrent file writes and deletion
         shell: bash
