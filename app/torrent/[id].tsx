@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from 'react';
-import { FlatList, Linking, ScrollView, Share, StyleSheet, Text, View, type LayoutChangeEvent, useWindowDimensions } from 'react-native';
+import { BackHandler, FlatList, Linking, ScrollView, Share, StyleSheet, Text, View, type LayoutChangeEvent, useWindowDimensions } from 'react-native';
 import { useIsFocused, useLocalSearchParams, useRouter } from 'expo-router';
 import * as Clipboard from 'expo-clipboard';
 import { maglevEngine, type DetailFile, type FilePriority, type TorrentLimits } from 'maglev-engine';
@@ -172,15 +172,23 @@ export default function TorrentDetailScreen() {
   const [tab, setTab] = useState<Tab>('files');
   const { detail, pieces, status, error, tick, retry } = useTorrentDetail(id, tab === 'pieces');
   const focused = useIsFocused();
-  const handoff = useRef<object | null>(null);
-  useLayoutEffect(() => () => { handoff.current = null; }, [id, focused]);
+  const handoff = useRef<ReturnType<typeof BackHandler.addEventListener> | null>(null);
+  const cancelHandoff = useCallback(() => {
+    handoff.current?.remove();
+    handoff.current = null;
+  }, []);
+  useLayoutEffect(() => cancelHandoff, [cancelHandoff, id, focused]);
   const openAfterSheet = (open: () => void) => {
     if (!focused) return;
-    const ticket = {};
-    handoff.current = ticket;
+    cancelHandoff();
+    const back = BackHandler.addEventListener('hardwareBackPress', () => {
+      cancelHandoff();
+      return true;
+    });
+    handoff.current = back;
     afterSheetCloses(() => {
-      if (handoff.current !== ticket) return;
-      handoff.current = null;
+      if (handoff.current !== back) return;
+      cancelHandoff();
       open();
     });
   };
@@ -644,9 +652,10 @@ export default function TorrentDetailScreen() {
   }, [matchedFiles, filtering]);
 
   const goBack = useCallback(() => {
+    cancelHandoff();
     if (router.canGoBack()) router.back();
     else router.replace('/');
-  }, [router]);
+  }, [cancelHandoff, router]);
 
   const applyPriority = useCallback(
     async (indices: number[], priority: FilePriority) => {
@@ -2009,7 +2018,7 @@ const makeStyles = (c: ThemeColors) =>
     selectAllPressed: { backgroundColor: c.surfaceRaised },
     selectAllLabel: { ...type.bodyStrong, fontSize: type.size.base, color: c.textMuted, textAlign: 'center' },
     selectActionRow: { flexDirection: 'row' },
-    selectAction: { flex: 1, minWidth: touch.min, minHeight: touch.min, borderRadius: radius.md, alignItems: 'center', justifyContent: 'center', gap: spacing.xs, padding: spacing.xs },
+    selectAction: { flex: 1, minWidth: 48, minHeight: 60, borderRadius: radius.md, alignItems: 'center', justifyContent: 'center', gap: spacing.xs, padding: spacing.xs },
     selectActionLabel: { ...type.body, fontSize: type.size.md, textAlign: 'center' },
     selectCount: { ...type.bodyStrong, fontSize: type.size.base, color: c.text, flex: 1 },
     muted: { ...type.body, fontSize: type.size.md, color: c.textMuted },
