@@ -1,6 +1,6 @@
 import { periodic, syncPeriodic, type Schedule } from '../../utils/backup/periodic';
 import React, { useCallback, useMemo, useRef, useState } from 'react';
-import { StyleSheet, Text } from 'react-native';
+import { AppState, StyleSheet, Text } from 'react-native';
 import { Stack, useFocusEffect, useRouter } from 'expo-router';
 import { maglevEngine } from 'maglev-engine';
 import { useTheme } from '../../context/ThemeContext';
@@ -61,14 +61,15 @@ export default function BackupSettings() {
   const startCompleted = useRef<{ generation: number; startResult: StartAddedResult } | null>(null);
   const focused = useRef(false);
   const focusGeneration = useRef(0);
+  const scheduleRead = useRef(0);
   const loadSchedule = useCallback(async () => {
-    const focus = focusGeneration.current;
+    const read = ++scheduleRead.current;
     setSchedule(undefined);
     try {
       const saved = await periodic('load');
-      if (focus === focusGeneration.current) setSchedule(saved);
+      if (read === scheduleRead.current) setSchedule(saved);
     } catch {
-      if (focus === focusGeneration.current) setMessage({ tone: 'danger', ...copy.scheduleLoadFailed });
+      if (read === scheduleRead.current) setMessage({ tone: 'danger', ...copy.scheduleLoadFailed });
     }
   }, []);
   useFocusEffect(useCallback(() => {
@@ -81,7 +82,16 @@ export default function BackupSettings() {
     const completed = startCompleted.current;
     if (completed) setStep((current) => current.kind === 'done' && current.generation === completed.generation
       ? { ...current, startResult: completed.startResult } : current);
-    return () => { focused.current = false; focusGeneration.current++; };
+    // The worker can finish while this route stays focused in the background.
+    const subscription = AppState.addEventListener('change', state => {
+      if (state === 'active' && !savingSchedule.current) void loadSchedule();
+    });
+    return () => {
+      subscription.remove();
+      scheduleRead.current++;
+      focused.current = false;
+      focusGeneration.current++;
+    };
   }, [dismissReview, loadSchedule]));
   const proposed: HourlyOptions = { parts: exportParts.filter(part => part !== 'history'), includeStats };
   const hasProposal = proposed.parts.length > 0 || includeStats;
@@ -94,6 +104,7 @@ export default function BackupSettings() {
         !contentsChanged || !schedule.folder || !schedule.name)) return;
     if (action === 'folder' && !schedule.options && !hasProposal) return;
     savingSchedule.current = true;
+    scheduleRead.current++;
     setChanging(true);
     dismissReview();
     setMessage(null);

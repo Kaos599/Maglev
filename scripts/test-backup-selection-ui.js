@@ -26,6 +26,7 @@ const standard = all.filter((p) => p !== 'history');
 function screen({ storedStats = false, restore, schedule = {}, syncPeriodic = async () => {} } = {}) {
   let states = [], at = 0, tree;
   let focusSetup, focusCleanup;
+  const listeners = new Set();
   const calls = { exports: [], restores: [], picks: 0, starts: [] };
   let startResult = { started: 0, torrentsNotStarted: 0, pending: emptyPending, queuesMissing: 0 };
   let saveResult = { cancelled: true }, pickResult = { cancelled: true }, applyResult = {
@@ -55,7 +56,12 @@ function screen({ storedStats = false, restore, schedule = {}, syncPeriodic = as
   const parts = Object.fromEntries(['Banner', 'Button', 'ButtonPair', 'ListRow', 'Toggle', 'SectionHeader'].map((x) => [x, x]));
   const mock = {
     react: { __esModule: true, default: hooks, ...hooks },
-    'react-native': { StyleSheet: { create: (x) => x }, Text: 'Text' },
+    'react-native': { StyleSheet: { create: (x) => x }, Text: 'Text',
+      AppState: { addEventListener: (event, fn) => {
+        assert.equal(event, 'change');
+        listeners.add(fn);
+        return { remove: () => listeners.delete(fn) };
+      } } },
     'expo-router': { Stack: { Screen: 'Stack.Screen' }, useRouter: () => ({ push() {} }),
       useFocusEffect: (fn) => { if (!focusSetup) { focusSetup = fn; focusCleanup = fn(); } } },
     'maglev-engine': { maglevEngine: { pickFolder: async () => ({ uri: 'content://folder', displayName: 'Copies', permissionPersisted: true }) } },
@@ -129,6 +135,8 @@ function screen({ storedStats = false, restore, schedule = {}, syncPeriodic = as
     setSave: (r) => { saveResult = r; }, setPick: (r) => { pickResult = r; }, setApply: (r) => { applyResult = r; },
     setStart: (r) => { startResult = r; }, setSchedule: (next) => { schedule = next; },
     blur: () => { if (focusCleanup) focusCleanup(); },
+    appState: state => listeners.forEach(fn => fn(state)),
+    subscriptions: () => listeners.size,
     focus: () => { if (focusSetup) focusCleanup = focusSetup(); render(); } };
 }
 
@@ -275,6 +283,28 @@ function screen({ storedStats = false, restore, schedule = {}, syncPeriodic = as
       options: { parts: ['bookmarks'], includeStats: false } };
     const folderRow = ui => ui.find('ListRow', p => p.title === 'Backup folder and contents');
     const settle = async ui => { await new Promise(setImmediate); ui.render(); };
+    const foreground = screen({ schedule: saved });
+    const unfinished = () => foreground.rows('Caption').some(row => String(row.props.children).includes('Backup unfinished'));
+    await settle(foreground);
+    assert(unfinished());
+    foreground.appState('background');
+    foreground.setSchedule({ ...saved, failed: false });
+    foreground.appState('active');
+    await settle(foreground);
+    assert(!unfinished(), 'returning to the open screen must reflect a successful background retry');
+    let resolveOld;
+    foreground.setSchedule(new Promise(resolve => { resolveOld = resolve; }));
+    foreground.appState('active');
+    foreground.setSchedule(saved);
+    foreground.appState('active');
+    await settle(foreground);
+    resolveOld({ ...saved, failed: false });
+    await settle(foreground);
+    assert(unfinished(), 'a late read must not hide a newer failure');
+    foreground.blur();
+    assert.equal(foreground.subscriptions(), 0);
+    foreground.focus();
+    assert.equal(foreground.subscriptions(), 1);
     const ui = screen({ schedule: saved, storedStats: true });
     await settle(ui);
     await ui.press(folderRow(ui));
