@@ -69,10 +69,11 @@ function layout({ cache = true, pathname = '/', onboarded = true } = {}) {
       return key;
     },
     clearTimeout: (key) => timers.delete(key),
+    async syncTrackers() {},
     SplashScreen: { preventAutoHideAsync: async () => {}, hideAsync: async () => {} },
     lazyHost: () => 'NewsSync', installGlobalHandler() {}, setCurrentRoute() {}, afterFirstFrame: () => () => {},
     privateSession: { wipe() {} }, endPrivateSiteChoices() {}, watchRollup() {},
-    syncScheduleToNative() {}, syncFeedAutomationToNative() {}, syncWatchTask() {},
+    syncScheduleToNative() {}, syncFeedAutomationToNative() {}, syncWatchTask() {}, async syncPeriodic() {},
     restartStalledStart: async () => { restarts.push(now); return restartWorks; },
   });
   function find(node, predicate) {

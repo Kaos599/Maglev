@@ -2254,3 +2254,67 @@ test('legacy icon normalization still compares the raw SQLite row before writing
   assert.deepEqual(f.read(K.browser), { showSiteIcons: false });
   assert.equal(f.browser.getBrowserPrefs().desktopMode, false);
 });
+
+test('a cold settings wake reads account names without starting the downloader and fails closed on read errors', async t => {
+  const f = fixture(t);
+  localSettings(f);
+  f.reboot();
+  f.engine.debridAccounts = async () => ({ ok: false, code: 'NOT_INITIALIZED' });
+  const native = { debridAccounts: async () => ({ ok: true, accounts: [
+    { service: 'torbox', connected: true }, { service: 'alldebrid', connected: false },
+  ] }) };
+  const io = ioModule({ ...f.mocks, 'expo-modules-core': {
+    requireOptionalNativeModule: name => name === 'MaglevEngine' ? native : null,
+  } });
+  const collect = () => io.collectBackup({ parts: ['settings'], scheduled: true });
+  const result = await collect();
+  assert.deepEqual(result.debridServices, ['torbox']);
+  assert.equal(result.settings.network.wifiOnly, true);
+  native.debridAccounts = async () => ({ ok: false });
+  await assert.rejects(collect, /Accounts unavailable/);
+});
+
+test('cold scheduled settings never retire a backup using silent loader defaults', async t => {
+  const { publishPeriodicBackup } = require('../utils/backup/rotation.ts');
+  for (const mode of ['missing row', 'bad group', 'invalid font', 'invalid folder']) {
+    const f = fixture(t);
+    if (mode !== 'missing row') {
+      const settings = localSettings(f);
+      if (mode === 'bad group') settings.appearance = null;
+      if (mode === 'invalid font') settings.appearance.fontStyle = 'broken';
+      if (mode === 'invalid folder') settings.storage.savedFolders = ['/valid', null];
+      f.seed(settingsKey, { version: types.SETTINGS_SCHEMA_VERSION, settings });
+    }
+    f.reboot();
+    const io = ioModule({ ...f.mocks, 'expo-modules-core': { requireOptionalNativeModule: () => f.engine } });
+    const store = {
+      load: async () => ({ enabled: true, revision: 1, current: { id: 'good' } }),
+      create: async () => assert.fail('Created a replacement for ' + mode),
+    };
+    await assert.rejects(publishPeriodicBackup(store, {
+      revision: 1, collect: io.collectBackup, options: { parts: ['settings'], includeStats: false },
+    }), /local settings/, mode);
+    assert.ok((await io.collectBackup({ parts: ['settings'] })).settings);
+  }
+});
+
+test('scheduled settings keep valid legacy migrations and omit device-only proxy credentials', async t => {
+  const { collectScheduledBackup } = require('../utils/backup/scheduled.ts');
+  const f = fixture(t);
+  const settings = localSettings(f);
+  settings.bandwidth.maxConnectionsPerTorrent = 40;
+  settings.network.proxy.password = '';
+  delete settings.storage.sortByType;
+  f.mocks['expo-constants'].default.expoConfig.extra = { defaultListenPort: 6882 };
+  f.seed(settingsKey, { version: 3, settings });
+  f.reboot();
+  const io = ioModule({ ...f.mocks, 'expo-modules-core': { requireOptionalNativeModule: () => f.engine } });
+  const text = await collectScheduledBackup(io.collectBackup, { parts: ['settings'], includeStats: false });
+  const saved = JSON.parse(text).settings.settings;
+  assert.equal(saved.bandwidth.maxConnectionsPerTorrent, 60);
+  assert.equal(saved.network.listeningPort, 6882);
+  assert.equal(saved.appearance.fontStyle, 'mono');
+  assert.equal(saved.storage.sortByType.enabled, false);
+  assert.equal(saved.network.proxy.username, undefined);
+  assert.equal(saved.network.proxy.password, undefined);
+});

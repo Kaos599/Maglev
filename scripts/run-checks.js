@@ -105,6 +105,7 @@ test-crash-safety|engine|Local crash log, redaction, report, global handler and 
 test-018-bugs|engine|A call made during engine start waits for it; before any start it fails fast; no mock fallback in release.
 test-play-storage|downloads|Play while downloading and the low-storage protection rules.
 test-backup|settings|Backup and restore modules round-trip the data they own.
+test-backup-rotation|settings|A scheduled backup replaces the previous copy only after verification and survives interrupted cleanup.
 test-backup-selection-ui|settings|Backup screens reset history consent and show partial restore failures.
 test-backup-preservation|settings|Backup validation and imports preserve existing choices and reject ambiguous updates.
 test-backup-restore-reads|settings|A failed read blocks restoration before it can replace local data.

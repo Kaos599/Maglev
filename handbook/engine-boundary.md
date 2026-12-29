@@ -927,6 +927,12 @@ Planned, not built: this is the contract the build follows (design: [designs/net
 - **Errors.** No new code reaches TS. `LINK_REFUSED` keeps its words and actions (Paste new link); for a host in `browserHosts` it now comes only after the relay was tried or couldn't start, and its `details.relay` is `refused`, `unavailable` or `not_from_browser` (shown nowhere; the debug log only). An answer with `Maglev-Relay: refused-target` or `refused-proxy` is the relay's, never the site's refusal: it makes the relay `unavailable` for that host and is not the round's try. `NETWORK` with `details.relay: "busy"` is the busy stop (a download after 60 s of busy answers, or a probe whose own time limit ran out while busy); `utils/downloadCopy.ts` gives it its own words, "Too many downloads are going through Android's connection at once. Maglev tries again shortly.", with Retry, instead of NETWORK's connection-error copy.
 - **Log.** A refused stream probe logs `probe refused status= proto= via= host= server= cf_ray= referer= origin= user_agent= cookie=` (header presence as `yes`/`no`, never a value, a path, a query or a secret); the relay logs `relay wanted`, `granted`, `answered`, `refused`, `busy`, `busy_gave_up`, `redirect_host`, `unavailable`, `not_from_browser` and `revoked` with the host, the stack and the protocol only.
 
+## Default trackers
+
+Search keeps only the source's own trackers in a magnet, including results cached before a Settings change. Assistant rebuilds public magnets from the verified hash and name. Search Share and Copy send the hash alone.
+
+Android snapshots trackerDefaults into default_trackers for new adds. Rust waits for public metadata before installing the selection, never during magnet resolution, repair, restore or duplicate merging. HTTPS updates are capped at 512 KiB while reading. Scheduling errors are independent of import success.
+
 ## Events
 
 | Event | Payload | When |
@@ -1353,6 +1359,10 @@ State rules Rust enforces:
 - Torrents, their states, `pausedBy`, `addedAt` and the config survive process death.
 - A torrent never switches folders and never starts over from zero without the person choosing it. Files deleted while Maglev was closed are not made again on the next start (see Needs your choice).
 
+## Browser proxy
+
+Android's browserProxy resolves after WebView applies the SOCKS5 override or clears it. The browser stays closed on an invalid address, login requirement or unsupported override. Video extraction uses the saved proxy separately through yt-dlp with remote DNS.
+
 ## Error codes
 
 Rust picks the code and writes a plain-English `message`. For Rust's torrent and link codes, the app shows that message unless the tables below give it its own words and buttons. For video-site and sign-in results (Kotlin, yt-dlp) screens never show `message` (`debugMessage` in TS): it can hold yt-dlp's text, which can hold cookie values and account names. Each such code shows the copy Maglev holds for it (`VIDEO_SITE_MESSAGES`, `signInCopy`, `QuickShareText`), and a code without copy shows the fixed fallback ([spec](../specs/video-sites-cookies/README.md#copy-only-from-codes)). A code the app doesn't know falls back to "Something went wrong." with Retry.
@@ -1673,3 +1683,11 @@ Stream probes include optional `subtitleTracks` with an opaque `id`, a display
 its id as the stream variant without an audio id. The original manifest is
 read again to resolve the exact choice. The result is a separate subtitle file.
 Caption URLs and signed query parameters stay out of the probe response.
+
+## Scheduled backups
+
+The `configure` payload accepts an optional `expectedRevision` (zero before the first change). Android compares it under the journal lock before updating consent. A stale form or a late rollback cannot replace a newer selection. The caller reloads the schedule on conflict.
+
+The Expo background task claims an hour in Android storage before collecting selected parts. For Settings it reads connected service names from the local Android debridAccounts operation, even when the downloader has not started. A failed account read stops publication. The periodicBackup operation accepts a command and JSON payload. The native journal checks the revision and document identities before publishing. Restore authenticates encrypted files with the installation's Android Keystore key.
+
+The retained count records interrupted candidates whose contents changed. Only a readable mismatched pending file can be left behind. This never authorizes dropping a previous verified copy. A durable key-use marker and the current copy prohibit replacement key generation after a temporary lookup failure. Scheduled copies are device-bound. Manual exports remain portable.

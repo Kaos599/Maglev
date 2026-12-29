@@ -444,6 +444,8 @@ downloads-keep-trying:
     after three tries.
   default: Off
   when: Only shown when Retry failed downloads is not Off.
+downloads-default-trackers:
+  summary: Choose the trackers Maglev adds to new public torrents. Private, duplicate and restored torrents keep their own trackers.
 downloads-offer-links:
   summary: Asks whether to download a link on your clipboard when you open Maglev.
   default: On
@@ -496,8 +498,8 @@ licenses-read:
   summary: Opens the full GNU General Public License v3.0 text, the license Maglev
     uses, on GitHub.
 network-advanced:
-  summary: Opens the advanced network settings for port, peer finding, proxy,
-    encryption and the IP blocklist.
+  summary: Opens settings for the SOCKS5 proxy, port, encryption, peer discovery
+    and blocked addresses.
 network-dht:
   summary: Finds peers without a tracker through the distributed hash table.
   default: On
@@ -515,7 +517,8 @@ network-port:
   summary: The port Maglev listens on for incoming peer connections, from 1024 to 65535.
   default: "6881"
 network-proxy-enable:
-  summary: Sends peer and web traffic through a SOCKS5 proxy.
+  summary: Sets the SOCKS5 proxy for downloads and browsing. Maglev's browser
+    needs a proxy without a login.
   default: Off
 network-proxy-host:
   summary: The address of the SOCKS5 proxy.
@@ -765,6 +768,19 @@ subtitles-sources:
 tips-open:
   summary: "Opens the Tips deck: short how-to cards by topic, one at a time, and
     it remembers where you stopped."
+trackers-built-in:
+  summary: Include Maglev's built-in trackers on new public torrents.
+  default: On
+trackers-custom:
+  summary: Paste tracker addresses separated by spaces. Clear the field to remove them.
+trackers-daily:
+  summary: Check the imported list once a day. Android may delay background checks.
+  default: On
+  when: Requires a list imported from a URL.
+trackers-import:
+  summary: Enter an HTTPS address for a list with one tracker per line. Clear the address to forget the imported list.
+trackers-refresh:
+  summary: Fetch the list again now. If the update fails, Maglev keeps the previous list.
 updates-ad-list:
   summary: Shows when the ad and tracker filter list last updated, with a Check
     now button.

@@ -89,7 +89,7 @@ async function main() {
     check('size is binary (558.19 MB)', r[0].sizeBytes === Math.round(558.19 * 1024 * 1024), String(r[0].sizeBytes));
     const d = ab.parseDetail(fx('audiobookbay_detail.html'), r[0].name);
     check('info hash from the post page', d.infoHash === '9a95bdf8921b97c53c96d2286d7ef4be0aa8a7cf', d.infoHash);
-    check('magnet built with trackers', d.magnet.startsWith('magnet:?xt=urn:btih:9a95bdf8') && d.magnet.includes('&tr='));
+    check('deferred magnet leaves default trackers to Add', d.magnet === `magnet:?xt=urn:btih:${d.infoHash}&dn=${encodeURIComponent(r[0].name)}`);
   }
 
   console.log('\n[5] EpubLibre (books)');

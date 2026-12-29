@@ -154,6 +154,9 @@ async function main() {
     check(`'${t}' moved to Advanced`, advanced.includes(`title="${t}"`) && !network.includes(`title="${t}"`));
   }
   check('Network links to the Advanced page', /router\.push\('\/settings\/network-advanced'/.test(network));
+  const { networkAdvancedCopy } = await import('../constants/copy.ts');
+  check('Network names the SOCKS5 proxy in the Advanced row',
+    network.includes('subtitle={advanced.rowSubtitle}') && networkAdvancedCopy.rowSubtitle.includes('SOCKS5 proxy'));
   check('Advanced page is registered in the layout', /settings\/network-advanced/.test(read('app/_layout.tsx')));
   const { SETTINGS_INDEX } = await import('../utils/settingsIndex.ts');
   const byId = (id) => SETTINGS_INDEX.find((e) => e.id === id);

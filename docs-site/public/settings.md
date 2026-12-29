@@ -1,8 +1,8 @@
 # Maglev settings reference
 
-_Complete index of all 40 Settings screens and 263 options in Maglev for Android, with plain-English explanations and defaults._
+_Complete index of all 41 Settings screens and 271 options in Maglev for Android, with plain-English explanations and defaults._
 
-Use the search box at the top of the **Settings** tab in Maglev to jump directly to any option and highlight it. This page lists all 263 options across 40 screens.
+Use the search box at the top of the **Settings** tab in Maglev to jump directly to any option and highlight it. This page lists all 271 options across 41 screens.
 
 ## About
 
@@ -31,6 +31,7 @@ Use the search box at the top of the **Settings** tab in Maglev to jump directly
 | Resume after restart | When downloads finish | Continues downloads after the phone restarts or Maglev updates. Default: On. |
 | Start shared links right away | Adding downloads | Starts shared magnets, torrent files and file links at once with all their files, with no card. Default: Off. A torrent file from a file manager still asks which files, and web pages still show the card. |
 | Ask about copied links | Adding downloads | Asks whether to download a link on your clipboard when you open Maglev. Default: On. Android shows a notice when Maglev reads the clipboard. |
+| Default trackers | Adding downloads | Choose the trackers Maglev adds to new public torrents. Private, duplicate and restored torrents keep their own trackers. |
 | Parts per download | Link downloads | Sets how many parts to split a link download into. Default: 8. Choose up to 256 parts. Maglev requests up to 32 at once, plus up to four with Boost. Auto (experimental) adjusts up to eight connections. Servers without range support use one. |
 | Video stream parts at once | Link downloads | Sets how many pieces of a video stream are fetched at once. Default: 6. More can be faster on a fast connection and uses more memory. |
 | Retry failed downloads | Link downloads | Sets the wait before a failed link download tries again by itself, from 1 to 1440 minutes, or Off. Default: 5 min. Only downloads that failed on a bad connection or a busy server try again. |
@@ -44,7 +45,7 @@ Use the search box at the top of the **Settings** tab in Maglev to jump directly
 | UPnP | Connection | Asks your router to open the incoming port automatically. Default: On. |
 | DHT | Connection | Finds peers without a tracker through the distributed hash table. Default: On. |
 | Local peer discovery | Connection | Finds peers for the same torrent on your local network. Default: On. |
-| SOCKS5 proxy | Proxy | Sends peer and web traffic through a SOCKS5 proxy. Default: Off. |
+| SOCKS5 proxy | Proxy | Sets the SOCKS5 proxy for downloads and browsing. Maglev's browser needs a proxy without a login. Default: Off. |
 | Host | Proxy | The address of the SOCKS5 proxy. Default: 127.0.0.1. |
 | Port | Proxy | The port the SOCKS5 proxy listens on. Default: 1080. |
 | Username | Proxy | The user name for a proxy that needs a login. Default: None. |
@@ -98,6 +99,8 @@ Use the search box at the top of the **Settings** tab in Maglev to jump directly
 
 | Option | Section | Notes |
 |---|---|---|
+| Backup folder and contents | General | No note yet. |
+| Hourly backups | General | No note yet. |
 | Export backup | General | Saves the parts you select to one unencrypted file. Anyone with the file can read it. Keep it somewhere private. |
 | Restore from backup | General | Opens a backup so you can review its contents and choose what to restore. |
 | Settings | What to back up | Saves app settings, including update and list preferences. Confirm before replacing settings on this phone. Browser preferences and bookmarks have separate switches. |
@@ -262,6 +265,16 @@ Use the search box at the top of the **Settings** tab in Maglev to jump directly
 | If the service doesn't have it | Adding torrents | Chooses what happens when the service doesn't have a torrent cached: ask, fetch it there, or download directly. Default: Ask. |
 | Remove from the service after download | Adding torrents | Tries to remove transfers Maglev added after saving the files. Turn this off to pick more files later. Premiumize keeps files and folders in your cloud storage. Default: On. |
 
+## Default trackers
+
+| Option | Section | Notes |
+|---|---|---|
+| Use built-in trackers | General | Include Maglev's built-in trackers on new public torrents. Default: On. |
+| Custom trackers | General | Paste tracker addresses separated by spaces. Clear the field to remove them. |
+| Import from URL | General | Enter an HTTPS address for a list with one tracker per line. Clear the address to forget the imported list. |
+| Refresh every 24 hours | General | Check the imported list once a day. Android may delay background checks. Default: On. Requires a list imported from a URL. |
+| Refresh now | General | Fetch the list again now. If the update fails, Maglev keeps the previous list. |
+
 ## Languages
 
 | Option | Section | Notes |
@@ -283,7 +296,7 @@ Use the search box at the top of the **Settings** tab in Maglev to jump directly
 | Wi-Fi only | General | Pauses downloads while you are on mobile data. Default: Off. |
 | Share on mobile data | General | Lets finished torrents keep uploading on mobile data; with it off, sharing waits for Wi-Fi. Default: Off. |
 | Only download over a VPN | General | Pauses downloads while no VPN is connected. Default: Off. |
-| Advanced | General | Opens the advanced network settings for port, peer finding, proxy, encryption and the IP blocklist. |
+| Advanced | General | Opens settings for the SOCKS5 proxy, port, encryption, peer discovery and blocked addresses. |
 
 ## Notifications
 

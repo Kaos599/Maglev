@@ -12,6 +12,7 @@ import { setClearance } from '../../utils/search/clearance';
 
 /** The WebView gives up after this long. */
 const SOLVE_TIMEOUT_MS = 60_000;
+const MAX_CHECK_PAGES = 4;
 
 // Reports the WebView's own User-Agent. Cloudflare ties cf_clearance to it, so every later request to the host reuses it.
 // It also reports the page title and whether a check is on screen, so a finished check is told from a running one.
@@ -57,7 +58,9 @@ export function CloudflareSolverSheet({
 }) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
-  const [timedOut, setTimedOut] = useState(false);
+  const [stopped, setStopped] = useState<'loop' | 'timeout' | null>(null);
+  const stoppedSession = useRef<object | null>(null);
+  const checkPages = useRef(0);
   const [attempt, setAttempt] = useState(0);
   /** True once the page has loaded and shows no check. */
   const [noCheck, setNoCheck] = useState(false);
@@ -90,11 +93,18 @@ export function CloudflareSolverSheet({
     setAttempt((n) => n + 1);
   };
 
+  // Keep the sheet controls active but reject pending page events and reads immediately.
+  const stop = useCallback((reason: 'loop' | 'timeout') => {
+    if (active.current !== session || stoppedSession.current === session) return;
+    stoppedSession.current = session;
+    setStopped(reason);
+  }, [session]);
+
   const check = useCallback(
     async (url: string) => {
-      if (active.current !== session) return;
+      if (active.current !== session || stoppedSession.current === session) return;
       const cookies = await getCookies(url);
-      if (active.current !== session) return;
+      if (active.current !== session || stoppedSession.current === session) return;
       const why = solveVerdict(cookies, before.current, onCheckPage.current);
       if (!why) {
         log(`staying open: clearance ${clearanceValue(cookies) ? (clearanceValue(cookies) === before.current ? 'is the old one' : 'found, page still checking') : 'not set yet'}`);
@@ -117,11 +127,13 @@ export function CloudflareSolverSheet({
     ua.current = null;
     onCheckPage.current = null;
     lastUrl.current = solverUrl;
-    setTimedOut(false);
+    stoppedSession.current = null;
+    checkPages.current = 0;
+    setStopped(null);
     setNoCheck(false);
     setReady(null);
     let alive = true;
-    const current = () => alive && active.current === session;
+    const current = () => alive && active.current === session && stoppedSession.current !== session;
     void (async () => {
       const initial = await getCookies(solverUrl);
       if (!current()) return;
@@ -140,7 +152,7 @@ export function CloudflareSolverSheet({
     const t = setTimeout(() => {
       if (current()) {
         log('timed out');
-        setTimedOut(true);
+        stop('timeout');
       }
     }, SOLVE_TIMEOUT_MS);
     return () => {
@@ -148,16 +160,21 @@ export function CloudflareSolverSheet({
       alive = false;
       clearTimeout(t);
     };
-  }, [visible, session, solverUrl, hasWebView]);
+  }, [visible, session, solverUrl, hasWebView, stop]);
 
   const onMessage = useCallback(
     (e: WebViewMessageEvent) => {
-      if (active.current !== session) return;
+      if (active.current !== session || stoppedSession.current === session) return;
       try {
         const m = JSON.parse(e.nativeEvent.data);
         if (typeof m?.ua === 'string' && m.ua) {
           ua.current = m.ua;
           onCheckPage.current = Boolean(m.box) || isCheckPageTitle(String(m.title ?? ''));
+          checkPages.current = onCheckPage.current ? checkPages.current + 1 : 0;
+          if (checkPages.current >= MAX_CHECK_PAGES) {
+            stop('loop');
+            return;
+          }
           setNoCheck(!onCheckPage.current);
           void check(lastUrl.current);
         }
@@ -165,26 +182,26 @@ export function CloudflareSolverSheet({
         // Not our message.
       }
     },
-    [check, session],
+    [check, session, stop],
   );
 
-  const stuck = timedOut && hasWebView;
+  const stuck = stopped !== null && hasWebView;
+  const offerBrowser = stopped === 'loop' || noCheck;
   return (
     <Sheet
       variant="full"
       visible={visible}
       onClose={close}
       title={`Check ${providerName}`}
-      subtitle={hasWebView ? "Cloudflare is checking that you're a person. If a box appears, tick it." : undefined}
+      subtitle={hasWebView && !stuck ? "Cloudflare is checking that you're a person. If a box appears, tick it." : undefined}
       returnFocusRef={returnFocusRef}
       testID="cloudflare-solver-sheet"
       footer={
         <View style={styles.foot}>
-          {stuck ? <Text style={styles.error}>{noCheck ? sourceCheckCopy.noCheck(providerName) : "Didn't finish. Try again or close."}</Text> : null}
-          {stuck && noCheck ? <Button label="Try again" variant="secondary" fullWidth onPress={retry} /> : null}
+          {stuck && offerBrowser ? <Button label="Try again" variant="secondary" fullWidth onPress={retry} /> : null}
           {stuck ? (
             <ButtonPair>
-              {noCheck ? (
+              {offerBrowser ? (
                 <Button label={refusedSourceCopy.open(providerName)} fullWidth onPress={openSite} />
               ) : (
                 <Button label="Try again" variant="secondary" onPress={retry} />
@@ -200,6 +217,10 @@ export function CloudflareSolverSheet({
       <View style={styles.web}>
         {!hasWebView ? (
           <Text style={styles.noWebView}>{noWebView.solver}</Text>
+        ) : stuck ? (
+          <Text style={styles.noWebView}>
+            {stopped === 'loop' ? 'This site keeps repeating the check.' : noCheck ? sourceCheckCopy.noCheck(providerName) : "The check didn't finish."}
+          </Text>
         ) : visible && ready === session ? (
           <WebView
             key={attempt}
@@ -207,7 +228,7 @@ export function CloudflareSolverSheet({
             injectedJavaScript={READ_PAGE}
             onMessage={onMessage}
             onLoadEnd={(e: { nativeEvent: { url?: string } }) => {
-              if (active.current === session) lastUrl.current = e.nativeEvent.url || solverUrl;
+              if (active.current === session && stoppedSession.current !== session) lastUrl.current = e.nativeEvent.url || solverUrl;
             }}
             nestedScrollEnabled
             javaScriptEnabled
@@ -228,5 +249,4 @@ const makeStyles = (c: ThemeColors) =>
     webview: { flex: 1, backgroundColor: c.bg },
     noWebView: { ...type.body, fontSize: type.size.md, color: c.textMuted, padding: spacing.lg },
     foot: { gap: spacing.sm },
-    error: { ...type.body, fontSize: type.size.md, color: c.danger },
   });

@@ -359,6 +359,7 @@ export const empty = {
     duplicate: { title: 'Already in Transfers', body: 'This torrent is already added.' },
     timedOut: { title: "Couldn't find torrent info" },
     timedOutMagnet: 'No peers answered in time. Retry, or add it anyway and Maglev keeps looking.',
+    noTracker: 'This link has no tracker. Open the original .torrent file or turn on DHT in Settings.',
     timedOutFile: 'No peers answered in time.',
     readFailed: { title: "Couldn't read this torrent" },
     /** A .torrent another app handed over could not be read (Android only shares it for a moment): the picker is the way out. */
@@ -556,6 +557,14 @@ export const historyCopy = {
     clearing: 'Clearing',
   },
 } as const;
+
+export const proxyUnavailable = {
+  title: 'Browser proxy unavailable',
+  connection: 'Check that your SOCKS5 proxy is running and the address is correct.',
+  login: 'Android WebView needs a SOCKS5 proxy without a login. No page was opened.',
+  setup: 'Check the proxy address and update Android System WebView. No page was opened.',
+  settings: 'Network settings',
+};
 
 /** Labels for browser tabs, the link menu and pop-ups. */
 /**
@@ -1359,6 +1368,14 @@ export const backupCopy = {
   exportAction: (n: number) => `Export backup (${n})`,
   historyNote: 'Includes sites you visited. Anyone with the file can read them.',
   fileAccess: 'This backup is not encrypted. Anyone with the file can read what you include.',
+  encryptedFileAccess: 'This backup is encrypted. Only this copy of Maglev can restore it.',
+  chooseFolder: 'Choose a folder to save the selection above, excluding browsing history.',
+  renewFolder: 'Choose a folder or renew access. Your hourly backup contents stay the same.',
+  reviewHourly: 'Review selection',
+  confirmHourly: 'Use these choices for hourly backups?',
+  applyHourly: 'Use these choices',
+  scheduleLoadFailed: { text: 'Couldn’t load automatic backups', body: 'Reopen this screen to try again.' },
+  scheduleSaveFailed: { text: 'Couldn’t set up automatic backups', body: 'Check folder access and allow background work, then try again.' },
   last: (when: string) => `Last backup ${when}`,
   never: 'No backup yet',
   secrets: 'Passwords from the password manager are never saved in a backup. Maglev removes cookies, keys and tokens it recognizes. Links can still contain private information.',
@@ -2130,7 +2147,7 @@ export const highlightCopy = {
 /** app/settings/network.tsx, app/settings/network-advanced.tsx, components/settings/NetworkRestartBanner.tsx, utils/networkStatus.ts */
 export const networkAdvancedCopy = {
   rowTitle: 'Advanced',
-  rowSubtitle: 'Port, encryption, proxy, peer finding and blocked addresses.',
+  rowSubtitle: 'SOCKS5 proxy, port, encryption, peer discovery and blocked addresses.',
   pageTitle: 'Advanced network',
   restartTitle: 'Restart the downloader to apply these changes',
   restartAction: 'Restart',

@@ -1,5 +1,6 @@
 package com.maglev.engine.browser
 
+import com.maglev.engine.EngineHost
 import com.maglev.engine.util.Json
 import com.maglev.engine.util.OwnNetwork
 import java.io.ByteArrayOutputStream
@@ -293,10 +294,12 @@ object StreamLinkRefresh {
             } catch (e: java.net.MalformedURLException) {
                 throw IllegalArgumentException("unclear host", e)
             }
-            val hopOwn = OwnNetwork.isOwn(host, resolve = true)
+            // A written local address is conclusive even when the proxy settings are unavailable.
+            val hopOwn = OwnNetwork.isOwn(host, resolve = false) ||
+                (EngineHost.pageProxy() == null && OwnNetwork.isOwn(host, resolve = true))
             require(own || !hopOwn)
             own = hopOwn
-            val conn = u.openConnection() as HttpURLConnection
+            val conn = EngineHost.openPage(u)
             try {
                 conn.connectTimeout = CONNECT_MS
                 conn.readTimeout = readMs
