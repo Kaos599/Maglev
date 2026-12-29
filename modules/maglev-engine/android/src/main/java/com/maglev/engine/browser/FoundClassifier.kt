@@ -67,6 +67,8 @@ object FoundClassifier {
     val installers = setOf("apk", "exe", "msi", "dmg", "bat", "cmd", "scr")
     // End generated extension sets.
 
+    internal val captions = setOf("srt", "vtt", "ttml", "dfxp", "ass", "sub")
+
     const val MAX_ITEMS = 500
 
     private val urlRe = Regex("^(https?)://([^/?#]*)([^?#]*)(\\?[^#]*)?(#.*)?$", RegexOption.IGNORE_CASE)
@@ -208,7 +210,7 @@ object FoundClassifier {
     }
 
     /**
-     * A request the WebView made. Video, audio and streams only: images are not taken from
+     * A request the WebView made. Video, audio, captions and streams only: images are not taken from
      * the network. A numbered `.ts` after an HLS playlist is held back as a possible segment: even a whole-range request
      * can be a segment. For a path with no known extension, a ranged video/ or audio/ Accept decides.
      */
@@ -217,6 +219,7 @@ object FoundClassifier {
         val ext = extensionOf(url)
         val c = byExtension(ext)
         if (c != null) {
+            if (ext in captions) return c
             if (c.kind != "video" && c.kind != "audio") return null
             if (ext == "ts" && hlsSeen && StreamPieces.isNumbered(url)) return null
             return c

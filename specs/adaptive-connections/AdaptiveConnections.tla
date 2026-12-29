@@ -5,7 +5,8 @@ EXTENDS Naturals
 \* integrity. This model checks which extra lanes Auto may admit.
 VARIABLES boost, cap, allowed, running, trial, state, bad
 vars == <<boost, cap, allowed, running, trial, state, bad>>
-Max == 8 - boost
+Max == IF boost = 2 THEN 6 ELSE 16
+Previous == IF cap = 16 THEN 8 ELSE 4
 
 Init ==
   /\ boost \in {0, 2}
@@ -32,7 +33,7 @@ Grow ==
   /\ state = "sampling"
   /\ running = allowed
   /\ cap < Max
-  /\ cap' = cap + 2
+  /\ cap' = IF 2 * cap <= Max THEN 2 * cap ELSE Max
   /\ allowed' = cap'
   /\ trial' = TRUE
   /\ bad' = bad \/ allowed < cap
@@ -42,7 +43,7 @@ Grow ==
 NoGain ==
   /\ state = "sampling"
   /\ trial
-  /\ cap' = cap - 2
+  /\ cap' = Previous
   /\ allowed' = cap'
   /\ trial' = FALSE
   /\ state' = "steady"
@@ -61,7 +62,7 @@ Accept ==
 Stall ==
   /\ running > 0
   /\ running' = 0
-  /\ cap' = IF trial THEN cap - 2 ELSE cap
+  /\ cap' = IF trial THEN Previous ELSE cap
   /\ allowed' = IF trial THEN cap' ELSE allowed
   /\ trial' = FALSE
   /\ UNCHANGED <<boost, state, bad>>
@@ -70,9 +71,10 @@ Refusal ==
   /\ running > 0
   /\ running' = running - 1
   /\ allowed' = IF running = 1 THEN 1 ELSE IF running <= allowed THEN running - 1 ELSE allowed
+  /\ cap' = IF state = "sampling" THEN Max ELSE cap
   /\ state' = "backoff"
   /\ trial' = FALSE
-  /\ UNCHANGED <<boost, cap, bad>>
+  /\ UNCHANGED <<boost, bad>>
 
 \* Only Room can restore a slot after a refusal, after its wait.
 Recover ==
@@ -85,7 +87,7 @@ Recover ==
 
 Next == Admit \/ Finish \/ Grow \/ Stall \/ Accept \/ NoGain \/ Refusal \/ Recover
 Spec == Init /\ [][Next]_vars
-UnderCap == running + boost <= 8 /\ allowed \in 1..cap /\ cap <= Max
+UnderCap == running + boost <= (IF boost = 2 THEN 8 ELSE 16) /\ allowed \in 1..cap /\ cap <= Max
 RespectsRoom == ~bad /\ (state = "backoff" => ~trial)
 Drains == running > allowed => state # "sampling"
 ==========================================================================

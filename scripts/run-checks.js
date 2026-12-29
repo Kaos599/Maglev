@@ -105,6 +105,7 @@ test-crash-safety|engine|Local crash log, redaction, report, global handler and 
 test-018-bugs|engine|A call made during engine start waits for it; before any start it fails fast; no mock fallback in release.
 test-play-storage|downloads|Play while downloading and the low-storage protection rules.
 test-backup|settings|Backup and restore modules round-trip the data they own.
+test-backup-rotation|settings|A scheduled backup replaces the previous copy only after verification and survives interrupted cleanup.
 test-backup-selection-ui|settings|Backup screens reset history consent and show partial restore failures.
 test-backup-preservation|settings|Backup validation and imports preserve existing choices and reject ambiguous updates.
 test-backup-restore-reads|settings|A failed read blocks restoration before it can replace local data.
@@ -201,7 +202,8 @@ test-link-refused|downloads,engine|A 403 with no sign-in is "site refused this l
 test-private-browsing|browser|Private browsing stops history and saved tabs and wipes site cookies on exit.
 test-add-download-private-pages|browser,downloads|Page reads hold back normal accounts and covers when private browsing is open or unknown.
 test-share-tabs|browser,downloads|Share to Find videos opens the Browser tab; a cold link keeps the tabs.
-test-share-while-adding|downloads,torrents|A link shared while an add screen is finishing the one before it is never lost.
+test-share-while-adding:downloads|downloads,torrents|A link shared while adding a file, stream or video is never lost.
+test-share-while-adding:other|downloads,torrents|Sharing while another add screen finishes keeps the new link.
 test-bookmarks|browser|Bookmark logic, persistence, frequent sites, start page and sheet.
 test-bookmarks-screen|browser|The Bookmarks screen: filter, entry points.
 test-bookmark-suggestions|browser|Address bar suggestions: bookmarks first, then history, private mode hides history.
@@ -286,8 +288,7 @@ const FAIL_LINE = /^\s*(?:[✗✘❌x]\s*)?(?:(?:FAIL|FAILED)\b|(?:Type|Syntax|R
 // Output lines that mean part of a check did not run. Only the two skip markers the checks print count:
 // "⏭️  SKIP: <why>" (the reality contracts). A test name that contains the word "skip" is not one.
 const SKIP_LINE = /^\s*⏭️?\s*SKIP:\s/;
-// A check that runs longer than this is stuck. Every check finishes in seconds; tsc takes the longest. The models
-// run one after another and grow with every feature, so they get a longer limit of their own.
+// Give the whole model suite its own timeout. The shorter limit applies to each individual JS check.
 const CHECK_TIMEOUT_MS = 120 * 1000;
 const MODELS_TIMEOUT_MS = 60 * 60 * 1000;
 
@@ -318,9 +319,15 @@ const orphans = fs
   .map((m) => m[1])
   .filter((n) => !listed.has(n));
 const extras = [...new Set([...chain('test:update'), ...orphans])].filter((n) => !inTest.has(n));
+// Start both halves of the long navigation test with tsc. They can wait for
+// screens independently, and each keeps the standard check timeout.
+const sharing = 'test-share-while-adding';
 const all = [
   { name: 'tsc', cmd: [process.execPath, path.join(root, 'node_modules/typescript/bin/tsc'), '--noEmit'] },
-  ...[...inTest].map((n) => ({ name: n, cmd: [process.execPath, `scripts/${n}.js`] })),
+  ...(inTest.has(sharing) ? ['downloads', 'other'].map((part) => ({
+    name: `${sharing}:${part}`, cmd: [process.execPath, `scripts/${sharing}.js`, `--${part}`],
+  })) : []),
+  ...[...inTest].filter((n) => n !== sharing).map((n) => ({ name: n, cmd: [process.execPath, `scripts/${n}.js`] })),
   ...extras.map((n) => ({ name: n, cmd: [process.execPath, `scripts/${n}.js`], extra: true })),
 ];
 const info = (n) => DESCRIPTIONS[n] || { areas: ['other'], desc: '(no description yet; add one to run-checks.js)' };

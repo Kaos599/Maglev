@@ -79,4 +79,44 @@ class StreamLinkRefreshTest {
         val selected = "https://cdn.test/manifest?sig=a%2Fb#selected"
         assertEquals(selected, StreamLinkRefresh.findFresh(selected, "<a href=\"https://cdn.test/manifest?sig=a%2Fb#other\">play</a>"))
     }
+
+    @Test fun onlyUniqueLaterSignaturesRetainTheSelection() {
+        val old = "https://cdn.test/film42/master.m3u8?sig=aaaaaaaaaaaaaaaa&expires=1700000000&q=720"
+        val fresh = old.replace("aaaaaaaaaaaaaaaa", "bbbbbbbbbbbbbbbb").replace("1700", "1800")
+        assertEquals(fresh, StreamLinkRefresh.findFresh(old, "'$fresh'"))
+        assertEquals(fresh, StreamLinkRefresh.findFresh(old, "'$old' '$fresh'"))
+        for (bad in listOf(fresh.replace("720", "1080"), fresh.replace("film42", "film43"),
+            fresh.replace("cdn.test", "other.test"), fresh.replace("1800", "1600"), fresh.replace("1800", "1700"))) {
+            assertNull(StreamLinkRefresh.findFresh(old, "'$bad'"))
+        }
+        val second = fresh.replace("1800", "1900")
+        assertNull(StreamLinkRefresh.findFresh(old, "'$fresh' '$second'"))
+        assertNull(StreamLinkRefresh.findInFrames(old, "https://host.test/watch", "'$fresh'<iframe src='https://cdn.test/embed'>",
+            listOf("host.test")) { _, _ -> "'$second'" })
+        val path = "https://cdn.test/token/aaaaaaaaaaaaaaaa/film42/main.mpd?exp=1700000000"
+        val renewed = path.replace("aaaaaaaaaaaaaaaa", "bbbbbbbbbbbbbbbb").replace("1700", "1800")
+        assertEquals(renewed, StreamLinkRefresh.findFresh(path, "'$renewed'"))
+    }
+
+    @Test fun encodedAndDoubleQuotedLinksHaveToIdentifyTheSameMedia() {
+        val selected = "https://cdn.test/movie/index.m3u8"
+        assertEquals(selected, StreamLinkRefresh.findFresh(selected, "'https%3A%2F%2Fcdn.test%2Fmovie%2Findex.m3u8'"))
+        assertEquals(selected, StreamLinkRefresh.findFresh(selected, "'aHR0cHM6Ly9jZG4udGVzdC9tb3ZpZS9pbmRleC5tM3U4'"))
+        assertEquals(selected, StreamLinkRefresh.findFresh(selected, """}("0://1.2/3/4.5",36,6,"https|cdn|test|movie|index|m3u8".split("|")"""))
+    }
+
+    @Test fun crossSiteFramesMustMatchTheSelectedOriginAndGetOnlyTheParentOrigin() {
+        val parent = "https://page.test/watch?personal=1"
+        val player = "https://cdn.test/player"
+        val found = "https://cdn.test/movie/index.m3u8"
+        val visited = mutableListOf<String>()
+        val page = "<iframe src='https://other.test/a'><iframe src='https://cdn.test:8080/wrong'><iframe src='$player'>"
+        assertEquals(found, StreamLinkRefresh.findInFrames(found, parent, page, listOf("page.test")) { src, _ ->
+            visited.add(src)
+            found
+        })
+        assertEquals(listOf(player), visited)
+        assertEquals("https://page.test/", StreamLinkRefresh.referrerFor(parent, java.net.URL(player)))
+        assertNull(StreamLinkRefresh.referrerFor(parent, java.net.URL("http://cdn.test/player")))
+    }
 }

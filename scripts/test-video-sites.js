@@ -92,11 +92,27 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
     /cachedAccount\(context, read\.url, source, site\)\?\.let \{ cached ->[\s\S]*?if \(SignInGrants\.allows\(context, site, need\)\) return cached[\s\S]*?throw VideoSitesException\(SignInCodes\.NEEDS_LOGIN/.test(playlistSites));
 
   const playlistQueue = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/PlaylistQueue.kt');
-  check('only a definite same-site account retry can prefer a live queue grant',
+  check('initial and stopped entries can prefer only an approved same-site queue grant',
+    playlistQueue.includes('if (useAccount) QueueRetryRules.accountHint(url, usedSite)') &&
+    playlistQueue.includes('r == "listStopped" && ownSite != null && ownSite in again') &&
     /knownSite == SignInSites\.siteOf\(x\.optString\("url"\)\)/.test(playlistQueue) &&
     /accountRetrySite = e\.optString\("accountRetrySite"\)/.test(playlistQueue) &&
     /retrySite == linkSite[\s\S]*?Need\.Grant\(read\.queueId, grantOnly = true\)/.test(playlistSites) &&
     /e\.code != SignInCodes\.NEEDS_LOGIN \|\| SignInGrants\.allows\(context, retrySite, need\)/.test(playlistSites));
+
+  check('playlist lookahead shares the active read budget and consumes its own entry in order',
+    playlistQueue.includes('VideoJobs.readSlots.acquire(token, budget)') &&
+    playlistQueue.includes('VideoJobs.readSlots.release(token)') &&
+    playlistQueue.includes('it.entry == eid') && playlistQueue.includes('it.url == url && !failedCopy') &&
+    playlistQueue.includes('pending?.answer?.get()?.getOrThrow()') &&
+    playlistQueue.includes('SignInGrants.allows(c, answer.signIn.site') &&
+    playlistQueue.includes('if (cancelRead) cancelReads(id)'));
+  check('only public reads retain direct caption options, with extractor fallback',
+    playlistSites.includes('acct == null && !read.memoryOnly && !keepsCookies && !read.killing') &&
+    playlistSites.includes('read.publishCaptions = captionLinks.stage(read.url, raw)') &&
+    /read\.cache\.release\(last = read\.holders\.isEmpty\(\)\)[\s\S]*?if \(write != null\) \{\s*read\.publishCaptions/.test(playlistSites) &&
+    /if \(requestedMode == SIGN_IN_AUTO && pageProxy\(\) == null\) \{\s*if \(VideoHosts\.youTubeId\(clean\) != null\) \{\s*fetchRecentCaptions[\s\S]*?\} else \{\s*val files = captionLinks\.save/.test(playlistSites) &&
+    /captionLinks\.save\(clean, languages, dir\)[\s\S]*?if \(files != null\) return files[\s\S]*?ensureReadReady/.test(playlistSites));
 
   const V = await import('../utils/videoSites.ts');
   const { defaultVideoOption } = V;
@@ -265,7 +281,7 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
   const CP = await import('../constants/copy.ts');
   const pickOf = (o) => ({ height: o.height, estBytes: o.estBytes, sizeExact: o.sizeExact, audio: o.audio, extractAudio: o.extractAudio });
   check('youllGet: exact single video is plain', DO.youllGet({ mode: 'video', picked: pickOf(exactSingle.options[0]), soundLanguage: null, soundQuality: null, subtitleCount: 0 }) === '360p video · 4.8 MB');
-  check('youllGet: a joined video labels the sum of both exact parts', DO.youllGet({ mode: 'video', picked: pickOf(top), soundLanguage: null, soundQuality: null, subtitleCount: 0 }).endsWith('Video + audio · 255 MB total'));
+  check('youllGet: a joined video labels the sum of both exact parts', DO.youllGet({ mode: 'video', picked: pickOf(top), soundLanguage: null, soundQuality: null, subtitleCount: 0 }) === top.height + 'p · 255 MB total');
   check('youllGet: M4A taken out of a video says downloads ~', DO.youllGet({ mode: 'audio', picked: pickOf(exactSingle.options[1]), soundLanguage: null, soundQuality: null, subtitleCount: 0 }) === 'M4A audio · downloads ~4.8 MB');
   check('youllGet: the m4a stream itself is plain', DO.youllGet({ mode: 'audio', picked: pickOf(aud), soundLanguage: null, soundQuality: 'normal', subtitleCount: 0 }) === 'M4A audio, Normal quality · 9.8 MB');
   const mp3Est = DO.mp3EstBytes('small', 600);
@@ -364,7 +380,7 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
   check('HDR: rows say "2160p HDR" and carry the flag; SDR rows do not', hdrRows.map((o) => `${o.label.split(' · ')[0]}:${o.hdr === true}`).join() === '2160p:false,2160p HDR:true,1080p HDR:true,720p:false', hdrRows.map((o) => o.label));
   check('HDR: an HDR row is a joined mp4 with the SDR sound', hdrRows[1].ext === 'mp4' && hdrRows[1].audio !== null && hdrRows[1].height === 2160);
   check('HDR: the Video quality setting never starts on an HDR row', ['2160', '1080', '720', 'ask'].every((q) => !defaultVideoOption(hdrInfo.options, q).hdr));
-  check('HDR: the HDR row has its own key, name and "You\'ll get" line', DO.optionKey(hdrRows[0]) !== DO.optionKey(hdrRows[1]) && V.suggestedBaseName(hdrInfo, hdrRows[1]) === 'Sky 2160p HDR' && V.suggestedBaseName(hdrInfo, hdrRows[0]) === 'Sky 2160p' && DO.youllGet({ mode: 'video', picked: hdrRows[1], soundLanguage: null, soundQuality: null, subtitleCount: 0 }).startsWith('2160p HDR video'));
+  check('HDR: the HDR row has its own key, name and "You\'ll get" line', DO.optionKey(hdrRows[0]) !== DO.optionKey(hdrRows[1]) && V.suggestedBaseName(hdrInfo, hdrRows[1]) === 'Sky 2160p HDR' && V.suggestedBaseName(hdrInfo, hdrRows[0]) === 'Sky 2160p' && DO.youllGet({ mode: 'video', picked: hdrRows[1], soundLanguage: null, soundQuality: null, subtitleCount: 0 }).startsWith('2160p HDR'));
   check('HDR: a sound quality change keeps the HDR label', V.applySoundQuality(hdrInfo, 'normal').filter((o) => o.hdr).every((o) => o.label.startsWith(`${o.height}p HDR`)));
   const hdrHlg = V.buildVideoSiteInfo({ formats: [m4a, ytf('s', 'avc1.640028', 1080, 3000), ytf('g', 'vp09.02.40.10.01.09.18.09.00', 1080, 4000, { dynamic_range: 'HLG' }), ytf('x', 'vp09.02.40.10', 1080, 5000, { dynamic_range: 'HDR10+' }), ytf('v', 'dvh1.08.06', 1080, 6000, { dynamic_range: 'DV' }), ytf('e', 'hvc1.2.4.L120', 1080, 7000, { dynamic_range: 'HDR10' })] });
   check('HDR: HLG is offered; HDR10+, Dolby Vision and HEVC HDR are not', hdrHlg.options.filter((o) => !o.audioOnly).map((o) => o.id).join() === 's+140,g+140', hdrHlg.options.map((o) => o.id));

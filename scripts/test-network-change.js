@@ -9,6 +9,15 @@ const check = (name, ok) => {
   if (!ok) failed++;
 };
 
+const { browserProxyAddress } = require('../modules/maglev-engine/src/toNativeConfig.ts');
+const proxy = { enabled: true, type: 'SOCKS5', host: 'proxy.test', port: 1080 };
+check('only disabling the proxy requests direct browser access', browserProxyAddress({ ...proxy, enabled: false }) === null);
+check('WebView gets SOCKS5 with a bracketed IPv6 host', browserProxyAddress({ ...proxy, host: '::1' }) === 'socks5://[::1]:1080');
+check('credentials, incomplete settings and unsupported proxy types block the browser',
+  [{ username: 'user' }, { password: 'secret' }, { host: '' }, { port: 0 }, { port: 65536 }, { type: 'HTTP' }]
+    .every(change => browserProxyAddress({ ...proxy, ...change }) === false));
+check('WebView gets a single SOCKS5 route', browserProxyAddress(proxy) === 'socks5://proxy.test:1080');
+
 const A = 'modules/maglev-engine/android/src/main/java/com/maglev/engine/';
 const native = read(A + 'NativeCore.kt');
 const host = read(A + 'EngineHost.kt');

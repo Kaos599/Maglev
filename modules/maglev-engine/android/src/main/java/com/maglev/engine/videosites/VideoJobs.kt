@@ -388,9 +388,9 @@ object VideoJobs {
      * already running. A read handed over by the card or resumed at `reading` is counted but never held back, and a
      * lower setting never stops a read that started. In memory only: it changes nothing on disk.
      */
-    private val readSlots = VideoReadSlots()
+    internal val readSlots = ReadSlots()
 
-    private fun readLimit(): Int = try {
+    internal fun readLimit(): Int = try {
         (EngineHost.call { NativeCore.nativeGetEffectiveConfig() }["max_active_downloads"] as? Number)?.toInt()?.takeIf { it > 0 }
     } catch (t: Throwable) {
         null
@@ -442,7 +442,7 @@ object VideoJobs {
             return false
         }
         val holder = holderOf(id)
-        readSlots.reserve(id)
+        readSlots.countRunning(id)
         // Cancel deletes the job under this lock and then kills the read by its holder. Checking the job and reserving
         // the holder in one step means a Cancel in between either leaves no job here (no read starts) or finds the
         // reservation to cancel; otherwise a cancelled job's read would run to its time limit.

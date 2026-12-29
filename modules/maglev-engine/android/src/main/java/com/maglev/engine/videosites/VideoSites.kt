@@ -2,6 +2,7 @@ package com.maglev.engine.videosites
 
 import android.content.Context
 import android.util.Log
+import com.maglev.engine.EngineHost
 import com.maglev.engine.browser.PrivateProfiles
 import com.maglev.engine.share.LinkSignIn
 import com.maglev.engine.util.OwnNetwork
@@ -633,6 +634,7 @@ object VideoSites {
         @Volatile var error: VideoSitesException? = null
         @Volatile var finished = false
         @Volatile var killing = false
+        var publishCaptions: (() -> Unit)? = null
         /** An `auto` read that must not go on with your account any more ([leaveAccountOut]). */
         @Volatile var accountOut = false
         /** Disconnects this read's photo or Spotlight lookup (a Stop must not wait for it). */
@@ -1005,7 +1007,11 @@ object VideoSites {
                 }
                 read.cache.release(last = read.holders.isEmpty())
             }
-            write?.invoke()
+            // A handoff to private browsing also discards the pending caption links.
+            if (write != null) {
+                read.publishCaptions?.invoke()
+                write()
+            }
         }
     }
 
@@ -1026,6 +1032,15 @@ object VideoSites {
         read.done.countDown()
     }
 
+    /** Unavailable settings have the same recovery action before and during a video read. */
+    private inline fun <T> proxySetup(load: () -> T): T = try {
+        load()
+    } catch (_: java.io.IOException) {
+        throw VideoSitesException(NETWORK, "Check your proxy settings and try again.")
+    }
+
+    private fun pageProxy(): String? = proxySetup { EngineHost.pageProxy() }
+
     /** Records one answer for every remaining holder. */
     private fun run(context: Context, read: Read) {
         try {
@@ -1035,7 +1050,7 @@ object VideoSites {
             ensureReadReady(context) { read.killing } // never downloads here: a read must not wait on yt-dlp's download (VideoSitesUpdater does that)
             ReadTiming.mark(id, host, "init", began)
             if (read.killing) throw VideoSitesException(CANCELLED, "Stopped.")
-            if (VideoHosts.isSnapchat(read.url)) {
+            if (VideoHosts.isSnapchat(read.url) && pageProxy() == null) {
                 val page = snapchatPage(read)
                 if (page != null) {
                     val text = trim(page).toString()
@@ -1096,8 +1111,8 @@ object VideoSites {
         stop: PhotoReader.Stop,
         account: ((String) -> Unit)?,
         checkStop: () -> Unit,
-        local: (java.net.URL) -> Boolean = { OwnNetwork.isOwn(OwnNetwork.hostOf(it), resolve = true) },
-        open: (java.net.URL) -> java.net.HttpURLConnection = { it.openConnection() as java.net.HttpURLConnection },
+        local: (java.net.URL) -> Boolean = { OwnNetwork.isOwn(OwnNetwork.hostOf(it), resolve = pageProxy() == null) },
+        open: (java.net.URL) -> java.net.HttpURLConnection = { url -> proxySetup { EngineHost.openPage(url) } },
     ): JSONObject? {
         var at = VideoHosts.snapchatSpotlight(link) ?: link
         var expected: String? = null
@@ -1327,6 +1342,8 @@ object VideoSites {
         // A kill that landed before the process started: don't start it. The kill loop covers the gap after this check.
         if (read.killing) throw VideoSitesException(CANCELLED, "Stopped.")
         val request = YoutubeDLRequest(read.target ?: read.url)
+        val proxy = pageProxy()
+        if (proxy != null) request.addOption("--proxy", proxy.replaceFirst("socks5://", "socks5h://"))
         build(request)
         if (acct != null) request.addOption("--cookies", acct.path)
         request.addOption("--socket-timeout", 20)
@@ -1345,7 +1362,7 @@ object VideoSites {
                 YtDlpInstall.pluginDir(context, installedVersion(context))?.let { request.addOption("--plugin-dirs", it.absolutePath) }
                 playerClientOption(read.url, acct != null, engine)?.let { request.addOption("--extractor-args", it) }
                 // The first YouTube read with the engine keeps yt-dlp's warnings, so a failed challenge reaches the log.
-                logRun = !read.memoryOnly && engine && JsEngine.claimFirstRunLog()
+                logRun = proxy == null && !read.memoryOnly && engine && JsEngine.claimFirstRunLog()
                 if (acct == null && !logRun) request.addOption("--no-warnings")
                 // Past the file lock: the process starts now.
                 onRunning?.invoke()
@@ -1373,6 +1390,10 @@ object VideoSites {
         } catch (e: YoutubeDL.CanceledException) {
             throw VideoSitesException(CANCELLED, "Stopped.")
         } catch (t: Throwable) {
+            if (proxy != null && !read.killing && listOf("socks", "proxy", "connection refused", "unreachable", "timed out")
+                    .any { t.message.orEmpty().contains(it, ignoreCase = true) }) {
+                throw VideoSitesException(NETWORK, "Couldn’t connect through SOCKS5. Check the address and login.")
+            }
             if (logRun) logFirstEngineRun(t.message, acct)
             if (read.killing) throw VideoSitesException(CANCELLED, "Stopped.")
             val e = classify(t.message, acct?.use, SignInSites.siteOf(read.url), read.url, VideoHosts.siteOf(VideoHosts.all(context), read.url) != null)
@@ -1438,6 +1459,7 @@ object VideoSites {
      * to the video read, so All is offered. The photo answer is cached like any read.
      */
     private fun photosOr(context: Context, read: Read, signedIn: Boolean, ytdlp: () -> Answer): Answer {
+        if (pageProxy() != null) return ytdlp()
         val site = PhotoReader.siteOf(read.url) ?: return ytdlp()
         // An explicit gallery is a public photo page. Do not request Reddit's account-only JSON.
         if (site == "Reddit" && VideoHosts.pathOf(read.url).startsWith("/gallery/")) {
@@ -1549,6 +1571,9 @@ object VideoSites {
         // Some sites (TikTok) only serve a link with the cookies its page set: the downloader gets them from here. Only a
         // read that is answered takes one of the kept reads, so failed reads never push out a good read's cookies.
         val keepsCookies = ReadCookies.noteRead(cookies)
+        if (acct == null && !read.memoryOnly && !keepsCookies && !read.killing && !raw.has("entries") && VideoHosts.youTubeId(read.url) == null) {
+            read.publishCaptions = captionLinks.stage(read.url, raw)
+        }
         val text = trimmed.toString()
         // A tweet's answer is cached by photosOr once its photos are looked for: caching it now would hand a video-only answer to a second reader meanwhile.
         // An answer whose links need the read's cookies is never cached (see [Answer]).
@@ -1806,6 +1831,7 @@ object VideoSites {
         }
         listAnswers.clear()
         recentCaptions.clear()
+        captionLinks.clear()
         playerCache.clear(playerCacheDir(context))
         try {
             cacheDir(context).listFiles()?.forEach { it.delete() }
@@ -1828,7 +1854,7 @@ object VideoSites {
             }
         } else {
             val at = ReadTiming.now()
-            val tracks = if (raw == null || keepsCookies) emptyMap()
+            val tracks = if (raw == null || keepsCookies || raw.has("entries")) emptyMap()
                 else VideoHosts.youTubeId(read.url)?.let { RecentCaptions.tracksOf(raw, it) }.orEmpty()
             read.cache.stage {
                 if (!keepsCookies) store(context, read.url, text)
@@ -2149,8 +2175,8 @@ object VideoSites {
 
     /**
      * Keeps only what the app needs: title, thumbnail, duration, site, live state, the formats' addresses, codecs,
-     * sizes and headers, and the subtitle languages (`{language: [ext]}`, no links: they expire, so subtitles are
-     * fetched again at add time). A page with several videos gives its first one and says how many in `playlist_count`;
+     * sizes and headers, and the subtitle languages (`{language: [ext]}`, no links in the saved answer).
+     * A page with several videos gives its first one and says how many in `playlist_count`;
      * with [position] (1-based) it gives the video at that place when there is one there. A single plain address becomes a
      * list of one ([formatsOf]). yt-dlp's per-format `cookies`
      * never go into the answer; with [cookies] each kept format's field is put there by its link, for [ReadCookies].
@@ -2334,7 +2360,7 @@ object VideoSites {
         return if (out.length() > 0) out else null
     }
 
-    private val SUBTITLE_EXTS = setOf("vtt", "srt", "ttml", "srv1", "srv2", "srv3", "json3")
+    private val SUBTITLE_EXTS = setOf("vtt", "srt", "ttml", "dfxp", "srv1", "srv2", "srv3", "json3")
 
     // endregion
 
@@ -2594,6 +2620,8 @@ object VideoSites {
 
     // region subtitles
 
+    private val captionLinks = CaptionLinks()
+
     private val recentCaptions = RecentCaptions(ReadTiming::now)
 
     /** A miss keeps the existing policy and extractor. A Stop cancels the HTTP call and forbids publication. */
@@ -2666,8 +2694,23 @@ object VideoSites {
                 if (read.killing) throw VideoSitesException(CANCELLED, "Stopped.")
                 dir.mkdirs()
             }
-            if (requestedMode == SIGN_IN_AUTO) {
-                fetchRecentCaptions(read, languages, dir, onRunning)?.let { return it }
+            // Direct clients cannot route a configured page proxy. Keep private and
+            // explicitly signed-in requests on the extractor path as well.
+            if (requestedMode == SIGN_IN_AUTO && pageProxy() == null) {
+                if (VideoHosts.youTubeId(clean) != null) {
+                    fetchRecentCaptions(read, languages, dir, onRunning)?.let { return it }
+                } else {
+                    val files = captionLinks.save(clean, languages, dir) { url ->
+                        onRunning?.invoke()
+                        captionLinks.request(url) { call ->
+                            read.captionCall = call
+                            !read.killing
+                        }
+                    }
+                    read.captionCall = null
+                    if (read.killing) throw VideoSitesException(CANCELLED, "Stopped.")
+                    if (files != null) return files
+                }
             }
             ensureReadReady(context) { read.killing }
             val once = { acct: Account? ->
@@ -2679,10 +2722,10 @@ object VideoSites {
                         it.addOption("--write-subs")
                         it.addOption("--write-auto-subs")
                         it.addOption("--sub-langs", languages.filter { l -> SUBTITLE_LANG.matches(l) }.joinToString(","))
-                        it.addOption("--sub-format", "vtt/srt/best")
+                        it.addOption("--sub-format", "vtt/srt/ttml/dfxp/best")
                         it.addOption("-o", java.io.File(dir, "sub.%(ext)s").absolutePath)
                     },
-                    finish = { _, _ -> dir.listFiles()?.filter { it.isFile && (it.name.endsWith(".vtt") || it.name.endsWith(".srt")) } ?: emptyList() },
+                    finish = { _, _ -> dir.listFiles()?.filter { it.isFile && (it.extension in setOf("vtt", "srt", "ttml", "dfxp")) } ?: emptyList() },
                     onRunning = onRunning,
                 )
             }

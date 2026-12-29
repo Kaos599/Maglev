@@ -62,7 +62,11 @@ fn manifest_prefix(bytes: &[u8]) -> bool {
     root.strip_prefix("<MPD").is_some_and(|s| s.starts_with('>') || s.starts_with(char::is_whitespace))
 }
 
-/// Only inspect the response to the disposable probe, never consume bytes from a download.
+/// Keep the inspected bytes with this response only. A chunk that crosses
+/// the inspection limit can be returned by slicing its existing storage.
+#[derive(Clone)]
+pub(super) struct ProbePrefix(pub [bytes::Bytes; 2]);
+
 /// Keep the one-byte range contract. Some servers ignore it and send an entire playlist.
 pub(super) async fn probe_manifest(resp: &mut reqwest::Response, h: &Headers) -> bool {
     if h.check || resp.status().as_u16() != 200 { return false; }
@@ -72,17 +76,26 @@ pub(super) async fn probe_manifest(resp: &mut reqwest::Response, h: &Headers) ->
         return false;
     }
     let mut prefix = Vec::new();
+    let mut rest = bytes::Bytes::new();
     let _ = tokio::time::timeout(Duration::from_millis(250), async {
         while prefix.len() < 4096 {
             let Ok(Some(chunk)) = resp.chunk().await else { break };
-            prefix.extend_from_slice(&chunk[..chunk.len().min(4096 - prefix.len())]);
+            let take = chunk.len().min(4096 - prefix.len());
+            prefix.extend_from_slice(&chunk[..take]);
+            if take < chunk.len() {
+                rest = chunk.slice(take..);
+            }
             if manifest_prefix(&prefix) { break; }
             if let Some(&first) = prefix.iter().find(|b| !b.is_ascii_whitespace()) {
                 if !matches!(first, b'#' | b'<' | 0xef) { break; }
             }
         }
     }).await;
-    manifest_prefix(&prefix)
+    if manifest_prefix(&prefix) { return true; }
+    if !prefix.is_empty() {
+        resp.extensions_mut().insert(ProbePrefix([prefix.into(), rest]));
+    }
+    false
 }
 
 #[cfg(test)]

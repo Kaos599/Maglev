@@ -1,0 +1,23 @@
+--- harness/memory_suite.py
++++ instrumented/memory_suite.py
+@@ -102 +102,2 @@
+-        ok = not timed_out and all(p.returncode == 0 for p in children) and all(p.is_file() and p.read_bytes() == data for p in outputs)
++        publications = ['missing' if not p.is_file() else 'exact' if p.read_bytes() == data else 'mismatch' for p in outputs]
++        ok = not timed_out and all(p.returncode == 0 for p in children) and all(x == 'exact' for x in publications)
+@@ -110 +111 @@
+-                'ok': ok, 'exit': [p.returncode for p in children], 'timeout': timed_out, 'samples': samples, 'origins': metrics, 'diagnostics': diagnostics}
++                'ok': ok, 'publications': publications, 'exit': [p.returncode for p in children], 'timeout': timed_out, 'samples': samples, 'origins': metrics, 'diagnostics': diagnostics}
+--- harness/origin.py
++++ instrumented/origin.py
+@@ -69 +69 @@
+-    cfg = CASES[case] if config is None else config
++    cfg = dict(CASES[case] if config is None else config, decisions=True)
+@@ -134 +134 @@
+-                            t=round(elapsed, 6), offset=a, active_before=len(active), cap=cap,
++                            t=round(elapsed, 6), offset=a, end=b, active_before=len(active), cap=cap,
+--- harness/run.py
++++ instrumented/run.py
+@@ -77 +77,2 @@
+-        ok = not result['timeout'] and result['exit'] == 0 and dest.is_file() and dest.read_bytes() == data
++        result['publication'] = ('missing' if not dest.is_file() else 'exact' if dest.read_bytes() == data else 'mismatch')
++        ok = not result['timeout'] and result['exit'] == 0 and result['publication'] == 'exact'

@@ -8,8 +8,8 @@ import org.junit.Test
 
 class VideoReadSlotsTest {
     @Test fun releaseWakesTheWaiterBeforeItsPeriodicRecheck() {
-        val slots = VideoReadSlots()
-        slots.reserve("current")
+        val slots = ReadSlots()
+        slots.countRunning("current")
         val waiting = FutureTask { slots.awaitAvailable("next", 1, waitMs = 10_000) }
         val thread = Thread(waiting).apply { start() }
         try {

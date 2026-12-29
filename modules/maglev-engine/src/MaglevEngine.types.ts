@@ -1312,6 +1312,7 @@ export interface StreamProbe {
   durationSec: number;
   variants: StreamVariant[];
   audioTracks: StreamAudioTrack[];
+  subtitleTracks?: { id: string; name: string; lang: string | null; format: 'vtt' | 'ttml' }[];
 }
 
 /**

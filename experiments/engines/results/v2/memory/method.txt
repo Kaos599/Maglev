@@ -1,0 +1,16 @@
+Two independent concurrent downloads per engine, fresh engine processes, output directories and isolated origins. Loopback-only network namespace; CPU 4. Python samples /proc process ancestry and smaps_rollup approximately every 100 ms; per-sample RSS and PSS sum live process values, excluding benchmark and fixture. RSS counts shared pages per process, PSS apportions them; sampling can miss short-lived processes and peaks. Sample timestamps are relative to after launches, and first download may begin before the second. Each output is checked byte-for-byte. Treat these Linux cold-process results as measurements of the adapters, not Android memory or a single shared in-app session. Raw samples and fixture request metrics are in JSONL; binary and script checksums accompany them.
+Controls iterations 0 and 1 lack roots_sampled, so overlap of both roots cannot be established for those observations. Iteration 2 records it, though process churn can still prevent complete descendant enumeration. Require at least three samples with both roots present and all memory fields available before reporting a round's peak; otherwise report unknown. The initial failed setup run is retained separately. Iteration 2 uses the same rotation formula starting at index 2. Timings start after both process launches, include sampling and polling overhead, and are approximate.
+Control iterations 0 and 1 were rerun with root coverage recorded; the earlier controls remain in earlier-controls.jsonl and are excluded from the summary. The rerun and iteration 2 used the same rotated order, with all downloads verified. Generate the table with: python3 experiments/engines/memory_summary.py --cpu 4 experiments/engines/results/v2/memory/samples.jsonl --output experiments/engines/results/v2/memory/README.md
+
+failures.jsonl contains all six rows from an aborted setup pass. Mister exited with status 1 twice when its adjacent libraries were unavailable in the staging directory. Those rows are excluded. Earlier controls with incomplete sampling metadata are also separate.
+
+To reproduce the workload with the binaries in MAGLEV_BENCH_ENGINES, run from experiments/engines
+    taskset -c 4 ./memory-suite.sh --engines baseline aria mister fluxdown --rounds 3 --output controls.jsonl
+    taskset -c 4 ./memory-suite.sh --engines maglev --rounds 3 --output candidate.jsonl
+    python3 memory_summary.py --cpu 4 controls.jsonl candidate.jsonl --output memory.md
+
+For the delayed-response follow-up use the confirmation binaries and CPU 0. For the final comparison use the five-round binaries plus the d4f59db74 baseline. These measurements use three rounds even though the final speed run uses five.
+    taskset -c 0 ./memory-suite.sh --engines maglev --rounds 3 --output confirmation.jsonl
+    python3 memory_summary.py --cpu 0 confirmation.jsonl --engines maglev --output confirmation.md
+    taskset -c 0 ./memory-suite.sh --engines baseline maglev aria mister fluxdown --rounds 3 --output five-round-build.jsonl
+    python3 memory_summary.py --cpu 0 five-round-build.jsonl --output five-round-build.md

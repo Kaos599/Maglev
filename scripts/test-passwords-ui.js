@@ -1713,6 +1713,13 @@ function check(name, fn) {
     for (const w of why) assert(leftOutLines({ [w]: 1 })[0].length > 8 && leftOutLines({ [w]: 2 })[0] !== leftOutLines({ [w]: 1 })[0], w);
     assert.equal(leftOutLines({ somethingNew: 2 }).length, 1, 'a reason this build does not know is still counted');
   });
+  check('import summary agrees with the number of extras left in the file', () => {
+    for (const kind of ['note', 'code', 'passkey', 'address']) {
+      const facts = (count) => importFacts({ ...preview, alsoHas: { [kind]: count } });
+      assert.match(facts(1)[0], /^1 .+ stays in the file\.$/);
+      assert.match(facts(2)[0], /^2 .+ stay in the file\.$/);
+    }
+  });
   check('what the file also has, and a file that was cut short, are said', () => {
     const lines = importFacts({ ...preview, cut: true, repeated: 2, severalAccounts: 3 });
     assert(lines.some((l) => /passkey/.test(l)) && lines.some((l) => /note/.test(l)) && lines.some((l) => /cut short/.test(l)));

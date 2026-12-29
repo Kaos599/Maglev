@@ -80,7 +80,7 @@ check('settings page titles are sentence case', caps.length === 0, caps.join('; 
 const queue = read('components/settings/QueueSection.tsx');
 check('queue: no "Active seeds" / "Seed ratio limit"', !/Active seeds|Seed ratio limit/.test(queue) && /Sharing at once/.test(queue) && /Share until I have uploaded this many times the size/.test(queue));
 const copy = read('constants/copy.ts');
-check('copy: empty transfers title', /none: \{ title: 'Nothing downloading'/.test(copy));
+check('copy: empty transfers title', /none: \{ title: 'No downloads yet'/.test(copy));
 check('copy: Wi-Fi wait title', /waitingForNetwork: \{ title: 'Waiting for Wi-Fi' \}/.test(copy));
 
 // --- One toast: Search and Feeds raise the app's notice instead of a banner of their own that pushes the page down.

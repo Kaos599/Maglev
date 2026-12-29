@@ -251,9 +251,10 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
   }, [pageTitle, item?.pageTitle, probe?.title, item?.name, item?.pageUrl, pageUrl, item]);
 
   const variant = probe?.variants.find((v) => v.id === variantId) ?? null;
+  const caption = probe?.subtitleTracks?.find((t) => t.id === variantId);
   const sortEnabled = settings.storage.sortByType.enabled;
   const sortFolders = settings.storage.sortByType.folders;
-  const previewFolder = sortEnabled ? (variant && isAudioOnly(variant) ? sortFolders.music : sortFolders.videos) : null;
+  const previewFolder = sortEnabled ? caption ? sortFolders.documents : (variant && isAudioOnly(variant) ? sortFolders.music : sortFolders.videos) : null;
 
   // Where this stream goes. The card shows it and Start sends exactly that (`save.target`).
   const save = useSaveTo({ detectedFolder: previewFolder });
@@ -273,7 +274,9 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
   const mobileNote = phase === 'ready' ? mobileDataLine(onMeteredNetwork, settings.network.wifiOnly, variant?.estBytes ?? null, false) : null;
   const tracks = probe ? audioTracksFor(variant, probe.audioTracks) : [];
   const shownAudio = displayedAudio(variant, tracks, audioId);
-  const selection = probe && variant ? buildSelection(probe.kind, probe, variant, audioId) : null;
+  const selection: StreamSelection | null = probe && caption
+    ? { kind: probe.kind, variantId: caption.id }
+    : probe && variant ? buildSelection(probe.kind, probe, variant, audioId) : null;
   const askAudio = probe ? needsAudioPicker(variant, probe.audioTracks) : false;
 
   // The pair the probe was answered with, so the link is fetched the way the probe was.
@@ -346,7 +349,7 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
 
   // `queued` adds the stream paused ("Add to queue"): it waits on Transfers under Not started.
   const start = async (queued = false) => {
-    if (phase !== 'ready' || !probe || !variant) return;
+    if (phase !== 'ready' || !probe || (!variant && !caption)) return;
     if (!selection) return;
     const release = claimAction(selectionChanged);
     if (!release) return;
@@ -493,6 +496,29 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
             ) : variant?.audio === 'separate' && variant.audioTrackIds && tracks.length === 1 && probe.audioTracks.length > 1 ? (
               <NoteRow text={`${streamSheet.audio} · ${audioLabel(tracks[0], probe.audioTracks.indexOf(tracks[0]))}`} />
             ) : null}
+            {!waiting && !!probe.subtitleTracks?.length ? (
+              <>
+                <Text style={styles.label}>{streamSheet.captions}</Text>
+                <View style={styles.cards} accessibilityRole="radiogroup">
+                  {probe.subtitleTracks.map((t) => (
+                    <RadioCard
+                      key={t.id}
+                      icon="subtitles"
+                      title={t.name}
+                      description={[t.lang, t.format.toUpperCase()].filter(Boolean).join(' · ')}
+                      disabled={adding || relinking}
+                      selected={variantId === t.id}
+                      onPress={() => {
+                        if (!rememberChoice(null)) return;
+                        haptic('select');
+                        setVariantId(t.id);
+                        setAudioId(null);
+                      }}
+                    />
+                  ))}
+                </View>
+              </>
+            ) : null}
             <TextField
               onSurface
               label={streamSheet.name}
@@ -539,7 +565,7 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
               size="lg"
               fullWidth
               loading={adding && queuedAdd}
-              disabled={(phase !== 'ready' && !(adding && queuedAdd)) || !variant || !selection || save.blocked || relinking}
+              disabled={(phase !== 'ready' && !(adding && queuedAdd)) || (!variant && !caption) || !selection || save.blocked || relinking}
               onPress={() => void start(true)}
             />
           )}
@@ -550,7 +576,7 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
               {phase === 'error' ? (
                 <Button label="Try again" fullWidth onPress={() => setTries((n) => n + 1)} />
               ) : (
-                <MorphButton label="Start" morphed={adding && !queuedAdd} disabled={phase !== 'ready' || !variant || !selection || doesntFit || save.blocked || relinking} onPress={() => void start()} />
+                <MorphButton label="Start" morphed={adding && !queuedAdd} disabled={phase !== 'ready' || (!variant && !caption) || !selection || doesntFit || save.blocked || relinking} onPress={() => void start()} />
               )}
               <Button label="Cancel" variant="secondary" size="lg" fullWidth disabled={adding || relinking} onPress={closeSheet} />
             </ButtonPair>

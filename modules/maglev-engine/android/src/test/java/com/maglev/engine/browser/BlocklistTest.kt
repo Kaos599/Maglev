@@ -19,6 +19,7 @@ class BlocklistTest {
     @Test fun hostsLineWithLoopbackAddress() = assertEquals(listOf("track.example.net"), line("127.0.0.1   track.example.net"))
     @Test fun hostsLineWithTrailingComment() = assertEquals(listOf("ads.example.com"), line("0.0.0.0 ads.example.com # tracker"))
     @Test fun hostsLineWithSeveralNames() = assertEquals(listOf("a.example.com", "b.example.com"), line("0.0.0.0 a.example.com b.example.com"))
+    @Test fun hostsLineWithMixedWhitespaceAndInvalidNames() = assertEquals(listOf("a.example.com", "b.example.net"), line("127.0.0.1\tA.example.com   localhost \t b.example.net # ignored.example"))
     @Test fun hostsLineWithOtherAddressIsIgnored() = assertEquals(emptyList<String>(), line("192.168.1.1 router.example.com"))
     @Test fun hostsLineIsLowercased() = assertEquals(listOf("ads.example.com"), line("0.0.0.0 ADS.Example.COM"))
 
@@ -192,6 +193,24 @@ class BlocklistTest {
     @Test fun cnameChainEmptyWhenNoCname() {
         val msg = message(listOf(record(ptr, 1, 60, byteArrayOf(1, 2, 3, 4)), record(ptr, 28, 60, ByteArray(16))))
         assertEquals(emptyList<String>(), DnsAnswer.cnameChain(msg, "metrics.example.com")!!.chain)
+    }
+
+    @Test fun directAddressFinishesWithoutWaitingForASecondFamily() {
+        for ((type, size) in listOf(1 to 4, 28 to 16)) {
+            val future = CompletableFuture<List<String>?>()
+            val pending = Pending("metrics.example.com", future) { _, _ -> }
+            pending.answer(type == 1, DnsAnswer.cnameChain(message(listOf(record(ptr, type, 60, ByteArray(size)))), pending.key))
+            assertTrue(future.isDone)
+            assertEquals(emptyList<String>(), future.get())
+            assertFalse(pending.setCancel(type != 1) {})
+        }
+    }
+
+    @Test fun unrelatedOrMalformedAddressesDoNotSuppressTheFallback() {
+        val host = "metrics.example.com"
+        for (rr in listOf(record(name("other", "com"), 1, 60, ByteArray(4)), record(ptr, 28, 60, ByteArray(4)))) {
+            assertFalse(DnsAnswer.cnameChain(message(listOf(rr)), host)!!.directAddress)
+        }
     }
 
     @Test fun cnameChainStopsAtLoop() {

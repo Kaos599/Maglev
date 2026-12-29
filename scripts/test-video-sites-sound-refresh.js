@@ -38,7 +38,7 @@ async function run(modules, { before, after, tier = null, chosen = null, queued 
     ...modules, C: modules.OPTIONS_COPY, ...Object.fromEntries([...code.matchAll(/\bset[A-Z]\w+/g)].map(([name]) => [name, noop])),
     raw: { formats: before }, mode, modeTouched: true, support: null, tier, trackKey: chosen, pickKey: null,
     mp3Pick: null, formatPick: null, rungPick: null, videoPrefs: { audioFormat: 'best', audioQuality: 'best', soundLanguage: 'original' },
-    requestedPost: ref(''), requestedTrack: ref(null), previousTiles: ref([]), itemTiles: [], needsLanguage: false, subsOn: false,
+    quietChoice: ref(null), requestedPost: ref(''), requestedTrack: ref(null), previousTiles: ref([]), itemTiles: [], needsLanguage: false, subsOn: false,
     useCallback: f => f, useEffect: f => f(), useMemo: f => f(), setTimeout: noop, cancelRead: noop, dropLimit: noop,
     readAt: 1, startTick: 0, answerIsFresh: time => time === 2,
     setReadAt: time => { ctx.readAt = time; }, setRaw: raw => { ctx.raw = raw; },
@@ -65,6 +65,7 @@ async function run(modules, { before, after, tier = null, chosen = null, queued 
   screen.render();
   assert.equal(ctx.activeMode, mode);
   assert.equal((ctx.picked.audio ?? ctx.picked.video).url, before[0].url);
+  ctx.modeRef.current.visible = mode === 'video' ? modules.optionSoundIdentity(ctx.picked, ctx.qualityPick) : null;
   if (running || beforeTap) void screen.startRead(true, null, true);
   if (!beforeTap) await screen.download(queued);
   assert.equal(reads, 1);
@@ -125,6 +126,13 @@ async function checkSoundRefresh() {
   const unnamed = { ...picture, acodec: 'mp4a.40.2', language: null };
   const combined = { ...picture, acodec: 'mp4a.40.2', language: 'de', language_preference: -1 };
   cases.push(
+    ...[true, false].flatMap(beforeTap => [true, false].map(queued => [
+      'named video changes from 240p after refresh', {
+        before: [{ ...combined, height: 240, filesize: 11000000 }], after: [{ ...combined, filesize: 117000000 }],
+        mode: 'video', beforeTap, queued, notice: /quality you picked has changed/,
+      },
+    ])),
+    ['same row grows after refresh', { before: [{ ...combined, filesize: 11000000 }], after: [{ ...combined, filesize: 117000000 }], mode: 'video', notice: /quality you picked has changed/ }],
     ['explicit German survives reordering and a new URL', { before: [german, plain], after: [plain, renewed], expected: renewed, chosen: 'de', review: false }],
     ['explicit German stays selected when only its playlist remains', {
       before: [german, plain], after: [plain, germanPlaylist], expected: germanPlaylist, chosen: 'de', review: false, queued: true,

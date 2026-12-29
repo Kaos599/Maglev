@@ -454,6 +454,35 @@ const SCREENS = {
     await late.run(() => answer(meta));
     check('a torrent added while its files were read is told as already there', late.find('EmptyBlock')?.primary?.label === 'Open it');
     await late.unmount();
+    for (const [suffix, dht, hint, code = 'METADATA_TIMEOUT', lsd = true] of [
+      ['&dn=Pack', false, true], ['', true, false], ['&tr=https%3A%2F%2Ft.example%2Fa', false, false],
+      ['&xs=https%3A%2F%2Fexample.org%2Ffile.torrent', false, false],
+      ['&x.maglev.private=unknown', false, false], ['&x.maglev.private=1', false, false],
+      ['', false, true, 'NETWORK', false], ['', false, false, 'NETWORK', true],
+      ['&x.maglev.private=unknown', false, false, 'NETWORK', false],
+      ['&tr=https%3A%2F%2Ft.example%2Fa', false, false, 'NETWORK', false],
+      ['', false, false, 'INTERNAL', false],
+    ]) {
+      const source = `magnet:?xt=urn:btih:${hash('d')}${suffix}`;
+      const stalled = createApp({ params: { source }, engine: {
+        resolveMetadata: () => new Promise(resolve => { answer = resolve; }),
+        getResolveActivity: async () => ({ ok: true, dht, peersFound: 0 }),
+      } });
+      const settings = stalled.use('modules/maglev-engine/src/MaglevSettingsStore').settingsStore.getSettings();
+      settings.network.dhtEnabled = dht;
+      settings.network.lsdEnabled = lsd;
+      await stalled.mount(stalled.React.createElement(stalled.use('app/add-torrent').default));
+      await stalled.run(() => {});
+      if (hint) check('a hash without a tracker offers recovery while waiting', stalled.text.includes('DHT') && !stalled.text.includes('Asking trackers'));
+      await stalled.run(() => answer({ ok: false, code, debugMessage: 'Original failure.' }));
+      const block = stalled.find('EmptyBlock');
+      const timeout = code === 'METADATA_TIMEOUT';
+      check(`${code} discovery advice for DHT ${dht}, local discovery ${lsd} ${suffix}`,
+        block?.primary?.label === 'Retry' && block.secondary.label === (timeout ? 'Add anyway' : 'Back') &&
+        (hint || timeout || block.body === 'Original failure.') &&
+        (block.body.includes('DHT') && block.body.includes('.torrent')) === hint && settings.network.dhtEnabled === dht);
+      await stalled.unmount();
+    }
   },
   'useSeasonBulk': async () => {
     const app = createApp();

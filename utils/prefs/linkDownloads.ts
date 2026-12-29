@@ -21,7 +21,7 @@ export const DEFAULT_DOWNLOAD_PARTS: DownloadParts = 8;
  * Why a file gets one connection whatever the Parts value is, or null when the person's choice still counts.
  * Mirrors split_count in native/maglev-core/src/http_dl/driver/segments.rs: no known size, a server that can't resume,
  * a size under MIN_SPLIT_BYTES (8 MiB), and a server whose probe allows no split (`splittable: false`: no 206 range
- * answer, or no ETag or date for If-Range, so it resumes on one part only) are never split.
+ * answer, or no strong ETag for If-Range, so it resumes on one part only) are never split.
  */
 export const MIN_SPLIT_BYTES = 8 * 1024 * 1024;
 export type PartsDecided = 'sizeUnknown' | 'oneServer' | 'small';

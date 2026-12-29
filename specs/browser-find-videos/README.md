@@ -382,3 +382,12 @@ the model to WebView.reload and the main-frame filter.
 EarlyReopen keeps the overlay until the native view acknowledges a matching
 reload. SpendOther includes a different request before the approved GET.
 Neither a subresource nor another address can consume the permission.
+
+Refresh may replace an expired signature only when the selected HTTPS manifest has a
+stable asset path, an explicit expiry, and a unique later signature with identical
+selection fields. Two different replacements are ambiguous. Other opaque values,
+parameters and paths are never normalized. The refresh still needs a non-private
+selection and the same host. Frame reads stay within the existing three-read budget.
+A same-origin cache lookup may recover a player response without contacting a server.
+No new network request may send the player's credentials. Caption declarations must
+name a supported subtitle format and cannot name a video or installer.

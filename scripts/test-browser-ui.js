@@ -1297,13 +1297,17 @@ async function main() {
     /stream: selection,/.test(sheetSrc) &&
     /<Button\s+label=\{queueCopy\.addToQueue\}[^>]*disabled=\{[^}]*!selection/.test(sheetSrc) &&
     /<MorphButton\s+label="Start"[^>]*disabled=\{[^}]*!selection/.test(sheetSrc));
+  check('captions select the exact subtitle id without audio and stay out of relinks',
+    sheetSrc.includes('!waiting && !!probe.subtitleTracks?.length') &&
+    sheetSrc.includes('{ kind: probe.kind, variantId: caption.id }') &&
+    /setVariantId\(t.id\);\s*setAudioId\(null\)/.test(sheetSrc));
   check('the quality sheet shows no MP4 switch', !/Toggle/.test(sheetSrc) && !/saveAsMp4/i.test(sheetSrc));
-  check('the quality sheet adds once, even on a double tap', /if \(phase !== 'ready' \|\| !probe \|\| !variant\) return;/.test(sheetSrc));
+  check('the quality sheet adds once, even on a double tap', /if \(phase !== 'ready' \|\| !probe \|\| \(!variant && !caption\)\) return;/.test(sheetSrc));
   check('Start and Add to queue stop reading cookies when the sheet closes',
     /const selectionChanged = \(\) => actionToken !== token\.current;/.test(sheetSrc) &&
     /await streamHeaders\(target, selectionChanged\);\s*if \(!headers \|\| selectionChanged\(\)\)/.test(sheetSrc));
-  check('quality and audio choices lock while the selection is submitted',
-    (sheetSrc.match(/<RadioCard\s+[^>]*?disabled=\{adding \|\| relinking\}/g) ?? []).length === 2 &&
+  check('quality, audio and caption choices lock while the selection is submitted',
+    (sheetSrc.match(/<RadioCard\s+[^>]*?disabled=\{adding \|\| relinking\}/g) ?? []).length === 3 &&
     /<PressableScale\s+[^>]*?disabled=\{disabled\}/.test(read('components/ui/RadioCard.tsx')));
   check('closing the sheet retires its requests before the parent renders',
     /const closeSheet = \(\) => \{\s*token\.current\+\+;\s*onClose\(\);/.test(sheetSrc) &&

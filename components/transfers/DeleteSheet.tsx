@@ -61,10 +61,11 @@ export function DeleteSheet({ visible, count, bytes, onClose, onConfirm, about, 
     : note ? `${first} ${note}` : first;
 
   // Three different labels for the red button, so the second step never reads like the first.
+  const keepLabel = count === 1 ? 'Remove transfer, keep files' : 'Remove transfers, keep files';
   const main = keepOnly || noFiles
-    ? { label: keepOnly ? 'Keep files' : 'Remove', act: () => onConfirm(false) }
+    ? { label: keepOnly ? keepLabel : 'Remove', act: () => onConfirm(false) }
     : confirming
-      ? { label: size ? `Delete ${size}` : 'Delete for good', act: () => onConfirm(true) }
+      ? { label: 'Delete files permanently', act: () => onConfirm(true) }
       : { label: 'Delete files', act: () => { haptic('warn'); setStep('confirm'); } };
 
   return (
@@ -73,7 +74,7 @@ export function DeleteSheet({ visible, count, bytes, onClose, onConfirm, about, 
       <View style={styles.stack}>
         {storageGone && !noFiles && !keepOnly ? <Text style={styles.hint}>The SD card isn't there.</Text> : null}
         {noFiles || keepOnly || confirming ? null : (
-          <Button label="Keep files" variant="secondary" fullWidth loading={busy} onPress={whileOpen(() => onConfirm(false))} />
+          <Button label={keepLabel} variant="secondary" fullWidth loading={busy} onPress={whileOpen(() => onConfirm(false))} />
         )}
         <ButtonPair>
           <Button

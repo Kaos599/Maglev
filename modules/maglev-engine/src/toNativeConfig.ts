@@ -37,6 +37,15 @@ function buildProxyUrl(proxy: MaglevSettings['network']['proxy']): string | null
   return `${scheme}://${auth}${hostPart}:${Math.floor(proxy.port)}`;
 }
 
+/** WebView cannot authenticate SOCKS. Only an explicit off may clear the process override. */
+export function browserProxyAddress(proxy: MaglevSettings['network']['proxy']): string | null | false {
+  if (!proxy.enabled) return null;
+  const host = proxy.host.trim();
+  if (proxy.username || proxy.password || !Number.isInteger(proxy.port) || proxy.port > 65535 ||
+      !/^(?:[a-z\d.-]+|\[[\da-f:]+\]|[\da-f]*:[\da-f:]+)$/i.test(host)) return false;
+  return buildProxyUrl(proxy)?.replace(/^socks5h:/, 'socks5:') ?? false;
+}
+
 export function toNativeConfig(settings: MaglevSettings): NativeConfig {
   const { network, bandwidth, storage, debrid } = settings;
   return {

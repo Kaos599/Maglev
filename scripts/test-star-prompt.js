@@ -103,7 +103,7 @@ const read = (p) => fs.readFileSync(path.join(__dirname, '..', p), 'utf8');
   const js = ts.transpileModule(read('app/onboarding.tsx') + '\nexport { STEPS };', {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020, jsx: ts.JsxEmit.React },
   }).outputText;
-  async function setup(initial, label = 'Continue', choose) {
+  async function setup(initial, label = 'Finish setup', choose) {
     const buttons = new Map(), state = [], writes = [], effects = [];
     let toggle, at = 0, finished = false, first = true;
     const react = {
@@ -149,9 +149,9 @@ const read = (p) => fs.readFileSync(path.join(__dirname, '..', p), 'utf8');
   check('interrupted setup preserves an explicit opt-out', !off.checked && off.finished && off.writes.join() === 'false');
   const lock = await setup({enabled:false, locked:true});
   check('permanent lock stays off and disabled', !lock.checked && lock.disabled && lock.finished && lock.writes.length === 0);
-  const changed = await setup({enabled:true, locked:false}, 'Continue', false);
+  const changed = await setup({enabled:true, locked:false}, 'Finish setup', false);
   check('onboarding can opt out', changed.finished && changed.writes.join() === 'false');
-  const failedOptOut = await setup({ enabled: true, writeError: true }, 'Continue', false);
+  const failedOptOut = await setup({ enabled: true, writeError: true }, 'Finish setup', false);
   check('a failed opt-out offers retry and an explicit way out', !failedOptOut.finished &&
     failedOptOut.buttons.has('Retry') && failedOptOut.buttons.has('Continue without saving'));
   const unavailable = await setup({error:true});

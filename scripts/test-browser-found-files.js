@@ -308,7 +308,7 @@ async function main() {
           capture: () => observer, started: () => started, peak: () => peak, feed };
       };
       // Modern resource timing can be present and still describe a playlist as CSS or plain text.
-      const masked = async (objName, beforePlay, afterPlay, response, changePage = false, legacy = false, after = null) => {
+      const masked = async (objName, beforePlay, afterPlay, response, changePage = false, legacy = false, after = null, page = 'https://site.test/a') => {
         const sent = [], calls = [], events = {};
         let observe;
         class Observer { constructor(cb) { observe = cb; } observe() {} disconnect() {} }
@@ -322,7 +322,7 @@ async function main() {
         } };
         const win = { navigation: { addEventListener(k, fn) { events[k] = fn; } }, [objName]: channel, addEventListener(k, fn) { events[k] = fn; } };
         win.top = ['child', 'lateChild'].includes(changePage) ? {} : win;
-        win.location = { href: 'https://site.test/a' };
+        win.location = { href: page };
         const buffered = [];
         win.performance = { getEntriesByType: () => buffered };
         const doc = { addEventListener(k, fn) { events[k] = fn; } };
@@ -424,6 +424,16 @@ async function main() {
           r.hits.length === 2 && [css, txt].every(([url]) => r.hits.some(m => m.u === url && m.m === 'application/vnd.apple.mpegurl')));
         check(world + ' bounded probes omit credentials, redirects, ordinary stylesheets and duplicate requests',
           r.calls.length === 3 && r.calls.every(({ init }) => init.credentials === 'omit' && init.redirect === 'error' && init.referrerPolicy === 'no-referrer' && init.headers.Range === 'bytes=0-4095' && init.headers.Accept.startsWith('application/vnd.apple.mpegurl') && init.signal));
+        for (const origin of ['http://192.168.1.4:8080', 'https://video.lan', 'https://site.test']) {
+          const hit = await masked(world, [[origin + '/player', 'text/plain']], [], () => master, false, false, null, origin + '/watch');
+          const init = hit.calls[0]?.init;
+          check(world + ' reuses same-origin player cache only for ' + origin,
+            hit.hits.length === 1 && hit.calls.length === 1 && init.mode === 'same-origin' &&
+            init.cache === 'only-if-cached' && init.credentials === 'same-origin');
+        }
+        const local = 'http://192.168.1.4:8080';
+        const missed = await masked(world, [[local + '/list', 'text/plain']], [], () => new Response('', {status: 504}), false, false, null, local + '/watch');
+        check(world + ' no network fallback on LAN cache miss', missed.calls.length === 1 && !missed.hits.length);
         const scripts = Array.from({length: 8}, (_, i) => ['https://cdn.test/s' + i + '.js', 'application/javascript']);
         const priority = await masked(world, scripts, [css], checkBody);
         check(world + ' ordinary script requests leave room for later playlists', priority.hits[0]?.u === css[0]);
@@ -1063,6 +1073,12 @@ async function main() {
     check('a manual reset of a tiny frame also reconciles once',
       resetRace.sent.length === 2 && resetRace.sent[1].live?.length === 0);
     const frameWith = src => run('maglevFrameScan', { selectors: { 'video,audio': [video({ src })] } });
+    const captions = run('maglevFrameScan', { selectors: { 'video track[src],audio track[src]': [
+      el('track', { src: '/fr.ttml', kind: 'captions' }), el('track', { src: '/en.dfxp' }),
+      el('track', { src: '/chapters.vtt', kind: 'chapters' }), el('track', { src: '/bad.apk' }),
+    ] } });
+    check('only caption tracks become subtitle files in a player frame',
+      items(captions).map(x => x.t + new URL(x.u).pathname).join() === 'caption/fr.ttml,caption/en.dfxp');
     const departing = frameWith('/departing.mp4');
     departing.fire('pagehide', { isTrusted: false });
     check('synthetic lifecycle events cannot disconnect a live player', departing.sent.length === 1);

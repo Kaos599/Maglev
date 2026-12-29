@@ -347,7 +347,6 @@ export default function BrowserHistoryScreen() {
           icon="warning"
           error
           title={empty.browser.historyFailed.title}
-          body={empty.browser.historyFailed.body}
           primary={{
             label: historyCopy.retry,
             onPress: () => {

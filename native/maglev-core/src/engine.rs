@@ -558,6 +558,7 @@ pub struct MaglevEngine {
     /// that polls `effective_config` does not decode a tens-of-MB list each time. Leaf lock: never held across I/O.
     blocklist_count_cache: Mutex<Option<BlocklistCountEntry>>,
     tick_lock: tokio::sync::Mutex<()>,
+    check_wake: Arc<tokio::sync::Notify>,
     scheduler_resume_lock: tokio::sync::Mutex<()>,
     #[cfg(test)]
     before_scheduler_unpause: tokio::sync::Mutex<()>,
@@ -1243,6 +1244,7 @@ impl MaglevEngine {
             blocked: Mutex::new(blocked),
             blocklist_count_cache: Mutex::new(None),
             tick_lock: tokio::sync::Mutex::new(()),
+            check_wake: Arc::new(tokio::sync::Notify::new()),
             scheduler_resume_lock: tokio::sync::Mutex::new(()),
             #[cfg(test)]
             before_scheduler_unpause: tokio::sync::Mutex::new(()),
@@ -1289,7 +1291,7 @@ impl MaglevEngine {
         engine.restore_trackers();
         engine.resume_pending_adds();
         if periodic_tick {
-            engine.start_tick_loop();
+            engine.start_tick_loop(Duration::ZERO);
         }
         // Apply queue and governance rules once before the first list call.
         let _ = engine.run(OP_TIMEOUT, engine.tick());

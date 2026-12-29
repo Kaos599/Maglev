@@ -11,14 +11,13 @@ import androidx.annotation.RequiresApi
 import java.util.PriorityQueue
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.Executor
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 
 /** What a DNS answer says about one name: the CNAME names it points through, in order, and how long that holds. */
-class CnameAnswer(val chain: List<String>, val ttlSeconds: Long)
+class CnameAnswer(val chain: List<String>, val ttlSeconds: Long, val directAddress: Boolean = false)
 
 /**
  * A tracker can hide behind a site's own subdomain (`metrics.example.com` is a CNAME for `example.com.tracker.net`);
@@ -42,7 +41,7 @@ object CnameUncloak {
     const val MAX_SITES = 200
     const val MAX_HOSTS_PER_SITE = 20
 
-    private val dnsExecutor: Executor = Executors.newSingleThreadExecutor { r ->
+    private val dnsExecutor = Executors.newSingleThreadScheduledExecutor { r ->
         Thread(r, "maglev-cname-dns").apply { isDaemon = true }
     }
 
@@ -112,28 +111,37 @@ object CnameUncloak {
 
     @RequiresApi(Build.VERSION_CODES.Q)
     private fun query(network: Network, key: String, pending: Pending) {
-        for (type in intArrayOf(DnsResolver.TYPE_A, DnsResolver.TYPE_AAAA)) {
+        // Leave most of the cold-miss window for IPv6 even when the first query hangs.
+        val fallback = AtomicBoolean()
+        fun ask(viaA: Boolean) {
+            if (!viaA && !fallback.compareAndSet(false, true)) return
             if (pending.isDone()) return
-            val viaA = type == DnsResolver.TYPE_A
+            val type = if (viaA) DnsResolver.TYPE_A else DnsResolver.TYPE_AAAA
             val signal = CancellationSignal()
             if (!pending.setCancel(viaA) { signal.cancel() }) return
+            fun finish(answer: CnameAnswer?) {
+                pending.answer(viaA, answer)
+                if (viaA && !pending.isDone()) ask(false)
+            }
             try {
                 DnsResolver.getInstance().rawQuery(
                     network, key, DnsResolver.CLASS_IN, type, DnsResolver.FLAG_EMPTY, dnsExecutor, signal,
                     object : DnsResolver.Callback<ByteArray> {
                         override fun onAnswer(answer: ByteArray, rcode: Int) {
-                            pending.answer(viaA, if (rcode == 0) DnsAnswer.cnameChain(answer, key) else null)
+                            finish(if (rcode == 0) DnsAnswer.cnameChain(answer, key) else null)
                         }
 
                         override fun onError(error: DnsResolver.DnsException) {
-                            pending.answer(viaA, null)
+                            finish(null)
                         }
                     },
                 )
             } catch (_: Throwable) {
-                pending.answer(viaA, null)
+                finish(null)
             }
         }
+        ask(true)
+        if (!pending.isDone()) dnsExecutor.schedule({ ask(false) }, 35L, TimeUnit.MILLISECONDS)
     }
 
     /** [url] with its host swapped for [to], keeping scheme, port and path. Null when [url] has no authority. Pure. */
@@ -150,11 +158,9 @@ object CnameUncloak {
 }
 
 /**
- * Collects the answers to one name's A and AAAA queries. A resolver answers a CNAME-type query with only the record
- * at the queried name, but an A (or AAAA) query returns the whole chain, so those are what is asked. Both go out at
- * once so an IPv6-only network is not slower; the result completes on the first valid non-empty CNAME chain from either
- * query and cancels the remaining one. If a query returns an empty answer or fails (`parsed == null`), it waits for the
- * other before completing.
+ * A direct address precludes a CNAME at the same owner (RFC 1034 §3.6.2). A valid address
+ * or a chain therefore completes the lookup. NODATA, truncation and failures still need the
+ * other family. A delayed second query races the first only on slow networks.
  */
 internal class Pending(
     val key: String,
@@ -194,15 +200,15 @@ internal class Pending(
         var finish = false
         var cancelOther: (() -> Unit)? = null
         synchronized(this) {
+            if (done || (if (viaA) aDone else aaaaDone)) return
             if (viaA) aDone = true else aaaaDone = true
-            if (done) return
             remaining--
             if (parsed != null) {
                 ok = true
                 chain.addAll(parsed.chain)
                 if (parsed.chain.isNotEmpty() && parsed.ttlSeconds > 0) ttl = minOf(ttl, parsed.ttlSeconds)
             }
-            if (remaining == 0 || (parsed != null && parsed.chain.isNotEmpty())) {
+            if (remaining == 0 || (parsed != null && (parsed.chain.isNotEmpty() || parsed.directAddress))) {
                 done = true
                 finish = true
                 cancelOther = when {
@@ -563,6 +569,8 @@ object DnsAnswer {
                 if (p > msg.size) return null
             }
             val next = HashMap<String, String>()
+            val queried = CnameUncloak.normalizeHost(host)
+            var direct = false
             var minTtl = Long.MAX_VALUE
             repeat(answers) {
                 val owner = readName(msg, p) ?: return null
@@ -574,6 +582,9 @@ object DnsAnswer {
                 val len = u16(msg, p + 8)
                 p += 10
                 if (p + len > msg.size) return null
+                if (owner == queried && cls == CLASS_IN && ((type == 1 && len == 4) || (type == 28 && len == 16))) {
+                    direct = true
+                }
                 if (type == TYPE_CNAME && cls == CLASS_IN) {
                     val target = readName(msg, p) ?: return null
                     if (!next.containsKey(owner)) next[owner] = target
@@ -582,7 +593,7 @@ object DnsAnswer {
                 p += len
             }
             val chain = ArrayList<String>()
-            var at = CnameUncloak.normalizeHost(host)
+            var at = queried
             val seen = HashSet<String>().apply { add(at) }
             while (chain.size < CnameUncloak.MAX_CHAIN) {
                 val to = next[at] ?: break
@@ -590,7 +601,7 @@ object DnsAnswer {
                 chain.add(to)
                 at = to
             }
-            return CnameAnswer(chain, if (minTtl == Long.MAX_VALUE) 0 else minTtl)
+            return CnameAnswer(chain, if (minTtl == Long.MAX_VALUE) 0 else minTtl, direct && chain.isEmpty())
         } catch (_: IndexOutOfBoundsException) {
             return null
         }

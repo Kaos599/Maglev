@@ -223,6 +223,19 @@ async function main() {
   merged = agg.mergeResults([mk('archive', undefined), mk('tpb', 3)], ['archive', 'tpb']);
   const keepT = agg.mergeResults([mk('tpb', 9), mk('knaben', 2, { torrentUrl: 'https://k.test/a.torrent' })], ['tpb', 'knaben']);
   check('mergeResults keeps a torrentUrl the winning row lacks', keepT[0].providerId === 'tpb' && keepT[0].torrentUrl === 'https://k.test/a.torrent');
+  const stable = agg.mergeResults([
+    mk('other', undefined, { name: 'first', sizeBytes: 12, torrentUrl: 'https://first.test/a', leechers: 2, publishedAt: 20 }),
+    mk('other', undefined, { name: 'second', sizeBytes: 15, torrentUrl: 'https://second.test/a', leechers: 5, publishedAt: 10 }),
+    mk('private', 1, { name: 'private', trackerPolicy: 'private', sizeBytes: undefined, torrentUrl: undefined }),
+  ], ['private', 'other'])[0];
+  check('merge preserves privacy, first size, counts, dates and source order', stable.name === 'private' && stable.torrentUrl === undefined && stable.sizeBytes === 12 && stable.leechers === 5 && stable.publishedAt === 10 && stable.sources.join() === 'private,other');
+  const torrentRank = agg.mergeResults([
+    mk('winner', 30), mk('low', 1, { torrentUrl: 'https://low.test/a' }),
+    mk('high', 5, { torrentUrl: 'https://high.test/a' }),
+  ], ['winner', 'low', 'high'])[0];
+  check('merge picks the highest ranked available torrent', torrentRank.torrentUrl === 'https://high.test/a');
+  const tied = agg.mergeResults([mk('other', undefined, { name: 'first', torrentUrl: 'https://first.test/a' }), mk('other', undefined, { name: 'second', torrentUrl: 'https://second.test/a' })], [])[0];
+  check('merge keeps first row and torrent on equal ranks', tied.name === 'first' && tied.torrentUrl === 'https://first.test/a');
   check('undefined seeders do not beat a count', merged[0].providerId === 'tpb' && merged[0].seeders === 3);
   merged = agg.mergeResults([mk('archive', 3, { name: 'Handbook by Rapha&euml;l Hertzog &ndash; 2nd &amp; final' })], ['archive']);
   check('names are entity-decoded (JSON providers too)', merged[0].name === 'Handbook by Raphaël Hertzog – 2nd & final', merged[0].name);
@@ -353,7 +366,28 @@ async function main() {
   // Magnet builder.
   console.log('\n[magnet]');
   const m = magnet.buildMagnet(A.toUpperCase(), 'A & B');
-  check('magnet: lowercase hash, encoded name, trackers', m.startsWith(`magnet:?xt=urn:btih:${A}&dn=A%20%26%20B&tr=`) && m.includes('tracker.opentrackr.org'));
+  check('magnet: lowercase hash and encoded name without a snapshot of user defaults', m === `magnet:?xt=urn:btih:${A}&dn=A%20%26%20B`);
+  const lists = await import('../utils/lists/store.ts');
+  const builtIn = magnet.defaultTrackers()[0];
+  const generated = tcsv.parse(fx('torrentscsv.json'), ctx())[0];
+  const supplied = `magnet:?xt=urn:btih:${A}&tr=${encodeURIComponent(builtIn)}&tr=https%3A%2F%2Ftracker.example%2Fannounce`;
+  const explicit = kn.parse(JSON.stringify({ hits: [{ title: 'File', hash: A, magnetUrl: supplied }] }), ctx())[0];
+  lists.setAppliedFile({ sources: {}, trackers: ['https://new.example/announce'] });
+  try {
+    for (const row of [generated, explicit, archRows[0]]) {
+      const update = { results: [row], publicSources: [row.providerId] };
+      const ready = await agg.resolveResult(row, new AbortController().signal);
+      const selected = agg.selectResolvedResult(ready, row, row, update);
+      const trackers = new URLSearchParams(selected.magnet.slice(8)).getAll('tr');
+      if (row === generated) check('old hash-only search result carries neither stale nor new defaults to Add', !trackers.length);
+      if (row === explicit) check('Add keeps supplied trackers even when one matches a former default', selected.magnet === supplied);
+      if (row === archRows[0]) check('Add keeps both Archive trackers, web seed and file source', trackers.length === 2 &&
+        trackers.every(t => t.includes('.archive.org:6969/announce')) && selected.magnet.includes('&ws=') && selected.magnet.includes('&xs='));
+      check(row.providerId + ' Share remains hash-only', agg.selectSearchShareLink(ready, row, row, update) === `magnet:?xt=urn:btih:${row.infoHash}`);
+    }
+  } finally {
+    lists.setAppliedFile(null);
+  }
   const b32 = (hex) => {
     const A32 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
     const bits = hex.match(/../g).map((h) => parseInt(h, 16).toString(2).padStart(8, '0')).join('');

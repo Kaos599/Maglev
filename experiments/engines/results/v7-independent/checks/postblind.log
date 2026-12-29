@@ -1,0 +1,12 @@
+archive-unseen excluding date-hint remaining 12 slower 6 median ms 5.15
+native-unseen excluding date-hint remaining 12 slower 7 median ms 61.125
+fresh-maglev excluding fracture remaining 9 slower 6 median ms 10.8
+fresh-head excluding fracture remaining 9 slower 4 median ms -30.3
+130 archive pairs
+wall_ms lower 78 median -2.75 totals 359308.0 358552.4
+cpu_ms lower 83 median -8.6 totals 15910.6 17361.1
+rss_kib lower 63 median 18.0 totals 2546548.0 2563400.0
+private 3 exact
+http 4 exact
+linux/arm64/head 15a93a3fd2f7731234a39d7a12a305d10c8808f97055b4acb4254e52d7ee750d
+linux/arm64/measure 7ac45f65afa7c8971360aaac89de28b67e4ddf3a375c9f1d10bf94d121b27483

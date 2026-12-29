@@ -540,7 +540,7 @@ fn bundled_lists_compile_and_pass_the_canaries() {
         .map(String::from)
         .collect();
     let ids: Vec<String> = ["ads", "taboola-ad", "static-ad-bait"].iter().map(|s| s.to_string()).collect();
-    let hidden = hidden_selectors_with(&back, &classes, &ids, &[]);
+    let hidden = hidden_selectors_with(&back, &classes, &ids, &Default::default());
     println!("generic selectors with ads/adsbox/adsbygoogle: {:?}", hidden.iter().filter(|s| s.contains("adsbox") || s.contains("adsbygoogle") || s.contains("#ads") || s.starts_with(".ads")).collect::<Vec<_>>());
     println!("generic hide for the test page's names: {} selectors, e.g. {:?}", hidden.len(), &hidden[..hidden.len().min(12)]);
 }
@@ -590,15 +590,19 @@ fn procedural_and_action_filters_come_back_as_json() {
 #[test]
 fn generic_selectors_come_from_class_and_id_names_minus_exceptions() {
     let e = cosmetic_engine();
-    let got = hidden_selectors_with(&e, &[], &["sidebar-ad".to_string()], &[]);
+    let got = hidden_selectors_with(&e, &[], &["sidebar-ad".to_string()], &Default::default());
     assert!(got.iter().any(|s| s == "#sidebar-ad"), "got {got:?}");
-    let none = hidden_selectors_with(&e, &[], &["nothing-here".to_string()], &[]);
+    let none = hidden_selectors_with(&e, &[], &["nothing-here".to_string()], &Default::default());
     assert!(none.is_empty());
+    assert!(parse_exceptions("[]").unwrap().is_empty());
+    assert!(parse_exceptions("[1]").is_err());
+    let exceptions = parse_exceptions(r##"["#sidebar-ad","#sidebar-ad"]"##).unwrap();
+    assert_eq!(exceptions.len(), 1);
     let excepted = hidden_selectors_with(
         &e,
         &[],
         &["sidebar-ad".to_string()],
-        &["#sidebar-ad".to_string()],
+        &exceptions,
     );
     assert!(excepted.is_empty(), "got {excepted:?}");
 }

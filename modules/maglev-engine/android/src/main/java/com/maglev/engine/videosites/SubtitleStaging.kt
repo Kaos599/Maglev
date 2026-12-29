@@ -121,7 +121,7 @@ object SubtitleStaging {
     internal fun embeddable(folder: File): List<Pair<File, String>> {
         if (File(folder, FETCHING).exists() || File(folder, PARTIAL).exists() || File(folder, FAILED).exists()) return emptyList()
         return File(folder, FILES).listFiles().orEmpty()
-            .filter { it.isFile && it.name.startsWith("sub.") && (it.name.endsWith(".vtt") || it.name.endsWith(".srt")) }
+            .filter { it.isFile && it.name.startsWith("sub.") && (it.extension in setOf("vtt", "srt", "ttml", "dfxp")) }
             .sortedBy { it.name }
             .map { it to it.name.removePrefix("sub.").substringBeforeLast('.') }
     }

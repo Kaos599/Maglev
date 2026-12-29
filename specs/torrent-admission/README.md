@@ -206,3 +206,15 @@ for the engine or its locks. Kotlin sends the original count as
 `nativeFinishTorrentAddV3(Ljava/lang/String;ZZ)I`. Its results are failed
 (`0`), published (`1`), and pause membership required (`2`). The loader
 requires `nativeTorrentTicketAbiVersion()I` to return `3`.
+
+`CheckWake.tla` covers the first check in `engine/tick.rs`. A resume requested
+during the check can leave librqbit paused when the check finishes. For the
+first second, `ensure_running` asks the planner to run again as soon as that
+happens. Later completions rely on the regular tick. Both use the same
+planner, so a hold can still prevent the start. The model allows the waiter to
+time out before completion or miss a completion that races its deadline.
+Eventual progress assumes the check finishes and periodic passes continue.
+The model abstracts the planner's permission check and start as one action.
+The separate ResumeHandoff model covers a pause racing that action.
+The Rust tests run the actual planner loop with its first timer deferred for
+the fast check, and with the waiter expired for the slow check.

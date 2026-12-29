@@ -298,7 +298,7 @@ function check(name, cond, extra) {
   const xfer = read('utils/browser/bookmarkTransfer.ts');
   check('bookmarks screen: header menu with Import and Export, Import also in the empty state, Export hidden when empty', /actions=\{/.test(screen) && /T\.importRow/.test(screen) && /T\.exportRow/.test(screen) && /primary=\{\{ label: T\.importRow/.test(screen) && /bookmarks\.length > 0 \?[\s\S]{0,80}T\.exportRow/.test(screen));
   check('browser settings: Import and Export rows, Export disabled with no bookmarks', /transfer\.importRow/.test(hub) && /transfer\.exportRow/.test(hub) && /disabled=\{!hasBookmarks\}/.test(hub));
-  check('settings search finds Import and Export bookmarks', /"Import bookmarks"/.test(read('utils/settingsIndex.ts')) && /"Export bookmarks"/.test(read('utils/settingsIndex.ts')));
+  check('settings search finds Import and Export bookmarks', /"Import bookmarks"/.test(read('utils/settingsIndex.ts')) && /"Export all bookmarks"/.test(read('utils/settingsIndex.ts')));
   check('transfer uses the document picker, the folder picker and the ZIP bridge; no hex', /getDocumentAsync/.test(xfer) && /pickDirectoryAsync/.test(xfer) && /readZipEntryText/.test(xfer) && !/['"`]#[0-9a-fA-F]{3,8}['"`]/.test(xfer));
   check('mock engine never returns ZIP content', /readZipEntryText[\s\S]{0,260}UNSUPPORTED/.test(read('modules/maglev-engine/src/MaglevMockEngine.ts')));
   check('backup restore merges bookmarks through the store', /importBookmarks/.test(read('utils/backup/io.ts')));

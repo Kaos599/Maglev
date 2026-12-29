@@ -7,6 +7,7 @@
  * Docs: https://docs.expo.dev/versions/latest/sdk/filesystem/ and https://docs.expo.dev/versions/latest/sdk/document-picker/
  */
 import Constants from 'expo-constants';
+import { requireOptionalNativeModule } from 'expo-modules-core';
 import * as DocumentPicker from 'expo-document-picker';
 import { Directory, File } from 'expo-file-system';
 import * as SQLite from 'expo-sqlite';
@@ -42,7 +43,7 @@ import { TransferReadError, backupFileName, buildBackup, downloadMediaKind, expo
 import { parseBackup, type ParseResult } from './migrate';
 import { downloadPathKey, pendingVideoKeys, restoreBackup, restoreVideoQuality, videoKindKey, type RemovedSecret, type RestoreResult } from './import';
 import { shareFileQueryId } from '../linkRecognised';
-import { BROWSER_RESTORE_KEYS, PREF_KEYS, SETTINGS_STORE_KEY, canonicalBrowserBackupPrefs, hasUrlSecret, isBackupWebUrl, isPortableDownloadUrl, isPlainObject, scrubDownloadUrl, scrubUrl, type Backup, type PrefKey, type RestorePart } from './format';
+import { BROWSER_RESTORE_KEYS, PREF_KEYS, SETTINGS_STORE_KEY, canonicalBrowserBackupPrefs, hasUrlSecret, isBackupWebUrl, isPortableDownloadUrl, isPortableSetting, isPlainObject, scrubDownloadUrl, scrubUrl, type Backup, type PrefKey, type RestorePart } from './format';
 
 const LAST_BACKUP_KEY = 'maglev.backup.lastAt.v1';
 
@@ -78,19 +79,22 @@ function readPref(key: PrefKey): unknown {
 }
 
 /** A tolerant loader may hide fields that rewriting its normalized result would erase. */
-function hasUnknownLocalFields(saved: unknown, normalized: unknown): boolean {
+function hasUnknownLocalFields(saved: unknown, normalized: unknown, portablePath?: string): boolean {
   if (saved === undefined) return false;
   if (Array.isArray(saved)) {
     return !Array.isArray(normalized) || saved.length !== normalized.length ||
       saved.some((value, index) => hasUnknownLocalFields(value, normalized[index]));
   }
   if (!isPlainObject(saved)) return !Object.is(saved, normalized);
-  return !isPlainObject(normalized) || Object.keys(saved).some((key) =>
-    !(key in normalized) || hasUnknownLocalFields(saved[key], normalized[key]));
+  return !isPlainObject(normalized) || Object.keys(saved).some((key) => {
+    const path = portablePath === undefined ? undefined : portablePath ? `${portablePath}.${key}` : key;
+    if (path !== undefined && !isPortableSetting(path)) return false;
+    return !(key in normalized) || hasUnknownLocalFields(saved[key], normalized[key], path);
+  });
 }
 
 // Never export the settings store's cold-start fallback or merge against it.
-function checkedSettings() {
+function checkedSettings(scheduled = false) {
   const current = settingsStore.getSettings();
   const text = Storage.getItemSync(SETTINGS_STORE_KEY);
   const raw: unknown = text === null ? undefined : JSON.parse(text);
@@ -113,12 +117,15 @@ function checkedSettings() {
   const listenPort = Number.isInteger(port) && port > 0 && port < 65536 ? port : undefined;
   const expected = raw === undefined ? defaultSettings(listenPort) : migrateSettings(raw, listenPort);
   if (JSON.stringify(expected) !== JSON.stringify(current)) throw new Error('Settings changed or unavailable');
+  // Setup follows onboarding, which persists settings. A missing row here cannot prove a fresh install.
+  if (scheduled && (raw === undefined || settingsWouldLoseFields(raw, current, true))) {
+    throw new Error('Incomplete local settings');
+  }
   return { current, raw };
 }
 
-/** Commit the portable snapshot without transferring this phone's permissions. */
-function restoreSettings(snapshot: ReturnType<typeof checkedSettings>, incoming: MaglevSettings): void {
-  const { current, raw } = snapshot;
+/** Check stored values before the tolerant loader's defaults can hide a damaged choice. */
+function settingsWouldLoseFields(raw: unknown, current: MaglevSettings, portableOnly: boolean): boolean {
   const body = isPlainObject(raw) && isPlainObject(raw.settings) ? raw.settings : raw;
   const version = isPlainObject(raw) && typeof raw.version === 'number' ? raw.version : 0;
   // The loader deliberately migrates these old defaults, so compare the migrated choice.
@@ -132,19 +139,27 @@ function restoreSettings(snapshot: ReturnType<typeof checkedSettings>, incoming:
       if (saved.network.mappedPort === 6881) saved.network.mappedPort = current.network.mappedPort;
     }
   }
-  if (hasUnknownLocalFields(saved, current) ||
-      (isPlainObject(raw) && isPlainObject(raw.settings) && Object.keys(raw).some((key) => key !== 'version' && key !== 'settings'))) {
-    throw new Error('Restore would erase saved settings');
-  }
+  return hasUnknownLocalFields(saved, current, portableOnly ? '' : undefined) ||
+    (isPlainObject(raw) && isPlainObject(raw.settings) && Object.keys(raw).some((key) => key !== 'version' && key !== 'settings'));
+}
+
+/** Commit the portable snapshot without transferring this phone's permissions. */
+function restoreSettings(snapshot: ReturnType<typeof checkedSettings>, incoming: MaglevSettings): void {
+  const { current, raw } = snapshot;
+  if (settingsWouldLoseFields(raw, current, false)) throw new Error('Restore would erase saved settings');
   if (settingsStore.getSettings() !== current) throw new Error('Settings changed');
   commitPreference(SETTINGS_STORE_KEY, raw, { version: SETTINGS_SCHEMA_VERSION, settings: incoming });
   settingsStore.updateSettings(incoming);
 }
 
 /** Debrid services with a key on this phone. Names only. Export requires a successful read. */
-async function connectedDebrid(): Promise<string[]> {
-  const res = await maglevEngine.debridAccounts();
-  if (!res.ok) throw new Error('Accounts unavailable');
+async function connectedDebrid(scheduled = false): Promise<string[]> {
+  // A headless settings wake has no running downloader. Android reads saved accounts locally.
+  const reader = scheduled
+    ? requireOptionalNativeModule<Pick<typeof maglevEngine, 'debridAccounts'>>('MaglevEngine')
+    : maglevEngine;
+  const res = await reader?.debridAccounts();
+  if (!res?.ok) throw new Error('Accounts unavailable');
   return res.accounts.filter((a) => a.connected).map((a) => a.service);
 }
 
@@ -207,10 +222,10 @@ export async function collectBackup(opts: ExportOptions = {}): Promise<Backup> {
     requireTorrentDetails: true,
     requireWholeDownloadLinks: true,
     stats,
-    debridServices: selected.has('settings') ? await connectedDebrid() : [],
+    debridServices: selected.has('settings') ? await connectedDebrid(opts.scheduled) : [],
     appVersion: Constants.expoConfig?.version ?? '',
     now: () => Date.now(),
-    settings: selected.has('settings') ? checkedSettings().current : null,
+    settings: selected.has('settings') ? checkedSettings(opts.scheduled).current : null,
     readPref: (key) => {
       const value = readPref(key);
       // scrubPref strips URL credentials. Keep the fact that the address was
@@ -316,15 +331,20 @@ export async function exportBackup(opts: ExportOptions = {}): Promise<SaveOutcom
   }
 }
 
-export type ReadOutcome = { ok: true; result: ParseResult } | { cancelled: true } | { ok: false };
+export type ReadOutcome = { ok: true; encrypted: boolean; result: ParseResult } | { cancelled: true } | { ok: false };
 
 /** Lets the user pick a backup file and reads it. */
 export async function pickBackup(): Promise<ReadOutcome> {
   try {
     const res = await DocumentPicker.getDocumentAsync({ type: ['application/json', 'application/octet-stream', '*/*'], copyToCacheDirectory: true });
     if (res.canceled || !res.assets?.length) return { cancelled: true };
-    const text = await new File(res.assets[0].uri).text();
-    return { ok: true, result: parseBackup(text) };
+    let text = await new File(res.assets[0].uri).text();
+    const encrypted = text.startsWith('MAGLEV-AES1:');
+    if (encrypted) {
+      const { periodic } = await import('./periodic');
+      text = await periodic<string>('decrypt', { text });
+    }
+    return { ok: true, encrypted, result: parseBackup(text) };
   } catch {
     return { ok: false };
   }

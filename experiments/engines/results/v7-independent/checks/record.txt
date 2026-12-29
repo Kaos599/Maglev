@@ -1,0 +1,42 @@
+All paths relative to this results directory.
+Isolated repository fetched from https://github.com/Kaos599/Maglev.git refs/pull/1214/head without PR text.
+git -C source checkout --detach c1f8f83cdcc6964eaf18417e1f4655ea34f1190d
+git -C source worktree add --detach ../v6 ae5eb60e0878f5a58938e7441961bdcd0d306c5d
+git -C source worktree add --detach ../v7 9a6007333c45187656b41627135ee025c70fe611
+git -C source worktree add --detach ../measure 7db0be58da928f434a2a140d7a158d357f256fec
+git clone https://github.com/leonardomso/rust-skills.git rust-skills
+git -C rust-skills checkout --detach 0e94a9e517cb2539bfd30694f5d785f610c27374
+(cd source && npm ci --ignore-scripts --no-audit --no-fund --prefer-offline)
+bash checks/run.sh rust
+bash checks/run.sh python
+docker run --rm --network none -v "$PWD/source/experiments/engines:/tests:ro" -w /tests python:3.12-slim python3 -B -m unittest -v
+JAVA_HOME=/Library/Java/JavaVirtualMachines/temurin-21.jdk/Contents/Home
+export PATH="$JAVA_HOME/bin:$PATH"
+bash checks/run.sh models
+bash checks/lib-linux.sh
+(cd source && npx --no-install tsc --noEmit && node scripts/test-search.js && node scripts/test-download-parts.js)
+(cd source && npm run check -- --no-models --jobs 2)
+The first native npm run check launched TLC over 2,507 models on the already busy host. That optional global model pass was stopped by the reviewer after 405 s. The model and application checks above are separate.
+python3 -m unittest test_tables
+(cd fresh && python3 -m unittest test_checks)
+bash archive.sh
+(cd raw && python3 -m unittest -v && python3 evidence.py)
+Build commands and options recorded in linux/build*.sh and in build logs. Do not reuse existing output paths for a new run.
+The first Linux --lib invocation used just the crate. It could not see repository-level include_str fixtures. The corrected commands were
+bash checks/lib-complete.sh
+bash checks/lib-unprivileged.sh
+bash checks/repeat.sh rust-repeat checks/rust-complete.log checks/rust-user.log
+bash checks/lib-pinned.sh
+The last three use exactly the same compiled test executable as the complete container run. Use new output names for a repeat.
+bash -x fresh/suite.sh smoke1
+docker run --rm --network none --cpuset-cpus 6 --cpus 1 --memory 950m --tmpfs /disk:size=240m -v "$PWD/linux/arm64:/engines:ro" -v "$PWD/fresh:/work:ro" -v "$PWD/fresh/frozen-smoke:/out" python:3.12-slim python3 -B /work/verify.py maglev /out/maglev-adversarial.jsonl
+bash -x fresh/suite.sh safety1
+bash -x fresh/suite.sh bench1
+bash -x fresh/suite.sh memory1
+After other validation workloads exited
+bash fresh/quiet.sh
+bash -x fresh/suite.sh memory2
+bash render.sh
+bash fresh/integration.sh > fresh/integration.log 2>&1
+python3 verify_results.py > checks/final-audit.log
+python3 postblind.py > checks/postblind.log

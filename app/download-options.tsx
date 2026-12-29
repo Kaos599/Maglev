@@ -181,6 +181,7 @@ function DownloadOptions({ url, holder, since, file, handoff, ticketSite, accoun
   // Photo and All: the places in the post you unticked (every photo and video starts ticked).
   const previousTiles = useRef<PostItemTile[] | null>(null);
   const requestedPost = useRef('');
+  const quietChoice = useRef<ReturnType<typeof optionSoundIdentity>>(null);
   const requestedTrack = useRef<ReturnType<typeof optionSoundIdentity>>(null);
   const [preview, setPreview] = useState<PostItemTile | null>(null);
   const [reviewSingle, setReviewSingle] = useState(false);
@@ -191,6 +192,7 @@ function DownloadOptions({ url, holder, since, file, handoff, ticketSite, accoun
 
   // The switch was tapped on this screen: until then a post with photos and videos stays on All, whatever Save as says.
   const [modeTouched, setModeTouched] = useState(false);
+  const modeRef = useRef({ mode, touched: modeTouched, pickKey, visible: null as ReturnType<typeof optionSoundIdentity> });
   // A thumbnail that failed to load is left out, so the head never shows an empty box beside the title.
   const [failedThumb, setFailedThumb] = useState<string | null>(null);
   const [baseName, setBaseName] = useState('');
@@ -237,8 +239,7 @@ function DownloadOptions({ url, holder, since, file, handoff, ticketSite, accoun
   // callbacks below are created once.
   const nameTouchedRef = useRef(nameTouched);
   nameTouchedRef.current = nameTouched;
-  const modeRef = useRef({ mode, touched: modeTouched, pickKey });
-  modeRef.current = { mode, touched: modeTouched, pickKey };
+
   const subtitleSettingsRef = useRef(settings.subtitles);
   subtitleSettingsRef.current = settings.subtitles;
 
@@ -315,11 +316,15 @@ function DownloadOptions({ url, holder, since, file, handoff, ticketSite, accoun
   const picked: VideoSiteOption | null =
     activeMode === 'audio' ? (ladderMode ? audioPicked : audioRow) : (videoRows.find((o) => optionKey(o) === pickKey) ?? defaultVideoOption(displayed, videoPrefs.streamQuality) ?? displayed[0] ?? null);
   const qualityPick = activeMode === 'audio' && rung ? `${audioFormat}:${rung.kbps}:${rung.lossless}` : picked ? optionKey(picked) : '';
+
   const activeTier: SoundQuality = selectedTier ?? defaultSoundQuality(picked, info?.audioOptions ?? []);
   const track = info?.audioTracks.find((t) => t.key === info.trackKey) ?? null;
   // A photo's size is not known before it downloads, so Photo has no space check here (the engine still has its own).
   const space = useDownloadAdmission(itemMode ? null : (picked?.estBytes ?? null), phase === 'open', { estimate: true, folder: save.target.folder });
   const { doesntFit } = space;
+
+  const visible = activeMode === 'video' ? optionSoundIdentity(picked, qualityPick) : null;
+  modeRef.current = { mode, touched: modeTouched, pickKey, visible };
 
   /**
    * Starts the read (`YouTapMoreOptions` with a [takeOver] holder, `OptionsReadsAgain` when the answer went stale,
@@ -469,6 +474,7 @@ function DownloadOptions({ url, holder, since, file, handoff, ticketSite, accoun
         }
       }
       previousTiles.current = next;
+      if (quiet && !startAfterReadRef.current && modeRef.current.visible) quietChoice.current ??= modeRef.current.visible;
       setRaw(parsed);
       setReadAt(res.readAt);
       // A read again after the answer went stale keeps what you chose, where the new read still offers it.
@@ -614,6 +620,7 @@ function DownloadOptions({ url, holder, since, file, handoff, ticketSite, accoun
 
   const pickOption = (o: VideoSiteOption) => {
     haptic('select');
+    quietChoice.current = null;
     setPickKey(optionKey(o));
     if (info && !nameTouched) setBaseName(suggestedBaseName(info, o));
   };
@@ -721,6 +728,15 @@ function DownloadOptions({ url, holder, since, file, handoff, ticketSite, accoun
     if (itemMode && itemCount === 0) return;
     requestedPost.current = postPickKey(activeMode, itemTiles);
     setQueuedAdd(queued);
+    const prior = quietChoice.current;
+    quietChoice.current = null;
+    if (prior && activeMode === 'video' && picked && (
+      prior.quality !== optionSoundIdentity(picked, qualityPick)?.quality ||
+      (prior.bytes && picked.estBytes && picked.estBytes > prior.bytes * 1.2)
+    )) {
+      setAddError(`${C.qualityChanged} Tap Download or Add to queue again to confirm.`);
+      return;
+    }
     if (!answerIsFresh(readAt, Date.now()) || refreshingRef.current) {
       // Keep the track the person saw at the tap, even if the refresh already started behind the form.
       requestedTrack.current = itemMode ? null : optionSoundIdentity(picked, qualityPick, activeMode === 'video' && selectedTier ? tier : null);
@@ -861,12 +877,14 @@ function DownloadOptions({ url, holder, since, file, handoff, ticketSite, accoun
     const asked = requestedTrack.current;
     const sound = itemMode ? null : optionSoundIdentity(picked, qualityPick, activeMode === 'video' && selectedTier ? tier : null);
     const rateChanged = asked?.key === sound?.key && asked?.rate !== sound?.rate;
-    if (!itemMode && (!sound || asked?.key !== sound.key || rateChanged)) {
+    const qualityChanged = asked && sound && (asked.quality !== sound.quality ||
+      (asked.bytes && sound.bytes && sound.bytes > asked.bytes * 1.2));
+    if (!itemMode && (!sound || asked?.key !== sound.key || rateChanged || qualityChanged)) {
       startAfterReadRef.current = false;
       setStartAfterRead(false);
       setAddStopped(false);
       if (asked?.rate && !sound?.rate) setTier(null);
-      const notice = rateChanged || (sound && asked && !sound.label && !asked.label)
+      const notice = rateChanged || (qualityChanged && asked?.key === sound?.key) || (sound && asked && !sound.label && !asked.label)
         ? C.qualityChanged
         : sound?.label ? `The sound track is now ${sound.label}.` : "We couldn't confirm the sound track.";
       setAddError(`${notice} ${downloadOptionsNotice.confirmAgain}`);
@@ -1197,7 +1215,7 @@ function DownloadOptions({ url, holder, since, file, handoff, ticketSite, accoun
   const blocked = adding || doesntFit || nameProblem !== null || needsLanguage || save.blocked;
   const actions = (
       <View style={styles.footer}>
-        <Text style={styles.footerSize} accessibilityLiveRegion="polite">{`${C.youllGet} ${summary}`}</Text>
+        <Text style={styles.footerSize} accessibilityLiveRegion="polite">{!audioMode && picked.audio ? summary : `${C.youllGet} ${summary}`}</Text>
         {/* A batch of photos or a whole post goes through the playlist queue, which has its own list. A full phone still
             allows this: it downloads nothing. */}
         {itemMode || kbInset > 0 ? null : (

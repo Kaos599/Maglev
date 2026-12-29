@@ -38,6 +38,9 @@ pub struct DlRecord {
     /// The link without user name, password, or fragment.
     pub url: String,
     pub final_url: Option<String>,
+    /// The effective request URI may include a signed query. Keep only its digest in private state.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) validator_target: Option<[u8; 32]>,
     /// Empty until the probe has run.
     pub name: String,
     pub requested_name: Option<String>,
@@ -147,7 +150,10 @@ pub struct DlRecord {
     /// and keep finishing as `.ts`. Never set for an audio save.
     #[serde(default)]
     pub remux_to_mp4: bool,
-    /// The `.ts` name a failed rewrap finishes under. Saved before `<name>.part` is renamed to it, so a restart in
+    /// A fragmented MP4 stays MP4 when the device cannot flatten it.
+    #[serde(default)]
+    pub fragmented_input: bool,
+    /// The original container name a failed rewrap finishes under. Saved before `<name>.part` is renamed to it, so a restart in
     /// between finds the renamed file (`keep_as_ts`). None until a rewrap fails.
     #[serde(default)]
     pub ts_fallback: Option<String>,
@@ -277,6 +283,7 @@ impl Default for DlRecord {
             instance_candidate: None,
             url: String::new(),
             final_url: None,
+            validator_target: None,
             name: String::new(),
             requested_name: None,
             keep_pending: false,
@@ -323,6 +330,7 @@ impl Default for DlRecord {
             mux_needed: false,
             mux_language: None,
             remux_to_mp4: false,
+            fragmented_input: false,
             ts_fallback: None,
             extract_audio: false,
             auto_extract_audio: false,

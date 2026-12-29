@@ -1,0 +1,2 @@
+utils/trackers.ts
+app/settings/default-trackers.tsx

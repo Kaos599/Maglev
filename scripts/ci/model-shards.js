@@ -20,6 +20,12 @@ function targets() {
   return [...groups];
 }
 
+// A cache hit on GitHub can still be cold for TLC, for example after a
+// Java upgrade. Only the checker knows which fingerprints it will accept.
+function hasReusableResult(expected, state) {
+  return expected.some(({ marker }) => fs.existsSync(path.join(state, 'passed', marker)));
+}
+
 function plan(groups, timings) {
   assert(groups.length, 'No model groups');
   // An unknown model expected to pass explores its whole state space. Use a
@@ -126,7 +132,9 @@ if (require.main === module) {
     } catch {
       // Timings are optional. A missing or corrupt cache never skips a model.
     }
-    console.log(JSON.stringify(plan(targets(), timings)));
+    const incremental = process.argv[3] === '--incremental' &&
+      hasReusableResult(expectedForCheckout(), path.join('.cache', 'models'));
+    console.log(JSON.stringify(incremental ? [{ shard: 0 }] : plan(targets(), timings)));
   } else if (process.argv[2] === '--merge') {
     const id = identity();
     const dir = process.argv[3];
@@ -142,4 +150,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { targets, plan, validateReports, writeCache };
+module.exports = { targets, plan, hasReusableResult, validateReports, writeCache };

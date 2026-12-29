@@ -1,19 +1,17 @@
 // The background job. Import this file once for its side effect, at the top of app/_layout.tsx, so the task is defined
-// in the global scope in the app and in the headless run. WorkManager runs it as one periodic job, at the shortest
-// interval among the active watches.
+// in the global scope in the app and in the headless run. Only due watches search on a shared wake.
 //   TaskManager.defineTask: https://docs.expo.dev/versions/v58.0.0/sdk/task-manager/
 //   BackgroundTask:         https://docs.expo.dev/versions/v58.0.0/sdk/background-task/
 import * as BackgroundTask from 'expo-background-task';
 import * as TaskManager from 'expo-task-manager';
 import Storage from 'expo-sqlite/kv-store';
 import type { SearchPrefs } from '../prefs/search';
+import { syncBackgroundJobs, WATCH_TASK } from '../backgroundJobs';
 import { runWatchCycle, type CycleDeps } from './cycle';
 import { hasActive, jobIntervalMinutes, type Watch, type WatchSafety } from './logic';
 import { postWatchNotification, watchNetwork } from './native';
 import { onWatchesChanged } from './store';
 import { createWatchStore } from './storeCore';
-
-const WATCH_TASK = 'maglev-watch-check';
 
 // Registration must run in the global scope, but the provider catalog is only needed by the job.
 async function liveDeps(): Promise<CycleDeps> {
@@ -109,11 +107,7 @@ TaskManager.defineTask(WATCH_TASK, async () => {
  */
 export async function syncWatchTask(list: Watch[] = createWatchStore(Storage).list()): Promise<void> {
   try {
-    if (hasActive(list)) {
-      await BackgroundTask.registerTaskAsync(WATCH_TASK, { minimumInterval: jobIntervalMinutes(list) });
-    } else if (await TaskManager.isTaskRegisteredAsync(WATCH_TASK)) {
-      await BackgroundTask.unregisterTaskAsync(WATCH_TASK);
-    }
+    await syncBackgroundJobs({ watchMinutes: hasActive(list) ? jobIntervalMinutes(list) : null });
   } catch {
     // Background work is unavailable (for example in Expo Go). The list still works; the next change or app start retries.
   }

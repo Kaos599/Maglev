@@ -183,6 +183,61 @@ fn suspend_at_store<F: Future>(mut add: std::pin::Pin<&mut F>) -> Runtime {
 }
 
 #[test]
+fn resume_during_initial_check_wakes_the_planner() {
+    check_initial_resume("check-wake", false);
+}
+
+#[test]
+fn slow_initial_check_resumes_on_the_periodic_pass_after_wake_timeout() {
+    check_initial_resume("check-timeout", true);
+}
+
+fn check_initial_resume(label: &str, slow: bool) {
+    admission_fixture(label, |engine, resolved| {
+        // Hold the only async worker so the spawned check waits for the first
+        // tick. The caller drives add_resolved and the blocking pool handles I/O.
+        let io = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().unwrap();
+        let (ready, started) = std::sync::mpsc::channel();
+        let (release, wait) = std::sync::mpsc::channel::<()>();
+        io.spawn(async move {
+            ready.send(()).unwrap();
+            let _ = wait.recv();
+        });
+        started.recv().unwrap();
+        let id = &resolved.info_hash;
+        engine.meta.lock().insert(id, TorrentMeta {
+            added_at: now_secs(), timing: Timing::new(), queued: true, ..Default::default()
+        });
+        io.block_on(engine.add_resolved(&resolved, &AddOptions::default())).unwrap();
+        let h = engine.find(MaglevEngine::parse_id(id).unwrap().1).unwrap();
+        assert_eq!(rq_state(&h.stats()), RqState::Initializing { paused: true });
+        engine.run(OP_TIMEOUT, engine.tick()).unwrap();
+        assert_eq!(rq_state(&h.stats()), RqState::Initializing { paused: false });
+        if slow {
+            // Only the waiter owns a clone of this Notify. Keep the check suspended
+            // until that task has timed out, so completion cannot send a wake.
+            engine.run(OP_TIMEOUT, async {
+                while Arc::strong_count(&engine.check_wake) > 1 {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            }).unwrap();
+        }
+        drop(release);
+        engine.run(OP_TIMEOUT, h.wait_until_initialized()).unwrap().unwrap();
+        assert_eq!(rq_state(&h.stats()), RqState::Paused);
+        // Exercise the real select loop. For a quick check the first scheduled
+        // pass is beyond the test deadline, so only a wake can finish the test.
+        engine.start_tick_loop(if slow { Duration::ZERO } else { OP_TIMEOUT * 2 });
+        engine.run(OP_TIMEOUT, async {
+            while rq_state(&h.stats()) != RqState::Live {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        }).unwrap();
+        assert!(!h.stats().finished);
+    });
+}
+
+#[test]
 fn governance_waits_for_initial_admission_before_resuming() {
     admission_fixture("start", |engine, resolved| {
         let id = &resolved.info_hash;
@@ -620,12 +675,14 @@ fn restored_magnet_admission_waits_for_the_published_handle() {
 }
 
 #[test]
-fn restored_magnet_detail_retries_after_the_handle_is_published() {
+fn restored_magnet_detail_retries_without_new_default_trackers_after_publication() {
     admission_fixture("restore-magnet-detail", |engine, resolved| {
         let id = resolved.info_hash;
         let (_, hash) = MaglevEngine::parse_id(&id).unwrap();
         let source = format!("magnet:?xt=urn:btih:{id}");
-        let added = engine.add_torrent(&source, r#"{"paused":true,"restore_from_backup":true}"#).unwrap();
+        let options = r#"{"paused":true,"restore_from_backup":true,"default_trackers":["https://new.example/announce"]}"#;
+        let added = engine.add_torrent(&source, options).unwrap();
+        assert!(engine.meta.lock().get(&id).unwrap().pending_trackers.is_empty());
         let receipt = added.backup_instance_id.unwrap();
         if let Some(lookup) = engine.pending_tasks.lock().remove(&id) {
             lookup.abort();
@@ -654,7 +711,9 @@ fn restored_magnet_detail_retries_after_the_handle_is_published() {
 
         let refusal = engine.detail_from_lookup(id.clone(), hash, before_publication).unwrap_err();
         assert_eq!(refusal.code, ErrorCode::Unsupported);
-        assert_eq!(engine.detail(&id).unwrap().snapshot.backup_instance_id.as_deref(), Some(receipt.as_str()));
+        let detail = engine.detail(&id).unwrap();
+        assert_eq!(detail.snapshot.backup_instance_id.as_deref(), Some(receipt.as_str()));
+        assert!(detail.trackers.is_empty());
         let resume = || {
             let wire = crate::error::result_envelope(engine.resume_restored(&id, &receipt, false));
             serde_json::from_str::<serde_json::Value>(&wire).unwrap()
@@ -2118,12 +2177,31 @@ fn wait_added(engine: &Arc<MaglevEngine>, hash: Id20) -> Option<Handle20> {
 }
 
 #[test]
+fn default_trackers_are_only_installed_once_on_public_files() {
+    let (engine, base) = debrid_test_engine("tracker-defaults");
+    let path = base.join("public.torrent");
+    std::fs::write(&path, b"d4:infod6:lengthi16384e4:name5:h.bin12:piece lengthi16384e6:pieces20:llllllllllllllllllllee").unwrap();
+    let opts = serde_json::json!({
+        "output_folder": base.join("dl"), "paused": true, "sort": false,
+        "default_trackers": ["https://EXAMPLE.org:443/announce", "https://example.org/announce", "bad"]
+    });
+    let added = engine.add_torrent(&path.to_string_lossy(), &opts.to_string()).unwrap();
+    let again = engine.add_torrent(&path.to_string_lossy(), r#"{"default_trackers":["https://other.example/"]}"#);
+    assert!(again.is_err());
+    let detail = engine.detail(&added.id).unwrap();
+    assert_eq!(detail.trackers.len(), 1);
+    assert_eq!(detail.trackers[0].url, "https://example.org/announce");
+    let _ = engine.shutdown();
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
 fn private_tracker_details_hide_credentials() {
     let (engine, base) = debrid_test_engine("private-tracker");
     let bytes = b"d8:announce44:http://127.0.0.1:1/passkey/announce?key=test4:infod6:lengthi16384e4:name5:h.bin12:piece lengthi16384e6:pieces20:llllllllllllllllllll7:privatei1eee";
     let path = base.join("private.torrent");
     std::fs::write(&path, bytes).unwrap();
-    let opts = serde_json::json!({"output_folder": base.join("dl"), "sort": false}).to_string();
+    let opts = serde_json::json!({"output_folder": base.join("dl"), "sort": false, "default_trackers": ["https://other.example/"]}).to_string();
     let added = engine.add_torrent(&path.to_string_lossy(), &opts).unwrap();
     let detail = engine.detail(&added.id).unwrap();
     assert!(detail.snapshot.private_discovery);

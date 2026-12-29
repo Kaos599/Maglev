@@ -4,10 +4,36 @@
 const fs = require('fs');
 const path = require('path');
 const ts = require('typescript');
+const { createHash } = require('node:crypto');
 
 const root = path.join(__dirname, '..', '..');
 // What each file became, so a check that opens many fresh apps turns every file into plain JS once.
 const compiled = new Map();
+
+// CI runs each check in its own process. Share only the generated source for
+// this run. Each app still evaluates it with its own stubs and module cache.
+const renderCache = process.env.MAGLEV_RENDER_CACHE;
+if (renderCache) fs.mkdirSync(renderCache, { recursive: true });
+
+function compile(file, realUi) {
+  const source = fs.readFileSync(file, 'utf8');
+  const options = {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: realUi ? ts.JsxEmit.ReactJSX : ts.JsxEmit.React, esModuleInterop: true },
+    fileName: file,
+  };
+  if (!renderCache) return ts.transpileModule(source, options).outputText;
+
+  const key = createHash('sha256').update(JSON.stringify([ts.version, options])).update(source).digest('hex');
+  const output = path.join(renderCache, key);
+  if (fs.existsSync(output)) return fs.readFileSync(output, 'utf8');
+
+  const js = ts.transpileModule(source, options).outputText;
+  // Two checks can compile the same file. Publish only complete files.
+  const temp = output + '.' + process.pid;
+  fs.writeFileSync(temp, js);
+  fs.renameSync(temp, output);
+  return js;
+}
 
 // ---- The few DOM calls react-dom makes. Every primitive draws text only, so no real elements are needed.
 function makeContainer() {
@@ -200,9 +226,7 @@ function createApp({ stubs = {}, engine = {}, params = {}, sheets = [], firstRow
     cache.set(file, module);
     if (file.endsWith('.json')) return (module.exports = JSON.parse(fs.readFileSync(file, 'utf8')));
     const made = `${realUi}|${file}`;
-    if (!compiled.has(made)) compiled.set(made, ts.transpileModule(fs.readFileSync(file, 'utf8'), {
-      compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: realUi ? ts.JsxEmit.ReactJSX : ts.JsxEmit.React, esModuleInterop: true }, fileName: file,
-    }).outputText);
+    if (!compiled.has(made)) compiled.set(made, compile(file, realUi));
     const js = compiled.get(made);
     const req = (name) => {
       if (name in stubs) return stubs[name];

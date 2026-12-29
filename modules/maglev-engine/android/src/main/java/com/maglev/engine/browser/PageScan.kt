@@ -5,7 +5,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * One thing the injected page script found. [type] is `video`, `audio`, `image`, `meta-image`, `meta-video` or `link`.
+ * One thing the injected page script found. [type] is `video`, `audio`, `image`, `meta-image`, `meta-video`, `caption` or `link`.
  * [name] is the row's own name when the page gave one (an embed's title), else null. [mime] is the playlist type the
  * page's own settings name for an address with no ending of its own.
  */
@@ -47,7 +47,7 @@ object PageScan {
     const val MAX_ENTRIES = 300
     const val MAX_URL_CHARS = 2048
     const val MAX_UA_CHARS = 512
-    private val types = setOf("video", "audio", "image", "meta-image", "meta-video", "link", "pdf", "more-image")
+    private val types = setOf("video", "audio", "image", "meta-image", "meta-video", "caption", "link", "pdf", "more-image")
     const val PDF_MIME = "application/pdf"
     /** What a file is when only its type, not its address, says that it is a PDF. */
     internal val PDF = Classified("document", "pdf", null, false)
@@ -126,7 +126,7 @@ ${sources(max = 500, scanExtra = "      if (m.mediaKeys) lock();", after = "    
     if (/^blob:/i.test(u)) { if (!inside && (t === 'video' || t === 'audio')) blobSeen = true; return; }
     if (/^data:/i.test(u)) return;
     // A frame declares media only: its images and file links are the page's own scan's to read.
-    if ($frame && t !== 'video' && t !== 'audio' && t !== 'meta-video') return;
+    if ($frame && t !== 'video' && t !== 'audio' && t !== 'meta-video' && t !== 'caption') return;
     u = abs(u);
     if (u.length > 2048 || !/^https?:/i.test(u)) return;
     var k = mediaKey(t, u);
@@ -438,6 +438,10 @@ $scanExtra
         }
       }
     });
+    each('video track[src],audio track[src]', 64, function(track){
+      var kind = track.getAttribute('kind') || 'subtitles', src = track.getAttribute('src');
+      if (/^(?:subtitles|captions)$/i.test(kind) && /\.(?:vtt|srt|ttml|dfxp|ass|sub)(?:[?#]|$)/i.test(src)) push(list, src, 'caption');
+    });
     els = document.querySelectorAll('meta[property="og:video"],meta[property="og:video:url"],meta[property="og:video:secure_url"]');
     for (i = 0; i < els.length; i++) push(list, els[i].getAttribute('content'), 'meta-video');
     els = document.querySelectorAll('meta[name="twitter:player:stream"]');
@@ -654,6 +658,7 @@ $after
         val c = when (e.type) {
             "video", "meta-video" -> FoundClassifier.classifyByMime(e.url, e.mime) ?: FoundClassifier.classifyPage(e.url, "video")
             "audio" -> FoundClassifier.classifyPage(e.url, "audio")
+            "caption" -> FoundClassifier.classifyPage(e.url)?.takeIf { it.ext in FoundClassifier.captions }
             "image" -> if (e.width >= 200 && e.height >= 200) FoundClassifier.classifyPage(e.url, "image") else null
             "meta-image" -> FoundClassifier.classifyPage(e.url, "image")
             "more-image" -> FoundClassifier.classifyPage(e.url, "image")
@@ -1051,8 +1056,8 @@ object StreamSniff {
       wholeFile(e, u, t);
       if (e.decodedBodySize > 131072 || (e.responseStatus && e.responseStatus !== 200)) return;
       if (!/^(?:text\/(?:plain|css|html|javascript|xml)|application\/(?:javascript|octet-stream|xml)|image\/(?:jpeg|png))?$/.test(t)) return;
-      var url = publicUrl(u);
-      if (!url) return;
+      var url = publicUrl(u) || cachedPlayerUrl(u);
+      if (!url || oneUse(u)) return;
       if (/\.(?:m3u8|mpd|mp4|m4s|ts|aac|webm|vtt|srt|ttml|dfxp|woff2?|ttf|otf)$/i.test(url.pathname)) return;
       // Leave room for later playlists even when a framework loads many scripts or images via fetch.
       if (/^(?:image\/|(?:application|text)\/javascript)/.test(t) || /\.(?:m?js|png|jpe?g|webp)$/i.test(url.pathname)) {
@@ -1080,6 +1085,16 @@ object StreamSniff {
       var end = /\.(m3u8|mpd)$/i.exec(u.split(/[?#]/)[0]);
       return !end ? '' : end[1].toLowerCase() === 'mpd' ? 'application/dash+xml' : 'application/vnd.apple.mpegurl';
     }
+    // The player's own cached response can include a signed-in or redirected manifest. Never
+    // replay a credentialed request on the wire, or let a service worker turn a miss into one.
+    function cachedPlayerUrl(u){
+      try {
+        var url = new URL(u);
+        if (url.username || url.password || url.origin !== new URL(window.location.href).origin) return null;
+        if (window.navigator && window.navigator.serviceWorker && window.navigator.serviceWorker.controller) return null;
+        return url;
+      } catch (e) { return null; }
+    }
     /** The address, when it is one an inspection may ask: public, encrypted and with nothing private in it. */
     function publicUrl(u){
       var url;
@@ -1099,7 +1114,7 @@ object StreamSniff {
       if (!playing || listed[plain(u)] || total >= $MAX_PER_FRAME) return;
       listed[plain(u)] = true;
       total++;
-      if (publicUrl(u)) lists.push(u);
+      if (!oneUse(u) && (publicUrl(u) || cachedPlayerUrl(u))) lists.push(u);
       read();
     }
     /**
@@ -1194,7 +1209,7 @@ object StreamSniff {
     }
     function probe(u){
       // A burst of timing entries can precede the player signal. Admit headers only as workers become free.
-      if (probes + pendingHeaders.length >= $MAX_PROBES || typeof fetch !== 'function') return;
+      if (oneUse(u) || probes + pendingHeaders.length >= $MAX_PROBES || typeof fetch !== 'function') return;
       pendingHeaders.push(u);
       pump();
     }
@@ -1393,10 +1408,21 @@ object StreamSniff {
           // A main playlist with many sounds and subtitles is longer than what proves a playlist.
           if (!job.list) options.headers.Range = 'bytes=0-4095';
         }
-        fetch(u, options).then(function(r){
-          if (done) return '';
+        var cached = !job.file && cachedPlayerUrl(u);
+        function lookup(){
+          if (!cached) return !publicUrl(u) ? Promise.resolve(null) : fetch(u, options);
+          return fetch(u, { signal: c.signal, mode: 'same-origin', credentials: 'same-origin',
+            cache: 'only-if-cached', redirect: 'follow', referrerPolicy: 'same-origin',
+            headers: { Accept: '$INSPECTION_ACCEPT' } }).catch(function(){ return null; }).then(function(r){
+              if (done || (r && r.ok) || !publicUrl(u)) return r;
+              cached = null;
+              return fetch(u, options);
+            });
+        }
+        lookup().then(function(r){
+          if (done || !r) return '';
           if (!job.body) return String(r.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
-          if (!r.ok || !r.body || r.redirected) return '';
+          if (!r.ok || !r.body || (r.redirected && (!cached || !cachedPlayerUrl(r.url)))) return '';
           return start(r, job.list ? 65536 : 4096).then(function(body){
             if (done) return '';
             if (job.list) {
