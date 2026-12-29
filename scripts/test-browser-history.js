@@ -214,6 +214,32 @@ async function main() {
     check('nothing when suggestFromHistory is off', (await store.suggest('example')).length === 0);
   }
 
+  {
+    const { db, store } = await fresh();
+    const insert = db.raw.prepare('INSERT INTO pages VALUES (?, ?, ?, ?, ?, ?)');
+    for (let i = 0; i < 200; i++) insert.run('https://a.example/' + i, '', 'a.example', T0, T0 + i, i + 20);
+    insert.run('https://hello.example/', '', 'hello.example', T0, T0, 1);
+    insert.run('https://halt.example/', '', 'halt.example', T0, T0 + 1, 2);
+    insert.run('https://plain.example/', 'Hello', 'plain.example', T0, T0 + 2, 9);
+    insert.run('https://gamma.example/', 'Kite', 'gamma.example', T0, T0 + 2, 3);
+    let fetched = 0;
+    const all = db.all;
+    db.all = async (sql, params) => {
+      const rows = await all(sql, params);
+      fetched += rows.length;
+      return rows;
+    };
+    const hits = await store.suggest('h', 3);
+    check('common scheme letters return a bounded set in history rank order',
+      hits.map((e) => e.host).join(',') === 'halt.example,hello.example,plain.example' && fetched <= 24, fetched);
+    insert.run('https://k.example/', 'K', 'k.example', T0, T0, 4);
+    check('Unicode lowercasing still follows the address bar when a raw SQL match occurs',
+      (await store.suggest('k')).map((e) => e.host).join(',') === 'k.example');
+    db.raw.prepare('UPDATE pages SET url = ? WHERE host = ?').run('https://gamma.example/#k', 'gamma.example');
+    check('Unicode title matching survives when the SQL address match is only in the fragment',
+      (await store.suggest('k')).map((e) => e.host).join(',') === 'k.example,gamma.example');
+  }
+
   console.log('removing and restoring');
   {
     const { db, store } = await fresh();

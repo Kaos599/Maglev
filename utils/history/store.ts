@@ -251,23 +251,50 @@ export function createHistoryStore(db: HistoryDb, prefs: () => HistoryPrefs) {
   async function suggest(text: string, limit = 6): Promise<HistoryEntry[]> {
     if (!prefs().suggestFromHistory || prefs().privateBrowsing) return []; // old history stays hidden while private
     const typed = bare(text.trim());
-    if (typed.length < 1) return [];
-    await init();
-    const rows = (
-      await db.all<Row>(
-        "SELECT * FROM pages WHERE lower(url) LIKE ? ESCAPE '\\' OR lower(title) LIKE ? ESCAPE '\\'",
-        [like(typed), like(typed)],
-      )
-    ).map(toEntry);
-    const exact = typed.replace(/\/$/, '');
-    const hits = rows.filter((e) => {
-      const addr = bare(e.url);
-      if (addr.replace(/\/$/, '') === exact) return false;
-      return addr.includes(typed) || e.title.toLowerCase().includes(typed);
+    const wanted = Math.max(0, Math.trunc(limit));
+    if (!typed || !wanted) return [];
+    return serial(async () => {
+      if (!prefs().suggestFromHistory || prefs().privateBrowsing) return [];
+      await init();
+      const exact = typed.replace(/\/$/, '');
+      const pattern = like(typed);
+      const pageSize = Math.max(24, Math.min(wanted, 128));
+      const hits: HistoryEntry[] = [];
+      // SQLite can strip regular ASCII addresses before ranking. Keep the JS matcher for Unicode
+      // lowercasing and older rows with irregular addresses, and limit the rows sent over the bridge.
+      for (let offset = 0; hits.length < wanted; offset += pageSize) {
+        const rows = await db.all<Row>(
+          `WITH candidates AS (
+             SELECT rowid, *, CASE
+               WHEN lower(url) LIKE 'https://%' THEN substr(lower(url), 9)
+               WHEN lower(url) LIKE 'http://%' THEN substr(lower(url), 8)
+             END AS address
+             FROM pages WHERE lower(url) LIKE ? ESCAPE '\\' OR lower(title) LIKE ? ESCAPE '\\'
+           ), stripped AS (
+             SELECT *, CASE WHEN substr(address, 1, 4) = 'www.' THEN substr(address, 5) ELSE address END AS bare_address
+             FROM candidates
+           )
+           SELECT url, title, host, first_visited, last_visited, visits FROM stripped
+           WHERE bare_address IS NULL OR instr(url, '#') > 0
+             OR length(CAST(url AS BLOB)) <> length(url) OR length(CAST(title AS BLOB)) <> length(title)
+             OR ((CASE WHEN substr(bare_address, -1) = '/' THEN substr(bare_address, 1, length(bare_address)-1) ELSE bare_address END) <> ?
+                 AND (instr(bare_address, ?) > 0 OR instr(lower(title), ?) > 0))
+           ORDER BY (instr(host, ?) = 1) DESC, visits DESC, last_visited DESC, rowid
+           LIMIT ? OFFSET ?`,
+          [pattern, pattern, exact, typed, typed, typed, pageSize, offset],
+        );
+        for (const row of rows) {
+          const entry = toEntry(row);
+          const addr = bare(entry.url);
+          if (addr.replace(/\/$/, '') !== exact && (addr.includes(typed) || entry.title.toLowerCase().includes(typed))) {
+            hits.push(entry);
+            if (hits.length === wanted) break;
+          }
+        }
+        if (rows.length < pageSize) break;
+      }
+      return hits;
     });
-    const starts = (e: HistoryEntry) => (e.host.startsWith(typed) ? 0 : 1);
-    hits.sort((a, b) => starts(a) - starts(b) || b.visits - a.visits || b.lastVisited - a.lastVisited);
-    return hits.slice(0, Math.max(0, limit));
   }
 
   async function removeWhere(sql: string, params: (string | number)[]): Promise<HistoryEntry[]> {
