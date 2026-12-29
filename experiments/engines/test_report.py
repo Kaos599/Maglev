@@ -170,3 +170,31 @@ class AuditTest(unittest.TestCase):
         from holdout import PROFILES
         from run import ALL, FIELD_CASES, STRESS_CASES
         self.assertFalse(set(PROFILES).intersection([*ALL, *FIELD_CASES, *STRESS_CASES]))
+
+
+class DiagnosticsTest(unittest.TestCase):
+    def test_missing_coverage_does_not_hide_wall_or_invent_coverage(self):
+        from field import FIELD_CASES
+        from run import ALL
+        controls = {'maglev': 1, 'aria': 2, 'mister': 3, 'fluxdown': 4}
+        rows = []
+        for case in ALL + list(FIELD_CASES):
+            for engine, t in controls.items():
+                for i in range(3):
+                    row = json.loads(sample(engine, t)) | dict(case=case, iteration=i, phases={}, refused=0, peak=2)
+                    if case == 'small' and (engine != 'maglev' or i != 1):
+                        row['coverage_s'] = 0.8
+                    rows.append(json.dumps(row))
+        with redirect_stdout(io.StringIO()) as output:
+            report(rows, 3, expanded=True)
+        text = output.getvalue()
+        self.assertIn('| small | incomplete | 0.8 / 2 / 0 |', text)
+        self.assertIn('| 3 | 26 | 26 |', text)
+
+    def test_holdout_rejects_incomplete_and_duplicate_runs(self):
+        from compare_holdout import compare
+        row = dict(engine='default', case='wide', iteration=0)
+        with self.assertRaises(ValueError):
+            compare([row])
+        with self.assertRaises(ValueError):
+            compare([row, row])

@@ -1,5 +1,7 @@
 # Engine comparison
 
+[Post-review measurements and regression checks](results/v6/README.md) cover the current scheduler. Earlier reports describe different implementations.
+
 [Constrained origins and whole responses](results/v5/README.md)
 
 [Paired Auto comparison and compact memory](results/v4/README.md)
@@ -49,7 +51,7 @@ Competitors use their shipped concurrency settings. These paths differ in startu
 
 ## Workloads and metrics
 
-[origin.py](origin.py) defines 17 HTTP cases. They cover a tiny file, unrestricted LAN, a 6 MiB file below the old split threshold, per-flow and shared bandwidth, added response latency, one or two allowed requests, changing limits, one slow response, a disconnect, a 503, ignored ranges, absent validators and a redirect. Limits apply to concurrent GET bodies over 1 KiB. A lower limit drops excess bodies at chunk boundaries. New requests above the limit get 429 with Retry-After of one second. Delays and pacing use a local clock in user space.
+[origin.py](origin.py) defines 17 HTTP cases. They cover a tiny file, unrestricted LAN, a 6 MiB file below the split threshold, per-flow and shared bandwidth, added response latency, one or two allowed requests, changing limits, one slow response, a disconnect, a 503, ignored ranges, absent validators and a redirect. Limits apply to concurrent GET bodies over 1 KiB. A lower limit drops excess bodies at chunk boundaries. New requests above the limit get 429 with Retry-After of one second. Delays and pacing use a local clock in user space.
 
 In **elastic**, the first body starts the clock. Each flow can send 1 MiB/s. Capacity changes from 4 to 8 to 16 to 2 at one-second intervals. A perfect scheduler with no overhead could fetch the first 28 MiB in three seconds and the last 8 MiB in four more. A peak of 16 alone does not demonstrate sustained occupancy. **Staggered** uses different timings and caps and was added after the first three tuning passes.
 
@@ -58,7 +60,13 @@ In **elastic**, the first body starts the clock. Each flow can send 1 MiB/s. Cap
 - Three rounds rotate the first engine by case and round. Engines within each group run sequentially. Each round seeds Python Random with 739 plus the zero-based round number. Generation and final byte comparison are outside the timer.
 - Wall time spans process launch through exit. Goodput divides verified payload bytes by wall time. CPU includes user and system time from wait4. Peak RSS is the largest individual process peak in the waited tree. It does not sum concurrent processes. A small C launcher excludes the fixture's resident memory. Timed-out CPU readings are unusable.
 - HTTP rows contain requests, refusals, server payload bytes sent (including probes and retries), peak active bodies, last send time relative to first body and per-phase [bytes, peak] by start second. Phase attribution uses the start of each paced chunk. Torrent rows count peer connections.
-- Score medians only when every round verifies. Exclude incomplete comparisons from four-way wins. Old Auto is a separate control. A 5% band highlights close results. Three rounds do not support p95 or significance claims. Keep failures in the archive and avoid pooling different builds or scenarios.
+- Score medians only when every round verifies. Exclude incomplete comparisons from four-way wins. Old Auto is a separate control. The default alias runs the current binary with eight parts, and old8 runs the control with eight parts. A 5% band highlights close results. Three rounds do not support p95 or significance claims. Keep failures in the archive and avoid pooling different builds or scenarios.
+
+## Post-review checks
+
+Use the setup and pinned control revision in [the reviewed comparison](results/v6/README.md). The twelve additional HTTP workloads in [holdout.py](holdout.py) are excluded from the 26-case score. Run `./compare-holdout.sh results/new-run` to rotate both builds in both modes through all four starting positions. The timing workers share a host. Run memory sampling without other jobs using those same executables, since shared code pages affect proportional memory.
+
+For HTTP, the server records the first time its completed writes cover all file offsets. This diagnostic excludes client startup, redirects before the first body request, final publication and shutdown. A cancelled connection can account for bytes the client never reads. Use wall time and byte verification for end-to-end results. The server snapshots counters before shutdown, so late handler writes cannot change saved measurements. The expanded report also recomputes wall-time ranks after omitting each round in turn.
 
 ## Second pass
 

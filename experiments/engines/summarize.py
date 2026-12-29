@@ -119,6 +119,37 @@ def report(lines, rounds, *, field_suite=False, expanded=False):
         if sizes:
             print(f'| {case} | {sizes.pop()/2**20:g} | ' + ' | '.join(rates) + ' |')
 
+    if expanded and rounds >= 3:
+        ranked = ('maglev', 'aria', 'mister', 'fluxdown')
+        complete = [c for c in cases if all(verified(r) for e in ranked for r in samples[c, e].values())]
+        print('\n## Sensitivity to one omitted round\n')
+        print('Unique fastest cold-process median across complete cases. Each column drops the same rotation for everyone. Small gaps can change rank. These are diagnostics, not additional runs.\n')
+        print('| Omitted round | Auto leads | Complete cases |')
+        print('| --- | ---: | ---: |')
+        for skip in range(rounds):
+            leads = 0
+            for case in complete:
+                times = [median(r['seconds'] for i, r in samples[case, e].items() if i != skip) for e in ranked]
+                leads += times[0] < min(times[1:])
+            print(f'| {skip + 1} | {leads} | {len(complete)} |')
+
+    if any('coverage_s' in r for group in samples.values() for r in group.values()):
+        print('\n## HTTP origin diagnostics\n')
+        print('Median seconds to cover all offsets from the first body request, median peak simultaneous bodies and median refusals. Excludes setup before the first body request and client-side completion. A missing observation invalidates the cell.\n')
+        print('| Scenario | ' + ' | '.join(names) + ' |')
+        print('| --- |' + ' ---: |' * len(names))
+        for case in cases:
+            if case.startswith('bt-'):
+                continue
+            cells = []
+            for engine in engines:
+                rows = samples[case, engine].values()
+                if len(rows) == rounds and all(verified(r) and 'coverage_s' in r for r in rows):
+                    cells.append(' / '.join(f'{median(r[k] for r in rows):g}' for k in ('coverage_s', 'peak', 'refused')))
+                else:
+                    cells.append('incomplete')
+            print('| ' + case + ' | ' + ' | '.join(cells) + ' |')
+
     if field_suite:
         return
 
