@@ -94,6 +94,7 @@ async function scenario(action) {
   if (action === 'hide' || action === 'reopen') ui.render(false);
   if (action === 'reopen') ui.render();
   if (action === 'replace') ui.render(true, 'second');
+  if (action === 'timeout') ui.timeout();
   if (action === 'retry') {
     ui.timeout();
     buttons(ui.render()).children[0].onPress();
@@ -126,6 +127,11 @@ async function outOfTime(shown) {
   assert.equal(ui.render().footer.children.filter(Boolean).length, 1, 'nothing to choose from before the minute is over');
   ui.timeout();
   const tree = ui.render();
+  assert.notEqual(web(tree)?.type, 'web', 'the timeout must remove the WebView');
+  return controls(ui, tree);
+}
+
+function controls(ui, tree) {
   const all = node => [node, ...(node?.children ?? []).flatMap(all)];
   const labels = all(tree.footer).filter(n => n?.label);
   return { ui, tree, labels: labels.map(n => n.label), tap: label => labels.find(n => n.label === label).onPress(), filled: labels.filter(n => (n.variant ?? 'primary') === 'primary').map(n => n.label) };
@@ -150,6 +156,36 @@ async function outOfTime(shown) {
     assert.deepEqual((await outOfTime(true)).labels, ['Try again', 'Close']);
     console.log('PASS out of time with and without a check on the page');
   }
+  {
+    const ui = mount(true, false);
+    ui.render();
+    await flush();
+    const first = web(ui.render());
+    const loadThree = () => {
+      for (let i = 0; i < 3; i++) web(ui.render()).onMessage(message);
+      assert.equal(web(ui.render()).type, 'web', 'allow two reloads');
+    };
+    loadThree();
+    first.onMessage(page(false));
+    loadThree();
+    first.onMessage(message);
+    const stopped = ui.render();
+    assert.notEqual(web(stopped)?.type, 'web', 'the fourth consecutive check stops reloading');
+    const actions = controls(ui, stopped);
+    assert.deepEqual(actions.labels, ['Try again', 'Open first', 'Close']);
+    ui.timeout();
+    assert.deepEqual(controls(ui, ui.render()).labels, actions.labels, 'timeout must not replace the loop message');
+    actions.tap('Try again');
+    ui.render();
+    await flush();
+    first.onMessage(message);
+    loadThree();
+    web(ui.render()).onMessage(message);
+    controls(ui, ui.render()).tap('Open first');
+    await flush();
+    assert.deepEqual(ui.calls, ['opened']);
+    console.log('PASS repeated checks stop, an ordinary page resets the count and retry starts fresh');
+  }
   const unavailable = mount(false);
   const fallback = unavailable.render();
   buttons(fallback).onPress();
@@ -163,7 +199,7 @@ async function outOfTime(shown) {
   assert.equal(web(opening.render()), null);
   assert.deepEqual(opening.calls, ['closed']);
   console.log('PASS close during setup and without a WebView');
-  for (const action of ['complete', 'close', 'dismiss', 'unmount', 'hide', 'reopen', 'replace', 'retry']) {
+  for (const action of ['complete', 'close', 'dismiss', 'unmount', 'hide', 'reopen', 'replace', 'retry', 'timeout']) {
     try { await scenario(action); console.log('PASS', action); }
     catch (error) { console.error('FAIL', error.message); process.exitCode = 1; }
   }
