@@ -175,7 +175,6 @@ function DownloadOptions({ url, holder, since, file, handoff, ticketSite, accoun
   // Photo and All: the places in the post you unticked (every photo and video starts ticked).
   const previousTiles = useRef<PostItemTile[] | null>(null);
   const requestedPost = useRef('');
-  const modeRef = useRef({ mode, touched: modeTouched, pickKey, visible: null as ReturnType<typeof optionSoundIdentity> });
   const quietChoice = useRef<ReturnType<typeof optionSoundIdentity>>(null);
   const requestedTrack = useRef<ReturnType<typeof optionSoundIdentity>>(null);
   const [visibleItems, setVisibleItems] = useState<Set<number>>(() => new Set());
@@ -187,6 +186,7 @@ function DownloadOptions({ url, holder, since, file, handoff, ticketSite, accoun
   const [itemOff, setItemOff] = useState<number[]>([]);
   // The switch was tapped on this screen: until then a post with photos and videos stays on All, whatever Save as says.
   const [modeTouched, setModeTouched] = useState(false);
+  const modeRef = useRef({ mode, touched: modeTouched, pickKey, visible: null as ReturnType<typeof optionSoundIdentity> });
   // A thumbnail that failed to load is left out, so the head never shows an empty box beside the title.
   const [failedThumb, setFailedThumb] = useState<string | null>(null);
   const [baseName, setBaseName] = useState('');
