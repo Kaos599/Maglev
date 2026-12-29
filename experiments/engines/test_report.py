@@ -235,3 +235,37 @@ class UnseenTest(unittest.TestCase):
             row = memory([10])
         self.assertEqual(row, dict(processes=2, roots_sampled=1, rss_kib=4096, pss_kib=2048,
                                    pss_anon_kib=512, pss_file_kib=None, pss_shmem_kib=None))
+
+    def test_split_is_taken_at_peak_pss_and_requires_concurrent_roots(self):
+        from unseen_report import memory_peak
+        base = dict(roots_sampled=4, rss_kib=8000, pss_kib=3100, pss_anon_kib=3000)
+        peak = base | dict(rss_kib=7500, pss_kib=4500, pss_anon_kib=2500)
+        row = dict(samples=[base, peak, peak | dict(roots_sampled=3, pss_kib=5000)])
+        self.assertEqual(memory_peak(row), {})
+        row['samples'].append(base)
+        self.assertEqual(memory_peak(row), peak | dict(rss_kib=8000))
+
+    def test_missing_or_mixed_evidence_cannot_produce_a_comparison(self):
+        from pathlib import Path
+        from unseen import FIRST_SEED, MEMORY, MIB, MODES, PROFILES, ROUNDS, sha256
+        from unseen_report import checked
+        digest = sha256(Path(__file__).with_name('unseen_profiles.py'))
+        rows = [dict(case=case, engine=mode, iteration=i, size=int(cfg['size'] * MIB),
+                     profiles_sha256=digest, seed=FIRST_SEED+i, cpu=0, cpu_max=None,
+                     binaries=dict(baseline='a', maglev='b', measure='c'), timeout=False, ok=True,
+                     **(dict(downloads=4, exit=[0]*4) if memory else dict(exit=0)))
+                for memory, cases in [(False, PROFILES), (True, MEMORY)] for case, cfg in cases.items()
+                for mode in MODES for i in range(ROUNDS)]
+        self.assertEqual(len(checked(rows)), 256)
+        for broken in [rows[:-1], rows + rows[:1]]:
+            with self.assertRaises(ValueError):
+                checked(broken)
+        for change in [dict(ok=False), dict(exit=1), dict(timeout=True), dict(cpu=1),
+                       dict(seed=0), dict(binaries=dict(baseline='a', maglev='z', measure='c'))]:
+            with self.assertRaises(ValueError):
+                checked([rows[0] | change, *rows[1:]])
+
+    def test_paired_changes_preserve_rounds(self):
+        from unseen_report import paired
+        # Independent medians would give +1.0 s, while paired differences are -1, -1, +2 and +3.
+        self.assertEqual(paired([1, 4, 10, 13], [2, 2, 11, 10]), '+0.5000 | +10.5% | 2/4')
