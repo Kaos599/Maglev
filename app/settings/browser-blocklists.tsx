@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { Stack } from 'expo-router';
 import { useWebViewAvailable, type FilterListState, type FilterUpdateResult } from 'maglev-engine';
@@ -60,26 +60,33 @@ export default function FilterListsSettings() {
   const [regionsOpen, setRegionsOpen] = useState(false);
   const catalog = useUboLists();
   // uBlock Origin's own group sits with Maglev's lists; the rest follow in its order.
-  const groupLists = (g: UboList['group']) => catalog.filter((l) => l.group === g);
-  const regions = groupLists('regions');
+  const groups = useMemo(() => {
+    const byGroup = new Map<UboList['group'], { id: string; name: string; line?: string }[]>();
+    for (const list of catalog) {
+      const { name, codes } = displayName(list.title);
+      const rows = byGroup.get(list.group) ?? [];
+      rows.push({ id: list.id, name, line: codes.length ? c.regions.codes(codes) : undefined });
+      byGroup.set(list.group, rows);
+    }
+    return byGroup;
+  }, [catalog]);
+  const regions = groups.get('regions') ?? [];
 
   const states = useMemo(() => new Map((status?.lists ?? []).map((l) => [l.id, l])), [status]);
-  const isOn = (id: string) => prefs.filterLists.includes(id);
-  const onCount = prefs.filterLists.length;
-  const catalogRow = (l: UboList) => {
-    const { name, codes } = displayName(l.title);
-    return (
-      <FilterListRow
-        key={l.id}
-        name={name}
-        line={codes.length ? c.regions.codes(codes) : undefined}
-        meta={metaOf(l.id, isOn(l.id), states.get(l.id))}
-        on={isOn(l.id)}
-        onToggle={(on) => toggle(l.id, on)}
-      />
-    );
-  };
-
+  const enabled = useMemo(() => new Set(prefs.filterLists), [prefs.filterLists]);
+  const onCount = enabled.size;
+  const customLists = useMemo(() => prefs.customLists.map((url) => {
+    const id = customListId(url);
+    return { id, url, name: filterListName(id, url) };
+  }), [prefs.customLists]);
+  const meta = useMemo(() => {
+    const byId = new Map<string, FilterMetaPart[]>();
+    for (const { id } of [...FILTER_LISTS, ...catalog, ...customLists]) {
+      byId.set(id, metaOf(id, enabled.has(id), states.get(id)));
+    }
+    return byId;
+  }, [catalog, customLists, enabled, states]);
+  const regionOnCount = regions.reduce((count, { id }) => count + Number(enabled.has(id)), 0);
   // A change native couldn't apply: the switch already moved back; say which list.
   const seenRevert = useRef(status?.revertCount ?? 0);
   useEffect(() => {
@@ -91,11 +98,18 @@ export default function FilterListsSettings() {
     seenRevert.current = status.revertCount;
   }, [status, states, showNotice]);
 
-  const toggle = (id: string, on: boolean) => {
+  const toggle = useCallback((id: string, on: boolean) => {
     haptic('select');
     setResult(null);
     toggleFilterList(id, on);
-  };
+  }, []);
+  const remove = useCallback((id: string, url: string) => {
+    haptic('tap');
+    setPrefs((p) => ({ customLists: p.customLists.filter((x) => x !== url), filterLists: p.filterLists.filter((x) => x !== id) }));
+  }, [setPrefs]);
+  const catalogRow = ({ id, name, line }: { id: string; name: string; line?: string }) => (
+    <FilterListRow key={id} id={id} name={name} line={line} meta={meta.get(id)} on={enabled.has(id)} onToggle={toggle} />
+  );
 
   const update = async () => {
     haptic('tap');
@@ -155,39 +169,35 @@ export default function FilterListsSettings() {
           {FILTER_LISTS.map((l) => (
             <FilterListRow
               key={l.id}
+              id={l.id}
               name={c.lists[l.id].name}
               line={c.lists[l.id].line}
-              meta={metaOf(l.id, isOn(l.id), states.get(l.id))}
-              on={isOn(l.id)}
-              onToggle={(on) => toggle(l.id, on)}
+              meta={meta.get(l.id)}
+              on={enabled.has(l.id)}
+              onToggle={toggle}
             />
           ))}
-          {groupLists('default').map(catalogRow)}
-          {prefs.customLists.map((url) => {
-            const id = customListId(url);
-            const name = filterListName(id, url);
-            return (
-              <FilterListRow
-                key={id}
-                name={name}
-                line={c.customLine}
-                meta={metaOf(id, isOn(id), states.get(id))}
-                on={isOn(id)}
-                onToggle={(on) => toggle(id, on)}
-                removeLabel={c.remove(name)}
-                onRemove={() => {
-                  haptic('tap');
-                  setPrefs((p) => ({ customLists: p.customLists.filter((x) => x !== url), filterLists: p.filterLists.filter((x) => x !== id) }));
-                }}
-              />
-            );
-          })}
+          {groups.get('default')?.map(catalogRow)}
+          {customLists.map(({ id, url, name }) => (
+            <FilterListRow
+              key={id}
+              id={id}
+              name={name}
+              line={c.customLine}
+              meta={meta.get(id)}
+              on={enabled.has(id)}
+              onToggle={toggle}
+              removeLabel={c.remove(name)}
+              customUrl={url}
+              onRemove={remove}
+            />
+          ))}
           <ListRow icon="plus" title={c.addList} onPress={() => setAddOpen(true)} />
         </Card>
       </Section>
 
       {(['ads', 'privacy', 'malware', 'annoyances', 'multipurpose'] as const).map((g) => {
-        const rows = groupLists(g);
+        const rows = groups.get(g) ?? [];
         return rows.length ? (
           <Section key={g} title={c.groups[g]}>
             <Card>{rows.map(catalogRow)}</Card>
@@ -200,7 +210,7 @@ export default function FilterListsSettings() {
           <Card>
             <ListRow
               title={c.regions.count(regions.length)}
-              subtitle={regions.some((l) => isOn(l.id)) ? c.regions.on(regions.filter((l) => isOn(l.id)).length) : undefined}
+              subtitle={regionOnCount ? c.regions.on(regionOnCount) : undefined}
               value={regionsOpen ? c.regions.hide : c.regions.show}
               onPress={() => {
                 haptic('select');
