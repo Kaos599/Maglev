@@ -884,6 +884,18 @@ async function main() {
         new Function('window', 'document', 'setTimeout', script)(win, doc, () => {});
         return reports.flatMap(r => r.items.map(item => ({ ...item, documentUrl: r.documentUrl })));
       };
+      const trackPlayer = video({});
+      const tracks = [el('track', { src: '/en.vtt', kind: 'captions' }), el('track', { src: '/fr.ttml' }),
+        el('track', { src: '/de.dfxp', kind: 'subtitles' }), el('track', { src: '/chapters.vtt', kind: 'chapters' }),
+        el('track', { src: 'data:text/vtt,WEBVTT', kind: 'captions' }),
+        el('track', { src: '/installer.apk?name=caption.vtt' }), el('track', { src: '/opaque?file=caption.ttml' })];
+      trackPlayer.querySelectorAll = selector => selector === 'track[src]' ? tracks : [];
+      const trackRows = mainScan('https://blog.test/post', { 'video,audio': [trackPlayer] }, 'tracks');
+      check('explicit caption tracks use the ordinary file path',
+        trackRows.length === 3 && trackRows.every(row => row.t === 'link') &&
+        trackRows.map(row => row.u).join(',') === 'https://blog.test/en.vtt,https://blog.test/fr.ttml,https://blog.test/de.dfxp');
+      check('subtitle extensions are excluded from manifest probes',
+        /NOT_LIST = .*vtt\|srt\|ttml\|dfxp/.test(scanKt));
       const root = 'http://127.0.0.1:8765/', history = root + 'history/';
       const outgoing = { 'video,audio': [video({ src: 'media.pho' })] };
       const links = { 'a[href]': Array.from({ length: 100 }, (_, i) => el('a', { href: 'history-' + i + '.txt' })) };

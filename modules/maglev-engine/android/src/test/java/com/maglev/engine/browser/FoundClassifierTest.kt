@@ -100,7 +100,7 @@ class FoundClassifierTest {
     }
 
     @Test fun pageOtherExtensions() {
-        for (e in listOf("zip", "rar", "7z", "tar", "gz", "bz2", "xz", "iso", "torrent", "srt", "vtt", "ass")) {
+        for (e in listOf("zip", "rar", "7z", "tar", "gz", "bz2", "xz", "iso", "torrent", "srt", "vtt", "ttml", "dfxp", "ass")) {
             val c = page("https://e.com/files/pack.$e")
             assertNotNull(e, c)
             assertEquals(e, "other", c!!.kind)

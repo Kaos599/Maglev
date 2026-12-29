@@ -61,7 +61,7 @@ object FoundClassifier {
     private val audio = setOf("mp3", "m4a", "aac", "flac", "ogg", "opus", "wav", "wma", "m4b")
     private val image = setOf("jpg", "jpeg", "png", "gif", "webp", "avif", "bmp", "svg", "heic")
     private val document = setOf("pdf", "epub", "mobi", "djvu", "azw3", "cbz", "cbr", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "odt", "ods", "odp", "txt", "rtf", "csv", "md", "nfo")
-    private val other = setOf("zip", "rar", "7z", "tar", "gz", "tgz", "bz2", "tbz2", "xz", "txz", "zst", "lz", "lz4", "cab", "srt", "vtt", "ass", "sub", "torrent", "apk", "exe", "msi", "dmg", "bat", "cmd", "scr", "iso")
+    private val other = setOf("zip", "rar", "7z", "tar", "gz", "tgz", "bz2", "tbz2", "xz", "txz", "zst", "lz", "lz4", "cab", "srt", "vtt", "ttml", "dfxp", "ass", "sub", "torrent", "apk", "exe", "msi", "dmg", "bat", "cmd", "scr", "iso")
     private val hls = setOf("m3u8")
     private val dash = setOf("mpd")
     val installers = setOf("apk", "exe", "msi", "dmg", "bat", "cmd", "scr")
