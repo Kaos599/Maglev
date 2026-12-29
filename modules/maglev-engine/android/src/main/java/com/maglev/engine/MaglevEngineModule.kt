@@ -342,6 +342,9 @@ class MaglevEngineModule : Module() {
 
     /** The engine session and adding torrents. */
     private fun ModuleDefinitionBuilder.engineFunctions() {
+        AsyncFunction("periodicBackup") { command: String, payload: String ->
+            PeriodicBackup.execute(requireContext(), command, payload)
+        }
         AsyncFunction("init") { config: Map<String, Any?>, promise: Promise ->
             engine(promise) { EngineHost.init(config) }
         }

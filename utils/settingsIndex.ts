@@ -723,6 +723,8 @@ const ALL_SETTINGS: SettingEntry[] = [
   ),
 
   // Backup
+  e("backup-backup-folder-and-contents", "Backup folder and contents", "backup", "Backup and restore", ["periodic backup selection"]),
+  e("backup-hourly-backups", "Hourly backups", "backup", "Backup and restore", ["automatic scheduled backups"]),
   e(
     "backup-export",
     "Export backup",

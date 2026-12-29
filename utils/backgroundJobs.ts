@@ -3,7 +3,8 @@ import * as TaskManager from 'expo-task-manager';
 
 export const WATCH_TASK = 'maglev-watch-check';
 export const TRACKER_TASK = 'maglev-tracker-refresh';
-const HOURLY_TASKS = [TRACKER_TASK] as const;
+export const BACKUP_TASK = 'maglev-hourly-backup';
+const HOURLY_TASKS = [TRACKER_TASK, BACKUP_TASK] as const;
 const HOURLY = 60;
 let watchMinutes: number | null | undefined;
 let pending = Promise.resolve();

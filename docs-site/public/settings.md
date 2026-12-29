@@ -1,8 +1,8 @@
 # Maglev settings reference
 
-_Complete index of all 41 Settings screens and 269 options in Maglev for Android, with plain-English explanations and defaults._
+_Complete index of all 41 Settings screens and 271 options in Maglev for Android, with plain-English explanations and defaults._
 
-Use the search box at the top of the **Settings** tab in Maglev to jump directly to any option and highlight it. This page lists all 269 options across 41 screens.
+Use the search box at the top of the **Settings** tab in Maglev to jump directly to any option and highlight it. This page lists all 271 options across 41 screens.
 
 ## About
 
@@ -99,6 +99,8 @@ Use the search box at the top of the **Settings** tab in Maglev to jump directly
 
 | Option | Section | Notes |
 |---|---|---|
+| Backup folder and contents | General | No note yet. |
+| Hourly backups | General | No note yet. |
 | Export backup | General | Saves the parts you select to one unencrypted file. Anyone with the file can read it. Keep it somewhere private. |
 | Restore from backup | General | Opens a backup so you can review its contents and choose what to restore. |
 | Settings | What to back up | Saves app settings, including update and list preferences. Confirm before replacing settings on this phone. Browser preferences and bookmarks have separate switches. |

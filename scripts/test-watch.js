@@ -66,7 +66,7 @@ async function jobAtStart() {
   };
   require('node:module').registerHooks({
     resolve(spec, ctx, next) {
-      if (stubs[spec] && /\/utils\/(watch\/(task|store)|trackers|backgroundJobs)\.ts/.test(ctx.parentURL ?? '')) return { url: 'data:text/javascript,' + encodeURIComponent(stubs[spec]), shortCircuit: true, format: 'module' };
+      if (stubs[spec] && /\/utils\/(watch\/(task|store)|trackers|backup\/periodic|backgroundJobs)\.ts/.test(ctx.parentURL ?? '')) return { url: 'data:text/javascript,' + encodeURIComponent(stubs[spec]), shortCircuit: true, format: 'module' };
       return next(spec.startsWith('.') && !/\.\w+$/.test(spec) ? spec + '.ts' : spec, ctx);
     },
   });
@@ -116,6 +116,54 @@ async function jobAtStart() {
   await task.syncWatchTask([]);
   check('turning off both cancels background work', job.delay === null);
 
+  const { syncPeriodic } = await import('../utils/backup/periodic.ts');
+  const backup = 'maglev-hourly-backup';
+  const bothHourly = () => job.delay === 60 && [backup, watch].every(k => job.registered.get(k)?.minimumInterval === 60);
+  await task.syncWatchTask(daily);
+  check('a watch by itself wakes only at its requested interval', job.delay === 1440);
+  await syncPeriodic({ enabled: true });
+  check('enabling backups replaces the old day-long wait', bothHourly());
+  job.registered.set(watch, { minimumInterval: 1440 });
+  job.delay = 1440;
+  await task.syncWatchTask(daily);
+  check('an existing mixed registration is migrated, including the pending wake', bothHourly());
+  const backupCalls = job.calls;
+  await Promise.all([task.syncWatchTask(daily), syncPeriodic({ enabled: true })]);
+  check('repeated setup preserves the existing wake', bothHourly() && backupCalls === job.calls);
+  await syncPeriodic({ enabled: false });
+  check('disabling backups restores the watch interval', job.delay === 1440 && !job.registered.has(backup));
+  job.registered.set(backup, { minimumInterval: 60 });
+  job.nextDelay = 60;
+  await syncPeriodic({ enabled: false });
+  check('opting out before watch sync resets the legacy shared cadence',
+    job.nextDelay === 1440 && job.registered.size === 1 && job.registered.has(watch));
+  await task.syncWatchTask([]);
+  await Promise.all([syncPeriodic({ enabled: true }), task.syncWatchTask([{ intervalHours: 6 }])]);
+  check('adding the six-hour watch second cannot delay backups', bothHourly());
+  await task.syncWatchTask([]);
+  check('pausing the last watch leaves hourly backups registered', job.registered.size === 1 && job.registered.has(backup));
+  await syncPeriodic({ enabled: false });
+  job.restricted = true;
+  await require('node:assert/strict').rejects(syncPeriodic({ enabled: true }));
+  job.restricted = false;
+  job.ignored = backup;
+  await require('node:assert/strict').rejects(syncPeriodic({ enabled: true }));
+  job.ignored = null;
+  await syncPeriodic({ enabled: true });
+  check('registering again after a restricted wake succeeds', job.registered.has(backup));
+  await syncPeriodic({ enabled: false });
+  check('no scheduled work survives both opt-outs', job.registered.size === 0 && job.delay === null);
+  await task.syncWatchTask(daily);
+  await refresh(true);
+  await syncPeriodic({ enabled: true });
+  check('a daily watch cannot delay either hourly task', hourly() && job.registered.size === 3);
+  await refresh(false);
+  check('removing tracker refresh keeps backups hourly', bothHourly() && !job.registered.has(tracker));
+  await refresh(true);
+  await syncPeriodic({ enabled: false });
+  check('removing backups keeps tracker refresh hourly', hourly() && job.registered.has(tracker));
+  await refresh(false);
+  check('only the daily watch remains', job.delay === 1440 && job.registered.size === 1);
 }
 
 async function main() {
