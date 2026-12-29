@@ -54,5 +54,17 @@ const direct = (enabled, loaded, usable) => require('node:vm').runInNewContext(g
 if (direct(false, false, ['realdebrid']) === true && direct(true, false, ['realdebrid']) === false &&
     direct(true, true, ['realdebrid']) === false) passed++;
 else { failed++; console.error('  FAIL Feed adds ignore debrid only when its master switch is off'); }
+const nativeDir = path.join(__dirname, '..', 'modules', 'maglev-engine', 'android', 'src', 'main', 'java', 'com', 'maglev', 'engine', 'feeds');
+const worker = fs.readFileSync(path.join(nativeDir, 'FeedWorker.kt'), 'utf8');
+const store = fs.readFileSync(path.join(nativeDir, 'FeedStore.kt'), 'utf8');
+const processBody = worker.slice(worker.indexOf('private fun process('), worker.indexOf('private fun startDrain('));
+const commitBody = store.slice(store.indexOf('fun commitPoll('), store.indexOf('fun remove('));
+const commitsTogether = /ensureActive\(\)\s+FeedStore\.commitPoll\(c, queued, seenUpdates\)/.test(worker)
+  && /seenUpdates\[feed\.id\] \?: FeedStore\.seen/.test(processBody)
+  && !/FeedStore\.(?:saveSeen|commitPoll|enqueue)\(/.test(processBody)
+  && /val edit = prefs\(c\)\.edit\(\)[\s\S]*edit\.putString\(KEY_PENDING,[\s\S]*edit\.putString\("seen_\$feedId",[\s\S]*edit\.apply\(\)/.test(commitBody)
+  && (commitBody.match(/\.apply\(\)/g) ?? []).length === 1;
+if (commitsTogether) passed++;
+else { failed++; console.error('  FAIL Cancelled polls cannot mark a match seen without its pending add'); }
 console.log(`\nfeeds: ${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

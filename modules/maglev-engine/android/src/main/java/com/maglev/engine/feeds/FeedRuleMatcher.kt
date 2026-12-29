@@ -43,6 +43,7 @@ object FeedRuleMatcher {
     private val bracketTags = Regex("\\[[^\\]]*]|\\([^)]*\\)")
     private val separators = Regex("[._\\-]+")
     private val spacedTags = Regex("\\b(?:web ?dl|web ?rip|blu ?ray|h ?26[45]|x ?26[45])\\b")
+    private val whitespace = Regex("\\s+")
     private val year = Regex("^(?:19|20)\\d\\d$")
     private val qualityTags = setOf(
         "480p", "576p", "720p", "1080p", "1440p", "2160p", "4k", "uhd", "hd", "web", "webdl", "webrip", "bluray",
@@ -60,7 +61,7 @@ object FeedRuleMatcher {
         if (at < 0) return ""
         val text = title.substring(0, at).replace(bracketTags, " ").lowercase().replace(separators, " ")
             .replace(spacedTags) { it.value.replace(" ", "") }
-        val words = text.split(Regex("\\s+")).filter { it.isNotEmpty() }
+        val words = text.split(whitespace).filter { it.isNotEmpty() }
         val named = words.filter { it !in qualityTags }
         // A year is dropped only when other words remain ("1923 S01E01" is the show "1923").
         val noYear = named.filter { !year.matches(it) }
@@ -77,17 +78,24 @@ object FeedRuleMatcher {
      * Seen keys are `<show>|s1e2`. An old key without a show ("s1e2") belongs to an unknown show, so it keeps
      * suppressing that episode for every show and is never removed (a duplicate download is worse than a skip).
      */
-    fun matches(rule: FeedRule, title: String, seenEpisodes: Collection<String>): Boolean {
-        if (!includeOk(rule.include, title)) return false
-        if (excludeHit(rule.exclude, title)) return false
-        if (rule.episodes == "new_only") {
-            val key = episodeKey(title)
-            if (key != null) {
-                if (seenEpisodes.contains("${showName(title)}|$key")) return false
-                if (seenEpisodes.contains(key)) return false
+    fun matches(rule: FeedRule, title: String, seenEpisodes: Collection<String>): Boolean =
+        compile(rule)(title, seenEpisodes)
+
+    /** Keep parsed include and exclude rules for the life of one feed run. */
+    internal fun compile(rule: FeedRule): (String, Collection<String>) -> Boolean {
+        val include = parse(rule.include)
+        val exclude = parse(rule.exclude)
+        val newEpisodes = rule.episodes == "new_only"
+        return match@{ title, seenEpisodes ->
+            if (!includeOk(include, title) || excludeHit(exclude, title)) return@match false
+            if (newEpisodes) {
+                val key = episodeKey(title)
+                if (key != null && (seenEpisodes.contains(key) || seenEpisodes.contains("${showName(title)}|$key"))) {
+                    return@match false
+                }
             }
+            true
         }
-        return true
     }
 
     /** A `/.../` string is a case-insensitive regex. Null for plain words or an invalid regex (never matches). */
@@ -106,10 +114,10 @@ object FeedRuleMatcher {
                 Pattern.Invalid
             }
         }
-        return Pattern.Words(t.split(Regex("\\s+")).filter { it.isNotEmpty() }.map { it.lowercase() })
+        return Pattern.Words(t.split(whitespace).filter { it.isNotEmpty() }.map { it.lowercase() })
     }
 
-    private fun includeOk(include: String, title: String): Boolean = when (val p = parse(include)) {
+    private fun includeOk(p: Pattern, title: String): Boolean = when (p) {
         is Pattern.Invalid -> false
         is Pattern.Re -> p.regex.containsMatchIn(title)
         is Pattern.Words -> {
@@ -118,7 +126,7 @@ object FeedRuleMatcher {
         }
     }
 
-    private fun excludeHit(exclude: String, title: String): Boolean = when (val p = parse(exclude)) {
+    private fun excludeHit(p: Pattern, title: String): Boolean = when (p) {
         is Pattern.Invalid -> false
         is Pattern.Re -> p.regex.containsMatchIn(title)
         is Pattern.Words -> {

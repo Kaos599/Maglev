@@ -47,11 +47,6 @@ object FeedStore {
         }
     }
 
-    fun saveSeen(c: Context, feedId: String, keys: List<String>) {
-        val capped = if (keys.size > SEEN_CAP) keys.subList(keys.size - SEEN_CAP, keys.size) else keys
-        prefs(c).edit().putString("seen_$feedId", JSONArray(capped).toString()).apply()
-    }
-
     fun seenKey(feedId: String, item: FeedItem) = feedId + "|" + item.guid
 
     fun seenEpisodes(c: Context, ruleId: String): MutableSet<String> =
@@ -80,7 +75,7 @@ object FeedStore {
         emptyList()
     }
 
-    private fun writePending(c: Context, list: List<PendingAdd>) {
+    private fun pendingJson(list: List<PendingAdd>): String {
         val a = JSONArray()
         for (p in list) {
             a.put(
@@ -88,12 +83,17 @@ object FeedStore {
                     .put("title", p.title).put("source", p.source).put("startPaused", p.startPaused),
             )
         }
-        prefs(c).edit().putString(KEY_PENDING, a.toString()).apply()
+        return a.toString()
     }
 
-    fun enqueue(c: Context, items: List<PendingAdd>) {
-        if (items.isEmpty()) return
-        synchronized(lock) { writePending(c, readPending(c) + items) }
+    /** An item cannot be marked seen unless any matching add is queued in the same preference write. */
+    fun commitPoll(c: Context, items: List<PendingAdd>, seenByFeed: Map<String, List<String>>) {
+        synchronized(lock) {
+            val edit = prefs(c).edit()
+            if (items.isNotEmpty()) edit.putString(KEY_PENDING, pendingJson(readPending(c) + items))
+            for ((feedId, keys) in seenByFeed) edit.putString("seen_$feedId", JSONArray(keys).toString())
+            edit.apply()
+        }
     }
 
     /**
@@ -105,7 +105,8 @@ object FeedStore {
         if (done.isEmpty()) return
         synchronized(lock) {
             val sources = done.map { it.ruleId + "|" + it.source }.toSet()
-            writePending(c, readPending(c).filterNot { sources.contains(it.ruleId + "|" + it.source) })
+            val left = readPending(c).filterNot { sources.contains(it.ruleId + "|" + it.source) }
+            prefs(c).edit().putString(KEY_PENDING, pendingJson(left)).apply()
             for ((ruleId, eps) in FeedEpisodes.byRule(done)) saveSeenEpisodes(c, ruleId, seenEpisodes(c, ruleId) + eps)
         }
     }
