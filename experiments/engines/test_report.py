@@ -269,3 +269,28 @@ class UnseenTest(unittest.TestCase):
         from unseen_report import paired
         # Independent medians would give +1.0 s, while paired differences are -1, -1, +2 and +3.
         self.assertEqual(paired([1, 4, 10, 13], [2, 2, 11, 10]), '+0.5000 | +10.5% | 2/4')
+
+
+class RecoveryReportTest(unittest.TestCase):
+    def test_paired_change_uses_same_rotation_and_preserves_failures(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from paired_recovery import paired
+        import json
+
+        rows = [dict(engine=mode, case='fixture', iteration=i, seconds=t, ok=True, exit=0,
+                     timeout=False, size=20, sent=21, cpu_s=.1, rss_kib=12, requests=3, refused=0)
+                for mode, times in [('baseline', [1, 4, 5]), ('maglev', [2, 3, 10])]
+                for i, t in enumerate(times)]
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'measurements.jsonl'
+
+            def compare(data):
+                path.write_text(''.join(json.dumps(row) + '\n' for row in data))
+                return list(paired([path], ['fixture'], ['baseline', 'maglev'], 3))
+
+            self.assertEqual(compare(rows)[0][4:6], ['+1000.00', '1'])
+            self.assertRaises(ValueError, compare, rows[:-1])
+            self.assertRaises(ValueError, compare, rows + rows[:1])
+            rows[0]['ok'] = False
+            self.assertEqual(compare(rows)[0][2], 'incomplete')
