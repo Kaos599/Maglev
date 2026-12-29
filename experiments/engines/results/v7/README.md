@@ -2,7 +2,7 @@
 
 [Plan and sources](protocol.md) · [Trace evidence](diagnostics/README.md) · [Five-round comparison](expanded.md) · [Paired changes](suite/paired.md) · [Independent profiles](unseen/report.md) · [Reproduction](reproduce.md)
 
-The clearest benefit is on some downloads with repeated setup delays. Keep manual eight as the default. This change leaves the 8 MiB split threshold, maximum of sixteen primary Auto connections without Boost, server waits and strong validator rules in place. No production change followed the first timed candidate.
+The clearest benefit is on some downloads with repeated setup delays. Keep manual eight as the default. This change leaves the 8 MiB split threshold, maximum of sixteen primary Auto connections without Boost, server waits and strong validator rules in place. The scheduler stayed frozen after the first timed candidate. A later [integration check](integration/README.md) covers the branch after bringing in new changes from dev.
 
 ## What changed
 
