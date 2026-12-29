@@ -14,6 +14,9 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Future
+import java.util.concurrent.atomic.AtomicBoolean
 
 /** A fetch failure. [code] is `NETWORK`, `HTTP_STATUS`, `LIST_TOO_LARGE` or `LIST_INVALID`; [host] is the list's own host. */
 class FetchException(val code: String, message: String, val host: String?) : Exception(message)
@@ -44,6 +47,95 @@ object FilterFetch {
         val hash = MessageDigest.getInstance("SHA-256")
         DigestOutputStream(dest.outputStream(), hash).use(write)
         return hash.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    private class StagingFailed : Exception()
+
+    /** A single staged direct response. Its text is decoded only when the caller reaches its place in the update. */
+    internal class Prefetch(
+        private val file: File,
+        private val cancelled: AtomicBoolean,
+        private val reply: Future<Result<Triple<Int, Unit?, Validators?>>>,
+        val validators: Validators? = null,
+    ) : AutoCloseable {
+        fun read(host: String?, allowed: () -> Boolean): Triple<Int, String?, Validators?> {
+            if (!allowed()) throw PolicyBlocked()
+            val result = reply.get()
+            if (!allowed()) throw PolicyBlocked()
+            val (code, body, validators) = result.getOrThrow()
+            val text = try {
+                body?.let { file.inputStream().use { input -> readCapped(input, host, file.length()) } }
+            } catch (_: IOException) {
+                throw StagingFailed()
+            }
+            return Triple(code, text, validators)
+        }
+
+        fun readOrFetch(host: String?, allowed: () -> Boolean, fetch: () -> Triple<Int, String?, Validators?>): Triple<Int, String?, Validators?> {
+            return try {
+                read(host, allowed)
+            } catch (_: StagingFailed) {
+                close()
+                fetch()
+            }
+        }
+
+        override fun close() {
+            cancelled.set(true)
+            file.delete()
+        }
+    }
+
+    internal fun prefetch(executor: ExecutorService, dir: File, list: FilterList, validators: Validators?, allowed: () -> Boolean): Prefetch {
+        val file = File.createTempFile("list-response-", ".tmp", dir)
+        val cancelled = AtomicBoolean()
+        val output = try {
+            file.outputStream()
+        } catch (e: Exception) {
+            file.delete()
+            throw e
+        }
+        val host = hostOf(list.url)
+        return try {
+            val future = executor.submit<Result<Triple<Int, Unit?, Validators?>>> {
+                runCatching {
+                    try {
+                        output.use { out ->
+                            request(list.url, validators, host, "text/plain, */*", { !cancelled.get() && allowed() }) { input, _ ->
+                                copyCapped(input, out, host) { !cancelled.get() }
+                            }
+                        }
+                    } catch (_: IOException) {
+                        throw StagingFailed()
+                    }
+                }
+            }
+            Prefetch(file, cancelled, future, validators)
+        } catch (e: Exception) {
+            output.close()
+            file.delete()
+            throw e
+        }
+    }
+
+    internal fun copyCapped(input: InputStream, out: OutputStream, host: String?, allowed: () -> Boolean) {
+        val bytes = ByteArray(8 * 1024)
+        var total = 0
+        while (true) {
+            if (!allowed()) throw PolicyBlocked()
+            if (total == MAX_BYTES) {
+                if (input.read() < 0) return
+                throw FetchException("LIST_TOO_LARGE", "That list is too big (over 10 MB).", host)
+            }
+            val count = input.read(bytes, 0, minOf(bytes.size, MAX_BYTES - total))
+            if (count < 0) return
+            try {
+                out.write(bytes, 0, count)
+            } catch (_: IOException) {
+                throw StagingFailed()
+            }
+            total += count
+        }
     }
 
     /** A connection change is a hold, not a host failure or a reason to try another mirror. */
@@ -83,7 +175,7 @@ object FilterFetch {
      *
      * [fallback] false leaves jsDelivr's day-old copy out when the list's own host fails.
      */
-    fun fetch(list: FilterList, validators: Validators?, now: Long = System.currentTimeMillis(), haveCopy: Boolean = true, user: Boolean = false, fallback: Boolean = true, allowed: () -> Boolean): Fetched {
+    internal fun fetch(list: FilterList, validators: Validators?, now: Long = System.currentTimeMillis(), haveCopy: Boolean = true, user: Boolean = false, fallback: Boolean = true, prefetched: Prefetch? = null, allowed: () -> Boolean): Fetched {
         val host = hostOf(list.url)
         if (list.pinnedFirst && list.github != null) {
             val sha: String? = try {
@@ -105,7 +197,7 @@ object FilterFetch {
             }
         }
         return try {
-            fetchFrom(list.url, validators, list.format, host, allowed)
+            fetchFrom(list.url, validators, list.format, host, allowed, prefetched)
         } catch (e: FetchException) {
             if (e.code != "NETWORK" && e.code != "HTTP_STATUS") throw e
             if (list.pinnedFirst || !fallback) throw e
@@ -127,8 +219,9 @@ object FilterFetch {
         }
     }
 
-    private fun fetchFrom(url: String, validators: Validators?, format: String, host: String?, allowed: () -> Boolean): Fetched {
-        val (code, text, v) = get(url, validators, host, allowed = allowed)
+    private fun fetchFrom(url: String, validators: Validators?, format: String, host: String?, allowed: () -> Boolean, prefetched: Prefetch? = null): Fetched {
+        val direct = { get(url, validators, host, allowed = allowed) }
+        val (code, text, v) = prefetched?.readOrFetch(host, allowed, direct) ?: direct()
         if (code == 304) return Fetched(null, validators, mirror = false)
         val body = text ?: ""
         if (body.trimStart().startsWith("<")) throw FetchException("LIST_INVALID", "The list address sent a web page, not a list.", host)
@@ -224,6 +317,10 @@ object FilterFetch {
     private fun enc(s: String) = java.net.URLEncoder.encode(s, "UTF-8")
 
     private fun get(start: String, validators: Validators?, host: String?, accept: String = "text/plain, */*", allowed: () -> Boolean): Triple<Int, String?, Validators?> {
+        return request(start, validators, host, accept, allowed) { input, length -> readCapped(input, host, length) }
+    }
+
+    private fun <T> request(start: String, validators: Validators?, host: String?, accept: String, allowed: () -> Boolean, read: (InputStream, Long) -> T): Triple<Int, T?, Validators?> {
         var url = start
         var hops = 0
         while (true) {
@@ -254,7 +351,7 @@ object FilterFetch {
                 if (code == 304 && validators != null) return Triple(304, null, validators)
                 if (code != 200) throw FetchException("HTTP_STATUS", "The list server answered $code.", host)
                 if (conn.contentLengthLong > MAX_BYTES) throw FetchException("LIST_TOO_LARGE", "That list is too big (over 10 MB).", host)
-                val text = conn.inputStream.use { readCapped(it, host, conn.contentLengthLong) }
+                val text = conn.inputStream.use { read(it, conn.contentLengthLong) }
                 return Triple(200, text, Validators(conn.getHeaderField("ETag"), conn.getHeaderField("Last-Modified")))
             } catch (e: FetchException) {
                 throw e
