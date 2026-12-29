@@ -240,6 +240,30 @@ async function main() {
       (await store.suggest('k')).map((e) => e.host).join(',') === 'k.example,gamma.example');
   }
 
+  {
+    const { db, store } = await fresh();
+    const insert = db.raw.prepare('INSERT INTO pages VALUES (?, ?, ?, ?, ?, ?)');
+    db.raw.exec('BEGIN');
+    for (let i = 0; i < 10_000; i++) {
+      insert.run('https://example.org/' + i, '日本', 'example.org', T0, T0 + i, 1);
+    }
+    db.raw.exec('COMMIT');
+    let queries = 0;
+    const all = db.all;
+    db.all = async (sql, params) => {
+      queries++;
+      return all(sql, params);
+    };
+    const hits = await store.suggest('https');
+    check('scheme-only Unicode history candidates use a bounded number of scans',
+      hits.length === 0 && queries <= 3, queries);
+    db.raw.prepare('UPDATE pages SET title = ? WHERE url = ?').run('HTTPS help', 'https://example.org/0');
+    queries = 0;
+    const [last] = await store.suggest('https');
+    check('the last scan still finds a matching title after higher-ranked misses',
+      last?.url === 'https://example.org/0' && queries <= 3, queries);
+  }
+
   console.log('removing and restoring');
   {
     const { db, store } = await fresh();

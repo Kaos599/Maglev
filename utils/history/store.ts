@@ -262,7 +262,9 @@ export function createHistoryStore(db: HistoryDb, prefs: () => HistoryPrefs) {
       const hits: HistoryEntry[] = [];
       // SQLite can strip regular ASCII addresses before ranking. Keep the JS matcher for Unicode
       // lowercasing and older rows with irregular addresses, and limit the rows sent over the bridge.
-      for (let offset = 0; hits.length < wanted; offset += pageSize) {
+      let offset = 0;
+      for (const take of [pageSize, pageSize * 4, -1]) {
+        if (hits.length >= wanted) break;
         const rows = await db.all<Row>(
           `WITH candidates AS (
              SELECT rowid, *, CASE
@@ -281,7 +283,7 @@ export function createHistoryStore(db: HistoryDb, prefs: () => HistoryPrefs) {
                  AND (instr(bare_address, ?) > 0 OR instr(lower(title), ?) > 0))
            ORDER BY (instr(host, ?) = 1) DESC, visits DESC, last_visited DESC, rowid
            LIMIT ? OFFSET ?`,
-          [pattern, pattern, exact, typed, typed, typed, pageSize, offset],
+          [pattern, pattern, exact, typed, typed, typed, take, offset],
         );
         for (const row of rows) {
           const entry = toEntry(row);
@@ -291,7 +293,9 @@ export function createHistoryStore(db: HistoryDb, prefs: () => HistoryPrefs) {
             if (hits.length === wanted) break;
           }
         }
-        if (rows.length < pageSize) break;
+        // If Unicode candidates keep missing in JavaScript, finish with one scan of the rest.
+        if (take < 0 || rows.length < take) break;
+        offset += rows.length;
       }
       return hits;
     });
