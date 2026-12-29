@@ -207,6 +207,7 @@ class CosmeticBridge(
             notYet = reply == null,
             scriptsRefused = cache.given.wasRefused(serial, key),
             start = if (bucket == LookupBucket.URL && reply != null) startAnswer(reply, cache, serial, key) else null,
+            worldKey = if (bucket == LookupBucket.WORLD && reply != null && reply != EMPTY) serial to key else null,
         )
     }
 
@@ -324,23 +325,23 @@ class CosmeticBridge(
             "init" -> {
                 // isMainFrame comes from the WebView, not from the page.
                 val a = answerUrl(m.optString("url"), isMainFrame, LookupBucket.WORLD, question.asker, question.cache)
-                val answer = worldReply(a, startScriptActive, m.optBoolean("borrowed"))
-                if (!answer.optBoolean("generichide", true)) {
-                    val exceptions = answer.optJSONArray("exceptions")?.toString() ?: "[]"
-                    answer.put("exceptionKey", session.remember(generation, exceptions))
+                val answer = worldInit(a, startScriptActive, m.optBoolean("borrowed"), question.cache)
+                val exceptions = answer.exceptions
+                if (exceptions == null) answer.json
+                else {
+                    val key = JSONObject.quote(session.remember(generation, exceptions))
+                    answer.json.dropLast(1) + ",\"exceptionKey\":$key}"
                 }
-                answer.toString()
             }
             "ids" -> {
                 // frame: the page's script asks for a blank frame in it, so it counts with the frames.
                 val key = m.optString("exceptionKey")
                 val inline = m.optJSONArray("exceptions")?.toString()
                 val exceptions = session.find(generation, key) ?: inline
-                val a = if (exceptions == null) JSONObject().put("missingExceptions", true) else JSONObject(
-                    answerIds(m.optJSONArray("classes")?.toString(), m.optJSONArray("ids")?.toString(), exceptions, asker = question.asker, fromWorld = true, top = isMainFrame && !m.optBoolean("frame")),
-                )
+                val a = if (exceptions == null) """{"missingExceptions":true}""" else
+                    answerIds(m.optJSONArray("classes")?.toString(), m.optJSONArray("ids")?.toString(), exceptions, asker = question.asker, fromWorld = true, top = isMainFrame && !m.optBoolean("frame"))
                 if (inline != null && key.isNotEmpty()) session.restore(generation, key, inline)
-                a.put("t", "ids").put("n", m.optLong("n")).toString()
+                worldIdsReply(a, m.optLong("n"))
             }
             else -> EMPTY
         }
@@ -536,6 +537,25 @@ class CosmeticBridge(
             return out.put("t", "init")
         }
 
+        /** Cache the immutable parts only. The exception key belongs to the receiving document's generation. */
+        internal fun worldInit(a: UrlAnswer, startScript: Boolean, borrowed: Boolean, cache: CosmeticCache): CachedCosmeticReply {
+            val flags = (if (startScript && a.stylesGiven) 1 else 0) +
+                (if (borrowed) 2 else 0) + (if (a.scriptsRefused) 4 else 0)
+            val key = a.worldKey?.let { (serial, address) -> serial to "world $flags $address" }
+            if (key != null) cache.getReply(key.first, key.second)?.let { return it }
+            val out = worldReply(a, startScript, borrowed)
+            val exceptions = if (out.optBoolean("generichide", true)) null else out.optJSONArray("exceptions")?.toString() ?: "[]"
+            val reply = CachedCosmeticReply(out.toString(), exceptions)
+            if (key != null) cache.putReply(key.first, key.second, reply)
+            return reply
+        }
+
+        /** The body is already a serialized JSON object, with capped and escaped selectors. */
+        internal fun worldIdsReply(body: String, sequence: Long): String {
+            val prefix = "{\"t\":\"ids\",\"n\":$sequence"
+            return if (body == EMPTY) "$prefix}" else "$prefix,${body.substring(1)}"
+        }
+
         private fun dropStorageCalls(answer: JSONObject) {
             val calls = answer.optJSONArray("script_calls") ?: return
             val left = JSONArray()
@@ -559,6 +579,7 @@ internal class UrlAnswer(
     val notYet: Boolean,
     val scriptsRefused: Boolean = false,
     val start: String? = null,
+    val worldKey: Pair<Long, String>? = null,
 ) {
     companion object {
         val NONE = UrlAnswer(CosmeticBridge.EMPTY, stylesGiven = false, notYet = false)
@@ -714,12 +735,14 @@ internal class CosmeticCache(
     /** Kept with the answers, so what it knows of private pages goes when they do. */
     val given = GivenStyles(CosmeticBridge.MAX_GIVEN)
 
-    private val entries = LinkedHashMap<Pair<Long, String>, String>(16, 0.75f, true)
+    private val entries = LinkedHashMap<Pair<Long, String>, CachedCosmeticReply>(16, 0.75f, true)
     private var totalChars = 0L
     private var currentSerial = Long.MIN_VALUE
 
+    fun get(serial: Long, key: String): String? = getReply(serial, key)?.json
+
     @Synchronized
-    fun get(serial: Long, key: String): String? {
+    fun getReply(serial: Long, key: String): CachedCosmeticReply? {
         if (serial < currentSerial) return null
         if (serial > currentSerial) {
             entries.clear()
@@ -730,8 +753,10 @@ internal class CosmeticCache(
         return entries[serial to key]
     }
 
+    fun put(serial: Long, key: String, reply: String) = putReply(serial, key, CachedCosmeticReply(reply))
+
     @Synchronized
-    fun put(serial: Long, key: String, reply: String) {
+    fun putReply(serial: Long, key: String, reply: CachedCosmeticReply) {
         if (serial < currentSerial) return
         if (serial > currentSerial) {
             entries.clear()
@@ -756,6 +781,10 @@ internal class CosmeticCache(
 
     @Synchronized
     fun chars(): Long = totalChars
+}
+
+internal class CachedCosmeticReply(val json: String, val exceptions: String? = null) {
+    val length: Long get() = json.length.toLong() + (exceptions?.length ?: 0)
 }
 
 /** Exact selector lists for isolated hiders of one WebView. The page cannot read or supply these keys. */

@@ -23,7 +23,7 @@ class CnameAnswer(val chain: List<String>, val ttlSeconds: Long)
 /**
  * A tracker can hide behind a site's own subdomain (`metrics.example.com` is a CNAME for `example.com.tracker.net`);
  * the lists block the target but the page only names the subdomain. This finds the targets so the lists can be asked
- * about them too. The lookup goes through the phone's own resolver (so Private DNS applies). [targetsFor] serves an
+ * about them too. The lookup goes through the phone's own resolver (so Private DNS applies). [targetsForRequest] serves an
  * expired entry at once while it refreshes in the background; on a name with no answer yet it waits up to [WAIT_MS] off
  * the main thread (never on it), so a cloaked tracker is still blocked after a restart. Any failure means "no targets"
  * (the request loads as before).
@@ -74,33 +74,24 @@ object CnameUncloak {
 
     internal fun normalizeHost(host: String): String = host.trim().lowercase().trimEnd('.')
 
-    /** True when [host] is worth a lookup: a name (not an address, not localhost) on the page's own site. */
-    fun eligible(host: String?, page: String?): Boolean {
-        if (host.isNullOrEmpty() || page.isNullOrEmpty()) return false
+    /** The normalized DNS name and page site when the request is eligible for first-party lookup. */
+    internal fun requestName(host: String?, page: String?): Pair<String, String>? {
+        if (host.isNullOrEmpty() || page.isNullOrEmpty()) return null
         val h = normalizeHost(host)
-        if (h.isEmpty() || h == "localhost" || h.endsWith(".localhost") || h.contains(':') || h.all { it.isDigit() || it == '.' }) return false
-        return RegistrableHost.same(h, page)
+        if (h.isEmpty() || h == "localhost" || h.endsWith(".localhost") || h.contains(':') || h.all { it.isDigit() || it == '.' }) return null
+        val site = RegistrableHost.of(page)
+        return (h to site).takeIf { site.isNotEmpty() && site == RegistrableHost.of(h) }
     }
 
+    fun eligible(host: String?, page: String?): Boolean = requestName(host, page) != null
+
     /**
-     * The cached CNAME targets of [host] that are on another site than [host] itself (an internal CDN name is not a
-     * disguise), in chain order. On a cache miss it starts a deduplicated background lookup and, off the main thread,
-     * waits up to [WAIT_MS] for it (on the main thread it returns empty at once); on an expired entry it returns the
-     * previous targets while refreshing in the background.
-     * Always empty on Android before 10. Safe from any thread.
+     * Remembers an eligible name for the site's next visit and returns its cross-site CNAME targets. On a miss
+     * this waits up to [WAIT_MS] off the main thread. Always empty on Android before 10.
      */
-    fun targetsFor(host: String): List<String> {
+    fun targetsForRequest(host: String, page: String?): List<String> {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return emptyList()
-        return cache.targetsFor(host)
-    }
-
-    /**
-     * Notes that [host] (on the page's own site) was asked for, so the next visit to the site can look it up before the
-     * page asks. Kept in memory only: up to [MAX_SITES] sites with up to [MAX_HOSTS_PER_SITE] names each, least recently
-     * used first out.
-     */
-    fun noteHost(host: String, page: String?) {
-        cache.noteHost(host, page)
+        return cache.targetsForRequest(host, page)
     }
 
     /**
@@ -292,8 +283,16 @@ internal class CnameCache(
     private val evictingCache = AtomicBoolean(false)
     private val evictingSeen = AtomicBoolean(false)
 
-    fun targetsFor(host: String): List<String> {
-        val key = CnameUncloak.normalizeHost(host)
+    fun targetsFor(host: String): List<String> = targetsForName(CnameUncloak.normalizeHost(host))
+
+    fun targetsForRequest(host: String, page: String?): List<String> {
+        val (name, site) = CnameUncloak.requestName(host, page) ?: return emptyList()
+        // Navigation already prefetches the page's own DNS name.
+        if (!name.equals(page, ignoreCase = true)) noteName(name, site)
+        return targetsForName(name)
+    }
+
+    private fun targetsForName(key: String): List<String> {
         val now = nowMs()
         val hit = cache[key]
         if (hit != null) {
@@ -318,9 +317,11 @@ internal class CnameCache(
     }
 
     fun noteHost(host: String, page: String?) {
-        if (!CnameUncloak.eligible(host, page)) return
-        val h = CnameUncloak.normalizeHost(host)
-        val site = RegistrableHost.of(page)
+        val (name, site) = CnameUncloak.requestName(host, page) ?: return
+        noteName(name, site)
+    }
+
+    private fun noteName(name: String, site: String) {
         var stored = false
         while (!stored) {
             val seq = clock.incrementAndGet()
@@ -332,8 +333,8 @@ internal class CnameCache(
                 // Re-check after locking so a concurrent eviction never strands a write in a removed entry.
                 if (seen[site] === entry) {
                     entry.lastUsed = seq
-                    entry.hosts.remove(h)
-                    entry.hosts.add(h)
+                    entry.hosts.remove(name)
+                    entry.hosts.add(name)
                     if (entry.hosts.size > maxHostsPerSite) {
                         val it = entry.hosts.iterator()
                         if (it.hasNext()) {
@@ -478,7 +479,9 @@ internal class CnameCache(
                     cache.remove(e.key, e.value)
                 }
             }
-            val excess = cache.size - maxHosts
+            if (cache.size <= maxHosts) return
+            val retain = evictionTarget(maxHosts)
+            val excess = cache.size - retain
             if (excess <= 0) return
             // Snapshot lastUsed into Candidate so concurrent reads cannot break PriorityQueue ordering.
             val oldest = PriorityQueue<Candidate>(excess, Comparator { a, b -> b.seq.compareTo(a.seq) })
@@ -498,7 +501,7 @@ internal class CnameCache(
             val victims = oldest.toTypedArray()
             victims.sortBy { it.seq }
             for (v in victims) {
-                if (cache.size <= maxHosts) return
+                if (cache.size <= retain) return
                 cache.remove(v.key, v.entry)
             }
         }
@@ -521,21 +524,20 @@ internal class CnameCache(
     }
 
     private fun pruneSeen() {
-        while (seen.size > maxSites) {
-            var oldestKey: String? = null
-            var oldestEntry: SiteEntry? = null
-            var oldestSeq = Long.MAX_VALUE
-            for (e in seen.entries) {
-                val seq = e.value.lastUsed
-                if (seq < oldestSeq) {
-                    oldestSeq = seq
-                    oldestKey = e.key
-                    oldestEntry = e.value
-                }
+        val retain = evictionTarget(maxSites)
+        repeat(MAX_EVICT_PASSES) {
+            if (seen.size <= maxSites) return
+            // Snapshot access times before ordering so a concurrent hit cannot change the sort order.
+            val oldest = seen.entries.map { Triple(it.key, it.value, it.value.lastUsed) }.sortedBy { it.third }
+            for ((site, entry) in oldest) {
+                if (seen.size <= retain) return
+                seen.remove(site, entry)
             }
-            if (oldestKey == null || oldestEntry == null || !seen.remove(oldestKey, oldestEntry)) break
         }
     }
+
+    // Keep the small caches exact and free a batch of slots on a full production cache.
+    private fun evictionTarget(max: Int): Int = if (max >= 128) max - max / 16 else max
 }
 
 /** A small, bounds-checked reader for the CNAME records of a DNS answer (RFC 1035). Pure, no Android types. */

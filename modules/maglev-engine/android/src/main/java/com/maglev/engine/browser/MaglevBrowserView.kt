@@ -4434,9 +4434,8 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
                 // to the page, and its CDN's name (a third party) is on lists for other reasons. Whatever goes wrong in
                 // the uncloak step, the request loads as it would have.
                 try {
-                    if ("media" !in types && CnameUncloak.eligible(host, page)) {
-                        CnameUncloak.noteHost(host, page)
-                        for (target in CnameUncloak.targetsFor(host)) {
+                    if ("media" !in types) {
+                        for (target in CnameUncloak.targetsForRequest(host, page)) {
                             val swapped = CnameUncloak.swapHost(url, target) ?: continue
                             // A site's own XHR stays first-party under its CDN's name, so only rules for that name whatever
                             // the party block it. A request that may be a script is judged from the page: that is how a

@@ -666,6 +666,62 @@ class BlocklistTest {
         assertTrue(cache.hasCached("e.example.com"))
     }
 
+    @Test fun cnameProductionCachesFreeRoomAndKeepRecentNames() {
+        val max = 128
+        val cache = CnameCache(maxHosts = max, maxSites = max) { _, _ -> }
+        repeat(max) { i ->
+            cache.remember("h$i.example.com", listOf("tracker.net"), 300)
+            cache.noteHost("cdn.s$i.com", "www.s$i.com")
+        }
+        cache.targetsFor("h0.example.com")
+        cache.noteHost("cdn.s0.com", "www.s0.com")
+        cache.remember("new.example.com", emptyList(), 300)
+        cache.noteHost("cdn.new.com", "www.new.com")
+        assertEquals(max - max / 16, cache.cacheSize())
+        assertEquals(max - max / 16, cache.seenSize())
+        assertTrue(cache.hasCached("h0.example.com"))
+        assertTrue(cache.hasSite("s0.com"))
+        assertFalse(cache.hasCached("h1.example.com"))
+        assertFalse(cache.hasSite("s1.com"))
+        assertTrue(cache.hasCached("new.example.com"))
+        assertTrue(cache.hasSite("new.com"))
+    }
+
+    @Test fun cnameConcurrentInsertsStayBoundedAfterEviction() {
+        val max = 128
+        val cache = CnameCache(maxHosts = max, maxSites = max) { _, _ -> }
+        val workers = Executors.newFixedThreadPool(4)
+        try {
+            val tasks = (0 until 4).map { worker ->
+                workers.submit {
+                    repeat(200) { i ->
+                        val site = "site-$worker-$i.com"
+                        cache.remember("cdn.$site", emptyList(), 300)
+                        cache.noteHost("cdn.$site", "www.$site")
+                    }
+                }
+            }
+            tasks.forEach { it.get(5, TimeUnit.SECONDS) }
+        } finally {
+            workers.shutdownNow()
+        }
+        assertTrue(cache.cacheSize() in 1..max)
+        assertTrue(cache.seenSize() in 1..max)
+    }
+
+    @Test fun cnameRequestRecordsOnlyEligibleSubdomainsForPrefetch() {
+        val started = mutableListOf<String>()
+        val cache = CnameCache(missWaitMs = 150, canWaitOnMiss = { true }) { key, pending ->
+            started += key
+            pending.answer(true, CnameAnswer(listOf("tracker.net"), 300))
+        }
+        assertEquals(listOf("tracker.net"), cache.targetsForRequest(" Metrics.Example.COM. ", "www.example.com"))
+        assertEquals(listOf("tracker.net"), cache.targetsForRequest("WWW.EXAMPLE.COM", "www.example.com"))
+        assertTrue(cache.targetsForRequest("ads.other.net", "www.example.com").isEmpty())
+        assertEquals(listOf("metrics.example.com", "www.example.com"), started)
+        assertEquals(listOf("metrics.example.com"), cache.hostsForSite("example.com"))
+    }
+
     @Test fun cnameSeenEvictsLeastRecentlyUsedSitesAndHostsAtBound() {
         val cache = CnameCache(maxHosts = 10, maxSites = 2, maxHostsPerSite = 2) { _, _ -> }
 

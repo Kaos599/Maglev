@@ -253,8 +253,14 @@ object CosmeticScripts {
           }
           later();
         }
-        laterProcs();
-      }).observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'id'] });
+        for (var k = 0; procs.length && k < list.length; k++) {
+          var change = list[k];
+          if (change.type !== 'attributes' || change.oldValue !== change.target.getAttribute(change.attributeName)) {
+            laterProcs();
+            break;
+          }
+        }
+      }).observe(root, { childList: true, subtree: true, attributes: true, attributeOldValue: procs.length > 0, attributeFilter: ['class', 'id'] });
       return true;
     }
     // At once only when the page is parsed: before that there is little to find, and a phone has the most to do.
@@ -458,7 +464,8 @@ object CosmeticScripts {
         var sweepFrames = function (root) {
           if (root.nodeType !== 1) return;
           if (root.localName === 'iframe' || root.localName === 'frame') collapseFrame(root);
-          var inner = root.querySelectorAll ? root.querySelectorAll('iframe[src],frame[src]') : [];
+          if (!root.firstElementChild) return;
+          var inner = root.querySelectorAll('iframe[src],frame[src]');
           for (var i = 0; i < inner.length; i++) collapseFrame(inner[i]);
         };
         new MutationObserver(function (list) {
@@ -554,12 +561,15 @@ object CosmeticScripts {
       watched.add(doc);
       function sweep(node) {
         if (node.nodeType !== 1) return;
-        var all = node.querySelectorAll ? Array.prototype.slice.call(node.querySelectorAll('iframe')) : [];
-        if (node.localName === 'iframe') all.push(node);
-        for (var i = 0; i < all.length; i++) {
-          var src = all[i].getAttribute('src');
-          if (!src || /^(about|javascript):/i.test(src)) look(all[i], mute);
+        if (node.firstElementChild) {
+          var inner = node.querySelectorAll('iframe');
+          for (var i = 0; i < inner.length; i++) checkFrame(inner[i]);
         }
+        if (node.localName === 'iframe') checkFrame(node);
+      }
+      function checkFrame(frame) {
+        var src = frame.getAttribute('src');
+        if (!src || /^(about|javascript):/i.test(src)) look(frame, mute);
       }
       new MutationObserver(function (list) {
         // document.open() takes the listeners off as well. Adding one that is still there does nothing.
