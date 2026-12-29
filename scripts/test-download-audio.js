@@ -44,21 +44,24 @@ async function pick(formats, select) {
 
 (async () => {
   const [, joined] = await pick(mixed, async (app, press) => {
-    assert.match(app.text, /You'll get 720p video, AAC 128 kbps\nVideo \+ audio · 10\.8 MB total/);
+    assert.match(app.text, /720p · 10\.8 MB total · AAC 128 kbps/);
+    assert.match(app.text, /MP4 video uses AAC for playback compatibility\. To save Opus, choose Audio\./);
+    assert.doesNotMatch(app.text, /Video \+ audio|You'll get 720p/);
     await press('AAC · 48');
     assert.equal(app.find('Chip', p => p.label.startsWith('AAC · 48')).selected, true);
-    assert.match(app.text, /You'll get 720p video, AAC 48 kbps\nVideo \+ audio · 10\.0 MB total/);
+    assert.match(app.text, /720p · 10\.0 MB total · AAC 48 kbps/);
     await press('AAC · 128');
-    assert.match(app.text, /You'll get 720p video, AAC 128 kbps\nVideo \+ audio · 10\.8 MB total/);
+    assert.match(app.text, /720p · 10\.8 MB total · AAC 128 kbps/);
     await press('AAC · 96');
-    assert.match(app.text, /You'll get 720p video, AAC 96 kbps\nVideo \+ audio · 10\.5 MB total/);
+    assert.match(app.text, /720p · 10\.5 MB total · AAC 96 kbps/);
   });
   assert.equal(joined.parts.audio.url, 'https://cdn.test/aac96');
   await pick([{ ...video, filesize: undefined, tbr: 1000 }, { ...sound('aac128', 128), filesize: undefined }], async app => {
-    assert.match(app.text, /Video \+ audio · ~10\.8 MB total/);
+    assert.match(app.text, /720p · ~10\.8 MB total/);
   });
   await pick([{ ...video, filesize: undefined }, sound('aac128', 128)], async app => {
-    assert.match(app.text, /Video \+ audio · total size unknown/);
+    assert.match(app.text, /720p · total size unknown/);
+    assert.doesNotMatch(app.text, /To save Opus/);
   });
   await pick([{ ...video, acodec: 'mp4a.40.2' }, sound('aac128', 128)], async app => {
     assert.match(app.text, /You'll get 720p video · 9\.5 MB/);
