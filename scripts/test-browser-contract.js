@@ -439,7 +439,7 @@ check('the APK carries the nine filter lists, eight fetched at build time, one c
   assert(/filterKeys \{ id -> FilterCatalog\.builtIn\(id\)\?\.fastRefresh != true \}/.test(store), 'deferredUpdate excludes fastRefresh lists');
   // A fallback copy, or an answer that changes nothing, leaves the lists' own times old: the last run has a time of its
   // own, or a 2 GB phone asks for every list again at each start.
-  assert(/if \(!outcome\.stale && outcome\.reached\)[^\n]*putLong\("checkedAt", System\.currentTimeMillis\(\)\)/.test(store) && /val f = FilterFetch\.fetch\([^\n]*\n\s+o\.reached = true/.test(store) && /listOfNotNull\(newest, checked\)\.any \{ it <= now && now - it < DAY_MS \}/.test(store), 'a run that got answers counts for a day');
+  assert(/if \(!outcome\.stale && outcome\.reached\)[^\n]*putLong\("checkedAt", System\.currentTimeMillis\(\)\)/.test(store) && /FilterFetch\.fetch\([^\n]*\n\s+\}\n\s+o\.reached = true/.test(store) && /listOfNotNull\(newest, checked\)\.any \{ it <= now && now - it < DAY_MS \}/.test(store), 'a run that got answers counts for a day');
   assert(/jobKind = "quickFix"/.test(store), 'the quick-fix check is a job of its own kind');
   // After the APK's texts took over at start, the other lists that are on are fetched right away, as after any start:
   // the wait after two unfinished tries is what ends a loop of compiles that kill Maglev. Left out, their rows would say on, with nothing under it.
@@ -559,6 +559,15 @@ check('the APK carries the nine filter lists, eight fetched at build time, one c
   assert(/rules > old\.rules && wholeAgain\(c, list, file\)/.test(checks), 'a cut quick fixes list that is whole again is not held');
   assert(read('.gitignore').includes('modules/maglev-engine/android/src/main/assets/filters/'), 'the fetched lists are not committed');
   assert(read('.github/workflows/ci.yml').includes('node scripts/build-filter-lists.js'), 'CI fetches them');
+});
+
+check('filter prefetch is confined to adjacent installed direct updates', () => {
+  const store = read(`${ENGINE}/android/src/main/java/com/maglev/engine/browser/filters/FilterStore.kt`);
+  const run = (/private fun runFetch\([\s\S]*?\n    \}\n/.exec(store) || [''])[0];
+  assert(/response == null && kind == "update" && old != null && !list.pinnedFirst && next != null && allowed\(\)/.test(run), 'only a direct update with no prior response can start a fetch beside it');
+  assert(/nextOld != null && !nextList.pinnedFirst[\s\S]{0,200}!fromApk\(nextList, nextOld\)[\s\S]{0,100}FilterFetch.hostOf\(list.url\) != FilterFetch.hostOf\(nextList.url\)/.test(run), 'no request for local, pinned or same-host lists');
+  assert(/pending = nextList to FilterFetch.prefetch\(pool, staging, nextList, nextValidators, allowed\)/.test(run), 'the staged response uses the same network and epoch gate');
+  assert(/finally \{\s+pending\?\.second\?\.close\(\)/.test(run), 'early exits discard prefetched responses');
 });
 
 check('the APK carries pinned scriptlet and redirect resources, and only uBO\'s own lists are trusted', () => {
@@ -2048,7 +2057,7 @@ check('the start script says when the page\'s policy let no scriptlet run, and o
 check('the storage copies go only to a document whose own scriptlets did not run', () => {
   // Which answer holds them is worldReply, and what is noted of a page is GivenStyles, both run by CosmeticBridgeTest.
   const bridge = stripKotlinComments(read(`${BROWSER}/filters/CosmeticBridge.kt`));
-  assert(/@JavascriptInterface\s+fun scriptsRefused\(url: String\?\) \{/.test(bridge) && /caches\.of\(page\(\)\.privatePage\)\.given\.refused\(FilterStore\.engineSerial, keyOf\(uri\)\)/.test(bridge), 'noted in the tab\'s own cache, and for a private page in its private one');
+  assert(/@JavascriptInterface\s+fun scriptsRefused\(url: String\?\) \{/.test(bridge) && /caches\.of\(page\(\)\.privatePage\)\.given\.refused\(FilterStore\.engineSerial, keyOf\(uri\.scheme, uri\.encodedAuthority, uri\.encodedPath\)\)/.test(bridge), 'noted in the tab\'s own cache, and for a private page in its private one');
   assert.strictEqual((bridge.match(/keyOf\(/g) || []).length, 3, 'under the key the answers have');
   assert(/scriptsRefused = cache\.given\.wasRefused\(serial, key\)/.test(bridge));
   const storage = /STORAGE_CALLS = setOf\(([^)]*)\)/.exec(bridge)[1].match(/\w+/g);

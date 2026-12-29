@@ -127,7 +127,7 @@ class CosmeticBridge(
     @JavascriptInterface
     fun scriptsRefused(url: String?) {
         val uri = try { Uri.parse(shortAddress(url ?: return)) } catch (_: Exception) { return }
-        caches.of(page().privatePage).given.refused(FilterStore.engineSerial, keyOf(uri))
+        caches.of(page().privatePage).given.refused(FilterStore.engineSerial, keyOf(uri.scheme, uri.encodedAuthority, uri.encodedPath))
     }
 
     /** The generic selectors for the classes and ids a page has. `{}` when nothing applies, [ASK_AGAIN] past the allowance. */
@@ -196,7 +196,7 @@ class CosmeticBridge(
         // WebView names the top frame for the isolated world. In the page's world any frame can say it is the one.
         val own = if (bucket == LookupBucket.WORLD) uri.host else asker.topHost(uri.host)
         val on = isOn(asker, top, own)
-        val key = keyOf(uri)
+        val key = keyOf(uri.scheme, uri.encodedAuthority, uri.encodedPath)
         val serial = FilterStore.engineSerial
         // Only a lookup is charged, to the host the address names.
         val reply = if (on) cache.get(serial, key) ?: lookUp(address, uri.host.orEmpty(), bucket, asker, cache, serial, key) else if (tooEarly(asker, top, own)) null else EMPTY
@@ -212,7 +212,8 @@ class CosmeticBridge(
     }
 
     /** What an answer is kept under: the address without its query. */
-    private fun keyOf(uri: Uri): String = "${uri.scheme?.lowercase()}://${uri.authority}${uri.path.orEmpty()}"
+    internal fun keyOf(scheme: String?, authority: String?, encodedPath: String?): String =
+        "${scheme?.lowercase()}://$authority${encodedPath.orEmpty()}"
 
     /** A fresh answer for [url], or null when there is none for now: the allowance is spent, or no engine is ready. */
     private fun lookUp(
@@ -360,7 +361,16 @@ class CosmeticBridge(
             else if (!asker.privatePage) onTruncated?.invoke("script", script.length, MAX_SCRIPT_CHARS)
         }
         val calls = isolatedCalls(raw.optJSONArray("script_calls"))
-        val base = out.toString()
+        var base = out.toString()
+        if (base.length > MAX_REPLY_CHARS && out.has("script")) {
+            // Keep the complete selector and exception sets when only the optional page script makes them too large.
+            out.remove("script")
+            val withoutScript = out.toString()
+            if (withoutScript.length <= MAX_REPLY_CHARS && !asker.privatePage) {
+                onTruncated?.invoke("script", base.length - withoutScript.length, MAX_REPLY_CHARS - withoutScript.length)
+            }
+            base = withoutScript
+        }
         val s = if (calls.length() > 0) {
             val encoded = calls.toString()
             if (encoded.length <= MAX_SCRIPT_CHARS && base.length + encoded.length + 20 < MAX_REPLY_CHARS) {

@@ -367,8 +367,8 @@ pub fn check_with(engine: &Engine, url: &str, source: &str, kind: &str, method: 
 
 /// One request against the engine in use.
 pub fn check(url: &str, source: &str, kind: &str, method: &str) -> i32 {
-    match ACTIVE.load_full() {
-        Some(engine) => check_with(&engine, url, source, kind, method),
+    match ACTIVE.load().as_ref() {
+        Some(engine) => check_with(engine, url, source, kind, method),
         None => NO_ENGINE,
     }
 }
@@ -413,7 +413,7 @@ pub fn rewrite_with(engine: &Engine, url: &str, source: &str) -> Option<String> 
 }
 
 pub fn rewrite(url: &str, source: &str) -> Option<String> {
-    ACTIVE.load_full().and_then(|e| rewrite_with(&e, url, source))
+    ACTIVE.load().as_ref().and_then(|e| rewrite_with(e, url, source))
 }
 
 /// A single parsed scriptlet call from `adblock-rust`'s `injected_script`.
@@ -580,8 +580,8 @@ fn wrap_scriptlets(script: &str) -> String {
 
 /// The cosmetic resources of one address against the engine in use.
 pub fn cosmetic(url: &str) -> Cosmetic {
-    match ACTIVE.load_full() {
-        Some(engine) => cosmetic_with(&engine, url),
+    match ACTIVE.load().as_ref() {
+        Some(engine) => cosmetic_with(engine, url),
         None => Cosmetic::default(),
     }
 }
@@ -599,8 +599,16 @@ pub fn hidden_selectors_with(
 
 /// Same, against the engine in use. No engine: nothing to hide.
 pub fn hidden_selectors(classes: &[String], ids: &[String], exceptions: &[String]) -> Vec<String> {
-    match ACTIVE.load_full() {
-        Some(engine) => hidden_selectors_with(&engine, classes, ids, exceptions),
+    match ACTIVE.load().as_ref() {
+        Some(engine) => hidden_selectors_with(engine, classes, ids, exceptions),
+        None => Vec::new(),
+    }
+}
+
+#[cfg(feature = "jni-bridge")]
+fn hidden_selectors_set(classes: &[String], ids: &[String], exceptions: &HashSet<String>) -> Vec<String> {
+    match ACTIVE.load().as_ref() {
+        Some(engine) => engine.hidden_class_id_selectors(classes, ids, exceptions),
         None => Vec::new(),
     }
 }

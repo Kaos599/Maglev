@@ -285,6 +285,26 @@ class CosmeticBridgeTest {
         assertEquals(CosmeticBridge.MAX_SCRIPT_CALLS, cut.getJSONArray("script_calls").length())
     }
 
+    @Test fun cosmeticCacheKeyPreservesEncodedPathBoundaries() {
+        val bridge = CosmeticBridge(page = { error("unexpected page lookup") })
+        val escaped = bridge.keyOf("https", "shop.example", "/a%2Fb")
+        val nested = bridge.keyOf("https", "shop.example", "/a/b")
+        assertEquals("https://shop.example/a%2Fb", escaped)
+        assertEquals("https://shop.example/a/b", nested)
+    }
+
+    @Test fun combinedSizeCapKeepsCompleteCssAndExceptionsWhenOnlyTheScriptOverflows() {
+        val page = BridgePage("shop.example", "https", privatePage = false) { true }
+        val bridge = CosmeticBridge(page = { page })
+        val selectors = JSONArray().put("x".repeat(CosmeticBridge.MAX_REPLY_CHARS - 200))
+        val exceptions = JSONArray().put(".allowed")
+        val raw = JSONObject().put("hide", selectors).put("exceptions", exceptions).put("script", "s".repeat(500))
+        val reply = JSONObject(bridge.shape(raw, page))
+        assertEquals(selectors.toString(), reply.getJSONArray("css").toString())
+        assertEquals(exceptions.toString(), reply.getJSONArray("exceptions").toString())
+        assertFalse(reply.has("script"))
+    }
+
     @Test fun shapedCallsKeepEscapedDataAndRespectReplyLimit() {
         val page = BridgePage("site.example", "https", privatePage = false) { true }
         val bridge = CosmeticBridge(page = { page })
