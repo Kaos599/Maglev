@@ -23,7 +23,7 @@ assert.deepEqual([...format.BACKUP_PARTS], all, 'backend and screen agree on all
 const emptyPending = { torrentsAdded: 0, addedTorrents: [], addedDownloads: [], addedQueueIds: [] };
 const standard = all.filter((p) => p !== 'history');
 
-function screen({ storedStats = false, restore } = {}) {
+function screen({ storedStats = false, restore, schedule = {}, syncPeriodic = async () => {} } = {}) {
   let states = [], at = 0, tree;
   let focusSetup, focusCleanup;
   const calls = { exports: [], restores: [], picks: 0, starts: [] };
@@ -60,12 +60,16 @@ function screen({ storedStats = false, restore } = {}) {
       useFocusEffect: (fn) => { if (!focusSetup) { focusSetup = fn; focusCleanup = fn(); } } },
     'maglev-engine': { maglevEngine: { pickFolder: async () => ({ uri: 'content://folder', displayName: 'Copies', permissionPersisted: true }) } },
     '../../utils/backup/periodic': { periodic: async (command, args) => {
-      if (command === 'configure') calls.schedule = args;
-      return args ?? {};
-    }, syncPeriodic: async () => {} },
+      if (command === 'configure') {
+        calls.schedule = args;
+        if (args.expectedRevision !== undefined && args.expectedRevision !== (schedule.revision ?? 0)) throw Error('stale configuration');
+        schedule = { ...schedule, ...args, revision: (schedule.revision ?? 0) + 1 };
+      }
+      return schedule;
+    }, syncPeriodic },
     '../../context/ThemeContext': { useTheme: () => ({ colors: { text: 'text' } }) },
     '../../constants/theme': { spacing: { xs: 1 }, type: { body: {} } },
-    '../../components/ui': parts,
+    '../../components/ui': { ...parts, Dialog: p => p.visible ? el('Dialog', p, ...p.children) : null },
     '../../components/settings/SettingsParts': { Caption: 'Caption', Card: 'Card', SettingsPage: 'SettingsPage' },
     '../../components/settings/settingsFocus': { FocusAnchor: 'FocusAnchor', rowKey: (x) => `row:${x.toLowerCase()}` },
     '../../constants/copy': { backupCopy: copy },
@@ -123,7 +127,7 @@ function screen({ storedStats = false, restore } = {}) {
   render();
   return { render, find, rows: (type) => nodes(tree).filter((n) => n.type === type), toggle, change, button, press, header, calls,
     setSave: (r) => { saveResult = r; }, setPick: (r) => { pickResult = r; }, setApply: (r) => { applyResult = r; },
-    setStart: (r) => { startResult = r; },
+    setStart: (r) => { startResult = r; }, setSchedule: (next) => { schedule = next; },
     blur: () => { if (focusCleanup) focusCleanup(); },
     focus: () => { if (focusSetup) focusCleanup = focusSetup(); render(); } };
 }
@@ -163,6 +167,43 @@ function screen({ storedStats = false, restore } = {}) {
       assert.deepEqual([...preview.calls.restores[0].parts], [selected]);
     }
     console.log('preview verified', parts, sentence);
+  }
+  {
+    const preview = screen();
+    const plain = JSON.stringify({ format: 'maglev-backup', v: 2, parts: ['browser'], encrypted: true,
+      prefs: { [format.PREF_KEYS.browser]: { showSiteIcons: false } } });
+    let contents = 'MAGLEV-AES1:fixture';
+    const io = {};
+    const modules = {
+      'expo-document-picker': { getDocumentAsync: async () => ({ assets: [{ uri: 'content://fixture/backup' }] }) },
+      'expo-file-system': { File: class { async text() { return contents; } } },
+      './migrate': require('../utils/backup/migrate.ts'),
+      './periodic': { periodic: async (command, { text }) => {
+        if (command !== 'decrypt' || text !== 'MAGLEV-AES1:fixture') throw Error('unreadable copy');
+        return plain;
+      } },
+    };
+    vm.runInNewContext(compile(fs.readFileSync('utils/backup/io.ts', 'utf8')), {
+      exports: io, require: name => modules[name] ?? {},
+    });
+    const pick = async () => {
+      preview.setPick(await io.pickBackup());
+      await preview.press(preview.find('ListRow', p => p.title === copy.restore.title));
+    };
+    const captions = () => preview.rows('Caption').flatMap(n => n.props.children).join(' ');
+    await pick();
+    preview.change(copy.parts.browser, false);
+    assert.match(captions(), /is encrypted.*only.*this/i, 'the encrypted file stays identified after a selection change');
+    assert.doesNotMatch(captions(), /not encrypted|anyone with the file/i);
+    await preview.press(preview.button('Cancel'));
+    contents = plain;
+    await pick();
+    assert(captions().includes(copy.fileAccess), 'plaintext cannot claim encryption in its JSON');
+    await preview.press(preview.button('Cancel'));
+    contents = 'MAGLEV-AES1:invalid';
+    await pick();
+    assert(preview.find('Banner', p => p.title === copy.readFailed), 'failed decryption stays a read error');
+    assert(!preview.find('Button', p => p.label === copy.restoreAction));
   }
   {
     const twice = screen();
@@ -219,13 +260,96 @@ function screen({ storedStats = false, restore } = {}) {
   }
   {
     const scheduled = screen();
+    await new Promise(setImmediate);
     scheduled.change(copy.parts.history, true);
     scheduled.change(copy.parts.downloads, false);
     await scheduled.press(scheduled.find('ListRow', p => p.title === 'Backup folder and contents'));
     assert.equal(scheduled.calls.schedule.enabled, false, 'choosing a folder never opts in');
     assert.deepEqual([...scheduled.calls.schedule.options.parts], standard.filter(p => p !== 'downloads'));
+    assert.equal(scheduled.calls.schedule.expectedRevision, 0);
     scheduled.change('Hourly backups', true);
     assert.equal(scheduled.calls.schedule.enabled, true);
+  }
+  {
+    const saved = { revision: 4, enabled: true, failed: true, name: 'Copies', folder: 'content://folder',
+      options: { parts: ['bookmarks'], includeStats: false } };
+    const folderRow = ui => ui.find('ListRow', p => p.title === 'Backup folder and contents');
+    const settle = async ui => { await new Promise(setImmediate); ui.render(); };
+    const ui = screen({ schedule: saved, storedStats: true });
+    await settle(ui);
+    await ui.press(folderRow(ui));
+    assert.deepEqual([...ui.calls.schedule.options.parts], ['bookmarks'], 'renewing access preserves the original scope');
+    assert.equal(ui.calls.schedule.options.includeStats, false, 'remembered manual stats do not expand hourly copies');
+    assert.equal(ui.calls.schedule.enabled, true);
+    assert.equal(ui.calls.schedule.expectedRevision, 4);
+    ui.change(copy.parts.history, true);
+    ui.change(copy.parts.downloads, false);
+    await ui.press(folderRow(ui));
+    assert.deepEqual([...ui.calls.schedule.options.parts], ['bookmarks'], 'changing manual choices is not consent to include them');
+    ui.change('Hourly backups', false);
+    await settle(ui);
+    const review = () => {
+      ui.find('SectionHeader', p => p.actionLabel === copy.reviewHourly).props.onAction();
+      ui.render();
+    };
+    review();
+    const summary = ui.rows('Dialog')[0].props.children[0];
+    assert.equal(summary.type, 'Text');
+    assert.match(summary.props.children.join(' '), /Stats/);
+    assert.doesNotMatch(summary.props.children.join(' '), /Browsing history|Downloads/);
+    const staleApply = ui.button(copy.applyHourly).props.onPress;
+    await ui.press(ui.button('Cancel'));
+    staleApply(); await settle(ui);
+    assert.equal(ui.calls.schedule.options, undefined, 'cancel keeps the saved choices');
+    review();
+    await ui.press(ui.button(copy.applyHourly));
+    assert.deepEqual([...ui.calls.schedule.options.parts], standard.filter(p => p !== 'downloads'));
+    assert.equal(ui.calls.schedule.options.includeStats, true);
+    assert.equal(ui.calls.schedule.enabled, false, 'changing parts does not enable the schedule');
+    assert.equal(ui.calls.schedule.folder, saved.folder);
+
+    let release;
+    const slow = screen({ schedule: new Promise(resolve => { release = resolve; }) });
+    assert(folderRow(slow).props.disabled, 'wait for consent to load before opening the folder picker');
+    slow.change('Hourly backups', true);
+    assert.equal(slow.calls.schedule, undefined);
+    slow.blur();
+    slow.setSchedule(saved);
+    slow.focus();
+    await settle(slow);
+    release({});
+    await settle(slow);
+    assert(slow.toggle('Hourly backups').props.value, 'a stale load cannot replace the active schedule');
+    slow.header().props.onAction(); slow.render();
+    assert(!folderRow(slow).props.disabled, 'renewal still works with no manual choices');
+
+    let rejectRegistration;
+    const resumed = screen({ schedule: { ...saved, enabled: false }, syncPeriodic: next =>
+      next.enabled ? new Promise((_, reject) => { rejectRegistration = reject; }) : Promise.resolve() });
+    await settle(resumed);
+    resumed.change('Hourly backups', true);
+    await settle(resumed);
+    resumed.blur(); resumed.focus();
+    await settle(resumed);
+    rejectRegistration(Error('registration failed'));
+    await settle(resumed);
+    assert.equal(resumed.toggle('Hourly backups').props.value, false, 'returning mid-registration shows the rolled back choice');
+
+    for (const raced of [false, true]) {
+      const disabled = { ...saved, enabled: false };
+      const failed = screen({ schedule: disabled, syncPeriodic: async next => {
+        if (next.enabled) {
+          if (raced) failed.setSchedule({ ...saved, revision: 6, options: { parts: ['browser'], includeStats: true } });
+          throw Error('registration blocked');
+        }
+      } });
+      await settle(failed);
+      failed.change('Hourly backups', true);
+      await settle(failed);
+      assert.equal(failed.calls.schedule.expectedRevision, 5);
+      assert.equal(failed.toggle('Hourly backups').props.value, raced, 'rollback must only affect the failed opt-in');
+      assert(failed.find('Banner', p => p.tone === 'danger'));
+    }
   }
   const s = screen();
   {

@@ -26,11 +26,30 @@ const row = (o) => ({
 
 /** The background job itself (task.ts), with the native packages and the search stack stubbed. */
 async function jobAtStart() {
-  const job = { saved: new Map(), registered: null, fail: true, calls: 0 };
+  const job = { saved: new Map(), registered: new Map(), fail: true, calls: 0, delay: null };
   globalThis.__job = job;
   const stubs = {
-    'expo-background-task': `export const BackgroundTaskResult = {}; export const registerTaskAsync = async (name, o) => { __job.calls++; if (__job.fail) throw new Error('busy'); __job.registered = o; }; export const unregisterTaskAsync = async () => { __job.registered = null; };`,
-    'expo-task-manager': 'export const defineTask = () => {}; export const isTaskRegisteredAsync = async () => __job.registered !== null;',
+    'expo-background-task': `
+      export const BackgroundTaskResult = {};
+      export const BackgroundTaskStatus = { Available: 2, Restricted: 1 };
+      export const getStatusAsync = async () => __job.restricted ? 1 : 2;
+      export async function registerTaskAsync(name, options) {
+        if (__job.restricted || __job.ignored === name || __job.registered.has(name)) return;
+        __job.calls++;
+        if (__job.fail) throw new Error('busy');
+        if (__job.registered.size === 0) __job.delay = options.minimumInterval;
+        __job.nextDelay = options.minimumInterval;
+        __job.registered.set(name, options);
+      }
+      export async function unregisterTaskAsync(name) {
+        __job.registered.delete(name);
+        if (__job.registered.size === 0) __job.delay = null;
+      }`,
+    'expo-task-manager': `
+      export const defineTask = () => {};
+      export const isTaskRegisteredAsync = async name => __job.registered.has(name);
+      export const getTaskOptionsAsync = async name => __job.registered.get(name) ?? null;`,
+    'expo-modules-core': 'export const requireOptionalNativeModule = () => ({});',
     'expo-sqlite/kv-store': 'export default { getItemSync: (k) => __job.saved.get(k) ?? null, setItemSync: (k, v) => { __job.saved.set(k, v); } };',
     react: 'export const useSyncExternalStore = () => null;',
     'maglev-engine': 'export const maglevEngine = { noteNewsUse: async () => {} };',
@@ -43,7 +62,7 @@ async function jobAtStart() {
   };
   require('node:module').registerHooks({
     resolve(spec, ctx, next) {
-      if (stubs[spec] && /\/utils\/watch\/(task|store)\.ts/.test(ctx.parentURL ?? '')) return { url: 'data:text/javascript,' + encodeURIComponent(stubs[spec]), shortCircuit: true, format: 'module' };
+      if (stubs[spec] && /\/utils\/(watch\/(task|store)|backup\/periodic|backgroundJobs)\.ts/.test(ctx.parentURL ?? '')) return { url: 'data:text/javascript,' + encodeURIComponent(stubs[spec]), shortCircuit: true, format: 'module' };
       return next(spec.startsWith('.') && !/\.\w+$/.test(spec) ? spec + '.ts' : spec, ctx);
     },
   });
@@ -52,14 +71,54 @@ async function jobAtStart() {
   console.log('watch: the background job at app start');
   store.addWatchToStore({ query: 'Primetime', category: 'movies', intervalHours: 1 });
   await new Promise((r) => setTimeout(r, 5));
-  check('a job Android refused is not registered', job.calls === 1 && job.registered === null, job);
+  check('a job Android refused is not registered', job.calls === 1 && job.registered.size === 0, job);
   job.fail = false;
   await task.syncWatchTask?.();
-  check('the next app start registers it for the saved watches', job.registered?.minimumInterval === 60, job.registered);
+  check('the next app start registers it for the saved watches', job.delay === 60, job.registered);
   job.saved.clear();
   await task.syncWatchTask?.();
-  check('and removes a job that has nothing left to watch', job.registered === null);
+  check('and removes a job that has nothing left to watch', job.registered.size === 0);
   check('the app syncs the job when it starts', /void syncWatchTask\(\);/.test(require('fs').readFileSync(require('path').join(__dirname, '../app/_layout.tsx'), 'utf8')));
+
+  const { syncPeriodic } = await import('../utils/backup/periodic.ts');
+  const backup = 'maglev-hourly-backup';
+  const watch = 'maglev-watch-check';
+  const bothHourly = () => job.delay === 60 && [backup, watch].every(k => job.registered.get(k)?.minimumInterval === 60);
+  const daily = [{ intervalHours: 24, paused: false }];
+  await task.syncWatchTask(daily);
+  check('a watch by itself wakes only at its requested interval', job.delay === 1440);
+  await syncPeriodic({ enabled: true });
+  check('enabling backups replaces the old day-long wait', bothHourly());
+  job.registered.set(watch, { minimumInterval: 1440 });
+  job.delay = 1440;
+  await task.syncWatchTask(daily);
+  check('an existing mixed registration is migrated, including the pending wake', bothHourly());
+  const calls = job.calls;
+  await Promise.all([task.syncWatchTask(daily), syncPeriodic({ enabled: true })]);
+  check('repeated setup preserves the existing wake', bothHourly() && calls === job.calls);
+  await syncPeriodic({ enabled: false });
+  check('disabling backups restores the watch interval', job.delay === 1440 && !job.registered.has(backup));
+  job.registered.set(backup, { minimumInterval: 60 });
+  job.nextDelay = 60;
+  await syncPeriodic({ enabled: false });
+  check('opting out before watch sync resets the legacy shared cadence',
+    job.nextDelay === 1440 && job.registered.size === 1 && job.registered.has(watch));
+  await task.syncWatchTask([]);
+  await Promise.all([syncPeriodic({ enabled: true }), task.syncWatchTask([{ intervalHours: 6 }])]);
+  check('adding the six-hour watch second cannot delay backups', bothHourly());
+  await task.syncWatchTask([]);
+  check('pausing the last watch leaves hourly backups registered', job.registered.size === 1 && job.registered.has(backup));
+  await syncPeriodic({ enabled: false });
+  job.restricted = true;
+  await require('node:assert/strict').rejects(syncPeriodic({ enabled: true }));
+  job.restricted = false;
+  job.ignored = backup;
+  await require('node:assert/strict').rejects(syncPeriodic({ enabled: true }));
+  job.ignored = null;
+  await syncPeriodic({ enabled: true });
+  check('registering again after a restricted wake succeeds', job.registered.has(backup));
+  await syncPeriodic({ enabled: false });
+  check('no scheduled work survives both opt-outs', job.registered.size === 0 && job.delay === null);
 }
 
 async function main() {

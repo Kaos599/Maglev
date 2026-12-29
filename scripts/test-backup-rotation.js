@@ -362,6 +362,15 @@ const video = {
 };
 
 for (const [label, rows, checkManual] of [
+  ['moving torrent with temporarily unavailable metadata', {
+    torrents: [{ ...listed, state: 'MOVING', metadataKnown: false }],
+  }, b => assert.equal(b.torrents.length, 0)],
+  ['listed torrent without metadata evidence', {
+    torrents: [{ ...listed, metadataKnown: undefined }],
+  }, b => assert.equal(b.torrents.length, 0)],
+  ...['ERROR', 'CHECKING'].map(state => [state + ' torrent with unknown privacy', {
+    torrents: [{ ...listed, state, metadataKnown: false, privateDiscovery: true }],
+  }, b => assert.equal(b.torrents.length, 0)]),
   ['public detail missing privacy evidence', {
     torrents: [listed],
     torrentData: async () => ({ ...listed, privateDiscovery: undefined, trackers: [], files: [] }),
@@ -419,7 +428,7 @@ test('collection cannot outlive the revision that authorized it', async () => {
 test('a complete mixed archive can rotate while respecting private rows and empty preferences', async () => {
   const f = fixture();
   const read = opts => buildBackup({
-    ...source, torrents: [listed, { privateDiscovery: true }],
+    ...source, torrents: [listed, { metadataKnown: true, privateDiscovery: true }],
     torrentData: async id => {
       assert.equal(id, listed.id);
       return { ...listed, trackers: [], files: [{ index: 0, included: true }] };

@@ -5,7 +5,7 @@ import { Stack, useFocusEffect, useRouter } from 'expo-router';
 import { maglevEngine } from 'maglev-engine';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, spacing, type } from '../../constants/theme';
-import { Banner, Button, ButtonPair, ListRow, SectionHeader, Toggle } from '../../components/ui';
+import { Banner, Button, ButtonPair, Dialog, ListRow, SectionHeader, Toggle } from '../../components/ui';
 import { FocusAnchor, rowKey } from '../../components/settings/settingsFocus';
 import { Caption, Card, SettingsPage } from '../../components/settings/SettingsParts';
 import { backupCopy as copy } from '../../constants/copy';
@@ -21,12 +21,15 @@ import { hasStartTargets, startAdded, type RestoreResult, type StartAddedResult 
 type Step =
   | { kind: 'idle' }
   | { kind: 'busy'; task: 'export' | 'pick' | 'restore' }
-  | { kind: 'preview'; backup: Backup; parts: BackupPart[]; stats: boolean; confirming: boolean; generation: number }
+  | { kind: 'preview'; backup: Backup; encrypted: boolean; parts: BackupPart[]; stats: boolean; confirming: boolean; generation: number }
   | { kind: 'done'; result: RestoreResult; startResult: StartAddedResult | null; parts: BackupPart[]; failedParts: BackupPart[]; generation: number };
 
 const PART_ORDER = BACKUP_PARTS;
 const standardParts = () => PART_ORDER.filter((part) => part !== 'history');
 const historyNote = 'Normal browsing history includes sites and page paths, visit times and counts, but no page titles. Anyone with the file can read them.';
+type HourlyOptions = NonNullable<Schedule['options']>;
+const hourlyContents = (options: HourlyOptions) =>
+  [...options.parts.map(part => copy.parts[part]), ...(options.includeStats ? [copy.includeStats.restore] : [])].join(', ');
 
 export default function BackupSettings() {
   const { colors } = useTheme();
@@ -40,25 +43,13 @@ export default function BackupSettings() {
   const [focusVersion, setFocusVersion] = useState(0);
   const [schedule, setSchedule] = useState<Schedule>();
   const [changing, setChanging] = useState(false);
-  const saveSchedule = async (enabled: boolean, choose = false) => {
-    setChanging(true);
-    try {
-      const parts = exportParts.filter(part => part !== 'history');
-      const folder = choose ? await maglevEngine.pickFolder() : undefined;
-      if (folder && 'cancelled' in folder) return;
-      if (folder && !folder.permissionPersisted) throw new Error();
-      const next = await periodic('configure', {
-        enabled,
-        ...(folder && { folder: folder.uri, name: folder.displayName, options: { parts, includeStats } }),
-      });
-      setSchedule(next);
-      await syncPeriodic(next);
-    } catch {
-      setMessage({ tone: 'danger', text: 'Couldn’t set up automatic backups', body: 'Choose a writable folder and allow background work.' });
-    } finally {
-      setChanging(false);
-    }
-  };
+  const [reviewHourly, setReviewHourly] = useState(0);
+  const reviewGeneration = useRef(0);
+  const dismissReview = useCallback(() => {
+    reviewGeneration.current++;
+    setReviewHourly(0);
+  }, []);
+  const savingSchedule = useRef(false);
   const working = useRef(false);
   const exportPartsRef = useRef(exportParts);
   const includeStatsRef = useRef(includeStats);
@@ -70,16 +61,81 @@ export default function BackupSettings() {
   const startCompleted = useRef<{ generation: number; startResult: StartAddedResult } | null>(null);
   const focused = useRef(false);
   const focusGeneration = useRef(0);
+  const loadSchedule = useCallback(async () => {
+    const focus = focusGeneration.current;
+    setSchedule(undefined);
+    try {
+      const saved = await periodic('load');
+      if (focus === focusGeneration.current) setSchedule(saved);
+    } catch {
+      if (focus === focusGeneration.current) setMessage({ tone: 'danger', ...copy.scheduleLoadFailed });
+    }
+  }, []);
   useFocusEffect(useCallback(() => {
-    void periodic('load').then(setSchedule).catch(() => {});
     focused.current = true;
     setFocusVersion(++focusGeneration.current);
+    dismissReview();
+    if (savingSchedule.current) setSchedule(undefined);
+    else void loadSchedule();
     setStarting(startInFlight.current);
     const completed = startCompleted.current;
     if (completed) setStep((current) => current.kind === 'done' && current.generation === completed.generation
       ? { ...current, startResult: completed.startResult } : current);
     return () => { focused.current = false; focusGeneration.current++; };
-  }, []));
+  }, [dismissReview, loadSchedule]));
+  const proposed: HourlyOptions = { parts: exportParts.filter(part => part !== 'history'), includeStats };
+  const hasProposal = proposed.parts.length > 0 || includeStats;
+  const contentsChanged = schedule?.options && hasProposal && (includeStats !== schedule.options.includeStats ||
+    proposed.parts.length !== schedule.options.parts.length || schedule.options.parts.some(part => !proposed.parts.includes(part)));
+  const saveSchedule = async (action: 'folder' | 'contents' | boolean) => {
+    if (!schedule || savingSchedule.current || working.current || !focused.current || focusVersion !== focusGeneration.current) return;
+    if (typeof action === 'boolean' && (!schedule.options || action === !!schedule.enabled)) return;
+    if (action === 'contents' && (!reviewHourly || reviewHourly !== reviewGeneration.current ||
+        !contentsChanged || !schedule.folder || !schedule.name)) return;
+    if (action === 'folder' && !schedule.options && !hasProposal) return;
+    savingSchedule.current = true;
+    setChanging(true);
+    dismissReview();
+    setMessage(null);
+    try {
+      const change = {
+        expectedRevision: schedule.revision ?? 0,
+        enabled: typeof action === 'boolean' ? action : !!schedule.enabled,
+      };
+      let next: Schedule;
+      if (action === 'folder') {
+        const folder = await maglevEngine.pickFolder();
+        if ('cancelled' in folder || focusVersion !== focusGeneration.current) return;
+        if (!folder.permissionPersisted) throw new Error();
+        next = await periodic('configure', { ...change, folder: folder.uri, name: folder.displayName,
+          options: schedule.options ?? proposed });
+      } else if (action === 'contents') {
+        next = await periodic('configure', { ...change, folder: schedule.folder, name: schedule.name, options: proposed });
+      } else {
+        next = await periodic('configure', change);
+      }
+      try {
+        await syncPeriodic(next);
+      } catch (error) {
+        // Only undo this failed opt-in. A newer choice on another screen wins.
+        if (action === true) {
+          const disabled = await periodic('configure', { enabled: false, expectedRevision: next.revision });
+          await syncPeriodic(disabled);
+        }
+        throw error;
+      }
+      if (focusVersion === focusGeneration.current) setSchedule(next);
+    } catch {
+      if (focusVersion === focusGeneration.current) {
+        setMessage({ tone: 'danger', ...copy.scheduleSaveFailed });
+        await loadSchedule();
+      }
+    } finally {
+      savingSchedule.current = false;
+      setChanging(false);
+      if (focused.current && focusVersion !== focusGeneration.current) void loadSchedule();
+    }
+  };
   const count = exportParts.length + (includeStats ? 1 : 0);
   const chooseParts = (parts: BackupPart[]) => {
     exportPartsRef.current = parts;
@@ -149,7 +205,10 @@ export default function BackupSettings() {
         return setMessage({ tone: 'danger', text: res.result.message });
       }
       const backup = res.result.backup;
-      setStep({ kind: 'preview', backup, parts: availableParts(backup).filter((part) => part !== 'history'), stats: false, confirming: false, generation });
+      setStep({
+        kind: 'preview', backup, encrypted: res.encrypted,
+        parts: availableParts(backup).filter((part) => part !== 'history'), stats: false, confirming: false, generation,
+      });
     } catch {
       setStep({ kind: 'idle' });
       setMessage({ tone: 'danger', text: copy.readFailed });
@@ -318,18 +377,26 @@ export default function BackupSettings() {
             />
           </Card>
           <Caption>{lastAt ? copy.last(relativeTime(lastAt)) : copy.never}</Caption>
-          <SectionHeader title="Automatic backups" />
+          <SectionHeader title="Automatic backups" actionLabel={copy.reviewHourly}
+            onAction={contentsChanged && !changing && step.kind === 'idle' ? () => setReviewHourly(++reviewGeneration.current) : undefined} />
           <Card>
             <ListRow title="Backup folder and contents" value={schedule?.name}
-              subtitle="Choose a folder to save the selection above, excluding browsing history."
-              disabled={changing || step.kind === 'busy' || (!includeStats && !exportParts.some(p => p !== 'history'))}
-              onPress={() => void saveSchedule(!!schedule?.enabled, true)} />
+              subtitle={schedule?.options ? copy.renewFolder : copy.chooseFolder}
+              disabled={!schedule || changing || step.kind === 'busy' || (!schedule.options && !hasProposal)}
+              onPress={() => void saveSchedule('folder')} />
             <ListRow title="Hourly backups" subtitle={schedule?.current ? 'Last saved ' + relativeTime(schedule.current.verifiedAt) : 'No automatic backup yet'}
               accessory={<Toggle accessibilityLabel="Hourly backups" value={!!schedule?.enabled}
-                disabled={changing || !schedule?.options} onValueChange={on => void saveSchedule(on)} />} />
+                disabled={changing || step.kind === 'busy' || !schedule?.options} onValueChange={on => void saveSchedule(on)} />} />
           </Card>
           <Caption>Android may delay backups until you’re online. Restore encrypted copies here before uninstalling or clearing app data. Export manually to move to another device.</Caption>
-          {schedule?.options ? <Caption>{'Selected: ' + [...schedule.options.parts.map(part => copy.parts[part]), ...(schedule.options.includeStats ? [copy.includeStats.restore] : [])].join(', ')}</Caption> : null}
+          {schedule?.options ? <Caption>{'Selected: ' + hourlyContents(schedule.options)}</Caption> : null}
+          <Dialog visible={!!contentsChanged && !!reviewHourly} title={copy.confirmHourly} onClose={dismissReview}
+            actions={<ButtonPair>
+              <Button label={copy.applyHourly} fullWidth guardKey="applyHourly" onPress={() => void saveSchedule('contents')} />
+              <Button label="Cancel" variant="secondary" fullWidth onPress={dismissReview} />
+            </ButtonPair>}>
+            <Text style={s.lead}>{hourlyContents(proposed)}</Text>
+          </Dialog>
           {schedule?.retained ? <Caption>Maglev left an unfinished or changed file in your folder. Keep your last working copy. Automatic backups can continue.</Caption> : null}
           {schedule?.failed || schedule?.cleanup ? <Caption>Backup unfinished. Choose the same folder again to renew access. Keep the previous copy until the next backup succeeds.</Caption> : null}
           <Caption>{copy.secrets}</Caption>
@@ -341,7 +408,7 @@ export default function BackupSettings() {
         <>
           <Text style={s.lead}>{previewSentence(previewCounts(step.backup))}</Text>
           <Caption>{copy.partsHeader}</Caption>
-          <Caption>{copy.fileAccess}</Caption>
+          <Caption>{step.encrypted ? copy.encryptedFileAccess : copy.fileAccess}</Caption>
           <Card>
             {PART_ORDER.filter((part) => part !== 'history' && availableParts(step.backup).includes(part)).map((part) => restorePartRow(step, part))}
             {hasStats(step.backup) ? (

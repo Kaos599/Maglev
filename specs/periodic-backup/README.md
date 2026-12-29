@@ -45,3 +45,7 @@ stateDiagram-v2
 Two wake windows and an optional existing copy cover overlap, retries and replacement. Document numbers stand for distinct identities. The model tracks Maglev’s removals in `files` and external loss or read failures as provider observations in `probe`. It assumes the replacement remains intact between successful verification and removal. The model assumes reliable atomic local updates and a provider that can establish identity through deletion. It cannot prove those capabilities, actual Android timing, archive contents, encryption, notifications or eventual cleanup. Uncertain ownership can block rotation indefinitely.
 
 RetainPartial removes only an unpublished, changed identity from the managed set. It leaves the physical document on disk as an orphan and never applies to a fallback. An unreadable provider still blocks the run.
+
+### Android deletion confirmation
+
+All scheduled files are direct children of the chosen tree. For `Acknowledge`, use the tree on the journalled URI, even after a folder change. A deleted child may no longer be queryable. A complete listing without its exact document ID confirms removal even if the previous good file is still present. An inaccessible, loading, erroneous or incomplete listing cannot clear the journal. Keep the same ownership and replacement checks before a deletion. Verify both interruption before publication and restart between deletion and acknowledgement.

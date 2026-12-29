@@ -47,6 +47,25 @@ internal object PeriodicBackup {
     private fun digest(bytes: ByteArray) =
         Base64.encodeToString(MessageDigest.getInstance("SHA-256").digest(bytes), Base64.NO_WRAP)
 
+    /** Neither a partial listing nor a failed read is evidence of absence. */
+    internal fun folderIds(count: Int, loading: Boolean, failed: Boolean, childId: (Int) -> String?): Set<String> {
+        check(!loading && !failed && count >= 0)
+        return buildSet {
+            repeat(count) { row -> add(checkNotNull(childId(row)).also { check(it.isNotEmpty()) }) }
+        }
+    }
+
+    /** Called with the journal lock held, including when undoing a failed registration. */
+    internal fun configure(state: JSONObject, args: JSONObject) {
+        val revision = state.optLong("revision")
+        if (args.has("expectedRevision")) check(args.getLong("expectedRevision") == revision)
+        state.put("revision", revision + 1).put("enabled", args.getBoolean("enabled"))
+        if (args.has("folder")) {
+            state.put("folder", args.getString("folder")).put("name", args.getString("name"))
+                .put("options", args.getJSONObject("options"))
+        }
+    }
+
     @Synchronized
     fun execute(c: Context, command: String, payload: String): String {
         val args = JSONObject(payload)
@@ -71,16 +90,24 @@ internal object PeriodicBackup {
             }
             out.toByteArray()
         }
-        fun absent(): Boolean = resolver.query(uri, arrayOf(Docs.Document.COLUMN_DOCUMENT_ID), null, null, null)
-            ?.use { !it.moveToFirst() && !it.extras.getBoolean(Docs.EXTRA_LOADING) && !it.extras.containsKey(Docs.EXTRA_ERROR) } == true
+        fun childrenOf(tree: Uri): Set<String> {
+            val children = Docs.buildChildDocumentsUriUsingTree(tree, Docs.getTreeDocumentId(tree))
+            val column = Docs.Document.COLUMN_DOCUMENT_ID
+            return checkNotNull(resolver.query(children, arrayOf(column), null, null, null)).use { cursor ->
+                val index = cursor.getColumnIndexOrThrow(column)
+                val extras = cursor.extras
+                folderIds(cursor.count, extras.getBoolean(Docs.EXTRA_LOADING), extras.containsKey(Docs.EXTRA_ERROR)) { row ->
+                    check(cursor.moveToPosition(row))
+                    cursor.getString(index)
+                }
+            }
+        }
+        // After deletion a provider can reject the child URI. Check its original tree even if setup changed.
+        fun absent() = Docs.getDocumentId(uri) !in childrenOf(uri)
         when (command) {
             "decrypt" -> return JSONObject.quote(decrypt(args.getString("text")))
             "configure" -> {
-                state.put("revision", revision + 1).put("enabled", args.getBoolean("enabled"))
-                if (args.has("folder")) {
-                    state.put("folder", args.getString("folder")).put("name", args.getString("name"))
-                        .put("options", args.getJSONObject("options"))
-                }
+                configure(state, args)
                 save()
             }
             "claim" -> {
@@ -102,8 +129,11 @@ internal object PeriodicBackup {
                 check(active() && ref("pending") == null && ref("cleanup") == null)
                 val tree = Uri.parse(state.getString("folder"))
                 val parent = Docs.buildDocumentUriUsingTree(tree, Docs.getTreeDocumentId(tree))
+                val existing = childrenOf(tree)
                 val file = checkNotNull(Docs.createDocument(resolver, parent, "application/octet-stream",
                     "Maglev-${java.util.UUID.randomUUID()}.maglev"))
+                check(file.authority == tree.authority && Docs.getTreeDocumentId(file) == Docs.getTreeDocumentId(tree))
+                check(Docs.getDocumentId(file) !in existing)
                 val old = ref("current")?.let { Uri.parse(it) }
                 check(old == null || old.authority != file.authority || Docs.getDocumentId(old) != Docs.getDocumentId(file))
                 check(checkNotNull(resolver.openInputStream(file)).use { it.read() == -1 })

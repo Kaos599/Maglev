@@ -273,7 +273,8 @@ export async function buildBackup(deps: ExportDeps, opts: ExportOptions = {}): P
   const torrents: BackupTorrent[] = [];
   for (const s of selected.has('torrents') ? deps.torrents : []) {
     if (s.metadataKnown !== true || s.privateDiscovery !== false) {
-      if (opts.scheduled && s.metadataKnown === true && s.privateDiscovery !== true) {
+      // While moving or rechecking, the engine can report private as a precaution.
+      if (opts.scheduled && !(s.metadataKnown === true && s.privateDiscovery === true)) {
         throw new TransferReadError('Incomplete scheduled backup');
       }
       continue;

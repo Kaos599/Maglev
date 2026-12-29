@@ -1664,6 +1664,8 @@ When a completed Photo or All card or a private Quick card job becomes a queue, 
 
 ## Scheduled backups
 
-The Expo background task claims an hour in Android storage before collecting selected parts. The periodicBackup operation accepts a command and JSON payload. The native journal checks the revision and document identities before publishing. Restore authenticates encrypted files with the installation's Android Keystore key.
+The `configure` payload accepts an optional `expectedRevision` (zero before the first change). Android compares it under the journal lock before updating consent. A stale form or a late rollback cannot replace a newer selection. The caller reloads the schedule on conflict.
+
+The Expo background task claims an hour in Android storage before collecting selected parts. For Settings it reads connected service names from the local Android debridAccounts operation, even when the downloader has not started. A failed account read stops publication. The periodicBackup operation accepts a command and JSON payload. The native journal checks the revision and document identities before publishing. Restore authenticates encrypted files with the installation's Android Keystore key.
 
 The retained count records interrupted candidates whose contents changed. Only a readable mismatched pending file can be left behind. This never authorizes dropping a previous verified copy. A durable key-use marker and the current copy prohibit replacement key generation after a temporary lookup failure. Scheduled copies are device-bound. Manual exports remain portable.

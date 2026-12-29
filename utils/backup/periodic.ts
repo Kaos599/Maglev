@@ -1,15 +1,15 @@
 import { requireOptionalNativeModule } from 'expo-modules-core';
 import * as BackgroundTask from 'expo-background-task';
 import * as TaskManager from 'expo-task-manager';
+import { BACKUP_TASK, syncBackgroundJobs } from '../backgroundJobs';
 import { type ScheduledRun } from './scheduled';
 import { publishPeriodicBackup, recoverPeriodicBackup } from './rotation';
 import { parseBackup } from './migrate';
 
-const task = 'maglev-hourly-backup';
 const native = requireOptionalNativeModule<{ periodicBackup(command: string, payload: string): Promise<string> }>('MaglevEngine');
 type Store = Parameters<typeof recoverPeriodicBackup>[0];
 export type Schedule = Awaited<ReturnType<Store['load']>> & {
-  name?: string; failed?: boolean; retained?: number; options?: ScheduledRun['options'];
+  folder?: string; name?: string; failed?: boolean; retained?: number; options?: ScheduledRun['options'];
 };
 
 export async function periodic<T = Schedule>(command: string, args: object = {}): Promise<T> {
@@ -37,7 +37,7 @@ function adapter(revision: number): Store {
   };
 }
 
-TaskManager.defineTask(task, async () => {
+TaskManager.defineTask(BACKUP_TASK, async () => {
   const { Success, Failed } = BackgroundTask.BackgroundTaskResult;
   try {
     const claim = await periodic<Schedule | null>('claim');
@@ -65,9 +65,5 @@ TaskManager.defineTask(task, async () => {
 
 export async function syncPeriodic(state?: Schedule) {
   if (!native) return;
-  if ((state ?? await periodic<Schedule>('load')).enabled) {
-    await BackgroundTask.registerTaskAsync(task, { minimumInterval: 60 });
-  } else if (await TaskManager.isTaskRegisteredAsync(task)) {
-    await BackgroundTask.unregisterTaskAsync(task);
-  }
+  await syncBackgroundJobs({ backupEnabled: async () => (state ?? await periodic<Schedule>('load')).enabled });
 }
