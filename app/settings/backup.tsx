@@ -1,3 +1,4 @@
+import { periodic, syncPeriodic, type Schedule } from '../../utils/backup/periodic';
 import React, { useCallback, useMemo, useRef, useState } from 'react';
 import { StyleSheet, Text } from 'react-native';
 import { Stack, useFocusEffect, useRouter } from 'expo-router';
@@ -37,6 +38,27 @@ export default function BackupSettings() {
   const [exportParts, setExportParts] = useState<BackupPart[]>(standardParts);
   const [starting, setStarting] = useState(false);
   const [focusVersion, setFocusVersion] = useState(0);
+  const [schedule, setSchedule] = useState<Schedule>();
+  const [changing, setChanging] = useState(false);
+  const saveSchedule = async (enabled: boolean, choose = false) => {
+    setChanging(true);
+    try {
+      const parts = exportParts.filter(part => part !== 'history');
+      const folder = choose ? await maglevEngine.pickFolder() : undefined;
+      if (folder && 'cancelled' in folder) return;
+      if (folder && !folder.permissionPersisted) throw new Error();
+      const next = await periodic('configure', {
+        enabled,
+        ...(folder && { folder: folder.uri, name: folder.displayName, options: { parts, includeStats } }),
+      });
+      setSchedule(next);
+      await syncPeriodic(next);
+    } catch {
+      setMessage({ tone: 'danger', text: 'Couldn’t set up automatic backups', body: 'Choose a writable folder and allow background work.' });
+    } finally {
+      setChanging(false);
+    }
+  };
   const working = useRef(false);
   const exportPartsRef = useRef(exportParts);
   const includeStatsRef = useRef(includeStats);
@@ -49,6 +71,7 @@ export default function BackupSettings() {
   const focused = useRef(false);
   const focusGeneration = useRef(0);
   useFocusEffect(useCallback(() => {
+    void periodic('load').then(setSchedule).catch(() => {});
     focused.current = true;
     setFocusVersion(++focusGeneration.current);
     setStarting(startInFlight.current);
@@ -295,6 +318,20 @@ export default function BackupSettings() {
             />
           </Card>
           <Caption>{lastAt ? copy.last(relativeTime(lastAt)) : copy.never}</Caption>
+          <SectionHeader title="Automatic backups" />
+          <Card>
+            <ListRow title="Backup folder and contents" value={schedule?.name}
+              subtitle="Choose a folder to save the selection above, excluding browsing history."
+              disabled={changing || step.kind === 'busy' || (!includeStats && !exportParts.some(p => p !== 'history'))}
+              onPress={() => void saveSchedule(!!schedule?.enabled, true)} />
+            <ListRow title="Hourly backups" subtitle={schedule?.current ? 'Last saved ' + relativeTime(schedule.current.verifiedAt) : 'No automatic backup yet'}
+              accessory={<Toggle accessibilityLabel="Hourly backups" value={!!schedule?.enabled}
+                disabled={changing || !schedule?.options} onValueChange={on => void saveSchedule(on)} />} />
+          </Card>
+          <Caption>Android may delay backups until you’re online. Restore encrypted copies here before uninstalling or clearing app data. Export manually to move to another device.</Caption>
+          {schedule?.options ? <Caption>{'Selected: ' + [...schedule.options.parts.map(part => copy.parts[part]), ...(schedule.options.includeStats ? [copy.includeStats.restore] : [])].join(', ')}</Caption> : null}
+          {schedule?.retained ? <Caption>Maglev left an unfinished or changed file in your folder. Keep your last working copy. Automatic backups can continue.</Caption> : null}
+          {schedule?.failed || schedule?.cleanup ? <Caption>Backup unfinished. Choose the same folder again to renew access. Keep the previous copy until the next backup succeeds.</Caption> : null}
           <Caption>{copy.secrets}</Caption>
           <Caption>{copy.notIncluded}</Caption>
         </>

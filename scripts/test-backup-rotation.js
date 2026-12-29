@@ -100,6 +100,12 @@ function fixture({ current = previous, pending = null, cleanup = null, enabled =
       checkInterrupted('commit-after');
       return true;
     },
+    async retainPartial(doc) {
+      if (!faults.partial) return false;
+      assert.equal(doc.id, state.pending.id);
+      state.pending = null;
+      return true;
+    },
     async confirmedAbsent(document) {
       return !faults.unknownAbsence && !documents.has(document.id);
     },
@@ -513,4 +519,15 @@ test('scheduled validation accepts the legacy best quality restored as 1080p and
   assert.equal(await f.publish(read('best'), selection), 'saved');
   const saved = parseBackup(f.documents.get(f.state.current.id));
   assert.equal(saved.backup.prefs[PREF_KEYS.browser].streamQuality, 'best');
+});
+
+test('partial pending bytes remain untouched and the next backup can publish', async () => {
+  const f = fixture({pending:{id:'partial'}});
+  f.faults.partial = true;
+  f.documents.set('partial', 'partial bytes');
+  assert.equal(await f.recover(), true);
+  assert.equal(f.state.current.id, previous.id);
+  assert.equal(await f.publish(), 'saved');
+  assert.equal(f.documents.get('partial'), 'partial bytes');
+  assert(!f.calls.includes('remove:partial'));
 });

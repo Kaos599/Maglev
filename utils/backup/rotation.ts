@@ -28,6 +28,7 @@ type BackupStore = {
     next: Rotation,
   ): Promise<boolean>;
   // Unreadable or revoked access cannot establish that a document is gone.
+  retainPartial?(document: DocumentRef): Promise<boolean>;
   confirmedAbsent(document: DocumentRef): Promise<boolean>;
   // True only for confirmed absence or removal of the unchanged, owned copy.
   removeIfUnchanged(document: DocumentRef): Promise<boolean>;
@@ -87,6 +88,7 @@ export async function recoverPeriodicBackup(store: BackupStore) {
   const abandoned = pending ?? cleanup;
   if (!abandoned) return true;
   if (!abandoned.id || abandoned.id === current?.id) return false;
+  if (pending && await store.retainPartial?.(pending)) return true;
   if (cleanup && (!current || !(await confirmCopy(store, current)))) {
     // A crash can follow deletion but precede the journal update. Never try a second delete here.
     return (await store.confirmedAbsent(cleanup)) && store.clearCleanup(cleanup);

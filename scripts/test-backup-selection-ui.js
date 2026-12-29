@@ -58,7 +58,11 @@ function screen({ storedStats = false, restore } = {}) {
     'react-native': { StyleSheet: { create: (x) => x }, Text: 'Text' },
     'expo-router': { Stack: { Screen: 'Stack.Screen' }, useRouter: () => ({ push() {} }),
       useFocusEffect: (fn) => { if (!focusSetup) { focusSetup = fn; focusCleanup = fn(); } } },
-    'maglev-engine': { maglevEngine: {} },
+    'maglev-engine': { maglevEngine: { pickFolder: async () => ({ uri: 'content://folder', displayName: 'Copies', permissionPersisted: true }) } },
+    '../../utils/backup/periodic': { periodic: async (command, args) => {
+      if (command === 'configure') calls.schedule = args;
+      return args ?? {};
+    }, syncPeriodic: async () => {} },
     '../../context/ThemeContext': { useTheme: () => ({ colors: { text: 'text' } }) },
     '../../constants/theme': { spacing: { xs: 1 }, type: { body: {} } },
     '../../components/ui': parts,
@@ -212,6 +216,16 @@ function screen({ storedStats = false, restore } = {}) {
     assert(preparing.find('Caption', (p) => p.children.includes(copy.preparing)), 'export shows a preparing status');
     assert(!preparing.find('Caption', (p) => p.children.includes(copy.restoring)), 'export never says it is restoring');
     release({ cancelled: true }); await pending;
+  }
+  {
+    const scheduled = screen();
+    scheduled.change(copy.parts.history, true);
+    scheduled.change(copy.parts.downloads, false);
+    await scheduled.press(scheduled.find('ListRow', p => p.title === 'Backup folder and contents'));
+    assert.equal(scheduled.calls.schedule.enabled, false, 'choosing a folder never opts in');
+    assert.deepEqual([...scheduled.calls.schedule.options.parts], standard.filter(p => p !== 'downloads'));
+    scheduled.change('Hourly backups', true);
+    assert.equal(scheduled.calls.schedule.enabled, true);
   }
   const s = screen();
   {

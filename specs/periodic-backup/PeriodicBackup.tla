@@ -120,6 +120,13 @@ Remove ==
   /\ files' = files \ journal /\ wrongDelete' = stale
   /\ UNCHANGED <<probe, orphan, schedule, job, complete, verified, authorized, current, journal, stale>>
 
+\* A partial candidate is never a fallback. Relinquish ownership without touching the provider.
+RetainPartial ==
+  /\ workers = 0 /\ stale /\ journal # {} /\ ~Previous /\ journal \subseteq Windows
+  /\ orphan' = orphan \cup journal /\ files' = files \ journal
+  /\ journal' = {} /\ stale' = FALSE /\ probe' = "unknown"
+  /\ UNCHANGED <<schedule, job, complete, verified, authorized, current, wrongDelete>>
+
 Acknowledge ==
   /\ workers = 0 /\ journal # {} /\ ~stale /\ journal \cap files = {}
   /\ journal' = {} /\ probe' = "unknown"
@@ -128,7 +135,7 @@ Acknowledge ==
 Next ==
   \/ Toggle \/ Tick \/ Claim \/ Collect \/ Create \/ SavePending \/ Write
   \/ Advance("writing", "closed") \/ Advance("closed", "reopened")
-  \/ Verify \/ Publish \/ Interrupt \/ Changed \/ CheckReplacement \/ Remove \/ Acknowledge
+  \/ Verify \/ Publish \/ Interrupt \/ Changed \/ CheckReplacement \/ Remove \/ Acknowledge \/ RetainPartial
 
 Spec == Init /\ [][Next]_vars
 TypeOK ==

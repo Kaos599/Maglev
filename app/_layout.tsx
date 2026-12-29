@@ -1,3 +1,4 @@
+import { syncPeriodic } from '../utils/backup/periodic';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { View } from 'react-native';
 import { Stack, SplashScreen, usePathname } from 'expo-router';
@@ -175,6 +176,7 @@ const AppScreens = React.memo(function AppScreens({ engineFirst }: { engineFirst
     void syncScheduleToNative();
     void syncFeedAutomationToNative();
     void syncWatchTask();
+    void syncPeriodic().catch(() => {});
   }, [engineReady]);
 
   // In-app updates: the daily check when the app becomes active, and the download and install triggers.

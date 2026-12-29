@@ -323,7 +323,11 @@ export async function pickBackup(): Promise<ReadOutcome> {
   try {
     const res = await DocumentPicker.getDocumentAsync({ type: ['application/json', 'application/octet-stream', '*/*'], copyToCacheDirectory: true });
     if (res.canceled || !res.assets?.length) return { cancelled: true };
-    const text = await new File(res.assets[0].uri).text();
+    let text = await new File(res.assets[0].uri).text();
+    if (text.startsWith("MAGLEV-AES1:")) {
+      const { periodic } = await import("./periodic");
+      text = await periodic<string>("decrypt", { text });
+    }
     return { ok: true, result: parseBackup(text) };
   } catch {
     return { ok: false };
