@@ -1,7 +1,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { missingSensitiveReviewKeys, validateBatch } = require('../check-translation-batch');
+const { missingSensitiveReviewKeys, validateBatch, validateLocale } = require('../check-translation-batch');
 
 const revision = 'a'.repeat(40);
 const englishUi = { list: { label: 'Label {{name}}', count_one: '{{count}} item', count_other: '{{count}} items' } };
@@ -72,6 +72,11 @@ async function checkLiveSensitiveKeys() {
   };
   const catalog = JSON.parse(source.ui);
   const examples = {
+    'clear saved folders': ['savedFolders.clearTitle', 'savedFolders.caption', 'savedFolders.keep'],
+    'clear finished transfers': ['transfers.transferList.clearBody', 'transfers.transferList.clear'],
+    'delete tab group': ['browserTabsMessages.groups.confirmDelete.named', 'browserTabs.groups.deleteDetail',
+      'browserTabs.switcher.cancel'],
+    'delete watch': ['watch.deleteBody', 'watch.deleteTitle', 'settingsB.actions.cancel'],
     'transfer deletion': ['download.fileGone', 'download.fileMayStay', 'download.partMayStay', 'debridDetail.copyStays',
       'debridDetail.premiumizeRemoveNote', 'debridDetail.premiumizeCheckNote', 'debridDetail.removeAlso', 'debridDetail.removeStays'],
     'torrent file removal': ['banners.detail.removeFailed.title'],
@@ -100,7 +105,50 @@ async function checkLiveSensitiveKeys() {
   }
 }
 
+async function checkCompleteLocale() {
+  for (const locale of ['es', 'zh-Hans']) {
+    const { current, review, ui, android } = fixture(locale);
+    const first = { ...review, android: {} };
+    const second = { ...review, ui: {} };
+    let reads = 0;
+    const check = (records, overrides = {}) => validateLocale({
+      locale, current, ui: JSON.stringify(ui), android, reviews: records.map((r) => JSON.stringify(r)),
+      readRevision: () => { reads++; return current; },
+      ...overrides,
+    });
+    const both = [first, second];
+    assert.deepEqual(await check(both), { locale, ui: 2, android: 2 });
+    assert.equal(reads, 1, 'read the shared English revision once');
+    await assert.rejects(check([]), /no review/i);
+    await assert.rejects(check([first]), /missing.*string.maglev_test_label/i);
+    await assert.rejects(check([second]), /missing.*list.label/i);
+    await assert.rejects(check([...both, first]), /duplicate.*list.label/i);
+    await assert.rejects(check([...both, second]), /duplicate.*string.maglev_test_label/i);
+    await assert.rejects(check([first, { ...second, locale: locale === 'es' ? 'zh-Hans' : 'es' }]), /locale/i);
+    await assert.rejects(check([first, { ...second, reviewer: second.translator }]), /different/i);
+    await assert.rejects(check([first, { ...second, reviewer: { ...second.reviewer, id: 'person-c' } }]), /evidence.*account/i);
+    const ambiguous = { ...current, ui: JSON.stringify({ list: { ...englishUi.list, count: 'Ambiguous' } }) };
+    await assert.rejects(check(both, { current: ambiguous }), /collides.*list.count/i);
+    await assert.rejects(check(both, { readRevision: () => ambiguous }), /collides.*list.count/i);
+    await assert.rejects(check(both, { ui: JSON.stringify(ui).replace('{{name}} A', '{{name}} B') }), /list.label.*target/i);
+    await assert.rejects(check(both, { android: android.replace('A %2$d', 'B %2$d') }), /maglev_test_label.*target/i);
+    const later = { ...second, sourceRevision: 'b'.repeat(40) };
+    await check([first, later]);
+    await assert.rejects(check([first, later], {
+      readRevision: (id) => id === revision ? current : { ...current, android: '<resources/>' },
+    }), /maglev_test_label.*source/i);
+    const sensitive = { ...current, ui: JSON.stringify({ ...englishUi, backup: { first: 'First', last: 'Last' } }) };
+    await assert.rejects(check([
+      { ...first, ui: { ...first.ui, 'backup.first': { source: 'First', target: 'A' } } },
+      { ...second, ui: { 'backup.last': { source: 'Last', target: 'B' } } },
+    ], {
+      current: sensitive, readRevision: () => sensitive, ui: JSON.stringify({ ...ui, backup: { first: 'A', last: 'B' } }),
+    }), /incomplete backup privacy/i);
+  }
+}
+
 async function runTranslationBatchTests() {
+  await checkCompleteLocale();
   for (const locale of ['es', 'zh-Hans']) {
     await verify(fixture(locale));
   }
@@ -152,6 +200,12 @@ async function runTranslationBatchTests() {
     ['blank target', (f) => { f.ui.list.label = f.review.ui['list.label'].target = ' \t'; }, /list.label.*blank/i],
     ['control character in staged UI', (f) => {
       f.ui.list.label = f.review.ui['list.label'].target = '\u0000 {{name}}';
+    }, /invalid character/i],
+    ['invisible control instead of a translated label', (f) => {
+      f.current.ui = f.current.ui.replace('Label {{name}}', 'Label');
+      f.readRevision = () => f.current;
+      f.review.ui['list.label'].source = 'Label';
+      f.ui.list.label = f.review.ui['list.label'].target = '\u009f';
     }, /invalid character/i],
     ['unpaired surrogate in staged UI', (f) => {
       f.ui.list.label = f.review.ui['list.label'].target = '\ud800 {{name}}';

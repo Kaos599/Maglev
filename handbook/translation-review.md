@@ -30,3 +30,16 @@ The validator compares each reviewed English value with the cited commit and the
 For a source-only pilot queue, call `missingSensitiveReviewKeys({ ui, android }, { ui: uiIds, android: androidIds })` from the script. The first argument holds the English JSON and XML text. The selected IDs use the same stable keys as the review record. The function lists the additional keys required by the sensitive flows.
 
 Before importing, the maintainer opens the referenced Weblate records and verifies the people, independence, language expertise, and approval for the exact strings. The local checker validates the evidence fields and their matching text. The first release also requires full current approval for both components and a phone screenshot pass in that language. See the [translation design](designs/translation-base.md#phase-2-the-first-real-language).
+
+## Check a whole language before its first release
+
+Download the complete UI and Android files in their original formats. Keep each language's review records in a separate directory. Run the check against the exact files intended for the test build.
+
+```sh
+node scripts/check-translation-batch.js --complete zh-Hans staged/zh-Hans.json staged/zh-Hans/strings.xml reviews/zh-Hans/*.json
+node scripts/check-translation-batch.js --complete es staged/es.json staged/es/strings.xml reviews/es/*.json
+```
+
+Every current English message must have exactly one review record across the batches. Keep all keys for a sensitive decision together in one record. Different records can cite different English commits if their messages and sensitive groups still match. A new English message, an overlapping review, a different language or an edit to either export fails the check. Remove superseded records from the input directory and keep them in the review history.
+
+This command only reads files. It cannot confirm the reviewers' identities or replace the phone check. Run it when preparing a language for launch. Unfinished translations do not block an English release.

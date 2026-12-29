@@ -18,11 +18,22 @@ const SOURCE_FILES = {
   android: 'modules/maglev-engine/android/src/main/res/values/strings.xml',
 };
 const TARGET_FORMS = { es: ['one', 'many', 'other'], 'zh-Hans': ['other'] };
-const INVALID_TEXT_CHARACTER = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff\p{Surrogate}]/u;
+const INVALID_TEXT_CHARACTER = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\ufffe\uffff\p{Surrogate}]/u;
 const PLURAL_SUFFIX = new RegExp(`_(${PLURAL_CATEGORIES.join('|')})$`);
 
 // Stable keys and whole copy subtrees that are read together at a sensitive decision.
 const SENSITIVE_FLOWS = {
+  'clear saved folders': {
+    ui: ['savedFolders.clearTitle', 'savedFolders.clearBody', 'savedFolders.clearAll', 'savedFolders.keep', 'savedFolders.caption'],
+  },
+  'clear finished transfers': {
+    ui: ['transfers.transferList.clearTitle', 'transfers.transferList.clearBody', 'transfers.transferList.clear'],
+  },
+  'delete tab group': {
+    ui: ['browserTabsMessages.groups.confirmDelete', 'browserTabs.groups.deleteDetail', 'browserTabs.groups.deleteGroup',
+      'browserTabs.switcher.cancel'],
+  },
+  'delete watch': { ui: ['watch.deleteTitle', 'watch.deleteBody', 'watch.delete', 'settingsB.actions.cancel'] },
   'transfer deletion': {
     ui: ['transfers.deletion', 'banners.detail.deleteFailed', 'storage.someMayStay',
       'download.removeFromList', 'download.removeKeepFile', 'download.removeDeleteFile',
@@ -103,6 +114,7 @@ function uiMessages(flat) {
   for (const [id, text] of Object.entries(flat)) {
     const suffix = PLURAL_SUFFIX.exec(id);
     const base = suffix && id.slice(0, -suffix[0].length);
+    if (base && Object.hasOwn(flat, base)) fail(id + ' collides with ' + base);
     if (base && Object.hasOwn(flat, base + '_one') && Object.hasOwn(flat, base + '_other')) {
       if (!messages.has(base)) messages.set(base, {});
       messages.get(base)[suffix[1]] = text;
@@ -240,7 +252,7 @@ function sensitiveGroups(source) {
 }
 
 function expandSensitiveScope(source, ids) {
-  const untouched = sensitiveGroups(source);
+  const untouched = [...source.groups];
   const selected = { ui: new Set(ids.ui), android: new Set(ids.android) };
   const affected = [];
   const missing = [];
@@ -265,20 +277,20 @@ function checkSensitiveFlows(current, original, review) {
     const [{ id, flow }] = missing;
     fail(`Incomplete ${flow} group: missing ${id}`);
   }
-  const previous = new Map(sensitiveGroups(original));
   const signatures = (members) => members.map(({ kind, id }) => `${kind}:${id}`).sort();
   for (const [flow, members] of affected) {
-    if (!isDeepStrictEqual(signatures(members), signatures(previous.get(flow)))) {
+    if (!isDeepStrictEqual(signatures(members), signatures(original.groups.get(flow)))) {
       fail(`${flow} group membership changed since the source revision`);
     }
   }
 }
 
 function sourceMessages(source, label) {
-  return {
+  const messages = {
     ui: uiMessages(flattenCatalog(readJson(source.ui, `${label} UI`, true))),
     android: androidMessages(source.android, `${label} Android`, true),
   };
+  return { ...messages, groups: new Map(sensitiveGroups(messages)) };
 }
 
 /**
@@ -296,8 +308,7 @@ function missingSensitiveReviewKeys(source, ids) {
   return expandSensitiveScope(english, ids).missing;
 }
 
-/** Match one review record to the English it cites, current English and both staged target exports. */
-async function validateBatch({ review: rawReview, ui, android, current, readRevision }) {
+function parseReview(rawReview) {
   const review = record(readJson(rawReview, 'review'), 'review', ['locale', 'sourceRevision', 'translator', 'reviewer', 'ui', 'android']);
   if (typeof review.locale !== 'string' || !Object.hasOwn(TARGET_FORMS, review.locale)) fail('Locale must be es or zh-Hans');
   if (typeof review.sourceRevision !== 'string' || !/^[0-9a-f]{40}$/.test(review.sourceRevision)) {
@@ -316,28 +327,34 @@ async function validateBatch({ review: rawReview, ui, android, current, readRevi
   for (const kind of Object.keys(SOURCE_FILES)) record(review[kind], kind);
   if (!Object.keys(review.ui).length && !Object.keys(review.android).length) fail('Empty batch');
 
-  let original;
-  try {
-    original = sourceMessages(await readRevision(review.sourceRevision), 'recorded English');
-  } catch (error) {
-    fail(`Source revision ${review.sourceRevision}: ${error.message}`);
-  }
-  const english = sourceMessages(current, 'current English');
-  const staged = {
-    ui: new Map(Object.entries(flattenCatalog(readJson(ui, 'staged UI', true)))),
-    android: androidMessages(android, 'staged Android'),
-  };
+  return review;
+}
+
+function addReview(english, original, review, combined) {
   for (const kind of Object.keys(SOURCE_FILES)) {
-    const isAndroid = kind === 'android';
     for (const [id, row] of Object.entries(review[kind])) {
       record(row, id, ['source', 'target']);
       if (!original[kind].has(id) || !english[kind].has(id) ||
           !isDeepStrictEqual(original[kind].get(id), row.source) || !isDeepStrictEqual(english[kind].get(id), row.source)) {
         fail(`${id}: English source is unknown or differs from the review record`);
       }
+      if (Object.hasOwn(combined[kind], id)) fail(`Duplicate ${kind} review for ${id}`);
+      combined[kind][id] = row;
     }
-    targetMessages(english[kind], staged[kind], review[kind], TARGET_FORMS[review.locale], isAndroid);
-    for (const [id, { source, target }] of Object.entries(review[kind])) {
+  }
+  // Separate reviews cannot jointly approve a decision that needs to be read as a whole.
+  checkSensitiveFlows(english, original, review);
+}
+
+function checkTargets(english, combined, locale, ui, android) {
+  const staged = {
+    ui: new Map(Object.entries(flattenCatalog(readJson(ui, 'staged UI', true)))),
+    android: androidMessages(android, 'staged Android'),
+  };
+  for (const kind of Object.keys(SOURCE_FILES)) {
+    const isAndroid = kind === 'android';
+    targetMessages(english[kind], staged[kind], combined[kind], TARGET_FORMS[locale], isAndroid);
+    for (const [id, { source, target }] of Object.entries(combined[kind])) {
       const base = typeof source === 'string' ? { other: source } : source;
       const translated = typeof target === 'string' ? { other: target } : target;
       for (const [form, text] of Object.entries(translated)) {
@@ -347,8 +364,57 @@ async function validateBatch({ review: rawReview, ui, android, current, readRevi
       }
     }
   }
-  checkSensitiveFlows(english, original, review);
-  return review.locale;
+}
+
+async function validateRecords({ reviews, ui, android, current, readRevision }, requiredLocale) {
+  if (!reviews.length) fail('No review records supplied');
+  const english = sourceMessages(current, 'current English');
+  const combined = { ui: Object.create(null), android: Object.create(null) };
+  const originals = new Map();
+  const accounts = new Map();
+  let locale = requiredLocale;
+  for (const raw of reviews) {
+    const review = parseReview(raw);
+    for (const { id, evidence } of [review.translator, review.reviewer]) {
+      const reference = evidence.trim();
+      const account = id.toLowerCase();
+      if (accounts.has(reference) && accounts.get(reference) !== account) {
+        fail('One evidence reference identifies different accounts');
+      }
+      accounts.set(reference, account);
+    }
+    locale ??= review.locale;
+    if (review.locale !== locale) fail(`Expected locale ${locale}, got ${review.locale}`);
+    const revision = review.sourceRevision;
+    if (!originals.has(revision)) {
+      try {
+        originals.set(revision, sourceMessages(await readRevision(revision), 'recorded English'));
+      } catch (error) {
+        fail(`Source revision ${revision}: ${error.message}`);
+      }
+    }
+    addReview(english, originals.get(revision), review, combined);
+  }
+  if (requiredLocale) {
+    for (const kind of Object.keys(SOURCE_FILES)) {
+      for (const id of english[kind].keys()) {
+        if (!Object.hasOwn(combined[kind], id)) fail(`Missing ${kind} review for ${id}`);
+      }
+    }
+  }
+  checkTargets(english, combined, locale, ui, android);
+  return { locale, ui: Object.keys(combined.ui).length, android: Object.keys(combined.android).length };
+}
+
+/** Check one exact subset against its recorded English, current English and staged files. */
+async function validateBatch({ review, ...input }) {
+  return (await validateRecords({ ...input, reviews: [review] })).locale;
+}
+
+/** Verify every current message exactly once against the two complete target exports. */
+async function validateLocale(input) {
+  if (typeof input.locale !== 'string' || !Object.hasOwn(TARGET_FORMS, input.locale)) fail('Expected locale es or zh-Hans');
+  return validateRecords(input, input.locale);
 }
 
 function readFiles(read) {
@@ -356,23 +422,34 @@ function readFiles(read) {
 }
 
 async function main(args) {
-  if (args.length !== 3) fail('Usage: node scripts/check-translation-batch.js review.json staged-ui.json staged-android.xml');
+  const complete = args[0] === '--complete';
+  if (complete ? args.length < 5 : args.length !== 3) {
+    fail('Usage: node scripts/check-translation-batch.js review.json staged-ui.json staged-android.xml\n' +
+      '   or: node scripts/check-translation-batch.js --complete locale ui.json strings.xml review.json [more-reviews...]');
+  }
   const root = path.resolve(__dirname, '..');
   const read = (file) => fs.readFileSync(file, 'utf8');
   const git = (...command) => execFileSync('git', command, { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
-  const [review, ui, android] = args.map(read);
-  const locale = await validateBatch({
-    review, ui, android,
+  const input = {
+    ui: read(args[complete ? 2 : 1]),
+    android: read(args[complete ? 3 : 2]),
     current: readFiles((file) => read(path.join(root, file))),
     readRevision(revision) {
       if (git('cat-file', '-t', revision).trim() !== 'commit') fail('Expected a commit');
       return readFiles((file) => git('show', `${revision}:${file}`));
     },
-  });
+  };
+  if (complete) {
+    const reviews = args.slice(4).map(read);
+    const result = await validateLocale({ ...input, locale: args[1], reviews });
+    console.log(`${result.locale}: ${result.ui} UI and ${result.android} Android messages match current English and ${reviews.length} review records.`);
+    return;
+  }
+  const locale = await validateBatch({ ...input, review: read(args[0]) });
   console.log(`Translation batch for ${locale} matches its review record and current English.`);
 }
 
-module.exports = { missingSensitiveReviewKeys, validateBatch };
+module.exports = { missingSensitiveReviewKeys, validateBatch, validateLocale };
 
 if (require.main === module) {
   main(process.argv.slice(2)).catch((error) => {
