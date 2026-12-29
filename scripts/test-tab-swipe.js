@@ -62,6 +62,7 @@ const read = (f) => fs.readFileSync(path.join(root, f), 'utf8');
 check('browser screen uses the swipe bar', read('app/browser.tsx').includes('AddressSwipe'));
 check('swipe component turns off while editing', /enabled/.test(read('components/browser/AddressSwipe.tsx')));
 check('swipe thresholds: horizontal 12 dp, fail after 30 dp vertical', /activeOffsetX: \[-12, 12\]/.test(read('components/browser/AddressSwipe.tsx')) && /failOffsetY: \[-30, 30\]/.test(read('components/browser/AddressSwipe.tsx')));
+check('a bar at the bottom opens the tab list on a drag up', /atBottom\?: boolean;/.test(read('components/browser/AddressSwipe.tsx')) && /activeOffsetY: atBottom \? -12 : 12/.test(read('components/browser/AddressSwipe.tsx')) && /decideVertical\(dy, vy\)/.test(read('components/browser/AddressSwipe.tsx')) && /atBottom=\{prefs\.addressBarAtBottom\}/.test(read('app/browser.tsx')));
 
 if (failed) { console.error(`\n${failed} failed`); process.exit(1); }
 console.log('\nall tab swipe checks passed');

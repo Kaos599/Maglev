@@ -91,6 +91,7 @@ async function main() {
   const stops = Array.from({ length: 16 }, (_, i) => 50 + i * 10);
   check('every Settings slider stop survives the normalizer', stops.every((v) => P.normalizeTextZoom(v) === v));
   check('the prefs parse keeps and normalizes browserTextZoom', P.normalizeBrowserPrefs({ browserTextZoom: 130 }).browserTextZoom === 130 && P.normalizeBrowserPrefs({ browserTextZoom: 4000 }).browserTextZoom === 200);
+  check('address bar at the bottom defaults off and only true turns it on', P.defaultBrowserPrefs().addressBarAtBottom === false && P.normalizeBrowserPrefs({}).addressBarAtBottom === false && P.normalizeBrowserPrefs({ addressBarAtBottom: 'yes' }).addressBarAtBottom === false && P.normalizeBrowserPrefs({ addressBarAtBottom: true }).addressBarAtBottom === true);
   check('Settings has a 50 to 200 step-10 slider with the value and a Reset to 100', /<StepSlider/.test(set) && /TEXT_ZOOM_STEP/.test(set) && /TEXT_ZOOM_MIN/.test(set) && /TEXT_ZOOM_MAX/.test(set) && /textSizeCopy\.reset/.test(set) && /TEXT_ZOOM_DEFAULT/.test(set) && /browserTextZoom/.test(set));
   check('the sheet steps by 10 between 50 and 200 with Reset', /TEXT_ZOOM_STEP/.test(sheet) && P.TEXT_ZOOM_STEP === 10 && P.TEXT_ZOOM_MIN === 50 && P.TEXT_ZOOM_MAX === 200 && /textSizeCopy\.reset/.test(sheet) && /FloatingSheet/.test(sheet));
 

@@ -39,6 +39,7 @@ export const browserSettingsCopy = {
   groups: { browsing: 'Browsing', privacySafety: 'Privacy and safety', pages: 'Your pages', more: 'More' },
   headers: {
     searchEngine: 'Search engine',
+    layout: 'Layout',
     textSize: 'Text size',
     pages: 'Pages',
     ads: 'Ads',
@@ -70,6 +71,8 @@ export const browserSettingsCopy = {
     httpsFirstSubtitle: 'Opens the secure version of a site first, and falls back to http if it fails.',
   },
   general: {
+    addressBarAtBottom: 'Address bar at the bottom',
+    addressBarAtBottomSubtitle: 'Puts the address bar just above the tab bar.',
     desktopSite: 'Desktop site by default',
     desktopSiteSubtitle: 'Ask sites for their desktop version by default.',
     engineCaption: 'Used when you type words instead of an address.',

@@ -1923,10 +1923,8 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
     }
   }
 
-  return (
-    <SafeAreaView style={styles.root} edges={inTab ? ['top', 'left', 'right'] : ['top', 'left', 'right', 'bottom']}>
-      {/* Not collapsable: the props that hide it come and go, and the header must not be re-parented by that mid-swipe. */}
-      <View collapsable={false} {...behindSwitcher}>
+  const renderAddressBar = () => (
+    <>
       {findOpen ? (
         <FindBar
           result={findResult}
@@ -1998,6 +1996,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
         strip={strip}
         activeId={activeId}
         enabled={ready}
+        atBottom={prefs.addressBarAtBottom}
         canFocusAddress={ready}
         onFocusAddress={() => startEditing()}
         onSelect={selectFromSwipe}
@@ -2081,7 +2080,17 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
         </View>
         </AddressSwipe>
       )}
-      </View>
+    </>
+  );
+
+  return (
+    <SafeAreaView style={styles.root} edges={inTab ? ['top', 'left', 'right'] : ['top', 'left', 'right', 'bottom']}>
+      {prefs.addressBarAtBottom ? null : (
+        /* Not collapsable: the props that hide it come and go, and the bar must not be re-parented by that mid-swipe. */
+        <View collapsable={false} {...behindSwitcher}>
+          {renderAddressBar()}
+        </View>
+      )}
       <View style={styles.progress} {...behindSwitcher}>{loading ? <ProgressBar progress={(page?.progress ?? 0) / 100} indeterminate={!page || page.progress <= 0} resetKey={activeId} /> : null}</View>
 
       {relink.handOff ? <RelinkDownloadsWatcher key={relink.handOff.open} id={relink.handOff.id} downloadRef={relink.downloadRef} onDownload={relink.onDownload} /> : null}
@@ -2293,6 +2302,12 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
       {isOwner && sessionPage?.phase === 'taken' ? <SessionTray id={sessionPage.id} onBack={() => backToDownload(sessionPage.id)} /> : null}
       {isOwner && activeSignInSite && !sessionDownloadOf(activeId) ? <SignInBar privateOn={prefs.privateBrowsing} busy={signInBusy} onDone={() => void finishSignIn(activeSignInSite)} /> : null}
       </View>
+
+      {prefs.addressBarAtBottom ? (
+        <View collapsable={false} {...behindSwitcher}>
+          {renderAddressBar()}
+        </View>
+      ) : null}
 
       <FoundWatcher pageUrl={page?.url} listOpen={trayOpen} />
       <FoundTray key={page?.documentId ?? activeId} tab={activeId} mediaDiagnostics={canExplainMedia} visible={trayOpen} items={found} playingIds={playing} refused={data.refusedDevices} userAgent={page?.userAgent ?? ''} onRemove={removeOne} onClear={clearAll} onOpenTransfer={openTransfer} onScanAgain={scanAgain} allImages={allImages} onAllImages={showAllImages} onRemoveMany={removeMany} onDownloadSelected={openBatch} onQueueSelected={queueSelected} note={trayNote} onNoteEnd={endNote} onNoteAction={actNote} onNoteDismiss={dismissNote} onNoteSeen={noteSeen} undo={undo} onUndo={undoDismiss} onUndoDismiss={hideUndo} onClose={() => setTrayOpen(false)} onPick={pickFile} onPickStream={(item) => { setTrayOpen(false); pickTrayStream(item); }} />
@@ -2654,8 +2669,8 @@ const makeStyles = (c: ThemeColors) =>
     // "Blocking is off for this visit": above the Found button, which sits at the bottom right.
     visitNote: { position: 'absolute', left: spacing.md, right: spacing.md },
     crashed: { ...StyleSheet.absoluteFill, backgroundColor: c.bg, justifyContent: 'center' },
-    // The page area the Found button can be dragged around. The body already ends below the address bar, at the tab bar
-    // and above the keyboard, so the button can never cover them.
+    // The page area the Found button can be dragged around. The body already ends at the address bar, the tab bar and
+    // above the keyboard, so the button can never cover them.
     overlay: { ...StyleSheet.absoluteFill },
     relinkBanner: { paddingHorizontal: spacing.md, paddingVertical: spacing.sm },
   });

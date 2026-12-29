@@ -77,7 +77,7 @@ export const PART_PREFS: Record<Exclude<BackupPart, 'torrents' | 'downloads' | '
 
 export const BROWSER_RESTORE_KEYS = [
   'desktopMode', 'hideSmallFiles', 'filesSort', 'nameFilesAfterPage', 'showFilesButton',
-  'sayFilesFound', 'filesButtonSpot', 'browserTextZoom', 'darkPages', 'showBookmarksOnStart',
+  'sayFilesFound', 'filesButtonSpot', 'browserTextZoom', 'addressBarAtBottom', 'darkPages', 'showBookmarksOnStart',
   'streamQuality', 'videoType', 'soundLanguage', 'audioQuality', 'audioFormat', 'mp3Bitrate',
   'playlistFolders', 'playlistNumbering', 'embedInVideo', 'openLinksInGroup', 'showSiteIcons', 'hideTabPreviews',
 ] as const;

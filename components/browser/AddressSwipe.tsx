@@ -17,6 +17,8 @@ export interface AddressSwipeProps {
   activeId: string;
   /** Off while the address is being edited, or when the pref is off. Sideways swipes also need 2+ tabs. */
   enabled: boolean;
+  /** The bar sits at the bottom of the screen, so a drag up opens the tab list instead of a drag down. */
+  atBottom?: boolean;
   /** A still tap on the address focuses it. Only true while it is not being edited and the page is ready. */
   canFocusAddress: boolean;
   onFocusAddress: () => void;
@@ -42,8 +44,9 @@ function toBar(offset: number, barWidth: number, pageWidth: number): number {
 }
 
 /**
- * Wraps the whole header bar. A horizontal drag moves to the next or previous tab, a downward drag
- * opens the tab list. A still tap on the address focuses it; a sloppy swipe never does (the tap fails on movement).
+ * Wraps the whole address bar. A horizontal drag moves to the next or previous tab, a vertical drag
+ * toward the middle of the screen opens the tab list. A still tap on the address focuses it; a sloppy swipe never
+ * does (the tap fails on movement).
  * The tab-count and ⋮ buttons stay the visible way to do the same, so nothing is gesture-only.
  * Gesture API: react-native-gesture-handler 3.3 usePanGesture, useTapGesture and useExclusiveGestures.
  */
@@ -51,6 +54,7 @@ export function AddressSwipe({
   strip,
   activeId,
   enabled,
+  atBottom = false,
   canFocusAddress,
   onFocusAddress,
   onSelect,
@@ -179,15 +183,17 @@ export function AddressSwipe({
     onUpdate: (e) => drag(e.translationX),
     onDeactivate: (e) => finishHorizontal(e.translationX, e.velocityX),
   });
-  // The bar is at the top of the screen, so a downward drag opens the list.
+  // A drag toward the middle of the screen opens the list: down at the top, up at the bottom.
   const vertical = usePanGesture({
     runOnJS: true,
     enabled,
-    activeOffsetY: 12,
+    activeOffsetY: atBottom ? -12 : 12,
     failOffsetX: [-10, 10],
     onBegin: (e) => begin(e.absoluteX),
     onDeactivate: (e) => {
-      if (live.current.startOk && decideVertical(e.translationY, e.velocityY) === 'switcher') {
+      const dy = atBottom ? -e.translationY : e.translationY;
+      const vy = atBottom ? -e.velocityY : e.velocityY;
+      if (live.current.startOk && decideVertical(dy, vy) === 'switcher') {
         haptic('select');
         live.current.onOpenSwitcher();
       }
