@@ -136,6 +136,29 @@ async function readSnippet(res: FetchLikeResponse, signal: AbortSignal): Promise
   return sanitizeSnippet(raw, MAX_DETAIL_CHARS);
 }
 
+// A native stream can stop delivering bytes and never acknowledge cancellation.
+function cancelReader(reader: { cancel?(): Promise<void> | void }) {
+  try {
+    void Promise.resolve(reader.cancel?.()).catch(() => {});
+  } catch {
+    // Cleanup cannot hold the conversation open.
+  }
+}
+
+async function readText(res: FetchLikeResponse, signal: AbortSignal) {
+  if (signal.aborted) throw new Error('aborted');
+  let stop!: () => void;
+  const aborted = new Promise<never>((_, reject) => {
+    stop = () => reject(new Error('aborted'));
+    signal.addEventListener('abort', stop, { once: true });
+  });
+  try {
+    return await Promise.race([res.text!(), aborted]);
+  } finally {
+    signal.removeEventListener('abort', stop);
+  }
+}
+
 async function readBody(res: FetchLikeResponse, signal: AbortSignal): Promise<string> {
   try {
     if (res.body) {
@@ -151,17 +174,14 @@ async function readBody(res: FetchLikeResponse, signal: AbortSignal): Promise<st
         const r = await Promise.race([reader.read(), aborted]);
         if (r === null || r.done) break;
         if (!r.value) continue;
-        bytes += r.value.byteLength;
-        out += decoder.decode(r.value, { stream: true });
+        const chunk = r.value.subarray(0, ERROR_BODY_MAX_BYTES - bytes);
+        bytes += chunk.byteLength;
+        out += decoder.decode(chunk, { stream: true });
       }
-      try {
-        await reader.cancel?.();
-      } catch {
-        // Nothing more is needed from the body.
-      }
+      cancelReader(reader);
       return out;
     }
-    if (res.text) return (await res.text()).slice(0, ERROR_BODY_MAX_BYTES);
+    if (res.text) return (await readText(res, signal)).slice(0, ERROR_BODY_MAX_BYTES);
   } catch {
     // An unreadable body is the same as no body.
   }
@@ -271,7 +291,7 @@ export function createStreamFn(
       if (contentType.includes('text/html')) {
         stopTimer();
         try {
-          await res.body?.getReader().cancel?.();
+          if (res.body) cancelReader(res.body.getReader());
         } catch {
           // The page is not needed.
         }
@@ -318,11 +338,7 @@ export function createStreamFn(
           while (true) {
             const r = await Promise.race([reader.read(), aborted]);
             if (r === null) {
-              try {
-                await reader.cancel?.();
-              } catch {
-                // Already closed.
-              }
+              cancelReader(reader);
               throw new Error('aborted');
             }
             if (r.done) break;
@@ -335,7 +351,7 @@ export function createStreamFn(
           stopTimer();
           feed(decoder.decode());
         } else if (res.text) {
-          const all = await res.text();
+          const all = await readText(res, inner.signal);
           stopTimer();
           if (all.length > 0) firstByte();
           feed(all);
