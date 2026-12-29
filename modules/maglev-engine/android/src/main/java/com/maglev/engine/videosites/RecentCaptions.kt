@@ -31,6 +31,26 @@ internal class RecentCaptions(private val now: () -> Long = { TimeUnit.NANOSECON
         return pages[page]?.tracks?.get(language)
     }
 
+    /** Start only with a complete set from one public read. Never hold the cache lock during IO. */
+    fun <T : Any> readTracks(page: String, languages: List<String>, read: (String, HttpUrl, Long) -> T?): List<T>? {
+        val wanted = languages.distinct()
+        if (wanted.isEmpty()) return null
+        val start = now()
+        val entry = synchronized(this) {
+            removeExpired()
+            pages[page]?.takeIf { it.tracks.keys.containsAll(wanted) }
+        } ?: return null
+        val results = ArrayList<T>()
+        for (language in wanted) {
+            val remaining = 2_000L - (now() - start)
+            if (remaining <= 0 || synchronized(this) { pages[page] !== entry || !isFresh(entry.at) }) return null
+            results.add(read(language, entry.tracks.getValue(language), remaining) ?: return null)
+        }
+        return synchronized(this) {
+            results.takeIf { pages[page] === entry && isFresh(entry.at) && now() - start in 0 until 2_000L }
+        }
+    }
+
     @Synchronized fun clear() = pages.clear()
 
     private fun isFresh(at: Long) = now() - at in 0 until TTL_MS

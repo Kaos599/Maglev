@@ -90,6 +90,42 @@ class RecentCaptionsTest {
         assertNull(cache.find("$page&t=8", "en"))
     }
 
+    @Test fun languagesShareOneReadAndOneTimeBudget() {
+        var now = 1000L
+        val cache = RecentCaptions { now }
+        val tracks = RecentCaptions.tracksOf(video().put("subtitles", JSONObject()
+            .put("en", options(track)).put("fr", options(track))), id)
+        cache.keep(page, now, tracks)
+        val seen = mutableListOf<String>()
+        assertNull(cache.readTracks(page, listOf("en", "de")) { lang, _, _ -> seen.add(lang) })
+        assertTrue(seen.isEmpty())
+        val got = cache.readTracks(page, listOf("fr", "en", "fr")) { lang, _, remaining ->
+            now += 250
+            "$lang:$remaining"
+        }
+        assertEquals(listOf("fr:2000", "en:1750"), got)
+        assertNull(cache.readTracks(page, listOf("fr", "en")) { lang, _, _ ->
+            now += 2000
+            seen.add(lang)
+        })
+        assertEquals(listOf("fr"), seen)
+        assertNull(cache.readTracks(page, listOf("fr", "en")) { lang, _, _ ->
+            cache.clear()
+            seen.add(lang)
+        })
+        assertEquals(listOf("fr", "fr"), seen)
+    }
+
+    @Test fun lastLanguageMustCompleteBeforeBothDeadlines() {
+        var now = 0L
+        val cache = RecentCaptions { now }
+        val tracks = RecentCaptions.tracksOf(video().put("subtitles", JSONObject().put("en", options(track))), id)
+        cache.keep(page, now, tracks)
+        assertNull(cache.readTracks(page, listOf("en")) { _, _, _ -> now += 2000; true })
+        now = 119_999L
+        assertNull(cache.readTracks(page, listOf("en")) { _, _, _ -> now += 2; true })
+    }
+
     @Test fun acceptsUtf8VttWithTimingsAndRejectsInvalidOrOversizedBodies() {
         assertArrayEquals(vtt.toByteArray(), receive(vtt.toByteArray()))
         for (body in listOf(

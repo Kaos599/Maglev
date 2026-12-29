@@ -2597,38 +2597,48 @@ object VideoSites {
     private val recentCaptions = RecentCaptions(ReadTiming::now)
 
     /** A miss keeps the existing policy and extractor. A Stop cancels the HTTP call and forbids publication. */
-    private fun fetchRecentCaption(read: Read, language: String, dir: File, onRunning: (() -> Unit)?): File? {
-        val url = recentCaptions.find(read.url, language) ?: return null
-        val call = RecentCaptions.request(url)
-        synchronized(readsLock) {
-            if (read.killing) throw VideoSitesException(CANCELLED, "Stopped.")
-            read.captionCall = call
-        }
-        val bytes = try {
-            onRunning?.invoke()
-            RecentCaptions.fetch(call)
-        } finally {
-            read.captionCall = null
-        } ?: return null
+    private fun fetchRecentCaptions(read: Read, languages: List<String>, dir: File, onRunning: (() -> Unit)?): List<File>? {
+        val staged = ArrayList<Pair<File, File>>()
         return try {
-            val staged = File.createTempFile("caption-", ".tmp", dir)
-            try {
-                staged.writeBytes(bytes)
+            val targets = recentCaptions.readTracks(read.url, languages) { language, url, remaining ->
+                val call = RecentCaptions.request(url)
+                call.timeout().timeout(remaining, java.util.concurrent.TimeUnit.MILLISECONDS)
                 synchronized(readsLock) {
                     if (read.killing) throw VideoSitesException(CANCELLED, "Stopped.")
-                    val target = File(dir, "sub.$language.vtt")
-                    target.takeIf { staged.renameTo(it) }
+                    read.captionCall = call
                 }
-            } finally {
-                staged.delete()
+                val bytes = try {
+                    if (staged.isEmpty()) onRunning?.invoke()
+                    RecentCaptions.fetch(call)
+                } finally {
+                    read.captionCall = null
+                } ?: return@readTracks null
+                val tmp = File.createTempFile("caption-", ".tmp", dir)
+                val target = File(dir, "sub.$language.vtt")
+                staged.add(tmp to target)
+                tmp.writeBytes(bytes)
+                target
+            } ?: return null
+            synchronized(readsLock) {
+                if (read.killing) throw VideoSitesException(CANCELLED, "Stopped.")
+                if (targets.any { it.exists() }) return null
+                for ((index, pair) in staged.withIndex()) {
+                    if (!pair.first.renameTo(pair.second)) {
+                        for (i in 0 until index) staged[i].second.delete()
+                        return null
+                    }
+                }
+                targets
             }
         } catch (_: java.io.IOException) {
             null
+        } finally {
+            for ((file, _) in staged) file.delete()
         }
     }
 
     /**
-     * Saves the site's subtitles for [languages] into [dir]. One language can use a recent public YouTube track.
+     * Saves the site's subtitles for [languages] into [dir]. A recent public YouTube read can supply every requested VTT.
      * A miss calls yt-dlp and uses your account only when the site asks and [signIn] permits it. Returns the files
      * written or an empty list when the site gave none. [onRunning] runs right before the direct request or, on the
      * fallback, after yt-dlp is ready and holds its file lock, just before starting its process.
@@ -2656,9 +2666,8 @@ object VideoSites {
                 if (read.killing) throw VideoSitesException(CANCELLED, "Stopped.")
                 dir.mkdirs()
             }
-            val language = languages.singleOrNull()
-            if (requestedMode == SIGN_IN_AUTO && language != null) {
-                fetchRecentCaption(read, language, dir, onRunning)?.let { return listOf(it) }
+            if (requestedMode == SIGN_IN_AUTO) {
+                fetchRecentCaptions(read, languages, dir, onRunning)?.let { return it }
             }
             ensureReadReady(context) { read.killing }
             val once = { acct: Account? ->
