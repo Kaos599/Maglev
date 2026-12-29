@@ -37,7 +37,7 @@ object CoverFetch {
             sweep(folder)
             val file = File(folder, UUID.randomUUID().toString() + ".img")
             out = file
-            val conn = URL(link).openConnection() as HttpURLConnection
+            val conn = com.maglev.engine.EngineHost.openPage(URL(link))
             conn.connectTimeout = TIMEOUT_MS
             conn.readTimeout = TIMEOUT_MS
             // A redirect could lead to a local address, which the host check above never saw.

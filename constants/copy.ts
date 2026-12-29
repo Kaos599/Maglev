@@ -557,6 +557,14 @@ export const historyCopy = {
   },
 } as const;
 
+export const proxyUnavailable = {
+  title: 'Browser proxy unavailable',
+  connection: 'Check that your SOCKS5 proxy is running and the address is correct.',
+  login: 'Android WebView needs a SOCKS5 proxy without a login. No page was opened.',
+  setup: 'Check the proxy address and update Android System WebView. No page was opened.',
+  settings: 'Network settings',
+};
+
 /** Labels for browser tabs, the link menu and pop-ups. */
 /**
  * A phone with no working WebView (Chrome and Android System WebView both off or broken). Maglev's browser, its sign-in
@@ -2129,7 +2137,7 @@ export const highlightCopy = {
 /** app/settings/network.tsx, app/settings/network-advanced.tsx, components/settings/NetworkRestartBanner.tsx, utils/networkStatus.ts */
 export const networkAdvancedCopy = {
   rowTitle: 'Advanced',
-  rowSubtitle: 'Port, encryption, proxy, peer finding and blocked addresses.',
+  rowSubtitle: 'SOCKS5 proxy, port, encryption, peer discovery and blocked addresses.',
   pageTitle: 'Advanced network',
   restartTitle: 'Restart the downloader to apply these changes',
   restartAction: 'Restart',

@@ -3050,7 +3050,7 @@ Use the search box at the top of the **Settings** tab in Maglev to jump directly
 | UPnP | Connection | Asks your router to open the incoming port automatically. Default: On. |
 | DHT | Connection | Finds peers without a tracker through the distributed hash table. Default: On. |
 | Local peer discovery | Connection | Finds peers for the same torrent on your local network. Default: On. |
-| SOCKS5 proxy | Proxy | Sends peer and web traffic through a SOCKS5 proxy. Default: Off. |
+| SOCKS5 proxy | Proxy | Sets the SOCKS5 proxy for downloads and browsing. Maglev's browser needs a proxy without a login. Default: Off. |
 | Host | Proxy | The address of the SOCKS5 proxy. Default: 127.0.0.1. |
 | Port | Proxy | The port the SOCKS5 proxy listens on. Default: 1080. |
 | Username | Proxy | The user name for a proxy that needs a login. Default: None. |
@@ -3289,7 +3289,7 @@ Use the search box at the top of the **Settings** tab in Maglev to jump directly
 | Wi-Fi only | General | Pauses downloads while you are on mobile data. Default: Off. |
 | Share on mobile data | General | Lets finished torrents keep uploading on mobile data; with it off, sharing waits for Wi-Fi. Default: Off. |
 | Only download over a VPN | General | Pauses downloads while no VPN is connected. Default: Off. |
-| Advanced | General | Opens the advanced network settings for port, peer finding, proxy, encryption and the IP blocklist. |
+| Advanced | General | Opens settings for the SOCKS5 proxy, port, encryption, peer discovery and blocked addresses. |
 
 ## Notifications
 

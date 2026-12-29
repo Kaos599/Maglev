@@ -1,3 +1,4 @@
+import { ProxyGate } from '../components/browser/ProxyGate';
 import React, { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { AccessibilityInfo, Platform, AppState, BackHandler, Keyboard, Share, StyleSheet, Text, View, type LayoutChangeEvent, type StyleProp, type ViewStyle } from 'react-native';
 import { useSharedValue } from 'react-native-reanimated';
@@ -242,7 +243,7 @@ function normalSite(raw: string): string | null {
 export default function BrowserRoute({ inTab = false }: { inTab?: boolean }) {
   const hasWebView = useWebViewAvailable();
   if (!hasWebView) return <NoWebView inTab={inTab} />;
-  return <BrowserScreen inTab={inTab} />;
+  return <ProxyGate><BrowserScreen inTab={inTab} /></ProxyGate>;
 }
 
 const NO_DEVICES: readonly string[] = [];

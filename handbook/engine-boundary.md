@@ -1353,6 +1353,10 @@ State rules Rust enforces:
 - Torrents, their states, `pausedBy`, `addedAt` and the config survive process death.
 - A torrent never switches folders and never starts over from zero without the person choosing it. Files deleted while Maglev was closed are not made again on the next start (see Needs your choice).
 
+## Browser proxy
+
+Android's browserProxy resolves after WebView applies the SOCKS5 override or clears it. The browser stays closed on an invalid address, login requirement or unsupported override. Video extraction uses the saved proxy separately through yt-dlp with remote DNS.
+
 ## Error codes
 
 Rust picks the code and writes a plain-English `message`. For Rust's torrent and link codes, the app shows that message unless the tables below give it its own words and buttons. For video-site and sign-in results (Kotlin, yt-dlp) screens never show `message` (`debugMessage` in TS): it can hold yt-dlp's text, which can hold cookie values and account names. Each such code shows the copy Maglev holds for it (`VIDEO_SITE_MESSAGES`, `signInCopy`, `QuickShareText`), and a code without copy shows the fixed fallback ([spec](../specs/video-sites-cookies/README.md#copy-only-from-codes)). A code the app doesn't know falls back to "Something went wrong." with Retry.
