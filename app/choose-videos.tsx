@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { FlatList, Image, ScrollView, StyleSheet, Text, View, useWindowDimensions, type ScrollViewInstance } from 'react-native';
-import { useRouter } from 'expo-router';
+import { AppState, FlatList, Image, ScrollView, StyleSheet, Text, View, useWindowDimensions, type ScrollViewInstance } from 'react-native';
+import { useIsFocused, useRouter } from 'expo-router';
 import { useLinkParams } from '../utils/useLinkParams';
 import { useLeaveScreen } from '../utils/useLeaveScreen';
 import { maglevEngine, type SignInMode, type SignInUse, type VideoQueue } from 'maglev-engine';
@@ -51,7 +51,7 @@ export default function ChooseVideosScreen() {
   }, [router, leave]);
   const queueId = typeof params.queue === 'string' ? params.queue : '';
   const url = typeof params.url === 'string' ? params.url.trim() : '';
-  if (queueId) return <QueueView id={queueId} onClose={close} />;
+  if (queueId) return <QueueView key={queueId} id={queueId} onClose={close} />;
   // One way to leave for the whole screen, so Back and a playlist that has started can't both close it.
   const ticket = params.playlistRead;
   const playlistRead = typeof ticket === 'string' && /^playlist-share-[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(ticket)
@@ -562,6 +562,8 @@ function QueueView({ id, onClose }: { id: string; onClose: () => void }) {
   const { showNotice } = useEngineActions();
   const router = useRouter();
   const [prefs] = useBrowserPrefs();
+  const focused = useIsFocused();
+  const lastSnapshot = useRef<string | null>(null);
   const [queue, setQueue] = useState<VideoQueue | null>(null);
   const [gone, setGone] = useState(false);
   const [stopping, setStopping] = useState(false);
@@ -586,15 +588,18 @@ function QueueView({ id, onClose }: { id: string; onClose: () => void }) {
   useEffect(() => { if (!settled) footerPositioned.current = false; }, [settled]);
 
   useEffect(() => {
+    if (!focused) return;
     let alive = true;
+    let active = AppState.currentState === 'active';
     let generation = 0;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let failedReads = 0;
     const tick = async () => {
+      if (!active) return;
       const mine = ++generation;
-      const res = await maglevEngine.videoWorkList();
+      const res = await maglevEngine.videoWorkList().catch(() => null);
       if (!alive || mine !== generation) return;
-      if (!res.ok) {
+      if (!res?.ok) {
         // A read that failed (the engine is still starting after a launch from the notification) says nothing about the
         // queue, so it is asked again before the screen claims the list is gone.
         failedReads += 1;
@@ -610,6 +615,7 @@ function QueueView({ id, onClose }: { id: string; onClose: () => void }) {
           onClose();
           return;
         }
+        lastSnapshot.current = null;
         setQueue(null);
         setGone(true);
         return;
@@ -617,11 +623,16 @@ function QueueView({ id, onClose }: { id: string; onClose: () => void }) {
       // The list carries a batch's counts only; its entries come from the one-queue call.
       let shown = found;
       if (found.batch) {
-        const full = await maglevEngine.linkQueueGet(id);
+        const full = await maglevEngine.linkQueueGet(id).catch(() => null);
         if (!alive || mine !== generation) return;
-        if (full.ok) shown = { ...found, entries: full.queue.entries };
+        if (full?.ok) shown = { ...found, entries: full.queue.entries };
       }
-      setQueue(shown);
+      setGone(false);
+      const snapshot = JSON.stringify(shown);
+      if (snapshot !== lastSnapshot.current) {
+        lastSnapshot.current = snapshot;
+        setQueue(shown);
+      }
       // A completed cleanup can still change an ended queue.
       if (found.state === 'running' || found.state === 'waitingNetwork' || found.state === 'undoing' || found.cleanupPending) timer = setTimeout(() => void tick(), POLL_MS);
     };
@@ -629,13 +640,22 @@ function QueueView({ id, onClose }: { id: string; onClose: () => void }) {
       if (timer) clearTimeout(timer);
       void tick();
     };
-    void tick();
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (active === (state === 'active')) return;
+      active = state === 'active';
+      generation++;
+      if (timer) clearTimeout(timer);
+      if (active) void tick();
+    });
+    if (active) void tick();
     return () => {
+      subscription.remove();
+      reload.current = () => {};
       alive = false;
       generation++;
       if (timer) clearTimeout(timer);
     };
-  }, [id, onClose]);
+  }, [focused, id, onClose]);
 
   const tryWithAccount = async () => {
     if (busy || stopInFlight.current) return;
