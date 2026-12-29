@@ -1,5 +1,15 @@
 # Compact write buffers and connection recovery
 
+[Expanded results](expanded.md) · [Original cases](matrix.md) · [Additional six](field.md) · [Two downloads](paired-2.md) · [Four downloads](paired-4.md)
+
+## Confirmation
+
+All 650 transfers verified in five rotations at `e5e8d0590`. Auto had the unique lowest median in **18/26** four-way comparisons, including 15/23 HTTP and all three private torrents. Four of the six extra cases were wins. Mobile RTT and edge redirects still favored aria2-next. Maglev finished within 5% of the fastest in 23 cases. Fifteen wins exceeded both 5% and 4 ms with a majority of faster paired rounds against each rival. Small, shared and recover-limit were narrower. See [original samples](matrix.jsonl), [extra samples](field.jsonl), [settings](settings.txt) and [binary hashes](binaries.sha256).
+
+Against the same competitor medians the previous Auto would have won 16/26. The two different rankings came from small (0.2 ms ahead of aria2-next) and large-fast (an unchanged path with variable local I/O). The earlier 15/26 and these 18/26 results describe different runs. They do not establish three new wins caused by the patch. The most consistent targeted change was recover-limit, down 4.0% from 4.6196 to 4.4369 seconds, faster in all five pairs. Opens-up fell 2.8% and delayed-limit 0.2%. No HTTP case got more than 5% slower than the control. CPU medians moved by over 5% in both directions, lower in 13 cases and higher in 11. RSS first places tied aria2-next at 13 each.
+
+The two regressions over 5% were bt-small and bt-large. A [separate ten-round repeat](repeat-bt.jsonl) used CPU 0, seed 8827 and only the two Maglev builds while the speed comparison finished. Small still took 76.3 versus 70.3 ms (two paired wins). Large took 169.2 versus 185.2 ms (six paired wins). RSS was higher in all 20 pairs by roughly 1 MiB. This revision changes HTTP scheduling only. These observations do not identify a cause. The repeat is excluded from the 26-case scores.
+
 [Previous confirmation](../v3/README.md) · [Pilot samples](pilots/) · [Method](../../README.md)
 
 ## Rust changes and evidence
@@ -13,7 +23,7 @@ The [Rust Skills review](../../../../handbook/download-efficiency.md) guided pro
 
 ## Why the six extra scenarios were difficult
 
-The [earlier run](../v2/five-round-field.md) lost all six. The [next run](../v3/field.md) won mobile-tail and large-fast. The following diagnostics use medians of its [raw observations](../v3/field.jsonl). Body time spans the origin's first through last send and excludes earlier setup.
+The [earlier run](../v2/five-round-field.md) lost all six. The [next run](../v3/field.md) won mobile-tail and large-fast. The following diagnostics use medians of its [raw observations](../v3/field.jsonl). The origin's body timer starts on the first GET for more than 1 KiB, before its response delay, and runs through the last chunk sent. The earlier one-byte probe is excluded.
 
 | Case | Evidence and decision |
 | --- | --- |
@@ -41,3 +51,18 @@ done
 ```
 
 The separate executable copies prevent other speed jobs sharing the same executable pages from distorting PSS. Other shared libraries and scheduling still affect the figures. The pilot memory runs used 10 ms sleeps and shared executable paths with speed jobs. Keep them separate. All pilots used the default seed, and none count toward the final standings.
+
+## Memory results
+
+[Two downloads](paired-2.md) · [Four downloads](paired-4.md) · [Raw pairs](paired-2.jsonl) · [Raw groups of four](paired-4.jsonl)
+
+All 84 groups verified all 252 outputs. Per cell the statistic is the median of three sampled peaks from Linux process trees with all roots observed. PSS apportions shared pages, RSS counts them for every process. A 25 ms sleep separates scans, which can miss short spikes. This measures independent cold processes on Linux. It does not establish Android heap consumption, storage latency or power use.
+
+| Four simultaneous downloads | Previous Auto PSS MiB | New Auto PSS MiB | Previous RSS MiB | New RSS MiB |
+| --- | ---: | ---: | ---: | ---: |
+| 6 MiB each | 34.3 | 25.7 | 71.4 | 62.4 |
+| Shared link | 44.7 | 36.4 | 80.9 | 73.2 |
+| Disconnect | 44.8 | 40.6 | 81.8 | 77.7 |
+| Mobile RTT | 35.5 | 35.9 | 72.4 | 72.7 |
+
+The 6 MiB workload used 25% less sampled peak PSS with four processes and 18% less with two. The mobile RTT fixture rose slightly at both concurrency levels. The 24 MiB mobile-tail plan already used 128 KiB blocks. The 128 MiB workload uses the same large-transfer path in both binaries. Large swings there illustrate run-to-run variability and cannot be credited to smaller compact buffers.
