@@ -12,7 +12,8 @@ import subprocess
 import tempfile
 import time
 
-from competitors import command
+from competitors import build_settings, command
+from holdout import PROFILES
 from origin import CASES, MIB, origin
 
 NEW_CASES = {
@@ -22,7 +23,7 @@ NEW_CASES = {
     'large-fast': dict(size=128),
 }
 CASES_RUN = ('small', 'mobile-rtt', 'mobile-tail', 'disconnect', 'recover-limit', 'large-fast')
-ENGINES = ('maglev', 'baseline', 'aria', 'mister', 'fluxdown')
+ENGINES = ('default', 'old8', 'maglev', 'baseline', 'aria', 'mister', 'fluxdown')
 
 
 def memory(roots):
@@ -64,11 +65,12 @@ def run(engine, case, count, timeout, interval):
             stats = {}
             metrics.append(stats)
             source = stack.enter_context(origin(case, data, stats))
-            if engine in ('maglev', 'baseline'):
-                binary = Path(os.environ.get('MAGLEV_BENCH_ENGINES', '/tmp/engines')) / engine
+            if engine in ('maglev', 'baseline', 'default', 'old8'):
+                build, parts = build_settings(engine)
+                binary = Path(os.environ.get('MAGLEV_BENCH_ENGINES', '/tmp/engines')) / build
                 argv = [str(binary.resolve()), source, str(out)]
                 env = {k: v for k, v in os.environ.items() if not k.lower().endswith('_proxy')}
-                env.update(HOME=str(out), MAGLEV_PARTS='0')
+                env.update(HOME=str(out), MAGLEV_PARTS=str(parts))
             else:
                 argv, env = command(engine, source, str(out))
             log = stack.enter_context(tempfile.TemporaryFile())
@@ -106,7 +108,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--engines', nargs='+', choices=ENGINES, default=('maglev', 'aria', 'mister', 'fluxdown'))
-    parser.add_argument('--cases', nargs='+', choices=CASES_RUN + ('short', 'shared', 'single', 'limited', 'staggered', 'sequential', 'no-validator'), default=CASES_RUN)
+    parser.add_argument('--cases', nargs='+', choices=CASES_RUN + tuple(PROFILES) + ('short', 'shared', 'single', 'limited', 'staggered', 'sequential', 'no-validator'), default=CASES_RUN)
     parser.add_argument('--downloads', type=int, choices=(1, 2, 4), default=2)
     parser.add_argument('--rounds', type=int, default=1)
     parser.add_argument('--start-iteration', type=int, default=0)
@@ -114,6 +116,7 @@ def main():
     parser.add_argument('--interval', type=float, default=.1)
     args = parser.parse_args()
     CASES.update(NEW_CASES)
+    CASES.update(PROFILES)
     if {name for _, name in socket.if_nameindex()} != {'lo'}:
         parser.error('requires an isolated network namespace containing only loopback')
     if args.start_iteration < 0 or args.rounds < 1 or not math.isfinite(args.timeout) or args.timeout <= 0 or not math.isfinite(args.interval) or args.interval <= 0:

@@ -18,6 +18,11 @@ from urllib.request import Request, urlopen
 ENGINES = ("fluxdown", "mister", "aria")
 
 
+def build_settings(engine):
+    return {'default': ('maglev', 8), 'manual8': ('maglev', 8),
+            'old8': ('baseline', 8), 'manual16': ('maglev', 16)}.get(engine, (engine, 0))
+
+
 def command(engine: str, source: str, out: str) -> tuple[list[str], dict[str, str]]:
     """Prepare the command and isolated state for a fresh output directory."""
     output = Path(out)

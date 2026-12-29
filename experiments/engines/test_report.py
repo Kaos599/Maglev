@@ -147,3 +147,26 @@ class MemoryTest(unittest.TestCase):
         from contextlib import redirect_stderr
         with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
             self.render([dict(downloads=2), dict(downloads=4)])
+
+
+class AuditTest(unittest.TestCase):
+    def test_current_default_and_prior_default_use_different_binaries(self):
+        from competitors import build_settings
+        self.assertEqual(build_settings('default'), ('maglev', 8))
+        self.assertEqual(build_settings('manual8'), build_settings('default'))
+        self.assertEqual(build_settings('old8'), ('baseline', 8))
+        self.assertEqual(build_settings('maglev'), ('maglev', 0))
+
+    def test_coverage_requires_no_gaps_even_after_duplicates(self):
+        from origin import cover
+        spans = []
+        for a, b in [(8, 10), (0, 4), (7, 9), (0, 4), (1, 2)]:
+            cover(spans, a, b)
+        self.assertEqual(spans, [(0, 4), (7, 10)])
+        cover(spans, 4, 7)
+        self.assertEqual(spans, [(0, 10)])
+
+    def test_holdout_names_are_disjoint(self):
+        from holdout import PROFILES
+        from run import ALL, FIELD_CASES, STRESS_CASES
+        self.assertFalse(set(PROFILES).intersection([*ALL, *FIELD_CASES, *STRESS_CASES]))

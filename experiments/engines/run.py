@@ -9,8 +9,9 @@ import subprocess
 import tempfile
 import time
 
-from competitors import command
+from competitors import build_settings, command
 from field import FIELD_CASES
+from holdout import PROFILES
 from origin import CASES, MIB, origin
 from torrent import TORRENTS, torrent
 
@@ -66,8 +67,7 @@ def run(engine, case, data, timeout, *, config=None):
             if engine in ('aria', 'mister', 'fluxdown'):
                 argv, env = command(engine, source, str(out))
             else:
-                build, parts = {'default': ('baseline', 8), 'manual8': ('maglev', 8),
-                                'manual16': ('maglev', 16)}.get(engine, (engine, 0))
+                build, parts = build_settings(engine)
                 binary = Path(os.environ.get('MAGLEV_BENCH_ENGINES', '/tmp/engines')) / build
                 argv = [str(binary.resolve()), source, str(out)]
                 env = {k: v for k, v in os.environ.items() if not k.lower().endswith('_proxy')}
@@ -84,17 +84,18 @@ def run(engine, case, data, timeout, *, config=None):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     suite = parser.add_mutually_exclusive_group()
+    suite.add_argument('--holdout', action='store_true', help='unscored post-audit workloads')
     suite.add_argument('--stress', action='store_true', help='run unscored origin stress cases')
     suite.add_argument('--field', action='store_true', help='run the separate field workload suite')
     parser.add_argument('--seed', type=int, default=739, help='initial payload seed')
     parser.add_argument('--cases', nargs='+', help='run only selected workloads from the chosen suite')
     parser.add_argument('--engines', nargs='+', choices=['maglev', 'aria', 'mister', 'fluxdown',
-                       'baseline', 'default', 'trial', 'manual8', 'manual16'], default=['maglev', 'aria', 'mister', 'fluxdown'])
+                       'baseline', 'old8', 'default', 'trial', 'manual8', 'manual16'], default=['maglev', 'aria', 'mister', 'fluxdown'])
     parser.add_argument('--rounds', type=int, default=3)
     parser.add_argument('--timeout', type=float, default=35)
     parser.add_argument('--output', type=Path, required=True)
     args = parser.parse_args()
-    extra = FIELD_CASES if args.field else STRESS_CASES if args.stress else None
+    extra = PROFILES if args.holdout else FIELD_CASES if args.field else STRESS_CASES if args.stress else None
     cases = list(extra) if extra else ALL
     args.cases = args.cases or cases
     if any(case not in cases for case in args.cases):

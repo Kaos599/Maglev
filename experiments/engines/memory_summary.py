@@ -25,9 +25,7 @@ def main():
     lines = ['# ' + title, '',
              f'Linux isolated loopback{label}. Values are medians of {args.rounds} per-round sampled peak sums in MiB. A round is usable only with at least three samples where each root process is observed and RSS and PSS are available. Unknown means insufficient evidence, not zero. Timings start after process launches and include polling overhead. Process-tree scans can miss short-lived descendants; RSS counts shared pages per process and PSS apportions them. These are separate cold processes, not an Android shared session.', '',
              '| Case | Engine | Verified | RSS MiB | PSS MiB |', '| --- | --- | --- | ---: | ---: |']
-    for case in ('small', 'short', 'shared', 'single', 'limited', 'staggered', 'sequential', 'no-validator', 'mobile-rtt', 'mobile-tail', 'disconnect', 'recover-limit', 'large-fast'):
-        if not any(r['case'] == case for r in rows):
-            continue
+    for case in dict.fromkeys(row['case'] for row in rows):
         for engine in args.engines:
             group = [r for r in rows if r['case'] == case and r['engine'] == engine]
             peaks = []

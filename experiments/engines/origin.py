@@ -1,4 +1,5 @@
 """Private, deterministic HTTP origin. Rates are MiB/s, latency is per response."""
+from copy import deepcopy
 import re
 import threading
 import time
@@ -36,8 +37,24 @@ class Server(ThreadingHTTPServer):
             super().handle_error(request, client_address)
 
 
+def cover(spans, start, end):
+    """Merge a sent half-open interval. Duplicate traffic cannot complete a hole."""
+    i = 0
+    while i < len(spans) and spans[i][1] < start:
+        i += 1
+    j = i
+    while j < len(spans) and spans[j][0] <= end:
+        start = min(start, spans[j][0])
+        end = max(end, spans[j][1])
+        j += 1
+    spans[i:j] = [(start, end)]
+
+
 @contextmanager
 def origin(case, data, metrics, *, config=None):
+    # Daemon HTTP handlers can outlive the child. Only expose a frozen snapshot.
+    output, metrics = metrics, {}
+    spans = []
     cfg = CASES[case] if config is None else config
     lock = threading.Lock()
     active = set()
@@ -46,6 +63,13 @@ def origin(case, data, metrics, *, config=None):
     metrics.update(requests=0, peak=0, refused=0, sent=0, phases={})
     caps = cfg.get('caps', [(0, 1000)])
     view = memoryview(data)
+
+    def sent(a, end):
+        metrics['sent'] += end - a
+        if 'coverage_s' not in metrics and start is not None:
+            cover(spans, a, end)
+            if spans == [(0, len(data))]:
+                metrics['coverage_s'] = round(time.monotonic() - start, 4)
 
     class Handler(BaseHTTPRequestHandler):
         protocol_version = 'HTTP/1.1'
@@ -83,6 +107,12 @@ def origin(case, data, metrics, *, config=None):
                 if body:
                     if start is None:
                         start = time.monotonic()
+                    if cfg.get('retry_once') and a == size // 4:
+                        now = time.monotonic() - start
+                        if 'retry_at' not in metrics:
+                            metrics['retry_at'] = now
+                            return self.empty(502, **{'Retry-After': str(cfg['retry_once'])})
+                        metrics.setdefault('retry_gap', now - metrics['retry_at'])
                     cap = max(c for c in caps if c[0] <= time.monotonic() - start)[1]
                     if len(active) >= cap or (cfg.get('busy') and not metrics['refused']):
                         metrics['refused'] += 1
@@ -108,7 +138,7 @@ def origin(case, data, metrics, *, config=None):
                 if not body:
                     self.wfile.write(view[a:b+1])
                     with lock:
-                        metrics['sent'] += b - a + 1
+                        sent(a, b + 1)
                     return
                 rate = cfg.get('slow', cfg.get('rate')) if idx == 1 else cfg.get('rate')
                 cutoff = min(b+1, a+MIB//2) if cfg.get('drop') and idx == 1 else b+1
@@ -127,7 +157,7 @@ def origin(case, data, metrics, *, config=None):
                         time.sleep(max(0, deadline-time.monotonic()))
                     self.wfile.write(view[a:end])
                     with lock:
-                        metrics['sent'] += end-a
+                        sent(a, end)
                         p = metrics['phases'].setdefault(str(phase), [0, 0])
                         p[0] += end-a
                         p[1] = max(p[1], min(n, cap))
@@ -147,5 +177,7 @@ def origin(case, data, metrics, *, config=None):
             name = 'start' if cfg.get('redirect') else 'payload.bin'
             yield f'http://127.0.0.1:{server.server_port}/{name}'
         finally:
+            with lock:
+                output.update(deepcopy(metrics))
             server.shutdown()
             worker.join()
