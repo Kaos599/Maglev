@@ -158,7 +158,7 @@ export function StepSlider({ steps, index, nearestIndex, onChange, label, valueT
 const makeStyles = perTheme((c: ThemeColors) =>
   StyleSheet.create({
     root: { justifyContent: 'flex-start', overflow: 'visible' },
-    track: { position: 'absolute', height: TRACK_H, borderRadius: TRACK_H / 2, backgroundColor: c.border },
+    track: { position: 'absolute', height: TRACK_H, borderRadius: TRACK_H / 2, backgroundColor: c.borderStrong },
     selected: { position: 'absolute', height: TRACK_H, borderRadius: TRACK_H / 2, backgroundColor: c.accent },
     hit: { position: 'absolute', width: touch.min, height: touch.min, alignItems: 'center', justifyContent: 'center' },
     thumb: { width: THUMB, height: THUMB, borderRadius: THUMB / 2, backgroundColor: c.accent, borderWidth: 2, borderColor: c.bg },

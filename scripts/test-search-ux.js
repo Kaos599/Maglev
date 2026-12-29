@@ -139,7 +139,7 @@ function check(name, cond, extra) {
   check('row: no seeding/downloading words on screen', !/>[^<{]*(seeding|downloading)[^<]*</.test(visible));
   check('row: accessibility label spells out seeding, downloading, uploaded and via', /seeding/.test(rowCode) && /downloading/.test(rowCode) && /uploaded \$\{/.test(rowCode) && /via \$\{via\}/.test(rowCode));
   check('row: title is one line', /numberOfLines=\{1\}/.test(rowCode));
-  check('row: keeps follow, add, added, risky and dim', /onFollow/.test(rowCode) && /Add \$\{name\}/.test(rowCode) && /, added/.test(rowCode) && /Risky source/.test(rowCode) && /isLowShare/.test(rowCode));
+  check('row: keeps follow, add, added, and warning labels', /onFollow/.test(rowCode) && /Add \$\{name\}/.test(rowCode) && /, added/.test(rowCode) && /Risky source/.test(rowCode) && /sharingBadge\(seeders\)/.test(rowCode));
 
   console.log('\n[settings: search sources]');
   const sp = read('app/settings/search-providers.tsx');

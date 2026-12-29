@@ -140,7 +140,7 @@ const makeStyles = perTheme((c: ThemeColors) =>
       paddingTop: spacing.xs,
       paddingBottom: spacing.sm,
     },
-    cardSkipped: { backgroundColor: 'transparent', borderStyle: 'dashed', opacity: 0.6 },
+    cardSkipped: { backgroundColor: 'transparent', borderStyle: 'dashed' },
     cardSelected: { borderColor: c.accent },
     top: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, minHeight: touch.min },
     rowTarget: { flex: 1, minWidth: 0, minHeight: touch.min, flexDirection: 'row', alignItems: 'center', gap: spacing.sm },

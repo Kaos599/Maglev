@@ -161,7 +161,7 @@ const makeStyles = perTheme((c: ThemeColors) =>
       borderRadius: radius.md,
     },
     cardDanger: { borderColor: alpha(c.danger, 0.5) },
-    expired: { gap: spacing.xs, opacity: 0.7 },
+    expired: { gap: spacing.xs },
     expiredTitle: { ...type.bodyStrong, fontSize: type.size.base, color: c.textMuted },
     title: { ...type.bodyStrong, fontSize: type.size.xl, color: c.text },
     facts: { gap: spacing.xs },

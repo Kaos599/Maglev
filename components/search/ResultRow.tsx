@@ -8,7 +8,7 @@ import { MEDIA_WORD, mediaKind, type MediaKind } from '../../utils/search/mediaT
 import { IconButton, LoadingDots, PressableScale, useNarrowText } from '../ui';
 import { haptic } from '../../constants/haptics';
 import { useSearchPrefs } from '../../utils/prefs/search';
-import { isLowShare, sharingBadge } from './sharing';
+import { sharingBadge } from './sharing';
 
 export interface ResultRowProps {
   name: string;
@@ -60,7 +60,7 @@ function ResultRowImpl({ name, category, sizeBytes, seeders, leechers, age, via,
   // The whole card lights up while a finger is on it (same colour as a pressed ListRow), and stays lit while held.
   const [pressed, setPressed] = useState(false);
   return (
-    <View style={[styles.row, pressed && styles.pressed, isLowShare(seeders) && !added && styles.dim]}>
+    <View style={[styles.row, pressed && styles.pressed]}>
       <PressableScale
         style={styles.main}
         onPress={onOpen}
@@ -152,7 +152,6 @@ const makeStyles = (c: ThemeColors) =>
       borderColor: c.border,
     },
     pressed: { backgroundColor: c.surfaceRaised, borderColor: c.borderStrong },
-    dim: { opacity: 0.6 },
     adding: { width: touch.min, height: touch.min, alignItems: 'center', justifyContent: 'center' },
     badge: { alignSelf: 'flex-start', paddingHorizontal: spacing.sm, paddingVertical: 2, borderRadius: radius.sm, borderWidth: 1, borderColor: c.border },
     badgeText: { ...type.body, fontSize: type.size.xs, color: c.textMuted },
