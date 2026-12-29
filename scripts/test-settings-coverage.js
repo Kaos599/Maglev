@@ -21,7 +21,11 @@ const usingTestCatalog = process.argv.includes("--localised");
 // A few distinct values exercise actual module wiring without enabling a shipping locale.
 if (usingTestCatalog) {
   const fixture = {
-    "appLanguage.label": "应用语言",
+    "settingsB.settings.sections.general": "通用",
+    "appLanguage.label": "语言",
+    "appLanguage.options.system.label": "手机语言",
+    "appLanguage.options.en.label": "英语",
+    "subtitleSettings.languages.title": "语言",
     "settingsA.interface.appearance": "Pruebas de apariencia",
     "settingsIndex.keywords.appearance-language": "preferencia lingüística | localización",
     "settingsIndex.lead.appearance-language": "idioma experimental",
@@ -291,15 +295,20 @@ async function main() {
         errors.push(`Setting '${title}' on app/settings/${page}.tsx has no entry in utils/settingsIndex.ts. Add one (with keywords) and wrap the row in FocusAnchor.`);
       }
     }
-    if (usingTestCatalog && page === "interface") {
+    if (usingTestCatalog && page === "language") {
       const language = SETTINGS_INDEX.find(({ id }) => id === "appearance-language");
-      assert.equal(language.title, "应用语言");
-      assert.equal(language.pageTitle, "Pruebas de apariencia");
-      for (const query of ["应用语言", "语言", "preferencia lingüística", "idioma experimental", "App language", "phone language", "Appearance"]) {
-        assert.ok(searchSettings(query).some(({ id }) => id === language.id), `Language missing for '${query}'`);
+      assert.equal(language.title, "语言");
+      assert.equal(language.page, "language");
+      assert.equal(language.pageTitle, "语言");
+      for (const query of ["语言", "通用 语言", "手机语言", "英语", "preferencia lingüística", "idioma experimental", "App language"]) {
+        const first = searchSettings(query)[0];
+        assert.equal(first?.id, language.id, `Language must rank first for '${query}'`);
+        assert.equal(first.page, "language");
       }
-      assert.equal(searchSettings("idioma experimental")[0]?.id, language.id, "Localized pinned query must rank first");
-      assert.deepEqual(searchSettings("Appearance", [language]).map(({ id }) => id), [language.id], "English page aliases remain searchable");
+      assert.ok(searchSettings("phone language").some(({ id }) => id === language.id), "The picker remains discoverable by phone language");
+      const font = SETTINGS_INDEX.find(({ id }) => id === "appearance-font");
+      assert.equal(font.pageTitle, "Pruebas de apariencia");
+      assert.deepEqual(searchSettings("Appearance", [font]).map(({ id }) => id), [font.id], "English page aliases remain searchable");
       const other = { ...language, id: "other", title: "Reference", keywords: ["localizacion"] };
       const rankings = (query) => searchSettings(query, [language, other]).map(({ id }) => id);
       assert.deepEqual(rankings("localización"), [language.id, other.id]);

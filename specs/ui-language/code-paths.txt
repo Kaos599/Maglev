@@ -1,4 +1,5 @@
-app/settings/interface.tsx
+app/(tabs)/settings.tsx
+app/settings/language.tsx
 constants/languageCopy.ts
 modules/maglev-engine/src/MaglevSettings.types.ts
 modules/maglev-engine/src/MaglevSettingsStore.ts

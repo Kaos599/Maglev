@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { settingsBCopy } from '../../constants/settingsBCopy.ts';
 import { settingsACopy } from '../../constants/settingsACopy.ts';
+import { languageCopy } from '../../constants/languageCopy';
 import { browserSettingsCopy } from '../../constants/browserSettingsCopy';
 import { SETTINGS_TITLE as SUBTITLES_TITLE } from '../../utils/subtitles/copy';
 import { Keyboard, Linking, NativeScrollEvent, NativeSyntheticEvent, ScrollView, ScrollViewInstance, StyleSheet, View } from 'react-native';
@@ -223,6 +224,7 @@ export default function SettingsIndex() {
         : settingsBCopy.states.off;
   const queue = summary.activeDownloads({ count: b.maxActiveDownloads });
   const interfaceValue = summary.appearance({ mode: MODE_LABEL[a.mode], accent: ACCENT_LABEL[a.accent] });
+  const language = languageCopy.options.find((option) => option.value === a.appLanguage)?.label ?? '';
   const network = n.wifiOnly ? summary.wifiOnly : summary.anyNetwork;
   const scheduling = scheduleSummary(schedule);
   const providers = summary.sourcesOn({ count: searchPrefs.enabled.length });
@@ -233,6 +235,7 @@ export default function SettingsIndex() {
 
   const generalRows: RowSpec[] = [
     { icon: 'interface', title: settingsACopy.interface.appearance, value: interfaceValue, route: 'interface' },
+    { icon: 'language', title: languageCopy.label, value: language, route: 'language' },
     { icon: 'assistant', title: settingsACopy.assistant.assistant, value: assistant.enabled ? summary.assistantOn : summary.assistantOff, route: 'assistant' },
     { icon: 'browser', title: browserSettingsCopy.hubTitle, value: browserPrefs.adBlock ? summary.blockingOn : summary.blockingOff, route: 'browser' },
     { icon: 'bell', title: settingsACopy.notifications.notifications, value: alerts, route: 'notifications' },

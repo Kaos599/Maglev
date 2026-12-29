@@ -191,7 +191,7 @@ function createApp({ stubs = {}, engine = {}, params = {}, sheets = [], firstRow
       findNodeHandle: (node) => node?.nativeHandle, NativeModules: {}, InteractionManager: { runAfterInteractions: (fn) => { fn?.(); return { cancel: noop }; } },
     }),
     'expo-router': loose({
-      router, useRouter: () => router, useLocalSearchParams: () => params, useGlobalSearchParams: () => params, useRoute: () => route, useNavigation: () => navigation,
+      router, useRouter: () => router, useRootNavigationState: () => ({ key: "root" }), useLocalSearchParams: () => params, useGlobalSearchParams: () => params, useRoute: () => route, useNavigation: () => navigation,
       useIsFocused: useFront, useFocusEffect, usePathname: () => { const open = usePages(); return open.length > 1 ? `/${open[open.length - 1]}` : '/'; }, useSegments: () => { const open = usePages(); return (open[open.length - 1] ?? '').split('/'); },
       SplashScreen: { preventAutoHideAsync: async () => {}, hideAsync: async () => {} },
       Stack: Object.assign(Stack, { Screen: () => null, Protected: () => null }), Tabs: Object.assign(primitive('Tabs'), { Screen: () => null }),

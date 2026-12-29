@@ -49,7 +49,9 @@ function ResultRow({ entry }: { entry: SettingEntry }) {
   // On a cold start a tap can land before the root layout has mounted; pushing then throws. Wait for it.
   const ready = Boolean(useRootNavigationState()?.key);
   const [pending, setPending] = useState(false);
-  const subtitle = entry.section ? settingsBCopy.settings.search.resultLocation({ page: entry.pageTitle, section: entry.section }) : entry.pageTitle;
+  const subtitle = entry.section
+    ? settingsBCopy.settings.search.resultLocation({ page: entry.pageTitle, section: entry.section })
+    : entry.page === 'language' ? settingsBCopy.settings.sections.general : entry.pageTitle;
   const open = () => {
     // A route may carry its own query (for example /stats?sheet=ticket). Router params replace the pathname's query,
     // so split it out and send both, or the screen never sees the query.

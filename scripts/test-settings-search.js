@@ -81,6 +81,7 @@ async function main() {
   // Changed since v1.7: each query lands on the actual row that opens or contains the action.
   const { pickAnchor, rowKey, sectionKey } = await import(pathToFileURL(path.join(root, 'components/settings/settingsFocusMatch.ts')).href);
   const changed = [
+    ['App language', 'appearance-language', 'language', 'Language'],
     ['clear passwords', 'browser-clear-data', 'browser-privacy', 'Clear browsing data'],
     ['donation reminders', 'notifications-reminders', 'notifications', 'Reminders'],
     ['open reminder settings', 'notifications-reminders', 'notifications', 'Reminders'],
@@ -666,8 +667,13 @@ async function main() {
     ["Phone’s language", "appearance-language"],
     ["UI language", "appearance-language"],
     ["language", "appearance-language"],
+    ["General Language", "appearance-language"],
+    ["Language General", "appearance-language"],
+    ["Appearance language", "appearance-language"],
+    ["Languages", "subtitles-languages"],
     ["subtitle languages", "subtitles-languages"],
     ["English", "subtitles-languages"],
+    ["phone language", "subtitles-languages"],
     ["sound quality", "video-sites-audio-quality"],
     ["audio quality", "video-sites-audio-quality"],
     ["mp3", "video-sites-audio-format"],

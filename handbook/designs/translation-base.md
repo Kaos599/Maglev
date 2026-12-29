@@ -2,7 +2,7 @@
 
 Tracking issue [#549](https://github.com/Kaos599/Maglev/issues/549). The English source covers registered UI copy, settings search, accessibility labels and Android resources. Regenerate [the UI catalog](../../locales/en.json) after editing copy. Edit the [Android source](../../modules/maglev-engine/android/src/main/res/values/strings.xml) directly. The original estimates and build units below record the migration plan.
 
-Settings → Appearance → App language saves either **Phone's language** or **English**. Both resolve to English in this build. No additional language is advertised to Android. Weblate is not needed to build, test or run the app.
+Settings → General → Language saves either **Phone's language** or **English**. Both resolve to English in this build. No additional language is advertised to Android. Weblate is not needed to build, test or run the app.
 
 Maglev never ships machine translation. Each language needs a native translator and a native reviewer before it ships.
 
@@ -330,7 +330,7 @@ Order of value: U1, U2 and U7 are the base. Once they are in, every new string c
 
 ## Acceptance rules
 
-1. Existing English remains unchanged except for deliberate additions such as App language. The snapshot check and the existing render tests prove it for TS; the phone checks for Kotlin.
+1. Existing English remains unchanged except for deliberate additions such as Language. The snapshot check and the existing render tests prove it for TS; the phone checks for Kotlin.
 2. After U5 and U6, the guardrail baseline is empty and deleted.
 3. `npm test && npm run test:assistant` and `npx tsc --noEmit` pass on each unit.
 4. No new dependency in phase 1.
@@ -353,7 +353,7 @@ Needed before any language ships:
 2. **Weblate:** project on Hosted Weblate Libre with two components (`locales/*.json` as i18next JSON v4, `res/values-*/strings.xml` as Android strings), no machine translation services installed, reviews on, commits only of approved strings, pull requests into `dev`.
 3. **Plural rules** for the language in `pluralRules.ts` (Spanish: `one`, `many`, `other`; Korean: `other`).
 4. **Locale resolution** in `uiLocale()` picks the catalog; `formatLocale()` follows the UI language.
-5. **Language picker** in Settings → Appearance, with "Phone's language" first. Android 13+: the per-app language list through `expo-localization`'s `supportedLocales` plugin option or AGP's `generateLocaleConfig` (one, not both). Changing language reloads the JS bundle, because copy is resolved at load; this flow needs a decision on how to reload.
+5. **Language picker** in Settings → General → Language, with "Phone's language" first. Android 13+: the per-app language list through `expo-localization`'s `supportedLocales` plugin option or AGP's `generateLocaleConfig` (one, not both). Changing language reloads the JS bundle, because copy is resolved at load; this flow needs a decision on how to reload.
 6. **Engine text:** the 20 `debugMessage` readers show code copy when the UI is not English.
 7. **Fonts:** Korean needs Hangul. Inter and Space Mono have none; check the system fallback renders cleanly in every font style. Never subset fonts.
 8. **Layout:** check long Spanish strings against fixed slots (the 9-character speed slot, tab labels, buttons). Korean has no plural forms and different word order; templates must allow it.

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Exercise the actual Appearance controls and read the saved setting from a second app.
+// Open Language from Settings, change it and read the saved setting from a second app.
 const assert = require('node:assert/strict');
 const { createApp } = require('./lib/render-screen');
 const { DEFAULT_SETTINGS, SETTINGS_SCHEMA_VERSION } = require('../modules/maglev-engine/src/MaglevSettings.types.ts');
@@ -33,28 +33,68 @@ async function main() {
       sheets: ['AppIconSection', 'TabsSection', 'DensitySheet', 'DensityThumb'],
     });
   }
+  const home = (app) => app.React.createElement(app.use('app/(tabs)/settings').default);
+  const language = (app) => app.React.createElement(app.use('app/settings/language').default);
+  const chips = (app) => app.all('Chip').filter((p) => p.role === 'radio');
+  const chip = (app, label) => chips(app).find((p) => p.label === label);
+  const phone = "Phone's language";
   const app = open();
   const { settingsStore } = app.use('modules/maglev-engine/src/MaglevSettingsStore');
-  await app.mount(app.React.createElement(app.use('app/settings/interface').default));
-  const chip = (label) => app.find('Chip', p => p.label === label && p.role === 'radio');
-  const phone = "Phone's language";
-  assert.equal(chip(phone).selected, true);
-  assert.equal(chip('English').selected, false);
-  assert.match(app.text, /English is the only language available/);
-  await app.run(() => chip('English').onPress());
-  assert.equal(chip(phone).selected, false);
-  assert.equal(chip('English').selected, true);
-  assert.equal(settingsStore.getSettings().appearance.appLanguage, 'en');
-  await app.unmount();
+  await app.mount(home(app));
+  try {
+    const rows = app.all('ListRow').filter((p) => p.title === 'Language');
+    assert.equal(rows.length, 1, 'Language has one row on the Settings home');
+    assert.equal(rows[0].value, phone);
+    assert.equal(rows[0].icon, 'language');
+    await app.run(() => rows[0].onPress());
+    assert.deepEqual(app.routes.at(-1), ['push', '/settings/language']);
+
+    await app.show(app.React.createElement(app.use('components/settings/SettingsSearch').SettingsSearchResults, { query: 'app language' }));
+    const result = app.all('ListRow')[0];
+    assert.equal(result.title, 'Language');
+    assert.equal(result.subtitle, 'General', 'the result locates the page without repeating its title');
+
+    await app.run(() => result.onPress());
+    assert.deepEqual(app.routes.at(-1), ['push', { pathname: '/settings/language', params: { focus: 'appearance-language' } }]);
+
+    await app.show(language(app));
+    assert.equal(app.find('Screen').title, 'Language');
+    assert.ok(!app.all('Text').some((p) => p.children === 'Language'), 'the screen title already names the radio group');
+    assert.deepEqual(chips(app).map((p) => p.label), [phone, 'English']);
+    assert.equal(chip(app, phone).selected, true);
+    assert.equal(chip(app, 'English').selected, false);
+    assert.match(app.text, /English is the only language available right now\./);
+    await app.run(() => {
+      chip(app, 'English').onPress();
+      chip(app, phone).onPress();
+    });
+    assert.equal(settingsStore.getSettings().appearance.appLanguage, 'system', 'the last tap wins within one render');
+    await app.run(() => chip(app, 'English').onPress());
+    assert.equal(chip(app, phone).selected, false);
+    assert.equal(chip(app, 'English').selected, true);
+    assert.equal(settingsStore.getSettings().appearance.appLanguage, 'en');
+
+    await app.show(home(app));
+    assert.equal(app.find('ListRow', (p) => p.title === 'Language').value, 'English');
+    await app.show(app.React.createElement(app.use('app/settings/interface').default));
+    assert.equal(chip(app, phone), undefined, 'Appearance has no duplicate language control');
+    assert.equal(chip(app, 'English'), undefined);
+  } finally {
+    await app.unmount();
+  }
 
   const restarted = open();
   const restored = restarted.use('modules/maglev-engine/src/MaglevSettingsStore').settingsStore;
   assert.equal(restored.getSettings().appearance.appLanguage, 'en', 'pin survives a fresh app');
-  await restarted.mount(restarted.React.createElement(restarted.use('app/settings/interface').default));
-  await restarted.run(() => restarted.find('Chip', p => p.label === phone).onPress());
-  assert.equal(restored.getSettings().appearance.appLanguage, 'system');
-  assert.equal(JSON.parse(data.get('maglev_settings')).settings.appearance.appLanguage, 'system');
-  await restarted.unmount();
-  console.log('App language preference, migration, backup, controls and restart passed.');
+  await restarted.mount(language(restarted));
+  try {
+    assert.equal(chip(restarted, 'English').selected, true);
+    await restarted.run(() => chip(restarted, phone).onPress());
+    assert.equal(restored.getSettings().appearance.appLanguage, 'system');
+    assert.equal(JSON.parse(data.get('maglev_settings')).settings.appearance.appLanguage, 'system');
+  } finally {
+    await restarted.unmount();
+  }
+  console.log('App language routing, choices, migration, backup and restart passed.');
 }
 main().catch((error) => { console.error(error); process.exitCode = 1; });

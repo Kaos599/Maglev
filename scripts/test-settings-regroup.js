@@ -67,7 +67,7 @@ async function main() {
     check(`${g} renders ${listName}`, jsx[groups.indexOf(g)].includes(`${listName}.map`));
     check(`${g} rows are ${expected.join(', ')}`, JSON.stringify(rows) === JSON.stringify(expected), rows.join(', '));
   };
-  orderOf('General', 'generalRows', ['Appearance', 'Assistant', 'Browser', 'Notifications', 'Backup and restore']);
+  orderOf('General', 'generalRows', ['Appearance', 'Language', 'Assistant', 'Browser', 'Notifications', 'Backup and restore']);
   orderOf('Finding things', 'findRows', ['Search sources', 'Auto-download', 'Subtitles']);
   orderOf('Network and power', 'networkRows', ['Network', 'Power']);
   orderOf('App', 'appRows', ['About', 'Updates']);
@@ -100,6 +100,8 @@ async function main() {
   check('downloads.tsx has Close when done and Resume after restart', /Close when done/.test(dl) && /Resume after restart/.test(dl) && /autoExitOnComplete/.test(dl) && /resumeAfterRestart/.test(dl));
   check('Link downloads sits between Adding and When downloads finish', dl.indexOf('<PartsSection') > dpos[1] && dl.indexOf('<RetrySection') < dpos[2]);
   check('layout registers settings/downloads', read('app/_layout.tsx').includes('name="settings/downloads"'));
+  check('General opens the Language page', /title: 'Language'[^}]*route: 'language'/.test(listOf('generalRows')) &&
+    exists('app/settings/language.tsx') && read('app/_layout.tsx').includes('name="settings/language"'));
 
   // Moved rows are gone from their old pages.
   const storage = readWithTitles('app/settings/storage.tsx');
