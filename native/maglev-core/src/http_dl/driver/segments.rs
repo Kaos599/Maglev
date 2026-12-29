@@ -3127,7 +3127,7 @@ mod tests {
             let (port, stats) = serve(data.clone(), Mode::ShortBody).await;
             let url = format!("http://127.0.0.1:{port}/file.bin");
             d.update("dl_a", |r, _| r.url = url.clone());
-            let raw = reqwest::Client::builder().no_proxy().build().unwrap();
+            let raw = librqbit::maglev_tls::client_builder().no_proxy().build().unwrap();
             let client = Client::plain(raw.clone());
             let writable = Arc::new(PartsShared::new(file.try_clone().unwrap(), segs.clone(), total, ETAG.into(), 0, Arc::default()));
             let stop = d.segment_loop("dl_a", &client, &writable, 0, None, "127.0.0.1", false).await;
