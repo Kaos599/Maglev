@@ -762,46 +762,65 @@ export function createStatsStore(db: StatsDb, _prefs: () => StatsPrefs) {
           o.daily += batch.length - before.n;
         }
         const accepted = new Set<string>();
-        for (const m of s.monthly) {
-          if (phoneMonths.has(m.month) || rowMonths.has(m.month) || accepted.has(m.month)) continue;
-          const written = await t.run(
-            'INSERT OR IGNORE INTO stats_monthly (month, downloaded, uploaded, wifi, mobile, finished, active_secs, retried) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-            [m.month, m.downloaded, m.uploaded, m.wifi, m.mobile, m.finished, m.activeSecs, m.retried],
-          );
-          if (written.changes !== 1) throw new Error('Stats month was not restored');
-          o.monthly++;
+        const months = s.monthly.filter((m) => {
+          if (phoneMonths.has(m.month) || rowMonths.has(m.month) || accepted.has(m.month)) return false;
           accepted.add(m.month);
-        }
-        for (const p of s.parts) {
-          if (!accepted.has(p.month)) continue;
-          const values = [p.month, p.dim, p.key, p.count, p.bytes, p.secs];
-          const write = await t.run(
-            'INSERT OR IGNORE INTO stats_monthly_part (month, dim, key, count, bytes, secs) VALUES (?, ?, ?, ?, ?, ?)', values,
+          return true;
+        });
+        for (const batch of restoreBatches(months, 8, (m) => m.month)) {
+          const written = await t.run(
+            `INSERT OR IGNORE INTO stats_monthly (month, downloaded, uploaded, wifi, mobile, finished, active_secs, retried) VALUES ${valueRows(batch.length, 8)}`,
+            batch.flatMap((m) => [m.month, m.downloaded, m.uploaded, m.wifi, m.mobile, m.finished, m.activeSecs, m.retried]),
           );
-          if (write.changes === 0 && !(await t.all(
-            'SELECT 1 FROM stats_monthly_part WHERE month = ? AND dim = ? AND key = ? AND count = ? AND bytes = ? AND secs = ?', values,
-          )).length) throw new Error('Stats month breakdown was not restored');
+          if (written.changes !== batch.length) throw new Error('Stats month was not restored');
+          o.monthly += written.changes;
+        }
+        const parts = s.parts.filter((p) => accepted.has(p.month));
+        for (const batch of restoreBatches(parts, 6, (p) => JSON.stringify([p.month, p.dim, p.key]))) {
+          const values = batch.map((p) => [p.month, p.dim, p.key, p.count, p.bytes, p.secs]);
+          const write = await t.run(
+            `INSERT OR IGNORE INTO stats_monthly_part (month, dim, key, count, bytes, secs) VALUES ${valueRows(batch.length, 6)}`,
+            values.flat(),
+          );
+          if (write.changes !== batch.length) {
+            for (const params of values) {
+              if (!(await t.all(
+                'SELECT 1 FROM stats_monthly_part WHERE month = ? AND dim = ? AND key = ? AND count = ? AND bytes = ? AND secs = ?', params,
+              )).length) throw new Error('Stats month breakdown was not restored');
+            }
+          }
           o.parts += write.changes;
         }
-        for (const b of s.best) {
-          if (!accepted.has(b.month)) continue;
-          const values = [b.month, b.what, b.value, b.via, b.host, b.at];
+        const best = s.best.filter((b) => accepted.has(b.month));
+        for (const batch of restoreBatches(best, 6, (b) => JSON.stringify([b.month, b.what]))) {
+          const values = batch.map((b) => [b.month, b.what, b.value, b.via, b.host, b.at]);
           const write = await t.run(
-            'INSERT OR IGNORE INTO stats_monthly_best (month, what, value, via, host, at) VALUES (?, ?, ?, ?, ?, ?)', values,
+            `INSERT OR IGNORE INTO stats_monthly_best (month, what, value, via, host, at) VALUES ${valueRows(batch.length, 6)}`,
+            values.flat(),
           );
-          if (write.changes === 0 && !(await t.all(
-            'SELECT 1 FROM stats_monthly_best WHERE month = ? AND what = ? AND value = ? AND via IS ? AND host IS ? AND at = ?', values,
-          )).length) throw new Error('Stats month record was not restored');
+          if (write.changes !== batch.length) {
+            for (const params of values) {
+              if (!(await t.all(
+                'SELECT 1 FROM stats_monthly_best WHERE month = ? AND what = ? AND value = ? AND via IS ? AND host IS ? AND at = ?', params,
+              )).length) throw new Error('Stats month record was not restored');
+            }
+          }
           o.best += write.changes;
         }
-        for (const m of s.milestones) {
+        for (const batch of restoreBatches(s.milestones, 3, (m) => m.key)) {
+          const values = batch.map((m) => [m.key, m.at, m.seen]);
           const write = await t.run(
-            'INSERT INTO stats_milestones (key, at, seen) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET at = min(at, excluded.at), seen = max(seen, excluded.seen)',
-            [m.key, m.at, m.seen],
+            `INSERT INTO stats_milestones (key, at, seen) VALUES ${valueRows(batch.length, 3)}
+             ON CONFLICT(key) DO UPDATE SET at = min(at, excluded.at), seen = max(seen, excluded.seen)`,
+            values.flat(),
           );
-          if (write.changes === 0 && !(await t.all(
-            'SELECT 1 FROM stats_milestones WHERE key = ? AND at <= ? AND seen >= ?', [m.key, m.at, m.seen],
-          )).length) throw new Error('Stats milestone was not restored');
+          if (write.changes !== batch.length) {
+            for (const params of values) {
+              if (!(await t.all(
+                'SELECT 1 FROM stats_milestones WHERE key = ? AND at <= ? AND seen >= ?', params,
+              )).length) throw new Error('Stats milestone was not restored');
+            }
+          }
           o.milestones += write.changes;
         }
         if (s.meta.blocked_since) {
