@@ -111,6 +111,7 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
     playlistSites.includes('acct == null && !read.memoryOnly && !keepsCookies && !read.killing') &&
     playlistSites.includes('read.publishCaptions = captionLinks.stage(read.url, raw)') &&
     /read\.cache\.release\(last = read\.holders\.isEmpty\(\)\)[\s\S]*?if \(write != null\) \{\s*read\.publishCaptions/.test(playlistSites) &&
+    /if \(mode == SIGN_IN_AUTO && pageProxy\(\) == null\) \{\s*val files = captionLinks\.save/.test(playlistSites) &&
     /captionLinks\.save\(clean, languages, dir\)[\s\S]*?if \(files != null\) return files[\s\S]*?ensureReadReady/.test(playlistSites));
 
   const V = await import('../utils/videoSites.ts');

@@ -2637,7 +2637,8 @@ object VideoSites {
         }
         limitRead(holder, null)
         try {
-            if (mode == SIGN_IN_AUTO) {
+            // The direct caption client has no page proxy. Let the extractor route these reads.
+            if (mode == SIGN_IN_AUTO && pageProxy() == null) {
                 val files = captionLinks.save(clean, languages, dir) { url ->
                     onRunning?.invoke()
                     captionLinks.request(url) { call ->
