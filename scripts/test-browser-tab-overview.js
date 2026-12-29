@@ -74,12 +74,13 @@ async function run() {
     target.onPress();
   });
   const action = text => press('ListRow', p => p.title === text);
+  const confirm = text => press('Button', p => p.label === text && p.variant === 'dangerFilled' && p.guardKey);
   const options = () => press('IconButton', p => p.accessibilityLabel === 'Tab options');
   await options();
   assert(!app.find('ListRow', p => ['Close menu', 'Close all groups'].includes(p.title)));
   await action('Close all');
   assert.deepEqual(closed, []);
-  await action('Cancel');
+  await press('Button', p => p.label === 'Cancel');
   assert.deepEqual(closed, []);
   await options();
   await action('Close all');
@@ -90,7 +91,7 @@ async function run() {
   assert(!app.find('Sheet', p => p.visible), 'a stale confirmation cannot return on Undo');
   await options();
   await action('Close all');
-  await action('Close all');
+  await confirm('Close all');
   assert.deepEqual(closed, ['tabs']);
 
   await app.show(h(TabSwitcher, { ...props, state: emptied, entries: switcherEntries(emptied), onNewTab: useBlank }));
@@ -152,8 +153,9 @@ async function run() {
   await options();
   await action('Close all groups');
   assert.match(app.find('Sheet', p => p.visible).subtitle, /3 tabs/);
-  assert.equal(app.all('ListRow').find(p => ['Close all groups', 'Cancel'].includes(p.title)).title, 'Cancel');
-  await action('Close all groups');
+  assert(app.find('ButtonPair'), 'confirmation uses the shared action pair');
+  assert(app.find('Button', p => p.label === 'Cancel' && p.variant === 'secondary'));
+  await confirm('Close all groups');
   assert.equal(field().value, '');
   await app.run(() => section().onChange('tabs'));
   await app.run(() => undo());
@@ -221,7 +223,7 @@ async function run() {
   await press('IconButton', p => p.accessibilityLabel === 'Options for Summer');
   await action('Delete group');
   assert.deepEqual(events.at(-1), ['reopen','saved']);
-  await action('Delete group');
+  await confirm('Delete group');
   assert.deepEqual(events.at(-1), ['forget','saved']);
   prefs.privateBrowsing = true;
   await app.show(h(TabSwitcher, { ...props, key: 'shelf', groups: actions }));

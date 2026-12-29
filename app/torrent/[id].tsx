@@ -1928,7 +1928,7 @@ function SelectedFileActions({
                 accessibilityState={{ disabled: false }}
                 accessibilityLabel={accessibilityLabel}
                 onPress={onPress}
-                style={styles.selectAction}
+                style={(pressed) => [styles.selectAction, pressed && styles.selectAllPressed]}
               >
                 <PixelIcon name={icon} color={color} />
                 <Text
@@ -1967,8 +1967,10 @@ const makeStyles = (c: ThemeColors) =>
     centered: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: spacing.md, paddingHorizontal: spacing.xxxl },
     loadingBar: { width: '60%' },
     selectBar: {
-      borderTopLeftRadius: 16,
-      borderTopRightRadius: 16,
+      borderTopLeftRadius: radius.lg,
+      borderTopRightRadius: radius.lg,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: c.border,
       backgroundColor: c.surface,
       overflow: 'hidden',
       flexShrink: 1,
@@ -1987,7 +1989,7 @@ const makeStyles = (c: ThemeColors) =>
     selectAllPressed: { backgroundColor: c.surfaceRaised },
     selectAllLabel: { ...type.bodyStrong, fontSize: type.size.base, color: c.textMuted, textAlign: 'center' },
     selectActionRow: { flexDirection: 'row' },
-    selectAction: { flex: 1, minWidth: 48, minHeight: 60, alignItems: 'center', justifyContent: 'center', gap: spacing.xs, padding: spacing.xs },
+    selectAction: { flex: 1, minWidth: touch.min, minHeight: touch.min, borderRadius: radius.md, alignItems: 'center', justifyContent: 'center', gap: spacing.xs, padding: spacing.xs },
     selectActionLabel: { ...type.body, fontSize: type.size.md, textAlign: 'center' },
     selectCount: { ...type.bodyStrong, fontSize: type.size.base, color: c.text, flex: 1 },
     muted: { ...type.body, fontSize: type.size.md, color: c.textMuted },

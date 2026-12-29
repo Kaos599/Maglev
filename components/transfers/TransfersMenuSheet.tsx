@@ -1,3 +1,4 @@
+import { afterSheetCloses } from '../browser/FloatingSheet';
 import React, { useMemo } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { ListRow, Sheet } from '../ui';
@@ -70,7 +71,7 @@ export function TransfersMenuSheet(p: TransfersMenuSheetProps) {
       ) : null}
       <ListRow icon="folder" title={copy.openFolder} subtitle={copy.openFolderBody} accessibilityLabel={copy.openFolder} onPress={run(p.onOpenFolder)} />
       <View style={styles.rule} accessibilityElementsHidden importantForAccessibility="no-hide-descendants" />
-      <StopMaglevRow onPress={run(p.onStop)} />
+      <StopMaglevRow onPress={run(() => afterSheetCloses(p.onStop))} />
     </Sheet>
   );
 }

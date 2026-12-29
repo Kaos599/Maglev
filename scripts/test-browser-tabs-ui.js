@@ -22,7 +22,7 @@ check('link grouping goes directly from LinkMenu to the tab store without a setu
   scr.includes('const openLinkInGroup = useCallback(') && scr.includes('tabs.openInGroup(activeIdRef.current, url)') &&
   scr.includes('? openLinkInGroup : undefined') && !scr.includes('<GroupSheet'));
 check('the group strip uses the same plain plus as the group page',
-  read('components/browser/GroupStrip.tsx').includes('icon="plus" color={colors.textFaint} accessibilityLabel={G.newTabInLabel(group.name)}'));
+  read('components/browser/GroupStrip.tsx').includes('icon="plus" accessibilityLabel={G.newTabInLabel(group.name)}'));
 const preview = read('components/browser/TabPreviewCard.tsx');
 const menu = read('components/browser/LinkMenu.tsx');
 const card = read('components/browser/PopupCard.tsx');

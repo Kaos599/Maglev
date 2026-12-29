@@ -10,7 +10,7 @@ import { useEngineActions, useEngineFact, useEngineState, type EngineTelemetryVa
 import { useSettings } from '../context/SettingsContext';
 import { ThemeColors, alpha, radius, spacing, type } from '../constants/theme';
 import { haptic } from '../constants/haptics';
-import { audioCopy, empty, mobileDataLine, notices, photoCopy, queueCopy, videoReadErrorTitle } from '../constants/copy';
+import { audioCopy, downloadOptionsNotice, empty, mobileDataLine, notices, photoCopy, queueCopy, videoReadErrorTitle } from '../constants/copy';
 import { hostOf } from '../utils/browserUrl';
 import { ArrivalSlide, useArrival } from '../components/ui/ArrivalSlide';
 import { Banner, Button, ButtonPair, EmptyBlock, ListRow, MorphButton, PressableScale, ProgressBar, RadioCard, Screen, SegmentedControl, SelectionRow, Sheet, TextField, Toggle, useMorphSettle, useNarrowText } from '../components/ui';
@@ -730,7 +730,7 @@ function DownloadOptions({ url, holder, since, file, handoff, ticketSite, accoun
     if (activeMode === 'video' && tier && !selectedTier) {
       setTier(null);
       setAddStopped(false);
-      setAddError(`${C.qualityChanged} Tap Download or Add to queue again to confirm.`);
+      setAddError(`${C.qualityChanged} ${downloadOptionsNotice.confirmAgain}`);
       return;
     }
     addingRef.current = true;
@@ -863,7 +863,7 @@ function DownloadOptions({ url, holder, since, file, handoff, ticketSite, accoun
       const notice = rateChanged || (sound && asked && !sound.label && !asked.label)
         ? C.qualityChanged
         : sound?.label ? `The sound track is now ${sound.label}.` : "We couldn't confirm the sound track.";
-      setAddError(`${notice} Tap Download or Add to queue again to confirm.`);
+      setAddError(`${notice} ${downloadOptionsNotice.confirmAgain}`);
       return;
     }
     if (!picked && !itemMode) return;
@@ -1014,7 +1014,7 @@ function DownloadOptions({ url, holder, since, file, handoff, ticketSite, accoun
         actionBeside
       />
     ) : (
-      <Banner tone="danger" title={addError} />
+      <Banner tone="danger" title={downloadOptionsNotice.title} body={addError} />
     )
   ) : null;
 
