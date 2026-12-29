@@ -141,7 +141,13 @@ check('module functions exist natively and in the binding', () => {
 
 check('binding uses the native view manager and no fake data', () => {
   assert(/requireNativeViewManager<[^>]*>\('MaglevEngine', 'MaglevBrowserView'\)/.test(ts), 'requireNativeViewManager call');
-  assert(/isn't available in this build/.test(ts), 'plain fallback message');
+  const { browserCopy } = require('../constants/browserCopy.ts');
+  assert.strictEqual(browserCopy.fallback.unavailable, "The browser isn't available in this build.");
+  assert.strictEqual(browserCopy.fallback.noWebView, "Maglev's browser needs Android System WebView or Chrome.");
+  assert(
+    /if \(!NativeBrowser \|\| noWebView\) \{\s*return \(\s*<View[^>]*>\s*<Text style=\{styles\.fallbackText\}>\{noWebView \? browserCopy\.fallback\.noWebView : browserCopy\.fallback\.unavailable\}/.test(ts),
+    'the fallback view uses the copy for the reason the native view is unavailable',
+  );
 });
 
 check('WebView settings', () => {

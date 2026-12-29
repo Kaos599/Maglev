@@ -1,13 +1,16 @@
-import { REPO_URL } from '../components/settings/StarTicket';
+import { defineCopy } from '../utils/i18n/defineCopy.ts';
+import { msg } from '../utils/i18n/messages.ts';
 
-export const LICENCE_URL = `${REPO_URL}/blob/main/LICENSE`;
+const REPO_URL = 'https://github.com/Kaos599/Maglev';
+// The licenses screen appends `/blob/main/LICENSE` to this repository URL.
+export const LICENCE_URL = [REPO_URL, 'blob', 'main', 'LICENSE'].join('/');
 
 export const SPONSORS_URL = 'https://github.com/sponsors/Kaos599';
 export const KOFI_URL = 'https://ko-fi.com/kaos599';
 export const REDDIT_URL = 'https://www.reddit.com/r/MaglevDownloader/';
 export const UPI_ID = 'dayal.28@superyes';
 
-export const aboutExtrasCopy = {
+const aboutMessages = defineCopy('aboutExtras', {
   tagline: 'Downloads almost any link: videos, files, magnets and torrents.',
   licence: { title: 'Open-source license', value: 'GPL-3.0', hint: 'Opens the license page' },
   website: { title: 'Website', hint: 'Opens the Maglev website in your browser' },
@@ -21,7 +24,7 @@ export const aboutExtrasCopy = {
   },
   releaseNotes: 'Release notes',
   openFailed: "Couldn't open that link. Try again in a browser.",
-  releaseNotesFor: (version: string) => `Release notes for ${version}`,
+  releaseNotesFor: msg<{ version: string }>('Release notes for {{version}}'),
   licences: {
     title: 'Licenses',
     intro: 'Maglev is free software under the GNU General Public License v3.0.',
@@ -55,14 +58,14 @@ export const aboutExtrasCopy = {
       subtitle: 'Monthly or one-time',
       hint: 'Opens GitHub Sponsors',
       linkCopied: "Couldn't open the link. Link copied.",
-      linkFailed: (url: string) => `Couldn't open the link. ${url}`,
+      linkFailed: msg<{ url: string }>("Couldn't open the link. {{url}}"),
     },
     kofi: {
       title: 'Ko-fi',
       subtitle: 'One-time tips',
       hint: 'Opens Ko-fi',
       linkCopied: "Couldn't open the link. Link copied.",
-      linkFailed: (url: string) => `Couldn't open the link. ${url}`,
+      linkFailed: msg<{ url: string }>("Couldn't open the link. {{url}}"),
     },
     upi: {
       title: 'UPI',
@@ -71,8 +74,8 @@ export const aboutExtrasCopy = {
       back: 'Back',
       backHint: 'Returns to the support options',
       copied: 'ID copied',
-      copyFailed: `UPI ID: ${UPI_ID}`,
-      qrLabel: `UPI QR code for ${UPI_ID}`,
+      copyFailed: msg<{ id: string }>('UPI ID: {{id}}'),
+      qrLabel: msg<{ id: string }>('UPI QR code for {{id}}'),
       copy: 'Copy ID',
       note: 'Scan this code or copy the ID into your payment app.',
     },
@@ -87,10 +90,30 @@ export const aboutExtrasCopy = {
   },
   carousel: {
     region: 'Promotions, 2 items',
-    slide: (n: number, total: number, name: string) => `${n} of ${total}: ${name}`,
+    slide: msg<{ n: number; total: number; name: string }>('{{n}} of {{total}}: {{name}}'),
     starName: 'Give Maglev a star on GitHub',
     supportName: 'Support Maglev',
-    show: (n: number, total: number, name: string) => `Ticket ${n} of ${total}: ${name}`,
+    show: msg<{ n: number; total: number; name: string }>('Ticket {{n}} of {{total}}: {{name}}'),
   },
-} as const;
+} as const, ['licence.value', 'reddit.subtitle', 'support.sponsors.title', 'support.kofi.title', 'support.upi.title']);
+
+export const aboutExtrasCopy = {
+  ...aboutMessages,
+  releaseNotesFor: (version: string) => aboutMessages.releaseNotesFor({ version }),
+  support: {
+    ...aboutMessages.support,
+    upi: {
+      ...aboutMessages.support.upi,
+      copyFailed: aboutMessages.support.upi.copyFailed({ id: UPI_ID }),
+      qrLabel: aboutMessages.support.upi.qrLabel({ id: UPI_ID }),
+    },
+    sponsors: { ...aboutMessages.support.sponsors, linkFailed: (url: string) => aboutMessages.support.sponsors.linkFailed({ url }) },
+    kofi: { ...aboutMessages.support.kofi, linkFailed: (url: string) => aboutMessages.support.kofi.linkFailed({ url }) },
+  },
+  carousel: {
+    ...aboutMessages.carousel,
+    slide: (n: number, total: number, name: string) => aboutMessages.carousel.slide({ n, total, name }),
+    show: (n: number, total: number, name: string) => aboutMessages.carousel.show({ n, total, name }),
+  },
+};
 

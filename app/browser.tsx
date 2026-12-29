@@ -136,6 +136,8 @@ import { useLinkParams } from '../utils/useLinkParams';
 import { recordPopupBlockStored } from '../utils/browser/popupLog';
 import { browserSettingsCopy } from '../constants/browserSettingsCopy';
 import { passwordCopy } from '../constants/passwordCopy';
+import { browserCopy as bc } from '../constants/browserCopy';
+import { commonCopy } from '../constants/commonCopy.ts';
 /**
  * A gesture-handler press that a screen reader can make too: its double tap sends no touch, and inside the bar's own
  * gestures the press then never fires. The activate action runs the same onPress.
@@ -462,7 +464,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
     if (!onVideoPage || list.some((f) => f.kind === 'video')) return list;
     const id = `page-video:${scanUrl}`;
     if (dismissed.has(id)) return list;
-    const own: FoundItem = { id, url: scanUrl, kind: 'video', mime: null, ext: null, name: scanTitle || (isPostLink(scanUrl) ? 'Media in this post' : 'Video on this page'), size: null, width: null, height: null, source: 'page', stream: null, pageUrl: scanUrl, pageTitle: scanTitle };
+    const own: FoundItem = { id, url: scanUrl, kind: 'video', mime: null, ext: null, name: scanTitle || (isPostLink(scanUrl) ? bc.page.mediaInPost : bc.page.videoOnPage), size: null, width: null, height: null, source: 'page', stream: null, pageUrl: scanUrl, pageTitle: scanTitle };
     return [own, ...list];
   }, [foundAll, allImages, dismissed, scanUrl, scanTitle]);
   // The one count of found files: what the Found list shows by default (Hide small files applied with what the rows
@@ -1604,7 +1606,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
             }
           : {
               message: done,
-              ...(result.failed.length > 0 ? { keep: true, actionLabel: 'Retry', onAction: retry } : result.added > 0 ? { actionLabel: foundTray.view, onAction: () => { setTrayOpen(false); openTransfers(); } } : {}),
+              ...(result.failed.length > 0 ? { keep: true, actionLabel: commonCopy.actions.retry, onAction: retry } : result.added > 0 ? { actionLabel: foundTray.view, onAction: () => { setTrayOpen(false); openTransfers(); } } : {}),
             },
         ask ? 12000 : result.failed.length > 0 ? 8000 : 5000,
       );
@@ -1893,7 +1895,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
   const blockedHereTotal = blocked + popupsBlockedHere;
   const siteSummary = [
     prefs.adBlock ? (allowedHere || visitExempt ? pageMenuCopy.adsAllowed : pageMenuCopy.adsBlocked) : null,
-    pageMenuCopy.popupsSummary(effectivePopupMode === 'allow' ? 'Allow' : effectivePopupMode === 'block' ? 'Block' : 'Ask'),
+    pageMenuCopy.popupsSummary(bc.page.popupMode[effectivePopupMode]),
     blockedHereTotal > 0 ? pageMenuCopy.blockedHere(blockedHereTotal) : null,
   ]
     .filter(Boolean)
@@ -1971,10 +1973,10 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
               autoCapitalize="none"
               autoCorrect={false}
               spellCheck={false}
-              placeholder="Search or type an address"
+              placeholder={bc.address.search}
               style={styles.input}
               numberOfLines={1}
-              accessibilityLabel="Address"
+              accessibilityLabel={bc.address.label}
             />
           </View>
           {draft !== '' ? (
@@ -2027,7 +2029,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
             <Pressable
               onPress={() => setMenuOpen(true)}
               accessibilityRole="button"
-              accessibilityLabel="More"
+              accessibilityLabel={bc.address.more}
               disabled={!ready}
               style={styles.tabButton}
             >
@@ -2099,7 +2101,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
             tone="info"
             title={RELINK.waitingTitle}
             body={RELINK.waitingBody(relink.target.download.name)}
-            actionLabel="Cancel"
+            actionLabel={bc.address.cancel}
             onAction={() => relink.end(false)}
             actionBeside
             testID="relink-banner"
@@ -2205,7 +2207,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
               error
               title={empty.browser.crashed.title}
               primary={{
-                label: 'Reload',
+                label: pageMenuCopy.reload,
                 onPress: () => {
                   haptic('tap');
                   patch(activeId, (d) => void (d.crashed = false));
@@ -2431,8 +2433,8 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
             {earlyProvider ? (
               <ListRow
                 icon="file-video"
-                title={earlyAllowed ? 'Stop checking qualities early' : 'Check qualities early'}
-                subtitle={`Contact ${earlyProvider} after two seconds on each video in this browser session, without your account. Uses data.`}
+                title={earlyAllowed ? bc.earlyQuality.stop : bc.earlyQuality.start}
+                subtitle={bc.earlyQuality.detail({ provider: earlyProvider })}
                 onPress={() => {
                   setEarlySites(previous => {
                     const next = new Set(previous);
@@ -2566,7 +2568,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
         actions={
           <ButtonPair>
             <Button label={browserTabs.thisPage.clearSiteAction} variant="dangerFilled" fullWidth onPress={() => void clearSiteData()} />
-            <Button label="Cancel" variant="secondary" fullWidth onPress={() => setClearSiteOpen(false)} />
+            <Button label={bc.address.cancel} variant="secondary" fullWidth onPress={() => setClearSiteOpen(false)} />
           </ButtonPair>
         }
       >

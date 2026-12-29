@@ -1,10 +1,9 @@
 import React, { useMemo } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
+import { browserCopy as bc } from '../../constants/browserCopy';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, radius, type } from '../../constants/theme';
 import { useFocusRing } from '../ui/useFocusRing';
-
-const PROMPT = 'Search or type an address';
 
 /**
  * The address while it is not being edited: a label that opens the text field.
@@ -29,8 +28,8 @@ export function IdleAddress({ text, ready, onEdit }: { text: string; ready: bool
       onFocus={ring.onFocus}
       onBlur={ring.onBlur}
       accessibilityRole="button"
-      accessibilityLabel={text ? `Address, ${text}` : 'Address, search or type an address'}
-      accessibilityHint="Double tap to type an address"
+      accessibilityLabel={text ? bc.idleAddress.withText({ text }) : bc.idleAddress.empty}
+      accessibilityHint={bc.idleAddress.hint}
       accessibilityActions={[{ name: 'activate' }]}
       onAccessibilityAction={(e) => {
         if (e.nativeEvent.actionName === 'activate') edit();
@@ -38,7 +37,7 @@ export function IdleAddress({ text, ready, onEdit }: { text: string; ready: bool
       style={[styles.box, ring.focusStyle]}
     >
       <Text style={[styles.label, !text && styles.placeholder]} numberOfLines={1}>
-        {text || PROMPT}
+        {text || bc.address.search}
       </Text>
     </View>
   );

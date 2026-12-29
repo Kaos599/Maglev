@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { settingsBCopy } from '../../constants/settingsBCopy.ts';
 import { SPEED_PRESET_MAP } from 'maglev-engine';
 import { useSettings } from '../../context/SettingsContext';
 import { ListRow } from '../ui';
@@ -22,47 +23,47 @@ export function SpeedSection() {
     mb === Infinity ? setSpeedPreset(dir, 'UNLIMITED') : setSpeedPreset(dir, 'CUSTOM', Math.round(mb * BYTES_PER_MB));
   const typing = (title: string) => ({
     title,
-    subtitle: 'Enter a speed from 0.1 to 1000 MB/s. Drag the slider to the right end for No limit.',
+    subtitle: settingsBCopy.speed.limitInput,
     unit: 'MB/s',
     decimal: true,
     toText: (mb: number) => (mb === Infinity ? '' : String(parseFloat(mb.toFixed(2)))),
     parse: parseMb,
-    error: 'Enter a number from 0.1 to 1000.',
+    error: settingsBCopy.speed.limitError,
   });
 
   return (
     <>
       <Card>
         <SliderSetting
-          label="Download limit"
+          label={settingsBCopy.speed.downloadLimit}
           stops={SPEED_STOPS}
           value={toMb(b.downloadPreset, b.downloadLimitBytesPerSec)}
           format={formatMb}
           exactPosition
           onChange={save('download')}
-          typing={typing('Download limit')}
+          typing={typing(settingsBCopy.speed.downloadLimit)}
         />
         <SliderSetting
-          label="Upload limit"
+          label={settingsBCopy.speed.uploadLimit}
           stops={SPEED_STOPS}
           value={toMb(b.uploadPreset, b.uploadLimitBytesPerSec)}
           format={formatMb}
           exactPosition
           onChange={save('upload')}
-          typing={typing('Upload limit')}
+          typing={typing(settingsBCopy.speed.uploadLimit)}
         />
       </Card>
       <Card>
-        <ListRow title="Connections per torrent" value={String(b.maxConnectionsPerTorrent)} onPress={() => setConns(true)} />
+        <ListRow title={settingsBCopy.speed.connectionsPerTorrent} value={String(b.maxConnectionsPerTorrent)} onPress={() => setConns(true)} />
       </Card>
 
       <InputSheet
         visible={conns}
-        title="Connections per torrent"
-        subtitle="Enter a number from 10 to 500."
+        title={settingsBCopy.speed.connectionsPerTorrent}
+        subtitle={settingsBCopy.speed.connectionsInput}
         initial={String(b.maxConnectionsPerTorrent)}
         numeric
-        validate={(raw) => (parseIntIn(raw, 10, 500) === null ? 'Enter a whole number from 10 to 500.' : null)}
+        validate={(raw) => (parseIntIn(raw, 10, 500) === null ? settingsBCopy.speed.connectionsError : null)}
         onClose={() => setConns(false)}
         onSubmit={(raw) => {
           const n = parseIntIn(raw, 10, 500);

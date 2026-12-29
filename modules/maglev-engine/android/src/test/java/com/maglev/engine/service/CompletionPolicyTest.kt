@@ -1,5 +1,6 @@
 package com.maglev.engine.service
 
+import com.maglev.engine.WithEnglishTexts
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -7,7 +8,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-class CompletionPolicyTest {
+class CompletionPolicyTest : WithEnglishTexts() {
     @Test fun notifiesOnEdgeAfterDownloading() = assertTrue(CompletionPolicy.shouldNotify(false, true, true))
     @Test fun recheckNeverNotifies() = assertFalse(CompletionPolicy.shouldNotify(false, true, false))
     @Test fun firstSightingNeverNotifies() = assertFalse(CompletionPolicy.shouldNotify(null, true, true))
@@ -26,7 +27,7 @@ class CompletionPolicyTest {
     @Test fun summaryTitleOne() = assertEquals("1 download finished", CompletionPolicy.summaryTitle(1))
 }
 
-class DownloadNoticeTextTest {
+class DownloadNoticeTextTest : WithEnglishTexts() {
     private val sep = DownloadNoticeText.SEP
 
     @Test fun etaWords() {
@@ -129,7 +130,7 @@ class DownloadNoticeTextTest {
     }
 }
 
-class DownloadNoticeModelTest {
+class DownloadNoticeModelTest : WithEnglishTexts() {
     private val sep = DownloadNoticeText.SEP
     private val mib = 1024L * 1024
     private val m = DownloadNoticeModel
@@ -567,7 +568,7 @@ class DownloadNoticeModelTest {
     // endregion
 }
 
-class DownloadBatchTest {
+class DownloadBatchTest : WithEnglishTexts() {
     private val m = DownloadNoticeModel
     private fun item(key: String, phase: DownloadNoticeModel.Phase = DownloadNoticeModel.Phase.DOWNLOADING, errored: Boolean = false) =
         DownloadNoticeModel.Item(key, key, DownloadNoticeModel.Kind.TORRENT, phase, errored = errored)
@@ -757,7 +758,7 @@ class DownloadBatchTest {
     }
 }
 
-class NoticeFollowTest {
+class NoticeFollowTest : WithEnglishTexts() {
     private val gib = 1024L * 1024 * 1024
 
     private fun item(

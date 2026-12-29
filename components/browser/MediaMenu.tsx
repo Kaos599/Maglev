@@ -1,5 +1,6 @@
 import React, { useMemo, useRef } from 'react';
 import { haptic } from '../../constants/haptics';
+import { browserCopy } from '../../constants/browserCopy.ts';
 import { ListRow } from '../ui';
 import { FloatingSheet, NoteRow } from './FloatingSheet';
 import { middleTruncate } from './LinkMenu';
@@ -70,7 +71,7 @@ export function MediaMenu({ hit, onClose, onSave, onStream, onOpenNewTab, onCopy
 
   const items = menu.items.filter((i) => (i.id !== 'link-options' || onLinkOptions) && (i.id !== 'download-page-video' || onDownloadPage));
   return (
-    <FloatingSheet visible={hit != null} onClose={onClose} title={middleTruncate(h.url ?? h.poster ?? (h.alt || (h.kind === 'video' ? 'Video' : 'Image')))}>
+    <FloatingSheet visible={hit != null} onClose={onClose} title={middleTruncate(h.url ?? h.poster ?? (h.alt || (h.kind === 'video' ? browserCopy.mediaMenuTitle.video : browserCopy.mediaMenuTitle.image)))}>
       {menu.note ? <NoteRow text={menu.note} /> : null}
       {items.map((item) => (
         <ListRow

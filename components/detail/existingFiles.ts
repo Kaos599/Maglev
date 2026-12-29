@@ -5,6 +5,7 @@
 // Details. The same builders serve torrents, file links and videos.
 
 import type { DownloadSnapshot } from 'maglev-engine';
+import { transfersCopy } from '../../constants/transfersCopy.ts';
 import { existingFile as C, existingFilesCopy as copy } from '../../constants/copy.ts';
 import { formatBytes } from '../../constants/format.ts';
 
@@ -59,7 +60,7 @@ export function filesHereSheet(
 ): ExistingSheet {
   return {
     title: copy.filesHere.title(existing.files),
-    line: { icon: 'folder', text: `${formatBytes(existing.bytes)} of ${formatBytes(existing.ofBytes)}` },
+    line: { icon: 'folder', text: transfersCopy.amount.of({ part: formatBytes(existing.bytes), total: formatBytes(existing.ofBytes) }) },
     details: canContinue ? copy.filesHere.detailsContinue : copy.filesHere.detailsNoAccess,
     buttons: canContinue
       ? [b('continue', 'primary'), b('newFolder', 'secondary'), b('notNow', 'ghost')]

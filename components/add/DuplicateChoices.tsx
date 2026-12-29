@@ -6,6 +6,7 @@ import { empty, notices } from '../../constants/copy';
 import { useEngineActions, useEngineState } from '../../context/EngineContext';
 import { choiceRows, choices, lookupRecovery, pendingConflict, type DuplicateChoice } from '../../utils/downloadDuplicate';
 import { Banner, Button, ButtonPair } from '../ui';
+import { addCopy } from '../../constants/addCopy';
 
 /** A check this slow says so and dims the buttons. Most answers are in sooner, and a change with every letter only distracts. */
 const SLOW_CHECK_MS = 300;
@@ -89,7 +90,7 @@ export function LookupRecovery({ recovery, reason, checking = false, slow = fals
         : <Banner tone="danger" title={notices.inline.transfersNotChecked} />}
       <ButtonPair>
         <Button label={recovery.label} fullWidth loading={busy} disabled={slow} held={checking} onPress={() => void retry()} />
-        {onCancel ? <Button label="Cancel" variant="secondary" fullWidth onPress={onCancel} /> : null}
+        {onCancel ? <Button label={addCopy.cancel} variant="secondary" fullWidth onPress={onCancel} /> : null}
       </ButtonPair>
     </View>
   );
@@ -103,10 +104,7 @@ export function StoppedProbe({ error, retry, reason, onCancel }: { error: unknow
   return <LookupRecovery recovery={lookupRecovery(error, restartEngine, () => { if (live.current) retry(); })} reason={reason} onCancel={onCancel} />;
 }
 
-const labels: Record<DuplicateChoice, string> = {
-  open: 'Open file', transfer: 'Open transfer', keep: 'Keep both',
-  update: 'Update link and resume', replace: 'Replace…', cancel: 'Cancel',
-};
+const labels: Readonly<Record<DuplicateChoice, string>> = addCopy.duplicateActions;
 
 type Props = {
   hit: DownloadConflict;
@@ -154,7 +152,7 @@ export function DuplicateChoices({ hit, plan, request, headers, blocked, checkin
         if (res.ok) onCancel();
         else if (res.code === 'INVALID_STATE' || res.code === 'NOT_FOUND') onRecheck();
         else if (hit.id) onView(hit.id);
-        else setError("Couldn't open the file. Check the folder again.");
+        else setError(addCopy.duplicateOpenFailed);
         return;
       }
       if (choice !== 'update' || !hit.id) return;
@@ -167,16 +165,16 @@ export function DuplicateChoices({ hit, plan, request, headers, blocked, checkin
       if (res.ok) onView(hit.id);
       else if (res.code === 'FILE_CHANGED') setStep('mismatch');
       else if (res.code === 'INVALID_STATE' || res.code === 'NOT_FOUND') onRecheck();
-      else setError("Couldn't resume. Check the link and the transfer.");
+      else setError(addCopy.duplicateResumeFailed);
     } catch {
-      if (live.current) setError("Couldn't finish. Check Transfers and try again.");
+      if (live.current) setError(addCopy.duplicateActionFailed);
     } finally {
       running.current = false;
       if (live.current) setBusy(false);
     }
   };
   const finished = hit.state === 'finished' || hit.state === 'file';
-  const title = finished ? 'File already exists' : 'Already in Transfers';
+  const title = finished ? addCopy.fileExists : addCopy.alreadyTransfers;
   const { above, main } = choiceRows(hit);
   const choiceButton = (c: DuplicateChoice, variant: 'primary' | 'secondary') => (
     <Button key={c} fullWidth label={labels[c]} variant={variant}
@@ -188,8 +186,8 @@ export function DuplicateChoices({ hit, plan, request, headers, blocked, checkin
       {error ? <Banner tone="danger" title={error} /> : null}
       {step === 'ask' ? (
         <>
-          <Banner tone="info" title={title} body={unverified ? 'Network settings prevent checking this link. Keep both uses the name from the link.'
-            : (hit.name || request.options.name) + ' · Edit the name above or keep both to number the new file.'} />
+          <Banner tone="info" title={title} body={unverified ? addCopy.networkDuplicate
+            : addCopy.duplicateNameBody({ name: hit.name || request.options.name })} />
           {above.map(c => choiceButton(c, 'secondary'))}
           <ButtonPair>
             {choiceButton(main, 'primary')}
@@ -198,13 +196,13 @@ export function DuplicateChoices({ hit, plan, request, headers, blocked, checkin
         </>
       ) : (
         <>
-          <Banner tone="danger" title={step === 'mismatch' ? "Couldn't verify the same file" : 'Replace ' + hit.name + '?'}
-            body={step === 'mismatch' ? 'Your saved progress is unchanged.'
-              : 'This discards the saved progress and starts the new download from zero.'} />
+          <Banner tone="danger" title={step === 'mismatch' ? addCopy.verifyDuplicate : addCopy.replaceNamed({ name: hit.name })}
+            body={step === 'mismatch' ? addCopy.progressUnchanged
+              : addCopy.replaceBody} />
           <ButtonPair>
-            {available.includes('replace') ? <Button label={step === 'mismatch' ? 'Start over…' : 'Replace'} fullWidth guardKey={step}
+            {available.includes('replace') ? <Button label={step === 'mismatch' ? addCopy.startOver : addCopy.replace} fullWidth guardKey={step}
               variant="dangerFilled" disabled={blocked || slow} held={checking} onPress={() => void act('replace')} /> : null}
-            <Button label={step === 'mismatch' ? 'Keep old link' : 'Cancel'} fullWidth variant="secondary" onPress={() => setStep('ask')} />
+            <Button label={step === 'mismatch' ? addCopy.keepOldLink : addCopy.cancel} fullWidth variant="secondary" onPress={() => setStep('ask')} />
           </ButtonPair>
         </>
       )}
@@ -234,7 +232,7 @@ export function ExistingAfterError({ url, name, target, onView }: {
   };
   return (
     <View style={{ gap: spacing.sm }}>
-      <Banner tone="info" title={open ? 'File already exists' : 'Already in Transfers'} body={hit.name} />
+      <Banner tone="info" title={open ? addCopy.fileExists : addCopy.alreadyTransfers} body={hit.name} />
       {failed ? <Banner tone="danger" title={notices.inline.openFileFailed} /> : null}
       <Button fullWidth variant="secondary" label={open ? labels.open : labels.transfer} disabled={slow} held={checking} onPress={() => void view()} />
     </View>

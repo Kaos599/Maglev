@@ -1,4 +1,5 @@
 import React from 'react';
+import { settingsBCopy } from '../../constants/settingsBCopy.ts';
 import { touch } from '../../constants/theme';
 import { Card, ChipGroup } from './SettingsParts';
 import { SliderSetting } from './SliderSetting';
@@ -12,7 +13,7 @@ import {
 // Ten stops crowd the slider on small screens. Each option gets its own full-size target.
 const partOptions = DOWNLOAD_PART_CHOICES.map(value => ({
   value,
-  label: value === 'auto' ? 'Auto (experimental)' : String(value),
+  label: value === 'auto' ? settingsBCopy.parts.experimentalAuto : String(value),
 }));
 
 /** Parts per download: links, video sites, the browser and playlists, and the video stream parts fetched at once that go with it. Rendered on Settings > Downloads. */
@@ -21,14 +22,14 @@ export function PartsSection() {
   return (
     <Card>
       <ChipGroup
-        label="Parts per download"
+        label={settingsBCopy.parts.fileParts}
         options={partOptions}
         minChipWidth={touch.min}
         value={prefs.downloadParts}
         onChange={(downloadParts) => update({ downloadParts })}
       />
       <SliderSetting
-        label="Video stream parts at once"
+        label={settingsBCopy.parts.videoParts}
         stops={STREAM_CHUNK_CHOICES}
         value={prefs.streamChunks}
         format={String}

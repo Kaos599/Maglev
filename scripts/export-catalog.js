@@ -233,20 +233,22 @@ async function checkSnapshot() {
 // ---------------------------------------------------------------------------------------------
 
 const { flattenCatalog, validSegment } = require('../utils/i18n/catalogs.ts');
-const PLACEHOLDER = /\{\{\s*([A-Za-z0-9_]+)\s*\}\}/g;
-const PLURAL_SUFFIX = /_(zero|one|two|few|many|other)$/;
-const placeholders = (s) => new Set([...s.matchAll(PLACEHOLDER)].map((m) => m[1]));
+const { PLURAL_CATEGORIES } = require('../utils/i18n/pluralRules.ts');
+const { placeholderNames } = require('./lib/placeholder-signature.js');
+const PLURAL_SUFFIX = new RegExp(`_(${PLURAL_CATEGORIES.join('|')})$`);
 
 /** Flattens one registered tree to { key: text } and collects rule violations. */
 function flatten(ns, tree, desc, problems, fixed = []) {
   const flat = Object.create(null);
   const exclusions = new Set(fixed);
+  const pluralBases = new Set();
+  const pluralKeys = new Set();
   const put = (key, text) => {
     if (key in flat) problems.push(`duplicate key ${key}`);
     flat[key] = text;
   };
   const segment = (k, where) => {
-    if (!validSegment(k)) problems.push(`${where}: invalid key segment "${k}"`);
+    if (typeof k !== 'string' || !validSegment(k)) problems.push(`${where}: invalid key segment "${k}"`);
     return String(k);
   };
   const walk = (node, trail) => {
@@ -258,40 +260,75 @@ function flatten(ns, tree, desc, problems, fixed = []) {
     }
     if (typeof node === 'number' || typeof node === 'boolean' || node === null || node === undefined) return;
     const info = desc.info(node);
-    if (info && info.kind === 'plural') {
-      const forms = Object.entries(info.forms);
-      for (const need of ['one', 'other']) if (typeof info.forms[need] !== 'string') problems.push(`${here}: plural has no "${need}" form`);
-      for (const [form, text] of forms) {
-        if (/[{}]/.test(text.replace(PLACEHOLDER, ''))) problems.push(`${here}: malformed placeholders in "${form}"`);
-        if (!placeholders(text).has('count')) problems.push(`${here}: plural form "${form}" does not use {{count}}`);
-        put(`${here}_${form}`, text);
+    if (info?.kind === 'plural') {
+      if (!info.forms || typeof info.forms !== 'object' || Array.isArray(info.forms)) {
+        problems.push(`${here}: expected an object of plural forms`);
+        return;
       }
-      const sets = forms.map(([, text]) => [...placeholders(text)].sort().join(','));
-      if (new Set(sets).size > 1) problems.push(`${here}: plural forms use different placeholders`);
+      pluralBases.add(here);
+      for (const need of ['one', 'other']) {
+        if (!Object.hasOwn(info.forms, need)) problems.push(`${here}: plural has no "${need}" form`);
+      }
+      const sets = new Set();
+      for (const [form, text] of Object.entries(info.forms)) {
+        if (!PLURAL_CATEGORIES.includes(form)) {
+          problems.push(`${here}: unknown plural form "${form}"`);
+          continue;
+        }
+        const names = placeholderNames(text);
+        if (!names) {
+          problems.push(`${here}: expected text with well-formed placeholders in "${form}"`);
+          continue;
+        }
+        if (!names.includes('count')) problems.push(`${here}: plural form "${form}" does not use {{count}}`);
+        sets.add(names.join(','));
+        const key = `${here}_${form}`;
+        pluralKeys.add(key);
+        put(key, text);
+      }
+      if (sets.size > 1) problems.push(`${here}: plural forms use different placeholders`);
       return;
     }
-    if (info && info.kind === 'msg') return put(here, info.template);
+    if (info?.kind === 'msg') {
+      if (!placeholderNames(info.template)) problems.push(`${here}: malformed message template`);
+      else put(here, info.template);
+      return;
+    }
     if (typeof node === 'function') return; // hand-written function: no catalog entry yet
     if (Array.isArray(node)) {
       const ids = new Set();
-      node.forEach((item, i) => {
-        if (typeof item === 'string') return problems.push(`${here}[${i}]: an array of strings has no stable key; make each one an object with a "value"`);
-        if (!item || typeof item !== 'object' || typeof item.value !== 'string') return problems.push(`${here}[${i}]: array item needs a string "value" to key it (never the index)`);
-        if (ids.has(item.value)) return problems.push(`${here}: duplicate array value "${item.value}"`);
+      for (const [i, item] of node.entries()) {
+        if (typeof item === 'string') {
+          problems.push(`${here}[${i}]: an array of strings has no stable key; make each one an object with a "value"`);
+          continue;
+        }
+        if (!item || typeof item !== 'object' || !Object.hasOwn(item, 'value') || typeof item.value !== 'string') {
+          problems.push(`${here}[${i}]: array item needs a string "value" to key it (never the index)`);
+          continue;
+        }
+        if (ids.has(item.value)) {
+          problems.push(`${here}: duplicate array value "${item.value}"`);
+          continue;
+        }
         ids.add(item.value);
         const base = [...trail, segment(item.value, `${here}[${i}]`)];
         for (const [k, v] of Object.entries(item)) if (k !== 'value') walk(v, [...base, segment(k, here)]);
-      });
+      }
       return;
     }
     for (const [k, v] of Object.entries(node)) walk(v, [...trail, segment(k, here)]);
   };
   walk(tree, [segment(ns, 'namespace')]);
   for (const key of exclusions) problems.push(`${ns}: missing fixed key ${key}`);
-  // A plain key that looks like a plural suffix would collide with the plural export.
   for (const key of Object.keys(flat)) {
-    const m = PLURAL_SUFFIX.exec(key);
-    if (m && key.slice(0, -m[0].length) in flat) problems.push(`${key} collides with ${key.slice(0, -m[0].length)}`);
+    const form = PLURAL_SUFFIX.exec(key)?.[0];
+    if (!form) continue;
+    const base = key.slice(0, -form.length);
+    if (base in flat || (pluralBases.has(base) && !pluralKeys.has(key))) {
+      problems.push(`${key} collides with ${base}`);
+    } else if (form === '_one' && !pluralBases.has(base) && `${base}_other` in flat) {
+      problems.push(`${key} and ${base}_other look like plural forms; register them with plural()`);
+    }
   }
   return flat;
 }
@@ -305,7 +342,9 @@ function nest(flat) {
       if (typeof o[p] === 'string') throw new Error(`key ${key} sits under the text key ${p}`);
       o = o[p] ??= Object.create(null);
     });
-    o[parts[parts.length - 1]] = text;
+    const leaf = parts[parts.length - 1];
+    if (Object.hasOwn(o, leaf)) throw new Error(`text key ${key} would overwrite a catalog object`);
+    o[leaf] = text;
   }
   return out;
 }
@@ -322,30 +361,147 @@ function sameTree(a, b, msgs) {
   return ka.length === Object.keys(b).length && ka.every((k) => k in b && sameTree(a[k], b[k], msgs));
 }
 
-/**
- * The generic argument vanishes at runtime. Check the named arguments here while both
- * the literal English text and the parameter declaration are still available.
- */
-function checkMessages(file, text, problems) {
+/** Check the source while overwritten properties and erased message types are still visible. */
+function checkCopySource(file, text, problems) {
   const ts = require('typescript');
-  const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest);
-  const visit = (node) => {
-    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === 'msg') {
-      const arg = node.arguments[0];
-      const type = node.typeArguments?.[0];
-      const line = source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1;
-      const declared = type && ts.isTypeLiteralNode(type) ? type.members.map((m) =>
-        ts.isPropertySignature(m) && !m.questionToken && m.name.text ? m.name.text : null) : [];
-      const actual = arg && ts.isStringLiteralLike(arg) ? arg.text : null;
-      if (actual === null || /[{}]/.test(actual.replace(PLACEHOLDER, '')) ||
-          declared.some((key) => !key || !validSegment(key)) || !declared.length ||
-          declared.sort().join(',') !== [...placeholders(actual)].sort().join(',')) {
-        problems.push(`${file}:${line}: msg needs a literal template and an inline type with exactly its named placeholders`);
+  const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
+  for (const diagnostic of source.parseDiagnostics) {
+    const line = source.getLineAndCharacterOfPosition(diagnostic.start ?? 0).line + 1;
+    problems.push(`${file}:${line}: ${ts.flattenDiagnosticMessageText(diagnostic.messageText, '\n')}`);
+  }
+  if (source.parseDiagnostics.length) return;
+
+  const bindings = new Map();
+  const namespaces = new Map();
+  const constants = new Map();
+  const knownHelper = (module, name) => module === 'defineCopy' ? name === 'defineCopy' :
+    module === 'messages' && (name === 'msg' || name === 'plural');
+  for (const statement of source.statements) {
+    if (ts.isImportDeclaration(statement) && ts.isStringLiteral(statement.moduleSpecifier)) {
+      const module = /\bi18n\/(defineCopy|messages)\.ts$/.exec(statement.moduleSpecifier.text)?.[1];
+      const imports = statement.importClause?.namedBindings;
+      if (!module || !imports || statement.importClause.isTypeOnly) continue;
+      if (ts.isNamespaceImport(imports)) namespaces.set(imports.name.text, module);
+      else for (const item of imports.elements) {
+        const name = (item.propertyName ?? item.name).text;
+        if (!item.isTypeOnly && knownHelper(module, name)) bindings.set(item.name.text, name);
+      }
+    } else if (ts.isVariableStatement(statement) && (statement.declarationList.flags & ts.NodeFlags.Const)) {
+      for (const { name, initializer } of statement.declarationList.declarations) {
+        if (initializer && ts.isIdentifier(name)) constants.set(name.text, initializer);
       }
     }
+  }
+
+  const report = (node, message) => {
+    const line = source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1;
+    problems.push(`${file}:${line}: ${message}`);
+  };
+  const unwrap = (node) => {
+    while (node && (ts.isParenthesizedExpression(node) || ts.isAsExpression(node) || ts.isSatisfiesExpression(node) || ts.isTypeAssertionExpression(node))) {
+      node = node.expression;
+    }
+    return node;
+  };
+  const resolve = (node) => {
+    const seen = new Set();
+    node = unwrap(node);
+    while (node && ts.isIdentifier(node) && constants.has(node.text) && !seen.has(node.text)) {
+      seen.add(node.text);
+      node = unwrap(constants.get(node.text));
+    }
+    return node;
+  };
+  const callKind = (node) => {
+    if (!ts.isCallExpression(node)) return undefined;
+    const callee = unwrap(node.expression);
+    if (ts.isIdentifier(callee)) return bindings.get(callee.text);
+    if (ts.isPropertyAccessExpression(callee) && ts.isIdentifier(callee.expression) &&
+        knownHelper(namespaces.get(callee.expression.text), callee.name.text)) return callee.name.text;
+    return undefined;
+  };
+  const keyOf = (name) => {
+    if (ts.isComputedPropertyName(name)) {
+      const key = resolve(name.expression);
+      return ts.isStringLiteralLike(key) || ts.isNumericLiteral(key) ? key.text : undefined;
+    }
+    return name.text;
+  };
+  const registered = new Set();
+  const treeStack = new Set();
+  const walkObject = (object, keys = new Set()) => {
+    for (const member of object.properties) {
+      if (ts.isSpreadAssignment(member)) {
+        const spread = resolve(member.expression);
+        if (ts.isObjectLiteralExpression(spread) && !treeStack.has(spread)) walkTree(spread, keys);
+        else report(member, 'cannot check copy keys in this object spread');
+        continue;
+      }
+      const key = keyOf(member.name);
+      if (key === undefined) report(member, 'copy property needs a literal key');
+      else if (key === '__proto__') report(member, 'unsafe copy property "__proto__"');
+      else if (keys.has(key)) report(member, `duplicate copy property "${key}"`);
+      keys.add(key);
+      if (ts.isPropertyAssignment(member)) walkTree(member.initializer);
+      if (ts.isShorthandPropertyAssignment(member)) walkTree(member.name);
+    }
+  };
+  const walkTree = (expression, keys) => {
+    const node = resolve(expression);
+    if (!node || treeStack.has(node)) return;
+    treeStack.add(node);
+    if (ts.isObjectLiteralExpression(node)) walkObject(node, keys);
+    else if (ts.isArrayLiteralExpression(node)) {
+      for (const item of node.elements) walkTree(ts.isSpreadElement(item) ? item.expression : item);
+    } else {
+      const kind = callKind(node);
+      if (kind === 'msg' || kind === 'plural') {
+        registered.add(node);
+        if (kind === 'plural') walkTree(node.arguments[0]);
+      }
+    }
+    treeStack.delete(node);
+  };
+  const runsOnImport = (call) => {
+    let expression = call;
+    let parent = expression.parent;
+    while (ts.isParenthesizedExpression(parent) || ts.isAsExpression(parent) || ts.isSatisfiesExpression(parent) ||
+           ts.isTypeAssertionExpression(parent) || ts.isPropertyAccessExpression(parent) || ts.isElementAccessExpression(parent)) {
+      expression = parent;
+      parent = expression.parent;
+    }
+    return (ts.isExpressionStatement(parent) && ts.isSourceFile(parent.parent)) ||
+      (ts.isVariableDeclaration(parent) && parent.initializer === expression &&
+        ts.isVariableStatement(parent.parent.parent) && ts.isSourceFile(parent.parent.parent.parent));
+  };
+  const messages = [];
+  const visit = (node) => {
+    const kind = callKind(node);
+    if (kind === 'defineCopy') {
+      if (runsOnImport(node)) walkTree(node.arguments[1]);
+      else report(node, 'defineCopy() must register its tree at module scope');
+    }
+    if (kind === 'msg' || kind === 'plural') messages.push([node, kind]);
     ts.forEachChild(node, visit);
   };
   visit(source);
+  for (const [node, kind] of messages) {
+    if (!registered.has(node)) {
+      report(node, `${kind}() must be stored in a defineCopy tree`);
+      continue;
+    }
+    if (kind !== 'msg') continue;
+    const template = unwrap(node.arguments[0]);
+    const type = node.typeArguments?.[0];
+    const declared = type && ts.isTypeLiteralNode(type) ? type.members.map((m) =>
+      ts.isPropertySignature(m) && !m.questionToken && !ts.isComputedPropertyName(m.name) ? m.name.text : null) : [];
+    const names = placeholderNames(template && ts.isStringLiteralLike(template) ? template.text : null);
+    if (node.arguments.length !== 1 || node.typeArguments?.length !== 1 || !names ||
+        !declared.length || declared.length !== names.length ||
+        declared.sort().some((key, i) => key !== names[i] || !validSegment(key))) {
+      report(node, 'msg needs a literal template and an inline type with exactly its named placeholders');
+    }
+  }
 }
 
 /** Load only copy modules, keeping React and native code out of the Node exporter. */
@@ -360,7 +516,7 @@ function copyFiles(problems) {
         const file = path.join(root, relative);
         const text = fs.readFileSync(file, 'utf8');
         if (/\bdefineCopy\b/.test(text)) {
-          checkMessages(relative, text, problems);
+          checkCopySource(relative, text, problems);
           found.push(file);
         }
       }
@@ -371,7 +527,7 @@ function copyFiles(problems) {
   return found;
 }
 
-async function build() {
+async function build(copyModules) {
   const problems = [];
   const trees = new Map();
   const reg = await import('../utils/i18n/defineCopy.ts');
@@ -379,7 +535,7 @@ async function build() {
     if (trees.has(name)) problems.push(`duplicate namespace "${name}"`);
     trees.set(name, source);
   });
-  for (const f of copyFiles(problems)) await import(f);
+  for (const f of copyModules) await import(f);
   if (!trees.size) problems.push('no English copy trees registered');
   const msgs = await import('../utils/i18n/messages.ts');
   const flat = {};
@@ -399,6 +555,31 @@ async function build() {
   return { catalog, flat, problems };
 }
 
+function checkUnknownCliFlag(eq) {
+  const { spawnSync } = require('node:child_process');
+  const { tmpdir } = require('node:os');
+  const fixture = fs.mkdtempSync(path.join(tmpdir(), 'maglev-catalog-test-'));
+  try {
+    const script = path.join(fixture, 'scripts', 'export-catalog.js');
+    const catalog = path.join(fixture, 'locales', 'en.json');
+    fs.mkdirSync(path.dirname(script));
+    fs.mkdirSync(path.dirname(catalog));
+    fs.copyFileSync(__filename, script);
+    for (const dir of ['constants', 'utils', 'node_modules', 'scripts/lib']) {
+      fs.symlinkSync(path.join(root, dir), path.join(fixture, dir), 'junction');
+    }
+    const before = '{}\n';
+    fs.writeFileSync(catalog, before);
+    const result = spawnSync(process.execPath, [script, '--moved-from', 'origin/dev'], { encoding: 'utf8' });
+    if (result.error) throw result.error;
+    eq('unknown CLI flag exits with an error', result.status, 1);
+    eq('unknown CLI flag is named', result.stderr.includes('Unknown argument "--moved-from"'), true);
+    eq('unknown CLI flag leaves the catalog untouched', fs.readFileSync(catalog, 'utf8') === before, true);
+  } finally {
+    fs.rmSync(fixture, { recursive: true, force: true });
+  }
+}
+
 /** The layer's own behaviour: interpolation, plural pick, locale tags, and the catalog walk with a made-up language. */
 async function layerChecks(fail, catalog) {
   const { msg, plural } = await import('../utils/i18n/messages.ts');
@@ -408,16 +589,38 @@ async function layerChecks(fail, catalog) {
   const { localise } = await import('../utils/i18n/defineCopy.ts');
   const eq = (name, got, want) => JSON.stringify(got) === JSON.stringify(want) || fail(`layer: ${name}: got ${JSON.stringify(got)}, want ${JSON.stringify(want)}`);
 
-  const messageChecks = (s) => {
+  const defaultImports = "import { defineCopy } from '../i18n/defineCopy.ts'; import { msg, plural } from '../i18n/messages.ts';";
+  const sourceChecks = (s, imports = defaultImports) => {
     const errors = [];
-    checkMessages('sample.ts', s, errors);
+    checkCopySource('sample.ts', imports + s, errors);
     return errors.length;
   };
+  const messageChecks = (s) => sourceChecks(`defineCopy('sample', { body: ${s} })`);
   eq('matching message arguments', messageChecks("msg<{ count: number; label: string }>('{{label}} {{count}} {{label}}')"), 0);
   eq('missing message argument', messageChecks("msg<{ count: number }>('{{n}}')"), 1);
   eq('unused message argument', messageChecks("msg<{ label: string; n: number }>('{{label}}')"), 1);
   eq('untyped message argument', messageChecks("msg('Hi {{name}}')"), 1);
+  eq('a quoted property cannot declare two parameters', messageChecks("msg<{ 'first,last': string }>('{{first}} {{last}}')"), 1);
   eq('malformed placeholders', messageChecks("msg<{ n: number }>('Hi {{n}} {{bad-name}}')"), 1);
+  eq('same names in separate objects are valid', sourceChecks("defineCopy('x', { a: { title: 'A' }, b: { title: 'B' } })"), 0);
+  eq('duplicate properties before evaluation', sourceChecks("defineCopy('x', { a: { title: 'A', ['title']: 'B' } })"), 1);
+  eq('duplicate array object properties before evaluation', sourceChecks("defineCopy('x', { a: [{ value: 'v', title: 'A', title: 'B' }] })"), 1);
+  eq('duplicate keys from an inline spread', sourceChecks("defineCopy('x', { ...{ title: 'A' }, title: 'B' })"), 1);
+  eq('duplicate plural forms before evaluation', sourceChecks("defineCopy('x', { a: plural({ one: '{{count}}', one: '{{count}} A', other: '{{count}} B' }) })"), 1);
+  eq('message built inside callback is not registered',
+    sourceChecks("defineCopy('x', { a: (name: string) => msg<{ name: string }>('Hi {{name}}')({ name }) })"), 1);
+  eq('plural built inside callback is not registered',
+    sourceChecks("defineCopy('x', { a: (count: number) => plural({ one: '{{count}}', other: '{{count}}' })(count) })"), 1);
+  eq('a tree built inside a callback is not registered',
+    sourceChecks("export const make = () => defineCopy('x', { body: 'Hi' })"), 1);
+  eq('duplicate imported helper alias is checked',
+    sourceChecks("copy('x', { body: 'A', body: 'B' })", "import { defineCopy as copy } from '../i18n/defineCopy.ts';"), 1);
+  eq('namespaced helper is checked', sourceChecks("defineCopy('x', { body: words.msg<{ name: string }>('Hi {{who}}') })",
+    "import { defineCopy } from '../i18n/defineCopy.ts'; import * as words from '../i18n/messages.ts';"), 1);
+  eq('duplicate keys in a local copy object are checked', sourceChecks("const tree = { label: 'A', label: 'B' }; defineCopy('x', tree)"), 1);
+  eq('known local copy keys are allowed in spreads and computed properties',
+    sourceChecks("const parts = { title: 'A' }; const key = 'body'; defineCopy('x', { ...parts, [key]: 'B' })"), 0);
+  eq('a dynamic copy property cannot hide a duplicate', sourceChecks("defineCopy('x', { [Date.now()]: 'A' })"), 1);
   const { queueCopy } = await loadCopy();
   const queue = catalog.queue;
   eq('queue exports a singular form', queue.startAllLabel_one?.replace('{{count}}', '1'), queueCopy.startAllLabel(1));
@@ -446,6 +649,16 @@ async function layerChecks(fail, catalog) {
   const es = { 'ns.a.t': 'Hola', 'ns.a.list.x.title': 'Equis', 'ns.m': 'Hola {{name}}', 'ns.p_one': '{{count}} gato' };
   const parsed = flattenCatalog(JSON.parse(JSON.stringify(nest(es))));
   eq('nested catalog round-trip', parsed, es);
+  const nestingCollision = (flat) => {
+    try {
+      nest(flat);
+      return false;
+    } catch {
+      return true;
+    }
+  };
+  eq('text key above nested copy is refused', nestingCollision({ 'ns.p_one': 'One', 'ns.p_one.label': 'Label' }), true);
+  eq('text key cannot overwrite a nested object', nestingCollision({ 'ns.p_one.label': 'Label', 'ns.p_one': 'One' }), true);
   const out = localise('ns', tree, parsed);
   eq('fixed data never translated', localise('ns', { a: 'Log.zip' }, { 'ns.a': 'Wrong' }, ['a']), { a: 'Log.zip' });
   eq('plain strings fall back for blank text', localise('ns', { m: 'Hi' }, { 'ns.m': ' ' }), { m: 'Hi' });
@@ -465,22 +678,49 @@ async function layerChecks(fail, catalog) {
   eq('duplicate array values with different fields are refused', await rules({ l: [{ value: 'v', a: 'a' }, { value: 'v', b: 'b' }] }), 1);
   eq('array of strings is refused', await rules({ l: ['a'] }), 1);
   eq('array item without value is refused', await rules({ l: [{ t: 'a' }] }), 1);
+  eq('numeric array value is refused', await rules({ l: [{ value: 1, t: 'a' }] }), 1);
+  eq('sparse array item without a value is refused', await rules({ l: Array(1) }), 1);
+  eq('an inherited value cannot key an array item', await rules({ l: [Object.create({ value: 'v' })] }), 1);
+  eq('malformed run-time msg is refused', await rules({ m: msg('Hi {{bad-name}}') }), 1);
+  eq('unknown plural category is refused', await rules({ p: plural({ one: '{{count}}', other: '{{count}}', manyy: '{{count}}' }) }), 1);
+  eq('non-text plural form is refused', await rules({ p: plural({ one: '{{count}}', other: '{{count}}', few: 3 }) }), 1);
   eq('dot in a key is refused', await rules({ 'a.b': 'x' }), 1);
   eq('plural without count is refused', await rules({ p: plural({ one: 'a', other: 'b' }) }), 2);
   eq('plural forms with other placeholders are refused', await rules({ p: plural({ one: '{{count}} {{x}}', other: '{{count}}' }) }), 1);
+  eq('plural forms can reorder and repeat named placeholders',
+    await rules({ p: plural({ one: '{{count}} {{name}} {{count}}', other: '{{name}} {{count}}' }) }), 0);
   eq('plain key beside a plural suffix is refused', await rules({ p: plural({ one: '{{count}}', other: '{{count}}' }), p_one: 'x' }), 1);
+  eq('plain key colliding with an optional plural form is refused', await rules({ p: plural({ one: '{{count}}', other: '{{count}}' }), p_few: 'x' }), 1);
+  eq('separate keys masquerading as forms are refused', await rules({ p_one: 'X', p_other: 'Y' }), 1);
+  eq('a standalone key with a plural-like suffix is valid', await rules({ p_other: 'Y' }), 0);
   eq('duplicate array values are refused', await rules({ l: [{ value: 'v', t: 'a' }, { value: 'v', t: 'b' }] }), 1);
   eq('catalog omits preview data', await rules({ l: ['sample.zip'] }, ['l']), 0);
   eq('localise with an empty catalog is English', localise('ns', tree, {}).a.t, 'Hello');
+  checkUnknownCliFlag(eq);
 }
 
 const sortedJson = (o) => `${JSON.stringify(o, null, 2)}\n`;
 
 async function main() {
   const args = process.argv.slice(2);
+  const flags = ['--check', '--check-snapshot', '--write-snapshot'];
+  const unknown = args.find((arg) => !flags.includes(arg));
+  if (unknown !== undefined) {
+    console.error(`Unknown argument ${JSON.stringify(unknown)}. Supported flags are ${flags.join(', ')}.`);
+    process.exitCode = 1;
+    return;
+  }
+
+  const preflight = [];
+  const copyModules = copyFiles(preflight);
+  if (preflight.length) {
+    for (const problem of preflight) console.error(`  FAIL ${problem}`);
+    process.exitCode = 1;
+    return;
+  }
   if (args.includes('--write-snapshot')) return writeSnapshot();
 
-  const { catalog, flat, problems } = await build();
+  const { catalog, flat, problems } = await build(copyModules);
   const text = sortedJson(catalog);
   const check = args.includes('--check') || args.includes('--check-snapshot');
   let failed = 0;

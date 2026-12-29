@@ -5,6 +5,7 @@ import { ThemeColors, alpha, radius, spacing, touch, type } from '../../constant
 import { PixelIcon, PixelIconName } from '../PixelIcon';
 import { Button } from './Button';
 import { IconButton } from './IconButton';
+import { commonCopy } from '../../constants/commonCopy.ts';
 
 /** `neutral` is a solid card (surface + hairline border): for notices that float over content, such as a web page. */
 export type BannerTone = 'info' | 'warning' | 'danger' | 'success' | 'neutral';
@@ -105,7 +106,7 @@ export function Banner({ tone = 'info', title, body, actionLabel, onAction, onDi
             {title}
           </Text>
           {!stacked ? compactButton : null}
-          {onDismiss ? <IconButton icon="close" size={16} onPress={onDismiss} accessibilityLabel="Dismiss" /> : null}
+          {onDismiss ? <IconButton icon="close" size={16} onPress={onDismiss} accessibilityLabel={commonCopy.actions.dismiss} /> : null}
         </View>
         {stacked ? <View style={styles.compactAction}>{compactButton}</View> : null}
       </View>
@@ -133,7 +134,7 @@ export function Banner({ tone = 'info', title, body, actionLabel, onAction, onDi
         ) : null}
       </View>
       {inline ? button : null}
-      {onDismiss ? <IconButton icon="close" size={16} onPress={onDismiss} accessibilityLabel="Dismiss" /> : null}
+      {onDismiss ? <IconButton icon="close" size={16} onPress={onDismiss} accessibilityLabel={commonCopy.actions.dismiss} /> : null}
     </View>
   );
   // The neutral tone is already a solid card.

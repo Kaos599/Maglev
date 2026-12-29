@@ -1,5 +1,6 @@
 import { isEngineStopped, START_ENGINE_LABEL } from './addErrorNotice.ts';
 import type { DownloadConflict } from 'maglev-engine';
+import { addCopy } from '../constants/addCopy.ts';
 
 export type DuplicateChoice = 'transfer' | 'open' | 'keep' | 'replace' | 'update' | 'cancel';
 
@@ -28,7 +29,7 @@ export function pendingConflict(hit: DownloadConflict | null | undefined, removi
 
 /** Only the explicit restart button can start the engine. A fresh poll never submits an add. */
 export function lookupRecovery(error: unknown, restart: () => Promise<boolean>, recheck: () => void) {
-  if (!isEngineStopped(error)) return { stopped: false as const, label: 'Check Transfers again', onPress: recheck };
+  if (!isEngineStopped(error)) return { stopped: false as const, label: addCopy.checkTransfersAgain, onPress: recheck };
   let pending = false;
   return {
     stopped: true as const,

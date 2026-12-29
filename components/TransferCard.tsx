@@ -1,4 +1,5 @@
 import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { transfersCopy } from '../constants/transfersCopy.ts';
 import { StyleSheet, Text, View } from "react-native";
 import { useTheme } from "../context/ThemeContext";
 import type { TransferTelemetry } from "../context/EngineContext";
@@ -25,7 +26,7 @@ import { DEFAULT_NAME_LINES, type NameLines } from "../utils/prefs/transfers";
 import { useSettings } from "../context/SettingsContext";
 import { friendlySavePath, rootFolderLeaf } from "../utils/sortDestination";
 
-const PAUSE_ACTION: TorrentCardAction = { icon: "pause", label: "Pause", kind: "pause" };
+const PAUSE_ACTION: TorrentCardAction = { icon: "pause", label: transfersCopy.actions.pause, kind: "pause" };
 
 /**
  * Name (two lines by default), one bar, one status line. At the default font size the height never changes
@@ -180,11 +181,11 @@ function TransferCardImpl({
   const canAct = !!action && !selectionMode && !buttonBusy;
   const playRight = spacing.sm + (action ? touch.min : 0);
   const a11yActions = [
-    // "Open" belongs to the file when the card has that button, so the two actions never read the same.
-    { name: "activate", label: selectionMode ? (selected ? "Deselect" : "Select") : action?.kind === "open" ? "Details" : "Open" },
+    // transfersCopy.actions.open belongs to the file when the card has that button, so the two actions never read the same.
+    { name: "activate", label: selectionMode ? (selected ? transfersCopy.actions.deselect : transfersCopy.actions.select) : action?.kind === "open" ? transfersCopy.actions.details : transfersCopy.actions.open },
     ...(canAct && action ? [{ name: action.kind, label: action.label }] : []),
     // Remove from the list (files kept, Undo) is always offered to screen readers, whatever the swipe setting says.
-    ...(onRemove && !selectionMode && !actionBusy && !moving ? [{ name: "remove", label: "Remove" }] : []),
+    ...(onRemove && !selectionMode && !actionBusy && !moving ? [{ name: "remove", label: transfersCopy.actions.remove }] : []),
   ];
   const swipe = swipePlan({ action, busy: actionBusy, moving, selectionMode, enabled: swipeEnabled });
   const onSwipeRight = useCallback((kind: "pause" | "resume") => (kind === "pause" ? onPause(t.id) : onResume(t.id)), [onPause, onResume, t.id]);
@@ -198,8 +199,13 @@ function TransferCardImpl({
   // The height follows the icon alone, so a card does not jump when its button goes or a selection starts.
   const tall = !!subtitle && !!onSubtitles;
   const heights = useMemo(() => cardMinHeights(nameLines, tall), [nameLines, tall]);
-  const spokenProgress = t.copyPending || t.copyFailed ? "" : `, ${pct.toFixed(0)} percent`;
-  const a11yLabel = `${t.name}, ${status.text}${spokenProgress}${selectionMode && selected ? ", selected" : ""}`;
+  const words = transfersCopy.transferLabels;
+  const spokenStatus = words.withStatus({ name: t.name, status: status.text });
+  const summary = t.copyPending || t.copyFailed ? spokenStatus : words.withProgress({
+    summary: spokenStatus,
+    progress: transfersCopy.fileActions.percent({ value: pct.toFixed(0) }),
+  });
+  const a11yLabel = selectionMode && selected ? words.selected({ summary }) : summary;
 
   const card = (
     <View style={[styles.card, { minHeight: heights.card }, selected && styles.cardSelected]}>
@@ -291,7 +297,7 @@ function TransferCardImpl({
             <IconButton
               icon={action.icon}
               disabled={buttonBusy}
-              accessibilityLabel={`${action.label} ${t.name}`}
+              accessibilityLabel={transfersCopy.transferLabels.namedAction({ action: action.label, name: t.name })}
               onPress={() => {
                 switch (action.kind) {
                   case "pause":

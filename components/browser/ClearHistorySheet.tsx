@@ -4,6 +4,7 @@ import { clearBrowserData, clearSiteIcons, clearTabStates } from 'maglev-engine'
 import { useTheme } from '../../context/ThemeContext';
 import { useEngineActions } from '../../context/EngineContext';
 import { ThemeColors, radius, spacing, type } from '../../constants/theme';
+import { browserCopy as bc } from '../../constants/browserCopy.ts';
 import { haptic } from '../../constants/haptics';
 import { historyCopy, notices } from '../../constants/copy';
 import { passwordCopy } from '../../constants/passwordCopy';
@@ -68,7 +69,7 @@ export function ClearHistorySheet({ visible, mode, onClose }: { visible: boolean
         if (f) haptic('fail');
         // A cleanup failure can follow a successful native clear, so the generic write error is not truthful here.
         setWhy(reply.code === 'PW_STORE_UNREADABLE' ? passwordCopy.clear.unreadable : reply.code === 'PW_WRITE_FAILED' && !reply.message
-          ? "Passwords may already have been removed, but clearing wasn't finished. Try again."
+          ? bc.history.clearIncomplete
           : f?.text ?? null);
         setPhase(f ? 'failed' : 'choosing');
         return;

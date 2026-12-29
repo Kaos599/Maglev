@@ -3,6 +3,7 @@
  * so scripts/test-browser-ui.js runs them directly.
  */
 import { linkFromApp, trimUnseen, typedLink } from '../modules/maglev-engine/src/linkText.ts';
+import { accountControlsCopy } from '../constants/accountControlsCopy.ts';
 
 export type SearchEngine = 'duckduckgo' | 'google' | 'bing' | 'brave';
 export const SEARCH_ENGINES: readonly SearchEngine[] = ['duckduckgo', 'google', 'bing', 'brave'];
@@ -31,14 +32,13 @@ const MAX_TEMPLATE = 2000;
 const CUSTOM_PREFIX = 'custom:';
 const SAMPLE_QUERY = 'test';
 
+const searchEngineCopy = accountControlsCopy.searchEngine;
+
 export const engineErrors = {
-  nameEmpty: 'Give the search engine a name.',
-  nameLong: `Use ${MAX_ENGINE_NAME} letters or fewer.`,
-  addressEmpty: 'Enter the search address.',
-  noPlaceholder: 'Add %s where the search words go, like https://example.com/search?q=%s',
-  notHttps: 'The address must start with https://',
-  invalid: 'That is not a web address that works. Check it and try again.',
-  tooLong: 'That address is too long.',
+  ...searchEngineCopy,
+  nameLong: searchEngineCopy.nameLong({ limit: MAX_ENGINE_NAME }),
+  noPlaceholder: searchEngineCopy.noPlaceholder({ marker: '%s', example: 'https://example.com/search?q=%s' }),
+  notHttps: searchEngineCopy.notHttps({ scheme: 'https://' }),
 } as const;
 
 /**

@@ -4,19 +4,26 @@ import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, spacing, type } from '../../constants/theme';
 import { Button, Chip, ListRow, RangeSlider, SectionHeader, Sheet, Toggle } from '../ui';
 import { customSizeCopy } from '../../constants/copy';
+import { discoveryCopy } from '../../constants/discoveryCopy.ts';
 import { CustomSizeSheet } from './CustomSizeSheet';
 import { SIZE_STOPS, hasSizeFilter, sizeLabel, stopLabel, stopsFor, toFilter, type SizeFilter } from './sizeRange';
 
 export type SortKey = 'best' | 'seeders' | 'newest' | 'size' | 'name';
 
-export const SORT_LABEL: Record<SortKey, string> = { best: 'Best match', seeders: 'Most shared', newest: 'Newest', size: 'Largest', name: 'Name' };
+export const SORT_LABEL: Record<SortKey, string> = {
+  best: discoveryCopy.search.sortOptions.best.label,
+  seeders: discoveryCopy.search.sortOptions.seeders.label,
+  newest: discoveryCopy.search.sortOptions.newest.label,
+  size: discoveryCopy.search.sortOptions.size.label,
+  name: discoveryCopy.search.sortOptions.name.label,
+};
 export const SORT_ORDER: SortKey[] = ['best', 'seeders', 'newest', 'size', 'name'];
 const SORT_CAPTION: Record<SortKey, string> = {
-  best: 'Names with all your words first, then the most shared.',
-  seeders: 'Most people sharing first. Usually the fastest.',
-  newest: 'Most recently added first.',
-  size: 'Biggest files first.',
-  name: 'A to Z.',
+  best: discoveryCopy.search.sortOptions.best.caption,
+  seeders: discoveryCopy.search.sortOptions.seeders.caption,
+  newest: discoveryCopy.search.sortOptions.newest.caption,
+  size: discoveryCopy.search.sortOptions.size.caption,
+  name: discoveryCopy.search.sortOptions.name.caption,
 };
 
 export interface SortFilterSheetProps {
@@ -69,10 +76,10 @@ export function SortFilterSheet({
 
   return (
     <>
-      <Sheet visible={visible} onClose={onClose} title="Sort and filter" returnFocusRef={returnFocusRef} scroll={false}>
+      <Sheet visible={visible} onClose={onClose} title={discoveryCopy.search.sortAndFilter} returnFocusRef={returnFocusRef} scroll={false}>
         <ScrollView style={styles.scroll} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
-          <SectionHeader title="Sort by" />
-          <View accessibilityRole="radiogroup" accessibilityLabel="Sort by">
+          <SectionHeader title={discoveryCopy.search.sortBy} />
+          <View accessibilityRole="radiogroup" accessibilityLabel={discoveryCopy.search.sortBy}>
             {SORT_ORDER.map((s) => (
               <ListRow
                 key={s}
@@ -86,10 +93,10 @@ export function SortFilterSheet({
 
           {sources.length > 1 ? (
             <View style={styles.section}>
-              <SectionHeader title="Source" />
-              <Text style={styles.caption}>Show results from one source.</Text>
-              <View style={styles.chips} accessibilityRole="radiogroup" accessibilityLabel="Source">
-                <Chip role="radio" label="All" selected={sourceFilter === null} onPress={() => onSourceChange(null)} />
+              <SectionHeader title={discoveryCopy.search.source} />
+              <Text style={styles.caption}>{discoveryCopy.search.oneSourceResults}</Text>
+              <View style={styles.chips} accessibilityRole="radiogroup" accessibilityLabel={discoveryCopy.search.source}>
+                <Chip role="radio" label={discoveryCopy.search.allSources} selected={sourceFilter === null} onPress={() => onSourceChange(null)} />
                 {sources.map((s) => (
                   <Chip key={s.id} role="radio" label={s.name} count={s.count} selected={sourceFilter === s.id} onPress={() => onSourceChange(s.id)} />
                 ))}
@@ -98,7 +105,7 @@ export function SortFilterSheet({
           ) : null}
 
           <View style={styles.section}>
-            <SectionHeader title="Size" />
+            <SectionHeader title={discoveryCopy.search.size} />
             <Text style={styles.readout} accessibilityLiveRegion="polite">{sizeLabel(sizeFilter)}</Text>
             <View style={styles.slider}>
               <RangeSlider
@@ -106,30 +113,30 @@ export function SortFilterSheet({
                 low={thumbs.low}
                 high={thumbs.high}
                 onChange={(low, high) => onSizeFilterChange(toFilter(low, high))}
-                labelLow="Smallest size"
-                labelHigh="Largest size"
+                labelLow={discoveryCopy.search.smallestSize}
+                labelHigh={discoveryCopy.search.largestSize}
                 valueText={stopLabel}
               />
             </View>
             <View style={styles.customRow}>
               <Button label={customSizeCopy.button} variant="ghost" buttonRef={customBtnRef} onPress={() => setCustomOpen(true)} />
             </View>
-            <Text style={styles.caption}>Files of unknown size always show.</Text>
+            <Text style={styles.caption}>{discoveryCopy.search.unknownSizeAlwaysShows}</Text>
           </View>
 
           <View style={styles.section}>
             <ListRow
-              title="Hide torrents no one is sharing"
-              subtitle="They rarely finish."
-              accessory={<Toggle value={hideNoShare} onValueChange={onHideNoShareChange} accessibilityLabel="Hide torrents no one is sharing" />}
+              title={discoveryCopy.search.hideUnshared}
+              subtitle={discoveryCopy.search.rarelyFinish}
+              accessory={<Toggle value={hideNoShare} onValueChange={onHideNoShareChange} accessibilityLabel={discoveryCopy.search.hideUnshared} />}
             />
           </View>
         </ScrollView>
 
         <View style={styles.footer}>
-          <Text style={styles.count} accessibilityLiveRegion="polite">{`Showing ${shownCount} of ${totalCount} results`}</Text>
-          {dirty ? <Button label="Reset" variant="secondary" fullWidth onPress={onReset} /> : null}
-          <Button label="Done" variant="primary" fullWidth onPress={onClose} />
+          <Text style={styles.count} accessibilityLiveRegion="polite">{discoveryCopy.search.showingResults({ shown: shownCount, total: totalCount })}</Text>
+          {dirty ? <Button label={discoveryCopy.search.reset} variant="secondary" fullWidth onPress={onReset} /> : null}
+          <Button label={discoveryCopy.search.done} variant="primary" fullWidth onPress={onClose} />
         </View>
       </Sheet>
       <CustomSizeSheet

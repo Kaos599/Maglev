@@ -57,7 +57,7 @@ Write English in a named copy tree. See [the language setting](constants/languag
 - Import `defineCopy` from `utils/i18n/defineCopy.ts`. Read its fields directly on screen, including accessibility labels.
 - Use `msg<{ name: string }>('Added {{name}}.')` and `plural({ one: '{{count}} file', other: '{{count}} files' })` from `utils/i18n/messages.ts`. Pass values separately so people can reorder the sentence.
 - For Android text use `maglev_` names in the engine module's `res/values/strings.xml`. Use numbered format arguments and plural resources. Keep codes, filenames and brand names out of translation.
-- Run `node scripts/export-catalog.js` and include `locales/en.json` in the same change. Run `node scripts/test-i18n.js` and `node scripts/test-copy-voice.js`. After migrating existing text, use `node scripts/test-copy-voice.js --write-baseline` to remove old findings. Never add exceptions for user-facing prose. Explain genuine fixed data with `// i18n-ok: reason`.
+- Run `node scripts/export-catalog.js` and include `locales/en.json` in the same change. Run `node scripts/test-i18n.js` and `node scripts/test-copy-voice.js`. The migration baseline has been retired. See [translation review](handbook/translation-review.md) for target languages. Never add exceptions for user-facing prose. Explain genuine fixed data with `// i18n-ok: reason`.
 
 Describe key removals and changes in meaning in the PR. Include a screenshot when context changes. [Translation review](handbook/designs/translation-base.md#maintaining-translations) explains how language reviewers can reuse prior work.
 

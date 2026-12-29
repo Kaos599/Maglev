@@ -1,9 +1,10 @@
 package com.maglev.engine.share
 
+import com.maglev.engine.WithEnglishTexts
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
-class QuickShareTextTest {
+class QuickShareTextTest : WithEnglishTexts() {
     @Test fun separateTracksHaveOneTotal() {
         assertEquals("1080p video · 22.5 MB total", QuickShareText.youllGet("1080p video", "22.5 MB", joined = true))
         assertEquals("720p video · ~10.8 MB total", QuickShareText.youllGet("720p video", "~10.8 MB", joined = true))

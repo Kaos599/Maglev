@@ -3,6 +3,8 @@
 process.removeAllListeners('warning');
 const fs = require('fs');
 const path = require('path');
+const { discoveryCopy } = require('../constants/discoveryCopy.ts');
+const { browserCopy } = require('../constants/browserCopy.ts');
 const root = path.join(__dirname, '..');
 const read = (p) => fs.readFileSync(path.join(root, p), 'utf8');
 const strip = (s) => s.replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, '');
@@ -98,20 +100,32 @@ check('IconButton can hand its pressable back for focus return', /pressableRef\?
 check('Transfers More sheet returns focus to its button', /returnFocusRef=\{moreRef\}/.test(transfers) && /pressableRef=\{moreRef\}/.test(transfers));
 
 console.log('Search announcements');
-check('announces Removed', /`Removed \$\{text\}`/.test(search));
-check('announces Recent searches cleared', /Recent searches cleared/.test(search));
-check('announces Searching N sources', /Searching \$\{plural\(eligible\.length/.test(search));
-check('announces results and No results', /'No results'/.test(search) && /plural\(shown\.length, 'result', 'results'\)/.test(search));
-check('announces Hidden for a day', /Hidden for a day/.test(search));
-check('recents card is labelled', /accessibilityLabel="Recent searches"/.test(search));
+check('announces Removed', discoveryCopy.search.recentRemoved({ query: 'Example' }) === 'Removed Example'
+  && /announce\(discoveryCopy\.search\.recentRemoved\(\{ query: text \}\)\)/.test(search));
+check('the remove button names its recent search', discoveryCopy.search.removeRecent({ query: 'Example' }) === 'Remove Example from recent searches'
+  && /onPress=\{\(\) => removeRecent\(r\)\} accessibilityLabel=\{discoveryCopy\.search\.removeRecent\(\{ query: r \}\)\}/.test(search));
+check('announces Recent searches cleared', discoveryCopy.search.recentSearchesCleared === 'Recent searches cleared'
+  && /announce\(discoveryCopy\.search\.recentSearchesCleared\)/.test(search));
+check('announces Searching N sources', discoveryCopy.search.searchingCount(1) === 'Searching 1 source'
+  && discoveryCopy.search.searchingCount(2) === 'Searching 2 sources'
+  && /announce\(discoveryCopy\.search\.searchingCount\(eligible\.length\)\)/.test(search));
+check('announces results and No results', discoveryCopy.search.noResults === 'No results'
+  && discoveryCopy.search.results(1) === '1 result' && discoveryCopy.search.results(2) === '2 results'
+  && /announce\(shown\.length === 0 \? discoveryCopy\.search\.noResults : discoveryCopy\.search\.results\(shown\.length\)\)/.test(search));
+check('announces Hidden for a day', discoveryCopy.search.hiddenForDay === 'Hidden for a day'
+  && /announce\(discoveryCopy\.search\.hiddenForDay\)/.test(search));
+check('recents card is labelled', discoveryCopy.search.recentSearches === 'Recent searches'
+  && /<View style=\{styles\.recentsCard\} accessibilityLabel=\{discoveryCopy\.search\.recentSearches\}/.test(search));
 check('fix line is one element', /accessible accessibilityLabel=\{fixLine\}/.test(search));
 check('no live region left in search', !/accessibilityLiveRegion/.test(search));
-check('category group is a radiogroup', /accessibilityRole="radiogroup" accessibilityLabel="Category"/.test(search));
+check('category group is a radiogroup', discoveryCopy.search.category === 'Category'
+  && /accessibilityRole="radiogroup" accessibilityLabel=\{discoveryCopy\.search\.category\}/.test(search));
 check('category chips are radios', /role="radio" label=\{CATEGORY_LABEL/.test(search));
 check('recents and fix banner use Reveal', /<Reveal visible=\{showRecents\}>/.test(search) && /<Reveal visible animate=/.test(search));
 
 console.log('Tabs, detail, ticket, chip');
-check('TabsSection announces "moved to position"', /moved to position/.test(tabs));
+check('TabsSection announces "moved to position"', browserCopy.tabs.moved({ name: 'Search', position: 2, count: 6 }) === 'Search moved to position 2 of 6'
+  && /AccessibilityInfo\.announceForAccessibility\(bc\.tabs\.moved\(\{ name: tabsCopy\.names\[id\], position: to \+ 1, count \}\)\)/.test(tabs));
 check('peer and tracker keys do not use the render index', !/keyExtractor=\{\(item, i\)/.test(detail) && !/\}-\$\{i\}`/.test(detail));
 check('StarTicket burst hidden from a11y', /s\.burst\}[^>]*accessibilityElementsHidden[^>]*no-hide-descendants/.test(ticket));
 check('StarTicket text is full strength on light', /dark \? 0\.7 : 1/.test(shell) && /dark \? 0\.8 : 1/.test(shell));
@@ -148,7 +162,13 @@ check('SegmentedControl keeps the ring inside its clipped segment', /focusRingOf
   check('Show Feeds tab gives no focus back to the screen it leaves', /returnFocusRef=\{leaving \? null : undefined\}/.test(read('components/tabs/useOpenFeeds.tsx')));
   check('Sheet uses the shared hand-back with its overlay number', /returnFocusTo\(focusTarget\(returnRef\.current, openerRef\.current\), overlayRef\.current\)/.test(sheet) && !/function returnFocusTo/.test(sheet));
   const cf = read('components/search/CloudflareSolverSheet.tsx');
-  check('the Cloudflare check delegates to Sheet for title focus (including next source) and focus hand-back', /<Sheet\b[\s\S]*?variant="full"/.test(cf) && /title=\{`Check \$\{providerName\}`\}/.test(cf) && /returnFocusRef=\{returnFocusRef\}/.test(cf) && /focusNode\(titleRef\.current, m\.disabled \? 100 : m\.base \+ 100\)/.test(sheet) && /if \(visible && !pendingOpen\.current\) \{\s*focusNode\(titleRef\.current, 100\);\s*\}\s*\}, \[title, visible, focusNode\]\)/.test(sheet));
+  check('the Cloudflare check delegates to Sheet for title focus (including next source) and focus hand-back',
+    discoveryCopy.search.cloudflareTitle({ provider: 'Source' }) === 'Check Source'
+    && /<Sheet\b[\s\S]*?variant="full"/.test(cf)
+    && /title=\{discoveryCopy\.search\.cloudflareTitle\(\{ provider: providerName \}\)\}/.test(cf)
+    && /returnFocusRef=\{returnFocusRef\}/.test(cf)
+    && /focusNode\(titleRef\.current, m\.disabled \? 100 : m\.base \+ 100\)/.test(sheet)
+    && /if \(visible && !pendingOpen\.current\) \{\s*focusNode\(titleRef\.current, 100\);\s*\}\s*\}, \[title, visible, focusNode\]\)/.test(sheet));
   const srch = read('app/(tabs)/search.tsx');
   const srcs = read('app/settings/search-providers.tsx');
   check('the Cloudflare check hands focus back itself: Fix, then the sources line, in Search; the "?" or the row in Settings', /returnFocusRef=\{fixReturnRef\}/.test(srch) && /return fixBtnRef\.current \?\? noteBtnRef\.current \?\? inputRef\.current;/.test(srch) && !/focusView\(fixBtnRef\.current\)/.test(srch) && /returnFocusRef=\{checkReturnRef\}/.test(srcs) && /return checkBtns\.current\.get\(id\) \?\? onRows\.current\.get\(id\) \?\? null;/.test(srcs));

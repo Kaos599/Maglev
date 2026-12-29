@@ -6,6 +6,7 @@ import { maglevEngine, type CookiesFileInfo, type SignInSite, type SignInStatusW
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, radius, spacing, touch, type } from '../../constants/theme';
 import { signInCopy } from '../../constants/copy';
+import { settingsBCopy } from '../../constants/settingsBCopy.ts';
 import { haptic } from '../../constants/haptics';
 import { Button, ListRow, PressableScale } from '../../components/ui';
 import { PixelIcon } from '../../components/PixelIcon';
@@ -134,7 +135,7 @@ export default function VideoSitesSignIn() {
               <PixelIcon name="chevron-down" size={16} color={colors.textFaint} />
             </View>
           }
-          accessibilityHint={expanded ? 'Collapse' : 'Expand'}
+          accessibilityHint={expanded ? settingsBCopy.videoSites.collapse : settingsBCopy.videoSites.expand}
         />
         {expanded ? (
           <View style={s.other}>

@@ -1,4 +1,5 @@
 import { maglevEngine } from 'maglev-engine';
+import { settingsBCopy } from '../../constants/settingsBCopy.ts';
 import React, { useEffect, useMemo, useState } from 'react';
 import { Linking, StyleSheet, Text, View } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
@@ -115,7 +116,7 @@ export function SupportSheet({ visible, onClose }: { visible: boolean; onClose: 
           <Text style={s.note}>{upi.note}</Text>
           <ButtonPair>
             <Button label={upi.copy} fullWidth onPress={() => void onCopy()} />
-            <Button label="Back" variant="secondary" fullWidth onPress={onBack} />
+            <Button label={settingsBCopy.actions.back} variant="secondary" fullWidth onPress={onBack} />
           </ButtonPair>
         </View>
       )}

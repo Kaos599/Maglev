@@ -1,6 +1,6 @@
 # Translation base (phase 1)
 
-Tracking issue [#549](https://github.com/Kaos599/Maglev/issues/549). The English foundation covers the registered trees in `constants/copy.ts` and the new [App language setting](../../specs/ui-language/). Other copy files, handwritten functions, screen literals and native strings still need migration. The original estimates and build units below describe the wider plan.
+Tracking issue [#549](https://github.com/Kaos599/Maglev/issues/549). The English source covers registered UI copy, settings search, accessibility labels and Android resources. Regenerate [the UI catalog](../../locales/en.json) after editing copy. Edit the [Android source](../../modules/maglev-engine/android/src/main/res/values/strings.xml) directly. The original estimates and build units below record the migration plan.
 
 Settings → Appearance → App language saves either **Phone's language** or **English**. Both resolve to English in this build. No additional language is advertised to Android. Weblate is not needed to build, test or run the app.
 
@@ -29,7 +29,7 @@ Maglev never ships machine translation. Each language needs a native translator 
 
 ## What there is today
 
-Counted on `origin/dev` on 2026-12-05 with plain `grep`. The numbers are rough. The guardrail's baseline (below) is the exact count.
+This table describes the starting point on `origin/dev` on 2026-12-05. Use the current catalog and Android XML for review assignments.
 
 | Where | What | Size |
 |---|---|---|
@@ -176,7 +176,7 @@ Out (phase 2 or later):
 
 ## The guardrail
 
-The existing `scripts/test-copy-voice.js` gets a new section, "hardcoded text". (Extending an existing script, not a new test file.) It reads a baseline from `scripts/i18n-baseline.json`.
+The hardcoded text checks in `scripts/test-copy-voice.js` cover TS, TSX and Kotlin. They check common ways of putting text on screen. Inspect dynamic values, helper functions and any new UI components separately.
 
 ### What counts as hardcoded text
 
@@ -218,7 +218,7 @@ A line ending in `// i18n-ok: <reason>` (Kotlin: same) is skipped. It is for thi
 
 ### Baseline
 
-`scripts/i18n-baseline.json` records a list of fingerprints per file. Each includes the rule and normalized finding. Line moves do not change them. Replacing one hardcoded label with another fails even if the total stays the same. Removing a finding is allowed. Run `node scripts/test-copy-voice.js --write-baseline` to drop retired entries. The command refuses additions. Resolve conflicts by rechecking the merged sources against the common baseline and recording only the remaining findings.
+The migration retired the baseline. All new findings fail. For a route, code or other fixed data that looks like copy, use a narrow `// i18n-ok: reason` on the line and explain why the value must stay fixed.
 
 ### Catalog checks
 
@@ -232,7 +232,7 @@ Run `node scripts/test-i18n.js` for routine changes. During the initial migratio
   - U2 first writes `scripts/fixtures/copy-en-before.json` from `origin/dev`'s copy files (a data file the existing script reads, deleted after U5).
   - Every plain string is stored by its path. Every function is called with a generated set of arguments: the script reads each parameter's type with the TypeScript compiler API and tries boundary values (numbers 0, 1, 2, 5, 1024, 1e12; booleans both; `null`/`undefined` where the type allows; strings `'3'`). Functions it cannot sample (an object parameter) get a hand-written row in the fixture.
   - After each unit, the same calls on the new copy must give the same text.
-  - For U5, where text moves out of screens instead: `export-catalog.js --moved-from origin/dev` lists every literal the pull request removed from a screen and fails unless each one appears in `locales/en.json` (exactly, or as a template that renders to it).
+  - For screens outside the frozen fixture, check the actual registered copy and its use by the component. Run the relevant screen tests, the hardcoded text check and the catalog check. Verify wording in a running build.
 
 ## Formatting numbers, sizes and dates
 
@@ -261,13 +261,13 @@ All of it goes through `constants/format.ts` (sizes, speed, percent, time left) 
 ## Kotlin text
 
 - One file: `modules/maglev-engine/android/src/main/res/values/strings.xml`. Every name starts with `maglev_` (`maglev_notif_scheduled_pause`), because the library's resources merge into the app and a clash silently picks one.
-- `QuickShareText`, `VideoNotices`, `UpdateNotices`, `DebridAlerts`, `Notifications`, `WatchNotifier`, `DebridWaitWorker` read from resources. Their functions take a `Resources` (or a small `Texts` interface with `str(id, vararg args)` and `plural(id, n, vararg args)`), so the JVM tests in `src/test` (plain JUnit, no Robolectric) pass a fake map instead of an Android context.
+- The AndroidX [App Startup](https://developer.android.com/topic/libraries/app-startup) provider runs `EngineTextsInitializer` before the first activity, service or receiver. It installs a `Texts` implementation backed by Android resources. Headless workers use the same `text(id, ...)` and `quantity(id, count, ...)` helpers as the share card.
 - Text that mirrors a copy.ts string (the Quick card mirrors `quickShareCopy`, update notices mirror `updateCopy`) stays two strings, one per side. The existing twin checks (`scripts/test-quick-share.js`, `scripts/test-update-native.js`, `scripts/test-video-sites.js`, rule C in `test-copy-voice.js`) read `strings.xml` instead of the `.kt` source. Translators translate both; the platform's translation memory fills the second from the first.
-- Text functions take a `Context` (every caller today is a service, worker, receiver or activity, which has one) or the `Texts` interface. They stay `object`s; only their parameters change.
+- `WithEnglishTexts` loads the actual XML and maps generated resource IDs for local JVM tests. These tests cover formatting and English values. Check startup, notification channels and resource selection separately on Android.
 - Library `R` ids are not constants in AGP 8, so never use `R.string.*` as a `when` branch; map codes to ids with `when (code) { "X" -> R.string.maglev_x }`.
 - The app module has no strings of its own beyond `app_name`; the `maglev_` prefix keeps it that way without a clash.
-- Notification channel names and descriptions move too (users see them in Android's settings).
-- The text-selection menu label in `plugins/withShareIntents.js` becomes `@string/maglev_process_text`, defined in the module's `strings.xml`.
+- Notification channel names and descriptions are visible in Android settings. Preserve channel IDs and user choices when updating labels.
+- The text-selection menu label in `plugins/withShareIntents.js` uses `@string/maglev_process_text`, defined in the module's `strings.xml`.
 - The brand name (`android:label="Maglev"`, `app_name`) stays as is.
 - Placeholders: `%1$s`, `%1$d`, never bare `%s` when there are two or more.
 
@@ -322,7 +322,7 @@ Each unit is one pull request into `dev`. "After" means it needs that unit merge
 | U2 | **Locale layer and English catalog** | `utils/i18n/*`, `scripts/export-catalog.js`, `scripts/fixtures/copy-en-before.json`, `locales/en.json`, `constants/copy.ts` (wrapped in `defineCopy`, no text changes) | Snapshot written from `origin/dev` and matched; `export-catalog.js --check` passes; key rules enforced; `npx tsc --noEmit` clean with no call-site edits. | none | U1, U6 |
 | U3 | **Other copy files onto the layer, copy functions into templates** | the 13 other copy files, function entries in `constants/copy.ts`, call sites of functions with two or more arguments, and the `scripts/test-*.js` that read copy source and break (`grep -l "constants/copy" scripts/test-*.js`: 43 today) | Snapshot matches; no template-literal sentence left in a copy file; every repaired script passes. | U2 | U4 |
 | U4 | **Formatting** | `utils/i18n/units.ts`, `utils/i18n/locale.ts`, `constants/format.ts`, `utils/stats/format.ts`, the `toLocale*`/`Intl` call sites outside copy files | `scripts/test-format.js` passes unchanged; no `'en-US'` outside `utils/i18n/`; snapshot matches. | U2 | U3 |
-| U5a–e | **Move hardcoded TS strings, by area.** a: Transfers and torrent/download detail; b: Add flows, Quick card JS, video sites; c: Browser; d: Settings and `utils/settingsIndex.ts`; e: Search, Feeds, Stats, onboarding, assistant screen chrome, the rest | the area's screens, the area's new copy file, `scripts/i18n-baseline.json` | The area's counts reach 0; `export-catalog.js --moved-from origin/dev` passes (every removed literal is in `en.json`); plural ternaries replaced by `plural()`. | U1, U3 (U3 changes some of the same call sites) | each other |
+| U5a–e | **Move hardcoded TS strings, by area.** a: Transfers and torrent/download detail; b: Add flows, Quick card JS, video sites; c: Browser; d: Settings and `utils/settingsIndex.ts`; e: Search, Feeds, Stats, onboarding, assistant screen chrome, the rest | the area's screens, the area's new copy file, `scripts/i18n-baseline.json` | The area has zero findings, its screen checks pass and `node scripts/export-catalog.js --check` verifies the generated catalog. | U1, U3 (U3 changes some of the same call sites) | each other |
 | U6 | **Kotlin to strings.xml** | `res/values/strings.xml`, the Kotlin text files, `SpeedText.kt`, their JVM tests, `plugins/withShareIntents.js`, `scripts/test-quick-share.js`, `scripts/test-update-native.js`, `scripts/test-video-sites.js`, rule C in `test-copy-voice.js` | Kotlin counts reach 0; twin checks parse `strings.xml`; the strings.xml checks pass; CI phone build passes; notification text unchanged on the phone. | none (U1 for the count) | U1–U5 |
 | U7 | **Contributor docs** | `CONTRIBUTING.md`, `handbook/contributing-well.md` | The section above, with real names as built. | U1, U2 | U3–U6 |
 
@@ -362,6 +362,10 @@ Needed before any language ships:
 11. **First release of a language** requires 100% current approval and a phone pass. See the proposed maintenance policy below for later changes.
 
 ## Maintaining translations
+
+Use the [review checklist and batch validator](../translation-review.md) for staged Simplified Chinese and Spanish exports. Store each approval against the English commit the reviewer saw. Keep the English runtime independent of Weblate.
+
+The current Android resource context selects US English so quantity 1 always uses the English singular, even on a phone whose language has no singular form. Before adding a target, choose the target resource context only for reviewed IDs. Use a separate English context for missing or stale groups. Test this after process death and after changing the picker. Android selects a plural category from the active locale even when it reads a fallback resource.
 
 **Proposed policy after a language launches.** Confirm this policy before enabling a second language. The initial launch gate remains full approval by an independent native speaker and a device check.
 

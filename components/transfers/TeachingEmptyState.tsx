@@ -5,6 +5,7 @@ import { ThemeColors, radius, spacing, touch, type } from '../../constants/theme
 import { PixelIcon, type PixelIconName } from '../PixelIcon';
 import { Button, PressableScale } from '../ui';
 import { empty } from '../../constants/copy';
+import { transfersCopy } from '../../constants/transfersCopy';
 
 /** Room under the content for the + button, which floats over this screen's bottom corner. */
 const FAB_CLEARANCE = 96;
@@ -55,17 +56,17 @@ export function TeachingEmptyState({ onAdd, onOpenFile, onSearch, onBrowse, sear
       </Text>
       <Text style={styles.body}>{empty.transfers.none.body}</Text>
       <View style={styles.actions}>
-        <Button label="Add a link" icon="link" fullWidth onPress={onAdd} />
-        <Button label="Open a .torrent file" icon="file" variant="ghost" fullWidth onPress={onOpenFile} />
+        <Button label={transfersCopy.empty.addLink} icon="link" fullWidth onPress={onAdd} />
+        <Button label={transfersCopy.empty.openTorrent} icon="file" variant="ghost" fullWidth onPress={onOpenFile} />
       </View>
       <View style={styles.divider}>
         <View style={styles.rule} />
-        <Text style={styles.dividerLabel}>or find something</Text>
+        <Text style={styles.dividerLabel}>{transfersCopy.empty.orFind}</Text>
         <View style={styles.rule} />
       </View>
       <View style={styles.finders}>
-        <FinderTile icon="search" title="Search" subtitle={`${searchSources} ${searchSources === 1 ? 'source' : 'sources'}`} onPress={onSearch} />
-        <FinderTile icon="network" title="Browser" subtitle="Find media on a page" onPress={onBrowse} />
+        <FinderTile icon="search" title={transfersCopy.empty.search} subtitle={transfersCopy.empty.sourceCount(searchSources)} onPress={onSearch} />
+        <FinderTile icon="network" title={transfersCopy.empty.browser} subtitle={transfersCopy.empty.browserSubtitle} onPress={onBrowse} />
       </View>
       <View style={styles.hint} accessible accessibilityLabel={hint}>
         <PixelIcon name="share" size={16} color={colors.textMuted} />

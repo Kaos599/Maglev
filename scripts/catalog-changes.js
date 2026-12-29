@@ -3,7 +3,8 @@
 // Compare against the English source paired with an approved export, never a newer draft.
 const fs = require('node:fs');
 const path = require('node:path');
-const { flattenCatalog } = require('../utils/i18n/catalogs.ts');
+const { flattenCatalog, hasVisibleText } = require('../utils/i18n/catalogs.ts');
+const { placeholderNames } = require('./lib/placeholder-signature.js');
 
 const pluralSuffix = /_(?:zero|one|two|few|many|other)$/;
 
@@ -18,13 +19,6 @@ function messages(flat) {
     groups.get(key).push([id, flat[id]]);
   }
   return groups;
-}
-
-/** Compare names independently of word order and reject broken markup. */
-function variables(text, id) {
-  const token = /\{\{\s*([A-Za-z0-9_]+)\s*\}\}/g;
-  if (/[{}]/.test(text.replace(token, ''))) throw new Error('Malformed placeholder in ' + id);
-  return [...text.matchAll(token)].map((m) => m[1]).sort().join(',');
 }
 
 /** Return work for reviewers and the still-current subset of a previously approved target. */
@@ -46,10 +40,13 @@ function reviewChanges(previous, current, approved = {}) {
     const base = id.replace(pluralSuffix, '');
     const plural = id !== base && after.get(base)?.length > 1;
     const key = plural ? base : id;
-    if (!unchanged.has(key) || !text.trim()) continue;
-    const english = source[plural ? base + '_other' : id];
+    if (!unchanged.has(key) || !hasVisibleText(text)) continue;
+    const english = source[id] ?? (plural ? source[base + '_other'] : undefined);
     if (english === undefined) continue;
-    if (variables(english, id) !== variables(text, id)) throw new Error('Check placeholders for ' + id);
+    const sourceNames = placeholderNames(english);
+    const targetNames = placeholderNames(text);
+    if (!sourceNames || !targetNames) throw new Error('Malformed placeholder in ' + id);
+    if (sourceNames.join(',') !== targetNames.join(',')) throw new Error('Check placeholders for ' + id);
     reusable[id] = text;
   }
   return { added, changed, retired, reusable };

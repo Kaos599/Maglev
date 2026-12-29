@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { settingsACopy } from '../../constants/settingsACopy';
 import { StyleSheet, Text, View } from 'react-native';
 import { Stack } from 'expo-router';
 import { useWebViewAvailable, type FilterListState, type FilterUpdateResult } from 'maglev-engine';
@@ -206,7 +207,7 @@ export default function FilterListsSettings() {
                 haptic('select');
                 setRegionsOpen((o) => !o);
               }}
-              accessibilityHint={regionsOpen ? undefined : 'Shows the lists for languages and countries'}
+              accessibilityHint={regionsOpen ? undefined : settingsACopy.browserBlocklists.regionsHint}
             />
             {regionsOpen ? regions.map(catalogRow) : null}
           </Card>
@@ -234,8 +235,8 @@ export default function FilterListsSettings() {
         title={c.addList}
         subtitle={c.addListSubtitle}
         initial="https://"
-        placeholder="https://"
-        submitLabel="Add"
+        placeholder="https://" // i18n-ok: HTTPS URL scheme example
+        submitLabel={settingsACopy.browserBlocklists.add}
         validate={(raw) => (isHttpsUrl(raw) ? null : c.addListInvalid)}
         onClose={() => setAddOpen(false)}
         onSubmit={(raw) => {

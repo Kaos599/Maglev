@@ -1,4 +1,5 @@
 import type { DetailFile, ShareTorrentFile } from 'maglev-engine';
+import { transfersCopy } from '../../constants/transfersCopy.ts';
 
 type ShareSelection = { files: ShareTorrentFile[]; reason?: never } | { files?: never; reason: string };
 
@@ -10,15 +11,15 @@ export function prepareTorrentFileShare(
   moving: boolean,
 ): ShareSelection | null {
   if (!selection?.size) return null;
-  if (moving) return { reason: 'Wait for the files to finish moving.' };
+  if (moving) return { reason: transfersCopy.sharing.moving };
 
   const files: ShareTorrentFile[] = [];
   for (const index of selection) {
     const file = filesByIndex.get(index);
-    if (!file || missing.has(index)) return { reason: 'Deselect missing files to share the rest.' };
-    if (!file.included || file.priority === 'skip') return { reason: 'Deselect skipped files to share the rest.' };
+    if (!file || missing.has(index)) return { reason: transfersCopy.sharing.missing };
+    if (!file.included || file.priority === 'skip') return { reason: transfersCopy.sharing.skipped };
     if (file.length <= 0 || file.progressBytes < file.length) {
-      return { reason: 'Deselect unfinished files to share the rest.' };
+      return { reason: transfersCopy.sharing.unfinished };
     }
     files.push({ index, path: file.path, length: file.length });
   }

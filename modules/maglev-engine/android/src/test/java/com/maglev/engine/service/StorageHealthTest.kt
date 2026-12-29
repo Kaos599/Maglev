@@ -1,12 +1,13 @@
 package com.maglev.engine.service
 
+import com.maglev.engine.WithEnglishTexts
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-class StorageHealthTest {
+class StorageHealthTest : WithEnglishTexts() {
     private val mb = 1024L * 1024
     private fun t(
         id: String,

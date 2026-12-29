@@ -13,6 +13,7 @@ import { useOverlayTracking } from '../../utils/overlayTracker';
 import { OverlayScope } from '../../utils/debug/debugControls';
 import { DIALOG_MIN_HEIGHT, dialogMaxHeight } from '../../utils/dialogLayout';
 import { focusTarget, overlayOpened, recentlyPressed, returnFocusTo } from '../../utils/lastPressed';
+import { commonCopy } from '../../constants/commonCopy.ts';
 
 export interface DialogProps {
   visible: boolean;
@@ -192,7 +193,7 @@ function DialogContent({
       <View ref={keyboard.ref} style={styles.fill}>
       <Animated.View style={[styles.root, keyboard.style]}>
         <Animated.View style={[styles.backdrop, backdropStyle]}>
-          <Pressable style={StyleSheet.absoluteFill} onPress={onClose} accessibilityRole="button" accessibilityLabel="Close" />
+          <Pressable style={StyleSheet.absoluteFill} onPress={onClose} accessibilityRole="button" accessibilityLabel={commonCopy.actions.close} />
         </Animated.View>
         <Animated.View testID={testID} accessibilityViewIsModal style={[styles.card, { maxHeight }, cardStyle]}>
           {hero}

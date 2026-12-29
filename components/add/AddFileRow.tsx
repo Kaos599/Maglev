@@ -11,6 +11,7 @@ import { PixelIcon } from '../PixelIcon';
 import { PressableScale } from '../ui';
 import { ArrivalSlide } from '../ui/ArrivalSlide';
 import { Checkbox } from '../detail/Checkbox';
+import { addCopy } from '../../constants/addCopy.ts';
 
 interface Props {
   file: MetadataFile;
@@ -40,7 +41,7 @@ function AddFileRowBase({ file, label = file.path, checked, first, onToggle, onL
       <Checkbox
         checked={checked}
         onChange={(next) => onToggle(file.index, next)}
-        accessibilityLabel={`Include ${label}, ${formatBytes(file.length)}`}
+        accessibilityLabel={addCopy.includeFile({ name: label, size: formatBytes(file.length) })}
       />
       <PressableScale
         style={styles.press}
@@ -48,21 +49,21 @@ function AddFileRowBase({ file, label = file.path, checked, first, onToggle, onL
         onPress={() => onToggle(file.index, !checked)}
         onLongPress={onLongPress ? () => onLongPress(file.index) : undefined}
         accessibilityRole="button"
-        accessibilityLabel={`${label}, ${formatBytes(file.length)}`}
-        accessibilityHint={onLongPress ? 'Press and hold to change priority' : undefined}
+        accessibilityLabel={addCopy.fileAndSize({ name: label, size: formatBytes(file.length) })}
+        accessibilityHint={onLongPress ? addCopy.holdPriority : undefined}
       >
         <PixelIcon name={fileGlyph(file.path)} size={20} color={checked ? colors.textMuted : colors.textFaint} />
         <View style={styles.body}>
           <Text style={[styles.name, !checked && styles.off]} {...fileNameTextProps(nameLines)}>
             {label}
           </Text>
-          <Text style={styles.size}>{checked ? formatBytes(file.length) : `Skipped · ${formatBytes(file.length)}`}</Text>
+          <Text style={styles.size}>{checked ? formatBytes(file.length) : addCopy.skipped({ size: formatBytes(file.length) })}</Text>
           {checked && fitsIfUnticked ? <Text style={styles.hint}>{addTorrentSpaceCopy.skipToFit}</Text> : null}
         </View>
         {first && checked ? (
           <View style={styles.chip}>
             <PixelIcon name="priority-first" size={16} color={colors.firstFg} />
-            <Text style={styles.chipText}>First</Text>
+            <Text style={styles.chipText}>{addCopy.first}</Text>
           </View>
         ) : null}
       </PressableScale>

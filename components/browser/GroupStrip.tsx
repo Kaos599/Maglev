@@ -3,6 +3,7 @@ import { I18nManager, Platform, ScrollView, StyleSheet, Text, View, type LayoutC
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, contrast, radius, spacing, touch, type } from '../../constants/theme';
+import { browserCopy as bc } from '../../constants/browserCopy.ts';
 import { browserTabs } from '../../constants/copy';
 import { haptic } from '../../constants/haptics';
 import { hostOf } from '../../utils/browserUrl';
@@ -179,9 +180,9 @@ export function GroupStrip({
           const active = t.id === activeId;
           const host = isBlank(t) ? '' : hostOf(t.url);
           const title = titleOf(t);
-          const label = host && host !== title ? `${title}, ${host}` : title;
+          const label = host && host !== title ? bc.itemWithDetails({ title, details: host }) : title;
           const canClose = showIcons && active && !!onClose;
-          const name = showIcons ? `${label}, ${index + 1} of ${tabs.length}` : label;
+          const name = showIcons ? bc.tabs.position({ title: label, position: index + 1, count: tabs.length }) : label;
           return (
             <PressableScale
               key={t.id}

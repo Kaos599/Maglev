@@ -1,3 +1,4 @@
+import { commonCopy } from '../../constants/commonCopy.ts';
 import React, { useMemo, useRef } from 'react';
 import { StyleSheet, Text } from 'react-native';
 import { useTheme } from '../../context/ThemeContext';
@@ -29,7 +30,7 @@ export function JargonSheet({ termKey, onClose }: JargonSheetProps) {
       visible={!!found}
       onClose={onClose}
       title={entry?.label ?? ''}
-      subtitle={entry?.aka && entry.aka.length > 0 ? `Also called ${entry.aka.join(', ')}` : undefined}
+      subtitle={entry?.aka && entry.aka.length > 0 ? commonCopy.assistantUi.alsoCalled({ aliases: entry.aka.join(', ') }) : undefined}
     >
       {entry ? (
         <>
@@ -37,13 +38,13 @@ export function JargonSheet({ termKey, onClose }: JargonSheetProps) {
           {entry.tradeoff ? <Text style={styles.copy}>{entry.tradeoff}</Text> : null}
           {entry.phoneNote ? (
             <Text style={styles.copy}>
-              <Text style={styles.phoneLabel}>On your phone: </Text>
+              <Text style={styles.phoneLabel}>{commonCopy.assistantUi.phoneNote}</Text>
               {entry.phoneNote}
             </Text>
           ) : null}
         </>
       ) : null}
-      <Button label="Close" variant="secondary" fullWidth onPress={onClose} />
+      <Button label={commonCopy.actions.close} variant="secondary" fullWidth onPress={onClose} />
     </Sheet>
   );
 }

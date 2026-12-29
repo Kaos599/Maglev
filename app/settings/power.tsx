@@ -1,4 +1,5 @@
 import React from 'react';
+import { settingsBCopy } from '../../constants/settingsBCopy.ts';
 import { Stack } from 'expo-router';
 import { useSettings } from '../../context/SettingsContext';
 import { ListRow, Toggle } from '../../components/ui';
@@ -13,30 +14,30 @@ export default function PowerSettings() {
   const p = settings.power;
   const set = (patch: Partial<typeof p>) => updateSettings((prev) => ({ power: { ...prev.power, ...patch } }));
   return (
-    <SettingsPage title="Power">
+    <SettingsPage title={settingsBCopy.power.title}>
       <Stack.Screen options={{ headerShown: false }} />
       <Card>
         <ListRow
-          title="Charging only"
-          subtitle="Download only while plugged in."
-          accessory={<Toggle value={p.downloadOnlyWhileCharging} onValueChange={(v) => set({ downloadOnlyWhileCharging: v })} accessibilityLabel="Charging only" />}
+          title={settingsBCopy.power.chargingOnly}
+          subtitle={settingsBCopy.power.chargingOnlyCaption}
+          accessory={<Toggle value={p.downloadOnlyWhileCharging} onValueChange={(v) => set({ downloadOnlyWhileCharging: v })} accessibilityLabel={settingsBCopy.power.chargingOnly} />}
         />
       </Card>
       <Card>
         <SliderSetting
-          label="Pause below"
-          caption="Downloads pause when the battery drops under this level."
+          label={settingsBCopy.power.batteryCutoff}
+          caption={settingsBCopy.power.batteryCutoffCaption}
           stops={CUTOFF_STOPS}
           value={p.batteryCutoffThreshold}
-          format={(v) => (v === 0 ? 'Off' : `${v}%`)}
+          format={(v) => (v === 0 ? settingsBCopy.states.off : settingsBCopy.power.batteryCutoffValue({ percent: v }))}
           onChange={(v) => set({ batteryCutoffThreshold: v })}
           typing={{
-            title: 'Pause below',
-            subtitle: 'Enter a battery level from 0 to 100. 0 turns it off.',
+            title: settingsBCopy.power.batteryCutoff,
+            subtitle: settingsBCopy.power.batteryCutoffInput,
             unit: '%',
             toText: String,
             parse: (raw) => parseIntIn(raw, 0, 100),
-            error: 'Enter a whole number from 0 to 100.',
+            error: settingsBCopy.power.batteryCutoffError,
           }}
         />
       </Card>

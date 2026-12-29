@@ -1,4 +1,5 @@
 import React, { useCallback, useMemo, useRef, useState } from 'react';
+import { settingsBCopy } from '../../constants/settingsBCopy.ts';
 import { AccessibilityInfo, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Stack, useRouter } from 'expo-router';
 import { useTheme } from '../../context/ThemeContext';
@@ -23,11 +24,7 @@ import { returnFocusTo } from '../../utils/lastPressed';
 import { CATEGORY_ORDER, type Category } from '../../utils/search/types';
 import { providerCovers } from '../../utils/search/providerFilter';
 
-const WAITS = [
-  { value: 5, label: '5 s' },
-  { value: 8, label: '8 s' },
-  { value: 15, label: '15 s' },
-] as const;
+const WAITS = ([5, 8, 15] as const).map((value) => ({ value, label: settingsBCopy.searchProviders.testSeconds({ seconds: value }) }));
 const LIMITS = [
   { value: 25, label: '25' },
   { value: 50, label: '50' },
@@ -37,7 +34,7 @@ const RESULT_NAME_LINES = [
   { value: 1, label: '1' },
   { value: 2, label: '2' },
   { value: 3, label: '3' },
-  { value: 0, label: 'Full name' },
+  { value: 0, label: settingsBCopy.searchProviders.unlimitedNameLines },
 ] as const;
 
 /** Torznab entries default to every category except adult; the user narrows it per source. */
@@ -139,7 +136,7 @@ export default function SearchProvidersSettings() {
         if (r.ok) update((p) => ({ needsCheck: p.needsCheck.filter((x) => x !== id) }));
         return r;
       } catch {
-        setTests((t) => ({ ...t, [id]: { ok: false, ms: 0, message: "Didn't answer" } }));
+        setTests((t) => ({ ...t, [id]: { ok: false, ms: 0, message: settingsBCopy.searchProviders.didNotAnswer } }));
         return null;
       } finally {
         setTesting(null);
@@ -237,7 +234,7 @@ export default function SearchProvidersSettings() {
   const note = (p: ProviderInfo): { text: string; tone: 'normal' | 'warning' | 'danger' } => {
     if (p.turnedOff) return { text: p.turnedOff.note ? listsCopy.providers.turnedOffWithNote(p.turnedOff.note) : listsCopy.providers.turnedOff, tone: 'warning' };
     const t = tests[p.id];
-    if (t && !t.ok) return { text: `${coverage(p)} · not responding`, tone: 'danger' };
+    if (t && !t.ok) return { text: settingsBCopy.searchProviders.notResponding({ coverage: coverage(p) }), tone: 'danger' };
     if (p.unsafeReason) return { text: p.unsafeReason, tone: 'warning' };
     return { text: t?.ok ? `${coverage(p)} · ${formatSeconds(t.ms)}` : coverage(p), tone: 'normal' };
   };
@@ -247,13 +244,13 @@ export default function SearchProvidersSettings() {
   const openPos = open ? prefs.enabled.indexOf(open.id) : -1;
 
   return (
-    <SettingsPage title="Search sources">
+    <SettingsPage title={settingsBCopy.searchProviders.title}>
       <Stack.Screen options={{ headerShown: false }} />
-      <Caption>Maglev asks every source you turn on at the same time. Open a source to set which one wins when two return the same torrent.</Caption>
+      <Caption>{settingsBCopy.searchProviders.intro}</Caption>
 
       {checkList.length > 0 ? (
         <View style={styles.section}>
-          <SectionHeader title="Needs a quick check" />
+          <SectionHeader title={settingsBCopy.searchProviders.needsSiteCheck} />
           <Card>
             {checkList.map((p, i) => (
               <ProviderRow
@@ -276,29 +273,29 @@ export default function SearchProvidersSettings() {
       ) : null}
 
       <View style={styles.section}>
-        <SectionHeader title="What sources to show" />
+        <SectionHeader title={settingsBCopy.searchProviders.visibility} />
         <Card>
           <ListRow
-            title="Show adult sources"
-            subtitle={prefs.adult ? 'Adult sources are listed under Off' : 'Hidden until you turn this on'}
-            accessory={<Toggle value={prefs.adult} onValueChange={(adult) => update({ adult })} accessibilityLabel="Show adult sources" />}
+            title={settingsBCopy.searchProviders.showAdultSources}
+            subtitle={prefs.adult ? settingsBCopy.searchProviders.adultSourcesVisible : settingsBCopy.searchProviders.adultSourcesHidden}
+            accessory={<Toggle value={prefs.adult} onValueChange={(adult) => update({ adult })} accessibilityLabel={settingsBCopy.searchProviders.showAdultSources} />}
           />
           {prefs.adult ? (
             <ListRow
-              title="Include adult results in All"
-              subtitle="Off keeps adult results under the Adult chip only."
-              accessory={<Toggle value={prefs.adultInAll} onValueChange={(adultInAll) => update({ adultInAll })} accessibilityLabel="Include adult results in All" />}
+              title={settingsBCopy.searchProviders.includeAdultInAll}
+              subtitle={settingsBCopy.searchProviders.includeAdultCaption}
+              accessory={<Toggle value={prefs.adultInAll} onValueChange={(adultInAll) => update({ adultInAll })} accessibilityLabel={settingsBCopy.searchProviders.includeAdultInAll} />}
             />
           ) : null}
           <ListRow
-            title="Warn about risky sources"
-            subtitle="Mark results from sources known for fake or harmful uploads."
-            accessory={<Toggle value={prefs.warnUnsafe} onValueChange={(warnUnsafe) => update({ warnUnsafe })} accessibilityLabel="Warn about risky sources" />}
+            title={settingsBCopy.searchProviders.warnUnsafe}
+            subtitle={settingsBCopy.searchProviders.warnUnsafeCaption}
+            accessory={<Toggle value={prefs.warnUnsafe} onValueChange={(warnUnsafe) => update({ warnUnsafe })} accessibilityLabel={settingsBCopy.searchProviders.warnUnsafe} />}
           />
           {prefs.clearances.length > 0 || hasRefusals() ? (
             <ListRow
               icon="trash"
-              title="Clear robot-check passes"
+              title={settingsBCopy.searchProviders.clearSiteChecks}
               subtitle={sourceCheckCopy.clear(prefs.clearances.length)}
               onPress={() => {
                 const hosts = clearSiteChecks();
@@ -311,44 +308,44 @@ export default function SearchProvidersSettings() {
       </View>
 
       <View style={styles.section}>
-        <SectionHeader title="How search behaves" />
+        <SectionHeader title={settingsBCopy.searchProviders.behavior} />
         <Card>
           <ChipGroup
-            label="Wait for slow sources"
+            label={settingsBCopy.searchProviders.waitForSlowSources}
             options={WAITS}
             value={prefs.waitSeconds}
             onChange={(waitSeconds) => update({ waitSeconds })}
           />
-          <ChipGroup label="Results per source" options={LIMITS} value={prefs.limit} onChange={(limit) => update({ limit })} />
+          <ChipGroup label={settingsBCopy.searchProviders.resultsPerSource} options={LIMITS} value={prefs.limit} onChange={(limit) => update({ limit })} />
           <ListRow
-            title="Hide dead torrents"
-            subtitle="Results no one is sharing"
-            accessory={<Toggle value={prefs.hideDead} onValueChange={(hideDead) => update({ hideDead })} accessibilityLabel="Hide dead torrents" />}
+            title={settingsBCopy.searchProviders.hideDead}
+            subtitle={settingsBCopy.searchProviders.hideDeadCaption}
+            accessory={<Toggle value={prefs.hideDead} onValueChange={(hideDead) => update({ hideDead })} accessibilityLabel={settingsBCopy.searchProviders.hideDead} />}
           />
           <ListRow
-            title="Trusted uploaders only"
-            subtitle="Hide Pirate Bay uploads from ordinary members"
-            accessory={<Toggle value={prefs.trustedUploadersOnly} onValueChange={(trustedUploadersOnly) => update({ trustedUploadersOnly })} accessibilityLabel="Trusted uploaders only" />}
+            title={settingsBCopy.searchProviders.trustedOnly}
+            subtitle={settingsBCopy.searchProviders.trustedOnlyCaption}
+            accessory={<Toggle value={prefs.trustedUploadersOnly} onValueChange={(trustedUploadersOnly) => update({ trustedUploadersOnly })} accessibilityLabel={settingsBCopy.searchProviders.trustedOnly} />}
           />
         </Card>
       </View>
 
       <View style={styles.section}>
-        <SectionHeader title="Results" />
+        <SectionHeader title={settingsBCopy.searchProviders.results} />
         <Card>
           <ChipGroup
-            label="Result name lines"
+            label={settingsBCopy.searchProviders.resultNameLines}
             options={RESULT_NAME_LINES}
             value={prefs.resultNameLines}
             onChange={(resultNameLines) => update({ resultNameLines })}
           />
         </Card>
-        <Caption>How many lines a long result name can use in Search.</Caption>
+        <Caption>{settingsBCopy.searchProviders.resultNameLinesCaption}</Caption>
       </View>
 
       <View style={styles.section}>
-        <SectionHeader title="Show sources for" />
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filterRow} accessibilityRole="radiogroup" accessibilityLabel="Show sources for">
+        <SectionHeader title={settingsBCopy.searchProviders.mediaKinds} />
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filterRow} accessibilityRole="radiogroup" accessibilityLabel={settingsBCopy.searchProviders.mediaKinds}>
           {CATEGORY_ORDER.filter((c) => c !== 'adult' || prefs.adult).map((c) => (
             <Chip key={c} label={CATEGORY_LABEL[c]} role="radio" selected={category === c} onPress={() => setCategory(c)} />
           ))}
@@ -356,7 +353,7 @@ export default function SearchProvidersSettings() {
       </View>
 
       <View style={styles.section}>
-        <SectionHeader title={`On · ${onList.length + checkList.length}`} />
+        <SectionHeader title={settingsBCopy.searchProviders.enabledSources({ count: onList.length + checkList.length })} />
         <Card>
           {onList.length === 0 ? (
             <EmptyBlock icon="search" title={empty.settingsSourcesNoneOn.title} body={empty.settingsSourcesNoneOn.body} />
@@ -385,7 +382,7 @@ export default function SearchProvidersSettings() {
 
       {shownOff.length > 0 ? (
         <View style={styles.section}>
-          <SectionHeader title="Off" />
+          <SectionHeader title={settingsBCopy.searchProviders.disabledSources} />
           <Card>
             {shownOff.map((p, i) => {
               const n = note(p);
@@ -408,18 +405,18 @@ export default function SearchProvidersSettings() {
       ) : null}
 
       <View style={styles.section}>
-        <SectionHeader title="Your own indexer" />
+        <SectionHeader title={settingsBCopy.searchProviders.ownIndexer} />
         <Card>
           <ListRow
             icon="plus"
-            title="Connect Jackett or Prowlarr"
-            subtitle="Search any tracker your server supports, including private ones"
+            title={settingsBCopy.searchProviders.connectIndexer}
+            subtitle={settingsBCopy.searchProviders.connectIndexerCaption}
             onPress={() => setTorznabOpen(true)}
           />
         </Card>
       </View>
 
-      <Caption>Maglev doesn't host or index anything. Sources are third-party websites; you're responsible for what you download.</Caption>
+      <Caption>{settingsBCopy.searchProviders.thirdPartyNotice}</Caption>
 
       <ProviderSheet
         provider={open}

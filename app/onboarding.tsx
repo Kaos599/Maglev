@@ -15,6 +15,7 @@ import { remindersCopy, notices, onboarding as copy } from '../constants/copy';
 import { haptic } from '../constants/haptics';
 import Constants from 'expo-constants';
 import { setLastSeenVersion } from '../utils/prefs/highlights';
+import { commonCopy } from '../constants/commonCopy.ts';
 
 /** The reminder store gets this long to answer. After that the save counts as failed, so no step stays locked. */
 const REMINDER_SAVE_MS = 3000;
@@ -28,6 +29,7 @@ function inTime<T>(work: Promise<T>): Promise<T> {
 }
 
 type StepId = 'welcome' | 'notifications' | 'folder' | 'background' | 'mobileData' | 'news';
+type ReminderError = 'locked' | 'unavailable' | 'failed';
 
 const API_LEVEL = typeof Platform.Version === 'number' ? Platform.Version : parseInt(String(Platform.Version), 10) || 0;
 const NEEDS_NOTIFICATION_STEP = Platform.OS !== 'android' || API_LEVEL >= 33;
@@ -60,7 +62,7 @@ export default function OnboardingScreen() {
   const [direction, setDirection] = useState<1 | -1>(1);
   const [busy, setBusy] = useState(false);
   const writingNews = useRef(false);
-  const [newsError, setNewsError] = useState<string | null>(null);
+  const [newsError, setNewsError] = useState<ReminderError | null>(null);
   const [folderNote, setFolderNote] = useState<string | null>(null);
   // Wi-Fi only starts off, like the setting. It changes only when the user taps Continue.
   const [wifiOnly, setWifiOnly] = useState(false);
@@ -76,9 +78,9 @@ export default function OnboardingScreen() {
     inTime(maglevEngine.newsState()).then((state) => {
       if (!active) return;
       setRemind(state.enabled && !state.locked);
-      setNewsError(state.locked ? remindersCopy.locked : null);
+      setNewsError(state.locked ? 'locked' : null);
     }).catch(() => {
-      if (active) setNewsError(remindersCopy.unavailable);
+      if (active) setNewsError('unavailable');
     }).finally(() => {
       if (active) setLoadingReminders(false);
     });
@@ -186,7 +188,7 @@ export default function OnboardingScreen() {
   const folderLabel = folder
     ? folder.displayName
     : storageStatus?.fallback && !legacyAccessPending
-      ? 'App storage'
+      ? commonCopy.onboarding.appStorage
       : DEFAULT_FOLDER_LABEL;
 
   // A failed opt-out leaves reminders enabled. Offer a retry and an explicit way to leave setup.
@@ -200,10 +202,10 @@ export default function OnboardingScreen() {
       if (enabled !== (saved.enabled && !saved.locked)) {
         // A locked choice can't be turned on again, so the switch goes back off and Finish setup can leave.
         if (saved.locked) setRemind(false);
-        return setNewsError(saved.locked ? remindersCopy.locked : remindersCopy.failed);
+        return setNewsError(saved.locked ? 'locked' : 'failed');
       }
     } catch {
-      return setNewsError(remindersCopy.failed);
+      return setNewsError('failed');
     } finally {
       writingNews.current = false;
       setBusy(false);
@@ -211,7 +213,7 @@ export default function OnboardingScreen() {
     saveNetwork();
   };
 
-  const reminderError = newsError ? <Text accessibilityLiveRegion="polite" style={styles.caption}>{newsError}</Text> : undefined;
+  const reminderError = newsError ? <Text accessibilityLiveRegion="polite" style={styles.caption}>{remindersCopy[newsError]}</Text> : undefined;
   let content: React.ReactNode;
   if (step === 'welcome') {
     content = (
@@ -223,8 +225,8 @@ export default function OnboardingScreen() {
         extra={reminderError}
         actions={
           <ButtonPair>
-            <Button label="Get started" size="lg" fullWidth disabled={busy} onPress={next} />
-            <Button label="Skip setup" variant="secondary" size="lg" fullWidth loading={busy} onPress={finish} />
+            <Button label={commonCopy.onboarding.getStarted} size="lg" fullWidth disabled={busy} onPress={next} />
+            <Button label={commonCopy.onboarding.skipSetup} variant="secondary" size="lg" fullWidth loading={busy} onPress={finish} />
           </ButtonPair>
         }
       />
@@ -237,8 +239,8 @@ export default function OnboardingScreen() {
         body={copy.notifications.body}
         actions={
           <ButtonPair>
-            <Button label="Allow" size="lg" fullWidth loading={busy} onPress={allowNotifications} />
-            <Button label="Not now" variant="secondary" size="lg" fullWidth disabled={busy} onPress={next} />
+            <Button label={commonCopy.onboarding.allow} size="lg" fullWidth loading={busy} onPress={allowNotifications} />
+            <Button label={commonCopy.onboarding.notNow} variant="secondary" size="lg" fullWidth disabled={busy} onPress={next} />
           </ButtonPair>
         }
       />
@@ -251,24 +253,24 @@ export default function OnboardingScreen() {
         body={copy.folder.body}
         extra={
           <View style={styles.folderWrap}>
-            <View style={styles.folderRow} accessible accessibilityLabel={`Current folder ${folderLabel}`}>
+            <View style={styles.folderRow} accessible accessibilityLabel={commonCopy.onboarding.currentFolder({ folder: folderLabel })}>
               <PixelIcon name="folder" size={20} color={colors.textMuted} />
               <Text style={styles.folderText} numberOfLines={1} ellipsizeMode="middle">
                 {folderLabel}
               </Text>
             </View>
             {folder?.mode === 'staging' ? (
-              <Text style={styles.caption}>Finished files are copied here.</Text>
+              <Text style={styles.caption}>{commonCopy.onboarding.finishedFilesCopied}</Text>
             ) : null}
             {folderNote ? <Banner tone="warning" title={folderNote} /> : null}
           </View>
         }
         actions={
           <>
-            <Button label="Choose another…" variant="secondary" fullWidth disabled={busy} onPress={chooseFolder} />
+            <Button label={commonCopy.onboarding.chooseAnother} variant="secondary" fullWidth disabled={busy} onPress={chooseFolder} />
             <ButtonPair>
-              <Button label="Use this folder" size="lg" fullWidth loading={busy} onPress={useFolder} />
-              <Button label="Skip" variant="secondary" size="lg" fullWidth disabled={busy} onPress={next} />
+              <Button label={commonCopy.onboarding.useThisFolder} size="lg" fullWidth loading={busy} onPress={useFolder} />
+              <Button label={commonCopy.onboarding.skip} variant="secondary" size="lg" fullWidth disabled={busy} onPress={next} />
             </ButtonPair>
           </>
         }
@@ -282,8 +284,8 @@ export default function OnboardingScreen() {
         body={copy.background.body}
         actions={
           <ButtonPair>
-            <Button label="Open battery settings" size="lg" fullWidth loading={busy} onPress={allowBackground} />
-            <Button label="Skip" variant="secondary" size="lg" fullWidth disabled={busy} onPress={next} />
+            <Button label={commonCopy.onboarding.openBatterySettings} size="lg" fullWidth loading={busy} onPress={allowBackground} />
+            <Button label={commonCopy.onboarding.skip} variant="secondary" size="lg" fullWidth disabled={busy} onPress={next} />
           </ButtonPair>
         }
       />
@@ -297,8 +299,8 @@ export default function OnboardingScreen() {
         extra={
           <View style={styles.optionWrap}>
             <ListRow
-              title="Wi-Fi only"
-              subtitle="Wait for Wi-Fi"
+              title={commonCopy.onboarding.wifiOnly}
+              subtitle={commonCopy.onboarding.waitForWifi}
               selected={wifiOnly}
               onPress={() => {
                 if (!wifiOnly) haptic('select');
@@ -306,8 +308,8 @@ export default function OnboardingScreen() {
               }}
             />
             <ListRow
-              title="Wi-Fi and mobile data"
-              subtitle="Downloads also run on mobile data"
+              title={commonCopy.onboarding.wifiMobile}
+              subtitle={commonCopy.onboarding.mobileDataSubtitle}
               selected={!wifiOnly}
               onPress={() => {
                 if (wifiOnly) haptic('select');
@@ -316,7 +318,7 @@ export default function OnboardingScreen() {
             />
           </View>
         }
-        actions={<Button label="Continue" size="lg" fullWidth onPress={Platform.OS === 'android' ? next : saveNetwork} />}
+        actions={<Button label={commonCopy.onboarding.continue} size="lg" fullWidth onPress={Platform.OS === 'android' ? next : saveNetwork} />}
       />
     );
   } else if (step === 'news') {
@@ -331,19 +333,19 @@ export default function OnboardingScreen() {
             <ListRow
               title={remindersCopy.choose}
               accessory={
-                <Toggle value={remind} disabled={busy || loadingReminders || newsError === remindersCopy.locked || newsError === remindersCopy.unavailable} onValueChange={setRemind} accessibilityLabel={remindersCopy.choose} />
+                <Toggle value={remind} disabled={busy || loadingReminders || newsError === 'locked' || newsError === 'unavailable'} onValueChange={setRemind} accessibilityLabel={remindersCopy.choose} />
               }
             />
             {reminderError}
           </View>
         }
-        actions={newsError === remindersCopy.failed ? (
+        actions={newsError === 'failed' ? (
           <ButtonPair>
-            <Button label="Retry" size="lg" fullWidth disabled={busy} onPress={() => saveReminders(remind)} />
-            <Button label="Continue without saving" variant="secondary" size="lg" fullWidth disabled={busy} onPress={saveNetwork} />
+            <Button label={commonCopy.onboarding.retry} size="lg" fullWidth disabled={busy} onPress={() => saveReminders(remind)} />
+            <Button label={commonCopy.onboarding.continueWithoutSaving} variant="secondary" size="lg" fullWidth disabled={busy} onPress={saveNetwork} />
           </ButtonPair>
         ) : (
-          <Button label="Finish setup" size="lg" fullWidth disabled={busy || loadingReminders}
+          <Button label={commonCopy.onboarding.finishSetup} size="lg" fullWidth disabled={busy || loadingReminders}
             onPress={() => newsError ? saveNetwork() : saveReminders(remind)} />
         )}
       />

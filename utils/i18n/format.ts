@@ -16,5 +16,7 @@ export function pickPlural(forms: Partial<Record<PluralCategory, string>>, categ
 
 /** One plural message: picks the form for `count` in `locale`, then fills `{{count}}` and any other placeholders. */
 export function formatPlural(forms: Partial<Record<PluralCategory, string>>, locale: string, count: number, params?: Params): string {
-  return interpolate(pickPlural(forms, pluralCategory(locale, count)), { ...params, count });
+  // A grouped display value can change the digits, but never the plural category.
+  const displayed = typeof params?.count === 'string' ? params.count : count;
+  return interpolate(pickPlural(forms, pluralCategory(locale, count)), { ...params, count: displayed });
 }

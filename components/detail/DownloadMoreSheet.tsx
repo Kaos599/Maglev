@@ -2,6 +2,7 @@ import React from 'react';
 import { IconActionRow, ListRow, Sheet, Toggle } from '../ui';
 import type { IconAction } from '../ui/IconActionRow';
 import { RELINK, notificationsCopy } from '../../constants/copy';
+import { transfersCopy } from '../../constants/transfersCopy';
 
 interface Props {
   visible: boolean;
@@ -25,12 +26,12 @@ interface Props {
 export function DownloadMoreSheet({ visible, onClose, title, onCopyLink, onDelete, onChangeLink, limitText, onSpeedLimit, follow, returnFocusRef }: Props) {
   const actions: IconAction[] = [];
   actions.push({ key: 'copy', icon: 'link', label: RELINK.copyLink, onPress: onCopyLink });
-  actions.push({ key: 'delete', icon: 'trash', label: 'Delete', destructive: true, onPress: onDelete });
+  actions.push({ key: 'delete', icon: 'trash', label: transfersCopy.detail.downloadMore.delete, destructive: true, onPress: onDelete });
   return (
     <Sheet visible={visible} onClose={onClose} title={title} returnFocusRef={returnFocusRef}>
       <IconActionRow actions={actions} />
-      {onChangeLink ? <ListRow title="Change link…" icon="link" onPress={onChangeLink} /> : null}
-      <ListRow title="Speed limit" value={limitText} icon="speed-limit" onPress={onSpeedLimit} accessibilityLabel={`Speed limit, ${limitText}. Opens the speed limit options.`} />
+      {onChangeLink ? <ListRow title={transfersCopy.detail.downloadMore.changeLink} icon="link" onPress={onChangeLink} /> : null}
+      <ListRow title={transfersCopy.detail.downloadMore.speedLimit} value={limitText} icon="speed-limit" onPress={onSpeedLimit} accessibilityLabel={transfersCopy.detail.downloadMore.speedLimitA11y({ limit: limitText })} />
       {follow ? (
         <ListRow
           title={notificationsCopy.followTitle}

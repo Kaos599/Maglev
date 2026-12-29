@@ -32,7 +32,7 @@ export function resolveAppLanguage(preference: unknown, phoneTag?: unknown, avai
     : pickCatalogLocale(phoneTag, available);
 }
 
-function phoneLanguage(): string | undefined {
+export function phoneLanguage(): string | undefined {
   try {
     return Intl.DateTimeFormat().resolvedOptions().locale;
   } catch {
@@ -55,4 +55,24 @@ export function uiLocale(): string {
 export function formatLocale(): string {
   const language = uiLocale();
   return language === 'en' ? 'en-US' : language;
+}
+
+/** Format a number with the active locale's digit grouping. */
+export function formatGroupedNumber(value: number): string {
+  return new Intl.NumberFormat(formatLocale()).format(value);
+}
+
+/** Keep the existing device date and clock conventions until a second app language ships. */
+export function formatDateTime(date: Date, options?: Intl.DateTimeFormatOptions): string {
+  return date.toLocaleString(undefined, options);
+}
+
+/** Format a calendar date without changing the device time zone. */
+export function formatDate(date: Date, options?: Intl.DateTimeFormatOptions): string {
+  return date.toLocaleDateString(undefined, options);
+}
+
+/** Show a time without a date. */
+export function formatTime(date: Date, options?: Intl.DateTimeFormatOptions): string {
+  return date.toLocaleTimeString(undefined, options);
 }

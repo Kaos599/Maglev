@@ -111,6 +111,7 @@ function fixture(t) {
     '../prefs/kv.ts': kv, '../prefs/kv': kv, './kv.ts': kv, './kv': kv,
     '../history/db': { openHistoryDb: async () => history }, './history': H,
     '../prefs/assistant': A, '../prefs/assistantApp': { assistantPrefs: assistant },
+    '../../constants/settingsBCopy.ts': require('../constants/settingsBCopy.ts'),
     react: { useSyncExternalStore: (_, get) => get() },
     './feedsBadge': { countNewFromStored: () => 0, setFeedsNewCount() {} },
     '../search/aggregate.ts': { PROVIDERS: [] },

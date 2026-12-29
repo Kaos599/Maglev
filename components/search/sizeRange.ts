@@ -1,3 +1,4 @@
+import { resultsCopy } from '../../constants/resultsCopy.ts';
 /** Size range for Search results. Pure, no React Native, so tests run it directly. */
 
 const KB = 1024;
@@ -23,9 +24,11 @@ export const SIZE_STOPS: number[] = [0, 50 * MB, 100 * MB, 250 * MB, 500 * MB, G
 
 /** "Any" at both ends, otherwise "100 KB", "50 MB", "1 GB". The Files list passes its own smaller stops. */
 export function stopLabel(idx: number, stops: readonly number[] = SIZE_STOPS): string {
-  if (idx <= 0 || idx >= stops.length - 1) return 'Any';
+  if (idx <= 0 || idx >= stops.length - 1) return resultsCopy.size.any;
   const b = stops[idx];
-  return b >= GB ? `${b / GB} GB` : b >= MB ? `${b / MB} MB` : `${b / KB} KB`;
+  return b >= GB ? resultsCopy.size.amount({ amount: b / GB, unit: 'GB' })
+    : b >= MB ? resultsCopy.size.amount({ amount: b / MB, unit: 'MB' })
+      : resultsCopy.size.amount({ amount: b / KB, unit: 'KB' });
 }
 
 /** Keeps both indices inside the stops and at least one stop apart. */
@@ -87,13 +90,13 @@ function amount(bytes: number, unit: SizeUnit): string {
 export function sizeLabel(f: SizeFilter): string {
   const min = f.minBytes && f.minBytes > 0 ? f.minBytes : undefined;
   const max = f.maxBytes;
-  const part = (b: number) => `${amount(b, unitFor(b))} ${unitFor(b)}`;
-  if (min === undefined && max === undefined) return 'Any size';
-  if (max === undefined) return `Over ${part(min as number)}`;
-  if (min === undefined) return `Under ${part(max)}`;
+  const part = (b: number) => resultsCopy.size.amount({ amount: amount(b, unitFor(b)), unit: unitFor(b) });
+  if (min === undefined && max === undefined) return resultsCopy.size.anySize;
+  if (max === undefined) return resultsCopy.size.over({ size: part(min as number) });
+  if (min === undefined) return resultsCopy.size.under({ size: part(max) });
   const u = unitFor(min);
-  if (u === unitFor(max)) return `${amount(min, u)}–${amount(max, u)} ${u}`;
-  return `${part(min)}–${part(max)}`;
+  if (u === unitFor(max)) return resultsCopy.size.rangeSingleUnit({ low: amount(min, u), high: amount(max, u), unit: u });
+  return resultsCopy.size.range({ low: part(min), high: part(max) });
 }
 
 /** What one size field holds: nothing, a size in bytes, text that is not a number, or more than the cap. */

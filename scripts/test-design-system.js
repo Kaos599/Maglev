@@ -826,7 +826,8 @@ function judgeFooterList(allow, found) {
   const stubs = {
     react: { ...hooks, default: hooks, __esModule: true },
     'react-native': { View: 'View', Text: 'Text', StyleSheet: { create: (s) => s } },
-    '../../constants/copy': { storageCopy: { someMayStay: 'Some may stay.' }, banners: { detail: { deleteFailed: { title: 'Failed' } } } },
+    '../../constants/copy': require(path.join(root, 'constants/copy.ts')),
+    '../../constants/transfersCopy': require(path.join(root, 'constants/transfersCopy.ts')),
     '../../constants/theme': { spacing: {}, type: { size: {} } },
     '../../constants/format': { formatBytes: () => '2.9 GB' },
     '../../constants/haptics': { haptic: () => {} },

@@ -1,4 +1,5 @@
 import { maglevEngine, type EngineResult } from 'maglev-engine';
+import { transfersCopy } from '../constants/transfersCopy.ts';
 import { FOLDER_ACCESS_LOST_TEXT, NO_APP_HELP_TEXT, openFailureText } from './downloadCopy';
 
 /** A notice the caller shows; the same shape the Transfers toast takes. */
@@ -47,7 +48,7 @@ export async function openWithHelp(call: () => Promise<EngineResult>, opts: Open
 
   const code = (res.code ?? '').toUpperCase();
   if (code === 'NO_APP' && showFolder) {
-    withButton(NO_APP_HELP_TEXT, 'Show folder', () => void showFolder().catch(() => {}));
+    withButton(NO_APP_HELP_TEXT, transfersCopy.actions.showFolder, () => void showFolder().catch(() => {}));
     return false;
   }
   if (code === 'PERMISSION') {
@@ -55,7 +56,7 @@ export async function openWithHelp(call: () => Promise<EngineResult>, opts: Open
     // one that lost its grant.
     const status = retried ? null : await maglevEngine.getStorageStatus().catch(() => null);
     if (status?.safLost) {
-      withButton(openFailureText(code), 'Pick folder again', () => {
+      withButton(openFailureText(code), transfersCopy.actions.pickAgain, () => {
         void maglevEngine
           .pickDownloadFolder()
           .then((picked) => {
@@ -64,7 +65,7 @@ export async function openWithHelp(call: () => Promise<EngineResult>, opts: Open
           .catch(() => {});
       });
     } else if (showFolder) {
-      withButton(FOLDER_ACCESS_LOST_TEXT, 'Show folder', () => void showFolder().catch(() => {}));
+      withButton(FOLDER_ACCESS_LOST_TEXT, transfersCopy.actions.showFolder, () => void showFolder().catch(() => {}));
     } else {
       showNotice({ message: FOLDER_ACCESS_LOST_TEXT });
     }

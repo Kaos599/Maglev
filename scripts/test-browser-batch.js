@@ -120,6 +120,7 @@ async function main() {
 
   console.log('summary copy');
   const copy = await import('../constants/copy.ts');
+  const { commonCopy } = await import('../constants/commonCopy.ts');
   const s = copy.notices.browser.batchDone;
   check('all added', s(7, 0, 0) === 'Added 7.');
   check('some failed', s(7, 0, 1) === 'Added 7. 1 failed.');
@@ -475,6 +476,7 @@ async function main() {
     const src = read('app/browser.tsx');
     const body = src.slice(src.indexOf('  const runBatchFor = useCallback('), src.indexOf('  // Straight from the ticked rows to the queue'));
     const batchDeps = {
+      commonCopy,
       runAllowingDevice: b.runAllowingDevice, foundTray: copy.foundTray, endNote() {}, openTransfers() {}, setTrayOpen() {},
       batchJournal: { begin: () => ({ added() {}, end() {} }), wasPrivate: () => false },
     };
@@ -530,7 +532,7 @@ async function main() {
       await run(many(2), true, {}, {});
       notice.onAction();
       await new Promise((r) => setImmediate(r));
-      check('a private batch stays private when private browsing is turned off, and so does its Retry', plans.length === 4 && plans.every((p) => p === true) && tags.join() === 'true,true', JSON.stringify({ plans, tags }));
+      check('a private batch stays private when private browsing is turned off, and so does its Retry', notice.actionLabel === 'Retry' && plans.length === 4 && plans.every((p) => p === true) && tags.join() === 'true,true', JSON.stringify({ plans, tags }));
     }
     const good = await tryBatch(null);
     check('a folder is remembered once an add was accepted', good.remembered === 1, good);
@@ -640,7 +642,8 @@ async function main() {
   check('the batch sheet warns about installers', /banners\.browser\.installer/.test(sheet) && /warnsInstaller\(/.test(sheet));
   check('the installer warning in the sheet comes before the list, where Start can\'t hide it', sheet.indexOf("installers && pinned !== 'installer'") > 0 && sheet.indexOf("installers && pinned !== 'installer'") < sheet.indexOf('ListFooterComponent'));
   check('each item goes through probeUrl then addDownload', /startFound\(/.test(read('components/browser/startBatch.ts')) && /probeUrl/.test(read('components/browser/startFound.ts')) && /startDownload/.test(read('components/browser/startFound.ts')));
-  check('the summary notice offers Retry for failures', /batchDone\(/.test(scr) && /actionLabel:\s*['"]Retry['"]/.test(scr));
+  check('the summary notice offers Retry for failures', commonCopy.actions.retry === 'Retry' && /batchDone\(/.test(scr) &&
+    /result\.failed\.length > 0 \? \{ keep: true, actionLabel: commonCopy\.actions\.retry, onAction: retry \}/.test(scr));
   check('the batch sheet has a pencil rename button and inline TextField', /name="pencil"/.test(sheet) && /<TextField\b/.test(sheet) && /name="check"/.test(sheet));
   check('the list is the only scroller, and draws only the rows near the screen', /<FlatList/.test(sheet) && !/ScrollView/.test(sheet) && /scroll=\{false\}/.test(sheet));
   check('the card hands its pinned part to the sheet', /footer=\{footer\}/.test(read('components/browser/FloatingSheet.tsx')));

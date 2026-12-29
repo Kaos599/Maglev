@@ -4,6 +4,7 @@
 process.removeAllListeners('warning');
 const fs = require('fs');
 const path = require('path');
+const { addCopy } = require('../constants/addCopy.ts');
 const root = path.join(__dirname, '..');
 const read = (p) => fs.readFileSync(path.join(root, p), 'utf8');
 let failed = 0;
@@ -31,8 +32,8 @@ const add = read('app/add-download.tsx');
 const sheet = add.match(/<StreamSheet[\s\S]*?\/>\s*\n/);
 check(!!sheet && !/onClose=\{[^}]*close\(\)/.test(sheet[0]), 'add-download: dismissing the quality sheet does not call close()');
 check(!!sheet && /onStarted=/.test(sheet[0]), 'add-download: a started stream still leaves the screen');
-check(!/title="Add download"/.test(add) && /title="Add a link"/.test(add), 'add-download title is "Add a link"');
-check(/: 'Add a link'/.test(read('app/add-torrent.tsx')), 'add-torrent entry title is "Add a link"');
+check(!/title="Add download"/.test(add) && /title=\{addCopy\.addLink\}/.test(add) && addCopy.addLink === 'Add a link', 'add-download title is "Add a link"');
+check(/title=\{params\.multiple \? addMenu\.multipleTitle : addCopy\.addLink\}/.test(read('app/add-torrent.tsx')) && addCopy.addLink === 'Add a link', 'add-torrent entry title is "Add a link"');
 
 
 // The "added" notice: a small pill that is tapped or swiped away, for about 3 seconds (longer with a screen reader).

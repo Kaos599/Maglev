@@ -1,4 +1,6 @@
 import React from 'react';
+import { settingsACopy } from '../../constants/settingsACopy';
+import { formatGroupedNumber } from '../../utils/i18n/locale.ts';
 import { Stack } from 'expo-router';
 import { ListRow, Toggle } from '../../components/ui';
 import { View } from 'react-native';
@@ -9,46 +11,46 @@ import { assistantPrefs, useAssistantPrefs } from '../../utils/prefs/assistantAp
 import { ProviderSection } from '../../components/assistant/provider/ProviderSection';
 import { SectionHeader } from '../../components/ui';
 
-const fmt = (n: number) => n.toLocaleString();
+const fmt = (n: number) => formatGroupedNumber(n);
 
 export default function AssistantSettings() {
   const p = useAssistantPrefs();
   const used = p.tokensUsed.input + p.tokensUsed.output;
   return (
-    <SettingsPage title="Assistant">
+    <SettingsPage title={settingsACopy.assistant.assistant}>
       <Stack.Screen options={{ headerShown: false }} />
       <Card>
         <ListRow
-          title="Assistant"
-          subtitle="Adds an Assistant tab. Nothing is sent while it's off."
+          title={settingsACopy.assistant.assistant}
+          subtitle={settingsACopy.assistant.enableHint}
           accessory={
             <Toggle
               value={p.enabled}
               onValueChange={(v) => assistantPrefs.update({ enabled: v })}
-              accessibilityLabel="Assistant"
+              accessibilityLabel={settingsACopy.assistant.assistant}
             />
           }
         />
         {used > 0 ? (
           <ListRow
-            title="Tokens used"
+            title={settingsACopy.assistant.tokensUsed}
             value={fmt(used)}
-            subtitle={`${fmt(p.tokensUsed.input)} sent · ${fmt(p.tokensUsed.output)} received`}
+            subtitle={settingsACopy.assistant.tokenSplit({ sent: fmt(p.tokensUsed.input), received: fmt(p.tokensUsed.output) })}
           />
         ) : null}
         {p.warningAcceptedAt ? (
           <ListRow
-            title="Show the usage notice again"
-            subtitle="You'll see it next time you open the Assistant tab."
+            title={settingsACopy.assistant.showTheUsageNoticeAgain}
+            subtitle={settingsACopy.assistant.usageNoticeHint}
             onPress={() => assistantPrefs.update({ warningAcceptedAt: null })}
           />
         ) : null}
       </Card>
       <View style={{ gap: spacing.sm }}>
         <ExperimentalTag />
-        <Caption>Experimental. It can be wrong, and features may change.</Caption>
+        <Caption>{settingsACopy.assistant.experimentalHint}</Caption>
       </View>
-      <SectionHeader title="Provider" />
+      <SectionHeader title={settingsACopy.assistant.provider} />
       <ProviderSection />
     </SettingsPage>
   );

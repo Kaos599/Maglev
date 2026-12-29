@@ -1,14 +1,15 @@
 import { empty, notices, refusedSourceCopy } from '../constants/copy.ts';
+import { transfersCopy } from '../constants/transfersCopy.ts';
 
-/** Button labels (buttons are not sentences, so they live here and not in the copy voice lint). */
-export const START_ENGINE_LABEL = 'Start the downloader';
-const PICK_FOLDER_LABEL = 'Pick folder again';
+export const START_ENGINE_LABEL = transfersCopy.actions.startEngine;
+const PICK_FOLDER_LABEL = transfersCopy.actions.pickAgain;
 
 export interface AddNotice {
   tone: 'info' | 'danger';
   title: string;
   body?: string;
   actionLabel?: string;
+  action?: 'startEngine';
   onAction?: () => void;
   /** How long the notice stays, when longer than the default. */
   durationMs?: number;
@@ -54,7 +55,7 @@ export function addErrorNotice(
         tone: 'danger',
         title: empty.engineStopped.title,
         body: engineStoppedBody(e),
-        ...(startEngine ? { actionLabel: START_ENGINE_LABEL, onAction: startEngine, durationMs: 12_000 } : {}),
+        ...(startEngine ? { action: 'startEngine', actionLabel: START_ENGINE_LABEL, onAction: startEngine, durationMs: 12_000 } : {}),
       },
     };
   }
@@ -79,7 +80,7 @@ export function addErrorSnackbar(n: AddNotice): [{ message: string; actionLabel?
     {
       message: noticeLine(n.title, n.body),
       ...(n.actionLabel ? { actionLabel: n.actionLabel, onAction: n.onAction } : {}),
-      ...(n.actionLabel === START_ENGINE_LABEL ? { stopped: true } : {}),
+      ...(n.action === 'startEngine' ? { stopped: true } : {}),
       ...(n.tone === 'danger' ? { error: true } : {}),
     },
     n.durationMs,

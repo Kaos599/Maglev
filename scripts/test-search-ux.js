@@ -82,6 +82,15 @@ function check(name, cond, extra) {
   check('needs-check: answered ids leave, challenged ids join, others stay', nn.join() === 'b,c', nn.join());
 
   const copy = await import('../constants/copy.ts');
+  const { discoveryCopy: { search: searchCopy } } = await import('../constants/discoveryCopy.ts');
+  const { resultsCopy } = await import('../constants/resultsCopy.ts');
+  const status = { providerId: 'example', count: 0, ms: 5, message: 'Localized diagnostic' };
+  check('source reason uses typed failures for localized diagnostics',
+    ans.unansweredReason({ ...status, state: 'blocked', failureReason: 'key-refused' }) === resultsCopy.providers.keyRefused &&
+    ans.unansweredReason({ ...status, state: 'blocked', failureReason: 'refused' }) === resultsCopy.providers.refused &&
+    ans.unansweredReason({ ...status, state: 'blocked', failureReason: 'refused-after-check' }) === copy.refusedSourceCopy.reason &&
+    ans.unansweredReason({ ...status, state: 'error', failureReason: 'network' }) === searchCopy.noConnection);
+  const { settingsBCopy: { searchProviders: providerCopy } } = await import('../constants/settingsBCopy.ts');
   check('refused: the line names the source and the way out', copy.refusedSourceCopy.line('Ext') === 'Ext still refuses Maglev after the check. You can search it in the browser.' && copy.refusedSourceCopy.open('Ext') === 'Open Ext');
   const refusedList = [st('a', 'done'), ans.asRefused(st('b', 'challenge')), st('c', 'challenge')];
   const rt = ans.tallySources(refusedList);
@@ -106,7 +115,9 @@ function check(name, cond, extra) {
   const code = strip(search);
   check('search: no SourceScoreboard', !/SourceScoreboard/.test(code) && !exists('components/search/SourceScoreboard.tsx'));
   check('search: no SourcesCard', !/SourcesCard/.test(code) && !exists('components/search/SourcesCard.tsx'));
-  check('search: Browser button, labelled, hidden when the Browser tab shows', />\s*Browser\s*</.test(code) && /Open the browser/.test(code) && /useTabPrefs/.test(code) && /'browse'/.test(code));
+  check('search: Browser button, labelled, hidden when the Browser tab shows', searchCopy.browser === 'Browser' && searchCopy.openBrowser === 'Open the browser' &&
+    /!browserTabShown \? \(/.test(code) && /accessibilityLabel=\{discoveryCopy\.search\.openBrowser\}/.test(code) &&
+    /\{discoveryCopy\.search\.browser\}/.test(code) && /useTabPrefs/.test(code) && /'browse'/.test(code));
   check('search: header dot instead of a count badge', /dot=\{/.test(code) && !/badge=\{prefs\.enabled/.test(code));
   const { idle } = require('../constants/copy.ts').empty.search;
   check('search: idle prompt uses saved searches and Add sources uses disabled sources',
@@ -115,11 +126,18 @@ function check(name, cond, extra) {
     idle(1, false).title === 'Search 1 source' && !idle(1, false).body &&
     idle(2, true).title === 'Search 2 sources' && idle(2, true).body === 'Tap the search bar for recent searches.');
   check('search: recent dropdown on focus, with remove and Clear', /onFocus/.test(code) && /onBlur/.test(code) && /removeRecentSearch/.test(code) && /Clear/.test(code));
-  check('search: one progress line while searching', /Searching… \$\{[^}]+\} of \$\{[^}]+\}/.test(code) && !/sources answered, results appear/.test(code));
-  check('search: exactly one Stop button', (code.match(/label="Stop"/g) || []).length === 1);
-  check('search: result count line', /'results'/.test(code));
+  check('search: one progress line while searching', searchCopy.searching({ answered: 1, total: 3 }) === 'Searching… 1 of 3 sources' &&
+    (code.match(/discoveryCopy\.search\.searching\(/g) ?? []).length === 1 &&
+    /searching\(\{ answered, total: total \|\| eligible\.length \}\)/.test(code) && !/sources answered, results appear/.test(code));
+  check('search: exactly one Stop button', searchCopy.stop === 'Stop' && (code.match(/label=\{discoveryCopy\.search\.stop\}/g) || []).length === 1);
+  check('search: result count line', searchCopy.results(1) === '1 result' && searchCopy.results(2) === '2 results' &&
+    /\{stopped \? discoveryCopy\.search\.stoppedResults\(shown\.length\) : discoveryCopy\.search\.results\(shown\.length\)\}/.test(code));
   check('search: source filter lives in the sort sheet', /Source/.test(code) && /sourceFilter/.test(code) && /setSourceFilter/.test(code));
-  check('search: fix line copy and actions', /need[s]? a quick check/.test(code) && /They'll add more results\./.test(code) && /Fix/.test(code) && /fixHintDismissedAt/.test(code) && /shouldShowFixHint/.test(code));
+  check('search: fix line copy and actions', searchCopy.fixLine(1) === "1 source needs a quick check. They'll add more results." &&
+    searchCopy.fixTitle(2) === '2 sources need a quick check' && searchCopy.addMoreResults === "They'll add more results." &&
+    searchCopy.fix === 'Fix' && /discoveryCopy\.search\.fixTitle\(challenged\.length\)/.test(code) &&
+    /\{discoveryCopy\.search\.addMoreResults\}/.test(code) && /label=\{discoveryCopy\.search\.fix\}[^>]+onPress=\{startFix\}/.test(code) &&
+    /fixHintDismissedAt/.test(code) && /shouldShowFixHint/.test(code));
   check('search: remembers needsCheck after a search and on solve', /nextNeedsCheck/.test(code) && /needsCheck/.test(code));
   check('search: one tap on Fix keeps the sources it opened, and never the built-in check page', /nextToFix\(/.test(code) && /fixRun\.current = new Set\(\)/.test(code) && !/solverUrl\b(?!=\{solving\.page\})/.test(code));
   check('search: a refused source shows its line and a way into the browser', /refusedSourceCopy\.line\(name\)/.test(code) && /refusedSourceCopy\.open\(name\)/.test(code) && /openBrowser\(router, \{ url \}\)/.test(code));
@@ -140,14 +158,28 @@ function check(name, cond, extra) {
   const rowCode = strip(row);
   const visible = rowCode.replace(/accessibilityLabel=\{[^}]*\}/g, '');
   check('row: media tile via mediaKind', /mediaKind/.test(rowCode) && /file-video/.test(rowCode));
-  check('row: no seeding/downloading words on screen', !/>[^<{]*(seeding|downloading)[^<]*</.test(visible));
-  check('row: accessibility label spells out seeding, downloading, uploaded and via', /seeding/.test(rowCode) && /downloading/.test(rowCode) && /uploaded \$\{/.test(rowCode) && /via \$\{via\}/.test(rowCode));
+  check('row: no seeding/downloading words on screen', !/>[^<{]*(seeding|downloading)[^<]*</.test(visible) &&
+    !/>\s*\{(?:seedWords|leechWords|label|discoveryCopy\.search\.(?:seeders|downloaders))\b/.test(visible));
+  check('row: accessibility label spells out seeding, downloading, uploaded and via', searchCopy.mediaDetailsWithAge({
+      kind: 'Video', size: '1 MB', seeders: searchCopy.seeders({ count: '2' }), downloaders: searchCopy.downloaders({ count: '3' }),
+      age: 'today', via: 'Example',
+    }) === 'Video, 1 MB, 2 seeding, 3 downloading, uploaded today, via Example' &&
+    /discoveryCopy\.search\.seeders\(\{ count: formatGroupedNumber\(seeders\) \}\)/.test(rowCode) &&
+    /discoveryCopy\.search\.downloaders\(\{ count: formatGroupedNumber\(leechers\) \}\)/.test(rowCode) &&
+    /const label = age \? discoveryCopy\.search\.mediaDetailsWithAge\(\{ \.\.\.details, age \}\) : discoveryCopy\.search\.mediaDetails\(details\)/.test(rowCode) &&
+    /accessibilityLabel=\{discoveryCopy\.search\.resultDetails\(\{ name, label \}\)\}/.test(rowCode));
   check('row: title is one line', /numberOfLines=\{1\}/.test(rowCode));
-  check('row: keeps follow, add, added, risky and dim', /onFollow/.test(rowCode) && /Add \$\{name\}/.test(rowCode) && /, added/.test(rowCode) && /Risky source/.test(rowCode) && /isLowShare/.test(rowCode));
+  check('row: keeps follow, add, added, risky and dim', /onFollow/.test(rowCode) && /isLowShare/.test(rowCode) &&
+    searchCopy.addResult({ name: 'Example' }) === 'Add Example' && /discoveryCopy\.search\.addResult\(\{ name \}\)/.test(rowCode) &&
+    searchCopy.addedResult({ name: 'Example' }) === 'Example, added' && /discoveryCopy\.search\.addedResult\(\{ name \}\)/.test(rowCode) &&
+    searchCopy.riskySource({ sources: 'Example' }) === 'Risky source: Example' && /discoveryCopy\.search\.riskySource\(/.test(rowCode));
 
   console.log('\n[settings: search sources]');
   const sp = read('app/settings/search-providers.tsx');
-  check('sources: needs-a-check section on top', /Needs a quick check/.test(sp) && /sourceCheckCopy\.tap/.test(sp) && copy.sourceCheckCopy.tap === 'Tap ? to open the site once' && sp.indexOf('Needs a quick check') < sp.indexOf('What sources to show'));
+  check('sources: needs-a-check section on top', providerCopy.needsSiteCheck === 'Needs a quick check' && providerCopy.visibility === 'What sources to show' &&
+    /title=\{settingsBCopy\.searchProviders\.needsSiteCheck\}/.test(sp) && /title=\{settingsBCopy\.searchProviders\.visibility\}/.test(sp) &&
+    /sourceCheckCopy\.tap/.test(sp) && copy.sourceCheckCopy.tap === 'Tap ? to open the site once' &&
+    sp.indexOf('settingsBCopy.searchProviders.needsSiteCheck') < sp.indexOf('settingsBCopy.searchProviders.visibility'));
   check('sources: opens the solver', /CloudflareSolverSheet/.test(sp) && /solverUrl=\{solving\.page\}/.test(sp));
   const onSolved = sp.slice(sp.indexOf('onSolved={'), sp.indexOf('/>', sp.indexOf('onSolved={')));
   check('sources: a passed check asks the source, and only an answer takes the mark away', /askAfterCheck\(/.test(onSolved) && !/needsCheck/.test(onSolved) && /if \(r\.ok\) update\(\(p\) => \(\{ needsCheck:/.test(sp));

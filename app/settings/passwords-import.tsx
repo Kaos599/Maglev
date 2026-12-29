@@ -3,6 +3,7 @@ import { StyleSheet, Text, View } from 'react-native';
 import { Stack, useRouter } from 'expo-router';
 import * as DocumentPicker from 'expo-document-picker';
 import { passwordCopy as c } from '../../constants/passwordCopy';
+import { formatGroupedNumber } from '../../utils/i18n/locale.ts';
 import { haptic } from '../../constants/haptics';
 import { ThemeColors, radius, spacing, type } from '../../constants/theme';
 import { useTheme } from '../../context/ThemeContext';
@@ -167,7 +168,7 @@ export default function ImportPasswords() {
       <View style={styles.count}>
         <Text style={styles.countText}>{label}</Text>
         {value ? <Button label={open === list ? words.fewer : words.details} variant="ghost" onPress={() => setOpen(open === list ? null : list)} /> : null}
-        <Text style={styles.number}>{value.toLocaleString('en-US')}</Text>
+        <Text style={styles.number}>{formatGroupedNumber(value)}</Text>
       </View>
     );
     return (
@@ -184,8 +185,8 @@ export default function ImportPasswords() {
           <Text style={muted}>{words.inFile(fileTotal(p))}</Text>
         </View>
         <View style={styles.card}>
-          <View style={styles.count}><Text style={styles.countText}>{words.new}</Text><Text style={styles.number}>{p.new.toLocaleString('en-US')}</Text></View>
-          <View style={styles.count}><Text style={styles.countText}>{words.same}</Text><Text style={styles.number}>{p.same.toLocaleString('en-US')}</Text></View>
+          <View style={styles.count}><Text style={styles.countText}>{words.new}</Text><Text style={styles.number}>{formatGroupedNumber(p.new)}</Text></View>
+          <View style={styles.count}><Text style={styles.countText}>{words.same}</Text><Text style={styles.number}>{formatGroupedNumber(p.same)}</Text></View>
           {more(words.differs, other, 'differs')}
           {open === 'differs' ? (
             <View style={styles.rows}>

@@ -38,6 +38,62 @@ async function main() {
   const Src = await import('../utils/stats/source.ts');
   const Bk = await import('../utils/stats/backup.ts');
 
+  {
+    const fs = require('node:fs');
+    const path = require('node:path');
+    const { createRequire } = require('node:module');
+    const ts = require('typescript');
+    const file = path.join(__dirname, '../constants/copy.ts');
+    const load = createRequire(file);
+    const source = load('./coreMessagesCopy.ts');
+    const { localise } = load('../utils/i18n/defineCopy.ts');
+    const statsMessages = localise('statsMessages', source.statsMessages, {
+      'statsMessages.cargo.items_many': 'Artículos: {{count}}',
+      'statsMessages.saved.albums_many': 'Álbumes: {{count}}',
+      'statsMessages.quality.picked4k_many': 'Selecciones 4K: {{count}}',
+      'statsMessages.quality.videos_many': 'Vídeos: {{count}}',
+      'statsMessages.quality.tracks_many': 'Pistas: {{count}}',
+      'statsMessages.quality.photosUnit_many': 'Fotos: {{count}}',
+      'statsMessages.speed.boosted_many': 'Descargas aceleradas: {{count}}',
+      'statsMessages.speed.histRead_many': 'Descargas: {{count}} · {{k}} MB/s',
+      'statsMessages.year.downloadsUnit_many': '{{count}} descargas acumuladas',
+      'statsMessages.year.story.withCount.afterDark_many': '{{count}} descargas, sobre todo de noche.',
+      'statsMessages.year.story.withCount.anyTime_many': '{{count}} descargas en el año.',
+    }, [], 'es');
+    const { outputText } = ts.transpileModule(fs.readFileSync(file, 'utf8'), {
+      compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+    });
+    const localized = {};
+    new Function('require', 'exports', outputText)((name) =>
+      name === './coreMessagesCopy.ts' ? { ...source, statsMessages } : load(name), localized);
+
+    const count = 1_000_000;
+    const shown = '1.000.000';
+    const copy = localized.statsCopy;
+    check('Stats copy uses the target plural and displays the caller-formatted count', eq([
+      copy.cargo.items(count, shown),
+      copy.saved.albums(shown, count),
+      copy.quality.picked4k(count, shown),
+      copy.speed.histRead('25–30', count, shown),
+    ], [
+      'Artículos: 1.000.000',
+      'Álbumes: 1.000.000',
+      'Selecciones 4K: 1.000.000',
+      'Descargas: 1.000.000 · 25–30 MB/s',
+    ]));
+    check('Stats formats quality and Boost totals in the target language', eq([
+      copy.quality.videos(count, shown),
+      copy.quality.tracks(count, shown),
+      copy.quality.photosUnit(count, shown),
+      copy.speed.boosted(count, shown),
+    ], ['Vídeos: 1.000.000', 'Pistas: 1.000.000', 'Fotos: 1.000.000', 'Descargas aceleradas: 1.000.000']));
+    check('Year ticket uses the target plural for its total and both story captions', eq([
+      copy.year.downloadsUnit(count),
+      copy.year.story(shown, count, true),
+      copy.year.story(shown, count, false),
+    ], ['descargas acumuladas', '1.000.000 descargas, sobre todo de noche.', '1.000.000 descargas en el año.']));
+  }
+
   // ---- schema / migrations
   const db = fakeDb();
   await Schema.migrate(db);

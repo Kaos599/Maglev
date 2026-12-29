@@ -12,6 +12,7 @@ import { SpeedChart } from '../../components/SpeedChart';
 import { InfoRow, InfoRows } from '../../components/detail/InfoRow';
 import { haptic } from '../../constants/haptics';
 import { empty, notices, sortByTypeCopy } from '../../constants/copy';
+import { transfersCopy } from '../../constants/transfersCopy';
 import { friendlySavePath, rootFolderLeaf } from '../../utils/sortDestination';
 import {
   CANT_RESUME_HINT,
@@ -445,13 +446,13 @@ export default function DownloadScreen() {
   if (!id || !d) {
     // The missing state: never a blank page or a crash.
     return (
-      <Screen title="Download" onBack={goBack}>
+      <Screen title={transfersCopy.downloadPage.title} onBack={goBack}>
         <EmptyBlock
           icon="warning"
           error
           title={empty.detail.downloadNotFound.title}
           body={empty.detail.downloadNotFound.body}
-          primary={{ label: 'Back to transfers', onPress: goBack }}
+          primary={{ label: transfersCopy.downloadPage.back, onPress: goBack }}
         />
       </Screen>
     );
@@ -488,7 +489,7 @@ export default function DownloadScreen() {
   const percent = unknownSize ? '—' : `${d.state === 'finished' ? rounded : Math.min(99, rounded)}%`;
   const tint = toneColor(status.tone, colors);
   const limit = limitPending ?? d.downLimitBps;
-  const limitText = limit > 0 ? formatLimit(limit) : 'No limit';
+  const limitText = limit > 0 ? formatLimit(limit) : transfersCopy.limits.noLimit;
   const subtitleRow = downloadRowFacts(d, subtitleAvail);
   const finished = d.state === 'finished';
   // Share and the big Open need the file; a file deleted outside Maglev offers Download again and Remove from list instead.
@@ -523,7 +524,7 @@ export default function DownloadScreen() {
           testID="download-header-action"
         />
       ) : null}
-      <IconButton icon="more" accessibilityLabel="More options" pressableRef={moreRef} onPress={() => setMoreOpen(true)} testID="download-more" />
+      <IconButton icon="more" accessibilityLabel={transfersCopy.downloadPage.more} pressableRef={moreRef} onPress={() => setMoreOpen(true)} testID="download-more" />
     </>
   );
 
@@ -537,7 +538,7 @@ export default function DownloadScreen() {
     >
       {/* The whole name, under back and the actions. It is the page's heading, and says the state too, as the header did. */}
       <View style={styles.nameRow}>
-        <LongName name={d.name} heading accessibilityLabel={`${d.name}, ${status.text}`} testID="detail-name" />
+        <LongName name={d.name} heading accessibilityLabel={transfersCopy.transferLabels.withStatus({ name: d.name, status: status.text })} testID="detail-name" />
       </View>
 
       {/* Progress card: the state in the card's words and colour, the percent, then the bar. */}
@@ -548,7 +549,7 @@ export default function DownloadScreen() {
         indeterminate={isIndeterminate(d)}
         tone={barTone(d)}
         flow={barFlow}
-        barLabel="Download progress"
+        barLabel={transfersCopy.transferLabels.downloadProgress}
         accessibilityLabel={`${status.lead}, ${unknownSize ? downloadProgressLabel(d) : percent}`}
       >
         {/* Compact, downloading: "↓ speed · time left" under the bar; no line in any other state. */}
@@ -606,7 +607,7 @@ export default function DownloadScreen() {
         <View style={styles.block}>
           <View style={styles.why} testID="why-stopped">
             <Text style={styles.whyHeading} accessibilityRole="header">
-              Why it stopped
+              {transfersCopy.downloadPage.whyStopped}
             </Text>
             <View style={styles.whyItem}>
               <Text style={styles.whyTitle}>{problem.title}</Text>
@@ -649,11 +650,11 @@ export default function DownloadScreen() {
         ))}
         {fileThere ? (
           <ButtonPair keepOrder>
-            <Button label="Share" icon="share" variant="secondary" fullWidth onPress={() => actions.share(d.id)} />
-            <Button label="Open folder" icon="folder" variant="secondary" fullWidth onPress={() => actions.openFolder(d.id)} />
+            <Button label={transfersCopy.downloadPage.share} icon="share" variant="secondary" fullWidth onPress={() => actions.share(d.id)} />
+            <Button label={transfersCopy.downloadPage.openFolder} icon="folder" variant="secondary" fullWidth onPress={() => actions.openFolder(d.id)} />
           </ButtonPair>
         ) : noFile ? null : (
-          <Button label="Open folder" icon="folder" variant="secondary" fullWidth onPress={() => actions.openFolder(d.id)} />
+          <Button label={transfersCopy.downloadPage.openFolder} icon="folder" variant="secondary" fullWidth onPress={() => actions.openFolder(d.id)} />
         )}
         {openSite ? (
           <>
@@ -692,10 +693,10 @@ export default function DownloadScreen() {
               onPress={canChange ? () => void startChangeLink() : () => void copyLink()}
               accessibilityLabel={
                 canChange
-                  ? `Link, ${rowHost}. Change the link.`
+                  ? transfersCopy.downloadPage.linkChange({ host: rowHost })
                   : privateLink
-                    ? `Link, ${rowHost}. The link is private.`
-                    : `Link, ${rowHost}. Copies the link.`
+                    ? transfersCopy.downloadPage.linkPrivate({ host: rowHost })
+                    : transfersCopy.downloadPage.linkCopies({ host: rowHost })
               }
               testID="download-link"
             />
@@ -703,16 +704,16 @@ export default function DownloadScreen() {
           {canChange && heldReason ? <Text style={styles.heldReason}>{heldReason}</Text> : null}
           {d.folder ? (
             <InfoRow
-              label="Saved to"
+              label={transfersCopy.downloadPage.savedTo}
               value={friendlyPath(d.folder)}
               onPress={() => actions.openFolder(d.id)}
-              accessibilityLabel={`Saved to ${friendlyPath(d.folder)}. Opens the folder.`}
+              accessibilityLabel={transfersCopy.downloadPage.savedToA11y({ folder: friendlyPath(d.folder) })}
             />
           ) : null}
           <TimeRows addedAt={d.addedAt} finishedAt={d.finishedAt} />
           {d.state === 'downloading' ? (
             <InfoRow
-              label="Speed"
+              label={transfersCopy.downloadPage.speed}
               valueNode={
                 <Text style={[styles.speedValue, stackInfo && styles.valueLeft]}>
                   <Text style={{ color: colors.download }}>{`↓ ${formatSpeed(d.downBps)}`}</Text>
@@ -720,8 +721,8 @@ export default function DownloadScreen() {
               }
               expanded={speedOpen}
               onPress={() => setSpeedOpen((v) => !v)}
-              accessibilityLabel={`Speed: down ${formatSpeed(d.downBps)}`}
-              accessibilityHint={speedOpen ? 'Hides the chart' : 'Shows the chart'}
+              accessibilityLabel={transfersCopy.downloadPage.speedDown({ speed: formatSpeed(d.downBps) })}
+              accessibilityHint={speedOpen ? transfersCopy.downloadPage.hideChart : transfersCopy.downloadPage.showChart}
             />
           ) : null}
           {/* Kept mounted while folded, and through a pause or reconnect, so the chart keeps its history. */}
@@ -733,10 +734,10 @@ export default function DownloadScreen() {
           {/* In Compact the Speed limit row moves into the ⋮ menu. Detailed keeps the row. */}
           {!compact ? (
             <InfoRow
-              label="Speed limit"
+              label={transfersCopy.downloadPage.speedLimit}
               value={limitText}
               onPress={() => setLimitOpen(true)}
-              accessibilityLabel={`Speed limit, ${limitText}. Opens the speed limit options.`}
+              accessibilityLabel={transfersCopy.downloadPage.speedLimitA11y({ limit: limitText })}
             />
           ) : null}
         </InfoRows>

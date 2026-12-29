@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { settingsBCopy } from '../../constants/settingsBCopy.ts';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import type { ScheduleRule } from 'maglev-engine';
 import { useTheme } from '../../context/ThemeContext';
@@ -25,7 +26,7 @@ function TimeButton({ label, value, onPress }: { label: string; value: string; o
     <PressableScale
       onPress={onPress}
       accessibilityRole="button"
-      accessibilityLabel={`${label} time ${value}`}
+      accessibilityLabel={settingsBCopy.rule.timeAccessibility({ label, time: value })}
       style={() => [styles.time]}
     >
       <Text style={styles.timeLabel}>{label}</Text>
@@ -57,34 +58,34 @@ export function RuleSheet({ visible, rule, isNew, onClose, onSave, onDelete }: R
   const noDays = draft.days.length === 0;
   const noLimit = draft.action === 'limit' && !draft.downBps && !draft.upBps;
   const note = isAllDay(draft)
-    ? 'Start and end are the same, so this runs all day.'
+    ? settingsBCopy.rule.allDayExplanation
     : isOvernight(draft)
-      ? `Runs overnight, from ${draft.start} until ${draft.end} the next morning. Days mean the day it starts.`
+      ? settingsBCopy.rule.overnightExplanation({ start: draft.start, end: draft.end })
       : null;
 
   return (
-    <Sheet visible={visible} onClose={onClose} title={isNew ? 'New rule' : 'Edit rule'} scroll={false}>
+    <Sheet visible={visible} onClose={onClose} title={isNew ? settingsBCopy.rule.newTitle : settingsBCopy.rule.editTitle} scroll={false}>
       <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
-        <Text style={styles.label}>Days</Text>
+        <Text style={styles.label}>{settingsBCopy.rule.days}</Text>
         <View style={styles.wrap}>
           {DAY_LABELS.map((label, d) => (
-            <Chip key={label} label={label} selected={draft.days.includes(d)} onPress={() => toggleDay(d)} />
+            <Chip key={d} label={label} selected={draft.days.includes(d)} onPress={() => toggleDay(d)} />
           ))}
         </View>
 
-        <Text style={styles.label}>Time</Text>
+        <Text style={styles.label}>{settingsBCopy.rule.time}</Text>
         <View style={styles.timeRow}>
-          <TimeButton label="From" value={draft.start} onPress={() => setPicking('start')} />
-          <TimeButton label="Until" value={draft.end} onPress={() => setPicking('end')} />
+          <TimeButton label={settingsBCopy.rule.from} value={draft.start} onPress={() => setPicking('start')} />
+          <TimeButton label={settingsBCopy.rule.until} value={draft.end} onPress={() => setPicking('end')} />
         </View>
         {note ? <Text style={styles.note}>{note}</Text> : null}
 
-        <Text style={styles.label}>What happens</Text>
+        <Text style={styles.label}>{settingsBCopy.rule.action}</Text>
         <SegmentedControl
-          accessibilityLabel="Rule action"
+          accessibilityLabel={settingsBCopy.rule.actionAccessibility}
           options={[
-            { value: 'pause', label: 'Pause' },
-            { value: 'limit', label: 'Limit speed' },
+            { value: 'pause', label: settingsBCopy.rule.pause },
+            { value: 'limit', label: settingsBCopy.rule.limitSpeed },
           ]}
           value={draft.action}
           onChange={setAction}
@@ -92,34 +93,34 @@ export function RuleSheet({ visible, rule, isNew, onClose, onSave, onDelete }: R
 
         {draft.action === 'limit' ? (
           <>
-            <Text style={styles.label}>Download limit</Text>
-            <View style={styles.wrap} accessibilityRole="radiogroup" accessibilityLabel="Download limit">
+            <Text style={styles.label}>{settingsBCopy.speed.downloadLimit}</Text>
+            <View style={styles.wrap} accessibilityRole="radiogroup" accessibilityLabel={settingsBCopy.speed.downloadLimit}>
               {LIMIT_PRESETS.map((p) => (
                 <Chip key={p.bps} label={p.label} role="radio" selected={(draft.downBps ?? 0) === p.bps} onPress={() => setDraft((r) => ({ ...r, downBps: p.bps }))} />
               ))}
             </View>
-            <Text style={styles.label}>Upload limit</Text>
-            <View style={styles.wrap} accessibilityRole="radiogroup" accessibilityLabel="Upload limit">
+            <Text style={styles.label}>{settingsBCopy.speed.uploadLimit}</Text>
+            <View style={styles.wrap} accessibilityRole="radiogroup" accessibilityLabel={settingsBCopy.speed.uploadLimit}>
               {LIMIT_PRESETS.map((p) => (
                 <Chip key={p.bps} label={p.label} role="radio" selected={(draft.upBps ?? 0) === p.bps} onPress={() => setDraft((r) => ({ ...r, upBps: p.bps }))} />
               ))}
             </View>
-            {noLimit ? <Text style={styles.error}>Pick a download or upload limit.</Text> : null}
+            {noLimit ? <Text style={styles.error}>{settingsBCopy.rule.limitRequired}</Text> : null}
           </>
         ) : null}
-        {noDays ? <Text style={styles.error}>Pick at least one day.</Text> : null}
+        {noDays ? <Text style={styles.error}>{settingsBCopy.rule.dayRequired}</Text> : null}
 
         <View style={styles.actions}>
-          {onDelete && !isNew ? <Button label="Delete rule" variant="danger" fullWidth onPress={onDelete} /> : null}
+          {onDelete && !isNew ? <Button label={settingsBCopy.rule.delete} variant="danger" fullWidth onPress={onDelete} /> : null}
           <ButtonPair>
-            <Button label="Save" fullWidth onPress={() => onSave(draft)} disabled={noDays || noLimit} />
-            <Button label="Cancel" variant="secondary" fullWidth onPress={onClose} />
+            <Button label={settingsBCopy.actions.save} fullWidth onPress={() => onSave(draft)} disabled={noDays || noLimit} />
+            <Button label={settingsBCopy.actions.cancel} variant="secondary" fullWidth onPress={onClose} />
           </ButtonPair>
         </View>
       </ScrollView>
       <TimePickerSheet
         visible={picking !== null}
-        title={picking === 'start' ? 'Start time' : 'End time'}
+        title={picking === 'start' ? settingsBCopy.rule.startTime : settingsBCopy.rule.endTime}
         value={picking === 'end' ? draft.end : draft.start}
         onClose={() => setPicking(null)}
         onSubmit={(v) => {

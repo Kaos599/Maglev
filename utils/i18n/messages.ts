@@ -1,6 +1,6 @@
 import { formatPlural, interpolate } from './format.ts';
 import type { Params } from './format.ts';
-import { uiLocale } from './locale.ts';
+import { pluralCategory } from './pluralRules.ts';
 import type { PluralCategory } from './pluralRules.ts';
 
 export type PluralForms = Partial<Record<PluralCategory, string>> & { one: string; other: string };
@@ -23,7 +23,15 @@ export function msg<P extends Params = Record<never, never>>(template: string): 
 
 /** A sentence with a count. English uses `one` and `other`; the category always comes from pluralRules.ts. */
 export function plural(forms: PluralForms): (count: number, params?: Params) => string {
-  const fn = (count: number, params?: Params) => formatPlural(forms, uiLocale(), count, params);
-  infoOf.set(fn, { kind: 'plural', forms });
+  return localisedPlural(forms, 'en', {});
+}
+
+/** Missing translations must use English grammar, even when the target has no singular form. */
+export function localisedPlural(english: PluralForms, locale: string, target: Partial<PluralForms>) {
+  const fn = (count: number, params?: Params) =>
+    target[pluralCategory(locale, count)] !== undefined
+      ? formatPlural(target, locale, count, params)
+      : formatPlural(english, 'en', count, params);
+  infoOf.set(fn, { kind: 'plural', forms: { ...english, ...target } });
   return fn;
 }

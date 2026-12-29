@@ -1,5 +1,6 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
+import { browserCopy as bc } from '../../constants/browserCopy';
 import { useNavigation } from 'expo-router';
 import { getCookies, getDownloadCookies, sanitizeFileName, type FoundItem, type StreamProbe, type StreamSelection } from 'maglev-engine';
 import { explainStreamFailure, mediaHelp } from '../../constants/mediaDiagnostics';
@@ -428,7 +429,7 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
           {explanation}
           <ButtonPair>
             <Button label={RELINK.useForThis} accessibilityLabel={RELINK.useForThisLabel} icon="link" fullWidth loading={relinking} onPress={() => void giveLink()} />
-            <Button label="Cancel" variant="secondary" fullWidth disabled={relinking} onPress={closeSheet} />
+            <Button label={bc.stream.cancel} variant="secondary" fullWidth disabled={relinking} onPress={closeSheet} />
           </ButtonPair>
         </View>
       </FloatingSheet>
@@ -454,7 +455,7 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
                   disabled={adding || relinking}
                   key={v.id}
                   title={qualityLabel(v, probe.variants)}
-                  description={v.audio === 'none' ? 'No sound' : streamBitrate(v.bandwidth)}
+                  description={v.audio === 'none' ? bc.stream.noSound : streamBitrate(v.bandwidth)}
                   icon="file"
                   selected={v.id === variantId}
                   onPress={() => {
@@ -526,7 +527,7 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
               minLines={1}
               size="lg"
               editable={!adding}
-              accessibilityLabel="File name"
+              accessibilityLabel={bc.download.fileName}
             />
             <SaveToCard save={save} disabled={adding} />
           </>
@@ -540,7 +541,7 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
         <View style={styles.footer}>
           {/* The quieter actions sit above the pair, so Start stays the lowest button. */}
           <Button
-            label="Copy link"
+            label={bc.stream.copyLink}
             icon={copiedNow ? 'check' : 'copy'}
             variant="secondary"
             fullWidth
@@ -564,15 +565,15 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
             />
           )}
           {phase === 'error' && !canRetry ? (
-            <Button label="Close" fullWidth onPress={closeSheet} />
+            <Button label={bc.stream.close} fullWidth onPress={closeSheet} />
           ) : (
             <ButtonPair>
               {phase === 'error' ? (
-                <Button label="Try again" fullWidth onPress={() => setTries((n) => n + 1)} />
+                <Button label={bc.stream.tryAgain} fullWidth onPress={() => setTries((n) => n + 1)} />
               ) : (
-                <MorphButton label="Start" morphed={adding && !queuedAdd} disabled={phase !== 'ready' || (!variant && !caption) || !selection || doesntFit || save.blocked || relinking} onPress={() => void start()} />
+                <MorphButton label={bc.stream.start} morphed={adding && !queuedAdd} disabled={phase !== 'ready' || (!variant && !caption) || !selection || doesntFit || save.blocked || relinking} onPress={() => void start()} />
               )}
-              <Button label="Cancel" variant="secondary" size="lg" fullWidth disabled={adding || relinking} onPress={closeSheet} />
+              <Button label={bc.stream.cancel} variant="secondary" size="lg" fullWidth disabled={adding || relinking} onPress={closeSheet} />
             </ButtonPair>
           )}
         </View>

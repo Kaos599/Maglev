@@ -1,4 +1,5 @@
 import React, { useCallback, useRef, useState } from 'react';
+import { settingsACopy } from '../../constants/settingsACopy';
 import { AppState, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Stack, useFocusEffect } from 'expo-router';
 import { maglevEngine, type DownloadNoticeMode, type NewsState } from 'maglev-engine';
@@ -80,13 +81,14 @@ function Reminders() {
   };
 
   const blocked = !!state?.channelBlocked && !state.locked && Number(Platform.Version) >= 26;
-  const explanation = row.body + (blocked ? ' ' + remindersCopy.blocked : '');
+  const explanation = blocked ? settingsACopy.notifications.blockedReminderExplanation({ explanation: row.body, blocked: remindersCopy.blocked }) : row.body;
+  const announcement = settingsACopy.notifications.remindersAnnouncement({ explanation });
   return (
     <Card>
       {state ? (
         <Pressable
           accessibilityRole="switch"
-          accessibilityLabel={`Reminders. ${explanation}`}
+          accessibilityLabel={announcement}
           accessibilityState={{ checked: row.checked, disabled, busy }}
           disabled={disabled}
           focusable={!disabled}
@@ -97,22 +99,22 @@ function Reminders() {
         >
           <View pointerEvents="none" importantForAccessibility="no-hide-descendants" accessibilityElementsHidden>
             <ListRow
-              title="Reminders"
+              title={settingsACopy.notifications.reminders}
               subtitle={explanation}
-              accessory={<Toggle decorative value={row.checked} disabled={disabled} onValueChange={toggle} accessibilityLabel={`Reminders. ${explanation}`} />}
+              accessory={<Toggle decorative value={row.checked} disabled={disabled} onValueChange={toggle} accessibilityLabel={announcement} />}
             />
           </View>
         </Pressable>
       ) : (
-        <ListRow title="Reminders" subtitle={busy ? 'Checking reminders…' : row.body} />
+        <ListRow title={settingsACopy.notifications.reminders} subtitle={busy ? settingsACopy.notifications.checkingReminders : row.body} />
       )}
       {(!state && !busy) || error || blocked ? (
         <View style={{ padding: spacing.lg, gap: spacing.md }}>
-          {!state && !busy ? <Button label="Retry" variant="secondary" onPress={refresh} /> : null}
+          {!state && !busy ? <Button label={settingsACopy.notifications.retry} variant="secondary" onPress={refresh} /> : null}
           {error ? <Text accessibilityLiveRegion="polite" style={{ ...type.body, color: colors.danger }}>{error}</Text> : null}
           {blocked ? (
-            <Button label="Open reminder settings" variant="secondary" fullWidth onPress={() => {
-              void maglevEngine.openNotificationSettings('news').catch(() => setError('Couldn’t open Android settings. Try again.'));
+            <Button label={settingsACopy.notifications.openReminderSettings} variant="secondary" fullWidth onPress={() => {
+              void maglevEngine.openNotificationSettings('news').catch(() => setError(settingsACopy.notifications.openReminderSettingsFailed));
             }} />
           ) : null}
         </View>
@@ -131,7 +133,7 @@ export default function NotificationSettings() {
   const setNotices = (p: Partial<typeof notices>) => updateSettings((prev) => ({ notifications: { ...prev.notifications, ...p } }));
 
   return (
-    <SettingsPage title="Notifications">
+    <SettingsPage title={settingsACopy.notifications.notifications}>
       <Stack.Screen options={{ headerShown: false }} />
       {Platform.OS === 'android' ? (
         <>
@@ -168,21 +170,21 @@ export default function NotificationSettings() {
       {Platform.OS === 'android' ? (
         <Card>
           <ListRow
-            title="Finished-download alerts"
-            subtitle="Choose sound and banners in Android settings."
+            title={settingsACopy.notifications.finishedDownloadAlerts}
+            subtitle={settingsACopy.notifications.finishedDownloadAlertsHint}
             onPress={() => void maglevEngine.openNotificationSettings('completed')}
-            accessibilityHint="Opens Android settings"
+            accessibilityHint={settingsACopy.notifications.androidSettingsHint}
           />
         </Card>
       ) : null}
       {showLiveUpdates ? (
         <Card>
           <ListRow
-            title="Live progress in status bar"
-            subtitle="Shows download progress at the top of your screen."
-            value={liveUpdatesOn ? 'On' : 'Off'}
+            title={settingsACopy.notifications.liveProgressInStatusBar}
+            subtitle={settingsACopy.notifications.liveProgressHint}
+            value={liveUpdatesOn ? settingsACopy.notifications.on : settingsACopy.notifications.off}
             onPress={() => void openLiveUpdateSettings()}
-            accessibilityHint="Opens Android settings"
+            accessibilityHint={settingsACopy.notifications.androidSettingsHint}
           />
         </Card>
       ) : null}

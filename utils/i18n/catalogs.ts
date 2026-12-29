@@ -1,6 +1,11 @@
 /** Dotted message IDs, including i18next v4 plural suffixes, after review and source matching. */
 export type FlatCatalog = Readonly<Record<string, string>>;
 
+/** Ignore empty translations, including strings made entirely of invisible formatting marks. */
+export function hasVisibleText(text: string | undefined): text is string {
+  return !!text && /[^\s\u0000-\u001f\u007f-\u009f\u00ad\u061c\u200b-\u200f\u202a-\u202e\u2060-\u206f]/.test(text);
+}
+
 /** English and translated catalogs share the same unambiguous path syntax. */
 export function validSegment(key: string): boolean {
   return key.trim() !== '' && !key.includes('.') && !['__proto__', 'prototype', 'constructor'].includes(key);

@@ -1,8 +1,8 @@
-import { catalogFor } from './catalogs.ts';
+import { catalogFor, hasVisibleText } from './catalogs.ts';
 import type { FlatCatalog } from './catalogs.ts';
 import { PLURAL_CATEGORIES } from './pluralRules.ts';
 import { uiLocale } from './locale.ts';
-import { info, msg, plural } from './messages.ts';
+import { info, msg, localisedPlural } from './messages.ts';
 import type { PluralForms } from './messages.ts';
 
 interface CopySource {
@@ -28,20 +28,20 @@ export function defineCopy<const T>(ns: string, tree: T, fixed: readonly string[
 }
 
 /** Select a translated message when present. Missing or empty text retains the English source. */
-export function localise<T>(ns: string, tree: T, catalog: FlatCatalog, fixed: readonly string[] = []): T {
-  const translated = (key: string) => catalog[key]?.trim() ? catalog[key] : undefined;
+export function localise<T>(ns: string, tree: T, catalog: FlatCatalog, fixed: readonly string[] = [], locale = uiLocale()): T {
+  const translated = (key: string) => hasVisibleText(catalog[key]) ? catalog[key] : undefined;
   const walk = (node: unknown, key: string): unknown => {
     if (fixed.includes(key.slice(ns.length + 1))) return node;
     if (typeof node === 'string') return translated(key) ?? node;
     const made = info(node);
     if (made?.kind === 'msg') return msg(translated(key) ?? made.template);
     if (made?.kind === 'plural') {
-      const forms: PluralForms = { ...made.forms };
+      const forms: Partial<PluralForms> = {};
       for (const c of PLURAL_CATEGORIES) {
         const text = translated(`${key}_${c}`);
         if (text !== undefined) forms[c] = text;
       }
-      return plural(forms);
+      return localisedPlural(made.forms, locale, forms);
     }
     if (!node || typeof node !== 'object' || node instanceof RegExp) return node;
     if (Array.isArray(node)) {

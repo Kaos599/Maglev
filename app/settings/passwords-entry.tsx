@@ -4,6 +4,7 @@ import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import * as Clipboard from 'expo-clipboard';
 import { PasswordBox } from 'maglev-engine';
 import { passwordCopy as c } from '../../constants/passwordCopy';
+import { settingsBCopy } from '../../constants/settingsBCopy.ts';
 import { haptic } from '../../constants/haptics';
 import { ThemeColors, radius, spacing, type } from '../../constants/theme';
 import { useTheme } from '../../context/ThemeContext';
@@ -147,7 +148,7 @@ export default function PasswordEntry() {
           <Button fullWidth label={c.cancel} variant="secondary" disabled={busy} onPress={() => setAsking(false)} />
         </ButtonPair>
       }>
-        <Text style={styles.note}>{row ? c.entry.deleteBody(row.username || c.noName, row.host) : deletePending ? "The password was removed, but the change isn't confirmed yet. Try again." : ''}</Text>
+        <Text style={styles.note}>{row ? c.entry.deleteBody(row.username || c.noName, row.host) : deletePending ? settingsBCopy.passwords.removeUnconfirmed : ''}</Text>
       </Dialog>
     </PasswordPage>
   );

@@ -113,5 +113,5 @@ export const useFileNameLines = fileLines.use;
  */
 export function fileNameTextProps(lines: NameLines): { numberOfLines?: number; ellipsizeMode?: 'middle' | 'tail' } {
   if (lines === 0) return {};
-  return { numberOfLines: lines, ellipsizeMode: lines === 1 ? 'middle' : 'tail' };
+  return { numberOfLines: lines, ellipsizeMode: lines === 1 ? 'middle' : 'tail' }; // i18n-ok: React Native ellipsizeMode API values are enum data.
 }

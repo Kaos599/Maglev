@@ -5,6 +5,7 @@
  *
  * The page script is utils/browser/mediaHitScript.ts. Everything it sends is untrusted: every field is checked here.
  */
+import { browserCopy } from '../../constants/browserCopy.ts';
 import { streamKindOfLink } from '../../components/browser/streamChoice.ts';
 import { isReadableSiteUrl } from '../videoSites.ts';
 
@@ -54,23 +55,7 @@ export interface MediaMenu {
   items: MenuItem[];
 }
 
-export const mediaMenuCopy = {
-  saveImage: 'Save image',
-  openImageNewTab: 'Open image in new tab',
-  copyImageAddress: 'Copy image address',
-  shareImageLink: 'Share image link',
-  downloadVideo: 'Download video',
-  downloadStream: 'Download stream',
-  savePoster: 'Save preview image',
-  openVideoNewTab: 'Open video in new tab',
-  copyVideoAddress: 'Copy video address',
-  showFound: 'Show files found on this page',
-  linkOptions: 'Link options',
-  imageInline: "This image is part of the page, so Maglev can't save it from here.",
-  downloadPageVideo: 'Download this video',
-  videoInline: "This video is part of the page, so Maglev can't save it from here.",
-  videoNone: 'This video has no address Maglev can save.',
-} as const;
+export const mediaMenuCopy = browserCopy.mediaMenu;
 
 const MAX_URL = 4096;
 const MAX_TEXT = 300;

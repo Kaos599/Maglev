@@ -3,6 +3,8 @@ process.removeAllListeners('warning');
 // Static checks: the browser's controls float over the page, and the download sheets are floating cards.
 const fs = require('fs');
 const path = require('path');
+const { browserCopy } = require('../constants/browserCopy.ts');
+const { commonCopy } = require('../constants/commonCopy.ts');
 const root = path.join(__dirname, '..');
 let failed = 0;
 function check(name, cond) {
@@ -31,7 +33,11 @@ console.log('address and layers');
 {
   const idle = read('components/browser/IdleAddress.tsx');
   check('the resting address is one keyboard stop with a focus ring, and Enter starts typing', /<IdleAddress text=\{idleText\} ready=\{ready\} onEdit=\{startEditing\} \/>/.test(scr) && /focusable=\{ready\}\s+onClick=\{edit\}/.test(idle) && /useFocusRing\(\{ disabled: !ready, borderRadius: radius\.sm, offset: -2 \}\)/.test(idle) && /onFocus=\{ring\.onFocus\}/.test(idle) && /onBlur=\{ring\.onBlur\}/.test(idle));
-  check('a screen reader still hears the address and can activate it', /accessibilityLabel=\{text \? `Address, \$\{text\}`/.test(idle) && /actionName === 'activate'/.test(idle));
+  check('a screen reader still hears the address and can activate it',
+    browserCopy.idleAddress.withText({ text: 'maglev.test' }) === 'Address, maglev.test' &&
+    browserCopy.idleAddress.empty === 'Address, search or type an address' &&
+    /accessibilityLabel=\{text \? bc\.idleAddress\.withText\(\{ text \}\) : bc\.idleAddress\.empty\}/.test(idle) &&
+    /actionName === 'activate'\) edit\(\)/.test(idle));
   const at = (s) => scr.indexOf(s);
   check('a page under a blocked, failed or crashed notice is hidden from screen readers', /const pageCovered = !!data\.crashed \|\| \(hasPage && \(!!blockedPage \|\| !!loadError\)\)/.test(scr) && at('{...hiddenWhen(pageCovered)}') > 0 && at('{...hiddenWhen(pageCovered)}') < at('<TabWebView') && at('<StartPage') < at('<BlockedPage'));
   check('everything under the address suggestions is hidden while typing', at('{...hiddenWhen(editing)}') > 0 && at('{...hiddenWhen(editing)}') < at('{...hiddenWhen(pageCovered)}') && at('<FilesButton') < at('<HistorySuggestions'));
@@ -132,7 +138,7 @@ const sh = read('components/ui/Sheet.tsx');
 check('FloatingSheet takes the same props as Sheet', ['visible', 'onClose', 'title', 'subtitle', 'children', 'testID', 'returnFocusRef'].every((p) => new RegExp(`\\b${p}\\??:`).test(fl.split('export function FloatingSheet')[0])));
 check('FloatingSheet wraps Sheet with variant="floating" and no raw Modal', /<Sheet\b[\s\S]*?variant="floating"/.test(fl) && !/<Modal\b/.test(fl));
 check('Sheet floating variant is inset 16 px with radius.xl corners and sits above the bottom inset', /paddingHorizontal: spacing\.lg/.test(sh) && /borderRadius: radius\.xl/.test(sh) && /const bottomMargin = isFloating \? \(kb > 0 \? spacing\.lg : Math\.max\(insets\.bottom, spacing\.lg\)\) : 0/.test(sh) && /marginBottom: bottomMargin/.test(sh));
-check('Sheet closes from the scrim and from Back', /onPress=\{onClose\}/.test(sh) && /accessibilityLabel="Close"/.test(sh) && /onRequestClose=\{\(\) => \{\s*if \(!onBack\?\.\(\)\) onClose\(\);\s*\}\}/.test(sh));
+check('Sheet closes from the scrim and from Back', /onPress=\{onClose\}/.test(sh) && commonCopy.actions.close === 'Close' && /accessibilityLabel=\{commonCopy\.actions\.close\}/.test(sh) && /onRequestClose=\{\(\) => \{\s*if \(!onBack\?\.\(\)\) onClose\(\);\s*\}\}/.test(sh));
 check('Sheet follows its content height and moves TalkBack focus', /setAccessibilityFocus/.test(sh) && /accessibilityViewIsModal/.test(sh));
 check('Sheet honours reduce motion', /m\.disabled/.test(sh));
 {

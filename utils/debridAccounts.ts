@@ -6,6 +6,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState } from 'react-native';
 import { maglevEngine } from 'maglev-engine';
 import type { DebridAccount, DebridPhase, DebridService } from 'maglev-engine';
+import { formatAccountDate } from '../constants/accountControlsCopy.ts';
 import { debridSettingsCopy as copy } from '../constants/debridSettingsCopy';
 import { accountCheckCopy, DEBRID_NAMES } from './debridCopy';
 
@@ -25,12 +26,9 @@ export function usableServices(accounts: readonly DebridAccount[]): DebridServic
   return DEBRID_SERVICES.filter((s) => accounts.some((a) => a.service === s && a.connected && a.state === 'ok' && !isFreeTorBox(a)));
 }
 
-const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-
 /** "3 Jan 2027". Written out, so it reads the same on every phone and in every test. */
 export function formatPremiumDate(unixSec: number): string {
-  const d = new Date(unixSec * 1000);
-  return `${d.getDate()} ${MONTHS[d.getMonth()]} ${d.getFullYear()}`;
+  return formatAccountDate(new Date(unixSec * 1000), true);
 }
 
 /** "Premium until 3 Jan 2027", "Free plan", "Trial", or null when the service did not say. */
@@ -51,7 +49,7 @@ export function sheetSubtitle(a: DebridAccount): string {
   const problem = accountCheckProblem(a);
   if (problem) return problem.title;
   if (a.state === 'checking') return copy.checkingAccount;
-  return ['Connected', planText(a)].filter(Boolean).join(' · ');
+  return copy.connectedAs(null, planText(a));
 }
 
 /** The subtitle of a service's row. */

@@ -22,7 +22,17 @@ const words = (s) => s.trim().split(/\s+/).filter(Boolean);
 
 /** Collects { path, kind, text } for every string under a group, calling functions with a sample. */
 function collect(node, trail, kind, out) {
-  if (typeof node === 'function') return collect(node('3', '3', '3'), trail, kind, out);
+  if (typeof node === 'function') {
+    const name = trail.join('.');
+    if (['messageBarCopy.adding', 'messageBarCopy.addingAnnounce', 'messageBarCopy.arrived', 'messageBarCopy.notices.added'].includes(name)) {
+      for (const noun of ['link', 'photo', 'video', 'song', 'item']) {
+        const sample = name === 'messageBarCopy.adding' ? node(2, 3, noun) : node(3, noun);
+        collect(sample, [...trail, noun], kind, out);
+      }
+      return;
+    }
+    return collect(node(name === 'updateCopy.managedBy' ? 'play' : '3', '3', '3'), trail, kind, out);
+  }
   if (typeof node === 'string') {
     out.push({ path: trail.join('.'), kind, text: node });
     return;
@@ -81,6 +91,10 @@ async function hardcodedTextChecks() {
   check('rule: a template accessibilityLabel is caught', n('const a = <Row accessibilityLabel={`Speed limit, ${x}`} />;') === 1);
   check('rule: { label: "mkv" } and { code: "DISK_FULL" } are not text', n("const a = { label: 'mkv', message: 'DISK_FULL' };") === 0);
   check('rule: { message: "Storage full." } is caught', n("const a = { message: 'Storage full.' };") === 1);
+  check('a one-word action label in an object is still visible', n("const action = { label: 'Cancel' };") === 1);
+  check("notice actions are visible text", n("showNotice({ actionLabel: 'Undo' });") === 1);
+  check('errors and spoken announcements are visible', n("setError('No space left.'); AccessibilityInfo.announceForAccessibility('Done'); announce('Removed');") === 3);
+  check('state codes stay data', n("const row = { label: 'DISK_FULL' }; setError(null);") === 0);
   check('rule: a plural ternary counts once', n("const a = n === 1 ? 'peer' : 'peers';") === 1);
   check('rule: toLocaleString and Intl are caught', n("const a = x.toLocaleString('en-US'); const b = new Intl.NumberFormat('en');") === 2);
   check('rule: a button label passed as submitLabel is caught', n('const a = <InputSheet submitLabel="Add" />;') === 1);
@@ -110,11 +124,20 @@ async function hardcodedTextChecks() {
   check('rule: Kotlin text in a *Text object is caught, when-keys are not', kt('object FooText { const val A = "Adding…"; fun f(c: String) = when (c) { "DISK_FULL" -> x else -> y } }') === 1);
   check('rule: Kotlin comments are not text', kt('// setContentTitle("Hi there")\nfun f() {}') === 0);
   check('rule: a template with only variable names is not hardcoded', kt('b.setContentTitle("$name")') === 0);
+  check('private constants used by copy functions also need keys',
+    scanTs("const ERR = 'Could not open file'; export function read() { return ERR }", 'utils/fileCopy.ts', true).length === 1);
   const xml = (one, other) => `<resources><plurals name="maglev_count"><item quantity="one">${one}</item><item quantity="other">${other}</item></plurals></resources>`;
   const sample = await resources(xml('%1$.2f MB', '%1$.1f MB'));
   check('Android resources allow different width and precision for the same argument', sample.problems.length === 0);
   check('Android resource arguments preserve types', (await resources(xml('%1$d', '%1$s'))).problems.length > 0);
   check('Android resources must be well formed', (await resources('<resources><string></resources>')).problems.length > 0);
+  check('Android formatted text must escape a literal percent', (await resources(xml('%1$d%', '%1$d%%'))).problems.length > 0);
+  for (const invalid of ['%1$0s', '%1$0d', '%1$d\\u0025', '%1$9999999999999d']) {
+    check('Android rejects invalid formatting ' + invalid, (await resources(xml(invalid, invalid))).problems.length > 0);
+  }
+  const singleForm = '<resources><plurals name="maglev_count"><item quantity="other">%1$d</item></plurals></resources>';
+  check('English Android plurals require both forms', (await resources(singleForm)).problems.length > 0);
+  check('Chinese plurals need only other', (await resources(singleForm, false)).problems.length === 0);
   await audit(check, process.argv.includes('--write-baseline'));
 }
 
@@ -194,7 +217,7 @@ async function main() {
   const optionalBody = ['timedOut', 'readFailed', 'waitingForNetwork', 'deviceOnNetwork', 'badLink', 'loadFailed', 'idle', 'crashed', 'historyFailed'];
   check('only known dynamic or action-only states omit a body', noBody.every((k) => optionalBody.includes(k)), noBody.join(', '));
   const screenSource = (file) => fs.readFileSync(path.join(root, file), 'utf8');
-  check('browser failures offer recovery without repeating the action', !empty.browser.crashed.body && !empty.browser.historyFailed.body && /label: 'Reload'/.test(screenSource('app/browser.tsx')) && /label: historyCopy.retry/.test(screenSource('app/browser-history.tsx')));
+  check('browser failures offer recovery without repeating the action', !empty.browser.crashed.body && !empty.browser.historyFailed.body && copy.pageMenuCopy.reload === 'Reload' && /label: pageMenuCopy\.reload/.test(screenSource('app/browser.tsx')) && /label: historyCopy.retry/.test(screenSource('app/browser-history.tsx')));
 
   // ---- call sites ----
   const SKIP = new Set(['node_modules', '.git']);
@@ -314,8 +337,11 @@ async function main() {
   for (const [code, text] of Object.entries(vs.VIDEO_SITE_MESSAGES)) exported.push({ path: `VIDEO_SITE_MESSAGES.${code}`, kind: 'any', text });
   const quickText = fs.readFileSync(path.join(root, 'modules/maglev-engine/android/src/main/java/com/maglev/engine/share/QuickShareText.kt'), 'utf8');
   const errFns = quickText.slice(quickText.indexOf('fun errorTitle'), quickText.indexOf('enum class ErrorStep'));
-  // Only the text right of `->` (the `when` keys are codes on purpose).
-  for (const m of errFns.matchAll(/->\s*(?:if\s*\([^)]*\)\s*)?"((?:[^"\\]|\\.)*)"/g)) exported.push({ path: 'QuickShareText.error*', kind: 'any', text: m[1] });
+  const strings = await require('./lib/android-strings').readAndroidStrings();
+  const used = new Set([...errFns.matchAll(/\bR\.string\.(maglev_\w+)/g)].map((m) => m[1]));
+  check('rule C: error titles and descriptions resolve to Android resources',
+    used.size > 30 && [...used].every((key) => strings[key]));
+  for (const key of used) exported.push({ path: `QuickShareText.${key}`, kind: 'any', text: strings[key] });
   check('rule C: copy was collected (copy.ts, VIDEO_SITE_MESSAGES, QuickShareText)', exported.length > 400, String(exported.length));
   const leaks = exported.filter((e) => CODE_RE.test(e.text) || LEAK_RE.test(e.text));
   check('rule C: no copy string holds an error code, "ERROR:" or an extractor tag', leaks.length === 0, '\n    ' + leaks.map((l) => `${l.path}: ${l.text}`).join('\n    '));

@@ -24,6 +24,33 @@ async function main() {
   assert.equal(uiLocale(), 'en');
   assert.equal(formatLocale(), 'en-US');
   console.log('  ok   App choice, system locale, script matching and English fallback');
+  const { formatDateTime, formatDate, formatTime } = await import('../utils/i18n/locale.ts');
+  const epoch = new Date(0);
+  assert.equal(formatDateTime(epoch), epoch.toLocaleString());
+  assert.equal(formatDate(epoch), epoch.toLocaleDateString());
+  assert.equal(formatTime(epoch), epoch.toLocaleTimeString());
+  const { formatPlural } = await import('../utils/i18n/format.ts');
+  const items = { one: '{{count}} item', other: '{{count}} items' };
+  assert.equal(formatPlural(items, 'en', 1000, { count: '1,000' }), '1,000 items');
+  assert.equal(formatPlural(items, 'en', 1, { count: '01' }), '01 item');
+  assert.equal(formatPlural(items, 'en', 2, { count: 1 }), '2 items');
+  const { localise } = await import('../utils/i18n/defineCopy.ts');
+  const { plural } = await import('../utils/i18n/messages.ts');
+  const { pluralCategory } = await import('../utils/i18n/pluralRules.ts');
+  const source = { items: plural(items) };
+  const render = (locale, translations) => localise('test', source, translations, [], locale).items;
+  assert.equal(render('zh-Hans', {})(1), '1 item');
+  assert.equal(render('zh-Hans', { 'test.items_other': '{{count}} [target]' })(1), '1 [target]');
+  assert.equal(render('zh-Hans', { 'test.items_other': '  ' })(1), '1 item');
+  assert.equal(render('es', { 'test.items_other': '{{count}} [target]' })(1), '1 item');
+  assert.equal(render('es', { 'test.items_many': '{{count}} [million]' })(1000000), '1000000 [million]');
+  assert.equal(render('es', { 'test.items_one': '{{count}} [one]' })(2), '2 items');
+  assert.deepEqual([0, 1, -1, 1.5, 1000000, 2000000].map(n => pluralCategory('es-MX', n)),
+    ['other', 'one', 'one', 'other', 'many', 'many']);
+  assert.equal(pluralCategory('zh-Hans', 1), 'other');
+  assert.equal(pluralCategory('constructor', 1), 'other');
+  require('./lib/placeholder-signature.test.js').runPlaceholderSignatureTests();
+  await require('./lib/translation-batch.test.js').runTranslationBatchTests();
   const { reviewChanges } = require('./catalog-changes.js');
   const before = { queue: { keep: 'Keep', remove: 'Remove', gone: 'Old', count_one: '{{count}} task', count_other: '{{count}} tasks' } };
   const now = { queue: { count_other: '{{count}} downloads', new: 'Start', keep: 'Keep', count_one: '{{count}} task', remove: 'Delete' } };
@@ -40,6 +67,8 @@ async function main() {
   assert.throws(() => reviewChanges(now, now, { queue: { keep: 'Keep {{bad-name}}' } }), /queue.keep/);
   assert.throws(() => reviewChanges(now, now, { queue: { keep: 'Keep {{name}' } }), /queue.keep/);
   assert.equal(reviewChanges(now, now, { queue: { keep: '  ' } }).reusable['queue.keep'], undefined);
+  assert.equal(reviewChanges(now, now, { queue: { keep: '\u200B' } }).reusable['queue.keep'], undefined);
+  assert.equal(render('zh-Hans', { 'test.items_other': '\u200B' })(1), '1 item');
   console.log('  ok   Only unchanged reviewed messages with matching placeholders are reusable');
   execFileSync(process.execPath, [path.join(__dirname, 'export-catalog.js'), '--check'], { stdio: 'inherit' });
 }

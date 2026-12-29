@@ -30,6 +30,7 @@ import { warnsInstaller } from './foundFilter';
 import { RELINK, looksLikeSameFile, relinkOutcome } from '../transfers/relink';
 import { RelinkChoice } from '../transfers/RelinkChoice';
 import { partsSegments } from '../../utils/prefs/linkDownloads';
+import { browserCopy as bc } from '../../constants/browserCopy';
 
 /** A file the browser found, or one a page offered as a download. */
 export interface DownloadTarget {
@@ -330,7 +331,7 @@ export function FoundDownloadSheet({
       if (res.code === 'DUPLICATE') {
         startedRef.current = false;
         duplicate.recheck();
-        setMessage('Transfers changed. Check the file again.');
+        setMessage(bc.download.transfersChanged);
         setPhase('ready');
         return;
       }
@@ -361,7 +362,7 @@ export function FoundDownloadSheet({
           ) : (
             <ButtonPair>
               <Button label={RELINK.useForThis} accessibilityLabel={RELINK.useForThisLabel} icon="link" fullWidth loading={relinking} onPress={() => void applyFoundLink(false)} />
-              <Button label="Cancel" variant="secondary" fullWidth disabled={relinking} onPress={dismiss} />
+              <Button label={bc.download.cancel} variant="secondary" fullWidth disabled={relinking} onPress={dismiss} />
             </ButtonPair>
           )}
         </View>
@@ -370,11 +371,11 @@ export function FoundDownloadSheet({
   }
 
   return (
-    <FloatingSheet visible={target != null} onClose={dismiss} returnFocusRef={null} title="Download" subtitle={hostOf(t.fromPage ? t.pageUrl || t.url : t.url)}>
+    <FloatingSheet visible={target != null} onClose={dismiss} returnFocusRef={null} title={bc.download.title} subtitle={hostOf(t.fromPage ? t.pageUrl || t.url : t.url)}>
       <View style={styles.body}>
         <TextField
           onSurface
-          label="Name"
+          label={bc.download.name}
           value={name}
           onChangeText={(text) => {
             editedRef.current = true;
@@ -385,9 +386,9 @@ export function FoundDownloadSheet({
           minLines={1}
           size="lg"
           editable={phase === 'ready'}
-          accessibilityLabel="File name"
+          accessibilityLabel={bc.download.fileName}
         />
-        <Text style={styles.meta} accessibilityLiveRegion={duplicate.slow ? 'polite' : 'none'}>{phase === 'probing' ? 'Checking the file' : duplicate.slow ? 'Checking Transfers…' : size != null ? formatBytes(size) : 'Size unknown'}</Text>
+        <Text style={styles.meta} accessibilityLiveRegion={duplicate.slow ? 'polite' : 'none'}>{phase === 'probing' ? bc.download.checkingFile : duplicate.slow ? bc.download.checkingTransfers : size != null ? formatBytes(size) : bc.download.sizeUnknown}</Text>
         <SaveToCard save={save} disabled={adding} />
         {mobileNote ? <NoteRow text={mobileNote} /> : null}
         {installer ? <Banner tone="warning" title={banners.browser.installer.title} body={banners.browser.installer.body} /> : null}
@@ -400,7 +401,7 @@ export function FoundDownloadSheet({
         {phase === 'error' && stoppedProbe ? (
           <View style={styles.actions}>
             <StoppedProbe key={url} error={stoppedProbe} retry={() => setTries(n => n + 1)} />
-            <Button label="Cancel" variant="ghost" onPress={dismiss} />
+            <Button label={bc.download.cancel} variant="ghost" onPress={dismiss} />
           </View>
         ) : duplicate.recovery ? (
           <LookupRecovery recovery={duplicate.recovery} checking={duplicate.checking} slow={duplicate.slow} onCancel={dismiss} />
@@ -425,19 +426,19 @@ export function FoundDownloadSheet({
           )}
           <ButtonPair>
             {phase === 'error' && needsAllow ? (
-              <Button label="Allow this device" fullWidth onPress={() => { allowedUrl.current = t.url; setTries((n) => n + 1); }} />
+              <Button label={bc.download.allowDevice} fullWidth onPress={() => { allowedUrl.current = t.url; setTries((n) => n + 1); }} />
             ) : phase === 'error' ? (
-              <Button label="Try again" fullWidth onPress={() => setTries((n) => n + 1)} />
+              <Button label={bc.download.tryAgain} fullWidth onPress={() => setTries((n) => n + 1)} />
             ) : (
               <Button
-                label="Start"
+                label={bc.download.start}
                 fullWidth
                 loading={adding && !queuedAdd}
                 disabled={(phase !== 'ready' && !(adding && !queuedAdd)) || doesntFit || save.blocked || relinking || duplicate.slow} held={duplicate.checking}
                 onPress={() => void start()}
               />
             )}
-            <Button label="Cancel" variant="secondary" fullWidth onPress={dismiss} disabled={adding || relinking} />
+            <Button label={bc.download.cancel} variant="secondary" fullWidth onPress={dismiss} disabled={adding || relinking} />
           </ButtonPair>
         </View>
         )}

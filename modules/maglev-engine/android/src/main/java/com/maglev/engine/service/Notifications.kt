@@ -13,7 +13,9 @@ import android.provider.Settings
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import com.maglev.engine.R
+import com.maglev.engine.quantity
 import com.maglev.engine.share.ShareHandoff
+import com.maglev.engine.text
 
 /** Aggregate view of the torrent list used for the ongoing notification and service decisions. */
 data class TransferSummary(
@@ -90,15 +92,15 @@ object Notifications {
     fun ensureChannels(context: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        val transfers = NotificationChannel(CH_TRANSFERS, "Downloading", NotificationManager.IMPORTANCE_LOW).apply {
-            description = "One quiet notice for everything that is downloading or being added"
+        val transfers = NotificationChannel(CH_TRANSFERS, text(R.string.maglev_notice_channel_downloading), NotificationManager.IMPORTANCE_LOW).apply {
+            description = text(R.string.maglev_notice_channel_downloading_description)
             setShowBadge(false)
         }
-        val completed = NotificationChannel(CH_COMPLETED, "Finished", NotificationManager.IMPORTANCE_DEFAULT).apply {
-            description = "Downloads that finished, with one sound per batch"
+        val completed = NotificationChannel(CH_COMPLETED, text(R.string.maglev_notice_channel_finished), NotificationManager.IMPORTANCE_DEFAULT).apply {
+            description = text(R.string.maglev_notice_channel_finished_description)
         }
-        val reminders = NotificationChannel(CH_NEEDS_YOU, "Needs you", NotificationManager.IMPORTANCE_DEFAULT).apply {
-            description = "Only when you need to do something, with the fix as its button"
+        val reminders = NotificationChannel(CH_NEEDS_YOU, text(R.string.maglev_notice_channel_needs_you), NotificationManager.IMPORTANCE_DEFAULT).apply {
+            description = text(R.string.maglev_notice_channel_needs_you_description)
         }
         nm.createNotificationChannel(transfers)
         nm.createNotificationChannel(completed)
@@ -434,7 +436,7 @@ object Notifications {
             .setCategory(NotificationCompat.CATEGORY_STATUS)
             .setGroup(GROUP_COMPLETED)
             .setContentIntent(contentIntent(context, id))
-        if (openFile != null) b.addAction(0, "Open", openFile)
+        if (openFile != null) b.addAction(0, DownloadNoticeText.OPEN, openFile)
         post(context, nid, b.build())
         postCompletedSummary(context, nid, name)
     }
@@ -479,7 +481,7 @@ object Notifications {
             val count = others.size + 1
             val inbox = NotificationCompat.InboxStyle().setBigContentTitle(CompletionPolicy.summaryTitle(count))
             names.take(5).forEach { inbox.addLine(it) }
-            if (names.size > 5) inbox.setSummaryText("+${names.size - 5} more")
+            if (names.size > 5) inbox.setSummaryText(DownloadNoticeText.moreRow(names.size - 5))
             post(
                 context, ID_COMPLETED_SUMMARY,
                 NotificationCompat.Builder(context, CH_COMPLETED)
@@ -510,7 +512,7 @@ object Notifications {
         context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         null
     } catch (e: Exception) {
-        e.message ?: "Notification settings are not available"
+        e.message ?: text(R.string.maglev_notice_settings_unavailable)
     }
 
     /** Opens the system settings page for a channel, or the app notification page below API 26. Null on success. */
@@ -524,7 +526,7 @@ object Notifications {
             context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             null
         } catch (e: Exception) {
-            e.message ?: "Notification settings are not available"
+            e.message ?: text(R.string.maglev_notice_settings_unavailable)
         }
     }
 
@@ -533,7 +535,7 @@ object Notifications {
             context, ID_TIMEOUT,
             NotificationCompat.Builder(context, CH_NEEDS_YOU)
                 .setSmallIcon(android.R.drawable.stat_sys_warning)
-                .setContentTitle("Paused after 6 hours in the background. Open Maglev to continue.")
+                .setContentTitle(text(R.string.maglev_notice_service_timeout))
                 .setAutoCancel(true)
                 .setContentIntent(contentIntent(context))
                 .build(),
@@ -546,8 +548,8 @@ object Notifications {
             context, ID_SCHEDULE_READY,
             NotificationCompat.Builder(context, CH_NEEDS_YOU)
                 .setSmallIcon(R.drawable.ic_tile_maglev)
-                .setContentTitle("Scheduled downloads are ready")
-                .setContentText("Tap to start them.")
+                .setContentTitle(text(R.string.maglev_notice_schedule_ready))
+                .setContentText(text(R.string.maglev_notice_schedule_start))
                 .setAutoCancel(true)
                 .setCategory(NotificationCompat.CATEGORY_REMINDER)
                 .setContentIntent(serviceStart(context, MaglevTorrentService.ACTION_SCHEDULE_RESUME, 10))
@@ -561,8 +563,8 @@ object Notifications {
             context, banded(FEED_BAND, ruleId),
             NotificationCompat.Builder(context, CH_NEEDS_YOU)
                 .setSmallIcon(R.drawable.ic_tile_maglev)
-                .setContentTitle("$count new from $ruleName")
-                .setContentText("Tap to download.")
+                .setContentTitle(quantity(R.plurals.maglev_notice_new_feed_matches, count, count, ruleName))
+                .setContentText(text(R.string.maglev_notice_feed_download))
                 .setAutoCancel(true)
                 .setCategory(NotificationCompat.CATEGORY_REMINDER)
                 .setContentIntent(serviceStart(context, MaglevTorrentService.ACTION_DRAIN_FEED_ADDS, 11, byUser = true))
@@ -620,15 +622,12 @@ object Notifications {
      * one). Tapping opens the app on Transfers, where each download offers a new link. Same id, so the count updates in place.
      */
     fun notifyNeedsLink(context: Context, count: Int, forYou: Int = 0) {
-        val title = when {
-            forYou == 0 -> if (count == 1) "1 download needs a new link" else "$count downloads need a new link"
-            count == 1 -> "1 download is waiting for you"
-            else -> "$count downloads are waiting for you"
-        }
+        val title = if (forYou == 0) quantity(R.plurals.maglev_notice_need_new_link, count, count)
+        else quantity(R.plurals.maglev_notice_waiting_for_user, count, count)
         val text = when {
-            forYou == 0 -> "Open Maglev to paste the link again."
-            count == 1 -> "Open it in Maglev to see what the site asks."
-            else -> "Open Maglev to see what each one needs."
+            forYou == 0 -> text(R.string.maglev_notice_paste_link_again)
+            count == 1 -> text(R.string.maglev_notice_see_what_site_asks_single)
+            else -> text(R.string.maglev_notice_see_what_site_asks_many)
         }
         post(
             context, ID_NEEDS_LINK,
@@ -668,7 +667,7 @@ object Notifications {
                 context, ID_ERRORS_SUMMARY,
                 NotificationCompat.Builder(context, CH_NEEDS_YOU)
                     .setSmallIcon(android.R.drawable.stat_sys_warning)
-                    .setContentTitle("$count downloads stopped")
+                    .setContentTitle(quantity(R.plurals.maglev_notice_downloads_stopped, count, count))
                     .setGroup(GROUP_ERRORS)
                     .setGroupSummary(true)
                     .setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_CHILDREN)

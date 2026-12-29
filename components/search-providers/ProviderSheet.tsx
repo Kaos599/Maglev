@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { settingsBCopy } from '../../constants/settingsBCopy.ts';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, radius, spacing, type } from '../../constants/theme';
@@ -103,8 +104,8 @@ export function ProviderSheet({
 
         <View style={styles.headRow}>
           <Monogram abbr={provider.abbr} tint={enabled} />
-          <Text style={styles.headText}>{enabled ? 'Used when you search' : 'Not used for search'}</Text>
-          <Toggle value={enabled} onValueChange={onToggle} disabled={!!provider.turnedOff} accessibilityLabel={`Use ${provider.name} for search`} />
+          <Text style={styles.headText}>{enabled ? settingsBCopy.provider.enabled : settingsBCopy.provider.disabled}</Text>
+          <Toggle value={enabled} onValueChange={onToggle} disabled={!!provider.turnedOff} accessibilityLabel={settingsBCopy.provider.enableAccessibility({ name: provider.name })} />
         </View>
 
         <View style={styles.testRow} accessibilityLiveRegion="polite">
@@ -115,41 +116,41 @@ export function ProviderSheet({
           )}
           <Text style={styles.testText}>
             {testing
-              ? 'Checking…'
+              ? settingsBCopy.provider.checking
               : test
                 ? test.ok
-                  ? `Answered in ${formatSeconds(test.ms)}`
-                  : test.message || "Didn't answer"
-                : 'Not checked yet'}
+                  ? settingsBCopy.provider.answeredIn({ time: formatSeconds(test.ms) })
+                  : test.message || settingsBCopy.searchProviders.didNotAnswer
+                : settingsBCopy.provider.notChecked}
           </Text>
-          <Button label="Test now" variant="secondary" onPress={onTest} loading={testing} />
+          <Button label={settingsBCopy.provider.testNow} variant="secondary" onPress={onTest} loading={testing} />
         </View>
 
         <View style={styles.group}>
           <TextField
             onSurface
-            label="Address"
+            label={settingsBCopy.provider.address}
             value={address}
             onChangeText={setAddress}
             onBlur={commitAddress}
             mono
             keyboardType="url"
-            accessibilityLabel={`${provider.name} address`}
+            accessibilityLabel={settingsBCopy.provider.addressAccessibility({ name: provider.name })}
           />
           <View style={styles.hintRow}>
-            <Text style={styles.hint}>Use a mirror if this address is blocked on your network.</Text>
+            <Text style={styles.hint}>{settingsBCopy.provider.addressCaption}</Text>
             {modified ? (
-              <Button label="Reset" variant="ghost" onPress={() => onAddress('')} accessibilityLabel="Reset address to default" />
+              <Button label={settingsBCopy.provider.resetAddress} variant="ghost" onPress={() => onAddress('')} accessibilityLabel={settingsBCopy.provider.resetAddressAccessibility} />
             ) : null}
           </View>
         </View>
 
         {/* Up here in the page, well away from Done. */}
-        {onRemove ? <Button label="Remove indexer" variant="danger" onPress={onRemove} /> : null}
+        {onRemove ? <Button label={settingsBCopy.provider.removeIndexer} variant="danger" onPress={onRemove} /> : null}
 
         {cats.length > 1 ? (
           <View style={styles.group}>
-            <Text style={styles.label}>Use for</Text>
+            <Text style={styles.label}>{settingsBCopy.provider.mediaKinds}</Text>
             <View style={styles.wrap}>
               {cats.map((c) => (
                 <Chip key={c} label={CATEGORY_LABEL[c]} selected={chosen.includes(c)} onPress={() => toggleCat(c)} />
@@ -160,18 +161,18 @@ export function ProviderSheet({
 
         {enabled && position >= 0 ? (
           <View style={styles.group}>
-            <Text style={styles.label}>Priority</Text>
+            <Text style={styles.label}>{settingsBCopy.provider.priority}</Text>
             <Text style={styles.hint}>
-              Number {position + 1} of {onCount}. When two sources return the same torrent, the higher one wins.
+              {settingsBCopy.provider.priorityExplanation({ position: position + 1, total: onCount })}
             </Text>
             <View style={styles.wrap}>
-              <Button label="Move up" variant="secondary" onPress={() => onMove(-1)} disabled={position === 0} />
-              <Button label="Move down" variant="secondary" onPress={() => onMove(1)} disabled={position === onCount - 1} />
+              <Button label={settingsBCopy.provider.moveUp} variant="secondary" onPress={() => onMove(-1)} disabled={position === 0} />
+              <Button label={settingsBCopy.provider.moveDown} variant="secondary" onPress={() => onMove(1)} disabled={position === onCount - 1} />
             </View>
           </View>
         ) : null}
 
-        <Button label="Done" onPress={done} fullWidth />
+        <Button label={settingsBCopy.actions.done} onPress={done} fullWidth />
       </ScrollView>
     </Sheet>
   );

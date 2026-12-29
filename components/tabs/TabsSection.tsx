@@ -1,5 +1,6 @@
 import React, { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AccessibilityInfo, StyleSheet, Text, View } from 'react-native';
+import { browserCopy as bc } from '../../constants/browserCopy';
 import Animated, { SharedValue, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 import { GestureDetector, usePanGesture } from 'react-native-gesture-handler';
 import { useTheme } from '../../context/ThemeContext';
@@ -22,7 +23,7 @@ const LIFT_SCALE = 1.03;
 /** Says where a tab landed after a reorder (drag drop or the Move up / Move down actions). `to` is zero-based. */
 function announceMove(id: TabId | undefined, to: number, count: number) {
   if (!id) return;
-  AccessibilityInfo.announceForAccessibility(`${tabsCopy.names[id]} moved to position ${to + 1} of ${count}`);
+  AccessibilityInfo.announceForAccessibility(bc.tabs.moved({ name: tabsCopy.names[id], position: to + 1, count }));
 }
 
 /** Six small squares in two columns: the grip that says "hold and drag". */
@@ -139,11 +140,11 @@ function DraggableRow({ id, index, count, name, locked, shown, drag, onReorder, 
           style={s.grip}
           accessible
           accessibilityRole="adjustable"
-          accessibilityLabel={`Reorder ${name}, position ${index + 1} of ${count}`}
-          accessibilityHint="Swipe up or down to move"
+          accessibilityLabel={bc.tabs.reorder({ name, position: index + 1, count })}
+          accessibilityHint={bc.tabs.reorderHint}
           accessibilityActions={[
-            { name: 'increment', label: 'Move down' },
-            { name: 'decrement', label: 'Move up' },
+            { name: 'increment', label: bc.tabs.moveDown },
+            { name: 'decrement', label: bc.tabs.moveUp },
           ]}
           onAccessibilityAction={(e) => {
             const dir = e.nativeEvent.actionName === 'decrement' ? 'up' : 'down';
@@ -158,7 +159,7 @@ function DraggableRow({ id, index, count, name, locked, shown, drag, onReorder, 
           </Text>
           {locked ? <Text style={s.subtitle}>{tabsCopy.alwaysShown}</Text> : null}
         </View>
-        <Toggle value={locked || shown} disabled={locked} onValueChange={onShown} accessibilityLabel={`Show ${name} tab`} />
+        <Toggle value={locked || shown} disabled={locked} onValueChange={onShown} accessibilityLabel={bc.tabs.show({ name })} />
       </Animated.View>
     </GestureDetector>
   );

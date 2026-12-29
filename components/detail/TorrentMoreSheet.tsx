@@ -6,6 +6,7 @@ import { spacing } from '../../constants/theme';
 import { entrySubtitle, type EntryMode } from '../subtitles/flow';
 import { FIND_SUBTITLES } from '../../utils/subtitles/copy';
 import { filesMissingCopy, notificationsCopy } from '../../constants/copy';
+import { transfersCopy } from '../../constants/transfersCopy';
 
 interface Props {
   visible: boolean;
@@ -56,17 +57,17 @@ export function TorrentMoreSheet({
   const busy = state === 'CHECKING' || state === 'INITIALIZING' || state === 'MOVING';
   const styles = useMemo(() => makeStyles(), []);
   return (
-    <Sheet visible={visible} onClose={onClose} title="Torrent options" returnFocusRef={returnFocusRef}>
+    <Sheet visible={visible} onClose={onClose} title={transfersCopy.torrentMenu.title} returnFocusRef={returnFocusRef}>
       <IconActionRow
         actions={[
           ...(privateDiscovery ? [] : [
-            { key: 'share', icon: 'share', label: 'Share magnet', onPress: onShareMagnet },
-            { key: 'copy', icon: 'magnet', label: 'Copy magnet', onPress: onCopyMagnet },
+            { key: 'share', icon: 'share', label: transfersCopy.torrentMenu.shareMagnet, onPress: onShareMagnet },
+            { key: 'copy', icon: 'magnet', label: transfersCopy.torrentMenu.copyMagnet, onPress: onCopyMagnet },
           ] as const),
-          { key: 'delete', icon: 'trash', label: 'Delete', destructive: true, onPress: onDelete },
+          { key: 'delete', icon: 'trash', label: transfersCopy.torrentMenu.delete, destructive: true, onPress: onDelete },
         ]}
       />
-      <ListRow title="Speed limit" value={limitSummary ?? 'No limit'} icon="speed-limit" onPress={onSpeedLimit} />
+      <ListRow title={transfersCopy.torrentMenu.speedLimit} value={limitSummary ?? transfersCopy.torrentMenu.noLimit} icon="speed-limit" onPress={onSpeedLimit} />
       {follow ? (
         <ListRow
           title={notificationsCopy.followTitle}
@@ -77,15 +78,15 @@ export function TorrentMoreSheet({
       ) : null}
       {stopWhenDone ? (
         <ListRow
-          title="Stop when done"
-          subtitle={stopWhenDone.own ? 'Only this torrent' : 'Same as in Settings'}
+          title={transfersCopy.torrentMenu.stopWhenDone}
+          subtitle={stopWhenDone.own ? transfersCopy.torrentMenu.onlyTorrent : transfersCopy.torrentMenu.sameSettings}
           icon="upload"
-          accessory={<Toggle value={stopWhenDone.on} onValueChange={stopWhenDone.onChange} accessibilityLabel="Stop when done" />}
+          accessory={<Toggle value={stopWhenDone.on} onValueChange={stopWhenDone.onChange} accessibilityLabel={transfersCopy.torrentMenu.stopWhenDone} />}
         />
       ) : null}
       <ListRow
-        title="Move to…"
-        subtitle={state === 'MOVING' ? 'Moving now' : busy ? 'Wait for the current step to finish' : undefined}
+        title={transfersCopy.torrentMenu.move}
+        subtitle={state === 'MOVING' ? transfersCopy.torrentMenu.moving : busy ? transfersCopy.torrentMenu.wait : undefined}
         icon="move"
         disabled={busy}
         onPress={onMove}
@@ -100,14 +101,14 @@ export function TorrentMoreSheet({
         />
       ) : null}
       <ListRow
-        title="Save .torrent file"
-        subtitle={privateDiscovery ? 'This file may contain a private tracker.' : state === 'INITIALIZING' ? 'Available once the torrent details load' : undefined}
+        title={transfersCopy.torrentMenu.saveTorrent}
+        subtitle={privateDiscovery ? transfersCopy.torrentMenu.privateTracker : state === 'INITIALIZING' ? transfersCopy.torrentMenu.detailsWait : undefined}
         icon="file"
         disabled={privateDiscovery || state === 'INITIALIZING' || state === 'MOVING'}
         onPress={onSaveTorrent}
       />
       <View style={styles.gap} />
-      <ListRow title="Fix problems…" icon="recheck" onPress={onFixProblems} />
+      <ListRow title={transfersCopy.torrentMenu.fixProblemsMore} icon="recheck" onPress={onFixProblems} />
     </Sheet>
   );
 }
@@ -131,20 +132,20 @@ export function FixProblemsSheet({ visible, onClose, state, retryInSecs, onReche
   const canReannounce = state === 'DOWNLOADING' || state === 'SEEDING';
   const waiting = canReannounce && retryInSecs > 0;
   const peersSubtitle = waiting
-    ? `Try again in ${retryInSecs} s`
+    ? transfersCopy.torrentMenu.retryIn({ seconds: retryInSecs })
     : canReannounce
-      ? 'Asks trackers again now'
-      : 'Available while downloading or seeding';
+      ? transfersCopy.torrentMenu.asksAgain
+      : transfersCopy.torrentMenu.peerAvailability;
   return (
-    <Sheet visible={visible} onClose={onClose} title="Fix problems" subtitle="Use these when a download is stuck or a file looks wrong.">
+    <Sheet visible={visible} onClose={onClose} title={transfersCopy.torrentMenu.fixProblems} subtitle={transfersCopy.torrentMenu.fixDescription}>
       <ListRow
-        title="Recheck files"
-        subtitle={storageGone ? "The SD card isn't there." : filesMissing ? filesMissingCopy.recheckHint : 'Checks every piece against the torrent'}
+        title={transfersCopy.torrentMenu.recheck}
+        subtitle={storageGone ? transfersCopy.torrentMenu.storageGone : filesMissing ? filesMissingCopy.recheckHint : transfersCopy.torrentMenu.checkPieces}
         icon="recheck"
         disabled={state === 'INITIALIZING' || state === 'CHECKING' || state === 'MOVING' || storageGone}
         onPress={onRecheck}
       />
-      <ListRow title="Find more peers" subtitle={peersSubtitle} icon="reannounce" disabled={!canReannounce || waiting} onPress={onReannounce} />
+      <ListRow title={transfersCopy.torrentMenu.findPeers} subtitle={peersSubtitle} icon="reannounce" disabled={!canReannounce || waiting} onPress={onReannounce} />
     </Sheet>
   );
 }

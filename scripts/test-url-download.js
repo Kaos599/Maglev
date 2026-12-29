@@ -118,9 +118,15 @@ async function main() {
     // The row, the notice and Kotlin's failure text say the same words for a file too big for the card.
     const kt = (p) => require('fs').readFileSync(require('path').join(__dirname, '..', 'modules/maglev-engine/android/src/main/java/com/maglev/engine', p), 'utf8');
     const want = copy.downloadCaption(moved({ copyFailedReason: 'too_big' }));
-    const quoted = (s) => JSON.stringify(want).slice(1, -1).replace(/\\"/g, '"');
-    check('too-big copy words match SafCopyTemp.TOO_BIG and the notice', kt('storage/SafCopyTemp.kt').includes(`TOO_BIG = "${quoted()}"`) && kt('service/DownloadNoticeText.kt').includes(`COPY_TOO_BIG = "${quoted()}"`));
-    check('card-full copy words match the notice', kt('service/DownloadNoticeText.kt').includes(`COPY_CARD_FULL = "${copy.downloadCaption(moved({ copyFailedReason: 'card_full' }))}"`));
+    const strings = await require('./lib/android-strings').readAndroidStrings();
+    const notice = kt('service/DownloadNoticeText.kt');
+    check('too-big copy words match SafCopyTemp.TOO_BIG and the notice',
+      kt('storage/SafCopyTemp.kt').includes(`TOO_BIG = "${want}"`) &&
+      notice.includes('COPY_TOO_BIG get() = text(R.string.maglev_notice_copy_too_big)') &&
+      strings.maglev_notice_copy_too_big === want);
+    check('card-full copy words match the notice',
+      notice.includes('COPY_CARD_FULL get() = text(R.string.maglev_notice_copy_card_full)') &&
+      strings.maglev_notice_copy_card_full === copy.downloadCaption(moved({ copyFailedReason: 'card_full' })));
   }
   check('a move to a full card says so', copy.downloadCaption(moved({ copyFailedReason: 'card_full' })) === 'Your SD card is full. Free up space on it and Maglev tries again.');
   check('any other failed move keeps the general words', copy.downloadCaption(moved({})) === copy.COPY_FAILED_TEXT && copy.downloadStatus(moved({})).lead === copy.COPY_FAILED_LEAD);

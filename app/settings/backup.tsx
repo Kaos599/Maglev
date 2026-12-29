@@ -1,4 +1,5 @@
 import { periodic, syncPeriodic, type Schedule } from '../../utils/backup/periodic';
+import { settingsACopy } from '../../constants/settingsACopy';
 import React, { useCallback, useMemo, useRef, useState } from 'react';
 import { AppState, StyleSheet, Text } from 'react-native';
 import { Stack, useFocusEffect, useIsFocused, useRouter } from 'expo-router';
@@ -27,7 +28,6 @@ type Step =
 
 const PART_ORDER = BACKUP_PARTS;
 const standardParts = () => PART_ORDER.filter((part) => part !== 'history');
-const historyNote = 'Normal browsing history includes sites and page paths, visit times and counts, but no page titles. Anyone with the file can read them.';
 type HourlyOptions = NonNullable<Schedule['options']>;
 const hourlyContents = (options: HourlyOptions) =>
   [...options.parts.map(part => copy.parts[part]), ...(options.includeStats ? [copy.includeStats.restore] : [])].join(', ');
@@ -36,7 +36,7 @@ export default function BackupSettings() {
   const { colors } = useTheme();
   const s = useMemo(() => makeStyles(colors), [colors]);
   const [step, setStep] = useState<Step>({ kind: 'idle' });
-  const [message, setMessage] = useState<{ tone: 'success' | 'warning' | 'danger'; text: string; body?: string } | null>(null);
+  const [message, setMessage] = useState<{ tone: 'success' | 'warning' | 'danger'; text: string; body?: string; kind?: 'schedule-load-failed' } | null>(null);
   const [lastAt, setLastAt] = useState(getLastBackupAt);
   const [includeStats, setIncludeStatsState] = useState(getIncludeStats);
   const [exportParts, setExportParts] = useState<BackupPart[]>(standardParts);
@@ -70,11 +70,11 @@ export default function BackupSettings() {
       const saved = await periodic('load');
       if (read !== scheduleRead.current) return;
       setSchedule(saved);
-      setMessage(previous => previous?.text === copy.scheduleLoadFailed.text ? null : previous);
+      setMessage(previous => previous?.kind === 'schedule-load-failed' ? null : previous);
     } catch {
       if (read !== scheduleRead.current) return;
       setSchedule(undefined);
-      setMessage({ tone: 'danger', ...copy.scheduleLoadFailed });
+      setMessage({ kind: 'schedule-load-failed', tone: 'danger', ...copy.scheduleLoadFailed });
     }
   }, []);
   const onScreen = useIsFocused();
@@ -192,13 +192,13 @@ export default function BackupSettings() {
           body: omitted ? `${fileName}\n${copy.exportOmittedDownloads(omitted)}` : fileName,
         });
       } else {
-        const body = res.partialFile ? `A partial file${res.partialFileName ? ` (${res.partialFileName})` : ''} may remain in the chosen folder. It may contain readable data; remove it if you do not want to keep it.`
+        const body = res.partialFile ? (res.partialFileName ? settingsACopy.backup.partialFileNamed({ name: res.partialFileName }) : settingsACopy.backup.partialFileUnnamed)
           : res.reason === 'empty' ? copy.exportEmpty : res.reason === 'transfers' ? copy.exportTransfersFailed
-          : res.folder ? "Couldn't write to that folder. Pick another folder or try again." : "Couldn't prepare the selected data. Try again.";
+          : res.folder ? settingsACopy.backup.exportFolderFailed : settingsACopy.backup.exportDataFailed;
         setMessage({ tone: 'danger', text: copy.exportFailed, body });
       }
     } catch {
-      setMessage({ tone: 'danger', text: copy.exportFailed, body: 'Try again and check the selected data and folder.' });
+      setMessage({ tone: 'danger', text: copy.exportFailed, body: settingsACopy.backup.exportRecovery });
     } finally {
       exportGeneration.current++;
       working.current = false;
@@ -254,7 +254,7 @@ export default function BackupSettings() {
       setStep({ kind: 'done', result, startResult: null, parts, failedParts, generation });
     } catch {
       setStep({ kind: 'idle' });
-      setMessage({ tone: 'danger', text: copy.restoreFailed, body: 'Some selected data may already have been restored. Check it before trying again.' });
+      setMessage({ tone: 'danger', text: copy.restoreFailed, body: settingsACopy.backup.restoreRecovery });
     } finally {
       working.current = false;
     }
@@ -281,7 +281,7 @@ export default function BackupSettings() {
     <ListRow
       key={part}
       title={copy.parts[part]}
-      subtitle={part === 'history' ? historyNote : undefined}
+      subtitle={part === 'history' ? settingsACopy.backup.historyPrivacyHint : undefined}
       accessory={<Toggle
         value={exportParts.includes(part)}
         accessibilityLabel={copy.parts[part]}
@@ -299,7 +299,7 @@ export default function BackupSettings() {
     <ListRow
       key={part}
       title={copy.parts[part]}
-      subtitle={part === 'history' ? historyNote : part === 'feeds' ? copy.feedRulesNote
+      subtitle={part === 'history' ? settingsACopy.backup.historyPrivacyHint : part === 'feeds' ? copy.feedRulesNote
         : part === 'schedule' ? copy.scheduleNote : undefined}
       accessory={<Toggle
         value={st.parts.includes(part)}
@@ -337,7 +337,7 @@ export default function BackupSettings() {
         ? { ...current, startResult } : current);
     } catch {
       if (focused.current && st.generation === restoreGeneration.current) {
-        setMessage({ tone: 'danger', text: "Couldn't start all downloads", body: 'Some may already have started. Check them before trying again.' });
+        setMessage({ tone: 'danger', text: settingsACopy.backup.startAllFailed, body: settingsACopy.backup.startAllRecovery });
       }
     } finally {
       startInFlight.current = false;
@@ -397,28 +397,28 @@ export default function BackupSettings() {
             />
           </Card>
           <Caption>{lastAt ? copy.last(relativeTime(lastAt)) : copy.never}</Caption>
-          <SectionHeader title="Automatic backups" actionLabel={copy.reviewHourly}
+          <SectionHeader title={settingsACopy.backup.automaticBackups} actionLabel={copy.reviewHourly}
             onAction={contentsChanged && !changing && step.kind === 'idle' ? () => setReviewHourly(++reviewGeneration.current) : undefined} />
           <Card>
-            <ListRow title="Backup folder and contents" value={schedule?.name}
+            <ListRow title={settingsACopy.backup.backupFolderAndContents} value={schedule?.name}
               subtitle={schedule?.options ? copy.renewFolder : copy.chooseFolder}
               disabled={!schedule || changing || step.kind === 'busy' || (!schedule.options && !hasProposal)}
               onPress={() => void saveSchedule('folder')} />
-            <ListRow title="Hourly backups" subtitle={schedule?.current ? 'Last saved ' + relativeTime(schedule.current.verifiedAt) : 'No automatic backup yet'}
-              accessory={<Toggle accessibilityLabel="Hourly backups" value={!!schedule?.enabled}
+            <ListRow title={settingsACopy.backup.hourlyBackups} subtitle={schedule?.current ? settingsACopy.backup.lastSaved({ when: relativeTime(schedule.current.verifiedAt) }) : settingsACopy.backup.noAutomaticBackupYet}
+              accessory={<Toggle accessibilityLabel={settingsACopy.backup.hourlyBackups} value={!!schedule?.enabled}
                 disabled={changing || step.kind === 'busy' || !schedule?.options} onValueChange={on => void saveSchedule(on)} />} />
           </Card>
-          <Caption>Android may delay backups until you’re online. Restore encrypted copies here before uninstalling or clearing app data. Export manually to move to another device.</Caption>
-          {schedule?.options ? <Caption>{'Selected: ' + hourlyContents(schedule.options)}</Caption> : null}
+          <Caption>{settingsACopy.backup.hourlyBackupHint}</Caption>
+          {schedule?.options ? <Caption>{settingsACopy.backup.selected({ contents: hourlyContents(schedule.options) })}</Caption> : null}
           <Dialog visible={!!contentsChanged && !!reviewHourly} title={copy.confirmHourly} onClose={dismissReview}
             actions={<ButtonPair>
               <Button label={copy.applyHourly} fullWidth guardKey="applyHourly" onPress={() => void saveSchedule('contents')} />
-              <Button label="Cancel" variant="secondary" fullWidth onPress={dismissReview} />
+              <Button label={settingsACopy.backup.cancel} variant="secondary" fullWidth onPress={dismissReview} />
             </ButtonPair>}>
             <Text style={s.lead}>{hourlyContents(proposed)}</Text>
           </Dialog>
-          {schedule?.retained ? <Caption>Maglev left an unfinished or changed file in your folder. Keep your last working copy. Automatic backups can continue.</Caption> : null}
-          {!schedule?.running && (schedule?.failed || schedule?.cleanup) ? <Caption>Backup unfinished. Choose the same folder again to renew access. Keep the previous copy until the next backup succeeds.</Caption> : null}
+          {schedule?.retained ? <Caption>{settingsACopy.backup.retainedFileHint}</Caption> : null}
+          {!schedule?.running && (schedule?.failed || schedule?.cleanup) ? <Caption>{settingsACopy.backup.renewFolderHint}</Caption> : null}
           <Caption>{copy.secrets}</Caption>
           <Caption>{copy.notIncluded}</Caption>
         </>
@@ -459,7 +459,7 @@ export default function BackupSettings() {
               disabled={step.parts.length === 0 && !step.stats}
               onPress={() => onRestore(step)}
             />
-            <Button label="Cancel" variant="secondary" fullWidth onPress={() => { if (working.current || step.generation !== restoreGeneration.current) return; restoreGeneration.current++; forgetHistory(); setStep({ kind: 'idle' }); }} />
+            <Button label={settingsACopy.backup.cancel} variant="secondary" fullWidth onPress={() => { if (working.current || step.generation !== restoreGeneration.current) return; restoreGeneration.current++; forgetHistory(); setStep({ kind: 'idle' }); }} />
           </ButtonPair>
         </>
       ) : null}
@@ -471,6 +471,13 @@ export default function BackupSettings() {
   );
 }
 
+function restoreResults(added: number, skipped: number, failed: number) {
+  const results = [copy.added(added)];
+  if (skipped) results.push(copy.skipped(skipped));
+  if (failed) results.push(copy.failed(failed));
+  return results.join(', ');
+}
+
 function Done({ st, starting, onStart, onClose }: { st: Extract<Step, { kind: 'done' }>; starting: boolean; onStart: () => void; onClose: () => void }) {
   const { colors } = useTheme();
   const s = useMemo(() => makeStyles(colors), [colors]);
@@ -479,25 +486,31 @@ function Done({ st, starting, onStart, onClose }: { st: Extract<Step, { kind: 'd
   const lines: string[] = [];
   const incomplete = r.historyFailed || r.historySkipped > 0 || r.statsFailed || r.torrentsFailed > 0 ||
     r.downloadsFailed > 0 || r.downloadsExpired > 0 || st.failedParts.length > 0;
-  if (r.historyFailed) lines.push("Browsing history couldn't be fully restored. Some pages may already have been added.");
+  if (r.historyFailed) lines.push(settingsACopy.backup.historyRestoreFailed);
   else if (st.parts.includes('history')) {
-    lines.push(`Browsing history: ${r.historyAdded} added.`);
-    if (r.historySkipped) lines.push(`${r.historySkipped} skipped because the visit dates were invalid or more than 90 days ago.`);
+    lines.push(settingsACopy.backup.historyRestored({ count: r.historyAdded }));
+    if (r.historySkipped) lines.push(settingsACopy.backup.historySkipped({ count: r.historySkipped }));
   }
-  if (r.statsFailed) lines.push("Stats couldn't be fully restored. Some data may already have been restored.");
-  for (const part of st.failedParts) lines.push(`${copy.parts[part]} couldn't be fully restored.`);
+  if (r.statsFailed) lines.push(settingsACopy.backup.statsRestoreFailed);
+  for (const part of st.failedParts) lines.push(settingsACopy.backup.partRestoreFailed({ part: copy.parts[part] }));
   if (r.torrentsAdded + r.torrentsSkipped + r.torrentsFailed > 0) {
-    lines.push(`Torrents: ${copy.added(r.torrentsAdded)}${r.torrentsSkipped ? `, ${copy.skipped(r.torrentsSkipped)}` : ''}${r.torrentsFailed ? `, ${copy.failed(r.torrentsFailed)}` : ''}.`);
+    lines.push(settingsACopy.backup.restoreSummary({
+      part: copy.parts.torrents,
+      results: restoreResults(r.torrentsAdded, r.torrentsSkipped, r.torrentsFailed),
+    }));
   }
   if (r.downloadsAdded + r.downloadsSkipped + r.downloadsFailed > 0) {
-    lines.push(`Downloads: ${copy.added(r.downloadsAdded)}${r.downloadsSkipped ? `, ${copy.skipped(r.downloadsSkipped)}` : ''}${r.downloadsFailed ? `, ${copy.failed(r.downloadsFailed)}` : ''}.`);
+    lines.push(settingsACopy.backup.restoreSummary({
+      part: copy.parts.downloads,
+      results: restoreResults(r.downloadsAdded, r.downloadsSkipped, r.downloadsFailed),
+    }));
   }
-  if (r.downloadsQueued > 0) lines.push(`${copy.queued(r.downloadsQueued)}.`);
-  if (r.downloadsExpired > 0) lines.push(`${copy.expired(r.downloadsExpired)}.`);
-  for (const service of r.debridSignIn) lines.push(`${copy.signInAgain(DEBRID_NAMES[service as DebridService] ?? service)}.`);
+  if (r.downloadsQueued > 0) lines.push(settingsACopy.backup.restoreDetail({ result: copy.queued(r.downloadsQueued) }));
+  if (r.downloadsExpired > 0) lines.push(settingsACopy.backup.restoreDetail({ result: copy.expired(r.downloadsExpired) }));
+  for (const service of r.debridSignIn) lines.push(settingsACopy.backup.restoreDetail({ result: copy.signInAgain(DEBRID_NAMES[service as DebridService] ?? service) }));
   for (const kind of r.secretsRemoved) lines.push(copy.secretRemoved[kind]);
   if (r.foldersUnavailable > 0) lines.push(copy.folderUnavailable);
-  if (r.defaultFolderCount > 0) lines.push(`${copy.defaultFolder(r.defaultFolderCount)}.`);
+  if (r.defaultFolderCount > 0) lines.push(settingsACopy.backup.restoreDetail({ result: copy.defaultFolder(r.defaultFolderCount) }));
   if (r.resetSortFolders.length > 0) {
     lines.push(copy.sortFoldersReset(r.resetSortFolders.map((id) => DEFAULT_SORT_FOLDERS[id])));
   }
@@ -507,7 +520,7 @@ function Done({ st, starting, onStart, onClose }: { st: Extract<Step, { kind: 'd
   const linkFailures = retry?.addedDownloads.length ?? 0;
   return (
     <>
-      <Banner tone={incomplete ? 'warning' : 'success'} title={incomplete ? 'Restore incomplete' : copy.doneTitle} />
+      <Banner tone={incomplete ? 'warning' : 'success'} title={incomplete ? settingsACopy.backup.restoreIncomplete : copy.doneTitle} />
       {lines.map((l) => (
         <Text key={l} style={s.lead}>
           {l}
@@ -518,15 +531,15 @@ function Done({ st, starting, onStart, onClose }: { st: Extract<Step, { kind: 'd
       {st.startResult !== null ? <Caption>{copy.started(st.startResult.started)}</Caption> : null}
       {st.startResult && (st.startResult.torrentsNotStarted + st.startResult.torrentsMissing) > 0
         ? <Caption>{copy.restoredTorrentsNotStarted(st.startResult.torrentsNotStarted + st.startResult.torrentsMissing)}</Caption> : null}
-      {held > 0 ? <Caption>{`Waiting for space at Start all: ${held}.`}</Caption> : null}
-      {linkFailures > 0 ? <Caption>{`Downloads that couldn’t start: ${linkFailures}.`}</Caption> : null}
-      {st.startResult?.individualResume ? <Caption>Check restored downloads in Transfers. Resume them individually if needed.</Caption> : null}
-      {!!st.startResult?.downloadsMissing ? <Caption>{`Downloads no longer available: ${st.startResult.downloadsMissing}.`}</Caption> : null}
-      {!!st.startResult?.queuesMissing ? <Caption>{`Queues no longer available: ${st.startResult.queuesMissing}.`}</Caption> : null}
-      {retry && retry.addedQueueIds.length > 0 ? <Caption>{`Queues that couldn’t start: ${retry.addedQueueIds.length}.`}</Caption> : null}
+      {held > 0 ? <Caption>{settingsACopy.backup.waitingForSpace({ count: held })}</Caption> : null}
+      {linkFailures > 0 ? <Caption>{settingsACopy.backup.downloadsNotStarted({ count: linkFailures })}</Caption> : null}
+      {st.startResult?.individualResume ? <Caption>{settingsACopy.backup.resumeIndividuallyHint}</Caption> : null}
+      {!!st.startResult?.downloadsMissing ? <Caption>{settingsACopy.backup.downloadsMissing({ count: st.startResult.downloadsMissing })}</Caption> : null}
+      {!!st.startResult?.queuesMissing ? <Caption>{settingsACopy.backup.queuesMissing({ count: st.startResult.queuesMissing })}</Caption> : null}
+      {retry && retry.addedQueueIds.length > 0 ? <Caption>{settingsACopy.backup.queuesNotStarted({ count: retry.addedQueueIds.length })}</Caption> : null}
       {st.startResult === null && !addedAny && r.torrentsAdded > 0 ? <Caption>{copy.restoredTorrentsNotStarted(r.torrentsAdded)}</Caption> : null}
       <ButtonPair>
-        {addedAny ? <Button label={st.startResult ? 'Try again' : copy.startAll} fullWidth disabled={starting} onPress={onStart} /> : null}
+        {addedAny ? <Button label={st.startResult ? settingsACopy.backup.tryAgain : copy.startAll} fullWidth disabled={starting} onPress={onStart} /> : null}
         <Button label={copy.done} variant="secondary" fullWidth onPress={onClose} />
       </ButtonPair>
     </>

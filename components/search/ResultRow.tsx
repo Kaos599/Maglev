@@ -8,6 +8,8 @@ import { MEDIA_WORD, mediaKind, type MediaKind } from '../../utils/search/mediaT
 import { IconButton, LoadingDots, PressableScale, useNarrowText } from '../ui';
 import { haptic } from '../../constants/haptics';
 import { useSearchPrefs } from '../../utils/prefs/search';
+import { formatGroupedNumber } from '../../utils/i18n/locale.ts';
+import { discoveryCopy } from '../../constants/discoveryCopy.ts';
 import { isLowShare, sharingBadge } from './sharing';
 
 export interface ResultRowProps {
@@ -32,7 +34,7 @@ export interface ResultRowProps {
   onFollow?: () => void;
 }
 
-const count = (n: number | undefined) => (n === undefined ? '—' : n.toLocaleString('en-US'));
+const count = (n: number | undefined) => (n === undefined ? '—' : formatGroupedNumber(n));
 
 const KIND_ICON: Record<MediaKind, PixelIconName> = {
   video: 'file-video',
@@ -53,9 +55,10 @@ function ResultRowImpl({ name, category, sizeBytes, seeders, leechers, age, via,
   const narrow = useNarrowText();
   const size = sizeBytes ? formatBytes(sizeBytes) : '—';
   const kind = mediaKind({ name, category });
-  const seedWords = seeders === undefined ? 'seeders unknown' : `${seeders.toLocaleString('en-US')} seeding`;
-  const leechWords = leechers === undefined ? 'downloaders unknown' : `${leechers.toLocaleString('en-US')} downloading`;
-  const label = `${MEDIA_WORD[kind]}, ${size}, ${seedWords}, ${leechWords}${age ? `, uploaded ${age}` : ''}, via ${via}`;
+  const seedWords = seeders === undefined ? discoveryCopy.search.seedersUnknown : discoveryCopy.search.seeders({ count: formatGroupedNumber(seeders) });
+  const leechWords = leechers === undefined ? discoveryCopy.search.downloadersUnknown : discoveryCopy.search.downloaders({ count: formatGroupedNumber(leechers) });
+  const details = { kind: MEDIA_WORD[kind], size, seeders: seedWords, downloaders: leechWords, via };
+  const label = age ? discoveryCopy.search.mediaDetailsWithAge({ ...details, age }) : discoveryCopy.search.mediaDetails(details);
   const badge = sharingBadge(seeders);
   // The whole card lights up while a finger is on it (same colour as a pressed ListRow), and stays lit while held.
   const [pressed, setPressed] = useState(false);
@@ -68,11 +71,11 @@ function ResultRowImpl({ name, category, sizeBytes, seeders, leechers, age, via,
           haptic('select');
           onOpen();
         }}
-        accessibilityHint="Press and hold for the same details"
+        accessibilityHint={discoveryCopy.search.pressHoldDetails}
         onPressIn={() => setPressed(true)}
         onPressOut={() => setPressed(false)}
         accessibilityRole="button"
-        accessibilityLabel={`${name}. ${label}. Show details`}
+        accessibilityLabel={discoveryCopy.search.resultDetails({ name, label })}
       >
         <View style={styles.tile} importantForAccessibility="no-hide-descendants">
           <PixelIcon name={KIND_ICON[kind]} size={20} color={colors.text} />
@@ -110,25 +113,25 @@ function ResultRowImpl({ name, category, sizeBytes, seeders, leechers, age, via,
             </View>
           ) : null}
           {risky ? (
-            <View style={styles.risk} accessible accessibilityLabel={`Risky source: ${risky.join(', ')}`}>
+            <View style={styles.risk} accessible accessibilityLabel={discoveryCopy.search.riskySource({ sources: risky.join(', ') })}>
               <PixelIcon name="warning" size={16} color={colors.warning} />
               <Text style={styles.riskText} numberOfLines={1}>
-                Risky source: {risky.join(', ')}
+                {discoveryCopy.search.riskySource({ sources: risky.join(', ') })}
               </Text>
             </View>
           ) : null}
         </View>
       </PressableScale>
-      {onFollow ? <IconButton icon="bell" color={colors.textMuted} accessibilityLabel={`Follow ${name}`} onPress={onFollow} /> : null}
+      {onFollow ? <IconButton icon="bell" color={colors.textMuted} accessibilityLabel={discoveryCopy.search.followItem({ name })} onPress={onFollow} /> : null}
       {added ? (
-        <IconButton icon="check" color={colors.accentText} accessibilityLabel={`${name}, added`} disabled />
+        <IconButton icon="check" color={colors.accentText} accessibilityLabel={discoveryCopy.search.addedResult({ name })} disabled />
       ) : busy ? (
         // The add is in flight. Same 44 dp slot as the button, so the row does not shift.
-        <View style={styles.adding} accessible accessibilityRole="progressbar" accessibilityLabel={`Adding ${name}`} accessibilityState={{ busy: true }}>
+        <View style={styles.adding} accessible accessibilityRole="progressbar" accessibilityLabel={discoveryCopy.search.addingResult({ name })} accessibilityState={{ busy: true }}>
           <LoadingDots color={colors.download} />
         </View>
       ) : (
-        <IconButton icon="download" color={colors.accentText} accessibilityLabel={`Add ${name}`} onPress={onAdd} />
+        <IconButton icon="download" color={colors.accentText} accessibilityLabel={discoveryCopy.search.addResult({ name })} onPress={onAdd} />
       )}
     </View>
   );

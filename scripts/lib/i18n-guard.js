@@ -5,17 +5,19 @@ const path = require('node:path');
 const { createHash } = require('node:crypto');
 const root = path.join(__dirname, '../..');
 const ts = require('typescript');
+const { androidTokens } = require('./placeholder-signature');
 
 const BASELINE_FILE = path.join(root, 'scripts/i18n-baseline.json');
 const KT_ROOT = 'modules/maglev-engine/android/src/main/java';
-const TS_DIRS = ['app', 'components', 'context', 'utils', 'constants'];
+const TS_DIRS = ['app', 'components', 'context', 'utils', 'constants', 'modules/maglev-engine/src'];
 
 // Props that always hold text a person reads.
 const TEXT_PROPS = new Set(['title', 'label', 'subtitle', 'caption', 'description', 'placeholder', 'accessibilityLabel', 'accessibilityHint', 'actionLabel', 'confirmLabel', 'cancelLabel', 'submitLabel']);
 // Props that are text only on these components.
 const GENERIC_PROPS = new Set(['message', 'text', 'body', 'hint', 'value']);
 const TEXT_COMPONENTS = new Set(['showNotice', 'Banner', 'EmptyBlock', 'ListRow', 'Sheet', 'Dialog']);
-const OBJECT_KEYS = new Set(['title', 'label', 'subtitle', 'description', 'message', 'body']);
+const DISPLAY_CALLS = new Set(['setError', 'announce', 'announceForAccessibility', 'announceForAccessibilityWithOptions']);
+const OBJECT_KEYS = new Set(['title', 'label', 'subtitle', 'description', 'message', 'body', 'actionLabel', 'accessibilityLabel', 'accessibilityHint']);
 // Untranslated tip identifiers and actions select behavior rather than supplying UI text.
 const DATA_FIELDS = new Set(['id', 'icon', 'topic', 'focus', 'route', 'needs', 'value', 'code', 'kind', 'primary', 'secondary', 'actions']);
 const UNSHOWN_TREES = new Set(['glossary', 'ACRONYMS', 'PROPER_WORDS']);
@@ -37,7 +39,9 @@ function isCopyFile(rel) {
 }
 
 function isSkippedTs(rel) {
-  return rel.startsWith('utils/i18n/') || rel.startsWith('utils/assistant/') || /\.generated\.tsx?$/.test(rel);
+  // Development-only mock engine payloads stand in for native diagnostics.
+  return /^modules\/maglev-engine\/src\/MaglevMock\w+\.ts$/.test(rel) ||
+    rel.startsWith('utils/i18n/') || rel.startsWith('utils/assistant/') || /\.generated\.tsx?$/.test(rel);
 }
 
 function lineOf(sf, pos) {
@@ -224,17 +228,22 @@ function scanTs(source, file, copy) {
         addLiterals(ts.isJsxExpression(init) ? init.expression : init, `prop ${name}`);
       }
     } else if (ts.isPropertyAssignment(node) && (ts.isIdentifier(node.name) || ts.isStringLiteral(node.name)) && OBJECT_KEYS.has(node.name.text)) {
-      // A code like 'mkv' or 'DISK_FULL' has no space and no final period; text does.
-      addLiterals(node.initializer, `key ${node.name.text}`, (t) => /\s/.test(t.trim()) || /\.$/.test(t.trim()));
+      // Keep identifiers such as mkv and DISK_FULL distinct from a visible action such as Cancel.
+      addLiterals(node.initializer, `key ${node.name.text}`, (t) =>
+        /\s/.test(t.trim()) || /\.$/.test(t.trim()) || (file.endsWith('x') && /^[A-Z][a-z]+[.…?!]?$/.test(t)));
+    } else if (ts.isCallExpression(node)) {
+      const callee = node.expression;
+      const name = ts.isIdentifier(callee) ? callee.text : ts.isPropertyAccessExpression(callee) ? callee.name.text : '';
+      if (DISPLAY_CALLS.has(name)) addLiterals(node.arguments[0], `display call ${name}`);
     }
     ts.forEachChild(node, visit);
   };
   visit(sf);
 
   if (copy) {
-    // Every exported copy tree goes through defineCopy so it gets keys and can be translated.
+    // Every copy tree goes through defineCopy so it gets keys and can be translated.
     for (const st of sf.statements) {
-      if (!ts.isVariableStatement(st) || !st.modifiers?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword)) continue;
+      if (!ts.isVariableStatement(st)) continue;
       for (const d of st.declarationList.declarations) {
         if (ts.isIdentifier(d.name) && UNSHOWN_TREES.has(d.name.text)) continue;
         looseText(d.initializer, 'copy text not wrapped in defineCopy');
@@ -385,7 +394,16 @@ function scanKt(src, { masked, lits } = ktTokenize(src)) {
 }
 
 // Flags, width and precision (`%1$.1f`, `%1$02d`) only shape the text, so only the argument number and type are compared.
-const fmtArgs = (s) => [...s.replace(/%%/g, '').matchAll(/%(\d+\$)?[-#+ 0,(]*\d*(?:\.\d+)?([a-zA-Z])/g)].map((m) => `%${m[1] || ''}${m[2]}`).sort().join(' ');
+function fmtArgs(text, key, problems) {
+  const { XML } = require('expo/config-plugins');
+  const tokens = androidTokens(XML.unescapeAndroidString(text));
+  if (!tokens) {
+    problems.push(`${key} has an invalid format specifier`);
+    return '';
+  }
+  return tokens.filter((token) => token !== '%%').map((token) =>
+    token.replace(/\$[.\d]+/, '$')).sort().join(' ');
+}
 
 function walk(dir, exts, out = []) {
   const abs = path.join(root, dir);
@@ -431,7 +449,7 @@ function suppressions(source, findings) {
 }
 
 /** Parse with Expo's XML reader, the same xml2js data shape used by the Android config plugins. */
-async function resources(xml) {
+async function resources(xml, english = true) {
   const names = new Map();
   const problems = [];
   let values;
@@ -449,7 +467,8 @@ async function resources(xml) {
       if (!name || names.has(key)) problems.push(`missing or duplicate name for ${key}`);
       const items = kind === 'string' ? [entry] : entry.item ?? [];
       if (kind === 'plurals' && !items.some((item) => item.$?.quantity === 'other')) problems.push(`${key} needs an other form`);
-      const signatures = items.map((item) => fmtArgs(item._ ?? ''));
+      if (english && kind === 'plurals' && !items.some((item) => item.$?.quantity === 'one')) problems.push(`${key} needs a one form`);
+      const signatures = items.map((item) => fmtArgs(item._ ?? '', key, problems));
       if (new Set(signatures).size > 1) problems.push(`${key} has inconsistent format arguments`);
       names.set(key, signatures[0]);
     }
@@ -465,7 +484,7 @@ async function checkResources(check) {
   const names = new Map();
   for (const file of [base, ...xml.filter((f) => f !== base)]) {
     if (!xml.includes(file)) continue;
-    const { names: entries, problems } = await resources(fs.readFileSync(path.join(root, file), 'utf8'));
+    const { names: entries, problems } = await resources(fs.readFileSync(path.join(root, file), 'utf8'), file === base);
     for (const [key, signature] of entries) {
       if (file === base) names.set(key, signature);
       else if (names.get(key) !== signature) problems.push(`${key} has no matching default with these arguments`);

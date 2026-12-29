@@ -1,6 +1,7 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { TabThumbnail } from 'maglev-engine';
 import { FlatList, Keyboard, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { browserCopy as bc } from '../../constants/browserCopy';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, radius, spacing, touch, type } from '../../constants/theme';
@@ -431,7 +432,7 @@ export function TabSwitcher({ state, entries, activeId, onSelect, onClose, onNew
     // importantForAccessibility, and the list hides its own header and tabs while a group page is open.
     <View style={[styles.root, { paddingTop: insets.top, paddingBottom: insets.bottom, paddingLeft: insets.left, paddingRight: insets.right }]} accessibilityViewIsModal>
       <View style={[styles.header, covered]} {...underGroup}>
-        <IconButton icon="back" accessibilityLabel="Close" onPress={onDismiss} />
+        <IconButton icon="back" accessibilityLabel={bc.address.close} onPress={onDismiss} />
         <Text style={styles.heading} numberOfLines={1} accessibilityRole="header">
           {browserTabs.switcher.title}
         </Text>

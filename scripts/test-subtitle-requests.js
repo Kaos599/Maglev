@@ -126,7 +126,8 @@ function check(name, cond) {
   console.log('[copy and settings]');
   check('the settings line', copy.AUTO_NEW_VIDEOS_SUBTITLE === 'In your languages, while Maglev is open');
   const page = read('app/settings/subtitles.tsx');
-  check('the Settings switch', /title="Get subtitles for new videos"/.test(page) && /AUTO_NEW_VIDEOS_SUBTITLE/.test(page) && /autoNewVideos/.test(page) && /useSubtitleConsent/.test(page));
+  check('the Settings switch', (await import('../constants/settingsBCopy.ts')).settingsBCopy.subtitles.autoDownload === 'Get subtitles for new videos' &&
+    /title=\{settingsBCopy\.subtitles\.autoDownload\}/.test(page) && /AUTO_NEW_VIDEOS_SUBTITLE/.test(page) && /autoNewVideos/.test(page) && /useSubtitleConsent/.test(page));
   const { SETTINGS_INDEX } = await import('../utils/settingsIndex.ts');
   check('searchable in Settings search', SETTINGS_INDEX.some((e) => e.page === 'subtitles' && e.title === 'Get subtitles for new videos'));
   check('autoNewVideos defaults off', types.DEFAULT_SETTINGS.subtitles.autoNewVideos === false);

@@ -8,13 +8,18 @@ export const PLURAL_CATEGORIES: readonly PluralCategory[] = ['zero', 'one', 'two
  * in this table.
  */
 const RULES: Record<string, (n: number) => PluralCategory> = {
-  // CLDR "en": one when the number is the integer 1.
+  // Cardinal counts are ordinary numbers, never compact exponents.
+  // https://www.unicode.org/cldr/charts/latest/supplemental/language_plural_rules.html
+  zh: () => 'other',
+  es: (n) => {
+    if (Math.abs(n) === 1) return 'one';
+    return n !== 0 && Number.isInteger(n) && n % 1_000_000 === 0 ? 'many' : 'other';
+  },
   en: (n) => (Math.abs(n) === 1 ? 'one' : 'other'),
 };
 
 /** The category for `n` in `locale` ("en", "en-US"). A language with no rule yet reads every number as "other". */
 export function pluralCategory(locale: string, n: number): PluralCategory {
   const lang = String(locale).split(/[-_]/)[0].toLowerCase();
-  const rule = RULES[lang];
-  return rule ? rule(n) : 'other';
+  return Object.prototype.hasOwnProperty.call(RULES, lang) ? RULES[lang](n) : 'other';
 }

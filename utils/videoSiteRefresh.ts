@@ -1,6 +1,7 @@
 // Video sites: retry a refused download with fresh links. Pure helpers; the hook
 // in components/transfers/useVideoSiteRefresh.ts does the work. Plain node can import this file.
 import { sha256Hex } from './search/sha256.ts';
+import { transfersCopy } from '../constants/transfersCopy.ts';
 import type { DownloadSnapshot } from 'maglev-engine';
 import { audioOptionFor, audioSaveOf, type AudioCodec, type AudioFormatPref, type AudioSource } from './audioLadder.ts';
 import { isReadableSiteUrl, isVideoSiteUrl, photoAtPage, photoIdentity, type VideoSiteInfo, type VideoSiteOption, type VideoSitePhoto } from './videoSites.ts';
@@ -55,7 +56,7 @@ export function pickSameOption(info: VideoSiteInfo, name: string, bytes?: number
     const legacy = info.options.find((o) => o.ext === 'm4a' && o.height === null) ?? null;
     const keepPlaylist = kind?.format === 'mp3' && stream !== false && Boolean(legacy?.stream);
     const source = kind && !keepPlaylist && info.audioSources?.length ? sourceOfName(info.audioSources, kind.codec, bytes) : null;
-    if (kind && source) return audioOptionFor(info, source, audioSaveOf(source, kind.format, 'variable'), 'Audio only');
+    if (kind && source) return audioOptionFor(info, source, audioSaveOf(source, kind.format, 'variable'), transfersCopy.audio.only);
     return legacy;
   }
   // An HDR download is refreshed to its HDR row only: a silent drop to SDR would save a different file under the same name.

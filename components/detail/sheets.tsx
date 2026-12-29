@@ -6,12 +6,13 @@ import { ThemeColors, spacing, type } from '../../constants/theme';
 import { perTheme } from '../../constants/perTheme';
 import { formatBytes } from '../../constants/format';
 import { Banner, Button, ButtonPair, ListRow, Sheet } from '../ui';
-import { openLabel } from '../../utils/fileKind';
+import { opensInstaller, openLabel } from '../../utils/fileKind';
 import { openWithHelp } from '../../utils/openFile';
 import { fileName, isStreamable, streamReadiness } from './torrentLabels';
 import { banners, notices } from '../../constants/copy';
 import { entrySubtitle, type EntryMode } from '../subtitles/flow';
 import { FIND_SUBTITLES } from '../../utils/subtitles/copy';
+import { transfersCopy } from '../../constants/transfersCopy';
 
 interface RemoveFilesSheetProps {
   visible: boolean;
@@ -29,16 +30,18 @@ interface RemoveFilesSheetProps {
 export function RemoveFilesSheet({ visible, count, bytes, busy, error, onClose, onConfirm }: RemoveFilesSheetProps) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
+  const copy = transfersCopy.detail.fileRemoval;
+  const body = count === 1 ? copy.bodyOne : copy.bodyMany;
   return (
-    <Sheet visible={visible} onClose={onClose} title={`Remove ${count} ${count === 1 ? 'file' : 'files'}?`}>
+    <Sheet visible={visible} onClose={onClose} title={copy.title(count)}>
       {error ? <Banner tone="danger" title={banners.detail.removeFailed.title} body={error} /> : null}
       <Text style={styles.hint}>
-        {`Deletes ${formatBytes(bytes)} from your phone and stops downloading ${count === 1 ? 'it' : 'them'}. Other files keep going.`}
+        {body({ size: formatBytes(bytes) })}
       </Text>
       <View style={styles.stack}>
         <ButtonPair>
-          <Button label="Remove" icon="trash" variant="dangerFilled" guardKey="remove-files" fullWidth loading={busy} onPress={onConfirm} />
-          <Button label="Cancel" variant="secondary" fullWidth disabled={busy} onPress={onClose} />
+          <Button label={copy.remove} icon="trash" variant="dangerFilled" guardKey="remove-files" fullWidth loading={busy} onPress={onConfirm} />
+          <Button label={copy.cancel} variant="secondary" fullWidth disabled={busy} onPress={onClose} />
         </ButtonPair>
       </View>
     </Sheet>
@@ -73,13 +76,13 @@ export function SavedTorrentSheet({ saved, onClose }: SavedTorrentSheetProps) {
   };
 
   return (
-    <Sheet visible={!!saved} onClose={onClose} title="Saved" subtitle={saved ? `${saved.folder}/${saved.name}` : undefined}>
+    <Sheet visible={!!saved} onClose={onClose} title={transfersCopy.detail.savedTorrent.title} subtitle={saved ? `${saved.folder}/${saved.name}` : undefined}>
       {error ? <Banner tone="danger" title={banners.detail.shareFailed.title} body={error} /> : null}
-      <Text style={styles.hint}>The file keeps this torrent's current trackers.</Text>
+      <Text style={styles.hint}>{transfersCopy.fileActions.savedTrackers}</Text>
       <View style={styles.stack}>
         <ButtonPair>
-          <Button label="Share" icon="share" fullWidth onPress={share} />
-          <Button label="Done" variant="secondary" fullWidth onPress={onClose} />
+          <Button label={transfersCopy.detail.savedTorrent.share} icon="share" fullWidth onPress={share} />
+          <Button label={transfersCopy.detail.savedTorrent.done} variant="secondary" fullWidth onPress={onClose} />
         </ButtonPair>
       </View>
     </Sheet>
@@ -169,31 +172,31 @@ export function FileActionsSheet({ id, file, torrentState, pausedBy, onResume, o
   };
 
   const streamSubtitle = skipped
-    ? "Skipped files can't be streamed. Set a priority first."
+    ? transfersCopy.fileActions.skippedStream
     : moving
-      ? 'Wait for the move to finish'
+      ? transfersCopy.fileActions.movingStream
       : readiness?.ready
-        ? 'Ready to play'
-        : `Starting may pause to buffer (${readiness?.percent ?? 0}% ready)`;
+        ? transfersCopy.fileActions.streamReady
+        : transfersCopy.fileActions.streamBuffer({ percent: readiness?.percent ?? 0 });
 
   return (
-    <Sheet visible={!!file} onClose={onClose} title={file ? fileName(file.path) : 'File'}>
+    <Sheet visible={!!file} onClose={onClose} title={file ? fileName(file.path) : transfersCopy.fileActions.file}>
       {error ? <Banner tone="danger" title={banners.detail.actionFailed.title} body={error} actionLabel={errorAction?.label} onAction={errorAction?.run} /> : null}
       {file && done ? (
         <>
           <ListRow
             title={openLabel(file.path)}
-            icon={openLabel(file.path) === 'Install' ? 'file-app' : 'file'}
+            icon={opensInstaller(file.path) ? 'file-app' : 'file'}
             onPress={() => void openWithHelp(() => maglevEngine.openFile(id, file.index), { showNotice: (n) => {
                   setError(n.message);
                   setErrorAction(n.actionLabel && n.onAction ? { label: n.actionLabel, run: n.onAction } : null);
                 }, showFolder: () => maglevEngine.openFolder(id) }).then((ok) => ok && openIndex.current === file.index && onClose())}
           />
-          <ListRow title="Share" icon="share" onPress={() => run(maglevEngine.shareFile(id, file.index), 'Sharing failed.')} />
+          <ListRow title={transfersCopy.fileActions.share} icon="share" onPress={() => run(maglevEngine.shareFile(id, file.index), transfersCopy.sharing.failed)} />
         </>
       ) : null}
       {file && streamable ? (
-        <ListRow title="Stream" subtitle={streamSubtitle} icon="stream" disabled={skipped || moving || busy} onPress={stream} />
+        <ListRow title={transfersCopy.fileActions.stream} subtitle={streamSubtitle} icon="stream" disabled={skipped || moving || busy} onPress={stream} />
       ) : null}
       {file && subtitles !== 'hidden' ? (
         <ListRow
@@ -204,11 +207,11 @@ export function FileActionsSheet({ id, file, torrentState, pausedBy, onResume, o
           onPress={() => onFindSubtitles?.(file)}
         />
       ) : null}
-      {file && missing ? <Text style={styles.hint}>This file was deleted outside Maglev. The banner on this page has what to do.</Text> : null}
-      {file && !missing && !done && !streamable ? <Text style={styles.hint}>Available once the file finishes downloading.</Text> : null}
+      {file && missing ? <Text style={styles.hint}>{transfersCopy.fileActions.deletedOutside}</Text> : null}
+      {file && !missing && !done && !streamable ? <Text style={styles.hint}>{transfersCopy.fileActions.available}</Text> : null}
       {file && done && onRemove ? (
         <View style={styles.remove}>
-          <Button label="Remove file" icon="trash" variant="danger" fullWidth onPress={onRemove} />
+          <Button label={transfersCopy.fileActions.remove} icon="trash" variant="danger" fullWidth onPress={onRemove} />
         </View>
       ) : null}
     </Sheet>

@@ -62,6 +62,7 @@ import { coverPath, dropCover, fetchCover } from '../utils/audioCover';
 import { useBrowserPrefs } from '../utils/prefs/browser';
 import { audioFormatOf, statsOption, videoFormat } from '../utils/stats/tag';
 import { useDebugControls } from '../utils/debug/debugControls';
+import { addCopy } from '../constants/addCopy.ts';
 
 /** Add a download from a web link: probe the link, show what it is, then start. */
 type Phase = 'input' | 'probing' | 'updating' | 'reading' | 'ready' | 'adding' | 'error';
@@ -115,7 +116,7 @@ const foundOnParam = (handed: { url: string; page: string }, link: string): { fo
  */
 type ReadEnd = boolean | (() => void);
 
-const INVALID_TEXT = "That isn't a link. Use a link that starts with http or https.";
+const INVALID_TEXT = addCopy.invalidDownloadLink;
 
 export default function AddDownloadScreen() {
   const { colors } = useTheme();
@@ -690,7 +691,7 @@ export default function AddDownloadScreen() {
   const space = useDownloadAdmission(probe?.size ?? picked?.estBytes ?? null, phase === 'ready', { estimate: probe?.size == null, folder: save.target.folder });
   const nameProblem = baseNameProblem(baseName);
   const nameInvalid = nameProblem !== null;
-  const nameError = nameProblem === 'empty' ? 'Enter a file name.' : nameProblem === 'slash' ? "A file name can't contain a slash." : null;
+  const nameError = nameProblem === 'empty' ? addCopy.nameRequired : nameProblem === 'slash' ? addCopy.nameNoSlash : null;
   const blockedProbe = phase === 'error' && errorView?.primary === 'blocked';
   const duplicate = useDownloadConflict(
     blockedProbe || (phase === 'ready' && probe && !site && !nameInvalid) ? urlRef.current : '',
@@ -815,7 +816,7 @@ export default function AddDownloadScreen() {
       if (res.code === 'DUPLICATE') {
         duplicate.recheck();
         setPhase(fromError ? 'error' : 'ready');
-        setAddError('Transfers changed. Check the file again.');
+        setAddError(addCopy.transfersChanged);
         return;
       }
       haptic('fail');
@@ -954,7 +955,7 @@ export default function AddDownloadScreen() {
   // ---------- Reading a video page ----------
   if (phase === 'updating' || phase === 'reading') {
     return (
-      <Screen title="Add a link" onBack={close}>
+      <Screen title={addCopy.addLink} onBack={close}>
         <View style={styles.centered}>
           {peek ? (
             <View style={styles.peek}>
@@ -969,7 +970,7 @@ export default function AddDownloadScreen() {
           <View style={styles.loadingBar}>
             <ProgressBar indeterminate decorative />
           </View>
-          <Button label="Cancel" variant="ghost" onPress={() => { token.current++; cancelRead(); setPhase('input'); }} />
+          <Button label={addCopy.cancel} variant="ghost" onPress={() => { token.current++; cancelRead(); setPhase('input'); }} />
         </View>
       </Screen>
     );
@@ -978,13 +979,13 @@ export default function AddDownloadScreen() {
   // ---------- Probing ----------
   if (phase === 'probing') {
     return (
-      <Screen title="Add a link" onBack={close}>
+      <Screen title={addCopy.addLink} onBack={close}>
         <View style={styles.centered}>
-          <Text style={styles.heading} accessibilityLiveRegion="polite">Checking the link…</Text>
+          <Text style={styles.heading} accessibilityLiveRegion="polite">{addCopy.checkingLink}</Text>
           <View style={styles.loadingBar}>
             <ProgressBar indeterminate decorative />
           </View>
-          <Button label="Cancel" variant="ghost" onPress={() => { token.current++; setPhase('input'); }} />
+          <Button label={addCopy.cancel} variant="ghost" onPress={() => { token.current++; setPhase('input'); }} />
         </View>
       </Screen>
     );
@@ -993,15 +994,15 @@ export default function AddDownloadScreen() {
   // ---------- Error ----------
   if (phase === 'error' && stoppedProbe) {
     return (
-      <Screen title="Add a link" onBack={close} scroll contentStyle={styles.content}>
+      <Screen title={addCopy.addLink} onBack={close} scroll contentStyle={styles.content}>
         <StoppedProbe error={stoppedProbe} retry={() => void submit(urlRef.current, allowLanRef.current, true)} />
-        <Button label="Back" variant="ghost" onPress={backToInput} />
+        <Button label={addCopy.back} variant="ghost" onPress={backToInput} />
       </Screen>
     );
   }
   if (phase === 'error' && errorView?.primary === 'blocked') {
     return (
-      <Screen title="Add a link" onBack={close} scroll contentStyle={styles.content}>
+      <Screen title={addCopy.addLink} onBack={close} scroll contentStyle={styles.content}>
         {duplicate.recovery ? (
           <LookupRecovery recovery={duplicate.recovery} checking={duplicate.checking} slow={duplicate.slow} onCancel={close} />
         ) : duplicate.hit ? (
@@ -1010,34 +1011,34 @@ export default function AddDownloadScreen() {
             headers={async () => ({})} onStart={decision => void start(true, false, decision)} onCancel={close}
             onView={id => router.replace({ pathname: '/download/[id]', params: { id } })} />
         ) : duplicate.checking ? (
-          <Text style={styles.meta} accessibilityLiveRegion="polite">Checking Transfers…</Text>
+          <Text style={styles.meta} accessibilityLiveRegion="polite">{addCopy.checkingTransfers}</Text>
         ) : (
         <EmptyBlock
           icon="warning"
           error
           // BLOCKED comes from Wi-Fi only or from the VPN rule; only the first is "waiting for Wi-Fi".
-          title={settings.network.wifiOnly ? empty.addDownload.waitingForNetwork.title : 'Blocked by your network settings'}
+          title={settings.network.wifiOnly ? empty.addDownload.waitingForNetwork.title : addCopy.blockedByNetwork}
           body={errorView.body}
-          primary={{ label: 'Open settings', onPress: () => router.push('/settings/network') }}
-          secondary={{ label: 'Add anyway', onPress: () => void start(true) }}
+          primary={{ label: addCopy.openSettings, onPress: () => router.push('/settings/network') }}
+          secondary={{ label: addCopy.addAnyway, onPress: () => void start(true) }}
         />
         )}
         {(duplicate.checking || duplicate.recovery || duplicate.hit) ? (
-          <Button label="Open settings" variant="secondary" onPress={() => router.push('/settings/network')} />
+          <Button label={addCopy.openSettings} variant="secondary" onPress={() => router.push('/settings/network')} />
         ) : null}
       </Screen>
     );
   }
   if (phase === 'error' && errorView?.primary === 'allowDevice') {
     return (
-      <Screen title="Add a link" onBack={close}>
+      <Screen title={addCopy.addLink} onBack={close}>
         <EmptyBlock
           icon="warning"
           error
           title={empty.addDownload.deviceOnNetwork.title}
           body={errorView.body}
-          primary={{ label: 'Allow this device', onPress: () => void submit(urlRef.current, true) }}
-          secondary={{ label: 'Back', onPress: backToInput }}
+          primary={{ label: addCopy.allowDevice, onPress: () => void submit(urlRef.current, true) }}
+          secondary={{ label: addCopy.back, onPress: backToInput }}
         />
       </Screen>
     );
@@ -1046,7 +1047,7 @@ export default function AddDownloadScreen() {
   const opensPage = !privatePage || videoPrefs.privateBrowsing;
   if (phase === 'error' && siteCode && isSignInCode(siteCode)) {
     return (
-      <Screen title="Add a link" onBack={close} scroll>
+      <Screen title={addCopy.addLink} onBack={close} scroll>
         <SignInErrorBlock
           code={siteCode}
           details={siteDetails}
@@ -1055,14 +1056,14 @@ export default function AddDownloadScreen() {
           onTryWithAccount={() => void submit(urlRef.current, false, true, 'on')}
           onRetry={() => void submit(urlRef.current, false, true, 'auto')}
           onClose={backToInput}
-          below={<Button label="Paste another link" variant="ghost" fullWidth onPress={() => { setText(''); void handlePaste(); }} />}
+          below={<Button label={addCopy.pasteAnother} variant="ghost" fullWidth onPress={() => { setText(''); void handlePaste(); }} />}
         />
       </Screen>
     );
   }
   if (phase === 'error' && readerOld) {
     return (
-      <Screen title="Add a link" onBack={close} scroll>
+      <Screen title={addCopy.addLink} onBack={close} scroll>
         <EmptyBlock
           icon="warning"
           error
@@ -1070,21 +1071,21 @@ export default function AddDownloadScreen() {
           title={empty.addDownload.badLink.title}
           body={errorView?.body}
           primary={{ label: videoSitesCopy.add.updateNow, onPress: () => void updateReaderAndRetry() }}
-          secondary={{ label: 'Back', onPress: backToInput }}
+          secondary={{ label: addCopy.back, onPress: backToInput }}
         />
       </Screen>
     );
   }
   if (phase === 'error' && noVideo) {
     return (
-      <Screen title="Add a link" onBack={close} scroll>
+      <Screen title={addCopy.addLink} onBack={close} scroll>
         <EmptyBlock
           icon="warning"
           error
           pairedActions
           title={errorView?.title ?? empty.addDownload.badLink.title}
           body={errorView?.body}
-          primary={{ label: 'Back', onPress: backToInput }}
+          primary={{ label: addCopy.back, onPress: backToInput }}
           secondary={
             opensPage && videoSiteErrorAction(siteCode ?? undefined).secondary === 'browser'
               ? { label: signInCopy.openInBrowser, accessibilityLabel: BROWSER_ACTION_ACCESSIBILITY_LABEL, onPress: () => openBrowser(router, { url: urlRef.current }, 'replace') }
@@ -1096,7 +1097,7 @@ export default function AddDownloadScreen() {
   }
   if (phase === 'error' && siteCode && offersOtherApps(siteCode) && !privatePage) {
     return (
-      <Screen title="Add a link" onBack={close}>
+      <Screen title={addCopy.addLink} onBack={close}>
         <VideoReadFailed
           title={errorView?.title ?? empty.addDownload.badLink.title}
           body={errorView?.body}
@@ -1109,7 +1110,7 @@ export default function AddDownloadScreen() {
   }
   if (phase === 'error') {
     return (
-      <Screen title="Add a link" onBack={close} scroll contentStyle={styles.content}>
+      <Screen title={addCopy.addLink} onBack={close} scroll contentStyle={styles.content}>
         {!siteCode && !notAFile && isDownloadLink(urlRef.current) ? (
           <ExistingAfterError url={urlRef.current} name={nameFromUrl(urlRef.current)} target={saveOptions(save.target)}
             onView={id => router.replace({ pathname: '/download/[id]', params: { id } })} />
@@ -1122,21 +1123,21 @@ export default function AddDownloadScreen() {
           body={signsInHere ? undefined : errorView?.body}
           primary={
             notAFile && opensPage
-              ? { label: 'Open in browser', onPress: () => openBrowser(router, { url: urlRef.current }, 'replace') }
+              ? { label: addCopy.openBrowser, onPress: () => openBrowser(router, { url: urlRef.current }, 'replace') }
               : errorView?.primary === 'pasteAnother'
-                ? { label: 'Paste another link', onPress: () => { setText(''); void handlePaste(); } }
+                ? { label: addCopy.pasteAnother, onPress: () => { setText(''); void handlePaste(); } }
                 // Only you can do the site's check, on its page; the file is then tapped there.
                 : errorView?.primary === 'openPage' && opensPage
                   ? { label: sessionCopy.openPage, onPress: () => openBrowser(router, { url: urlRef.current }, 'replace') }
-                : { label: 'Try again', onPress: () => void submit(urlRef.current, allowLanRef.current, true) }
+                : { label: addCopy.tryAgain, onPress: () => void submit(urlRef.current, allowLanRef.current, true) }
           }
           secondary={
             notAFile
-              ? { label: 'Paste another link', onPress: () => { setText(''); void handlePaste(); } }
+              ? { label: addCopy.pasteAnother, onPress: () => { setText(''); void handlePaste(); } }
               // A private link isn't offered to other apps, so the browser stands here instead of on VideoReadFailed.
               : siteCode && offersOtherApps(siteCode) && opensPage
                 ? { label: signInCopy.openInBrowser, accessibilityLabel: BROWSER_ACTION_ACCESSIBILITY_LABEL, onPress: () => openBrowser(router, { url: urlRef.current }, 'replace') }
-                : { label: 'Back', onPress: backToInput }
+                : { label: addCopy.back, onPress: backToInput }
           }
         >
           {signInLink && signInLink.view === errorView ? (
@@ -1161,13 +1162,13 @@ export default function AddDownloadScreen() {
           <Button label={queueCopy.addToQueue} variant="secondary" size="lg" fullWidth loading={adding && queuedAdd} disabled={(adding && !queuedAdd) || nameInvalid || save.blocked} onPress={() => void startSite(true)} />
         </FooterExtras>
         <ButtonPair>
-          <MorphButton label="Start" morphed={adding && !queuedAdd} disabled={doesntFit || nameInvalid || save.blocked || (adding && queuedAdd)} onPress={() => void startSite()} />
-          <Button label="Cancel" variant="secondary" size="lg" fullWidth disabled={adding} onPress={close} />
+          <MorphButton label={addCopy.start} morphed={adding && !queuedAdd} disabled={doesntFit || nameInvalid || save.blocked || (adding && queuedAdd)} onPress={() => void startSite()} />
+          <Button label={addCopy.cancel} variant="secondary" size="lg" fullWidth disabled={adding} onPress={close} />
         </ButtonPair>
       </>
     );
     return (
-      <Screen title="Add a link" onBack={close} scroll scrollRef={scrollRef} contentStyle={styles.content} footer={footer}>
+      <Screen title={addCopy.addLink} onBack={close} scroll scrollRef={scrollRef} contentStyle={styles.content} footer={footer}>
         {already ? <Banner tone="info" title={notices.addDownload.alreadyDownloaded} body={JSON.parse(already)} /> : null}
         <View style={styles.nameField}>
           <TextField
@@ -1180,14 +1181,14 @@ export default function AddDownloadScreen() {
             size="lg"
             trailing={!stackExt && siteExt ? <Text style={styles.ext}>{siteExt}</Text> : null}
             error={nameError ?? undefined}
-            accessibilityLabel="File name"
+            accessibilityLabel={addCopy.fileName}
           />
-          {stackExt && siteExt ? <Text style={styles.extBelow}>{`File extension: ${siteExt}`}</Text> : null}
+          {stackExt && siteExt ? <Text style={styles.extBelow}>{addCopy.extension({ ext: siteExt })}</Text> : null}
         </View>
         {fullPlaylistUrl ? (
           <View style={styles.actions}>
             <Button
-              label="Open full playlist"
+              label={addCopy.openPlaylist}
               variant="secondary"
               disabled={adding}
               onPress={() => router.replace({ pathname: '/choose-videos', params: { url: fullPlaylistUrl, ...(privatePage ? { private: '1' } : {}) } })}
@@ -1196,7 +1197,7 @@ export default function AddDownloadScreen() {
         ) : null}
         {nextTime.site ? <NextTimeQuestion site={nextTime.site} onAnswer={nextTime.answer} /> : null}
         <View style={styles.labelRow}>
-          <Text style={styles.meta}>Quality</Text>
+          <Text style={styles.meta}>{addCopy.quality}</Text>
         </View>
         <View style={styles.cards} accessibilityRole="radiogroup">
           {displayedOptions.map((o) => (
@@ -1216,7 +1217,7 @@ export default function AddDownloadScreen() {
         </View>
         {site.audioOptions.length > 1 && !!picked && (picked.audio !== null || picked.audioOnly) ? (
           <ChipGroup
-            label="Sound"
+            label={addCopy.sound}
             options={site.audioOptions.map((a) => ({ value: a.tier, label: a.label }))}
             value={activeSoundTier}
             onChange={(tier) => {
@@ -1226,14 +1227,14 @@ export default function AddDownloadScreen() {
           />
         ) : null}
         <View style={styles.captionRow}>
-          <Text style={styles.caption}>Some links can fail. If this one does,</Text>
+          <Text style={styles.caption}>{addCopy.failureLead}</Text>
           <PressableScale
             onPress={openBugReport}
             hitSlop={{ top: 14, bottom: 14, left: 8, right: 8 }}
             accessibilityRole="link"
-            accessibilityLabel="Report a bug"
+            accessibilityLabel={addCopy.reportBug}
           >
-            <Text style={styles.captionLink}>report it.</Text>
+            <Text style={styles.captionLink}>{addCopy.failureTail}</Text>
           </PressableScale>
         </View>
         <SaveToCard save={save} disabled={adding} />
@@ -1272,13 +1273,13 @@ export default function AddDownloadScreen() {
           <Button label={queueCopy.addToQueue} variant="secondary" size="lg" fullWidth loading={adding && queuedAdd} disabled={(adding && !queuedAdd) || nameInvalid || save.blocked || duplicate.slow} held={duplicate.checking} onPress={() => void start(false, true)} />
         </FooterExtras>
         <ButtonPair>
-          <MorphButton label="Start" morphed={adding && !queuedAdd} disabled={doesntFit || nameInvalid || save.blocked || (adding && queuedAdd) || duplicate.slow} held={duplicate.checking} onPress={() => void start()} />
-          <Button label="Cancel" variant="secondary" size="lg" fullWidth disabled={adding} onPress={close} />
+          <MorphButton label={addCopy.start} morphed={adding && !queuedAdd} disabled={doesntFit || nameInvalid || save.blocked || (adding && queuedAdd) || duplicate.slow} held={duplicate.checking} onPress={() => void start()} />
+          <Button label={addCopy.cancel} variant="secondary" size="lg" fullWidth disabled={adding} onPress={close} />
         </ButtonPair>
       </>
     );
     return (
-      <Screen title="Add a link" onBack={close} scroll scrollRef={scrollRef} contentStyle={styles.content} footer={footer}>
+      <Screen title={addCopy.addLink} onBack={close} scroll scrollRef={scrollRef} contentStyle={styles.content} footer={footer}>
         <View style={styles.nameField}>
           <TextField
             value={baseName}
@@ -1290,14 +1291,14 @@ export default function AddDownloadScreen() {
             size="lg"
             trailing={!stackExt && probeExt ? <Text style={styles.ext}>{probeExt}</Text> : null}
             error={nameError ?? undefined}
-            accessibilityLabel="File name"
+            accessibilityLabel={addCopy.fileName}
           />
-          {stackExt && probeExt ? <Text style={styles.extBelow}>{`File extension: ${probeExt}`}</Text> : null}
+          {stackExt && probeExt ? <Text style={styles.extBelow}>{addCopy.extension({ ext: probeExt })}</Text> : null}
         </View>
-        <Text style={styles.meta} accessibilityLiveRegion={duplicate.slow ? 'polite' : 'none'}>{duplicate.slow ? 'Checking Transfers…' : size != null ? formatBytes(size) : 'Size unknown'}</Text>
+        <Text style={styles.meta} accessibilityLiveRegion={duplicate.slow ? 'polite' : 'none'}>{duplicate.slow ? addCopy.checkingTransfers : size != null ? formatBytes(size) : addCopy.sizeUnknown}</Text>
         <Text style={styles.meta} numberOfLines={2}>{probe.urlDisplay}</Text>
         <Text style={styles.meta}>
-          {probe.resumable ? 'You can pause and resume this one.' : "This server can't resume. It starts over if it stops."}
+          {probe.resumable ? addCopy.pauseResume : addCopy.noResume}
         </Text>
         <SaveToCard save={save} disabled={adding} />
         {subs.show ? <SubtitlesAutoRow on={subs.on} onChange={subs.setOn} disabled={adding} /> : null}
@@ -1330,12 +1331,12 @@ export default function AddDownloadScreen() {
   const canSubmit = text.trim().length > 0;
   const recognised = recognisedLink(text);
   return (
-    <Screen title="Add a link" onBack={close} scroll contentStyle={styles.content}>
+    <Screen title={addCopy.addLink} onBack={close} scroll contentStyle={styles.content}>
       <TextField
-        label="Link"
+        label={addCopy.link}
         value={text}
         onChangeText={onChangeText}
-        placeholder="Paste a link"
+        placeholder={addCopy.pasteLink}
         mono
         multiline
         minLines={3}
@@ -1346,13 +1347,13 @@ export default function AddDownloadScreen() {
         onSubmitEditing={() => canSubmit && void submit(text)}
         error={message ?? undefined}
         help={recognised ? recognisedCopy.line(recognised) : undefined}
-        accessibilityLabel="Link"
+        accessibilityLabel={addCopy.link}
       />
       <View style={styles.actions}>
-        <Button label="Paste" icon="clipboard" variant="secondary" onPress={() => void handlePaste()} />
+        <Button label={addCopy.paste} icon="clipboard" variant="secondary" onPress={() => void handlePaste()} />
       </View>
       <View style={styles.gap}>
-        <Button label="Get info" size="lg" fullWidth disabled={!canSubmit} onPress={() => void submit(text)} />
+        <Button label={addCopy.getInfo} size="lg" fullWidth disabled={!canSubmit} onPress={() => void submit(text)} />
       </View>
       <StreamSheet item={streamItem} allowLan={streamAllowLan} onAdded={noteAdded} onClose={() => setStreamItem(null)} onStarted={() => { setStreamItem(null); close(); }} onCopyLink={(u) => Clipboard.setStringAsync(u).then(() => true, () => false)} />
     </Screen>

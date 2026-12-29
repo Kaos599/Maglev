@@ -11,6 +11,7 @@ import { useKeyboardInset } from '../assistant/useKeyboardInset';
 import { useOverlayTracking } from '../../utils/overlayTracker';
 import { OverlayScope } from '../../utils/debug/debugControls';
 import { focusTarget, overlayOpened, recentlyPressed, returnFocusTo } from '../../utils/lastPressed';
+import { commonCopy } from '../../constants/commonCopy.ts';
 
 export interface SheetProps {
   visible: boolean;
@@ -499,7 +500,7 @@ function SheetContent({
               style={StyleSheet.absoluteFill}
               onPress={onClose}
               accessibilityRole="button"
-              accessibilityLabel="Close"
+              accessibilityLabel={commonCopy.actions.close}
             />
           </Animated.View>
           <Animated.View

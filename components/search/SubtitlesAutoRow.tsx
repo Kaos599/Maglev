@@ -6,6 +6,7 @@ import { ThemeColors, radius, spacing, touch, type } from '../../constants/theme
 import { Toggle } from '../ui';
 import { useSubtitleAvailability } from '../subtitles/useSubtitleEntry';
 import { useSubtitleConsent } from '../subtitles/useSubtitleConsent';
+import { discoveryCopy } from '../../constants/discoveryCopy.ts';
 
 /**
  * The Subtitles row on the Add screens. Shown only for a video, with the Subtitles
@@ -42,11 +43,11 @@ export function SubtitlesAutoRow({ on, onChange, disabled }: { on: boolean; onCh
   return (
     <View style={styles.row}>
       <View style={styles.text}>
-        <Text style={styles.label}>Subtitles</Text>
-        <Text style={styles.note}>In your languages, once it starts</Text>
+        <Text style={styles.label}>{discoveryCopy.search.subtitles}</Text>
+        <Text style={styles.note}>{discoveryCopy.search.subtitlesTiming}</Text>
       </View>
-      <Text style={styles.value}>Auto</Text>
-      <Toggle value={on} onValueChange={onChange} disabled={disabled} accessibilityLabel="Get subtitles automatically" />
+      <Text style={styles.value}>{discoveryCopy.search.auto}</Text>
+      <Toggle value={on} onValueChange={onChange} disabled={disabled} accessibilityLabel={discoveryCopy.search.subtitlesAutomatically} />
     </View>
   );
 }

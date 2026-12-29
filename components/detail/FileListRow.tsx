@@ -10,6 +10,7 @@ import { fileNameTextProps, useFileNameLines } from '../../utils/prefs/transfers
 import { PixelIcon } from '../PixelIcon';
 import { PressableScale, ProgressBar } from '../ui';
 import { Checkbox } from './Checkbox';
+import { transfersCopy } from '../../constants/transfersCopy';
 
 interface Props {
   file: DetailFile;
@@ -46,17 +47,17 @@ function FileListRowBase({ file, label = file.path, selecting, selected, hasActi
   const pct = Math.floor(frac * 100);
   const size = formatBytes(file.length);
   const iconColor = skipped ? colors.textFaint : done ? colors.success : paused ? colors.paused : colors.download;
-  const tapHint = done && !skipped && !missing ? 'Show file options' : 'Change priority';
-  const priorityWord = file.priority === 'first' ? 'download first' : skipped ? 'skipped' : 'normal priority';
+  const tapHint = done && !skipped && !missing ? transfersCopy.detailRows.showOptions : transfersCopy.detailRows.changePriority;
+  const priorityWord = file.priority === 'first' ? transfersCopy.detailRows.downloadFirst : skipped ? transfersCopy.detailRows.skippedWord : transfersCopy.detailRows.normalPriority;
 
   return (
     <PressableScale
       onPress={() => onPress(file)}
       onLongPress={() => onLongPress(file)}
       accessibilityRole={selecting ? 'checkbox' : 'button'}
-      accessibilityLabel={`${label}, ${formatBytes(file.length)}, ${skipped ? 'skipped' : missing ? 'missing' : `${pct} percent`}, ${priorityWord}`}
-      accessibilityHint={selecting ? undefined : `${tapHint}. Use the Select file action to start selecting.`}
-      accessibilityActions={selecting ? undefined : [{ name: 'selectFile', label: 'Select file' }]}
+      accessibilityLabel={transfersCopy.detailRows.fileA11y({ label, size: formatBytes(file.length), state: skipped ? transfersCopy.detailRows.skippedWord : missing ? transfersCopy.detailRows.missingWord : transfersCopy.detailRows.percent({ percent: pct }), priority: priorityWord })}
+      accessibilityHint={selecting ? undefined : transfersCopy.detailRows.selectHint({ name: tapHint })}
+      accessibilityActions={selecting ? undefined : [{ name: 'selectFile', label: transfersCopy.detailRows.selectFile }]}
       onAccessibilityAction={selecting ? undefined : (event) => {
         if (event.nativeEvent.actionName === 'selectFile') onLongPress(file);
       }}
@@ -66,7 +67,7 @@ function FileListRowBase({ file, label = file.path, selecting, selected, hasActi
     >
       <View style={styles.top}>
         {selecting ? (
-          <Checkbox checked={selected} onChange={() => onPress(file)} accessibilityLabel={`Select ${label}`} />
+          <Checkbox checked={selected} onChange={() => onPress(file)} accessibilityLabel={transfersCopy.detailRows.select({ name: label })} />
         ) : (
           <View style={styles.glyph}>
             <PixelIcon name={done && !skipped ? 'check' : fileGlyph(file.path)} size={20} color={iconColor} />
@@ -80,23 +81,23 @@ function FileListRowBase({ file, label = file.path, selecting, selected, hasActi
             {file.priority === 'first' ? (
               <View style={styles.chipFirst}>
                 <PixelIcon name="priority-first" size={16} color={colors.firstFg} />
-                <Text style={styles.chipFirstText}>First</Text>
+                <Text style={styles.chipFirstText}>{transfersCopy.detailRows.first}</Text>
               </View>
             ) : null}
             <Text style={styles.meta} numberOfLines={largeText ? undefined : 1}>
               {skipped ? (
-                `Skipped · ${size}`
+                transfersCopy.detailRows.skipped({ size })
               ) : missing ? (
-                `Missing · ${size}`
+                transfersCopy.detailRows.missing({ size })
               ) : done ? (
                 <>
-                  <Text style={styles.metaDone}>Done</Text>
+                  <Text style={styles.metaDone}>{transfersCopy.detailRows.done}</Text>
                   {` · ${size}`}
                 </>
               ) : paused ? (
                 <>
                   {`${pct}% · `}
-                  <Text style={styles.metaPaused}>Paused</Text>
+                  <Text style={styles.metaPaused}>{transfersCopy.detailRows.paused}</Text>
                   {` · ${size}`}
                 </>
               ) : (
@@ -109,7 +110,7 @@ function FileListRowBase({ file, label = file.path, selecting, selected, hasActi
           <PressableScale
             onPress={() => onOpenActions(file)}
             accessibilityRole="button"
-            accessibilityLabel={`File options for ${label}`}
+            accessibilityLabel={transfersCopy.detailRows.fileOptions({ name: label })}
             style={styles.kebab}
           >
             <PixelIcon name="more" size={20} color={colors.textMuted} />
@@ -118,7 +119,7 @@ function FileListRowBase({ file, label = file.path, selecting, selected, hasActi
       </View>
       {!skipped && !done && !missing ? (
         <View style={styles.bar}>
-          <ProgressBar progress={frac} tone={paused ? 'paused' : 'download'} resetKey={`${file.index}:${file.path}`} accessibilityLabel={`${pct} percent`} />
+            <ProgressBar progress={frac} tone={paused ? 'paused' : 'download'} resetKey={`${file.index}:${file.path}`} accessibilityLabel={transfersCopy.detailRows.percent({ percent: pct })} />
         </View>
       ) : null}
     </PressableScale>

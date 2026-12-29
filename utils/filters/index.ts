@@ -101,7 +101,7 @@ function syncConfig() {
 /** The phone's language and country, from its locale. Nothing when the runtime can't say. */
 function phoneLocale(): PhoneLocale {
   try {
-    return parseLocale(Intl.DateTimeFormat().resolvedOptions().locale);
+    return parseLocale(Intl.DateTimeFormat().resolvedOptions().locale); // i18n-ok: inspects the phone locale for filter rules
   } catch {
     return { language: null, country: null };
   }

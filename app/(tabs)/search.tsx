@@ -41,6 +41,7 @@ import { passesResultFilter } from '../../components/search/sharing';
 import { hasSizeFilter, type SizeFilter } from '../../components/search/sizeRange';
 import { SizeFilterChip } from '../../components/search/SizeFilterChip';
 import { SEARCH_ADD_SOURCES, SEARCH_TURN_ON_MORE, empty, notices, refusedSourceCopy, watchCopy } from '../../constants/copy';
+import { discoveryCopy } from '../../constants/discoveryCopy.ts';
 import { countOffSources } from '../../utils/search/offSources';
 import { addWatchToStore } from '../../utils/watch/store';
 import { Reveal } from '../../components/motion';
@@ -234,7 +235,7 @@ function SearchScreen() {
     const debounce = setTimeout(() => {
       if (spoken.current.start !== mine) {
         spoken.current.start = mine;
-        announce(`Searching ${plural(eligible.length, 'source', 'sources')}`);
+        announce(discoveryCopy.search.searchingCount(eligible.length));
       }
       const current = getSearchPrefs();
       loadExtraProviders(current.torznab).then((extraProviders) =>
@@ -355,7 +356,7 @@ function SearchScreen() {
         if (!tabFocusedRef.current || leaving()) return;
         const selected = selectResolvedResult(ready, currentResult(busyKey), r, asked, latestUpdate.current);
         const source = selected.magnet;
-        if (!source) throw new Error('The search result changed. Tap Add again.');
+        if (!source) throw new Error(discoveryCopy.search.resultChanged);
         if (selected === ready && !r.magnet && !cached) resolvedMagnets.current.set(r.infoHash, source);
         // Stats: remember which source this came from for when it finishes.
         // A cached magnet comes with the stand-in key again, so the real hash is read from the magnet itself.
@@ -411,7 +412,7 @@ function SearchScreen() {
       setFollowing(null);
       showNotice({
         message: status === 'already' ? notices.search.alreadyFollowing(target.title) : notices.search.following(target.title),
-        actionLabel: 'Open Feeds',
+        actionLabel: discoveryCopy.search.openFeeds,
         onAction: openFeeds,
       });
     },
@@ -603,11 +604,11 @@ function SearchScreen() {
       .catch(() => {});
   }, [solving, trimmed, category, providers, openNextCheck, publishUpdate]);
 
-  const fixLine = `${plural(challenged.length, 'source needs', 'sources need')} a quick check. They'll add more results.`;
-  const fixTitleText = challenged.length === 1 ? '1 source needs a quick check' : `${challenged.length} sources need a quick check`;
+  const fixLine = discoveryCopy.search.fixLine(challenged.length);
+  const fixTitleText = discoveryCopy.search.fixTitle(challenged.length);
   const dismissFix = useCallback(() => {
     updatePrefs({ fixHintDismissedAt: Date.now() });
-    announce('Hidden for a day');
+    announce(discoveryCopy.search.hiddenForDay);
     focusView(inputRef.current);
   }, [updatePrefs]);
   // Said once per search, the first time the line shows.
@@ -647,7 +648,7 @@ function SearchScreen() {
   }, [providers, prefs.mirrorOverride, router]);
   const hideRefusal = useCallback((id: string) => {
     setHiddenRefusals((prev) => new Set(prev).add(keyOfRefusal(id)));
-    announce('Hidden');
+    announce(discoveryCopy.search.hidden);
     focusView(noteBtnRef.current ?? inputRef.current);
   }, [keyOfRefusal]);
   const showHint = showFix || refusedShown.length > 0;
@@ -666,10 +667,10 @@ function SearchScreen() {
           </View>
           <View style={styles.fixText} accessible accessibilityLabel={fixLine}>
             <Text style={styles.fixTitle}>{fixTitleText}</Text>
-            <Text style={styles.fixBody}>They'll add more results.</Text>
+            <Text style={styles.fixBody}>{discoveryCopy.search.addMoreResults}</Text>
           </View>
-          <Button label="Fix" variant="ghost" buttonRef={fixBtnRef} onPress={startFix} accessibilityLabel="Fix sources that need a quick check" />
-          <IconButton icon="close" size={16} onPress={dismissFix} accessibilityLabel="Dismiss" />
+          <Button label={discoveryCopy.search.fix} variant="ghost" buttonRef={fixBtnRef} onPress={startFix} accessibilityLabel={discoveryCopy.search.fixSources} />
+          <IconButton icon="close" size={16} onPress={dismissFix} accessibilityLabel={discoveryCopy.search.dismiss} />
         </View>
         ) : null}
         {refusedShown.map((s) => {
@@ -732,11 +733,11 @@ function SearchScreen() {
     if (searching || trimmed.length < MIN_QUERY || failed || (!update && !stopped)) return;
     if (spoken.current.end === reqId.current) return;
     spoken.current.end = reqId.current;
-    announce(shown.length === 0 ? 'No results' : plural(shown.length, 'result', 'results'));
+    announce(shown.length === 0 ? discoveryCopy.search.noResults : discoveryCopy.search.results(shown.length));
   }, [searching, trimmed, failed, update, stopped, shown.length]);
   const showRecents = focused && idle && recents.length > 0;
   useEffect(() => {
-    if (showRecents) announce(`Recent searches, ${recents.length}`);
+    if (showRecents) announce(discoveryCopy.search.recentCount(recents.length));
     // Said when the list opens, not on each change.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [showRecents]);
@@ -745,7 +746,7 @@ function SearchScreen() {
       const at = recents.indexOf(text);
       const next = removeRecentSearch(text);
       setRecents(next);
-      announce(`Removed ${text}`);
+      announce(discoveryCopy.search.recentRemoved({ query: text }));
       const nextText = next[at] ?? next[at - 1];
       focusView(nextText !== undefined ? recentRows.current.get(nextText) : inputRef.current);
     },
@@ -753,7 +754,7 @@ function SearchScreen() {
   );
   const clearRecents = useCallback(() => {
     setRecents(clearRecentSearches());
-    announce('Recent searches cleared');
+    announce(discoveryCopy.search.recentSearchesCleared);
     focusView(inputRef.current);
   }, []);
   const hasResults = (update?.results.length ?? 0) > 0;
@@ -769,7 +770,7 @@ function SearchScreen() {
           icon="search"
           title={(enabledCount === 0 ? empty.search.noneOn : empty.search.noSource).title}
           body={(enabledCount === 0 ? empty.search.noneOn : empty.search.noSource).body}
-          primary={{ label: 'Change sources', onPress: openProviders }}
+          primary={{ label: discoveryCopy.search.changeSources, onPress: openProviders }}
         />
       ) : (
         <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.idle}>
@@ -781,7 +782,7 @@ function SearchScreen() {
           />
           <View style={styles.disclaimerRow}>
             <PixelIcon name="shield" size={16} color={colors.textMuted} />
-            <Text style={styles.disclaimer}>Maglev doesn't host or index anything. You're responsible for what you download.</Text>
+            <Text style={styles.disclaimer}>{discoveryCopy.search.disclaimer}</Text>
           </View>
         </ScrollView>
       );
@@ -792,7 +793,7 @@ function SearchScreen() {
         error
         title={empty.search.unavailable.title}
         body={empty.search.unavailable.body}
-        primary={{ label: 'Retry', icon: 'retry', onPress: () => setRetryTick((n) => n + 1) }}
+        primary={{ label: discoveryCopy.search.retry, icon: 'retry', onPress: () => setRetryTick((n) => n + 1) }}
       />
     );
   } else if (eligible.length === 0) {
@@ -801,7 +802,7 @@ function SearchScreen() {
         icon="search"
         title={(enabledCount === 0 ? empty.search.noneOn : empty.search.noSource).title}
         body={(enabledCount === 0 ? empty.search.noneOn : empty.search.noSource).body}
-        primary={{ label: 'Change sources', onPress: openProviders }}
+        primary={{ label: discoveryCopy.search.changeSources, onPress: openProviders }}
       />
     );
   } else {
@@ -812,7 +813,7 @@ function SearchScreen() {
           error
           title={empty.search.noAnswer.title}
           body={empty.search.noAnswer.body}
-          primary={{ label: 'Retry', icon: 'retry', onPress: () => setRetryTick((n) => n + 1) }}
+          primary={{ label: discoveryCopy.search.retry, icon: 'retry', onPress: () => setRetryTick((n) => n + 1) }}
         />
       ) : (
         // Sources that are off could have answered. Changing them restarts the search through `searchKey`.
@@ -858,8 +859,8 @@ function SearchScreen() {
           {searching ? (
             <>
               <View style={styles.summaryRow}>
-                <Text style={styles.summary}>{`Searching… ${answered} of ${total || eligible.length} sources`}</Text>
-                <Button label="Stop" variant="ghost" onPress={stop} accessibilityLabel="Stop searching" />
+                <Text style={styles.summary}>{discoveryCopy.search.searching({ answered, total: total || eligible.length })}</Text>
+                <Button label={discoveryCopy.search.stop} variant="ghost" onPress={stop} accessibilityLabel={discoveryCopy.search.stopSearching} />
               </View>
               <View style={styles.track} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
                 <View style={[styles.trackFill, { width: `${Math.min(100, Math.round((answered / Math.max(1, total || eligible.length)) * 100))}%` }]} />
@@ -869,7 +870,7 @@ function SearchScreen() {
             <View style={styles.summaryRow}>
               {/* At large text the counts ask for a real width, so Watch and Sort move to their own row and the counts stay whole. */}
               <View style={[styles.summaryText, fontScale > 1.15 && { flexBasis: 110 * fontScale }]}>
-                <Text style={styles.count} numberOfLines={1}>{`${stopped ? 'Stopped · ' : ''}${shown.length} ${shown.length === 1 ? 'result' : 'results'}`}</Text>
+                <Text style={styles.count} numberOfLines={1}>{stopped ? discoveryCopy.search.stoppedResults(shown.length) : discoveryCopy.search.results(shown.length)}</Text>
                 {srcLine ? (
                   <View style={styles.noteRow}>
                     <PressableScale
@@ -878,7 +879,7 @@ function SearchScreen() {
                       style={styles.noteBtn}
                       hitSlop={{ top: 12, bottom: 12, left: 8, right: 8 }}
                       accessibilityRole="button"
-                      accessibilityLabel={`${resultsSummary(shown.length, tally, stopped)}. Show which sources did not respond`}
+                      accessibilityLabel={discoveryCopy.search.showUnanswered({ summary: resultsSummary(shown.length, tally, stopped) })}
                     >
                       <Text style={[styles.note, srcLine.bad && styles.noteBad]} numberOfLines={1}>
                         {srcLine.text}
@@ -903,7 +904,7 @@ function SearchScreen() {
                     variant="ghost"
                     buttonRef={sortBtnRef}
                     onPress={() => setSortOpen(true)}
-                    accessibilityLabel={`Sort: ${SORT_LABEL[prefs.sort]}`}
+                    accessibilityLabel={discoveryCopy.search.sortLabel({ sort: SORT_LABEL[prefs.sort] })}
                   />
                 ) : null}
               </View>
@@ -922,7 +923,7 @@ function SearchScreen() {
 
   return (
     <Screen
-      title="Search"
+      title={discoveryCopy.search.screenTitle}
       edges={EDGES_NO_BOTTOM}
       actions={
         <>
@@ -932,17 +933,19 @@ function SearchScreen() {
               onPress={() => openBrowser(router)}
               style={styles.browserBtn}
               accessibilityRole="button"
-              accessibilityLabel="Open the browser"
+              accessibilityLabel={discoveryCopy.search.openBrowser}
             >
               <PixelIcon name="network" size={16} color={colors.text} />
-              <Text style={styles.browserText}>Browser</Text>
+              <Text style={styles.browserText}>{discoveryCopy.search.browser}</Text>
             </PressableScale>
           ) : null}
           <IconButton
             icon="filter"
             dot={needsCheckOn}
             onPress={openProviders}
-            accessibilityLabel={`Sources, ${prefs.enabled.length} on${needsCheckOn ? ', some need a quick check' : ''}`}
+            accessibilityLabel={needsCheckOn
+              ? discoveryCopy.search.sourcesWithChecksLabel({ count: prefs.enabled.length })
+              : discoveryCopy.search.sourcesLabel({ count: prefs.enabled.length })}
           />
         </>
       }
@@ -951,7 +954,7 @@ function SearchScreen() {
         <TextField
           leadingIcon="search"
           clearable
-          clearLabel="Clear search"
+          clearLabel={discoveryCopy.search.clearSearch}
           size="lg"
           value={query}
           onChangeText={setQuery}
@@ -959,11 +962,11 @@ function SearchScreen() {
             remember(query);
             setRetryTick((n) => n + 1);
           }}
-          placeholder="Name, show, file…"
+          placeholder={discoveryCopy.search.placeholder}
           autoCapitalize="none"
           autoCorrect={false}
           returnKeyType="search"
-          accessibilityLabel="Search torrents"
+          accessibilityLabel={discoveryCopy.search.searchTorrents}
           ref={inputRef}
           onFocus={() => setFocused(true)}
           onBlur={() => setFocused(false)}
@@ -971,12 +974,12 @@ function SearchScreen() {
         <Reveal visible={showRecents}>
           {/* A scroll view with handled taps: a tap on a row registers before the field loses focus. */}
           <ScrollView keyboardShouldPersistTaps="handled" scrollEnabled={false} style={styles.recentsWrap}>
-            <View style={styles.recentsCard} accessibilityLabel="Recent searches">
+            <View style={styles.recentsCard} accessibilityLabel={discoveryCopy.search.recentSearches}>
               <View style={styles.recentsHead}>
                 <Text style={styles.sectionLabel} accessibilityRole="header">
-                  Recent
+                  {discoveryCopy.search.recent}
                 </Text>
-                <Button label="Clear" variant="ghost" onPress={clearRecents} accessibilityLabel="Clear recent searches" />
+                <Button label={discoveryCopy.search.clear} variant="ghost" onPress={clearRecents} accessibilityLabel={discoveryCopy.search.clearRecentSearches} />
               </View>
               {recents.map((r) => (
                 <View key={r} style={styles.recentRow}>
@@ -993,21 +996,21 @@ function SearchScreen() {
                       inputRef.current?.blur();
                     }}
                     accessibilityRole="button"
-                    accessibilityLabel={`Search ${r}`}
+                    accessibilityLabel={discoveryCopy.search.searchQuery({ query: r })}
                   >
                     <PixelIcon name="clock" size={16} color={colors.textMuted} />
                     <Text style={styles.recentText} numberOfLines={1}>
                       {r}
                     </Text>
                   </PressableScale>
-                  <IconButton icon="close" size={16} onPress={() => removeRecent(r)} accessibilityLabel={`Remove ${r} from recent searches`} />
+                  <IconButton icon="close" size={16} onPress={() => removeRecent(r)} accessibilityLabel={discoveryCopy.search.removeRecent({ query: r })} />
                 </View>
               ))}
             </View>
           </ScrollView>
         </Reveal>
       </View>
-      <View accessibilityRole="radiogroup" accessibilityLabel="Category">
+      <View accessibilityRole="radiogroup" accessibilityLabel={discoveryCopy.search.category}>
       <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.catScroll} contentContainerStyle={styles.chips}>
         {categories.map((c) => (
           <Chip key={c} role="radio" label={CATEGORY_LABEL[c]} selected={c === category} onPress={() => updatePrefs({ lastCategory: c })} />
@@ -1086,11 +1089,11 @@ function SearchScreen() {
           if (url) openBrowser(router, { url });
         }}
       />
-      <Sheet visible={!!confirm} onClose={() => setConfirm(null)} title="Add from a risky source?" subtitle={confirm?.reason}>
+      <Sheet visible={!!confirm} onClose={() => setConfirm(null)} title={discoveryCopy.search.riskyTitle} subtitle={confirm?.reason}>
         <View style={styles.confirmActions}>
           <ButtonPair>
             <Button
-              label="Add anyway"
+              label={discoveryCopy.search.addAnyway}
               fullWidth
               onPress={() => {
                 const r = confirm?.result;
@@ -1098,7 +1101,7 @@ function SearchScreen() {
                 if (r) void handleAdd(r);
               }}
             />
-            <Button label="Cancel" variant="secondary" fullWidth onPress={() => setConfirm(null)} />
+            <Button label={discoveryCopy.search.cancel} variant="secondary" fullWidth onPress={() => setConfirm(null)} />
           </ButtonPair>
         </View>
       </Sheet>

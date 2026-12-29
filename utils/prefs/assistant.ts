@@ -8,6 +8,7 @@
  */
 
 import { isPrivateHostName } from '../ownNetwork.ts';
+import { settingsBCopy } from '../../constants/settingsBCopy.ts';
 
 export interface ModelChoice {
   id: string;
@@ -56,11 +57,11 @@ export const PRESETS: readonly ProviderPreset[] = [
     // for openrouter/free (router, 200k context) and google/gemma-4-31b-it:free. openai/gpt-5-nano is paid and has tools.
     defaultModel: 'openrouter/free',
     models: [
-      { id: 'openrouter/free', label: 'Auto (any free model)', free: true },
-      { id: 'google/gemma-4-31b-it:free', label: 'Gemma 4 31B', free: true },
-      { id: 'openai/gpt-5-nano', label: 'GPT-5 Nano', free: false },
+      { id: 'openrouter/free', label: settingsBCopy.assistant.autoFreeModel, free: true },
+      { id: 'google/gemma-4-31b-it:free', label: 'Gemma 4 31B', free: true }, // i18n-ok: Product model name.
+      { id: 'openai/gpt-5-nano', label: 'GPT-5 Nano', free: false }, // i18n-ok: Product model name.
     ],
-    notes: 'One key, many models. Sign in with OpenRouter, or paste a key.',
+    notes: settingsBCopy.assistant.openRouterNote,
     verified: true,
     sourceUrl: 'https://openrouter.ai/docs/quickstart',
     local: false,
@@ -72,25 +73,25 @@ export const PRESETS: readonly ProviderPreset[] = [
     defaultModel: 'gpt-5-nano',
     // Tool calling: both are listed with "tools" at https://openrouter.ai/api/v1/models as openai/gpt-5-nano and openai/gpt-5-mini (checked 2026-11-12).
     models: [
-      { id: 'gpt-5-nano', label: 'GPT-5 Nano', free: false },
-      { id: 'gpt-5-mini', label: 'GPT-5 Mini', free: false },
+      { id: 'gpt-5-nano', label: 'GPT-5 Nano', free: false }, // i18n-ok: Product model name.
+      { id: 'gpt-5-mini', label: 'GPT-5 Mini', free: false }, // i18n-ok: Product model name.
     ],
-    notes: 'OpenAI API key from the OpenAI platform.',
+    notes: settingsBCopy.assistant.openAiNote,
     verified: true,
     sourceUrl: 'https://developers.openai.com/api/reference/overview',
     local: false,
   },
   {
     id: 'anthropic',
-    label: 'Anthropic (compatible)',
+    label: settingsBCopy.assistant.anthropicLabel,
     baseUrl: 'https://api.anthropic.com/v1/',
     defaultModel: 'claude-haiku-5-5',
     // Claude models support tool use: https://platform.claude.com/docs/en/about-claude/models/overview (no free tier).
     models: [
-      { id: 'claude-haiku-5-5', label: 'Claude Haiku 5.5', free: false },
-      { id: 'claude-sonnet-5-5', label: 'Claude Sonnet 5.5', free: false },
+      { id: 'claude-haiku-5-5', label: 'Claude Haiku 5.5', free: false }, // i18n-ok: Product model name.
+      { id: 'claude-sonnet-5-5', label: 'Claude Sonnet 5.5', free: false }, // i18n-ok: Product model name.
     ],
-    notes: 'Claude through its OpenAI-compatible layer. Anthropic calls this layer a test tool, not a production API.',
+    notes: settingsBCopy.assistant.anthropicNote,
     verified: true,
     sourceUrl: 'https://platform.claude.com/docs/en/cli-sdks-libraries/libraries/openai-sdk',
     local: false,
@@ -102,38 +103,38 @@ export const PRESETS: readonly ProviderPreset[] = [
     defaultModel: 'llama-3.3-70b-versatile',
     // Listed with tool use on https://console.groq.com/docs/tool-use/overview (checked 2026-11-12). Free tier has limits.
     models: [
-      { id: 'llama-3.3-70b-versatile', label: 'Llama 3.3 70B', free: true },
-      { id: 'openai/gpt-oss-20b', label: 'GPT-OSS 20B', free: true },
-      { id: 'llama-3.1-8b-instant', label: 'Llama 3.1 8B', free: true },
+      { id: 'llama-3.3-70b-versatile', label: 'Llama 3.3 70B', free: true }, // i18n-ok: Product model name.
+      { id: 'openai/gpt-oss-20b', label: 'GPT-OSS 20B', free: true }, // i18n-ok: Product model name.
+      { id: 'llama-3.1-8b-instant', label: 'Llama 3.1 8B', free: true }, // i18n-ok: Product model name.
     ],
-    notes: 'Fast hosted models. Free tier has daily token limits.',
+    notes: settingsBCopy.assistant.groqNote,
     verified: true,
     sourceUrl: 'https://console.groq.com/docs/openai',
     local: false,
   },
   {
     id: 'gemini',
-    label: 'Gemini (OpenAI-compatible)',
+    label: settingsBCopy.assistant.geminiLabel,
     baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai/',
     defaultModel: 'gemini-2.5-flash-lite',
     // Both are on https://ai.google.dev/gemini-api/docs/pricing with a free tier (checked 2026-11-12); function calling is supported.
     models: [
-      { id: 'gemini-2.5-flash-lite', label: 'Gemini 2.5 Flash-Lite', free: true },
-      { id: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash', free: true },
+      { id: 'gemini-2.5-flash-lite', label: 'Gemini 2.5 Flash-Lite', free: true }, // i18n-ok: Product model name.
+      { id: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash', free: true }, // i18n-ok: Product model name.
     ],
-    notes: 'Google AI Studio key, through the OpenAI-compatible endpoint.',
+    notes: settingsBCopy.assistant.geminiNote,
     verified: true,
     sourceUrl: 'https://aistudio.google.com/docs/openai',
     local: false,
   },
   {
     id: 'custom',
-    label: 'Custom (Ollama on your network)',
+    label: settingsBCopy.assistant.customLabel,
     // No default. On a phone, localhost is the phone; the user types the computer's address.
     baseUrl: '',
     defaultModel: 'llama3.1',
     models: [],
-    notes: 'Ollama or any OpenAI-compatible server. Private addresses may use http.',
+    notes: settingsBCopy.assistant.customNote,
     verified: true,
     sourceUrl: 'https://docs.ollama.com/api/openai-compatibility',
     local: true,
@@ -205,10 +206,10 @@ export function isPrivateHost(hostname: string): boolean {
   return isPrivateHostName(hostname);
 }
 
-const ADDRESS_COPY = 'That address must start with https://';
+const ADDRESS_COPY = settingsBCopy.assistant.httpsRequired;
 
 /** Android can't resolve mDNS (.local) names, so those addresses are refused with this line. */
-export const LOCAL_NAME_COPY = "Use the computer's address, like 192.168.1.20, not a .local name.";
+export const LOCAL_NAME_COPY = settingsBCopy.assistant.localAddressError;
 
 export type BaseUrlCheck = { ok: true; url: string } | { ok: false; reason: string };
 
