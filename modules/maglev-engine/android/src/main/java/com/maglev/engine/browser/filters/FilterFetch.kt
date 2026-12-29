@@ -1,11 +1,15 @@
 package com.maglev.engine.browser.filters
 
 import org.json.JSONArray
+import java.io.File
 import java.io.FilterInputStream
 import java.io.IOException
 import java.io.InputStream
+import java.io.OutputStream
 import java.net.HttpURLConnection
 import java.net.URL
+import java.security.DigestOutputStream
+import java.security.MessageDigest
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -35,6 +39,13 @@ class Fetched(val text: String?, val validators: Validators?, val mirror: Boolea
  * https on a public host name, so a list's host can't send the phone to its own network.
  */
 object FilterFetch {
+    /** Writes and hashes the exact staged bytes in one pass. */
+    internal fun writeHashed(dest: File, write: (OutputStream) -> Unit): String {
+        val hash = MessageDigest.getInstance("SHA-256")
+        DigestOutputStream(dest.outputStream(), hash).use(write)
+        return hash.digest().joinToString("") { "%02x".format(it) }
+    }
+
     /** A connection change is a hold, not a host failure or a reason to try another mirror. */
     class PolicyBlocked : Exception()
 

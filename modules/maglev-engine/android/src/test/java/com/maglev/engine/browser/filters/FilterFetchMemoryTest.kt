@@ -4,8 +4,30 @@ import org.junit.Assert.*
 import org.junit.Test
 import java.io.ByteArrayInputStream
 import java.io.InputStream
+import java.security.MessageDigest
 
 class FilterFetchMemoryTest {
+    @Test fun stagedDigestMatchesTheBytesWrittenForTextAndAssets() {
+        val dest = kotlin.io.path.createTempFile().toFile()
+        val text = "a".repeat(8191) + "🚆\r\n日本語\ud800"
+        val raw = byteArrayOf(0, 0xff.toByte(), 13, 10)
+        try {
+            val textHash = FilterFetch.writeHashed(dest) { output ->
+                output.bufferedWriter(Charsets.UTF_8).use { it.write(text) }
+            }
+            assertArrayEquals(text.toByteArray(Charsets.UTF_8), dest.readBytes())
+            assertEquals(sha256(dest.readBytes()), textHash)
+            val rawHash = FilterFetch.writeHashed(dest) { raw.inputStream().use { i -> i.copyTo(it) } }
+            assertArrayEquals(raw, dest.readBytes())
+            assertEquals(sha256(raw), rawHash)
+        } finally {
+            dest.delete()
+        }
+    }
+
+    private fun sha256(bytes: ByteArray) =
+        MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+
     @Test fun streamingDecodeMatchesUtf8ReplacementEvenAcrossReads() {
         val bytes = byteArrayOf(0x61, 0xe2.toByte(), 0x82.toByte(), 0xac.toByte(), 0xff.toByte(), 0xe2.toByte(), 0x82.toByte())
         val input = object : ByteArrayInputStream(bytes) {

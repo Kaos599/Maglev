@@ -1558,8 +1558,9 @@ object FilterStore {
                 if (f.text == null) noLongerHeld(c, list, f) // 304: the copy in use is what the host serves
                 val text = f.text ?: continue
                 val target = File(File(staging, "lists"), "$id.txt")
-                target.writeText(text)
-                val sha = target.inputStream().use { sha256(it) }
+                val sha = FilterFetch.writeHashed(target) { output ->
+                    output.bufferedWriter(Charsets.UTF_8).use { it.write(text) }
+                }
                 if (old != null && sha == old.sha) {
                     noLongerHeld(c, list, f)
                     target.delete()
@@ -2009,11 +2010,13 @@ object FilterStore {
 
     /** The APK's copy of a list into [dest], with its "Updated" time from its first line. Null when the APK has none. */
     private fun copyAsset(c: Context, id: String, dest: File): Meta? = try {
-        c.assets.open("$ASSETS/$id.txt").use { input -> FileOutputStream(dest).use { input.copyTo(it) } }
+        val sha = c.assets.open("$ASSETS/$id.txt").use { input ->
+            FilterFetch.writeHashed(dest) { input.copyTo(it) }
+        }
         val first = dest.bufferedReader().use { it.readLine() } ?: ""
         val at = first.removePrefix("! maglev-updated-at:").trim().toLongOrNull()?.takeIf { first.startsWith("! maglev-updated-at:") }
         val r = JSONObject(NativeCore.nativeFiltersInspect(dest.path, formatOf(id), ""))
-        Meta(at, null, null, r.optInt("rules"), r.optInt("bad_lines"), dest.inputStream().use { sha256(it) }, apk = true)
+        Meta(at, null, null, r.optInt("rules"), r.optInt("bad_lines"), sha, apk = true)
     } catch (_: Exception) {
         null
     }
