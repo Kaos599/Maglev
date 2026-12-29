@@ -2844,6 +2844,8 @@ mod tests {
 
     #[derive(Default)]
     struct Stats {
+        /// Keep a takeover in flight while the pause test snapshots the partial file.
+        hold_tail: AtomicBool,
         /// For every ranged request: its range text and whether it came through the Boost relay.
         nets: Mutex<Vec<(String, bool)>>,
         /// Part bodies sent over a connection that did not come through the relay, now and at the most.
@@ -3214,6 +3216,11 @@ mod tests {
             }
             if silent && at - start >= 1024 * 1024 {
                 pause(&mut sock, Duration::from_secs(600)).await?;
+            }
+            if mode == Mode::SlowFirst && part && start > 0 && st.hold_tail.load(Ordering::SeqCst) && to == plan_split(total, 2)[0].end {
+                while st.hold_tail.load(Ordering::SeqCst) {
+                    pause(&mut sock, Duration::from_millis(20)).await?;
+                }
             }
             if (mode == Mode::SlowMobile && mobile) || (mode == Mode::SlowFirst && part && start == 0) {
                 pause(&mut sock, Duration::from_millis(200)).await?;
@@ -5036,6 +5043,8 @@ mod tests {
         let data = Arc::new(sample(16 * 1024 * 1024 + 5));
         let total = data.len() as u64;
         let (port, stats) = serve(data.clone(), Mode::SlowFirst).await;
+        // File copying can take longer than the remaining transfer on a busy runner.
+        stats.hold_tail.store(true, Ordering::SeqCst);
         let url = format!("http://127.0.0.1:{port}/big.bin");
         let d = manager(&dir);
         let id = d.add(&url, r#"{"segments":2}"#).unwrap().id;
@@ -5049,6 +5058,7 @@ mod tests {
         std::fs::copy(sidecar_path(&dir, "big.bin"), sidecar_path(&killed, "big.bin")).unwrap();
         std::fs::copy(part_path(&dir, "big.bin"), part_path(&killed, "big.bin")).unwrap();
         d.pause(&id).unwrap();
+        stats.hold_tail.store(false, Ordering::SeqCst);
         wait_for(&d, "paused").await;
         // The row is paused at once; the position is saved when the part file is synced.
         super::super::tests::stop_saved(&d, &id);
