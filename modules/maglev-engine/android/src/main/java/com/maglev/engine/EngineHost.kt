@@ -160,6 +160,7 @@ object EngineHost {
     private val ENGINE_RETRY_BACKOFF_MS = longArrayOf(2_000L, 5_000L, 15_000L, 30_000L, 60_000L)
     private const val SERVICE_RETRY_MS = 10_000L
     private const val TILE_REFRESH_MS = 2_000L
+    private const val MAX_STAGED_COPIES = 2
     private const val COPY_RETRY_MS = 60_000L
     /** The biggest file a FAT32 card can hold (4 GiB less one byte). */
     private const val FAT32_MAX_FILE = 0xFFFF_FFFFL
@@ -438,7 +439,8 @@ object EngineHost {
 
     // Marker ownership precedes queue marks, selection, download receipts and the news journal.
     // Polls consult only lock-free owner reads while holding the news journal lock.
-    private val copying = CopyOwners()
+    // Refuse extra work before reserving a row. The next poll retries it against current ownership.
+    private val copying = CopyOwners(maxActive = MAX_STAGED_COPIES)
     /** The claimed tree and both progress fractions travel together in every poll. */
     private data class CopyProgress(
         val tree: String,
