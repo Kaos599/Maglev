@@ -340,7 +340,6 @@ export const CARD_ICON_WORDS = {
 export const multiTitle = (n: number, episodes = false): string =>
   (episodes ? subtitleCopy.multiEpisodeTitle : subtitleCopy.multiVideoTitle)(n);
 export const USES_YOUR_LANGUAGES = subtitleCopy.usesLanguages;
-export const CHANGE_LANGUAGES = subtitleCopy.change;
 const MULTI_BUTTON_NONE = subtitleCopy.getSubtitles;
 export const multiButton = (k: number): string => (k <= 0 ? MULTI_BUTTON_NONE : subtitleCopy.getFor({ k }));
 export const SKIP_LABEL = subtitleCopy.skip;
