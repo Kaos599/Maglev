@@ -301,6 +301,7 @@ const AppScreens = React.memo(function AppScreens({ engineFirst }: { engineFirst
           <Stack.Screen name="settings/browser-start" />
           <Stack.Screen name="settings/debrid" />
           <Stack.Screen name="settings/downloads" />
+          <Stack.Screen name="settings/default-trackers" />
           <Stack.Screen name="settings/feeds" />
           <Stack.Screen name="settings/interface" />
           <Stack.Screen name="settings/licenses" />

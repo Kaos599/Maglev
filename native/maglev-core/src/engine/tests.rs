@@ -620,12 +620,14 @@ fn restored_magnet_admission_waits_for_the_published_handle() {
 }
 
 #[test]
-fn restored_magnet_detail_retries_after_the_handle_is_published() {
+fn restored_magnet_detail_retries_without_new_default_trackers_after_publication() {
     admission_fixture("restore-magnet-detail", |engine, resolved| {
         let id = resolved.info_hash;
         let (_, hash) = MaglevEngine::parse_id(&id).unwrap();
         let source = format!("magnet:?xt=urn:btih:{id}");
-        let added = engine.add_torrent(&source, r#"{"paused":true,"restore_from_backup":true}"#).unwrap();
+        let options = r#"{"paused":true,"restore_from_backup":true,"default_trackers":["https://new.example/announce"]}"#;
+        let added = engine.add_torrent(&source, options).unwrap();
+        assert!(engine.meta.lock().get(&id).unwrap().pending_trackers.is_empty());
         let receipt = added.backup_instance_id.unwrap();
         if let Some(lookup) = engine.pending_tasks.lock().remove(&id) {
             lookup.abort();
@@ -654,7 +656,9 @@ fn restored_magnet_detail_retries_after_the_handle_is_published() {
 
         let refusal = engine.detail_from_lookup(id.clone(), hash, before_publication).unwrap_err();
         assert_eq!(refusal.code, ErrorCode::Unsupported);
-        assert_eq!(engine.detail(&id).unwrap().snapshot.backup_instance_id.as_deref(), Some(receipt.as_str()));
+        let detail = engine.detail(&id).unwrap();
+        assert_eq!(detail.snapshot.backup_instance_id.as_deref(), Some(receipt.as_str()));
+        assert!(detail.trackers.is_empty());
         let resume = || {
             let wire = crate::error::result_envelope(engine.resume_restored(&id, &receipt, false));
             serde_json::from_str::<serde_json::Value>(&wire).unwrap()

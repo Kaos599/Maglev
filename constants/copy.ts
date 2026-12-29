@@ -359,6 +359,7 @@ export const empty = {
     duplicate: { title: 'Already in Transfers', body: 'This torrent is already added.' },
     timedOut: { title: "Couldn't find torrent info" },
     timedOutMagnet: 'No peers answered in time. Retry, or add it anyway and Maglev keeps looking.',
+    noTracker: 'This link has no tracker. Open the original .torrent file or turn on DHT in Settings.',
     timedOutFile: 'No peers answered in time.',
     readFailed: { title: "Couldn't read this torrent" },
     /** A .torrent another app handed over could not be read (Android only shares it for a moment): the picker is the way out. */

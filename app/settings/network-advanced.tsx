@@ -1,5 +1,3 @@
-import { trackerSettings, trackerUrls, changeTrackers, refreshTrackers, type Defaults } from '../../utils/trackers';
-import { checkTrackerText } from '../../modules/maglev-engine/src/trackerUrl';
 import React, { useRef, useState } from 'react';
 import { Stack } from 'expo-router';
 import * as FileSystem from 'expo-file-system/legacy';
@@ -14,7 +12,7 @@ import { NetworkRestartBanner, useNetworkStatus } from '../../components/setting
 import { networkAdvancedCopy as copy, notices } from '../../constants/copy';
 import { blocklistSubtitle } from '../../utils/networkStatus';
 
-type Field = 'manual' | 'source' | 'port' | 'proxyHost' | 'proxyPort' | 'proxyUser' | 'proxyPass';
+type Field = 'port' | 'proxyHost' | 'proxyPort' | 'proxyUser' | 'proxyPass';
 
 // The three encryption choices in the order the sheet shows them, each with its own line.
 const ENCRYPTION_CHOICES: { value: EncryptionMode; title: string; detail: string; icon: PixelIconName }[] = [
@@ -28,25 +26,6 @@ export default function NetworkAdvancedSettings() {
   const { settings, updateSettings } = useSettings();
   const { restartPending, blocklist, busy, restart } = useNetworkStatus();
   const n = settings.network;
-  const [defaults, setDefaults] = useState(trackerSettings);
-  const [refreshing, setRefreshing] = useState(false);
-  const [trackerError, setTrackerError] = useState(false);
-  const saveDefaults = (patch: Partial<Defaults>) => {
-    setTrackerError(false);
-    void changeTrackers(patch).then(setDefaults).catch(() => {
-      setDefaults(trackerSettings());
-      setTrackerError(true);
-    });
-  };
-  const refresh = (url: string) => {
-    setTrackerError(false);
-    setRefreshing(true);
-    void refreshTrackers(url).then(setDefaults).catch(() => {
-      const saved = trackerSettings();
-      setDefaults(saved);
-      setTrackerError(!saved.failed);
-    }).finally(() => setRefreshing(false));
-  };
   const [field, setField] = useState<Field | null>(null);
   const [fileError, setFileError] = useState<string | null>(null);
   const [encryptionOpen, setEncryptionOpen] = useState(false);
@@ -92,40 +71,6 @@ export default function NetworkAdvancedSettings() {
         <ListRow title="DHT" subtitle="Find peers without a tracker." accessory={sw('DHT', n.dhtEnabled, (v) => set({ dhtEnabled: v }))} />
         <ListRow title="Local peer discovery" subtitle="Find peers on your Wi-Fi." accessory={sw('Local peer discovery', n.lsdEnabled, (v) => set({ lsdEnabled: v }))} />
       </Card>
-
-      <SectionHeader title="Default trackers" />
-      <Card>
-        <ListRow title="Use built-in trackers" subtitle="For new public torrents only."
-          accessory={sw('Use built-in trackers', defaults.builtIn, builtIn => saveDefaults({ builtIn }))} />
-        <ListRow title="Custom trackers" subtitle="Paste addresses separated by spaces. Clear to remove."
-          onPress={() => setField('manual')} />
-        <ListRow title="Import from URL" subtitle={defaults.source ? 'Edit or clear the list address.' : 'One tracker per line.'}
-          disabled={refreshing} onPress={() => setField('source')} />
-        <ListRow title="Refresh every 24 hours" accessory={sw('Refresh every 24 hours', defaults.auto, auto => saveDefaults({ auto }))} />
-        <ListRow title="Refresh now" disabled={refreshing || !defaults.source}
-          onPress={() => refresh(defaults.source)} value={refreshing ? 'Updating…' : undefined} />
-      </Card>
-      <Caption>{trackerUrls(defaults).length} trackers · {defaults.updated ? 'Updated ' + new Date(defaults.updated).toLocaleString() : 'No list imported yet'}</Caption>
-      {defaults.scheduleFailed ? <Caption>List saved. Android couldn’t update the refresh schedule. Check background permissions and try again.</Caption> : null}
-      {trackerError ? <Caption>Check storage and background permissions, then try again.</Caption> : null}
-      {defaults.failed ? <Caption>Couldn’t update. Your previous list is still in use.</Caption> : null}
-      <InputSheet visible={field === 'manual'} title="Custom trackers" initial={defaults.manual}
-        validate={text => {
-          const checked = checkTrackerText(text);
-          return !text.trim() || checked.ok ? null : checked.message;
-        }}
-        onClose={() => setField(null)} onSubmit={text => {
-          const checked = checkTrackerText(text);
-          saveDefaults({ manual: checked.ok ? checked.urls.join(' ') : '' });
-          setField(null);
-        }} />
-      <InputSheet visible={field === 'source'} title="Import from URL" initial={defaults.source}
-        validate={text => !text || /^https:\/\/[^\s/@]+(?:\/\S*)?$/.test(text) ? null : 'Enter an HTTPS address.'}
-        onClose={() => setField(null)} onSubmit={text => {
-          if (text) refresh(text);
-          else saveDefaults({ source: '', imported: [], updated: 0, failed: false });
-          setField(null);
-        }} />
 
       <SectionHeader title="Proxy" />
       <Card>

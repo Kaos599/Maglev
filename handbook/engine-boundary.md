@@ -929,6 +929,8 @@ Planned, not built: this is the contract the build follows (design: [designs/net
 
 ## Default trackers
 
+Search keeps only the source's own trackers in a magnet, including results cached before a Settings change. Assistant rebuilds public magnets from the verified hash and name. Search Share and Copy send the hash alone.
+
 Android snapshots trackerDefaults into default_trackers for new adds. Rust waits for public metadata before installing the selection, never during magnet resolution, repair, restore or duplicate merging. HTTPS updates are capped at 512 KiB while reading. Scheduling errors are independent of import success.
 
 ## Events

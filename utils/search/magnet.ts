@@ -37,14 +37,9 @@ export const DEFAULT_TRACKERS = [
   'udp://tracker.tiny-vps.com:6969/announce',
 ];
 
-let useBuiltIns = true;
-export function setBuiltInTrackers(enabled: boolean) {
-  useBuiltIns = enabled;
-}
-
-/** The default trackers in force now: the applied source list's, else the built-in ones. */
+/** The addresses for the built-in option come from the signed list when available. */
 export function defaultTrackers(): string[] {
-  return useBuiltIns ? listTrackers() ?? DEFAULT_TRACKERS : [];
+  return listTrackers() ?? DEFAULT_TRACKERS;
 }
 
 const B32 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
@@ -96,11 +91,11 @@ export function bareMagnet(infoHash: string, name: string): string {
   return `magnet:?xt=urn:btih:${infoHash.toLowerCase()}&dn=${encodeURIComponent(name)}`;
 }
 
-/** Keep the first spelling of each tracker, with provider addresses ahead of defaults. */
-export function buildMagnet(infoHash: string, name: string, extraTrackers: string[] = []): string {
+/** Search can outlive a settings change. Android supplies current defaults separately at Add. */
+export function buildMagnet(infoHash: string, name: string, providerTrackers: string[] = []): string {
   const seen = new Set<string>();
   let out = bareMagnet(infoHash, name);
-  for (const tracker of [...extraTrackers, ...defaultTrackers()]) {
+  for (const tracker of providerTrackers) {
     const key = trackerKey(tracker);
     if (seen.has(key)) continue;
     seen.add(key);

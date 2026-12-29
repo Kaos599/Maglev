@@ -63,6 +63,12 @@ async function main() {
   check('downloads.tsx has the three sections in order', dpos.every((p, i) => p > 0 && (i === 0 || p > dpos[i - 1])));
   check('downloads.tsx title is Adding and finishing', /<SettingsPage title="Adding and finishing"/.test(dl));
   check('downloads.tsx has Add without asking and clipboard row', /quickShareCopy\.setting\.title/.test(dl) && /<ClipboardSetting/.test(dl));
+  const adding = dl.slice(dpos[0], dpos[1]);
+  check('Adding downloads opens the Default trackers page',
+    /title="Default trackers"[^>]*onPress=\{\(\) => router\.push\('\/settings\/default-trackers'/.test(adding) &&
+    read('app/_layout.tsx').includes('name="settings/default-trackers"'));
+  check('Advanced network does not also edit default trackers',
+    !/Default trackers|trackerSettings|changeTrackers|refreshTrackers/.test(read('app/settings/network-advanced.tsx')));
   check('downloads.tsx renders Parts then Retry', dl.indexOf('<PartsSection') > 0 && dl.indexOf('<RetrySection') > dl.indexOf('<PartsSection'));
   check('downloads.tsx has Close when done and Resume after restart', /Close when done/.test(dl) && /Resume after restart/.test(dl) && /autoExitOnComplete/.test(dl) && /resumeAfterRestart/.test(dl));
   check('Link downloads sits between Adding and When downloads finish', dl.indexOf('<PartsSection') > dpos[1] && dl.indexOf('<RetrySection') < dpos[2]);
@@ -101,6 +107,7 @@ async function main() {
   const moved = {
     'downloads-add-without-asking': 'Adding downloads',
     'downloads-offer-links': 'Adding downloads',
+    'downloads-default-trackers': 'Adding downloads',
     'downloads-parts': 'Link downloads',
     'downloads-retry': 'Link downloads',
     'downloads-keep-trying': 'Link downloads',
