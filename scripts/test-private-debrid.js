@@ -54,7 +54,7 @@ async function main() {
   assert.match(detail, /backEndsAdding = adding && !browser\.canGoUp;[\s\S]*?hardwareBackPress[\s\S]*?setAddingTo\(null\);\s*return true;/);
   const settings = fs.readFileSync(path.join(__dirname, '../app/settings/debrid.tsx'), 'utf8');
   assert.ok(settings.includes("job.phase === 'cancelled' && job.privateDiscovery && job.stillOnService"));
-  assert.ok(settings.includes("maglevEngine.debridJobAction(job.id, 'forget')"));
+  assert.ok(settings.includes("maglevEngine.debridJobAction(id, 'forget')"));
   assert.ok(settings.includes('Linking.openURL(DEBRID_SITES[service])'));
   const host = fs.readFileSync(path.join(__dirname, '../native/maglev-core/src/debrid/host.rs'), 'utf8');
   const lookup = host.split('pub fn debrid_check(')[1].split('fn debrid_token(')[0];

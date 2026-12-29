@@ -1781,7 +1781,7 @@ export default function TorrentDetailScreen() {
         onSaveTorrent={handleSaveTorrent}
         onFixProblems={() => {
           setMoreOpen(false);
-          afterSheetCloses(() => setFixOpen(true));
+          openAfterSheet(() => setFixOpen(true));
         }}
         subtitles={torrentSubtitles.mode}
         onFindSubtitles={() => {
@@ -1794,19 +1794,19 @@ export default function TorrentDetailScreen() {
         limitSummary={limitSummary}
         onSpeedLimit={() => {
           setMoreOpen(false);
-          afterSheetCloses(() => setLimitOpen(true));
+          openAfterSheet(() => setLimitOpen(true));
         }}
         onMove={() => {
           setMoreOpen(false);
           setMoveError(null);
-          afterSheetCloses(() => setMoveOpen(true));
+          openAfterSheet(() => setMoveOpen(true));
         }}
         onDelete={() => {
           setMoreOpen(false);
           setDeleteError(null);
           haptic('warn');
           const target = { row: removalTarget('torrent', snap), bytes: snap.progressBytes, storageGone, keepOnly: snap.error?.code === 'MEMBER_ACCESS_DENIED' };
-          afterSheetCloses(() => setDeleteTarget(target));
+          openAfterSheet(() => setDeleteTarget(target));
         }}
       />
       <FixProblemsSheet
@@ -1873,7 +1873,7 @@ export default function TorrentDetailScreen() {
             ? () => {
                 const index = fileSheet.index;
                 setFileSheet(null);
-                afterSheetCloses(() => askRemove([index]));
+                openAfterSheet(() => askRemove([index]));
               }
             : undefined
         }

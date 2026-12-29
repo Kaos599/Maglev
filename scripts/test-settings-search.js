@@ -127,13 +127,13 @@ async function main() {
       useCallback: f => f, useMemo: f => f(), useState: x => [x, () => {}],
     };
     const names = new Proxy({}, { get: (_, name) => name });
-    const pending = service => ({ phase: 'cancelled', privateDiscovery: true, stillOnService: true, service });
+    const pending = service => ({ id: `pending-${service}`, phase: 'cancelled', privateDiscovery: true, stillOnService: true, service });
     for (const enabled of [null, false, true]) for (const warning of [false, true]) {
       const jobs = warning ? [pending('torbox'), pending('premiumize')] : [{ ...pending('torbox'), stillOnService: false }];
       const modules = {
         react: { ...react, default: react }, 'react-native': { StyleSheet: { create: x => x }, Text: 'Text' },
         'expo-router': { Stack: { Screen: 'Screen' }, useFocusEffect() {} }, 'maglev-engine': {},
-        EngineContext: { useEngineTelemetry: () => ({ debridJobs: jobs }), useEngineActions: () => ({}) },
+        EngineContext: { useEngineFact: pick => pick({ debridJobs: jobs }), useEngineActions: () => ({}) },
         SettingsContext: { useSettings: () => ({ settings: { debrid: { enabled }, network: {} } }) },
         ThemeContext: { useTheme: () => ({ colors: {} }) }, theme: { type: { size: {} }, spacing: {} },
         debridSettingsCopy: { debridSettingsCopy: copy }, ui: names, SettingsParts: names, DebridAccountSheet: names,
