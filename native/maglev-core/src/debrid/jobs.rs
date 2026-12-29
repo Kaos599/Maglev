@@ -505,8 +505,10 @@ impl DebridJobs {
     }
 
     fn try_save(&self, inner: &Inner) -> std::io::Result<()> {
-        let jobs: Vec<&Job> = inner.jobs.values().collect();
-        store::save(&self.dir, &jobs, &inner.kept, &inner.lost_adds)
+        crate::persistence::on_disk(|| {
+            let jobs: Vec<&Job> = inner.jobs.values().collect();
+            store::save(&self.dir, &jobs, &inner.kept, &inner.lost_adds)
+        })
     }
 
     fn save_locked(&self, inner: &Inner) {
