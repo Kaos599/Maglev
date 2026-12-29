@@ -78,3 +78,9 @@ On compact Auto plans a positive Retry-After for each excess request in the firs
 See the [third evaluation and memory measurements](../experiments/engines/results/v3/README.md). For Auto above 32 MiB without Boost, each lane can have one full buffer write in the blocking pool. Closing the write gate before draining it prevents a paused download from modifying a replacement run. A worker publishes written offsets before leaving the gate. The allocator experiment was specific to Linux.
 
 Compact ranges now use 128 KiB write blocks, with up to 4 MiB across 32 lanes. On compact plans use the initial response time to estimate whether moving a slow tail can pay for the new request. After a slow opening and an initial capacity refusal, combine only untouched, unclaimed ranges beyond the first four, retaining two waves per surviving slot. This reduces repeated response delays but can leave fewer requests available if the server suddenly expands. Downloads without a validator retain the existing single-response rule.
+
+### Constrained origins and ignored ranges
+
+[Iteration five](../experiments/engines/results/v5/README.md) records the eight previous losses and the extra stress cases. If a fresh compact run loses a recovery probe, it can combine never-issued ranges into one balanced wave when measured aggregate progress predicts that it will finish before the next permitted capacity check. No retry deadline changes. A slow opening keeps the existing two-wave policy.
+
+For fresh Auto downloads, an eligible full 200 response to the one-byte probe can pass to the transfer started by that same admission step. Never retain it on a record or across a queue wait. A one-byte 200 is ambiguous. Recheck by normal GET and preserve the changed-file error on a size mismatch. Keep the existing single-response rule for unvalidated fresh downloads.

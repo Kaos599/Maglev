@@ -35,6 +35,14 @@ class ReportTest(unittest.TestCase):
         self.assertIn('first places were New Auto 1', self.render(rows))
         self.assertIn('first places were New Auto 0, aria2-next 1', self.render(self.controls + [sample('maglev', 5)]))
 
+    def test_diagnostic_workloads_do_not_enter_rankings(self):
+        from field import FIELD_CASES
+        from run import ALL, STRESS_CASES
+        self.assertFalse(set(STRESS_CASES).intersection([*ALL, *FIELD_CASES]))
+        extra = json.loads(sample('maglev', 1)) | dict(case='cap-drop')
+        with self.assertRaises(ValueError):
+            report([json.dumps(extra)], 1, expanded=True)
+
     def test_field_is_separate(self):
         from field import FIELD_CASES
         from run import ALL

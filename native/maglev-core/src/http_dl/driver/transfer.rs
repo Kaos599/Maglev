@@ -73,7 +73,8 @@ impl Downloads {
 
     /// Probe task for `Add` and `UserRetry`. Feeds the machine the probe events.
     pub(super) async fn run_probe(self: Arc<Self>, id: String) {
-        let outcome = self.do_probe(&id).await;
+        let mut body = None;
+        let outcome = self.do_probe(&id, &mut body).await;
         match outcome {
             Ok(()) => {
                 // Playlist adds skip a finished file; any other file already there waits for an answer.
@@ -100,7 +101,7 @@ impl Downloads {
                         let space_ok = space_ok && !self.copy_start_blocked(&id);
                         Event::ProbeOk { slot_free, gov_allows, space_ok }
                     };
-                    self.dispatch(&id, ev)
+                    self.admit_probe(&id, ev, body)
                 };
                 if start_paused && state == State::Queued {
                     // The hold ends and the pause by you begins in one lock: with a gap between, a check that ends
@@ -164,7 +165,7 @@ impl Downloads {
     }
 
     /// Probes the record's link and fills in name, size, validator and resume support.
-    async fn do_probe(&self, id: &str) -> Result<(), ProbeFail> {
+    async fn do_probe(&self, id: &str, body: &mut ProbeBody) -> Result<(), ProbeFail> {
         if self.update(id, |r, _| r.stream.is_some()).unwrap_or(false) {
             return self.do_probe_stream(id).await;
         }
@@ -177,7 +178,15 @@ impl Downloads {
         }
         let client = self.client_for_id(id).map_err(|_| ProbeFail::Net)?;
         // A share link is read again on every probe: an address found earlier may have run out.
-        let (reply, found) = probe_any(&client, &url, auth.as_ref(), &hdrs).await?;
+        let fresh = self.update(id, |r, _| r.segments == 0 && r.name.is_empty() && r.held == 0
+            && !r.start_paused && !r.keep_pending && r.state == State::Resolving) == Some(true);
+        let (reply, found) = if fresh && chunk_span(&url).is_none() && !share_link::is_share_link(&url) {
+            let (reply, whole) = probe_with_body(&client, &url, auth.as_ref(), &hdrs, true).await?;
+            *body = whole;
+            (reply, None)
+        } else {
+            probe_any(&client, &url, auth.as_ref(), &hdrs).await?
+        };
         self.update(id, |_, l| l.direct = found);
         self.finalize_pending_sort(id, &reply.name, reply.content_type.as_deref(), false)?;
         // The name this download wants, and what the folder already holds under it.
@@ -186,9 +195,12 @@ impl Downloads {
                 .then(|| proposed_name(rec, &reply.name, reply.content_type.as_deref()))
         }).flatten();
         let found = match wanted.as_deref() {
-            Some(w) => self.inspect_link(id, &client, &reply, w).await,
+            Some(w) => self.inspect_link(id, &client, &reply, w, body).await,
             None => Inspect::Fresh,
         };
+        if !matches!(found, Inspect::Fresh) {
+            *body = None;
+        }
         // Pick a free name once, on the first probe. A resumed download keeps the name its part file has. The names
         // of the other downloads are read under the same lock that stores this one, so two downloads of the same
         // name can't both take it.
@@ -274,7 +286,12 @@ impl Downloads {
     }
 
     /// The transfer task of one download: prepare the part file, then request, judge, write, retry.
+    #[cfg(test)]
     pub(super) async fn transfer(self: Arc<Self>, id: String) {
+        self.transfer_with_body(id, None).await;
+    }
+
+    pub(super) async fn transfer_with_body(self: Arc<Self>, id: String, mut body: ProbeBody) {
         if self.update(&id, |r, _| r.stream.is_some()).unwrap_or(false) {
             tokio::task::block_in_place(|| self.trust_syncs(&id));
             return self.transfer_stream(id).await;
@@ -285,7 +302,7 @@ impl Downloads {
             // A network error waits out its backoff and probes again: going on would write a part file with no name,
             // size or validator.
             loop {
-                match self.do_probe(&id).await {
+                match self.do_probe(&id, &mut None).await {
                     Ok(()) => break,
                     Err(ProbeFail::Auth(s)) | Err(ProbeFail::Refused(s)) => {
                         self.update(&id, |r, _| r.status = Some(s));
@@ -486,7 +503,15 @@ impl Downloads {
             let Some((builder, picker, ranged, total, validator, chunked)) = self.build_get(&id, &client, held) else {
                 return;
             };
-            let mut resp = match send_following(&client, builder, &picker).await {
+            let received = match body.take() {
+                Some(_) if !self.owns_transfer(&id, tokio::task::id()) => return,
+                Some(whole) if held == 0 && !share && !ranged && !chunked && total == whole.content_length() => Ok(*whole),
+                unused => {
+                    drop(unused);
+                    send_following(&client, builder, &picker).await
+                }
+            };
+            let mut resp = match received {
                 Ok(r) => r,
                 Err(e) => {
                     if let Some(r) = refusal(&e, &typed_host) {
@@ -1170,7 +1195,8 @@ impl Downloads {
         // value use it, so a resume point can never be ahead of the part file.
         let owner = progress.restart_from.map(|_| tokio::task::id());
         let stopped = || owner.is_some_and(|task| !self.owns_transfer(id, task));
-        let mut wb = WriteBuf::new(offset);
+        let remaining = total.map_or(WRITE_BUF_BYTES as u64, |size| size.saturating_sub(offset));
+        let mut wb = WriteBuf::with_capacity(offset, remaining);
         // Live::turn serializes file access. Recheck ownership for each buffered write,
         // including a flush after the limiter or a slow sidecar operation.
         let mut write = |b: &[u8], off: u64| tokio::task::block_in_place(|| {

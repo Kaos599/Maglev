@@ -14,6 +14,16 @@ from field import FIELD_CASES
 from origin import CASES, MIB, origin
 from torrent import TORRENTS, torrent
 
+# Separate diagnostics. Changes to these cases never change the 26-case score.
+STRESS_CASES = {
+    'flat-latency': dict(size=4, flat=True, delay=.25, rate=8),
+    'flat-redirect': dict(size=6, flat=True, redirect=True, redirect_delay=.15, delay=.10, rate=6),
+    'shared-cap': dict(size=14, shared=4, delay=.07, caps=[(0, 2), (2, 8)]),
+    'cap-returns': dict(size=30, rate=2, delay=.04, caps=[(0, 2), (1.6, 8)]),
+    'cap-tail': dict(size=18, rate=4, slow=.6, caps=[(0, 3), (2, 5)]),
+    'cap-drop': dict(size=12, rate=3, drop=True, caps=[(0, 2)]),
+}
+
 ALL = list(CASES) + ['bt-' + k for k in TORRENTS]
 
 
@@ -73,7 +83,9 @@ def run(engine, case, data, timeout, *, config=None):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--field', action='store_true', help='run the separate field workload suite')
+    suite = parser.add_mutually_exclusive_group()
+    suite.add_argument('--stress', action='store_true', help='run unscored origin stress cases')
+    suite.add_argument('--field', action='store_true', help='run the separate field workload suite')
     parser.add_argument('--seed', type=int, default=739, help='initial payload seed')
     parser.add_argument('--cases', nargs='+', help='run only selected workloads from the chosen suite')
     parser.add_argument('--engines', nargs='+', choices=['maglev', 'aria', 'mister', 'fluxdown',
@@ -82,7 +94,8 @@ def main():
     parser.add_argument('--timeout', type=float, default=35)
     parser.add_argument('--output', type=Path, required=True)
     args = parser.parse_args()
-    cases = list(FIELD_CASES) if args.field else ALL
+    extra = FIELD_CASES if args.field else STRESS_CASES if args.stress else None
+    cases = list(extra) if extra else ALL
     args.cases = args.cases or cases
     if any(case not in cases for case in args.cases):
         parser.error('cases for the selected suite: ' + ', '.join(cases))
@@ -93,7 +106,7 @@ def main():
     with args.output.open('x') as output:
         for i in range(args.rounds):
             for j, case in enumerate(args.cases):
-                config = FIELD_CASES[case] if args.field else None
+                config = extra[case] if extra else None
                 if case.startswith('bt-'):
                     size = TORRENTS[case[3:]]
                 else:

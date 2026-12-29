@@ -1801,6 +1801,7 @@ pub(super) struct WriteBuf {
 }
 
 impl WriteBuf {
+    #[cfg(test)]
     pub(super) fn new(offset: u64) -> Self {
         Self::with_capacity(offset, WRITE_BUF_BYTES as u64)
     }
@@ -2179,6 +2180,20 @@ async fn probe_request(
     auth: Option<&(String, String)>,
     hdrs: &LinkHeaders,
 ) -> Result<ProbeReply, ProbeFail> {
+    probe_with_body(client, url, auth, hdrs, false).await.map(|(reply, _)| reply)
+}
+
+/// Only a full, untouched 200 can replace a fresh single-stream GET.
+/// Keep this local to the probe task until admission has been decided.
+type ProbeBody = Option<Box<reqwest::Response>>;
+
+async fn probe_with_body(
+    client: &Client,
+    url: &str,
+    auth: Option<&(String, String)>,
+    hdrs: &LinkHeaders,
+    retain: bool,
+) -> Result<(ProbeReply, ProbeBody), ProbeFail> {
     let mut b = hdrs.apply(client.get(url).header(ACCEPT_ENCODING, "identity").header(RANGE, "bytes=0-0"), url);
     if let Some((u, p)) = auth {
         b = b.basic_auth(u, Some(p));
@@ -2192,7 +2207,6 @@ async fn probe_request(
     let mut headers = read_headers(resp.headers());
     let final_url = resp.url().to_string();
     session::mark_check(&mut resp, status, &mut headers).await;
-    drop(resp);
     match classify_probe(status, &headers, &final_url) {
         ProbeVerdict::Ok(info) => {
             let name = with_type_extension(
@@ -2200,7 +2214,13 @@ async fn probe_request(
                 headers.content_type.as_deref(),
             );
             let ranges_ok = segments::parts_probe_ok(&info, &headers);
-            Ok(ProbeReply { info, ranges_ok, name, final_url: display_url(&final_url), content_type: headers.content_type })
+            let body = (retain && status == 200 && info.size.is_some_and(|size| size > 1)
+                // A broken server can label the requested single byte as a full 200.
+                && !resp.headers().contains_key(reqwest::header::CONTENT_RANGE)
+                && !resp.headers().contains_key(reqwest::header::CONTENT_ENCODING)
+                && !headers.content_type.as_deref().unwrap_or_default().to_ascii_lowercase().starts_with("multipart/"))
+                .then(|| Box::new(resp));
+            Ok((ProbeReply { info, ranges_ok, name, final_url: display_url(&final_url), content_type: headers.content_type }, body))
         }
         ProbeVerdict::Auth => Err(ProbeFail::Auth(status)),
         ProbeVerdict::Refused => Err(with_link_login(ProbeFail::Refused(status), auth.is_some())),

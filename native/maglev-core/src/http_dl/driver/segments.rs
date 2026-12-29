@@ -677,23 +677,54 @@ impl PartsShared {
     /// Only the never-dispatched suffix is replaceable. Keep two waves so a server
     /// that opens up can still take more work. The saved prefix and its indices stay put.
     fn batch_waiting(&self, waiting: &mut VecDeque<usize>, slots: usize) -> bool {
+        self.batch_suffix(waiting, AUTO_START, 0, 2 * slots)
+    }
+
+    /// A failed probe left a new wait. Measure all lanes together, including setup. Only trade
+    /// queued requests for larger ranges if the file should finish in that wait.
+    fn batch_after_probe(
+        &self, waiting: &mut VecDeque<usize>, probe: usize, slots: usize, elapsed: Duration, wait: Duration,
+    ) -> Option<usize> {
+        if !(1..AUTO_START).contains(&slots) || !(AUTO_START..MAX_PRIMARY).contains(&probe) || waiting.back() != Some(&probe)
+            || waiting.front() != Some(&(probe + 1)) || self.slow_open.load(Ordering::Relaxed)
+            || self.retried.load(Ordering::Relaxed)
+        {
+            return None;
+        }
+        let layout = self.segs.lock();
+        let held = held_of(&layout);
+        let left = self.total.saturating_sub(held);
+        // A single fast connection can overstate what a shared link sustains.
+        if elapsed.is_zero() || held == 0 || left as f64 * elapsed.as_secs_f64() > held as f64 * wait.as_secs_f64() {
+            return None;
+        }
+        // Keep the refused indices and enough short ranges for an even
+        // number of full waves before the final, larger requests.
+        let suffix = layout.len().checked_sub(probe + 1)?;
+        let short = waiting.len().checked_sub(suffix)?;
+        let skip = (slots - short % slots) % slots;
+        let first = probe + 1 + skip;
+        drop(layout);
+        self.batch_suffix(waiting, first, skip, slots).then_some(first)
+    }
+
+    fn batch_suffix(&self, waiting: &mut VecDeque<usize>, first: usize, skip: usize, count: usize) -> bool {
         let mut layout = self.segs.lock();
         let n = layout.len();
-        let count = 2 * slots;
-        if count == 0 || n <= AUTO_START + count || self.tail_taken.load(Ordering::Acquire)
-            || !waiting.iter().copied().take(n - AUTO_START).eq(AUTO_START..n)
-            || layout[AUTO_START..].iter().any(|s| s.pos != s.start)
-            || self.claims.lock().len() > AUTO_START
+        if count == 0 || n <= first + count || self.tail_taken.load(Ordering::Acquire)
+            || !waiting.iter().copied().skip(skip).take(n - first).eq(first..n)
+            || layout[first..].iter().any(|s| s.pos != s.start)
+            || self.claims.lock().len() > first
         {
             return false;
         }
-        let start = layout[AUTO_START].start;
-        layout.truncate(AUTO_START);
+        let start = layout[first].start;
+        layout.truncate(first);
         layout.extend(plan_split(self.total - start, count as u32).into_iter().map(|s| Segment {
             start: start + s.start, end: start + s.end, pos: start + s.start,
         }));
-        waiting.drain(..n - AUTO_START);
-        waiting.extend(AUTO_START..layout.len());
+        waiting.drain(skip..skip + n - first);
+        waiting.extend(first..layout.len());
         true
     }
 
@@ -1526,7 +1557,18 @@ impl Downloads {
                             Some(SegEnd::Refused { asked, retry_after }) => {
                                 // The server took the others (or none): it stays at that many connections for now.
                                 waiting.push_back(idx);
-                                refused = room.refused(wifi_n, asked, retry_after, Instant::now());
+                                let at = Instant::now();
+                                let probe = room.trial_since.is_some_and(|opened| asked >= opened);
+                                refused = room.refused(wifi_n, asked, retry_after, at);
+                                if compact && probe && info.trial && room.refusals == 2 && wifi_n == room.now
+                                    && running.values().all(|r| r.idx() < idx) && limit == 0 && self.global_down_bps().is_none()
+                                {
+                                    let wait = room.next_try.unwrap_or(at).saturating_duration_since(at);
+                                    if let Some(first) = shared.batch_after_probe(&mut waiting, idx, wifi_n, at.duration_since(clock_start), wait) {
+                                        part_pos.truncate(first);
+                                        part_speed.truncate(first);
+                                    }
+                                }
                             }
                             Some(SegEnd::Fallback { refused: Some(_) }) if !shared.share => break Outcome::Refused,
                             Some(SegEnd::Fallback { .. }) => break Outcome::Fallback,
@@ -2662,6 +2704,54 @@ mod tests {
         assert!(!room.one_more(6, true, now + Duration::from_secs(59)));
         assert!(room.one_more(6, true, now + Duration::from_secs(61)));
         assert_eq!(room.now, 7);
+    }
+
+    #[test]
+    fn a_failed_probe_keeps_short_work_balanced_before_the_final_wave() {
+        let dir = tmpdir("batch-probe");
+        for slots in 1..=3 {
+            let total = 16 * MIN_PART_BYTES + 7;
+            let file = File::create(dir.join("f")).unwrap();
+            let mut layout = plan_split(total, 16);
+            for s in &mut layout[..slots] {
+                s.pos = s.end + 1;
+            }
+            let run = PartsShared::new(file, layout.clone(), total, ETAG.into(), 0, Arc::default());
+            let mut queue: VecDeque<_> = (8..16).chain(slots..4).chain([7]).collect();
+            let before = queue.clone();
+            let elapsed = Duration::from_millis(350);
+            assert_eq!(run.batch_after_probe(&mut queue, 7, slots, elapsed, Duration::from_secs(1)), None);
+            assert_eq!(queue, before);
+            assert_eq!(run.snapshot(), layout);
+            let first = run.batch_after_probe(&mut queue, 7, slots, elapsed, Duration::from_secs(10)).unwrap();
+            let after = run.snapshot();
+            assert_eq!(&after[..first], &layout[..first]);
+            assert_eq!(after.len(), first + slots);
+            assert!(valid_layout(&after, total));
+            assert_eq!(queue.len() % slots, 0);
+            assert_eq!(queue, (8..first).chain(slots..4).chain([7]).chain(first..after.len()).collect::<VecDeque<_>>());
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_single_slot_keeps_queued_ranges_when_capacity_can_return_before_completion() {
+        let dir = tmpdir("batch-return");
+        let total = 24 * MIN_PART_BYTES;
+        let file = File::create(dir.join("f")).unwrap();
+        let mut layout = plan_split(total, 24);
+        layout[0].pos = layout[0].end + 1;
+        for s in &mut layout[4..6] {
+            s.pos = s.end + 1;
+        }
+        let run = PartsShared::new(file, layout.clone(), total, ETAG.into(), 0, Arc::default());
+        let mut queue: VecDeque<_> = (8..24).chain([1, 2, 3, 7]).collect();
+        let before = queue.clone();
+        let elapsed = Duration::from_secs(1);
+        assert_eq!(run.batch_after_probe(&mut queue, 7, 1, elapsed, Duration::from_millis(2500)), None);
+        assert_eq!(queue, before);
+        assert_eq!(run.snapshot(), layout);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

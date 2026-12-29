@@ -428,6 +428,10 @@ impl Downloads {
     /// lock, so the handle is stored before the new task can change anything. Neither waits here for the old task: the
     /// new one does (`Live::turn`).
     pub(super) fn start_task(self: &Arc<Self>, live: &mut Live, id: &str, probe: bool) {
+        self.start_with_body(live, id, probe, None);
+    }
+
+    fn start_with_body(self: &Arc<Self>, live: &mut Live, id: &str, probe: bool, body: ProbeBody) {
         live.opening = !probe;
         let (me, id, turn) = (self.clone(), id.to_string(), live.turn.clone());
         let jh = self.handle.spawn(async move {
@@ -448,7 +452,7 @@ impl Downloads {
                 me.run_probe(id).await;
                 return;
             }
-            me.clone().transfer(id.clone()).await;
+            me.clone().transfer_with_body(id.clone(), body).await;
             drop(held);
             // Its slot is free now, so the next waiting download starts here and not at the engine's next pass, up to a
             // second later. On the blocking pool, like that pass, which reads the free space. Not after storage stopped
@@ -571,6 +575,31 @@ impl Downloads {
         err_msg: Option<&str>,
         prepare: impl FnOnce(&mut DlRecord, &mut Live) -> Option<Event>,
     ) -> Option<(State, Vec<Effect>, bool, bool)> {
+        self.step_with_body(inner, id, tag, err_msg, None, prepare)
+    }
+
+    /// Only the task that probed may hand the response to its immediate successor.
+    /// Queues, pauses and refusals drop the body without saving it on the record.
+    pub(super) fn admit_probe(self: &Arc<Self>, id: &str, ev: Event, body: ProbeBody) -> (State, Vec<Effect>) {
+        let Some(response) = body else { return self.dispatch(id, ev) };
+        let owner = tokio::task::id();
+        let result = self.step_with_body(&mut self.inner.lock(), id, None, None, Some(response), |rec, live| {
+            (rec.state == State::Resolving && live.task.as_ref().is_some_and(|task| task.id() == owner)).then_some(ev)
+        });
+        let Some((state, effects, changed, _)) = result else { return (State::Gone, vec![]) };
+        if changed { self.save(); }
+        (state, effects)
+    }
+
+    fn step_with_body(
+        self: &Arc<Self>,
+        inner: &mut Inner,
+        id: &str,
+        tag: Option<&str>,
+        err_msg: Option<&str>,
+        mut body: ProbeBody,
+        prepare: impl FnOnce(&mut DlRecord, &mut Live) -> Option<Event>,
+    ) -> Option<(State, Vec<Effect>, bool, bool)> {
         let rec = inner.records.get_mut(id)?;
         let live = inner.live.entry(id.to_string()).or_default();
         let ev = prepare(rec, live)?;
@@ -661,7 +690,7 @@ impl Downloads {
                     live.stalls = 0;
                     live.stalled = false;
                     rec.notice = None;
-                    self.start_task(live, id, false);
+                    self.start_with_body(live, id, false, body.take());
                 }
                 Effect::CancelTasks => {
                     if let Some(t) = live.task.take() {

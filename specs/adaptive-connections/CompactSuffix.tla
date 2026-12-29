@@ -1,41 +1,45 @@
 ------------------------- MODULE CompactSuffix -------------------------
 EXTENDS Naturals, Sequences
-\* At the first compact completion after slow headers and an opening refusal.
-\* All requests in the first four ranges retain their byte offsets and indices.
-VARIABLES n, slots, total, guard, layout, queue, done
-vars == <<n, slots, total, guard, layout, queue, done>>
+\* First completion after a slow opening or a rejected capacity probe.
+VARIABLES n, slots, total, guard, layout, queue, done, prefix
+vars == <<n, slots, total, guard, layout, queue, done, prefix>>
 Min(a,b) == IF a < b THEN a ELSE b
-\* End-exclusive offsets give the first remainder ranges one extra byte.
 Split(start, size, count) ==
   [i \in 1..count |-> start + i * (size \div count) + Min(i, size % count)]
 Original == Split(0, total, n)
-Prefix == SubSeq(Original, 1, 4)
-Indices(k) == [i \in 1..(k-4) |-> i + 4]
-\* A representative refused prefix is queued after the untouched suffix.
-Refused == [i \in 1..(4-slots) |-> i]
+Opening == prefix = 4
+Count == IF Opening THEN 2 * slots ELSE slots
+Refused == [i \in 1..(4-slots) |-> i] \o (IF Opening THEN <<>> ELSE <<prefix>>)
+Skip == IF Opening THEN 0 ELSE (slots - (Len(Refused) % slots)) % slots
+First == prefix + Skip
+Indices(lo,hi) == [i \in 1..(hi-lo) |-> lo + i]
+InitialQueue == (IF guard = "missing" THEN Tail(Indices(prefix,n)) ELSE Indices(prefix,n)) \o Refused
 Init ==
   /\ n \in 5..32
+  /\ prefix \in 4..(n-1)
   /\ slots \in 1..3
   /\ total \in {n * 7, n * 7 + 3, n * 8 - 1}
   /\ guard \in {"clean", "claimed", "written", "active", "tail", "retried", "missing"}
   /\ layout = Original
-  /\ queue = (IF guard = "missing" THEN Tail(Indices(n)) ELSE Indices(n)) \o Refused
+  /\ queue = InitialQueue
   /\ done = FALSE
 
-FirstFinish ==
+Batch ==
   /\ ~done
   /\ done' = TRUE
-  /\ IF n > 4 + 2 * slots /\ SubSeq(queue, 1, n - 4) = Indices(n)
+  /\ IF n > First + Count /\ SubSeq(queue, Skip + 1, n - prefix) = Indices(First,n)
         /\ guard \notin {"claimed", "written", "active", "tail", "retried"}
-     THEN /\ layout' = Prefix \o Split(layout[4], total - layout[4], 2 * slots)
-          /\ queue' = SubSeq(queue, n - 3, Len(queue)) \o Indices(4 + 2 * slots)
+     THEN /\ layout' = SubSeq(layout,1,First) \o Split(layout[First], total - layout[First], Count)
+          /\ queue' = SubSeq(queue,1,Skip) \o SubSeq(queue,n - prefix + 1,Len(queue)) \o Indices(First,First+Count)
      ELSE UNCHANGED <<layout, queue>>
-  /\ UNCHANGED <<n, slots, total, guard>>
-Spec == Init /\ [][FirstFinish]_vars
-PrefixStable == SubSeq(layout, 1, 4) = Prefix
+  /\ UNCHANGED <<n, slots, total, guard, prefix>>
+Spec == Init /\ [][Batch]_vars
+PrefixStable == SubSeq(layout, 1, Min(n,First)) = SubSeq(Original,1,Min(n,First))
 WholeFile == /\ layout[Len(layout)] = total
              /\ \A i \in 2..Len(layout) : layout[i] > layout[i-1]
-SafeQueue == IF done /\ guard = "clean" /\ n > 4 + 2 * slots
-             THEN Len(layout) = 4 + 2 * slots /\ queue = Refused \o Indices(Len(layout))
-             ELSE layout = Original /\ queue = (IF guard = "missing" THEN Tail(Indices(n)) ELSE Indices(n)) \o Refused
+SafeQueue == IF done /\ guard = "clean" /\ n > First + Count
+             THEN /\ Len(layout) = First + Count
+                  /\ queue = Indices(prefix,First) \o Refused \o Indices(First,Len(layout))
+                  /\ Opening \/ (Len(queue) % slots) = 0
+             ELSE layout = Original /\ queue = InitialQueue
 ========================================================================

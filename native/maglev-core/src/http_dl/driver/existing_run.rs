@@ -44,7 +44,7 @@ fn different_notice(wanted: &str, name: &str) -> String {
 
 impl Downloads {
     /// Looks at `wanted` in the record's folder. Reads the network only for a few slices of a finished file or a part.
-    pub(super) async fn inspect_link(&self, id: &str, client: &Client, reply: &ProbeReply, wanted: &str) -> Inspect {
+    pub(super) async fn inspect_link(&self, id: &str, client: &Client, reply: &ProbeReply, wanted: &str, body: &mut ProbeBody) -> Inspect {
         let Some((folder, links, auth, hdrs, video, url)) = self.update(id, |r, l| {
             (
                 PathBuf::from(&r.folder),
@@ -67,6 +67,8 @@ impl Downloads {
         let part = part_path(&folder, wanted);
         let side_path = sidecar_path(&folder, wanted);
         if let (Some(mut side), true) = (Sidecar::load(&side_path), part.is_file()) {
+            // A comparison may need the origin's only connection.
+            *body = None;
             let same_link = links.iter().chain(std::iter::once(&final_link)).any(|l| may_adopt(&side, l, origin.as_deref()));
             // A split download has holes between its parts: its bytes are summed, and the file must reach the end of
             // the last range it claims.
@@ -116,6 +118,7 @@ impl Downloads {
         if !meta.is_file() {
             return Inspect::Fresh;
         }
+        *body = None;
         let size = meta.len();
         let own = File::open(&fin).is_ok();
         // Another downloader's shorter file of this name (one that writes in place): offered as a part to continue,
