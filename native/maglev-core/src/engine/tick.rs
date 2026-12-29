@@ -38,11 +38,12 @@ impl MaglevEngine {
     /// Both passes read folders, stat every file of every torrent and write files with a flush to the disk. On a big
     /// library that can block for long stretches. Run each pass on the blocking pool to leave the shared
     /// workers available for transfers and the stream server.
-    pub(super) fn start_tick_loop(self: &Arc<Self>) {
+    pub(super) fn start_tick_loop(self: &Arc<Self>, first_delay: Duration) {
         let me = self.clone();
         let handle = self.handle.clone();
         let jh = self.handle.spawn(async move {
-            let mut iv = tokio::time::interval(Duration::from_secs(1));
+            let first = tokio::time::Instant::now() + first_delay;
+            let mut iv = tokio::time::interval_at(first, Duration::from_secs(1));
             iv.set_missed_tick_behavior(MissedTickBehavior::Skip);
             let mut passes: u64 = 0;
             loop {

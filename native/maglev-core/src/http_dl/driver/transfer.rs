@@ -569,7 +569,6 @@ impl Downloads {
             // A resume of a link with no ETag or date answered with that file sent whole again (see below).
             let mut sent_whole = false;
             if held > 0
-                && ranged
                 && crate::http_dl::rules::resume_met_a_page(status, &headers, held, total, validator.as_deref())
             {
                 if share && !read_again {
@@ -604,7 +603,7 @@ impl Downloads {
             };
             // Both open-ended and bounded ranges can be answered with the whole file.
             // Until the first chunk passes admission the only safe retry point is the old one.
-            let restart = status == 200 && ranged && held > 0
+            let restart = matches!(status, 200 | 206) && held > 0
                 && matches!(reply, Reply::Event(Event::Got200OnResume) | Reply::Body { offset: 0, .. });
             let reply = if restart {
                 Reply::Body { offset: 0, total: headers.content_length }
@@ -1132,6 +1131,20 @@ impl Downloads {
             let mut b = hdrs.apply(client.get(url.as_str()).header(ACCEPT_ENCODING, "identity"), url.as_str());
             if let Some((u, p)) = bytes_auth(live) {
                 b = b.basic_auth(u, Some(p));
+            }
+            // A Last-Modified second can cover two different representations. Keep the old
+            // prefix until a whole response passes restart admission, never append to it.
+            if rec.validator.as_deref().is_some_and(|v| !crate::http_dl::rules::strong_etag(v)) {
+                // A fresh media file can still use one bounded request. Judge the
+                // response as a whole file, so a shorter 206 cannot start a chain.
+                if held == 0 {
+                    if let (Some(span), Some(total)) = (chunk_span(rec.url.as_str()), rec.size) {
+                        if (1..=span).contains(&total) {
+                            b = b.header(RANGE, format!("bytes=0-{}", total - 1));
+                        }
+                    }
+                }
+                return (b, hdrs.picker(url.as_str()), false, rec.size, rec.validator.clone(), false);
             }
             let mut ranged = false;
             let mut chunked = false;

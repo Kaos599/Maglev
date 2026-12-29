@@ -282,7 +282,6 @@ struct Live {
 struct StoppedAt {
     /// `Live::side_epoch` when it was noted: tells this stop from a later one.
     token: u64,
-    writers: Option<std::sync::Weak<PartsShared>>,
     /// The offsets of every segment, when the download ran over several connections.
     segments: Option<Vec<Segment>>,
     held: u64,
@@ -999,7 +998,6 @@ fn stopped_at(rec: &DlRecord, live: &Live) -> Option<StoppedAt> {
     (resumes && !live.opening && !rec.keep_pending)
         .then(|| StoppedAt {
             token: live.side_epoch,
-            writers: live.parts.as_ref().map(Arc::downgrade),
             segments: live.parts.as_ref().map(|p| p.snapshot()),
             held: rec.held,
         })
@@ -1896,7 +1894,8 @@ fn read_headers(h: &HeaderMap) -> Headers {
         content_length: text(CONTENT_LENGTH).and_then(|s| s.trim().parse().ok()),
         content_range: text(CONTENT_RANGE),
         accept_ranges: text(ACCEPT_RANGES),
-        etag: text(ETAG),
+        // Two ETag fields cannot identify a unique representation.
+        etag: if h.get_all(ETAG).iter().nth(1).is_some() { None } else { text(ETAG) },
         last_modified: text(LAST_MODIFIED),
         content_disposition: text(CONTENT_DISPOSITION),
         retry_after: text(RETRY_AFTER),
@@ -1972,7 +1971,7 @@ pub struct ProbeResult {
     pub name: String,
     pub size: Option<u64>,
     pub resumable: bool,
-    /// Several parts could be used: the probe allows ranges and the server sent an ETag or date for `If-Range`
+    /// Several parts could be used: the probe allows ranges and the server sent a strong ETag for `If-Range`
     /// (`split_count` needs both). A link without one resumes on one part only.
     pub splittable: bool,
     pub url_display: String,

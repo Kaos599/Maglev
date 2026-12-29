@@ -34,7 +34,7 @@ The baseline is Maglev `8068c760b` on dev. These are independent changes to Magl
 | More connections, speculative tail racing | Maglev's adaptive window and `tail_keep` already redistribute slow work. aria2-next `SegmentPlanner::minSplitFor` also accounts for request startup time. Compare p95 completion, duplicate bytes and 429 rates under high latency and per-host limits before adding a race or raising caps on mobile. |
 | Low-memory HLS and DASH | FluxDown `mem_budget.rs` uses 8, 16 or 32 MiB HLS tiers. Maglev has an ordered byte budget and makes room for the first missing segment. Measure peak memory and stalls on low-RAM Android devices before changing it. |
 | Torrent sources and discovery | FluxDown and Mister expose web seeds. Maglev already has bounded web-seed workers in `vendor/librqbit/src/webseed/worker.rs`. Retain existing peer and tracker privacy rules. No measured reason to replace librqbit with libtorrent. |
-| Range fallback | FluxDown can stage a second full copy after ignored ranges. Extra storage and metered traffic require an explicit policy. Preserve Maglev's existing resume and validator checks. |
+| Range fallback | FluxDown can stage a second full copy after ignored ranges. Extra storage and metered traffic require an explicit policy. Require a strong ETag for new splits and check each response before combining ranges. |
 | Protocols, automation and search scope | aria2-next offers SFTP, ED2K and RPC. FluxDown also offers FTP and ED2K. Mister offers remote control and watched folders. These expand the product and permission surface. None demonstrates faster transfers for existing links. Keep source selection and browser interception opt-in as currently configured. |
 
 ### Measured follow-up
@@ -46,7 +46,7 @@ The [Linux suite](../experiments/engines/README.md) records real CLI and Rust en
 | Four starting connections could not fill an origin that opened to sixteen. | Double on measured gains and ease back after refusals. Keep the lower ceiling after a failed trial, preserve Retry-After and leave Boost at six primary plus two mobile. |
 | A single slow response determined completion time. | Hand off part of its tail only after a measured advantage, with the existing range and ownership checks. |
 | More slots raised peak memory. | Use 256 KiB write blocks on wide Auto plans. Sixteen buffers still total 4 MiB. Additional writes can cost more on Android shared storage. |
-| A 6 MiB file stayed on one connection despite verified range support. | Allow splits from 4 MiB, retain the minimum 1 MiB planned part and keep Boost off below 8 MiB. |
+| A 6 MiB file benefited from extra connections on a per-flow origin. | Restore the 8 MiB split threshold. The per-flow gain did not establish an advantage on shared links. |
 | A broken response waited through the first backoff despite successfully writing a substantial prefix. | Permit one online primary reconnect per run after 512 KiB of newly written data. Disk failures, server status codes and later interruptions retain their handling. |
 | Torrent verification sometimes finished paused after the planner requested a start. | Wake the planner when the check completes and re-evaluate current rules. Keep the periodic pass. |
 
@@ -54,33 +54,19 @@ The [Linux suite](../experiments/engines/README.md) records real CLI and Rust en
 
 Run the same file and range-capable local server against both revisions on the same phone. Alternate the order and record median and p95 completion, requests, bytes received, peak memory and final file equality. Repeat with throttling, high latency, a slow tail, ignored ranges and dropped connections. For torrents use the same controlled seeds and file selection. A local search timing or a saved allocation measures only that operation. Neither establishes an end-to-end speed ranking.
 
-### Second pass on Auto
+### Findings from the independent review
 
-The [saved profiles and results](../experiments/engines/results/v2/README.md) distinguish request timing, completion, process CPU and concurrent memory. Experimental Auto remains opt-in. The application still defaults to eight manual parts.
+The [second](../experiments/engines/results/v2/README.md), [third](../experiments/engines/results/v3/README.md) and [fifth](../experiments/engines/results/v5/README.md) reports document earlier builds. Their rankings include process startup and exit. The competitors have different adapters and shutdown costs. The historical 19/26 covers experimental Auto against three competitors on Linux, with only 14 leads satisfying the stronger margin. It is not a rating of the current build or an Android measurement. The app defaults to eight manual parts.
 
-| Area | Finding and decision |
+| Observation | Decision |
 | --- | --- |
-| Scheduling | On the 24 MiB per-flow fixture the sixteenth payload request arrived at 515 ms with earlier Auto, 20 ms with manual 16 and 17 ms with aria2-next. Start at four. Only fresh compact downloads with no Boost connection, no speed limit and normal memory can grow early. During the first 480 ms, double after each complete set of valid range responses. Stop on a completion, retry or refusal. Keep the normal measured controller after startup. |
-| Overload | Direct fan-out on the two-slot fixture caused 14 refusals. A long probe alone cannot authorize growth. Use at most one initial range per full MiB up to 32, keep trial timeouts, discard unconfirmed growth on a stall and drop idle clients above demand. |
-| Tail | On a compact plan a slow writer can dominate a subsecond transfer. After 250 ms consider a smaller handoff only when a completed lane was at least four times faster, and over a second of work and 512 KiB remain. If the first responses took at least a quarter of a reporting interval, target one extra write block for the original owner, capped at half the remaining range. The owner must still yield its tail safely. |
-| Memory and I/O | Keep at most 4 MiB of planned primary write blocks with 512, 256 or 128 KiB per worker. This excludes sockets, TLS, task state and client pools. Wider plans can increase CPU use and system memory. |
-| Cold starts | The numeric IPv4 LAN path persisted its pin separately. Save it during add. Preserve DNS checks for hostnames. Skip finished-name scans in folders without finished rows. Index only same-folder names for new unnamed rows. |
-| Open issues | aria2-next can use its initial GET as payload and reuse the redirected destination. Maglev's validator probe adds latency and redirected parts may repeat the redirect. Retain validator, host and redirect policy checks. |
+| Two 6 MiB revisions shared a modification timestamp and differed in weak ETags. Both Auto and manual eight published mixed bytes. | Require a strong ETag when starting a split, and require an exact match on its range responses. A date cannot prove byte identity. |
+| A 502 asked the client to wait 30 seconds. The trial watchdog reissued that range after about 11 seconds. | Distinguish an answered trial from an unanswered request. Test a retry delay longer than the watchdog window. |
+| Header-driven growth used 32 connections on a shared 32 MiB transfer and 16 one byte above it. Manual eight used less memory and finished sooner. | Remove header-triggered admission. Start Auto at up to four and require payload progress for rate trials. Cap primary concurrency at sixteen without Boost. |
+| Scheduling depended on the number and timing of particular refusals. | Remove compact-only batching, short recovery intervals, the one-millisecond slot delay and the special second-refusal policy. Keep the measured controller and ordinary backoff. |
+| The asynchronous disk write path changed at 32 MiB. The pause regression exercised a smaller download. | Remove the special offload path and its separate cancellation mechanism. Preserve normal write ordering and progress publication. |
+| A server can ignore a one-byte range and send an entire file. | A fresh Auto transfer can reuse the eligible full 200 response if it starts immediately. Paused, queued or conflicting transfers discard the response. Preserve ownership, size, encoding and content checks. |
+| The startup path persisted numeric IPv4 LAN pins separately and scanned unrelated names. | Persist numeric pins at add, keep DNS checks for hostnames, skip finished-name scans in folders with no finished rows and index only relevant reserved names. |
+| The torrent wake test manually consumed a notification. The browser test deduplicated input before parsing. | Drive the real planner loop with a quick check and a check that outlasts the notification waiter. Pass raw duplicate selectors to the same parser used by JNI. |
 
-Reviewed against [rust-skills 1.7.0](https://github.com/leonardomso/rust-skills/tree/0e94a9e517cb2539bfd30694f5d785f610c27374). Applied profiling and equal release settings (perf-profile-first, perf-release-profile), deferred clones and filtered collection construction (own-borrow-over-clone, perf-iter-lazy), bounded writes (perf-io-buffering), structured task ownership (async-joinset-structured, async-cancel-safety) and independent atomic counters (conc-atomic-ordering). The readiness bits carry no file data. The coordinator still owns worker admission. No compiler flag or forced inlining change was needed.
-
-### Recovery after a timed refusal
-
-On compact Auto plans a positive Retry-After for each excess request in the first refusal burst permits an earlier capacity check. Wait at least the server's deadline and a jittered one-second minimum. Probe one connection at a time. After admitting a probe, wait 125 ms for the first step. Later steps can follow every 62.5 ms if every active worker has written data. A refusal resets the sequence. A single surviving connection can keep that shorter base for the first refused probe only when the probe also received a positive hint. The second wait is then at least two seconds. A missing or zero hint, another failed probe or whole-download refusal restores ordinary backoff. A timer checks capacity when due. While more work can be admitted, a first write after at least 64 KiB can wake the coordinator to recheck progress. On servers already refusing excess work below four slots, wait one millisecond after a completion before recycling a slot to reduce overlap with server cleanup. Manual plans retain the original policy. See the [driver tests](../native/maglev-core/src/http_dl/driver/segments.rs) for deadline and mixed-hint checks, and the [model](../specs/adaptive-connections/README.md) for admission invariants.
-
-### Large transfers and compact ranges
-
-See the [third evaluation and memory measurements](../experiments/engines/results/v3/README.md). For Auto above 32 MiB without Boost, each lane can have one full buffer write in the blocking pool. Closing the write gate before draining it prevents a paused download from modifying a replacement run. A worker publishes written offsets before leaving the gate. The allocator experiment was specific to Linux.
-
-Compact ranges now use 128 KiB write blocks, with up to 4 MiB across 32 lanes. On compact plans use the initial response time to estimate whether moving a slow tail can pay for the new request. After a slow opening and an initial capacity refusal, combine only untouched, unclaimed ranges beyond the first four, retaining two waves per surviving slot. This reduces repeated response delays but can leave fewer requests available if the server suddenly expands. Downloads without a validator retain the existing single-response rule.
-
-### Constrained origins and ignored ranges
-
-[Iteration five](../experiments/engines/results/v5/README.md) records the eight previous losses and the extra stress cases. If a fresh compact run loses a recovery probe, it can combine never-issued ranges into one balanced wave when measured aggregate progress predicts that it will finish before the next permitted capacity check. No retry deadline changes. A slow opening keeps the existing two-wave policy.
-
-For fresh Auto downloads, an eligible full 200 response to the one-byte probe can pass to the transfer started by that same admission step. Never retain it on a record or across a queue wait. A one-byte 200 is ambiguous. Recheck by normal GET and preserve the changed-file error on a size mismatch. Keep the existing single-response rule for unvalidated fresh downloads.
+Reviewed against [rust-skills 1.7.0](https://github.com/leonardomso/rust-skills/tree/0e94a9e517cb2539bfd30694f5d785f610c27374). Use equivalent release settings and profile real transfers, defer clones, bound buffers by remaining work, keep task ownership with the coordinator and test externally visible behavior.

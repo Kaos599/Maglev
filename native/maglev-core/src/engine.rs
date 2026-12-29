@@ -1291,7 +1291,7 @@ impl MaglevEngine {
         engine.restore_trackers();
         engine.resume_pending_adds();
         if periodic_tick {
-            engine.start_tick_loop();
+            engine.start_tick_loop(Duration::ZERO);
         }
         // Apply queue and governance rules once before the first list call.
         let _ = engine.run(OP_TIMEOUT, engine.tick());

@@ -603,3 +603,32 @@ async fn pause_during_short_eof_checkpoint_keeps_the_written_prefix() {
     assert_eq!(fixture.downloads.update(ID, |rec, _| rec.held), Some(3));
     assert_eq!(fixture.saved().resume_offset(), 3);
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_same_second_revision_never_appends_to_a_date_only_checkpoint() {
+    const DATE: &str = "Mon, 01 Jan 2024 00:00:00 GMT";
+    for bounded in [false, true] {
+        let fixture = Fixture::with_validator(bounded, Some(DATE)).await;
+        let (mut socket, request) = fixture.request().await;
+        assert!(!request.contains("range:"), "{request}");
+        socket.write_all(format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: 8\r\nETag: W/\"new\"\r\nLast-Modified: {DATE}\r\nConnection: close\r\n\r\nrevision"
+        ).as_bytes()).await.unwrap();
+        fixture.wait_for_stop().await;
+        assert_eq!(fixture.downloads.state_of(ID), Some(State::Finished));
+        assert_eq!(fixture.finished_bytes().as_deref(), Some(&b"revision"[..]));
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_date_only_media_link_can_request_one_whole_bounded_body() {
+    const DATE: &str = "Mon, 01 Jan 2024 00:00:00 GMT";
+    let fixture = Fixture::with_validator(true, Some(DATE)).await;
+    let (_socket, resume) = fixture.request().await;
+    assert!(!resume.contains("range:"));
+    let client = fixture.downloads.client_for_id(ID).unwrap();
+    let (builder, _, append, _, _, chunked) = fixture.downloads.build_get(ID, &client, 0).unwrap();
+    let req = builder.build().unwrap();
+    assert_eq!(req.headers()[RANGE], "bytes=0-7");
+    assert!(!append && !chunked);
+}

@@ -550,11 +550,15 @@ fn generic_selectors_come_from_class_and_id_names_minus_exceptions() {
     assert!(got.iter().any(|s| s == "#sidebar-ad"), "got {got:?}");
     let none = hidden_selectors_with(&e, &[], &["nothing-here".to_string()], &Default::default());
     assert!(none.is_empty());
+    assert!(parse_exceptions("[]").unwrap().is_empty());
+    assert!(parse_exceptions("[1]").is_err());
+    let exceptions = parse_exceptions(r##"["#sidebar-ad","#sidebar-ad"]"##).unwrap();
+    assert_eq!(exceptions.len(), 1);
     let excepted = hidden_selectors_with(
         &e,
         &[],
         &["sidebar-ad".to_string()],
-        &["#sidebar-ad".to_string(), "#sidebar-ad".to_string()].into_iter().collect(),
+        &exceptions,
     );
     assert!(excepted.is_empty(), "got {excepted:?}");
 }

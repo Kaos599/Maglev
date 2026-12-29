@@ -1960,7 +1960,7 @@ async fn duplicate_keep_progress_survives_pause_substitution_and_restart() {
                 r.name = "a.bin".into();
                 r.state = State::Downloading;
                 r.size = Some(total);
-                r.validator = Some("v1".into());
+                r.validator = Some("\"v1\"".into());
                 r.resumable = true;
                 r.parts_ok = split;
                 r.segments = if split { 2 } else { 1 };
@@ -1968,7 +1968,7 @@ async fn duplicate_keep_progress_survives_pause_substitution_and_restart() {
             assert!(d.start_kept_copy(&id));
             let part = part_path(&dir, "a.bin");
             let side = sidecar_path(&dir, "a.bin");
-            let mut own = Sidecar::new(url, "a.bin", Some(total), Some("v1".into()));
+            let mut own = Sidecar::new(url, "a.bin", Some(total), Some("\"v1\"".into()));
             if split {
                 own.segments = segments::plan_split(total, 2);
                 own.segments[0].pos += 400;
@@ -3939,4 +3939,34 @@ async fn a_change_of_network_asks_only_for_the_bytes_that_are_missing() {
         RANGES.lock().unwrap().iter().filter(|(path, _)| path == "/switched.bin").map(|(_, range)| range.clone()).collect();
     assert!(!asked.is_empty() && asked.iter().all(|range| range.starts_with("bytes=1000-")), "{asked:?}");
     let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_complete_date_only_split_checkpoint_is_replaced_by_one_response() {
+    let (dir, port) = (tmp("legacy-date-split"), serve().await);
+    let d = build(&dir, &[]);
+    put(&d, &dir, port, State::Paused(PauseReason::User));
+    d.update("dl_a", |r, _| {
+        r.url = format!("http://127.0.0.1:{port}/lm.bin");
+        r.validator = Some("Wed, 01 Jan 2025 00:00:00 GMT".into());
+        r.held = LEN as u64;
+    });
+    let r = rec(&d);
+    let path = part_path(&dir, &r.name);
+    let mut mixed = vec![7u8; LEN];
+    mixed[LEN / 2..].fill(9);
+    std::fs::write(&path, mixed).unwrap();
+    let mut side = Sidecar::new(&r.url, &r.name, r.size, r.validator.clone());
+    side.segments = segments::plan_split(LEN as u64, 2);
+    for part in &mut side.segments {
+        part.pos = part.end + 1;
+    }
+    side.tail = publication::tail_of(&File::open(&path).unwrap(), &side);
+    side.save(&sidecar_path(&dir, &r.name)).unwrap();
+    assert_eq!(d.claim_part("dl_a"), Ok(false));
+    assert_eq!(rec(&d).held, LEN as u64);
+    d.resume("dl_a").unwrap();
+    wait_for(&d, State::Finished).await;
+    assert_eq!(std::fs::read(final_path(&dir, &r.name)).unwrap(), vec![7u8; LEN]);
+    let _ = std::fs::remove_dir_all(&dir);
 }

@@ -664,7 +664,9 @@ impl super::Downloads {
                     // The count in memory can be ahead of what was saved. That of a stop still being saved is right: the
                     // transfer saves it before it asks here again.
                     if !stop_open { r.held = part.held; }
-                    return Ok(part.whole);
+                    // Older versions could stitch same-second revisions under a date.
+                    // Fetch a complete response even if that checkpoint claims every byte.
+                    return Ok(part.whole && r.validator.as_deref().is_none_or(crate::http_dl::rules::strong_etag));
                 }
                 Found::Whole => return Ok(true),
                 Found::Taken if older_part(r) => return Ok(false),

@@ -738,7 +738,7 @@ impl Downloads {
                 },
                 size: r.info.size,
                 resumable: r.info.resumable,
-                splittable: r.ranges_ok && r.info.resumable && r.info.validator.as_deref().is_some_and(|v| !v.trim().is_empty()),
+                splittable: r.ranges_ok && r.info.resumable && r.info.validator.as_deref().is_some_and(crate::http_dl::rules::strong_etag),
                 url_display: display_url(&r.final_url),
             }),
             Err(f) => Err(probe_error(f)),
@@ -1411,7 +1411,6 @@ impl Downloads {
         for id in &ids {
             self.update(id, |rec, live| {
                 if let Some(t) = live.task.take() {
-                    if let Some(parts) = &live.parts { parts.close_writes(); }
                     t.abort();
                 }
                 // The state stays `Downloading` on disk, and `Restore` turns it into `Queued` at the next start.

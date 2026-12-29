@@ -52,14 +52,26 @@ pub enum ProbeVerdict {
     Stream,
 }
 
-/// A strong ETag wins; a weak one (`W/"..."`) is not a byte-exact validator, so Last-Modified is used instead.
+/// Restrict range stitching to RFC 9110 opaque tags that round-trip through HeaderValue.
+/// Dates can coincide across revisions. Weak tags and lossy, unquoted or combined fields
+/// cannot establish byte identity either.
+pub(super) fn strong_etag(value: &str) -> bool {
+    value.strip_prefix('"').and_then(|s| s.strip_suffix('"'))
+        .is_some_and(|s| s.bytes().all(|b| b == b'!' || (b'#'..=b'~').contains(&b)))
+}
+
+pub(super) fn range_matches(h: &Headers, stored: &str) -> bool {
+    strong_etag(stored) && h.etag.as_deref().map(str::trim) == Some(stored)
+}
+
+/// Keep dates for comparing full responses and refreshed links, never for joining ranges.
 pub fn pick_validator(etag: Option<&str>, last_modified: Option<&str>) -> Option<String> {
     if let Some(e) = etag.map(str::trim) {
         if !e.is_empty() && !e.starts_with("W/") && !e.starts_with("w/") {
             return Some(e.to_string());
         }
     }
-    last_modified.map(str::trim).filter(|l| !l.is_empty()).map(str::to_string)
+    last_modified.map(str::trim).filter(|l| !l.is_empty() && !strong_etag(l)).map(str::to_string)
 }
 
 /// `bytes 0-0/12345` gives `(Some(0), Some(0), Some(12345))`; `bytes */12345` gives `(None, None, Some(12345))`;
@@ -256,8 +268,13 @@ pub fn judge_response(status: u16, h: &Headers, held: u64, total: Option<u64>, r
         206 => {
             let cr = h.content_range.as_deref();
             if is_whole_body_206(cr, h.content_length) {
-                let total = cr.and_then(parse_content_range).and_then(|(_, _, t)| t).or(h.content_length);
-                Reply::Body { offset: 0, total }
+                let learned = cr.and_then(parse_content_range).and_then(|(_, _, t)| t).or(h.content_length);
+                if total.zip(learned).is_some_and(|(expected, got)| expected != got)
+                    || h.content_length.zip(learned).is_some_and(|(len, got)| len != got)
+                {
+                    return Reply::Event(Event::ValidatorChanged);
+                }
+                Reply::Body { offset: 0, total: learned }
             } else {
                 Reply::Event(Event::ValidatorChanged)
             }
@@ -279,7 +296,7 @@ pub fn judge_response(status: u16, h: &Headers, held: u64, total: Option<u64>, r
 
 /// Judges the response to a GET against what the probe taught us (`total` and `validator` as stored).
 /// A page instead of the file is `NotAFile`; a fresh 200 whose length or validator differs from the probe is a
-/// changed file. A header the GET does not send cannot be compared and is let through.
+/// changed file. A strong ETag must also accompany the body that could become a resumable prefix.
 ///
 /// A 200 to a resume empties the part file and starts over, so it is taken only when it can still be the same file:
 /// a length or validator that differs from the stored one is a changed file instead, and the bytes held stay until
@@ -293,10 +310,22 @@ pub fn judge_get(
     validator: Option<&str>,
     ranged: bool,
 ) -> Reply {
+    // A full GET for an untrusted checkpoint cannot finish it via a range error.
+    if status == 416 && !ranged {
+        return Reply::Event(Event::ValidatorChanged);
+    }
     let reply = judge_response(status, h, held, total, ranged);
     // Writing from 0 over bytes already held needs proof that it is the same file; with nothing held, only a header
     // that disagrees stops it.
     let same_file = || if held > 0 { proves_same_file(h, total, validator) } else { may_be_same_file(h, total, validator) };
+    // Even a whole GET may break and be resumed. Never checkpoint an unverified prefix
+    // under the strong tag from the probe. This includes an ignored range on restart.
+    if matches!(reply, Reply::Body { .. } | Reply::Event(Event::Got200OnResume))
+        && !is_page(h.content_type.as_deref())
+        && validator.is_some_and(|v| strong_etag(v) && !range_matches(h, v))
+    {
+        return Reply::Event(Event::ValidatorChanged);
+    }
     let offset = match &reply {
         Reply::Body { offset, .. } => *offset,
         Reply::Event(Event::Got200OnResume) if !same_file() => return Reply::Event(Event::ValidatorChanged),
@@ -304,6 +333,9 @@ pub fn judge_get(
     };
     if is_page(h.content_type.as_deref()) {
         return Reply::Event(Event::NotAFile);
+    }
+    if status == 206 && ranged && validator.is_some_and(|v| !strong_etag(v)) {
+        return Reply::Event(Event::ValidatorChanged);
     }
     if offset == 0 && !same_file() {
         return Reply::Event(Event::ValidatorChanged);
@@ -1441,9 +1473,33 @@ mod tests {
     }
 
     #[test]
+    fn a_whole_206_cannot_replace_the_expected_length() {
+        let mut body = Headers { content_range: Some("bytes 0-7/8".into()), ..h() };
+        assert_eq!(judge_get(206, &body, 0, Some(16), None, false), Reply::Event(Event::ValidatorChanged));
+        assert_eq!(judge_get(206, &body, 0, Some(8), None, false), Reply::Body { offset: 0, total: Some(8) });
+        body.content_length = Some(16);
+        assert_eq!(judge_get(206, &body, 0, None, None, false), Reply::Event(Event::ValidatorChanged));
+    }
+
+    #[test]
+    fn appending_requires_the_same_strong_etag() {
+        let unsatisfied = Headers { content_range: Some("bytes */1000".into()), ..h() };
+        assert_eq!(judge_get(416, &unsatisfied, 1000, Some(1000), Some("date"), false), Reply::Event(Event::ValidatorChanged));
+        for tag in [None, Some("W/\"v\""), Some("\"other\""), Some("v")] {
+            let whole = Headers { etag: tag.map(str::to_owned), content_length: Some(5000), ..h() };
+            for (held, ranged) in [(0, false), (1000, true)] {
+                assert_eq!(judge_get(200, &whole, held, Some(5000), Some("\"v\""), ranged), Reply::Event(Event::ValidatorChanged));
+            }
+            let part = Headers { etag: tag.map(str::to_owned), ..ranged_206(1000, 5000) };
+            assert_eq!(judge_get(206, &part, 1000, Some(5000), Some("\"v\""), true), Reply::Event(Event::ValidatorChanged));
+        }
+        assert_eq!(pick_validator(None, Some("\"looks-like-a-tag\"")), None);
+    }
+
+    #[test]
     fn get_resume_replies_pass_through() {
         assert_eq!(
-            judge_get(206, &ranged_206(1000, 5000), 1000, Some(5000), Some("\"v\""), true),
+            judge_get(206, &Headers { etag: Some("\"v\"".into()), ..ranged_206(1000, 5000) }, 1000, Some(5000), Some("\"v\""), true),
             Reply::Body { offset: 1000, total: Some(5000) }
         );
         let same = Headers { content_length: Some(5000), etag: Some("\"v\"".into()), ..h() };
@@ -1505,7 +1561,7 @@ mod tests {
         let bare = Headers { etag: Some("abc, 123".into()), last_modified: Some(date.into()), ..h() };
         assert_eq!(validator_matches(&bare, "abc, 123"), Some(true));
         let same = Headers { content_length: Some(5000), etag: Some("W/\"v\"".into()), ..h() };
-        assert_eq!(judge_get(200, &same, 1000, Some(5000), Some("\"v\""), true), Reply::Event(Event::Got200OnResume));
+        assert_eq!(judge_get(200, &same, 1000, Some(5000), Some("\"v\""), true), Reply::Event(Event::ValidatorChanged));
     }
 
     #[test]
@@ -1521,7 +1577,7 @@ mod tests {
             let etag_only = Headers { etag: Some("W/\"weak\"".into()), ..h() };
             assert_eq!(validator_matches(&etag_only, d), None, "{d}");
             assert_eq!(validator_matches(&h(), d), None, "{d}");
-            // A fresh download from 0, and a resume answered with its 206, both go on.
+            // The date can corroborate a whole response but cannot authorize an append.
             let whole = Headers { content_length: Some(5000), content_type: Some("application/octet-stream".into()), ..same.clone() };
             assert_eq!(judge_get(200, &whole, 0, Some(5000), Some(d), false), Reply::Body { offset: 0, total: Some(5000) }, "{d}");
             let part = Headers {
@@ -1530,7 +1586,7 @@ mod tests {
                 content_type: Some("application/octet-stream".into()),
                 ..same.clone()
             };
-            assert!(matches!(judge_get(206, &part, 1000, Some(5000), Some(d), true), Reply::Body { offset: 1000, .. }), "{d}");
+            assert_eq!(judge_get(206, &part, 1000, Some(5000), Some(d), true), Reply::Event(Event::ValidatorChanged), "{d}");
             assert!(!resume_met_a_page(206, &part, 1000, Some(5000), Some(d)), "{d}");
         }
         // A bare tag sent without quotes is still held to the ETag.

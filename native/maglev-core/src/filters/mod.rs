@@ -586,6 +586,11 @@ pub fn cosmetic(url: &str) -> Cosmetic {
     }
 }
 
+#[cfg(any(feature = "jni-bridge", test))]
+fn parse_exceptions(json: &str) -> serde_json::Result<HashSet<String>> {
+    serde_json::from_str(json)
+}
+
 /// The generic selectors for the classes and ids a page has, minus the page's exceptions.
 pub fn hidden_selectors_with(
     engine: &Engine,
