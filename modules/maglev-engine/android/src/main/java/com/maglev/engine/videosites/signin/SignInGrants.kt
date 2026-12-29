@@ -81,6 +81,17 @@ object SignInGrants {
         forQueue(c, queueId, read(c), LIVE).filter { it.optBoolean("active", true) }.map { it.optString("site") }.distinct()
     }
 
+    /** One fresh grant read for the Transfers poll. The admitted run still comes from current queue state. */
+    internal fun activeQueues(c: Context, queueIds: Set<String>): Set<String> = synchronized(SignInFiles.lock) {
+        val grants = read(c)
+        val runs = VideoWork.liveAccountRuns(c, queueIds)
+        grants.mapNotNullTo(HashSet()) { grant ->
+            val id = grant.optString("queue")
+            val run = runs[id]
+            id.takeIf { run != null && grant.optBoolean("active", true) && admitted(grant, run) }
+        }
+    }
+
     /** Prepare the entire retry in one write. Only the queue save can admit this run's grants. */
     fun prepareQueue(
         c: Context, queueId: String, previousRun: String?, run: String, sites: Set<String>, postGeneration: String? = null,
