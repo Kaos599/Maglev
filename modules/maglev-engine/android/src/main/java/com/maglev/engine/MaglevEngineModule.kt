@@ -376,6 +376,12 @@ class MaglevEngineModule : Module() {
         AsyncFunction("cancelResolve") { infoHash: String, promise: Promise ->
             io(promise) { EngineHost.cancelResolve(infoHash) }
         }
+        Function("trackerDefaults") {
+            requireContext().getSharedPreferences("trackers", Context.MODE_PRIVATE).getString("state", null)
+        }
+        Function("saveTrackerDefaults") { json: String ->
+            requireContext().getSharedPreferences("trackers", Context.MODE_PRIVATE).edit().putString("state", json).commit()
+        }
         AsyncFunction("addTorrent") { source: String, options: Map<String, Any?>?, promise: Promise ->
             io(promise) { EngineHost.addTorrent(source, options ?: emptyMap()) }
         }
@@ -864,6 +870,9 @@ class MaglevEngineModule : Module() {
 
         // False when this phone has no working WebView (Chrome and Android System WebView both off or broken): the
         // browser, browser sign-in and the Cloudflare check are hidden. Sync, so a screen can decide before it renders.
+        AsyncFunction("browserProxy") { address: String?, promise: Promise ->
+            com.maglev.engine.browser.BrowserProxy.configure(address) { promise.resolve(it) }
+        }
         Function("webViewAvailable") { WebViewSupport.available(context) }
 
         // Whether this is a phone where work ahead of time costs too much memory (WebViewSupport.lowMemory).

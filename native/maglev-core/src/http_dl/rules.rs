@@ -466,26 +466,34 @@ pub const RESERVE_BYTES: u64 = 200 * 1024 * 1024;
 /// ahead. FAT32's 4 GB limit then shows at the first write past it (EFBIG), with the same "bigger than the card's
 /// format allows" message.
 pub fn on_removable_card(folder: &std::path::Path) -> bool {
+    card_mount(folder).is_some()
+}
+
+/// Volume name and number of path components through its mount point, including the root.
+/// Android can expose one card through several FUSE views of the same volume.
+fn card_mount(folder: &std::path::Path) -> Option<(&str, usize)> {
     use std::path::Component;
     let mut parts = folder.components();
     if parts.next() != Some(Component::RootDir) {
-        return false;
+        return None;
     }
     let mut next = || match parts.next() {
         Some(Component::Normal(s)) => s.to_str(),
         _ => None,
     };
-    match (next(), next(), next()) {
-        (Some("storage"), Some(volume), _) => volume != "emulated" && volume != "self",
-        (Some("mnt"), Some("media_rw"), Some(_)) => true,
-        _ => false,
-    }
+    let (volume, depth) = match (next()?, next()?) {
+        ("storage", volume) => (volume, 3),
+        ("mnt", "media_rw") => (next()?, 4),
+        ("mnt", "runtime") if matches!(next()?, "default" | "read" | "write" | "full") => (next()?, 5),
+        ("mnt", "user" | "pass_through") if next()?.parse::<u32>().is_ok() => (next()?, 5),
+        _ => return None,
+    };
+    (!matches!(volume, "emulated" | "self" | "primary")).then_some((volume, depth))
 }
 
 /// Is `folder` on a removable card that isn't there now? Android takes the card's own folder away with it.
 pub fn card_is_out(folder: &std::path::Path) -> bool {
-    let depth = if folder.starts_with("/mnt/media_rw") { 4 } else { 3 };
-    on_removable_card(folder) && !folder.components().take(depth).collect::<std::path::PathBuf>().is_dir()
+    card_mount(folder).is_some_and(|(_, depth)| !folder.components().take(depth).collect::<std::path::PathBuf>().is_dir())
 }
 
 /// The biggest file FAT32 can hold: 4 GiB less one byte.
@@ -513,19 +521,7 @@ pub fn is_known_card_type(kind: &str) -> bool {
 /// `/mnt/media_rw/<id>` line (or a `/storage/<id>` line that is not the FUSE view). None when not on a card or
 /// not found.
 pub fn card_fs_type<'a>(folder: &std::path::Path, mounts: &'a str) -> Option<&'a str> {
-    use std::path::Component;
-    if !on_removable_card(folder) {
-        return None;
-    }
-    let mut parts = folder.components().skip(1).filter_map(|c| match c {
-        Component::Normal(s) => s.to_str(),
-        _ => None,
-    });
-    let volume = match (parts.next(), parts.next(), parts.next()) {
-        (Some("storage"), Some(v), _) => v,
-        (Some("mnt"), Some("media_rw"), Some(v)) => v,
-        _ => return None,
-    };
+    let (volume, _) = card_mount(folder)?;
     let real = format!("/mnt/media_rw/{volume}");
     let shown = format!("/storage/{volume}");
     mounts.lines().find_map(|line| {
@@ -1572,6 +1568,17 @@ mod tests {
     #[test]
     fn removable_cards_are_told_from_phone_storage() {
         use std::path::Path;
+        for view in ["runtime/default", "runtime/read", "runtime/write", "runtime/full", "user/10", "pass_through/0"] {
+            let folder = format!("/mnt/{view}/1234-ABCD/Download");
+            let path = Path::new(&folder);
+            assert!(on_removable_card(path));
+            assert_eq!(card_mount(path), Some(("1234-ABCD", 5)));
+            assert_eq!(card_fs_type(path, "/dev/block/x /mnt/media_rw/1234-ABCD exfat rw 0 0"), Some("exfat"));
+            assert!(!on_removable_card(Path::new(&format!("/mnt/{view}/emulated/0/Download"))));
+            assert!(!on_removable_card(Path::new(&format!("/mnt/{view}/primary/Download"))));
+        }
+        assert!(!on_removable_card(Path::new("/mnt/runtime/other/1234-ABCD")));
+        assert!(!on_removable_card(Path::new("/mnt/user/other/1234-ABCD")));
         assert!(on_removable_card(Path::new("/storage/1234-ABCD/Download/Maglev")));
         assert!(on_removable_card(Path::new("/storage/1234-ABCD")));
         assert!(on_removable_card(Path::new("/mnt/media_rw/1234-ABCD/Movies")));

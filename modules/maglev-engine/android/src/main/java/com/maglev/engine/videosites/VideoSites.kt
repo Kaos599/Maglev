@@ -2,6 +2,7 @@ package com.maglev.engine.videosites
 
 import android.content.Context
 import android.util.Log
+import com.maglev.engine.EngineHost
 import com.maglev.engine.browser.PrivateProfiles
 import com.maglev.engine.share.LinkSignIn
 import com.maglev.engine.util.OwnNetwork
@@ -1024,6 +1025,15 @@ object VideoSites {
         read.done.countDown()
     }
 
+    /** Unavailable settings have the same recovery action before and during a video read. */
+    private inline fun <T> proxySetup(load: () -> T): T = try {
+        load()
+    } catch (_: java.io.IOException) {
+        throw VideoSitesException(NETWORK, "Check your proxy settings and try again.")
+    }
+
+    private fun pageProxy(): String? = proxySetup { EngineHost.pageProxy() }
+
     /** Records one answer for every remaining holder. */
     private fun run(context: Context, read: Read) {
         try {
@@ -1033,7 +1043,7 @@ object VideoSites {
             ensureReadReady(context) { read.killing } // never downloads here: a read must not wait on yt-dlp's download (VideoSitesUpdater does that)
             ReadTiming.mark(id, host, "init", began)
             if (read.killing) throw VideoSitesException(CANCELLED, "Stopped.")
-            if (VideoHosts.isSnapchat(read.url)) {
+            if (VideoHosts.isSnapchat(read.url) && pageProxy() == null) {
                 val page = snapchatPage(read)
                 if (page != null) {
                     val text = trim(page).toString()
@@ -1094,8 +1104,8 @@ object VideoSites {
         stop: PhotoReader.Stop,
         account: ((String) -> Unit)?,
         checkStop: () -> Unit,
-        local: (java.net.URL) -> Boolean = { OwnNetwork.isOwn(OwnNetwork.hostOf(it), resolve = true) },
-        open: (java.net.URL) -> java.net.HttpURLConnection = { it.openConnection() as java.net.HttpURLConnection },
+        local: (java.net.URL) -> Boolean = { OwnNetwork.isOwn(OwnNetwork.hostOf(it), resolve = pageProxy() == null) },
+        open: (java.net.URL) -> java.net.HttpURLConnection = { url -> proxySetup { EngineHost.openPage(url) } },
     ): JSONObject? {
         var at = VideoHosts.snapchatSpotlight(link) ?: link
         var expected: String? = null
@@ -1325,6 +1335,8 @@ object VideoSites {
         // A kill that landed before the process started: don't start it. The kill loop covers the gap after this check.
         if (read.killing) throw VideoSitesException(CANCELLED, "Stopped.")
         val request = YoutubeDLRequest(read.target ?: read.url)
+        val proxy = pageProxy()
+        if (proxy != null) request.addOption("--proxy", proxy.replaceFirst("socks5://", "socks5h://"))
         build(request)
         if (acct != null) request.addOption("--cookies", acct.path)
         request.addOption("--socket-timeout", 20)
@@ -1343,7 +1355,7 @@ object VideoSites {
                 YtDlpInstall.pluginDir(context, installedVersion(context))?.let { request.addOption("--plugin-dirs", it.absolutePath) }
                 playerClientOption(read.url, acct != null, engine)?.let { request.addOption("--extractor-args", it) }
                 // The first YouTube read with the engine keeps yt-dlp's warnings, so a failed challenge reaches the log.
-                logRun = !read.memoryOnly && engine && JsEngine.claimFirstRunLog()
+                logRun = proxy == null && !read.memoryOnly && engine && JsEngine.claimFirstRunLog()
                 if (acct == null && !logRun) request.addOption("--no-warnings")
                 // Past the file lock: the process starts now.
                 onRunning?.invoke()
@@ -1371,6 +1383,10 @@ object VideoSites {
         } catch (e: YoutubeDL.CanceledException) {
             throw VideoSitesException(CANCELLED, "Stopped.")
         } catch (t: Throwable) {
+            if (proxy != null && !read.killing && listOf("socks", "proxy", "connection refused", "unreachable", "timed out")
+                    .any { t.message.orEmpty().contains(it, ignoreCase = true) }) {
+                throw VideoSitesException(NETWORK, "Couldn’t connect through SOCKS5. Check the address and login.")
+            }
             if (logRun) logFirstEngineRun(t.message, acct)
             if (read.killing) throw VideoSitesException(CANCELLED, "Stopped.")
             val e = classify(t.message, acct?.use, SignInSites.siteOf(read.url), read.url, VideoHosts.siteOf(VideoHosts.all(context), read.url) != null)
@@ -1436,6 +1452,7 @@ object VideoSites {
      * to the video read, so All is offered. The photo answer is cached like any read.
      */
     private fun photosOr(context: Context, read: Read, signedIn: Boolean, ytdlp: () -> Answer): Answer {
+        if (pageProxy() != null) return ytdlp()
         val site = PhotoReader.siteOf(read.url) ?: return ytdlp()
         // An explicit gallery is a public photo page. Do not request Reddit's account-only JSON.
         if (site == "Reddit" && VideoHosts.pathOf(read.url).startsWith("/gallery/")) {

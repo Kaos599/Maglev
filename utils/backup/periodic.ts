@@ -65,5 +65,5 @@ TaskManager.defineTask(BACKUP_TASK, async () => {
 
 export async function syncPeriodic(state?: Schedule) {
   if (!native) return;
-  await syncBackgroundJobs({ backupEnabled: async () => (state ?? await periodic<Schedule>('load')).enabled });
+  await syncBackgroundJobs({ task: BACKUP_TASK, enabled: async () => (state ?? await periodic<Schedule>('load')).enabled });
 }

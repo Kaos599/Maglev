@@ -1074,10 +1074,30 @@ async function main() {
     check('client: a thrown fetch becomes NetErr', events.length === 1 && events[0].type === 'NetErr', events);
     const hang = createStreamFn(() => new Promise(() => {}), { timers: s.timers, firstByteMs: 20000 });
     const ev2 = [];
-    const p = hang({ request: turnStep(turnInitial({ system: 'S', registry: new HandleRegistry() }), { type: 'Send', text: 'hi', enabled: true, warningAccepted: true, hasKey: true }).effects[1], presetId: 'openai', baseUrl: 'https://x.test/v1', model: 'm', apiKey: 'k' }, (e) => ev2.push(e), new AbortController().signal);
-    // The hung fetch ignores its signal here, so only check the timer was armed.
-    check('client: a 20 s first-byte timer is armed', s.timers.list.some((t) => t.at - s.timers.now === 20000));
-    void p;
+    const params = { request: turnStep(turnInitial({ system: 'S', registry: new HandleRegistry() }), { type: 'Send', text: 'hi', enabled: true, warningAccepted: true, hasKey: true }).effects[1], presetId: 'openai', baseUrl: 'https://x.test/v1', model: 'm', apiKey: 'k' };
+    const p = hang(params, (e) => ev2.push(e), new AbortController().signal);
+    await s.timers.advance(20000);
+    await p;
+    check('client: a stalled connection times out', ev2[0]?.type === 'NetErr');
+    const stuck = () => new Promise(() => {});
+    for (const [mime, status, body, expected] of [
+      ['text/event-stream', 200, null, 'NetErr'],
+      ['text/event-stream', 200, { getReader: () => ({ read: stuck, cancel: stuck }) }, 'NetErr'],
+      ['text/html', 200, { getReader: () => ({ cancel: stuck }) }, 'PortalErr'],
+      ['application/json', 429, null, 'HttpErr'],
+      ['application/json', 429, { getReader: () => ({ read: stuck, cancel: stuck }) }, 'HttpErr'],
+    ]) {
+      const stream = createStreamFn(async () => ({
+        ok: status === 200, status, body, text: stuck, headers: { get: key => key === 'content-type' ? mime : null },
+      }), { timers: s.timers, firstByteMs: 20000 });
+      const seen = [];
+      let finished = false;
+      void stream(params, e => seen.push(e.type), new AbortController().signal).then(() => { finished = true; });
+      await settle();
+      await s.timers.advance(20000);
+      await settle();
+      check('client releases stalled ' + mime + (body ? ' reader' : ' text'), finished && seen.length === 1 && seen[0] === expected, seen);
+    }
   }
   {
     // Review fix: a card's transfer that was listed before and is gone now expires the card.

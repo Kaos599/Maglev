@@ -5,8 +5,9 @@ import org.junit.Test
 
 class QuickShareTextTest {
     @Test fun separateTracksHaveOneTotal() {
-        assertEquals("You'll get 720p video\nVideo + audio · ~10.8 MB total", QuickShareText.youllGet("720p video", "~10.8 MB", joined = true))
-        assertEquals("You'll get 720p video\nVideo + audio · total size unknown", QuickShareText.youllGet("720p video", null, joined = true))
+        assertEquals("1080p video · 22.5 MB total", QuickShareText.youllGet("1080p video", "22.5 MB", joined = true))
+        assertEquals("720p video · ~10.8 MB total", QuickShareText.youllGet("720p video", "~10.8 MB", joined = true))
+        assertEquals("720p video · total size unknown", QuickShareText.youllGet("720p video", null, joined = true))
         assertEquals("You'll get 720p video · 9.5 MB", QuickShareText.youllGet("720p video", "9.5 MB"))
     }
 
