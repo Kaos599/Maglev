@@ -41,6 +41,91 @@ const NOT_NOW: &str = "This download can't be asked again with that session";
 #[derive(Clone, Copy)]
 struct Looked(bool);
 
+#[derive(Clone, Copy)]
+struct ManifestPrefix;
+
+// A playlist must be the document itself. A player page quoting manifest text is still a page.
+fn manifest_prefix(bytes: &[u8]) -> bool {
+    let text = String::from_utf8_lossy(bytes);
+    let mut root = text.trim_start_matches('\u{feff}').trim_start();
+    if let Some(rest) = root.strip_prefix("#EXTM3U") {
+        return rest.starts_with(char::is_whitespace) && rest.lines().any(|l| l.trim_start().starts_with("#EXT-X-"));
+    }
+    if let Some(xml) = root.strip_prefix("<?xml") {
+        let Some((_, rest)) = xml.split_once("?>") else { return false };
+        root = rest.trim_start();
+    }
+    while let Some(comment) = root.strip_prefix("<!--") {
+        let Some((_, rest)) = comment.split_once("-->") else { return false };
+        root = rest.trim_start();
+    }
+    root.strip_prefix("<MPD").is_some_and(|s| s.starts_with('>') || s.starts_with(char::is_whitespace))
+}
+
+/// Only inspect the response to the disposable probe, never consume bytes from a download.
+/// Keep the one-byte range contract. Some servers ignore it and send an entire playlist.
+pub(super) async fn probe_manifest(resp: &mut reqwest::Response, h: &Headers) -> bool {
+    if h.check || resp.status().as_u16() != 200 { return false; }
+    if resp.extensions().get::<ManifestPrefix>().is_some() { return true; }
+    let mime = h.content_type.as_deref().unwrap_or("").split(';').next().unwrap_or("").trim().to_ascii_lowercase();
+    if !matches!(mime.as_str(), "" | "text/plain" | "text/xml" | "application/xml" | "application/octet-stream") {
+        return false;
+    }
+    let mut prefix = Vec::new();
+    let _ = tokio::time::timeout(Duration::from_millis(250), async {
+        while prefix.len() < 4096 {
+            let Ok(Some(chunk)) = resp.chunk().await else { break };
+            prefix.extend_from_slice(&chunk[..chunk.len().min(4096 - prefix.len())]);
+            if manifest_prefix(&prefix) { break; }
+            if let Some(&first) = prefix.iter().find(|b| !b.is_ascii_whitespace()) {
+                if !matches!(first, b'#' | b'<' | 0xef) { break; }
+            }
+        }
+    }).await;
+    manifest_prefix(&prefix)
+}
+
+#[cfg(test)]
+mod manifest_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn extensionless_probe_sees_plain_and_mislabeled_manifests_but_leaves_pages_alone() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let client = Client::new();
+        for (mime, document, playlist) in [
+            ("text/plain", "#EXTM3U\n#EXT-X-VERSION:3", true),
+            ("text/html", "<?xml version='1.0'?><MPD type='static'/>", true),
+            ("text/html", "<html><script>let example='<MPD>'</script></html>", false),
+        ] {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let url = format!("http://{}/watch", listener.local_addr().unwrap());
+            let server = tokio::spawn(async move {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let mut buf = [0; 1024];
+                let _ = socket.read(&mut buf).await.unwrap();
+                socket.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: {mime}\r\nConnection: close\r\n\r\n{document}").as_bytes()).await.unwrap();
+            });
+            let result = probe_request(&client, &url, None, &LinkHeaders::default()).await;
+            server.await.unwrap();
+            if playlist {
+                assert!(matches!(result, Err(ProbeFail::Playlist)));
+            } else {
+                assert!(matches!(result, Err(ProbeFail::Html)));
+            }
+        }
+    }
+
+    #[test]
+    fn only_manifest_documents_match() {
+        assert!(manifest_prefix(b"\xef\xbb\xbf#EXTM3U\r\n#EXT-X-VERSION:3"));
+        assert!(manifest_prefix(b"<?xml version='1.0'?> <!-- note --> <MPD type='static'>"));
+        for body in ["<html><MPD></html>", "<MPData>", "#EXTM3U\n#EXTINF:5,Song", "#EXTM3Ujunk\n#EXT-X-", "<!--<MPD>"] {
+            assert!(!manifest_prefix(body.as_bytes()), "{body}");
+        }
+    }
+}
+
 /// Marks an answer whose page is a known check. Only an answer that is a web page is read, and none of it is kept: a
 /// page is never the file, so nothing else wants its body.
 pub(super) async fn mark_check(resp: &mut reqwest::Response, status: u16, h: &mut Headers) {
@@ -55,7 +140,7 @@ pub(super) async fn mark_check(resp: &mut reqwest::Response, status: u16, h: &mu
     let _ = tokio::time::timeout(MARKS_WAIT, async {
         while start.len() < MARKS_IN {
             match resp.chunk().await {
-                Ok(Some(c)) => start.extend_from_slice(&c),
+                Ok(Some(c)) => start.extend_from_slice(&c[..c.len().min(MARKS_IN - start.len())]),
                 _ => break,
             }
         }
@@ -63,6 +148,9 @@ pub(super) async fn mark_check(resp: &mut reqwest::Response, status: u16, h: &mu
     .await;
     start.truncate(MARKS_IN);
     h.check = crate::http_dl::rules::is_check_page(&String::from_utf8_lossy(&start));
+    if !h.check && status == 200 && manifest_prefix(&start) {
+        resp.extensions_mut().insert(ManifestPrefix);
+    }
     resp.extensions_mut().insert(Looked(h.check));
 }
 

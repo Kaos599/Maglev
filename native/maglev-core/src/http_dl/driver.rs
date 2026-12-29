@@ -2142,7 +2142,7 @@ impl Downloads {
 
 // ---- probe request ------------------------------------------------------------------------------------------------
 
-/// `GET` with `Range: bytes=0-0`. Only the start of a web page is read, to name a check; dropping the response closes
+/// `GET` with `Range: bytes=0-0`. A bounded prefix identifies a check or a mislabeled playlist; dropping the response closes
 /// the connection.
 async fn probe_request(
     client: &Client,
@@ -2163,6 +2163,9 @@ async fn probe_request(
     let mut headers = read_headers(resp.headers());
     let final_url = resp.url().to_string();
     session::mark_check(&mut resp, status, &mut headers).await;
+    if session::probe_manifest(&mut resp, &headers).await {
+        return Err(ProbeFail::Playlist);
+    }
     drop(resp);
     match classify_probe(status, &headers, &final_url) {
         ProbeVerdict::Ok(info) => {
