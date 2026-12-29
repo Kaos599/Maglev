@@ -21,6 +21,8 @@ A compact run can grow from four to eight, sixteen and thirty-two during its fir
 | Stall | Drain the workers. Discard unconfirmed opening growth or the last unmeasured rate trial. Preserve settled limits and server backoff. |
 | Refusal, Recover | Server backoff takes precedence over both kinds of growth. After waiting, the coordinator can restore one slot at a time up to the plan limit or a lower settled limit. |
 
+The model abstracts elapsed time into the precondition for Recover. In the driver, a compact transfer may try one extra connection after a jittered one-second minimum if each refusal in the initial burst includes a positive Retry-After and another connection is still serving the file. A longer server hint always wins. During this first recovery, progress on every active connection allows further probes one at a time at intervals of at least 125 ms. A missing or zero hint, a failed probe, a new burst or a refusal of the whole download turns off the shortcut for the rest of the run. The driver tests exercise the deadlines and mixed responses.
+
 `UnderCap` bounds primary requests. `FirstWave` restricts header growth to compact layouts before any slots are recycled. `RespectsRoom` prevents growth from overriding a refusal. `Drains` allows active requests to finish after a reduction.
 
 The model checks all compact layout sizes and the full limits of the other two plans. It represents the first-response bit set by a count because no worker is replaced during the first wave. It abstracts time, speed limits and progress into eligibility for each action. Smaller ordinary layouts clip the limit to the available ranges. Resume integrity, tail handover and mobile data accounting are covered by the link and Boost models and driver tests.

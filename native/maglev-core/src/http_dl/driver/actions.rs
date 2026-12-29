@@ -161,6 +161,10 @@ impl Downloads {
                 start_paused: opts.paused && reason.is_none(),
                 queued: opts.queued,
                 allow_lan: opts.allow_lan,
+                page_url,
+                // Only meaningful with a page to read again; without one there is nothing to mark.
+                from_read,
+                photo_suffix: opts.photo_suffix && from_read,
                 // A numeric IPv4 host already gives the exact pin. Persist it with the add,
                 // leaving hostnames to the resolver after governance permits the probe.
                 lan_pinned: if opts.allow_lan {
@@ -169,10 +173,6 @@ impl Downloads {
                 } else {
                     Vec::new()
                 },
-                page_url,
-                // Only meaningful with a page to read again; without one there is nothing to mark.
-                from_read,
-                photo_suffix: opts.photo_suffix && from_read,
                 backup_page_whole,
                 private_tab: opts.private_tab,
                 origin: Some(clip_text(opts.origin.as_deref(), 200)).filter(|o| !o.is_empty()),

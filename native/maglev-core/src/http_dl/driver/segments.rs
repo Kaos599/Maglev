@@ -355,6 +355,8 @@ pub(super) struct Room {
     pub(super) now: usize,
     /// Refusals that count toward the wait. One that was taken since takes one off.
     refusals: u32,
+    /// Only the first burst of explicitly timed refusals can use a shorter probe interval.
+    hinted_opening: bool,
     /// The last one tried was not refused so far.
     trial_since: Option<Instant>,
     next_try: Option<Instant>,
@@ -369,7 +371,7 @@ pub(super) struct Room {
 
 impl Room {
     pub(super) fn new(most: usize) -> Self {
-        Room { most, now: most, refusals: 0, trial_since: None, next_try: None, served: None, rest: None, alone: 0 }
+        Room { most, now: most, refusals: 0, hinted_opening: false, trial_since: None, next_try: None, served: None, rest: None, alone: 0 }
     }
 
     /// A connection that brought bytes was open until `at`.
@@ -397,7 +399,12 @@ impl Room {
         if tried || self.next_try.is_none_or(|t| now >= t) {
             self.refusals = self.refusals.saturating_add(1);
         }
-        let wait = ROOM_WAIT.saturating_mul(1 << self.refusals.saturating_sub(1).min(8)).min(ROOM_WAIT_MAX);
+        // A missing hint, a refusal of the whole download or a failed recovery
+        // probe permanently restores the ordinary backoff for this run.
+        self.hinted_opening &= !itself && !tried && self.next_try.is_none_or(|deadline| now < deadline)
+            && retry_after.is_some_and(|d| !d.is_zero());
+        let base = if self.hinted_opening { ROOM_WAIT / 2 } else { ROOM_WAIT };
+        let wait = base.saturating_mul(1 << self.refusals.saturating_sub(1).min(8)).min(ROOM_WAIT_MAX);
         let wait = if itself { wait.max(ROOM_WAIT_ALL) } else { wait };
         let until = now + wait.mul_f64(1.0 + 0.25 * jitter()).max(retry_after.unwrap_or_default());
         self.next_try = Some(self.next_try.map_or(until, |t| t.max(until)));
@@ -409,7 +416,7 @@ impl Room {
     pub(super) fn completed(&mut self, asked: Instant, now: Instant) {
         if let (Some(opened), Some(deadline)) = (self.trial_since, self.next_try) {
             if self.now < self.most && asked >= opened && now < deadline {
-                self.next_try = Some(now.max(opened + Duration::from_millis(250)));
+                self.next_try = Some(deadline.min(now.max(opened + Duration::from_millis(250))));
             }
         }
     }
@@ -1129,6 +1136,7 @@ impl Downloads {
         let mut warmup = compact && conns > AUTO_START;
         let mut tail_floor = TAIL_KEEP_BYTES;
         let mut room = Room::new(if automatic { conns.min(AUTO_START) } else { conns });
+        room.hinted_opening = compact;
         // Set when the server refused the download itself: no Wi-Fi segment starts before the time it named. Kept over
         // a stall, which starts the parts again but asks the same server from the same address.
         let mut resume_at: Option<Instant> = None;
@@ -1213,7 +1221,11 @@ impl Downloads {
                             // This deadline follows an admitted trial, never a refusal.
                             // A new 429/503 replaces it with the full server backoff.
                             if automatic {
-                                room.next_try = Some(now + REPORT_EVERY);
+                                let step = if room.hinted_opening { REPORT_EVERY / 2 } else { REPORT_EVERY };
+                                room.next_try = Some(now + step);
+                                if room.hinted_opening {
+                                    tick.reset_after(step);
+                                }
                             }
                             while let Some(idx) = waiting.pop_front() {
                                 if layout[idx].pos > layout[idx].end {
@@ -2859,6 +2871,99 @@ mod tests {
         for s in [408u16, 500, 502, 504] {
             assert!(matches!(judge_part(s, &h, 0, 9, 10, "v"), PartReply::Retry { .. }), "{s}");
         }
+    }
+
+    #[test]
+    fn only_the_opening_burst_gets_a_shorter_wait_for_timed_refusals() {
+        let mut room = Room::new(4);
+        room.hinted_opening = true;
+        let hint = Some(Duration::from_secs(1));
+        let mut now = Instant::now();
+        for (attempt, seconds) in [1, 4, 8].into_iter().enumerate() {
+            assert!(!room.refused(2, now, hint, now));
+            if attempt == 0 {
+                assert!(!room.refused(2, now, hint, now), "same burst");
+            }
+            assert_eq!(room.refusals, attempt as u32 + 1);
+            assert_eq!(room.hinted_opening, attempt == 0);
+            let deadline = room.next_try.unwrap();
+            let base = Duration::from_secs(seconds);
+            assert!((base..=base + base / 4).contains(&(deadline - now)), "attempt {attempt}");
+            assert!(!room.one_more(2, true, deadline - Duration::from_millis(1)));
+            assert!(room.one_more(2, true, deadline));
+            now = deadline;
+        }
+    }
+
+    #[test]
+    fn a_new_refusal_at_the_deadline_ends_the_burst_even_without_a_probe() {
+        let now = Instant::now();
+        let mut room = Room::new(4);
+        room.hinted_opening = true;
+        let hint = Some(Duration::from_secs(1));
+        assert!(!room.refused(3, now, hint, now));
+        let deadline = room.next_try.unwrap();
+        assert!(!room.one_more(3, false, deadline));
+        assert!(!room.refused(2, now, hint, deadline));
+        assert!(!room.hinted_opening);
+        assert_eq!(room.refusals, 2);
+        assert!(room.next_try.unwrap() >= deadline + ROOM_WAIT * 2);
+    }
+
+    #[test]
+    fn missing_or_zero_hints_restore_the_full_wait_in_either_order() {
+        let now = Instant::now();
+        let short = Some(Duration::from_secs(1));
+        for absent in [None, Some(Duration::ZERO)] {
+            for burst in [[short, absent, short], [absent, short, short]] {
+                let mut room = Room::new(4);
+                room.hinted_opening = true;
+                for (running, hint) in (1..=3).rev().zip(burst) {
+                    assert!(!room.refused(running, now, hint, now));
+                }
+                assert!(!room.hinted_opening);
+                assert_eq!(room.refusals, 1);
+                assert!(room.next_try.unwrap() >= now + ROOM_WAIT);
+            }
+        }
+    }
+
+    #[test]
+    fn manual_and_whole_download_refusals_keep_their_original_waits() {
+        let now = Instant::now();
+        let hint = Some(Duration::from_secs(1));
+        let mut manual = Room::new(4);
+        assert!(!manual.refused(2, now, hint, now));
+        assert!(!manual.hinted_opening);
+        assert!(manual.next_try.unwrap() >= now + ROOM_WAIT);
+
+        let mut compact = Room::new(4);
+        compact.hinted_opening = true;
+        assert!(!compact.refused(1, now, hint, now));
+        assert!(compact.refused(0, now, hint, now));
+        assert!(!compact.hinted_opening);
+        assert!(compact.resting(now));
+        assert!(compact.next_try.unwrap() >= now + ROOM_WAIT_ALL);
+        compact.served(now + ROOM_WAIT_ALL);
+        assert!(!compact.hinted_opening);
+    }
+
+    #[test]
+    fn a_fast_completion_cannot_lengthen_a_short_recovery_step() {
+        let now = Instant::now();
+        let mut room = Room::new(4);
+        room.hinted_opening = true;
+        let opened = now + Duration::from_secs(10);
+        assert!(!room.refused(1, now, Some(opened - now), now));
+        assert!(!room.refused(1, now, Some(Duration::from_secs(1)), now));
+        assert_eq!(room.next_try, Some(opened), "keep the longest hint");
+        assert!(room.one_more(1, true, opened));
+        // The coordinator sets this shorter deadline only after admitting the probe.
+        let deadline = opened + REPORT_EVERY / 2;
+        room.next_try = Some(deadline);
+        room.completed(opened, opened + Duration::from_millis(20));
+        assert_eq!(room.next_try, Some(deadline));
+        assert!(room.one_more(2, true, deadline));
     }
 
     #[test]
