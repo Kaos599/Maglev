@@ -2137,7 +2137,7 @@ export const highlightCopy = {
 /** app/settings/network.tsx, app/settings/network-advanced.tsx, components/settings/NetworkRestartBanner.tsx, utils/networkStatus.ts */
 export const networkAdvancedCopy = {
   rowTitle: 'Advanced',
-  rowSubtitle: 'Port, encryption, proxy, peer finding and blocked addresses.',
+  rowSubtitle: 'SOCKS5 proxy, port, encryption, peer discovery and blocked addresses.',
   pageTitle: 'Advanced network',
   restartTitle: 'Restart the downloader to apply these changes',
   restartAction: 'Restart',

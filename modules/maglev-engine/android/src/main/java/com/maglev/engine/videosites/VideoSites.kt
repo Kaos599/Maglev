@@ -2,6 +2,7 @@ package com.maglev.engine.videosites
 
 import android.content.Context
 import android.util.Log
+import com.maglev.engine.EngineHost
 import com.maglev.engine.browser.PrivateProfiles
 import com.maglev.engine.share.LinkSignIn
 import com.maglev.engine.util.OwnNetwork
@@ -1024,6 +1025,15 @@ object VideoSites {
         read.done.countDown()
     }
 
+    /** Unavailable settings have the same recovery action before and during a video read. */
+    private inline fun <T> proxySetup(load: () -> T): T = try {
+        load()
+    } catch (_: java.io.IOException) {
+        throw VideoSitesException(NETWORK, "Check your proxy settings and try again.")
+    }
+
+    private fun pageProxy(): String? = proxySetup { EngineHost.pageProxy() }
+
     /** Records one answer for every remaining holder. */
     private fun run(context: Context, read: Read) {
         try {
@@ -1033,7 +1043,7 @@ object VideoSites {
             ensureReadReady(context) { read.killing } // never downloads here: a read must not wait on yt-dlp's download (VideoSitesUpdater does that)
             ReadTiming.mark(id, host, "init", began)
             if (read.killing) throw VideoSitesException(CANCELLED, "Stopped.")
-            if (VideoHosts.isSnapchat(read.url) && com.maglev.engine.EngineHost.pageProxy() == null) {
+            if (VideoHosts.isSnapchat(read.url) && pageProxy() == null) {
                 val page = snapchatPage(read)
                 if (page != null) {
                     val text = trim(page).toString()
@@ -1094,8 +1104,8 @@ object VideoSites {
         stop: PhotoReader.Stop,
         account: ((String) -> Unit)?,
         checkStop: () -> Unit,
-        local: (java.net.URL) -> Boolean = { OwnNetwork.isOwn(OwnNetwork.hostOf(it), resolve = com.maglev.engine.EngineHost.pageProxy() == null) },
-        open: (java.net.URL) -> java.net.HttpURLConnection = { com.maglev.engine.EngineHost.openPage(it) },
+        local: (java.net.URL) -> Boolean = { OwnNetwork.isOwn(OwnNetwork.hostOf(it), resolve = pageProxy() == null) },
+        open: (java.net.URL) -> java.net.HttpURLConnection = { url -> proxySetup { EngineHost.openPage(url) } },
     ): JSONObject? {
         var at = VideoHosts.snapchatSpotlight(link) ?: link
         var expected: String? = null
@@ -1325,11 +1335,7 @@ object VideoSites {
         // A kill that landed before the process started: don't start it. The kill loop covers the gap after this check.
         if (read.killing) throw VideoSitesException(CANCELLED, "Stopped.")
         val request = YoutubeDLRequest(read.target ?: read.url)
-        val proxy = try {
-            com.maglev.engine.EngineHost.pageProxy()
-        } catch (_: java.io.IOException) {
-            throw VideoSitesException(NETWORK, "Check your proxy settings and try again.")
-        }
+        val proxy = pageProxy()
         if (proxy != null) request.addOption("--proxy", proxy.replaceFirst("socks5://", "socks5h://"))
         build(request)
         if (acct != null) request.addOption("--cookies", acct.path)
@@ -1446,7 +1452,7 @@ object VideoSites {
      * to the video read, so All is offered. The photo answer is cached like any read.
      */
     private fun photosOr(context: Context, read: Read, signedIn: Boolean, ytdlp: () -> Answer): Answer {
-        if (com.maglev.engine.EngineHost.pageProxy() != null) return ytdlp()
+        if (pageProxy() != null) return ytdlp()
         val site = PhotoReader.siteOf(read.url) ?: return ytdlp()
         // An explicit gallery is a public photo page. Do not request Reddit's account-only JSON.
         if (site == "Reddit" && VideoHosts.pathOf(read.url).startsWith("/gallery/")) {

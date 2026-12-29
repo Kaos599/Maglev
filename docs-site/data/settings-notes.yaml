@@ -496,8 +496,8 @@ licenses-read:
   summary: Opens the full GNU General Public License v3.0 text, the license Maglev
     uses, on GitHub.
 network-advanced:
-  summary: Opens the advanced network settings for port, peer finding, proxy,
-    encryption and the IP blocklist.
+  summary: Opens settings for the SOCKS5 proxy, port, encryption, peer discovery
+    and blocked addresses.
 network-dht:
   summary: Finds peers without a tracker through the distributed hash table.
   default: On
@@ -515,7 +515,8 @@ network-port:
   summary: The port Maglev listens on for incoming peer connections, from 1024 to 65535.
   default: "6881"
 network-proxy-enable:
-  summary: Sends peer and web traffic through a SOCKS5 proxy.
+  summary: Sets the SOCKS5 proxy for downloads and browsing. Maglev's browser
+    needs a proxy without a login.
   default: Off
 network-proxy-host:
   summary: The address of the SOCKS5 proxy.

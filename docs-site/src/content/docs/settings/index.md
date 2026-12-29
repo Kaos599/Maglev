@@ -59,7 +59,7 @@ Use the search box at the top of the **Settings** tab in Maglev to jump directly
 | <span id="setting-network-upnp">UPnP</span> | Connection | Asks your router to open the incoming port automatically. Default: On. |
 | <span id="setting-network-dht">DHT</span> | Connection | Finds peers without a tracker through the distributed hash table. Default: On. |
 | <span id="setting-network-lsd">Local peer discovery</span> | Connection | Finds peers for the same torrent on your local network. Default: On. |
-| <span id="setting-network-proxy-enable">SOCKS5 proxy</span> | Proxy | Sends peer and web traffic through a SOCKS5 proxy. Default: Off. |
+| <span id="setting-network-proxy-enable">SOCKS5 proxy</span> | Proxy | Sets the SOCKS5 proxy for downloads and browsing. Maglev's browser needs a proxy without a login. Default: Off. |
 | <span id="setting-network-proxy-host">Host</span> | Proxy | The address of the SOCKS5 proxy. Default: 127.0.0.1. |
 | <span id="setting-network-proxy-port">Port</span> | Proxy | The port the SOCKS5 proxy listens on. Default: 1080. |
 | <span id="setting-network-proxy-user">Username</span> | Proxy | The user name for a proxy that needs a login. Default: None. |
@@ -326,7 +326,7 @@ Use the search box at the top of the **Settings** tab in Maglev to jump directly
 | <span id="setting-network-wifi-only">Wi-Fi only</span> | General | Pauses downloads while you are on mobile data. Default: Off. |
 | <span id="setting-network-share-mobile">Share on mobile data</span> | General | Lets finished torrents keep uploading on mobile data; with it off, sharing waits for Wi-Fi. Default: Off. |
 | <span id="setting-network-vpn-only">Only download over a VPN</span> | General | Pauses downloads while no VPN is connected. Default: Off. |
-| <span id="setting-network-advanced">Advanced</span> | General | Opens the advanced network settings for port, peer finding, proxy, encryption and the IP blocklist. |
+| <span id="setting-network-advanced">Advanced</span> | General | Opens settings for the SOCKS5 proxy, port, encryption, peer discovery and blocked addresses. |
 
 ## Notifications
 
