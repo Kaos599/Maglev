@@ -78,6 +78,8 @@ const AUTO_MOBILE: usize = 2;
 const AUTO_BOOST_MAX: usize = 8;
 // Leave room for a tick that arrives just ahead of the 250 ms reporting interval.
 const AUTO_WINDOW: Duration = Duration::from_millis(240);
+/// Allow a second observation window for slow headers, still within the first wave.
+const HEADER_WINDOW: Duration = Duration::from_millis(480);
 
 /// Auto shares its ceiling with Boost. Manual choices grant mobile slots separately.
 fn primary_limit(layout_len: usize, requested: usize, boost: bool) -> usize {
@@ -1125,6 +1127,7 @@ impl Downloads {
         // How many Wi-Fi connections the server takes: the plan, until a refusal lowers it.
         let clock_start = Instant::now();
         let mut warmup = compact && conns > AUTO_START;
+        let mut tail_floor = TAIL_KEEP_BYTES;
         let mut room = Room::new(if automatic { conns.min(AUTO_START) } else { conns });
         // Set when the server refused the download itself: no Wi-Fi segment starts before the time it named. Kept over
         // a stall, which starts the parts again but asks the same server from the same address.
@@ -1254,7 +1257,10 @@ impl Downloads {
                 tokio::select! {
                     _ = shared.ready.notified(), if warmup => {
                         let verified = shared.first_headers.load(Ordering::Relaxed).count_ones() as usize;
-                        let eligible = clock_start.elapsed() < AUTO_WINDOW && !shared.retried.load(Ordering::Relaxed)
+                        if verified == AUTO_START && clock_start.elapsed() >= REPORT_EVERY / 4 {
+                            tail_floor = shared.write_block as u64;
+                        }
+                        let eligible = clock_start.elapsed() < HEADER_WINDOW && !shared.retried.load(Ordering::Relaxed)
                             && self.global_down_bps().is_none() && resume_at.is_none()
                             && self.update(id, |r, _| r.down_limit_bps == 0 && r.state == State::Downloading) == Some(true);
                         warmup = adaptive.as_mut().is_some_and(|a| a.on_headers(&mut room, verified, wifi_n, eligible));
@@ -1430,7 +1436,7 @@ impl Downloads {
                     },
                     _ = tick.tick() => {
                         let now = Instant::now();
-                        if clock_start.elapsed() >= AUTO_WINDOW {
+                        if clock_start.elapsed() >= HEADER_WINDOW {
                             warmup = false;
                         }
                         let layout = shared.snapshot();
@@ -1567,7 +1573,9 @@ impl Downloads {
                                     let avg = s.pos.saturating_sub(r.from) as f64 / age.as_secs_f64().max(0.001);
                                     let keep = if compact && age >= REPORT_EVERY && avg > 0.0 && free_speed >= 4.0 * avg
                                         && left > WRITE_BUF_BYTES as u64 && left as f64 > avg {
-                                        ((avg * 0.2) as u64).max(TAIL_KEEP_BYTES).min(left / 2)
+                                        // Progress is published a write block at a time. The next block
+                                        // may land while the helper waits for its response headers.
+                                        ((avg * 0.2) as u64).max(tail_floor).min(left / 2)
                                     } else {
                                         wifi_tail_keep(age, left, speed, free_speed)?
                                     };
@@ -2309,6 +2317,22 @@ mod tests {
             assert!(!slots.on_headers(&mut room, ceiling, ceiling, true));
             assert_eq!(room.now, ceiling);
         }
+    }
+
+    #[test]
+    fn compact_headers_can_arrive_after_the_first_empty_report() {
+        let now = Instant::now();
+        let mut room = Room::new(4);
+        let mut slots = AdaptiveSlots::new(16, now, 0);
+        // The first four requests are still waiting for their headers at the reporting tick.
+        slots.sample(&mut room, now + REPORT_EVERY, 0, false);
+        assert_eq!(room.now, 4);
+        let arrival = REPORT_EVERY + REPORT_EVERY / 4;
+        assert!(slots.on_headers(&mut room, 4, 4, arrival < HEADER_WINDOW));
+        assert_eq!(room.now, 8);
+        assert!(slots.provisional(4));
+        assert!(!slots.on_headers(&mut room, 8, 8, REPORT_EVERY * 2 < HEADER_WINDOW));
+        assert_eq!(room.now, 8);
     }
 
     #[test]
@@ -4914,6 +4938,26 @@ mod tests {
         run.set_limit(0);
         run.set_limit(1000);
         assert!(run.reserve_bytes(1).is_zero());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_compact_handoff_can_land_exactly_after_an_inflight_block() {
+        let dir = tmpdir("compact-tail-block");
+        let file = File::create(dir.join("f")).unwrap();
+        let total = 16 * MIN_PART_BYTES;
+        let mut run = PartsShared::new(file, plan_split(total, 16), total, ETAG.into(), 0, Arc::default());
+        run.write_block = WRITE_BUF_BYTES / 2;
+        let block = run.write_block as u64;
+        let end = MIN_PART_BYTES - 1;
+        // A second block is on its way to disk while the helper receives its headers.
+        run.segs.lock()[0].pos = block;
+        assert_eq!(run.claim(0, block, run.write_block), run.write_block);
+        assert_eq!(run.take_tail(0, block + TAIL_KEEP_BYTES, end), None);
+        assert_eq!(run.take_tail(0, block * 2, end), Some(16));
+        assert_eq!(run.claim(0, block * 2, run.write_block), 0);
+        assert_eq!(run.claim(16, block * 2, run.write_block), run.write_block);
+        assert!(valid_layout(&run.snapshot(), total));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

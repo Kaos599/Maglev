@@ -14,7 +14,7 @@ A compact run can grow from four to eight, sixteen and thirty-two during its fir
 | --- | --- |
 | Admit, Finish | Start a queued range under the current limit or reclaim a finished slot. The first completion closes the header shortcut. |
 | Verify, HeaderGrow | Count each distinct, validated range response once. A full set allows one provisional doubling, clipped to the plan. Existing responses count toward the next doubling. |
-| CloseWave | The reporting deadline or an ineligible notification ends header growth. |
+| CloseWave | Header growth ends at 480 ms or on an ineligible notification. The first 250 ms report can pass while requests still await headers. |
 | ConfirmOpening | A full set of active workers making progress confirms the provisional opening count. |
 | Grow, Accept | A comparable throughput sample can start a rate trial. A gain above 5% accepts the trial and allows another doubling if work remains. |
 | NoGain | Return to the previous measured limit. Already running ranges finish in place. |
