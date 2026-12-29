@@ -39,6 +39,7 @@ object BlocklistParser {
     const val MIN_DOMAINS = 1000
     const val MAX_BYTES = 10 * 1024 * 1024
 
+    private val whitespace = Regex("\\s+")
     private val label = Regex("^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$")
     private val localNames = setOf(
         "localhost", "localhost.localdomain", "local", "broadcasthost",
@@ -84,7 +85,7 @@ object BlocklistParser {
         // Hosts and plain lines: `#` starts a comment.
         val body = line.substringBefore('#').trim()
         if (body.isEmpty()) return emptyList()
-        val tokens = body.split(Regex("\\s+"))
+        val tokens = body.split(whitespace)
         if (tokens.size == 1) return listOfNotNull(clean(tokens[0]))
         if (tokens[0] !in hostsIps) return emptyList()
         return tokens.drop(1).mapNotNull { clean(it) }
