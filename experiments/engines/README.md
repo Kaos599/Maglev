@@ -1,6 +1,6 @@
 # Engine comparison
 
-[Parallel comparison](results/v1/retest.md) · [Initial comparison](results/v1/report.md) · [Tuning history](results/v1/README.md)
+[Final settings](results/v1/settings.md) · [Parallel comparison](results/v1/retest.md) · [Initial comparison](results/v1/report.md) · [Tuning history](results/v1/README.md)
 
 This Linux experiment exercises the real transfer engines with synthetic HTTP responses and private torrents. It runs outside the app. The repository contains the adapters, fixtures and measurements. The installer fetches upstream releases separately and verifies SHA-256 before extracting.
 

@@ -31,3 +31,33 @@ class ReportTest(unittest.TestCase):
     def test_duplicate_is_rejected(self):
         with self.assertRaises(ValueError):
             self.render(self.controls * 2)
+
+
+class ParallelTest(unittest.TestCase):
+    def test_partition_and_controls(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from unittest.mock import patch
+        from parallel import main
+        from run import ALL
+        from origin import CASES
+
+        def capture(argv, check):
+            self.assertTrue(check)
+            self.assertEqual(argv[3], './benchmark.sh')
+            cases = argv[argv.index('--cases') + 1:argv.index('--rounds')]
+            engines = argv[argv.index('--engines') + 1:argv.index('--cases')]
+            with argv[-1].open('x') as output:
+                for engine in engines:
+                    for case in cases:
+                        print(engine, case, file=output)
+
+        with TemporaryDirectory() as folder, patch('parallel.os.sched_getaffinity', return_value=set(range(5))), \
+                patch('parallel.subprocess.run', side_effect=capture):
+            main(Path(folder))
+            contents = (Path(folder) / 'matrix.jsonl').read_text().splitlines()
+            engines = ['maglev', 'aria', 'mister', 'fluxdown', 'baseline']
+            self.assertCountEqual(contents, [f'{engine} {case}' for engine in engines for case in ALL])
+            for mode in ['manual8', 'manual16']:
+                rows = (Path(folder) / (mode + '.jsonl')).read_text().splitlines()
+                self.assertCountEqual(rows, [f'{mode} {case}' for case in CASES])

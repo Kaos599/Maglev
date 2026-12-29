@@ -28,3 +28,22 @@ To regenerate the tables from the suite directory, run
 python3 summarize.py results/v1/matrix.jsonl
 python3 summarize.py results/v1/retest.jsonl
 ```
+
+## Parallel results and checks
+
+The archive contains 1,195 samples including pilots. All 300 transfers in each main matrix and all 162 final mode checks passed full byte comparison. The final Auto rerun reached all four limits three times and took a median 9.33 seconds on elastic against 15.04 seconds at the default eight parts. This is still above the seven-second ideal.
+
+Maglev Auto finished first in 7 of 20 cases, including all three private torrents. It was within 5% of the lowest time in 10. It had the lowest peak RSS in 11 and the lowest CPU time in 7. The nearest competitor on the changing 4 → 8 → 16 → 2 origin was Mister at 12.11 seconds against Maglev's 10.53. Maglev reached 16 active responses twice in three runs. Neither result implies a general speed lead. aria2-next won 11 cases, including high latency, redirects and the file without a validator. Maglev keeps that last transfer on one connection to avoid combining different versions.
+
+The original Auto comparison also shows costs. Peak RSS grew by more than 5% on nine scenarios relative to old Auto, even with smaller write buffers. On the single-response origin, the new build took 4.29 seconds twice. In [five additional paired rounds](recheck-single.jsonl) its median was 3.05 seconds against 3.06 for old Auto. The 4.28-second delay appeared once on old Auto. Those extra measurements stay outside the original score.
+
+[Final settings](settings.md) compares Auto, manual eight and manual sixteen. Do not combine the fastest mode from each row into a score. Picking more connections upfront can help when an origin readily serves them. The same strategy draws more refusals on restrictive origins.
+
+| Additional file | Purpose |
+| --- | --- |
+| par-intermediate.jsonl | Three rounds of the first tuning on CPU 0, to compare with the smaller write blocks and faster reconnect. |
+| manual8.jsonl, manual16.jsonl | Fixed-count controls for the second tuning on CPUs 3 and 4. |
+| recheck-engine.jsonl | Three Auto rounds of the second tuning without CPU pinning, while other workers were active. Each reached 4 → 8 → 16 → 2. Median time was 9.34 seconds. |
+| latest.jsonl | Final build `d4f59db74`. The only further engine change extends early tail handoff to fixed counts. All Auto and fixed-count cases were repeated. The slow-lane, shared, per-flow, disconnect and short fixed tests alternated on CPU 0. Remaining fixed tests ran on CPUs 3 and 4. Auto ran on CPUs 1 and 2. |
+
+The host exposed five logical CPU IDs under a shared quota of four CPUs. Workers ran concurrently with variable overlap. For the four-way comparison the groups in [parallel.py](../../parallel.py) each used a dedicated logical CPU. The baseline ran separately on CPU 3. Each group used a separate network namespace. The extra verification rounds used available CPUs as workers finished. Raw files keep the original worker iteration numbers.
