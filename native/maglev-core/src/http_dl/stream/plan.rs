@@ -315,8 +315,60 @@ fn dash_audio_id(set: &super::dash::AudioSet) -> String {
     identity("da1", &format!("{:?}", (&set.manifest_id, &set.lang, &set.label, best)))
 }
 
+// A separate track has to pass through the AAC muxer. Prefer an advertised AAC
+// representation within the chosen language, then an unknown one over a known failure.
+// Audio-only manifests and existing download identities keep their original representation.
+fn join_rep(set: &super::dash::AudioSet) -> Option<&DashRep> {
+    set.reps.iter().max_by_key(|rep| {
+        let codecs = rep.codecs.as_deref();
+        let aac = codecs.is_some_and(|s| s.split(',').any(|token| {
+            let c = token.trim().to_ascii_lowercase();
+            c == "aac" || c == "mp4a" || c.starts_with("mp4a.40.")
+        }));
+        (aac, !super::incompatible_join_audio(codecs), rep.bandwidth)
+    })
+}
+
+fn join_identity(set: &super::dash::AudioSet, rep: &DashRep) -> String {
+    let sound = (&rep.representation_id, &rep.lang, &rep.codecs, rep.bandwidth);
+    identity("da2", &format!("{:?}", (&set.manifest_id, &set.lang, &set.label, sound)))
+}
+
+// Match across the whole manifest. A duplicate within one set is just as ambiguous
+// as two sets with the same IDs. Never fall through to another language on refresh.
+fn unique_join<'a>(d: &'a Dash, id: &str) -> Option<&'a DashRep> {
+    let mut matches = d.audio.iter().flat_map(|set| {
+        set.reps.iter().filter(move |rep| join_identity(set, rep) == id)
+    });
+    let first = matches.next()?;
+    if matches.next().is_some() { return None; }
+    Some(first)
+}
+
 pub fn probe_dash(d: &Dash) -> StreamProbe {
-    let automatic = d.audio.first().map(dash_audio_id);
+    // Build the identity index only for mixed-codec manifests. Each representation
+    // is hashed once for the index, even when many languages need alternatives.
+    let counts = std::cell::OnceCell::new();
+    let join_choice = |set: &super::dash::AudioSet| {
+        let best = set.best();
+        if let Some((rep, old)) = join_rep(set).zip(best) {
+            if !std::ptr::eq(rep, old) {
+                let by_id = counts.get_or_init(|| {
+                    let mut counts = std::collections::HashMap::new();
+                    for set in &d.audio {
+                        for r in &set.reps {
+                            *counts.entry(join_identity(set, r)).or_insert(0usize) += 1;
+                        }
+                    }
+                    counts
+                });
+                let id = join_identity(set, rep);
+                if by_id.get(&id) == Some(&1) { return (id, Some(rep.bandwidth)); }
+            }
+        }
+        (dash_audio_id(set), best.map(|r| r.bandwidth))
+    };
+    let automatic = d.audio.first().map(|set| join_choice(set).0);
     let has_sets = !d.audio.is_empty();
     let mut variants: Vec<VariantOut> = d
         .video
@@ -363,11 +415,14 @@ pub fn probe_dash(d: &Dash) -> StreamProbe {
     } else {
         d.audio
             .iter()
-            .map(|a| AudioOut {
-                id: dash_audio_id(a),
-                lang: a.lang.clone(),
-                name: a.label.clone(),
-                bandwidth: a.best().map(|r| r.bandwidth),
+            .map(|a| {
+                let (id, bandwidth) = join_choice(a);
+                AudioOut {
+                    id,
+                    lang: a.lang.clone(),
+                    name: a.label.clone(),
+                    bandwidth,
+                }
             })
             .collect()
     };
@@ -379,6 +434,9 @@ pub fn probe_dash(d: &Dash) -> StreamProbe {
 pub fn select_dash<'a>(d: &'a Dash, spec: &StreamSpec) -> Result<(&'a DashRep, Option<&'a DashRep>), StreamError> {
     // Positional IDs are kept for downloads saved before the audio identity was recorded.
     let choose = |id: &str| {
+        if !d.video.is_empty() && id.starts_with("da2") {
+            return unique_join(d, id);
+        }
         let mut sets = d.audio.iter().filter(|a| dash_audio_id(a) == id || format!("a{}", a.index) == id);
         let first = sets.next()?;
         if sets.next().is_some() { return None; }
@@ -962,6 +1020,48 @@ mod tests {
         assert_eq!(select_dash(&d, &auto).unwrap().1.unwrap().lang.as_deref(), Some("en"));
         d.audio.remove(0);
         assert!(select_dash(&d, &explicit).is_err());
+    }
+
+    #[test]
+    fn dash_prefers_joinable_audio_without_changing_saved_choices() {
+        let mut d = dash(&DASH_BODY.replace(
+            r#"<Representation id="a" bandwidth="128000"/>"#,
+            r#"<Representation id="a" bandwidth="128000" codecs="opus"/>
+               <Representation id="b" bandwidth="96000" codecs="mp4a.40.2"/>"#,
+        ));
+        let old = dash_audio_id(&d.audio[0]);
+        let probe = probe_dash(&d);
+        let picked = spec(StreamKind::Dash, &probe.variants[0].id, Some(&probe.audio_tracks[0].id));
+        assert_eq!(probe.audio_tracks[0].bandwidth, Some(96000));
+        assert_eq!(select_dash(&d, &picked).unwrap().1.unwrap().bandwidth, 96000);
+        assert_eq!(select_dash(&d, &spec(StreamKind::Dash, &probe.variants[0].id, None)).unwrap().1.unwrap().bandwidth, 96000);
+        assert_eq!(select_dash(&d, &spec(StreamKind::Dash, "v0.0", Some(&old))).unwrap().1.unwrap().bandwidth, 128000);
+        let other = d.audio[0].reps.remove(0);
+        assert_eq!(select_dash(&d, &picked).unwrap().1.unwrap().bandwidth, 96000);
+        d.audio[0].reps[0] = other;
+        assert!(select_dash(&d, &picked).is_err());
+        d.video.clear();
+        assert_eq!(select_dash(&d, &spec(StreamKind::Dash, &old, None)).unwrap().0.bandwidth, 128000);
+    }
+
+    #[test]
+    fn dash_anonymous_audio_uses_bandwidth_and_refuses_ambiguous_refreshes() {
+        let mut d = dash(&DASH_BODY.replace(
+            r#"<Representation id="a" bandwidth="128000"/>"#,
+            r#"<Representation bandwidth="128000" codecs="opus"/>
+               <Representation bandwidth="96000" codecs="mp4a.40.2"/>
+               <Representation bandwidth="64000" codecs="mp4a.40.2"/>"#,
+        ));
+        let p = probe_dash(&d);
+        let choice = spec(StreamKind::Dash, &p.variants[0].id, Some(&p.audio_tracks[0].id));
+        assert_eq!(select_dash(&d, &choice).unwrap().1.unwrap().bandwidth, 96000);
+        let duplicate = d.audio[0].reps[1].clone();
+        d.audio[0].reps.push(duplicate);
+        assert!(select_dash(&d, &choice).is_err());
+        assert_ne!(probe_dash(&d).audio_tracks[0].id, p.audio_tracks[0].id);
+        d.audio.push(d.audio[0].clone());
+        d.audio.last_mut().unwrap().reps.pop();
+        assert!(select_dash(&d, &choice).is_err());
     }
 
     #[test]
