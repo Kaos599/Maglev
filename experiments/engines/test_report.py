@@ -198,3 +198,40 @@ class DiagnosticsTest(unittest.TestCase):
             compare([row])
         with self.assertRaises(ValueError):
             compare([row, row])
+
+
+class UnseenTest(unittest.TestCase):
+    def test_each_worker_owns_whole_cases_and_order_is_balanced(self):
+        from unseen import MEMORY, MODES, PROFILES, ROUNDS, SHARDS, order
+        from run import ALL, FIELD_CASES, STRESS_CASES
+        from holdout import PROFILES as old_profiles
+        self.assertCountEqual([c for shard in SHARDS for c in shard], list(PROFILES))
+        self.assertFalse(set(PROFILES).intersection([*ALL, *FIELD_CASES, *STRESS_CASES, *old_profiles]))
+        for memory, profiles in [(False, PROFILES), (True, MEMORY)]:
+            for case in profiles:
+                rounds = [order(case, i, memory) for i in range(ROUNDS)]
+                for position in zip(*rounds):
+                    self.assertCountEqual(position, MODES)
+
+    def test_missing_and_calendar_retry_headers_have_distinct_delays(self):
+        from origin import retry_hint
+        self.assertEqual(retry_hint(None, 0.25), ({}, None))
+        self.assertEqual(retry_hint(1, 0.25), ({'Retry-After': '1'}, 1))
+        self.assertEqual(retry_hint('date', 0.25), ({'Retry-After': 'Thu, 01 Jan 1970 00:00:02 GMT'}, 1.75))
+
+    def test_rollup_includes_children_and_does_not_invent_missing_fields(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from unittest.mock import patch
+        from memory_suite import memory
+        with TemporaryDirectory() as tmp, patch('memory_suite.Path', return_value=Path(tmp)):
+            for pid, parent in [(10, 1), (11, 10), (20, 1)]:
+                proc = Path(tmp) / str(pid)
+                proc.mkdir()
+                (proc / 'stat').write_text(f'{pid} (process) R {parent}')
+                (proc / 'smaps_rollup').write_text(
+                    'Rss: 2048 kB\nPss: 1024 kB\nPss_Anon: 256 kB\n' +
+                    ('Pss_File: 768 kB\n' if pid != 11 else ''))
+            row = memory([10])
+        self.assertEqual(row, dict(processes=2, roots_sampled=1, rss_kib=4096, pss_kib=2048,
+                                   pss_anon_kib=512, pss_file_kib=None, pss_shmem_kib=None))

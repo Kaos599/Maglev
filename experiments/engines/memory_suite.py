@@ -42,29 +42,35 @@ def memory(roots):
         if expanded == tree:
             break
         tree = expanded
-    rss, pss, count, pss_count = 0, 0, 0, 0
-    seen = set()
+    # A missing rollup field on any sampled process makes that sum unknown.
+    keys = ('Rss', 'Pss', 'Pss_Anon', 'Pss_File', 'Pss_Shmem')
+    seen = {}
     for pid in tree:
         try:
             fields = (Path('/proc') / str(pid) / 'smaps_rollup').read_text().splitlines()
-            values = {line.split(':', 1)[0]: int(line.split()[1]) for line in fields if line.startswith(('Rss:', 'Pss:'))}
-            rss += values['Rss']; count += 1; seen.add(pid)
-            if 'Pss' in values:
-                pss += values['Pss']; pss_count += 1
+            values = {line.split(':', 1)[0]: int(line.split()[1]) for line in fields
+                      if line.split(':', 1)[0] in keys}
+            if 'Rss' in values:
+                seen[pid] = values
         except (OSError, KeyError, ValueError, IndexError):
             pass
-    return {'rss_kib': rss if count else None, 'pss_kib': pss if pss_count == count and count else None, 'processes': count, 'roots_sampled': len(set(roots) & seen)}
+    result = dict(processes=len(seen), roots_sampled=len(set(roots) & seen.keys()))
+    for key in keys:
+        complete = seen and all(key in values for values in seen.values())
+        result[key.lower() + '_kib'] = sum(v[key] for v in seen.values()) if complete else None
+    return result
 
 
-def run(engine, case, count, timeout, interval):
-    data = random.Random(739).randbytes(int(CASES[case]['size'] * MIB))
+def run(engine, case, count, timeout, interval, *, config=None, seed=739):
+    cfg = CASES[case] if config is None else config
+    data = random.Random(seed).randbytes(int(cfg['size'] * MIB))
     with tempfile.TemporaryDirectory() as tmp, ExitStack() as stack:
         children, outputs, metrics, logs = [], [], [], []
         for i in range(count):
             out = Path(tmp) / str(i); out.mkdir()
             stats = {}
             metrics.append(stats)
-            source = stack.enter_context(origin(case, data, stats))
+            source = stack.enter_context(origin(case, data, stats, config=cfg))
             if engine in ('maglev', 'baseline', 'default', 'old8'):
                 build, parts = build_settings(engine)
                 binary = Path(os.environ.get('MAGLEV_BENCH_ENGINES', '/tmp/engines')) / build

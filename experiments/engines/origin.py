@@ -4,6 +4,7 @@ import re
 import threading
 import time
 from contextlib import contextmanager
+from email.utils import formatdate
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 MIB = 1 << 20
@@ -35,6 +36,16 @@ class Server(ThreadingHTTPServer):
     def handle_error(self, request, client_address):
         if not isinstance(__import__('sys').exception(), OSError):
             super().handle_error(request, client_address)
+
+
+def retry_hint(style, now):
+    """Return the header and the actual delay requested by this clock."""
+    if style is None:
+        return {}, None
+    if style == 'date':
+        deadline = int(now) + 2
+        return {'Retry-After': formatdate(deadline, usegmt=True)}, deadline - now
+    return {'Retry-After': str(style)}, style
 
 
 def cover(spans, start, end):
@@ -113,10 +124,18 @@ def origin(case, data, metrics, *, config=None):
                             metrics['retry_at'] = now
                             return self.empty(502, **{'Retry-After': str(cfg['retry_once'])})
                         metrics.setdefault('retry_gap', now - metrics['retry_at'])
-                    cap = max(c for c in caps if c[0] <= time.monotonic() - start)[1]
-                    if len(active) >= cap or (cfg.get('busy') and not metrics['refused']):
+                    elapsed = time.monotonic() - start
+                    cap = max(c for c in caps if c[0] <= elapsed)[1]
+                    refused = len(active) >= cap or (cfg.get('busy') and not metrics['refused'])
+                    if refused:
+                        headers, wait = retry_hint(cfg.get('retry_after', 1), time.time())
+                    if cfg.get('decisions'):
+                        metrics.setdefault('decisions', []).append(dict(
+                            t=round(elapsed, 6), offset=a, active_before=len(active), cap=cap,
+                            refused=bool(refused), wait_s=wait if refused else None))
+                    if refused:
                         metrics['refused'] += 1
-                        return self.empty(503 if cfg.get('busy') else 429, **{'Retry-After': '1'})
+                        return self.empty(503 if cfg.get('busy') else 429, **headers)
                     lane += 1
                     idx = lane
                     active.add(idx)
@@ -178,6 +197,8 @@ def origin(case, data, metrics, *, config=None):
             yield f'http://127.0.0.1:{server.server_port}/{name}'
         finally:
             with lock:
+                if cfg.get('decisions'):
+                    metrics['duplicate_bytes'] = metrics['sent'] - sum(b - a for a, b in spans)
                 output.update(deepcopy(metrics))
             server.shutdown()
             worker.join()
