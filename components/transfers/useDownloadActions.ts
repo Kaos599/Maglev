@@ -1,3 +1,4 @@
+import { removalSummary, type RemovalTarget } from '../../utils/transferRemoval';
 import { useCallback, useMemo, useRef } from 'react';
 import { useRouter } from 'expo-router';
 import { maglevEngine, type DownloadOptions, type DownloadSnapshot, type EngineResult } from 'maglev-engine';
@@ -38,7 +39,7 @@ export interface DownloadActions {
   pause: (id: string) => void;
   resume: (id: string) => void;
   /** Keeping the files goes through the Undo window; deleting them happens now (the caller confirms first). */
-  remove: (id: string, deleteFiles: boolean) => Promise<boolean>;
+  remove: (target: RemovalTarget, deleteFiles: boolean) => Promise<boolean>;
   /** Speed limit for this download in bytes per second, 0 = no limit. Resolves false when the engine refused it. */
   setLimit: (id: string, downLimitBps: number) => Promise<boolean>;
   /**
@@ -56,7 +57,7 @@ export interface DownloadActions {
 
 export function useDownloadActions(): DownloadActions {
   const router = useRouter();
-  const { showNotice, pauseDownload, resumeDownload, retryDownload, removeDownload, setDownloadLimits, refreshDownloadUrl, resumeHeldNotice } = useEngineActions();
+  const { showNotice, pauseDownload, resumeDownload, retryDownload, removeTransfer, removeTransfers, setDownloadLimits, refreshDownloadUrl, resumeHeldNotice } = useEngineActions();
   const inFlightRef = useRef(new Set<string>());
 
   const open = useCallback(
@@ -102,7 +103,13 @@ export function useDownloadActions(): DownloadActions {
   );
   const pause = useCallback((id: string) => void pauseDownload(id), [pauseDownload]);
   const resume = useCallback((id: string) => void resumeDownload(id), [resumeDownload]);
-  const remove = useCallback((id: string, deleteFiles: boolean) => removeDownload(id, deleteFiles), [removeDownload]);
+  const remove = useCallback(async (target: RemovalTarget, deleteFiles: boolean) => {
+    if (!deleteFiles) return removeTransfers([target]);
+    const result = await removeTransfer(target, true);
+    const message = removalSummary([result]);
+    if (message) showNotice({ message, error: true });
+    return result === 'removed' || result === 'partial';
+  }, [removeTransfer, removeTransfers, showNotice]);
   const setLimit = useCallback((id: string, bps: number) => setDownloadLimits(id, bps), [setDownloadLimits]);
   const newLink = refreshDownloadUrl;
   const findSubtitles = useCallback((d: DownloadSnapshot) => downloadTarget(d), []);

@@ -1,7 +1,9 @@
 ---- MODULE QuietReader ----
 CONSTANT Design
 
-ProbeErrors == {"NOT_A_FILE", "LINK_REFUSED"}
+\* The last two are read only for a site the reader knows, and are what is shown again when the page has nothing.
+UnclearProbes == {"HTTP_STATUS", "NETWORK"}
+ProbeErrors == {"NOT_A_FILE", "LINK_REFUSED"} \cup UnclearProbes
 ReaderErrors == {"SITE_READER_FAILED", "SITE_RESTORE_PENDING"}
 Fallback == {"unknown", "SITE_NO_VIDEO", "empty", "timeout"}
 
@@ -13,7 +15,7 @@ Init ==
     /\ probe \in ProbeErrors /\ reply = "waiting" /\ shown = "reading"
 
 ProbeFallback(reason) ==
-    IF surface = "add" THEN probe
+    IF surface = "add" \/ probe \in UnclearProbes THEN probe
     ELSE IF reason = "timeout" THEN "READ_TIMEOUT" ELSE "SITE_NOT_SUPPORTED"
 
 Answer ==

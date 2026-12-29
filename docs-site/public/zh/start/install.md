@@ -2,7 +2,7 @@
 
 _不到一分钟即可在 Android 7.0 或更高版本上安装 Maglev：为你的手机架构选择合适的 APK，验证签名密钥，并让应用始终保持更新。_
 
-**快速回答：**下载 Maglev-v1.7-universal.apk（适用于任何 Android 7.0+ 手机），打开它并点按 **安装**。免费、开源，无需账号。
+**快速回答：**下载 Maglev-v1.8-universal.apk（适用于任何 Android 7.0+ 手机），打开它并点按 **安装**。免费、开源，无需账号。
 
 ## 4 步完成安装
 
@@ -25,15 +25,15 @@ Maglev 是一款 Android 应用，适用于手机、平板、Chromebook 和模�
 
   ### 该选哪个 APK 文件？（下载体积更小）
 
-GitHub 上的每个版本都包含四个文件。当前版本：**1.7**。
+GitHub 上的每个版本都包含四个文件。当前版本：**1.8**。
 
         文件
         适用场景
 
-      - `Maglev-v1.7-arm64-v8a.apk`: Most phones from the last six years
-- `Maglev-v1.7-armeabi-v7a.apk`: Older 32-bit phones
-- `Maglev-v1.7-x86_64.apk`: Chromebooks and emulators
-- `Maglev-v1.7-universal.apk`: Any device, if you are not sure
+      - `Maglev-v1.8-arm64-v8a.apk`: Most phones from the last six years
+- `Maglev-v1.8-armeabi-v7a.apk`: Older 32-bit phones
+- `Maglev-v1.8-x86_64.apk`: Chromebooks and emulators
+- `Maglev-v1.8-universal.apk`: Any device, if you are not sure
 
   ### 使用 Obtainium 自动更新
 

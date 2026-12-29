@@ -370,7 +370,7 @@ Connect TorBox, AllDebrid, Real-Debrid, Offcloud or Premiumize, then pick Direct
 
 A video stream now saves as an MP4 file that plays and shares anywhere. The quality stays the same.
 
-**Where:** Browser › Find videos › Download
+**Where:** Browser › Found › Download
 
 ### Slow? Try another link
 

@@ -362,9 +362,9 @@ object StreamMuxer {
      * Joins [video] and [audio] into [output] by the fastest safe route, and says which one it took. The work file
      * for download [id] lives in app storage and is gone when this returns, whatever happened.
      */
-    fun mux(context: Context, id: String, video: File, audio: File, output: File, finish: Finisher? = null): JoinReport =
+    fun mux(context: Context, id: String, video: File, audio: File, output: File, finish: Finisher? = null, audioLanguage: String? = null): JoinReport =
         runWithRoute(context, id, video.length() + audio.length(), output, finish = finish) { dest, durable ->
-            writeJoin(video, audio, dest, durable)
+            writeJoin(video, audio, dest, durable, audioLanguage = audioLanguage)
         }
 
     /**
@@ -373,22 +373,22 @@ object StreamMuxer {
      * other. Throws [MuxException] when it can't be done ([canRewrap], [timeJumps], the muxer refusing); the caller
      * then keeps the `.ts`.
      */
-    fun remux(context: Context, id: String, source: File, output: File, finish: Finisher? = null): JoinReport =
+    fun remux(context: Context, id: String, source: File, output: File, finish: Finisher? = null, audioLanguage: String? = null): JoinReport =
         runWithRoute(context, id, source.length(), output, finish = finish) { dest, durable ->
-            writeJoin(source, source, dest, durable, rewrap = true)
+            writeJoin(source, source, dest, durable, rewrap = true, audioLanguage = audioLanguage)
         }
 
     /** [remux] straight into the save folder, through `<output>.mux.tmp`. */
-    fun remux(source: File, output: File) = writeDirect(output) { dest, durable ->
-        writeJoin(source, source, dest, durable, rewrap = true)
+    fun remux(source: File, output: File, audioLanguage: String? = null) = writeDirect(output) { dest, durable ->
+        writeJoin(source, source, dest, durable, rewrap = true, audioLanguage = audioLanguage)
     }
 
     /**
      * Copies the audio track of [source] into [output] (`.m4a`, no re-encoding) by the fastest safe route.
      */
-    fun extractAudio(context: Context, id: String, source: File, output: File): JoinReport =
+    fun extractAudio(context: Context, id: String, source: File, output: File, audioLanguage: String? = null): JoinReport =
         runWithRoute(context, id, source.length(), output, extractAudio = true) { dest, durable ->
-            writeExtractAudio(source, dest, durable)
+            writeExtractAudio(source, dest, durable, audioLanguage)
         }
 
     private fun runWithRoute(
@@ -491,16 +491,16 @@ object StreamMuxer {
      * Remuxes [video] and [audio] into [output] through `<output>.mux.tmp` in the same folder. Throws [MuxException]
      * when the parts can't be read or written. [output] must not exist.
      */
-    fun mux(video: File, audio: File, output: File) = writeDirect(output) { dest, durable ->
-        writeJoin(video, audio, dest, durable)
+    fun mux(video: File, audio: File, output: File, audioLanguage: String? = null) = writeDirect(output) { dest, durable ->
+        writeJoin(video, audio, dest, durable, audioLanguage = audioLanguage)
     }
 
     /**
      * Copies the audio track of [source] into [output] through `<output>.mux.tmp` in the same folder without
      * re-encoding. Throws [MuxException] when [source] has no audio track or can't be read/written.
      */
-    fun extractAudio(source: File, output: File) = writeDirect(output, extractAudio = true) { dest, durable ->
-        writeExtractAudio(source, dest, durable)
+    fun extractAudio(source: File, output: File, audioLanguage: String? = null) = writeDirect(output, extractAudio = true) { dest, durable ->
+        writeExtractAudio(source, dest, durable, audioLanguage)
     }
 
     internal fun writeDirect(
@@ -833,7 +833,7 @@ object StreamMuxer {
      * on every Android version, which the platform muxer can't do. The file is opened as a plain descriptor, not a
      * path, so the platform doesn't sync it on every write.
      */
-    private fun writeJoin(video: File, audio: File, dest: File, durable: Boolean, rewrap: Boolean = false) {
+    private fun writeJoin(video: File, audio: File, dest: File, durable: Boolean, rewrap: Boolean = false, audioLanguage: String? = null) {
         Part(video).reading { vp ->
             Part(audio).reading { ap ->
                 val vx = vp.ex
@@ -862,7 +862,7 @@ object StreamMuxer {
                     val vTrack = muxer.addTrack(vFormat)
                     // Without a sound track the audio side never feeds the muxer (see audioTime), so its track id is
                     // never used; the video one only stands in to keep the type.
-                    val aTrack = if (aFormat != null) muxer.addTrack(aFormat) else vTrack
+                    val aTrack = if (aFormat != null) muxer.addTrack(aFormat, audioLanguage) else vTrack
                     val audioTime = { if (aFormat != null) nextTime(ax) else null }
 
                     val base = timeBase(nextTime(vx), audioTime())
@@ -922,7 +922,7 @@ object StreamMuxer {
     }
 
     /** Copies only the audio track from a combined video file into [dest] (an mp4 container, no re-encoding). */
-    private fun writeExtractAudio(source: File, dest: File, durable: Boolean) {
+    private fun writeExtractAudio(source: File, dest: File, durable: Boolean, audioLanguage: String?) {
         Part(source).reading { part ->
             val ex = part.ex
             val aIdx = firstTrack(ex, "audio/")
@@ -938,7 +938,7 @@ object StreamMuxer {
 
             newMuxer(FileOutputStream(dest)).use { muxer ->
                 var wroteSample = false
-                val aTrack = muxer.addTrack(aFormat)
+                val aTrack = muxer.addTrack(aFormat, audioLanguage)
                 val base = timeBase(null, nextTime(ex))
                 var buf = ByteBuffer.allocate(sampleBufferSize(aMedia))
                 var lastUs = Long.MIN_VALUE

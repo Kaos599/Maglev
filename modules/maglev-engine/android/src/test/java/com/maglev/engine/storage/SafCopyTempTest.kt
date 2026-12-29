@@ -1,5 +1,6 @@
 package com.maglev.engine.storage
 
+import java.io.File
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -317,12 +318,56 @@ class SafCopyTempTest {
         }
     }
 
-    @Test fun clearingACutOffMoveKeepsAFinishedFileAndWaitsForItsFolder() {
+    @Test fun aCutOffMoveRetriesWhileTheEmptyReservationCannotBeDeleted() {
+        val dir = java.nio.file.Files.createTempDirectory("cutoff-retry").toFile()
+        try {
+            var allowDeletion = false
+            val dest = object : File(dir, "phone") {
+                override fun delete() = allowDeletion && super.delete()
+            }
+            assertTrue(dest.createNewFile())
+            val scratch = File(dir, ".maglev-a.tmp")
+
+            assertFalse(StorageManager.clearCutOffMove(dest, scratch, 5L))
+            assertTrue(dest.isFile)
+            assertFalse(scratch.exists())
+
+            allowDeletion = true
+            assertTrue(StorageManager.clearCutOffMove(dest, scratch, 5L))
+            assertFalse(dest.exists())
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test fun clearingACutOffMoveAcceptsAReservationAlreadyGone() {
+        val dir = java.nio.file.Files.createTempDirectory("cutoff-gone").toFile()
+        try {
+            val dest = object : File(dir, "phone") {
+                override fun delete(): Boolean {
+                    super.delete()
+                    return false
+                }
+            }
+            val scratch = File(dir, ".maglev-a.tmp")
+            assertTrue(StorageManager.clearCutOffMove(dest, scratch, 5L))
+            assertTrue(dest.createNewFile())
+            assertTrue(StorageManager.clearCutOffMove(dest, scratch, 5L))
+            assertFalse(dest.exists())
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test fun clearingACutOffMoveKeepsNonEmptyFilesAndWaitsForItsFolder() {
         val dir = java.nio.file.Files.createTempDirectory("finished").toFile()
         try {
             val dest = java.io.File(dir, "phone").apply { writeText("whole") }
             assertTrue(StorageManager.clearCutOffMove(dest, java.io.File(dir, ".maglev-a.tmp"), 5L))
             assertEquals("whole", dest.readText())
+            val unrelated = File(dir, "unrelated").apply { writeText("leave this file") }
+            assertTrue(StorageManager.clearCutOffMove(unrelated, File(dir, ".maglev-a.tmp"), 5L))
+            assertEquals("leave this file", unrelated.readText())
             val away = java.io.File(dir, "away")
             assertFalse(StorageManager.clearCutOffMove(java.io.File(away, "phone"), java.io.File(away, ".maglev-a.tmp"), 5L))
         } finally {

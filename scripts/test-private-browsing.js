@@ -337,7 +337,7 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
       resolveFreshStreamLink: async (frame, url, ua, o) => { reads.push(o.cookie); return { ok: true, url: 'https://cdn.site.test/2.m3u8', userAgent: ua }; },
       cookieFor: normalJar,
     }, { url: 'https://cdn.site.test/1.m3u8', pageUrl: file.pageUrl, referer: file.referer, isPrivate: true, userAgents: ['UA/1'], settingsUa: 'UA/1' });
-    check('a private stream reads its player page again without a cookie', asked.length === 0 && reads.length === 1 && reads[0] === null, JSON.stringify([asked, reads]));
+    check('a private stream does not reread its player page', asked.length === 0 && reads.length === 0, JSON.stringify([asked, reads]));
     {
       const seen = [];
       await probeStreamWithAgents({
@@ -346,9 +346,9 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
         resolveFreshStreamLink: async (frame, url, ua, o) => { seen.push(o.cookie); return { ok: false, code: 'NOT_FOUND' }; },
         cookieFor: async (u, session) => `${session}@${u}`,
       }, { url: 'https://cdn.site.test/1.m3u8', pageUrl: file.pageUrl, referer: file.referer, isPrivate: true, session: 's1', userAgents: ['UA/1'], settingsUa: 'UA/1' });
-      check('a private stream hands its session to every try and to the page read', JSON.stringify(seen) === JSON.stringify(['s1', `s1@${file.referer}`]), JSON.stringify(seen));
+      check('a private stream keeps its session on the attempted probe without rereading the page', JSON.stringify(seen) === JSON.stringify(['s1']), JSON.stringify(seen));
     }
-    check('every try of a private stream is built as private', flags.length === 2 && flags.every((f) => f === true), JSON.stringify(flags));
+    check('every try of a private stream is built as private', flags.length === 1 && flags.every((f) => f === true), JSON.stringify(flags));
 
     {
       let seen;
@@ -540,8 +540,8 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
     const options = read('app/download-options.tsx');
     const choose = read('app/choose-videos.tsx');
     check('every screen that reads a video page uses that rule', [add, options, choose].every((s) => /privateReadMode\(/.test(s)));
-    check('Add a link asks for no browser session for a private link', /privateOpen \? \{ private: true \} : await getLinkHeaders\(input\)/.test(add) && (add.match(/private: privateLink,/g) || []).length === 2);
-    check('a private playlist is saved without your account unless you asked for it', /const signIn = privateReadMode\(modeRef\.current, privateOpen\);[\s\S]*privateOpen && signIn === 'off' \? \{ signIn \}/.test(choose));
+    check('Add a link asks for no browser session for a private link', /heldPrivate \? \{ private: true \} : await getLinkHeaders\(input\)/.test(add) && (add.match(/private: privateLink,/g) || []).length === 2);
+    check('a private playlist is saved without your account unless you asked for it', /const signIn = privateReadMode\(modeRef\.current, privateQueue\);[\s\S]*privateQueue && signIn === 'off' \? \{ signIn \}/.test(choose));
     check('fresh links for a private download are read without your account', /const signIn = privateReadMode\(null, d\.stats\?\.noSite === true && d\.stats\.account !== true\);[\s\S]*videoSitesResolve\(readUrl, undefined, true, signIn\)/.test(read('components/transfers/useVideoSiteRefresh.ts')));
 
     const eng = 'modules/maglev-engine/android/src/main/java/com/maglev/engine/';
@@ -554,21 +554,22 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
     check('no picture of a private page is loaded: the Files list shows its icon',
       /item\.private !== true && item\.kind === 'image' && isProbeable\(item\.url\)/.test(row) && (row.match(/<Image\b/g) || []).length === 1);
     check('no picture of a video page read from a private tab is loaded',
-      /peek\.thumbnail && !privateOpen && failedThumb/.test(add) && (add.match(/<Image\b/g) || []).length === 1 &&
-      /<RowThumb uri=\{privateOpen \? null : item\.thumbnail\}/.test(choose) && (choose.match(/<Image\b/g) || []).length === 1 &&
+      /peek\.thumbnail && !privatePage && failedThumb/.test(add) && (add.match(/<Image\b/g) || []).length === 1 &&
+      choose.includes('const privatePage = privateOpen || privatePageUrl === url;') &&
+      /<RowThumb uri=\{privatePage \? null : item\.thumbnail\}/.test(choose) && (choose.match(/<Image\b/g) || []).length === 1 &&
       /const thumbUri = privateOpen \? null :/.test(options) && /tile=\{privateOpen \? \{ \.\.\.item, preview: null \} : item\}/.test(options) &&
       /preview\?\.preview && !privateOpen \?/.test(options) && (options.match(/<Image\b/g) || []).length === 3);
 
     // A link pasted while a private view is open gets no session on the first check, and none on the quality sheet after it.
     check('a pasted link keeps what was true when its session was held back',
-      /const \{ private: held, \.\.\.linkHeaders \} = privateOpen \? \{ private: true \} : await getLinkHeaders\(input\);/.test(add) && /const privateLink = held === true;/.test(add) &&
+      /const \{ private: held, \.\.\.linkHeaders \} = heldPrivate \? \{ private: true \} : await getLinkHeaders\(input\);/.test(add) && /const privateLink = heldPrivate \|\| held === true;/.test(add) &&
       /fun heldBack\(c: Context\?\): Boolean = PrivateProfiles\.anyOpen\(\) \|\| \(c != null && PrivateMarker\.isDirty\(c\)\)/.test(read(eng + 'share/LinkSignIn.kt')) &&
-      /if \(LinkSignIn\.heldBack\(context\)\) mapOf\("private" to true\)/.test(read(eng + 'MaglevEngineModule.kt')));
+      /if \(c == null \|\| LinkSignIn\.heldBack\(c\)\) mapOf\("private" to true\)/.test(read(eng + 'MaglevEngineModule.kt')) && /\.getOrNull\(\) \?: mapOf\("private" to true\)/.test(read(eng + 'MaglevEngineModule.kt')));
 
-    // "Try again with my account" on a private video: its fresh links may use the account too.
+    // Both screens can use an account you chose for a private link: the saved download then says so and names no site.
     const Tag = await import('../utils/stats/tag.ts');
-    check('the add keeps that a private read used your account', Tag.statsTag({ via: 'video', noSite: true, account: true }, true).account === true && Tag.statsTag({ via: 'video', noSite: true }, true).account === undefined &&
-      [add, options].every((s) => /noSite: true, \.\.\.\([^)]*? \? \{ account: true \} : \{\}\)/.test(s)) && /pub account: bool/.test(read('native/maglev-core/src/types.rs')));
+    check('private read account tags follow the screen that made the choice', Tag.statsTag({ via: 'video', noSite: true, account: true }, true).account === true && Tag.statsTag({ via: 'video', noSite: true }, true).account === undefined &&
+      /privatePage \? \{ noSite: true, \.\.\.\(privateAccountRef\.current \? \{ account: true \} : \{\}\) \}/.test(add) && /noSite: true, \.\.\.\([^)]*? \? \{ account: true \} : \{\}\)/.test(options) && /pub account: bool/.test(read('native/maglev-core/src/types.rs')));
 
     // A browser asks a page for its media wherever the page says; which cookies may follow is decided per site.
     const jar = read(eng + 'browser/DownloadCookies.kt');
@@ -577,10 +578,13 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
     check('the one read of a player page sends its cookie to that page\'s host only', /cookieGoesTo\(owner, u\)/.test(read(eng + 'browser/StreamLinkRefresh.kt')));
 
     const queue = read(eng + 'videosites/PlaylistQueue.kt');
-    check('a private queue keeps that its videos and photos were read with your account',
-      /val account = hidden && \(q\.optBoolean\("useAccount", false\) \|\| read\.signIn\.used\)/.test(queue) && (queue.match(/noSite = hidden, account = account/g) || []).length === 4);
+    check('a private queue tags account use only from an actual read or an active queue grant',
+      /val site = q\.optString\("usedSite"\)\.takeIf \{ it\.isNotEmpty\(\) \}[\s\S]{0,140}val account = hidden && \(read\.signIn\.used \|\| \(site != null && SignInGrants\.hasGrant\(c, qid, site\)\)\)/.test(queue) && (queue.match(/noSite = hidden, account = account/g) || []).length === 4);
     check('a list of links added during private browsing is read without your account too, and so are its later fresh links',
       /if \(LinkSignIn\.heldBack\(c\)\) q\.put\("noSession", true\)\.put\("signIn", VideoSites\.SIGN_IN_OFF\)\.put\("noSite", true\)/.test(queue));
+    check('Stats keeps no site for a plain file of private browsing, from a list of links or from a link pasted while it is open',
+      /if \(q\.optBoolean\("noSite", false\)\) opts\["stats"\] = mapOf\("noSite" to true\)/.test(queue) &&
+      /via: shareHere\(\) \? 'share' : 'link', \.\.\.\(privateOpen \|\| linkHeadersRef\.current\.privateTab \? \{ noSite: true \} : \{\}\)/.test(add));
     check('with Stats off a private download is still marked, and nothing else is kept',
       JSON.stringify(Tag.statsTag({ via: 'video', format: '1080p', site: 'a.test', noSite: true, account: true }, false)) === '{"noSite":true,"account":true}' &&
       JSON.stringify(Tag.statsTag({ via: 'browser', noSite: true }, false)) === '{"noSite":true}' && Tag.statsTag({ via: 'video', account: true }, false) === undefined);

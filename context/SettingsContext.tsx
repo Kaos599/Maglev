@@ -10,7 +10,7 @@ import {
 } from 'maglev-engine';
 import { setHapticsEnabled } from '../constants/haptics';
 import { getBrowserPrefs, subscribeBrowserPrefs } from '../utils/prefs/browser';
-import { getLinkDownloadPrefs, subscribeLinkDownloadPrefs } from '../utils/prefs/linkDownloads';
+import { getLinkDownloadPrefs, segmentCount, subscribeLinkDownloadPrefs } from '../utils/prefs/linkDownloads';
 
 interface SettingsContextType {
   settings: MaglevSettings;
@@ -31,6 +31,17 @@ export const SettingsProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     setHapticsEnabled(initial.appearance.vibration);
     return initial;
   });
+
+  // Rescue picker copies saved by older versions while they are still available.
+  useEffect(() => {
+    const old = settingsStore.getSettings().network.ipFilterPath;
+    if (!old?.includes('/cache/DocumentPicker/')) return;
+    void Promise.all([import('../utils/ipBlocklist'), import('expo-file-system/legacy')]).then(([{ migrateBlocklist }, fs]) =>
+      migrateBlocklist(fs, old, (path) => settingsStore.installBlocklist(path, old))
+    ).catch(() => {
+      // Leave the old setting intact. The Network screen reports unreadable files.
+    });
+  }, []);
 
   // Haptics fire from handlers outside React, so they read a plain flag that follows the Vibration setting.
   const vibration = settings.appearance.vibration;
@@ -85,7 +96,7 @@ export const SettingsProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     // feeds), and Kotlin adds those with no JS running: send it now and on every change.
     const push = () => {
       const p = getLinkDownloadPrefs();
-      void maglevEngine.setDownloadParts(p.downloadParts);
+      void maglevEngine.setDownloadParts(segmentCount(p.downloadParts));
       void maglevEngine.setStreamChunks(p.streamChunks);
     };
     push();

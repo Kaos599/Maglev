@@ -23,3 +23,9 @@ components/ui/NoticeHost.tsx
 modules/maglev-engine/android/src/main/java/com/maglev/engine/share/HandoffWriteGuard.kt
 modules/maglev-engine/android/src/main/java/com/maglev/engine/share/ShareHandoff.kt
 modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/WebViewSupport.kt
+native/maglev-core/vendor/librqbit/src/storage/filesystem/fs.rs
+native/maglev-core/src/error.rs
+app/(tabs)/index.tsx
+app/torrent/[id].tsx
+components/detail/errorActions.ts
+components/transfers/DeleteSheet.tsx

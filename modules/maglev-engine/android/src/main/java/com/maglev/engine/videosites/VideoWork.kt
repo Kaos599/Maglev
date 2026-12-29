@@ -139,6 +139,9 @@ object VideoWork {
         return mapOf("ok" to true)
     }
 
+    internal fun mayUseAccount(running: Boolean, held: Boolean, hasGrant: () -> Boolean): Boolean =
+        running && !held && try { hasGrant() } catch (_: Exception) { true }
+
     /** `videoWorkList()`: the queues and jobs that still have something to show, for Transfers. Reads memory under [stateLock] only. */
     fun list(c: Context): Map<String, Any?> {
         val items = store.all(dirOf(c))
@@ -152,15 +155,18 @@ object VideoWork {
         val queues = items.filter { it.optString("kind") == "queue" }.map {
             val row = LinkedHashMap(PlaylistQueue.toMap(it))
             val held = it.optString("id") in heldIds
-            if (held && it.optString("state") in heldQueue) row["state"] = "paused"
+            val state = it.optString("state")
+            if (held && state in heldQueue) row["state"] = "paused"
             // Its result notice is still in the shade (unknown counts as showing): Transfers keeps its row, so the
             // notice's Show details still finds the queue.
             row["noticeShowing"] = showing?.contains(VideoNotices.idFor(it.optString("id"))) ?: true
-            row["usesAccount"] = it.optString("state") == "running" && !held && try {
+            // Unknown is not evidence that the queue's permission was removed.
+            row["usesAccount"] = mayUseAccount(state == "running" || state == "waitingNetwork", held) {
                 com.maglev.engine.videosites.signin.SignInGrants.sitesOf(c, it.optString("id")).isNotEmpty()
-            } catch (_: Throwable) {
-                false
             }
+            // Only a close that failed is the person's to retry: one that is merely saved as due is under way, or finishes at
+            // the next start. Undo owns cleanup until it finishes. A held Undo needs Resume, not a cleanup retry.
+            if (state != "undoing" && PlaylistQueue.cleanupPending(it.optString("id"))) row["cleanupPending"] = true
             row
         }
         val jobs = items.filter { it.optString("kind") == "job" }.map {
@@ -259,8 +265,13 @@ object VideoWork {
     }
 
     /** Forgets a finished queue or a failed job. A running queue or a waiting job is refused. */
-    fun dismiss(c: Context, id: String): Map<String, Any?> = synchronized(lock) {
+    fun dismiss(c: Context, id: String): Map<String, Any?> = PlaylistQueue.withCleanupLock {
+        val result = synchronized(lock) {
         val item = load(c, id) ?: return@synchronized mapOf("ok" to true)
+        if (item.optBoolean("cleanupDue") || PlaylistQueue.cleanupPending(id)) return@synchronized mapOf("ok" to false, "code" to "INVALID_STATE", "message" to "Finish stopping this list first.")
+        if (item.optBoolean("undoRetryable")) {
+            return@synchronized mapOf("ok" to false, "code" to "INVALID_STATE", "message" to "Finish Undo first.")
+        }
         // A batch that waits for Wi-Fi or is being undone is still work: Undo is never left half done by a dismiss.
         val live = (item.optString("kind") == "queue" && item.optString("state") in setOf("running", "waitingNetwork", "undoing")) ||
             (item.optString("kind") == "job" && item.optString("state") != "failed")
@@ -268,6 +279,9 @@ object VideoWork {
         delete(c, id)
         VideoNotices.cancel(c, id)
         mapOf("ok" to true)
+        }
+        if (result["ok"] == true) PlaylistQueue.forgetCleanup(id)
+        result
     }
 }
 
@@ -453,7 +467,8 @@ internal class WorkStore(
         ensureLoaded(d)
         return synchronized(stateLock) {
             val q = cache[id]
-            q != null && q.optString("kind") == "queue" && q.optString("state") != "stopped"
+            q != null && q.optString("kind") == "queue" && q.optString("state") != "stopped" &&
+                !isPostJobQueue(q)
         }
     }
 
@@ -567,9 +582,16 @@ internal class WorkStore(
     }
 }
 
+/** A post queue replaces its background job under the same ID. Both fields survive a restart. */
+internal fun isPostJobQueue(q: JSONObject): Boolean {
+    val parent = q.opt("parentJob") as? String ?: return false
+    return q.optString("kind") == "queue" && !q.optBoolean("batch") &&
+        parent.isNotEmpty() && q.optString("id") == parent
+}
+
 /** A released list on an older build may retain only its restore entry IDs. */
 internal fun hasRestoreChildren(q: JSONObject): Boolean {
-    if (q.optString("kind") != "queue" || q.optBoolean("batch")) return false
+    if (q.optString("kind") != "queue" || q.optBoolean("batch") || isPostJobQueue(q)) return false
     if (q.optBoolean("paused") || q.optBoolean("backupReleased")) return true
     val entries = q.optJSONArray("entries") ?: return false
     return (0 until entries.length()).any { index ->

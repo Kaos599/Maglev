@@ -111,6 +111,9 @@ export const mockPasswords: PasswordsApi & { addListener<K extends keyof Passwor
     changed();
     return ok();
   },
+  passwordsFinishClearReview: async () => ok({}),
+  // This store can always be read, so there is nothing this may delete.
+  passwordsClearUnreadable: async () => fail('PW_CLEAR_CHANGED'),
   passwordsClear: async () => {
     const removed = rows.length;
     rows = [];

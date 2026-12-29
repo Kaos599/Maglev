@@ -47,6 +47,7 @@ import { router } from 'expo-router';
 import { notices, queueCopy, quickShareCopy, spaceCheckCopy, storageCopy } from '../constants/copy';
 import { OPEN_TORRENT_LABEL, resumableIds, resumeFailedOnFiles, resumeFailureNotice, type QueuedRow } from '../components/transfers/resumeRules';
 import { isAddableLink } from '../utils/addableLink';
+import { removalKey, removalOutcome, removalSummary, removalTarget, visibleTransfers, type RemovalOutcome, type RemovalTarget, type TransferKind } from '../utils/transferRemoval';
 import { duplicateIsPendingRemoval, type PendingRow } from '../utils/pendingDuplicate';
 import { noteRemoved, recordSnapshot } from '../utils/stats';
 import { getCatchCopiedLinks } from '../utils/prefs/clipboard';
@@ -190,14 +191,9 @@ interface EngineContextType {
    * call resumeAnyway directly.
    */
   resumeHeldNotice: (forOthers?: boolean, retry?: boolean) => void;
-  deleteTorrent: (id: string, deleteFiles: boolean) => Promise<boolean>;
-  /**
-   * Remove from the list and keep the files. The rows vanish at once; the engine delete runs after
-   * `UNDO_WINDOW_MS` unless `undoRemove` is called, or at once when the app goes to the background.
-   */
-  removeTorrents: (ids: string[]) => void;
-  /** Removes torrents and link downloads together, keeping files, behind one Undo notice. */
-  removeTransfers: (torrentIds: string[], downloadIds: string[]) => void;
+  removeTransfer: (target: RemovalTarget, deleteFiles: boolean) => Promise<RemovalOutcome>;
+  /** Keeps the files. The selected rows stay hidden until Undo or native retirement. */
+  removeTransfers: (targets: readonly RemovalTarget[]) => boolean;
   undoRemove: () => void;
   notice: EngineNotice | null;
   dismissNotice: (id?: number) => void;
@@ -274,18 +270,17 @@ interface EngineContextType {
   retryDownload: (id: string) => Promise<boolean>;
   /** Limit for one link download in bytes per second, 0 = no limit. */
   setDownloadLimits: (id: string, downLimitBps: number) => Promise<boolean>;
-  removeDownload: (id: string, deleteFiles: boolean) => Promise<boolean>;
   refreshDownloadUrl: (id: string, url: string, options?: DownloadOptions) => Promise<EngineResult>;
 }
 
 type ActionKeys =
   | 'checkClipboard' | 'clearClipboardMagnet' | 'pauseTorrent' | 'resumeTorrent' | 'pauseAll' | 'resumeAll' | 'startQueued' | 'resumeHeldNotice'
-  | 'deleteTorrent' | 'removeTorrents' | 'removeTransfers' | 'undoRemove' | 'dismissNotice' | 'acceptNoticeDismissal' | 'showNotice'
+  | 'removeTransfer' | 'removeTransfers' | 'undoRemove' | 'dismissNotice' | 'acceptNoticeDismissal' | 'showNotice'
   | 'startTorrent' | 'addTorrent' | 'resolveMetadata' | 'setFilePriority' | 'setFilePriorities' | 'reannounce'
   | 'getFreeSpace' | 'openLiveUpdateSettings' | 'getPieceBitfield' | 'getTorrentDetail' | 'watchDetail'
   | 'startHttpStream' | 'refreshPermissions' | 'refreshTransfers' | 'retryEngine' | 'restartEngine' | 'probeUrl' | 'probeStream' | 'resolveFreshStreamLink'
   | 'startDownload' | 'pauseDownload' | 'resumeDownload' | 'retryDownload' | 'setDownloadLimits'
-  | 'removeDownload' | 'refreshDownloadUrl';
+  | 'refreshDownloadUrl';
 
 /** Every function the engine offers. Identities never change, so reading this never re-renders on a tick. */
 export type EngineActions = Pick<EngineContextType, ActionKeys>;
@@ -507,12 +502,6 @@ const EngineCompletedContext = createContext<EngineCompletedValue | null>(null);
 
 export { isAddableLink };
 
-/** The engine side's keys for rows being removed: "t:" for a torrent, "d:" for a link download. */
-const leavingKeys = (ids: readonly string[], downloadIds: readonly string[]): string[] => [
-  ...ids.map((id) => `t:${id}`),
-  ...downloadIds.map((id) => `d:${id}`),
-];
-
 function engineError(code: string, message: string, id?: string, engineStopped?: boolean): Error {
   return Object.assign(new Error(message), { code, id, engineStopped });
 }
@@ -532,7 +521,25 @@ export const EngineProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   // Optimistic pause / resume / remove (utils/optimistic.ts). The ref is the synchronous copy.
   const [pending, setPendingState] = useState<PendingMap>(EMPTY_PENDING);
   const pendingRef = useRef<PendingMap>(EMPTY_PENDING);
-  const [removing, setRemoving] = useState<readonly string[]>([]);
+  const [hidden, setHidden] = useState<ReadonlyMap<string, RemovalTarget>>(() => new Map());
+  const hiddenRef = useRef(hidden);
+  const retired = useRef(new Set<string>());
+  const changeHidden = useCallback((key: string, target?: RemovalTarget) => {
+    const next = new Map(hiddenRef.current);
+    if (target) next.set(key, target);
+    else next.delete(key);
+    hiddenRef.current = next;
+    setHidden(next);
+  }, []);
+  const settleRemoved = useCallback((kind: TransferKind, rows: readonly Omit<RemovalTarget, 'kind'>[]) => {
+    if (!retired.current.size) return;
+    const live = new Set(rows.map((row) => removalKey(removalTarget(kind, row))));
+    for (const key of retired.current) {
+      if (hiddenRef.current.get(key)?.kind !== kind || live.has(key)) continue;
+      retired.current.delete(key);
+      changeHidden(key);
+    }
+  }, [changeHidden]);
   const [notice, setNotice] = useState<EngineNotice | null>(null);
   const [clipboardMagnet, setClipboardMagnet] = useState<string | null>(null);
   const [engineStatus, setEngineStatus] = useState<EngineStatus>(maglevEngine.engineStatus);
@@ -544,8 +551,14 @@ export const EngineProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [lastCompleted, setLastCompleted] = useState<TorrentCompletedEvent | null>(null);
   const [allDownloads, setDownloads] = useState<DownloadSnapshot[]>([]);
   // Link downloads hidden while their undo window runs (or after a confirmed removal).
-  const [removingDl, setRemovingDl] = useState<readonly string[]>([]);
-  const downloads = useMemo(() => (removingDl.length === 0 ? allDownloads : allDownloads.filter((d) => !removingDl.includes(d.id))), [allDownloads, removingDl]);
+  const hiddenKeys = useMemo(() => new Set(hidden.keys()), [hidden]);
+  const downloads = useMemo(() => visibleTransfers('download', allDownloads, hiddenKeys), [allDownloads, hiddenKeys]);
+  // Keep EngineState stable while bytes change but the hidden row IDs stay the same.
+  const removingDlKey = useMemo(
+    () => JSON.stringify(allDownloads === downloads ? [] : allDownloads.filter((row) => !downloads.includes(row)).map((row) => row.id)),
+    [allDownloads, downloads],
+  );
+  const removingDl = useMemo(() => JSON.parse(removingDlKey) as readonly string[], [removingDlKey]);
   const [debridJobs, setDebridJobs] = useState<readonly DebridJob[]>(NO_JOBS);
 
   const detailCache = useRef<Map<string, TorrentDetailData>>(new Map());
@@ -569,7 +582,7 @@ export const EngineProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const linkSmoothing = useRef(new Map<string, Smoothed>());
   const linkDownRef = useRef(0);
   const [linkDown, setLinkDown] = useState(0);
-  const pendingRemoval = useRef<{ ids: string[]; downloadIds: string[]; names: string[]; timer: ReturnType<typeof setTimeout>; noticeId: number } | null>(null);
+  const pendingRemoval = useRef<{ targets: RemovalTarget[]; timer: ReturnType<typeof setTimeout>; noticeId: number } | null>(null);
   // Android's accessibility timeout for the Undo window, read ahead (it is async) and refreshed when the app returns.
   const undoMs = useRef(UNDO_WINDOW_MS);
   useEffect(() => {
@@ -668,6 +681,11 @@ export const EngineProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     if (next.brief) autoDismissMs = viewNoticeMs(briefTimeout.current, screenReader.current);
     const now = Date.now();
     const cur = noticeShown.current;
+    // The removal notice clears itself when Undo ends. Keep its action available while timed errors wait.
+    if (next.error && autoDismissMs != null && pendingRemoval.current && pendingRemoval.current.noticeId === noticeAction.current?.id) {
+      enqueueNotice(noticeQueue.current, { next, ms: autoDismissMs, at: now }, true);
+      return;
+    }
     const left = cur ? cur.ms - (now - cur.at) : 0;
     if (next.added && cur?.next.stopped) return putNotice(next, autoDismissMs);
     // Holds on screen: a kept notice (a swipe's Undo) and an error still in its time. A plain timed notice waits in
@@ -738,6 +756,7 @@ export const EngineProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const prev = liveRef.current;
       const now = Date.now();
       const smoothed = smoothAggregate(aggregateSnapshots(snapshots), smoothing.current, now);
+      settleRemoved('torrent', smoothed.torrents);
       // Only engine data settles a pending tap: a local change (a deleted row dropped) must not,
       // and a stale tick that still shows the old state changes nothing (utils/optimistic.ts).
       updatePending((m) => settlePending(m, smoothed.torrents, now, OVERRIDE_TIMEOUT_MS));
@@ -755,11 +774,12 @@ export const EngineProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       else heldWhileAway.current = true;
       scheduleCacheSave();
     },
-    [scheduleCacheSave, updatePending]
+    [scheduleCacheSave, updatePending, settleRemoved]
   );
 
   /** Link downloads: same rule as torrents. */
   const ingestDownloads = useCallback((list: DownloadSnapshot[]) => {
+    settleRemoved('download', list);
     const shared = shareRows(downloadsRef.current, list) as DownloadSnapshot[];
     if (shared === downloadsRef.current) return;
     downloadsRef.current = shared;
@@ -768,7 +788,7 @@ export const EngineProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       setDownloads(shared);
       setLinkDown(linkDownRef.current);
     } else heldWhileAway.current = true;
-  }, []);
+  }, [settleRemoved]);
 
   /** Debrid jobs: same rule as link downloads. An engine that sends none leaves the list as it was. */
   const ingestDebrid = useCallback((list: readonly DebridJob[] | undefined) => {
@@ -1011,7 +1031,7 @@ export const EngineProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   // Engine rows with pending taps applied (utils/optimistic.ts) and undo-window removals hidden.
   const torrentTelemetry = useMemo<TransferAggregate>(() => {
-    const torrents = applyPending(liveTelemetry.torrents, pending, removing.length > 0 ? new Set(removing) : undefined);
+    const torrents = visibleTransfers('torrent', applyPending(liveTelemetry.torrents, pending), hiddenKeys);
     if (torrents === liveTelemetry.torrents) return liveTelemetry;
     let down = 0;
     let up = 0;
@@ -1024,7 +1044,7 @@ export const EngineProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       else if (row.state === 'SEEDING') activeUploads++;
     }
     return { totalDownloadSpeedBytes: down, totalUploadSpeedBytes: up, activeDownloads, activeUploads, torrents };
-  }, [liveTelemetry, pending, removing]);
+  }, [liveTelemetry, pending, hiddenKeys]);
 
   // The header total counts running link downloads too, not only torrents.
   const telemetry = useMemo<TransferAggregate>(
@@ -1205,8 +1225,11 @@ export const EngineProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const startQueued = useCallback(
     async (rows: readonly QueuedRow[]) => {
       // Removed before this tap: it is only hidden until Undo ends, so a start would still run it.
-      const leaving = pendingRemoval.current;
-      const list = rows.filter((row) => !(leaving && (row.kind === 'torrent' ? leaving.ids : leaving.downloadIds).includes(row.id)));
+      const list = rows.filter((row) => {
+        const current = (row.kind === 'torrent' ? liveRef.current.torrents : downloadsRef.current).find((item) => item.id === row.id);
+        const key = current && removalKey(removalTarget(row.kind, current));
+        return !key || !hiddenRef.current.has(key);
+      });
       if (list.length === 0) return;
       // The engine side walks the rows one at a time, in this order, and looks for a Pause all before each one, wherever
       // the Pause all comes from (the notification and the tile included).
@@ -1243,112 +1266,85 @@ export const EngineProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     [beginTap, endTap, updatePending, showHeldNotice, showNotice]
   );
 
-  /** Drops rows the engine deleted from the engine list itself (React state too, unless away). */
-  const dropFromLive = useCallback((gone: readonly string[]) => {
-    if (gone.length === 0) return;
-    for (const id of gone) smoothing.current.delete(id);
-    const goneSet = new Set(gone);
-    // From the ref, not React state: rows held in the background are newer than the state.
-    const prev = liveRef.current;
-    const next = { ...prev, torrents: prev.torrents.filter((t) => !goneSet.has(t.id)) };
-    liveRef.current = next;
-    if (!isAway()) setLiveTelemetry(next);
-    else heldWhileAway.current = true;
+  const isCurrentRemovalTarget = useCallback((target: RemovalTarget) => {
+    const rows = target.kind === 'torrent' ? liveRef.current.torrents : downloadsRef.current;
+    return !!target.transferInstance && rows.some((row) => row.id === target.id && row.transferInstance === target.transferInstance);
   }, []);
 
-  /**
-   * Remove now (no undo window), with or without files. The row is hidden at once. The caller
-   * reports a failure (bulk summary on Transfers, the sheet's error on Detail); the row comes back.
-   */
-  const deleteTorrent = useCallback(
-    async (id: string, deleteFiles: boolean) => {
-      const group = beginTap([id], 'remove');
-      const keys = leavingKeys([id], []);
-      void maglevEngine.setLeaving(keys, true);
-      const ok = (await maglevEngine.delete(id, deleteFiles).finally(() => void maglevEngine.setLeaving(keys, false))).ok;
-      if (ok) {
-        detailCache.current.delete(id);
-        watched.current.delete(id);
-        dropFromLive([id]);
-      }
-      // Ok keeps the row hidden until a tick without it arrives, so a tick sent before the delete cannot bring it back.
-      endTap(group, ok);
-      return ok;
-    },
-    [beginTap, endTap, dropFromLive]
-  );
+  const markLeaving = useCallback((target: RemovalTarget, leaving: boolean) => {
+    if (!target.transferInstance) return Promise.resolve();
+    return maglevEngine.setLeaving([`${target.kind === 'torrent' ? 't' : 'd'}:${target.id}`], leaving, target.transferInstance);
+  }, []);
 
-  /** Runs the engine delete for removals whose undo window ended. Failed rows come back with a notice. */
-  const runRemoval = useCallback(
-    async (ids: string[], names: string[], downloadIds: string[] = []) => {
-      const results = await Promise.all([
-        ...ids.map(async (id) => {
-          detailCache.current.delete(id);
-          watched.current.delete(id);
-          return (await maglevEngine.delete(id, false)).ok;
-        }),
-        ...downloadIds.map(async (id) => (await maglevEngine.removeDownload(id, false)).ok),
-      ]);
-      // Link rows that were removed stay hidden (ids are never reused); failed ones come back.
-      const failedDl = downloadIds.filter((_, i) => !results[ids.length + i]);
-      if (failedDl.length > 0) setRemovingDl((prev) => prev.filter((id) => !failedDl.includes(id)));
-      const gone = ids.filter((_, i) => results[i]);
-      noteRemoved([...gone, ...downloadIds.filter((id) => !failedDl.includes(id))]);
-      dropFromLive(gone);
-      // Deleted rows stay hidden as confirmed removals, so a tick sent before the delete cannot bring them back.
-      if (gone.length > 0) endTap(beginTap(gone, 'remove'), true);
-      setRemoving((prev) => prev.filter((id) => !ids.includes(id)));
-      const failedAt = results.slice(0, ids.length).findIndex((ok) => !ok);
-      if (failedAt >= 0) {
-        const failed = results.slice(0, ids.length).filter((ok) => !ok).length;
-        showNotice({ message: failed === 1 ? notices.engine.removeFailed(names[failedAt]) : notices.engine.removeFailedMany(failed), error: true });
-      } else if (failedDl.length > 0) {
-        showNotice({ message: failedDl.length === 1 ? notices.engine.removeFailed(names[ids.length]) : notices.engine.removeFailedMany(failedDl.length), error: true });
+  const finishRemoval = useCallback(async (target: RemovalTarget, deleteFiles: boolean): Promise<RemovalOutcome> => {
+    const key = removalKey(target);
+    const token = target.transferInstance;
+    if (!key || !token) return 'failed';
+    let outcome: RemovalOutcome = 'failed';
+    try {
+      if (isCurrentRemovalTarget(target)) {
+        outcome = removalOutcome(await (target.kind === 'torrent'
+          ? maglevEngine.delete(target.id, deleteFiles, token)
+          : maglevEngine.removeDownload(target.id, deleteFiles, token)));
       }
-    },
-    [showNotice, dropFromLive, beginTap, endTap]
-  );
+    } catch {
+      // A rejected engine call restores the row, like an ordinary failure.
+    } finally {
+      void markLeaving(target, false);
+    }
+    if (outcome === 'failed' || outcome === 'unconfirmed') changeHidden(key);
+    else {
+      retired.current.add(key);
+      if (isCurrentRemovalTarget(target)) {
+        if (target.kind === 'torrent') {
+          detailCache.current.delete(target.id);
+          watched.current.delete(target.id);
+        }
+        noteRemoved([target.id]);
+      }
+    }
+    return outcome;
+  }, [changeHidden, isCurrentRemovalTarget, markLeaving]);
 
-  const flushRemoval = useCallback((): Promise<void> => {
+  const removeTransfer = useCallback(async (target: RemovalTarget, deleteFiles: boolean): Promise<RemovalOutcome> => {
+    const key = removalKey(target);
+    if (!key || hiddenRef.current.has(key) || !isCurrentRemovalTarget(target)) return 'failed';
+    changeHidden(key, target);
+    void markLeaving(target, true);
+    return finishRemoval(target, deleteFiles);
+  }, [changeHidden, finishRemoval, isCurrentRemovalTarget, markLeaving]);
+
+  const flushRemoval = useCallback(async () => {
     const p = pendingRemoval.current;
-    if (!p) return Promise.resolve();
+    if (!p) return;
     clearTimeout(p.timer);
     pendingRemoval.current = null;
     dismissNotice(p.noticeId);
-    // Still marked as leaving until the engine has deleted them, so a Start all in between does not start them.
-    return runRemoval(p.ids, p.names, p.downloadIds).finally(() => void maglevEngine.setLeaving(leavingKeys(p.ids, p.downloadIds), false));
-  }, [dismissNotice, runRemoval]);
+    const results = await Promise.all(p.targets.map((target) => finishRemoval(target, false)));
+    const message = removalSummary(results);
+    if (message) showNotice({ message, error: true });
+    return { targets: p.targets, results };
+  }, [dismissNotice, finishRemoval, showNotice]);
 
-  /**
-   * A removed row is hidden at once but the engine deletes it only when the Undo window ends, so adding the same link
-   * or torrent in that window answers DUPLICATE for something the person no longer sees. When the duplicate is the
-   * row waiting to go (or the engine did not say which one), the removal finishes now and the add runs once more.
-   */
   const addAfterPendingRemoval = useCallback(
     async <T extends { ok: boolean; code?: string; id?: string }>(source: string | null, add: () => Promise<T>): Promise<T> => {
-      const res = await add();
       const p = pendingRemoval.current;
-      if (res.ok || res.code !== 'DUPLICATE' || !p) return res;
-      const rows: PendingRow[] = [
-        ...liveRef.current.torrents.filter((t) => p.ids.includes(t.id)).map((t) => ({ id: t.id })),
-        ...downloadsRef.current.filter((d) => p.downloadIds.includes(d.id)).map((d) => ({ id: d.id, urlDisplay: d.urlDisplay, pageUrl: d.pageUrl })),
-      ];
-      if (!duplicateIsPendingRemoval(res.id, source, rows)) return res;
-      await flushRemoval();
-      const again = await add();
-      // The re-added row has the id the removal confirmed, which would keep hiding it until the hold times out.
-      const addedId = again.id;
-      if (again.ok && addedId) {
-        updatePending((m) => {
-          if (m[addedId]?.kind !== 'remove') return m;
-          const next = { ...m };
-          delete next[addedId];
-          return next;
-        });
-      }
-      return again;
+      const res = await add();
+      if (res.ok || res.code !== 'DUPLICATE' || !p || p !== pendingRemoval.current) return res;
+      const candidates = p.targets.filter(isCurrentRemovalTarget);
+      const rows: PendingRow[] = candidates.map((target) => {
+        const download = target.kind === 'download'
+          ? downloadsRef.current.find((row) => row.id === target.id && row.transferInstance === target.transferInstance)
+          : undefined;
+        return { id: target.id, urlDisplay: download?.urlDisplay, pageUrl: download?.pageUrl };
+      });
+      const conflicts = candidates.filter((_, index) => duplicateIsPendingRemoval(res.id, source, [rows[index]]));
+      if (!conflicts.length) return res;
+      const flushed = await flushRemoval();
+      if (!flushed || conflicts.some((target) => flushed.results[flushed.targets.indexOf(target)] !== 'removed')) return res;
+      return add();
     },
-    [flushRemoval, updatePending]
+    [flushRemoval, isCurrentRemovalTarget]
   );
 
   const undoRemove = useCallback(() => {
@@ -1356,39 +1352,46 @@ export const EngineProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     if (!p) return;
     clearTimeout(p.timer);
     pendingRemoval.current = null;
-    void maglevEngine.setLeaving(leavingKeys(p.ids, p.downloadIds), false);
-    setRemoving((prev) => prev.filter((id) => !p.ids.includes(id)));
-    setRemovingDl((prev) => prev.filter((id) => !p.downloadIds.includes(id)));
+    for (const target of p.targets) {
+      const key = removalKey(target);
+      if (key) changeHidden(key);
+      void markLeaving(target, false);
+    }
     dismissNotice(p.noticeId);
-  }, [dismissNotice]);
+  }, [changeHidden, dismissNotice, markLeaving]);
 
-  const removeTransfers = useCallback(
-    (ids: string[], downloadIds: string[]) => {
-      if (ids.length === 0 && downloadIds.length === 0) return;
-      flushRemoval(); // a second removal ends the first one's undo window
-      // Names come before the rows are hidden. Torrent names first, then link names, matching runRemoval's order.
-      const names = [...ids.map(nameOf), ...downloadIds.map((id) => downloadsRef.current.find((d) => d.id === id)?.name ?? 'download')];
-      if (ids.length > 0) setRemoving((prev) => [...prev, ...ids]);
-      if (downloadIds.length > 0) setRemovingDl((prev) => [...prev, ...downloadIds]);
-      // A row a running Start all still shows as starting is skipped now (below), so Undo brings it back as it is.
-      if (ids.length > 0) updatePending((m) => dropIds(m, ids, 'resume'));
-      // The engine side needs it too: a Start all already walking its rows must skip these.
-      void maglevEngine.setLeaving(leavingKeys(ids, downloadIds), true);
-      const timer = setTimeout(flushRemoval, undoMs.current);
-      const noticeId = noticeSeq.current + 1;
-      pendingRemoval.current = { ids, downloadIds, names, timer, noticeId };
-      showNotice(
-        {
-          message: names.length === 1 ? notices.engine.removed(names[0]) : notices.engine.removedMany(names.length),
-          actionLabel: 'Undo',
-          onAction: undoRemove,
-        },
-        null
-      );
-    },
-    [flushRemoval, nameOf, showNotice, undoRemove, updatePending]
-  );
-  const removeTorrents = useCallback((ids: string[]) => removeTransfers(ids, []), [removeTransfers]);
+  const removeTransfers = useCallback((targets: readonly RemovalTarget[]) => {
+    const selected: RemovalTarget[] = [];
+    for (const target of targets) {
+      const key = removalKey(target);
+      if (!key || hiddenRef.current.has(key) || !isCurrentRemovalTarget(target)) continue;
+      selected.push(target);
+      changeHidden(key, target);
+      void markLeaving(target, true);
+    }
+    if (!selected.length) {
+      if (targets.length) showNotice({ message: notices.bulk.allFailed(targets.length, 'remove'), error: true });
+      return false;
+    }
+    void flushRemoval();
+    const ids = selected.filter((target) => target.kind === 'torrent').map((target) => target.id);
+    if (ids.length) updatePending((m) => dropIds(m, ids, 'resume'));
+    const noticeId = noticeSeq.current + 1;
+    const timer = setTimeout(() => {
+      if (pendingRemoval.current?.noticeId === noticeId) void flushRemoval();
+    }, undoMs.current);
+    pendingRemoval.current = { targets: selected, timer, noticeId };
+    const removed = selected.length === 1 ? notices.engine.removed(selected[0].name) : notices.engine.removedMany(selected.length);
+    const failed = targets.length - selected.length;
+    showNotice({
+      message: failed ? notices.bulk.someFailed(selected.length, failed, 'Removed') : removed,
+      actionLabel: 'Undo',
+      onAction: () => {
+        if (pendingRemoval.current?.noticeId === noticeId) undoRemove();
+      },
+    }, null);
+    return true;
+  }, [changeHidden, flushRemoval, isCurrentRemovalTarget, markLeaving, showNotice, undoRemove, updatePending]);
 
   // Leaving the app ends any undo window at once and saves the list for the next cold start.
   useEffect(() => {
@@ -1574,22 +1577,6 @@ export const EngineProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     (id: string, downLimitBps: number) => downloadCall('set the speed limit', () => maglevEngine.setDownloadLimits(id, { downLimitBps })),
     [downloadCall]
   );
-  const removeDownload = useCallback(
-    async (id: string, deleteFiles: boolean) => {
-      // Keeping the files goes through the Undo window; deleting them is confirmed by the caller and happens now.
-      if (!deleteFiles) {
-        removeTransfers([], [id]);
-        return true;
-      }
-      const ok = await downloadCall('remove', () => maglevEngine.removeDownload(id, true));
-      if (ok) {
-        noteRemoved([id]);
-        setRemovingDl((prev) => [...prev, id]);
-      }
-      return ok;
-    },
-    [downloadCall, removeTransfers]
-  );
   const refreshDownloadUrl = useCallback((id: string, url: string, options: DownloadOptions = {}) => maglevEngine.refreshDownloadUrl(id, url, options), []);
 
   const startHttpStream = useCallback(async (id: string, fileIndex: number) => {
@@ -1609,8 +1596,7 @@ export const EngineProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       resumeAll,
       startQueued,
       resumeHeldNotice: showHeldNotice,
-      deleteTorrent,
-      removeTorrents,
+      removeTransfer,
       removeTransfers,
       undoRemove,
       dismissNotice,
@@ -1640,16 +1626,15 @@ export const EngineProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       resumeDownload,
       retryDownload,
       setDownloadLimits,
-      removeDownload,
       refreshDownloadUrl,
     }),
     [
-      checkClipboard, clearClipboardMagnet, pauseTorrent, resumeTorrent, pauseAll, resumeAll, startQueued, showHeldNotice, deleteTorrent,
-      removeTorrents, removeTransfers, undoRemove, dismissNotice, acceptNoticeDismissal, showNotice, startTorrent, addTorrent,
+      checkClipboard, clearClipboardMagnet, pauseTorrent, resumeTorrent, pauseAll, resumeAll, startQueued, showHeldNotice, removeTransfer,
+      removeTransfers, undoRemove, dismissNotice, acceptNoticeDismissal, showNotice, startTorrent, addTorrent,
       resolveMetadata, setFilePriority, setFilePriorities, reannounce, getFreeSpace, openLiveUpdateSettings,
       getPieceBitfield, getTorrentDetail, watchDetail, startHttpStream, refreshPermissions, refreshTransfers, retryEngine,
       restartEngine, probeUrl, probeStream, resolveFreshStreamLink, startDownload, pauseDownload, resumeDownload, retryDownload,
-      setDownloadLimits, removeDownload, refreshDownloadUrl,
+      setDownloadLimits, refreshDownloadUrl,
     ]
   );
   const status = useMemo<EngineStatusValue>(() => ({ engineStatus, hasCachedList }), [engineStatus, hasCachedList]);

@@ -272,9 +272,9 @@ object Notifications {
         return b.build()
     }
 
-    /** `maglev-notice:<verb>:<key>`: the verb and the key ride in the data, so each button is its own PendingIntent. */
-    private fun noticeAction(context: Context, action: String, verb: String, key: String): PendingIntent {
-        val i = Intent(context, MaglevTorrentService::class.java).setAction(action).setData(MaglevTorrentService.noticeData(verb, key))
+    /** The instance in the data keeps an old button bound to its original transfer. */
+    private fun noticeAction(context: Context, action: String, verb: String, key: String, instance: String): PendingIntent {
+        val i = Intent(context, MaglevTorrentService::class.java).setAction(action).setData(MaglevTorrentService.noticeData(verb, key, instance))
         // Request code from verb and key together: Pause can never be filled in as Cancel for the same download.
         return PendingIntent.getService(context, (verb + key).hashCode(), i, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
     }
@@ -326,16 +326,17 @@ object Notifications {
         } else {
             b.setProgress(100, c.pct.coerceAtLeast(0), c.pct < 0)
         }
+        val instance = c.transferInstance?.takeIf { it.isNotBlank() } ?: return b.build()
         when (c.action) {
             DownloadNoticeModel.ChildAction.RESUME ->
-                b.addAction(NotificationCompat.Action.Builder(0, DownloadNoticeText.RESUME, noticeAction(context, MaglevTorrentService.ACTION_NOTICE_RESUME, "resume", c.key)).build())
+                b.addAction(NotificationCompat.Action.Builder(0, DownloadNoticeText.RESUME, noticeAction(context, MaglevTorrentService.ACTION_NOTICE_RESUME, "resume", c.key, instance)).build())
             DownloadNoticeModel.ChildAction.PAUSE ->
-                b.addAction(NotificationCompat.Action.Builder(0, DownloadNoticeText.PAUSE, noticeAction(context, MaglevTorrentService.ACTION_NOTICE_PAUSE, "pause", c.key)).build())
+                b.addAction(NotificationCompat.Action.Builder(0, DownloadNoticeText.PAUSE, noticeAction(context, MaglevTorrentService.ACTION_NOTICE_PAUSE, "pause", c.key, instance)).build())
             DownloadNoticeModel.ChildAction.NONE -> Unit
         }
         // On a locked phone Cancel asks for the unlock first (Android 12+); below that the hint is ignored.
         b.addAction(
-            NotificationCompat.Action.Builder(0, DownloadNoticeText.CANCEL, noticeAction(context, MaglevTorrentService.ACTION_NOTICE_CANCEL, "cancel", c.key))
+            NotificationCompat.Action.Builder(0, DownloadNoticeText.CANCEL, noticeAction(context, MaglevTorrentService.ACTION_NOTICE_CANCEL, "cancel", c.key, instance))
                 .setAuthenticationRequired(true)
                 .build(),
         )

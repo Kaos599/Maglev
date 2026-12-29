@@ -158,6 +158,9 @@ export interface BrowserPrefs {
    * own new window) joins that group. Off by default, as in Brave. UI only; read by app/browser.tsx.
    */
   openLinksInGroup: boolean;
+  /** Show site icons throughout the browser, including the bottom bar for grouped tabs. */
+  showSiteIcons: boolean;
+  hideTabPreviews: boolean;
 }
 
 /** Quality a stream starts on. 'ask' preselects nothing, so the user picks in the stream sheet. */
@@ -241,6 +244,8 @@ export function defaultBrowserPrefs(): BrowserPrefs {
     globalPrivacyControl: true,
     openLinksFromApps: true,
     openLinksInGroup: false,
+    hideTabPreviews: false,
+    showSiteIcons: true,
   };
 }
 
@@ -343,6 +348,8 @@ export function normalizeBrowserPrefs(raw: unknown): BrowserPrefs {
     globalPrivacyControl: o.globalPrivacyControl !== false,
     openLinksFromApps: o.openLinksFromApps !== false,
     openLinksInGroup: o.openLinksInGroup === true,
+    hideTabPreviews: o.hideTabPreviews === true,
+    showSiteIcons: (o.showSiteIcons ?? o.groupTabIcons) !== false,
   };
 }
 

@@ -71,23 +71,25 @@ function hashOf(raw: string, bare = false): string | null {
  * Counts once and trims by index: a line of a link and thousands of `)` must stay linear.
  */
 function trimLink(raw: string): string {
-  let opens = 0;
-  let closes = 0;
-  for (const ch of raw) {
-    if (ch === '(') opens++;
-    else if (ch === ')') closes++;
-  }
   let end = raw.length;
+  let extraClosers: number | undefined;
   while (end > 0) {
     const last = raw[end - 1];
-    if ('.,;:!?\'"]}'.includes(last)) {
-      end--;
-    } else if (last === ')' && closes > opens) {
-      closes--;
-      end--;
-    } else {
+    if (last === ')') {
+      // Count only when needed, and only once even for a long run of ')'.
+      if (extraClosers === undefined) {
+        extraClosers = 0;
+        for (const ch of raw) {
+          if (ch === '(') extraClosers--;
+          else if (ch === ')') extraClosers++;
+        }
+      }
+      if (extraClosers <= 0) break;
+      extraClosers--;
+    } else if (!'.,;:!?\'"]}'.includes(last)) {
       break;
     }
+    end--;
   }
   return raw.slice(0, end);
 }
@@ -161,11 +163,6 @@ function magnetName(magnet: string): string | null {
   return null;
 }
 
-function lastSegment(url: string): string {
-  const path = url.replace(/^[a-z]+:\/\/[^/?#]*/i, '').split(/[?#]/)[0];
-  return safeDecode(path.slice(path.lastIndexOf('/') + 1));
-}
-
 /** One entry for a piece of text, or null when it isn't a link Maglev lists. */
 function describe(raw: string): Omit<FoundLink, 'times'> | null {
   const url = trimLink(raw);
@@ -180,7 +177,7 @@ function describe(raw: string): Omit<FoundLink, 'times'> | null {
   if (!parseDownloadUrl(url).ok) return null;
   const key = batchKey(url);
   const path = url.replace(/^https?:\/\/[^/?#]*/i, '').split(/[?#]/)[0];
-  const file = lastSegment(url);
+  const file = safeDecode(path.slice(path.lastIndexOf('/') + 1));
   if (isPlaylistUrl(url)) return { url, key, kind: 'playlist', name: null, ticked: false };
   if (isOwnNetworkHost(hostOf(url))) return { url, key, kind: 'own_network', name: null, ticked: false };
   // A private search result's file link says so itself, whatever its address looks like.
@@ -202,25 +199,32 @@ function describe(raw: string): Omit<FoundLink, 'times'> | null {
 export function extractLinks(text: string): FoundLink[] {
   const out: FoundLink[] = [];
   const at = new Map<string, number>();
-  const add = (d: Omit<FoundLink, 'times'> | null) => {
+  const add = (d: Omit<FoundLink, 'times'> | null, times: number) => {
     if (!d) return;
     const seen = at.get(d.key);
     if (seen !== undefined) {
-      out[seen].times++;
+      out[seen].times += times;
       // The same address with and without a private result's restriction: the restriction stays.
       if (privateFileHash(d.url) && !privateFileHash(out[seen].url)) out[seen] = { ...d, times: out[seen].times };
       return;
     }
     at.set(d.key, out.length);
-    out.push({ ...d, times: 1 });
+    out.push({ ...d, times });
   };
-  for (const line of joinLinks(text ?? '').split(/\r\n|\r|\n/)) {
+  // Newlines always end a link. Work one line at a time so a large paste never needs a
+  // word and gap array for the whole block, and consecutive copies only need parsing once.
+  const lines = (text ?? '').split(/\r\n|\r|\n/);
+  for (let i = 0; i < lines.length;) {
+    const from = i;
+    const line = lines[i++];
+    while (i < lines.length && lines[i] === line) i++;
+    const times = i - from;
     const bare = hashOf(line.trim(), true);
     if (bare) {
-      add({ url: line.trim(), key: `btih:${bare}`, kind: 'hash', name: null, ticked: false });
+      add({ url: line.trim(), key: `btih:${bare}`, kind: 'hash', name: null, ticked: false }, times);
       continue;
     }
-    for (const m of line.matchAll(FINDER)) add(describe(m[0]));
+    for (const m of joinLinks(line).matchAll(FINDER)) add(describe(m[0]), times);
   }
   return out;
 }

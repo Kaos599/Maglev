@@ -13,7 +13,11 @@ modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/StreamLink
 modules/maglev-engine/src/MaglevBrowser.tsx
 modules/maglev-engine/src/MaglevEngine.types.ts
 native/maglev-core/src/http_dl/driver.rs
+native/maglev-core/src/http_dl/driver/manager.rs
 native/maglev-core/src/http_dl/driver/options.rs
 native/maglev-core/src/http_dl/driver/stream_run.rs
 native/maglev-core/src/http_dl/stream/mod.rs
 native/maglev-core/src/http_dl/stream/plan.rs
+native/maglev-core/src/http_dl/driver/actions.rs
+native/maglev-core/src/http_dl/driver/record.rs
+native/maglev-core/src/http_dl/driver/stream_run/

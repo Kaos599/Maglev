@@ -32,3 +32,5 @@ publication followed by a credited start for that receipt.
 ```sh
 node scripts/check-models.js specs/backup-torrent-start
 ```
+
+TorrentReply models a Start all attempt whose native start may complete before its reply is lost. A later manual pause survives because that target is no longer offered to the group retry. A confirmed refusal remains available for an explicit retry.

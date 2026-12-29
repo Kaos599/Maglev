@@ -22,5 +22,6 @@ export type {
 } from 'maglev-engine';
 
 /** Every call of the store: all of the engine's that start with "password". The mock has to answer each in the same shape. */
-export type PasswordsApi = { [K in keyof typeof Engine as K extends `password${string}` ? K : never]: (typeof Engine)[K] };
+type NativePasswordsApi = { [K in keyof typeof Engine as K extends `password${string}` ? K : never]: (typeof Engine)[K] };
+export type PasswordsApi = Omit<NativePasswordsApi, 'passwordsClear'> & { passwordsClear: () => ReturnType<NativePasswordsApi['passwordsClear']> };
 export type PasswordEvents = { onPasswordsChanged: { revision: number }; onPasswordOffer: { offer: Engine.PasswordOffer | null } };

@@ -43,5 +43,16 @@ for (const [title, want] of names) {
     console.error(`  FAIL showName(${title}): expected ${JSON.stringify(want)}, got ${JSON.stringify(showName(title))}`);
   }
 }
+const screen = fs.readFileSync(path.join(__dirname, '..', 'app', '(tabs)', 'feeds.tsx'), 'utf8');
+const gate = screen.slice(screen.indexOf('  const debridDefault ='), screen.indexOf('  const [feeds,'));
+const debrid = require('../utils/debridAdd.ts');
+const direct = (enabled, loaded, usable) => require('node:vm').runInNewContext(gate + '\npeersFirst', {
+  ...debrid,
+  settings: { debrid: { enabled, downloadWith: 'realdebrid' } },
+  usableServices: () => usable, debridAccounts: [], debridFailed: [], DEBRID_SERVICES: [], debridLoaded: loaded,
+});
+if (direct(false, false, ['realdebrid']) === true && direct(true, false, ['realdebrid']) === false &&
+    direct(true, true, ['realdebrid']) === false) passed++;
+else { failed++; console.error('  FAIL Feed adds ignore debrid only when its master switch is off'); }
 console.log(`\nfeeds: ${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

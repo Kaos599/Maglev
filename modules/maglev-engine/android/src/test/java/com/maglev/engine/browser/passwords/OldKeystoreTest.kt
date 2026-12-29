@@ -3,6 +3,7 @@ package com.maglev.engine.browser.passwords
 import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.security.keystore.UserNotAuthenticatedException
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.security.InvalidKeyException
@@ -151,5 +152,24 @@ class OldKeystoreTest {
         assertEquals("the list still has it", KeyState.UNKNOWN, phone.state())
         phone.names = setOf(LIST)
         assertEquals(KeyState.LOST, phone.state())
+    }
+
+    /** What is called gone here lets the person delete every saved password, so a failure that passes must never look like it. */
+    @Test fun theListKeyIsGoneOnlyWhenAWholeListOfAllKeysLacksIt() {
+        val phone = Phone(34)
+        val check = LIST + KeyAnswers.CHECK
+        val made = ArrayList<String>()
+        fun gone(vararg names: String): Boolean {
+            phone.names = names.toSet()
+            return KeyAnswers(34, LIST, { true }, phone).listKeyGone { made += it }
+        }
+        assertTrue(gone(KEY, check))
+        assertFalse("a failure gives an empty list", gone())
+        assertFalse("or one that ends early", gone(KEY))
+        assertFalse("the list still has it", gone(KEY, LIST, check))
+        assertEquals(setOf(check), made.toSet())
+        phone.names = setOf(check)
+        val down = KeyAnswers(34, LIST, { true }, phone).listKeyGone { throw KeyStoreException("down") }
+        assertFalse("no key can be made now", down)
     }
 }

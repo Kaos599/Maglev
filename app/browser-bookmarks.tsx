@@ -18,6 +18,7 @@ import { BOOKMARK_UNDO_MS, removeWithUndo } from '../components/browser/bookmark
 import {
   bookmarksIn,
   deleteFolder,
+  type BookmarkSearch,
   filterBookmarks,
   findFolder,
   folderCounts,
@@ -33,6 +34,7 @@ import {
 } from '../utils/browser/bookmarks';
 import { openBrowser } from '../utils/browser/openBrowser';
 import { useSiteIcons } from '../utils/browser/siteIcons';
+import { useBrowserPrefs } from '../utils/prefs/browser';
 import { exportBookmarksToFile, importBookmarksFromFile } from '../utils/browser/bookmarkTransfer';
 
 /** The bar at the bottom. The app's notice, Undo above all, sits above it. */
@@ -57,7 +59,8 @@ export default function BrowserBookmarksScreen() {
   const { showNotice } = useEngineActions();
   const bookmarks = useBookmarks();
   const folders = useFolders();
-  const icons = useSiteIcons(null);
+  const [prefs] = useBrowserPrefs();
+  const icons = useSiteIcons(null, prefs.showSiteIcons);
   const [text, setText] = useState('');
   const [openName, setOpenName] = useState(params.folder ?? '');
   const [picked, setPicked] = useState<ReadonlySet<string>>(() => new Set());
@@ -73,9 +76,10 @@ export default function BrowserBookmarksScreen() {
   const searching = text.trim() !== '';
   const selected = useMemo(() => bookmarks.filter((b) => picked.has(b.id)), [bookmarks, picked]);
   const selecting = selected.length > 0;
+  const search = useMemo<BookmarkSearch>(() => ({}), [searching, bookmarks]);
   const shown = useMemo(
-    () => (searching ? filterBookmarks(bookmarks, text) : bookmarksIn(bookmarks, folders, current)),
-    [bookmarks, folders, current, searching, text],
+    () => (searching ? filterBookmarks(bookmarks, text, Infinity, search) : bookmarksIn(bookmarks, folders, current)),
+    [bookmarks, folders, current, searching, text, search],
   );
   const rows = useMemo<Row[]>(() => {
     const counts = folderCounts(bookmarks, folders);
@@ -199,6 +203,7 @@ export default function BrowserBookmarksScreen() {
       );
     }
     const b = item.bookmark;
+    const siteIcon = prefs.showSiteIcons ? <SiteIcon host={b.host} uri={icons[b.host]} /> : null;
     if (selecting) {
       return (
         <SelectionRow
@@ -210,7 +215,7 @@ export default function BrowserBookmarksScreen() {
           subtitleLines={1}
           subtitleMono
           checkboxPosition="trailing"
-          leading={<SiteIcon host={b.host} uri={icons[b.host]} />}
+          leading={siteIcon}
         />
       );
     }
@@ -228,7 +233,7 @@ export default function BrowserBookmarksScreen() {
           containerStyle={styles.rowOuter}
           style={styles.rowMain}
         >
-          <SiteIcon host={b.host} uri={icons[b.host]} />
+          {siteIcon}
           <View style={styles.rowText}>
             <Text style={styles.title} numberOfLines={1}>
               {b.title}
@@ -264,7 +269,7 @@ export default function BrowserBookmarksScreen() {
     return (
       <FlatList
         data={rows}
-        extraData={[picked, icons]}
+        extraData={[picked, icons, prefs.showSiteIcons]}
         keyExtractor={(r) => (r.folder !== undefined ? `folder:${r.folder}` : r.bookmark.id)}
         keyboardShouldPersistTaps="handled"
         renderItem={renderRow}

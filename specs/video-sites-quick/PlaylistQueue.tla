@@ -45,8 +45,9 @@ VARIABLES
   picker,     \* the review list (Choose videos for a playlist): "closed" or "open"
   picked,     \* the entries ticked in it
   queue,      \* "none", "running", "waitingNetwork" (Wi-Fi only, no Wi-Fi), "stopped" (you tapped
-              \* Stop adding), "full" (storage full), "done", "undoing", "undone", "dismissed", or
-              \* "lost" (rejected design: the queue lived in memory and Android closed Maglev)
+              \* Stop adding), "full" (storage full), "done", "undoing", "undone", "dismissed",
+              \* "lost" (rejected design: the queue lived in memory and Android closed Maglev), or
+              \* "closed" (rejected design: Done forgot a list that still waited for space)
   result,     \* each entry's result: "none" (not picked), "waiting", "reading", "found" and "spaceOk"
               \* (the runner holds the answer in memory; on disk the entry still says "waiting"),
               \* "adding", then one of the endings in Final
@@ -87,7 +88,7 @@ SiteOf(e) == IF e \in VideosA THEN "A" ELSE IF e \in VideosB THEN "B" ELSE "none
 Final == {"added", "duplicate", "readFailed", "tooLong", "noSpace", "stopped", "listStopped", "removed"}
 InFlight == {"waiting", "reading", "found", "spaceOk", "adding"}
 Ours == {e \in Entries : tx[e] = "ours"}
-Ended == {"stopped", "full", "done", "undone", "dismissed", "lost"}
+Ended == {"stopped", "full", "done", "undone", "dismissed", "lost", "closed"}
 
 TypeOK ==
   /\ picker \in {"closed", "open"}
@@ -222,7 +223,7 @@ YouUndo ==
   /\ UNCHANGED <<picker, picked, preexisting, current, checked, removing, hangs, tx, adds, disk, pausedFull,
                  fullAdds, wifi, alive, deaths, stoppedSites, removedOther, held, started>>
 
-\* Dismiss on the Transfers line: refused while undoing.
+\* Remove on the Transfers line or the list's screen: refused while undoing.
 YouDismiss ==
   /\ alive
   /\ queue \in {"stopped", "full", "done", "undone"}
@@ -230,16 +231,36 @@ YouDismiss ==
   /\ UNCHANGED <<picker, picked, result, preexisting, current, checked, readProc, removing, hangs, tx, adds,
                  frozen, disk, pausedFull, fullAdds, wifi, alive, deaths, stoppedSites, removedOther, held, started>>
 
+\* Done on the list's screen. A list that filled the storage only loses its notification: what is left is in no other
+\* place, so forgetting it would lose Try again. With nothing left it is forgotten. The rejected "doneDropsFull" design
+\* forgets the list whatever is left. (A list from a private tab leaves nothing behind and is not modelled.)
+YouDone ==
+  /\ alive
+  /\ queue \in {"full", "done"}
+  /\ queue' = IF \E e \in Entries : result[e] = "noSpace"
+                THEN (IF DESIGN = "doneDropsFull" THEN "closed" ELSE queue)
+                ELSE "dismissed"
+  /\ UNCHANGED <<picker, picked, result, preexisting, current, checked, readProc, removing, hangs, tx, adds,
+                 frozen, disk, pausedFull, fullAdds, wifi, alive, deaths, stoppedSites, removedOther, held, started>>
+
+\* Whether the screen shows Try these with my account for site s: an entry failed, or the site stopped for want of an
+\* account and entries still wait. Not when it stopped for any other reason: running it again at once would fail the same
+\* way. The rejected "accountByFailure" design asks only for a failed entry, so it goes once that entry is in.
+AccountOffered(s) ==
+  /\ stoppedSites[s] # "other"
+  /\ \/ \E e \in Entries : SiteOf(e) = s /\ result[e] = "readFailed"
+     \/ /\ DESIGN # "accountByFailure"
+        /\ stoppedSites[s] = "account"
+        /\ \E e \in Entries : SiteOf(e) = s /\ result[e] = "listStopped"
+
 \* Try these with my account, for one site: on a queue that is done, that
 \* site's entries whose read failed and the ones it stopped go back to
-\* waiting and the queue runs again. Not offered when the site stopped itself
-\* for any reason but a missing account: running it again at once would fail
-\* the same way. The account's grant is modelled in
+\* waiting and the queue runs again. The account's grant is modelled in
 \* specs/video-sites-cookies/QueueAccount.tla; here any failed read stands in.
 YouRetryWithAccount(s) ==
   /\ alive
   /\ queue = "done"
-  /\ stoppedSites[s] # "other"
+  /\ AccountOffered(s)
   /\ LET again == {e \in Entries : SiteOf(e) = s /\ result[e] \in {"readFailed", "listStopped"}}
      IN /\ again # {}
         /\ result' = [e \in Entries |-> IF e \in again THEN "waiting" ELSE result[e]]
@@ -250,15 +271,26 @@ YouRetryWithAccount(s) ==
   /\ UNCHANGED <<picker, picked, preexisting, current, readProc, removing, hangs, tx, adds, disk, pausedFull,
                  fullAdds, wifi, alive, deaths, removedOther, held, started>>
 
-\* Try again on a queue that is done (videoQueueRetryFailed): the entries whose read failed or took too long, and the
-\* ones the list stopped itself before reaching, go back to waiting in the same queue, and it runs again. One failed entry
-\* can run alone. Entries that were added keep their result, so nothing is added twice. A site's reason to stop is cleared
-\* only when none of its entries is left stopped (a stopped entry always has a reason, `ListStoppedNeverAdded`).
+\* What Try again on a queue that is done may run: what failed or took too long, and what its site stopped before its
+\* turn, unless it stopped for want of an account: the queue is taken to run without one, and Kotlin then leaves those to
+\* YouRetryWithAccount. The others never failed, and if the site still refuses, the first read stops the rest again. The
+\* rejected "restLeftBehind" design leaves them out after a rate limit, so once the one entry that failed is in, nothing
+\* runs the others any more.
+RunsAgain ==
+  {e \in Entries : \/ result[e] \in {"readFailed", "tooLong"}
+                   \/ /\ result[e] = "listStopped"
+                      /\ stoppedSites[SiteOf(e)] # "account"
+                      /\ DESIGN # "restLeftBehind" \/ stoppedSites[SiteOf(e)] # "other"}
+
+\* Try again on a queue that is done (videoQueueRetryFailed), which says Resume when its site stopped some: the entries
+\* in RunsAgain go back to waiting in the same queue, and it runs again. An entry that needs an account stays where it is,
+\* so a tap may run a part of them. One failed entry can run alone. Entries that were added keep their result, so nothing
+\* is added twice. A site's reason to stop is cleared only when none of its entries is left stopped (a stopped entry always has a reason, `ListStoppedNeverAdded`).
 YouRetryFailed(again) ==
   /\ alive
   /\ queue = "done"
   /\ again # {}
-  /\ \A e \in again : result[e] \in {"readFailed", "tooLong", "listStopped"}
+  /\ again \subseteq RunsAgain
   /\ result' = [e \in Entries |-> IF e \in again THEN "waiting" ELSE result[e]]
   /\ stoppedSites' = [s \in Sites |->
         IF \E e \in Entries \ again : result[e] = "listStopped" /\ SiteOf(e) = s THEN stoppedSites[s] ELSE "none"]
@@ -267,6 +299,26 @@ YouRetryFailed(again) ==
   /\ checked' = FALSE
   /\ UNCHANGED <<picker, picked, preexisting, current, readProc, removing, hangs, tx, adds, disk, pausedFull,
                  fullAdds, wifi, alive, deaths, removedOther, held, started>>
+
+\* A full queue, a playlist or a batch of links, retries its remaining entries in the same queue, after space is freed.
+\* What was added or already in Transfers keeps its result.
+YouRetryFull ==
+  /\ alive /\ queue = "full" /\ disk = "ok" /\ ~pausedFull
+  /\ current = "none" /\ readProc = "none"
+  /\ LET again == {e \in Entries : result[e] \in {"noSpace", "readFailed", "tooLong", "listStopped", "stopped"}}
+     IN /\ again # {}
+        /\ result' = [e \in Entries |-> IF e \in again THEN "waiting" ELSE result[e]]
+  /\ queue' = "running" /\ frozen' = Ours /\ checked' = FALSE
+  /\ stoppedSites' = [s \in Sites |-> "none"]
+  /\ UNCHANGED <<picker, picked, preexisting, current, readProc, removing, hangs, tx, adds, disk, pausedFull,
+                 fullAdds, wifi, alive, deaths, removedOther, held, started>>
+
+\* The person frees space and resumes the download held on storage.
+FreeSpace ==
+  /\ alive /\ disk = "full"
+  /\ disk' = "ok" /\ pausedFull' = FALSE /\ fullAdds' = 0
+  /\ UNCHANGED <<picker, picked, queue, result, preexisting, current, checked, readProc, removing, hangs, tx,
+                 adds, frozen, wifi, alive, deaths, stoppedSites, removedOther, held, started>>
 
 \* Start all on the restore screen (videoQueueStartAll): under the lock the queue's flag goes, so every later add runs
 \* at once, and the downloads it already added are taken; they are resumed right after. Android closing Maglev
@@ -604,9 +656,10 @@ Done ==
 
 Next ==
   \/ YouOpenPicker \/ \E e \in Entries : YouToggle(e)
-  \/ YouTapAdd \/ YouStop \/ YouUndo \/ YouDismiss
+  \/ YouTapAdd \/ YouStop \/ YouUndo \/ YouDismiss \/ YouDone
   \/ \E s \in Sites : YouRetryWithAccount(s)
   \/ \E again \in SUBSET Entries : YouRetryFailed(again)
+  \/ YouRetryFull \/ FreeSpace
   \/ YouStartAll
   \/ QueueChecksPause \/ QueueWaitsNetwork \/ NetworkKick
   \/ \E e \in Entries : NextEntry(e) \/ ResumeAdding(e)
@@ -675,6 +728,14 @@ ListStoppedNeverAdded == \A e \in Entries : result[e] = "listStopped" => tx[e] #
 \* site, or one that isn't a video, is never "listStopped".
 OtherSitesUnaffected ==
   \A e \in Entries : result[e] = "listStopped" => Kind(e) = "video" /\ stoppedSites[SiteOf(e)] # "none"
+
+\* What a playlist or a board never reached can always go on: each entry its site stopped is run by a button the screen
+\* shows, whatever became of the entry that failed. (A batch of links that is done has no Try again. It says those were not added.)
+RestCanGoOn ==
+  queue = "done" => \A e \in Entries : result[e] = "listStopped" => (e \in RunsAgain \/ AccountOffered(SiteOf(e)))
+
+\* What a full disk kept out is lost only by Remove, never by Done: the list stays, and YouRetryFull runs it again.
+FullListKept == queue = "closed" => \A e \in Entries : result[e] # "noSpace"
 
 \* Undo never removes a download the queue didn't add: not one that was in
 \* Transfers before, not one added from elsewhere, also after a kill at

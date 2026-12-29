@@ -1,5 +1,6 @@
 modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/passwords/PasswordVault.kt
 modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/passwords/PasswordDesk.kt
+modules/maglev-engine/android/src/main/java/com/maglev/engine/PasswordModulePart.kt
 modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/passwords/PasswordDoc.kt
 modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/passwords/StoreFile.kt
 modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/passwords/PasswordCrypto.kt
@@ -8,3 +9,10 @@ modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/passwords/
 modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/passwords/UnlockSession.kt
 modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/passwords/PhoneUnlock.kt
 modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/passwords/PasswordImports.kt
+modules/maglev-engine/src/MaglevPasswords.ts
+utils/passwords/bridge.ts
+utils/passwords/usePasswords.ts
+utils/passwords/errors.ts
+app/settings/passwords-entry.tsx
+components/browser/ClearHistorySheet.tsx
+scripts/test-passwords-ui.js

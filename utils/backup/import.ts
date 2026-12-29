@@ -37,14 +37,15 @@ import {
 
 export interface ImportEngine {
   addTorrent(source: string, options: AddTorrentOptions): Promise<EngineResult<TorrentAddResult>>;
-  addDownload(url: string, options: DownloadOptions): Promise<EngineResult<{ id: string; refreshed?: boolean }>>;
+  addDownload(url: string, options: DownloadOptions): Promise<EngineResult<{ id: string; refreshed?: boolean; transferInstance?: string }>>;
   recheckRestoredTorrent?(id: string, backupInstanceId: string): Promise<EngineResult>;
-  resumeRestoredTorrent?(id: string, backupInstanceId: string): Promise<RestoredTorrentResumeResult>;
-  resumeDownload(id: string): Promise<DownloadResumeResult>;
+  backupStartPauseEpoch?(): number | undefined;
+  resumeRestoredTorrent?(id: string, backupInstanceId: string, pausesBefore?: number): Promise<RestoredTorrentResumeResult>;
+  resumeRestoredDownload?(id: string, transferInstance: string, pausesBefore?: number): Promise<DownloadResumeResult>;
   /** The durable video-site path: reads each page again, picks the quality and adds the download. */
   videoQueueStart?(queue: VideoQueueRequest): Promise<EngineResult<{ id: string }>>;
   /** Releases a restored queue: it stops holding its adds and the downloads it already added start. */
-  videoQueueStartAll?(id: string): Promise<VideoQueueStartAllResult>;
+  videoQueueStartAll?(id: string, pausesBefore?: number): Promise<VideoQueueStartAllResult>;
 }
 
 export interface ImportDeps {
@@ -327,7 +328,7 @@ export interface RestoreResult {
   defaultFolderCount: number;
   /** Fresh native add receipts that "Start all" can safely use. */
   addedTorrents: { id: string; backupInstanceId: string }[];
-  addedDownloadIds: string[];
+  addedDownloads: { id: string; transferInstance: string }[];
   /** Restored video queues: they hold their downloads paused until "Start all" releases them. */
   addedQueueIds: string[];
   /** Type folders whose custom names weren't valid and reverted to default during restore. */
@@ -366,7 +367,7 @@ export async function restoreBackup(backup: Backup, parts: ReadonlySet<RestorePa
     foldersUnavailable: 0,
     defaultFolderCount: 0,
     addedTorrents: [],
-    addedDownloadIds: [],
+    addedDownloads: [],
     addedQueueIds: [],
     resetSortFolders: [],
     historyAdded: 0,
@@ -399,6 +400,8 @@ export async function restoreBackup(backup: Backup, parts: ReadonlySet<RestorePa
   }
   for (const part of ['settings', 'browser', 'bookmarks', 'search', 'feeds', 'schedule', 'assistant'] as const) {
     if (!parts.has(part)) continue;
+    // Legacy files can supply just one list. A rejected half of a pair invalidates the transaction.
+    if (part === 'bookmarks' && PART_PREFS.bookmarks.some((key) => backup.rejectedPrefs?.includes(key))) continue;
     if (part === 'bookmarks' && backup.prefs[PREF_KEYS.bookmarks] !== undefined && backup.prefs[PREF_KEYS.bookmarkFolders] !== undefined) {
       try {
         await deps.applyPref(PREF_KEYS.bookmarkFolders, {
@@ -509,12 +512,13 @@ export async function restoreBackup(backup: Backup, parts: ReadonlySet<RestorePa
       const options: DownloadOptions & { restoreFromBackup: true } = { name: entry.name || null, folder, paused: true, restoreFromBackup: true };
       try {
         const res = await deps.engine.addDownload(entry.url, options);
-        if (res.ok && res.refreshed !== true && /^dl_[0-9a-f]{32}$/.test(res.id) && !seenDownloadIds.has(res.id)) {
+        if (res.ok && res.refreshed !== true && /^dl_[0-9a-f]{32}$/.test(res.id) && !seenDownloadIds.has(res.id) &&
+            typeof res.transferInstance === 'string' && /^[0-9a-f]{32}$/.test(res.transferInstance)) {
           seenDownloadIds.add(res.id);
           result.downloadsAdded++;
           if (fellBack) result.defaultFolderCount++;
           result.downloadsSkipped += repeats;
-          result.addedDownloadIds.push(res.id);
+          result.addedDownloads.push({ id: res.id, transferInstance: res.transferInstance });
         } else {
           // The engine can report a conflict for a waiting link on a path whose original query was lost.
           result.downloadsFailed += 1 + repeats;
@@ -563,75 +567,105 @@ export async function restoreBackup(backup: Backup, parts: ReadonlySet<RestorePa
   return result;
 }
 
-type StartTargets = Pick<RestoreResult, 'torrentsAdded' | 'addedTorrents' | 'addedDownloadIds' | 'addedQueueIds'>;
+type StartTargets = Pick<RestoreResult, 'torrentsAdded' | 'addedTorrents' | 'addedDownloads' | 'addedQueueIds'>;
 
 export interface StartAddedResult {
   started: number;
   torrentsNotStarted: number;
+  torrentsHeld: number;
   torrentsMissing: number;
   pending: StartTargets;
   downloadsHeld: number;
+  downloadsMissing: number;
   queuesMissing: number;
   individualResume: boolean;
 }
 
 export function hasStartTargets(targets: StartTargets): boolean {
-  return targets.addedTorrents.length + targets.addedDownloadIds.length + targets.addedQueueIds.length > 0;
+  return targets.addedTorrents.length + targets.addedDownloads.length + targets.addedQueueIds.length > 0;
 }
+
+// A torrent may fail after its metadata has admitted a start. Only keep refusals known to precede that change.
+const torrentResumeRefusals = new Set([
+  'BUSY', 'INVALID_STATE', 'UNSUPPORTED', 'ENGINE_UNAVAILABLE', 'STORAGE_UNAVAILABLE',
+  'MEMBER_ACCESS_DENIED', 'METADATA_TIMEOUT',
+]);
+
+// These refusals precede native admission. An uncertain reply may hide a start followed by a manual pause.
+const directResumeRefusals = new Set([
+  'BUSY', 'BLOCKED', 'INVALID_STATE', 'ENGINE_UNAVAILABLE', 'NOT_INITIALIZED', 'PERMISSION', 'STORAGE_UNAVAILABLE',
+]);
 
 /** Starts restored items and retains the targets that may need another attempt. */
 export async function startAdded(
   result: StartTargets,
-  engine: Pick<ImportEngine, 'resumeRestoredTorrent' | 'resumeDownload' | 'videoQueueStartAll'>,
+  engine: Pick<ImportEngine, 'backupStartPauseEpoch' | 'resumeRestoredTorrent' | 'resumeRestoredDownload' | 'videoQueueStartAll'>,
 ): Promise<StartAddedResult> {
+  const pausesBefore = engine.backupStartPauseEpoch?.();
   let started = 0;
   let torrentsMissing = 0;
+  let torrentsHeld = 0;
   let downloadsHeld = 0;
+  let downloadsMissing = 0;
   let queuesMissing = 0;
   let individualResume = false;
-  const pending: StartTargets = { torrentsAdded: result.torrentsAdded, addedTorrents: [], addedDownloadIds: [], addedQueueIds: [] };
+  const pending: StartTargets = { torrentsAdded: result.torrentsAdded, addedTorrents: [], addedDownloads: [], addedQueueIds: [] };
   for (const target of result.addedTorrents) {
     try {
-      const r = await engine.resumeRestoredTorrent?.(target.id, target.backupInstanceId);
-      if (r?.ok && r.held !== true) {
+      const r = await engine.resumeRestoredTorrent?.(target.id, target.backupInstanceId, pausesBefore);
+      if (r?.ok === true && r.held === true && r.started === undefined) {
+        torrentsHeld++;
+        pending.torrentsAdded--;
+        continue;
+      }
+      if (r?.ok === true && (r.held === undefined || r.held === false) &&
+          (r.started === true || r.started === undefined)) {
         if (r.started === true) started++;
         pending.torrentsAdded--;
         continue;
       }
-      if (r?.ok === false && r.code === 'NOT_FOUND') {
-        torrentsMissing++;
-        pending.torrentsAdded--;
-        continue;
-      }
-    } catch {
-      // Keep the target for another attempt.
-    }
-    pending.addedTorrents.push(target);
-  }
-  for (const id of result.addedDownloadIds) {
-    try {
-      const r = await engine.resumeDownload(id);
-      if (r.ok) {
-        if (r.held === true) {
-          downloadsHeld++;
-        } else {
-          if (r.started === true) started++;
+      if (r?.ok === false && !('started' in r) && !('held' in r)) {
+        if (r.code === 'NOT_FOUND') {
+          torrentsMissing++;
+          pending.torrentsAdded--;
           continue;
         }
-      } else if (r.code === 'NOT_FOUND') {
-        continue;
+        if (torrentResumeRefusals.has(r.code)) {
+          pending.addedTorrents.push(target);
+          continue;
+        }
       }
     } catch {
-      // Keep the target for another attempt.
+      // A lost reply can hide a start followed by a manual pause.
     }
-    pending.addedDownloadIds.push(id);
+    pending.torrentsAdded--;
+    individualResume = true;
+  }
+  for (const target of result.addedDownloads) {
+    try {
+      const r = await engine.resumeRestoredDownload?.(target.id, target.transferInstance, pausesBefore);
+      if (r?.ok === true && r.held === true && r.started === undefined) {
+        downloadsHeld++;
+      } else if (r?.ok === true && !r.held && (r.started === true || r.started === undefined)) {
+        if (r.started) started++;
+      } else if (r?.ok === false && !('started' in r) && !('held' in r)) {
+        if (r.code === 'NOT_FOUND') downloadsMissing++;
+        else if (directResumeRefusals.has(r.code)) pending.addedDownloads.push(target);
+        else individualResume = true;
+      } else {
+        individualResume = true;
+      }
+    } catch {
+      individualResume = true;
+    }
   }
   // A held queue is released even when it hasn't added anything yet.
   for (const id of result.addedQueueIds) {
     try {
-      const r = await engine.videoQueueStartAll?.(id);
+      const r = await engine.videoQueueStartAll?.(id, pausesBefore);
       if (r?.ok) {
         started += r.started;
+        downloadsHeld += r.downloadsHeld ?? 0;
         if (r.individualResume) individualResume = true;
         if (r.pending !== true) continue;
       } else if (r?.code === 'INVALID_STATE') {
@@ -646,5 +680,5 @@ export async function startAdded(
     }
     pending.addedQueueIds.push(id);
   }
-  return { started, torrentsNotStarted: pending.torrentsAdded, torrentsMissing, pending, downloadsHeld, queuesMissing, individualResume };
+  return { started, torrentsNotStarted: pending.torrentsAdded, torrentsHeld, torrentsMissing, pending, downloadsHeld, downloadsMissing, queuesMissing, individualResume };
 }

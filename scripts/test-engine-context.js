@@ -111,7 +111,7 @@ const torrent = (id, more = {}) => ({
   downloadedBytes: 0, progressBytes: 0, downloadSpeedBytes: 1000, uploadSpeedBytes: 0, outputFolder: PHONE, ...more,
 });
 const link = (id, more = {}) => ({
-  id, name: `${id}.zip`, state: 'downloading', pausedBy: null, url: `https://files.test/${id}.zip`, urlDisplay: `https://files.test/${id}.zip`, pageUrl: null,
+  id, transferInstance: `instance-${id}`, name: `${id}.zip`, state: 'downloading', pausedBy: null, url: `https://files.test/${id}.zip`, urlDisplay: `https://files.test/${id}.zip`, pageUrl: null,
   size: 5 * GB, downloaded: 0, speedBps: 1000, folder: PHONE, error: null, ...more,
 });
 const space = (more = {}) => async () => ({ ok: true, path: PHONE, freeBytes: 50 * GB, totalBytes: 100 * GB, ...more });
@@ -153,8 +153,94 @@ const SCREENS = {
     check('one removed meanwhile goes', !/Torrent b/.test(app.text));
     await app.run(() => app.find('IconButton', (p) => /one\.zip/.test(p.accessibilityLabel)).onPress());
     await app.run(() => app.all('Button').find((p) => p.variant === 'dangerFilled').onPress());
+    await app.tick({ downloads: [link('one', { name: 'Replacement.zip', state: 'finished', transferInstance: 'replacement' })] });
     await app.run(() => app.find('DeleteSheet')?.onConfirm(true));
-    check('removing one removes that download with its file', JSON.stringify(app.calls.filter(([c]) => /^(remove|delete)/.test(c))) === '[["removeDownload","one",true]]');
+    check('a frozen Free up space dialog rejects a replacement with the same ID',
+      app.calls.every(([call]) => !/^(remove|delete)/.test(call)) && /Replacement\.zip/.test(app.text));
+    await app.tick({ downloads: [link('one', { state: 'finished', downloaded: 5 * GB })] });
+    await app.run(() => app.find('IconButton', (p) => /one\.zip/.test(p.accessibilityLabel)).onPress());
+    await app.run(() => app.find('DeleteSheet')?.onConfirm(true));
+    check('removing one removes that download with its file', JSON.stringify(app.calls.filter(([c]) => /^(remove|delete)/.test(c))) === '[["removeDownload","one",true,"instance-one"]]');
+  },
+  'removal identity': async () => {
+    let actions;
+    let notice;
+    let visible;
+    let result = { ok: true };
+    let duplicate = true;
+    const app = createApp({ engine: {
+      removeDownload: async () => result,
+      addDownload: async () => duplicate ? { ok: false, code: 'DUPLICATE', id: 'same' } : { ok: true, id: 'same' },
+    } });
+    const ctx = app.use('context/EngineContext');
+    const ReadActions = () => {
+      actions = ctx.useEngineActions();
+      notice = ctx.useEngineNotice().notice;
+      visible = ctx.useEngineTelemetry().downloads;
+      return null;
+    };
+    const original = { ...link('same'), kind: 'download' };
+    const replacement = { ...original, transferInstance: 'replacement' };
+    const removals = () => app.calls.filter(([call]) => call === 'removeDownload');
+    await app.mount(app.React.createElement(ReadActions));
+    await app.tick({ downloads: [original] });
+    await app.run(() => actions.removeTransfers([original]));
+    check('Keep hides the selected instance immediately before native retirement',
+      visible.length === 0 && removals().length === 0 && notice?.actionLabel === 'Undo');
+    const staleUndo = notice?.onAction;
+    await app.run(() => actions.showNotice({ message: 'Unrelated removal failed', error: true }));
+    check('a separate removal error waits behind the live Undo notice', notice?.onAction === staleUndo);
+    await app.tick({ downloads: [replacement] });
+    check('a replacement is visible during the old instance’s Undo window', visible[0]?.transferInstance === 'replacement');
+    await app.run(() => actions.removeTransfers([replacement]));
+    await app.run(() => staleUndo?.());
+    check('the first notice cannot undo the second selection', visible.length === 0);
+    await app.run(() => notice?.onAction?.());
+    check('Undo restores the chosen replacement without calling delete',
+      visible[0]?.transferInstance === 'replacement' && removals().length === 0);
+    await app.run(() => actions.removeTransfers([replacement]));
+    await app.tick({ downloads: [original] });
+    await app.run(() => app.appState.listeners.forEach((listener) => listener('background')));
+    check('flushing the Keep window rejects an instance replaced before retirement',
+      removals().length === 0 && visible[0]?.transferInstance === original.transferInstance);
+    result = { ok: false, code: 'STORAGE_UNAVAILABLE', details: { rowRemoved: true } };
+    let outcome;
+    await app.run(async () => { outcome = await actions.removeTransfer(original, true); });
+    check('partial cleanup returns its own outcome and hides only the retired row',
+      outcome === 'partial' && visible.length === 0 && removals().at(-1)?.[3] === original.transferInstance);
+    await app.tick({ downloads: [replacement] });
+    check('a partial retirement does not hide a replacement', visible[0]?.transferInstance === 'replacement');
+    await app.tick({ downloads: [replacement] });
+    await app.run(() => actions.removeTransfers([replacement]));
+    await app.tick({ downloads: [original] });
+    let added;
+    await app.run(async () => { added = await actions.startDownload(original.url); });
+    check('adding a reused ID cannot flush the pending removal of a different instance',
+      !added.ok && app.calls.filter(([call]) => call === 'addDownload').length === 1 && removals().length === 1);
+    await app.run(() => actions.undoRemove());
+
+    const current = { ...original, transferInstance: 'fresh' };
+    await app.tick({ downloads: [current] });
+    result = { ok: false, code: 'STALE_TRANSFER' };
+    await app.run(() => actions.removeTransfers([current]));
+    await app.run(async () => { added = await actions.startDownload(current.url); });
+    check('adding retries only after native confirms the original instance retired',
+      !added.ok && app.calls.filter(([call]) => call === 'addDownload').length === 2 && removals().at(-1)?.[3] === 'fresh');
+    result = { ok: true };
+    await app.run(() => actions.removeTransfers([current]));
+    // Simulate an add becoming possible after native retires the selected instance.
+    const successfulApp = actions.startDownload(current.url);
+    duplicate = false;
+    await app.run(async () => { added = await successfulApp; });
+    check('adding retries once after same-instance removal succeeds',
+      added.ok && app.calls.filter(([call]) => call === 'addDownload').length === 4 && removals().at(-1)?.[3] === 'fresh');
+    const timedOut = { ...original, transferInstance: 'timeout' };
+    await app.tick({ downloads: [timedOut] });
+    result = { ok: false, code: 'TIMEOUT' };
+    await app.run(async () => { outcome = await actions.removeTransfer(timedOut, true); });
+    check('an admitted timeout reports uncertainty and allows telemetry to settle the visible row',
+      outcome === 'unconfirmed' && visible[0]?.transferInstance === 'timeout');
+    await app.unmount();
   },
   'app/add-links': async () => {
     const params = { batch: '' };

@@ -19,11 +19,15 @@ function check(name, cond, extra) {
 async function main() {
   const m = await import('../components/detail/removeFilesMachine.ts');
   const idle = m.REMOVE_FILES_INITIAL;
-  const confirming = { kind: 'confirming', indices: [1, 2], bytes: 1024 };
-  const removing = { kind: 'removing', indices: [1, 2], bytes: 1024 };
-  const failedState = { kind: 'failed', indices: [1, 2], bytes: 1024, error: 'x' };
-  const done = { kind: 'done', indices: [], bytes: 0, freed: 1 };
-  const req = (indices) => ({ type: 'REQUEST', indices, bytes: 1024 });
+  const selection = { id: 'original', transferInstance: 'instance-1', files: [
+    { index: 1, path: 'original/one' },
+    { index: 2, path: 'original/two' },
+  ] };
+  const confirming = { kind: 'confirming', target: selection, bytes: 1024 };
+  const removing = { kind: 'removing', target: selection, bytes: 1024 };
+  const failedState = { kind: 'failed', target: selection, bytes: 1024, error: 'x' };
+  const done = { kind: 'done', target: null, bytes: 0, freed: 1 };
+  const req = (indices) => ({ type: 'REQUEST', target: { ...selection, files: indices.map((index) => ({ index, path: `original/${index}` })) }, bytes: 1024 });
   // Compare only {kind, effects}, as the spec's tests require.
   const snap = (state, event) => {
     const r = m.removeFilesStep(state, event);
@@ -39,33 +43,49 @@ async function main() {
 
   // A skipped file that still holds bytes on disk is removable; one with nothing on disk gets a notice.
   const files = [
-    { index: 0, progressBytes: 100, priority: 'normal' },
-    { index: 1, progressBytes: 100, priority: 'normal' },
-    { index: 2, progressBytes: 0, onDiskBytes: 5535040, priority: 'skip' }, // preallocated .ogg
-    { index: 3, progressBytes: 0, onDiskBytes: 0, priority: 'skip' },
+    { index: 0, path: 'folder/0', progressBytes: 100, priority: 'normal' },
+    { index: 1, path: 'folder/1', progressBytes: 100, priority: 'normal' },
+    { index: 2, path: 'folder/2', progressBytes: 0, onDiskBytes: 5535040, priority: 'skip' }, // preallocated .ogg
+    { index: 3, path: 'folder/3', progressBytes: 0, onDiskBytes: 0, priority: 'skip' },
   ];
-  const skippedWithData = m.buildRemoveRequest(files, [2]);
-  check('skipped file with bytes on disk is requested', skippedWithData.indices.join() === '2' && skippedWithData.bytes === 5535040);
+  const skippedWithData = m.buildRemoveRequest(selection, files, [2]);
+  check('skipped file with bytes on disk is requested', skippedWithData.target?.files.map((f) => f.index).join() === '2' && skippedWithData.bytes === 5535040);
   expectStep('idle + REQUEST for a preallocated skipped file opens the sheet', idle, skippedWithData, 'confirming', [{ type: 'openSheet' }]);
-  const skippedEmpty = m.buildRemoveRequest(files, [3]);
-  check('skipped file with nothing on disk is dropped', skippedEmpty.indices.length === 0 && skippedEmpty.requested === 1);
+  const skippedEmpty = m.buildRemoveRequest(selection, files, [3]);
+  check('skipped file with nothing on disk is dropped', skippedEmpty.target?.files.length === 0 && skippedEmpty.requested === 1);
   expectStep('idle + REQUEST with only empty skipped files shows a notice', idle, skippedEmpty, 'idle', [
     { type: 'notice', text: m.NOTHING_TO_REMOVE, tone: 'info' },
   ]);
-  const mixed = m.buildRemoveRequest(files, [0, 2, 3]);
-  check('mixed pick keeps the included file and the skipped one with data', mixed.indices.join() === '0,2');
-  expectStep('removing both included files and a skipped one opens the sheet', idle, m.buildRemoveRequest(files, [0, 1, 2]), 'confirming', [
+  const mixed = m.buildRemoveRequest(selection, files, [0, 2, 3]);
+  check('mixed pick keeps the included file and the skipped one with data', mixed.target?.files.map((f) => f.index).join() === '0,2');
+  expectStep('removing both included files and a skipped one opens the sheet', idle, m.buildRemoveRequest(selection, files, [0, 1, 2]), 'confirming', [
     { type: 'openSheet' },
   ]);
-  expectStep('removing a skipped file plus one of two included files is fine', idle, m.buildRemoveRequest(files, [0, 2]), 'confirming', [
+  expectStep('removing a skipped file plus one of two included files is fine', idle, m.buildRemoveRequest(selection, files, [0, 2]), 'confirming', [
     { type: 'openSheet' },
   ]);
+
+  const staleNotice = { type: 'notice', text: m.STALE_FILE_SELECTION, tone: 'danger' };
+  expectStep('a missing instance cannot open a destructive confirmation', idle,
+    m.buildRemoveRequest({ id: 'original' }, files, [1]), 'idle', [staleNotice]);
+  expectStep('one missing file refuses the whole selection', idle,
+    m.buildRemoveRequest(selection, files, [0, 99]), 'idle', [staleNotice]);
+  const originalReq = m.buildRemoveRequest(selection, files, [1]);
+  const opened = m.removeFilesStep(idle, originalReq).state;
+  files[1].path = 'new/path';
+  selection.transferInstance = 'replacement-instance';
+  check('confirmation keeps the original path and instance across detail refresh',
+    m.removeFilesStep(opened, { type: 'CONFIRM', target: opened.target }).effects[0]?.target?.files[0]?.path === 'folder/1' &&
+    m.removeFilesStep(opened, { type: 'CONFIRM', target: opened.target }).effects[0]?.target?.transferInstance === 'instance-1');
+  selection.transferInstance = 'instance-1';
 
   expectStep('confirming + CANCEL closes to idle', confirming, { type: 'CANCEL' }, 'idle', [{ type: 'closeSheet' }]);
-  expectStep('confirming + CONFIRM calls removeFiles', confirming, { type: 'CONFIRM' }, 'removing', [
-    { type: 'call', fn: 'removeFiles', indices: [1, 2] },
+  expectStep('confirming + CONFIRM calls removeFiles', confirming, { type: 'CONFIRM', target: selection }, 'removing', [
+    { type: 'call', fn: 'removeFiles', target: selection },
   ]);
 
+  expectStep('a delayed confirmation cannot approve a new selection', confirming,
+    { type: 'CONFIRM', target: { ...selection } }, 'confirming', []);
   expectStep('removing + CANCEL is ignored', removing, { type: 'CANCEL' }, 'removing', []);
   expectStep('removing + RESULT_OK shows the freed notice', removing, { type: 'RESULT_OK', freedBytes: 1.2 * 1024 ** 3 }, 'done', [
     { type: 'closeSheet' },
@@ -82,8 +102,8 @@ async function main() {
       'Wait until the move or check finishes.',
   );
 
-  expectStep('failed + CONFIRM calls removeFiles again', failedState, { type: 'CONFIRM' }, 'removing', [
-    { type: 'call', fn: 'removeFiles', indices: [1, 2] },
+  expectStep('failed + CONFIRM calls removeFiles again', failedState, { type: 'CONFIRM', target: selection }, 'removing', [
+    { type: 'call', fn: 'removeFiles', target: selection },
   ]);
   expectStep('failed + CANCEL closes to idle', failedState, { type: 'CANCEL' }, 'idle', [{ type: 'closeSheet' }]);
 

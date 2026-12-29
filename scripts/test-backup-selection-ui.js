@@ -20,7 +20,7 @@ vm.runInNewContext(compile(copySource.slice(begin, end)), { exports: copyExports
 const copy = copyExports.backupCopy;
 const all = ['settings', 'browser', 'bookmarks', 'search', 'feeds', 'schedule', 'assistant', 'torrents', 'downloads', 'history'];
 assert.deepEqual([...format.BACKUP_PARTS], all, 'backend and screen agree on all categories and their order');
-const emptyPending = { torrentsAdded: 0, addedTorrents: [], addedDownloadIds: [], addedQueueIds: [] };
+const emptyPending = { torrentsAdded: 0, addedTorrents: [], addedDownloads: [], addedQueueIds: [] };
 const standard = all.filter((p) => p !== 'history');
 
 function screen({ storedStats = false, restore } = {}) {
@@ -32,7 +32,7 @@ function screen({ storedStats = false, restore } = {}) {
     settingsApplied: true, prefsApplied: [format.PREF_KEYS.bookmarks],
     torrentsAdded: 0, torrentsSkipped: 0, torrentsFailed: 0, downloadsAdded: 0, downloadsSkipped: 0, downloadsFailed: 0,
     downloadsQueued: 0, downloadsExpired: 0, debridSignIn: [], secretsRemoved: [], defaultFolderCount: 0,
-    resetSortFolders: [], addedTorrents: [], addedDownloadIds: [], addedQueueIds: [], historyAdded: 0, historyFailed: false, statsFailed: false,
+    resetSortFolders: [], addedTorrents: [], addedDownloads: [], addedQueueIds: [], historyAdded: 0, historyFailed: false, statsFailed: false,
   };
   const el = (type, props, ...children) => typeof type === 'function'
     ? type({ ...props, children }) : ({ type, props: { ...props, children } });
@@ -75,7 +75,7 @@ function screen({ storedStats = false, restore } = {}) {
     },
     '../../utils/backup/format': {
       BACKUP_PARTS: format.BACKUP_PARTS, PART_PREFS: format.PART_PREFS, availableParts: format.availableParts,
-      previewCounts: () => ({}), previewSentence: () => 'Backup',
+      previewCounts: format.previewCounts, previewSentence: format.previewSentence,
     },
     '../../utils/backup/statsOption': {
       getIncludeStats: () => storedStats, setIncludeStats(on) { storedStats = on; }, exportOptions: (includeStats) => ({ includeStats }),
@@ -125,6 +125,41 @@ function screen({ storedStats = false, restore } = {}) {
 }
 
 (async () => {
+  for (const [parts, sentence] of [
+    [['browser'], 'This backup has browser preferences.'],
+    [['bookmarks'], 'This backup has 1 bookmark.'],
+    [['browser', 'bookmarks'], 'This backup has 1 bookmark and browser preferences.'],
+    [[], 'This backup is empty.'],
+  ]) {
+    const file = require('../utils/backup/migrate.ts').parseBackup(JSON.stringify({
+      format: 'maglev-backup', v: 2, parts, prefs: {
+        [format.PREF_KEYS.browser]: { showSiteIcons: false },
+        [format.PREF_KEYS.bookmarks]: [{ id: 'one', url: 'https://example.invalid/' }],
+      },
+    }));
+    assert.equal(file.ok, true);
+    const preview = screen();
+    preview.setPick({ ok: true, result: file });
+    await preview.press(preview.find('ListRow', p => p.title === copy.restore.title));
+    const summary = () => preview.rows('Text').flatMap(n => n.props.children).find(s => typeof s === 'string' && s.startsWith('This backup'));
+    assert.equal(summary(), sentence);
+    assert.deepEqual(preview.rows('Toggle').map(n => n.props.accessibilityLabel).sort(), parts.map(p => copy.parts[p]).sort());
+    for (const part of parts) {
+      assert.equal(preview.toggle(copy.parts[part]).props.value, true);
+      preview.change(copy.parts[part], false);
+      assert.equal(preview.toggle(copy.parts[part]).props.value, false);
+    }
+    assert.equal(summary(), sentence, 'the file summary stays fixed when changing restore choices');
+    assert.equal(preview.button(copy.restoreAction).props.disabled, true);
+    if (parts.length) {
+      const selected = parts.at(-1);
+      preview.change(copy.parts[selected], true);
+      assert.equal(preview.button(copy.restoreAction).props.disabled, false);
+      await preview.press(preview.button(copy.restoreAction));
+      assert.deepEqual([...preview.calls.restores[0].parts], [selected]);
+    }
+    console.log('preview verified', parts, sentence);
+  }
   {
     const twice = screen();
     let release;
@@ -351,7 +386,7 @@ function screen({ storedStats = false, restore } = {}) {
         },
         addDownload: async (_, opts) => {
           calls.push(['file', opts.folder]);
-          return {ok: true, id: 'dl_' + 'c'.repeat(32)};
+          return {ok: true, id: 'dl_' + 'c'.repeat(32), transferInstance: 'a'.repeat(32)};
         },
         videoQueueStart: async q => { calls.push(['video', q.folder ?? null]); return {ok: true, id: 'queue'}; },
       };
@@ -393,7 +428,7 @@ function screen({ storedStats = false, restore } = {}) {
     browser.setApply({ settingsApplied: false, prefsApplied: [], torrentsAdded: 0, torrentsSkipped: 0, torrentsFailed: 0,
       downloadsAdded: 0, downloadsSkipped: 0, downloadsFailed: 0, downloadsQueued: 0, downloadsExpired: 0,
       debridSignIn: [], secretsRemoved: [], defaultFolderCount: 0, resetSortFolders: [], addedTorrents: [],
-      addedDownloadIds: [], addedQueueIds: [], historyAdded: 0, historyFailed: false, statsFailed: false });
+      addedDownloads: [], addedQueueIds: [], historyAdded: 0, historyFailed: false, statsFailed: false });
     await browser.press(browser.find('ListRow', (p) => p.title === copy.restore.title));
     await browser.press(browser.button(copy.restoreAction));
     assert(browser.find('Banner', (p) => p.title === 'Restore incomplete'), 'skipped browser choices are not reported as a complete restore');
@@ -412,7 +447,7 @@ function screen({ storedStats = false, restore } = {}) {
     const result = { settingsApplied: false, prefsApplied: [format.PREF_KEYS.bookmarks], torrentsAdded: 1, torrentsSkipped: 0, torrentsFailed: 0,
       downloadsAdded: 0, downloadsSkipped: 0, downloadsFailed: 0, downloadsQueued: 0, downloadsExpired: 0,
       debridSignIn: [], secretsRemoved: [], defaultFolderCount: 0, resetSortFolders: [], addedTorrents: [{ id: 'one', backupInstanceId: '1'.repeat(32) }],
-      addedDownloadIds: [], addedQueueIds: [], historyAdded: 0, historyFailed: false, statsFailed: false };
+      addedDownloads: [], addedQueueIds: [], historyAdded: 0, historyFailed: false, statsFailed: false };
     const file = { ...backup, settings: null, parts: ['bookmarks'], stats: undefined };
     const setup = async () => {
       const ui = screen();
@@ -446,12 +481,12 @@ function screen({ storedStats = false, restore } = {}) {
     }
     {
       const ui = await setup();
-      const pending = { ...emptyPending, addedDownloadIds: ['held'], addedQueueIds: ['failed'] };
-      ui.setStart({ started: 1, torrentsNotStarted: 0, pending, downloadsHeld: 1, queuesMissing: 1, torrentsMissing: 1, individualResume: true });
+      const pending = { ...emptyPending, addedDownloads: ['refused'].map(id => ({ id, transferInstance: 'a'.repeat(32) })), addedQueueIds: ['failed'] };
+      ui.setStart({ started: 1, torrentsNotStarted: 0, pending, downloadsHeld: 1, torrentsHeld: 1, queuesMissing: 1, torrentsMissing: 1, individualResume: true });
       const manual = () => ui.find('Caption', (p) => p.children.includes('Check restored downloads in Transfers. Resume them individually if needed.'));
       const old = ui.button(copy.startAll).props.onPress;
       await ui.press(ui.button(copy.startAll));
-      assert(ui.find('Caption', (p) => p.children.includes('Downloads still waiting to start: 1.')));
+      assert(ui.find('Caption', (p) => p.children.includes('Waiting for space at Start all: 2.')));
       assert(ui.find('Caption', (p) => p.children.includes('Queues that couldn’t start: 1.')));
       assert(manual(), 'mixed outcomes explain individual resume alongside retry');
       await old();
@@ -460,6 +495,7 @@ function screen({ storedStats = false, restore } = {}) {
       await ui.press(ui.button('Try again'));
       assert.deepEqual(ui.calls.starts[1], pending);
       assert(ui.find('Caption', (p) => p.children.includes(copy.started(3))));
+      assert(ui.find('Caption', (p) => p.children.includes('Waiting for space at Start all: 2.')));
       assert(ui.find('Caption', (p) => p.children.includes('Queues no longer available: 1.')));
       assert(ui.find('Caption', (p) => p.children.includes(copy.restoredTorrentsNotStarted(1))),
         'a retired torrent is still reported after retrying other targets');
@@ -538,7 +574,7 @@ function screen({ storedStats = false, restore } = {}) {
     const result = { settingsApplied: false, prefsApplied: [], torrentsAdded: 0, torrentsSkipped: 0, torrentsFailed: 0,
       downloadsAdded: 0, downloadsSkipped: 0, downloadsFailed: 0, downloadsQueued: 0, downloadsExpired: 0,
       debridSignIn: [], secretsRemoved: [], defaultFolderCount: 0, resetSortFolders: [],
-      addedTorrents: [], addedDownloadIds: [], addedQueueIds: [], historyAdded: 0, historyFailed: false, statsFailed: false };
+      addedTorrents: [], addedDownloads: [], addedQueueIds: [], historyAdded: 0, historyFailed: false, statsFailed: false };
     for (const failures of [
       { historyFailed: true }, { statsFailed: true }, { historyFailed: true, statsFailed: true },
       { torrentsFailed: 1 }, { downloadsFailed: 1 },

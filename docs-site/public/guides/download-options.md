@@ -16,7 +16,7 @@ Under **Video**, each row is one picture quality the site offers, such as **1080
 
 ## Sound and format
 
-In **Audio**, **Sound quality** lists the sound-only files the page offers, grouped by bitrate: **160 kbps · Best · 4.1 MB**, **Lossless (FLAC) · 31 MB**, or **Audio · 3 MB** when the bitrate is unknown. With more than one row, the top is marked **Best** and the bottom **Smallest**.
+In **Audio**, **Source audio** lists the sound-only files the page offers, grouped by bitrate: **160 kbps · Best · 4.1 MB**, **Lossless (FLAC) · 31 MB**, or **Audio · 3 MB** when the bitrate is unknown. With more than one row, the top is marked **Best** and the bottom **Smallest**.
 
 **Format** chooses what is saved: **Best quality**, **Original**, **Opus**, **M4A** or **MP3**. **Best quality** saves the best sound as it is: Opus stays Opus, AAC becomes M4A, MP3, FLAC and WAV are kept. **Original** keeps the site's own file. **Opus** and **M4A** appear only when the page has that sound; when your setting is not offered, Maglev picks the closest format that plays and says so.
 
@@ -26,7 +26,7 @@ With no sound-only file, **Audio** shows one **Audio only** row and the sound is
 
 ## Sound language
 
-In **Video**, the **Sound** section holds what the sound offers. **Sound language** appears with more than one sound track: tap it to pick one in the sheet. **Sound quality** appears when the sound has more than one version and the file keeps it, with chips such as **Normal** and **Small**: **Normal** keeps more of the sound, **Small** saves space. **Audio** has its own **Sound quality** rows instead.
+In **Video**, tap **Sound language** to choose between tracks when the site offers more than one. If Maglev can add a separate AAC track to your video, **Sound quality** lists the available rates, such as **AAC · 96 kbps**. If the links refresh, Maglev keeps the rate you picked. If it’s gone, check the new selection and tap **Download** or **Add to queue** again to confirm.
 
 ## Subtitles
 

@@ -16,7 +16,7 @@ internal data class NewsRelease(
 /** The row is loaded and replaced in the same transaction as the unique success receipt. */
 internal class NewsPolicy(encoded: String? = null) {
     private val row = if (encoded == null) JSONObject() else JSONObject(encoded)
-    var enabled = row.optBoolean("enabled")
+    var enabled = if (encoded == null) true else row.optBoolean("enabled")
     var count = row.optLong("count")
     private var strikes = row.optInt("strikes")
     val locked get() = strikes >= 2

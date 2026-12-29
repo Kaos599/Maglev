@@ -61,7 +61,8 @@ const endsLikeFile = (s: string): boolean => FILE_END.test(trimEnding(s));
 
 /** Where the last link in a word starts, or -1. A link inside another link's path or query is part of that link. */
 function linkStart(word: string): number {
-  if (/magnet:/i.test(word)) return -1;
+  // Most words examined while extending a file name cannot start a web link.
+  if (!word.includes('://') || /magnet:/i.test(word)) return -1;
   let at = -1;
   for (const m of word.matchAll(LINK_START)) {
     if (m.index === 0 || !/[a-z0-9_=&?/%]/i.test(word[m.index - 1])) at = m.index;
@@ -71,9 +72,10 @@ function linkStart(word: string): number {
 
 /** How many of `words` go on with a content disposition at the end of a link. `written` is the link before anything was joined. */
 function goesOnWithName(link: string, written: string, words: readonly string[]): number {
-  if (ESCAPED_NAME.test(written)) return 0;
-  const start = [...link.matchAll(DISPOSITION)].pop()?.index ?? -1;
-  if (start < 0 || words.length === 0 || link.includes('#') || !link.slice(0, start + 1).includes('?') || /["<>]/.test(link.slice(0, start))) return 0;
+  if (!words.length || link.includes('#') || ESCAPED_NAME.test(written)) return 0;
+  let start = -1;
+  for (const match of link.matchAll(DISPOSITION)) start = match.index;
+  if (start < 0 || !link.slice(0, start + 1).includes('?') || /["<>]/.test(link.slice(0, start))) return 0;
   const value = link.slice(start + 1);
   // Another value has begun, or a bracket ended the link. An `&` inside a quoted name is part of the name.
   if (/[&<>]/.test(value.replace(/"[^"]*"?/g, ''))) return 0;
@@ -100,7 +102,8 @@ const endsLink = (word: string): boolean => word.length > MAX_LINK || linkStart(
  */
 export function joinLinks(text: string, typed = false): string {
   const src = text ?? '';
-  if (!/https?:\/\//i.test(src)) return src;
+  // Only literal spaces can join words. A filename*=UTF-8'' query also needs escaping.
+  if ((!src.includes(' ') && !src.includes("''")) || !/https?:\/\//i.test(src)) return src;
   const words: string[] = [];
   const gaps: string[] = []; // gaps[i] is what stands before words[i]
   let at = 0;
@@ -131,8 +134,9 @@ export function joinLinks(text: string, typed = false): string {
       let shut = false;
       let k = last + 1;
       while (!shut && ahead.length < MAX_WORDS && k < words.length && GAP.test(gaps[k]) && !endsLink(words[k])) {
-        ahead.push(cut(words[k]));
-        shut = cut(words[k]) !== words[k];
+        const word = cut(words[k]);
+        ahead.push(word);
+        shut = word !== words[k];
         k++;
       }
       const whole = (shut && open !== '<') || (typed && i === 0 && start === 0 && k === words.length);

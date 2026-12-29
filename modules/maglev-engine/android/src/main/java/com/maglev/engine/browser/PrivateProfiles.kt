@@ -10,6 +10,7 @@ import androidx.webkit.ProfileStore
 import androidx.webkit.WebStorageCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
+import com.maglev.engine.videosites.VideoSites
 
 /**
  * Private browsing on WebViews that support profiles (`WebViewFeature.MULTI_PROFILE`): each private WebView gets its own
@@ -112,6 +113,7 @@ object PrivateProfiles {
             }
             open == 0
         }
+        if (last) VideoSites.listAnswers.clear()
         if (last && name != null) onMain { empty(name, used) }
     }
 

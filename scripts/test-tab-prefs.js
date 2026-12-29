@@ -71,16 +71,18 @@ check('move skips rows that are not listed', same(t.moveTab(d, 'browse', 'down',
 check('move does not change which tabs are hidden', same(t.moveTab(d, 'browse', 'up').hidden, d.hidden));
 check('move does not mutate its input', (() => { const c = t.defaultTabPrefs(); t.moveTab(c, 'index', 'down'); return same(c, d); })());
 
-// Tab names: on unless turned off, and no other change of the tabs may turn them back on.
-check('names show on a new install', d.showNames === true);
-check('saved prefs from before the switch show names', kept.showNames === true);
-check('only a saved false hides the names', t.normalizeTabPrefs({ ...saved, showNames: 'no' }).showNames === true && t.normalizeTabPrefs({ ...saved, showNames: false }).showNames === false);
-check('names off is kept when nothing else was saved', same(t.normalizeTabPrefs({ showNames: false }), { ...d, showNames: false }));
-const noNames = { ...d, showNames: false };
-check('names off survives hiding, showing, moving, dragging and the Browser migration', [
-  t.setTabShown(noNames, 'search', false), t.setTabShown(noNames, 'feeds', true), t.moveTab(noNames, 'index', 'down'),
-  t.reorderTabs(noNames, d.order, 0, 2), t.migrateTabPrefs({ ...noNames, hidden: ['browse'] }),
-].every((p) => p.showNames === false));
+// Only an explicit preference enables labels, including after a restore.
+check('new installs start with the compact bar', d.showNames === false && t.tabBarHeight(d.showNames) === 56);
+check('legacy tab order without a label choice uses icons', kept.showNames === false);
+check('missing or malformed names use icons', [undefined, null, 'true', 1, 'no'].every(showNames => t.normalizeTabPrefs({ ...saved, showNames }).showNames === false));
+for (const showNames of [true, false]) {
+  const prefs = t.normalizeTabPrefs({ ...saved, showNames });
+  check('preserves standalone label preference ' + showNames, same(t.normalizeTabPrefs({ showNames }), { ...d, showNames }));
+  check('label preference survives tab edits and Browser migration ' + showNames, [
+    prefs, t.setTabShown(prefs, 'search', false), t.setTabShown(prefs, 'feeds', true), t.moveTab(prefs, 'index', 'down'),
+    t.reorderTabs(prefs, d.order, 0, 2), t.migrateTabPrefs({ ...prefs, hidden: ['browse'] }),
+  ].every(p => p.showNames === showNames));
+}
 check('the bar is 64 high with names and 56 without', t.tabBarHeight(true) === 64 && t.tabBarHeight(false) === 56);
 
 // visibleTabs follows order
@@ -114,6 +116,13 @@ check('each tab is as high as the bar', /tabBarItemStyle: \{ height: barHeight/.
 check('each tab gets the saved choice for its name', /showName=\{prefs\.showNames\}/.test(layout));
 check('the notice sits above the bar at its real height', /useTabBarHeight\(\)/.test(notice) && /screen === '\(tabs\)' \? barHeight/.test(notice) && !/\b(56|64|48)\b/.test(notice));
 check('names off removes only the visible label; the spoken name stays', /\{showName \? \(\s*<View style=\{styles\.labelWrap\}/.test(layout) && /tabBarAccessibilityLabel: title/.test(layout) && /aria-label=\{a11yLabel\}/.test(layout));
+check('button passes the title and update state into its spoken label', /tabSpokenName\(title, rest\['aria-label'\], badgeText \? badge : undefined, dot\)/.test(layout));
+for (const provided of [undefined, '', '  ', 'Updates']) {
+  const name = provided?.trim() || 'Feeds';
+  check('tab always has a name ' + JSON.stringify(provided), t.tabSpokenName?.('Feeds', provided) === name);
+  check('tab count keeps its name ' + JSON.stringify(provided), t.tabSpokenName?.('Feeds', provided, 103, true) === name + ', 103 new');
+  check('tab dot keeps its name ' + JSON.stringify(provided), t.tabSpokenName?.('Feeds', provided, undefined, true) === name + ', new reply');
+}
 check('holding a tab without a visible name shows it', /if \(!showName && Platform\.OS === 'android'\) ToastAndroid\.show\(title/.test(layout));
 check('section has the Show tab names switch', /title=\{tabsCopy\.showNames\.title\}/.test(section) && /value=\{prefs\.showNames\}/.test(section));
 check('section uses no raw hex colours', !/#[0-9a-fA-F]{3,8}\b/.test(section));

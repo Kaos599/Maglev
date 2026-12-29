@@ -5,6 +5,7 @@ import type { FoundItem } from 'maglev-engine';
 import { spacing } from '../../constants/theme';
 import { useEngineTelemetry } from '../../context/EngineContext';
 import { FoundRow, type FoundRowProps } from './FoundRow';
+import { streamRowLabels } from './foundRowText';
 import { matchTransfers } from './foundTransfers';
 import { NONE_PLAYING, movingIds } from './nowPlaying';
 
@@ -51,12 +52,13 @@ export interface FoundRowsProps extends RowHandlers {
   sorted: unknown;
   /** Scrolls away with the rows. */
   header?: React.JSX.Element;
+  footer?: React.JSX.Element;
   /** The list was scrolled or took focus. */
   onTouch: () => void;
 }
 
 /** Drawn again only when the rows, or something a row shows, changed: not with each batch of sizes. */
-export const FoundRows = memo(function FoundRows({ shown, nameOf, transfers, playingIds, refused, picked, userAgent, smallIds, outsideIds, newIds, tinted, tint, goTo, sorted, header, onTouch, onPress, onLongPress, onRemove, onTest, onNode }: FoundRowsProps) {
+export const FoundRows = memo(function FoundRows({ shown, nameOf, transfers, playingIds, refused, picked, userAgent, smallIds, outsideIds, newIds, tinted, tint, goTo, sorted, header, footer, onTouch, onPress, onLongPress, onRemove, onTest, onNode }: FoundRowsProps) {
   // Rows are drawn a few screens ahead. Only the ones that can be seen may animate.
   const [moving, setMoving] = useState(NONE_PLAYING);
   const onScreen = useRef(NONE_PLAYING);
@@ -89,10 +91,12 @@ export const FoundRows = memo(function FoundRows({ shown, nameOf, transfers, pla
     scrollTo(goTo.id);
   }, [goTo, listed, scrollTo]);
   const selecting = picked !== null;
+  const streamLabels = useMemo(() => streamRowLabels(shown), [shown]);
   const renderItem = useCallback(({ item }: { item: FoundItem }) => (
     <FoundRow
       item={item}
       name={nameOf(item)}
+      streamLabel={streamLabels.get(item.id)}
       userAgent={userAgent}
       inTransfers={transfers.has(item.id)}
       playing={playingIds.has(item.id)}
@@ -110,7 +114,7 @@ export const FoundRows = memo(function FoundRows({ shown, nameOf, transfers, pla
       onTest={onTest}
       onNode={onNode}
     />
-  ), [nameOf, userAgent, transfers, playingIds, moving, refused, selecting, picked, smallIds, outsideIds, newIds, tinted, tint, onPress, onLongPress, onRemove, onTest, onNode]);
+  ), [nameOf, streamLabels, userAgent, transfers, playingIds, moving, refused, selecting, picked, smallIds, outsideIds, newIds, tinted, tint, onPress, onLongPress, onRemove, onTest, onNode]);
   return (
     <FlatList
       ref={list}
@@ -128,6 +132,7 @@ export const FoundRows = memo(function FoundRows({ shown, nameOf, transfers, pla
       // The first tap on a row counts while the search keyboard is up.
       keyboardShouldPersistTaps="handled"
       ListHeaderComponent={header}
+      ListFooterComponent={footer}
       // A row far down has not been measured yet: go near it, and again once it is drawn.
       onScrollToIndexFailed={({ index, averageItemLength }) => {
         const id = rows.current[index]?.id;

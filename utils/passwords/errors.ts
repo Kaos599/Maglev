@@ -4,14 +4,13 @@ import { PERMISSION_TEXT } from '../downloadCopy.ts';
 import type { PasswordFailure, Reply } from './types.ts';
 
 /** What the button next to the text does. The screen that shows it decides how. */
-export type FailureAction = 'settings' | 'edit' | 'retry' | 'retryOrDelete' | 'open' | 'import' | 'pickFile' | 'pickFolder';
+export type FailureAction = 'settings' | 'edit' | 'retry' | 'open' | 'import' | 'pickFile' | 'pickFolder';
 export type Failure = { text: string; action?: FailureAction; label?: string };
 
 const LABEL: Record<FailureAction, string> = {
   settings: c.page.noLock.action,
   edit: c.entry.edit,
   retry: c.tryAgain,
-  retryOrDelete: c.tryAgain,
   open: 'Open it',
   import: 'Import',
   pickFile: 'Pick a file',
@@ -25,8 +24,10 @@ const LINES: Record<string, [string, FailureAction?, string?]> = {
   PW_UNLOCK_LOCKED: ['Too many tries. Lock your phone, unlock it, and try again.', 'retry'],
   PW_USE_PIN: ['Use your PIN, pattern or password this time.', 'retry'],
   PW_BUSY: [c.page.busy.body, 'retry'],
-  PW_STORE_UNREADABLE: ["Maglev can't read your saved passwords.", 'retryOrDelete'],
+  PW_STORE_UNREADABLE: ["Maglev can't read your saved passwords.", 'retry'],
   PW_WRITE_FAILED: ["Couldn't save. Your phone may be full. Nothing was changed.", 'retry'],
+  PW_CLEAR_PARTIAL: ["Passwords were removed, but clearing isn't finished. Try again.", 'retry'],
+  PW_CLEAR_CHANGED: ['Your saved passwords changed. Check them before clearing again.', 'retry'],
   PW_GONE: ["This password isn't saved any more."],
   PW_EXISTS: ['That name is already saved for this site.', 'open'],
   PW_BAD_ADDRESS: ['Type a website address, like example.com.'],

@@ -6,7 +6,7 @@ sidebar:
 ---
 
 <div class="maglev-tldr">
-  <strong>Quick answer:</strong> Open the page in the <strong>Browser</strong> tab, play the video, then pick it in <strong>Find videos</strong>. Ads are blocked by default.
+  <strong>Quick answer:</strong> Open the page in the <strong>Browser</strong> tab, play the video, then pick it in <strong>Found</strong>. Ads are blocked by default.
 </div>
 
 <figure class="maglev-shot">
@@ -29,7 +29,7 @@ Type an address or search words in the bar, or tap it to pick a bookmarked or re
 
 ## Save videos and files from a page
 
-Play a video on a page, then open **Find videos** and tap the video to pick a quality or download it. A site that sends the video in small stream pieces is combined into one playable file when it finishes. DRM-protected streams cannot be saved.
+Play a video on a page, then open the **Found** list and tap the video to pick a quality or download it. A site that sends the video in small stream pieces is combined into one playable file when it finishes. DRM-protected streams cannot be saved.
 
 Long-press a video or a link for a direct menu too. Files a page offers land in the **Found** list, where you can add them one at a time or together. A PDF shown inside a page is listed too, whatever its address looks like. The download button over the page opens it. The number is how many files the page has, and the sign follows the files and videos you started from that page, not torrents: a line while they download, a pause sign, a check when one finishes, and a warning if one fails. Downloads keep the page's cookies and referrer, so sites that check where a file came from still work.
 

@@ -26,14 +26,14 @@ import { friendlySavePath, rootFolderLeaf } from '../../utils/sortDestination';
 export interface DownloadCardProps {
   download: DownloadSnapshot;
   /** Opens the sheet with Remove, Retry and Paste new link. */
-  onPress: (id: string) => void;
+  onPress: (id: string, row: DownloadSnapshot) => void;
   onAction: (download: DownloadSnapshot, action: DownloadAction) => void;
   /** Multi-select, same as a torrent card: a tap toggles and the action button hides. */
   selectionMode?: boolean;
   selected?: boolean;
-  onLongPress?: (id: string) => void;
+  onLongPress?: (id: string, row: DownloadSnapshot) => void;
   /** Swipe left: remove from the list, files kept, with Undo. Also the Remove accessibility action. */
-  onRemove?: (id: string) => void;
+  onRemove?: (id: string, row: DownloadSnapshot) => void;
   /** The "Swipe to pause or remove" setting. Off: the card has no swipe wrapper at all. */
   swipeEnabled?: boolean;
   /** Subtitle icon, top right: only after the user asked for subtitles on this item. */
@@ -73,7 +73,7 @@ function DownloadCardImpl({ download: d, onPress, onAction: onActionProp, select
   const onAction = (dl: DownloadSnapshot, a: DownloadAction) => {
     const route = actionRoute(a.kind, a.route);
     if (route) router.push(route as never);
-    else if (a.kind === 'remove') onPress(dl.id);
+    else if (a.kind === 'remove') onPress(dl.id, dl);
     else onActionProp(dl, a);
   };
   const styles = useMemo(() => makeStyles(colors), [colors]);
@@ -112,8 +112,8 @@ function DownloadCardImpl({ download: d, onPress, onAction: onActionProp, select
   const card = (
     <View style={[styles.card, { minHeight: heights.card }, selected && styles.cardSelected]}>
       <PressableScale
-        onPress={() => onPress(d.id)}
-        onLongPress={onLongPress ? () => onLongPress(d.id) : undefined}
+        onPress={() => onPress(d.id, d)}
+        onLongPress={onLongPress ? () => onLongPress(d.id, d) : undefined}
         delayLongPress={SELECT_HOLD_MS}
         scaleTo={0.99}
         accessibilityRole="button"
@@ -125,8 +125,8 @@ function DownloadCardImpl({ download: d, onPress, onAction: onActionProp, select
         ]}
         accessibilityState={{ selected: selectionMode ? selected : undefined }}
         onAccessibilityAction={(e) => {
-          if (e.nativeEvent.actionName === 'activate') onPress(d.id);
-          else if (e.nativeEvent.actionName === 'remove') onRemove?.(d.id);
+          if (e.nativeEvent.actionName === 'activate') onPress(d.id, d);
+          else if (e.nativeEvent.actionName === 'remove') onRemove?.(d.id, d);
           else if (action && e.nativeEvent.actionName === action.kind) onAction(d, action);
         }}
         style={styles.press}
@@ -162,7 +162,7 @@ function DownloadCardImpl({ download: d, onPress, onAction: onActionProp, select
     </View>
   );
   return swipeEnabled ? (
-    <SwipeRow id={d.id} right={swipe.right} left={swipe.left && !!onRemove} enabled={!selectionMode} onRight={onSwipeRight} onLeft={() => onRemove?.(d.id)}>
+    <SwipeRow id={d.id} right={swipe.right} left={swipe.left && !!onRemove} enabled={!selectionMode} onRight={onSwipeRight} onLeft={() => onRemove?.(d.id, d)}>
       {card}
     </SwipeRow>
   ) : (
@@ -186,6 +186,7 @@ function same(a: DownloadCardProps, b: DownloadCardProps): boolean {
     a.showFileIcon === b.showFileIcon &&
     a.nameLines === b.nameLines &&
     x.id === y.id &&
+    x.transferInstance === y.transferInstance &&
     x.name === y.name &&
     x.state === y.state &&
     x.pausedBy === y.pausedBy &&

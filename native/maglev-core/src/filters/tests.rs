@@ -25,7 +25,7 @@ fn engine() -> Engine {
 }
 
 fn blocks(e: &Engine, url: &str, source: &str, kind: &str) -> bool {
-    check_with(e, url, source, kind, "GET") == BLOCK
+    matches!(check_with(e, url, source, kind, "GET"), BLOCK | REDIRECT)
 }
 
 #[test]
@@ -687,12 +687,14 @@ fn a_redirect_file_answers_redirects_as_javascript_but_never_runs_as_a_scriptlet
 fn redirect_rules_answer_with_the_resource_as_a_data_url() {
     let mut e = compile_texts(&[("l", "||r.example/x.js$script,redirect=noop.js\n", "standard")]);
     e.use_resources([js("noop.js", "(function(){})()")]);
+    assert_eq!(check_with(&e, "https://r.example/x.js", "https://news.example/", "script", "GET"), REDIRECT);
+    assert_eq!(check_with(&e, "https://r.example/other.js", "https://news.example/", "script", "GET"), ALLOW);
     let got = redirect_with(&e, "https://r.example/x.js", "https://news.example/", "script", "GET");
     assert!(got.expect("a redirect").starts_with("data:application/javascript;base64,"));
     // Still a plain block when no resource is loaded, and nothing for a request no rule matches.
     let bare = compile_texts(&[("l", "||r.example/x.js$script,redirect=noop.js\n", "standard")]);
     assert_eq!(redirect_with(&bare, "https://r.example/x.js", "https://news.example/", "script", "GET"), None);
-    assert!(blocks(&bare, "https://r.example/x.js", "https://news.example/", "script"));
+    assert_eq!(check_with(&bare, "https://r.example/x.js", "https://news.example/", "script", "GET"), BLOCK);
     assert_eq!(redirect_with(&e, "https://r.example/other.js", "https://news.example/", "script", "GET"), None);
 }
 
@@ -1198,4 +1200,30 @@ fn cosmetic_with_populates_script_calls_and_omits_when_empty() {
     assert!(none.script_calls.is_empty());
     let none_json = serde_json::to_value(&none).expect("serializes");
     assert!(none_json.get("script_calls").is_none());
+}
+
+/// Run this test alone to compare peak resident memory while compiling the same raw inputs.
+#[test]
+#[ignore = "large synthetic filter list benchmark"]
+fn compile_large_lists_memory() {
+    let dir = std::env::temp_dir().join(format!("maglev-list-memory-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("source.txt");
+    let mut file = fs::File::create(&path).unwrap();
+    let block = format!("! {}\n", "x".repeat(1021));
+    for _ in 0..4096 {
+        file.write_all(block.as_bytes()).unwrap();
+    }
+    file.write_all(b"||sample.example^\n").unwrap();
+    drop(file);
+    let specs: Vec<_> = (0..8).map(|n| ListSpec {
+        id: format!("test-{n}"),
+        path: path.to_string_lossy().into(),
+        format: "standard".into(),
+        trusted: false,
+    }).collect();
+    let compiled = compile_to_file(77, &specs, &dir.join("engine.bin").to_string_lossy()).unwrap();
+    assert!(compiled.bytes > 0);
+    drop_pending(77);
+    fs::remove_dir_all(dir).unwrap();
 }

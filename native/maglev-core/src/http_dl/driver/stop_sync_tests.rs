@@ -210,11 +210,10 @@ fn failing_card(d: &Downloads, dir: &Path) -> File {
     OpenOptions::new().read(true).write(true).open(part_path(dir, "a.bin")).unwrap()
 }
 
-/// A device file takes no sync, so it stands for a file system that has none.
-fn no_sync_here() -> File {
-    let file = File::open("/dev/null").unwrap();
-    assert_eq!(ask_sync(|| file.sync_all()).unwrap(), Synced::NoSyncHere, "this system syncs a device file");
-    file
+/// A volume without sync refuses both attempts. /dev/null returns a different error on macOS.
+pub(super) fn no_sync_here(d: &Downloads, dir: &Path) -> File {
+    d.sync_unsupported_test.store(true, Ordering::Relaxed);
+    OpenOptions::new().read(true).write(true).open(part_path(dir, "a.bin")).unwrap()
 }
 
 /// The file was not finished: it still has its part name, and its record claims what it did before.
@@ -465,7 +464,7 @@ fn a_failed_sync_stays_noted_until_the_count_is_back_at_the_record() {
 #[test]
 fn where_nothing_can_be_synced_the_file_is_finished_and_no_position_saved() {
     let (_rt, dir, d) = stopped_download("no_sync", false);
-    let (path, file) = (sidecar_path(&dir, "a.bin"), no_sync_here());
+    let (path, file) = (sidecar_path(&dir, "a.bin"), no_sync_here(&d, &dir));
     let mut side = Sidecar::load(&path).unwrap();
     assert_eq!(d.flush_side("dl_a", &mut side, &path, &file, 600, true), None, "the download was stopped");
     assert_eq!(saved(&dir), Some(100));

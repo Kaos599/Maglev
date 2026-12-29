@@ -92,6 +92,62 @@ async function main() {
   // 3. Advanced network page
   console.log('Network: Advanced page');
   const network = read('app/settings/network.tsx');
+  // Exercise the import against real temporary directories, including cache eviction.
+  {
+    const { storeBlocklist, migrateBlocklist, blocklistName } = await import('../utils/ipBlocklist.ts');
+    const { pathToFileURL, fileURLToPath } = require('node:url');
+    const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'peer-list-'));
+    const cache = path.join(dir, 'cache');
+    const source = path.join(cache, 'DocumentPicker', 'uuid.p2p');
+    const docs = path.join(dir, 'files');
+    const storage = {
+      documentDirectory: pathToFileURL(docs).href + '/',
+      cacheDirectory: pathToFileURL(cache).href + '/',
+      makeDirectoryAsync: uri => fs.promises.mkdir(fileURLToPath(uri), { recursive: true }),
+      copyAsync: ({ from, to }) => fs.promises.copyFile(fileURLToPath(from), fileURLToPath(to)),
+      getInfoAsync: async uri => ({ exists: true, size: fs.statSync(fileURLToPath(uri)).size }),
+      deleteAsync: uri => fs.promises.rm(fileURLToPath(uri), { force: true }),
+    };
+    try {
+      fs.mkdirSync(path.dirname(source), { recursive: true });
+      fs.writeFileSync(source, 'first rule');
+      const { settingsStore } = await import('../modules/maglev-engine/src/MaglevSettingsStore.ts');
+      settingsStore.updateSettings({ network: { ipFilterEnabled: false, ipFilterPath: source } });
+      let current;
+      const publish = p => {
+        const previous = settingsStore.installBlocklist(p);
+        current = p;
+        return previous;
+      };
+      await migrateBlocklist(storage, source, p => settingsStore.installBlocklist(p, source));
+      current = settingsStore.getSettings().network.ipFilterPath;
+      check('migration preserves the enabled switch', !settingsStore.getSettings().network.ipFilterEnabled);
+      const first = current;
+      fs.rmSync(cache, { recursive: true });
+      check('an existing picker file survives cache eviction', fs.readFileSync(first, 'utf8') === 'first rule');
+      const second = path.join(dir, 'replacement');
+      const uri = pathToFileURL(second).href;
+      fs.writeFileSync(second, 'next rule');
+      await storeBlocklist(storage, uri, 'A # 100%.dat', publish);
+      check('replacement keeps the label and changes the restart path', blocklistName(current) === 'A # 100%.dat' &&
+        !fs.existsSync(first) && fs.readFileSync(current, 'utf8') === 'next rule');
+      check('malformed escapes in a legacy name are safe', blocklistName('/cache/old%xy') === 'old%xy');
+      const saved = current;
+      await storeBlocklist(storage, uri, '../late', p => settingsStore.installBlocklist(p, source));
+      const kv = settingsStore.kv;
+      try {
+        settingsStore.kv = { setItemSync() { throw new Error('disk full'); } };
+        await require('node:assert/strict').rejects(storeBlocklist(storage, uri, 'unsaved', publish));
+        check('a failed settings save keeps the active path', settingsStore.getSettings().network.ipFilterPath === saved);
+      } finally { settingsStore.kv = kv; }
+      fs.writeFileSync(second, '');
+      await require('node:assert/strict').rejects(storeBlocklist(storage, uri, 'empty', publish));
+      check('superseded or empty imports keep only the previous selection', current === saved &&
+        fs.existsSync(saved) && fs.readdirSync(path.dirname(saved)).length === 1);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }
   const advanced = read('app/settings/network-advanced.tsx');
   check('Network keeps Wi-Fi only, mobile data, VPN', ['Wi-Fi only', 'Share on mobile data', 'Only download over a VPN'].every((t) => network.includes(`title="${t}"`)));
   for (const t of ['Incoming port', 'UPnP', 'DHT', 'Local peer discovery', 'SOCKS5 proxy', 'Block bad addresses']) {

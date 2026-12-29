@@ -11,6 +11,7 @@ function mountHarness(reduced, options = {}) {
   return app;
 }
 
+const download = (id) => ({ kind: 'download', id, name: id, state: 'finished', transferInstance: `instance-${id}` });
 const gesture = (app) => app.find('NoticeGesture', (p) => p.gesture?.activeOffsetX)?.gesture;
 const event = (x, y = 0, canceled = false, velocityX = 0) => ({ translationX: x, translationY: y, velocityX, velocityY: 0, canceled });
 const begin = (app, pan, e) => app.run(() => pan.onUpdate(e));
@@ -91,7 +92,9 @@ async function runQueuedPress(reduced) {
     await app.run(press('Undo'));
     assert.equal(undos, 2);
 
-    await app.run(() => actions.removeTransfers([], ['a']));
+    const first = download('a'), second = download('b');
+    await app.tick({ downloads: [first, second] });
+    await app.run(() => actions.removeTransfers([first]));
     const oldUndo = press('Undo');
     const oldAction = notice.onAction;
     await end(app, gesture(app), event(90));
@@ -103,7 +106,7 @@ async function runQueuedPress(reduced) {
       assert.equal(notice.actionLabel, 'Undo');
       assert.notEqual(notice.message, 'Message hidden.', 'a kept notice waits through the exit');
     }
-    await app.run(() => actions.removeTransfers([], ['b']));
+    await app.run(() => actions.removeTransfers([second]));
     const current = notice.id;
     await app.run(oldUndo);
     await app.run(oldAction);
@@ -205,13 +208,15 @@ async function runRoot(reduced) {
     if (!reduced) {
       await app.run(() => actions.showNotice({ message: 'Displaced by removal', error: true }, 8000));
       await end(app, gesture(app), event(90));
-      await app.run(() => actions.removeTransfers([], ['link-id']));
+      const target = download('link-id');
+      await app.tick({ downloads: [target] });
+      await app.run(() => actions.removeTransfers([target]));
       await end(app, gesture(app), event(90));
       await pause(app);
       assert.doesNotMatch(app.text, /Displaced by removal/, 'a removal arriving during exit cannot revive the swiped error');
       assert.ok(!app.calls.some(([name]) => name === 'removeDownload'), 'swiping Undo never commits a removal early');
       await pause(app, 5050);
-      assert.equal(app.calls.filter(([name, id]) => name === 'removeDownload' && id === 'link-id').length, 1, 'the original timer commits the removal once');
+      assert.equal(app.calls.filter(([name, id, deleteFiles, instance]) => name === 'removeDownload' && id === target.id && !deleteFiles && instance === target.transferInstance).length, 1, 'the original timer commits the removal once');
     }
   } finally {
     await app.unmount();

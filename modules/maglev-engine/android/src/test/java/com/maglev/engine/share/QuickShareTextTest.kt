@@ -4,10 +4,17 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class QuickShareTextTest {
+    @Test fun separateTracksHaveOneTotal() {
+        assertEquals("You'll get 720p video\nVideo + audio · ~10.8 MB total", QuickShareText.youllGet("720p video", "~10.8 MB", joined = true))
+        assertEquals("You'll get 720p video\nVideo + audio · total size unknown", QuickShareText.youllGet("720p video", null, joined = true))
+        assertEquals("You'll get 720p video · 9.5 MB", QuickShareText.youllGet("720p video", "9.5 MB"))
+    }
+
     @Test fun failedReadNamesTheSharedItem() {
         assertEquals("Couldn't read this song", QuickShareText.errorTitle("SITE_FAILED", song = true))
         assertEquals("Couldn't read this post", QuickShareText.errorTitle("SITE_FAILED", post = true))
         assertEquals("Couldn't read this video", QuickShareText.errorTitle("SITE_FAILED"))
+        assertEquals("Couldn't read this link", QuickShareText.errorTitle("SITE_FAILED", page = true))
     }
 
     @Test fun aListSaysHowManyEntriesCameWithoutALink() {

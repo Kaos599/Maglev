@@ -1036,9 +1036,20 @@ impl TorrentStateLive {
 
     pub fn pause(&self) -> anyhow::Result<TorrentStatePaused> {
         self.cancellation_token.cancel();
-
         let mut g = self.lock_write("pause");
+        self.pause_locked(&mut g)
+    }
 
+    pub(crate) fn pause_unfinished(&self) -> anyhow::Result<Option<TorrentStatePaused>> {
+        let mut g = self.lock_write("pause_unfinished");
+        if g.get_chunks()?.get_hns().finished() || g.fatal_errors_tx.is_none() {
+            return Ok(None);
+        }
+        self.cancellation_token.cancel();
+        self.pause_locked(&mut g).map(Some)
+    }
+
+    fn pause_locked(&self, g: &mut TorrentStateLocked) -> anyhow::Result<TorrentStatePaused> {
         // MAGLEV PATCH (hunk 31): save the have-pieces bitfield now. It is otherwise written only every
         // FLUSH_BITV_EVERY_BYTES, so anything after the last write is lost when the session is stopped
         // (the VPN rule rebuilds it network-off) and the torrent restarts from that older bitfield.

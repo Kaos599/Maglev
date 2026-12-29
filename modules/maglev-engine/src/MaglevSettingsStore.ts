@@ -243,6 +243,20 @@ export class MaglevSettingsStore {
     return this.settings;
   }
 
+  /** Only retire the previous file after its replacement is saved. A migration must
+   * never override a later choice or change whether filtering was enabled. */
+  public installBlocklist(path: string, migratingFrom?: string): string | false {
+    const previous = this.settings.network.ipFilterPath ?? '';
+    if (migratingFrom !== undefined && previous !== migratingFrom) return false;
+    const network = { ...this.settings.network, ipFilterPath: path };
+    if (migratingFrom === undefined) network.ipFilterEnabled = true;
+    const next = { ...this.settings, network };
+    this.kv.setItemSync(this.storageKey, JSON.stringify({ version: SETTINGS_SCHEMA_VERSION, settings: next }));
+    this.settings = next;
+    this.notifyListeners();
+    return previous;
+  }
+
   /**
    * Partial or full settings update with reactive broadcast and persistence (< 10ms).
    */

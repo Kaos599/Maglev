@@ -62,8 +62,15 @@ export const passwordCopy = {
       action: 'See them',
     }),
     busy: { title: "Couldn't open the passwords", body: "Your phone didn't open the passwords. Try again." },
-    unreadable: { title: "Can't read your passwords", body: "Maglev can't read your saved passwords. Try again before you delete them.", deleteAll: 'Delete all' },
-    deleteAll: { title: 'Delete all passwords?', body: "Every password saved in Maglev goes, and the list of sites that never ask. You can't undo this.", action: 'Delete all', done: 'Passwords deleted.' },
+    unreadable: {
+      title: "Can't read your passwords",
+      body: "Maglev can't save new ones until this works again. If trying again doesn't help, delete them and start over.",
+      delete: 'Delete saved passwords',
+      askTitle: 'Delete saved passwords?',
+      askBody: "Maglev can't read them any more. This deletes them, and the list of sites that never ask. You can't undo this.",
+      action: 'Delete',
+      done: 'Saved passwords deleted.',
+    },
     undoImport: 'Undo the last import',
     undoLine: (added: number, replaced: number) => (added ? `${passwords(added)} added${replaced ? `, ${replaced} replaced` : ''}` : `${passwords(replaced)} replaced`),
   },
@@ -270,5 +277,6 @@ export const passwordCopy = {
   clear: {
     title: 'Passwords',
     line: "Every password saved in Maglev. You can't undo this.",
+    unreadable: "Nothing was cleared, because Maglev can't read your saved passwords. Delete them in Settings → Browser → Passwords, or untick Passwords here.",
   },
 };

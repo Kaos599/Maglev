@@ -67,7 +67,9 @@ test-browser-contract|browser,engine|Browser Kotlin view, module registration, T
 test-browser-ui|browser|Address bar parsing, browser prefs, found-files tray and screen wiring.
 test-browser-found-files|browser|Found-files list: sizes, Clear, remove, reset on navigation, size probe limits.
 test-password-page|browser|Sign-in forms on small made-up pages: which boxes count, what was sent, whether it worked, what a fill may touch, and a page that gets in the way.
-test-browser-playing|browser|Now-playing indicator on detected media icons: URL matching, StreamSniff playback, and contracts.
+test-browser-playing|browser|Now-playing indicator on detected media icons: request identity, StreamSniff playback, and contracts.
+test-browser-handoff|browser|Stream selection and refresh ownership across deferred probes and replaced handoffs.
+test-browser-found-identity|browser|Exact request identity, stream promotion and distinct stream labels.
 test-stream-contract|engine,downloads|HLS and DASH saving: JNI names, error codes and the join-before-copy order agree across layers.
 test-route-guards|ui|Every route is inside a Stack.Protected block, so a fresh install opens onboarding.
 test-onboarding-layout|ui|Onboarding step columns keep their width, so no step renders blank.
@@ -136,7 +138,7 @@ test-lists|engine|Self-updating lists: schema, serial rule, mirrors, gates, trac
 test-subtitles|subtitles|File name reading, grouping, zip choice, decoding, naming, settings.
 test-opensubtitles|subtitles|OpenSubtitles.com key/token/quota state machine, query params, matching, and error recovery.
 test-lists-native|engine|Signed lists: Kotlin signature check, conditional ad-list requests, TS binding.
-test-star-prompt|ui|Optional reminders, consent, settings and retirement of the automatic star prompt.
+test-star-prompt|ui|Reminders, settings and retirement of the automatic star prompt.
 test-settings-search|settings|Every settings page has index entries, ids are unique, search finds rows.
 test-router-hook|ui|The global router is not used before the first render.
 test-about-updates|updates,ui|About stays calm; update controls live on the Updates page.
@@ -198,6 +200,7 @@ test-textfield|ui|The TextField component keeps its source contract.
 test-session-hand-off|downloads,browser|A download a site stopped goes on after you do its check or sign in on its page: one try per changed session, never from a private tab.
 test-link-refused|downloads,engine|A 403 with no sign-in is "site refused this link", with its copy and action.
 test-private-browsing|browser|Private browsing stops history and saved tabs and wipes site cookies on exit.
+test-add-download-private-pages|browser,downloads|Page reads hold back normal accounts and covers when private browsing is open or unknown.
 test-share-tabs|browser,downloads|Share to Find videos opens the Browser tab; a cold link keeps the tabs.
 test-share-while-adding|downloads,torrents|A link shared while an add screen is finishing the one before it is never lost.
 test-bookmarks|browser|Bookmark logic, persistence, frequent sites, start page and sheet.
@@ -216,6 +219,7 @@ test-page-url-sent|browser,downloads|The page URL is sent with every browser dow
 test-search-header-height|search,ui|The N of M sources button stays one line tall.
 test-selection-contrast|ui|Selected text reaches 4.5:1 in every theme and accent.
 test-video-sites|downloads|Video site detection, quality list, error copy and the parts options shape.
+test-download-audio|downloads|Download options sends the selected AAC rate, MP3 bitrate and Opus file to the engine.
 test-assistant-card|assistant|Proposal card state machine, one assertion per transition.
 test-assistant-plan|assistant|Plan card state machine, one assertion per transition.
 test-assistant-sanitize|assistant|Tool results are sanitised and session handles registered.
@@ -243,6 +247,13 @@ test-assistant-models|assistant|OpenRouter model list: parse, filter, sort, cach
 test-assistant-capabilities|assistant|What the Assistant can do copy helpers.
 test-assistant-017|assistant|Working phase, instant Stop, live step detail, unseen reply.
 test-assistant-chat-save|assistant|The chat is saved and restored; an interrupted turn offers Retry.
+test-capture-rules|browser|Replay the browser capture rules on local examples.
+test-file-registry|browser|File types stay consistent across the page scan, Android and saved files.
+test-incremental-scan|browser|Changed links, full scan fallbacks and page limits.
+test-media-diagnostics|browser|Media explanations leave out private and identifying information.
+test-ext-selectors|search|Ext keeps the right results when page attributes move.
+test-list-recipes|lists,search|Only validated source selectors reach a known search provider.
+test-adaptive-prefs|settings,downloads|Automatic connections require an explicit choice and survive a restart.
 test-search|search|Search core: parsing, ranking and merging on mocked fetch.
 test-search-general|search|General torrent providers parse recorded pages.
 test-search-dht|search|DHT and meta providers parse recorded pages.
@@ -254,6 +265,14 @@ test-sources-books|search|Gutenberg and LibriVox providers.
 test-sources-feeds|search,feeds|ShowRSS, DistroWatch and the trusted-uploader filter.
 test-sources-anime-adult-games|search|acgrip and u3c3 providers.
 test-ux-027|updates,ui|Add torrent hands a plain web link to Add a link, which runs Get info once.
+test-browser-tab-icons|browser|Tab icons use only icons already received from ordinary pages.
+test-browser-group-grid|browser|Group preview cards keep tab actions and drag reordering.
+test-browser-tab-library|browser|Keep closed groups in memory and move a selection without mixing private and normal tabs.
+test-browser-tab-overview|browser|Search and reopen groups without losing the working tab list.
+test-browser-tab-selection|browser|Select, close and group eligible tabs without mixing private and regular tabs.
+test-browser-tab-previews|browser|Only eligible live documents request previews, with local site icons respecting privacy settings.
+test-browser-tab-rows|browser|Tabs, groups and history show site icons with a local fallback.
+test-browser-group-strip|browser|Optional tab icons, selection, closing and scrolling in a group.
 test-browser-tabs-native|browser,engine|Browser tabs, link menu, pop-ups and redirects in the Kotlin source.
 test-sort-classifier|engine,downloads|File-type classifier and sortPreview contract and vectors match the Rust table.
 `.trim().split('\n').reduce((m, l) => {
@@ -290,7 +309,7 @@ const value = (n, d) => {
   return i >= 0 && args[i + 1] && !args[i + 1].startsWith('-') ? args[i + 1] : d;
 };
 
-const inTest = new Set([...chain('test'), ...chain('test:search'), ...chain('test:assistant')]);
+const inTest = new Set([...chain('test'), ...chain('posttest'), ...chain('test:search'), ...chain('test:assistant')]);
 // Checks outside `npm test`: the search and updater chains, plus any test-*.js that no npm script lists at all.
 const listed = new Set(Object.keys(pkg.scripts).flatMap(chain));
 const orphans = fs

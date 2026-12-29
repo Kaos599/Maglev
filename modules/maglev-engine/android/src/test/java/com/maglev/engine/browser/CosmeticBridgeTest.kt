@@ -8,6 +8,8 @@ import com.maglev.engine.browser.filters.HostBudget
 import com.maglev.engine.browser.filters.LookupBucket
 import com.maglev.engine.browser.filters.ReplyCaches
 import com.maglev.engine.browser.filters.UrlAnswer
+import com.maglev.engine.browser.filters.WorldExceptions
+import com.maglev.engine.browser.filters.WorldQuestion
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -18,6 +20,29 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class CosmeticBridgeTest {
+    @Test
+    fun worldExceptionsAreBoundedAndStayWithTheirWebView() {
+        val cache = WorldExceptions()
+        val selectors = """[".ad", "#slot > .ad"]"""
+        val generation = cache.generation
+        val key = cache.remember(generation, selectors)
+        assertEquals(selectors, cache.find(generation, key))
+        assertNull(WorldExceptions().find(generation, key))
+        cache.restore(generation, key, "[]")
+        assertEquals(selectors, cache.find(generation, key))
+        repeat(8) { cache.remember(generation, """[".other-$it"]""") }
+        assertNull(cache.find(generation, key))
+        cache.restore(generation, key, selectors)
+        assertEquals(selectors, cache.find(generation, key))
+        cache.clear()
+        cache.restore(generation, key, selectors)
+        assertNull(cache.find(cache.generation, key))
+        cache.restore(cache.generation, key, selectors)
+        assertNull(cache.find(cache.generation, key))
+        val tooLarge = cache.remember(cache.generation, "x".repeat(CosmeticBridge.MAX_REPLY_CHARS + 1))
+        assertNull(cache.find(cache.generation, tooLarge))
+    }
+
     @Test fun bucketsAreIsolatedPerSurface() {
         var now = 1_000L
         val budget = HostBudget(maxHosts = 4, maxCalls = 2, windowMs = 10_000L, clock = { now })
@@ -128,6 +153,14 @@ class CosmeticBridgeTest {
         assertTrue(budget.take(LookupBucket.WORLD, "shop.example"))
     }
 
+    @Test fun rejectedAndAlreadyBoundQuestionsDoNotReadTheCurrentPage() {
+        val bridge = CosmeticBridge(page = { error("unexpected page lookup") })
+        val original = BridgePage("shop.example", "https", privatePage = true) { false }
+        assertEquals(CosmeticBridge.EMPTY, bridge.hiddenIds(null, "[]", "[]"))
+        assertEquals(CosmeticBridge.EMPTY, bridge.hiddenIds("x".repeat(CosmeticBridge.MAX_ARG_CHARS + 1), "[]", "[]"))
+        assertEquals(CosmeticBridge.EMPTY, bridge.answerIds("[]", "[]", "[]", fromWorld = true, asker = original))
+    }
+
     // The page is read only for a question that is within its allowance, so the reads count those.
     @Test fun aPageCannotSpendTheIsolatedWorldsClassAndIdQuestions() {
         var reads = 0
@@ -222,6 +255,27 @@ class CosmeticBridgeTest {
         val flood = Array(CosmeticBridge.MAX_SCRIPT_CALLS + 6) { "removeClass" }
         val cut = JSONObject(bridge.shape(JSONObject().put("script_calls", calls(*flood)), asker))
         assertEquals(CosmeticBridge.MAX_SCRIPT_CALLS, cut.getJSONArray("script_calls").length())
+    }
+
+    @Test fun shapedCallsKeepEscapedDataAndRespectReplyLimit() {
+        val page = BridgePage("site.example", "https", privatePage = false) { true }
+        val bridge = CosmeticBridge(page = { page })
+        val call = JSONObject().put("name", "removeAttr").put("args", JSONArray().put("a\"b\\c"))
+        val raw = JSONObject().put("hide", JSONArray().put(".a\"b")).put("script_calls", JSONArray().put(call))
+        val result = JSONObject(bridge.shape(raw, page))
+        assertEquals(".a\"b", result.getJSONArray("css").getString(0))
+        assertEquals("a\"b\\c", result.getJSONArray("script_calls").getJSONObject(0).getJSONArray("args").getString(0))
+        // The stylesheet fits on its own. Dropping the calls must preserve the complete stylesheet.
+        val limit = CosmeticBridge.MAX_REPLY_CHARS
+        val empty = JSONObject().put("hide", JSONArray().put(""))
+        val selector = "x".repeat(limit - bridge.shape(empty, page).length)
+        raw.put("hide", JSONArray().put(selector))
+        val atLimit = bridge.shape(raw, page)
+        assertEquals(limit, atLimit.length)
+        assertFalse(JSONObject(atLimit).has("script_calls"))
+        assertEquals(selector, JSONObject(atLimit).getJSONArray("css").getString(0))
+        val huge = JSONObject().put("hide", JSONArray().put(selector + "x"))
+        assertEquals(CosmeticBridge.EMPTY, bridge.shape(huge, page))
     }
 
     @Test fun theCallsGoToTheIsolatedWorldOnly() {
@@ -429,6 +483,20 @@ class CosmeticBridgeTest {
     @Test fun aTabNeverFindsWhatAnotherTabAskedFor() {
         ReplyCaches().of(privatePage = false).put(1L, address, "{}")
         assertNull(ReplyCaches().of(privatePage = false).get(1L, address))
+    }
+
+    @Test fun queuedPrivateQuestionsKeepTheOriginalPageAndRetiredCache() {
+        val caches = ReplyCaches()
+        val page = BridgePage("private.example", "https", true) { true }
+        val queued = WorldQuestion(page, caches)
+        val original = caches.of(true)
+        caches.dropPrivate()
+        val next = WorldQuestion(BridgePage("normal.example", "https", false) { true }, caches)
+        queued.cache.put(1L, address, "{}")
+        assertSame(page, queued.asker)
+        assertSame(original, queued.cache)
+        assertNull(next.cache.get(1L, address))
+        assertNull(caches.of(true).get(1L, address))
     }
 
     @Test fun privateAnswersGoWithTheirPageAndALateOneDoesNotComeBack() {

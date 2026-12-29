@@ -22,6 +22,7 @@ async function main() {
   const none = {};
 
   const rows = [
+    ['MEMBER_ACCESS_DENIED', none, { message: "Couldn't open that file.", primary: 'retry' }],
     ['DISK_FULL', none, { message: 'Storage full.', primary: 'freeSpace', secondary: 'move' }],
     ['PERMISSION', none, { message: "Maglev can't write to this folder.", primary: 'pickFolder' }],
     ['FILES_MISSING', none, { message: 'Some files are missing.', primary: 'filesMissing' }],

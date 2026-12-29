@@ -73,7 +73,7 @@ Init ==
 Front == app = "front"
 Mode == IF private THEN "private" ELSE "normal"
 \* Ids held by the Undo window are not reused until it ends (real ids are random and never repeat).
-FreeTabs == Tabs \ (open \cup undo.tabs)
+FreeTabs == Tabs \ (open \cup undo.tabs \cup ({undo.move} \ {NoTab}))
 FreeGroups == Groups \ (groups \cup undo.groups \cup {undoGof[t] : t \in undo.tabs \cup ({undo.move} \ {NoTab})})
 Members(g, gof, o) == {t \in o : gof[t] = g}
 
@@ -133,7 +133,7 @@ Swipe ==
        active' = t /\ strip' = NewStrip(t, groupOf)
   /\ UNCHANGED <<app, private, linkPref, open, kind, groupOf, groups, gkind, undo, undoGof, undoKind, saved, lastLink, gone>>
 
-\* Close one tab (the x in the Tabs list or group page, or Back). Undo brings it
+\* Close one tab from the Tabs list or group page. Undo brings it
 \* back, and its group too when closing it deleted the group.
 CloseTab(t) ==
   /\ Front /\ t \in open
@@ -146,6 +146,16 @@ CloseTab(t) ==
           /\ undoKind' = [g \in Groups |-> IF g \in Emptied(groups, gof, o) THEN gkind[g] ELSE "normal"]
           /\ kind' = kind
   /\ UNCHANGED <<app, private, linkPref, lastLink>>
+
+\* Back can close a tab without replacing the notice already on screen.
+CloseTabWithoutUndo(t) ==
+  /\ Front /\ t \in open
+  /\ LET o == open \ {t}
+         gof == [groupOf EXCEPT ![t] = NoGroup]
+     IN \E a \in (IF t = active THEN (IF o = {} THEN {NoTab} ELSE o) ELSE {active}) :
+          /\ Apply(o, gof, a)
+          /\ kind' = kind
+  /\ UNCHANGED <<app, private, linkPref, lastLink, undo, undoGof, undoKind>>
 
 \* A page asks for a new tab, or you pick "Open in new tab". It joins the
 \* opener's group only when "Open links in this group" is on. Brave ignored it.
@@ -372,7 +382,7 @@ YouOpenMaglev ==
 
 Next ==
   \/ NewTab \/ Swipe \/ OpenLink \/ OpenLinkInGroup \/ NewGroup \/ UndoClose \/ UndoMove \/ UndoEnds
-  \/ \E t \in Tabs : Select(t) \/ CloseTab(t) \/ AddToNewGroup(t) \/ RemoveFromGroup(t)
+  \/ \E t \in Tabs : Select(t) \/ CloseTab(t) \/ CloseTabWithoutUndo(t) \/ AddToNewGroup(t) \/ RemoveFromGroup(t)
   \/ \E t \in Tabs, g \in Groups : AddToGroup(t, g)
   \/ \E g \in Groups : Ungroup(g) \/ DeleteGroup(g)
   \/ ToggleLinkPref \/ PrivateOn \/ PrivateOff

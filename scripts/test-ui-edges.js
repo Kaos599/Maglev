@@ -29,7 +29,7 @@ function check(name, cond, extra) {
   check('RN has getRecommendedTimeoutMillis (Android, async)', /getRecommendedTimeoutMillis\(originalTimeout: number\): Promise<number>/.test(rn));
   const ctx = read('context/EngineContext.tsx');
   check('the Undo timer uses the recommended window, read on Android and refreshed on return',
-    /getRecommendedTimeoutMillis\(UNDO_WINDOW_MS\)/.test(ctx) && /undoWindowMs\(ms, UNDO_WINDOW_MS\)/.test(ctx) && /setTimeout\(flushRemoval, undoMs\.current\)/.test(ctx) && /Platform\.OS !== 'android'/.test(ctx));
+    /getRecommendedTimeoutMillis\(UNDO_WINDOW_MS\)/.test(ctx) && /undoWindowMs\(ms, UNDO_WINDOW_MS\)/.test(ctx) && /setTimeout\(\(\) => \{\s*if \(pendingRemoval\.current\?\.noticeId === noticeId\) void flushRemoval\(\);\s*\}, undoMs\.current\)/.test(ctx) && /Platform\.OS !== 'android'/.test(ctx));
 
   console.log('[8 settings search leaves clean]');
   const tab = read('app/(tabs)/settings.tsx');

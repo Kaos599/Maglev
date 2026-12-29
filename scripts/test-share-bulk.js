@@ -28,6 +28,21 @@ async function main() {
   assert.strictEqual(bulkSummary('Resumed', []), null);
   // A selection holds torrents (t:), link downloads (d:) and debrid jobs (b:), and the three id spaces never mix.
   assert.deepStrictEqual(splitSelection([selectionKey('t', 'x'), selectionKey('d', 'x'), selectionKey('b', 'x'), 'bare']), { torrents: ['x', 'bare'], downloads: ['x'], debrid: ['x'] });
+  const { removalKey, removalSummary, removalOutcome, visibleTransfers } = await import('../utils/transferRemoval.ts');
+  const aRow = { kind: 'torrent', id: 'same', transferInstance: 'a', name: 'A' };
+  const bRow = { ...aRow, transferInstance: 'b' };
+  assert.notEqual(removalKey(aRow), removalKey(bRow));
+  assert.equal(removalKey({ ...aRow, transferInstance: undefined }), null);
+  const hidden = new Set([removalKey(aRow)]);
+  assert.deepEqual(visibleTransfers("torrent", [aRow, bRow], hidden), [bRow]);
+  assert.equal(removalOutcome({ ok: false, details: { rowRemoved: true } }), 'partial');
+  assert.equal(removalOutcome({ ok: false }), 'failed');
+  assert.equal(removalOutcome({ ok: false, code: 'TIMEOUT' }), 'unconfirmed');
+  assert.equal(removalOutcome({ ok: false, code: 'STORAGE_UNAVAILABLE' }), 'unconfirmed');
+  assert.equal(removalOutcome({ ok: false, code: 'STORAGE_UNAVAILABLE', details: { rowRemoved: true } }), 'partial');
+  assert.match(removalSummary(['removed', 'unconfirmed']), /Removed 1.*confirm removal.*Check Transfers/);
+  assert.match(removalSummary(['removed', 'partial', 'failed']), /2.*1.*file/i);
+  assert.match(removalSummary(['partial', 'partial']), /2.*file.*2/i);
   console.log('share + bulk summary tests passed');
 }
 main().catch((e) => {

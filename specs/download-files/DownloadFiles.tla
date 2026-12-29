@@ -41,7 +41,7 @@ TypeOK ==
   /\ again \in BOOLEAN
   /\ backAgain \in BOOLEAN
   /\ name \in {"orig", "dup"}
-  /\ step \in {"add", "finish", "delete", "back", "storage", "check", "again", "remove"}
+  /\ step \in {"add", "finish", "delete", "back", "storage", "check", "again", "remove", "removeFile"}
 
 Init ==
   /\ row = "downloading"
@@ -143,6 +143,15 @@ Remove ==
   /\ step' = "remove"
   /\ UNCHANGED <<disk, reach, lastCheck, fresh, again, backAgain, name>>
 
+\* Explicit Delete files targets the current file at the saved name, including a replacement.
+RemoveFile ==
+  /\ row \in {"done", "missing"}
+  /\ reach = "ok"
+  /\ row' = "removed"
+  /\ disk' = "gone"
+  /\ step' = "removeFile"
+  /\ UNCHANGED <<reach, lastCheck, fresh, again, backAgain, name>>
+
 \* The row is gone from the list. Nothing more happens to it.
 Gone ==
   /\ row = "removed"
@@ -156,6 +165,7 @@ Next ==
   \/ Check
   \/ DownloadAgain
   \/ Remove
+  \/ RemoveFile
   \/ Gone
 
 Spec == Init /\ [][Next]_vars
@@ -189,6 +199,7 @@ UnknownChangesNothing == [][(step' = "check" /\ lastCheck' = "unknown") => row' 
 \* "File deleted outside Maglev" appears only after a check that found the file absent.
 MissingOnlyAfterAbsent == [][(row # "missing" /\ row' = "missing") => lastCheck' = "absent"]_vars
 
+DeleteClearsPath == [][step' = "removeFile" => (row' = "removed" /\ disk' = "gone")]_vars
 \* Remove from list never touches the file.
 RemoveKeepsFile == [][step' = "remove" => disk' = disk]_vars
 =============================================================================

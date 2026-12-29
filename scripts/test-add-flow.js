@@ -20,6 +20,22 @@ function check(name, ok) {
 
 const addTorrent = read('app', 'add-torrent.tsx');
 const addDownload = read('app', 'add-download.tsx');
+{
+  const retry = addDownload.match(/label: 'Try again', onPress: (\(\) => void submit\(urlRef\.current, [^}]+?\))/)?.[1];
+  const calls = [];
+  const allowLanRef = { current: true };
+  if (retry) {
+    const press = require('node:vm').runInNewContext(retry, {
+      urlRef: { current: 'http://192.168.1.50/file' }, allowLanRef, submit: (...args) => calls.push(args),
+    });
+    press();
+    allowLanRef.current = false;
+    press();
+  }
+  check('Try again preserves the current local approval without granting a new one',
+    JSON.stringify(calls) === JSON.stringify([['http://192.168.1.50/file', true, true],
+      ['http://192.168.1.50/file', false, true]]));
+}
 const empty = read('components', 'transfers', 'TeachingEmptyState.tsx');
 const bar = read('components', 'transfers', 'useMessageBar.ts');
 const copy = read('constants', 'copy.ts');
@@ -76,10 +92,10 @@ check('batch: every .torrent source (http, https, content, file) is read once an
 check('batch: a fetched .torrent link goes through the saved SOCKS5 proxy, and an unreadable proxy fails the fetch', /TorrentFetcher\.socksFrom\(config\["proxy_url"\] as\? String\)/.test(hostKt) && /savedConfig\(\) \?: return source to Json\.failure/.test(hostKt) && /if \(badProxy != null\) return source to badProxy/.test(hostKt) && /OwnNetwork\.open\(url, socks\?\.proxy, TIMEOUT_MS\)/.test(read('modules', 'maglev-engine', 'android', 'src', 'main', 'java', 'com', 'maglev', 'engine', 'util', 'TorrentFetcher.kt')));
 check('batch: a magnet with percent-encoded colons still yields its hash', /xt=urn\(\?::\|%3A\)btih\(\?::\|%3A\)/.test(read('modules', 'maglev-engine', 'android', 'src', 'main', 'java', 'com', 'maglev', 'engine', 'share', 'ShareClassify.kt')));
 check('batch: a file link is never matched against the shortened saved link', !/url_display/.test(queueKt.slice(queueKt.indexOf('private fun claimLink'), queueKt.indexOf('private fun adoptByMark'))));
-check('batch: Undo deletes a torrent\'s files only when none was on disk before the add', /deleteTorrent\(target, withFiles\)/.test(queueKt) && /torrentFilesOurs\(row: Map<String, Any\?>\?\): Boolean = row\?\.get\("files_were_there"\) == false/.test(queueKt) && /m\.files_were_there = Some\(were_there\)/.test(readRustModule('native/maglev-core/src/engine.rs')));
-check('batch: Undo keeps a video file the engine only reused (kept, not fetched)', /removeDownload\(target, withFiles\)/.test(queueKt) && /downloadFilesOurs\(row: Map<String, Any\?>\?\): Boolean = row\?\.get\("kept_existing"\) != true/.test(queueKt) && /r\.kept_existing = true;/.test(readRustModule('native/maglev-core/src/http_dl/driver/existing_run.rs')) && /"kept_existing": r\.kept_existing/.test(readRustModule('native/maglev-core/src/http_dl/driver/actions.rs')));
+check('batch: Undo deletes a torrent\'s files only when none was on disk before the add', /deleteTorrent\(target, withFiles, instance\)/.test(queueKt) && /torrentFilesOurs\(row: Map<String, Any\?>\?\): Boolean = row\?\.get\("files_were_there"\) == false/.test(queueKt) && /m\.files_were_there = Some\(were_there\)/.test(readRustModule('native/maglev-core/src/engine.rs')));
+check('batch: Undo keeps a video file the engine only reused (kept, not fetched)', /removeDownload\(target, withFiles, instance\)/.test(queueKt) && /downloadFilesOurs\(row: Map<String, Any\?>\?\): Boolean = row\?\.get\("kept_existing"\) != true/.test(queueKt) && /r\.kept_existing = true;/.test(readRustModule('native/maglev-core/src/http_dl/driver/existing_run.rs')) && /"kept_existing": r\.kept_existing/.test(readRustModule('native/maglev-core/src/http_dl/driver/actions.rs')));
 check('batches and failed videos are rows in the list, not boxes above it', /ListHeaderComponent=\{listHeader\}/.test(read('app', '(tabs)', 'index.tsx')) && /<WorkRows rows=/.test(read('app', '(tabs)', 'index.tsx')));
-check('a finished batch row offers no Remove while Undo is offered', /if \(!canUndo\) buttons\.push\(\{ label: workRowCopy\.remove/.test(read('components', 'transfers', 'WorkRows.tsx')));
+check('a finished batch row offers Remove only after Undo expires and both cleanup and retry settle', /if \(!canUndo && !q\.cleanupPending && !q\.undoRetryable\) buttons\.push\(\{ label: workRowCopy\.remove/.test(read('components', 'transfers', 'WorkRows.tsx')));
 check('batch results: a link that is no file and no video says so', /code === 'NOT_A_FILE_NO_VIDEO'\) return BC\.notAFile/.test(read('app', 'choose-videos.tsx')) && /"NOT_A_FILE_NO_VIDEO"/.test(queueKt));
 check('review rows are at least 64 tall and never use a side stripe', /minHeight: 64/.test(links) && !/borderLeft|borderRight|borderStart/.test(links));
 
@@ -101,6 +117,9 @@ async function finder() {
   check('a trailing dot, shared and multicast addresses are local too', kinds('http://nas./a.zip http://box.local./b.zip http://100.64.1.2/c.zip http://239.1.1.1/d.zip https://example.com./e.zip') === 'own_network,own_network,own_network,own_network,file', kinds('http://nas./a.zip http://box.local./b.zip http://100.64.1.2/c.zip http://239.1.1.1/d.zip https://example.com./e.zip'));
   const v6 = 'http://[::ffff:192.168.1.1]/a.zip http://[::0001]/b.zip http://[64:ff9b::a00:1]/c.zip http://[fe80::1%25wlan0]/d.zip http://192.168.1/e.zip http://3232235777/f.zip http://0x7f.1/g.zip http://%31%39%32.168.1.1/h.zip http://[::ffff:8.8.8.8]/i.zip http://[2606:4700::1111]/j.zip http://8.8.8.8/k.zip';
   check('every spelling of a local address the URL reader accepts is local', kinds(v6) === 'own_network,own_network,own_network,own_network,own_network,own_network,own_network,own_network,file,file,file', kinds(v6));
+  const punctuated = extractLinks('https://x.test/File_(1).zip).], https://x.test/Page_(demo))! https://x.test/end}');
+  check('trailing punctuation and extra closers leave balanced names intact',
+    punctuated.map(x => x.url).join(' ') === 'https://x.test/File_(1).zip https://x.test/Page_(demo) https://x.test/end');
   const parens = `https://example.com/a${')'.repeat(200000)}`;
   const tp = Date.now();
   check('a link followed by 200,000 closing brackets is trimmed quickly', linkKeys(parens)[0] === 'example.com/a' && Date.now() - tp < 500);
@@ -111,8 +130,11 @@ async function finder() {
   const signed = extractLinks('https://x.test/get/1?rscd=attachment; filename=My App.apk&sig=a%2Bb https://x.test/get/2?rscd=attachment; filename=a.torrent');
   check('a signed link shows its file name, and its address is kept', signed.length === 2 && signed[0].kind === 'file' && signed[0].name === 'My App.apk' && signed[0].url === 'https://x.test/get/1?rscd=attachment;%20filename=My%20App.apk&sig=a%2Bb' && signed[1].kind === 'torrent_file' && signed[1].name === 'a', JSON.stringify(signed));
   const wordy = 'https://x.test/get?d=attachment; filename=a b c d\n'.repeat(40000);
+  const repeated = extractLinks(['https://a.test/a https://b.test/b', 'https://a.test/a https://b.test/b', 'https://a.test/a', 'https://a.test/a'].join('\r\n'));
+  check('repeated lines preserve order and count every occurrence', repeated.length === 2 && repeated[0].times === 4 && repeated[1].times === 2);
   const tw = Date.now();
-  check('2 MB of links with spaces is read in under two seconds', extractLinks(wordy).length === 1 && Date.now() - tw < 2000, String(Date.now() - tw));
+  const wordyLinks = extractLinks(wordy);
+  check('2 MB of links with spaces is read in under two seconds', wordyLinks.length === 1 && wordyLinks[0].times === 40000 && Date.now() - tw < 2000, String(Date.now() - tw));
   check('a repeated link shows once with a count', two.length === 1 && two[0].times === 2);
   check('a bare hash starts unticked, a magnet ticked', extractLinks('0123456789abcdef0123456789abcdef01234567')[0].ticked === false && extractLinks('magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567')[0].ticked === true);
   const f = extractLinks('magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567\nhttps://example.com/a.zip\nhttps://example.com/b.zip');
@@ -168,6 +190,19 @@ async function finder() {
   const again = started.ok ? await eng.linkQueueUndo(started.id) : null;
   const after = started.ok ? await eng.linkQueueGet(started.id) : null;
   check('mock Undo removes what the batch added, twice is fine', undone.ok && again.ok && eng.downloads.snapshots().length === 0 && after.queue.state === 'undone' && after.queue.entries[0].result === 'removed');
+
+  const magnet = 'magnet:?xt=urn:btih:abcdef0123456789abcdef0123456789abcdef01&dn=Batch';
+  const torrentBatch = await eng.linkQueueStart({ title: 'Torrent', paused: true, quality: 'best', entries: [{ kind: 'torrent', url: magnet }] });
+  const original = (await eng.listTorrents()).torrents.find((row) => row.name === 'Batch');
+  const removedOriginal = original && (await eng.delete(original.id, false, original.transferInstance)).ok;
+  const readded = await eng.addTorrent(magnet, { paused: true });
+  const replacement = (await eng.listTorrents()).torrents.find((row) => row.id === original?.id);
+  if (torrentBatch.ok) await eng.linkQueueUndo(torrentBatch.id);
+  const afterStale = torrentBatch.ok ? await eng.linkQueueGet(torrentBatch.id) : null;
+  check('mock Undo keeps a same-ID replacement and marks the original entry unconfirmed',
+    removedOriginal && readded.ok && replacement?.transferInstance !== original?.transferInstance &&
+    (await eng.listTorrents()).torrents.some((row) => row.transferInstance === replacement?.transferInstance) &&
+    afterStale?.queue.state === 'undoIncomplete' && afterStale.queue.entries[0].undoUnconfirmed === true);
 
   const id = putLinkBatch(f);
   check('the handoff is one-time', takeLinkBatch(id) === f && takeLinkBatch(id) === null);

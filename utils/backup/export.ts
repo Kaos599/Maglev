@@ -16,6 +16,7 @@ import {
   PART_PREFS,
   PREF_KEYS,
   buildMagnet,
+  canonicalBrowserBackupPrefs,
   isPlainObject,
   isBackupWebUrl,
   hasDownloadUrlSecret,
@@ -126,7 +127,9 @@ export function prefForExport(key: PrefKey, value: unknown): unknown {
       if (!isPlainObject(value)) return {};
       // Site exceptions reveal hosts and are never applied on restore.
       // Saved ad, pop-up and redirect lists can also contain private edits.
-      return pickKeys(value, [
+      const prefs = canonicalBrowserBackupPrefs(value);
+      const { showSiteIcons, ...withoutIcons } = prefs;
+      return pickKeys(typeof showSiteIcons === 'boolean' ? prefs : withoutIcons, [
         ...BROWSER_RESTORE_KEYS,
         'adBlock', 'filterLists', 'builtInApplied', 'customLists', 'filterAutoApplied',
         'searchEngine', 'customEngines', 'popupPolicy', 'blockThirdPartyCookies', 'httpsFirst', 'globalPrivacyControl',

@@ -1,6 +1,8 @@
 package com.maglev.engine.browser.filters
 
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
@@ -12,6 +14,11 @@ import androidx.webkit.WebViewFeature
 import com.maglev.engine.browser.LocalHost
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.UUID
+import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 
 /**
  * Element hiding for one WebView (phase 2 of handbook/designs/filter-engine.md; the page model is
@@ -57,6 +64,7 @@ class CosmeticBridge(
     private val worldIdCalls = Window(MAX_ID_CALLS, WINDOW_MS)
     private val topIdCalls = Window(MAX_ID_CALLS, WINDOW_MS)
     private val caches = ReplyCaches()
+    @Volatile private var worldSession: WorldExceptions? = null
 
     /**
      * Registers the start script, the JavaScript interface and, where the WebView has isolated worlds, the world and its
@@ -73,7 +81,11 @@ class CosmeticBridge(
             start = WebViewCompat.addDocumentStartJavaScript(webView, CosmeticScripts.start(withHider = !world, once = false), rules)
             if (world) {
                 val w = WebViewCompat.getExecutionWorld(webView, CosmeticScripts.WORLD_NAME)
-                WebViewCompat.addWebMessageListener(webView, CosmeticScripts.WORLD_OBJECT, rules, w) { v, m, o, main, r -> onWorldMessage(v, m, o, main, r) }
+                val session = WorldExceptions()
+                worldSession = session
+                WebViewCompat.addWebMessageListener(webView, CosmeticScripts.WORLD_OBJECT, rules, w) { _, m, _, main, r ->
+                    onWorldMessage(session, m, main, r)
+                }
                 listener = true
                 WebViewCompat.addJavaScriptOnEvent(webView, CosmeticScripts.isolated(), WebViewCompat.INJECTION_EVENT_DOCUMENT_START, rules, w)
             }
@@ -82,14 +94,23 @@ class CosmeticBridge(
             // A WebView that claims the feature and refuses it: the page falls back to the late script. A start script
             // that did register is taken out again first, or the page would get it at document start and the late one
             // from onPageStarted too, and run every scriptlet twice (the late script's guard can't see the early one).
+            stopWorld()
             Log.w(TAG, "start script not registered: ${t.message}")
             try { start?.remove() } catch (_: Throwable) {}
             if (listener) try { WebViewCompat.removeWebMessageListener(webView, CosmeticScripts.WORLD_OBJECT) } catch (_: Throwable) {}
         }
     }
 
+    /** Discards queued messages when the attached WebView goes away. Call on the UI thread. */
+    fun stopWorld() {
+        worldSession = null
+    }
+
     /** Forgets every address private pages asked for. Call when a private page or its WebView goes. */
-    fun dropPrivate() = caches.dropPrivate()
+    fun dropPrivate() {
+        worldSession?.clear()
+        caches.dropPrivate()
+    }
 
     /**
      * The CSS selectors, procedural filters and generic-hide state for [url]. `{}` when nothing applies, [CHECKS_ONLY] when
@@ -152,25 +173,31 @@ class CosmeticBridge(
         val host = uri.host.orEmpty()
         if (url.length > MAX_ASK_CHARS || !takeLookup(bucket, host)) return spentFallback(site, host, whenSpent)
         val source = "${asker.scheme}://$site/"
-        if (FilterStore.check(url, source, type, method) != 1) return false
-        // A frame answered by a $redirect stub (such as an empty frame resource) should not be collapsed.
-        if (type == "subdocument" && FilterStore.redirectFor(url, source, type, method) != null) return false
-        return true
+        // A frame served a replacement must stay visible. No second lookup for its body is needed.
+        return when (FilterStore.verdict(url, source, type, method)) {
+            FilterVerdict.BLOCK -> true
+            FilterVerdict.REDIRECT -> type != "subdocument"
+            else -> false
+        }
     }
 
     /** The answer for [url] to the start script or a page (`URL`), or to the isolated world (`WORLD`), as [bucket] says. */
-    internal fun answerUrl(url: String?, top: Boolean, bucket: LookupBucket): UrlAnswer {
+    internal fun answerUrl(
+        url: String?,
+        top: Boolean,
+        bucket: LookupBucket,
+        asker: BridgePage = page(),
+        cache: CosmeticCache = caches.of(asker.privatePage),
+    ): UrlAnswer {
         val address = shortAddress(url ?: return UrlAnswer.NONE)
         val uri = try { Uri.parse(address) } catch (_: Exception) { return UrlAnswer.NONE }
         val scheme = uri.scheme?.lowercase()
-        val asker = page()
         if (scheme != "http" && scheme != "https") return noAddress(asker, top)
         // WebView names the top frame for the isolated world. In the page's world any frame can say it is the one.
         val own = if (bucket == LookupBucket.WORLD) uri.host else asker.topHost(uri.host)
         val on = isOn(asker, top, own)
         val key = keyOf(uri)
         val serial = FilterStore.engineSerial
-        val cache = caches.of(asker.privatePage)
         // Only a lookup is charged, to the host the address names.
         val reply = if (on) cache.get(serial, key) ?: lookUp(address, uri.host.orEmpty(), bucket, asker, cache, serial, key) else if (tooEarly(asker, top, own)) null else EMPTY
         if (bucket == LookupBucket.URL) cache.given.note(serial, key, reply != null && reply != EMPTY, newPage = top)
@@ -212,14 +239,22 @@ class CosmeticBridge(
      * either; all others share theirs, with the blank frames the page's own script asks for. Past it the answer is
      * [ASK_AGAIN] and nothing is looked up; the hider then waits for a new window (specs/filter-lists/HiderQuestions.tla).
      */
-    internal fun answerIds(classes: String?, ids: String?, exceptions: String?, fromWorld: Boolean, top: Boolean = false): String {
+    internal fun answerIds(
+        classes: String?,
+        ids: String?,
+        exceptions: String?,
+        fromWorld: Boolean,
+        top: Boolean = false,
+        asker: BridgePage? = null,
+    ): String {
         if (classes == null || ids == null || exceptions == null) return EMPTY
-        if (classes.length > MAX_ARG_CHARS || ids.length > MAX_ARG_CHARS || exceptions.length > MAX_ARG_CHARS) return EMPTY
+        val exceptionCap = if (fromWorld) MAX_REPLY_CHARS else MAX_ARG_CHARS
+        if (classes.length > MAX_ARG_CHARS || ids.length > MAX_ARG_CHARS || exceptions.length > exceptionCap) return EMPTY
         val calls = if (!fromWorld) idCalls else if (top) topIdCalls else worldIdCalls
         if (!calls.take()) return ASK_AGAIN
         // The hider only exists on a page that got a non-empty answer, but a page can call this directly.
-        val asker = page()
-        if (asker.host == null || !asker.blocking(asker.host)) return EMPTY
+        val source = asker ?: page()
+        if (source.host == null || !source.blocking(source.host)) return EMPTY
         val r = FilterStore.hiddenIds(classes, ids, exceptions) ?: return EMPTY
         val out = JSONArray()
         var chars = 0
@@ -233,32 +268,82 @@ class CosmeticBridge(
         return JSONObject().put("selectors", out).toString()
     }
 
-    /** The isolated world's questions: `{t:"init", url, borrowed}` and `{t:"ids", n, classes, ids, exceptions, frame}`. */
+    /** Isolated ID questions carry the init reply's exception key and resend the array only if it is missing. */
     private fun onWorldMessage(
-        view: WebView,
+        session: WorldExceptions,
         message: WebMessageCompat,
-        sourceOrigin: Uri,
         isMainFrame: Boolean,
         reply: JavaScriptReplyProxy,
     ) {
+        if (worldSession !== session) return
         val data = message.data ?: return
-        if (data.length > MAX_ARG_CHARS * 3) return
-        val m = try { JSONObject(data) } catch (_: Exception) { return }
+        // The isolated script writes these fields first. Only inspect the small header
+        // here, so a large selector list is decoded on the worker that handles it.
+        val header = data.take(64)
+        val ids = WORLD_IDS.find(header)
+        val init = WORLD_INIT.find(header)
+        if (ids == null && init == null) return
+        val type = if (ids != null) "ids" else "init"
+        val frame = (ids ?: init)?.groupValues?.last() == "true"
+        val sequence = ids?.groupValues?.get(1)?.toLongOrNull()
+        val worker = if (isMainFrame && !frame) topWorldWorker else frameWorldWorker
+        fun response(retry: Boolean): String = JSONObject().apply {
+            put("t", type)
+            if (sequence != null) put("n", sequence)
+            if (retry) put("again", true)
+        }.toString()
+        fun deliver(text: String) {
+            if (worldSession !== session) return
+            try { reply.postMessage(text) }
+            catch (_: IllegalStateException) { /* The receiving document went away. */ }
+        }
+        if (data.length > MAX_ARG_CHARS * 2 + MAX_REPLY_CHARS + 1024) {
+            deliver(response(retry = false))
+            return
+        }
+        val generation = session.generation
+        val question = WorldQuestion(page(), caches)
+        try {
+            worker.execute {
+                if (worldSession !== session) return@execute
+                val answer = if (session.generation == generation) {
+                    val m = try { JSONObject(data) } catch (_: Exception) { null }
+                    if (m != null) answerWorldMessage(session, generation, m, isMainFrame, question) else response(retry = false)
+                } else null
+                mainHandler.post {
+                    deliver(if (session.generation == generation && answer != null) answer else response(retry = true))
+                }
+            }
+        } catch (_: RejectedExecutionException) {
+            deliver(response(retry = true))
+        }
+    }
+
+    private fun answerWorldMessage(session: WorldExceptions, generation: Long, m: JSONObject, isMainFrame: Boolean, question: WorldQuestion): String =
         when (m.optString("t")) {
             "init" -> {
                 // isMainFrame comes from the WebView, not from the page.
-                val a = answerUrl(m.optString("url"), isMainFrame, LookupBucket.WORLD)
-                reply.postMessage(worldReply(a, startScriptActive, m.optBoolean("borrowed")).toString())
+                val a = answerUrl(m.optString("url"), isMainFrame, LookupBucket.WORLD, question.asker, question.cache)
+                val answer = worldReply(a, startScriptActive, m.optBoolean("borrowed"))
+                if (!answer.optBoolean("generichide", true)) {
+                    val exceptions = answer.optJSONArray("exceptions")?.toString() ?: "[]"
+                    answer.put("exceptionKey", session.remember(generation, exceptions))
+                }
+                answer.toString()
             }
             "ids" -> {
                 // frame: the page's script asks for a blank frame in it, so it counts with the frames.
-                val a = JSONObject(
-                    answerIds(m.optJSONArray("classes")?.toString(), m.optJSONArray("ids")?.toString(), m.optJSONArray("exceptions")?.toString(), fromWorld = true, top = isMainFrame && !m.optBoolean("frame")),
+                val key = m.optString("exceptionKey")
+                val inline = m.optJSONArray("exceptions")?.toString()
+                val exceptions = session.find(generation, key) ?: inline
+                val a = if (exceptions == null) JSONObject().put("missingExceptions", true) else JSONObject(
+                    answerIds(m.optJSONArray("classes")?.toString(), m.optJSONArray("ids")?.toString(), exceptions, asker = question.asker, fromWorld = true, top = isMainFrame && !m.optBoolean("frame")),
                 )
-                reply.postMessage(a.put("t", "ids").put("n", m.optInt("n")).toString())
+                if (inline != null && key.isNotEmpty()) session.restore(generation, key, inline)
+                a.put("t", "ids").put("n", m.optLong("n")).toString()
             }
+            else -> EMPTY
         }
-    }
 
     /** The engine's answer cut to the caps, as the JSON the scripts read. */
     internal fun shape(raw: JSONObject, asker: BridgePage): String {
@@ -274,13 +359,22 @@ class CosmeticBridge(
             else if (!asker.privatePage) onTruncated?.invoke("script", script.length, MAX_SCRIPT_CHARS)
         }
         val calls = isolatedCalls(raw.optJSONArray("script_calls"))
-        if (calls.length() > 0) {
+        val base = out.toString()
+        val s = if (calls.length() > 0) {
             val encoded = calls.toString()
-            if (encoded.length <= MAX_SCRIPT_CHARS && out.toString().length + encoded.length + 20 < MAX_REPLY_CHARS) {
-                out.put("script_calls", calls)
-            } else if (!asker.privatePage) onTruncated?.invoke("script_calls", encoded.length, MAX_SCRIPT_CHARS)
-        }
-        val s = out.toString()
+            if (encoded.length <= MAX_SCRIPT_CHARS && base.length + encoded.length + 20 < MAX_REPLY_CHARS) {
+                // Both values are already JSON. Replace the closing brace of the nonempty object.
+                buildString(base.length + encoded.length + 17) {
+                    append(base, 0, base.length - 1)
+                    append(",\"script_calls\":")
+                    append(encoded)
+                    append('}')
+                }
+            } else {
+                if (!asker.privatePage) onTruncated?.invoke("script_calls", encoded.length, MAX_SCRIPT_CHARS)
+                base
+            }
+        } else base
         // Over the size cap: send nothing rather than half a list that hides the wrong things.
         if (s.length > MAX_REPLY_CHARS) {
             if (!asker.privatePage) onTruncated?.invoke("reply", s.length, MAX_REPLY_CHARS)
@@ -307,6 +401,18 @@ class CosmeticBridge(
 
     companion object {
         private const val TAG = "CosmeticBridge"
+        private val mainHandler by lazy { Handler(Looper.getMainLooper()) }
+        private val WORLD_IDS = Regex("""^\{"t":"ids","n":([0-9]{1,12}),"frame":(true|false),""")
+        private val WORLD_INIT = Regex("""^\{"t":"init","borrowed":(true|false),""")
+
+        // The page's own work has room even when its children fill their queue. Share both workers across tabs.
+        private val topWorldWorker = worldWorker("maglev-cosmetic-page")
+        private val frameWorldWorker = worldWorker("maglev-cosmetic-frames")
+
+        private fun worldWorker(name: String) = ThreadPoolExecutor(
+            1, 1, 30L, TimeUnit.SECONDS, ArrayBlockingQueue<Runnable>(32),
+            { job -> Thread(job, name).apply { isDaemon = true } },
+        ).apply { allowCoreThreadTimeOut(true) }
         const val EMPTY = "{}"
         /** The answer to a question about classes and ids that there is no room for now. */
         const val ASK_AGAIN = """{"again":true}"""
@@ -484,6 +590,11 @@ class BridgePage(
     }
 }
 
+/** A delayed lookup must write to the original cache even if private browsing ends during decoding. */
+internal class WorldQuestion(val asker: BridgePage, caches: ReplyCaches) {
+    val cache = caches.of(asker.privatePage)
+}
+
 internal enum class LookupBucket {
     URL,
     WORLD,
@@ -645,4 +756,38 @@ internal class CosmeticCache(
 
     @Synchronized
     fun chars(): Long = totalChars
+}
+
+/** Exact selector lists for isolated hiders of one WebView. The page cannot read or supply these keys. */
+internal class WorldExceptions {
+    private val entries = LinkedHashMap<String, String>(16, 0.75f, true)
+
+    @Volatile var generation = 0L
+        private set
+
+    @Synchronized
+    fun clear() {
+        generation++
+        entries.clear()
+    }
+
+    @Synchronized
+    fun remember(expected: Long, exceptions: String): String {
+        val key = "$expected:${UUID.randomUUID()}"
+        restore(expected, key, exceptions)
+        return key
+    }
+
+    @Synchronized
+    fun find(expected: Long, key: String): String? = if (generation == expected) entries[key] else null
+
+    fun belongs(expected: Long, key: String): Boolean = generation == expected && key.startsWith("$expected:")
+
+    @Synchronized
+    fun restore(expected: Long, key: String, exceptions: String) {
+        if (!belongs(expected, key) || exceptions.length > CosmeticBridge.MAX_REPLY_CHARS) return
+        if (entries[key] != null) return
+        entries[key] = exceptions
+        if (entries.size > 8) entries.remove(entries.keys.first())
+    }
 }

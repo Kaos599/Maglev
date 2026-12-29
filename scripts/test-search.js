@@ -120,6 +120,8 @@ async function main() {
   check('torznab: entities decoded and hash lowercased', tzRows[0].name === 'Ubuntu 26.04 Desktop amd64 & Tools' && tzRows[0].infoHash === 'dafc8c076ca2f3ed376eeae7c76a0d6be2415c45');
   check('torznab: leechers = peers - seeders', tzRows[0].leechers === 8);
   check('torznab: hash taken from magnet link; item with no hash skipped', tzRows[1].infoHash.startsWith('e8cbdb') && tzRows.length === 2);
+  const tzSpacedClose = tz.parse(fx('torznab.xml').replace(/<\/([\w:.-]+)>/g, '</$1  >'), ctx());
+  check('torznab: XML closing tags allow trailing whitespace', JSON.stringify(tzSpacedClose) === JSON.stringify(tzRows));
 
   const ezRows = ez.parse(fx('eztv.json'), ctx());
   check('eztv: uppercase hash lowercased, tv category, name without site tag', ezRows[0].infoHash === '1697fa425af41580da18a07b3dd0bc6b589c51a0' && ezRows[0].category === 'tv' && !/eztv/i.test(ezRows[0].name), ezRows[0].name);
@@ -319,6 +321,20 @@ async function main() {
   check('torznab: results merged', tzres.results.length === 2 && tzres.results[0].providerId === 'torznab:abc');
   const tzAdult = agg.eligibleProviders('adult', { enabled: ['torznab:abc'], extraProviders: [tprov], adult: true });
   check('torznab: respects its category list', tzAdult.length === 0);
+
+  const copied = 'http://192.168.1.5:9117/api/v2.0/indexers/all/results/torznab/api?site=one%20two&%61pikey=old&T=caps&q=old&cat=9999&limit=1&offset=3#ignored';
+  check('torznab: pasted keys and query terms stay out of saved addresses',
+    tz.torznabAddress(copied) === copied.split('?')[0] + '?site=one%20two'
+    && tz.torznabAddress('https://example.org/1/?APIKEY=old#q') === 'https://example.org/1');
+  const copiedProvider = agg.createTorznabProvider({ id: 'copied', name: 'Copied', url: copied, categories: [] }, 'new & key');
+  const copiedRows = await copiedProvider.search('ubuntu linux', 'tv', 2, { baseUrl: copied, userBase: true, signal: new AbortController().signal, hideAdult: true, limit: 25 });
+  const copiedUrl = new URL(tcalls[1].url);
+  check('torznab: copied API URL keeps its path and source parameters', copiedUrl.pathname.endsWith('/torznab/api') && copiedUrl.searchParams.get('site') === 'one two' && !copiedUrl.hash && copiedRows.length === 2);
+  check('torznab: copied search fields are replaced by the current search and secure key', copiedUrl.searchParams.getAll('apikey').length === 1 && copiedUrl.searchParams.get('apikey') === 'new & key' && copiedUrl.searchParams.get('t') === 'search' && !copiedUrl.searchParams.has('T') && copiedUrl.searchParams.get('q') === 'ubuntu linux' && copiedUrl.searchParams.get('cat') === '5000' && copiedUrl.searchParams.get('limit') === '25' && copiedUrl.searchParams.get('offset') === '25');
+  const noApi = 'http://192.168.1.5:9117/prowlarr/1?source=site';
+  await copiedProvider.search('a', 'all', 1, { baseUrl: noApi, userBase: true, signal: new AbortController().signal, hideAdult: true, limit: 10 });
+  const noApiUrl = new URL(tcalls[2].url);
+  check('torznab: appends API path before a copied query and leaves all categories unfiltered', noApiUrl.pathname === '/prowlarr/1/api' && noApiUrl.searchParams.get('source') === 'site' && !noApiUrl.searchParams.has('cat'));
 
   // 6. hideDead.
   console.log('\n[6] hideDead');

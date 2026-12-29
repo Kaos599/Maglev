@@ -687,7 +687,8 @@ object StorageManager {
         // Shared storage may not be up yet. Then a missing file says nothing.
         if (destination.parentFile?.isDirectory != true) return false
         scratch.delete()
-        if (!publishedMove(destination, size) && destination.isFile && destination.length() == 0L) destination.delete()
+        val emptyReservation = !publishedMove(destination, size) && destination.isFile && destination.length() == 0L
+        if (emptyReservation && !destination.delete() && destination.exists()) return false
         return !scratch.exists()
     }
 
@@ -891,15 +892,11 @@ object StorageManager {
      */
     data class PendingFinal(val name: String, val folder: String?, val doc: String?)
 
-    /** Only URIs recorded for this copy are candidates; names alone never identify a document. */
-    internal fun cancelledCopyTargets(delete: Boolean, createdThisAttempt: String?): Set<String> =
-        if (!delete) emptySet() else listOfNotNull(createdThisAttempt).filter { it.isNotBlank() }.toSet()
-
     private const val KEY_CANCELLED_COPY_DELETES = "cancelled_copy_deletes"
     private fun cancelledCopyUriKey(id: String) = "cancelled_copy_uri:$id"
     private val cancelledCopyLock = Any()
 
-    /** Record the delete intent before removing the row. The saved URI is a published document, if any. */
+    /** Protect the remaining copy evidence from the temp sweep. A saved URI is evidence, not permission to delete. */
     fun rememberCancelledCopyDelete(context: Context, id: String, uri: String?, fallback: String? = null): Boolean = synchronized(cancelledCopyLock) {
         rememberCancelledCopyDelete(prefs(context), id, uri, fallback)
     }

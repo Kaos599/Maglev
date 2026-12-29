@@ -35,6 +35,8 @@ pub struct Snapshot {
     pub id: String,
     /// Internal per-addition identity; absent when its provenance is unknown.
     pub backup_instance_id: Option<String>,
+    #[serde(rename = "transferInstance")]
+    pub transfer_instance: Option<String>,
     pub name: String,
     pub state: TorrentState,
     pub paused_by: Option<String>,

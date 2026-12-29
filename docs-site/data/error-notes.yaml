@@ -2,7 +2,7 @@
 # Keyed by error code.
 SITE_NOT_SUPPORTED:
   meaning: "Maglev's video reader did not recognize a supported video on this link."
-  action: "Open the link in Maglev's **Browser** tab, play the video, and check **Find videos**."
+  action: "Open the link in Maglev's **Browser** tab, play the video, and check **Found**."
 SITE_NEEDS_LOGIN:
   meaning: "The site hides this video behind an account check."
   action: "Sign in under **Settings → Video sites → Sites that use your account**, then try again. Private tabs do not send account cookies."
@@ -23,7 +23,7 @@ VIDEO_SITES_OUTDATED:
   action: "Connect to Wi-Fi and let Maglev update automatically, or tap **Update now** in **Settings → Video sites**."
 SITE_STREAM_ONLY:
   meaning: "This site delivers the video in small stream pieces instead of one direct file."
-  action: "Open the page in Maglev's **Browser** tab, press play, then tap the video inside **Find videos**."
+  action: "Open the page in Maglev's **Browser** tab, press play, then tap the video inside **Found**."
 SITE_PROTECTED:
   meaning: "The video uses DRM protection so it cannot be saved."
   action: "Maglev does not bypass DRM protection."
@@ -51,6 +51,12 @@ SITE_SNAPCHAT_DOWN:
 SITE_SNAPCHAT_STORY:
   meaning: "Snapchat stories and profiles are not supported."
   action: "Try a direct Spotlight video link instead."
+SITE_MAY_NEED_LOGIN:
+  meaning: "A post site did not show the post without an account and did not say why."
+  action: "Open the post in Maglev's **Browser** tab to see whether it is still there, or sign in under **Settings → Video sites → Sites that use your account** and try again."
+SITE_PHOTOS_REFUSED:
+  meaning: "X gives the video of a post but does not let Maglev read its photos."
+  action: "Open the post in Maglev's **Browser** tab to see the photos."
 SITE_SIGN_IN_REFUSED:
   meaning: "Your signed-in account does not have permission to view this video."
   action: "Confirm in a browser that your account can watch it."

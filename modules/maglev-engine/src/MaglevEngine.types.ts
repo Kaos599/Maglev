@@ -63,6 +63,8 @@ export interface StatsTag {
 
 export interface TorrentTelemetry {
   id: string;
+  /** Opaque identity of this lifetime of the transfer, carried through a removal confirmation. */
+  transferInstance?: string;
   finished?: boolean;
   name: string;
   state: TorrentState;
@@ -258,9 +260,12 @@ export type EngineErrorCode =
   | 'FILE_UNREADABLE'
   | 'DUPLICATE'
   | 'METADATA_TIMEOUT'
+  | 'MEMBER_ACCESS_DENIED'
   | 'CANCELLED'
   | 'NETWORK'
   | 'NOT_FOUND'
+  | 'STALE_TRANSFER'
+  | 'TIMEOUT'
   | 'DISK_FULL'
   | 'PERMISSION'
   | 'FILES_MISSING'
@@ -351,6 +356,10 @@ export type EngineErrorCode =
   | 'SITE_JS_ENGINE_FAILED'
   /** The site sent a check page that keeps programs out (yt-dlp would need to pose as a desktop browser). */
   | 'SITE_BLOCKS_READER'
+  /** A post site turned away a read without an account and didn't say why. */
+  | 'SITE_MAY_NEED_LOGIN'
+  /** X gives a post's video and refuses its photos to everyone. */
+  | 'SITE_PHOTOS_REFUSED'
   /** Video-site reads (1.3). Messages and actions: `utils/videoSites.ts` (`VIDEO_SITE_MESSAGES`, `videoSiteErrorAction`). */
   | 'SITE_STREAM_ONLY'
   | 'SITE_PROTECTED'
@@ -382,8 +391,12 @@ export interface ResolveActivity {
   elapsedMs: number;
 }
 
-/** What a video-site or sign-in error says about itself, apart from its code. Never a cookie name or value. */
+/** Additional engine error facts. Never holds a cookie name or value. */
 export interface ErrorDetails {
+  /** The failed playlist read used private browsing rules. */
+  private_read?: boolean;
+  /** The transfer was retired but file cleanup could not be confirmed. */
+  rowRemoved?: boolean;
   /** The site that asked for an account (`youtube.com`), after the alias table. */
   site?: string;
   /** Where the account would have come from, for `SIGN_IN_MISSING`. */
@@ -415,7 +428,7 @@ export type ResumeResult = EngineResult<{ held?: boolean; forOthers?: boolean }>
 export type RestoredTorrentResumeResult = EngineResult<{ held?: boolean; forOthers?: boolean; started?: true }>;
 
 /** The number admitted and whether a restored queue still has retryable work. */
-export type VideoQueueStartAllResult = EngineResult<{ started: number; pending?: boolean; individualResume?: boolean }>;
+export type VideoQueueStartAllResult = EngineResult<{ started: number; downloadsHeld?: number; pending?: boolean; individualResume?: boolean }>;
 
 /** A link resume reports `started` only when it admits the download or releases its initial pause. */
 export type DownloadResumeResult = EngineResult<{ held?: boolean; forOthers?: boolean; started?: true }>;
@@ -457,13 +470,15 @@ export type EngineResult<T = object> =
        * from codes). Named so the type checker finds every reader.
        */
       debugMessage: string;
-      /** Set by video-site and sign-in errors only. */
       details?: ErrorDetails;
       id?: string;
       retryAfterSecs?: number;
       mergedTrackers?: number;
       /** Set with `HTTP_STATUS` (and `AUTH_REQUIRED`, `LINK_REFUSED`): the status the server answered. */
       httpStatus?: number;
+      /** Optional stream probe context. No request data or server text. */
+      mediaStage?: 'root' | 'quality';
+      mediaReason?: 'empty' | 'nested' | 'changed_init' | 'page' | 'live' | 'protected' | 'unsupported' | 'http' | 'network' | 'too_large';
       /** Set by a failed update check or install: epoch ms when GitHub's wait ends, when known. */
       retryAt?: number;
       /** Set by a refused update download or install: the check that turned the file away, in the engine's own words. */
@@ -539,12 +554,14 @@ export interface Metadata {
 }
 
 export interface SnapshotError {
-  code: 'DISK_FULL' | 'PERMISSION' | 'FILES_MISSING' | 'TRACKER' | 'INTERNAL';
+  code: 'DISK_FULL' | 'PERMISSION' | 'MEMBER_ACCESS_DENIED' | 'METADATA_TIMEOUT' | 'FILES_MISSING' | 'TRACKER' | 'INTERNAL';
   message: string;
 }
 
 export interface Snapshot {
   id: string;
+  /** Opaque identity of this lifetime of the transfer, carried through a removal confirmation. */
+  transferInstance?: string;
   name: string;
   state: TorrentState;
   pausedBy: PausedBy | null;
@@ -654,6 +671,16 @@ export type FilePriority = 'first' | 'normal' | 'skip';
 export interface FilePriorityEntry {
   index: number;
   priority: FilePriority;
+}
+
+export interface FileRemovalEntry {
+  index: number;
+  path: string;
+}
+
+export interface FileRemovalSelection {
+  transferInstance: string;
+  files: readonly FileRemovalEntry[];
 }
 
 export interface DetailFile {
@@ -890,7 +917,7 @@ export interface GovernanceConfig {
    * it when a download with `videoTags` is added and when its video is joined.
    */
   embedInVideo?: boolean;
-  /** Parts setting (1 to 32): the connection count for a download added with no `segments`. Saved for Kotlin. */
+  /** Parts setting (1 to 256): the range count for a download added with no `segments`. Saved for Kotlin. */
   downloadParts?: number;
   /** Video stream chunks setting (1 to 12): chunks fetched at once for a stream added with no `streamChunks`. Saved for Kotlin. */
   streamChunks?: number;
@@ -953,6 +980,8 @@ export interface DownloadSnapshot {
   /** Private-origin downloads stay out of backups even when stats are off. */
   privateTab?: boolean;
   id: string;
+  /** Opaque identity of this lifetime of the transfer, carried through a removal confirmation. */
+  transferInstance?: string;
   /** Set while the download waits for the user to decide what to do with a file already in its folder. */
   existing?: ExistingFile | null;
   /** Scheme, host and path only. Never a user name, password or query. A secret link shows its host only. */
@@ -1265,6 +1294,8 @@ export interface StreamVariant {
   audio: 'muxed' | 'separate' | 'none';
   /** Original HLS track IDs for this quality. Omitted when all tracks are shared. */
   audioTrackIds?: string[];
+  /** Present only when embedded and external audio share a group. */
+  mixedAudio?: { defaultId: string | null };
 }
 
 export interface StreamAudioTrack {
@@ -1326,7 +1357,7 @@ export interface DownloadOptions {
   paused?: boolean;
   /** Add to queue: adds it paused and marks it `notStarted` until it is started. Kotlin reads it, Rust never sees it. */
   queued?: boolean;
-  /** 1 to 32 connections. Left out, the engine uses the Parts setting Kotlin was last given (8 before the first push). */
+  /** 0 for Auto or 1 to 256 ranges, with up to 32 primary requests and 4 Boost requests at once. Left out, the engine uses the Parts setting Kotlin was last given (8 before the first push). */
   segments?: number;
   headers?: {
     Cookie?: string;
@@ -1396,6 +1427,8 @@ export interface DownloadOptions {
   stats?: StatsTag;
   /** Save an HLS or DASH stream. The link is the playlist. */
   stream?: StreamSelection;
+  /** Refresh only. Confirm the waiting HLS selection without replacing its saved IDs. */
+  confirmedStream?: StreamSelection;
   /**
    * A video file and an audio file from a video site, joined at the end. The link passed to
    * `addDownload` is the video file's. `size` is set only when the site states it exactly. Not with `stream`.
@@ -1426,6 +1459,8 @@ export interface DownloadOptions {
   mp3Bitrate?: number;
   /** Written into the MP3, Opus or M4A file as its title and artist (the song's artists, else the uploader), when not empty. */
   audioTitle?: string;
+  /** Language of the selected site audio, used when writing MP4 or M4A. */
+  audioLanguage?: string;
   audioArtist?: string;
   /** Written into the MP3, Opus or M4A file as its album and track number (1 to 65535), when given. */
   audioAlbum?: string;
@@ -1636,7 +1671,8 @@ export interface MaglevEngineApi {
   resumeAnyway(id: string): Promise<ResumeResult>;
   recheck(id: string): Promise<EngineResult>;
   /** Available only with a native engine that issues matching fresh-add receipts. */
-  resumeRestoredTorrent?(id: string, backupInstanceId: string): Promise<RestoredTorrentResumeResult>;
+  backupStartPauseEpoch?(): number | undefined;
+  resumeRestoredTorrent?(id: string, backupInstanceId: string, pausesBefore?: number): Promise<RestoredTorrentResumeResult>;
   recheckRestoredTorrent?(id: string, backupInstanceId: string): Promise<EngineResult>;
   pauseAll(): Promise<EngineResult>;
   resumeAll(): Promise<ResumeAllResult>;
@@ -1649,8 +1685,8 @@ export interface MaglevEngineApi {
    * Keys ("t:<id>" or "d:<id>") of rows that are removed but hidden until Undo ends. A running Start all skips them,
    * which the rows it already handed over cannot do on their own.
    */
-  setLeaving(keys: readonly string[], on: boolean): Promise<void>;
-  delete(id: string, deleteFiles: boolean): Promise<EngineResult>;
+  setLeaving(keys: readonly string[], on: boolean, transferInstance: string): Promise<void>;
+  delete(id: string, deleteFiles: boolean, transferInstance: string): Promise<EngineResult>;
   setIncludedFiles(id: string, indices: number[]): Promise<EngineResult>;
   /** Covers every file. Unknown index or all `skip` returns INVALID_SOURCE. */
   setFilePriorities(id: string, priorities: FilePriorityEntry[]): Promise<EngineResult>;
@@ -1659,7 +1695,7 @@ export interface MaglevEngineApi {
    * kept file are downloaded again. INVALID_SOURCE for an unknown index or when no included file would remain,
    * UNSUPPORTED while the torrent is moving or checking.
    */
-  removeFiles(id: string, indices: number[]): Promise<EngineResult<{ freedBytes: number }>>;
+  removeFiles(id: string, files: readonly FileRemovalEntry[], transferInstance: string): Promise<EngineResult<{ freedBytes: number }>>;
   /**
    * `tag` is a health tag, or "" to clear it. Clearing `files_missing` or `storage_unavailable`
    * runs the files check first: if files are still gone the torrent stays stopped under `files_missing`.
@@ -1675,7 +1711,7 @@ export interface MaglevEngineApi {
    * "Those files aren't in that folder." when they are not there. NOT_FOUND, INVALID_ARGUMENT, INVALID_STATE
    * (moving or checking).
    */
-  resolveFiles(id: string, action: ResolveFilesAction, indices: number[], dir: string): Promise<EngineResult>;
+  resolveFiles(id: string, action: ResolveFilesAction, indices: number[], dir: string, selection?: FileRemovalSelection): Promise<EngineResult>;
   /**
    * Continue for a torrent held for another app's files: takes them over through a folder Maglev may read and write.
    * `treeUri` is the folder the picker just gave, or null to use one allowed before. `needsFolder` asks for the picker at
@@ -1857,7 +1893,7 @@ export interface MaglevEngineApi {
   probeUrl(url: string, options: DownloadOptions, timeoutMs: number): Promise<EngineResult<UrlProbe>>;
   /** Errors: STREAM_PROTECTED, STREAM_LIVE, STREAM_UNSUPPORTED, plus the probeUrl ones. */
   probeStream(url: string, options: DownloadOptions, timeoutMs: number): Promise<EngineResult<StreamProbe>>;
-  addDownload(url: string, options: DownloadOptions): Promise<EngineResult<{ id: string }>>;
+  addDownload(url: string, options: DownloadOptions): Promise<EngineResult<{ id: string; transferInstance?: string }>>;
   /**
    * Reads the player page of a found stream once, with the one `userAgent` given (at least a 10 s read), and returns a
    * link whose path equals `foundUrl`'s from the page or a script it packs. `url` is the fresh link; `userAgent`
@@ -1916,7 +1952,7 @@ export interface MaglevEngineApi {
    * can't be saved. Torrents and files go in first, video pages after, one at a time.
    */
   linkQueueStart(req: LinkQueueRequest): Promise<EngineResult<{ id: string }>>;
-  /** Stops the batch and removes what it added. Idempotent: a batch that is undoing or undone answers ok and does nothing. */
+  /** Stops the batch and removes what it added. Idempotent: a batch already undoing or terminal answers without starting a new removal. */
   linkQueueUndo(id: string): Promise<EngineResult<{}>>;
   /** One batch with its entries (the list from `videoWorkList` carries counts only). */
   linkQueueGet(id: string): Promise<EngineResult<{ queue: VideoQueue }>>;
@@ -1928,12 +1964,13 @@ export interface MaglevEngineApi {
    */
   videoQueueRetryWithAccount(id: string): Promise<EngineResult<{}>>;
   /**
-   * Try again on a playlist queue that is done: the entries that failed or took too long (only `entryId` when given) run
-   * again in the same queue, and what was added stays. Without `entryId`, entries the list stopped itself before reaching
-   * run again too. `INVALID_STATE` for a batch, a queue that isn't done, or an entry that didn't fail.
+   * Try again in the same queue: a done playlist queue retries failed and timed-out entries (or only `entryId`), plus
+   * unreached entries when no id is given. A full queue, a link batch too, retries its remaining eligible entries
+   * without an `entryId`. Only still-present one-time grants are resumed. `INVALID_STATE` for a batch that isn't full, or
+   * an ineligible queue or entry.
    */
   videoQueueRetryFailed(id: string, entryId?: string | null): Promise<EngineResult<{}>>;
-  /** "Stop using my account" on a running queue's card: its grant goes, the list is untouched. `INVALID_STATE` when it has none. */
+  /** "Stop using my account": removes a queue's active or parked grants, including if it ended just before the tap. */
   videoQueueStopAccount(id: string): Promise<EngineResult<{}>>;
   /** Stop adding: the entry being read is killed and every entry left ends as `stopped`. */
   videoQueueStop(id: string): Promise<EngineResult<{}>>;
@@ -1941,11 +1978,13 @@ export interface MaglevEngineApi {
    * Releases a restored queue. Only `pending` authorizes retry after success. Other children can still need
    * `individualResume` in Transfers. A recovered queue returns INVALID_STATE and must be resumed individually.
    */
-  videoQueueStartAll(id: string): Promise<VideoQueueStartAllResult>;
+  videoQueueStartAll(id: string, pausesBefore?: number): Promise<VideoQueueStartAllResult>;
   /** Every playlist queue and background video job that still has something to show. */
   videoWorkList(): Promise<EngineResult<{ queues: VideoQueue[]; jobs: VideoJob[]; held?: boolean }>>;
   /** Forgets a finished queue or a failed job. A running queue or a waiting job answers `INVALID_STATE`. */
   videoWorkDismiss(id: string): Promise<EngineResult<{}>>;
+  /** Takes a finished queue's notification down and keeps the queue: Done on a list with entries that wait, for their site or for space. */
+  videoWorkSeen(id: string): Promise<EngineResult<{}>>;
   /**
    * Resume on a queue or job Stop Maglev left `paused`: carries on that one only, and the others stay held. With no id,
    * every held item carries on, as Resume all does.
@@ -1971,7 +2010,7 @@ export interface MaglevEngineApi {
    * Stops a background video job at any state (Cancel on its banner): a read is killed, and a video the job added in
    * the last 30 s is removed with its partial files. `{}` once the job is gone, or was already.
    */
-  videoWorkCancel(id: string): Promise<EngineResult<{}>>;
+  videoWorkCancel(id: string): Promise<EngineResult<{ pending?: boolean }>>;
   /** Where the account for a site stands. Never returns a cookie name or value. `SIGN_IN_BAD_SITE` for text that isn't a site. */
   signInStatus(siteOrUrl: string): Promise<EngineResult<SignInStatus>>;
   signInSites(): Promise<EngineResult<{ sites: SignInSite[]; file: CookiesFileInfo | null }>>;
@@ -2002,13 +2041,15 @@ export interface MaglevEngineApi {
   videoSitesUpdate(): Promise<EngineResult<{ status: 'updated' | 'current' | 'failed'; version: string | null; failure?: 'error' | 'timeout' | 'blocked' | null }>>;
   pauseDownload(id: string): Promise<EngineResult>;
   resumeDownload(id: string): Promise<DownloadResumeResult>;
+  /** A retry belongs to the download originally added by restore. */
+  resumeRestoredDownload?(id: string, transferInstance: string, pausesBefore?: number): Promise<DownloadResumeResult>;
   /** The same for a link download. */
   resumeDownloadAnyway(id: string): Promise<DownloadResumeResult>;
   /** Answers a download that waits on a file already in its folder (`DownloadSnapshot.existing`). */
   resolveExistingDownload(id: string, action: ExistingAnswer): Promise<EngineResult>;
   /** After FILE_CHANGED this restarts from zero. `held` (and `forOthers`) as for `resumeDownload`: no room, kept as Storage full. */
   retryDownload(id: string): Promise<ResumeResult>;
-  removeDownload(id: string, deleteFiles: boolean): Promise<EngineResult>;
+  removeDownload(id: string, deleteFiles: boolean, transferInstance: string): Promise<EngineResult>;
   /** Allows the download's host and pins its addresses. Does not retry: call `retryDownload` next. NOT_FOUND, INVALID_STATE (not LAN_ADDRESS), NETWORK (host does not resolve). */
   allowLanHost(id: string): Promise<EngineResult>;
   /** Opens a finished download in another app. NO_APP when none can open it; PERMISSION when Maglev can't read the folder it is in. An APK goes to the system installer, which asks about "Install unknown apps" itself. */
@@ -2057,7 +2098,8 @@ export interface MaglevEngineApi {
   debridCheck(service: DebridService, source: string): Promise<EngineResult<DebridCheck>>;
   /** Sends a magnet link to a service. DUPLICATE (with `id`) when that torrent is already a job. */
   addDebridTorrent(source: string, options: AddDebridOptions): Promise<EngineResult<{ jobId: string }>>;
-  debridJobAction(jobId: string, action: DebridJobAction): Promise<EngineResult<{ magnet?: string }>>;
+  /** Cancel requires the original instances of the job's displayed link downloads. */
+  debridJobAction(jobId: string, action: DebridJobAction, childInstances?: Record<string, string> | null): Promise<EngineResult<{ magnet?: string; childrenUnconfirmed?: boolean; finishedChildren?: string[] }>>;
   /** `'all'` or the keys of the files to take. */
   debridChooseFiles(jobId: string, files: 'all' | string[]): Promise<EngineResult>;
   /** Gives up on the service for this job and starts the torrent engine on the same source. */
@@ -2125,6 +2167,8 @@ export interface UpdateCheck {
 }
 export interface UpdateNetwork {
   connected: boolean;
+  /** True for Wi-Fi or Ethernet, independent of whether the link is metered. */
+  wifiOrEthernet: boolean;
   metered: boolean;
   vpn: boolean;
 }
@@ -2215,6 +2259,8 @@ export interface VideoQueueRequest {
   usedSite?: string | null;
   /** "Use my account for these videos": Kotlin writes the queue's grant for `usedSite` before the queue. */
   useAccount?: boolean;
+  /** A private account queue must present the marker from its explicit read. */
+  postGeneration?: string;
   /** The post came from private browsing: every download the queue adds asks Stats to store no host. Kept with the queue. */
   noSite?: boolean;
   /**
@@ -2284,6 +2330,8 @@ export interface VideoQueueEntry {
   trackNumber?: number | null;
   totalTracks?: number | null;
   result: VideoQueueEntryResult;
+  /** Undo did not confirm removal of the original transfer and its files. */
+  undoUnconfirmed?: boolean;
   /** The read's error code, set with `failed`. */
   code?: string | null;
   /** The site that asked for an account (`details.site`), set with a sign-in code. */
@@ -2299,7 +2347,9 @@ export interface VideoQueue {
   id: string;
   title: string;
   pageUrl: string;
-  state: 'running' | 'stopped' | 'full' | 'done' | 'waitingNetwork' | 'undoing' | 'undone' | 'paused';
+  state: 'running' | 'stopped' | 'full' | 'done' | 'waitingNetwork' | 'undoing' | 'undone' | 'undoIncomplete' | 'paused';
+  /** Incomplete Undo can retry only the same saved transfers that had a transient failure. */
+  undoRetryable?: boolean;
   /** True for an Add multiple links batch. Absent or false for a playlist queue. */
   batch?: boolean;
   /** Epoch ms when a batch was written. Transfers offers Undo until this plus the undo window. */
@@ -2322,6 +2372,8 @@ export interface VideoQueue {
   noSite?: boolean | null;
   /** True on a running queue that holds a grant to use your account (it shows Stop using my account). */
   usesAccount?: boolean;
+  /** Finishing the ended queue failed, and Try again (`videoQueueStop`) finishes it. Absent while it is still being finished. */
+  cleanupPending?: boolean;
   /** True while the queue's notice is in the shade (or Android can't say): Transfers never clears its row then. */
   noticeShowing?: boolean;
   /** What the queue was started with, so a plain Try again keeps it. */
@@ -2347,6 +2399,8 @@ export interface VideoJob {
   site?: string | null;
   source?: SignInSource | null;
   action: 'choose_videos' | 'open_browser' | 'try_again' | 'free_space' | 'show' | 'update' | 'open' | 'storage' | string;
+  /** Private browsing was open at the tap: its link is opened again as one from a private tab. */
+  private?: boolean;
 }
 
 // region sign-in for video sites
@@ -2367,6 +2421,10 @@ export interface VideoSitePeek {
 export interface SignInUse {
   /** The answer came from a read with your account. */
   used: boolean;
+  /** True only on a private handoff from the same video's explicit card retry. Automatic retries omit it. */
+  explicit?: boolean;
+  /** In-memory revocation marker for a queue from this read. */
+  postGeneration?: string;
   /** `youtube.com`. */
   site: string;
   /** Null when not used. */

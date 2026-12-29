@@ -84,16 +84,16 @@ export const HIGHLIGHTS: Record<string, Highlight> = {
     notesLabel: 'See everything new',
   },
   '1.8': {
-    title: 'Choose what to save',
-    body: 'Tap the download arrow in the browser to see what a page offers.',
+    title: 'Maglev is faster and better!',
+    body: 'Tab groups now have a bottom strip. Switch tabs with one tap.',
     points: [
-      'Find files by name or type',
-      'Rename several files and pick a folder',
-      'Hide files already in Transfers',
+      'Search and filter videos to find what’s playing',
+      'Save passwords in the browser',
+      'Choose what to back up and restore',
     ],
     icon: 'download',
     tryRoute: '/browser',
     tryLabel: 'Open browser',
-    notesLabel: 'Read all changes',
+    notesLabel: 'See everything new',
   },
 };

@@ -2,7 +2,7 @@
 
 _Android 7.0 বা তার পরের ভার্সনে এক মিনিটেরও কম সময়ে Maglev ইনস্টল করুন, আপনার ফোনের আর্কিটেকচারের জন্য সঠিক APK বাছুন, সাইনিং কী যাচাই করুন আর আপডেটে থাকুন।_
 
-**সংক্ষেপে:** Maglev-v1.7-universal.apk ডাউনলোড করুন (যেকোনো Android 7.0+ ফোনে চলে), এটি খুলে **ইনস্টল**-এ ট্যাপ করুন। ফ্রি, ওপেন সোর্স, আর কোনো অ্যাকাউন্ট লাগে না।
+**সংক্ষেপে:** Maglev-v1.8-universal.apk ডাউনলোড করুন (যেকোনো Android 7.0+ ফোনে চলে), এটি খুলে **ইনস্টল**-এ ট্যাপ করুন। ফ্রি, ওপেন সোর্স, আর কোনো অ্যাকাউন্ট লাগে না।
 
 ## 4 ধাপে ইনস্টল
 
@@ -25,15 +25,15 @@ Maglev ফোন, ট্যাবলেট, Chromebook ও এমুলেটর
 
   ### কোন APK ফাইলটি বাছব? (ছোট ডাউনলোড চাইলে)
 
-GitHub-এর প্রতিটি রিলিজে চারটি ফাইল থাকে। বর্তমান ভার্সন: **1.7**।
+GitHub-এর প্রতিটি রিলিজে চারটি ফাইল থাকে। বর্তমান ভার্সন: **1.8**।
 
         ফাইল
         এটি যার জন্য বাছুন
 
-      - `Maglev-v1.7-arm64-v8a.apk`: Most phones from the last six years
-- `Maglev-v1.7-armeabi-v7a.apk`: Older 32-bit phones
-- `Maglev-v1.7-x86_64.apk`: Chromebooks and emulators
-- `Maglev-v1.7-universal.apk`: Any device, if you are not sure
+      - `Maglev-v1.8-arm64-v8a.apk`: Most phones from the last six years
+- `Maglev-v1.8-armeabi-v7a.apk`: Older 32-bit phones
+- `Maglev-v1.8-x86_64.apk`: Chromebooks and emulators
+- `Maglev-v1.8-universal.apk`: Any device, if you are not sure
 
   ### Obtainium দিয়ে স্বয়ংক্রিয় আপডেট
 

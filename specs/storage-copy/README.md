@@ -38,6 +38,7 @@ stateDiagram-v2
 | Accounting.Pick, Retry, Scoped, Finishing, Resumes | CopyFailures.picked releases a cut-off copy after a successful matching one-off pick. A normal timed retry needs no pick. Running copies hide the previous error until the worker settles. SafCopyTempTest covers retry eligibility and history. test-download-native.js checks picker and snapshot wiring. test-url-download.js checks the visible and spoken percentage. |
 | Recovery.Record, Reserve, Write, Publish | StorageManager.reservePhoneFile has recordPhoneMove commit the path and size before it creates the empty file that holds the name, so before moveRecorded may rename. The fallback writes a separate temporary file and checks its size before publishing. An empty reservation never replaces the staged source. |
 | Recovery.Settle, NoneLeft, NoStray | A process that dies in the middle leaves the scratch file and the reserved name. recordPhoneMove saves both, and settleCutOffMove deletes them at the next start, before a new try and when the download is removed. While they can't be deleted, moveToPhoneStorage starts no new try, since its names would replace theirs. SafCopyTempTest covers a cut-off and a finished move. |
+| CutOffCleanup.Clean, KeepJournalForLeftovers | A failed deletion of the empty reservation keeps the recovery record even if the scratch file is gone. A completed file or unrelated nonempty file is preserved. |
 | Recovery.Interrupt, Clean, Located, Whole, Recovered | A failed reservation commit or interrupted write leaves the source available. After publication movedTo resolves the recorded file even if cleanup failed. EngineHost serializes move and removal by id. SafCopyTempTest checks failed persistence, an empty reservation, publication before cleanup and refused deletion. |
 
 Rejected designs have separate configurations. AllCards charges B for A. Direct omits A’s debt. WrongTree unblocks A after picking B. Wildcard unblocks a one-off pick after a Settings change. A default hold follows Settings only, even if both trees share a URI. NeverRetry leaves a matching pick blocked. Stale keeps showing failure during a retry. LateRecord loses the source before recording the destination. Partial exposes the reservation before publication. LeftScratch forgets the scratch file of a killed try. ReservesFirst creates the empty file before its name is saved, so a kill in between leaves a file nothing clears.
@@ -247,3 +248,100 @@ native admission. A direct download writes to its selected filesystem path.
 The interactive-only variant skips binding a noninteractive add. The unpin
 variant clears an existing binding on a Settings change. Both can publish
 to the wrong destination or lose the destination.
+
+### Removing several transfers in one folder
+
+The UI can submit many removals together. `BulkRemoval` models a waiting request and one
+overlapping owner. The folder stays reserved until cleanup and any old copy worker finish.
+The removal that owns the cleanup can report that it could not confirm file deletion while
+a slow provider still holds the folder. A separate folder may proceed when its paths can
+be shown to be disjoint. An opaque SAF target can overlap a public filesystem target.
+
+| Model action | Code |
+|---|---|
+| `RemovalIdentity.Init`, `Begin`, `Replace` | `EngineHost.removeFromList` registers with `CopyOwners` before dispatching the worker. `CopyOwners.retire` invalidates pending requests for that row while retirement excludes native admission. |
+| `RemovalIdentity.Expire`, `Cancel`, `Admit` | `RemovalRequest.admit` checks the deadline and worker cancellation at the final guard in `deleteTorrent` and `removeDownload`. It also rejects a retired request. |
+| `RemovalConflict.Try`, `Release`, `Wake` | `reserveRemoval` and `beginFileChange` attach the overlapping operation's release signal when they refuse a request. `startRows` and `endFileChange` signal after the operation leaves. `removeWhenAvailable` waits outside the host locks, then reads the current row and targets again. |
+| `BulkRemoval.OwnerWait`, `OwnerResult`, `RefuseCleanup` | `RemovalRequest.awaitResult` settles the caller separately from the IO worker. On timeout it closes native admission for a worker still waiting to start and reports a partial result if the row already left Transfers. The worker answers that file removal is unconfirmed if a provider leaves files behind or a retired copy may still publish a document. |
+| `RemovalReplay.Restart`, `SettleBridge` | `MaglevNativeBridge` rejects delete confirmations during startup or restart and never restarts on their `NOT_INITIALIZED` reply. |
+| `RemovalReplay.Release`, `FinishNotice` | Notification Cancel uses the same queue. It requires a running engine and rechecks the unfinished row after a wait. Rust checks that both forms are unfinished under their native mutation locks. |
+| `BulkRemoval.FinishCleanup`, `CancelCleanup`, `FinishWorker` | The worker calls `finishCleanup` or `cancelCleanup`. `CopyOwners.finish` releases a completed cleanup still held by an old copy worker. The caller's timeout never releases a reservation. |
+
+`CopyOwnersTest` and `RemovalQueueTest` cover completion orders, a delayed worker
+after row replacement, expiry and cancellation at admission, start and file-change
+conflicts, and a stalled owner with its reservations still held. TLC also checks
+rejected designs for late registration, admitting after expiry or cancellation,
+refusing a waitable conflict, reporting early release, bypassing a held reservation,
+waiting indefinitely for the cleanup owner, acknowledging scheduled cleanup,
+and applying an old confirmation after restart.
+
+`TransferInstance` starts at row display, before any dialog, Undo timeout or
+notification can be queued. Its native admission checks the confirmed instance
+and the final unfinished status. Retirement followed by a same-ID add and link
+Download again both get a new instance. Ordinary restore retains the saved
+instance. Legacy rows and failed persistence cannot authorize a removal.
+The stale variant omits the instance check, the finished variant lets a finish
+race through the notice's eligibility check, and the failed-save variant
+exposes an instance that did not reach disk.
+`RemovalWriteFails` covers a refused session write in `delete_instance`.
+Keep, Delete and notification Cancel can retry with the same confirmation.
+The failed-removal variant retires the live instance too soon. The crash
+marker still invalidates old confirmations if removal may have committed.
+
+`PendingFinalRemoval` covers a worker crashing after it creates a document but
+before it saves an ownership receipt. Retirement retains that pending evidence
+and reports partial file cleanup. The unchecked variant incorrectly reports
+that the document is gone.
+
+`DebridChildRemoval` covers a parent cancellation accepted before or after
+a child uses Download again. The explicit action and a cleanup worker after
+restart use the persisted child instance. Dropping either check permits the
+same child ID to point at an unconfirmed replacement.
+
+`DebridLateFinish` splits parent acceptance from native child cancellation.
+A child may finish in that interval. The native receipt identifies that
+retained child so the original user confirmation can still be applied to the
+same instance. One mutant removes the now-finished child in the cancellation
+worker. The other keeps the child while incorrectly reporting it removed.
+
+`TorrentErrorRetry` distinguishes two ways a write can fail in `opened_file.rs`.
+A successful short write records the file version. If the next syscall runs
+out of space without changing that version, both Retry and Delete remain
+available. If a failed operation changes bytes without confirmed progress,
+the matching version permits only Retry. In either case, a same-size
+replacement blocks both actions. The torrent
+checks lengths before reopening selected files. If another file fails to open,
+only a file created exclusively during the attempt gets a new ownership record.
+A later failure in the batch includes a failed piece check or a failure
+to save its result. The prior file records survive either failure.
+It assumes distinct file versions and ends when Retry or Delete succeeds.
+
+`SelectedFileRemoval` checks an exact file selection under the torrent's
+exclusive membership admission. Its mutants accept either a same-hash
+replacement or a path different from the selected path at that index.
+`SelectedFileStop` checks that a missing-file Stop leaves a restored file
+alone, even while the transfer instance is still the same.
+
+`DirectoryCleanup` checks one candidate on the parent walk after a successful
+file unlink. The walk stops before the output root. Only an empty descendant
+with the same identity as a directory created by this engine may be removed.
+A remaining sibling keeps the creation record for the next unlink. Restart
+loses that record. Unknown, preexisting and replaced directories stay put.
+The model assumes an empty-directory removal and checks eligibility at the
+identity check. It assumes no rename between creation and the first
+identity record or between the final check and removal.
+
+## Restart during Download again
+
+After the file is confirmed absent, the first saved list that carries the new
+transfer instance must also carry its new completion record and its paused or
+resolving state. Restore queues a resolving download. A failed first write
+leaves the old finished record intact. `DownloadAgainSave` checks this cut in
+`Downloads::redownload`. Its split variant writes the instance before the
+transition and restores a finished row if the process stops between saves.
+
+RemovalSave checks that removing a download changes the saved list and the live
+list together. A refused save leaves the entry available for a new decision.
+The split case shows how reporting success early brings the entry back after
+restart. File deletion is separate. If the final list rename fails after a
+successful unlink, the file is gone and the entry remains.

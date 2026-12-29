@@ -2,7 +2,7 @@
 
 _Установите Maglev на Android 7.0 или новее меньше чем за минуту, выберите APK для архитектуры телефона, проверьте ключ подписи и оставайтесь на свежей версии._
 
-**Короткий ответ:** скачайте Maglev-v1.7-universal.apk (работает на любом телефоне с Android 7.0+), откройте файл и нажмите **Установить**. Бесплатно, с открытым кодом и без аккаунта.
+**Короткий ответ:** скачайте Maglev-v1.8-universal.apk (работает на любом телефоне с Android 7.0+), откройте файл и нажмите **Установить**. Бесплатно, с открытым кодом и без аккаунта.
 
 ## Установка за 4 шага
 
@@ -25,15 +25,15 @@ Maglev работает на телефонах, планшетах, Chromebook 
 
   ### Какой APK-файл выбрать? (загрузка меньше)
 
-Каждый релиз на GitHub содержит четыре файла. Текущая версия: **1.7**.
+Каждый релиз на GitHub содержит четыре файла. Текущая версия: **1.8**.
 
         Файл
         Для чего подходит
 
-      - `Maglev-v1.7-arm64-v8a.apk`: Most phones from the last six years
-- `Maglev-v1.7-armeabi-v7a.apk`: Older 32-bit phones
-- `Maglev-v1.7-x86_64.apk`: Chromebooks and emulators
-- `Maglev-v1.7-universal.apk`: Any device, if you are not sure
+      - `Maglev-v1.8-arm64-v8a.apk`: Most phones from the last six years
+- `Maglev-v1.8-armeabi-v7a.apk`: Older 32-bit phones
+- `Maglev-v1.8-x86_64.apk`: Chromebooks and emulators
+- `Maglev-v1.8-universal.apk`: Any device, if you are not sure
 
   ### Автообновление через Obtainium
 

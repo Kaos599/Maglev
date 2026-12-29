@@ -520,11 +520,11 @@ Related: [Videos and audio](/maglev/docs/guides/video-and-audio) · [Sign in for
 
 ## Messages
 
-### No video Maglev can read here. Open it in Maglev's browser to find the video.
+### No media Maglev can save here. Open it in Maglev's browser to look there.
 
 Maglev's video reader did not recognize a supported video on this link.
 
-**What to do:** Open the link in Maglev's **Browser** tab, play the video, and check **Find videos**.
+**What to do:** Open the link in Maglev's **Browser** tab, play the video, and check **Found**.
 
 Code: SITE_NOT_SUPPORTED
 
@@ -544,7 +544,7 @@ Maglev could not finish reading the video details from this site.
 
 Code: SITE_FAILED
 
-### There's no video in this post. Open it in Maglev's browser to see it.
+### There's no media Maglev can save here. Open it in Maglev's browser to see it.
 
 This link points to a post without a downloadable video (for example text or images only).
 
@@ -576,11 +576,11 @@ The bundled video reader is older than what the site currently requires.
 
 Code: VIDEO_SITES_OUTDATED
 
-### This site sends the video in small pieces. Open it in Maglev's browser, play it, then tap the video in Find videos.
+### This site sends the video in small pieces. Open it in Maglev's browser, play it, then tap the video in Found.
 
 This site delivers the video in small stream pieces instead of one direct file.
 
-**What to do:** Open the page in Maglev's **Browser** tab, press play, then tap the video inside **Find videos**.
+**What to do:** Open the page in Maglev's **Browser** tab, press play, then tap the video inside **Found**.
 
 Code: SITE_STREAM_ONLY
 
@@ -632,7 +632,7 @@ The website took too long to respond.
 
 Code: READ_TIMEOUT
 
-### Maglev doesn't read video from addresses on your own network.
+### Maglev doesn't read media from addresses on your own network.
 
 Maglev does not fetch video pages from addresses on your home network.
 
@@ -747,6 +747,22 @@ Code: SITE_JS_ENGINE_FAILED
 ### This site isn't letting Maglev read this page right now. Open it in Maglev's browser instead.
 
 Code: SITE_BLOCKS_READER
+
+### This site didn't show this post. It may need an account, or it was removed.
+
+A post site did not show the post without an account and did not say why.
+
+**What to do:** Open the post in Maglev's **Browser** tab to see whether it is still there, or sign in under **Settings → Video sites → Sites that use your account** and try again.
+
+Code: SITE_MAY_NEED_LOGIN
+
+### There's no video in this post. If it has photos, X doesn't let Maglev read them. Open it in Maglev's browser to see them.
+
+X gives the video of a post but does not let Maglev read its photos.
+
+**What to do:** Open the post in Maglev's **Browser** tab to see the photos.
+
+Code: SITE_PHOTOS_REFUSED
 
 ---
 
@@ -902,7 +918,7 @@ Most failures come from the site: it changed its page, wants an account, sends o
 
 - **The site changed:** open **Settings → Video sites** and tap **Check now** or **Update now**. It also updates by itself on Wi-Fi.
 - **The video is live or protected:** Maglev can't save it. Protected video plays in the site's own player.
-- **Maglev can't save the stream:** open the page in Maglev's browser, play the video and save it from **Find videos**.
+- **Maglev can't save the stream:** open the page in Maglev's browser, play the video and save it from the **Found** list.
 - **The site needs an account:** see the sign-in question below.
 - **No space or no folder access:** free up space, or pick the download folder again in **Settings → Storage**.
 - **The link is private, removed or blocked where you are:** try another copy of the video.
@@ -1042,7 +1058,7 @@ The body copy and long text stay in Inter for readability.
 
 **Tabs** decides which bottom tabs are visible. **Reorder tabs** changes their order. Hiding a tab does not delete anything; its features stay reachable from other screens.
 
-**Show tab names** is on by default. Turn it off to show icons only in a lower bar, which leaves a little more room for your lists. Hold a tab to see its name. Screen readers still say every name.
+The bottom bar shows icons only by default. Hold a tab to see its name, or turn on **Show tab names** to keep all names visible. Screen readers still say every name. If you already chose a setting, Maglev keeps it.
 
 Feeds is hidden by default on new installs, while Browser takes its place. Turn either one on or off at any time.
 
@@ -1159,7 +1175,7 @@ URL: https://harshdayal.dev/maglev/docs/guides/browser
 
 Use Maglev's built-in Android browser to open pages, detect videos, audio, and downloadable files, and manage tabs, bookmarks, and browsing history.
 
-**Quick answer:** Open the page in the **Browser** tab, play the video, then pick it in **Find videos**. Ads are blocked by default.
+**Quick answer:** Open the page in the **Browser** tab, play the video, then pick it in **Found**. Ads are blocked by default.
 
 Maglev's **Browser** tab is a browser built around downloading: it blocks ads and trackers by default and watches pages for videos, streams and files you can save.
 
@@ -1177,7 +1193,7 @@ Type an address or search words in the bar, or tap it to pick a bookmarked or re
 
 ## Save videos and files from a page
 
-Play a video on a page, then open **Find videos** and tap the video to pick a quality or download it. A site that sends the video in small stream pieces is combined into one playable file when it finishes. DRM-protected streams cannot be saved.
+Play a video on a page, then open the **Found** list and tap the video to pick a quality or download it. A site that sends the video in small stream pieces is combined into one playable file when it finishes. DRM-protected streams cannot be saved.
 
 Long-press a video or a link for a direct menu too. Files a page offers land in the **Found** list, where you can add them one at a time or together. A PDF shown inside a page is listed too, whatever its address looks like. The download button over the page opens it. The number is how many files the page has, and the sign follows the files and videos you started from that page, not torrents: a line while they download, a pause sign, a check when one finishes, and a warning if one fails. Downloads keep the page's cookies and referrer, so sites that check where a file came from still work.
 
@@ -1363,7 +1379,7 @@ Under **Video**, each row is one picture quality the site offers, such as **1080
 
 ## Sound and format
 
-In **Audio**, **Sound quality** lists the sound-only files the page offers, grouped by bitrate: **160 kbps · Best · 4.1 MB**, **Lossless (FLAC) · 31 MB**, or **Audio · 3 MB** when the bitrate is unknown. With more than one row, the top is marked **Best** and the bottom **Smallest**.
+In **Audio**, **Source audio** lists the sound-only files the page offers, grouped by bitrate: **160 kbps · Best · 4.1 MB**, **Lossless (FLAC) · 31 MB**, or **Audio · 3 MB** when the bitrate is unknown. With more than one row, the top is marked **Best** and the bottom **Smallest**.
 
 **Format** chooses what is saved: **Best quality**, **Original**, **Opus**, **M4A** or **MP3**. **Best quality** saves the best sound as it is: Opus stays Opus, AAC becomes M4A, MP3, FLAC and WAV are kept. **Original** keeps the site's own file. **Opus** and **M4A** appear only when the page has that sound; when your setting is not offered, Maglev picks the closest format that plays and says so.
 
@@ -1373,7 +1389,7 @@ With no sound-only file, **Audio** shows one **Audio only** row and the sound is
 
 ## Sound language
 
-In **Video**, the **Sound** section holds what the sound offers. **Sound language** appears with more than one sound track: tap it to pick one in the sheet. **Sound quality** appears when the sound has more than one version and the file keeps it, with chips such as **Normal** and **Small**: **Normal** keeps more of the sound, **Small** saves space. **Audio** has its own **Sound quality** rows instead.
+In **Video**, tap **Sound language** to choose between tracks when the site offers more than one. If Maglev can add a separate AAC track to your video, **Sound quality** lists the available rates, such as **AAC · 96 kbps**. If the links refresh, Maglev keeps the rate you picked. If it’s gone, check the new selection and tap **Download** or **Add to queue** again to confirm.
 
 ## Subtitles
 
@@ -1481,7 +1497,7 @@ Every guide, grouped by what you want to do. Use search if you know the words.
 
 - [Downloading videos and audio](/maglev/docs/guides/video-and-audio): Choose video qualities, sound languages, and Audio only formats (Best quality, Original, Opus, M4A, MP3) with tags and cover art in Maglev for Android.
 - [Downloading playlists and albums](/maglev/docs/guides/playlists): Pick exactly which videos or songs to download from a playlist, channel, or album in Maglev, keep them numbered in order, and save them as a batch.
-- [Save photos from posts](/maglev/docs/guides/photos): Save full-size photos and galleries from public posts on Instagram, X (Twitter), Bluesky, Pinterest, Tumblr, and Flickr directly on Android with Maglev.
+- [Save photos from posts](/maglev/docs/guides/photos): Save full-size photos and galleries from public posts on Instagram, Bluesky, Pinterest, Tumblr, and Flickr directly on Android with Maglev.
 - [Download options for videos](/maglev/docs/guides/download-options): Every choice on Download options for one video link: what to save, quality, sound format, subtitles, file name and folder.
 - [Files, links and batches](/maglev/docs/guides/files-and-links): Download direct HTTP files, refresh expired links, save cloud share links, and queue multiple downloads with pause, resume, and retry in Maglev.
 - [Add many links at once](/maglev/docs/guides/multiple-links): Paste a list of links or import a .txt file into Maglev, review every detected video, file, or magnet link, and add only the items you want.
@@ -1617,7 +1633,7 @@ Swiping Maglev away from Recents does not stop active downloads. **Stop Maglev**
 
 URL: https://harshdayal.dev/maglev/docs/guides/photos
 
-Save full-size photos and galleries from public posts on Instagram, X (Twitter), Bluesky, Pinterest, Tumblr, and Flickr directly on Android with Maglev.
+Save full-size photos and galleries from public posts on Instagram, Bluesky, Pinterest, Tumblr, and Flickr directly on Android with Maglev.
 
 Maglev saves the pictures in a public post as well as its videos: share or paste the post link, then choose what to keep.
 
@@ -1638,11 +1654,15 @@ A post with photos and videos opens on **All**, so one tap saves everything. A s
 - In a carousel you can tick the photos you want, or select all.
 - The button says how many photos and videos you will get before you tap Download.
 
-Maglev reads photo posts from **Instagram**, **X**, **Bluesky**, **Pinterest**, **Tumblr** and **Flickr**. Pinterest idea and carousel pins give their cover, Flickr gives its largest public size, and Tumblr gives the largest size it can read.
+Maglev reads photo posts from **Instagram**, **Bluesky**, **Pinterest**, **Tumblr** and **Flickr**. A Pinterest pin with several pictures saves all of them, and a pin that mixes a video and pictures gives the video. A carousel pin gives the largest size Pinterest lists, Flickr gives its largest public size, and Tumblr gives the largest size it can read. Pin links with words in them and Pinterest's country sites, such as pinterest.fr, work too.
+
+X no longer lets Maglev read the photos of a post without a video. Maglev says so and offers its browser. Videos on X still work.
 
 ## If a post asks for an account
 
 Sign in to the site under **Settings → Video sites → Sites that use your account**, then try again. Maglev saves what the post shows publicly.
+
+Reddit and Tumblr sometimes ask for an account or show a check page, and Pinterest hides some pins from signed-out people. Maglev then offers to sign in or to open its browser.
 
 ---
 
@@ -2274,7 +2294,7 @@ Maglev reads public video and music pages using video support (yt-dlp). When you
 
 Maglev lists the qualities the site actually offers for that video, from lower resolutions for saving mobile data up to the highest public track available. If a video includes multiple audio languages, you can pick the track you want on the **More options** screen before starting.
 
-When a site is not on Maglev's named list, Maglev takes a short look (around 20 seconds) to see if video support can read it anyway. If it cannot find a direct video, Maglev offers to open the page in the built-in **Browser** tab so you can play the video and save it from **Find videos**.
+When a site is not on Maglev's named list, Maglev takes a short look (around 20 seconds) to see if video support can read it anyway. If it cannot find a direct video, Maglev offers to open the page in the built-in **Browser** tab so you can play the video and save it from the **Found** list.
 
 ## Audio only and music links
 
@@ -2470,7 +2490,7 @@ Most public videos work; some sites change and break until video support updates
 
 ## Photo posts
 
-Maglev can save photos from public posts on **Instagram**, **X**, **Bluesky**, **Pinterest**, **Tumblr**, and **Flickr**. Switch between **Photo**, **Video**, **Audio**, and **All** on the download options sheet.
+Maglev can save photos from public posts on **Instagram**, **Bluesky**, **Pinterest**, **Tumblr**, and **Flickr**. Switch between **Photo**, **Video**, **Audio**, and **All** on the download options sheet. X no longer lets Maglev read the photos of a post without a video; videos on X still work.
 
 ## Cloud share links
 
@@ -2848,7 +2868,7 @@ Connect TorBox, AllDebrid, Real-Debrid, Offcloud or Premiumize, then pick Direct
 
 A video stream now saves as an MP4 file that plays and shares anywhere. The quality stays the same.
 
-**Where:** Browser › Find videos › Download
+**Where:** Browser › Found › Download
 
 ### Slow? Try another link
 
@@ -2986,9 +3006,9 @@ One row lists the ways to support the app. Maglev is free and has no ads.
 
 URL: https://harshdayal.dev/maglev/docs/settings
 
-Complete index of all 40 Settings screens and 260 options in Maglev for Android, with plain-English explanations and defaults.
+Complete index of all 40 Settings screens and 263 options in Maglev for Android, with plain-English explanations and defaults.
 
-Use the search box at the top of the **Settings** tab in Maglev to jump directly to any option and highlight it. This page lists all 260 options across 40 screens.
+Use the search box at the top of the **Settings** tab in Maglev to jump directly to any option and highlight it. This page lists all 263 options across 40 screens.
 
 ## About
 
@@ -3017,7 +3037,7 @@ Use the search box at the top of the **Settings** tab in Maglev to jump directly
 | Resume after restart | When downloads finish | Continues downloads after the phone restarts or Maglev updates. Default: On. |
 | Start shared links right away | Adding downloads | Starts shared magnets, torrent files and file links at once with all their files, with no card. Default: Off. A torrent file from a file manager still asks which files, and web pages still show the card. |
 | Ask about copied links | Adding downloads | Asks whether to download a link on your clipboard when you open Maglev. Default: On. Android shows a notice when Maglev reads the clipboard. |
-| Parts per download | Link downloads | Sets how many connections a link download uses. Default: 8. More parts can be faster; some servers refuse many at once and Maglev then uses one. |
+| Parts per download | Link downloads | Sets how many parts to split a link download into. Default: 8. Choose up to 256 parts. Maglev requests up to 32 at once, plus up to four with Boost. Auto (experimental) adjusts up to eight connections. Servers without range support use one. |
 | Video stream parts at once | Link downloads | Sets how many pieces of a video stream are fetched at once. Default: 6. More can be faster on a fast connection and uses more memory. |
 | Retry failed downloads | Link downloads | Sets the wait before a failed link download tries again by itself, from 1 to 1440 minutes, or Off. Default: 5 min. Only downloads that failed on a bad connection or a busy server try again. |
 | Retry with no limit | Link downloads | Keeps retrying a failed download at the same wait instead of stopping after three tries. Default: Off. Only shown when Retry failed downloads is not Off. |
@@ -3051,7 +3071,7 @@ Use the search box at the top of the **Settings** tab in Maglev to jump directly
 | Speed totals | General | Shows total download and upload speed above your transfers, with Pause all. Default: Off. |
 | Tabs | General | Chooses which tabs appear in the bar and their order; Transfers and Settings always show. Default: Feeds is hidden. The Assistant tab only appears while the Assistant is on in Settings. |
 | Reorder tabs | General | Opens a sheet where you move tabs up or down to change their order. |
-| Show tab names | General | Shows the name under each icon in the bottom bar. When off, the bar shows icons only and is lower. Default: On. With names off, hold a tab to see its name. |
+| Show tab names | General | Shows the name under each icon in the bottom bar. When off, the bar shows icons only and is lower. Default: Off. With names off, hold a tab to see its name. |
 | App icon | General | Picks the launcher icon Maglev uses on your home screen. Default: Teal. Android only; the change appears after you leave Maglev. |
 | Swipe to pause or remove | General | Lets you swipe a download right to pause or resume it, or left to remove it from the list. Default: On. Removing a download from the list keeps its files. |
 | Vibration | General | Turns short buzzes on taps, on downloads that start and on downloads that finish on or off. Default: On. Notification vibration is set in Android settings instead. |
@@ -3165,7 +3185,7 @@ Use the search box at the top of the **Settings** tab in Maglev to jump directly
 
 | Option | Section | Notes |
 |---|---|---|
-| Hide small files in Find videos | Found files | Hides video and audio under 1 MB and images under 50 KB in the list of found files. Default: On. |
+| Hide small files in Found | Found files | Hides video and audio under 1 MB and images under 50 KB in the list of found files. Default: On. |
 | Say when files are found | Found files | Says in a short note how many files a page has, once it has loaded. Only while the Found button is off, since the button already shows the count. Default: On. |
 | Name found files after the page | Found files | Names a found file after the page when the site gives it a meaningless name. Default: On. |
 | Show Found button | Found files | Shows a download button over web pages, with the number of files the page has. Its sign shows how the files and videos you started from the page are doing, not torrents. Hold and drag it to move it, or choose its place; Found is always in the page's ⋮ menu too. Default: On. |
@@ -3184,6 +3204,8 @@ Use the search box at the top of the **Settings** tab in Maglev to jump directly
 | Open links from other apps | Links from other apps | Makes Maglev your default browser for links that other apps open. Default: On. Turn it off to let Android use another browser or ask you each time. |
 | Desktop site by default | Pages | Asks sites for their desktop version by default. Default: Off. |
 | Text size | Text size | Sets the text size for pages, from 50% to 200%. Default: 100%. Raise it when text is hard to read on small pages. |
+| Site icons | Tabs | Shows site icons in tabs, groups, bookmarks, history and on the start page. In the bottom bar, tap another icon to switch tabs or the current icon to close it. Turning this off shows site names in the bar and hides site icons throughout the browser. Default: On. |
+| Hide website content in tab previews | Tabs | Hides screenshots in regular and private tabs. Titles and site names stay visible. Private screenshots stay in memory and disappear when private browsing ends. Default: Off. |
 | Open links in this group | Tabs | Puts a link that a tab opens into that tab's group. Default: Off. Turn it on if you keep your tabs in groups. |
 | Dark pages | Pages | Darkens pages that only have a light look while Maglev is dark. Default: On. |
 
@@ -3194,6 +3216,7 @@ Use the search box at the top of the **Settings** tab in Maglev to jump directly
 | Who saves and fills | General | Choose your phone's password app or Maglev. Only that one offers to save and fill in passwords in the browser. If your phone has a password app set, it stays in charge until you change this. |
 | Ask to save passwords | Saved in Maglev | Turns the question off on every site. Filling in saved passwords still works. Maglev never asks in private tabs or on pages without https. Default: On. |
 | Saved passwords | Saved in Maglev | Search, show, copy, edit and delete saved passwords, or add one by hand. Showing, copying, changing and deleting ask for your fingerprint or screen lock. |
+| Undo the last import | Saved in Maglev | For 24 hours after an import, you can remove passwords it added and restore passwords it replaced. Passwords you edited afterward stay as they are. |
 | Import passwords | Saved in Maglev | Reads a CSV or JSON file from another browser or password app. You see what is in it before anything is added, and you can undo the import. |
 | Export passwords | Saved in Maglev | Writes a CSV file that other browsers can import. Anyone who opens the file can read the passwords in it. |
 | Sites that never ask | Saved in Maglev | Sites where you tapped Never for this site. Remove one to be asked again. |
@@ -3458,7 +3481,7 @@ URL: https://harshdayal.dev/maglev/docs/start/find-your-way
 
 Tour every tab in Maglev on Android, learn what Transfers, Browser, Search, and Settings do, and see how to customize tabs and search any setting.
 
-Maglev organizes everything into a bottom tab bar. You can hide or reorder tabs in **Settings → Appearance → Tabs**, or turn off **Show tab names** there for a lower bar with icons only.
+Maglev organizes everything into a bottom tab bar. You can hide or reorder tabs in **Settings → Appearance → Tabs**, or turn on **Show tab names** there to add labels below the icons.
 
 ## Tabs
 
@@ -3531,7 +3554,7 @@ URL: https://harshdayal.dev/maglev/docs/start/install
 
 Install Maglev on Android 7.0 or later in under a minute, pick the right APK for your phone architecture, verify the signing key, and stay updated.
 
-**Quick answer:** Download Maglev-v1.7-universal.apk (works on any Android 7.0+ phone), open it, and tap **Install**. Free, open source, and no account needed.
+**Quick answer:** Download Maglev-v1.8-universal.apk (works on any Android 7.0+ phone), open it, and tap **Install**. Free, open source, and no account needed.
 
 ## Install in 4 steps
 
@@ -3554,15 +3577,15 @@ Open **Settings → Updates → Check for updates** inside Maglev to install new
 
   ### Which APK file should I pick? (smaller downloads)
 
-Each release on GitHub includes four files. Current version: **1.7**.
+Each release on GitHub includes four files. Current version: **1.8**.
 
         File
         Pick this for
 
-      - `Maglev-v1.7-arm64-v8a.apk`: Most phones from the last six years
-- `Maglev-v1.7-armeabi-v7a.apk`: Older 32-bit phones
-- `Maglev-v1.7-x86_64.apk`: Chromebooks and emulators
-- `Maglev-v1.7-universal.apk`: Any device, if you are not sure
+      - `Maglev-v1.8-arm64-v8a.apk`: Most phones from the last six years
+- `Maglev-v1.8-armeabi-v7a.apk`: Older 32-bit phones
+- `Maglev-v1.8-x86_64.apk`: Chromebooks and emulators
+- `Maglev-v1.8-universal.apk`: Any device, if you are not sure
 
   ### Auto-update with Obtainium
 
@@ -3604,7 +3627,7 @@ When you open Maglev for the first time, a few short screens set up notification
 
 5. **Mobile data.** Choose **Wi-Fi only** or **Wi-Fi and mobile data**, then tap **Continue**. **Wi-Fi and mobile data** is selected at first. **Wi-Fi only** makes downloads wait until you are on Wi-Fi. **Continue** opens the reminders screen.
 
-6. **Want occasional reminders?** Choose **Keep off** or **Turn on reminders** to finish setup. Reminders offer tips, updates and ways to support Maglev at most once every 14 days. Download alerts stay the same. If you choose **Not now** on two reminders in a row, reminders stop for good on this installation.
+6. **Want occasional reminders?** The **Occasional reminders** switch starts on unless you’ve already turned it off. Choose whether to keep it on, then tap **Continue**. If Maglev can’t save your choice, tap **Retry** or **Continue without saving**. Reminders offer tips, updates and ways to support Maglev at most once every 14 days. Download alerts stay the same. If you choose **Not now** on two reminders in a row, reminders stop for good on this installation.
 
 ## What the screens look like
 
@@ -3782,33 +3805,34 @@ What changed in each Maglev release, newest first.
 
 #### 1.8 · What's new
 
-- **The browser’s download button** shows progress beside the file count when the size is known.
-- **The Files list** lets you search, filter and hide files already in Transfers.
-- **Batch downloads** let you rename several files and choose a folder before saving.
-- **Saved passwords** let you fill sign-ins after unlocking, preview imports and undo them.
-- **Blocked downloads** can continue after you sign in or pass a site check.
-- **Bookmarks** now have site icons and folders.
+- **Tab groups** let you open links in the background and switch tabs from the bottom strip.
+- **Files** lets you search and filter videos, photos and other files on a page.
+- **Batch downloads** let you rename files and choose a folder before saving.
+- **Saved passwords** let you sign in to sites from Maglev’s browser.
+- **File sharing** sends selected finished downloads or torrent files to another app.
 - **Save as PDF** keeps a copy of a web page on your phone.
-- **Premiumize** joins the experimental torrent services and works with an API key.
 
 #### 1.8 · What's changed
 
-- **Video pages** show more download options and mark the playing video when the browser can identify it.
+- **Site icons** appear in tabs, history, bookmarks and on the start page.
+- **Browser downloads** show progress on the download button when the size is known.
+- **Large downloads** can finish sooner when a free connection helps with a slow part.
+- **Sound quality** lets you pick an available audio bitrate for your video.
 - **Photo posts** let you preview pictures and choose which to save.
-- **Duplicate downloads** offer choices when Maglev finds a match, including opening the existing file or keeping both.
-- **Debrid torrents** let you return to a saved transfer and pick more files.
-- **Site settings** let you allow third-party cookies for individual sites.
-- **Reminders** for tips and news are off by default.
+- **Backups** let you choose what to save and restore.
+- **Temporary messages** can be swiped away without triggering Undo or Retry.
+- **Occasional reminders** start on unless you’ve already turned them off.
 
 #### 1.8 · What's fixed
 
+- **Bulk delete** tells you when Maglev can’t confirm that files were deleted.
 - **Wi-Fi downloads** can start before Android finishes checking a working connection.
-- **Closing private tabs** keeps you signed in to regular tabs on phones that support separate browser profiles.
-- **Open folder** opens supported folders directly and can fall back to Downloads.
+- **Closing the last tab** leaves the tab list empty, even after a restart.
+- **Streaming videos** no longer show a warning just because the player is still loading.
+- **Closing private tabs** keeps regular tabs signed in on phones that support separate browser profiles.
+- **Open folder** can take you to Downloads if the saved folder won’t open.
 - **Shared torrents** keep your queue choice if you have to pick the file again.
-- **Debrid downloads** keep the torrent’s folders.
 - **Links with spaces** open as downloads instead of web searches.
-- **Video reader updates** explain what went wrong and how to try again.
 
 **Thanks**
 

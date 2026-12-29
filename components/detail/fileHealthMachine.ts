@@ -4,6 +4,7 @@
 // Anything not in the transition table is a no-op.
 
 import { banners, existingFilesCopy, longerFileCopy } from '../../constants/copy.ts';
+import { STALE_FILE_SELECTION, type FileRemovalTarget } from './removeFilesMachine.ts';
 
 export type ResolveAction = 'stop' | 'again' | 'folder' | 'recheck' | 'skip_mismatch' | 'replace_mismatch';
 
@@ -17,6 +18,7 @@ export interface FileHealthState {
   kind: FileHealthKind;
   /** Missing file indices while `missing`, `picking` or `working` on a missing set. */
   indices: number[];
+  stopTarget?: FileRemovalTarget | null;
   /** The banner state to return to when a pick is cancelled or a call fails. */
   back?: 'missing' | 'changed' | 'foreign' | 'mismatch';
   error?: string;
@@ -25,8 +27,8 @@ export interface FileHealthState {
 }
 
 export type FileHealthEvent =
-  | { type: 'SYNC'; health: string | null; missing: number[] }
-  | { type: 'STOP' }
+  | { type: 'SYNC'; health: string | null; missing: number[]; stopTarget?: FileRemovalTarget | null }
+  | { type: 'STOP'; target: FileRemovalTarget | null }
   /** Use same folder, for deleted files: download the missing parts again in place. */
   | { type: 'AGAIN' }
   | { type: 'PICK_FOLDER' }
@@ -44,7 +46,8 @@ export type FileHealthEvent =
 export type FileHealthEffect =
   /** Android's folder picker, opened at the torrent's own folder so the person starts from where the files are. */
   | { type: 'pickFolder' }
-  | { type: 'call'; action: ResolveAction; indices: number[]; dir: string }
+  | { type: 'call'; action: Exclude<ResolveAction, 'stop'>; indices: number[]; dir: string }
+  | { type: 'call'; action: 'stop'; indices: number[]; dir: string; target: FileRemovalTarget }
   | { type: 'haptic'; style: 'success' | 'warning' };
 
 export interface FileHealthStep {
@@ -68,6 +71,8 @@ export function resolveErrorCopy(code: string, message: string): string {
       // A second Pick a folder answer after the first one went through: say so, rather than "wait".
       if (message === ALREADY_HAS_FOLDER) return message;
       return 'Wait until the move or check finishes.';
+    case 'STALE_TRANSFER':
+      return STALE_FILE_SELECTION;
     case 'NOT_FOUND':
       return 'This torrent is gone.';
     default:
@@ -82,8 +87,8 @@ export function fileHealthStep(state: FileHealthState, event: FileHealthEvent): 
     // A running call or an open picker owns the state until it answers.
     if (state.kind === 'working' || state.kind === 'picking') return same;
     if (event.health === 'files_missing' && event.missing.length > 0) {
-      if (state.kind === 'missing') return { state: { ...state, indices: event.missing }, effects: [] };
-      return { state: { kind: 'missing', indices: event.missing }, effects: [] };
+      const error = state.kind === 'missing' ? state.error : undefined;
+      return { state: { kind: 'missing', indices: event.missing, stopTarget: event.stopTarget, error }, effects: [] };
     }
     // Held before it was added: nothing of it is on disk for this install, so there is no file list to wait for.
     if (event.health === 'files_foreign') {
@@ -103,16 +108,26 @@ export function fileHealthStep(state: FileHealthState, event: FileHealthEvent): 
   }
   switch (state.kind) {
     case 'missing': {
-      if (event.type === 'STOP' || event.type === 'AGAIN') {
-        const action: ResolveAction = event.type === 'STOP' ? 'stop' : 'again';
+      if (event.type === 'STOP') {
+        const target = event.target;
+        if (!target?.files.length) {
+          return { state: { ...state, error: STALE_FILE_SELECTION }, effects: [{ type: 'haptic', style: 'warning' }] };
+        }
+        const indices = target.files.map((file) => file.index);
         return {
-          state: { kind: 'working', indices: state.indices, back: 'missing', action },
-          effects: [{ type: 'call', action, indices: state.indices, dir: '' }],
+          state: { kind: 'working', indices, stopTarget: target, back: 'missing', action: 'stop' },
+          effects: [{ type: 'call', action: 'stop', indices, dir: '', target }],
+        };
+      }
+      if (event.type === 'AGAIN') {
+        return {
+          state: { kind: 'working', indices: state.indices, stopTarget: state.stopTarget, back: 'missing', action: 'again' },
+          effects: [{ type: 'call', action: 'again', indices: state.indices, dir: '' }],
         };
       }
       if (event.type === 'PICK_FOLDER') {
         return {
-          state: { kind: 'picking', indices: state.indices, back: 'missing', action: 'folder' },
+          state: { kind: 'picking', indices: state.indices, stopTarget: state.stopTarget, back: 'missing', action: 'folder' },
           effects: [{ type: 'pickFolder' }],
         };
       }
@@ -166,10 +181,10 @@ export function fileHealthStep(state: FileHealthState, event: FileHealthEvent): 
         };
       }
       // Backing out of the picker changes nothing: the choice is back as it was.
-      if (event.type === 'FOLDER_CANCELLED') return { state: { kind: back, indices: state.indices }, effects: [] };
+      if (event.type === 'FOLDER_CANCELLED') return { state: { kind: back, indices: state.indices, stopTarget: state.stopTarget }, effects: [] };
       if (event.type === 'PICK_FAILED') {
         return {
-          state: { kind: back, indices: state.indices, error: "Couldn't open the folder picker. Try again." },
+          state: { kind: back, indices: state.indices, stopTarget: state.stopTarget, error: "Couldn't open the folder picker. Try again." },
           effects: [{ type: 'haptic', style: 'warning' }],
         };
       }
@@ -179,7 +194,7 @@ export function fileHealthStep(state: FileHealthState, event: FileHealthEvent): 
       if (event.type === 'RESULT_OK') return { state: FILE_HEALTH_INITIAL, effects: [{ type: 'haptic', style: 'success' }] };
       if (event.type === 'RESULT_ERR') {
         return {
-          state: { kind: state.back ?? 'missing', indices: state.indices, error: resolveErrorCopy(event.code, event.message) },
+          state: { kind: state.back ?? 'missing', indices: state.indices, stopTarget: state.stopTarget, error: resolveErrorCopy(event.code, event.message) },
           effects: [{ type: 'haptic', style: 'warning' }],
         };
       }

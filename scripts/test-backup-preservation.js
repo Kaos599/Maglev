@@ -1271,6 +1271,38 @@ function ordinary(f) {
   m['../subtitles/opensubtitlesApp']={openSubtitlesPrefs:subs.createOpenSubtitlesPrefsStore({getItem:kv.kvGet,setItem:kv.kvSet},{})};
   return prefs => ioModule(m).applyBackup({prefs,settings:null,torrents:[],downloads:[]},new Set(['settings']));
 }
+test('restoring Auto applies the explicit choice and rejects a stored wire value', async t => {
+  const f = fixture(t);
+  f.seed(K.linkDownloads, { downloadParts: 16, streamChunks: 9 });
+  const restore = ordinary(f);
+  const prefs = f.mocks['../prefs/linkDownloads'];
+  const changes = [];
+  prefs.subscribeLinkDownloadPrefs(() => changes.push(prefs.partsSegments().segments));
+  const put = downloadParts => restore({ [K.linkDownloads]: { downloadParts } });
+  assert.deepEqual((await put('auto')).prefsApplied, [K.linkDownloads]);
+  assert.deepEqual(f.read(K.linkDownloads), { downloadParts: 'auto', streamChunks: 9 });
+  assert.deepEqual((await put(0)).prefsApplied, []);
+  assert.deepEqual(f.read(K.linkDownloads), { downloadParts: 'auto', streamChunks: 9 });
+  assert.deepEqual((await put(4)).prefsApplied, [K.linkDownloads]);
+  assert.deepEqual(f.read(K.linkDownloads), { downloadParts: 4, streamChunks: 9 });
+  assert.deepEqual(changes, [0, 4]);
+});
+
+test('restoring a sort updates the mounted Transfers preference', async t => {
+  const f = fixture(t);
+  const restore = ordinary(f);
+  const changes = [];
+  const transferPrefs = f.mocks['../prefs/transfers'];
+  f.mocks.react.useSyncExternalStore = (subscribe, get) => {
+    subscribe(() => changes.push(get()));
+    return get();
+  };
+  assert.deepEqual(transferPrefs.useTransferSort(), {key:'recent',dir:'desc'});
+  assert.deepEqual((await restore({[K.transfersSort]:{key:'name',dir:'asc'}})).prefsApplied, [K.transfersSort]);
+  assert.deepEqual(changes, [{key:'name',dir:'asc'}]);
+  assert.strictEqual(transferPrefs.loadTransferSort(), changes[0]);
+});
+
 test('R3.5 ordinary settings preserve mobile and automatic lookup consent', async t=>{
   const f=fixture(t);
   const restore=ordinary(f);
@@ -1388,6 +1420,64 @@ test('unknown local Search fields leave the entire section untouched', async t =
     assert.deepEqual(f.read(K.search), local);
   }
 });
+
+for (const rejected of [K.bookmarks, K.bookmarkFolders]) {
+  test(`a rejected ${rejected} leaves both lists intact while a missing legacy key permits a merge`, async t => {
+    const f = fixture(t);
+    const bookmarks = compile('utils/browser/bookmarks.ts')(f.mocks);
+    const io = ioModule({ ...f.mocks, '../browser/bookmarks': bookmarks });
+    const pages = [{ id: 'local', url: 'https://local.invalid/' }];
+    const folders = ['Local'];
+    f.seed(K.bookmarks, pages);
+    f.seed(K.bookmarkFolders, folders);
+    const sibling = rejected === K.bookmarks ? K.bookmarkFolders : K.bookmarks;
+    const incoming = sibling === K.bookmarks ? [{ id: 'new', url: 'https://new.invalid/' }] : ['New'];
+    const { parseBackup } = require('../utils/backup/migrate.ts');
+    const restore = async (v, prefs) => {
+      const parsed = parseBackup(JSON.stringify({ format: 'maglev-backup', v, prefs }));
+      assert.equal(parsed.ok, true);
+      assert.deepEqual(F.availableParts(parsed.backup), ['bookmarks']);
+      return io.applyBackup(parsed.backup, new Set(['bookmarks']));
+    };
+    const result = await restore(2, { [sibling]: incoming, [rejected]: null });
+    assert.deepEqual(f.read(K.bookmarks), pages);
+    assert.deepEqual(f.read(K.bookmarkFolders), folders);
+    assert.deepEqual(result.prefsApplied, []);
+    const legacy = await restore(1, { [sibling]: incoming });
+    assert.deepEqual(legacy.prefsApplied, [sibling]);
+    assert.equal(f.read(sibling).length, 2);
+  });
+}
+
+for (const v of [1, 2]) {
+  test(`v${v} rejects a paired restore object in the folders field and still restores Browser`, async t => {
+    const f = fixture(t);
+    const bookmarks = compile('utils/browser/bookmarks.ts')(f.mocks);
+    const io = ioModule({ ...f.mocks, '../browser/bookmarks': bookmarks });
+    const pages = [{ id: 'local', url: 'https://local.invalid/' }];
+    const folders = ['Local'];
+    f.seed(K.bookmarks, pages);
+    f.seed(K.bookmarkFolders, folders);
+    const prefs = {
+      [K.bookmarkFolders]: {
+        kind: 'maglev-bookmark-restore-v1',
+        bookmarks: [{ id: 'new', url: 'https://new.invalid/', folder: 'New' }],
+        folders: ['New'],
+      },
+      [K.browser]: { desktopMode: true },
+    };
+    const { parseBackup } = require('../utils/backup/migrate.ts');
+    const parsed = parseBackup(JSON.stringify({ format: 'maglev-backup', v, prefs }));
+    assert.equal(parsed.ok, true);
+    const result = await io.applyBackup(parsed.backup, new Set(F.availableParts(parsed.backup)));
+    assert.deepEqual(f.read(K.bookmarks), pages);
+    assert.deepEqual(f.read(K.bookmarkFolders), folders);
+    assert.deepEqual(result.prefsApplied, [K.browser]);
+    assert.equal(f.read(K.browser).desktopMode, true);
+    assert.deepEqual(parsed.backup.rejectedPrefs, [K.bookmarkFolders]);
+    assert.ok(F.availableParts(parsed.backup).includes('bookmarks'));
+  });
+}
 
 test('discarded bookmark writes roll back both lists without publishing', async t => {
   for (const key of [K.bookmarks, K.bookmarkFolders]) {
@@ -1930,7 +2020,7 @@ test('unreadable video work blocks only new video queues', async t => {
   f.engine.listTorrents = async () => ({ok: true, torrents: [], downloads: []});
   f.engine.videoWorkList = async () => ({ok: false, code: 'IO'});
   f.engine.videoQueueStart = async () => { throw Error('unexpected queue'); };
-  f.engine.addDownload = async () => ({ok: true, id: 'dl_' + 'd'.repeat(32)});
+  f.engine.addDownload = async () => ({ok: true, id: 'dl_' + 'd'.repeat(32), transferInstance: 'a'.repeat(32)});
   const backup = { settings: null, prefs: {}, torrents: [], downloads: [
     {url: page, name: 'Video.mp4', video: {page, kind: 'video'}},
     {url: 'https://files.example/zip', name: 'data.zip'},
@@ -1952,7 +2042,7 @@ test('download restore requires whole local links to report duplicates', async t
   const calls = [];
   f.engine.addDownload = async url => {
     calls.push(url);
-    return {ok: true, id: 'dl_' + 'e'.repeat(32)};
+    return {ok: true, id: 'dl_' + 'e'.repeat(32), transferInstance: 'a'.repeat(32)};
   };
   f.engine.videoQueueStart = async request => {
     calls.push(request.entries[0].url);
@@ -1997,7 +2087,7 @@ test('download restore distinguishes preserved cloud file IDs on the same path',
   const added = [];
   f.engine.addDownload = async url => {
     added.push(url);
-    return {ok: true, id: 'dl_' + 'e'.repeat(32)};
+    return {ok: true, id: 'dl_' + 'e'.repeat(32), transferInstance: 'a'.repeat(32)};
   };
   for (const [path, localId, otherId] of [
     ['https://drive.google.com/uc', 'id=AAAAAAAAAAAAAAAAAAAA', 'id=BBBBBBBBBBBBBBBBBBBB'],
@@ -2055,4 +2145,112 @@ test('download restore checks the portable projection of a locally redacted vide
   }
   assert.deepEqual(await restore('https://video.example/watch?v=43&jwt=synthetic'), [0, 0, 1]);
   assert.deepEqual(queued, [page]);
+});
+
+for (const enabled of [false, true]) {
+  test(`Site icons ${enabled ? 'On' : 'Off'} survive a Browser backup and restore without transferring History`, async (t) => {
+    const source = fixture(t);
+    const receiver = fixture(t);
+    const sourceHistory = createHistoryStore(source.history, () => ({ saveHistory: true, clearHistoryOnClose: false }));
+    const receiverHistory = createHistoryStore(receiver.history, () => ({ saveHistory: true, clearHistoryOnClose: false }));
+    await sourceHistory.init();
+    await receiverHistory.init();
+    await sourceHistory.recordVisit({ url: 'https://source.example/', title: 'source' });
+    await receiverHistory.recordVisit({ url: 'https://receiver.example/', title: 'receiver' });
+    source.browser.updateBrowserPrefs({ showSiteIcons: enabled, hideTabPreviews: enabled });
+    source.seed('synthetic.icon.cache', { 'source.example': 'sensitive icon bytes' });
+    receiver.browser.updateBrowserPrefs({ showSiteIcons: !enabled, hideTabPreviews: !enabled });
+
+    assert.equal((await source.io.exportBackup({ parts: ['browser'] })).ok, true);
+    const exported = JSON.parse(source.files[0].written);
+    assert.equal(exported.prefs[K.browser].showSiteIcons, enabled);
+    assert.equal(Object.hasOwn(exported.prefs[K.browser], 'groupTabIcons'), false);
+    assert.equal(exported.history, undefined);
+    assert.equal(source.files[0].written.includes('source.example'), false);
+    assert.equal(Object.hasOwn(exported.prefs, 'synthetic.icon.cache'), false);
+    const backup = require('../utils/backup/migrate.ts').parseBackup(source.files[0].written).backup;
+    const result = await receiver.io.applyBackup(backup, new Set(['browser']));
+    assert.deepEqual(result.prefsApplied, [K.browser]);
+    assert.equal(receiver.read(K.browser).showSiteIcons, enabled);
+    assert.equal(receiver.browser.getBrowserPrefs().showSiteIcons, enabled);
+    assert.equal(receiver.browser.getBrowserPrefs().hideTabPreviews, enabled);
+    assert.deepEqual(receiver.db.prepare('SELECT host FROM pages').all().map((row) => row.host), ['receiver.example']);
+  });
+}
+
+test('a legacy local icon preference survives restoring unrelated Browser choices and reexports canonically', async (t) => {
+  const f = fixture(t);
+  const local = { groupTabIcons: false, desktopMode: false };
+  f.seed(K.browser, local);
+  assert.equal(f.browser.getBrowserPrefs().showSiteIcons, false);
+  assert.equal((await f.io.exportBackup({ parts: ['browser'] })).ok, true);
+  const exported = JSON.parse(f.files[0].written).prefs[K.browser];
+  assert.equal(exported.showSiteIcons, false);
+  assert.equal(Object.hasOwn(exported, 'groupTabIcons'), false);
+  assert.deepEqual(f.read(K.browser), local);
+  const result = await f.restore('browser', { [K.browser]: { desktopMode: true } });
+  assert.deepEqual(result.prefsApplied, [K.browser]);
+  const after = f.read(K.browser);
+  assert.equal(after.desktopMode, true);
+  assert.equal(after.showSiteIcons, false);
+  assert.equal(Object.hasOwn(after, 'groupTabIcons'), false);
+});
+
+test('older Browser backups migrate only a Boolean legacy icon setting, with canonical precedence', async (t) => {
+  for (const [stored, expected] of [
+    [{ groupTabIcons: false }, false],
+    [{ groupTabIcons: true }, true],
+    [{ showSiteIcons: false, groupTabIcons: true }, false],
+    [{ showSiteIcons: true, groupTabIcons: false }, true],
+  ]) {
+    const f = fixture(t);
+    f.browser.updateBrowserPrefs({ showSiteIcons: !expected });
+    const result = await f.restore('browser', { [K.browser]: stored });
+    assert.deepEqual(result.prefsApplied, [K.browser]);
+    const after = f.read(K.browser);
+    assert.equal(after.showSiteIcons, expected);
+    assert.equal(Object.hasOwn(after, 'groupTabIcons'), false);
+  }
+});
+
+test('omitted, invalid and unselected icon settings leave the local choice intact', async (t) => {
+  const f = fixture(t);
+  f.browser.updateBrowserPrefs({ showSiteIcons: false, showFilesButton: true });
+  assert.deepEqual((await f.restore('browser', { [K.browser]: { showFilesButton: false } })).prefsApplied, [K.browser]);
+  const before = f.read(K.browser);
+  assert.equal(before.showFilesButton, false);
+  assert.equal(before.showSiteIcons, false);
+  assert.equal(f.browser.getBrowserPrefs().showSiteIcons, false);
+  for (const supplied of [{ showSiteIcons: null, groupTabIcons: true }, { showSiteIcons: 'off' }, { groupTabIcons: 'off' }]) {
+    assert.deepEqual((await f.restore('browser', { [K.browser]: supplied })).prefsApplied, []);
+    assert.deepEqual(f.read(K.browser), before);
+  }
+  assert.deepEqual((await f.io.applyBackup({
+    settings: null, prefs: { [K.browser]: { showSiteIcons: true } }, torrents: [], downloads: [], parts: ['browser'],
+  }, new Set())).prefsApplied, []);
+  assert.deepEqual(f.read(K.browser), before);
+});
+
+test('legacy icon migration does not erase unknown local Browser settings', async (t) => {
+  const f = fixture(t);
+  const local = { groupTabIcons: false, futureBrowserChoice: true };
+  f.seed(K.browser, local);
+  const result = await f.restore('browser', { [K.browser]: { desktopMode: true } });
+  assert.deepEqual(result.prefsApplied, []);
+  assert.deepEqual(f.read(K.browser), local);
+});
+
+test('legacy icon normalization still compares the raw SQLite row before writing', async (t) => {
+  const f = fixture(t);
+  f.seed(K.browser, { groupTabIcons: false });
+  assert.equal(f.browser.getBrowserPrefs().showSiteIcons, false);
+  const write = f.storage.setItemSync.bind(f.storage);
+  f.storage.setItemSync = (key, value) => {
+    if (key === K.browser && typeof value === 'function') f.seed(K.browser, { showSiteIcons: false });
+    return write(key, value);
+  };
+  const result = await f.restore('browser', { [K.browser]: { desktopMode: true } });
+  assert.deepEqual(result.prefsApplied, []);
+  assert.deepEqual(f.read(K.browser), { showSiteIcons: false });
+  assert.equal(f.browser.getBrowserPrefs().desktopMode, false);
 });

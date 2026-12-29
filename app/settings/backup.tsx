@@ -222,8 +222,11 @@ export default function BackupSettings() {
       const startResult = {
         ...attempt,
         started: (last?.started ?? 0) + attempt.started,
+        torrentsHeld: (last?.torrentsHeld ?? 0) + (attempt.torrentsHeld ?? 0),
+        downloadsHeld: (last?.downloadsHeld ?? 0) + (attempt.downloadsHeld ?? 0),
         torrentsMissing: (last?.torrentsMissing ?? 0) + (attempt.torrentsMissing ?? 0),
         queuesMissing: (last?.queuesMissing ?? 0) + attempt.queuesMissing,
+        downloadsMissing: (last?.downloadsMissing ?? 0) + attempt.downloadsMissing,
         individualResume: last?.individualResume || attempt.individualResume,
       };
       if (st.generation !== restoreGeneration.current) return;
@@ -376,8 +379,8 @@ function Done({ st, starting, onStart, onClose }: { st: Extract<Step, { kind: 'd
   }
   const retry = st.startResult?.pending;
   const addedAny = hasStartTargets(retry ?? r);
-  const held = st.startResult?.downloadsHeld ?? 0;
-  const linkFailures = (retry?.addedDownloadIds.length ?? 0) - held;
+  const held = (st.startResult?.torrentsHeld ?? 0) + (st.startResult?.downloadsHeld ?? 0);
+  const linkFailures = retry?.addedDownloads.length ?? 0;
   return (
     <>
       <Banner tone={incomplete ? 'warning' : 'success'} title={incomplete ? 'Restore incomplete' : copy.doneTitle} />
@@ -391,9 +394,10 @@ function Done({ st, starting, onStart, onClose }: { st: Extract<Step, { kind: 'd
       {st.startResult !== null ? <Caption>{copy.started(st.startResult.started)}</Caption> : null}
       {st.startResult && (st.startResult.torrentsNotStarted + st.startResult.torrentsMissing) > 0
         ? <Caption>{copy.restoredTorrentsNotStarted(st.startResult.torrentsNotStarted + st.startResult.torrentsMissing)}</Caption> : null}
-      {held > 0 ? <Caption>{`Downloads still waiting to start: ${held}.`}</Caption> : null}
+      {held > 0 ? <Caption>{`Waiting for space at Start all: ${held}.`}</Caption> : null}
       {linkFailures > 0 ? <Caption>{`Downloads that couldn’t start: ${linkFailures}.`}</Caption> : null}
       {st.startResult?.individualResume ? <Caption>Check restored downloads in Transfers. Resume them individually if needed.</Caption> : null}
+      {!!st.startResult?.downloadsMissing ? <Caption>{`Downloads no longer available: ${st.startResult.downloadsMissing}.`}</Caption> : null}
       {!!st.startResult?.queuesMissing ? <Caption>{`Queues no longer available: ${st.startResult.queuesMissing}.`}</Caption> : null}
       {retry && retry.addedQueueIds.length > 0 ? <Caption>{`Queues that couldn’t start: ${retry.addedQueueIds.length}.`}</Caption> : null}
       {st.startResult === null && !addedAny && r.torrentsAdded > 0 ? <Caption>{copy.restoredTorrentsNotStarted(r.torrentsAdded)}</Caption> : null}

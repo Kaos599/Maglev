@@ -108,8 +108,13 @@ internal fun ModuleDefinitionBuilder.debridFunctions(context: () -> Context?) {
             EngineHost.admit { NativeCore.nativeAddDebridTorrent(source, Json.toJson(opts)) }.also { EngineHost.pollNow() }
         }
     }
-    AsyncFunction("debridJobAction") { id: String, action: String, promise: Promise ->
-        debrid(promise) { _ -> EngineHost.admit { NativeCore.nativeDebridJobAction(id, action) }.also { EngineHost.pollNow() } }
+    AsyncFunction("debridJobAction") { id: String, action: String, childInstancesJson: String, promise: Promise ->
+        debrid(promise) { _ ->
+            EngineHost.admit {
+                if (action == "cancel") NativeCore.nativeDebridCancelJob(id, childInstancesJson)
+                else NativeCore.nativeDebridJobAction(id, action)
+            }.also { EngineHost.pollNow() }
+        }
     }
     // `filesJson` is `"all"` or a JSON list of file keys.
     AsyncFunction("debridChooseFiles") { id: String, filesJson: String, promise: Promise ->

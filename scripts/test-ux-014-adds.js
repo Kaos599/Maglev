@@ -65,7 +65,7 @@ check(/showNotice\(queuedNotice\(\)\)/.test(read('components/browser/StreamSheet
   // Where the notice sits: above anything floating at its height. All in dp above the bottom of the window.
   const lift = v?.noticeBottom ?? (() => NaN);
   check(lift(80, 44, [], 8) === 80, 'nothing floating: the notice keeps its place');
-  check(lift(80, 44, [{ low: 76, high: 120 }], 8) === 128, 'it goes above the Found button or add button at its height');
+  check(lift(80, 44, [{ low: 76, high: 120 }], 8) === 128, 'it goes above a bar at its height');
   check(lift(80, 44, [{ low: 300, high: 344 }], 8) === 80, 'a button dragged higher up moves nothing');
   check(lift(80, 44, [{ low: 0, high: 60 }], 8) === 80, 'something wholly below moves nothing');
   check(lift(80, 44, [{ low: 128, high: 172 }], 8) === 180, 'a button just above, inside the gap, is cleared too');
@@ -114,8 +114,19 @@ check(/showNotice\(queuedNotice\(\)\)/.test(read('components/browser/StreamSheet
   }
   check(/noticeLooks\(/.test(host) && /keepSpans\(/.test(host) && /opacity/.test(host), 'NoticeHost measures in one go and stays unseen until it has');
   check(/noticeBottom\(/.test(host) && /noticeObstacleReads\(/.test(host), 'NoticeHost asks what floats at its height');
-  for (const f of ['components/browser/FilesButton.tsx', 'components/FloatingActionButton.tsx', 'components/transfers/BulkBar.tsx', 'app/browser-bookmarks.tsx'])
+  for (const f of ['components/transfers/BulkBar.tsx', 'app/browser-bookmarks.tsx'])
     check(/useNoticeObstacle\(/.test(read(f)), `${f} tells the notice where it is`);
+  // A floating button moves up instead, so the notice keeps its place.
+  const up = v?.liftOverNotice ?? (() => NaN);
+  const note = { top: 700, bottom: 744 };
+  check(up({ top: 688, bottom: 744 }, note, 8) === 52, 'a button beside the notice goes above it');
+  check(up({ top: 688, bottom: 744 }, null, 8) === 0, 'and comes back when it goes');
+  check(up({ top: 300, bottom: 348 }, note, 8) === 0 && up({ top: 760, bottom: 808 }, note, 8) === 0, 'a button higher up or lower down stays');
+  check(up({ top: 646, bottom: 694 }, note, 8) === 2, 'a button just above keeps the gap');
+  check(up({ top: 688, bottom: 744 }, note, 8, 660) === 28, 'it never leaves the page area');
+  for (const f of ['components/browser/FilesButton.tsx', 'components/FloatingActionButton.tsx'])
+    check(/useNoticeLift\(/.test(read(f)) && !/useNoticeObstacle/.test(read(f)), `${f} moves up for the notice`);
+  check(/noticeIsAt\(null\)/.test(host) && /if \(!settled\) return;/.test(host), 'NoticeHost says where the notice is once its place is final');
   if (failed) { console.log(`${failed} failed`); process.exit(1); }
   console.log('all ok');
 })();

@@ -1,6 +1,6 @@
 # Maglev
 
-> Maglev is a free, open source Android app for downloading almost any link: videos from YouTube, Instagram, X, Reddit, TikTok and 1,000+ yt-dlp sites, direct files, magnet links and torrents. No ads, no tracking, no account. Android 7.0 or later. Version 1.7.
+> Maglev is a free, open source Android app for downloading almost any link: videos from YouTube, Instagram, X, Reddit, TikTok and 1,000+ yt-dlp sites, direct files, magnet links and torrents. No ads, no tracking, no account. Android 7.0 or later. Version 1.8.
 
 Made by Harsh Dayal (https://harshdayal.dev, GitHub: https://github.com/Kaos599). License: GPL-3.0.
 

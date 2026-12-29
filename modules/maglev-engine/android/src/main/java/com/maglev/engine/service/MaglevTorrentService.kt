@@ -59,7 +59,8 @@ class MaglevTorrentService : Service() {
         private const val NOTICE_SCHEME = "maglev-notice"
 
         /** `maglev-notice:<verb>:<key>`, so every button is a PendingIntent of its own whatever the extras. */
-        fun noticeData(verb: String, key: String): Uri = Uri.fromParts(NOTICE_SCHEME, "$verb:$key", null)
+        fun noticeData(verb: String, key: String, transferInstance: String? = null): Uri =
+            Uri.fromParts(NOTICE_SCHEME, "$verb:$key", transferInstance)
 
         /** Reads `<verb>:<key>` back from a notice action's data, or null when it isn't one. */
         fun parseNotice(data: Uri?): Pair<String, String>? {
@@ -68,6 +69,11 @@ class MaglevTorrentService : Service() {
             val at = spec.indexOf(':')
             if (at <= 0 || at == spec.length - 1) return null
             return spec.substring(0, at) to spec.substring(at + 1)
+        }
+
+        internal fun parseTransferNotice(data: Uri?): RemovalIdentity.Notice? {
+            if (data?.scheme != NOTICE_SCHEME) return null
+            return RemovalIdentity.notice(data.schemeSpecificPart, data.fragment)
         }
 
         /**
@@ -173,7 +179,7 @@ class MaglevTorrentService : Service() {
             ACTION_PAUSE_ALL -> EngineHost.pauseAllFromNotification()
             ACTION_RESUME_ALL -> EngineHost.resumeAllFromNotification()
             ACTION_NOTICE_PAUSE, ACTION_NOTICE_RESUME, ACTION_NOTICE_CANCEL ->
-                parseNotice(intent.data)?.let { (verb, key) -> EngineHost.noticeAction(verb, key) }
+                parseTransferNotice(intent.data)?.let { (verb, key, instance) -> EngineHost.noticeAction(verb, key, instance) }
             // Native calls: never on the main thread.
             ACTION_STOP_BOOST -> Thread({ EngineHost.boostStop() }, "maglev-boost-stop").start()
             ACTION_SCHEDULE_RESUME -> EngineHost.scheduleResume()

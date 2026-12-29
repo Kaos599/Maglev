@@ -20,7 +20,15 @@ export type SelectionKind = 't' | 'd' | 'b';
 /** Selection keys carry the kind (`t` torrent, `d` link download, `b` debrid job), so the id spaces never collide. */
 export const selectionKey = (kind: SelectionKind, id: string): string => `${kind}:${id}`;
 
+/** Include the row's lifetime so a replacement with the same ID cannot inherit selection. */
+export const transferSelectionKey = (kind: SelectionKind, id: string, instance?: string): string =>
+  `row:${JSON.stringify([kind, id, instance ?? null])}`;
+
 export function parseSelectionKey(key: string): { kind: SelectionKind; id: string } {
+  if (key.startsWith('row:')) {
+    const [kind, id] = JSON.parse(key.slice(4)) as [SelectionKind, string, string | null];
+    return { kind, id };
+  }
   if (key.startsWith('d:')) return { kind: 'd', id: key.slice(2) };
   if (key.startsWith('b:')) return { kind: 'b', id: key.slice(2) };
   return { kind: 't', id: key.startsWith('t:') ? key.slice(2) : key };

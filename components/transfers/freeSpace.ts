@@ -1,3 +1,5 @@
+import { transferSelectionKey } from '../../utils/bulkSummary.ts';
+
 /**
  * Free up space. Pure: no React, no react-native.
  * The reserve math mirrors native/maglev-core/src/storage_guard.rs and StorageGuard.kt (shared vectors).
@@ -33,6 +35,7 @@ export interface FinishedRow {
   key: string;
   kind: 'torrent' | 'download';
   id: string;
+  transferInstance?: string;
   name: string;
   /** Bytes the engine reported, or null when it did not. Never a made-up number. */
   size: number | null;
@@ -40,6 +43,7 @@ export interface FinishedRow {
 
 interface TorrentLike {
   id: string;
+  transferInstance?: string;
   name: string;
   state: string;
   finished?: boolean;
@@ -48,6 +52,7 @@ interface TorrentLike {
 }
 interface DownloadLike {
   id: string;
+  transferInstance?: string;
   name: string;
   state: string;
   size: number | null;
@@ -60,11 +65,11 @@ export function buildFinishedRows(torrents: readonly TorrentLike[], downloads: r
   const rows: FinishedRow[] = [];
   for (const t of torrents) {
     if (!(t.finished || t.state === 'COMPLETED' || t.state === 'SEEDING')) continue;
-    rows.push({ key: `t:${t.id}`, kind: 'torrent', id: t.id, name: t.name, size: known(t.includedBytes) ?? known(t.totalSizeBytes) });
+    rows.push({ key: transferSelectionKey('t', t.id, t.transferInstance), kind: 'torrent', id: t.id, name: t.name, transferInstance: t.transferInstance, size: known(t.includedBytes) ?? known(t.totalSizeBytes) });
   }
   for (const d of downloads) {
     if (d.state !== 'finished') continue;
-    rows.push({ key: `d:${d.id}`, kind: 'download', id: d.id, name: d.name, size: known(d.size) });
+    rows.push({ key: transferSelectionKey('d', d.id, d.transferInstance), kind: 'download', id: d.id, name: d.name, transferInstance: d.transferInstance, size: known(d.size) });
   }
   return rows.sort((a, b) => {
     if (a.size === null && b.size === null) return a.name.localeCompare(b.name);
@@ -74,9 +79,9 @@ export function buildFinishedRows(torrents: readonly TorrentLike[], downloads: r
   });
 }
 
-/** Known bytes of the selected ids (a row's id; torrent and download ids never collide). */
-export function selectedBytes(rows: readonly FinishedRow[], ids: ReadonlySet<string>): number {
-  return rows.reduce((n, r) => (ids.has(r.id) ? n + (r.size ?? 0) : n), 0);
+/** Known bytes of the selected transfer instances. */
+export function selectedBytes(rows: readonly FinishedRow[], keys: ReadonlySet<string>): number {
+  return rows.reduce((n, r) => (keys.has(r.key) ? n + (r.size ?? 0) : n), 0);
 }
 
 /** Free bytes writes can use (the smaller of the folder and a staged target), or null when the engine did not say. */
@@ -84,4 +89,10 @@ export function usableFree(fs: { freeBytes: number; targetFreeBytes?: number | n
   if (!fs || typeof fs.freeBytes !== 'number' || !Number.isFinite(fs.freeBytes) || fs.freeBytes < 0) return null;
   const t = fs.targetFreeBytes;
   return typeof t === 'number' && Number.isFinite(t) && t >= 0 ? Math.min(fs.freeBytes, t) : fs.freeBytes;
+}
+
+/** Nothing more can be saved: what is free is no more than the reserve. False when the engine did not say. */
+export function noRoomLeft(fs: { freeBytes: number; totalBytes?: number; targetFreeBytes?: number | null } | null | undefined): boolean {
+  const free = usableFree(fs);
+  return free !== null && free <= guardReserveOf(fs);
 }

@@ -1,5 +1,5 @@
 import React, { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { AccessibilityInfo, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { AccessibilityInfo, I18nManager, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import Animated, { useAnimatedStyle, useSharedValue, withTiming, type SharedValue } from 'react-native-reanimated';
 import { GestureDetector, usePanGesture } from 'react-native-gesture-handler';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -7,19 +7,16 @@ import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, motion, radius, spacing, touch, type } from '../../constants/theme';
 import { browserTabs } from '../../constants/copy';
 import { haptic } from '../../constants/haptics';
-import { hostOf } from '../../utils/browserUrl';
-import { isBlank, type Tab, type TabGroup } from '../../utils/browser/tabs';
-import { notePressed } from '../../utils/lastPressed';
+import { GROUP_COLORS, GROUP_NAME_MAX, type GroupMeta, type Tab, type TabGroup } from '../../utils/browser/tabs';
+import { notePressed, overlayOpened, returnFocusTo } from '../../utils/lastPressed';
 import { NEVER_DP, useReduceMotion } from '../motion';
 import { PixelIcon } from '../PixelIcon';
-import { IconButton, ListRow, PressableScale, Sheet } from '../ui';
+import { IconButton, ListRow, PressableScale, Sheet, TextField } from '../ui';
+import { afterSheetCloses } from './FloatingSheet';
 import { GroupDot, colourName, groupTitle } from './groupParts';
-import { titleOf } from './TabSwitcher';
+import { TabPreviewCard, previewTitle, tabGrid } from './TabPreviewCard';
 
 const G = browserTabs.groups;
-/** A row is 56 dp with an 8 dp gap below, so a slot is a plain multiple of this. */
-const ROW_STEP = 64;
-const ROW_HEIGHT = 56;
 const LONG_PRESS_MS = 300;
 /** A lift that moves less than this is a long-press: it opens the tab's menu instead of moving the tab. */
 const STILL_DP = 8;
@@ -28,15 +25,20 @@ export interface GroupPageProps {
   group: TabGroup;
   /** The group's tabs, in group order. */
   tabs: Tab[];
+  renderTabIcon: (tab: Tab) => React.ReactNode;
+  previewFor?: (tab: Tab) => React.ReactNode;
   activeId: string;
   onBack: () => void;
   onSelect: (id: string) => void;
   onCloseTab: (id: string) => void;
   onNewTab: () => void;
-  onRename: () => void;
-  onChangeColour: () => void;
+  onSelectTabs?: () => void;
+  onUpdateGroup: (meta: GroupMeta) => void;
+  /** Gives the owning switcher's Back handler first refusal while the header is editing. */
+  editorBackRef?: React.RefObject<(() => boolean) | null>;
   onUngroup: () => void;
   onDelete: () => void;
+  onCloseGroup: () => void;
   /** Long-press a row (or lift it without moving), its ⋮, or the screen reader's action: the tab's menu. `from` is the control. */
   onTabMenu: (id: string, from: TabRowPart) => void;
   onMove: (id: string, to: number) => void;
@@ -57,10 +59,16 @@ interface DragState {
   /** Slot the lifted row would drop into. */
   target: SharedValue<number>;
   dragY: SharedValue<number>;
+  dragX: SharedValue<number>;
 }
 
 interface RowProps {
   tab: Tab;
+  renderTabIcon: GroupPageProps['renderTabIcon'];
+  previewFor?: GroupPageProps['previewFor'];
+  rowHeight: number;
+  cardWidth: number;
+  columns: number;
   index: number;
   count: number;
   active: boolean;
@@ -76,10 +84,11 @@ interface RowProps {
   onRowNode?: (id: string, part: TabRowPart, node: any) => void;
 }
 
-function GroupTabRow({ tab, index, count, active, drag, removeTop, onLift, onOverRemove, onSelect, onCloseTab, onTabMenu, onMove, onRemove, onRowNode }: RowProps) {
-  const { colors } = useTheme();
-  const s = useMemo(() => makeStyles(colors), [colors]);
+function GroupTabRow({ tab, renderTabIcon, previewFor, rowHeight, cardWidth, columns, index, count, active, drag, removeTop, onLift, onOverRemove, onSelect, onCloseTab, onTabMenu, onMove, onRemove, onRowNode }: RowProps) {
   const reduceMotion = useReduceMotion();
+  const step = rowHeight + spacing.sm;
+  const stepX = cardWidth + spacing.sm;
+  const direction = I18nManager?.isRTL ? -1 : 1;
   // The pan callbacks run on the JS thread (runOnJS), so they read the latest props through a ref.
   const live = useRef({ index, count, tab, onMove, onRemove, onTabMenu, onLift, onOverRemove });
   live.current = { index, count, tab, onMove, onRemove, onTabMenu, onLift, onOverRemove };
@@ -98,6 +107,7 @@ function GroupTabRow({ tab, index, count, active, drag, removeTop, onLift, onOve
       moved.current = 0;
       over.current = false;
       drag.dragY.value = 0;
+      drag.dragX.value = 0;
       drag.target.value = live.current.index;
       drag.active.value = live.current.index;
       live.current.onLift(true);
@@ -113,10 +123,12 @@ function GroupTabRow({ tab, index, count, active, drag, removeTop, onLift, onOve
         live.current.onOverRemove(isOver);
         haptic('select');
       }
-      // Past the last row the lifted row keeps following the finger down to the "Remove from group" target.
-      const y = Math.max(-at * ROW_STEP, isOver ? e.translationY : Math.min((n - 1 - at) * ROW_STEP + ROW_STEP, e.translationY));
-      drag.dragY.value = y;
-      const slot = Math.max(0, Math.min(n - 1, Math.round(at + y / ROW_STEP)));
+      const x = columns === 1 ? 0 : e.translationX;
+      drag.dragY.value = e.translationY;
+      drag.dragX.value = x;
+      const row = Math.round(Math.floor(at / columns) + e.translationY / step);
+      const col = Math.max(0, Math.min(columns - 1, Math.round(at % columns + direction * x / stepX)));
+      const slot = Math.max(0, Math.min(n - 1, row * columns + col));
       if (!isOver && slot !== drag.target.value) {
         drag.target.value = slot;
         haptic('select');
@@ -134,6 +146,7 @@ function GroupTabRow({ tab, index, count, active, drag, removeTop, onLift, onOve
       const reset = () => {
         drag.active.value = -1;
         drag.dragY.value = 0;
+        drag.dragX.value = 0;
         drag.target.value = -1;
       };
       if (e.canceled) {
@@ -155,44 +168,35 @@ function GroupTabRow({ tab, index, count, active, drag, removeTop, onLift, onOve
   const rowStyle = useAnimatedStyle(() => {
     const a = drag.active.value;
     const t = drag.target.value;
-    if (a === index) {
-      return { transform: [{ translateY: drag.dragY.value }], zIndex: 10, backgroundColor: colors.surfaceRaised, borderColor: colors.accent };
-    }
-    let shift = 0;
+    if (a === index) return { transform: [{ translateX: drag.dragX.value }, { translateY: drag.dragY.value }], zIndex: 10 };
+    let destination = index;
     if (a >= 0) {
-      if (a < t && index > a && index <= t) shift = -ROW_STEP;
-      else if (a > t && index >= t && index < a) shift = ROW_STEP;
+      if (a < t && index > a && index <= t) destination = index - 1;
+      else if (a > t && index >= t && index < a) destination = index + 1;
     }
-    return {
-      transform: [{ translateY: reduceMotion ? shift : withTiming(shift, { duration: motion.duration.fast }) }],
-      zIndex: 0,
-      backgroundColor: colors.surface,
-      borderColor: active ? colors.accent : colors.border,
-    };
+    const dx = direction * ((destination % columns) - (index % columns)) * stepX;
+    const dy = (Math.floor(destination / columns) - Math.floor(index / columns)) * step;
+    return { transform: [
+      { translateX: reduceMotion ? dx : withTiming(dx, { duration: motion.duration.fast }) },
+      { translateY: reduceMotion ? dy : withTiming(dy, { duration: motion.duration.fast }) },
+    ], zIndex: 0 };
   });
 
-  const title = titleOf(tab);
-  const host = isBlank(tab) ? '' : hostOf(tab.url);
+  const title = previewTitle(tab);
   return (
     <GestureDetector gesture={pan}>
-      <Animated.View style={[s.row, rowStyle]}>
-        <PressableScale
-          onPress={() => {
-            haptic('select');
-            onSelect(tab.id);
-          }}
-          // A hold is the drag's (it lifts the row, or opens the menu when the finger stays still), so a hold must never
-          // also count as a tap: the press turns into a do-nothing long press just before the lift.
-          onLongPress={() => {}}
-          delayLongPress={LONG_PRESS_MS - 50}
-          accessibilityRole="button"
-          accessibilityLabel={host && host !== title ? `${title}, ${host}` : title}
-          accessibilityState={{ selected: active }}
+      <Animated.View style={[{ width: cardWidth, height: rowHeight }, rowStyle]}>
+        <TabPreviewCard tab={tab} icon={renderTabIcon(tab)} preview={previewFor?.(tab)} compact={columns === 1} active={active}
+          onSelect={() => { haptic('select'); onSelect(tab.id); }}
+          onClose={() => { haptic('tap'); onCloseTab(tab.id); }}
+          onMore={() => onTabMenu(tab.id, 'more')} moreLabel={G.tabMenuLabel(title, index + 1, count)}
+          onLongPress={() => {}} delayLongPress={LONG_PRESS_MS - 50}
+          mainRef={(node: any) => { mainRef.current = node; onRowNode?.(tab.id, 'row', node); }}
+          moreRef={(node: any) => onRowNode?.(tab.id, 'more', node)}
           accessibilityActions={[
             ...(index > 0 ? [{ name: 'moveUp', label: G.moveUp }] : []),
             ...(index < count - 1 ? [{ name: 'moveDown', label: G.moveDown }] : []),
-            { name: 'remove', label: G.removeFromGroup },
-            { name: 'longpress', label: G.addToGroup },
+            { name: 'remove', label: G.removeFromGroup }, { name: 'longpress', label: G.addToGroup },
           ]}
           onAccessibilityAction={(e) => {
             const name = e.nativeEvent.actionName;
@@ -201,53 +205,82 @@ function GroupTabRow({ tab, index, count, active, drag, removeTop, onLift, onOve
               onMove(tab.id, to);
               AccessibilityInfo.announceForAccessibility(`${title}, ${to + 1} of ${count}`);
             } else if (name === 'remove') onRemove(tab.id);
-            else if (name === 'longpress') {
-              notePressed(mainRef);
-              onTabMenu(tab.id, 'row');
-            }
-          }}
-          pressableRef={(node: any) => {
-            mainRef.current = node;
-            onRowNode?.(tab.id, 'row', node);
-          }}
-          style={s.rowMain}
-        >
-          <Text style={s.title} numberOfLines={1}>
-            {title}
-          </Text>
-          {host ? (
-            <Text style={s.host} numberOfLines={1}>
-              {host}
-            </Text>
-          ) : null}
-        </PressableScale>
-        {/* The hold and drag are shortcuts: this opens the same menu, with Move up and Move down, for one tap or a keyboard. */}
-        <IconButton
-          icon="more"
-          accessibilityLabel={G.tabMenuLabel(title, index + 1, count)}
-          pressableRef={(node: any) => onRowNode?.(tab.id, 'more', node)}
-          onPress={() => onTabMenu(tab.id, 'more')}
-        />
-        <IconButton
-          icon="close"
-          accessibilityLabel={browserTabs.switcher.closeTabLabel(title)}
-          onPress={() => {
-            haptic('tap');
-            onCloseTab(tab.id);
-          }}
-        />
+            else if (name === 'longpress') { notePressed(mainRef); onTabMenu(tab.id, 'row'); }
+          }} />
       </Animated.View>
     </GestureDetector>
   );
 }
 
+type Editor = { groupId: string; field: 'name' | 'colour' };
+
+/** Keep draft keystrokes local so they never refresh or move the grid underneath. */
+function InlineName({ name, finish }: { name: string; finish: (meta?: GroupMeta) => void }) {
+  const [draft, setDraft] = useState(name);
+  const save = () => finish({ name: draft.trim() });
+  return (
+    <TextField
+      accessibilityLabel="Group name" value={draft} onChangeText={setDraft}
+      autoFocus selectTextOnFocus maxLength={GROUP_NAME_MAX} placeholder={G.namePlaceholder}
+      autoCapitalize="sentences" autoComplete="off" importantForAutofill="no" returnKeyType="done"
+      onSubmitEditing={save} onBlur={save}
+      onKeyPress={event => { if (event.nativeEvent.key === 'Escape') finish(); }}
+      onAccessibilityEscape={() => finish()}
+    />
+  );
+}
+
 /** One group, full screen: its tabs in group order, "+" for a new tab in it, and a menu. Hold a row and drag to reorder, or use its ⋮ menu. */
 export function GroupPage(props: GroupPageProps) {
-  const { group, tabs, activeId, onBack, onNewTab, onRename, onChangeColour, onUngroup, onDelete, dotRef, titleRef } = props;
+  const { group, tabs, activeId, onBack, onNewTab, onUngroup, onDelete, dotRef, titleRef } = props;
   const { colors } = useTheme();
   const s = useMemo(() => makeStyles(colors), [colors]);
   const insets = useSafeAreaInsets();
+  // Every drop slot must grow with the two lines inside it at larger text sizes.
+  const { width, fontScale } = useWindowDimensions();
+  const { columns, rowHeight, cardWidth } = tabGrid(width - insets.left - insets.right, fontScale);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [editor, setEditor] = useState<Editor | null>(null);
+  const session = useRef<Editor | null>(null);
+  const checkedSwatch = useRef<any>(null);
+  const editing = editor?.groupId === group.id ? editor : null;
+  const palette = editing?.field === 'colour';
+  const begin = (field: Editor['field'], fromMenu = false) => {
+    const token = { groupId: group.id, field };
+    session.current = token;
+    const show = () => { if (session.current === token) setEditor(token); };
+    if (fromMenu) afterSheetCloses(show);
+    else show();
+  };
+  // Submit and blur can fire together. Only the current editor can write, once.
+  const finish = (meta?: GroupMeta) => {
+    if (!editing || session.current !== editing) return;
+    session.current = null;
+    setEditor(null);
+    if ((meta?.name !== undefined && meta.name !== group.name) || (meta?.color && meta.color !== group.color)) {
+      haptic('select');
+      props.onUpdateGroup(meta);
+    }
+  };
+  useLayoutEffect(() => () => { session.current = null; }, [group.id]);
+  useLayoutEffect(() => {
+    if (editor && !editing) setEditor(null);
+    if (!editing) return;
+    const overlay = overlayOpened();
+    if (palette) returnFocusTo(checkedSwatch);
+    return () => returnFocusTo(palette ? dotRef : titleRef, overlay);
+  }, [editor, editing, palette, dotRef, titleRef]);
+  const editorBackRef = props.editorBackRef;
+  useLayoutEffect(() => {
+    if (!editorBackRef) return;
+    editorBackRef.current = () => {
+      if (!session.current) return false;
+      session.current = null;
+      setEditor(null);
+      return true;
+    };
+    return () => { editorBackRef.current = null; };
+  }, [editorBackRef]);
   const [dragging, setDragging] = useState(false);
   const [overRemove, setOverRemove] = useState(false);
   const removeRef = useRef<React.ComponentRef<typeof View>>(null);
@@ -257,14 +290,16 @@ export function GroupPage(props: GroupPageProps) {
   const active = useSharedValue(-1);
   const target = useSharedValue(-1);
   const dragY = useSharedValue(0);
-  const drag = useMemo<DragState>(() => ({ active, target, dragY }), [active, target, dragY]);
+  const dragX = useSharedValue(0);
+  const drag = useMemo<DragState>(() => ({ active, target, dragY, dragX }), [active, target, dragY, dragX]);
   const orderKey = tabs.map((t) => t.id).join(',');
   // Reset before paint once the new order has rendered, so the dropped row lands without a jump.
   useLayoutEffect(() => {
     active.value = -1;
     target.value = -1;
     dragY.value = 0;
-  }, [orderKey, active, target, dragY]);
+    dragX.value = 0;
+  }, [orderKey, active, target, dragY, dragX]);
 
   const onLift = useCallback((lifted: boolean) => {
     setDragging(lifted);
@@ -273,32 +308,41 @@ export function GroupPage(props: GroupPageProps) {
 
   const title = groupTitle(group, tabs.length);
   const colour = colourName(group);
-  const menuRow = (fn: () => void) => () => {
-    setMenuOpen(false);
-    haptic('select');
-    fn();
-  };
+  const underPalette = palette ? ({
+    pointerEvents: 'none', accessibilityElementsHidden: true, importantForAccessibility: 'no-hide-descendants',
+  } as const) : undefined;
   return (
     // iOS only: on Android the tab list under this page hides itself with importantForAccessibility.
-    <View style={[s.root, { paddingTop: insets.top, paddingBottom: insets.bottom }]} accessibilityViewIsModal>
-      <View style={s.header}>
-        <IconButton icon="back" accessibilityLabel="Back" onPress={onBack} />
-        <PressableScale pressableRef={dotRef} onPress={onChangeColour} accessibilityRole="button" accessibilityLabel={G.colourDotLabel(colour)} style={s.dotButton}>
+    <View style={[s.root, { paddingTop: insets.top, paddingBottom: insets.bottom, paddingLeft: insets.left, paddingRight: insets.right }]} accessibilityViewIsModal>
+      <View style={s.header} {...underPalette}>
+        <IconButton icon="back" accessibilityLabel={editing ? browserTabs.switcher.cancel : 'Back'} onPress={editing ? () => finish() : onBack} />
+        <PressableScale pressableRef={dotRef} onPress={() => begin('colour')} accessibilityRole="button"
+          accessibilityLabel={G.colourDotLabel(colour)} accessibilityState={{ expanded: palette }} style={s.dotButton}>
           <GroupDot group={group} />
         </PressableScale>
-        <PressableScale pressableRef={titleRef} onPress={onRename} accessibilityRole="button" accessibilityLabel={G.titleLabel(title)} style={s.titleButton}>
-          <Text style={s.heading} numberOfLines={1} accessibilityRole="header">
-            {title}
-          </Text>
-        </PressableScale>
+        {editing?.field === 'name' ? (
+          <View style={s.titleButton}>
+            <InlineName name={group.name} finish={finish} />
+          </View>
+        ) : (
+          <PressableScale pressableRef={titleRef} onPress={() => begin('name')} accessibilityRole="button"
+            accessibilityLabel={G.titleLabel(title)} style={s.titleButton}>
+            <Text style={s.heading} numberOfLines={1} accessibilityRole="header">{title}</Text>
+          </PressableScale>
+        )}
         <IconButton icon="plus" accessibilityLabel={G.newTabInLabel(group.name)} onPress={onNewTab} />
         <IconButton icon="more" accessibilityLabel={G.menuLabel} onPress={() => setMenuOpen(true)} />
       </View>
-      <ScrollView contentContainerStyle={s.list} scrollEnabled={!dragging}>
+      <ScrollView {...underPalette} contentContainerStyle={s.list} scrollEnabled={!dragging}>
         {tabs.map((t, i) => (
           <GroupTabRow
             key={t.id}
             tab={t}
+            renderTabIcon={props.renderTabIcon}
+            previewFor={props.previewFor}
+            rowHeight={rowHeight}
+            cardWidth={cardWidth}
+            columns={columns}
             index={i}
             count={tabs.length}
             active={t.id === activeId}
@@ -328,39 +372,101 @@ export function GroupPage(props: GroupPageProps) {
           <Text style={[s.removeText, overRemove && { color: colors.text }]}>{G.removeFromGroup}</Text>
         </View>
       ) : null}
-      <Sheet visible={menuOpen} onClose={() => setMenuOpen(false)} title={G.menuLabel}>
-        <ListRow icon="pencil" title={G.rename} onPress={menuRow(onRename)} />
-        <ListRow icon="interface" title={G.changeColour} onPress={menuRow(onChangeColour)} />
-        <ListRow icon="grid" title={G.ungroup} onPress={menuRow(onUngroup)} />
-        <ListRow icon="trash" title={G.deleteGroup} destructive onPress={menuRow(onDelete)} />
-      </Sheet>
+      {palette && (
+        <View style={s.overlay} accessibilityViewIsModal onAccessibilityEscape={() => finish()}>
+          <PressableScale containerStyle={StyleSheet.absoluteFill} onPress={() => finish()}
+            accessibilityRole="button" accessibilityLabel={browserTabs.switcher.cancel}>
+            <View style={s.backdrop} />
+          </PressableScale>
+          <View style={[s.palette, {
+            top: insets.top + 56,
+            start: (I18nManager.isRTL ? insets.right : insets.left) + touch.min + spacing.sm,
+            maxWidth: width - insets.left - insets.right - touch.min - spacing.sm * 2,
+          }]} accessibilityRole="radiogroup" accessibilityLabel={G.colourLabel}>
+            {GROUP_COLORS.map(color => {
+              const checked = group.color === color;
+              return (
+                <PressableScale key={color} style={s.swatch} pressableRef={checked ? checkedSwatch : undefined}
+                  accessibilityRole="radio" accessibilityLabel={G.colours[color]} accessibilityState={{ checked, selected: checked }}
+                  onPress={() => finish({ color })}>
+                  <View style={[s.ring, checked && { borderColor: colors.text }]}>
+                    <GroupDot group={{ color }} size={28} />
+                  </View>
+                </PressableScale>
+              );
+            })}
+          </View>
+        </View>
+      )}
+      <GroupMenu group={group} tabs={tabs} onCloseGroup={props.onCloseGroup} onSelectTabs={props.onSelectTabs} visible={menuOpen} onClose={() => setMenuOpen(false)}
+        onRename={() => begin('name', true)} onChangeColour={() => begin('colour', true)} onUngroup={onUngroup} onDelete={onDelete} />
     </View>
+  );
+}
+
+type GroupMenuProps = Pick<GroupPageProps, 'onSelectTabs' | 'onUngroup' | 'onDelete' | 'onCloseGroup' | 'group' | 'tabs'> & {
+  onRename: () => void;
+  onChangeColour: () => void;
+  library?: boolean;
+  recent?: boolean;
+  onOpen?: () => void;
+  visible: boolean;
+  returnFocusRef?: React.RefObject<any>;
+  onClose: () => void;
+};
+
+/** The overview card and the open group expose the same actions. */
+export function GroupMenu({ visible, returnFocusRef, group, tabs, library, recent, onOpen, onCloseGroup, onClose, onSelectTabs, onRename, onChangeColour, onUngroup, onDelete }: GroupMenuProps) {
+  const [deleting, setDeleting] = useState<string | null>(null);
+  const target = JSON.stringify([group.id, group.name, !!recent, tabs.map(t => t.id)]);
+  const confirmed = deleting === target;
+  useLayoutEffect(() => {
+    if (deleting && (!confirmed || !visible)) setDeleting(null);
+  }, [deleting, confirmed, visible]);
+  const menuRow = (fn: () => void) => () => {
+    onClose();
+    haptic('select');
+    fn();
+  };
+  return (
+    <Sheet visible={visible} returnFocusRef={returnFocusRef} onClose={onClose}
+      title={confirmed ? G.confirmDelete(groupTitle(group, tabs.length)) : G.menuLabel}
+      subtitle={confirmed ? G.deleteDetail : undefined}>
+      {confirmed ? <>
+        <ListRow title={browserTabs.switcher.cancel} onPress={onClose} />
+        <ListRow icon="trash" title={G.deleteGroup} destructive onPress={menuRow(onDelete)} />
+      </> : <>
+      {library && onOpen && <ListRow icon="browser" title={recent ? G.reopen : G.open} onPress={menuRow(onOpen)} />}
+      {!library && <>
+      {onSelectTabs && <ListRow icon="select" title={browserTabs.switcher.selectTabs} onPress={menuRow(onSelectTabs)} />}
+      <ListRow icon="pencil" title={G.rename} onPress={menuRow(onRename)} />
+      <ListRow icon="interface" title={G.changeColour} onPress={menuRow(onChangeColour)} />
+      <ListRow icon="grid" title={G.ungroup} onPress={menuRow(onUngroup)} />
+      <ListRow icon="close" title={G.closeGroup} destructive onPress={menuRow(onCloseGroup)} />
+      </>}
+      <ListRow icon="trash" title={G.deleteGroup} destructive onPress={() => setDeleting(target)} />
+      </>}
+    </Sheet>
   );
 }
 
 const makeStyles = (c: ThemeColors) =>
   StyleSheet.create({
     root: { ...StyleSheet.absoluteFill, backgroundColor: c.bg, zIndex: 11 },
+    backdrop: { flex: 1, backgroundColor: c.overlay },
+    overlay: { ...StyleSheet.absoluteFill },
+    palette: {
+      position: 'absolute', flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center',
+      width: touch.min * 5 + spacing.sm * 2 + 2, padding: spacing.sm, backgroundColor: c.surfaceRaised,
+      borderWidth: 1, borderColor: c.border, borderRadius: radius.md,
+    },
+    swatch: { width: touch.min, height: touch.min, alignItems: 'center', justifyContent: 'center' },
+    ring: { borderWidth: 2, borderColor: 'transparent', borderRadius: radius.pill, padding: 2 },
     header: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs, paddingHorizontal: spacing.xs, minHeight: 56 },
     dotButton: { width: touch.min, height: touch.min, alignItems: 'center', justifyContent: 'center' },
     titleButton: { flex: 1, minHeight: touch.min, justifyContent: 'center' },
     heading: { ...type.heading, fontSize: type.size.lg, color: c.text },
-    list: { padding: spacing.md },
-    row: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      height: ROW_HEIGHT,
-      marginBottom: ROW_STEP - ROW_HEIGHT,
-      paddingLeft: spacing.md,
-      paddingRight: spacing.xs,
-      backgroundColor: c.surface,
-      borderWidth: 1,
-      borderColor: c.border,
-      borderRadius: radius.md,
-    },
-    rowMain: { flex: 1, minHeight: ROW_HEIGHT, justifyContent: 'center', paddingVertical: spacing.sm },
-    title: { ...type.mono, fontSize: type.size.md, color: c.text },
-    host: { ...type.body, fontSize: type.size.sm, color: c.textMuted, marginTop: 2 },
+    list: { padding: spacing.md, flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
     remove: {
       flexDirection: 'row',
       alignItems: 'center',

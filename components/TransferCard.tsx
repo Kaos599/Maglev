@@ -58,8 +58,8 @@ export interface TransferCardProps {
   torrent: TransferTelemetry;
   selectionMode: boolean;
   selected: boolean;
-  onPress: (id: string) => void;
-  onLongPress: (id: string) => void;
+  onPress: (id: string, row: TransferTelemetry) => void;
+  onLongPress: (id: string, row: TransferTelemetry) => void;
   onPause: (id: string) => void;
   onResume: (id: string) => void;
   /** Clears the no_peers tag so the torrent looks for peers again. */
@@ -71,7 +71,7 @@ export interface TransferCardProps {
   /** Play button: streams or opens the torrent's video or audio file. Shown only when the card can tell it is playable. */
   onPlay?: (id: string) => void;
   /** Swipe left: remove from the list, files kept, with Undo. Also the Remove accessibility action. */
-  onRemove?: (id: string) => void;
+  onRemove?: (id: string, row: TransferTelemetry) => void;
   /** The "Swipe to pause or remove" setting. Off: the card has no swipe wrapper at all. */
   swipeEnabled?: boolean;
   /** Subtitle icon, top right: only after the user asked for subtitles on this item. */
@@ -188,7 +188,7 @@ function TransferCardImpl({
   ];
   const swipe = swipePlan({ action, busy: actionBusy, moving, selectionMode, enabled: swipeEnabled });
   const onSwipeRight = useCallback((kind: "pause" | "resume") => (kind === "pause" ? onPause(t.id) : onResume(t.id)), [onPause, onResume, t.id]);
-  const onSwipeLeft = useCallback(() => onRemove?.(t.id), [onRemove, t.id]);
+  const onSwipeLeft = useCallback(() => onRemove?.(t.id, t), [onRemove, t]);
   // The subtitle icon and the action button share one column, each with its own 44 dp touch area. A card with
   // only one of them keeps that one centred (the action) or at the top (the icon).
   const hasSub = !!subtitle && !!onSubtitles && !selectionMode;
@@ -204,8 +204,8 @@ function TransferCardImpl({
   const card = (
     <View style={[styles.card, { minHeight: heights.card }, selected && styles.cardSelected]}>
       <PressableScale
-        onPress={() => onPress(t.id)}
-        onLongPress={() => onLongPress(t.id)}
+        onPress={() => onPress(t.id, t)}
+        onLongPress={() => onLongPress(t.id, t)}
         delayLongPress={SELECT_HOLD_MS}
         scaleTo={0.99}
         accessibilityRole="button"
@@ -215,7 +215,7 @@ function TransferCardImpl({
         onAccessibilityAction={(e) => {
           switch (e.nativeEvent.actionName) {
             case "activate":
-              onPress(t.id);
+              onPress(t.id, t);
               break;
             case "pause":
               onPause(t.id);
@@ -233,7 +233,7 @@ function TransferCardImpl({
               onResumeAnyway?.(t.id);
               break;
             case "remove":
-              onRemove?.(t.id);
+              onRemove?.(t.id, t);
               break;
             case "freeSpace":
               router.push("/free-space");
@@ -356,6 +356,7 @@ function sameCard(a: TransferCardProps, b: TransferCardProps): boolean {
     a.showFileIcon === b.showFileIcon &&
     a.nameLines === b.nameLines &&
     x.id === y.id &&
+    x.transferInstance === y.transferInstance &&
     x.name === y.name &&
     x.mainFile === y.mainFile &&
     x.state === y.state &&

@@ -316,7 +316,7 @@ async function verifySelectionActions(fontScale) {
     const second = { ...chosen, index: 2, path: 'gamma.bin' };
     const files = last || finished ? [chosen, other] : [chosen, other, second];
     const snapshot = {
-      id: 'selection-actions', name: 'Bundle', state: 'DOWNLOADING', outputFolder: '/storage/emulated/0/Download/Maglev',
+      id: 'selection-actions', transferInstance: 'instance-selection', name: 'Bundle', state: 'DOWNLOADING', outputFolder: '/storage/emulated/0/Download/Maglev',
       totalBytes: files.length * 16, progressBytes: files.reduce((sum, file) => sum + file.progressBytes, 0),
     };
     const detail = { snapshot, files, peers: [], trackers: [] };
@@ -365,7 +365,7 @@ async function verifySelectionActions(fontScale) {
         assert.ok(confirm());
         assert.deepEqual(writes(), []);
         await press('Remove');
-        assert.deepEqual(writes(), [['removeFiles', snapshot.id, [0, 2]]]);
+        assert.deepEqual(writes(), [['removeFiles', snapshot.id, [{ index: 0, path: chosen.path }, { index: 2, path: second.path }], snapshot.transferInstance]]);
         assert.equal(confirm(), undefined);
       }
       assert.equal(button('Stop selecting'), undefined);

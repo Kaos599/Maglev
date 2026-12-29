@@ -59,7 +59,7 @@ pub trait Host: Send + Sync {
     /// Start a link download for one file, marked secret. Returns the download's id.
     /// Starts one link download for a job file. A relative directory keeps the same tree on disk and SAF.
     #[allow(clippy::too_many_arguments)]
-    fn start_child(&self, url: &str, job_id: &str, file_key: &str, name: &str, folder: &str, subfolder: Option<&str>, service: &str) -> Result<String, EngineError>;
+    fn start_child(&self, url: &str, job_id: &str, file_key: &str, name: &str, folder: &str, subfolder: Option<&str>, service: &str) -> Result<Child, EngineError>;
     fn refresh_child<'a>(
         &'a self, download_id: &'a str, url: &'a str, current: &'a (dyn Fn() -> bool + Sync),
     ) -> BoxFut<'a, Result<(), EngineError>>;
@@ -70,11 +70,11 @@ pub trait Host: Send + Sync {
     fn retry_child(&self, download_id: &str);
     /// A child that ended on a bad status waits for a fresh link, bytes kept. False when it cannot (not in that state).
     fn expire_child(&self, download_id: &str) -> bool;
-    /// The downloads that carry this job's id, as `(download id, file key)`. A start that the app's death cut off
-    /// before the job saved it is found this way.
-    fn children_of(&self, job_id: &str) -> Vec<(String, String)>;
-    /// Atomically refuse removal if the child has already finished.
-    fn cancel_unfinished_child(&self, download_id: &str) -> Result<(), EngineError>;
+    /// A child written by the downloader before the job's receipt was saved can be recovered here.
+    fn children_of(&self, job_id: &str) -> Vec<Child>;
+    fn child_instances(&self, job_id: &str) -> BTreeMap<String, Option<String>>;
+    /// Atomically refuse removal if the child changed or finished.
+    fn cancel_unfinished_child(&self, job_id: &str, child: &Child) -> Result<(), EngineError>;
     /// Stop a child without removing it: its bytes stay and the user can resume it from Transfers.
     fn hold_child(&self, download_id: &str);
     /// Unties every download whose job id `keep` rejects, so it is an ordinary link download again ("Paste new link"
@@ -82,6 +82,13 @@ pub trait Host: Send + Sync {
     fn release_children(&self, keep: &dyn Fn(&str) -> bool);
     /// Start the torrent engine on the same source. Returns the torrent's id.
     fn add_torrent(&self, source: &str, folder: &str) -> Result<String, EngineError>;
+}
+
+/// Children left for the caller's confirmed keep/delete action or left unconfirmed.
+#[derive(Debug, Default, serde::Serialize)]
+pub struct ChildCancellation {
+    pub finished_children: Vec<String>,
+    pub children_unconfirmed: bool,
 }
 
 /// "If the service doesn't have it".
@@ -447,10 +454,10 @@ impl DebridJobs {
             // GetLink is two saves (the download, then the job). A download the job never wrote down is adopted, so the
             // file is not started a second time.
             if !j.phase.is_over() {
-                for (did, key) in host.children_of(&j.id) {
-                    if !key.is_empty() && !j.children.iter().any(|c| c.download_id == did) {
-                        j.children.retain(|c| c.file_key != key);
-                        j.children.push(Child { file_key: key, download_id: did });
+                for child in host.children_of(&j.id) {
+                    if !child.file_key.is_empty() && !j.children.iter().any(|c| c.download_id == child.download_id) {
+                        j.children.retain(|c| c.file_key != child.file_key);
+                        j.children.push(child);
                     }
                 }
             }
@@ -765,26 +772,61 @@ impl DebridJobs {
         self.user_event(id, Event::TryAgain)
     }
 
-    /// YouCancel. Removes the link downloads that are not finished; the copy comes off the service in the poller.
+    /// Internal cancellation uses the original child admissions.
     pub fn cancel(&self, id: &str) -> Result<(), EngineError> {
-        // The cancel and the copy of the children are one lock section. A link download that a late service reply
-        // starts meanwhile is either registered before it (so it is in this list and removed below) or registers after
-        // it, sees the job cancelled and removes itself (`get_link`). A list read before the cancel would miss it.
-        let taken = self
-            .with(id, |j, pol| j.apply(Event::Cancel, pol).then(|| j.children.clone()))
-            .ok_or_else(EngineError::not_found)?
-            .ok_or_else(|| EngineError::new(ErrorCode::InvalidState, "This transfer can't do that right now"))?;
-        let mut finished: HashSet<String> = HashSet::new();
-        for c in &taken {
-            match self.host.cancel_unfinished_child(&c.download_id) {
-                Ok(()) => {},
-                Err(e) if e.code == ErrorCode::NotFound => {},
-                Err(_) => { finished.insert(c.download_id.clone()); },
+        self.cancel_as(id, None).map(|_| ())
+    }
+
+    /// Validate the currently live children. Child mutation checks the same tokens again.
+    pub fn cancel_selected(&self, id: &str, expected: &BTreeMap<String, String>) -> Result<ChildCancellation, EngineError> {
+        let tracked = self.inner.lock().jobs.get(id).ok_or_else(EngineError::not_found)?.children.clone();
+        let live = self.host.child_instances(id);
+        if live.len() != expected.len() || expected.iter().any(|(key, token)| {
+            crate::transfer_instance::require(live.get(key).and_then(|token| token.as_deref()), token).is_err()
+        }) {
+            return Err(crate::transfer_instance::stale());
+        }
+        self.cancel_as(id, Some((&tracked, expected)))
+    }
+
+    fn cancel_as(
+        &self, id: &str, selected: Option<(&[Child], &BTreeMap<String, String>)>,
+    ) -> Result<ChildCancellation, EngineError> {
+        // A child registered before this lock must be in the selection. A child just starting for the cancelled
+        // job will see the phase change at registration and retire only its own admission.
+        let taken = self.with(id, |job, policy| {
+            if selected.is_some_and(|(tracked, _)| job.children != tracked) {
+                return Err(crate::transfer_instance::stale());
+            }
+            if !job.apply(Event::Cancel, policy) {
+                return Err(EngineError::new(ErrorCode::InvalidState, "This transfer can't do that right now"));
+            }
+            if let Some((_, instances)) = selected {
+                for child in &mut job.children {
+                    child.transfer_instance = instances.get(&child.download_id).cloned();
+                }
+            }
+            Ok(job.children.clone())
+        }).ok_or_else(EngineError::not_found)??;
+        let mut retained = HashSet::new();
+        let mut outcome = ChildCancellation::default();
+        for child in &taken {
+            match self.host.cancel_unfinished_child(id, child) {
+                Ok(()) => {}
+                Err(e) if e.code == ErrorCode::NotFound => {}
+                Err(e) if e.code == ErrorCode::Permission => outcome.children_unconfirmed = true,
+                Err(e) => {
+                    if e.code == ErrorCode::InvalidState {
+                        outcome.finished_children.push(child.download_id.clone());
+                    } else {
+                        outcome.children_unconfirmed = true;
+                    }
+                    retained.insert(child.download_id.clone());
+                }
             }
         }
-        // The states were read above, outside the lock: no host call is made while `inner` is held.
-        self.with(id, |j, _| j.children.retain(|c| finished.contains(&c.download_id)));
-        Ok(())
+        self.with(id, |job, _| job.children.retain(|child| retained.contains(&child.download_id)));
+        Ok(outcome)
     }
 
     /// YouUseMaglevInstead: the job goes to `cancelling` and the torrent engine starts on the same source. If the
@@ -2048,7 +2090,7 @@ impl DebridJobs {
                         return;
                     }
                     self.host.retry_child(&did);
-                    if !self.settle_restart(&job.id, &did) {
+                    if !self.settle_restart(&job.id, &did, child.and_then(|child| child.transfer_instance.as_deref())) {
                         return;
                     }
                     self.with_current(&job.id, Some(&tok), |_, _| {
@@ -2077,7 +2119,7 @@ impl DebridJobs {
                         self.with_current(&job.id, Some(&tok), |j, _| j.link_refusals = j.link_refusals.max(n));
                     } else {
                         // Not a download that can wait for a link: start the file again.
-                        if self.host.cancel_unfinished_child(&did).is_err() {
+                        if child.is_none_or(|child| self.host.cancel_unfinished_child(&job.id, child).is_err()) {
                             return self.finish_links(&job.id, &tok);
                         }
                         self.with_current(&job.id, Some(&tok), |j, _| j.children.retain(|c| c.download_id != did));
@@ -2146,7 +2188,7 @@ impl DebridJobs {
     /// the job is over (a disconnect, a failure) is held, not deleted: a disconnect keeps the files, and this one was
     /// waiting, not running, when it landed. A new key alone keeps it running: the link it took is still good.
     /// True when the child may run.
-    fn settle_restart(&self, id: &str, did: &str) -> bool {
+    fn settle_restart(&self, id: &str, did: &str, instance: Option<&str>) -> bool {
         enum Late {
             Keep,
             Hold,
@@ -2167,7 +2209,11 @@ impl DebridJobs {
                 false
             }
             Late::Remove => {
-                let _ = self.host.cancel_unfinished_child(did);
+                let _ = self.host.cancel_unfinished_child(id, &Child {
+                    file_key: String::new(),
+                    download_id: did.to_owned(),
+                    transfer_instance: instance.map(str::to_owned),
+                });
                 false
             }
         }
@@ -2221,7 +2267,9 @@ impl DebridJobs {
                 let result = self.host.refresh_child(&did, &url, &current).await;
                 // A successful host call actually restarted the child. Reconcile cancellation or disconnect
                 // even when the original session can no longer publish its counters or cooldown.
-                if result.is_ok() && !self.settle_restart(&job.id, &did) {
+                let instance = job.children.iter().find(|child| child.download_id == did)
+                    .and_then(|child| child.transfer_instance.as_deref());
+                if result.is_ok() && !self.settle_restart(&job.id, &did, instance) {
                     return;
                 }
                 self.with_current(&job.id, Some(tok), |j, pol| {
@@ -2258,19 +2306,19 @@ impl DebridJobs {
                 // is seen here, and the download is removed rather than left running for a job that is over.
                 let subfolder = folder.strip_prefix(&job.folder).ok().and_then(Path::to_str).filter(|p| job.keeps_own_tree() && !p.is_empty());
                 match self.host.start_child(&url, &job.id, &f.key, &name, &folder.to_string_lossy(), subfolder, job.service.display()) {
-                    Ok(did) => {
+                    Ok(child) => {
                         let registered = self
                             .with(&job.id, |j, _| {
                                 if !self.takes_links(j, tok) {
                                     return false;
                                 }
                                 j.children.retain(|c| c.file_key != f.key);
-                                j.children.push(Child { file_key: f.key.clone(), download_id: did.clone() });
+                                j.children.push(child.clone());
                                 true
                             })
                             .unwrap_or(false);
                         if !registered {
-                            let _ = self.host.cancel_unfinished_child(&did);
+                            let _ = self.host.cancel_unfinished_child(&job.id, &child);
                         }
                     }
                     Err(e) => {
@@ -2342,7 +2390,7 @@ impl DebridJobs {
     async fn step_remove(&self, job: &Job, now: i64) {
         if job.phase == Phase::Cancelling {
             for c in &job.children {
-                let _ = self.host.cancel_unfinished_child(&c.download_id);
+                let _ = self.host.cancel_unfinished_child(&job.id, c);
             }
         }
         // A lookup by hash would disclose the restricted source even during cleanup.
@@ -2685,7 +2733,9 @@ mod tests {
         /// Called inside `refresh_child` and `retry_child` once the download runs again: a tap that lands while the
         /// host is still busy with it.
         on_restart_child: Mutex<Option<Box<dyn Fn() + Send + Sync>>>,
+        before_cancel_child: Mutex<Option<Box<dyn Fn() + Send + Sync>>>,
         held: Mutex<Vec<String>>,
+        child_instances_override: Mutex<BTreeMap<String, String>>,
     }
 
     impl FakeHost {
@@ -2698,7 +2748,7 @@ mod tests {
 
     impl Host for FakeHost {
         #[allow(clippy::too_many_arguments)]
-        fn start_child(&self, url: &str, job_id: &str, file_key: &str, name: &str, folder: &str, subfolder: Option<&str>, _service: &str) -> Result<String, EngineError> {
+        fn start_child(&self, url: &str, job_id: &str, file_key: &str, name: &str, folder: &str, subfolder: Option<&str>, _service: &str) -> Result<Child, EngineError> {
             if let Some(code) = *self.start_error.lock() {
                 if let Some(f) = self.on_start_child.lock().as_ref() {
                     f();
@@ -2712,7 +2762,7 @@ mod tests {
             if let Some(f) = self.on_start_child.lock().as_ref() {
                 f();
             }
-            Ok(id)
+            Ok(Child { file_key: file_key.to_owned(), download_id: id, transfer_instance: None })
         }
         fn refresh_child<'a>(
             &'a self, download_id: &'a str, _url: &'a str, current: &'a (dyn Fn() -> bool + Sync),
@@ -2749,7 +2799,14 @@ mod tests {
             }
             before
         }
-        fn cancel_unfinished_child(&self, id: &str) -> Result<(), EngineError> {
+        fn cancel_unfinished_child(&self, _job_id: &str, child: &Child) -> Result<(), EngineError> {
+            if let Some(before) = self.before_cancel_child.lock().take() {
+                before();
+            }
+            let id = &child.download_id;
+            if let Some(current) = self.child_instances_override.lock().get(id) {
+                crate::transfer_instance::require(Some(current), child.transfer_instance.as_deref().unwrap_or_default())?;
+            }
             if self.finish_during_state_read.lock().remove(id) {
                 self.children.lock().insert(id.to_string(), ChildState::Finished);
             }
@@ -2774,8 +2831,13 @@ mod tests {
         fn release_children(&self, keep: &dyn Fn(&str) -> bool) {
             self.owners.lock().retain(|_, job| keep(job));
         }
-        fn children_of(&self, job_id: &str) -> Vec<(String, String)> {
-            self.orphans.lock().iter().filter(|o| o.0 == job_id).map(|o| (o.1.clone(), o.2.clone())).collect()
+        fn children_of(&self, job_id: &str) -> Vec<Child> {
+            self.orphans.lock().iter().filter(|o| o.0 == job_id)
+                .map(|o| Child { file_key: o.2.clone(), download_id: o.1.clone(), transfer_instance: None })
+                .collect()
+        }
+        fn child_instances(&self, _job_id: &str) -> BTreeMap<String, Option<String>> {
+            self.child_instances_override.lock().iter().map(|(id, token)| (id.clone(), Some(token.clone()))).collect()
         }
         fn retry_child(&self, id: &str) {
             self.children.lock().insert(id.to_string(), ChildState::Running);
@@ -2891,6 +2953,62 @@ mod tests {
             assert_eq!(r.host.child_state("dl_1"), ChildState::Finished);
             assert_eq!(only_job(&r).children[0].download_id, "dl_1");
         }
+    }
+
+    #[test]
+    fn transfer_instance_debrid_cancel_reports_a_child_that_finishes_after_acceptance() {
+        let r = rig("debrid-cancel-late-finish");
+        r.jobs.set_token(Service::TorBox, KEY);
+        let id = r.jobs.add(MAGNET, Service::TorBox, AddOptions::default(), 100).unwrap();
+        let child = "dl_1";
+        set_downloading(&r, &id, &["movie"], &[("movie", child)]);
+        r.host.children.lock().insert(child.into(), ChildState::Running);
+        r.host.child_instances_override.lock().insert(child.into(), "original".into());
+        r.host.finish_during_state_read.lock().insert(child.into());
+        let expected = BTreeMap::from([(child.to_owned(), "original".into())]);
+
+        let outcome = r.jobs.cancel_selected(&id, &expected).unwrap();
+        assert_eq!(outcome.finished_children, [child]);
+        assert!(!outcome.children_unconfirmed);
+        assert_eq!(r.host.child_state(child), ChildState::Finished);
+        assert!(r.host.removed.lock().is_empty());
+    }
+
+    #[tokio::test]
+    async fn transfer_instance_debrid_confirmation_and_recovered_worker_preserve_replacement() {
+        let r = rig("debrid-cancel-instance");
+        r.jobs.set_token(Service::TorBox, KEY);
+        let id = r.jobs.add(MAGNET, Service::TorBox, AddOptions::default(), 100).unwrap();
+        let child = "dl_1";
+        set_downloading(&r, &id, &["movie"], &[("movie", child)]);
+        r.jobs.with(&id, |j, _| {
+            j.added_by_maglev = false;
+            j.children[0].transfer_instance = Some("original".into());
+        });
+        r.host.children.lock().insert(child.into(), ChildState::Running);
+        let expected = BTreeMap::from([(child.to_owned(), "original".into())]);
+        r.host.child_instances_override.lock().insert(child.into(), "replacement".into());
+        assert_eq!(r.jobs.cancel_selected(&id, &expected).unwrap_err().code, ErrorCode::StaleTransfer);
+        assert_eq!(only_job(&r).phase, Phase::Downloading);
+
+        r.host.child_instances_override.lock().insert(child.into(), "original".into());
+        let host = r.host.clone();
+        *r.host.before_cancel_child.lock() = Some(Box::new(move || {
+            host.child_instances_override.lock().insert(child.into(), "replacement".into());
+        }));
+        let outcome = r.jobs.cancel_selected(&id, &expected).unwrap();
+        assert!(outcome.children_unconfirmed, "accepted cancellation must report the rejected child");
+        assert!(outcome.finished_children.is_empty());
+        assert!(r.host.removed.lock().is_empty());
+        let resumed = rig_in(r.dir.clone(), Settings::default());
+        resumed.host.children.lock().insert(child.into(), ChildState::Running);
+        resumed.host.child_instances_override.lock().insert(child.into(), "replacement".into());
+        let saved = only_job(&resumed);
+        assert_eq!(saved.phase, Phase::Cancelling);
+        assert_eq!(saved.children[0].transfer_instance.as_deref(), Some("original"));
+        resumed.jobs.step_remove(&saved, 100).await;
+        assert!(resumed.host.removed.lock().is_empty());
+        assert_eq!(resumed.host.child_state(child), ChildState::Running);
     }
 
     #[test]
@@ -3336,7 +3454,7 @@ mod tests {
         r.jobs.with(&only_job(&r).id, |j, _| {
             j.files = vec![JobFile { size, ..file("x") }];
             if renew {
-                j.children.push(Child { file_key: "x".into(), download_id: "dl_1".into() });
+                j.children.push(Child { file_key: "x".into(), download_id: "dl_1".into(), transfer_instance: None });
             }
         });
         r.host.children.lock().insert("dl_1".into(), ChildState::NeedsLink);
@@ -3368,7 +3486,7 @@ mod tests {
             let r = pm_owned("pm-late-media", Phase::Ready).await;
             r.jobs.with(&only_job(&r).id, |j, _| {
                 j.files = vec![file("x")];
-                j.children.push(Child { file_key: "x".into(), download_id: "dl_1".into() });
+                j.children.push(Child { file_key: "x".into(), download_id: "dl_1".into(), transfer_instance: None });
             });
             r.host.children.lock().insert("dl_1".into(), ChildState::NeedsLink);
             r.net.on("premiumize.account", PM_A);
@@ -4043,7 +4161,7 @@ mod tests {
             let r = pm_owned("pm-child-refresh", Phase::Ready).await;
             r.jobs.with(&only_job(&r).id, |j, _| {
                 j.files = vec![file("x")];
-                j.children.push(Child { file_key: "x".into(), download_id: "dl_1".into() });
+                j.children.push(Child { file_key: "x".into(), download_id: "dl_1".into(), transfer_instance: None });
                 j.link_refusals = 2;
             });
             r.host.children.lock().insert("dl_1".into(), ChildState::NeedsLink);
@@ -4235,7 +4353,7 @@ mod tests {
         let r = pm_owned("pm-third-refusal", Phase::Ready).await;
         r.jobs.with(&only_job(&r).id, |j, _| {
             j.files = vec![file("x")];
-            j.children.push(Child { file_key: "x".into(), download_id: "dl_1".into() });
+            j.children.push(Child { file_key: "x".into(), download_id: "dl_1".into(), transfer_instance: None });
             j.link_refusals = 2;
         });
         r.host.children.lock().insert("dl_1".into(), ChildState::NeedsLink);
@@ -4313,7 +4431,7 @@ mod tests {
                         j.files = vec![file("x")];
                     }
                     if renew {
-                        j.children.push(Child { file_key: "x".into(), download_id: "dl_1".into() });
+                        j.children.push(Child { file_key: "x".into(), download_id: "dl_1".into(), transfer_instance: None });
                     }
                 });
                 let r = if restart { rig_in(r.dir, Settings::default()) } else { r };
@@ -4704,7 +4822,7 @@ mod tests {
                     j.added_by_maglev = true;
                     j.service_id = Some("t".into());
                     j.files = vec![file("x")];
-                    j.children = vec![Child { file_key: "x".into(), download_id: "dl_1".into() }];
+                    j.children = vec![Child { file_key: "x".into(), download_id: "dl_1".into(), transfer_instance: None }];
                 });
                 let r = if phase == Phase::Cleaning { rig_in(r.dir, Settings::default()) } else { r };
                 r.jobs.set_token(Service::Premiumize, KEY);
@@ -4756,7 +4874,7 @@ mod tests {
             j.service_id = Some("t".into());
             j.files = vec![file("x"), JobFile { service_id: "2".into(), ..file("x") }];
             j.chosen = Some(vec!["x".into()]);
-            j.children = vec![Child { file_key: "x".into(), download_id: "dl_1".into() }];
+            j.children = vec![Child { file_key: "x".into(), download_id: "dl_1".into(), transfer_instance: None }];
         });
         let r = rig_in(r.dir, Settings::default());
         r.jobs.set_token(Service::Premiumize, KEY);
@@ -4952,7 +5070,7 @@ mod tests {
             r.jobs.choose_files(&id, Some(vec![SECOND.into()])).unwrap();
             restrict(&r, &id);
             if second_started {
-                r.jobs.with(&id, |j, _| j.children.push(Child { file_key: SECOND.into(), download_id: "dl_2".into() }));
+                r.jobs.with(&id, |j, _| j.children.push(Child { file_key: SECOND.into(), download_id: "dl_2".into(), transfer_instance: None }));
             }
             let r = rig_in(r.dir, Settings { remove_done: false, ..Settings::default() });
             r.jobs.restore_account(Service::TorBox, KEY, "one").unwrap();
@@ -5928,7 +6046,7 @@ mod tests {
             j.service_id = Some("42".into());
             j.added_by_maglev = true;
             j.files = vec![JobFile { key: "movie/a.mkv".into(), path: "movie/a.mkv".into(), size: 10, service_id: "0".into() }];
-            j.children = vec![Child { file_key: "movie/a.mkv".into(), download_id: "dl_9".into() }];
+            j.children = vec![Child { file_key: "movie/a.mkv".into(), download_id: "dl_9".into(), transfer_instance: None }];
         });
         let dir = r.dir.clone();
         let r2 = rig_in(dir, Settings::default());
@@ -6051,7 +6169,7 @@ mod tests {
                 .iter()
                 .map(|k| JobFile { key: (*k).into(), path: (*k).into(), size: 10, service_id: "0".into() })
                 .collect();
-            j.children = with_children.iter().map(|(k, d)| Child { file_key: (*k).into(), download_id: (*d).into() }).collect();
+            j.children = with_children.iter().map(|(k, d)| Child { file_key: (*k).into(), download_id: (*d).into(), transfer_instance: None }).collect();
         });
     }
 
@@ -7502,7 +7620,7 @@ mod tests {
         let r = pm_owned("pm-held-link", Phase::Ready).await;
         r.jobs.with(&only_job(&r).id, |j, _| {
             j.files = vec![file("x")];
-            j.children.push(Child { file_key: "x".into(), download_id: "dl_1".into() });
+            j.children.push(Child { file_key: "x".into(), download_id: "dl_1".into(), transfer_instance: None });
         });
         r.host.children.lock().insert("dl_1".into(), ChildState::NeedsLink);
         r.host.blocked.store(true, Ordering::SeqCst);
@@ -7695,7 +7813,7 @@ mod tests {
         let tokens: &'static Tokens = Box::leak(Box::new(Tokens::default()));
         let jobs = DebridJobs::load(&r.dir, &r.dir.join("dl"), host.clone(), Arc::new(Client::new(net)), tokens, Settings::default(), 100);
         let j = jobs.get(&id).unwrap();
-        assert_eq!(j.children, vec![Child { file_key: "a.mkv".into(), download_id: "dl_7".into() }]);
+        assert_eq!(j.children, vec![Child { file_key: "a.mkv".into(), download_id: "dl_7".into(), transfer_instance: None }]);
         assert!(host.started.lock().is_empty());
     }
 

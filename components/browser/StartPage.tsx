@@ -90,6 +90,7 @@ export function StartPage({ onOpen, privateMode = false, frequent }: StartPagePr
   // The icons to keep for this page. A private tab, and a list not read yet, say nothing about it.
   const icons = useSiteIcons(
     privateMode ? null : !prefs.showFrequentSites || !prefs.saveHistory ? [] : frequent || historyRead ? frequentList.map((s) => s.host) : null,
+    prefs.showSiteIcons,
   );
   const showBookmarks = prefs.showBookmarksOnStart;
   // Folders first, then the bookmarks outside them.
@@ -159,7 +160,7 @@ export function StartPage({ onOpen, privateMode = false, frequent }: StartPagePr
               />
             ))}
             {bookmarkTiles.map((b) => (
-              <Tile key={b.id} title={b.title} sub={b.host} icon={<SiteIcon host={b.host} uri={icons[b.host]} />} styles={styles} onPress={() => open(b.url)} onLongPress={() => openMenu(b)} hint={bookmarkCopy.tileHint} />
+              <Tile key={b.id} title={b.title} sub={b.host} icon={prefs.showSiteIcons ? <SiteIcon host={b.host} uri={icons[b.host]} /> : null} styles={styles} onPress={() => open(b.url)} onLongPress={() => openMenu(b)} hint={bookmarkCopy.tileHint} />
             ))}
           </View>
         </>
@@ -172,7 +173,7 @@ export function StartPage({ onOpen, privateMode = false, frequent }: StartPagePr
           </Text>
           <View style={styles.grid} accessibilityLabel={bookmarkCopy.frequentLabel}>
             {frequentList.map((s) => (
-              <Tile key={s.host} title={s.host} icon={<SiteIcon host={s.host} uri={icons[s.host]} />} styles={styles} onPress={() => open(s.url)} />
+              <Tile key={s.host} title={s.host} icon={prefs.showSiteIcons ? <SiteIcon host={s.host} uri={icons[s.host]} /> : null} styles={styles} onPress={() => open(s.url)} />
             ))}
           </View>
         </>

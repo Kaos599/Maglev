@@ -74,6 +74,11 @@ check('setOnLongClickListener', /setOnLongClickListener/.test(view));
 const lp = body('onLongPressed');
 for (const t of ['SRC_ANCHOR_TYPE', 'IMAGE_TYPE', 'SRC_IMAGE_ANCHOR_TYPE']) check(`hit test type ${t}`, lp.includes(`WebView.HitTestResult.${t}`));
 check('other types answer false and ask the page script about a video', /else -> \{[\s\S]*?askMediaHit\(w\)\s*return false/.test(lp));
+const details = body('requestLinkDetails');
+check('a link also asks the page script for a picture under it, and waits for both answers, 400 ms at most',
+  /if \(kind == "link"\) readMediaHit\(w\) \{ payload ->\s*picture = HeldPicture\.address\(payload\)/.test(details) && /400L/.test(details));
+check('the link stays the one WebView named; only the picture comes from the page', /emitLongPress\("imageLink", href, picture, text\)/.test(details) && !/linkHref/.test(view));
+check('no link under the finger: a picture under an overlay opens the image menu', /UNKNOWN_TYPE/.test(body('askMediaHit')) && /emitLongPress\("image", null, picture, null\)/.test(body('askMediaHit')));
 check('inactive or destroyed views ignore long presses', /destroyed \|\| !active/.test(lp));
 check('imageLink href comes from requestFocusNodeHref "url"', /requestFocusNodeHref/.test(view) && /getString\("url"\)/.test(view));
 check('only http(s) and magnet for links', /s == "http" \|\| s == "https" \|\| \(allowMagnet && s == "magnet"\)/.test(view));
@@ -127,4 +132,38 @@ for (const c of ['followRedirect', 'openApp']) check(`AsyncFunction ${c}`, new R
 check('popupAllowHosts and popupBlockHosts matched by suffix (PopupRules.hostListed)', /h\.endsWith\(".\$n"\)/.test(host) && /hostListed\(host, popupAllowHosts\)/.test(view) && /hostListed\(host, popupBlockHosts\)/.test(view));
 
 if (failed) { console.error(`\n${failed} check(s) failed`); process.exit(1); }
+
+
+console.log('tab pictures');
+{
+  const capture = read(`${base}/browser/PageThumbnail.kt`);
+  const drawing = body('previewable');
+  check('the page itself is never asked or judged',
+    !/addWebMessageListener|addJavaScriptOnEvent|evaluateJavascript|getCookie|cookieManager/.test(capture + drawing));
+  check('ordinary pictures require media inspection outside private sessions',
+    drawing.includes('mediaInspection && !fromPrivate() && privateSession == null && documentSession == null'));
+  check('private pictures require the same open session without enabling inspection',
+    drawing.includes('privateDocument && !mediaInspection') && drawing.includes('session == privateSession') &&
+    drawing.includes('DownloadCookies.sessionOpen(session)') && view.includes('TabPictures.endSession(session)'));
+  check('only the document the tab shows', drawing.includes('document == documentId') && drawing.includes('pageCommitted') && drawing.includes('sameDocument(view.url, docUrl)'));
+  check('a page still loading has a picture too', !/navigationPending|loading/.test(drawing));
+  check('going to another app keeps the pictures', !/OnActivityEntersBackground \{[\s\S]{1,300}hideThumbnails/.test(mod) && !drawing.includes('inForeground'));
+  check('clearing cookies or cache drops them', /AsyncFunction\("clearBrowserData"\)[\s\S]{1,500}hideThumbnails\(\)/.test(mod));
+  // A hidden WebView is paused and draws nothing, so asking it leaves an empty card.
+  check('only the tab in front is asked', view.includes('active && TabThumbnailView.wanted(previewDocument)'));
+  check('a page that came while its tab was hidden is drawn', view.includes('if (!active && TabPictures.find(tabId, previewDocument, "", privateMode) == null) thumbnail.leave('));
+  check('a tab is drawn before it is paused', /thumbnail\.leave\(webView, previewDocument\)\s*webView\.onPause\(\)/.test(pn));
+  check('a frame that comes late is ignored', capture.includes('if (requestId == generation) draw('));
+  check('a page that finishes loading behind the tab list keeps its screen picture', capture.includes('if (copied.isNotEmpty()) return') && capture.includes('if (requested.isNotEmpty()) copied = ""'));
+  check('a copy that comes late is ignored', capture.includes('if (asked == discards && eligible(view, document))'));
+  check('only the page itself is copied from the screen', /\.contains\(area\)\) return/.test(capture) && body('picturePage').includes('active && customView == null'));
+  check('an unloaded tab keeps its picture', /thumbnail\.cancel\(\)/.test(body('tearDown')) && !/discard/.test(body('tearDown')));
+  check('a new page drops it', /override fun onPageStarted[\s\S]{1,160}thumbnail\.discard\(\)/.test(view));
+  check('closing the tab or clearing history drops it', mod.includes('TabPictures.retain(ids)') && /AsyncFunction\("clearTabStates"\)[\s\S]{1,120}hideThumbnails\(\)/.test(mod));
+}
+const pictures = read(`${base}/browser/TabPictures.kt`);
+check('pictures stay in memory and go when memory is short',
+  pictures.includes('registerComponentCallbacks') && pictures.includes('unregisterComponentCallbacks') &&
+  /if \(short\) MaglevBrowserView\.hideThumbnails\(\)/.test(pictures) && !/\bFile\b|OutputStream|\.compress\(|Log\./.test(pictures));
+if (failed) process.exit(1);
 console.log('\nall browser tabs native checks passed');

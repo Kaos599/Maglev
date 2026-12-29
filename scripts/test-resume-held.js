@@ -251,7 +251,7 @@ const row = (o = {}) => ({
   check('app and notification Pause both cancel an import start through EngineHost',
     /AsyncFunction\("pause"\)[\s\S]*?engine\(promise\) \{ EngineHost\.pauseTorrent\(id\) \}/.test(module) &&
     /if \(torrent\) pauseTorrent\(id\) else pauseDownload\(id\)/.test(method('noticeAction')) &&
-    /if \(!hostPauseAll\.pauseImportByHand\(key\)\)[\s\S]*NativeCore\.nativePause\(id\)/.test(method('pauseTorrent')));
+    /if \(!hostPauseAll\.pauseImportByHand\(key\)\)[\s\S]*NativeCore\.nativePauseByHand\(id\)/.test(method('pauseTorrent')));
   check('manual torrent Resume and Resume anyway stop at an outstanding import gate',
     /stagedImportBusy\(id\)[\s\S]*NativeCore\.nativeResume\(id\)/.test(resumeTorrent) &&
     /stagedImportBusy\(id\)[\s\S]*NativeCore\.nativeResumeAnyway\(id\)/.test(method('resumeAnyway')));

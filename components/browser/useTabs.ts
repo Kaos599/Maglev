@@ -185,6 +185,15 @@ const actions = {
   update: tabStore.update,
   close: tabStore.close,
   closeAll: tabStore.closeAll,
+  closeAllGroups: tabStore.closeAllGroups,
+  closeGroup: tabStore.closeGroup,
+  getRecent: tabStore.getRecent,
+  reopenGroup: tabStore.reopenGroup,
+  forgetGroup: tabStore.forgetGroup,
+  undoForget: tabStore.undoForget,
+  closeSelected: tabStore.closeSelected,
+  moveSelected: tabStore.moveSelected,
+  undoSelected: tabStore.undoSelected,
   undo: tabStore.undo,
   createGroup: tabStore.createGroup,
   openInGroup: tabStore.openInGroup,
@@ -204,6 +213,7 @@ const actions = {
  */
 export function useTabs() {
   const state = useSyncExternalStore(tabStore.subscribe, tabStore.getState, tabStore.getState);
+  const recent = useSyncExternalStore(tabStore.subscribe, tabStore.getRecent, tabStore.getRecent);
   // Re-render when a tab becomes or stops being a sign-in tab.
   useSyncExternalStore(subscribeSignIn, () => signInVersion, () => signInVersion);
   useEffect(() => {
@@ -213,5 +223,5 @@ export function useTabs() {
       void tabStore.flush();
     };
   }, []);
-  return { state, ...actions };
+  return { state, recent, ...actions };
 }

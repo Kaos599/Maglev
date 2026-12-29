@@ -65,7 +65,11 @@ function check(name, cond, extra) {
     H.highlightToShow('1.7', '1.6', false, true) === null &&
     H.highlightToShow('1.8', '1.7', false, false) === null &&
     e18.tryRoute === '/browser' && exists('app/browser.tsx') && read('app/_layout.tsx').includes('name="browser"') &&
-    gen.includes(`"${e18.icon}":`) && e18.tryLabel === 'Open browser' && e18.notesLabel === 'Read all changes');
+    gen.includes(`"${e18.icon}":`) && e18.tryLabel === 'Open browser' && e18.notesLabel === 'See everything new');
+  check('1.8 keeps the new browser and backup highlights short',
+    e18 && /tab groups/i.test(e18.body) && /one tap/i.test(e18.body) &&
+    e18.points?.length === 3 && e18.points.every((p) => p.split(' ').length <= 10) &&
+    [/video/i, /password/i, /back up/i].every((topic) => e18.points.some((p) => topic.test(p))));
   check('every entry key is major.minor', Object.keys(HIGHLIGHTS).every((k) => /^\d+\.\d+$/.test(k)));
 
   console.log('[setting]');

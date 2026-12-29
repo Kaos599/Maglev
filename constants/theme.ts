@@ -66,8 +66,8 @@ export interface ThemeColors {
   groups: Record<GroupColorName, string>;
 }
 
-/** The nine browser tab group colours, in Chrome's picker order. */
-export type GroupColorName = 'blue' | 'purple' | 'pink' | 'red' | 'orange' | 'yellow' | 'green' | 'cyan' | 'grey';
+/** The browser tab group colours: Chrome's nine in its picker order, with brown before grey. */
+export type GroupColorName = 'blue' | 'purple' | 'pink' | 'red' | 'orange' | 'yellow' | 'green' | 'cyan' | 'brown' | 'grey';
 
 /**
  * Tab group dots: a dark-theme and a light-theme value each. Every value is at least 3:1 against the page, the cards
@@ -84,6 +84,7 @@ export const groupColors: Record<Exclude<GroupColorName, 'grey'>, { dark: string
   yellow: { dark: '#FFC83D', light: '#8A6100' },
   green: { dark: '#52F0B8', light: '#0A7452' },
   cyan: { dark: '#22D3EE', light: '#0E7490' },
+  brown: { dark: '#B98563', light: '#6F4A32' },
 };
 
 /** WCAG relative luminance of a #RRGGBB color. */

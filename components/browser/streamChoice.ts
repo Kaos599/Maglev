@@ -87,7 +87,7 @@ export function audioTracksFor(v: StreamVariant | null | undefined, tracks: read
 
 /** True when the sheet should ask for an audio language. */
 export function needsAudioPicker(v: StreamVariant | null | undefined, tracks: readonly StreamAudioTrack[]): boolean {
-  return !!v && v.audio === 'separate' && audioTracksFor(v, tracks).length > 1;
+  return !!v && v.audio === 'separate' && audioTracksFor(v, tracks).length > (v.mixedAudio ? 0 : 1);
 }
 
 /** The first track, unless the user picked one that still exists. Null when there are none. */
@@ -95,11 +95,22 @@ export function defaultAudio(tracks: readonly StreamAudioTrack[], pickedId?: str
   return tracks.find((t) => t.id === pickedId)?.id ?? tracks[0]?.id ?? null;
 }
 
+/** A displayed default is not evidence of a language press. */
+export function displayedAudio(v: StreamVariant | null, tracks: readonly StreamAudioTrack[], picked?: string | null): string | null {
+  if (!v?.mixedAudio) return defaultAudio(tracks, picked);
+  const id = picked ?? v.mixedAudio.defaultId;
+  return tracks.find((t) => t.id === id)?.id ?? null;
+}
+
 /** What startDownload receives as `stream`. Audio is sent only for a variant whose audio is separate. */
 export function buildSelection(kind: StreamKind, probe: Pick<StreamProbe, 'audioTracks'>, v: StreamVariant, pickedAudio?: string | null): StreamSelection | null {
   const sel: StreamSelection = { kind, variantId: v.id };
   if (v.audio === 'separate') {
-    sel.audioId = defaultAudio(audioTracksFor(v, probe.audioTracks), pickedAudio);
+    const tracks = audioTracksFor(v, probe.audioTracks);
+    if (v.mixedAudio && pickedAudio == null) {
+      return displayedAudio(v, tracks) == null ? null : sel;
+    }
+    sel.audioId = defaultAudio(tracks, pickedAudio);
     if (v.audioTrackIds && sel.audioId == null) return null;
   }
   // Only a visible quality change may replace a pick. Never submit a different track or drop one.

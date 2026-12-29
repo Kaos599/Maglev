@@ -1,9 +1,10 @@
-import React, { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { FlatList, Linking, ScrollView, Share, StyleSheet, Text, View, type LayoutChangeEvent, useWindowDimensions } from 'react-native';
 import { useIsFocused, useLocalSearchParams, useRouter } from 'expo-router';
 import * as Clipboard from 'expo-clipboard';
 import { maglevEngine, type DetailFile, type FilePriority, type TorrentLimits } from 'maglev-engine';
 import { useTheme } from '../../context/ThemeContext';
+import { removalSummary, removalTarget, type RemovalTarget } from '../../utils/transferRemoval';
 import { useEngineActions, useTapView } from '../../context/EngineContext';
 import { ThemeColors, radius, spacing, touch, type } from '../../constants/theme';
 import { formatProgressPercent, formatSpeed } from '../../constants/format';
@@ -38,7 +39,7 @@ import { FileActionsSheet, RemoveFilesSheet, SavedTorrentSheet } from '../../com
 import { DeleteSheet } from '../../components/transfers/DeleteSheet';
 import { AddTrackerSheet, RemoveTrackerSheet } from '../../components/detail/TrackerSheets';
 import { prepareTorrentFileShare } from '../../components/detail/torrentFileSharing';
-import { REMOVE_FILES_INITIAL, buildRemoveRequest, removeFilesStep } from '../../components/detail/removeFilesMachine';
+import { REMOVE_FILES_INITIAL, buildRemoveRequest, captureFileSelection, removeFilesStep } from '../../components/detail/removeFilesMachine';
 import { TRACKER_EDIT_INITIAL, trackerEditStep } from '../../components/detail/trackerEditMachine';
 import {
   FILE_HEALTH_INITIAL,
@@ -166,7 +167,7 @@ export default function TorrentDetailScreen() {
   const onActionLabelWrap = useCallback(() => setActionsWrappedAt(barKey), [barKey]);
   const router = useRouter();
   const { id } = useLocalSearchParams<{ id: string }>();
-  const { pauseTorrent, resumeTorrent, deleteTorrent, resumeHeldNotice } = useEngineActions();
+  const { pauseTorrent, resumeTorrent, removeTransfer, removeTransfers, resumeHeldNotice, showNotice: showEngineNotice } = useEngineActions();
 
   const [tab, setTab] = useState<Tab>('files');
   const { detail, pieces, status, error, tick, retry } = useTorrentDetail(id, tab === 'pieces');
@@ -176,7 +177,7 @@ export default function TorrentDetailScreen() {
   const moreRef = useRef<any>(null);
   const [fixOpen, setFixOpen] = useState(false);
   const [speedOpen, setSpeedOpen] = useState(false);
-  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<{ row: RemovalTarget; bytes: number; storageGone: boolean; keepOnly: boolean } | null>(null);
   const [deleteBusy, setDeleteBusy] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [fileSheet, setFileSheet] = useState<DetailFile | null>(null);
@@ -251,12 +252,8 @@ export default function TorrentDetailScreen() {
           setSelection(null);
           break;
         case 'call':
-          if (!id) {
-            send({ type: 'RESULT_ERR', code: 'NOT_FOUND', message: '' });
-            break;
-          }
           maglevEngine
-            .removeFiles(id, e.indices)
+            .removeFiles(e.target.id, e.target.files, e.target.transferInstance)
             .then((res) => {
               if (res.ok) {
                 send({ type: 'RESULT_OK', freedBytes: res.freedBytes });
@@ -330,16 +327,20 @@ export default function TorrentDetailScreen() {
             .then((picked) => send('cancelled' in picked ? { type: 'FOLDER_CANCELLED' } : { type: 'FOLDER_PICKED', dir: picked.uri }))
             .catch(() => send({ type: 'PICK_FAILED' }));
           break;
-        case 'call':
-          if (!id) {
+        case 'call': {
+          const target = e.action === 'stop' ? e.target : null;
+          const targetId = target?.id ?? id;
+          if (!targetId) {
             send({ type: 'RESULT_ERR', code: 'NOT_FOUND', message: '' });
             break;
           }
+          const selection = target ? { transferInstance: target.transferInstance, files: target.files } : undefined;
           maglevEngine
-            .resolveFiles(id, e.action, e.indices, e.dir)
+            .resolveFiles(targetId, e.action, e.indices, e.dir, selection)
             .then((res) => send(res.ok ? { type: 'RESULT_OK' } : { type: 'RESULT_ERR', code: res.code, message: res.debugMessage }))
             .catch(() => send({ type: 'RESULT_ERR', code: 'UNKNOWN', message: '' }));
           break;
+        }
       }
     }
   });
@@ -360,13 +361,14 @@ export default function TorrentDetailScreen() {
         if (!alive) return;
         const missing = res.ok ? res.files.filter((f) => f.state === 'missing').map((f) => f.index) : [];
         setMissingIdx(missing);
-        sendFh({ type: 'SYNC', health: healthTag, missing });
+        const stopTarget = captureFileSelection(detail?.snapshot ?? null, detail?.files ?? [], missing);
+        sendFh({ type: 'SYNC', health: healthTag, missing, stopTarget });
       })
       .catch(() => {});
     return () => {
       alive = false;
     };
-  }, [id, healthTag, tick, sendFh]);
+  }, [id, healthTag, tick, detail, sendFh]);
   const missingSet = useMemo(() => new Set(missingIdx), [missingIdx]);
 
   // Needs your choice. The dialog opens only for something you did on this screen: opening a torrent that already needs a
@@ -536,6 +538,21 @@ export default function TorrentDetailScreen() {
   // Subtitle files that are already on disk, for "This video already has English subtitles".
   const downloadedFiles = useMemo(() => (detail ? detail.files.filter((f) => f.length > 0 && f.progressBytes >= f.length) : []), [detail]);
   const detailFiles = detail?.files;
+  const fileListOwner = useRef<{ id?: string; instance?: string; files?: readonly DetailFile[] } | null>(null);
+  useLayoutEffect(() => {
+    const previous = fileListOwner.current;
+    fileListOwner.current = { id: snap?.id, instance: snap?.transferInstance, files: detailFiles };
+    if (!previous) return;
+    const same = previous.id === snap?.id && previous.instance === snap?.transferInstance &&
+      (previous.files === detailFiles || (previous.files?.length === detailFiles?.length &&
+        detailFiles?.every((f, i) => f.index === previous.files?.[i]?.index && f.path === previous.files[i]?.path)));
+    if (same) return;
+    // These pickers use indices. A confirmation already open owns the exact paths and instance it captured.
+    setSelection(null);
+    setPrioTarget(null);
+    setPrioError(null);
+    setFileSheet(null);
+  }, [snap?.id, snap?.transferInstance, detailFiles]);
   const files = useMemo(
     () => (detailFiles ?? []).map((f) => (f.index in pending ? { ...f, priority: pending[f.index], included: pending[f.index] !== 'skip' } : f)),
     [detailFiles, pending],
@@ -671,9 +688,9 @@ export default function TorrentDetailScreen() {
       setPrioTarget(null);
       setPrioError(null);
       // A skipped file can still hold preallocated or partial data, so it is removable when it has bytes on disk.
-      sendRemove(buildRemoveRequest(files, indices));
+      sendRemove(buildRemoveRequest(snap, files, indices));
     },
-    [files, sendRemove],
+    [files, sendRemove, snap],
   );
 
   const handleFilePress = useCallback((file: DetailFile) => {
@@ -844,19 +861,20 @@ export default function TorrentDetailScreen() {
 
   const handleDelete = useCallback(
     async (withFiles: boolean) => {
-      if (!id) return;
+      if (!deleteTarget) return;
       setDeleteBusy(true);
       setDeleteError(null);
-      const ok = await deleteTorrent(id, withFiles);
+      const result = withFiles ? await removeTransfer(deleteTarget.row, true) : removeTransfers([deleteTarget.row]) ? 'removed' : 'failed';
       setDeleteBusy(false);
-      if (ok) {
-        setDeleteOpen(false);
+      if (result === 'removed' || result === 'partial') {
+        setDeleteTarget(null);
+        if (result === 'partial') showEngineNotice({ message: removalSummary([result])!, error: true });
         goBack();
       } else {
-        setDeleteError(notices.inline.removeTorrentFailed);
+        setDeleteError(result === 'unconfirmed' ? notices.bulk.unconfirmedRemoval(1) : notices.inline.removeTorrentFailed);
       }
     },
-    [deleteTorrent, goBack, id],
+    [deleteTarget, goBack, removeTransfer, removeTransfers, showEngineNotice],
   );
 
   const handlePlayPause = useCallback(async () => {
@@ -899,19 +917,19 @@ export default function TorrentDetailScreen() {
     const url = addedFrom(id).torrentUrl;
     if (!url) return;
     haptic('tap');
-    const ok = await deleteTorrent(id, false);
-    if (!ok) {
+    const result = await removeTransfer(removalTarget('torrent', snap), false);
+    if (result !== 'removed') {
       showNotice({ tone: 'danger', text: notices.common.retryFailed });
       return;
     }
     router.replace({ pathname: '/add-torrent', params: { source: url } });
-  }, [deleteTorrent, id, router, showNotice, snap]);
+  }, [removeTransfer, id, router, showNotice, snap]);
 
   const handleBannerButton = useCallback(
     (button: BannerButtonId) => {
       switch (button) {
         case 'stop':
-          sendFh({ type: 'STOP' });
+          sendFh({ type: 'STOP', target: fh.stopTarget ?? null });
           return;
         case 'again':
           sendFh({ type: 'AGAIN' });
@@ -954,7 +972,7 @@ export default function TorrentDetailScreen() {
           return;
       }
     },
-    [handleDelete, handleFreeSpace, handleKeepTrying, handleTryTorrent, sendFh, id, showNotice],
+    [fh.stopTarget, handleDelete, handleFreeSpace, handleKeepTrying, handleTryTorrent, sendFh, id, showNotice],
   );
 
   const handleErrorAction = useCallback(
@@ -1717,12 +1735,12 @@ export default function TorrentDetailScreen() {
       />
       <RemoveFilesSheet
         visible={removeState.kind === 'confirming' || removeState.kind === 'removing' || removeState.kind === 'failed'}
-        count={removeState.indices.length}
+        count={removeState.target?.files.length ?? 0}
         bytes={removeState.bytes}
         busy={removeState.kind === 'removing'}
         error={removeState.error ?? null}
         onClose={() => sendRemove({ type: 'CANCEL' })}
-        onConfirm={() => sendRemove({ type: 'CONFIRM' })}
+        onConfirm={() => sendRemove({ type: 'CONFIRM', target: removeState.target })}
       />
       <TorrentMoreSheet
         returnFocusRef={moreRef}
@@ -1761,7 +1779,8 @@ export default function TorrentDetailScreen() {
           setMoreOpen(false);
           setDeleteError(null);
           haptic('warn');
-          afterSheetCloses(() => setDeleteOpen(true));
+          const target = { row: removalTarget('torrent', snap), bytes: snap.progressBytes, storageGone, keepOnly: snap.error?.code === 'MEMBER_ACCESS_DENIED' };
+          afterSheetCloses(() => setDeleteTarget(target));
         }}
       />
       <FixProblemsSheet
@@ -1775,13 +1794,14 @@ export default function TorrentDetailScreen() {
         onReannounce={handleReannounce}
       />
       <DeleteSheet
-        visible={deleteOpen}
+        visible={!!deleteTarget}
         count={1}
-        bytes={snap.progressBytes}
+        bytes={deleteTarget?.bytes ?? 0}
         busy={deleteBusy}
         error={deleteError}
-        storageGone={storageGone}
-        onClose={() => !deleteBusy && setDeleteOpen(false)}
+        storageGone={deleteTarget?.storageGone}
+        keepOnly={deleteTarget?.keepOnly}
+        onClose={() => !deleteBusy && setDeleteTarget(null)}
         onConfirm={(deleteFiles) => void handleDelete(deleteFiles)}
       />
       <AddTrackerSheet

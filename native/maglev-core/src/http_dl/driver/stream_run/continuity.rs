@@ -1,0 +1,74 @@
+use std::future::Future;
+use std::io::Read;
+
+#[derive(Clone, Copy)]
+pub(crate) struct Checkpoint {
+    pub done: usize,
+    pub bytes: u64,
+    pub total: usize,
+    pub last_len: Option<u64>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Failure<E> {
+    Mismatch,
+    Fetch(E),
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct VerifiedPosition {
+    pub done: usize,
+    pub bytes: u64,
+    pub last_len: u64,
+}
+
+/// Compares a part with the candidate items in writer order and returns its append position.
+/// The caller verifies the part's physical role, keeps the source and checkpoint stable,
+/// and supplies each item in the same representation the writer would append.
+pub(crate) async fn verify<E, F: Future<Output = Result<Vec<u8>, E>>>(
+    local: &mut (impl Read + Send),
+    held: Checkpoint,
+    candidate_total: usize,
+    init_items: usize,
+    mut fetch_item: impl FnMut(usize) -> F,
+) -> Result<VerifiedPosition, Failure<E>> {
+    if held.done <= init_items
+        || held.done > held.total
+        || held.total != candidate_total
+        || held.bytes == 0
+        || held.last_len.is_some_and(|len| len == 0 || len > held.bytes)
+    {
+        return Err(Failure::Mismatch);
+    }
+
+    let mut remaining = held.bytes;
+    let mut buffer = [0; 8192];
+    let mut last_len = 0;
+    for index in 0..held.done {
+        let item = fetch_item(index).await.map_err(Failure::Fetch)?;
+        last_len = item.len() as u64;
+        if last_len == 0 || last_len > remaining {
+            return Err(Failure::Mismatch);
+        }
+        for expected in item.chunks(buffer.len()) {
+            let actual = &mut buffer[..expected.len()];
+            local.read_exact(actual).map_err(|_| Failure::Mismatch)?;
+            if actual != expected {
+                return Err(Failure::Mismatch);
+            }
+        }
+        remaining -= last_len;
+    }
+
+    if remaining != 0
+        || held.last_len.is_some_and(|saved| saved != last_len)
+        || local.read(&mut buffer[..1]).map_err(|_| Failure::Mismatch)? != 0
+    {
+        return Err(Failure::Mismatch);
+    }
+    Ok(VerifiedPosition { done: held.done, bytes: held.bytes, last_len })
+}
+
+#[cfg(test)]
+#[path = "continuity_tests.rs"]
+mod tests;

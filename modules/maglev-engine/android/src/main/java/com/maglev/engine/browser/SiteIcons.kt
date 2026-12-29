@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.util.Base64
 import android.webkit.WebIconDatabase
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -19,6 +20,8 @@ object SiteIcons {
     private const val SIZE_PX = 64
     private const val MAX_FILES = 300
     private const val PENDING_MAX = 32
+    private const val PAGE_LIMIT = 50
+    private const val MAX_INLINE_BYTES = 24 * 1024
     private const val PREFS = "maglev.siteicons"
     private const val BOOKMARKS = "bookmarks"
     private const val FREQUENT = "frequent"
@@ -27,12 +30,25 @@ object SiteIcons {
     /** PNG encoding and file writes stay off the main thread, in the order they were asked for. */
     val io = Executors.newSingleThreadExecutor()
 
+    @Volatile var listener: ((cleared: Boolean) -> Unit)? = null
+    @Volatile var generation = 0L
+        private set
+
+    // Encode only on first display, never for each neighbouring icon that arrives. No bitmap is retained.
+    private class Recent(val bytes: ByteArray) {
+        var saveFailed = false
+        val inlineUri: String? by lazy {
+            if (bytes.isEmpty() || bytes.size > MAX_INLINE_BYTES) null
+            else "data:image/png;base64," + Base64.encodeToString(bytes, Base64.NO_WRAP) + "?tone=" + toneOf(bytes)
+        }
+    }
+
     /**
      * The last icons seen, in memory only. A page is often bookmarked after its icon arrived, and an undone removal
      * needs its icon again.
      */
-    private val pending = object : LinkedHashMap<String, ByteArray>(16, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ByteArray>?) = size > PENDING_MAX
+    private val pending = object : LinkedHashMap<String, Recent>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Recent>?) = size > PENDING_MAX
     }
 
     @Volatile
@@ -56,14 +72,14 @@ object SiteIcons {
     }
 
     /** An icon a normal (never a private) tab received for [pageUrl]. Any thread. */
-    fun offer(context: Context, pageUrl: String?, icon: Bitmap) {
+    fun offer(context: Context, pageUrl: String?, icon: Bitmap, pageGeneration: Long) {
         val uri = Uri.parse(pageUrl ?: return)
         if (uri.scheme != "http" && uri.scheme != "https") return
         val key = keyOf(uri.host) ?: return
         val app = context.applicationContext
         io.execute {
             try {
-                keep(app, key, png(icon))
+                keep(app, key, png(icon), pageGeneration)
             } catch (_: Throwable) {
             }
         }
@@ -85,10 +101,13 @@ object SiteIcons {
         for (key in before - wanted) {
             if (key in pending) continue
             val file = fileFor(context, key)
-            if (file.isFile) runCatching { pending[key] = file.readBytes() }
+            if (file.isFile) runCatching { pending[key] = Recent(file.readBytes()) }
         }
         prune(context, wanted)
-        for ((key, bytes) in pending.entries.map { it.key to it.value }) if (key in wanted) write(context, key, bytes)
+        for ((key, icon) in pending) if (key in wanted) {
+            write(context, key, icon.bytes)
+            icon.saveFailed = false
+        }
         val out = HashMap<String, String>()
         for (host in bookmarks + frequent.orEmpty()) {
             val file = fileFor(context, keyOf(host) ?: continue)
@@ -96,32 +115,86 @@ object SiteIcons {
             // Icons saved before tones were kept are measured the first time they are asked for.
             val tone = tones(context).getString(file.name, null) ?: measure(context, file.name, file.readBytes())
             // The time in the address makes the image cache read a replaced icon again.
-            out[host] = Uri.fromFile(file).toString() + "?v=" + file.lastModified() + "&tone=" + tone
+            out[host] = fileUri(file, tone)
+        }
+        return out
+    }
+
+    /** While icons are off, a saved host can move between lists, but no new host can acquire a file. */
+    @Synchronized
+    fun pruneSaved(context: Context, bookmarks: List<String>, frequent: List<String>?) {
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val oldBookmarks = prefs.getStringSet(BOOKMARKS, null)?.toSet().orEmpty()
+        val oldFrequent = prefs.getStringSet(FREQUENT, null)?.toSet().orEmpty()
+        val existing = oldBookmarks + oldFrequent
+        if (existing.isEmpty()) return
+        val retained = bookmarks.mapNotNull { keyOf(it) }.intersect(existing)
+        val sites = frequent?.mapNotNull { keyOf(it) }?.intersect(existing) ?: oldFrequent
+        if (retained == oldBookmarks && sites == oldFrequent) return
+        val edit = prefs.edit()
+        if (retained != oldBookmarks) edit.putStringSet(BOOKMARKS, retained)
+        if (sites != oldFrequent) edit.putStringSet(FREQUENT, sites)
+        edit.apply()
+        for (key in existing - retained - sites) {
+            val file = fileFor(context, key)
+            if (file.isFile) delete(context, file)
+        }
+    }
+
+    private fun fileUri(file: File, tone: String) =
+        Uri.fromFile(file).toString() + "?v=" + file.lastModified() + "&tone=" + tone
+
+    /** Tabs do not own files. Reading a tab must not even move its icon up the recent list. */
+    @Synchronized
+    fun pageIcons(context: Context, hosts: List<String>): Map<String, String> {
+        val recent = pending.toMap()
+        val saved = wanted(context)
+        val out = HashMap<String, String>()
+        for (host in hosts.take(PAGE_LIMIT)) {
+            val key = keyOf(host) ?: continue
+            val icon = recent[key]
+            val uri = if (key in saved && icon?.saveFailed != true) runCatching {
+                val file = fileFor(context, key)
+                if (!file.isFile || file.length() == 0L) return@runCatching null
+                val tone = tones(context).getString(file.name, null) ?: toneOf(file.readBytes())
+                fileUri(file, tone)
+            }.getOrNull() else null
+            out[host] = uri ?: icon?.inlineUri ?: continue
         }
         return out
     }
 
     @Synchronized
     fun clear(context: Context) {
+        generation++
         pending.clear()
         // The bookmarked hosts stay: they are the bookmark list, not browsing data.
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().remove(FREQUENT).apply()
         dir(context).listFiles()?.forEach { it.delete() }
         tones(context).edit().clear().apply()
+        listener?.invoke(true)
     }
 
     /** History was wiped: only bookmarked hosts keep an icon. */
     @Synchronized
     fun forgetFrequent(context: Context) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().remove(FREQUENT).apply()
+        generation++
         pending.clear()
         prune(context, wanted(context))
+        listener?.invoke(true)
     }
 
     @Synchronized
-    private fun keep(context: Context, key: String, bytes: ByteArray) {
-        pending[key] = bytes
-        if (key in wanted(context)) write(context, key, bytes)
+    private fun keep(context: Context, key: String, bytes: ByteArray, pageGeneration: Long) {
+        if (generation != pageGeneration) return
+        val previous = pending[key]
+        val icon = previous?.takeIf { it.bytes.contentEquals(bytes) } ?: Recent(bytes).also { pending[key] = it }
+        // If saving failed, prefer the fresh memory copy over an older file.
+        val failed = runCatching { if (key in wanted(context)) write(context, key, bytes) }.isFailure
+        val changed = previous !== icon || icon.saveFailed != failed
+        icon.saveFailed = failed
+        if (changed) listener?.invoke(false)
     }
 
     /** One name per site: ASCII, lower case, without "www.". */
@@ -173,15 +246,17 @@ object SiteIcons {
 
     /** Keeps and returns the tone of the icon in file [name]; "" when it has none, so it isn't decoded again. */
     private fun measure(context: Context, name: String, bytes: ByteArray): String {
-        val tone = runCatching {
-            val icon = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)!!
-            val pixels = IntArray(icon.width * icon.height)
-            icon.getPixels(pixels, 0, icon.width, 0, 0, icon.width, icon.height)
-            SiteIconTone.measure(pixels)
-        }.getOrNull() ?: ""
+        val tone = toneOf(bytes)
         tones(context).edit().putString(name, tone).apply()
         return tone
     }
+
+    private fun toneOf(bytes: ByteArray): String = runCatching {
+        val icon = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)!!
+        val pixels = IntArray(icon.width * icon.height)
+        icon.getPixels(pixels, 0, icon.width, 0, 0, icon.width, icon.height)
+        SiteIconTone.measure(pixels)
+    }.getOrNull() ?: ""
 
     private fun delete(context: Context, file: File) {
         file.delete()

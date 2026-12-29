@@ -40,7 +40,7 @@ Most failures come from the site: it changed its page, wants an account, sends o
 
 - **The site changed:** open **Settings → Video sites** and tap **Check now** or **Update now**. It also updates by itself on Wi-Fi.
 - **The video is live or protected:** Maglev can't save it. Protected video plays in the site's own player.
-- **Maglev can't save the stream:** open the page in Maglev's browser, play the video and save it from **Find videos**.
+- **Maglev can't save the stream:** open the page in Maglev's browser, play the video and save it from the **Found** list.
 - **The site needs an account:** see the sign-in question below.
 - **No space or no folder access:** free up space, or pick the download folder again in **Settings → Storage**.
 - **The link is private, removed or blocked where you are:** try another copy of the video.

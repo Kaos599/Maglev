@@ -46,12 +46,12 @@ object DebugActions {
     /** The JS handlers in utils/debug/debugActions.ts must name exactly the "app" entries (scripts/test-debug-log.js checks). */
     private val catalog = listOf(
         Entry("open", "route (a path like /settings/network), params? {k:v}; or link (a maglev:// link)", "app", "Go to a screen through the router and answer with the route it landed on. Fails with unknown_route for a path no screen has, and with redirected when the app sent you elsewhere (onboarding, for one); the landed route is in result."),
-        Entry("add_link", "url, quality? (a height like 720, or audio), parts? (1, 2, 4, 8, 16 or 32), folder? (a path), start? (default true)", "app", "Add a link through the Add a link screen: read it, set the options, press Start."),
+        Entry("add_link", "url, quality? (a height like 720, or audio), parts? (1, 2, 4, 8, 16, 32, 64, 128 or 256), folder? (a path), start? (default true)", "app", "Add a link through the Add a link screen: read it, set the options, press Start."),
         Entry("add_links", "urls [..], review? (stop at the review list), quality?, paused?", "app", "Add several links through Add multiple links and its review list."),
         Entry("add_torrent", "source (magnet, .torrent link or file path), start? (default true), anyway? (press Add anyway when the screen offers it, for a duplicate or a magnet with no metadata yet)", "app", "Open Add torrent with the source and press its start button. A torrent the app starts by itself (Add without asking) counts as started."),
         Entry("share_text", "text", "native", "Send text to Maglev's share entry, as a share from another app does."),
         Entry("set_setting", "key (a dotted path in the settings store, like appearance.theme; browser.<pref> for a browser pref like browser.privateBrowsing; tabs.<tab> for a tab, like tabs.browse), value", "app", "Change one setting that exists in the settings, browser prefs or tab prefs; unknown keys are refused. The dump's appSettings section shows the current values."),
-        Entry("transfer", "id (from the dump), op (pause|resume|remove|remove_keep_files|retry)", "app", "Act on one torrent or link download the way its row does."),
+        Entry("transfer", "id (from the dump), op (pause|resume|remove|remove_keep_files|retry), transferInstance (required for removal, from the selected row in the dump)", "app", "Act on one torrent or link download the way its row does."),
         Entry("undo", "none", "app", "Press the Undo on the notice or bar that offers it. Waits up to 3 s for it to show, so it can follow add_links at once."),
         Entry("stop_maglev", "none", "native", "Settings > Stop Maglev, without the dialog."),
         Entry("sheet", "button (the label of a button on the open sheet or dialog)", "app", "Press a named button of the sheet or dialog that is open now."),

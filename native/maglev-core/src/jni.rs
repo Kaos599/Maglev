@@ -470,6 +470,19 @@ pub extern "system" fn Java_com_maglev_engine_NativeCore_nativePause(
 }
 
 #[no_mangle]
+pub extern "system" fn Java_com_maglev_engine_NativeCore_nativePauseByHand(
+    mut env: JNIEnv,
+    _class: JClass,
+    id: JString,
+) -> jstring {
+    let out = match read_str(&mut env, &id) {
+        Some(id) => guarded(|| with_engine(|e| result_envelope(e.pause_by_hand(&id)))),
+        None => bad_argument(),
+    };
+    reply(&mut env, &out)
+}
+
+#[no_mangle]
 pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeResume(
     mut env: JNIEnv,
     _class: JClass,
@@ -541,17 +554,19 @@ pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeRecheckRestoredTo
 }
 
 #[no_mangle]
-pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeDelete(
+pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeDeleteInstance(
     mut env: JNIEnv,
     _class: JClass,
     id: JString,
     delete_files: jboolean,
+    transfer_instance: JString,
+    only_unfinished: jboolean,
 ) -> jstring {
-    let out = match read_str(&mut env, &id) {
-        Some(id) => guarded(|| {
-            with_engine(|e| result_envelope(e.delete(&id, delete_files != 0)))
-        }),
-        None => bad_argument(),
+    let out = match (read_str(&mut env, &id), read_str(&mut env, &transfer_instance)) {
+        (Some(id), Some(instance)) => guarded(|| with_engine(|e| {
+            result_envelope(e.delete_instance(&id, delete_files != 0, &instance, only_unfinished != 0))
+        })),
+        _ => bad_argument(),
     };
     reply(&mut env, &out)
 }
@@ -593,11 +608,17 @@ pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeRemoveFiles(
     mut env: JNIEnv,
     _class: JClass,
     id: JString,
-    indices_json: JString,
+    files_json: JString,
+    transfer_instance: JString,
 ) -> jstring {
-    let out = match (read_str(&mut env, &id), read_str(&mut env, &indices_json)) {
-        (Some(id), Some(ix)) => guarded(|| {
-            with_engine(|e| result_envelope(e.remove_files(&id, &ix)))
+    let args = (
+        read_str(&mut env, &id),
+        read_str(&mut env, &files_json),
+        read_str(&mut env, &transfer_instance),
+    );
+    let out = match args {
+        (Some(id), Some(files), Some(instance)) => guarded(|| {
+            with_engine(|e| result_envelope(e.remove_files(&id, &files, &instance)))
         }),
         _ => bad_argument(),
     };
@@ -809,16 +830,18 @@ pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeResolveFiles(
     action: JString,
     indices_json: JString,
     dir: JString,
+    selection_json: JString,
 ) -> jstring {
     let args = (
         read_str(&mut env, &id),
         read_str(&mut env, &action),
         read_str(&mut env, &indices_json),
         read_str(&mut env, &dir),
+        read_str(&mut env, &selection_json),
     );
     let out = match args {
-        (Some(id), Some(action), Some(ix), Some(dir)) => guarded(|| {
-            with_engine(|e| result_envelope(e.resolve_files(&id, &action, &ix, &dir)))
+        (Some(id), Some(action), Some(ix), Some(dir), Some(selection)) => guarded(|| {
+            with_engine(|e| result_envelope(e.resolve_files_checked(&id, &action, &ix, &dir, &selection)))
         }),
         _ => bad_argument(),
     };
@@ -1109,6 +1132,19 @@ pub extern "system" fn Java_com_maglev_engine_NativeCore_nativePauseDownload(
 }
 
 #[no_mangle]
+pub extern "system" fn Java_com_maglev_engine_NativeCore_nativePauseDownloadByHand(
+    mut env: JNIEnv,
+    _class: JClass,
+    id: JString,
+) -> jstring {
+    let out = match read_str(&mut env, &id) {
+        Some(id) => guarded(|| with_engine(|e| result_envelope(e.pause_download_by_hand(&id)))),
+        None => bad_argument(),
+    };
+    reply(&mut env, &out)
+}
+
+#[no_mangle]
 pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeResumeDownload(
     mut env: JNIEnv,
     _class: JClass,
@@ -1117,6 +1153,20 @@ pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeResumeDownload(
     let out = match read_str(&mut env, &id) {
         Some(id) => guarded(|| with_engine(|e| result_envelope(e.resume_download(&id)))),
         None => bad_argument(),
+    };
+    reply(&mut env, &out)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeResumeRestoredDownload(
+    mut env: JNIEnv,
+    _class: JClass,
+    id: JString,
+    instance: JString,
+) -> jstring {
+    let out = match (read_str(&mut env, &id), read_str(&mut env, &instance)) {
+        (Some(id), Some(instance)) => guarded(|| with_engine(|e| result_envelope(e.resume_restored_download(&id, &instance)))),
+        _ => bad_argument(),
     };
     reply(&mut env, &out)
 }
@@ -1163,30 +1213,34 @@ pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeRetryDownload(
 }
 
 #[no_mangle]
-pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeRemoveDownload(
+pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeDownloadAgain(
     mut env: JNIEnv,
     _class: JClass,
     id: JString,
-    delete_files: jboolean,
+    transfer_instance: JString,
 ) -> jstring {
-    let out = match read_str(&mut env, &id) {
-        Some(id) => guarded(|| {
-            with_engine(|e| result_envelope(e.remove_download(&id, delete_files != 0)))
-        }),
-        None => bad_argument(),
+    let out = match (read_str(&mut env, &id), read_str(&mut env, &transfer_instance)) {
+        (Some(id), Some(instance)) => guarded(|| with_engine(|e| result_envelope(e.download_again(&id, &instance)))),
+        _ => bad_argument(),
     };
     reply(&mut env, &out)
 }
 
 #[no_mangle]
-pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeCancelDownload(
+pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeRemoveDownloadInstance(
     mut env: JNIEnv,
     _class: JClass,
     id: JString,
+    delete_files: jboolean,
+    transfer_instance: JString,
+    only_unfinished: jboolean,
+    delete_current_file: jboolean,
 ) -> jstring {
-    let out = match read_str(&mut env, &id) {
-        Some(id) => guarded(|| with_engine(|e| result_envelope(e.cancel_download(&id)))),
-        None => bad_argument(),
+    let out = match (read_str(&mut env, &id), read_str(&mut env, &transfer_instance)) {
+        (Some(id), Some(instance)) => guarded(|| with_engine(|e| {
+            result_envelope(e.remove_download_instance(&id, delete_files != 0, &instance, only_unfinished != 0, delete_current_file != 0))
+        })),
+        _ => bad_argument(),
     };
     reply(&mut env, &out)
 }
@@ -1369,6 +1423,20 @@ pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeDebridJobAction(
 ) -> jstring {
     let out = match (read_str(&mut env, &a), read_str(&mut env, &b)) {
         (Some(a), Some(b)) => guarded(|| with_engine(|e| result_envelope(e.debrid_job_action(&a, &b)))),
+        _ => bad_argument(),
+    };
+    reply(&mut env, &out)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeDebridCancelJob(
+    mut env: JNIEnv,
+    _class: JClass,
+    id: JString,
+    child_instances_json: JString,
+) -> jstring {
+    let out = match (read_str(&mut env, &id), read_str(&mut env, &child_instances_json)) {
+        (Some(id), Some(expected)) => guarded(|| with_engine(|e| result_envelope(e.debrid_cancel_job(&id, &expected)))),
         _ => bad_argument(),
     };
     reply(&mut env, &out)

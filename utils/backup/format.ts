@@ -79,8 +79,19 @@ export const BROWSER_RESTORE_KEYS = [
   'desktopMode', 'hideSmallFiles', 'filesSort', 'nameFilesAfterPage', 'showFilesButton',
   'sayFilesFound', 'filesButtonSpot', 'browserTextZoom', 'darkPages', 'showBookmarksOnStart',
   'streamQuality', 'videoType', 'soundLanguage', 'audioQuality', 'audioFormat', 'mp3Bitrate',
-  'playlistFolders', 'playlistNumbering', 'embedInVideo', 'openLinksInGroup',
+  'playlistFolders', 'playlistNumbering', 'embedInVideo', 'openLinksInGroup', 'showSiteIcons', 'hideTabPreviews',
 ] as const;
+
+/** Normalize only the legacy icon setting. Other fields still need the usual validation. */
+export function canonicalBrowserBackupPrefs(value: Record<string, unknown>): Record<string, unknown> {
+  const hasCanonical = Object.hasOwn(value, 'showSiteIcons');
+  if (!Object.hasOwn(value, 'groupTabIcons') || (!hasCanonical && typeof value.groupTabIcons !== 'boolean')) {
+    return value;
+  }
+  const { groupTabIcons, ...prefs } = value;
+  if (!hasCanonical) prefs.showSiteIcons = groupTabIcons;
+  return prefs;
+}
 
 /** Written only for a matching public finish. Older files have no such evidence. */
 export interface PublicStats {
@@ -543,7 +554,8 @@ export interface BackupPreview {
 }
 
 export function previewCounts(b: Backup): BackupPreview {
-  const search = b.prefs[PREF_KEYS.search];
+  const available = new Set(availableParts(b));
+  const search = available.has('search') ? b.prefs[PREF_KEYS.search] : undefined;
   let sources = 0;
   if (isPlainObject(search)) {
     const enabled = Array.isArray(search.enabled) ? search.enabled.length : 0;
@@ -555,20 +567,20 @@ export function previewCounts(b: Backup): BackupPreview {
     }
     sources = ids.size || enabled + own;
   }
-  const feeds = b.prefs[PREF_KEYS.feeds];
-  const marks = b.prefs[PREF_KEYS.bookmarks];
+  const feeds = available.has('feeds') ? b.prefs[PREF_KEYS.feeds] : undefined;
+  const marks = available.has('bookmarks') ? b.prefs[PREF_KEYS.bookmarks] : undefined;
   return {
-    torrents: b.torrents.length,
-    downloads: b.downloads.length,
-    hasSettings: b.settings !== null,
-    history: b.history?.length,
+    torrents: available.has('torrents') ? b.torrents.length : 0,
+    downloads: available.has('downloads') ? b.downloads.length : 0,
+    hasSettings: available.has('settings') && b.settings !== null,
+    history: available.has('history') ? b.history?.length : undefined,
     hasStats: !!b.stats,
-    hasBrowser: b.prefs[PREF_KEYS.browser] !== undefined,
-    otherParts: availableParts(b).length,
+    hasBrowser: available.has('browser') && b.prefs[PREF_KEYS.browser] !== undefined,
+    otherParts: available.size,
     searchSources: sources,
     feeds: Array.isArray(feeds) ? feeds.length : 0,
-    hasSchedule: b.prefs[PREF_KEYS.schedule] !== undefined,
-    hasAssistant: b.prefs[PREF_KEYS.assistant] !== undefined,
+    hasSchedule: available.has('schedule') && b.prefs[PREF_KEYS.schedule] !== undefined,
+    hasAssistant: available.has('assistant') && b.prefs[PREF_KEYS.assistant] !== undefined,
     bookmarks: Array.isArray(marks) ? marks.length : 0,
     created: b.created,
   };

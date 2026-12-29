@@ -72,7 +72,7 @@ appearance-swipe-actions:
 appearance-tab-names:
   summary: Shows the name under each icon in the bottom bar. When off, the bar
     shows icons only and is lower.
-  default: On
+  default: Off
   when: With names off, hold a tab to see its name.
 appearance-tabs:
   summary: Chooses which tabs appear in the bar and their order; Transfers and
@@ -219,6 +219,8 @@ passwords-saved:
 passwords-import:
   summary: Reads a CSV or JSON file from another browser or password app. You
     see what is in it before anything is added, and you can undo the import.
+passwords-undo:
+  summary: For 24 hours after an import, you can remove passwords it added and restore passwords it replaced. Passwords you edited afterward stay as they are.
 passwords-export:
   summary: Writes a CSV file that other browsers can import. Anyone who opens
     the file can read the passwords in it.
@@ -274,6 +276,12 @@ browser-keep-private-site-choices:
     browsing ends.
   default: Off
   when: Turn it on if you want those choices to stick.
+browser-group-tab-icons:
+  summary: Shows site icons in tabs, groups, bookmarks, history and on the start page. In the bottom bar, tap another icon to switch tabs or the current icon to close it. Turning this off shows site names in the bar and hides site icons throughout the browser.
+  default: On
+browser-hide-tab-previews:
+  summary: Hides screenshots in regular and private tabs. Titles and site names stay visible. Private screenshots stay in memory and disappear when private browsing ends.
+  default: Off
 browser-links-in-group:
   summary: Puts a link that a tab opens into that tab's group.
   default: Off
@@ -441,10 +449,9 @@ downloads-offer-links:
   default: On
   when: Android shows a notice when Maglev reads the clipboard.
 downloads-parts:
-  summary: Sets how many connections a link download uses.
+  summary: Sets how many parts to split a link download into.
   default: "8"
-  when: More parts can be faster; some servers refuse many at once and Maglev then
-    uses one.
+  when: Choose up to 256 parts. Maglev requests up to 32 at once, plus up to four with Boost. Auto (experimental) adjusts up to eight connections. Servers without range support use one.
 downloads-resume-restart:
   summary: Continues downloads after the phone restarts or Maglev updates.
   default: On

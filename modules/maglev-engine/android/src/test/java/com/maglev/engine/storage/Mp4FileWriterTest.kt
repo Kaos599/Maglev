@@ -61,10 +61,10 @@ class Mp4FileWriterTest {
         }
     }
 
-    private fun ours(formats: List<Format>, samples: List<Sample>, rotation: Int = 0) = file { o ->
+    private fun ours(formats: List<Format>, samples: List<Sample>, rotation: Int = 0, audioLanguage: String? = null) = file { o ->
         Mp4FileWriter(SeekableMuxerOutput.of(o)).use { m ->
             m.rotation = rotation
-            formats.forEach { m.addTrack(it) }
+            formats.forEach { m.addTrack(it, audioLanguage) }
             for (s in samples) m.writeSampleData(s.track, ByteBuffer.wrap(s.bytes), BufferInfo(s.us, s.bytes.size, if (s.key) 1 else 0))
             m.finish()
         }
@@ -118,6 +118,60 @@ class Mp4FileWriterTest {
     private fun merge(vararg t: List<Sample>) = t.toList().flatten().sortedBy { it.us }
 
     @Test fun aVideoWithSoundIsTheFileMedia3Writes() = same(listOf(vp9, aac), merge(pictures(40, 0), sound(40, 1)))
+
+    /** Decode the three five-bit letters from each media header, including version 1 headers. */
+    private fun languages(file: ByteArray): List<String> {
+        val codes = mutableListOf<String>()
+        var offset = at(file, "mdhd")
+        while (offset >= 0) {
+            val packed = ByteBuffer.wrap(file).getShort(offset + if (file[offset + 8].toInt() == 1) 40 else 28).toInt()
+            codes += listOf(10, 5, 0).map { (96 + ((packed shr it) and 31)).toChar() }.joinToString("")
+            offset = at(file, "mdhd", offset + 8)
+        }
+        return codes
+    }
+
+    @Test fun selectedLanguageOverridesOnlyTheSoundTrack() {
+        val video = vp9.buildUpon().setLanguage("fr").build()
+        val samples = merge(pictures(1, 0), sound(1, 1))
+        val result = ours(listOf(video, aac), samples, audioLanguage = "pt-BR")
+        assertEquals(listOf("fra", "por"), languages(result))
+        assertArrayEquals(undated(media3(listOf(video, aac.buildUpon().setLanguage("pt").build()), samples)), undated(result))
+    }
+
+    @Test fun missingOrInvalidSelectionFallsBackToTheSourceThenUndetermined() {
+        fun check(selected: String?, source: String?, expected: String) {
+            val format = aac.buildUpon().setLanguage(source).build()
+            assertEquals("$selected over $source", listOf(expected), languages(ours(listOf(format), sound(1, 0), audioLanguage = selected)))
+        }
+        check(null, null, "und")
+        check("gu", "en", "guj")
+        check("te", null, "tel")
+        check("ml", null, "mal")
+        check("mr", null, "mar")
+        check("pa", null, "pan")
+        check("ur", null, "urd")
+        check("es", null, "spa")
+        check("en", null, "eng")
+        check("ar-EG", null, "ara")
+        check("ta-IN", null, "tam")
+        check("ja-JP", null, "jpn")
+        check("ko", null, "kor")
+        check("bn-BD", null, "ben")
+        check("ru", null, "rus")
+        check(null, "ar", "ara")
+        check("hne", null, "hne")
+        check("und", null, "und")
+        check("und", "hi-IN", "hin")
+        check("zz", "fr", "fra")
+        check("not a tag", "de", "deu")
+        check("GER", null, "deu")
+        check("fre-CA", null, "fra")
+        check("zh_Hant_TW", null, "zho")
+        check("fil-PH", null, "fil")
+        check(null, "zz", "und")
+        check("en--US", null, "und")
+    }
 
     @Test fun shuffledPicturesAreTheFileMedia3Writes() {
         // Groups of I P B B B in decode order, the picture times shuffled as an encoder with B-frames does, and a leading
@@ -176,6 +230,9 @@ class Mp4FileWriterTest {
     @Test fun aVideoOverThirteenHoursGetsA64BitLength() {
         val hour = 3_600_000_000L
         val times = (0..14L * 60).map { Sample(0, it * hour / 60, true, byteArrayOf(1, 2, 3)) }
+        val longSound = ours(listOf(aac), times.map { Sample(0, it.us * 2, true, it.bytes) }, audioLanguage = "gu")
+        assertEquals(1, longSound[at(longSound, "mdhd") + 8].toInt())
+        assertEquals(listOf("guj"), languages(longSound))
         val b = ours(listOf(vp9), times)
         val mdhd = at(b, "mdhd")
         val box = ByteBuffer.wrap(b)

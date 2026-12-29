@@ -24,7 +24,7 @@ export interface GroupSheetProps {
   returnFocusRef?: React.RefObject<any>;
 }
 
-/** The create and edit sheet: an optional name and one of the nine colours. */
+/** The create and edit sheet: an optional name and one of the ten colours. */
 export function GroupSheet({ visible, mode, initial, focus, onSubmit, onClose, returnFocusRef }: GroupSheetProps) {
   const { colors } = useTheme();
   const s = useMemo(() => makeStyles(colors), [colors]);

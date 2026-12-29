@@ -6,7 +6,7 @@ import { useEngineActions, useEngineNotice } from '../../context/EngineContext';
 import { spacing, touch } from '../../constants/theme';
 import { empty, RESTART_MAGLEV } from '../../constants/copy';
 import { NOTICE_LOOK_MS, keepSpans, noticeBottom, noticeLooks, type NoticeSpan } from '../../utils/viewNotice';
-import { onNoticeObstaclesChanged, noticeObstacleReads } from './noticeObstacles';
+import { noticeIsAt, onNoticeObstaclesChanged, noticeObstacleReads } from './noticeObstacles';
 import { useTabBarHeight } from '../tabBarStyle';
 import { tabBarHeight } from '../tabs/tabPrefs';
 import { Banner } from './Banner';
@@ -23,8 +23,8 @@ const NO_TAB_BAR_SCREENS = new Set(['browser-history', 'browser-bookmarks']);
  * The one place engine notices ("Added to Transfers.", "Link copied.", Undo after a remove) show.
  * It sits at the app root so every screen and sheet can raise one. It is a one-line snackbar: the message, then its
  * action (Undo, Retry…) inline, kept until the engine times it out, or a dismiss button for a plain one. A brief one
- * ("Added to Transfers." View) is a small pill instead: tap to open, swipe to dismiss. Everything here sits above whatever
- * floats at its height (noticeObstacles.ts).
+ * ("Added to Transfers." View) is a small pill instead: tap to open, swipe to dismiss. Everything here sits above a
+ * bar at its height, and a floating button moves up out of its way (noticeObstacles.ts).
  *
  * [stuckStart] is set while the downloader hasn't started after a long wait. Its restart stays above the notices, with no
  * time limit and no dismiss, until the start answers. It is placed the same way, but never hidden while it is measured.
@@ -76,9 +76,23 @@ export function NoticeHost({ stuckStart }: { stuckStart?: { failed: boolean; onR
     return () => clearTimeout(limit);
   }, [id]);
 
-  if (!notice && !stuckStart) return null;
   const clearance = NO_TAB_BAR_SCREENS.has(screen) ? 0 : screen === '(tabs)' ? barHeight : OVER_TABS_CLEARANCE;
   const bottom = noticeBottom(insets.bottom + spacing.lg + clearance, height, spans, spacing.sm, window.height - insets.top);
+
+  // Floating buttons move once the place is final, not while it is still being worked out.
+  const settled = id === undefined || placed === id;
+  useEffect(() => {
+    if (!shown) return noticeIsAt(null);
+    if (!settled) return;
+    let latest = true;
+    host.current?.measureInWindow((_x, y, _w, h) => {
+      if (latest) noticeIsAt({ top: y + h - bottom - height, bottom: y + h - bottom });
+    });
+    return () => { latest = false; };
+  }, [shown, settled, bottom, height, window.height]);
+  useEffect(() => () => noticeIsAt(null), []);
+
+  if (!notice && !stuckStart) return null;
   return (
     <View ref={host} style={StyleSheet.absoluteFill} pointerEvents="box-none" collapsable={false} onLayout={look}>
       <View style={[styles.wrap, { bottom }]} pointerEvents="box-none" onLayout={(e) => setHeight(e.nativeEvent.layout.height)}>

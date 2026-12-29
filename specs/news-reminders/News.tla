@@ -16,7 +16,7 @@ Passed == {Milestone(n) : n \in {k \in {5,20,50} : k <= count}}
 SlotAfterUpgrade == IF visible = Notes(version) /\ version > 0 /\ Design # "stale"
                     THEN None ELSE visible
 Init == /\ count = 0 /\ version = 0 /\ age = 336 /\ sent = {}
-        /\ visible = None /\ strikes = 0 /\ enabled = FALSE /\ refused = FALSE /\ fault = None
+        /\ visible = None /\ strikes = 0 /\ enabled = TRUE /\ refused = FALSE /\ fault = None
 
 \* One serialized decision. Ready is the final sample of the phone and action history.
 \* A missed opportunity expires even when another reminder occupies the slot.

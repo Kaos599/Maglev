@@ -1,7 +1,9 @@
 import React, { useRef, useState } from 'react';
 import { Stack } from 'expo-router';
+import * as FileSystem from 'expo-file-system/legacy';
+import { blocklistName, storeBlocklist } from '../../utils/ipBlocklist';
 import * as DocumentPicker from 'expo-document-picker';
-import type { EncryptionMode } from 'maglev-engine';
+import { settingsStore, type EncryptionMode } from 'maglev-engine';
 import { useSettings } from '../../context/SettingsContext';
 import { Banner, Button, ListRow, RadioCard, SectionHeader, Sheet, Toggle } from '../../components/ui';
 import type { PixelIconName } from '../../components/PixelIcon';
@@ -36,21 +38,25 @@ export default function NetworkAdvancedSettings() {
     <Toggle value={value} onValueChange={onValueChange} accessibilityLabel={label} />
   );
 
+  const picking = useRef(false);
   const pickBlocklist = async () => {
+    if (picking.current) return;
+    picking.current = true;
     setFileError(null);
     try {
       const res = await DocumentPicker.getDocumentAsync({ copyToCacheDirectory: true, multiple: false });
       if (res.canceled || !res.assets?.[0]) return;
-      const path = res.assets[0].uri.replace(/^file:\/\//, '');
-      set({ ipFilterPath: path, ipFilterEnabled: true });
+      const file = res.assets[0];
+      await storeBlocklist(FileSystem, file.uri, file.name, (path) => settingsStore.installBlocklist(path));
     } catch {
       setFileError(notices.inline.readFileFailed);
+    } finally {
+      picking.current = false;
     }
   };
 
   const proxyHostValue = n.proxy.host || '—';
-  const blocklistName = n.ipFilterPath ? decodeURIComponent(n.ipFilterPath.split('/').pop() ?? '') : '';
-  const blocklistLine = blocklistSubtitle(blocklistName, n.ipFilterEnabled && n.ipFilterPath ? blocklist : null);
+  const blocklistLine = blocklistSubtitle(blocklistName(n.ipFilterPath ?? ''), n.ipFilterEnabled && n.ipFilterPath ? blocklist : null);
   const encryption = ENCRYPTION_CHOICES.find((o) => o.value === n.encryption) ?? ENCRYPTION_CHOICES[0];
 
   return (

@@ -3,6 +3,7 @@
 //! Kept out of `engine.rs` so that file does not grow further. Every method here is a thin step: it validates input,
 //! calls one function of `DebridJobs` or `SignIn`, and shapes the answer as JSON.
 
+use std::collections::BTreeMap;
 use std::sync::{Arc, OnceLock, Weak};
 use std::time::Duration;
 
@@ -12,6 +13,7 @@ use serde_json::{json, Value};
 use super::client::BoxFut;
 use super::errors::{DebridCode, DebridError};
 use super::jobs::{engine_error, now_ms, AddOptions, ChildState, DebridJobs, Host};
+use super::machine::Child;
 use super::signin::{plan_name, Polled, SignIn};
 use super::tokens::Token;
 use super::{AccountInfo, Cached, Plan, Service};
@@ -37,7 +39,7 @@ impl EngineHost {
 
 impl Host for EngineHost {
     #[allow(clippy::too_many_arguments)]
-    fn start_child(&self, url: &str, job_id: &str, file_key: &str, name: &str, folder: &str, subfolder: Option<&str>, service: &str) -> Result<String, EngineError> {
+    fn start_child(&self, url: &str, job_id: &str, file_key: &str, name: &str, folder: &str, subfolder: Option<&str>, service: &str) -> Result<Child, EngineError> {
         let mut opts = json!({
             "name": name,
             "folder": folder,
@@ -53,7 +55,11 @@ impl Host for EngineHost {
         if subfolder.is_some() {
             opts["sort"] = json!(false);
         }
-        self.downloads.add(url, &opts.to_string()).map(|a| a.id)
+        self.downloads.add(url, &opts.to_string()).map(|a| Child {
+            file_key: file_key.to_owned(),
+            download_id: a.id,
+            transfer_instance: a.transfer_instance,
+        })
     }
 
     fn refresh_child<'a>(
@@ -82,8 +88,12 @@ impl Host for EngineHost {
         self.downloads.network_blocked()
     }
 
-    fn children_of(&self, job_id: &str) -> Vec<(String, String)> {
-        self.downloads.children_of_job(job_id)
+    fn children_of(&self, job_id: &str) -> Vec<Child> {
+        self.downloads.debrid_children(job_id)
+    }
+
+    fn child_instances(&self, job_id: &str) -> BTreeMap<String, Option<String>> {
+        self.downloads.debrid_child_instances(job_id)
     }
 
     fn retry_child(&self, download_id: &str) {
@@ -94,9 +104,8 @@ impl Host for EngineHost {
         self.downloads.expire_link(download_id)
     }
 
-    fn cancel_unfinished_child(&self, download_id: &str) -> Result<(), EngineError> {
-        // The driver checks completion under the same lock that commits the finished file.
-        self.downloads.cancel_unfinished(download_id)
+    fn cancel_unfinished_child(&self, job_id: &str, child: &Child) -> Result<(), EngineError> {
+        self.downloads.cancel_debrid_child(job_id, &child.download_id, child.transfer_instance.as_deref())
     }
 
     fn hold_child(&self, download_id: &str) {
@@ -260,13 +269,20 @@ impl MaglevEngine {
         match action {
             "fetch" => self.debrid.approve(id)?,
             "retry" => self.debrid.retry(id)?,
-            "cancel" => self.debrid.cancel(id)?,
+            "cancel" => return Err(crate::transfer_instance::stale()),
             "resend" => self.debrid.resend(id)?,
             "forget" => self.debrid.forget(id)?,
             "magnet" => return Ok(json!({ "magnet": self.debrid.magnet(id)? })),
             _ => return Err(EngineError::new(ErrorCode::InvalidArgument, "Unknown action")),
         }
         Ok(json!({}))
+    }
+
+    pub fn debrid_cancel_job(&self, id: &str, child_instances_json: &str) -> Result<Value, EngineError> {
+        let expected = serde_json::from_str::<BTreeMap<String, String>>(child_instances_json)
+            .map_err(|_| crate::transfer_instance::stale())?;
+        let outcome = self.debrid.cancel_selected(id, &expected)?;
+        serde_json::to_value(outcome).map_err(|_| EngineError::internal("Couldn't encode the cancellation result"))
     }
 
     /// `files_json` is `"all"` or a list of file keys.

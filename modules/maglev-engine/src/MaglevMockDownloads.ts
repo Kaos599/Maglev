@@ -182,6 +182,7 @@ export class MockDownloads {
       .sort((a, b) => a.addedAt - b.addedAt || (a.id < b.id ? -1 : 1))
       .map((i) => ({
         id: i.id,
+        transferInstance: i.transferInstance,
         urlDisplay: i.urlDisplay,
         backupLinkWhole: !i.privateTab && !i.debridJobId && i.urlDisplay === i.url,
         name: i.name,
@@ -227,14 +228,18 @@ export class MockDownloads {
     }
   }
 
+  instanceOf(id: string): string | undefined {
+    return this.items.get(id)?.transferInstance;
+  }
+
   stateOf(id: string): DownloadSnapshot['state'] | null {
     return this.items.get(id)?.state ?? null;
   }
 
   private checkOptions(options: DownloadOptions | undefined): EngineResult<any> | null {
     const o = options ?? {};
-    if (o.segments !== undefined && (!Number.isInteger(o.segments) || o.segments < 1 || o.segments > 32)) {
-      return fail('INVALID_ARGUMENT', 'Use 1 to 32 connections');
+    if (o.segments !== undefined && (!Number.isInteger(o.segments) || o.segments < 0 || o.segments > 256)) {
+      return fail('INVALID_ARGUMENT', 'Use 1 to 256 parts or Auto');
     }
     if (o.expectedHash) return fail('UNSUPPORTED', "Checking a checksum isn't available yet");
     if (o.stream) return fail('STREAM_UNSUPPORTED', "Maglev can't save this kind of stream yet.");
@@ -329,6 +334,7 @@ export class MockDownloads {
     const id = `dl_${(++this.seq).toString(16).padStart(idDigits, '0')}`;
     const item: Item = {
       id,
+      transferInstance: `mock-${id}`,
       url: check.url,
       urlDisplay: check.display,
       name,

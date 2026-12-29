@@ -2,7 +2,7 @@
 
 _Maglev را روی Android 7.0 یا بالاتر در کمتر از یک دقیقه نصب کنید، APK مناسب معماری گوشی‌تان را انتخاب کنید، کلید امضا را بررسی کنید و به‌روز بمانید._
 
-**پاسخ کوتاه:** Maglev-v1.7-universal.apk را دانلود کنید (روی هر گوشی ⁦Android 7.0+⁩ کار می‌کند)، آن را باز کنید و **نصب** را بزنید. رایگان، متن‌باز و بدون نیاز به حساب.
+**پاسخ کوتاه:** Maglev-v1.8-universal.apk را دانلود کنید (روی هر گوشی ⁦Android 7.0+⁩ کار می‌کند)، آن را باز کنید و **نصب** را بزنید. رایگان، متن‌باز و بدون نیاز به حساب.
 
 ## نصب در ۴ گام
 
@@ -25,15 +25,15 @@ Maglev یک برنامه Android برای گوشی‌ها، تبلت‌ها، ک
 
   ### کدام فایل APK را انتخاب کنم؟ (دانلود کوچک‌تر)
 
-هر نسخه در GitHub شامل چهار فایل است. نسخه کنونی **1.7** است.
+هر نسخه در GitHub شامل چهار فایل است. نسخه کنونی **1.8** است.
 
         فایل
         برای چه چیزی انتخابش کنم
 
-      - `Maglev-v1.7-arm64-v8a.apk`: Most phones from the last six years
-- `Maglev-v1.7-armeabi-v7a.apk`: Older 32-bit phones
-- `Maglev-v1.7-x86_64.apk`: Chromebooks and emulators
-- `Maglev-v1.7-universal.apk`: Any device, if you are not sure
+      - `Maglev-v1.8-arm64-v8a.apk`: Most phones from the last six years
+- `Maglev-v1.8-armeabi-v7a.apk`: Older 32-bit phones
+- `Maglev-v1.8-x86_64.apk`: Chromebooks and emulators
+- `Maglev-v1.8-universal.apk`: Any device, if you are not sure
 
   ### به‌روزرسانی خودکار با Obtainium
 

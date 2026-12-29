@@ -275,7 +275,7 @@ impl Downloads {
                     r.kept_existing = true;
                 });
                 self.save();
-                self.release_hold(id);
+                self.release_hold(id)?;
                 Ok(())
             }
             // Another app's part stays where it is: starting over means a new name beside it.
@@ -317,7 +317,7 @@ impl Downloads {
                     r.notice = None;
                 });
                 self.save();
-                self.release_hold(id);
+                self.release_hold(id)?;
                 Ok(())
             }
             (Kind::Part, "start_over") => {
@@ -329,7 +329,7 @@ impl Downloads {
                     Ok(())
                 }).unwrap_or(Ok(())).map_err(|ev: Event| super::actions::storage_error(&ev))?;
                 self.save();
-                self.release_hold(id);
+                self.release_hold(id)?;
                 Ok(())
             }
             _ => bad(),
@@ -478,16 +478,16 @@ impl Downloads {
             r.queued = false;
         });
         self.save();
-        self.release_hold(id);
+        self.release_hold(id)?;
         Ok(())
     }
 
     /// Lets a download that waited on an answer go on.
-    fn release_hold(self: &Arc<Self>, id: &str) {
+    fn release_hold(self: &Arc<Self>, id: &str) -> Result<(), EngineError> {
         if matches!(self.state_of(id), Some(State::Paused(_))) {
-            self.dispatch(id, Event::UserResume);
-            self.pump();
+            self.resume(id)?;
         }
+        Ok(())
     }
 
     /// A download that waits on a file already there must not start by itself: a resume, a retry or the end of a
@@ -563,7 +563,7 @@ impl Downloads {
             Some(k) => {
                 let Ok(key) = stream::fetch::fetch_vec(ctx, &k.uri, None, 64).await else { return false };
                 let Ok(key): Result<[u8; 16], _> = key.try_into() else { return false };
-                match stream::fetch::decrypt_aes128_cbc(&key, &k.iv, &raw) {
+                match stream::fetch::decrypt_aes128_cbc(&key, &k.iv, raw) {
                     Ok(d) => d,
                     Err(_) => return false,
                 }

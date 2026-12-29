@@ -766,10 +766,17 @@ impl MaglevEngine {
                     foreign_left: Vec::new(),
                     total_bytes: 0,
                 };
-                let claim = self.claim_fresh(&id, initial_meta(Some(pending.clone())))
-                    .ok_or_else(|| EngineError::duplicate(id.clone()))?;
-                self.save_fresh_ticket(&id, ticket.as_deref())?;
-                let backup_instance_id = self.meta.lock().get(&id).and_then(|row| row.backup_instance_id.clone());
+                let mut initial = initial_meta(Some(pending.clone()));
+                let (claim, result) = if opts.restore_from_backup {
+                    initial.backup_instance_id = crate::meta::backup_instance_id();
+                    self.claim_restored(&id, initial, pause_epoch)?
+                } else {
+                    let claim = self.claim_fresh(&id, initial)
+                        .ok_or_else(|| EngineError::duplicate(id.clone()))?;
+                    let transfer_instance = self.save_fresh_ticket(&id, ticket.as_deref())?;
+                    let backup_instance_id = self.meta.lock().get(&id).and_then(|row| row.backup_instance_id.clone());
+                    (claim, Self::pending_add_result(&id, transfer_instance, backup_instance_id))
+                };
                 if opts.down_limit_bps.is_some() || opts.up_limit_bps.is_some() {
                     self.remember_limits(
                         &id,
@@ -779,16 +786,13 @@ impl MaglevEngine {
                         ),
                     );
                 }
-                self.register_pending(id.clone(), pending, Some(claim));
-                AddResult {
-                    repaired: false,
-                    info_hash: id.clone(),
-                    id,
-                    backup_instance_id,
-                    needs_choice: None,
-                    hold_reason: None,
-                    existing: None,
+                self.register_pending(id, pending, Some(claim));
+                if opts.restore_from_backup {
+                    // The saved claim already owns its receipt. Shutdown after the
+                    // commit must not turn this accepted add into a rejection.
+                    return Ok(result);
                 }
+                result
             }
             Source::Url(_) | Source::File(_) => {
                 let mut resolved = self.run(
@@ -814,6 +818,7 @@ impl MaglevEngine {
                     }
                     self.retry_saved_with_ticket(&id, hash, Some(resolved.torrent_bytes), opts.host_ticket.as_deref())?;
                     return self.record_torrent_add(ticket.as_deref(), pause_epoch, AddResult {
+                        transfer_instance: None,
                         repaired: true,
                         info_hash: id.clone(),
                         id,
@@ -846,7 +851,7 @@ impl MaglevEngine {
                 meta.private_discovery = resolved.private;
                 let claim = self.claim_fresh(&id, meta)
                     .ok_or_else(|| EngineError::duplicate(id.clone()))?;
-                self.save_fresh_ticket(&id, ticket.as_deref())?;
+                let transfer_instance = self.save_fresh_ticket(&id, ticket.as_deref())?;
                 let backup_instance_id = self.meta.lock().get(&id).and_then(|row| row.backup_instance_id.clone());
                 let owner = self.clone();
                 let install = async move { owner.install_fresh(claim, resolved, opts).await };
@@ -861,6 +866,7 @@ impl MaglevEngine {
                     (None, None)
                 };
                 AddResult {
+                    transfer_instance,
                     repaired: false,
                     info_hash: id.clone(),
                     id,
@@ -874,22 +880,26 @@ impl MaglevEngine {
         self.record_torrent_add(ticket.as_deref(), pause_epoch, result)
     }
 
-    fn save_fresh_ticket(&self, id: &str, ticket: Option<&str>) -> Result<(), EngineError> {
-        if ticket.is_none() {
-            self.save_meta();
-            return Ok(());
-        }
+    fn save_fresh_ticket(
+        &self, id: &str, ticket: Option<&str>,
+    ) -> Result<Option<String>, EngineError> {
         let mut meta = self.meta.lock();
         if self.shutting_down.load(Ordering::SeqCst) {
             meta.remove(id);
             return Err(EngineError::not_initialized());
         }
+        let token = crate::transfer_instance::new();
+        meta.update(id, |m| m.transfer_instance = token.clone());
         if let Err(e) = meta.save() {
-            warn!("could not save torrent add ticket: {e}");
-            meta.remove(id);
-            return Err(EngineError::internal("Maglev couldn't save this torrent. Try again."));
+            warn!("could not save torrent add: {e}");
+            if ticket.is_some() {
+                meta.remove(id);
+                return Err(EngineError::internal("Maglev couldn't save this torrent. Try again."));
+            }
+            meta.update(id, |m| m.transfer_instance = None);
+            return Ok(None);
         }
-        Ok(())
+        Ok(token)
     }
 
     fn record_torrent_add(
@@ -973,9 +983,60 @@ impl MaglevEngine {
         TorrentTicketFinish::Published
     }
 
-    pub(super) fn claim_fresh(&self, id: &str, initial: TorrentMeta) -> Option<AdmissionGuard> {
-        // Both file and magnet callers can pass is_known before either has inserted a row.
+    fn pending_add_result(
+        id: &str, transfer_instance: Option<String>, backup_instance_id: Option<String>,
+    ) -> AddResult {
+        AddResult {
+            transfer_instance,
+            repaired: false,
+            info_hash: id.to_owned(),
+            id: id.to_owned(),
+            backup_instance_id,
+            needs_choice: None,
+            hold_reason: None,
+            existing: None,
+        }
+    }
+
+    pub(super) fn claim_restored(
+        &self, id: &str, mut initial: TorrentMeta, pause_epoch: u64,
+    ) -> Result<(AdmissionGuard, AddResult), EngineError> {
+        if initial.backup_instance_id.is_none() {
+            return Err(crate::transfer_instance::not_saved());
+        }
         let mut meta = self.meta.lock();
+        if self.shutting_down.load(Ordering::SeqCst) {
+            return Err(EngineError::not_initialized());
+        }
+        initial.transfer_instance = Some(crate::transfer_instance::new()
+            .ok_or_else(crate::transfer_instance::not_saved)?);
+        let result = Self::pending_add_result(
+            id, initial.transfer_instance.clone(), initial.backup_instance_id.clone(),
+        );
+        if initial.host_ticket.is_some() {
+            initial.host_pause_epoch = Some(pause_epoch);
+            initial.host_add_result = Some(Box::new(result.clone()));
+        }
+        let claim = self.claim_fresh_locked(&mut meta, id, initial)
+            .ok_or_else(|| EngineError::duplicate(id.to_owned()))?;
+        // A tick or the shutdown checkpoint must never save the inserted row
+        // between a failed publication and its rollback.
+        if let Err(e) = meta.save() {
+            warn!("could not save restored torrent add: {e}");
+            meta.remove(id);
+            return Err(crate::transfer_instance::not_saved());
+        }
+        Ok((claim, result))
+    }
+
+    pub(super) fn claim_fresh(&self, id: &str, initial: TorrentMeta) -> Option<AdmissionGuard> {
+        self.claim_fresh_locked(&mut self.meta.lock(), id, initial)
+    }
+
+    fn claim_fresh_locked(
+        &self, meta: &mut MetaStore, id: &str, initial: TorrentMeta,
+    ) -> Option<AdmissionGuard> {
+        // Both file and magnet callers can pass is_known before either has inserted a row.
         if meta.contains(id) || self.admitting.lock().contains_key(id) {
             return None;
         }
@@ -1353,6 +1414,27 @@ impl MaglevEngine {
         indices_json: &str,
         dir: &str,
     ) -> Result<(), EngineError> {
+        self.resolve_files_checked(id, action, indices_json, dir, "null")
+    }
+
+    pub fn resolve_files_checked(
+        self: &Arc<Self>,
+        id: &str,
+        action: &str,
+        indices_json: &str,
+        dir: &str,
+        file_selection_json: &str,
+    ) -> Result<(), EngineError> {
+        if action == "stop" {
+            let selection: super::control::FileRemovalSelection = serde_json::from_str(file_selection_json)
+                .map_err(|_| crate::transfer_instance::stale())?;
+            let indices: HashSet<u32> = serde_json::from_str(indices_json)
+                .map_err(|_| EngineError::new(ErrorCode::InvalidSource, "The file choices couldn't be read"))?;
+            if selection.files.iter().map(|file| file.index).collect::<HashSet<_>>() != indices {
+                return Err(crate::transfer_instance::stale());
+            }
+            return self.remove_selected_files(id, &selection, true).map(|_| ());
+        }
         let (id, hash) = Self::parse_id(id)?;
         let Some(h) = self.find(hash) else {
             return self.resolve_held(&id, action, dir);
@@ -1373,28 +1455,6 @@ impl MaglevEngine {
             Ok(v)
         };
         match action {
-            "stop" => {
-                // The remove-file path; a file that is already gone is not an error.
-                let indices = parse_indices()?;
-                let json = serde_json::to_string(&indices).map_err(|_| bad_indices())?;
-                self.remove_files(&id, &json)?;
-                let stats = h.stats();
-                let judged = self.judge_files(&id, &h, &stats).map(|(_, states)| states);
-                let found = judged.as_deref().and_then(rollup);
-                self.set_meta_health(&id, found);
-                // An answer: the count starts again from the files still gone, without the ones just removed.
-                let still: Vec<u32> = judged
-                    .iter()
-                    .flatten()
-                    .filter(|(_, s)| *s == FileState::Missing)
-                    .map(|(i, _)| *i)
-                    .collect();
-                self.meta.lock().update(&id, |m| {
-                    m.missing.clear();
-                    grow_missing(m, &still);
-                });
-                self.save_meta();
-            }
             "again" => {
                 let indices = parse_indices()?;
                 let set = self.valid_file_set(&h, &indices)?;

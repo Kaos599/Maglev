@@ -1,4 +1,4 @@
-//! The Maglev engine: one tokio runtime (2 workers) and one librqbit `Session`.
+//! The Maglev engine: one shared Tokio runtime and one librqbit `Session`.
 //!
 //! Every public method here is blocking and is meant to be called from a Kotlin `Dispatchers.IO` thread.
 //! Torrent ids are lower case 40 character hex info hashes. Queue, seed-limit and governance decisions
@@ -74,6 +74,25 @@ use crate::types::{
     can_open_for_write, choose_torrent_dir, existing_in, file_is_blank, foreign_file_in, longer_file_in, subfolder_for, AddOptions, Detail, ErrorInfo,
     ExistingFiles, FileDetail, FileEntry, Metadata, PeerDetail, ReadyFiles, Snapshot, TrackerDetail,
 };
+
+// Tokio counts blocking threads separately from async workers. Allow a full
+// 32-part download to hand off its workers, with at most 38 runtime threads
+// (36 on low-memory phones). Further blocking jobs queue until a thread frees up.
+const MAX_BLOCKING_THREADS: usize = 32;
+
+fn worker_count(cores: std::io::Result<std::num::NonZeroUsize>, low_memory: bool) -> usize {
+    cores.map(usize::from).unwrap_or(2).clamp(2, if low_memory { 4 } else { 6 })
+}
+
+fn shared_runtime(workers: usize) -> std::io::Result<Runtime> {
+    tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(workers)
+        .max_blocking_threads(MAX_BLOCKING_THREADS)
+        .thread_keep_alive(Duration::from_secs(5))
+        .thread_name("maglev-rt")
+        .enable_all()
+        .build()
+}
 
 mod snapshot;
 mod news;
@@ -430,6 +449,8 @@ pub(crate) enum TorrentTicketFinish {
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct AddResult {
+    #[serde(rename = "transferInstance", skip_serializing_if = "Option::is_none")]
+    pub transfer_instance: Option<String>,
     /// Matching metadata repaired an existing row. Its saved folder and pause intent win.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub repaired: bool,
@@ -1086,17 +1107,10 @@ impl MaglevEngine {
         }
         let network_off = NETWORK_OFF.load(Ordering::SeqCst);
 
-        let runtime = tokio::runtime::Builder::new_multi_thread()
-            .worker_threads(2)
-            .thread_name("maglev-rt")
-            .enable_all()
-            .build()
-            .map_err(|_| {
-                EngineError::new(
-                    ErrorCode::EngineUnavailable,
-                    "The download engine couldn't start",
-                )
-            })?;
+        let workers = worker_count(std::thread::available_parallelism(), crate::http_dl::stream::low_memory());
+        let runtime = shared_runtime(workers).map_err(|_| {
+            EngineError::new(ErrorCode::EngineUnavailable, "The download engine couldn't start")
+        })?;
         let handle = runtime.handle().clone();
         // librqbit may add extra peers over mobile data through Boost's relay while Boost holds it.
         crate::boost_torrent::install(handle.clone());
@@ -1186,7 +1200,7 @@ impl MaglevEngine {
         if session.has_deferred_restores() {
             config_warning = Some(join_warnings(
                 config_warning.take(),
-                "Some torrents couldn’t load. Tap Retry or open the original .torrent file.".into(),
+                "Some torrents couldn’t load. Tap Retry.".into(),
             ));
         }
 
@@ -1431,7 +1445,7 @@ impl MaglevEngine {
             // has no signed query): nothing is added, and the caller gives that download the link (`refresh_download_url`).
             // The refresh reads the network for up to a minute, so it is not done here, inside the caller's add.
             Err(e) if e.code == ErrorCode::Duplicate && e.id.as_deref().is_some_and(|id| self.downloads.is_needs_link(id)) => {
-                Ok(AddedDownload { id: e.id.clone().unwrap_or_default(), refresh_link: true })
+                Ok(AddedDownload { id: e.id.clone().unwrap_or_default(), transfer_instance: None, refresh_link: true })
             }
             other => other,
         }
@@ -1440,6 +1454,16 @@ impl MaglevEngine {
     /// The user allows the typed host of a download that failed with `LAN_ADDRESS`. The caller retries afterwards.
     pub fn allow_lan_host(&self, id: &str) -> Result<(), EngineError> {
         self.run(Duration::from_secs(15), self.downloads.allow_lan_host(id))?
+    }
+
+    pub fn pause_download_by_hand(&self, id: &str) -> Result<(), EngineError> {
+        self.downloads.pause_by_hand(id)
+    }
+
+    pub fn resume_restored_download(
+        &self, id: &str, instance: &str,
+    ) -> Result<crate::http_dl::rules::ResumeReceipt, EngineError> {
+        self.downloads.resume_restored(id, instance)
     }
 
     pub fn pause_download(&self, id: &str) -> Result<(), EngineError> {
@@ -1480,13 +1504,14 @@ impl MaglevEngine {
         if auto { self.downloads.retry_auto(id) } else { self.downloads.retry(id) }
     }
 
-    pub fn remove_download(&self, id: &str, delete_files: bool) -> Result<(), EngineError> {
-        self.downloads.remove(id, delete_files)
+    pub fn remove_download_instance(
+        &self, id: &str, delete_files: bool, transfer_instance: &str, only_unfinished: bool, delete_current_file: bool,
+    ) -> Result<serde_json::Value, EngineError> {
+        self.downloads.remove_instance(id, delete_files, transfer_instance, only_unfinished, delete_current_file)
     }
 
-    /// Cancel from a download's own notification: never touches a download that has already finished.
-    pub fn cancel_download(&self, id: &str) -> Result<(), EngineError> {
-        self.downloads.cancel_unfinished(id)
+    pub fn download_again(&self, id: &str, transfer_instance: &str) -> Result<control::Admitted, EngineError> {
+        self.downloads.redownload(id, transfer_instance)
     }
 
     pub fn refresh_download_url(&self, id: &str, url: &str, options_json: &str) -> Result<(), EngineError> {

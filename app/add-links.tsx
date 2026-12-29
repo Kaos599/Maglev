@@ -15,6 +15,7 @@ import { SaveToCard, SaveBlockedBanner } from '../components/add/SaveToCard';
 import { useSaveTo } from '../components/add/useSaveTo';
 import { ChipGroup, friendlyPath } from '../components/settings/SettingsParts';
 import { useBrowserPrefs } from '../utils/prefs/browser';
+import { isPostLink } from '../utils/videoSites';
 import { PLAYLIST_QUALITIES, defaultPlaylistQuality, type PlaylistQuality } from '../utils/videoPlaylist';
 import { START_ENGINE_LABEL, engineStoppedBody, isEngineStopped } from '../utils/addErrorNotice';
 import { refreshBatchUndoTimeout } from '../utils/batchUndoNative';
@@ -74,7 +75,7 @@ function lineOf(l: FoundLink, have: boolean, serviceOn: boolean): string {
     case 'playlist': return C.lines.playlist;
     case 'own_network': return C.lines.ownNetwork;
     case 'unsupported': return C.lines.unsupported;
-    case 'video': return C.lines.video(host);
+    case 'video': return isPostLink(l.url) ? C.lines.post(host) : C.lines.video(host);
     case 'stream': return C.lines.stream(host);
     case 'file': return C.lines.file(host);
     default: return C.lines.later;

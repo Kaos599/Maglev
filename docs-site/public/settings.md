@@ -1,8 +1,8 @@
 # Maglev settings reference
 
-_Complete index of all 40 Settings screens and 260 options in Maglev for Android, with plain-English explanations and defaults._
+_Complete index of all 40 Settings screens and 263 options in Maglev for Android, with plain-English explanations and defaults._
 
-Use the search box at the top of the **Settings** tab in Maglev to jump directly to any option and highlight it. This page lists all 260 options across 40 screens.
+Use the search box at the top of the **Settings** tab in Maglev to jump directly to any option and highlight it. This page lists all 263 options across 40 screens.
 
 ## About
 
@@ -31,7 +31,7 @@ Use the search box at the top of the **Settings** tab in Maglev to jump directly
 | Resume after restart | When downloads finish | Continues downloads after the phone restarts or Maglev updates. Default: On. |
 | Start shared links right away | Adding downloads | Starts shared magnets, torrent files and file links at once with all their files, with no card. Default: Off. A torrent file from a file manager still asks which files, and web pages still show the card. |
 | Ask about copied links | Adding downloads | Asks whether to download a link on your clipboard when you open Maglev. Default: On. Android shows a notice when Maglev reads the clipboard. |
-| Parts per download | Link downloads | Sets how many connections a link download uses. Default: 8. More parts can be faster; some servers refuse many at once and Maglev then uses one. |
+| Parts per download | Link downloads | Sets how many parts to split a link download into. Default: 8. Choose up to 256 parts. Maglev requests up to 32 at once, plus up to four with Boost. Auto (experimental) adjusts up to eight connections. Servers without range support use one. |
 | Video stream parts at once | Link downloads | Sets how many pieces of a video stream are fetched at once. Default: 6. More can be faster on a fast connection and uses more memory. |
 | Retry failed downloads | Link downloads | Sets the wait before a failed link download tries again by itself, from 1 to 1440 minutes, or Off. Default: 5 min. Only downloads that failed on a bad connection or a busy server try again. |
 | Retry with no limit | Link downloads | Keeps retrying a failed download at the same wait instead of stopping after three tries. Default: Off. Only shown when Retry failed downloads is not Off. |
@@ -65,7 +65,7 @@ Use the search box at the top of the **Settings** tab in Maglev to jump directly
 | Speed totals | General | Shows total download and upload speed above your transfers, with Pause all. Default: Off. |
 | Tabs | General | Chooses which tabs appear in the bar and their order; Transfers and Settings always show. Default: Feeds is hidden. The Assistant tab only appears while the Assistant is on in Settings. |
 | Reorder tabs | General | Opens a sheet where you move tabs up or down to change their order. |
-| Show tab names | General | Shows the name under each icon in the bottom bar. When off, the bar shows icons only and is lower. Default: On. With names off, hold a tab to see its name. |
+| Show tab names | General | Shows the name under each icon in the bottom bar. When off, the bar shows icons only and is lower. Default: Off. With names off, hold a tab to see its name. |
 | App icon | General | Picks the launcher icon Maglev uses on your home screen. Default: Teal. Android only; the change appears after you leave Maglev. |
 | Swipe to pause or remove | General | Lets you swipe a download right to pause or resume it, or left to remove it from the list. Default: On. Removing a download from the list keeps its files. |
 | Vibration | General | Turns short buzzes on taps, on downloads that start and on downloads that finish on or off. Default: On. Notification vibration is set in Android settings instead. |
@@ -179,7 +179,7 @@ Use the search box at the top of the **Settings** tab in Maglev to jump directly
 
 | Option | Section | Notes |
 |---|---|---|
-| Hide small files in Find videos | Found files | Hides video and audio under 1 MB and images under 50 KB in the list of found files. Default: On. |
+| Hide small files in Found | Found files | Hides video and audio under 1 MB and images under 50 KB in the list of found files. Default: On. |
 | Say when files are found | Found files | Says in a short note how many files a page has, once it has loaded. Only while the Found button is off, since the button already shows the count. Default: On. |
 | Name found files after the page | Found files | Names a found file after the page when the site gives it a meaningless name. Default: On. |
 | Show Found button | Found files | Shows a download button over web pages, with the number of files the page has. Its sign shows how the files and videos you started from the page are doing, not torrents. Hold and drag it to move it, or choose its place; Found is always in the page's ⋮ menu too. Default: On. |
@@ -198,6 +198,8 @@ Use the search box at the top of the **Settings** tab in Maglev to jump directly
 | Open links from other apps | Links from other apps | Makes Maglev your default browser for links that other apps open. Default: On. Turn it off to let Android use another browser or ask you each time. |
 | Desktop site by default | Pages | Asks sites for their desktop version by default. Default: Off. |
 | Text size | Text size | Sets the text size for pages, from 50% to 200%. Default: 100%. Raise it when text is hard to read on small pages. |
+| Site icons | Tabs | Shows site icons in tabs, groups, bookmarks, history and on the start page. In the bottom bar, tap another icon to switch tabs or the current icon to close it. Turning this off shows site names in the bar and hides site icons throughout the browser. Default: On. |
+| Hide website content in tab previews | Tabs | Hides screenshots in regular and private tabs. Titles and site names stay visible. Private screenshots stay in memory and disappear when private browsing ends. Default: Off. |
 | Open links in this group | Tabs | Puts a link that a tab opens into that tab's group. Default: Off. Turn it on if you keep your tabs in groups. |
 | Dark pages | Pages | Darkens pages that only have a light look while Maglev is dark. Default: On. |
 
@@ -208,6 +210,7 @@ Use the search box at the top of the **Settings** tab in Maglev to jump directly
 | Who saves and fills | General | Choose your phone's password app or Maglev. Only that one offers to save and fill in passwords in the browser. If your phone has a password app set, it stays in charge until you change this. |
 | Ask to save passwords | Saved in Maglev | Turns the question off on every site. Filling in saved passwords still works. Maglev never asks in private tabs or on pages without https. Default: On. |
 | Saved passwords | Saved in Maglev | Search, show, copy, edit and delete saved passwords, or add one by hand. Showing, copying, changing and deleting ask for your fingerprint or screen lock. |
+| Undo the last import | Saved in Maglev | For 24 hours after an import, you can remove passwords it added and restore passwords it replaced. Passwords you edited afterward stay as they are. |
 | Import passwords | Saved in Maglev | Reads a CSV or JSON file from another browser or password app. You see what is in it before anything is added, and you can undo the import. |
 | Export passwords | Saved in Maglev | Writes a CSV file that other browsers can import. Anyone who opens the file can read the passwords in it. |
 | Sites that never ask | Saved in Maglev | Sites where you tapped Never for this site. Remove one to be asked again. |

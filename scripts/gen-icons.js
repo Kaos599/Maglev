@@ -29,6 +29,7 @@ const MAP = {
   github: 'github',
   // actions
   plus: 'plus',
+  'plus-box': 'plus-box',
   minus: 'minus',
   'arrow-up': 'arrow-up',
   'arrow-down': 'arrow-down',

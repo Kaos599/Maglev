@@ -44,6 +44,7 @@ pub mod timing;
 pub mod torrent_limits;
 pub mod trackers;
 pub mod types;
+mod transfer_instance;
 
 #[cfg(feature = "jni-bridge")]
 pub mod jni;

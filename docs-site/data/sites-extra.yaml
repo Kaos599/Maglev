@@ -1,5 +1,5 @@
 photo_sites: |
-  Maglev can save photos from public posts on **Instagram**, **X**, **Bluesky**, **Pinterest**, **Tumblr**, and **Flickr**. Switch between **Photo**, **Video**, **Audio**, and **All** on the download options sheet.
+  Maglev can save photos from public posts on **Instagram**, **Bluesky**, **Pinterest**, **Tumblr**, and **Flickr**. Switch between **Photo**, **Video**, **Audio**, and **All** on the download options sheet. X no longer lets Maglev read the photos of a post without a video; videos on X still work.
 cloud_shares: |
   Maglev recognizes public share links from **Google Drive**, **OneDrive**, **SharePoint**, and **MediaFire**. Private or rate-limited links may require opening them in a browser.
 sign_in_note: |

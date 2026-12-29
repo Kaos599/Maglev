@@ -5,7 +5,7 @@ sidebar:
   order: 4
 ---
 
-Maglev organizes everything into a bottom tab bar. You can hide or reorder tabs in **Settings → Appearance → Tabs**, or turn off **Show tab names** there for a lower bar with icons only.
+Maglev organizes everything into a bottom tab bar. You can hide or reorder tabs in **Settings → Appearance → Tabs**, or turn on **Show tab names** there to add labels below the icons.
 
 <div class="maglev-shots">
   <figure class="maglev-shot">

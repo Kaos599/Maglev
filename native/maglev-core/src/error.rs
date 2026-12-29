@@ -11,6 +11,7 @@ pub enum ErrorCode {
     InvalidSource,
     Duplicate,
     MetadataTimeout,
+    MemberAccessDenied,
     Network,
     NotFound,
     DiskFull,
@@ -26,6 +27,8 @@ pub enum ErrorCode {
     InvalidArgument,
     /// The torrent has no metadata yet (a magnet that is still resolving).
     NotReady,
+    StaleTransfer,
+    NotActive,
     /// The torrent is moving or checking, so the call can't run now.
     InvalidState,
     Internal,
@@ -102,6 +105,7 @@ impl ErrorCode {
         match self {
             ErrorCode::InvalidSource => "INVALID_SOURCE",
             ErrorCode::Duplicate => "DUPLICATE",
+            ErrorCode::MemberAccessDenied => "MEMBER_ACCESS_DENIED",
             ErrorCode::MetadataTimeout => "METADATA_TIMEOUT",
             ErrorCode::Network => "NETWORK",
             ErrorCode::NotFound => "NOT_FOUND",
@@ -115,6 +119,8 @@ impl ErrorCode {
             ErrorCode::Unsupported => "UNSUPPORTED",
             ErrorCode::InvalidArgument => "INVALID_ARGUMENT",
             ErrorCode::NotReady => "NOT_READY",
+            ErrorCode::StaleTransfer => "STALE_TRANSFER",
+            ErrorCode::NotActive => "NOT_ACTIVE",
             ErrorCode::InvalidState => "INVALID_STATE",
             ErrorCode::Internal => "INTERNAL",
             ErrorCode::Cancelled => "CANCELLED",
@@ -149,6 +155,30 @@ impl ErrorCode {
     }
 }
 
+/// Which playlist the interactive stream probe was reading.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MediaStage {
+    Root,
+    Quality,
+}
+
+/// Only fixed categories cross the bridge, never playlist contents or addresses.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum MediaReason {
+    Empty,
+    Nested,
+    ChangedInit,
+    Page,
+    Live,
+    Protected,
+    Unsupported,
+    Http,
+    Network,
+    TooLarge,
+}
+
 /// A failure that is turned into `{"ok":false,"code":...,"message":...}`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct EngineError {
@@ -162,6 +192,7 @@ pub struct EngineError {
     pub merged_trackers: Option<usize>,
     /// Set for `HTTP_STATUS`: the status the server answered.
     pub http_status: Option<u16>,
+    pub(crate) media: Option<(MediaStage, MediaReason)>,
 }
 
 impl EngineError {
@@ -173,6 +204,7 @@ impl EngineError {
             retry_after_secs: None,
             merged_trackers: None,
             http_status: None,
+            media: None,
         }
     }
 
@@ -200,6 +232,7 @@ impl EngineError {
             retry_after_secs: None,
             merged_trackers: None,
             http_status: None,
+            media: None,
         }
     }
 
@@ -258,6 +291,10 @@ impl EngineError {
         }
         if let Some(status) = self.http_status {
             m.insert("http_status".into(), Value::from(status));
+        }
+        if let Some((stage, reason)) = self.media {
+            m.insert("media_stage".into(), json!(stage));
+            m.insert("media_reason".into(), json!(reason));
         }
         Value::Object(m).to_string()
     }
@@ -502,6 +539,8 @@ mod tests {
             serde_json::to_string(&ErrorCode::MetadataTimeout).unwrap(),
             "\"METADATA_TIMEOUT\""
         );
+        assert_eq!(serde_json::to_string(&ErrorCode::MemberAccessDenied).unwrap(), "\"MEMBER_ACCESS_DENIED\"");
+        assert_eq!(ErrorCode::MemberAccessDenied.as_str(), "MEMBER_ACCESS_DENIED");
         assert_eq!(ErrorCode::MetadataTimeout.as_str(), "METADATA_TIMEOUT");
         assert_eq!(
             serde_json::to_string(&ErrorCode::Cancelled).unwrap(),

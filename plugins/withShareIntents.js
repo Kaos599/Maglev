@@ -248,7 +248,10 @@ function withShareIntents(config) {
       // asset), so the share card and the app always agree on what a video link is.
       const assets = path.join(c.modRequest.platformProjectRoot, 'app', 'src', 'main', 'assets');
       fs.mkdirSync(assets, { recursive: true });
-      fs.copyFileSync(path.join(c.modRequest.projectRoot, 'constants', 'videoHosts.json'), path.join(assets, 'videoHosts.json'));
+      // readerSites.json is every site the reader knows (videosites/ReaderSites.kt), shared the same way.
+      for (const name of ['videoHosts.json', 'readerSites.json']) {
+        fs.copyFileSync(path.join(c.modRequest.projectRoot, 'constants', name), path.join(assets, name));
+      }
       return c;
     },
   ]);

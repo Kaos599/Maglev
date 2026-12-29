@@ -103,7 +103,7 @@ export type BrowserLoadErrorEvent = { url: string; kind: BrowserLoadErrorKind };
 
 export type BrowserFoundEvent = { documentId?: string; items: FoundItem[]; removedIds?: string[] };
 /** What plays on the page: files players opened by address, and the HLS playlists behind media-source players. */
-export type BrowserPlayingMediaEvent = { documentId?: string; urls: string[]; streams: string[] };
+export type BrowserPlayingMediaEvent = { documentId?: string; ids: string[]; streamIds: string[] };
 /** `page` is the count for this page load; `total` is the count since the browser opened. */
 export type BrowserBlockedCountEvent = { page: number; total: number; view: string };
 /** `tapped`: the user typed or tapped to get this file. A download the page starts on its own has `tapped: false` and only joins the Files list. */
@@ -129,7 +129,7 @@ export type BrowserDownloadRequestEvent = {
 export type BrowserMagnetEvent = { uri: string };
 export type BrowserRefusedEvent = { url: string; reason: BrowserRefusalReason };
 /**
- * `drm`: the page uses protected video. `blob`: the player streams in a way Maglev can't save.
+ * `drm`: the page uses protected video. `blob`: the player uses a local address. A playlist can still appear later.
  * `fileBusy`, `fileFailed`, `fileTooBig`, `fileNoSpace`: copying a file the page built itself (it is working, couldn't, is over the size limit, doesn't fit).
  */
 export type BrowserNoteEvent =
@@ -226,6 +226,8 @@ export type MaglevBrowserProps = {
   /** Private browsing: the page cache is bypassed while true. */
   privateMode?: boolean;
   mediaInspection?: boolean;
+  previewDocument?: string;
+  showSiteIcons?: boolean;
   /** Pull down at the top of a page to reload it. Default true. */
   pullToRefresh?: boolean;
   /** Refuse third-party cookies ("Block cookies from other sites"). Default true. */
@@ -304,6 +306,8 @@ export type MaglevBrowserRef = {
   clearFind(): Promise<void>;
   /** Save as PDF: opens Android's print screen for this page. Never rejects. */
   savePage(): Promise<SavePageAnswer>;
+  /** Takes the tab's picture from the screen. Call it just before the tab list or another tab covers the page. Never rejects. */
+  picturePage(): Promise<void>;
   /** Clears this page's localStorage and sessionStorage (main frame only). Reload afterwards. Rejects with VIEW_GONE once the view is destroyed. */
   clearSiteStorage(): Promise<void>;
   /** "Reload without blocking" (true) or "Reload with blocking" (false) for this tab's visit, then reloads. */
@@ -338,6 +342,8 @@ type NativeProps = {
   textZoom?: number;
   privateMode?: boolean;
   mediaInspection?: boolean;
+  previewDocument?: string;
+  showSiteIcons?: boolean;
   pullToRefresh?: boolean;
   blockThirdPartyCookies?: boolean;
   crossSiteAllowHosts?: string[];
@@ -383,6 +389,18 @@ const browserAvailable: boolean = Native != null;
 
 const NativeBrowser: React.ComponentType<NativeProps & React.RefAttributes<MaglevBrowserRef>> | null =
   browserAvailable ? requireNativeViewManager<NativeProps>('MaglevEngine', 'MaglevBrowserView') : null;
+
+type ThumbnailProps = { tabId: string; privateMode: boolean; documentId?: string; address?: string; style?: StyleProp<ViewStyle> };
+const NativeThumbnail = browserAvailable ? requireNativeViewManager<ThumbnailProps>('MaglevEngine', 'TabThumbnailView') : null;
+
+/**
+ * A tab's picture, drawn natively. It is transparent until there is one. A loaded tab names its document. A sleeping
+ * tab gives its address, and shows the picture only if it was drawn there.
+ */
+export function TabThumbnail({ tabId, privateMode, documentId, address }: Omit<ThumbnailProps, 'style'>) {
+  return NativeThumbnail && (documentId || address)
+    ? <NativeThumbnail tabId={tabId} privateMode={privateMode} documentId={documentId} address={address} style={StyleSheet.absoluteFill} /> : null;
+}
 
 const NOT_AVAILABLE = "The browser isn't available in this build.";
 /** The screens show their own copy first (constants/copy.ts `noWebView`); this is the last guard. */
@@ -578,6 +596,14 @@ export const MaglevBrowser = React.forwardRef<MaglevBrowserRef, MaglevBrowserPro
           return 'failed';
         }
       },
+      // Without it the page is drawn as its tab is left, so a failure costs nothing.
+      picturePage: async () => {
+        try {
+          await nativeRef.current?.picturePage();
+        } catch {
+          // The page went away meanwhile.
+        }
+      },
       clearSiteStorage: () => nativeRef.current?.clearSiteStorage() ?? Promise.resolve(),
       setVisitExempt: (on: boolean) => nativeRef.current?.setVisitExempt(on),
       openAnyway: (url: string) => nativeRef.current?.openAnyway(url) ?? Promise.resolve(false),
@@ -757,6 +783,34 @@ export async function syncSiteIcons(bookmarkHosts: string[], frequentHosts: stri
     return (await Native.syncSiteIcons(bookmarkHosts, frequentHosts)) ?? {};
   } catch {
     return {};
+  }
+}
+
+/** While icons are off, forget obsolete saved hosts without loading or saving any images. */
+export async function pruneSiteIcons(bookmarkHosts: string[], frequentHosts: string[] | null): Promise<void> {
+  try {
+    await Native?.pruneSiteIcons?.(bookmarkHosts, frequentHosts);
+  } catch {
+    // Cleanup is best effort, as when clearing saved icons.
+  }
+}
+
+/** Reads only the requested icons without changing which hosts can keep a file. */
+export async function getPageIcons(hosts: string[]): Promise<Record<string, string>> {
+  try {
+    return (await Native?.getPageIcons?.(hosts)) ?? {};
+  } catch {
+    return {};
+  }
+}
+
+/** Refresh visible icons on arrival, or forget them when browsing data is cleared. */
+export function addSiteIconsListener(listener: (cleared: boolean) => void): () => void {
+  try {
+    const sub = Native?.addListener?.('onSiteIconsChanged', (p: { cleared: boolean }) => listener(p.cleared));
+    return () => sub?.remove?.();
+  } catch {
+    return () => {};
   }
 }
 

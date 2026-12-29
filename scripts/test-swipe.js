@@ -100,12 +100,15 @@ function check(name, cond, extra) {
   check('with the setting off there is no wrapper', /swipeEnabled\s*\?\s*\(?\s*<SwipeRow/.test(card) || /swipeEnabled[\s\S]{0,60}<SwipeRow/.test(card));
   check('cards expose Remove to accessibility regardless of the setting', /name: 'remove'|name: "remove"/.test(card) && /name: 'remove'/.test(dl));
   check('memo comparators include the swipe props', /swipeEnabled/.test(card.split('function sameCard')[1]) && /swipeEnabled/.test(dl.split('function same(')[1]));
-  check('swipe remove keeps files: removeTransfers, never a delete', /removeTransfers\(\[id\], \[\]\)/.test(screen) && /removeTransfers\(\[\], \[id\]\)/.test(screen) && !/onSwipeRemove[\s\S]{0,200}deleteTorrent/.test(screen));
+  check('swipe remove keeps files: removeTransfers, never a delete', /removeTransfers\(\[removalTarget\('torrent', row\)\]\)/.test(screen) && /removeTransfers\(\[removalTarget\('download', row\)\]\)/.test(screen) && !/onSwipeRemove[\s\S]{0,200}deleteTorrent/.test(screen));
   check('list closes an open row on scroll', /onScrollBeginDrag=\{closeOpenSwipe\}/.test(screen) && /closeOpenSwipe/.test(row));
   check('screen passes the setting to all three cards', (screen.match(/swipeEnabled=\{swipeEnabled\}/g) || []).length === 3);
   const debridCard = fs.readFileSync(path.join(root, 'components/transfers/DebridCard.tsx'), 'utf8');
   check('the debrid card wraps in SwipeRow, offers Remove to accessibility, and its memo reads the swipe props', /<SwipeRow/.test(debridCard) && /swipePlan\(/.test(debridCard) && /name: 'remove'/.test(debridCard) && /swipeEnabled/.test(debridCard.split('function same(')[1]));
-  check('a debrid swipe remove asks first: the screen opens its sheet, never removeTransfers', /onRemove=\{onSwipeRemoveDebrid\}/.test(screen) && /onSwipeRemoveDebrid\s*=\s*useCallback\([^)]*\)\s*=>\s*\{[\s\S]{0,120}haptic\('warn'\)[\s\S]{0,120}setRemoveJobId\(id\)/.test(screen));
+  check('a same-ID replacement is mounted with its own gesture handlers',
+    /function keyOfItem[\s\S]*?transferSelectionKey\('t', item\.torrent\.id, item\.torrent\.transferInstance\)[\s\S]*?transferSelectionKey\('d', item\.download\.id, item\.download\.transferInstance\)/.test(screen) &&
+    /keyExtractor=\{keyOfItem\}/.test(screen));
+  check('a debrid swipe remove asks first: the screen opens its sheet, never removeTransfers', /onRemove=\{onSwipeRemoveDebrid\}/.test(screen) && /onSwipeRemoveDebrid\s*=\s*useCallback\([^)]*\)\s*=>\s*\{[\s\S]{0,120}haptic\('warn'\)[\s\S]{0,120}setRemoveRow\(row\)/.test(screen));
 
   console.log(`\n${passed} passed, ${failed} failed`);
   process.exit(failed ? 1 : 0);

@@ -245,7 +245,16 @@ function createApp({ stubs = {}, engine = {}, params = {}, sheets = [], firstRow
   function engineModule() {
     if (engineExports) return engineExports;
     const real = {};
-    engineExports = new Proxy(real, { get: (t, k) => (k === 'maglevEngine' ? maglevEngine : k === '__esModule' ? true : loaded()[k]), has: () => true });
+    engineExports = new Proxy(real, {
+      get: (t, k) => (k === 'maglevEngine' ? maglevEngine : k === '__esModule' ? true : loaded()[k]),
+      has: () => true,
+      // Namespace spreads must see the same exports as direct reads, including the saved-password methods.
+      ownKeys: () => Reflect.ownKeys(loaded()),
+      getOwnPropertyDescriptor(_, key) {
+        const descriptor = Reflect.getOwnPropertyDescriptor(loaded(), key);
+        return descriptor && { ...descriptor, configurable: true };
+      },
+    });
     let mod;
     const loaded = () => (mod ??= load(path.join(root, 'modules/maglev-engine/src/index.ts')));
     return engineExports;

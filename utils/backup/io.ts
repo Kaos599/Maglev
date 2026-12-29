@@ -42,7 +42,7 @@ import { TransferReadError, backupFileName, buildBackup, downloadMediaKind, expo
 import { parseBackup, type ParseResult } from './migrate';
 import { downloadPathKey, pendingVideoKeys, restoreBackup, restoreVideoQuality, videoKindKey, type RemovedSecret, type RestoreResult } from './import';
 import { shareFileQueryId } from '../linkRecognised';
-import { BROWSER_RESTORE_KEYS, PREF_KEYS, SETTINGS_STORE_KEY, hasUrlSecret, isBackupWebUrl, isPortableDownloadUrl, isPlainObject, scrubDownloadUrl, scrubUrl, type Backup, type PrefKey, type RestorePart } from './format';
+import { BROWSER_RESTORE_KEYS, PREF_KEYS, SETTINGS_STORE_KEY, canonicalBrowserBackupPrefs, hasUrlSecret, isBackupWebUrl, isPortableDownloadUrl, isPlainObject, scrubDownloadUrl, scrubUrl, type Backup, type PrefKey, type RestorePart } from './format';
 
 const LAST_BACKUP_KEY = 'maglev.backup.lastAt.v1';
 
@@ -731,15 +731,16 @@ export async function applyPref(key: PrefKey, value: unknown): Promise<RemovedSe
       if (!isPlainObject(value)) throw new Error('Invalid browser preferences');
       const stored = readPref(key);
       const current = getBrowserPrefs();
-      if (hasUnknownLocalFields(stored, current)) {
+      const comparable = isPlainObject(stored) ? canonicalBrowserBackupPrefs(stored) : stored;
+      if (hasUnknownLocalFields(comparable, current)) {
         throw new Error('Browser preferences contain unknown local choices');
       }
-      if (JSON.stringify(normalizeBrowserPrefs(stored)) !== JSON.stringify(current)) {
+      if (JSON.stringify(normalizeBrowserPrefs(comparable)) !== JSON.stringify(current)) {
         throw new Error('Browser preferences changed');
       }
       // Only apply portable presentation and media defaults. In particular, never
       // opt this phone into recording, clearing, suggesting or leaving private mode.
-      const proposed = { ...value };
+      const proposed = { ...canonicalBrowserBackupPrefs(value) };
       // Backups made before 1080p was an explicit choice used "best" for the same cap.
       if (proposed.streamQuality === 'best') proposed.streamQuality = '1080';
       const spot = proposed.filesButtonSpot;
@@ -747,9 +748,9 @@ export async function applyPref(key: PrefKey, value: unknown): Promise<RemovedSe
         ...proposed,
         filesButtonSpot: isPlainObject(spot) ? { ...current.filesButtonSpot, ...spot } : spot,
       });
-      let skipped = Object.keys(value).some((field) =>
+      let skipped = Object.keys(proposed).some((field) =>
         !(BROWSER_RESTORE_KEYS as readonly string[]).includes(field) &&
-        JSON.stringify(value[field]) !== JSON.stringify(current[field as keyof typeof current]));
+        JSON.stringify(proposed[field]) !== JSON.stringify(current[field as keyof typeof current]));
       const patch: Partial<typeof incoming> = {};
       for (const field of BROWSER_RESTORE_KEYS) {
         if (!Object.hasOwn(proposed, field)) continue;

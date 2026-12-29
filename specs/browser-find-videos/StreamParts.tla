@@ -69,24 +69,22 @@ Next == \/ (\E f \in Files : Ask(f) \/ Recognise(f) \/ Withdraw(f))
         \/ Read \/ Send \/ Deliver \/ Navigate \/ UNCHANGED vars
 Spec == Init /\ [][Next]_vars
 
-\* The list. A quality folds into the main playlist once that one was read. Until
-\* then a main playlist whose name says so stands for all of its folder. The
-\* rejected designs let the first row, or the first one asked for, stand for the
-\* others, or go on trusting the name after the text said otherwise.
+\* The list folds a quality only when the main playlist was read and named it.
+\* Rejected designs infer ownership from order, arrival or a master filename.
 Before(s, f) == \E g \in Playlists : Has(s, g) /\ g # f /\ At(s, g) < At(s, f)
 Folded(h, f) ==
     /\ f \in Playlists
     /\ \/ Design = "arrival" /\ Before(h.rows, f)
        \/ Design = "order" /\ \E g \in Playlists : Has(h.rows, g) /\ g # f /\ At(asked, g) < At(asked, f)
        \/ Has(h.rows, Main) /\ f = Quality /\ h.read
-       \/ Has(h.rows, Main) /\ f # Main /\ called /\ (~h.read \/ Design = "cover")
+       \/ Design = "cover" /\ Has(h.rows, Main) /\ f # Main /\ called /\ ~h.read
 Shown == {f \in Files : Has(held.rows, f) /\ ~Folded(held, f)}
 \* The last batch arrived and holds everything recognised so far.
 Settled == batch = None /\ held = [doc |-> page, rows |-> Rows, read |-> read]
 
 MainStands == (Settled /\ Has(found, Main)) => Main \in Shown
-OtherStands == (Settled /\ Has(found, Other) /\ (read \/ ~called)) => Other \in Shown
-QualityFolded == (Settled /\ Has(found, Main) /\ (read \/ called)) => Quality \notin Shown
+OtherStands == (Settled /\ Has(found, Other)) => Other \in Shown
+QualityFolded == (Settled /\ Has(found, Main) /\ read) => Quality \notin Shown
 PieceFolded == (Settled /\ (Has(found, Main) \/ Has(found, Quality))) => Piece \notin Shown
 FileOffered == (Settled /\ Has(found, Piece) /\ ~Has(found, Main) /\ ~Has(found, Quality)) => Piece \in Shown
 OnePage == held.doc \in {0, page}

@@ -16,6 +16,9 @@ import java.io.RandomAccessFile
 import java.math.RoundingMode
 import java.nio.ByteBuffer
 import java.nio.channels.WritableByteChannel
+import java.util.IllformedLocaleException
+import java.util.Locale
+import java.util.MissingResourceException
 
 /**
  * Writes pictures and sound into one plain MP4 with the same small amount of memory however long the video is.
@@ -45,8 +48,13 @@ internal class Mp4FileWriter(private val out: SeekableMuxerOutput) : AutoCloseab
     private var position = 0L
     private var mediaStart = 0L
 
-    fun addTrack(format: Format): Int {
-        tracks.add(Track(format))
+    /** Media3 packs the audio language into mdhd. A rendition can identify it even when its samples do not. */
+    fun addTrack(format: Format, audioLanguage: String? = null): Int {
+        val tagged = if (MimeTypes.isAudio(format.sampleMimeType)) {
+            val language = primaryLanguage(audioLanguage) ?: primaryLanguage(format.language) ?: "und"
+            format.buildUpon().setLanguage(language).build()
+        } else format
+        tracks.add(Track(tagged))
         return tracks.size - 1
     }
 
@@ -500,5 +508,20 @@ internal class Mp4FileWriter(private val out: SeekableMuxerOutput) : AutoCloseab
                 .putLong(b.getInt(12).toLong() and 0xFFFFFFFFL).putLong(b.getInt(16).toLong() and 0xFFFFFFFFL)
                 .put(box, 20, gap).putLong(duration).put(box, at + 4, box.size - at - 4).array()
         }
+    }
+}
+
+/** Use Media3's ISO aliases, but reject malformed tags and languages it cannot turn into three letters. */
+internal fun primaryLanguage(tag: String?): String? {
+    val normalized = Util.normalizeLanguageCode(tag?.trim() ?: return null)
+    return try {
+        val locale = Locale.Builder().setLanguageTag(normalized).build()
+        val code = locale.language
+        // A valid three-letter code can lack a translated name on older Android versions.
+        code.takeIf { it != "und" && (it.length == 3 || (it.length == 2 && locale.isO3Language.length == 3)) }
+    } catch (_: IllformedLocaleException) {
+        null
+    } catch (_: MissingResourceException) {
+        null
     }
 }

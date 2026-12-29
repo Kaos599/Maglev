@@ -12,6 +12,7 @@ import {
   BACKUP_VERSION,
   ALL_BACKUP_PARTS,
   PREF_KEY_LIST,
+  PREF_KEYS,
   buildMagnet,
   isPlainObject,
   isPortableSetting,
@@ -275,6 +276,7 @@ function migrateBackup(raw: unknown): ParseResult {
   const v = raw.v;
   if (typeof v !== 'number' || !Number.isInteger(v) || v < 1) return fail('not_backup');
   if (v > BACKUP_VERSION) return fail('too_new');
+  if (Object.hasOwn(raw, 'parts') && !Array.isArray(raw.parts)) return fail('not_backup');
 
   // v1 files lack the video-site, debrid and extra pref fields; all are optional, so they read as empty. Later
   // versions add a step here, oldest first.
@@ -284,7 +286,9 @@ function migrateBackup(raw: unknown): ParseResult {
   for (const key of PREF_KEY_LIST) {
     const value = prefsIn[key];
     if (!Object.hasOwn(prefsIn, key)) continue;
-    if (value === null || typeof value !== 'object') {
+    // Only the restore step may combine the two lists into a single transaction object.
+    const bookmarkList = key === PREF_KEYS.bookmarks || key === PREF_KEYS.bookmarkFolders;
+    if (value === null || typeof value !== 'object' || (bookmarkList && !Array.isArray(value))) {
       rejectedPrefs.push(key);
       continue;
     }

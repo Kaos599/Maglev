@@ -22,14 +22,15 @@ export function sameFields(a: object, b: object): boolean {
   if (a === b) return true;
   const x = a as Record<string, unknown>;
   const y = b as Record<string, unknown>;
-  const keys = new Set([...Object.keys(x), ...Object.keys(y)]);
-  for (const k of keys) {
+  // Walk the snapshot directly so a progress change can stop the comparison immediately.
+  for (const k in x) {
     const u = x[k];
     const v = y[k];
     if (u === v) continue;
     if (isPlainObject(u) && isPlainObject(v) && sameFlat(u, v)) continue;
     return false;
   }
+  for (const k in y) if (!(k in x) && y[k] !== undefined) return false;
   return true;
 }
 
@@ -45,19 +46,26 @@ export function sameJob(a: { files: readonly object[] }, b: { files: readonly ob
  * when the lists hold the same rows in the same order, so callers can skip `setState`.
  */
 export function shareRows<T extends { id: string }>(prev: readonly T[], next: readonly T[], same: (a: T, b: T) => boolean = sameFields): readonly T[] {
-  const byId = new Map<string, T>();
-  for (const p of prev) byId.set(p.id, p);
-  let changed = prev.length !== next.length;
-  const out = next.map((n, i) => {
-    const p = byId.get(n.id);
-    if (p && same(p, n)) {
-      if (prev[i] !== p) changed = true;
-      return p;
+  if (prev === next) return prev;
+  // Most ticks keep the same IDs in order. Index by ID only if a row moves,
+  // and leave the previous array intact until the first actual change.
+  let byId: Map<string, T> | undefined;
+  let out: T[] | undefined;
+  for (let i = 0; i < next.length; i++) {
+    const n = next[i];
+    let p: T | undefined = prev[i];
+    if (p?.id !== n.id) {
+      if (!byId) {
+        byId = new Map();
+        for (const row of prev) byId.set(row.id, row);
+      }
+      p = byId.get(n.id);
     }
-    changed = true;
-    return n;
-  });
-  return changed ? out : prev;
+    const row = p && same(p, n) ? p : n;
+    if (!out && row !== prev[i]) out = prev.slice(0, i);
+    if (out) out.push(row);
+  }
+  return out ?? (prev.length === next.length ? prev : prev.slice(0, next.length));
 }
 
 /**

@@ -14,7 +14,7 @@ use super::{is_http, resolve_url, MediaPlan, SegKey, Segment, StreamError, MAX_S
 /// One `#EXT-X-STREAM-INF` entry of a master playlist.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Variant {
-    /// Position among the stream entries (the id is `v<index>`).
+    /// Original position among the stream entries.
     pub index: usize,
     pub uri: String,
     pub bandwidth: u64,
@@ -23,12 +23,14 @@ pub struct Variant {
     pub height: Option<u32>,
     pub codecs: Option<String>,
     pub audio_group: Option<String>,
+    /// Advertised rendition attributes, independent of their order in the manifest.
+    pub identity_attrs: Vec<(String, String)>,
 }
 
 /// One `#EXT-X-MEDIA:TYPE=AUDIO` entry.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AudioEntry {
-    /// Position among the audio entries (the id is `a<index>`).
+    /// Original position among the audio entries.
     pub index: usize,
     pub group: String,
     pub name: Option<String>,
@@ -36,6 +38,8 @@ pub struct AudioEntry {
     /// `None` when the audio is inside the video segments.
     pub uri: Option<String>,
     pub default: bool,
+    /// Rendition attributes except the mutable default flag and separately resolved URI.
+    pub identity_attrs: Vec<(String, String)>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -94,6 +98,14 @@ pub fn parse_attrs(s: &str) -> Vec<(String, String)> {
     out
 }
 
+// Attribute order is immaterial only when every name is unique: the reader uses the first duplicate.
+fn identity_attrs(attrs: &[(String, String)], omit: &[&str]) -> Vec<(String, String)> {
+    let mut out: Vec<_> = attrs.iter().filter(|(key, _)| !omit.contains(&key.as_str())).cloned().collect();
+    let repeated = out.iter().enumerate().any(|(i, (key, _))| out[..i].iter().any(|(previous, _)| previous == key));
+    if !repeated { out.sort(); }
+    out
+}
+
 fn attr<'a>(attrs: &'a [(String, String)], key: &str) -> Option<&'a str> {
     attrs.iter().find(|(k, _)| k == key).map(|(_, v)| v.as_str())
 }
@@ -120,7 +132,7 @@ fn parse_byterange(s: &str) -> Option<(u64, Option<u64>)> {
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq)]
 struct KeyState {
     uri: String,
     iv: Option<[u8; 16]>,
@@ -194,6 +206,7 @@ fn parse_master(lines: &[&str], base: &str) -> Result<Master, StreamError> {
                 Some((w, h)) => (w.trim().parse().ok(), h.trim().parse().ok()),
                 None => (None, None),
             };
+            let identity_attrs = identity_attrs(&attrs, &[]);
             variants.push(Variant {
                 index: variants.len(),
                 uri,
@@ -203,6 +216,7 @@ fn parse_master(lines: &[&str], base: &str) -> Result<Master, StreamError> {
                 height,
                 codecs: attr(&attrs, "CODECS").map(str::to_string).filter(|c| !c.is_empty()),
                 audio_group: attr(&attrs, "AUDIO").map(str::to_string),
+                identity_attrs,
             });
             if variants.len() > 200 {
                 return Err(StreamError::Unsupported);
@@ -217,6 +231,7 @@ fn parse_master(lines: &[&str], base: &str) -> Result<Master, StreamError> {
                     Some(u) => Some(resolve_url(base, u).ok_or(StreamError::Unsupported)?),
                     None => None,
                 };
+                let identity_attrs = identity_attrs(&attrs, &["DEFAULT", "URI"]);
                 audio.push(AudioEntry {
                     index: audio.len(),
                     group: attr(&attrs, "GROUP-ID").unwrap_or("").to_string(),
@@ -224,13 +239,14 @@ fn parse_master(lines: &[&str], base: &str) -> Result<Master, StreamError> {
                     lang: attr(&attrs, "LANGUAGE").map(str::to_string),
                     uri,
                     default: attr(&attrs, "DEFAULT") == Some("YES"),
+                    identity_attrs,
                 });
             }
         }
         i += 1;
     }
     if variants.is_empty() {
-        return Err(StreamError::Unsupported);
+        return Err(StreamError::Empty);
     }
     Ok(Master { variants, audio })
 }
@@ -264,8 +280,16 @@ fn parse_media(lines: &[&str], base: &str) -> Result<MediaPlan, StreamError> {
                 }
                 None => None,
             };
-            map = Some((uri, range, key.clone()));
-            map_key_seq = Some(media_seq + segments.len() as u64);
+            let next = (uri, range, key.clone());
+            // A second distinct initialization section cannot be represented by one output init segment.
+            // Refuse it before transfer instead of writing a corrupt file using only the final map.
+            if !segments.is_empty() && map.as_ref() != Some(&next) {
+                return Err(StreamError::ChangedInit);
+            }
+            if map.as_ref() != Some(&next) {
+                map = Some(next);
+                map_key_seq = Some(media_seq + segments.len() as u64);
+            }
         } else if let Some(rest) = l.strip_prefix("#EXTINF:") {
             let d = rest.split(',').next().unwrap_or("").trim();
             pending_dur = d.parse().unwrap_or(0.0);
@@ -302,7 +326,7 @@ fn parse_media(lines: &[&str], base: &str) -> Result<MediaPlan, StreamError> {
         }
     }
     if segments.is_empty() {
-        return Err(StreamError::Unsupported);
+        return Err(StreamError::Empty);
     }
     if !endlist {
         return Err(StreamError::Live);
@@ -368,6 +392,16 @@ https://other.test/360.m3u8\n";
         assert_eq!(m.audio[0].name.as_deref(), Some("English, main"));
         assert_eq!(m.audio[0].uri.as_deref(), Some("https://cdn.test/v/audio/en.m3u8"));
         assert!(m.audio[0].default);
+    }
+
+    #[test]
+    fn a_changed_init_map_is_rejected_before_download() {
+        let text = "#EXTM3U\n#EXT-X-MAP:URI=\"a.mp4\"\n#EXTINF:2,\na.m4s\n#EXT-X-DISCONTINUITY\n#EXT-X-MAP:URI=\"b.mp4\"\n#EXTINF:2,\nb.m4s\n#EXT-X-ENDLIST";
+        assert_eq!(parse(text, BASE), Err(StreamError::ChangedInit));
+        let same = text.replace("b.mp4", "a.mp4");
+        let Doc::Media(plan) = parse(&same, BASE).unwrap() else { panic!("not media") };
+        assert!(plan.init.unwrap().url.ends_with("a.mp4"));
+        assert_eq!(plan.segments.len(), 2);
     }
 
     #[test]
@@ -504,7 +538,7 @@ https://other.test/360.m3u8\n";
 
     #[test]
     fn empty_and_odd_input_is_unsupported() {
-        assert_eq!(media("#EXTM3U\n#EXT-X-ENDLIST"), Err(StreamError::Unsupported));
+        assert_eq!(media("#EXTM3U\n#EXT-X-ENDLIST"), Err(StreamError::Empty));
         assert!(parse("<html>", BASE).is_err());
         assert!(parse("#EXTM3U\n#EXT-X-I-FRAMES-ONLY\n#EXTINF:1,\na.ts\n#EXT-X-ENDLIST", BASE).is_err());
     }

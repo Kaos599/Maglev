@@ -112,9 +112,10 @@ function noticeApp() {
   const make = new Function('setTimeout', 'clearTimeout', 'setNotice', 'useEffect', 'current', 'viewNoticeMs', 'VIEW_NOTICE_MS',
     js(`const ERROR_NOTICE_MS = 4000; const useCallback = (f) => f;
       const ref = (current) => ({ current });
+      const pendingRemoval = ref(null);
       const noticeSeq = ref(0), noticeId = ref(null), noticeTimer = ref(null), noticeHold = ref(null), noticeQueue = ref([]), noticeShown = ref(null), noticeAction = ref(null), briefTimeout = ref(VIEW_NOTICE_MS), screenReader = ref(false);
       ${helpers}
-      ${body}`) + '\nreturn { showNotice, dismissNotice };');
+      ${body}`) + '\nreturn { showNotice, dismissNotice, pendingRemoval };');
   let notice = null;
   let effect;
   const set = (v) => {
@@ -192,6 +193,17 @@ async function notices() {
   a.showNotice({ message: "Couldn't pause.", error: true });
   await a.flush();
   check('an error still shows at once', a.notice?.message === "Couldn't pause.", a.notice?.message);
+  a = noticeApp();
+  a.showNotice({ message: 'Removed X.', actionLabel: 'Undo', onAction() {} }, null);
+  a.pendingRemoval.current = { noticeId: a.notice.id };
+  a.showNotice({ message: "Couldn't remove the job.", error: true });
+  await a.flush();
+  check('an error waits while removal Undo is actionable', a.notice?.actionLabel === 'Undo', a.notice?.message);
+  a.pendingRemoval.current = null;
+  a.remove();
+  await a.flush();
+  check('the pending error appears when removal Undo ends', a.notice?.message === "Couldn't remove the job.", a.notice?.message);
+
 }
 
 notices().then(() => {

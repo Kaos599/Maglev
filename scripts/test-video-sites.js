@@ -7,6 +7,7 @@ process.removeAllListeners('warning');
 const fs = require('fs');
 const { readRustModule } = require('./lib/rust-module');
 const path = require('path');
+const { spawnSync } = require('node:child_process');
 
 let failed = 0;
 function check(name, cond, extra) {
@@ -33,6 +34,70 @@ const ktUnder = (rel) => {
 const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`));
 
 (async () => {
+  const playlistSites = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/VideoSites.kt');
+  const playlistCard = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/share/QuickVideoFlow.kt');
+  const playlistPicker = read('app/choose-videos.tsx');
+  check('public YouTube reads opt into the wrapper cache without account or private data',
+    /if \(youtube && acct == null && !read\.memoryOnly &&[\s\S]*?LinkSignIn\.heldBack\(context\)[\s\S]*?request\.addOption\("--cache-dir"/.test(playlistSites) && /playerCache\.clear\(playerCacheDir\(context\)\)/.test(playlistSites));
+  check('only an anonymous first playlist page can transfer from Quick Share to its picker',
+    /playlist === current\) current\?\.handoff\?\.let \{ VideoSites\.holdPlaylistPage\(link, it, current\.readAt\)/.test(playlistCard) &&
+    /answer\.takeIf \{ !held && how == SIGN_AUTO && !it\.signIn\.used && !it\.keepsCookies \}/.test(playlistCard) &&
+    /if \(answer\.signIn\.used \|\| answer\.keepsCookies\) return null/.test(playlistSites) &&
+    /if \(ticket && cached\?\.holder == holder\)[\s\S]*?sharedPlaylist = null[\s\S]*?if \(share && cached\.url == clean[\s\S]*?cached\.at in 0 until PLAYLIST_HANDOFF_MS/.test(playlistSites) &&
+    /playlistHandoffRemaining\(result\.readAt\)/.test(playlistCard) &&
+    /const readId = handoff \?\? newReadId\(privateList\)/.test(playlistPicker));
+  check('a private playlist stays private when the picker opens after private browsing ends',
+    playlistCard.includes('playlistResult(answer.json, handoff, readAt, held)') &&
+    playlistCard.includes('val privatePage = held || o.optBoolean("private_read")') &&
+    playlistCard.includes('handoff.takeUnless { privatePage }, readAt, privatePage') &&
+    playlistCard.includes('launchLink("choose-videos", link, keepPrivate = current?.privateRead != false)') &&
+    playlistCard.includes('launchLink("choose-videos", link, keepPrivate = video?.privateRead != false)') &&
+    playlistCard.includes('if (!held && playlist === current)'));
+  check('a transferred playlist expires or is cleared by its holder without disturbing later tickets',
+    /limitTimer\.schedule\(\{\s*synchronized\(readsLock\) \{\s*if \(sharedPlaylist\?\.holder == holder\) sharedPlaylist = null\s*\}\s*\}, remaining/.test(playlistSites) &&
+    /fun cancel\(holder: String\)[\s\S]*?if \(sharedPlaylist\?\.holder == holder\) \{\s*sharedPlaylist = null/.test(playlistSites));
+  check('private playlist pages preserve privacy and explicit sign-in choices',
+    /val held = queueId == null && runCatching \{ LinkSignIn\.heldBack\(context\) \}[\s\S]*?val mode = if \(privateRead && requestedMode == SIGN_IN_AUTO\) SIGN_IN_OFF else requestedMode/.test(playlistSites) &&
+    /if \(privateRead\) out\.put\("private_read", true\)/.test(playlistSites) &&
+    /raw\?\.private_read === true\) rememberPrivatePage\(\)/.test(playlistPicker) &&
+    /if \(privateRead\) read\.cache\.makePrivate\(\)/.test(playlistSites) &&
+    /if \(modeRef\.current !== 'on'\) modeRef\.current = 'off'/.test(playlistPicker) &&
+    /const privateQueue = privateOpen \|\| privateUrl\.current === url/.test(playlistPicker));
+  check('the picker remounts for a different URL and carries native privacy into failures',
+    /<PickerView key=\{url\}/.test(playlistPicker) &&
+    (playlistPicker.match(/res\.details\?\.private_read === true\) rememberPrivatePage\(\)/g) ?? []).length === 2 &&
+    /privateLink=\{privatePage\}/.test(playlistPicker) &&
+    /if \(!privatePage \|\| getBrowserPrefs\(\)\.privateBrowsing\) openBrowser/.test(playlistPicker));
+  {
+    const ts = require('typescript');
+    const vm = require('node:vm');
+    const start = playlistPicker.indexOf('    const button = (step: VideoSiteErrorStep)');
+    const end = playlistPicker.indexOf('    const hideBrowser', start);
+    const js = ts.transpileModule(playlistPicker.slice(start, end), {}).outputText;
+    const actions = [];
+    const prefs = { privateBrowsing: true };
+    const browserAction = vm.runInNewContext(js + "\nbutton('browser')", {
+      prefs, privatePage: true, getBrowserPrefs: () => prefs, url: 'https://example.test/private',
+      signInCopy: { openInBrowser: 'Browser' }, BROWSER_ACTION_ACCESSIBILITY_LABEL: 'Open in browser',
+      C: { back: 'Back' }, onClose: () => actions.push('close'), router: {},
+      openBrowser: (_, { url }) => actions.push(url),
+    });
+    browserAction.onPress();
+    prefs.privateBrowsing = false;
+    browserAction.onPress();
+    check('a private playlist cannot open in a browser that left private mode',
+      actions.length === 1 && actions[0] === 'https://example.test/private');
+  }
+  check('returning a signed-in cached answer rechecks the current grant',
+    /cachedAccount\(context, read\.url, source, site\)\?\.let \{ cached ->[\s\S]*?if \(SignInGrants\.allows\(context, site, need\)\) return cached[\s\S]*?throw VideoSitesException\(SignInCodes\.NEEDS_LOGIN/.test(playlistSites));
+
+  const playlistQueue = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/PlaylistQueue.kt');
+  check('only a definite same-site account retry can prefer a live queue grant',
+    /knownSite == SignInSites\.siteOf\(x\.optString\("url"\)\)/.test(playlistQueue) &&
+    /accountRetrySite = e\.optString\("accountRetrySite"\)/.test(playlistQueue) &&
+    /retrySite == linkSite[\s\S]*?Need\.Grant\(read\.queueId, grantOnly = true\)/.test(playlistSites) &&
+    /e\.code != SignInCodes\.NEEDS_LOGIN \|\| SignInGrants\.allows\(context, retrySite, need\)/.test(playlistSites));
+
   const V = await import('../utils/videoSites.ts');
   const { defaultVideoOption } = V;
 
@@ -198,9 +263,9 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
   // ---- You'll get and the mobile-data line follow the same rule, and MP3 is always an estimate
   const DO = await import('../utils/downloadOptions.ts');
   const CP = await import('../constants/copy.ts');
-  const pickOf = (o) => ({ height: o.height, estBytes: o.estBytes, sizeExact: o.sizeExact, extractAudio: o.extractAudio });
+  const pickOf = (o) => ({ height: o.height, estBytes: o.estBytes, sizeExact: o.sizeExact, audio: o.audio, extractAudio: o.extractAudio });
   check('youllGet: exact single video is plain', DO.youllGet({ mode: 'video', picked: pickOf(exactSingle.options[0]), soundLanguage: null, soundQuality: null, subtitleCount: 0 }) === '360p video · 4.8 MB');
-  check('youllGet: a joined video of two exact parts is plain', DO.youllGet({ mode: 'video', picked: pickOf(top), soundLanguage: null, soundQuality: null, subtitleCount: 0 }).endsWith('· 255 MB'));
+  check('youllGet: a joined video labels the sum of both exact parts', DO.youllGet({ mode: 'video', picked: pickOf(top), soundLanguage: null, soundQuality: null, subtitleCount: 0 }).endsWith('Video + audio · 255 MB total'));
   check('youllGet: M4A taken out of a video says downloads ~', DO.youllGet({ mode: 'audio', picked: pickOf(exactSingle.options[1]), soundLanguage: null, soundQuality: null, subtitleCount: 0 }) === 'M4A audio · downloads ~4.8 MB');
   check('youllGet: the m4a stream itself is plain', DO.youllGet({ mode: 'audio', picked: pickOf(aud), soundLanguage: null, soundQuality: 'normal', subtitleCount: 0 }) === 'M4A audio, Normal quality · 9.8 MB');
   const mp3Est = DO.mp3EstBytes('small', 600);
@@ -229,6 +294,28 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
   check('dubbed: picking Spanish uses its tracks for every row', dEs.options.filter((o) => !o.audioOnly).every((o) => o.audio.url.includes('-es')) && dEs.options.find((o) => o.audioOnly).video.url.endsWith('140-es.m4a'));
   const hi = d0.audioTracks.find((t) => t.key === 'hi');
   check('dubbed: a language with one quality keeps the nearest level', V.soundAfterLanguageChange(hi, 'small') === 'normal' && V.soundAfterLanguageChange(d0.audioTracks[0], 'small') === 'small');
+  const multi = { ...dubbed, formats: [...dubbed.formats,
+    dub('mid', 'en', 10, 96), dub('mid-copy', 'en', 10, 96),
+    dub('near', 'en', 10, 120), dub('mid-es', 'es', -1, 96),
+    { ...dub('locked', 'en', 10, 192), has_drm: true },
+    { ...dub('opus', 'en', 10, 160), acodec: 'opus', ext: 'webm' },
+  ] };
+  const rates = V.buildVideoSiteInfo(multi);
+  check('video sound: each distinct playable AAC rate, including nearby rates, with its size',
+    rates.audioOptions.map(a => a.abrKbps).join() === '48,96,120,129' &&
+    rates.audioOptions.every(a => a.label.startsWith(`AAC · ${a.abrKbps} kbps (`)), rates.audioOptions);
+  const middle = rates.audioOptions.find(a => a.abrKbps === 96);
+  const at96 = V.applySoundQuality(rates, middle.tier);
+  check('video sound: a middle rate switches the actual file and total at every height',
+    at96.filter(o => o.audio).length === 2 && at96.filter(o => o.audio).every(o =>
+      o.audio.url === middle.part.url && o.estBytes === o.videoEstBytes + 96000 && o.sound === middle.tier));
+  check('video sound: the same explicit rate follows a language change when offered',
+    V.soundAfterLanguageChange(rates.audioTracks.find(t => t.key === 'es'), middle.tier) === middle.tier &&
+    V.buildVideoSiteInfo(multi, { track: 'es', quality: middle.tier }).options[0].audio.url.endsWith('mid-es.m4a'));
+  check('video sound: an unknown rate stays unknown', V.buildVideoSiteInfo({ formats: [
+    { ...dub('unknown', 'en', 10, 0), filesize: undefined },
+  ] }).audioOptions[0].label === 'AAC');
+  check('video summary names the actual AAC rate', DO.youllGet({ mode: 'video', picked: at96[0], videoAudioKbps: 96, subtitleCount: 0 }).includes('AAC 96 kbps'));
   const dSmall = V.buildVideoSiteInfo(dubbed, { quality: 'small' });
   check('dubbed: a picked quality applies to every row', dSmall.options.filter((o) => o.audio).every((o) => o.audio.url.endsWith('139-en.m4a')));
   const tall = (h) => V.buildVideoSiteInfo({ formats: [{ format_id: 'u', url: 'https://a.test/u.mp4', ext: 'mp4', height: h, protocol: 'https' }] }).options.map((o) => o.height).filter((x) => x !== null);
@@ -313,6 +400,13 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
   check('base name falls back to the site and id, then Video', V.suggestedBaseName({ ...ig, title: '', id: 'abc' }, ig.options[0]) === 'Instagram abc' && V.suggestedBaseName({ ...ig, title: '', id: '', site: '' }, ig.options[0]) === 'Video');
   const hdr = V.engineHeaders({ url: 'https://a.test', size: null, headers: { 'user-agent': 'UA', Referer: 'https://r.test', Accept: 'x', 'Sec-Fetch-Mode': 'navigate' } });
   check('only the headers the engine understands are sent', JSON.stringify(hdr) === JSON.stringify({ 'User-Agent': 'UA', Referer: 'https://r.test' }), hdr);
+  const tagged = fixture('youtube');
+  for (const f of tagged.formats) f.language = f.vcodec === 'none' ? 'gu' : 'en';
+  const joined = V.buildVideoSiteInfo(tagged).options.find((o) => o.audio);
+  const solo = { stream: 'hls', video: { soundIdentity: { language: 'es' } } };
+  check('a shared playlist cannot identify its own sound', !V.audioLanguageOption({ ...solo, video: { ...solo.video, sharedStreamSoundConflict: true } }).audioLanguage);
+  check("single site playlist keeps the selected language", V.audioLanguageOption(solo).audioLanguage === "es");
+  check('joined video takes Gujarati from the selected audio', joined && V.audioLanguageOption(joined).audioLanguage === 'gu');
   const parts = V.partsOption(top);
   check('parts: video and audio links with exact sizes', parts && parts.video.url === top.video.url && parts.audio.url === top.audio.url && parts.video.size === 257619653 && parts.audio.size === 10271496);
   check('parts: a single file has none', V.partsOption(x.options[0]) === null && V.partsOption(aud) === null);
@@ -336,7 +430,7 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
       ['SITE_FAILED', 'READ_TIMEOUT', undefined, '???'].every((c) => V.offersOtherApps(c)) &&
         ['SITE_PROTECTED', 'SITE_NEEDS_LOGIN', 'SITE_UNAVAILABLE', 'SITE_BLOCKS_READER', 'STREAM_LIVE', 'NETWORK', 'LAN_ADDRESS'].every((c) => !V.offersOtherApps(c)));
     const failed = read('components/videoSites/VideoReadFailed.tsx');
-    const order = ['{C.openElsewhere}', `{"Open in Maglev's browser"}`, '{C.tryAgain}'].map((label) => failed.indexOf(`label=${label}`));
+    const order = ['{C.openElsewhere}', '{signInCopy.openInBrowser}', '{C.tryAgain}'].map((label) => failed.indexOf(`label=${label}`));
     check('Open in another app sits above the browser, Try again stays the main button at the bottom',
       order.every((at, i) => at > 0 && (i === 0 || at > order[i - 1])) && (failed.match(/variant="secondary"/g) || []).length === 2, order.join());
     check('Download options and Add a link both show it for a failed read',
@@ -382,12 +476,12 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
       keepsKt.includes('VideoSites.READER_FAILED') && keepsKt.includes('VideoSites.RESTORE_PENDING') &&
       /errCode = codeShown\(r\.code, viaPage = via == "page"\)/.test(flow) &&
       /val code = errCode[\s\S]{0,500}VideoErrorSteps\.of\(code\)/.test(flow));
-    check('Add a link titles a blocked read "This site is blocking Maglev", not a bad link', /res\.code === 'SITE_BLOCKS_READER' \? videoReadErrorTitle\(res\.code\)/.test(addSrc) && /phase === 'error' && noVideo\)[\s\S]{0,300}title=\{errorView\?\.title \?\? empty\.addDownload\.badLink\.title\}/.test(addSrc));
-    // An album link from Add a link reads on Choose videos: its error takes the code's title and steps (Open in Maglev's browser, no Try again).
+    check('Add a link titles a blocked read "This site is blocking Maglev", not a bad link', /code === 'SITE_BLOCKS_READER' \|\| \(page && code === 'SITE_FAILED'\) \? videoReadErrorTitle\(code, false, false, page\)/.test(addSrc) && /phase === 'error' && noVideo\)[\s\S]{0,300}title=\{errorView\?\.title \?\? empty\.addDownload\.badLink\.title\}/.test(addSrc));
+    // An album link from Add a link reads on Choose videos: its error takes the code's title and steps (Browser, no Try again).
     const choose = read('app/choose-videos.tsx');
     const errBlock = choose.slice(choose.indexOf("if (phase === 'error') {"), choose.indexOf('const header = ('));
     check("Choose videos' read error takes its buttons from videoSiteErrorAction and its title from videoReadErrorTitle",
-      /videoSiteErrorAction\(errorCode/.test(errBlock) && /openBrowser\(router/.test(errBlock) && /videoReadErrorTitle\(errorCode\)/.test(errBlock) && /primary=\{button\(steps\.primary\)\}/.test(errBlock) && !/primary=\{\{ label: C\.tryAgain/.test(errBlock));
+      /videoSiteErrorAction\(errorCode/.test(errBlock) && /openBrowser\(router/.test(errBlock) && /videoReadErrorTitle\(errorCode, isPostLink\(url\), isMusicLink\(url\)\)/.test(errBlock) && /primary=\{button\(steps\.primary\)\}/.test(errBlock) && !/primary=\{\{ label: C\.tryAgain/.test(errBlock));
     const PLb = await import('../utils/videoPlaylist.ts');
     const oldPost = { quality: 'photo', pageUrl: 'https://x.com/a/status/123456', noSite: true, signIn: 'off',
       entries: [{ id: 'photo-3', result: 'failed' }] };
@@ -410,7 +504,7 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
     const pqSrc = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/PlaylistQueue.kt');
     const rowsSrc = read('components/transfers/WorkRows.tsx');
     check('the bulk retry in Kotlin and the Transfers row count skip songs the site blocked',
-      /val again = list\.filter \{ x ->[\s\S]{0,300}if \(x\.optString\("code"\) == VideoSites\.BLOCKS_READER\) return@filter false/.test(pqSrc) && /failedCount = q\.entries\.filter\(\(e\) => \(e\.result === 'failed' \|\| e\.result === 'timeout'\) && !blocksRetry\(e\.code\)\)/.test(rowsSrc));
+      /val again = list\.filter \{ x ->[\s\S]{0,400}val blocked = x\.optString\("code"\) == VideoSites\.BLOCKS_READER[\s\S]{0,180}if \(blocked \|\| legacyPost\(q, x\)\) return@filter false/.test(pqSrc) && /failures = failedCount\(q\.entries, q\.stoppedWhy\)/.test(rowsSrc) && PLb.failedCount(blockedQueue) === 2);
   }
   for (const code of ['SITE_NOT_SUPPORTED', 'SITE_NO_VIDEO', 'SITE_FAILED', 'VIDEO_SITES_UNAVAILABLE', 'SITE_STREAM_ONLY', 'SITE_PROTECTED', 'SITE_UNAVAILABLE', 'SITE_UPCOMING', 'STREAM_LIVE', 'PLAYLIST_EMPTY', 'SITE_SNAPCHAT_DOWN', 'SITE_SNAPCHAT_STORY', 'SITE_BLOCKS_READER', 'SITE_READER_FAILED', 'SITE_JS_ENGINE_FAILED']) {
     check(`kotlin message for ${code} matches the app copy`, kt.includes(JSON.stringify(M[code]).slice(1, -1)));
@@ -427,15 +521,88 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
   // A post link says "post" on the card and in the notification too: Kotlin's post hosts are exactly the post sites' hosts in the shared list.
   {
     const hostsKt = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/VideoHosts.kt');
-    const hosts = JSON.parse(read('constants/videoHosts.json')).hosts.map((x) => x.host);
+    const hosts = JSON.parse(read('constants/videoHosts.json')).hosts.flatMap((x) => [x.host, ...(x.also ?? [])]);
     const postHosts = hosts.filter((h) => V.isPostLink(`https://${h}/x`));
     check('Kotlin names every post site host', postHosts.length > 0 && postHosts.every((h) => hostsKt.includes(`"${h}"`)), postHosts.join(' '));
+    // Pinterest's country sites are listed one by one: its certificate names them, and an open pattern would take a look-alike.
+    const country = hosts.filter((h) => /^pinterest\.(?!com$)/.test(h));
+    check('Pinterest country sites are Pinterest', country.length >= 40 && ['pinterest.fr', 'pinterest.de', 'pinterest.co.uk', 'pinterest.com.mx', 'pinterest.com.au'].every((h) => country.includes(h))
+      && country.every((h) => V.videoSiteName(`https://www.${h}/pin/123/`) === 'Pinterest' && V.isVideoLink(`https://${h}/pin/123/`)), country.length);
+    check('a look-alike of a Pinterest site is not Pinterest', ['pinterest.evil.com', 'pinterest.com.evil.com', 'evilpinterest.fr', 'pinterest.fr.evil.com', 'pinterest.example', 'pinterest.con']
+      .every((h) => V.videoSiteName(`https://${h}/pin/123/`) === null && !V.isPostLink(`https://${h}/pin/123/`)));
+    check('a pin link with words in it is a pin', ['https://www.pinterest.com/pin/blue-lagoon-nails--2885187256207927/', 'https://pinterest.fr/pin/2885187256207927', 'https://de.pinterest.com/pin/ein-bild-2024--12/?x=1'].every((u) => V.isVideoLink(u))
+      && !V.isVideoLink('https://www.pinterest.com/pin/create/button/') && !V.isVideoLink('https://www.pinterest.com/pin/only-words/'));
+    check('what a link is before the read: a video site, a music site, a post or a page',
+      [['https://youtu.be/dQw4w9WgXcQ', 'video'], ['https://www.facebook.com/reel/123', 'video'], ['https://www.jiosaavn.com/song/a/b', 'song'], ['https://music.youtube.com/watch?v=a', 'song'],
+        ['https://pin.it/abc', 'post'], ['https://www.pinterest.co.uk/pin/1/', 'post'], ['https://x.com/a/status/1', 'post'], ['https://www.instagram.com/p/a/', 'post'], ['https://example.com/a', 'page'], ['nothing', 'page']]
+        .every(([u, kind]) => V.linkKind(u) === kind));
+    const workRows = read('components/transfers/WorkRows.tsx');
+    check('a Transfers row says post, song or video as the notification does',
+      workRows.includes("videoReadErrorTitle(j.code, isPostLink(j.url))") && workRows.includes('videoSiteErrorMessage(j.code ?? undefined, j, isPostLink(j.url), isMusicLink(j.url), linkKind(j.url) === \'page\')'));
+    const failedList = read('app/choose-videos.tsx');
+    check('a failed board or list says post or song, not video',
+      (failedList.match(/videoSiteErrorMessage\(res\.code, res\.details, isPostLink\(url\), isMusicLink\(url\)\)/g) || []).length === 2
+        && failedList.includes('videoReadErrorTitle(errorCode, isPostLink(url), isMusicLink(url))') && failedList.includes("videoSiteErrorMessage('SITE_FAILED', null, isPostLink(url), isMusicLink(url))"));
+    check('on Facebook, TikTok and VK only a video\'s own page is called a video: a photo, a post, a wall or a short link is media',
+      [['https://www.facebook.com/photo/?fbid=1', 'page'], ['https://www.facebook.com/a/posts/12', 'page'], ['https://www.facebook.com/share/p/abc/', 'page'], ['https://m.facebook.com/groups/1/posts/2/', 'page'],
+        ['https://www.tiktok.com/@a/photo/1', 'page'], ['https://vm.tiktok.com/ZMabc/', 'page'], ['https://vk.com/wall-1_2', 'page'], ['https://vk.com/photo-1_2', 'page'],
+        ['https://www.tiktok.com/@a/video/1', 'video'], ['https://www.facebook.com/share/v/abc/', 'video'], ['https://www.facebook.com/a/videos/12/', 'video'], ['https://fb.watch/abc/', 'video'],
+        ['https://vk.com/feed?z=video-1_2', 'video'], ['https://vk.ru/clip-1_2', 'video'], ['https://vimeo.com/channels/a', 'video']]
+        .every(([u, kind]) => V.linkKind(u) === kind)
+        && /MIXED_HOSTS = setOf\("facebook\.com", "tiktok\.com", "vk\.com", "vk\.ru"\)/.test(hostsKt));
     check('QuickShareText distinguishes failed songs, posts and videos',
-      quickText.includes('fun errorTitle(code: String?, source: String? = null, post: Boolean = false, song: Boolean = false)')
+      quickText.includes('fun errorTitle(code: String?, source: String? = null, post: Boolean = false, song: Boolean = false, page: Boolean = false)')
         && quickText.includes("Couldn't read this post. Try again.")
         && /song -> "Couldn't read this song"\s+post -> "Couldn't read this post"\s+else -> "Couldn't read this video"/.test(quickText));
   }
   const Q = await import('../constants/copy.ts');
+  check('the media action says Browser on the share card, Transfers, and account screens',
+    Q.signInCopy.openInBrowser === 'Browser' && Q.quickShareCopy.video.openInBrowser === 'Browser' &&
+    quickText.includes('const val OPEN_IN_BROWSER = "Browser"'));
+  check('media error screens share the Browser label and still open the link',
+    ['add-download', 'choose-videos', 'download-options'].every(name =>
+      /label: signInCopy\.openInBrowser,\s*accessibilityLabel: BROWSER_ACTION_ACCESSIBILITY_LABEL,\s*onPress:[\s\S]{0,170}openBrowser\(router,/.test(read('app/' + name + '.tsx'))));
+  // "Media" until Maglev knows what a link is: only a video site's link is called a video, and only a music site's a song.
+  {
+    const PIN = 'https://pin.it/abc', PAGE = 'https://example.com/a', CLIP = 'https://youtu.be/dQw4w9WgXcQ', SONG = 'https://www.jiosaavn.com/song/a/b';
+    check('the line while a link is read', V.readingLine(CLIP) === 'Reading the video…' && V.readingLine(SONG) === 'Reading the song…' && V.readingLine(PIN) === 'Reading the media…'
+      && V.readingLine(PAGE) === 'Reading the media…' && V.readingLine(PAGE, true) === 'Looking for media on this page…' && V.readingLine(CLIP, true) === 'Looking for a video on this page…'
+      && V.readingLine(PIN, false, true) === 'Checking the media again…' && V.readingLine(CLIP, false, true) === 'Checking the video again…' && V.readingLine(SONG, false, true) === 'Checking the song again…');
+    const O = (await import('../utils/downloadOptions.ts')).OPTIONS_COPY;
+    check('Download options waits for a tap with a link icon until it knows',
+      JSON.stringify([O.readPrompt(PIN, 'pin.it'), O.readPrompt(CLIP, 'youtu.be').label, O.readPrompt(CLIP, 'youtu.be').icon, O.readPrompt(SONG, 'jiosaavn.com').label])
+        === JSON.stringify([{ label: 'Look for media', title: 'Look for media on pin.it', icon: 'link' }, 'Read this video', 'file-video', 'Read this song']));
+    const C = Q.quickShareCopy.video;
+    check('the card before the read says media', C.readingMedia === 'Reading the media…' && C.lookingForMedia === 'Looking for media on this page…' && C.lookForMedia === 'Look for media'
+      && C.pageMediaTitle === 'A page that may have media' && C.videosAndPhotos('720p') === 'Videos up to 720p, photos full size' && C.media === 'Media'
+      && ['"Reading the media…"', '"Looking for media on this page…"', '"Look for media"', '"A page that may have media"', 'fun videosAndPhotos(quality: String) = "Videos up to $quality, photos full size"', 'const val MEDIA = "Media"'].every((w) => quickText.includes(w)));
+    const title = Q.videoReadErrorTitle;
+    check('a failed read names the link by what it is',
+      title('SITE_FAILED', false, false, true) === "Couldn't read this link" && title('SITE_FAILED') === "Couldn't read this video"
+        && V.videoSiteErrorMessage('SITE_FAILED', null, false, false, true) === "Couldn't read this link. Try again."
+        && quickText.includes('page -> "Couldn\'t read this link"')
+        && title('SITE_NO_VIDEO') === 'No media here' && title('SITE_UNAVAILABLE', true) === "This post isn't available" && title('SITE_UNAVAILABLE') === "This video isn't available"
+        && title('SITE_SIGN_IN_REFUSED', true) === "Your account can't see this" && title('SITE_SIGN_IN_REFUSED') === "Your account can't watch this"
+        && title('SITE_RATE_LIMITED') === 'Too many downloads for now' && title('SITE_MAY_NEED_LOGIN', true) === 'May need your account' && title('SITE_PHOTOS_REFUSED', true) === "Couldn't read this post");
+    check('nothing to save is said as media',
+      M.SITE_NOT_SUPPORTED === "No media Maglev can save here. Open it in Maglev's browser to look there." && M.SITE_NO_VIDEO === "There's no media Maglev can save here. Open it in Maglev's browser to see it."
+        && M.LAN_ADDRESS === "Maglev doesn't read media from addresses on your own network.");
+    check('a post a site does not show without an account is answered like one that needs it, with the browser beside it',
+      V.SIGN_IN_ERROR_CODES.includes('SITE_MAY_NEED_LOGIN') && V.videoSiteErrorAction('SITE_MAY_NEED_LOGIN').primary === 'open'
+        && V.videoSiteErrorMessage('SITE_MAY_NEED_LOGIN', { site: 'reddit.com' }, true) === "reddit.com didn't show this post. It may need an account, or it was removed.");
+    check('photos a site refuses to everyone end on the browser', V.videoSiteErrorAction('SITE_PHOTOS_REFUSED').primary === 'browser' && /If it has photos, X doesn't let Maglev read them/.test(M.SITE_PHOTOS_REFUSED));
+    const S = await import('../utils/signIn.ts');
+    const block = S.signInBlock({ code: 'SITE_MAY_NEED_LOGIN', details: { site: 'reddit.com' }, post: true, status: { known: false, browser: { available: true }, file: {} } });
+    check('its block offers signing in and Maglev\'s browser', block.title === 'May need your account' && block.buttons.map((b) => b.id).join() === 'signIn,tryWithAccount,openBrowser', block.buttons.map((b) => b.id).join());
+    const refused = S.signInBlock({ code: 'SITE_SIGN_IN_REFUSED', details: { site: 'x.com' }, post: true, status: null });
+    check('a post is seen, not watched', refused.title === "Your account can't see this");
+    const R = (await import('../utils/linkRecognised.ts')).recognisedLink;
+    check('the field calls a post a post on every post site', R('https://www.pinterest.com/pin/1/') === 'Pinterest post' && R('https://bsky.app/profile/a.bsky.social/post/b') === 'Bluesky post' && R(CLIP) === 'YouTube video');
+    check('the list of links, the queue and the empty screen never claim a video',
+      Q.linkBatchCopy.lines.post('pin.it') === 'Post · pin.it' && Q.linkBatchCopy.line.videos(2) === '2 pages are read one at a time.' && Q.linkBatchCopy.notAFile === 'Not a file, and no media on the page.'
+        && Q.quickShareCopy.findVideos === 'Find media on this page' && Q.quickShareCopy.bar.already === 'Already adding this link' && C.noSpaceTitle === 'Not enough space for this download'
+        && read('components/transfers/TeachingEmptyState.tsx').includes('Find media on a page') && read('app/add-download.tsx').includes('Some links can fail.'));
+  }
   const titles = Q.quickShareCopy.video.errorTitles;
   for (const [code, title] of Object.entries(titles)) check(`QuickShareText has the card title of ${code}`, quickText.includes(`\"${title}\"`) || quickText.includes(`"${title}"`), title);
   check('every sign-in code has a card title', V.SIGN_IN_ERROR_CODES.every((c) => typeof titles[c] === 'string'));
@@ -520,8 +687,8 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
     const cancel = jobs.slice(jobs.indexOf('fun cancel('), jobs.indexOf('/** Runs every job on disk'));
     const lockEnd = cancel.indexOf('addedQueue?.let { return PlaylistQueue.takeBack');
     check('cancel deletes the file or takes the recent add under the lock, then kills and removes outside it',
-      lockEnd > 0 && /VideoWork\.delete\(c, id\)/.test(cancel.slice(0, lockEnd)) && /recentAdds\.remove\(id\)/.test(cancel.slice(0, lockEnd)) &&
-        /VideoSites\.cancel\(holderOf\(id\)\)/.test(cancel.slice(lockEnd)) && /EngineHost\.removeDownload\(dl, deleteFiles = true\)/.test(cancel.slice(lockEnd)));
+      lockEnd > 0 && /VideoWork\.delete\(c, id\)/.test(cancel.slice(0, lockEnd)) && /recentAdds\[id\]/.test(cancel.slice(0, lockEnd)) &&
+        /VideoSites\.cancel\(holderOf\(id\)\)/.test(cancel.slice(lockEnd)) && /return added\.cancel\(tapped\) \{ download, instance ->\s*EngineHost\.removeDownload\(download, deleteFiles = true, transferInstance = instance\)/.test(cancel.slice(lockEnd)));
     check('both checks and every save use the same verified page while the job keeps the original URL',
       jobs.includes('val transfer = TransferPage(url, result, info, postVideoAdmission(j, info), postVideoId(j) != null)')
       && jobs.split('if (inTransfers(transfer, audio != null))').length === 3
@@ -536,15 +703,15 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
       /it\.optBoolean\("videoOnly"\) == completed\.optBoolean\("videoOnly"\)/.test(jobs));
     check('direct Video Undo records only a newly created download when add also supports refreshing an existing id',
       /return linkedMapOf\("ok" to true, "id" to id, "refreshed" to true\)/.test(read('modules/maglev-engine/android/src/main/java/com/maglev/engine/EngineHost.kt')) &&
-      /newDownloadId\(res\)\?\.let \{ remember\(id, it\) \}/.test(jobs) &&
+      /val instance = res\["transferInstance"\] as\? String\s*newDownloadId\(res\)\?\.let \{ remember\(id, it, instance\) \}/.test(jobs) && /val result = if \(instance == null\) undoUnconfirmed\(\) else try/.test(jobs) &&
       /fun newDownloadId\(.*\): String\?[\s\S]*?result\["ok"\] == true && result\["refreshed"\] != true/.test(jobs));
     check('mixed-post Video requires a proven item mark before checking space, reusing a transfer or starting an add',
       /if \(mixed\) postVideo\?\.let \{ mapOf\("origin" to it\.entryId\) \} else emptyMap\(\)/.test(jobs) &&
       /val videoReceipt = if \(audio != null\) emptyMap\(\) else transfer\.videoReceipt\(\)\s*if \(videoReceipt == null\) \{ fail\(c, id, VideoSites\.VIDEO_UNAVAILABLE\); return false \}[\s\S]*?val extra = hold \+ videoReceipt/.test(jobs));
     check('an add remembers its download for Undo, and a video already in Transfers by page link is not added again',
-      /remember\(id, it\)/.test(jobs) && /if \(inTransfers\(transfer, audio != null\)\) \{ alreadyIn\(c, id, audio != null, transfer\.ordinaryVideo\)/.test(jobs) && /private fun alreadyIn[\s\S]{0,400}VideoWork\.delete\(c, id\)/.test(jobs));
+      /remember\(id, it, instance\)/.test(jobs) && /if \(inTransfers\(transfer, audio != null\)\) \{ alreadyIn\(c, id, audio != null, transfer\.ordinaryVideo\)/.test(jobs) && /private fun alreadyIn[\s\S]{0,400}VideoWork\.delete\(c, id\)/.test(jobs));
     check('the duplicate check runs again inside the lock right before the add, and Undo measures its window from the tap, not from getting the lock',
-      /state"\) != "adding"\) return false[\s\S]{0,600}inTransfers\(transfer, audio != null\)[\s\S]{0,200}AudioAdd\.add/.test(jobs) && /val tapped = System\.currentTimeMillis\(\)[\s\S]{0,200}synchronized\(VideoWork\.lock\)[\s\S]{0,900}tapped - it\.at < RECENT_ADD_MS/.test(jobs));
+      /state"\) != "adding"\) return false[\s\S]{0,600}inTransfers\(transfer, audio != null\)[\s\S]{0,200}AudioAdd\.add/.test(jobs) && /val tapped = System\.currentTimeMillis\(\)\s*val added = synchronized\(VideoWork\.lock\)/.test(jobs) && /if \(!admitted && tapped - at >= RECENT_ADD_MS\)/.test(jobs));
     check('a remembered add is kept past the Undo window, so another job\'s add cannot drop it while Undo waits for the lock', /recentAdds\.entries\.removeIf \{ now - it\.value\.at > RECENT_ADD_MS \* 4 \}/.test(jobs));
     check('a waiting job starts its read only while fewer reads than Active downloads run',
       /awaitReadSlot\(c, id\) \|\| !startRead\(c, id\)/.test(jobs) && /max_active_downloads/.test(jobs));
@@ -556,20 +723,22 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
         read('handbook/engine-boundary.md').includes('`videoWorkCancel(id)`'));
     const postUndo = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/PlaylistQueue.kt');
     check('Undo of a shared post durably stops the owned queue under its job id before starting removes',
-      /else if \(PlaylistQueue\.isJobReceipt\(j, id\)\)[\s\S]{0,170}addedQueue = id/.test(jobs) &&
+      /else if \(PlaylistQueue\.isJobReceipt\(j, id\)\) \{[\s\S]{0,270}return undoUnconfirmed\(\)\s*addedQueue = id/.test(jobs) &&
       /addedQueue\?\.let \{ return PlaylistQueue\.takeBack\(c, it\) \}/.test(jobs) &&
       /fun takeBack\(c: Context, id: String\)[\s\S]{0,100}beginUndo\(c, id, post = true\)/.test(postUndo) &&
       /private fun beginUndo\([\s\S]*?synchronized\(addLock\)[\s\S]*?isJobReceipt\(q, id\)[\s\S]*?q\.put\("state", "undoing"\)\s*VideoWork\.save\(c, q, sync = true\)[\s\S]*?kick\(c, resumeId = id\)/.test(postUndo));
-    check('post Undo adopts only exact marks, skips preexisting downloads and retains the receipt until removal completes',
+    check('post Undo adopts only exact marks, skips preexisting downloads and retains the receipt until removal and cleanup complete',
       /adoptAdding\(q, includeStopped = true\)/.test(postUndo) &&
-      /BatchRules\.undoRemoves\(e\.optString\("result"\), e\.optBoolean\("preexisting"\)\)/.test(postUndo) &&
-      /if \(postReceipt && download\?\.get\("origin"\) != BatchRules\.mark\(qid, eid\)\) continue/.test(postUndo) &&
-      /if \(finished && isJobReceipt\(fresh, qid\)\) \{\s*VideoWork\.delete\(c, qid\)/.test(postUndo));
+      /BatchRules\.undoRemoves\(entry\.optString\("result"\), entry\.optBoolean\("preexisting"\)\)/.test(postUndo) &&
+      /row\["transferInstance"\] != instance \|\|\s*\(postReceipt && row\["origin"\] != BatchRules\.mark\(qid, eid\)\)\) \{\s*unconfirmed\.add\(eid\)/.test(postUndo) &&
+      /if \(status == UndoStatus\.COMPLETE && isJobReceipt\(fresh, qid\) && !fresh\.optBoolean\("cleanupDue"\)\) \{\s*VideoWork\.delete\(c, qid\)/.test(postUndo) && /UndoStatus\.INCOMPLETE -> fresh\.put\("state", "undoIncomplete"\)/.test(postUndo) &&
+      /if \(fresh\.optString\("state"\) == "undone" && isJobReceipt\(fresh, qid\)\) \{\s*VideoWork\.delete\(c, qid\)/.test(postUndo));
+
     check('a live job row offers Cancel', /label: C\.cancelJob[\s\S]{0,80}work\.cancel\(j\.id\)/.test(read('components/transfers/WorkRows.tsx')));
   }
   check('kotlin runs yt-dlp with --dump-single-json and --no-playlist', kt.includes('--dump-single-json') && kt.includes('--no-playlist'));
   check('kotlin validates URL before running yt-dlp', /Regex\("\^https\?:\/\/"/.test(kt) && kt.includes('isWhitespace()') && kt.includes('host.isNullOrBlank()') && !kt.includes('addOption("--")'));
-  check('kotlin picks first carousel entry with formats', /for \(i in 0 until entries\.length\(\)\)[\s\S]{0,200}optJSONArray\("formats"\)/.test(kt));
+  check('kotlin picks first carousel entry with formats', /for \(i in 0 until entries\.length\(\)\)[\s\S]{0,200}if \(hasFormats\(entry\)\) \{\s*found = entry/.test(kt));
   const mod = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/MaglevEngineModule.kt');
   check('module exposes videoSitesResolve and videoSitesVersion', mod.includes('AsyncFunction("videoSitesResolve")') && mod.includes('AsyncFunction("videoSitesVersion")'));
   check('module resolves off the main thread', /private fun videoSitesLookup[\s\S]*?EngineHost\.ioScope\.launch/.test(mod) && /AsyncFunction\("videoSitesResolve"\)[\s\S]{0,300}videoSitesLookup/.test(mod));
@@ -581,6 +750,80 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
     check('Choose videos cancels its read when it is left or starts another', cv.includes('videoSitesCancel(id)') && /return \(\) => \{\s*token\.current\+\+;\s*stopRead\(\);/.test(cv));
   }
   check('kotlin kills a read by its process id until execute returns', /YoutubeDL\.execute\(request, read\.processId, null\)/.test(kt) && /while \(read\.done\.count > 0\)[\s\S]{0,200}destroyProcessById\(read\.processId\)/.test(kt));
+  {
+    // One table for the "is it a file" check, read by this script and by ReaderSitesTest.kt: which links may be a page of a
+    // site the reader knows, and what each answer of the check leads to.
+    const RS = await import('../utils/readerSites.ts');
+    const { READER_SITES } = await import('../constants/readerSites.generated.ts');
+    check('the reader site list is generated from constants/readerSites.json', read('constants/readerSites.generated.ts') === require('./gen-video-hosts.js').renderSites());
+    check('the reader site list holds plain host names, once each', READER_SITES.length > 800 && new Set(READER_SITES).size === READER_SITES.length && READER_SITES.every((x) => /^(?:\*\.)?[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z0-9-]+$/.test(x) && !/^(?:\*\.)?www\./.test(x)));
+    {
+      // A host is left out when it, or a domain above it, is in the file of hashes.
+      const out = new Set(JSON.parse(read('scripts/fixtures/video-sites/left-out-sites.json')).sha256);
+      const sha = (x) => require('crypto').createHash('sha256').update(x).digest('hex');
+      const isOut = (h) => h.toLowerCase().replace(/^\*\./, '').split('.').some((_, i, all) => out.has(sha(all.slice(i).join('.'))));
+      check('the hashes of left out sites catch a host and any host under it', out.size > 40 && isOut('mail.google.com') && isOut('*.any.Mail.Google.com') && !isOut('google.com'));
+      const listed = [...READER_SITES, ...JSON.parse(read('constants/videoHosts.json')).hosts.flatMap((x) => [x.host, ...(x.also ?? [])])];
+      const shipped = listed.filter(isOut);
+      check('no site that is left out is in the reader site list or the video host list', listed.length > READER_SITES.length && shipped.length === 0, shipped.join(' '));
+    }
+    for (const row of JSON.parse(read('scripts/fixtures/video-sites/file-check.json'))) {
+      const { ok, code, http_status: httpStatus, content_type: contentType } = row.answer;
+      const may = RS.mayBeReaderPage(row.url), then = RS.afterCheck({ ok, code, httpStatus, contentType }, may);
+      check(`file check: ${row.url} answering ${JSON.stringify(row.answer)} leads to ${row.then}`, may === row.mayBePage && then === row.then, `${may} ${then}`);
+    }
+    const batch = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/PlaylistQueue.kt');
+    check('a batch keeps what the check said when the page holds nothing', /if \(readFirst\) runVideo\([^\n]*instead = fail\) else fail\(\)/.test(batch) && /instead = \{ addProbed\(/.test(batch));
+    check('a site that limits a batch is read no more, and a file it named is still added',
+      /if \(batch && x\.code == VideoSites\.RATE_LIMITED\) stopSite\([^\n]*, failed = false\)\s*nothing = true/.test(batch) && /if \(failed\) markEntryFailed\(me, code, site, source\)/.test(batch));
+    check('a batch never reads past a final answer, whatever page came with it', /"NOT_A_FILE", "LINK_REFUSED", "SITE_CHECK" -> if \(then != ReaderSites\.Then\.PAGE\) fail\(\) else if/.test(batch));
+    const act = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/share/QuickShareActivity.kt');
+    const card = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/share/QuickVideoFlow.kt');
+    const jobs = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/VideoJobs.kt');
+    check('a batch adds a file the check named unless a video or sound was found', /runVideo\([^\n]*instead = \{ addProbed\([^\n]*, file = true\)/.test(batch) &&
+      /instead != null && \(file \|\| timedOut\.get\(\) \|\| !BatchRules\.provesVideo\(x\.code\)\) -> \{[^}]*nothing = true\s*\}/.test(batch) && /if \(instead != null && \(file \|\| noVideo\)\)/.test(batch));
+    check('the share card goes on listening to the check while it reads the page', /if \(id != askId \|\| !asking \|\| isDestroyed\) return/.test(act) && /if \(may\) KNOWN_ASK_MS else ASK_MS/.test(act));
+    check('the share card asks what comes first before it shows how a read without a video ended',
+      (card.match(/via == "page" && [^\n]*host\.readOver\(/g) ?? []).length === 4 && /host\.readOver\(says = false\)/.test(card) && /QuickShareAdd\.shownOf\(said, /.test(act));
+    check('Download during the read hands the file the card knows to the job, which adds it when no video is found',
+      /file = if \(reading\) host\.knownFile\(\) else null/.test(card) && (jobs.match(/addKnownFile\(c, id[,)]/g) ?? []).length === 4);
+    check('JSON, a script, XML or text is not saved as the media when the page could not be read, and the job keeps it for Try again',
+      /addKnownFile\(c, id, notRead = timedOut\.get\(\) \|\| ReaderSites\.notRead\(e\.code\)\) -> Unit/.test(jobs) && /if \(file == null \|\| \(notRead && isPageData\(c, j\)\)\) return false/.test(jobs) &&
+      /val unread = file && \(timedOut\.get\(\) \|\| ReaderSites\.notRead\(x\.code\)\)/.test(batch) && /then == ReaderSites\.Then\.PAGE && failIfSiteStopped\(c, qid, eid, url\)\) Unit/.test(batch));
+    check('More options during a slow check hands on that the server may still name a file', /val file = \([^\n]*\) && \(host\.knownFile\(\) != null \|\| host\.asking\(\)\)/.test(card));
+    check('a playlist never replaces a file, on the card and in its job', /is Result\.Playlist -> \{[^}]*if \(via == "page" && host\.readOver\(says = true\)\) return/.test(card) &&
+      /if \(trimmed\.optString\("_type"\) == "playlist"\) \{\s*if \(addKnownFile\(c, id\)\) return false/.test(jobs));
+    check('Download before the server answered: the job asks it once when the read found no video',
+      /askFile = reading && host\.asking\(\)/.test(card) && /if \(askFile\) j\.put\("askFile", true\)/.test(jobs) &&
+      /private fun addKnownFile\(c: Context, id: String, notRead: Boolean = false\): Boolean \{\s*askForFile\(c, id\)/.test(jobs) && /QuickShareAdd\.askServer\(url, ASK_MS, mayBePage = false\) as\? QuickShareAdd\.Answer\.File/.test(jobs));
+    const named = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/share/QuickShareAdd.kt').match(/internal fun addNamed\([\s\S]*?return opts\n/)?.[0] ?? '';
+    check('every job keeps from the tap on whether private browsing was open, and its file never gets the normal session then',
+      /worker\.execute \{[^\n]*\n(?:\s*\/\/[^\n]*\n)*\s*val noSession = keepPrivate \|\| runCatching \{ LinkSignIn\.heldBack\(app\) \}\.getOrDefault\(true\)\s*val id = VideoJobs\.create\(/.test(card) && /askFile = askFile, noSession = noSession,/.test(card) &&
+      /rememberTap\(j, file, askFile, noSession\)/.test(jobs) && /rememberTap\(j, null, askFile = false, noSession = LinkSignIn\.heldBack\(c\)\)/.test(jobs) && /noSession = noSessionOf\(j\) \{ LinkSignIn\.heldBack\(c\) \}/.test(jobs) && !/remove\("noSession"\)/.test(jobs) &&
+      /if \(noSession\) emptyMap<String, Any\?>\(\) else signIn\(\)/.test(named) && /if \(noSession\) opts\["privateTab"\] = true/.test(named) && !/heldBack|heldMark|signInOptions/.test(named));
+    check('a batch keeps the same from its start on, also for a file added after its page was read',
+      /LinkSignIn\.headersFor\(c, url, q\.optBoolean\("noSession", false\)\)/.test(batch) && /instead = \{ addProbed\(c, q, e, probe, signIn, iterSnap\) \}/.test(batch) &&
+      /private fun addProbed\([\s\S]*?batchExtra\(q, qid, eid\)\)\s*opts\.putAll\(signIn\)/.test(batch));
+    check('the card never looks at private browsing on the main thread, because a phone without profiles keeps it in a file',
+      card.split('LinkSignIn.heldBack(app)').slice(0, -1).every((before) => before.lastIndexOf('worker.execute {') > Math.max(before.lastIndexOf('\n    fun '), before.lastIndexOf('\n    private fun '))));
+    check('the card reads without your account while private browsing is open, and so does a read it hands on then',
+      /val held = runCatching \{ LinkSignIn\.heldBack\(app\) \}\.getOrDefault\(true\)[\s\S]*?val how = modeFor\(mode, held\)/.test(card) && !/VideoSites\.read(?:Playlist)?\([^\n]*, mode\)/.test(card) &&
+      /VideoSites\.readPlaylist\(app, link, 1, h, how\)/.test(card) && /VideoSites\.read\(app, link, h, fresh, null, how, privateRead = held, retainForOptions = explicit && held\)/.test(card) &&
+      /VideoWork\.save\(c, j\)\s*if \(cardHolder != null\) VideoSites\.handoffToJob\(cardHolder, holderOf\(id\), url, noSession\)/.test(jobs) &&
+      /VideoSites\.handoffToOptions\(h, options, link, held\)/.test(card) &&
+      /if \(read\.mode != SIGN_IN_AUTO \|\| read\.accountOut\) throw e/.test(read('modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/VideoSites.kt')));
+    check('every screen the card opens on the link is told that private browsing was open',
+      !/host\.launch\("maglev:\/\/(?:download-options|choose-videos)/.test(card) && (card.match(/launchLink\("(?:download-options|choose-videos)"/g) ?? []).length === 5 &&
+      /val keepPrivate = \(cardHolder != null && privateRead != false\) \|\| video\?\.privateRead == true/.test(card) &&
+      /val held = keepPrivate \|\| runCatching \{ LinkSignIn\.heldBack\(app\) \}\.getOrDefault\(true\)\s*ui\.post \{ if \(!host\.gone\(\)\) host\.launch\("maglev:\/\/\$screen\?url=" \+ Uri\.encode\(link\) \+ more\(held\) \+ VideoJobs\.privateParam\(held\), link\) \}/.test(card));
+    check('a video, a sound and a post saved by a private job keep their site out of Stats, and remember a read made with your account',
+      (jobs.match(/noSite = hidden, account = account/g) ?? []).length === 3 && /val hidden = j\.optBoolean\("noSession"\)/.test(jobs) &&
+      /if \(j\.optBoolean\("noSession"\)\) privateJobPost\(/.test(jobs) && /VideoJobs\.postQueueSpec\(items, link, noSession, v\.accountSite, generation\)/.test(card));
+    check('a private job that failed opens its link as private again, from its notification and from Transfers',
+      /val hidden = privateParam\(j\.optBoolean\("noSession"\)\)/.test(jobs) && /"choose-videos\?url=" \+ Uri\.encode\(url\) \+ hidden/.test(jobs) && /"download-options\?url=" \+ Uri\.encode\(url\) \+ hidden/.test(jobs) &&
+      (read('components/transfers/WorkRows.tsx').match(/params: \{ url: j\.url, \.\.\.\(j\.private \? \{ private: '1' \} : \{\}\) \}/g) ?? []).length === 3);
+    check('an engine that gives no answer is no answer of the server', (act.match(/QuickShareAdd\.noAnswer\(may\)/g) ?? []).length === 1 && !/else \{\s*QuickShareAdd\.Answer\.Failed\s*\}/.test(act));
+  }
   check('the host list is generated from constants/videoHosts.json', read('constants/videoHosts.generated.ts') === require('./gen-video-hosts.js').render());
   {
     // Instagram photos: the trimmed read keeps each photo's sizes; both builders pick the largest, by place in the post.
@@ -698,11 +941,25 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
       check('a failed interpreter cannot disable independent photo reads',
         fallback.includes('READER_FAILED') && fallback.includes('JS_ENGINE_FAILED') &&
         !fallback.includes('CANCELLED') && !fallback.includes('NEEDS_LOGIN') &&
-        vs2.includes('if (photos == null) throw e'));
+        vs2.includes('if (photos == null) throw if (read.photoStop.refused) refusedPhotos(site, e, signedIn) else e'));
+      const bare = (name) => new RegExp(vs2.match(new RegExp(name + ' = Regex\\("([^"]+)"\\)'))[1].replace(/\\\\/g, '\\'));
+      check('too many requests is never an account matter: no refusal pattern holds 429, and it is read before every sign-in word',
+        ['REFUSED', 'PIN_HIDDEN'].every((n) => !bare(n).test('http error 429: too many requests') && bare(n).test('http error 403: forbidden'))
+          && /TOO_MANY in m && errorSite != null && \(mediaSite \|\| readerNames\(errors, errorSite\)\)/.test(vs2) && vs2.indexOf('TOO_MANY in m') < vs2.indexOf('m.contains("--cookies") -> signIn'));
+      check('a photo lookup told "too many requests" says that, not that the photos are closed to Maglev',
+        /if \(code == 429\) stop\?\.limited = true/.test(pr) && (vs2.match(/read\.photoStop\.limited\) throw tooMany\(/g) || []).length === 2);
+      check('a refusal from a page a post links to is not blamed on the post site: only its own reader, or the plain reader opening the shared link itself',
+        /val errorSite = extractorSite\(errors\) \?: linkSite\?\.takeIf \{ it !in POSTS_THAT_LINK_OUT \|\| answeredItself\(errors, it, link\) \}/.test(vs2)
+          && /if \(tag != "generic"\) return SignInSites\.readsSite\(tag, site\)[\s\S]{0,200}it\.startsWith\("ERROR: \[generic\] \$id: "\)/.test(vs2)
+          && vs2.includes('classify(t.message, acct?.use, SignInSites.siteOf(read.url), read.url, VideoHosts.siteOf(VideoHosts.all(context), read.url) != null)'));
+      check('a removed pin read with your account is unavailable, not an account matter',
+        /errorSite == "pinterest\.com" && PIN_GONE\.containsMatchIn\(m\) -> failed\(VIDEO_UNAVAILABLE/.test(vs2));
+      check('the extra look for a pin\'s other pictures gives a finished read up to a few seconds, not the whole photo limit',
+        /stop\.begin\(PIN_PICTURES_MS\)/.test(pr) && /PIN_PICTURES_MS = 6_000L/.test(pr) && /connectTimeout = stop\?\.wait\(\) \?: TIMEOUT_MS\s*conn\.readTimeout = stop\?\.wait\(\) \?: TIMEOUT_MS/.test(pr));
       check('photo sites: pin.it is Pinterest, a Tumblr video page gives no photos, a Bluesky original is offered only when it answers', /h == "pin\.it"/.test(read(`${KTR}VideoHosts.kt`)) && /if \(isVideoPage\(html\)\) return null/.test(pr) && /usable = original\?\.takeIf \{ reachable\(/.test(pr) && /Size\(usable \?: img\.optString\("fullsize"\), w, h\)/.test(pr) && /try \{ pdsOf\(did\) \} catch/.test(pr));
       check('photo sites: a Bluesky server on the local network, by name or by where its name points, or whose name does not answer, is refused, and a redirect from it counts as not reachable', /!OwnNetwork\.isOwn\(host, resolve = true, unresolvedIsOwn = true\)\) return end/.test(pr) && /catch \(_: Exception\) \{\s*unresolvedIsOwn\s*\}/.test(read('modules/maglev-engine/android/src/main/java/com/maglev/engine/util/OwnNetwork.kt')) && /instanceFollowRedirects = false/.test(pr));
       check('photo sites: every redirect of a photo lookup is followed by hand and judged like the first (https, not the local network or this phone)', /for \(hop in 0\.\.MAX_HOPS\) \{[\s\S]{0,300}?val u = publicHttps\(next\) \?: return null/.test(pr) && /fun publicHttps[\s\S]{0,200}OwnNetwork\.isOwn\(OwnNetwork\.hostOf\(u\), resolve = true\)/.test(pr) && !/getAllByName/.test(pr));
-      check('photo sites: the photo fallback wraps the read with your account too', /viaAccount\(context, read, site, need\) \{ acct -> photosOr\(context, read\) \{ videoOnce\(context, read, acct\) \} \}/.test(read(`${KTR}VideoSites.kt`)));
+      check('photo sites: the photo fallback wraps the read with your account too', /viaAccount\(context, read, site, need\) \{ acct -> photosOr\(context, read, signedIn = true\) \{ videoOnce\(context, read, acct\) \} \}/.test(read(`${KTR}VideoSites.kt`)));
       check('photo sites: the lookup is checked for a Stop after it returns, found or not', (vs2.match(/PhotoReader\.read\(VideoHosts\.postLink\(read\.url\), read\.photoStop\)\n\s*(?:\/\/[^\n]*\n\s*)?if \(read\.killing\)/g) || []).length === 2 && /read\.photoStop\.stop\(\)/.test(vs2) && /holdsForPhotos\(read\.url\)/.test(vs2));
     }
     check('photo type from X\'s query', V.photoExtOf('https://pbs.twimg.com/media/A?format=png&name=orig') === 'png' && V.photoExtOf('https://cdn.bsky.app/img/feed_fullsize/plain/did/cid@jpeg') === 'jpg');
@@ -719,7 +976,7 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
         ['https://example.org/ext_tw_video/123456/a', cdn + 'x?path=ext_tw_video/123456/a', cdn + 'ext_tw_video/123456a/a',
           cdn + 'ext_tw_video_thumb/123456/a'].every(url => !variant.test(url)) &&
         pr.includes('xMediaId(m)') && pr.includes('ids.singleOrNull()'));
-      check('kotlin: a photo site is read by yt-dlp first; its photo reader only after "no video", so a video\'s cover is never a photo', /plain = \{ photosOr\(context, read\) \{ videoOnce\(context, read, null\) \} \}/.test(vs2) && /val answer = try \{\s*ytdlp\(\)\s*\} catch \(e: VideoSitesException\) \{\s*if \(e\.code !in PHOTO_FALLBACK/.test(vs2));
+      check('kotlin: a photo site is read by yt-dlp first; its photo reader only after "no video", so a video\'s cover is never a photo', /plain = \{ photosOr\(context, read, signedIn = false\) \{ videoOnce\(context, read, null\) \} \}/.test(vs2) && /val answer = try \{\s*ytdlp\(\)\s*\} catch \(e: VideoSitesException\) \{\s*if \(e\.code !in PHOTO_FALLBACK/.test(vs2));
       check('kotlin: only a tweet mixes its photos into a video read, and not when one item is picked', /if \(!PhotoReader\.mixes\(read\.url\) \|\| VideoHosts\.photoPosition\(read\.url\) != null\) return answer/.test(vs2) && /fun mixes\(url: String\): Boolean = siteOf\(url\) == "X"/.test(pr));
       check('kotlin: Pinterest gives its photo pins\' sizes through yt-dlp', /startsWith\("Pinterest", ignoreCase = true\)/.test(vs2) && /VideoHosts\.isInstagram\(url\) \|\| VideoHosts\.isPinterest\(url\)/.test(vs2));
       check('kotlin photo reader: no keys, no cookies kept, public addresses only', !/api_key|client_id|Authorization/.test(pr) && /cdn\.syndication\.twimg\.com\/tweet-result/.test(pr) && /public\.api\.bsky\.app\/xrpc/.test(pr) && /com\.atproto\.sync\.getBlob/.test(pr));
@@ -774,7 +1031,7 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
         V.isPostLink(url) && CP.videoReadErrorTitle('SITE_NO_VIDEO', true) === "Couldn't read this post" &&
         V.videoSiteErrorMessage('SITE_NO_VIDEO', null, true) === "Maglev couldn't find any photos or videos to save. Open the post in Maglev's browser." &&
         V.videoJobAction('SITE_NO_VIDEO') === 'open_browser') &&
-      CP.videoReadErrorTitle('SITE_NO_VIDEO') === 'No video here');
+      CP.videoReadErrorTitle('SITE_NO_VIDEO') === 'No media here');
     check('Instagram: a smaller query rendition survives identity normalization',
       DO.postItemTiles([igPreview(igSmall)])[0].preview === igSmall.url && igPreview(igSmall).url === igFull.url);
     check('Instagram: equal width with less height, or explicit height alone, can identify a smaller picture',
@@ -881,7 +1138,8 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
     const queueCode = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/PlaylistQueue.kt');
     check('direct and queued photos carry their identity', gridSrc.includes('origin: postId(itemTiles[0])') &&
       /addDownload\(photo.url,.*"origin" to BatchRules.mark\(qid, eid\)/.test(queueCode));
-    check('interrupted post adds require their own exact mark', queueCode.includes('BatchRules.recoveredAdd(list, qid, eid, batch || backupRestore(q))'));
+    check('interrupted post adds require their own exact mark', queueCode.includes('BatchRules.recoveredAdd(list, qid, eid, batch || protectsExistingDownload(q))') &&
+      queueCode.includes('protectsExistingDownload(q: JSONObject): Boolean = backupRestore(q) || queuedPost(q)'));
     const request = DO.postPickKey('photo', two);
     const replacement = {...six.photos[0], mediaId:'new-original'};
     for (const photos of [[replacement, ...six.photos.slice(1)], [...six.photos, {...replacement, position:7}]]) {
@@ -981,6 +1239,14 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
       work.queueAllAdded(complete) && !work.queueAllAdded(partial) && work.endedWithProblems(partial));
     check('background post: a restart without a notification cannot dismiss the omission',
       work.staleQueueIds([partial], new Set(['post']), 10).length === 0);
+    const incomplete = { ...complete, id: 'incomplete', batch: true, state: 'undoIncomplete', createdAt: Date.now() };
+    check('incomplete Undo keeps a visible receipt with no further Undo after restart',
+      work.endedWithProblems(incomplete) && !work.batchCanUndo(incomplete, Date.now()) &&
+      work.staleQueueIds([incomplete], new Set([incomplete.id]), Date.now()).length === 0);
+    check('only an explicit retry can resume incomplete Undo on the same queue',
+      /const retryingIncomplete = explicitRetry && q\?\.state === 'undoIncomplete' && q\.undoRetryable === true/.test(read('components/transfers/useVideoWork.ts')) &&
+      /retryingIncomplete && !q\?\.batch \? maglevEngine\.videoWorkCancel\(id\) : maglevEngine\.linkQueueUndo\(id\)/.test(read('components/transfers/useVideoWork.ts')) &&
+      /q\.undoRetryable[^\n]*work\.undo\(q\.id, true\)/.test(read('components/transfers/WorkRows.tsx')));
     check('background post: the job records omissions with its queue and sends them to both surfaces',
       read(`${KT}videosites/VideoJobs.kt`).includes('backgroundPostSpec(') &&
       read(`${KT}videosites/PlaylistQueue.kt`).includes('q.put("omittedVideos"') &&
@@ -1062,8 +1328,9 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
       /playlistExtra\(q, e\) \+ mediaAddOptions\(fresh\)/.test(pq) &&
       /holdOf\(q\) \+ \("skipWaitingLinkRefresh" to true\)/.test(pq) &&
       /q\.remove\("paused"\)[\s\S]{0,160}q\.put\("backupReleased", true\)/.test(pq) &&
-      /resumeOwnedDownload\(id, origin, snapshot\(\), EngineHost::resumeDownload\)/.test(pq) &&
-      /videoQueueStartAll[\s\S]{0,200}PlaylistQueue\.startAll/.test(read('modules/maglev-engine/android/src/main/java/com/maglev/engine/MaglevEngineModule.kt')));
+      /resumeOwnedDownload\(id, origin, snapshot\(\)\)\s*\{\s*EngineHost\.resumeRestoredDownload\(it, target\.transferInstance, allowed\)/.test(pq) &&
+      /val allowed = \{ EngineHost\.restoreQueueAllowed\(c, id, pausesBefore\) \}/.test(pq) &&
+      /videoQueueStartAll[^\n]*\n\s*val pausesBefore = firstTapPauses\?\.toLong\(\) \?: EngineHost\.pauseAllsSoFar\(\)\s*videoWork\(promise\) \{ [^\n]*PlaylistQueue\.startAll\(it, id, pausesBefore\)/.test(read('modules/maglev-engine/android/src/main/java/com/maglev/engine/MaglevEngineModule.kt')));
     const flow = read(`${KT}share/QuickVideoFlow.kt`);
     check('background and card: mixed positions are independent of first video formats',
       flow.includes('private fun isMixed(): Boolean = video?.info?.mixed == true') && !flow.includes('mixed == true && hasVideo()') &&
@@ -1158,8 +1425,8 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
     check('kotlin info: both builders pick photos the same way', read(`${KT}videosites/VideoSiteInfo.kt`).includes('fun photosOf') && read(`${KT}videosites/VideoSiteInfo.kt`).includes('photosOf(r),'));
     const opts = read('app/download-options.tsx');
     check('options: Photo saves one photo as a file and a carousel through the queue, each with its place', /photos\.length === 1[\s\S]{0,300}startDownload\(p\.url, \{ pageUrl: photoPage\(url, p\.position, photos\.length\)/.test(opts) && /videoQueueStart\(\{[\s\S]{0,200}quality: all \? allQueueQuality\(videoPrefs\.streamQuality\) : 'photo'/.test(opts));
-    check('options: All lists every photo and video to pick, and marks each photo in the queue', DO.postEntries(grid, 'https://www.instagram.com/p/example/', 'Garden', true).map(e => e.kind).join() === 'video,photo,photo' && opts.includes('entries: postEntries(itemTiles, url, base, all)') && /activeModeOf\(mode, choices, modeTouched\)/.test(opts) && /modeChoices\(displayed, photos\.length, videoItems\.length\)/.test(opts));
-    check('queue grant: a read that used your account sends its site and the yes with the All and Photo queues, from the screen and from the card', /\.\.\.\(accountSite && accountOn \? \{ usedSite: accountSite, useAccount: true \} : \{\}\)/.test(opts) && /spec \+ mapOf\("usedSite" to askSite, "useAccount" to true\)/.test(flow) && /PlaylistQueue\.start\(app, granted\)/.test(flow));
+    check('options: All lists every photo and video to pick, and marks each photo in the queue', DO.postEntries(grid, 'https://www.instagram.com/p/example/', 'Garden', true).map(e => e.kind).join() === 'video,photo,photo' && opts.includes('entries: postEntries(itemTiles, url, base, all)') && /activeModeOf\(mode, choices, modeTouched\)/.test(opts) && /modeChoices\(displayed, photos\.length, videoItems\.length, info\?\.audioSources\.length\)/.test(opts));
+    check('queue grant: a read that used your account sends its site and the yes with the All and Photo queues, from the screen and from the card', /\.\.\.\(accountSite && accountOn \? \{ usedSite: accountSite, useAccount: true \} : \{\}\)/.test(opts) && /VideoJobs\.postQueueSpec\(items, link, noSession, v\.accountSite, generation\)/.test(flow) && /PlaylistQueue\.start\(app, granted\)/.test(flow));
     check('queue names: an All video is saved under the entry title, a playlist video under the site title', /e\.optString\("kind"\) == "video"\) e\.optString\("title"\)\.ifEmpty \{ null \} else null/.test(pq) && /addOptions\(info, row, url, folder, (?:batch|tag), named = named, noSite = hidden, account = account\)/.test(pq) && /cleanTitle\(named \?: info\.title\)/.test(read(`${KT}videosites/VideoSiteInfo.kt`)));
     check('queue retry: each entry keeps its kind from the engine to the retry request, so a retried photo stays a photo', /"kind" to \(if \(e\.has\("kind"\)\) e\.optString\("kind"\) else null\)/.test(pq) && /kind\?: 'photo' \| 'video' \| null/.test(read('modules/maglev-engine/src/MaglevEngine.types.ts')) && /url: e\.url, \.\.\.\(e\.kind === 'photo' \|\| e\.kind === 'video' \? \{ kind: e\.kind \} : \{\}\)/.test(read('app/choose-videos.tsx')));
     check('a read of a pasted link with a place that holds a photo opens the post; only a queue read fails when its video is gone', /read\.queueId != null && requestedVideoMissing\(raw, position\)/.test(vs));
@@ -1267,8 +1534,8 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
         && V.videoSiteErrorMessage('SITE_BLOCKS_READER', null, false, true) === V.videoSiteErrorMessage('SITE_BLOCKS_READER'));
     const songForm = read('app/download-options.tsx');
     check('The error uses the link type on both the form and the share card, excluding playlists',
-      songForm.includes('videoReadErrorTitle(errorCode, isPostLink(url), isMusicLink(url))')
-        && songForm.includes('videoSiteErrorMessage(code, details, isPostLink(url), isMusicLink(url))')
+      songForm.includes('videoReadErrorTitle(errorCode, isPostLink(url), isMusicLink(url), linkKind(url) === \'page\')')
+        && songForm.includes('videoSiteErrorMessage(code, details, isPostLink(url), isMusicLink(url), linkKind(url) === \'page\')')
         && readingFlow.includes('song = !isPlaylistLink && VideoHosts.isMusic(app, url)')
         && quickText.includes("Couldn't read this song"));
     check('Quick Share gives playlists priority and calls a music link a song while reading',
@@ -1325,8 +1592,8 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
       check('job recovery resolves Spotlight format and requires a picture match for explicit Video',
         recovery.includes('val videoOnly = j.optBoolean("videoOnly")') &&
         /kindFor\(.*quality.*videoOnly, audioOnly\)/.test(recovery) &&
-        recovery.includes('val strict = videoOnly || audioOnly') &&
-        recovery.includes('transfer.matches(it, audio, recovering = !strict)'));
+        recovery.includes('transfer.matches(it, audio)') &&
+        jobs.includes('pageLinkMatches(row["page_url"] as? String, original) && isSound(row) == audio'));
       check('whole-post recovery bypasses single-download lookup before a queue is written',
         /if \(info == null \|\| queuePost\(info, quality, videoOnly, audioOnly\)\) return step/.test(recovery) &&
         recovery.indexOf('queuePost(') < recovery.indexOf('nativeListTorrents()'));
@@ -1376,9 +1643,9 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
     check('snapchat: the extensionless MP4 is a single video download with its own sound',
       snap.options[0]?.video.url === snapUrl && !snap.options[0].audio && !snap.options[0].audioOnly && snap.options[0].ext === 'mp4');
   }
-  check('the plugin copies the host list into the APK for Kotlin', read('plugins/withShareIntents.js').includes("'videoHosts.json'"));
+  check('the plugin copies the host list into the APK for Kotlin', read('plugins/withShareIntents.js').includes("'videoHosts.json'") && read('plugins/withShareIntents.js').includes("'readerSites.json'"));
   check('vk: one video page, also opened over a feed or wall by ?z=, not a feed, profile or video list; the browser and refresher only take one video there', ['https://vk.com/video-1_2', 'https://vk.com/clip-1_2', 'https://vk.com/video_ext.php?oid=-1&id=2', 'https://vk.com/feed?z=video-1_2%2Fpl_cat', 'https://vk.com/wall-1_2?z=clip-1_2', 'https://vkvideo.ru/video-1_2'].every((u) => V.isVideoLink(u)) && ['https://vk.com/feed', 'https://vk.com/id123', 'https://vk.com/videos-123', 'https://vk.com/video/@club', 'https://vk.com/feed?z=photo1_2'].every((u) => !V.isVideoLink(u) && !V.isReadableSiteUrl(u)) && V.isReadableSiteUrl('https://vk.com/video-1_2') && V.isReadableSiteUrl('https://www.youtube.com/@channel'));
-  check('vk: a video opened over a feed or wall reads as its own page (clip stays a clip), any other link is left alone; kotlin reads the same', V.vkVideoLink('https://vk.com/feed?z=video-22822305_456239018') === 'https://vk.com/video-22822305_456239018' && V.vkVideoLink('https://m.vk.com/feed?w=x&z=video-1_2%2Fabc') === 'https://vk.com/video-1_2' && V.vkVideoLink('https://vk.com/wall-1_5?z=clip-1_2') === 'https://vk.com/clip-1_2' && V.vkVideoLink('https://vk.com/video-1_2_abc') === 'https://vk.com/video-1_2' && V.vkVideoLink('https://vk.com/feed') === 'https://vk.com/feed' && V.vkVideoLink('https://example.com/feed?z=video-1_2') === 'https://example.com/feed?z=video-1_2' && /return VideoHosts\.vkVideoLink\(clean\)/.test(read('modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/VideoSites.kt')));
+  check('vk: a video opened over a feed or wall reads as its own page (clip stays a clip), any other link is left alone; kotlin reads the same', V.vkVideoLink('https://vk.com/feed?z=video-22822305_456239018') === 'https://vk.com/video-22822305_456239018' && V.vkVideoLink('https://m.vk.com/feed?w=x&z=video-1_2%2Fabc') === 'https://vk.com/video-1_2' && V.vkVideoLink('https://vk.com/wall-1_5?z=clip-1_2') === 'https://vk.com/clip-1_2' && V.vkVideoLink('https://vk.com/video-1_2_abc') === 'https://vk.com/video-1_2' && V.vkVideoLink('https://vk.com/feed') === 'https://vk.com/feed' && V.vkVideoLink('https://example.com/feed?z=video-1_2') === 'https://example.com/feed?z=video-1_2' && /VideoHosts\.vkVideoLink\(clean\)/.test(read('modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/VideoSites.kt')));
   check('new hosts: one video page, not a channel', V.isVideoLink('https://clips.twitch.tv/Abc') && !V.isVideoLink('https://www.twitch.tv/somechannel') && V.isVideoLink('https://fb.watch/abc/') && !V.isVideoLink('https://www.linkedin.com/feed/') && V.videoSiteName('https://www.bilibili.com/video/BV1xx411c7mD') === 'Bilibili');
   const gradle = read('modules/maglev-engine/android/build.gradle');
   check('library module only: no ffmpeg, no aria2c', /youtubedl-android:library:\d/.test(gradle) && !/youtubedl-android:(ffmpeg|aria2c)/.test(gradle));
@@ -1391,7 +1658,7 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
   const mock = read('modules/maglev-engine/src/MaglevMockEngine.ts');
   check('mock engine never invents video qualities', /videoSitesResolve[\s\S]{0,200}VIDEO_SITES_UNAVAILABLE/.test(mock));
   const screen = read('app/add-download.tsx');
-  check('screen reads video pages and shows the reading state', screen.includes('videoSitesResolve') && screen.includes('Reading the video…') && screen.includes('isVideoLink'));
+  check('screen reads video pages and shows the reading state', screen.includes('videoSitesResolve') && screen.includes('readingLine(urlRef.current, pageRead)') && screen.includes('isVideoLink'));
   check('screen exposes Sound chips and forwards extractAudio', screen.includes('label="Sound"') && screen.includes('extractAudio: true') && screen.includes('applySoundQuality'));
   check('screen: Open in browser for login and unsupported errors', screen.includes('errorOffersBrowser') && screen.includes("label: 'Open in browser'"));
   check('screen: never says yt-dlp', !/yt-dlp|ytdlp/i.test(screen));
@@ -1400,7 +1667,7 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
   const ytMenu = mh.buildMediaMenu(ytHit);
   check('long-press on a YouTube video offers Download this video for the page, no dead-end note', ytMenu.note === null && ytMenu.items[0]?.id === 'download-page-video' && ytMenu.items[0]?.url === ytHit.pageUrl);
   const otherMenu = mh.buildMediaMenu({ ...ytHit, pageUrl: 'https://example.com/v' });
-  check('other blob videos keep the files-found note', otherMenu.note === mh.mediaMenuCopy.videoBlob && !otherMenu.items.some((i) => i.id === 'download-page-video'));
+  check('other blob videos offer Found without an unsupported warning', otherMenu.note === null && otherMenu.items.some(i => i.id === 'show-found') && !otherMenu.items.some((i) => i.id === 'download-page-video'));
   check('browser sends the page to the add sheet', /onDownloadPage=\{\(u\) => router\.push\(\{ pathname: '\/add-download', params: \{ url: u, foundOn: page\?\.url \?\? '', \.\.\.privateParam\(page\?\.private\) \} \}\)\}/.test(read('app/browser.tsx')));
   {
     const br = read('app/browser.tsx');
@@ -1615,7 +1882,7 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
     const addReader = read('app/add-download.tsx');
     const startupGuard = updater.indexOf('readerFailure(t, youtube)');
     check('current launch evidence precedes outdated advice and uses no persisted status',
-      startupGuard >= 0 && startupGuard < updater.indexOf('if (e.code == FAILED && !YtDlpInstall.runsCheckedDownload(context))') &&
+      startupGuard >= 0 && startupGuard < updater.indexOf('if ((e.code == FAILED || e.code == MAY_NEED_LOGIN) && !YtDlpInstall.runsCheckedDownload(context))') &&
       !updater.includes('readerStartFailed(context)') && !addReader.includes('getVideoSitesReport'));
     check('reader and JS failures both explain how to move the app without changing the download folder',
       ['SITE_READER_FAILED', 'SITE_JS_ENGINE_FAILED'].every(c => /internal storage/i.test(M[c]) &&
@@ -1757,6 +2024,7 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
       cancelRead() { optionsToken.current++; dropLimit(); }, startRead(...args) { freshReads.push(args); },
       setPhase: p => { card.phase = p; }, setErrorText: t => { card.errorText = t; },
       setTimeout: (fn, ms) => { timers.set(fn, ms); return fn; }, videoReadErrorTitle: () => 'title', C: { close: 'Close', tryAgain: 'Try again' }, close() {}, router: {},
+      privateOpen: false, signInCopy: { openInBrowser: 'Browser' }, BROWSER_ACTION_ACCESSIBILITY_LABEL: 'Open in browser',
       React: { createElement: (type, props, ...children) => ({ type, props, children }) }, Screen: 'Screen', EmptyBlock: 'EmptyBlock',
     });
     const optionsButton = () => renderOptions().children[0].props.primary;
@@ -1862,7 +2130,7 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
     const says = {
       'Download options': spoken(optionsSrc, '  // ---------- Reading ----------', '  // ---------- Error ----------', { url: 'u', fresh: true, errorCode: null, raw: null, C: { readingFor: () => reads } }),
       'Choose videos': spoken(chooseSource, "  if (phase === 'updating' || phase === 'reading')", "  if (phase === 'error' && errorCode && isSignInCode", { C: { reading: reads } }),
-      'Add a link': spoken(addReader, '  // ---------- Reading a video page ----------', '  // ---------- Probing ----------', { peek: null, pageRead: false }),
+      'Add a link': spoken(addReader, '  // ---------- Reading a video page ----------', '  // ---------- Probing ----------', { peek: null, pageRead: false, urlRef: { current: 'https://youtu.be/dQw4w9WgXcQ' }, readingLine: V.readingLine }),
     };
     for (const [screen, say] of Object.entries(says)) {
       check(`${screen} says that video support is updating, and TalkBack reads it`, say('updating') === 'Updating video support…');
@@ -1890,7 +2158,7 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
     const { empty } = await import('../constants/copy.ts');
     const { isSignInCode, privateReadMode } = await import('../utils/signIn.ts');
     const { isEngineStopped } = await import('../utils/addErrorNotice.ts');
-    const pageCallbacks = addReader.slice(addReader.indexOf('const readSite = useCallback('), addReader.indexOf('  // Update now:'));
+    const pageCallbacks = addReader.slice(addReader.indexOf('const showReadError = useCallback('), addReader.indexOf('  // Update now:'));
     const errorCards = addReader.slice(addReader.indexOf("  if (phase === 'error' && noVideo)"), addReader.indexOf('  // ---------- Ready: a video page'));
     const pageJs = ts.transpileModule(addCode.slice(0, addCode.indexOf('const updateReaderAndRetry')) + pageCallbacks +
       "function renderError() { const { phase, errorView, siteCode, noVideo, notAFile } = state; " + errorCards +
@@ -1898,6 +2166,7 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
       compilerOptions: { target: ts.ScriptTarget.ES2020, jsx: ts.JsxEmit.React },
     }).outputText;
 
+    const RSites = await import('../utils/readerSites.ts');
     const page = 'https://example.test/video-page';
     for (const probeCode of ['NOT_A_FILE', 'LINK_REFUSED']) {
       for (const readerCode of ['SITE_READER_FAILED', 'SITE_RESTORE_PENDING', 'SITE_NO_VIDEO', 'SITE_NOT_SUPPORTED', 'UNRECOGNIZED_READER_ERROR', 'timeout', null]) {
@@ -1905,21 +2174,21 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
         let backs = 0;
         const canceled = [];
         const setters = Object.fromEntries(['AddError', 'BaseName', 'ErrorView', 'Message', 'NoVideo', 'NotAFile',
-          'PageRead', 'Peek', 'Phase', 'Probe', 'ReaderOld', 'SignInLink', 'SiteCode', 'SiteDetails', 'StreamAllowLan', 'StreamItem']
+          'PageRead', 'Peek', 'Phase', 'Probe', 'ReaderOld', 'SignInLink', 'SiteCode', 'SiteDetails', 'StreamAllowLan', 'StreamItem', 'DetectedPrivate']
           .map(key => ['set' + key, value => {
             state[key[0].toLowerCase() + key.slice(1)] = value;
             if (key === 'Phase') phases.push(value);
           }]));
         const add = require('node:vm').runInNewContext(pageJs, {
-          ...V, ...setters, state, empty, isSignInCode, privateReadMode, isEngineStopped, probeErrorView: DC.probeErrorView,
-          token: { current: 0 }, urlRef: {}, readIdRef: {}, linkHeadersRef: {}, allowLanRef: {},
+          ...V, ...RSites, ...setters, state, empty, cancelRead() {}, isSignInCode, privateReadMode, isEngineStopped, probeErrorView: DC.probeErrorView,
+          token: { current: 0 }, urlRef: {}, readIdRef: {}, linkHeadersRef: {}, privateLinkRef: { current: false }, allowLanRef: {}, handed: { current: { url: '', page: '', file: false } },
           Promise, setTimeout: readerCode === 'timeout' ? fn => setTimeout(fn, 0) : setTimeout, clearTimeout, useCallback: fn => fn, resetState() {
             Object.assign(state, { noVideo: false, notAFile: false, siteCode: null, errorView: null });
           },
           normalizeIncoming: url => url, isTorrentSource: () => false, infoHashToMagnet: () => null,
           isDownloadLink: url => url === page, isCloudShareLink: () => false, isPlaylistUrl: () => false,
           getLinkHeaders: async () => ({}), streamKindOfLink: () => null, loadPlaybackSupport: async () => null,
-          privateOpen: false, router: {}, probeStream() { throw Error('unexpected stream probe'); },
+          privateOpen: false, privatePage: false, opensPage: true, router: {}, probeStream() { throw Error('unexpected stream probe'); },
           probeUrl: async url => { probes.push(url); return { ok: false, code: probeCode }; },
           maglevEngine: {
             videoSitesPeek: async () => null,
@@ -2094,6 +2363,85 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
     probeStream: async (u, o) => { calls.push(['probe', u, o.headers]); return { ok: true, ...media }; },
     startDownload: async (u, o) => { calls.push(['add', u, o.stream, o.name, o]); return { ok: true, id: 'd1' }; },
   };
+  const sharedUrl = 'https://site.test/master.m3u8';
+  const readerAudio = (language, rank) => ({
+    format_id: `audio-${language}`, language, language_preference: rank, vcodec: 'none', acodec: 'mp4a.40.2',
+    url: `https://site.test/${language}.m4a`, ext: 'm4a', protocol: 'https', abr: 128,
+  });
+  const readerVideo = { url: sharedUrl, protocol: 'm3u8_native', height: 720 };
+  const originalVideo = { ...readerVideo, format_id: 'original', language: 'en', vcodec: 'avc1', acodec: 'aac', width: 1280, tbr: 2000 };
+  const dubbedVideo = { ...readerVideo, format_id: 'dubbed', language: 'de', vcodec: 'hvc1', acodec: 'mp4a.40.2', width: 960, tbr: 3000 };
+  const readerSounds = [readerAudio('en', 10), readerAudio('de', -1)];
+  const readPicture = (videos, pick, sounds = readerSounds) => V.buildVideoSiteInfo({ formats: [...sounds, ...videos] }, pick).options.find((row) => !row.audioOnly);
+  const originalRow = readPicture([originalVideo, dubbedVideo]);
+  const dubbedRow = readPicture([originalVideo, dubbedVideo], { track: 'de' });
+  check('shared HLS: default and explicit reads pick different languages', originalRow?.id === 'original' && dubbedRow?.id === 'dubbed');
+
+  const bestMuxed = { ...master.variants[1], id: 'dubbed-child', bandwidth: 3000000 };
+  const sharedMuxed = { ...master, audioTracks: [], variants: [{ ...bestMuxed, id: 'original-child', bandwidth: 2000000 }, bestMuxed] };
+  const scoped = {
+    ...sharedMuxed,
+    audioTracks: [
+      { id: 'other-de', lang: 'de' }, { id: 'scoped-de', lang: ' DE ' }, { id: 'scoped-en', lang: 'EN' },
+    ],
+    variants: [{ ...bestMuxed, audio: 'separate', audioTrackIds: ['scoped-de', 'scoped-en'] }],
+  };
+  const startFromProbe = async (row, probe) => {
+    const adds = [];
+    const result = await S.startVideoSiteStream({
+      probeStream: async () => ({ ...probe, ok: true }),
+      startDownload: async (url, { stream }) => { adds.push({ url, stream }); return { ok: true, id: 'sound-matrix' }; },
+    }, row, {});
+    return { result, adds };
+  };
+  for (const [mode, row, audioId] of [['automatic', originalRow, 'scoped-en'], ['explicit', dubbedRow, 'scoped-de']]) {
+    const refused = await startFromProbe(row, sharedMuxed);
+    check(`shared HLS: ${mode} muxed selection refuses without starting`, refused.result.code === 'STREAM_UNSUPPORTED' && refused.adds.length === 0, refused);
+    const matched = await startFromProbe(row, scoped);
+    check(`shared HLS: ${mode} chooses the uniquely matching scoped ID`, matched.result.ok && matched.adds[0]?.stream.audioId === audioId, matched);
+  }
+
+  for (const [name, ids, replacement] of [
+    ['unscoped tracks', undefined, []],
+    ['empty scope', [], []],
+    ['base-language match alone', ['scoped-en'], [{ id: 'scoped-en', lang: 'en-US' }]],
+    ['duplicate language inside scope', ['scoped-en', 'also-en'], [{ id: 'also-en', lang: 'en' }]],
+    ['one ID with two languages', ['scoped-en'], [{ id: 'scoped-en', lang: 'en' }, { id: 'scoped-en', lang: 'de' }]],
+    ['duplicate ID in the scope', ['scoped-en', 'scoped-en'], []],
+    ['empty track ID', [''], [{ id: '', lang: 'en' }]],
+  ]) {
+    const tracks = scoped.audioTracks.filter((track) => !replacement.some((next) => next.id === track.id));
+    const probe = { ...scoped, audioTracks: [...tracks, ...replacement], variants: [{ ...scoped.variants[0], audioTrackIds: ids }] };
+    const refused = await startFromProbe(originalRow, probe);
+    check(`shared HLS: ${name} refuses without starting`, refused.result.code === 'STREAM_UNSUPPORTED' && refused.adds.length === 0, refused);
+  }
+
+  const unknownVideo = { ...originalVideo, format_id: 'unknown', language: undefined };
+  const unknownRow = readPicture([originalVideo, dubbedVideo, unknownVideo], {}, [readerAudio('fr', 10)]);
+  check('shared HLS: the original-language read falls back to the unlabeled row', unknownRow?.id === 'unknown');
+  const unknownRefused = await startFromProbe(unknownRow, scoped);
+  check('shared HLS: an unlabeled row cannot bypass known conflicts', unknownRefused.result.code === 'STREAM_UNSUPPORTED' && unknownRefused.adds.length === 0, unknownRefused);
+
+  const streamAudio = (language, rank) => ({ ...readerAudio(language, rank), url: sharedUrl, protocol: 'm3u8_native' });
+  const audioRead = V.buildVideoSiteInfo({ formats: [streamAudio('en', 10), streamAudio('de', -1)] });
+  const soundRow = audioRead.options.find((row) => row.audioOnly);
+  const soundSource = audioRead.audioSources[0];
+  for (const [name, row] of [['Audio only row', soundRow], ['Audio ladder source', { ...soundRow, video: soundSource.part }]]) {
+    const refused = await startFromProbe(row, media);
+    check(`shared HLS: ${name} refuses an unmapped variant without starting`, refused.result.code === 'STREAM_UNSUPPORTED' && refused.adds.length === 0, refused);
+  }
+
+  for (const [name, row, probe] of [
+    ['unknown-only', readPicture([{ ...originalVideo, language: 'und' }, { ...dubbedVideo, language: 'unknown' }], {}, []), sharedMuxed],
+    ['one identified language', readPicture([originalVideo, { ...dubbedVideo, language: 'mul' }]), sharedMuxed],
+    ['same-language ladder', readPicture([originalVideo, { ...dubbedVideo, language: ' EN ' }]), sharedMuxed],
+    ['different target height', readPicture([originalVideo, { ...dubbedVideo, height: 1080 }]), sharedMuxed],
+    ['distinct child URLs', readPicture([originalVideo, { ...dubbedVideo, url: 'https://site.test/de.m3u8' }]), media],
+    ['DASH', readPicture([originalVideo, dubbedVideo].map((f) => ({ ...f, protocol: 'http_dash_segments', manifest_url: 'https://site.test/master.mpd' }))), { ...sharedMuxed, kind: 'dash' }],
+  ]) {
+    const started = await startFromProbe(row, probe);
+    check(`stream start keeps ordinary ${name} behavior`, started.result.ok && started.adds.length === 1 && started.adds[0].url === row.video.url, started);
+  }
   const started = await S.startVideoSiteStream(deps, sc.options[0], { name: 'Flickermood.m4a', pageUrl: 'https://soundcloud.com/forss/flickermood' });
   check('stream start: reads the playlist, then adds with the stream selection and the row\'s headers', started.ok && calls[0][0] === 'probe' && calls[1][2].variantId === 'v0' && calls[1][2].kind === 'hls' && calls[1][1] === sc.options[0].video.url, calls);
   check('stream start: Audio only asks the engine to take the sound out, so the file is an .m4a', calls[1][4].extractAudio === true);
@@ -2134,7 +2482,8 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
     const missingAdoptionResolvers = [...queueSrc.matchAll(/\badoptAdding\s*\(\s*\w+(?:\s*,\s*includeStopped\s*=\s*(?:true|false))?\s*\)(?!\s*\{)/g)]
       .map((call) => queueSrc.slice(0, call.index).split('\n').length);
     check('queue: every direct adoption supplies a resolver', missingAdoptionResolvers.length === 0, missingAdoptionResolvers);
-    const batchAdoptionPaths = ['fun stop(', 'private fun storageFull(', 'private fun stopItself(', 'private fun stopSite(', 'private fun beginUndo('];
+    const batchAdoptionPaths = ['private fun stopLocked(', 'private fun storageFull(', 'private fun stopItself(', 'private fun stopSite(', 'private fun beginUndoLocked('];
+    check('queue: Stop serializes with cleanup and calls its adoption path', /synchronized\(retryLock\)\s*\{\s*stopLocked\(c, id\)/.test(queueSrc));
     check('queue: Stop, disk full, reader failures and batch Undo use batch adoption',
       batchAdoptionPaths.every((sig) => /\badoptBatchAdds\(q\)/.test(fnBody(queueSrc, sig))));
     check('queue: every result after a Stop is written only while the queue runs (Stop wins over a read that finishes late)',
@@ -2164,8 +2513,8 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
     // A refusal as a failed download's link once tried that download again outside the lock: a queue added to wait for
     // Start all started it, and a Stop Maglev tapped meanwhile was passed by.
     const retakeSrc = fnBody(queueSrc, 'private fun retakeFailed(');
-    check('queue: the retry of a failed download found again runs under the lock on the queue as it is now, waits when Stop Maglev holds the queue, and waits for Start all in a regular queue added to wait',
-      /synchronized\(addLock\) \{\s*val fresh = VideoWork\.load\(c, qid\) \?: return\s*if \(fresh\.optString\("state"\) != "running" \|\| backupRestore\(fresh\)\) return/.test(retakeSrc) &&
+    check('queue: the retry of a failed download found again runs under the lock on the queue as it is now, preserves queued post and restored duplicates, and waits when Stop Maglev holds the queue',
+      /synchronized\(addLock\) \{\s*val fresh = VideoWork\.load\(c, qid\) \?: return\s*if \(fresh\.optString\("state"\) != "running" \|\| protectsExistingDownload\(fresh\)\) return/.test(retakeSrc) &&
       /EngineHost\.videoAddHeld\(c, qid\) -> update\(c, qid, eid\) \{ _, y -> y\.put\("result", "waiting"\)/.test(retakeSrc) &&
       /fresh\.optBoolean\("paused", false\) -> update\([^\n]*\n[^\n]*put\("preexisting", true\)\.put\("retake", true\)/.test(retakeSrc) &&
       // The held and paused branches come first, so neither reaches the retry.
@@ -2188,6 +2537,9 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
   const mp3Src = read(`${ktDir}storage/Mp3Route.kt`);
   check('mp3: the final name is claimed with an exclusive create just before the rename, so another file is never overwritten', mp3Src.includes('output.createNewFile()') && mp3Src.indexOf('output.createNewFile()') < mp3Src.indexOf('tmp.renameTo(output)'));
   const storeSrc = read(`${ktDir}videosites/signin/SignInStore.kt`);
+  check('cookie failure cleanup checks the exact snapshot under the file lock before touching the saved import',
+    /fun unreadableSnapshot[\s\S]*?synchronized\(SignInFiles\.lock\)[\s\S]*?!enc\.isFile \|\| !enc\.readBytes\(\)\.contentEquals\(raw\)[\s\S]*?enc\.delete\(\)[\s\S]*?writeAtomic\(infoFile/.test(storeSrc) &&
+    /readKey\(\): SecretKey = KeystoreKey\.obtain\(ALIAS, sealedDataExists = true\)/.test(storeSrc));
   check('cookies import: both files are staged whole, then moved, and a half pair is settled on the next read', storeSrc.includes('private fun settleImport') && storeSrc.includes('ENC + STAGED') && storeSrc.includes('INFO + STAGED') && /fun readFileCookies[\s\S]*?settleImport\(c\)/.test(storeSrc) && !/writeAtomic\(encFile\(c\), packed\)/.test(storeSrc));
   const viewSrc = read(`${ktDir}browser/MaglevBrowserView.kt`);
   check('private browsing: a profile whose setProfile threw is handed back by name, so it is deleted', viewSrc.includes('PrivateProfiles.viewClosed(name)') && viewSrc.includes('PrivateProfiles.viewClosed(kept)') && !/PrivateProfiles\.viewClosed\(\)/.test(viewSrc));
@@ -2208,6 +2560,261 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
   const stopped = { state: 'done', listStoppedBy: 'SIGN_IN_MISSING', stoppedWhy: 'account', entries: [{ id: 'a', result: 'failed', code: 'SIGN_IN_MISSING' }, ...[2, 3, 4].map((n) => ({ id: `e${n}`, result: 'listStopped' })), { id: 'ok', result: 'added' }] };
   check('queue retry: a list that stopped itself retries its stopped entries too, not only the failed one', PL.retryableEntries(stopped.entries).length === 4);
   check('queue retry: Try these with my account shows for a list stopped for a missing account, not for another stop', PL.canTryWithAccount(stopped) && !PL.canTryWithAccount({ ...stopped, stoppedWhy: 'other' }) && !PL.canTryWithAccount({ ...stopped, state: 'running' }));
+  {
+    // A list a site stopped: what it never reached has not failed, and one tap goes on with all of it.
+    const pinEntry = (n, more) => ({ id: `p${n}`, title: 'Pin', url: `https://www.pinterest.com/pin/${n}/`, ...more });
+    const limited = { state: 'done', listStoppedBy: 'SITE_RATE_LIMITED', listStoppedSite: 'pinterest.com', stoppedWhy: 'other',
+      entries: [pinEntry(1, { result: 'added' }), pinEntry(2, { result: 'failed', code: 'SITE_RATE_LIMITED', site: 'pinterest.com' }), ...[3, 4, 5].map((n) => pinEntry(n, { result: 'listStopped' }))] };
+    check('a stopped list: entries never tried are not counted as failed', PL.notAddedCount(limited.entries) === 1 && PL.failedCount(limited.entries) === 1);
+    check('a stopped list: everything it never reached can go on, also after a rate limit', PL.unreachedCount(limited) === 3 && PL.retryableEntries(limited.entries, 'done').length === 4);
+    check('a list stopped for a missing account goes on through Try these with my account', PL.unreachedCount(stopped) === 0 && PL.unreachedCount({ ...limited, batch: true }) === 0 && PL.unreachedCount({ ...limited, state: 'running' }) === 0);
+    // Whatever stopped the list and whatever became of the entry that failed: a button goes on with what waits.
+    const wants = (q) => ({ resume: PL.unreachedCount(q) > 0, account: PL.canTryWithAccount(q) });
+    for (const [what, first] of Object.entries({ failed: { result: 'failed', code: 'SIGN_IN_MISSING' }, 'went in alone': { result: 'added' }, 'already in Maglev': { result: 'duplicate' }, 'took too long': { result: 'timeout' }, 'failed for another reason': { result: 'failed', code: 'SITE_FAILED' } })) {
+      const q = { ...stopped, entries: [{ id: 'a', ...first }, ...stopped.entries.slice(1)] };
+      check('a stopped list: a button goes on with the rest when the first entry ' + what, wants(q).account && !wants(q).resume && ['SITE_RATE_LIMITED', 'SIGN_IN_PRIVATE', 'SIGN_IN_FILE_UNREADABLE', 'SIGN_IN_BROWSER_UNSUPPORTED'].every((by) => wants({ ...q, listStoppedBy: by, stoppedWhy: 'other' }).resume), wants(q));
+    }
+    check('a list stopped for a missing account with nothing left waiting or asking offers no account', !PL.canTryWithAccount({ ...stopped, entries: [{ id: 'a', result: 'added' }] }) && !PL.canTryWithAccount({ ...stopped, state: 'stopped', entries: [{ id: 'a', result: 'added' }, { id: 'b', result: 'stopped' }] }));
+    check('a list stopped for a missing account: Try again counts only what runs without one', PL.failedCount(stopped.entries, stopped.stoppedWhy) === 0 && PL.failedCount([...stopped.entries, { result: 'timeout' }], stopped.stoppedWhy) === 1 && PL.failedCount(stopped.entries) === 1);
+    // Transfers clears old rows by itself, but never one with entries that wait.
+    {
+      const ts = require('typescript'), VW = {}, copyModule = await import('../constants/copy.ts');
+      require('node:vm').runInNewContext(ts.transpileModule(read('components/transfers/useVideoWork.ts'), { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS } }).outputText,
+        { exports: VW, require: (id) => (id === '../../utils/videoPlaylist' ? PL : id === '../../constants/copy' ? copyModule : {}) });
+      const list = (id, createdAt, q) => ({ ...q, id, createdAt, total: q.entries.length, noticeShowing: false });
+      const newer = list('newer', 3000, { state: 'done', entries: [{ id: 'x', result: 'added' }, { id: 'y', result: 'failed', code: 'SITE_FAILED' }] });
+      const old = { rate: list('rate', 1000, limited), account: list('account', 1100, stopped), resumed: list('resumed', 1200, { ...limited, state: 'stopped' }), full: list('full', 1300, { ...limited, state: 'full' }) };
+      const all = new Set([...Object.keys(old), 'newer', 'plain']);
+      check('a stopped list with entries that wait stays after a restart and when a newer list ends', VW.staleQueueIds([...Object.values(old), newer], all, 9e9).join() === 'newer', VW.staleQueueIds([...Object.values(old), newer], all, 9e9));
+      const plain = list('plain', 1000, { ...limited, entries: limited.entries.slice(0, 2) });
+      check('a list with nothing left waiting is still cleared', VW.staleQueueIds([plain, newer], new Set(), 9e9).join() === 'plain' && VW.staleQueueIds([plain], all, 9e9).join() === 'plain');
+      const screen = read('app/choose-videos.tsx');
+      // Render the real footer component and press its controls for the queue states it can receive.
+      {
+        const React = require('react');
+        const start = screen.indexOf('function QueueActions(');
+        const end = screen.indexOf('\nconst makeStyles', start);
+        check('queue action component is present for behavioral tests', start >= 0 && end > start);
+        if (start >= 0 && end > start) {
+          const js = ts.transpileModule(screen.slice(start, end) + '\nQueueActions;', { compilerOptions: { target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.React } }).outputText;
+          const render = require('node:vm').runInNewContext(js, { React, Button: 'Button', ButtonPair: 'ButtonPair', C: { done: 'Done' }, workRowCopy: { remove: 'Remove' } });
+          const pairSource = read('components/ui/ButtonPair.tsx');
+          const pairJs = ts.transpileModule(pairSource, { compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.React, esModuleInterop: true } }).outputText;
+          {
+            const tree = render({ canRetry: false, canRemove: true, retryLabel: 'Resume', busy: false, onRetry() {}, onRemove() {}, onDone() {} });
+            check('Remove and Done form a pair when they are the only actions', tree.type === 'ButtonPair' && React.Children.toArray(tree.props.children).map((b) => b.props.label).join(',') === 'Done,Remove');
+          }
+          for (const [name, scale, wrapped] of [['normal width', 1, false], ['large text and stacked', 2, true]]) {
+            const module = { exports: {} };
+            const mocks = {
+              react: { ...React, useState: (initial) => [initial === null ? (wrapped ? scale : null) : initial, () => {}], useRef: (initial) => ({ current: initial }) },
+              'react-native': { View: 'View', StyleSheet: { create: (styles) => styles }, useWindowDimensions: () => ({ fontScale: scale, width: 320 }) },
+              '../../constants/theme': { spacing: { sm: 8 } },
+            };
+            new Function('require', 'module', 'exports', pairJs)((id) => mocks[id], module, module.exports);
+            const tree = render({ canRetry: true, canRemove: true, retryLabel: 'Resume', busy: false, onRetry() {}, onRemove() {}, onDone() {} });
+            const children = React.Children.toArray(tree.props.children);
+            const pair = children[0];
+            const drawn = module.exports.ButtonPair(pair.props);
+            const halves = React.Children.toArray(drawn.props.children);
+            const labels = halves.map((half) => half.props.children.props.label);
+            const bases = halves.map((half) => Object.assign({}, ...half.props.style).flexBasis);
+            check('waiting footer visual and accessibility order: ' + name, labels.join(',') === 'Remove,Resume' && children[1].props.label === 'Done' && bases.every((basis) => basis === (wrapped ? '100%' : 132)), { labels, bases });
+            const two = render({ canRetry: false, canRemove: true, retryLabel: 'Resume', busy: false, onRetry() {}, onRemove() {}, onDone() {} });
+            const drawnTwo = module.exports.ButtonPair(two.props);
+            const twoHalves = React.Children.toArray(drawnTwo.props.children);
+            const twoLabels = twoHalves.map((half) => half.props.children.props.label);
+            const twoBases = twoHalves.map((half) => Object.assign({}, ...half.props.style).flexBasis);
+            check('Remove and Done visual and accessibility order: ' + name, twoLabels.join(',') === 'Remove,Done' && twoBases.every((basis) => basis === (wrapped ? '100%' : 132)), { labels: twoLabels, bases: twoBases });
+          }
+          // Render the actual surrounding footer, including the optional actions above QueueActions.
+          const footerStart = screen.indexOf('<View style={styles.bottom}>', screen.indexOf('function QueueView('));
+          const footerEnd = screen.indexOf('\n        </View>', footerStart) + '\n        </View>'.length;
+          const footerJs = ts.transpileModule('function footer() { return (' + screen.slice(footerStart, footerEnd) + '); }\nfooter;', { compilerOptions: { target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.React } }).outputText;
+          for (const [name, reopen, account, retries, removable, expected] of [
+            ['choose again takes precedence over account', { url: 'old' }, true, 0, false, 'Choose again,Done'],
+            ['choose again and Done', { url: 'old' }, false, 0, false, 'Choose again,Done'],
+            ['try account and Remove/Resume/Done', null, true, 1, true, 'Try account,Remove,Resume,Done'],
+            ['try account and Remove/Done', null, true, 0, true, 'Try account,Done,Remove'],
+            ['try account and Retry/Done', null, true, 1, false, 'Try account,Done,Resume'],
+          ]) {
+            const calls = [];
+            const footer = require('node:vm').runInNewContext(footerJs, {
+              React, View: 'View', Text: 'Text', Button: 'Button', QueueActions: render, styles: { bottom: {}, error: {} },
+              undoIncomplete: false, reopen, canTryWithAccount: () => account, bulkRetryCount: () => 1, queue: { state: 'done' }, keepsWaiting: () => removable, queuePaused: () => false,
+              retryable: retries, unreached: retries, noRoom: false, busy: false, stopping: false,
+              C: { chooseAgain: 'Choose again', tryAgain: 'Try again', tryAgainFailed: () => 'Retry failed' },
+              signInCopy: { queueTryWithAccount: 'Try account' }, workRowCopy: { resume: 'Resume' }, notices: { engine: { retryNoSpace: 'No space' } },
+              router: { push: (destination) => calls.push(destination.pathname) }, tryWithAccount: () => calls.push('account'), retry: () => calls.push('retry'), remove: () => calls.push('remove'), done: () => calls.push('done'),
+            });
+            const buttons = [];
+            const visit = (node) => { if (!React.isValidElement(node)) return; if (node.type === 'Button') buttons.push(node); if (node.type === render) { visit(render(node.props)); return; } React.Children.forEach(node.props.children, visit); };
+            visit(footer());
+            buttons.forEach((button) => button.props.onPress());
+            const expectedCalls = expected.split(',').map((label) => ({ 'Choose again': '/download-options', 'Try account': 'account', Remove: 'remove', Resume: 'retry', Done: 'done' })[label]);
+            check('optional queue controls stay available: ' + name, buttons.map((b) => b.props.label).join(',') === expected && calls.join(',') === expectedCalls.join(','), { calls });
+          }
+          for (const [name, canRetry, canRemove, expected] of [
+            ['waiting with resume', true, true, 'Remove,Resume,Done'],
+            ['waiting without resume', false, true, 'Done,Remove'],
+            ['full with retry', true, false, 'Done,Resume'],
+            ['finished', false, false, 'Done'],
+          ]) {
+            const calls = [];
+            const tree = render({ canRetry, canRemove, retryLabel: 'Resume', busy: false, onRetry: () => calls.push('retry'), onRemove: () => calls.push('remove'), onDone: () => calls.push('done') });
+            const buttons = [];
+            const visit = (node) => { if (!React.isValidElement(node)) return; if (node.type === 'Button') buttons.push(node); React.Children.forEach(node.props.children, visit); };
+            visit(tree);
+            buttons.forEach((button) => button.props.onPress());
+            const wantCalls = expected.split(',').map((label) => ({ Remove: 'remove', Resume: 'retry', Done: 'done' })[label]);
+            check('queue controls and callbacks: ' + name, buttons.map((b) => b.props.label).join(',') === expected && calls.join(',') === wantCalls.join(','));
+            if (canRemove && canRetry) check('Done remains the last footer control: ' + name, buttons.at(-1)?.props.label === 'Done');
+            const disabled = render({ canRetry, canRemove, retryLabel: 'Resume', busy: true, onRetry() {}, onRemove() {}, onDone() {} });
+            const flags = []; const walk = (node) => { if (!React.isValidElement(node)) return; if (node.type === 'Button') flags.push(node.props.disabled); React.Children.forEach(node.props.children, walk); }; walk(disabled);
+            check('queue controls are disabled while busy: ' + name, flags.length > 0 && flags.every(Boolean));
+          }
+        }
+      }
+      check('Done on the list closes it, keeps what waits and takes its notification down', /const done = async[\s\S]{0,140}queuePaused\(queue\) \|\| queue\.cleanupPending \|\| queue\.undoRetryable\)\) \{ onClose\(\); return; \}[\s\S]{0,170}if \(queue && keepsWaiting\(queue\)\) await maglevEngine\.videoWorkSeen\(id\);\s*else await maglevEngine\.videoWorkDismiss\(id\);\s*onClose\(\);/.test(screen)
+        && /AsyncFunction\("videoWorkSeen"\)[\s\S]{0,120}VideoNotices\.cancel\(it, id\)/.test(read(`${ktDir}MaglevEngineModule.kt`)));
+      check('the screen wires Remove only for a kept, unpaused list after cleanup and removal retry settle', /canRemove=\{keepsWaiting\(queue\) && !queuePaused\(queue\) && !queue\.cleanupPending && !queue\.undoRetryable\}[\s\S]{0,400}onRemove=\{\(\) => void remove\(\)\}/.test(screen));
+      check('the header keeps the original Back handler', /<Screen title=\{isBatch \? BC\.detailsTitle : queue\.title \|\| C\.title\} onBack=\{onClose\}>/.test(screen));
+      check('a list Stop Maglev paused is still running for the engine, so its screen offers no Remove', VW.queuePaused({ ...old.rate, state: 'paused' }) && ['done', 'stopped', 'full'].every((state) => !VW.queuePaused({ ...old.rate, state })));
+      check('a Remove the engine refuses does not close the screen as if it had worked', /const remove = async[\s\S]{0,200}const res = await maglevEngine\.videoWorkDismiss\(id\);\s*if \(res\.ok\) return onClose\(\);[^;]*setBusy\(false\);\s*reload\.current\(\);/.test(screen));
+      {
+        const start = screen.indexOf('  const done = async () => {');
+        const end = screen.indexOf('  // A finished list runs', start);
+        const js = ts.transpileModule(screen.slice(start, end) + '\n({ done, remove });', { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+        for (const [name, waiting, initialBusy, accepted, action, expected] of [
+          ['Done preserves waiting entries', true, false, true, 'done', 'busy,seen,close'],
+          ['Done clears an ordinary finished list', false, false, true, 'done', 'busy,dismiss,close'],
+          ['Remove forgets the waiting list', true, false, true, 'remove', 'busy,dismiss,close'],
+          ['a refused Remove reloads instead of closing', true, false, false, 'remove', 'busy,dismiss,ready,reload'],
+          ['a busy Done does nothing', true, true, true, 'done', ''],
+          ['a busy Remove does nothing', true, true, true, 'remove', ''],
+        ]) {
+          const calls = [];
+          const handlers = require('node:vm').runInNewContext(js, {
+            busy: initialBusy, stopInFlight: { current: false }, queue: { waiting }, id: 'queue', keepsWaiting: (q) => q.waiting, queuePaused: () => false,
+            setBusy: (v) => calls.push(v ? 'busy' : 'ready'), onClose: () => calls.push('close'), reload: { current: () => calls.push('reload') },
+            maglevEngine: { videoWorkSeen: async () => { calls.push('seen'); }, videoWorkDismiss: async () => { calls.push('dismiss'); return { ok: accepted }; } },
+          });
+          const React = require('react');
+          const startActions = screen.indexOf('function QueueActions(');
+          const endActions = screen.indexOf('\nconst makeStyles', startActions);
+          const actionsJs = ts.transpileModule(screen.slice(startActions, endActions) + '\nQueueActions;', { compilerOptions: { target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.React } }).outputText;
+          const renderActions = require('node:vm').runInNewContext(actionsJs, { React, Button: 'Button', ButtonPair: 'ButtonPair', C: { done: 'Done' }, workRowCopy: { remove: 'Remove' } });
+          const tree = renderActions({ canRetry: true, canRemove: true, retryLabel: 'Resume', busy: initialBusy, onRetry() {}, onDone: handlers.done, onRemove: handlers.remove });
+          let selected;
+          const find = (node) => { if (!React.isValidElement(node)) return; if (node.type === 'Button' && node.props.label === (action === 'done' ? 'Done' : 'Remove')) selected = node; React.Children.forEach(node.props.children, find); };
+          find(tree);
+          await selected.props.onPress();
+          check('queue outcome: ' + name, calls.join(',') === expected, calls);
+        }
+      }
+      // A list from a private tab leaves no title or link behind: it goes as a finished list does.
+      const hidden = { ...old.rate, noSite: true };
+      check('a list from a private tab is not kept for what waits', !PL.keepsWaiting(hidden) && PL.unreachedCount(hidden) === 3 && VW.staleQueueIds([hidden], all, 9e9).join() === 'rate' && VW.staleQueueIds([{ ...hidden, createdAt: 1 }, newer], new Set(), 9e9).join() === 'rate');
+      // Saved by position before posts had links of their own: only Choose again is left, so nothing waits.
+      const byPlace = list('place', 1000, { ...limited, quality: 'photo', pageUrl: 'https://www.pinterest.com/pin/1/', entries: limited.entries.map((e, i) => ({ ...e, id: `photo-${i + 1}`, kind: 'photo' })) });
+      check('an old list nothing can go on with is not kept and does not say Waiting', PL.waitingCount(byPlace) === 0 && !PL.keepsWaiting(byPlace) && VW.staleQueueIds([byPlace], new Set(['place']), 9e9).join() === 'place'
+        && /reopen && item\.result === 'listStopped' \? signInCopy\.queueListStopped/.test(screen));
+      // The reason holds only while the entry that gave it still has it, and only for a list that ended by itself.
+      const why = (q) => VW.listStoppedLine(q), bare = copyModule.signInCopy.queueListStopped;
+      check('a stopped list says why', why(limited) === 'The list stopped. pinterest.com is limiting your account or connection for now.' && why({ ...stopped, listStoppedSite: 'pinterest.com' }) === "The list stopped. Maglev isn't signed in to pinterest.com.");
+      for (const [what, q] of [['a rate limit', limited], ['a missing account', { ...stopped, listStoppedSite: 'pinterest.com' }]]) {
+        const inNow = { ...q, entries: q.entries.map((e) => (e.result === 'failed' ? { ...e, result: 'added', code: null } : e)) };
+        check('once the entry that failed on ' + what + ' went in, the list no longer gives that reason', why(inNow) === bare, why(inNow));
+        for (const state of ['running', 'stopped', 'full']) check('a list in the state ' + state + ' gives no reason of its own, after ' + what, why({ ...q, state }) === null, why({ ...q, state }));
+      }
+      const disk = [{ id: 'a', result: 'added' }, { id: 'b', result: 'no_space' }, { id: 'c', result: 'listStopped' }, { id: 'd', result: 'failed', code: 'SITE_BLOCKS_READER' }];
+      // A list that filled the storage waits for space: Done and a restart keep it, for a playlist and for a batch, which
+      // Transfers knows by its counts and the list's own screen by its entries.
+      const count = (o) => ({ added: 0, duplicate: 0, failed: 0, timeout: 0, noSpace: 0, stopped: 0, listStopped: 0, removed: 0, waiting: 0, ...o });
+      for (const [what, q] of [
+        ['a playlist', { entries: disk.filter((e) => e.result !== 'listStopped') }], ['a batch on its own screen', { batch: true, entries: disk, counts: count({ added: 1, noSpace: 1, listStopped: 1, failed: 1 }) }],
+        ['a batch on Transfers', { batch: true, entries: [], counts: count({ added: 1, duplicate: 1, noSpace: 2 }) }],
+      ]) {
+        const full = { id: 'full', title: 'List', pageUrl: '', state: 'full', createdAt: 1, total: 4, done: 4, ...q };
+        check('a full list stays for what is left: ' + what, PL.keepsWaiting(full) && PL.waitingCount(full) === 0 && (q.batch || VW.staleQueueIds([full, newer], new Set(['full']), 9e9).join() === ''));
+        check('a full list from a private tab goes as any finished list: ' + what, !PL.keepsWaiting({ ...full, noSite: true }));
+        check('a list that ended another way is not kept for space: ' + what, !PL.keepsWaiting({ ...full, state: 'stopped' }));
+      }
+      check('a full list with everything in is not kept', !PL.keepsWaiting({ id: 'f', state: 'full', batch: true, total: 2, entries: [], counts: count({ added: 1, duplicate: 1 }) })
+        && !PL.keepsWaiting({ id: 'f', state: 'full', total: 1, entries: [disk[0]] }));
+      const { noRoomLeft } = await import('../components/transfers/freeSpace.ts'), GB = 1024 ** 3, MB = 1024 ** 2, phone = { totalBytes: 128 * GB };
+      check('storage still full: known when what is free is no more than the reserve, on the phone or on the card it saves to',
+        noRoomLeft({ ...phone, freeBytes: 0 }) && noRoomLeft({ ...phone, freeBytes: GB }) && noRoomLeft({ ...phone, freeBytes: 50 * GB, targetFreeBytes: 100 * MB }) && noRoomLeft({ totalBytes: 16 * GB, freeBytes: 500 * MB }));
+      check('storage no longer full, or not known: Try again goes on', !noRoomLeft({ ...phone, freeBytes: GB + 1 }) && !noRoomLeft({ ...phone, freeBytes: -1 }) && !noRoomLeft(null) && !noRoomLeft({ ...phone, freeBytes: 50 * GB, targetFreeBytes: null }));
+      {
+        const queueSource = read(`${ktDir}videosites/PlaylistQueue.kt`);
+        const grants = read(`${ktDir}videosites/signin/SignInGrants.kt`);
+        const retry = queueSource.split('private fun retryFailedLocked(')[1].split('private fun saveFailure')[0];
+        check('full and done retries reactivate only existing revocable consent', /SignInGrants\.resumeQueue\(c, id\)/.test(retry) && !/q0\.optBoolean\("useAccount"\)/.test(retry) && /"full"/.test(retry));
+        check('the grant store parks and resumes existing grants without creating one', /fun parkQueue\(/.test(grants) && /fun resumeQueue\(/.test(grants) && /optBoolean\("active", true\)/.test(grants));
+        const bridgeStop = read(`${ktDir}MaglevEngineModule.kt`).split('AsyncFunction("videoQueueStopAccount")')[1].split('AsyncFunction("videoSitesUpdate")')[0];
+        check('an account stop arriving after the queue becomes full still removes its grant', /q != null && q\.optString\("kind"\) == "queue"/.test(bridgeStop) && !/optString\("state"\)/.test(bridgeStop) && /SignInGrants\.revokeQueue\(c, id\)/.test(bridgeStop));
+      }
+      {
+        const source = read('app/choose-videos.tsx');
+        const start = source.indexOf('  const retry = async () => {', source.indexOf('function QueueView('));
+        const end = source.indexOf('\n  if (gone && !queue)', start);
+        const code = ts.transpileModule(source.slice(start, end) + '\nretry;', { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+        for (const [name, space, result, expected] of [
+          ['enough space', { ok: true, totalBytes: 128 * GB, freeBytes: 3 * GB }, { ok: true }, 'space,retry,reload'],
+          ['still full', { ok: true, totalBytes: 128 * GB, freeBytes: 0 }, { ok: true }, 'space,noRoom'],
+          ['space unknown', null, { ok: true }, 'space,retry,reload'],
+          ['space check throws', 'throws', { ok: true }, 'space,retry,reload'],
+          ['retry refused', { ok: true, totalBytes: 128 * GB, freeBytes: 3 * GB }, { ok: false }, 'space,retry,refused'],
+        ]) {
+          const calls = [];
+          const handler = require('node:vm').runInNewContext(code, {
+            queue: { state: 'full', entries: disk, folder: 'folder', title: 'List', pageUrl: 'https://example.com' }, busy: false, stopInFlight: { current: false },
+            retryableEntries: PL.retryableEntries, noRoomLeft, id: 'old', haptic() {}, setBusy() {}, setNoRoom: (v) => { if (v) calls.push('noRoom'); },
+            setRefused: (v) => { if (v) calls.push('refused'); }, setStopping() {}, reload: { current: () => calls.push('reload') },
+            maglevEngine: { getFreeSpace: async (folder) => { calls.push(folder === 'folder' ? 'space' : 'wrong folder'); if (space === 'throws') throw new Error('unavailable'); return space; }, videoQueueRetryFailed: async (id) => { calls.push(id === 'old' ? 'retry' : 'wrong queue'); return result; }, videoQueueStart: async () => { calls.push('new queue'); return { ok: true }; }, videoWorkDismiss: async () => calls.push('dismiss') },
+            router: { replace: () => calls.push('replace') }, prefs: {}, defaultPlaylistQuality() {}, retryFailedHere() {},
+          });
+          await handler();
+          check('full retry uses the same queue: ' + name, calls.join(',') === expected, calls);
+        }
+      }
+      check('storage full: Try again starts over with every entry that is not in', PL.retryableEntries(disk, 'full').map((e) => e.id).join() === 'b,c', PL.retryableEntries(disk, 'full'));
+    }
+    // The notice of a stopped list says why with the same sentences as the list itself.
+    {
+      const notices = read(`${ktDir}videosites/VideoNotices.kt`), C = (await import('../constants/copy.ts')).signInCopy;
+      const kotlin = (s) => notices.includes('"' + s.replace('pinterest.com', '$site') + '"');
+      check('the notice of a stopped list has the words of the list', [C.listStoppedNotSignedIn('pinterest.com'), C.listStoppedRateLimited('pinterest.com'), C.listStoppedRateLimited('youtube.com'), C.listStoppedReasons.SIGN_IN_PRIVATE, C.listStoppedReasons.SIGN_IN_FILE_UNREADABLE, C.listStoppedReasons.SIGN_IN_BROWSER_UNSUPPORTED, C.queueListStopped].every(kotlin)
+        && notices.includes('"' + C.queueListStoppedLine('$why') + '"') && /val stopped = QueueText\.stoppedLine\(/.test(notices));
+    }
+    const words = (await import('../constants/copy.ts'));
+    check('a stopped list: an entry never tried says Waiting', PL.entryResultLabel(limited.entries[2], words.PLAYLIST_COPY.results) === 'Waiting');
+    const resumes = /unreachedCount\((q|queue)\)[\s\S]*?unreached > 0 \? workRowCopy\.resume : [^\n]*C\.tryAgainFailed\(/;
+    check('a stopped list: the button says Resume on its screen and in Transfers, and counts only what failed otherwise', resumes.test(read('app/choose-videos.tsx')) && resumes.test(read('components/transfers/WorkRows.tsx')));
+    const again = read(`${ktDir}videosites/PlaylistQueue.kt`).split('private fun retryFailedLocked(')[1].slice(0, 4000);
+    check('a stopped list: Kotlin runs what was never reached whatever stopped it, but leaves a missing account to its own button', /else r == "listStopped" && BatchRules\.restGoesOn\(why, withAccount\)/.test(again)
+      && /fun restGoesOn\(why: String, withAccount: Boolean\): Boolean = withAccount \|\| why != "account"/.test(read(`${ktDir}videosites/PlaylistQueue.kt`)));
+    // Each row names its own site and says post or song, as every other screen does.
+    const row = (code, url, more) => PL.entryResultLabel({ result: 'failed', code, url, ...more }, words.PLAYLIST_COPY.results);
+    const pinUrl = 'https://www.pinterest.com/pin/1/';
+    check('a row names the site that limits it, not YouTube', row('SITE_RATE_LIMITED', pinUrl, { site: 'pinterest.com' }) === 'pinterest.com is limiting your account or connection for now. Try again later.'
+      && row('SITE_RATE_LIMITED', 'https://youtu.be/a', { site: 'youtube.com' }).startsWith('YouTube is limiting') && row('SITE_RATE_LIMITED', 'https://youtu.be/a').startsWith('YouTube is limiting')
+      && PL.entryResultLabel({ result: 'failed', code: 'SITE_RATE_LIMITED', url: 'https://www.reddit.com/r/a/comments/1/b/', site: 'reddit.com', kind: 'video' }, words.linkBatchCopy.results, words.linkBatchCopy.failedByKind).startsWith('reddit.com is limiting'));
+    check('a row about a post or a song never says video', row('SITE_FAILED', pinUrl) === "Couldn't read this post. Try again." && row('SITE_FAILED', 'https://soundcloud.com/a/b') === "Couldn't read this song. Try again."
+      && row('SITE_NEEDS_LOGIN', pinUrl, { site: 'pinterest.com' }) === 'pinterest.com only shows this post to people who are signed in.'
+      && row('SITE_SIGN_IN_REFUSED', pinUrl, { site: 'pinterest.com' }).startsWith("Your pinterest.com account can't see this post.")
+      && row('SITE_FAILED', 'https://vimeo.com/1') === "Couldn't read this video. Try again.");
+    // yt-dlp's own names for the readers of the sites an account belongs to (its extractor list, 2026.8.19; the part before ":").
+    const names = JSON.parse(read('scripts/fixtures/video-sites/ytdlp-extractors.json'));
+    const table = read(`${ktDir}videosites/signin/SignInSites.kt`).split('val EXTRACTORS')[1].split('const val YOUTUBE')[0];
+    const known = Object.fromEntries([...table.matchAll(/"([\w.]+)" to\s+"([^"]+)"/g)].flatMap(([, site, list]) => list.split(', ').map((n) => [n, site])));
+    for (const [site, list] of Object.entries(names.sites)) {
+      const missing = list.filter((n) => known[n.split(':')[0].toLowerCase()] !== site);
+      check(`every yt-dlp reader of ${site} names it`, missing.length === 0, missing);
+    }
+    check('a reader of another site is never named as one of these', names.others.every((n) => !known[n.split(':')[0].toLowerCase()]));
+  }
   // Own names: the edge-case block above already holds the Kotlin queue and the whole screen.
   const chooseScreen = read('app/choose-videos.tsx');
   const queueView = chooseScreen.slice(chooseScreen.indexOf('function QueueView'));
@@ -2264,9 +2871,9 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
 
   const withSize = (src, bytes, exact) => ({ ...src, estBytes: bytes, sizeExact: exact });
   const r1 = (src) => AL.audioLadder([src], 'original')[0];
-  check('rungLabel: kbps, size (exact plain, estimate "~")', AL.rungLabel(r1(withSize(o160, 4300000, true)), 'original', 'variable', 100) === '160 kbps · 4.1 MB' && AL.rungLabel(r1(withSize(o160, 4300000, false)), 'original', 'variable', 100) === '160 kbps · ~4.1 MB');
+  check('rungLabel: kbps, size (exact plain, estimate "~")', AL.rungLabel(r1(withSize(o160, 4300000, true)), 'original', 'variable', 100) === 'Opus · 160 kbps · 4.1 MB' && AL.rungLabel(r1(withSize(o160, 4300000, false)), 'original', 'variable', 100) === 'Opus · 160 kbps · ~4.1 MB');
   check('rungLabel: Best and Smallest only on two or more rungs', AL.rungLabel(yt4[0], 'original', 'variable', 100).includes('160 kbps · Best · ') && AL.rungLabel(yt4[3], 'original', 'variable', 100).includes('50 kbps · Smallest · ') && !/Best|Smallest/.test(AL.rungLabel(yt4[1], 'original', 'variable', 100)) && !/Best|Smallest/.test(AL.rungLabel(one[0], 'original', 'variable', 100)));
-  check('rungLabel: lossless, no bitrate and an unknown size', AL.rungLabel(AL.audioLadder([withSize(SRC('f', 'flac', null), 32505856, true)], 'original')[0], 'original', 'variable', 100) === 'Lossless (FLAC) · 31.0 MB' && AL.rungLabel(AL.audioLadder([withSize(SRC('w', 'wav', null), 1, true)], 'original')[0], 'original', 'variable', 100).startsWith('Lossless (WAV)') && AL.rungLabel(r1(withSize(SRC('a', 'aac', null), 3145728, true)), 'original', 'variable', null) === 'Audio · 3.0 MB' && AL.rungLabel(r1(withSize(o160, null, false)), 'original', 'variable', null) === '160 kbps · —');
+  check('rungLabel: lossless, no bitrate and an unknown size', AL.rungLabel(AL.audioLadder([withSize(SRC('f', 'flac', null), 32505856, true)], 'original')[0], 'original', 'variable', 100) === 'Lossless (FLAC) · 31.0 MB' && AL.rungLabel(AL.audioLadder([withSize(SRC('w', 'wav', null), 1, true)], 'original')[0], 'original', 'variable', 100).startsWith('Lossless (WAV)') && AL.rungLabel(r1(withSize(SRC('a', 'aac', null), 3145728, true)), 'original', 'variable', null) === 'AAC · 3.0 MB' && AL.rungLabel(r1(withSize(o160, null, false)), 'original', 'variable', null) === 'Opus · 160 kbps · —');
   check('rungEstimate: an MP3 is always an estimate: constant bitrate times length, variable at most 190 or the source', JSON.stringify(AL.rungEstimate(r1(o160), 'mp3', '192', 100)) === '{"bytes":2400000,"exact":false}' && AL.rungEstimate(r1(o160), 'mp3', 'variable', 100).bytes === 2000000 && AL.rungEstimate(r1(SRC('h', 'aac', 320)), 'mp3', 'variable', 100).bytes === 2375000 && AL.rungEstimate(r1(o160), 'mp3', '192', null).bytes === null);
   // A rung with no source (the sound taken out of a combined video has no ladder) must size an MP3, never throw.
   const bare = (kbps = null) => ({ kbps, lossless: false, sources: [], best: true, smallest: true });
@@ -2379,6 +2986,13 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
   check('a ranked read with no AAC at all: the original track\'s Opus is found', ids(opusOriginal.audioSources) === 'en-o' && opusOriginal.trackKey === null);
   const noAac = V.buildVideoSiteInfo({ title: 'T', id: 'x', duration: 100, extractor_key: 'Youtube', formats: [fmtA('o', { ext: 'webm', acodec: 'opus', abr: 130 }), fmtA('o2', { ext: 'webm', acodec: 'opus', abr: 60 })] });
   check('opus only, no AAC at all: sources exist, trackKey is null, no Audio only row from the old rule', noAac.audioSources.length === 2 && noAac.trackKey === null && !noAac.options.some((o) => o.audioOnly));
+  const audioModes = DO.modeChoices(noAac.options, 0, 0, noAac.audioSources.length);
+  check('Opus-only pages open in Audio with Opus and MP3 available',
+    DO.activeModeOf('video', audioModes) === 'audio' && DO.modeOptions(audioModes).join() === 'audio' &&
+    AL.formatsOffered(noAac.audioSources).join() === 'best,original,opus,mp3');
+  const grouped = AL.audioLadder([SRC('aac', 'aac', 130), SRC('opus', 'opus', 124)], 'best')[0];
+  check('nearby rates: use the selected source for the codec, rate and MP3 warning',
+    AL.rungLabel(grouped, 'best', 'variable', 60).startsWith('Opus · 124 kbps') && AL.mp3AboveSource(grouped, '128') === 124);
   const surround = V.buildVideoSiteInfo({ title: 'T', id: 'x', duration: 100, extractor_key: 'Youtube', formats: [
     fmtA('st', { ext: 'm4a', acodec: 'mp4a.40.2', abr: 128, audio_channels: 2 }), fmtA('51', { ext: 'm4a', acodec: 'mp4a.40.2', abr: 384, audio_channels: 6 }),
   ] });
@@ -2418,12 +3032,40 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
   check('download options: a tap during the re-check waits and then starts, and the old two-tap banner is gone', /refreshingRef\.current\) \{[^}]*startAfterReadRef\.current = true/.test(optsScreen) && optsScreen.includes('startAfterReadRef') && !optsScreen.includes("'updated'") && !/refresh === 'checking';\s*return/.test(optsScreen));
   check('download options: the stale timer and a quiet re-check never start under a running add', /!refreshingRef\.current && !addingRef\.current\) void startRead/.test(optsScreen) && /quiet && addingRef\.current\) return/.test(optsScreen));
   check('add a link: Try again with my account skips probeUrl and forwards fresh + signIn on pageGuess',
-    /isVideoLink\(input\)\s*\|\|\s*signIn === 'on'/.test(addScreen) && /pageGuess && \(await readSite\(input, mine, true, fresh, signIn\)\)/.test(addScreen));
+    /isVideoLink\(input\)\s*\|\|\s*signIn === 'on'/.test(addScreen) && /if \(pageGuess\) \{\s+read \?\?= await readSite\(input, mine, true, fresh, signIn, privateLink\);/.test(addScreen));
   check('site rate-limit copy names Instagram instead of YouTube when site is instagram.com',
     V.videoSiteErrorMessage('SITE_RATE_LIMITED', { site: 'instagram.com' }) === 'instagram.com is limiting your account or connection for now. Try again later.'
       && V.videoSiteErrorMessage('SITE_RATE_LIMITED', { site: 'youtube.com' }).startsWith('YouTube is limiting')
       && CP.signInCopy.listStoppedRateLimited('instagram.com') === 'instagram.com is limiting your account or connection for now.'
       && CP.signInCopy.listStoppedRateLimited('youtube.com').startsWith('YouTube is limiting'));
+
+  // ---- One plain address (podcasts, voice notes, short clips) and sound files no one marked as sound. The same fixtures run in Kotlin.
+  const rowLine = (o) => `${o.id} ${o.ext} ${o.audioOnly ? 'sound' : o.stream ?? `${o.height}p`}`;
+  const soundLine = (s) => `${s.id} ${s.codec} ${s.ext}`;
+  for (const [set, name] of [['one-address', 'one address'], ['unmarked-sound', 'unmarked sound']]) {
+    for (const [site, c] of Object.entries(fixture(set))) {
+      const info = V.buildVideoSiteInfo(c.read);
+      check(`${name}: ${site} gives its rows`, info.options.map(rowLine).join() === c.options.join(), info.options.map(rowLine));
+      check(`${name}: ${site} gives its sounds`, info.audioSources.map(soundLine).join() === c.sounds.join(), info.audioSources.map(soundLine));
+    }
+  }
+  const AL = await import('../utils/audioLadder.ts');
+  const podcast = V.buildVideoSiteInfo(fixture('one-address').iheart.read);
+  check('one address: an episode follows the Audio settings (kept as it is, or made an MP3)', JSON.stringify(AL.audioSaveOf(podcast.audioSources[0], 'best', 'variable')) === '{"ext":"mp3","extractAudio":false,"audioFormat":null,"mp3Bitrate":null}' && AL.audioSaveOf(podcast.audioSources[0], 'mp3', '128').mp3Bitrate === 128);
+  const wavSite = V.buildVideoSiteInfo(fixture('one-address').hypergryph.read);
+  check('one address: a fresh link finds the same file again by its name', R.pickSameOption(podcast, 'Part One.mp3')?.video.url === podcast.audioSources[0].part.url && R.pickSameOption(wavSite, 'Flame Shadow.wav')?.ext === 'wav' && R.pickSameOption(V.buildVideoSiteInfo(fixture('one-address').tmz.read), 'No Charges 315p.mp4')?.id === '0');
+  const plainHttp = JSON.parse(JSON.stringify(fixture('one-address').iheart.read));
+  Object.assign(plainHttp.formats[0], { url: plainHttp.formats[0].url.replace('https:', 'http:'), protocol: 'http' });
+  const mp3List = JSON.parse(JSON.stringify(fixture('one-address').iheart.read));
+  Object.assign(mp3List.formats[0], { url: 'https://s.test/a.m3u8', protocol: 'm3u8_native' });
+  check('one address: http only stays refused, and an unmarked playlist of sound is judged as before', V.buildVideoSiteInfo(plainHttp).options.length === 0 && V.buildVideoSiteInfo(mp3List).options.map(rowLine).join() === '0 mp4 hls');
+  check('kotlin: one address becomes a list of one before anything asks for the formats', /val list = formatsOf\(src\)/.test(kt) && !/optJSONArray\("formats"\)/.test(kt.slice(kt.indexOf('fun requestedVideoMissing'), kt.indexOf('private const val MAX_IMAGES'))));
+
+  await require('./test-video-sites-sound-refresh')();
+  for (const script of ['test-private-video-handoff.js', 'test-options-sound-refresh.js', 'test-video-format-regressions.js']) {
+    const result = spawnSync(process.execPath, [path.join(__dirname, script)], { cwd: ROOT, stdio: 'inherit' });
+    check(script, result.status === 0, result.error?.message ?? result.signal ?? result.status);
+  }
 
   if (failed) {
     console.error(`\n${failed} check(s) failed`);

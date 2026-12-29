@@ -9,6 +9,7 @@ import { formatBytes } from '../constants/format';
 import { haptic } from '../constants/haptics';
 import { storageCopy } from '../constants/copy';
 import { Button, EmptyBlock, IconButton, Screen, SelectionRow } from '../components/ui';
+import { removalSummary } from '../utils/transferRemoval';
 import { DeleteSheet } from '../components/transfers/DeleteSheet';
 import { buildFinishedRows, guardReserveOf, selectedBytes, usableFree, type FinishedRow } from '../components/transfers/freeSpace';
 
@@ -23,10 +24,10 @@ export default function FreeSpaceScreen() {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const router = useRouter();
-  const { getFreeSpace, deleteTorrent, removeDownload, removeTransfers, showNotice } = useEngineActions();
+  const { getFreeSpace, removeTransfer, removeTransfers, showNotice } = useEngineActions();
   const [space, setSpace] = useState<FreeSpace | null>(null);
   const [selected, setSelected] = useState<ReadonlySet<string>>(() => new Set());
-  const [confirmOpen, setConfirmOpen] = useState(false);
+  const [confirmation, setConfirmation] = useState<{ rows: FinishedRow[]; bytes: number } | null>(null);
 
   // Real free space, read again whenever the list changes (a delete frees bytes).
   const finished = useEngineFact(finishedRows);
@@ -48,7 +49,13 @@ export default function FreeSpaceScreen() {
   const free = usableFree(space);
   const reserve = space ? guardReserveOf(space) : null;
   const low = free !== null && reserve !== null && free < reserve;
-  const bytes = selectedBytes(rows, selected);
+  useEffect(() => {
+    const keys = new Set(rows.map((row) => row.key));
+    setSelected((prev) => {
+      const next = new Set([...prev].filter((key) => keys.has(key)));
+      return next.size === prev.size ? prev : next;
+    });
+  }, [rows]);
 
   const toggle = useCallback((id: string) => {
     setSelected((prev) => {
@@ -60,35 +67,28 @@ export default function FreeSpaceScreen() {
   }, []);
 
   const remove = useCallback(
-    async (ids: readonly string[], deleteFiles: boolean) => {
-      const chosen = rows.filter((r) => ids.includes(r.id));
+    async (chosen: readonly FinishedRow[], deleteFiles: boolean) => {
+      setSelected(new Set());
       if (!deleteFiles) {
-        removeTransfers(
-          chosen.filter((r) => r.kind === 'torrent').map((r) => r.id),
-          chosen.filter((r) => r.kind === 'download').map((r) => r.id),
-        );
-        setSelected(new Set());
+        removeTransfers(chosen);
         return;
       }
-      const results = await Promise.all(
-        chosen.map((r) => (r.kind === 'torrent' ? deleteTorrent(r.id, true) : removeDownload(r.id, true)).catch(() => false)),
-      );
-      const done = results.filter(Boolean).length;
-      setSelected(new Set());
-      showNotice({ message: done === chosen.length ? storageCopy.removed(done) : storageCopy.removeFailed });
+      const results = await Promise.all(chosen.map((row) => removeTransfer(row, true)));
+      const message = removalSummary(results);
+      showNotice({ message: message ?? storageCopy.removed(chosen.length), error: !!message });
     },
-    [rows, deleteTorrent, removeDownload, removeTransfers, showNotice],
+    [removeTransfer, removeTransfers, showNotice],
   );
 
   const renderRow = useCallback(
     ({ item }: { item: FinishedRow }) => {
-      const on = selected.has(item.id);
+      const on = selected.has(item.key);
       const sizeText = item.size === null ? storageCopy.unknown : formatBytes(item.size);
       return (
         <SelectionRow
           card
           checked={on}
-          onChange={() => toggle(item.id)}
+          onChange={() => toggle(item.key)}
           accessibilityLabel={`${item.name}, ${sizeText}`}
           title={item.name}
           titleMono
@@ -101,9 +101,9 @@ export default function FreeSpaceScreen() {
               icon="trash"
               accessibilityLabel={`${storageCopy.removeAction}: ${item.name}`}
               onPress={() => {
-                setSelected(new Set([item.id]));
+                setSelected(new Set([item.key]));
                 haptic('warn');
-                setConfirmOpen(true);
+                setConfirmation({ rows: [item], bytes: item.size ?? 0 });
               }}
             />
           }
@@ -136,7 +136,7 @@ export default function FreeSpaceScreen() {
             <Button
               label={selected.size === rows.length ? storageCopy.selectNone : storageCopy.selectAll}
               variant="ghost"
-                onPress={() => setSelected(selected.size === rows.length ? new Set() : new Set(rows.map((r) => r.id)))}
+                onPress={() => setSelected(selected.size === rows.length ? new Set() : new Set(rows.map((r) => r.key)))}
             />
           </View>
           <FlatList data={rows} keyExtractor={(r) => r.key} renderItem={renderRow} extraData={selected} contentContainerStyle={styles.list} />
@@ -151,19 +151,19 @@ export default function FreeSpaceScreen() {
             fullWidth
             onPress={() => {
               haptic('warn');
-              setConfirmOpen(true);
+              setConfirmation({ rows: rows.filter((row) => selected.has(row.key)), bytes: selectedBytes(rows, selected) });
             }}
           />
         </View>
       ) : null}
       <DeleteSheet
-        visible={confirmOpen}
-        count={selected.size}
-        bytes={bytes}
-        onClose={() => setConfirmOpen(false)}
+        visible={!!confirmation}
+        count={confirmation?.rows.length ?? 0}
+        bytes={confirmation?.bytes ?? 0}
+        onClose={() => setConfirmation(null)}
         onConfirm={(deleteFiles) => {
-          setConfirmOpen(false);
-          void remove([...selected], deleteFiles);
+          setConfirmation(null);
+          if (confirmation?.rows.length) void remove(confirmation.rows, deleteFiles);
         }}
       />
     </Screen>

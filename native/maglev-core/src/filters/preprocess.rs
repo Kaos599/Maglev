@@ -10,6 +10,8 @@
 //! as uBO treats it. `!#include` lines are expanded before this runs (Kotlin on the phone, the CI script for
 //! the APK's copies), so any left over are dropped like comments.
 
+use std::borrow::Cow;
+
 /// Tokens that are true for Maglev: uBO's syntax on Chromium, on a phone, with user stylesheets. HTML
 /// filtering, IP address matching, Manifest V3, uBO Lite and every other browser are false.
 const TRUE_TOKENS: &[&str] = &[
@@ -172,9 +174,10 @@ impl Parser<'_> {
 /// The list text with every `!#if` block evaluated. Lines inside a false block are dropped; the
 /// directive lines themselves are dropped too. A `!#else` flips the innermost block; an unmatched
 /// `!#endif` is ignored, and a block left open runs to the end of the text, as in uBO.
-pub fn preprocess(text: &str) -> String {
+pub fn preprocess<'a>(text: impl Into<Cow<'a, str>>) -> Cow<'a, str> {
+    let text = text.into();
     if !text.contains("!#") {
-        return text.to_string();
+        return text;
     }
     let mut out = String::with_capacity(text.len());
     // Each open block: (its own condition after `!#else` flips, whether its parent is on).
@@ -209,7 +212,7 @@ pub fn preprocess(text: &str) -> String {
             out.push('\n');
         }
     }
-    out
+    Cow::Owned(out)
 }
 
 #[cfg(test)]
@@ -281,6 +284,11 @@ b
     #[test]
     fn text_without_directives_is_unchanged() {
         let t = "||ads.example^\n! comment\n";
-        assert_eq!(preprocess(t), t);
+        assert!(matches!(preprocess(t), Cow::Borrowed(original) if original == t));
+        let owned = t.to_string();
+        let ptr = owned.as_ptr();
+        let result = preprocess(owned).into_owned();
+        assert_eq!(result, t);
+        assert_eq!(result.as_ptr(), ptr);
     }
 }

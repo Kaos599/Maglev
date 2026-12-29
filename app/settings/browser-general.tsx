@@ -177,6 +177,16 @@ export default function BrowserGeneralSettings() {
       <Section title={browserTabs.groups.settingsSection}>
         <Card>
           <ListRow
+            title={browserTabs.groups.stripSetting}
+            subtitle={browserTabs.groups.stripSubtitle}
+            accessory={<Toggle value={prefs.showSiteIcons} onValueChange={(showSiteIcons) => setPrefs({ showSiteIcons })} accessibilityLabel={browserTabs.groups.stripSetting} />}
+          />
+          <ListRow
+            title={browserTabs.groups.hidePreviews}
+            subtitle={browserTabs.groups.hidePreviewsSubtitle}
+            accessory={<Toggle value={prefs.hideTabPreviews} onValueChange={(hideTabPreviews) => setPrefs({ hideTabPreviews })} accessibilityLabel={browserTabs.groups.hidePreviews} />}
+          />
+          <ListRow
             title={browserTabs.groups.setting}
             subtitle={browserTabs.groups.settingSubtitle}
             accessory={<Toggle value={prefs.openLinksInGroup} onValueChange={(openLinksInGroup) => setPrefs({ openLinksInGroup })} accessibilityLabel={browserTabs.groups.setting} />}

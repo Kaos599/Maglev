@@ -7,7 +7,7 @@ globalThis.cancelAnimationFrame ??= clearTimeout;
 
 const folder = '/storage/emulated/0/Download/Maglev';
 const download = (id, name, fields = {}) => ({
-  id, name, state: 'finished', folder, urlDisplay: 'https://example.org/' + name,
+  id, name, transferInstance: `instance-${id}`, state: 'finished', folder, urlDisplay: 'https://example.org/' + name,
   size: 12, downloaded: 12, downBps: 0, eta: -1, pausedBy: null, addedAt: 1, ...fields,
 });
 const archive = download('zip', 'archive.zip');
@@ -16,7 +16,7 @@ const unfinished = download('incomplete', 'waiting.txt', { state: 'paused', down
 const moving = download('moving', 'moving.txt', { copyPending: true });
 const missing = download('missing', 'missing.txt', { fileMissing: true });
 const job = { id: 'job', name: 'Collection', phase: 'done', files: [], addedAt: 1 };
-const torrent = { id: 'torrent', name: 'Bundle', state: 'COMPLETED', finished: true, addedAt: 1 };
+const torrent = { id: 'torrent', transferInstance: 'instance-torrent', name: 'Bundle', state: 'COMPLETED', finished: true, addedAt: 1 };
 
 (async () => {
   let settle;
@@ -44,9 +44,9 @@ const torrent = { id: 'torrent', name: 'Bundle', state: 'COMPLETED', finished: t
     const card = (id) => app.find('DownloadCard', (props) => props.download.id === id);
     const action = (label) => app.find('Pressable', (props) => props.accessibilityLabel === label + ' selected');
     const shareCalls = () => app.calls.filter(([method]) => method === 'shareDownloads').map(([, files]) => files);
-    const toggle = (item) => app.run(() => card(item.id).onPress(item.id));
+    const toggle = (item) => app.run(() => card(item.id).onPress(item.id, item));
 
-    await app.run(() => card(archive.id).onLongPress(archive.id));
+    await app.run(() => card(archive.id).onLongPress(archive.id, archive));
     assert.equal(action('Share')?.disabled, false, 'Share is available for a finished ZIP');
     assert.ok(['Pause', 'Resume', 'Delete'].every((label) => action(label)));
     await app.run(() => {
@@ -69,7 +69,7 @@ const torrent = { id: 'torrent', name: 'Bundle', state: 'COMPLETED', finished: t
       await toggle(invalid);
     }
     for (const [type, id] of [['TransferCard', torrent.id], ['DebridCard', job.id]]) {
-      const select = () => app.run(() => app.find(type).onPress(id));
+      const select = () => app.run(() => app.find(type).onPress(id, type === 'TransferCard' ? torrent : app.find(type).row));
       await select();
       assert.equal(action('Share').disabled, true, type + ' gates the whole selection');
       assert.match(app.text, /Select only individual downloads to share/);

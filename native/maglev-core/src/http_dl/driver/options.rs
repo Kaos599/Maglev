@@ -47,6 +47,7 @@ pub struct ExpectedHash {
 pub struct DownloadOptions {
     pub duplicate_action: Option<String>,
     pub restore_from_backup: bool,
+    pub skip_waiting_link_refresh: bool,
     pub duplicate_plan: Option<String>,
     pub duplicate_tree: Option<String>,
     pub duplicate_ticket: Option<String>,
@@ -72,6 +73,9 @@ pub struct DownloadOptions {
     pub origin: Option<String>,
     /// Save an HLS or DASH stream: which variant and audio track.
     pub stream: Option<StreamSpec>,
+    /// An explicit picker assertion on refresh, distinct from adding the download again.
+    #[serde(alias = "confirmedStream")]
+    pub confirmed_stream: Option<StreamSpec>,
     /// Save a video and an audio file from a video site and join them. Not with `stream`.
     pub parts: Option<PartsSpec>,
     /// How many stream chunks (segments, or ranges of a joined pair) are fetched at once, 1 to 12. Left out: 6.
@@ -85,6 +89,9 @@ pub struct DownloadOptions {
     pub start: bool,
     /// Download a single file, or one HLS/DASH track, and keep it in `verifying` with `mux_needed` so Kotlin copies its audio track out. Not with `parts`.
     pub extract_audio: bool,
+    /// Language of the selected site format, independent of the video title or display label.
+    #[serde(alias = "audioLanguage")]
+    pub audio_language: Option<String>,
     /// The link is a secret handed out by a debrid service. It lives in memory only: the saved record keeps the host
     /// only, never the path or query, and after a restart the download waits for a fresh link.
     pub secret_link: bool,

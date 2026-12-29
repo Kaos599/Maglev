@@ -20,14 +20,14 @@ import { debridActions, debridBar, debridRowButton, debridProgress, debridStatus
 export interface DebridCardProps {
   row: DebridRow;
   /** Opens the job's page. */
-  onPress: (id: string) => void;
+  onPress: (id: string, row: DebridRow) => void;
   /** Runs one of the row's actions. Remove goes to `onRemove`, which asks first. */
   onAction: (row: DebridRow, kind: DebridRowActionKind) => void;
   selectionMode?: boolean;
   selected?: boolean;
-  onLongPress?: (id: string) => void;
+  onLongPress?: (id: string, row: DebridRow) => void;
   /** Swipe left and the Remove action: the screen asks before it removes, because nothing here can be undone. */
-  onRemove?: (id: string) => void;
+  onRemove?: (id: string, row: DebridRow) => void;
   swipeEnabled?: boolean;
   showFileIcon?: boolean;
   nameLines?: NameLines;
@@ -54,15 +54,15 @@ function DebridCardImpl({ row, onPress, onAction, selectionMode = false, selecte
   const bar = debridBar(row);
   const pct = Math.round(debridProgress(row) * 100);
   const [finishing, endFinish] = useFinishMoment(`b:${job.id}`, job.phase === 'downloading', job.phase === 'done', selectionMode);
-  const run = (kind: DebridRowActionKind) => (kind === 'remove' ? onRemove?.(job.id) : onAction(row, kind));
+  const run = (kind: DebridRowActionKind) => (kind === 'remove' ? onRemove?.(job.id, row) : onAction(row, kind));
 
   // The card's own button only counts for swipe when it is Pause or Resume; Remove is the left swipe.
   const swipe = swipePlan({ action, busy: false, selectionMode, enabled: swipeEnabled });
   const card = (
     <View style={[styles.card, { minHeight: heights.card }, selected && styles.cardSelected]}>
       <PressableScale
-        onPress={() => onPress(job.id)}
-        onLongPress={onLongPress ? () => onLongPress(job.id) : undefined}
+        onPress={() => onPress(job.id, row)}
+        onLongPress={onLongPress ? () => onLongPress(job.id, row) : undefined}
         delayLongPress={SELECT_HOLD_MS}
         scaleTo={0.99}
         accessibilityRole="button"
@@ -75,8 +75,8 @@ function DebridCardImpl({ row, onPress, onAction, selectionMode = false, selecte
         accessibilityState={{ selected: selectionMode ? selected : undefined }}
         onAccessibilityAction={(e) => {
           const name = e.nativeEvent.actionName;
-          if (name === 'activate') onPress(job.id);
-          else if (name === 'remove') onRemove?.(job.id);
+          if (name === 'activate') onPress(job.id, row);
+          else if (name === 'remove') onRemove?.(job.id, row);
           else if (action && name === action.kind) run(action.kind);
         }}
         style={styles.press}
@@ -113,7 +113,7 @@ function DebridCardImpl({ row, onPress, onAction, selectionMode = false, selecte
       left={swipe.left && !!onRemove && job.phase !== 'removing'}
       enabled={!selectionMode}
       onRight={() => action && run(action.kind)}
-      onLeft={() => onRemove?.(job.id)}
+      onLeft={() => onRemove?.(job.id, row)}
     >
       {card}
     </SwipeRow>
@@ -164,7 +164,7 @@ function same(a: DebridCardProps, b: DebridCardProps): boolean {
     p.length === q.length &&
     p.every((d, i) => {
       const e = q[i];
-      return d.id === e.id && d.state === e.state && d.pausedBy === e.pausedBy && d.downloaded === e.downloaded && d.size === e.size && d.downBps === e.downBps && d.fileMissing === e.fileMissing;
+      return d.id === e.id && d.transferInstance === e.transferInstance && d.state === e.state && d.pausedBy === e.pausedBy && d.downloaded === e.downloaded && d.size === e.size && d.downBps === e.downBps && d.fileMissing === e.fileMissing;
     })
   );
 }

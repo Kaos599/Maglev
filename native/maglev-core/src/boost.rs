@@ -488,6 +488,8 @@ struct Count {
     /// The period the count belongs to: `2026-12-05` for a day, `2026-12` for a month (the month that started on
     /// the chosen day).
     key: String,
+    /// Local day used for the key. A settings change always recomputes it.
+    key_day: Option<(i32, u32, u32)>,
     /// Counts of the other periods seen lately (the clock went back or forward): a period's count is never
     /// forgotten while it is in this small window, so moving the clock gives no extra data and a clock that
     /// jumped ahead for one write does not pin the count to a future day.
@@ -512,6 +514,7 @@ static COUNT: LazyLock<Mutex<Count>> = LazyLock::new(|| {
         period: Period::Day,
         month_start: 1,
         key: String::new(),
+        key_day: None,
         others: BTreeMap::new(),
         saved: 0,
         lease: 0,
@@ -647,7 +650,14 @@ impl Count {
 
     /// `keep`: the move comes from a setting change (the reset day), not from the clock, so the count goes with it.
     fn move_to_today(&mut self, keep: bool) {
-        let key = period_key(self.period, self.month_start, today());
+        // Every relay read checks the local day, even if the clock went back.
+        // Only format a new string under the counter lock when its inputs change.
+        let day = today();
+        if !keep && self.key_day == Some(day) {
+            return;
+        }
+        self.key_day = Some(day);
+        let key = period_key(self.period, self.month_start, day);
         if key == self.key {
             return;
         }
@@ -729,7 +739,9 @@ pub fn init(dir: &Path) {
         return;
     }
     c.dir = Some(dir.to_path_buf());
-    c.key = period_key(c.period, c.month_start, today());
+    let day = today();
+    c.key = period_key(c.period, c.month_start, day);
+    c.key_day = Some(day);
     let disk: Option<Saved> = std::fs::read(dir.join(COUNT_FILE)).ok().and_then(|b| serde_json::from_slice(&b).ok());
     c.saved = 0;
     c.lease = 0;

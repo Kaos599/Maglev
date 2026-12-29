@@ -1,0 +1,3 @@
+components/browser/TabSwitcher.tsx
+components/browser/GroupPage.tsx
+components/browser/TabSelection.tsx

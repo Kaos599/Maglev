@@ -391,6 +391,23 @@ jobs:
           MAGLEV_FILTER_RESOURCES: ${{ runner.temp }}/filter-resources.json
         run: cargo test --manifest-path native/maglev-core/Cargo.toml --no-default-features
 
+      - name: Test torrent file writes and deletion
+        shell: bash
+        run: |
+          # A dependency's own tests and patch table are outside the engine test target.
+          core=native/maglev-core
+          vendor="$core/vendor/librqbit"
+          # Seed the independent test graph without changing the engine lock.
+          if [[ ! -e "$vendor/Cargo.lock" ]]; then cp "$core/Cargo.lock" "$vendor/Cargo.lock"; fi
+          log="$RUNNER_TEMP/torrent-storage-tests.log"
+          cargo test --manifest-path "$vendor/Cargo.toml" --lib --target-dir "$core/target" \
+            --no-default-features --features rust-tls \
+            --config 'patch.crates-io.librqbit-core.path="native/maglev-core/vendor/librqbit-core"' \
+            --config 'patch.crates-io.rustls-platform-verifier.path="native/maglev-core/vendor/rustls-platform-verifier"' \
+            -- storage::filesystem:: torrent_state::whole_delete_after_fatal_write --test-threads=1 | tee "$log"
+          grep -Fx 'test storage::filesystem::opened_file::short_write_then_disk_full_preserves_only_verified_deletion ... ok' "$log"
+          grep -Fx 'test torrent_state::whole_delete_after_fatal_write_checks_original_included_files ... ok' "$log"
+
       - name: Run TLS verifier shim tests
         run: cargo test --manifest-path native/maglev-core/vendor/rustls-platform-verifier/Cargo.toml
 

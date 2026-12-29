@@ -48,9 +48,15 @@ async function main() {
   row('kept + health cleared returns to idle', { kind: 'kept', indices: [] }, { type: 'SYNC', health: null, missing: [] }, 'idle', []);
 
   // Missing
-  row('missing + STOP calls resolve stop with the indices', missing, { type: 'STOP' }, 'working', [
-    { type: 'call', action: 'stop', indices: [2, 5], dir: '' },
+  const target = { id: 'old', transferInstance: 'old-instance', files: [{ index: 2, path: 'folder/a' }, { index: 5, path: 'folder/b' }] };
+  row('missing + STOP calls resolve with the displayed file paths and instance', missing, { type: 'STOP', target }, 'working', [
+    { type: 'call', action: 'stop', indices: [2, 5], dir: '', target },
   ]);
+  row('missing + STOP with no identity cannot dispatch', missing, { type: 'STOP', target: null }, 'missing', [
+    { type: 'haptic', style: 'warning' },
+  ]);
+  row('a delayed STOP does not substitute the next poll’s file indices', { ...missing, indices: [7, 8] },
+    { type: 'STOP', target }, 'working', [{ type: 'call', action: 'stop', indices: [2, 5], dir: '', target }]);
   row('missing + AGAIN calls resolve again with the indices', missing, { type: 'AGAIN' }, 'working', [
     { type: 'call', action: 'again', indices: [2, 5], dir: '' },
   ]);

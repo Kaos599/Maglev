@@ -15,6 +15,7 @@ function check(name, cond) {
 const module_ = read(kt + 'MaglevEngineModule.kt');
 const host = read(kt + 'EngineHost.kt');
 const owners = read(kt + 'service/NewsCompletions.kt').split('internal class CopyOwners')[1];
+const removalQueue = read(kt + 'service/RemovalQueue.kt');
 const files = read(kt + 'storage/FileActions.kt');
 check('Open folder walks recorded names exactly, without a case-insensitive fallback',
   files.includes('exactDirectory(root, parent)') && files.includes('dir.findFile(name)') &&
@@ -54,7 +55,7 @@ check('a copy into the folder is checked through a fresh read handle before the 
   && /Os\.pread\(fd, ByteArray\(1\), 0, 1, expected - 1\) == 1\) Landed\.WHOLE else Landed\.SHORT/.test(saf)
   && /val found = landed\(context, doc\.uri, source\.length\(\)\)/.test(saf)
   && /val found = landed\(context, placedUri, source\.length\(\)\)/.test(saf)
-  && /when \(landed\(context, done\.uri, source\.length\(\)\)\)/.test(saf)
+  && /when \(wholeOrNull\(context, done, source\)\)/.test(saf) && /fun wholeOrNull[\s\S]*?when \(landed\(context, doc\.uri, source\.length\(\)\)\)[\s\S]*?sha256\(it\)[\s\S]*?contentEquals\(source\.inputStream\(\)\.use \{ sha256\(it\) \}\)/.test(saf)
   && /android\.system\.Os\.fsync\(fd\)/.test(saf)
   && !/doc\.length\(\) != source\.length\(\)/.test(saf));
 // A folder provider can hand out a pipe for reads: its size says nothing and it can't read at an offset, so its bytes
@@ -66,9 +67,9 @@ check('a streamed folder is checked by counting its bytes, and a copy that can\'
   && /pfd\.checkError\(\)/.test(saf) && /total < expected -> Landed\.SHORT/.test(saf)
   && saf.includes('val removed = found == Landed.SHORT && onTarget == null && deleteDocument(context, placedUri)')
   && saf.includes('torrentProof = if (found == Landed.UNREADABLE) placed.torrentProof else null')
-  && saf.includes('if (!proof.canDelete(torrentDocumentProof(context, uri))) return false')
+  && saf.includes('if (!proof.canDelete(torrentDocumentProof(context, uri, proof))) return false')
   && /if \(!written\.unreadable\) \{/.test(saf)
-  && /Landed\.UNREADABLE -> return CopyOutcome\(unreadable\(pending\.name\), null, null\)/.test(saf));
+  && /when \(wholeOrNull\(context, done, source\)\)[\s\S]*?null -> return CopyOutcome\(unreadable\(pending\.name\), null, null\)[\s\S]*?StorageManager\.clearPendingFinal/.test(saf));
 // An earlier run's copy is found by the exact document Maglev made and the folder it made it in, never by name, so a
 // file of the user's with the same name, or one in a folder picked since, is never adopted or deleted.
 const storageMgr = read(kt + 'storage/StorageManager.kt');
@@ -197,18 +198,44 @@ check('copy ownership rejects stale polls and keeps one worker until its own fin
   /@Synchronized fun retire\(key: String, delete: Boolean, clear: \(\) -> Unit\) \{\s*epoch = Any\(\)/.test(owners) &&
   /@Synchronized fun finish\(work: Work\) \{\s*active\.remove\(work\.key, work\)/.test(owners));
 check('cleanup reservation excludes stale, overlapping and in-flight work until the owner finishes',
-  /fun reserveCleanup\(poll: Any\?, targets: Set<String>, awaitWork: String\? = null\): Cleanup\? \{\s*if \(\(poll != null && epoch !== poll\) \|\| cleanups\.any \{ overlaps\(it\.targets, targets\) } \|\|\s*starting\.values\.any \{ overlaps\(it, targets\) } \|\|\s*active\.values\.any \{ it\.key != awaitWork && overlaps\(it\.targets, targets\) }\) return null\s*return Cleanup\(targets, awaitWork\?\.let\(active::get\)\)\.also \{ cleanups\.add\(it\) }/.test(owners) &&
-  /fun finishCleanup\(cleanup: Cleanup\) \{\s*cleanup\.complete = true\s*if \(cleanup\.work == null \|\| active\[cleanup\.work\.key\] !== cleanup\.work\) cleanups\.remove\(cleanup\)/.test(owners) &&
-  /fun finish\(work: Work\) \{\s*active\.remove\(work\.key, work\)\s*cleanups\.removeAll \{ it\.complete && it\.work === work }/.test(owners));
+  /fun reserveCleanup\(poll: Any\?, targets: Set<String>, awaitWork: String\? = null\): Cleanup\? \{\s*if \(\(poll != null && epoch !== poll\) \|\| cleanups\.any \{ overlaps\(it\.targets, targets\) } \|\|\s*starting\.any \{ overlaps\(it\.targets, targets\) } \|\|\s*active\.values\.any \{ it\.key != awaitWork && overlaps\(it\.targets, targets\) }\) return null\s*return Cleanup\(targets, awaitWork\?\.let\(active::get\)\)\.also \{ cleanups\.add\(it\) }/.test(owners) &&
+  /fun finishCleanup\(cleanup: Cleanup\) \{\s*cleanup\.complete = true\s*if \(cleanup\.work == null \|\| active\[cleanup\.work\.key\] !== cleanup\.work\) releaseCleanup\(cleanup\)/.test(owners) &&
+  /fun finish\(work: Work\) \{\s*active\.remove\(work\.key, work\)\s*cleanups\.filter \{ it\.complete && it\.work === work }\.forEach\(::releaseCleanup\)/.test(owners) &&
+  /fun releaseCleanup\(cleanup: Cleanup\) \{\s*if \(cleanups\.remove\(cleanup\)\) cleanup\.signalRelease\(\)/.test(owners));
+check('both UI removal paths wait on the correct folder reservation',
+  module_.split('AsyncFunction("delete")')[1]?.split('AsyncFunction(')[0].includes('EngineHost.removeFromList(id, deleteFiles, transferInstance, download = false)') &&
+  module_.split('AsyncFunction("removeDownload")')[1]?.split('AsyncFunction(')[0].includes('EngineHost.removeFromList(id, deleteFiles, transferInstance, download = true)') &&
+  /copying\.registerRemoval\(if \(download\) DL_PREFIX \+ id else id\)\s*val removal = ioScope\.async \{\s*copying\.removeWhenAvailable\(request\)/.test(host) &&
+  /fun retire\(key: String, delete: Boolean, clear: \(\) -> Unit\) \{\s*epoch = Any\(\)\s*synchronized\(pendingRemovals\) \{\s*pendingRemovals\.forEach \{ if \(it\.key == key\) it\.retired = true \}/.test(owners) &&
+  host.includes('copying.reserveRemoval(request, targets, id)') && host.includes('copying.reserveRemoval(request, paths, key)'));
+check('the last native-removal guards check the registered confirmation and cancellation',
+  /if \(request != null && !request\.admit\(id\)\) \{\s*cleanup\?\.let\(copying::cancelCleanup\)\s*return@clearedFirst cleanupBusy\(\)\s*\}\s*val removed = call \{ NativeCore\.nativeDeleteInstance\(id, deleteFiles, transferInstance, fromNotice\) \}/.test(host) &&
+  /if \(request != null && !request\.admit\(key\)\) \{[\s\S]*?return@clearedFirst cleanupBusy\(\)[\s\S]*?NativeCore\.nativeRemoveDownloadInstance\(id, deleteFiles, transferInstance, onlyUnfinished, deleteCurrentFile\)/.test(host) &&
+  /this\.key == key && !retired && !closed && !nativeStarted && worker\?\.isActive == true && remainingMs\(\) > 0/.test(removalQueue));
+check('the promise deadline reports an unconfirmed cleanup independently of the reservation holder',
+  /ioScope\.launch\(Dispatchers\.Default\) \{[\s\S]*?request\.awaitResult\(removal\) \{[\s\S]*?request\.nativeRemoved -> removalCleanupUnconfirmed\(deleteFiles\)/.test(host) &&
+  /withTimeoutOrNull\(remainingMs\(\)\) \{ result\.await\(\) \}[\s\S]*?finally \{\s*closeAdmission\(\)\s*\}/.test(removalQueue));
+check('only confirmed direct downloads may delete a replacement at the saved name',
+  /if \(deleteFiles && c != null\) \{[\s\S]*?deleteCurrentFile = request != null && !onlyUnfinished && !needsEvidence/.test(host));
+check('notification Cancel queues with its original request and checks unfinished state before JNI',
+  /if \(verb == "cancel"\) \{[\s\S]*?queueRemoval\(id,[\s\S]*?fromNotice = true/.test(host) &&
+  /if \(fromNotice && !initialized\)/.test(host) &&
+  /if \(fromNotice && !unfinishedTorrent\(id\)\) \{[\s\S]*?return@clearedFirst[\s\S]*?request\.admit\(id\)[\s\S]*?NativeCore\.nativeDelete/.test(host) &&
+  /if \(onlyUnfinished && !unfinishedDownload\(id\)\) \{[\s\S]*?return@clearedFirst[\s\S]*?NativeCore\.nativeRemoveDownloadInstance\(id, deleteFiles, transferInstance, onlyUnfinished, deleteCurrentFile\)/.test(host));
+check('queued torrent removal waits for the proof-based cleanup while holding its reservation',
+  /cleanup\?\.let \{ lease ->\s*try \{\s*val copiesSettled = cleanCopies\(\)(?:\s*\/\/[^\n]*)?\s*cleanupConfirmed = cleanupConfirmed && copiesSettled && \(!deleteFiles \|\| lease\.work == null\)\s*\} finally \{\s*copying\.finishCleanup\(lease\)/.test(host) &&
+  /if \(cleanupConfirmed\) res else removalCleanupUnconfirmed\(deleteFiles\)/.test(host));
 check('cleanup targets block overlapping writers and cover nested files and opaque providers',
-  /fun <T> startRows\(targets: Set<String>, start: \(\) -> T\): T\? \{\s*val writer = synchronized\(this\) \{\s*if \(cleanups\.any \{ overlaps\(it\.targets, targets\) }\) return null\s*epoch = Any\(\)\s*Any\(\)\.also \{ starting\[it\] = targets }[\s\S]*?finally \{\s*synchronized\(this\) \{\s*starting\.remove\(writer\)\s*(?:\/\/[^\n]*\s*)?epoch = Any\(\)/.test(owners) &&
+  /fun <T> startRows\(targets: Set<String>, start: \(\) -> T\): T\? \{\s*val writer = synchronized\(this\) \{\s*if \(cleanups\.any \{ overlaps\(it\.targets, targets\) }\) return null\s*epoch = Any\(\)\s*Starting\(targets\)\.also \{ starting\.add\(it\) }[\s\S]*?finally \{\s*synchronized\(this\) \{\s*starting\.remove\(writer\)\s*(?:\/\/[^\n]*\s*)?epoch = Any\(\)\s*\}\s*writer\.finished\.releaseWaiters\(\)/.test(owners) &&
   /"\*" in first \|\| "\*" in second[\s\S]*?a == b[\s\S]*?a\.startsWith\(b\.trimEnd\('\/'\) \+ "\/"\) \|\| b\.startsWith\(a\.trimEnd\('\/'\) \+ "\/"\)/.test(owners) &&
   /val path = file\.canonicalPath\s*val private = privateRoots\.any \{ root ->\s*val prefix = root\.canonicalPath[\s\S]*?if \(private\) "private:\$path" else "file:\$path"\s*}\.getOrDefault\("\*"\)/.test(owners) &&
   /a\.startsWith\("opaque:"\) && \(b\.startsWith\("opaque:"\) \|\| b\.startsWith\("file:"\)\)/.test(owners) &&
   /b\.startsWith\("opaque:"\) && a\.startsWith\("file:"\)/.test(owners) &&
   /uri\.authority\?\.let \{ add\("opaque:\$it"\) } \?: add\("\*"\)/.test(host));
+check('sharing selected downloads holds the same file changes as removal and releases partial selections',
+  /fun shareDownloads\([\s\S]*?try \{\s*for \(id in ids\) \{\s*val change = copying\.beginFileChange\(id\) \?: return unavailableShareSelection\(\)\s*held\.add\(id to change\)\s*\}\s*shareDownloadsOwned\(c, ids, files\)\s*\} finally \{\s*held\.forEach \{ \(id, change\) -> copying\.endFileChange\(id, change\) \}/.test(host));
 check('staged link cleanup reserves its targets before freeing and releases them on every exit',
-  /reservation = copying\.reserveCleanup\(copyPoll, copyTargets\(folder, tree\.toString\(\)\) \+ "row:\$key", awaitWork = key\)\s*\?: return[\s\S]*?StorageManager\.copiedUri\(c, key\) != doc[\s\S]*?StorageManager\.freeStagedDownload\([\s\S]*?finally \{\s*reservation\?\.let\(copying::finishCleanup\)\s*changingFile\.remove\(id\)/.test(host));
+  /reservation = copying\.reserveCleanup\(copyPoll, copyTargets\(folder, tree\.toString\(\)\) \+ "row:\$key", awaitWork = key\)\s*\?: return[\s\S]*?StorageManager\.copiedUri\(c, key\) != doc[\s\S]*?StorageManager\.freeStagedDownload\([\s\S]*?finally \{\s*reservation\?\.let\(copying::finishCleanup\)\s*copying\.endFileChange\(id, change\)/.test(host));
 check('a late claim rechecks the durable receipt before starting another copy',
   ['key', 'id'].every(key => {
     const start = host.indexOf('val work = copying.start(copyPoll, ' + key + ', generations, copyTargets(folder, treeStr) + "row:$' + key + '") ?: continue');
@@ -243,28 +270,27 @@ check('link publication cannot change the receipt while the folder action captur
   /val ownedByWorker = copying\.commit\(work\) \{\s*synchronized\(downloadReceiptLock\) \{[\s\S]*?markCopied\(c, key, folder/.test(linkCopy) &&
   /openDownloadFolder\(id: String\)[\s\S]{0,1100}synchronized\(downloadReceiptLock\) \{[\s\S]{0,1100}FileActions.captureFolder[\s\S]{0,150}return revealFolder/.test(host));
 const removeLink = host.split('private fun removeDownload(')[1].split('\n    fun ')[0];
-check('link removal captures the exact document and cancels publication before clearing the receipt',
-  /synchronized\(pollLock\) \{\s*copying\.changeRows \{[\s\S]*?rememberCancelledCopyDelete\(c, key, uri\)[\s\S]*?nativeRemoveDownload[\s\S]*?if \(isOk\(result\)\) copying\.retire\(key, deleteFiles\) \{\s*retired = true\s*synchronized\(downloadReceiptLock\) \{[\s\S]*?copyUri = StorageManager\.copiedUri\(c, key\)[\s\S]*?rememberCancelledCopyDelete\(c, key, copyUri\)[\s\S]*?if \(cleanupRecorded\) StorageManager\.clearCopied\(/.test(removeLink));
+check('link removal records unresolved output and checks the selected instance before retiring the row',
+  /synchronized\(pollLock\) \{\s*copying\.changeRows \{[\s\S]*?RemovalIdentity\.matches\(transferInstance, transferInstanceOf\(id, download = true\)\)[\s\S]*?rememberCancelledCopyDelete\(c, key, copiedUri\)[\s\S]*?nativeRemoveDownloadInstance\(id, deleteFiles, transferInstance, onlyUnfinished, deleteCurrentFile\)[\s\S]*?if \(isOk\(result\)\) copying\.retire\(key, deleteFiles\)[\s\S]*?synchronized\(downloadReceiptLock\)[\s\S]*?preservePending = deleteFiles && pending/.test(removeLink));
 check('link publication checks cancellation and commits under the same lock',
   /@Synchronized fun commit\(work: Work, install: \(\) -> Unit\): Boolean \{\s*if \(work\.retired \|\| active\[work\.key\] !== work\) return false\s*install\(\)/.test(owners) &&
   /@Synchronized fun retire\(key: String, delete: Boolean, clear: \(\) -> Unit\) \{[\s\S]*?it\.retired = true[\s\S]*?clear\(\)/.test(owners) &&
   /val ownedByWorker = copying\.commit\(work\) \{\s*synchronized\(downloadReceiptLock\) \{[\s\S]*?StorageManager\.markCopied\([\s\S]*?\n {8}\}\n {8}if \(!ownedByWorker\)/.test(linkCopy));
-check('both link document deletion paths run outside the receipt lock',
-  /\n {8}\}\n {8}if \(!ownedByWorker\) \{[\s\S]*?SafStorageManager\.deleteDocument\(/.test(linkCopy) &&
-  /\n {12}\}\n {12}if \(isOk\(res\)\) \{[\s\S]*?SafStorageManager\.deleteDocument\(/.test(removeLink));
-check('cancelled unreadable copies retain their exact URI and delete only a current-attempt document',
+check('ambiguous link publication leaves evidence and returns partial without deleting by location',
+  /RemovalIdentity\.linkCleanupConfirmed\([\s\S]*?StorageManager\.pendingFinal/.test(removeLink) &&
+  /return[\s\S]*?removalCleanupUnconfirmed\(deleteFiles\)/.test(removeLink) &&
+  !/SafStorageManager\.deleteDocument\(|File\(movedPath\)\.delete\(/.test(removeLink));
+check('cancelled unreadable copies retain their exact URI and only clean a document during its current attempt',
   /createdThisAttempt: Uri\? = null/.test(saf) &&
   /createdThisAttempt = currentAttemptDocument\(target\.uri, removed = !retained, deletionAttempted = !written\.unreadable\)/.test(saf) &&
   /unresolvedThisAttempt = target\.uri\.takeIf \{ retained && !written\.unreadable \}/.test(saf) &&
   /createdThisAttempt = currentAttemptDocument\(placed\.createdThisAttempt, removed, deletionAttempted = found == Landed\.SHORT\)/.test(saf) &&
   /unresolvedThisAttempt = placed\.unresolvedThisAttempt\s*\?: placed\.createdThisAttempt\.takeIf \{ found == Landed\.SHORT && !removed \}/.test(saf) &&
   /createdThisAttempt = direct\.createdThisAttempt,\s*unresolvedThisAttempt = tmp\.uri/.test(saf) &&
-  /cancelledCopyTargets\(\s*deleteCreated, outcome\.createdThisAttempt\?\.toString\(\),\s*\)[\s\S]*?deleteDocument\(c, android\.net\.Uri\.parse\(owned\)\)/.test(linkCopy) &&
-  /preservePending = deleteFiles && !onlyUnfinished/.test(removeLink));
+  /if \(!ownedByWorker\) \{[\s\S]*?outcome\.unresolvedThisAttempt \?: outcome\.createdThisAttempt[\s\S]*?rememberCancelledCopyDelete\(c, key, unresolved\?\.toString\(\), outcome\.unresolvedFallback\?\.toString\(\)\)/.test(linkCopy));
 check('cancelled-copy cleanup survives failure without retrying old document IDs',
   /fun rememberCancelledCopyDelete[\s\S]*?\.commit\(\)/.test(storageMgr) &&
-  /deleteDocument\(c, android\.net\.Uri\.parse\(owned\)\)/.test(linkCopy) &&
-  /if \(outcome\.unresolvedThisAttempt == null\) StorageManager\.forgetCancelledCopyDelete/.test(linkCopy) &&
+  !/deleteDocument\(c, android\.net\.Uri\.parse\(owned\)\)/.test(linkCopy) &&
   !/recoverCancelledCopies|cleanupCancelledCopy\(/.test(host));
 check('a temp deletion consumes its durable sweep entry before calling the provider',
   /private fun removeTemp\([\s\S]*?if \(!StorageManager\.forgetTemp\(context, uriStr\)\) return false[\s\S]*?else -> deleteDocument\(context, uri\)/.test(saf) &&
@@ -273,7 +299,7 @@ check('a temp deletion consumes its durable sweep entry before calling the provi
   (saf.match(/if \(!StorageManager\.forgetTemp\(context, tmpKey\)\) return@synchronized CopyOutcome\(/g) || []).length === 2);
 check('a failed direct fallback preserves both unresolved documents in one durable update',
   saf.includes('unresolvedFallback = direct.unresolvedThisAttempt') &&
-  linkCopy.includes('unresolved.toString(), outcome.unresolvedFallback?.toString()') &&
+  linkCopy.includes('unresolved?.toString(), outcome.unresolvedFallback?.toString()') &&
   storageMgr.includes('previous + listOfNotNull(uri, fallback)'));
 check('startup temp cleanup excludes documents of cancelled copies',
   /fun sweepableTemps\(/.test(storageMgr) &&

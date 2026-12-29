@@ -1,8 +1,8 @@
 # Browser tab groups
 
-Status: built. This page is the design the code follows. Where it says "must", a pull request that breaks it will not be merged.
+The tab overview combines loose tabs and groups in Open. Groups has its own searchable list with an in-memory Recently closed section. The gestures and bottom strip are unchanged.
 
-The model is in [specs/tab-groups/](../../specs/tab-groups/README.md). Read this page first, then the model's README.
+See [group membership](../../specs/tab-groups/), [overview navigation](../../specs/tab-overview/), [group editing](../../specs/tab-group-header/), [bulk close](../../specs/tab-bulk-close/), [selection](../../specs/tab-selection-ui/), [group restoration](../../specs/tab-library/) and [thumbnail lifetime](../../specs/tab-thumbnails/) for the state machines.
 
 ## Contents
 
@@ -32,26 +32,26 @@ People who keep many tabs open lose track of them. The Tabs list is one long col
 
 ## What it does
 
-- A **group** has a name (optional), one of nine colours, and one or more tabs. A tab is in no group or in one group.
+- A **group** has a name (optional), one of ten colours, and one or more tabs. A tab is in no group or in one group.
 - In the Tabs list, a group shows as **one card**. Tap it to open the **group page**: its tabs, a "+" for a new tab in the group, and a menu.
 - While the tab on screen is in a group, a **group strip** at the bottom shows the group's other tabs. It is gone the moment the tab on screen is not in a group, whatever route took you there.
 - **Closing the last tab of a group deletes the group.** A group is never empty.
-- **Delete group** closes all its tabs, with Undo. **Ungroup** keeps the tabs open and removes the group.
+- **Close group** closes all its tabs, with Undo. **Ungroup** keeps the tabs open and removes the group.
 - Groups are saved with the tabs and come back after Android closes Maglev, unless private browsing is on or "Save history" is off (then they live in memory only, like tabs today).
 
 ## Where each action lives
 
 | Action | Where | Notes |
 |---|---|---|
-| New tab group | Tabs list, ⋮ "Tab options", first row | Opens the create sheet, then makes the group with one new tab and opens its group page. |
+| New tab group | Tab options | Opens the create sheet, then makes the group with one new tab and opens its group page. |
 | Add tab to group | Long-press a tab row in the Tabs list or the group page | Opens the group picker: "New group" first, then the groups (same kind only, see Private browsing). |
 | Remove from group | Long-press a tab row on the group page; or drag it below the list onto "Remove from group" | The menu row is the main way; the drag is a shortcut. |
-| Open in new tab in group | Long-press a link in a page | Opens in the background. When the current tab has no group, it makes one of the two tabs and opens the create sheet first. |
+| Open in new tab in group | Long-press a link in a page | Opens in the background. When the current tab has no group, the two tabs immediately form an unnamed group. |
 | New tab in this group | "+" on the group page and at the end of the group strip | Opens a blank tab in the group with the address field ready. |
-| Rename | Tap the group title on the group page, or ⋮ "Rename" | Same create sheet, titled "Edit group". |
-| Change colour | Tap the colour dot on the group page, or ⋮ "Change colour" | Same sheet; the colour row is focused. |
-| Ungroup | Group page ⋮ "Ungroup" | Tabs stay open. No Undo: nothing is lost but the name and colour. |
-| Delete group | Group page ⋮ "Delete group", or the × on a group card | Closes its tabs. Undo notice. |
+| Rename | Group title or Rename in the menu | Saves up to 40 characters. |
+| Change colour | Group dot or Change colour in the menu | Offers the same ten colours as group creation. |
+| Ungroup | Group options | Tabs stay open. Undo restores membership and the group. |
+| Close group | Group page ⋮ "Close group", or the × on a group card | Closes its tabs. Undo notice. |
 | Reorder inside a group | Long-press and drag on the group page | Also reachable through screen-reader actions "Move up" and "Move down". |
 | Open links in this group | Settings, Browser, General, new section "Tabs" | Off by default, as in Brave. |
 
@@ -59,22 +59,31 @@ Not in the browser's main ⋮ menu: it already has many rows, and the tab long-p
 
 ## Screens
 
-Sizes copy `TabSwitcher.tsx`: rows 56 dp tall, `radius.md` corners, `surface` fill, 1 px `border`, `spacing.md` padding, the active row's border in `accent`. Titles `type.mono` at `size.md`, hosts `type.body` at `size.sm` in `textMuted`. No side stripes: the colour shows only as the dot.
+**Open.** The tab button or a downward address-bar swipe opens the working grid. Loose tabs appear individually. Each group has one mosaic in the position of its newest tab, with a colour dot, title or count, ⋮ and × on one line. An × on a group closes its tabs with Undo. A lime outline follows the active tab or group in the default theme.
 
-**Tabs list.** Unchanged header (back, "Tabs", "New tab", ⋮). Rows are in the same newest-first order; a group takes the place of its newest tab. A group card is a row two lines tall:
+**Groups.** The count covers open groups, including restored groups with sleeping tabs. Each row has a mosaic of up to four tabs, a name or tab count and a short host list. Open a row to inspect the group. Recently closed lists normal groups closed explicitly or by either bulk close when Save history was enabled. Groups containing sign-in tabs or recognized credential links stay out of this list. Reopen restores the whole group. If it would exceed the 50-tab limit, the group stays available. Delete asks for confirmation and offers Undo. Closing individual tabs or choosing Delete never creates a library entry.
 
-- Line 1: the 12 dp colour dot, the group name (`type.bodyStrong`), then the count in `textMuted` ("3 tabs"). An unnamed group shows the count as its name ("3 tabs").
-- Line 2: the hosts of its first tabs, comma separated, one line, ellipsized.
-- Its border is `accent` when the tab on screen is in it, like an active tab row.
-- An × at the end deletes the group (with Undo).
+**Select tabs.** Start from Open or from the current group. Close the selection, remove its members from their groups, move to another group or create one. Sign-in tabs are excluded. Select all respects the current privacy kind. Undo applies to the full selection.
 
-**Group page.** Full screen like the Tabs list. Header: back, the colour dot (a 44 dp target), the title (tap to rename), "+" (`IconButton`, "New tab in group"), ⋮. Below, the group's tabs as ordinary tab rows, in group order. During a drag, a "Remove from group" target appears at the bottom.
+**Search.** Both sections match local group names, titles and hosts. A matching member keeps its whole group together. The query follows the section switch and Back from a group. Leaving the switcher discards it.
 
-**Create sheet** ("New tab group" or "Edit group"). A `Sheet` with a text field "Name" (placeholder "Optional", 40 characters at most), the nine colours as a single-choice row of 44 dp swatches (the 24 dp dot inside, a check icon on the chosen one), and one primary button: "Create group" or "Done". The default colour is the first of the nine not used by another group, else blue.
+**Close all.** Open closes all tabs, including grouped tabs. Groups closes only the tabs in open groups. Search never changes the scope. Confirm the count before closing. A change to the target tabs dismisses confirmation. The empty overview omits the untouched blank tab the browser creates to return to. An immediate Undo restores eligible tabs, the query and the section.
+
+**Group page.** The group strip opens the active group directly. Back returns to the browser in this case. Otherwise Back returns to the opening section and search. Tap the title to rename, the colour dot to recolour, + to add, and ⋮ for group actions. Hold a card to reorder in either direction or drag it to Remove from group. Each card also offers a menu and a separate close button. On narrow screens or at large font sizes the grid becomes a single column.
+
+**Preview privacy.** A card can show the current document or the last picture for a sleeping tab at the same address. Normal previews require history. Private previews require an active private session and disappear when it ends. Sign-in tabs and failed pages have no preview. The native browser keeps at most 4 MB of pictures in memory and never writes them to disk.
+
+Without a picture the card shows the title or host and, when enabled, a local site identity. Hide website content in tab previews is off by default. Turning it on stops page captures and hides live and sleeping previews. Private tabs use the site initial when icons are enabled. Sign-in tabs and private sessions receive no cached icons, including when an ordinary tab shares their host.
+
+**Create sheet** ("New tab group" or "Edit group"). A `Sheet` with a text field "Name" (placeholder "Optional", 40 characters at most), the ten colours as a single-choice row of 44 dp swatches (the 24 dp dot inside, a check icon on the chosen one), and one primary button: "Create group" or "Done". The default colour is the first of them not used by another group, else blue.
 
 **Group picker** ("Add tab to group"). A `Sheet` listing "New group" (plus icon) then each group: dot, name, count. The tab's current group is shown selected and does nothing. An unnamed group reads "Unnamed group" here, with its count below.
 
-**Group strip.** A 48 dp bar above the bottom inset, `surface` fill, 1 px `border` on top. From the left: a button with the dot and the group name (opens the group page), then the group's tabs as chips (host, at most 14 characters, the tab on screen outlined in `accent`), scrolling sideways, then "+". It never shows on a tab outside a group, and never on the start page of a tab outside a group.
+**Site icons.** Tabs and the group page show icons the browser already received. Opening a list makes no site requests. Private tabs use a local symbol. A missing icon uses a letter, and a blank tab has a page symbol.
+
+**Icons in groups.** Site icons are on by default for new installs and upgrades without a saved choice. Switch it off in Settings → Browser → General → Tabs to hide icons across tabs, groups, bookmarks, history and the start page. The bottom bar then shows site names instead. The group button shows the tab count below a chevron in the group’s color. Tap it to open the group page. Swipe the row to see more tabs. All tabs have the same width. Tap an inactive icon to select it. Only the current icon has a close mark. Tap anywhere on that icon to close the tab with the same Undo as in the Tabs list. The plus button opens a new tab in the group. This changes the controls only. Group membership, the swipe order and the conditions for showing the strip stay the same.
+
+**Group strip.** A row below the page, above any bottom address bar. The screen applies system insets once for the entire stack. With icons off, the layout is a 48 dp bar with `bg` fill, the tab bar's own colour, 1 px `border` on top. From the left: a button with the dot and the group name (opens the group page), then the group's tabs as chips (host, at most 14 characters, the tab on screen outlined in `borderStrong` grey), scrolling sideways, then "+". It never shows on a tab outside a group, and never on the start page of a tab outside a group.
 
 ## Swipes inside and outside a group
 
@@ -88,7 +97,7 @@ The model's `StripStays` design is Brave's behaviour and breaks `StripMatchesTab
 
 ## Links and the group
 
-- **Long-press a link, "Open in new tab in group".** Shown after "Open in background tab" for links and image links, not for magnet links or images alone. It opens in the background, in the current tab's group, and shows "Opened in <name>." with "Switch". When the current tab has no group, the create sheet opens first; "Create group" makes a group of the current tab and the new one.
+- **Long-press a link, "Open in new tab in group".** Shown after "Open in background tab" for links and image links, not for magnet links or images alone. It opens in the background, in the current tab's group, and shows "Opened in <name>." with "Switch". When the current tab has no group, both tabs immediately form an unnamed group with the next available colour. Name it or change its colour later from the group page.
 - **The setting "Open links in this group"** (off by default). When on, every new tab that a tab in a group opens joins that group: "Open in new tab", "Open in background tab", and a page's own new windows (`target=_blank`, pop-ups you allow). When off, those open outside any group, as today.
 - A sign-in tab and its pop-ups never join a group; they are never saved, and a group of them would vanish half-empty on restart.
 
@@ -100,9 +109,10 @@ Maglev shows one notice at a time (`NoticeHost`), so one Undo slot.
 
 | You did | Notice | Undo does |
 |---|---|---|
-| Delete group | "Deleted <name>." | Brings back the group (same name, colour, order) and all its tabs, asleep except the one that was on screen. |
+| Close group | "Closed <name>." | Brings back the group (same name, colour, order) and all its tabs, asleep except the one that was on screen. |
 | Close a tab | "Tab closed." (today) | Brings the tab back into its group. If closing it deleted the group, the group comes back too. |
-| Close all tabs | "All tabs closed." (today) | Brings back every tab and every group. |
+| Close all | "All tabs closed." | Brings back every tab and every group. |
+| Close all groups | "All groups closed." | Restores all grouped tabs and their groups. Loose tabs stay open. |
 | Add tab to group | "Added to <name>." | Puts the tab back where it was: no group, or its old group, made again if the move had emptied it. A group the Undo leaves empty is deleted. |
 
 Rules the code must keep (each found by the model):
@@ -113,7 +123,7 @@ Rules the code must keep (each found by the model):
 - Turning private browsing on or off ends the Undo window.
 - The delete is **on disk at once**; Undo writes the group back. Android closing Maglev during the window keeps it deleted.
 
-Ungroup and Remove from group have no Undo: the tabs stay open, and "Add tab to group" puts them back in two taps.
+Ungroup and Remove from group offer Undo. A move restores the prior memberships without replacing later edits to the page.
 
 ## Private browsing
 
@@ -136,7 +146,7 @@ The model's `SaveLater` design (groups wait for the 500 ms save) breaks `Deleted
 
 ## Colours
 
-Chrome's nine group colours, in Chrome's picker order, mapped to Maglev. Tokens are in `constants/theme.ts` as `groupColors`, each with a dark and a light value, and are reached through `useTheme()` as `colors.groups`.
+Chrome's nine group colours in its picker order, mapped to Maglev, and brown. Tokens are in `constants/theme.ts` as `groupColors`, each with a dark and a light value, and are reached through `useTheme()` as `colors.groups`.
 
 | Chrome | Name on screen | Dark themes | Light theme | Source |
 |---|---|---|---|---|
@@ -148,10 +158,11 @@ Chrome's nine group colours, in Chrome's picker order, mapped to Maglev. Tokens 
 | yellow | Yellow | `#FFC83D` | `#8A6100` | `accents.amber` |
 | green | Green | `#52F0B8` | `#0A7452` | `accents.mint` (not `success`, which means "it worked") |
 | cyan | Cyan | `#22D3EE` | `#0E7490` | new; a shade off `download` (`#00E5FF`), and a dot never sits next to speed or progress |
+| none | Brown | `#B98563` | `#6F4A32` | new; makes two even rows of five |
 | grey | Grey | `textMuted` | `textMuted` | the theme's own grey |
 
 - Each value must reach 3:1 against `surface` and `bg` in all three themes (a non-text mark). `scripts/test-accents.js` gains these rows.
-- Lime is not a group colour: it is Maglev's active and done colour. When the user's accent is one of the nine, that group colour still shows as itself; the active outline is the only accent on a card.
+- Lime is not a group colour: it is Maglev's active and done colour. When the user's accent is one of the ten, that group colour still shows as itself; the active outline is the only accent on a card.
 - The colour is never the only sign of a group: the name or "3 tabs" is always next to it.
 
 ## Copy
@@ -172,8 +183,8 @@ Strings go in `constants/copy.ts` under `browserTabs.groups`.
 | `removeFromGroup` | Remove from group |
 | `openInGroup` (link long-press) | Open in new tab in group |
 | `newTabInGroup` | New tab in group |
-| `rename` / `changeColour` / `ungroup` / `deleteGroup` | Rename / Change colour / Ungroup / Delete group |
-| `deleted` | Deleted <name>. (unnamed: Deleted group.) |
+| `rename` / `changeColour` / `ungroup` / `deleteGroup` | Rename / Change colour / Ungroup / Close group |
+| `deleted` | Closed <name>. (unnamed: Group closed.) |
 | `added` | Added to <name>. (unnamed: Added to group.) |
 | `openedInGroup` | Opened in <name>. (unnamed: Opened in group.) |
 | `setting` / `settingSubtitle` | Open links in this group / New tabs opened from a tab in a group join that group. |
@@ -186,7 +197,7 @@ The setting gets an entry in `utils/settingsIndex.ts` (keywords: tab groups, gro
 | Control | Role | Label | State |
 |---|---|---|---|
 | Group card | button | "Work, group, 3 tabs, blue" (unnamed: "Group, 3 tabs, blue") | selected when the tab on screen is in it |
-| Group card × | button | "Delete group Work" | |
+| Group card × | button | "Close group Work" | |
 | Colour dot on group page | button | "Colour: blue. Change colour" | |
 | Group title on group page | header, and button | "Work. Rename group" | |
 | "+" on group page and strip | button | "New tab in Work" | |
@@ -205,18 +216,15 @@ The setting gets an entry in `utils/settingsIndex.ts` (keywords: tab groups, gro
 | Left out | Why |
 |---|---|
 | Collapsing a group in the Tabs list | Brave ships it only behind a flag; the card already folds the group into one row. |
-| Sync, saved or closed groups, inactive tabs | Chrome's account features. Maglev has no account and no sync. |
+| Sync and permanent archives | A maximum of 50 closed tabs in whole groups stays in process memory. Clearing history, changing Save history or private browsing, or restarting discards it. |
 | Automatic grouping | Chrome users complain it groups at random. |
-| Select several tabs and group them | Bulk select is a second mode for the list; "Add tab to group" covers it a tab at a time. |
 | Drag a group onto another group | Chrome deletes the dragged group on synced devices; it is easy to do by mistake. |
 | Swipes that leave the group | They are how Brave's strip gets stuck. The Tabs list and the strip's group button leave the group. |
 | "Add tab to group" in the browser's main menu | The tab long-press covers it; the main menu is already long. |
-| Undo after Ungroup or Remove from group | Nothing is lost but a name and colour; two taps put the tabs back. |
-| Favicons on the strip | Maglev has no favicons today; the strip shows hosts. |
 
 ## Where the code goes
 
-No boundary change: no Kotlin or Rust is involved, and [engine-boundary.md](../engine-boundary.md) does not change.
+The [native view contract](../engine-boundary.md#browser-tab-thumbnails) passes a document id between the card and the browser. Page images remain in Android memory.
 
 | Piece | File |
 |---|---|
@@ -225,7 +233,7 @@ No boundary change: no Kotlin or Rust is involved, and [engine-boundary.md](../e
 | Tables, one-transaction save, restore repair | `utils/history/store.ts` |
 | Swipe targets | `utils/browser/tabSwipe.ts` and the `strip` passed from `app/browser.tsx` |
 | Tabs list card, long-press menu | `components/browser/TabSwitcher.tsx` |
-| Group page, create sheet, picker, strip | new files in `components/browser/` |
+| Group detail, cards, selection, create sheet, picker, strip | `components/browser/GroupPage.tsx`, `TabPreviewCard.tsx`, `TabSelection.tsx`, `GroupSheet.tsx`, `GroupPicker.tsx`, `GroupStrip.tsx` |
 | Link long-press row | `components/browser/LinkMenu.tsx` |
 | Setting | `utils/prefs/browser.ts`, `app/settings/browser-general.tsx`, `utils/settingsIndex.ts` |
 | Colours | `constants/theme.ts` `groupColors` |

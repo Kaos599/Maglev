@@ -48,6 +48,8 @@ struct Host {
     log: std::sync::Mutex<Vec<String>>,
     gens: std::sync::Mutex<HashSet<u32>>,
     uses: std::sync::Mutex<HashMap<u32, u32>>,
+    /// The addresses that have sent Maglev a whole part (`PartsExpire`, `PartGone`).
+    sent: std::sync::Mutex<HashSet<u32>>,
     auth_seen: AtomicBool,
 }
 
@@ -149,7 +151,21 @@ async fn answer(mut sock: TcpStream, host: Arc<Host>) -> std::io::Result<()> {
         return sock.shutdown().await;
     }
     if refuse {
-        if matches!(host.kind, Kind::PartsExpire(_)) {
+        if matches!(host.kind, Kind::PartsExpire(_) | Kind::PartGone(_)) {
+            // An address runs out after its part, not in the middle of it: a slow machine can need longer than the pause
+            // below for a part, and a refusal before any byte is one of an address that never worked. A part that is gone
+            // for good is refused once the other part is whole: cut off in the middle, that part would move bytes in
+            // every run, and such runs don't count as fruitless reads.
+            for _ in 0..1_000 {
+                let ready = {
+                    let sent = host.sent.lock().unwrap();
+                    if matches!(host.kind, Kind::PartGone(_)) { !sent.is_empty() } else { sent.contains(&gen) }
+                };
+                if ready {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
             tokio::time::sleep(Duration::from_millis(300)).await;
         }
         let status = if matches!(host.kind, Kind::OneUseEach(_) | Kind::PartGone(_) | Kind::PartsExpire(_)) { "404 Not Found" } else { "403 Forbidden" };
@@ -167,7 +183,13 @@ async fn answer(mut sock: TcpStream, host: Arc<Host>) -> std::io::Result<()> {
         sock.write_all(head.as_bytes()).await?;
         sock.write_all(&data[start..=end]).await?;
         sock.flush().await?;
-        return sock.shutdown().await;
+        sock.shutdown().await?;
+        if matches!(host.kind, Kind::PartsExpire(_) | Kind::PartGone(_)) {
+            // Maglev closes its side once it has read all of it.
+            let _ = sock.read(&mut tmp).await;
+            host.sent.lock().unwrap().insert(gen);
+        }
+        return Ok(());
     }
     let head = if start == 0 {
         format!("HTTP/1.1 200 OK\r\nContent-Length: {len}\r\n{common}\r\n\r\n")
@@ -197,6 +219,7 @@ async fn serve_len(id: &str, kind: Kind, len: usize) -> Arc<Host> {
         log: std::sync::Mutex::new(Vec::new()),
         gens: std::sync::Mutex::new(HashSet::new()),
         uses: std::sync::Mutex::new(HashMap::new()),
+        sent: std::sync::Mutex::new(HashSet::new()),
         auth_seen: AtomicBool::new(false),
     });
     let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();

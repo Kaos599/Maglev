@@ -102,7 +102,7 @@ pub use listen::{ListenerMode, ListenerOptions};
 pub use peer_connection::PeerConnectionOptions;
 pub use session::{
     AddTorrent, AddTorrentOptions, AddTorrentResponse, DhtSessionConfig, ListOnlyResponse,
-    SUPPORTED_SCHEMES, Session, SessionOptions, SessionPersistenceConfig, VerifiedCallbacks,
+    SUPPORTED_SCHEMES, Session, SessionOptions, SessionPersistenceConfig, TorrentFilesUnconfirmed, TorrentNotUnfinished, VerifiedCallbacks,
 };
 pub use stream_connect::ConnectionOptions;
 pub use torrent_state::{

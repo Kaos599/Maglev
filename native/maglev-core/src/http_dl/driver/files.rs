@@ -468,10 +468,19 @@ pub(super) fn ts_name(name: &str) -> String {
 }
 
 /// The video and audio parts and the temporary join output of a stream download.
-fn remove_stream_parts(folder: &Path, name: &str) {
-    for suffix in [".video.part", ".audio.part", ".mux.tmp"] {
-        let _ = std::fs::remove_file(folder.join(format!("{name}{suffix}")));
+fn unlink_if_present(path: impl AsRef<Path>) -> bool {
+    match std::fs::remove_file(path) {
+        Ok(()) => true,
+        Err(error) => error.kind() == io::ErrorKind::NotFound,
     }
+}
+
+fn remove_stream_parts(folder: &Path, name: &str) -> bool {
+    let mut confirmed = true;
+    for suffix in [".video.part", ".audio.part", ".mux.tmp"] {
+        confirmed &= unlink_if_present(folder.join(format!("{name}{suffix}")));
+    }
+    confirmed
 }
 
 /// Removes the part file and the sidecar (a restart after `FILE_CHANGED`).
@@ -490,12 +499,42 @@ pub(super) fn delete_partial(rec: &DlRecord) {
     }
 }
 
-/// `Remove`: the part file (or, for a finished download, the file) goes when asked. The sidecar goes too, unless an
-/// unfinished part is kept: without its record, adding the link again could only start over beside a part nobody owns.
-pub(super) fn delete_files(rec: &DlRecord, delete: bool, was_finished: bool) {
-    if rec.keep_pending || rec.name.is_empty() {
-        return;
+/// Android may report NotFound for a file that remains at its saved name.
+fn unlink_current_file(path: &Path, unlink: impl FnOnce(&Path) -> io::Result<()>) -> bool {
+    match unlink(path) {
+        Ok(()) => true,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {
+            path.symlink_metadata().is_err_and(|e| e.kind() == io::ErrorKind::NotFound)
+        }
+        Err(_) => false,
     }
+}
+
+/// Delete files acts on the saved name, even if another app replaced the file.
+pub(super) fn delete_current_file(rec: &DlRecord) -> Result<(), EngineError> {
+    let folder = Path::new(&rec.folder);
+    if card_is_out(folder) {
+        return Err(actions::storage_error(&Event::StorageGone));
+    }
+    if folder.is_absolute() && plain_name(&rec.name) {
+        let path = final_path(folder, &rec.name);
+        match path.symlink_metadata() {
+            Ok(meta) if meta.is_file() && unlink_current_file(&path, |file| std::fs::remove_file(file)) => {
+                return Ok(());
+            }
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+            _ => {}
+        }
+    }
+    Err(EngineError::new(ErrorCode::Permission, "Couldn't delete the file. Check the folder and try again."))
+}
+
+/// An unfinished part needs its resume record. A finished row kept in storage needs no cleanup.
+pub(super) fn delete_files(rec: &DlRecord, delete: bool, was_finished: bool) -> bool {
+    if (was_finished && !delete) || rec.keep_pending || rec.name.is_empty() {
+        return true;
+    }
+    let mut confirmed = !delete || !card_is_out(Path::new(&rec.folder));
     let folder = PathBuf::from(&rec.folder);
     let own = |path: &Path| match publication::whose(rec, path) {
         publication::Whose::Own(own) => Some(own),
@@ -503,24 +542,39 @@ pub(super) fn delete_files(rec: &DlRecord, delete: bool, was_finished: bool) {
     };
     // Once the row is gone nothing leads to the folder of a finish that was cut off. Its file goes back to the part's name
     // and is handled as any part below. One that can't go back is deleted only when it is this download's.
-    if !was_finished && matches!(recover_final_part(rec), CutFinish::NameTaken | CutFinish::Unknown) {
-        let slot = final_recovery_dir(rec).filter(|_| delete).map(|(dir, _)| dir);
-        match slot.as_ref().and_then(|dir| own(&dir.join("part"))) {
-            Some(whole) => { if whole.delete() { let _ = slot.map(std::fs::remove_dir); } }
-            None => { set_aside_final_part(rec); }
+    if !was_finished {
+        match recover_final_part(rec) {
+            CutFinish::Settled => {}
+            CutFinish::Refused(_) => confirmed &= !delete,
+            CutFinish::NameTaken | CutFinish::Unknown => {
+                let slot = final_recovery_dir(rec).filter(|_| delete).map(|(dir, _)| dir);
+                match slot.as_ref().and_then(|dir| own(&dir.join("part"))) {
+                    Some(whole) => {
+                        let gone = whole.delete();
+                        confirmed &= gone;
+                        if gone { let _ = slot.map(std::fs::remove_dir); }
+                    }
+                    None => {
+                        set_aside_final_part(rec);
+                        confirmed &= !delete;
+                    }
+                }
+            }
         }
     }
     let part = part_path(&folder, &rec.name);
     if delete {
-        // Rows from older versions, and files Kotlin wrote, have nothing on record but the name.
-        let unknown = if was_finished { rec.part_identity.is_none() } else { rec.stream.is_some() };
         let path = if was_finished { final_path(&folder, &rec.name) } else { part.clone() };
-        if unknown {
-            let _ = std::fs::remove_file(path);
-        } else if let Some(own) = own(&path) {
-            own.delete();
+        if !was_finished && rec.stream.is_some() {
+            confirmed &= unlink_if_present(path);
+            confirmed &= remove_stream_parts(&folder, &rec.name);
+        } else {
+            confirmed &= match publication::whose(rec, &path) {
+                publication::Whose::Own(own) => own.delete(),
+                publication::Whose::Nobody => true,
+                publication::Whose::NotOwn | publication::Whose::CannotTell(_) => false,
+            };
         }
-        if !was_finished && rec.stream.is_some() { remove_stream_parts(&folder, &rec.name); }
     }
     let kept_part = !was_finished
         && (part.is_file() || [".video.part", ".audio.part"].iter().any(|s| folder.join(format!("{}{s}", rec.name)).is_file()));
@@ -528,6 +582,7 @@ pub(super) fn delete_files(rec: &DlRecord, delete: bool, was_finished: bool) {
     if !kept_part || (delete && rec.stream.is_some()) { let _ = std::fs::remove_file(sidecar_path(&folder, &rec.name)); }
     // Last, when what was deleted has made room. Once the row is gone nothing leads to its notes.
     settle_name(rec);
+    confirmed
 }
 
 #[cfg(test)]
@@ -553,6 +608,24 @@ mod tests {
         };
         publication::whole_record(&rec, &file).unwrap().save(&sidecar_path(&folder, name)).unwrap();
         (folder, rec)
+    }
+
+    #[test]
+    fn unlink_not_found_requires_the_saved_name_to_be_gone() {
+        let folder = std::env::temp_dir().join(format!("maglev-unlink-{}", std::process::id()));
+        std::fs::create_dir(&folder).unwrap();
+        let path = folder.join("report.bin");
+        std::fs::write(&path, b"present").unwrap();
+
+        let still_here = unlink_current_file(&path, |_| Err(io::ErrorKind::NotFound.into()));
+        let gone = unlink_current_file(&path, |file| {
+            std::fs::remove_file(file)?;
+            Err(io::ErrorKind::NotFound.into())
+        });
+        std::fs::remove_dir(&folder).unwrap();
+
+        assert!(!still_here);
+        assert!(gone);
     }
 
     #[test]
@@ -806,7 +879,13 @@ mod tests {
             let left: &[&str] = match case {
                 "later" => { settle_name(&rec); &["report (1).bin"] }
                 "removed" => { delete_files(&rec, true, true); &[] }
-                _ => { delete_files(&rec, false, true); &["report (1).bin"] }
+                _ => {
+                    let before = left_in(&folder);
+                    delete_files(&rec, false, true);
+                    assert_eq!(left_in(&folder), before);
+                    settle_name(&rec);
+                    &["report (1).bin"]
+                }
             };
             assert_eq!(left_in(&folder), left, "{case}");
             std::fs::remove_dir_all(folder).unwrap();

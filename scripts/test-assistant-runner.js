@@ -66,6 +66,7 @@ async function main() {
       resolved: [],
       ...o,
     };
+    const withInstance = (row) => ({ transferInstance: `instance-${row.id}`, ...row });
     const log = (n, ...a) => w.calls.push([n, ...a]);
     w.deps = {
       async search(q, category, opts) {
@@ -81,11 +82,11 @@ async function main() {
       engine: {
         async listTorrents() {
           if (w.throwList) throw new Error('boom');
-          return { ok: true, torrents: w.torrents, downloads: w.downloads };
+          return { ok: true, torrents: w.torrents.map(withInstance), downloads: w.downloads.map(withInstance) };
         },
         async getDetail(id) {
           const d = w.details.get(id);
-          return d ? { ok: true, ...d } : { ok: false, code: 'NOT_FOUND', message: 'nope' };
+          return d ? { ok: true, ...d, snapshot: withInstance(d.snapshot) } : { ok: false, code: 'NOT_FOUND', message: 'nope' };
         },
         resolveMetadata(source, timeoutMs) {
           log('resolveMetadata', source, timeoutMs);
@@ -107,12 +108,24 @@ async function main() {
         },
         async pause(id) { log('pause', id); return { ok: true }; },
         async resume(id) { log('resume', id); return { ok: true }; },
-        async removeFiles(id, idx) { log('removeFiles', id, idx); return w.removeResult ?? { ok: true, freedBytes: 1.9 * GB }; },
-        async delete(id, del) { log('delete', id, del); return { ok: true }; },
+        async removeFiles(id, entries, instance) {
+          log('removeFiles', id, entries, instance);
+          const d = w.details.get(id);
+          if (!d || withInstance(d.snapshot).transferInstance !== instance ||
+              !entries.every(({ index, path }) => d.files.some((f) => f.index === index && f.path === path))) {
+            return { ok: false, code: 'STALE_TRANSFER' };
+          }
+          return w.removeResult ?? { ok: true, freedBytes: 1.9 * GB };
+        },
+        async delete(id, del, instance) {
+          log('delete', id, del, instance);
+          const row = w.torrents.find((item) => item.id === id);
+          return row && withInstance(row).transferInstance === instance ? { ok: true } : { ok: false, code: 'STALE_TRANSFER' };
+        },
         async getFreeSpace() { return { ok: true, ...w.free }; },
         async pauseDownload(id) { log('pauseDownload', id); return { ok: true }; },
         async resumeDownload(id) { log('resumeDownload', id); return { ok: true }; },
-        async removeDownload(id, del) { log('removeDownload', id, del); return { ok: true }; },
+        async removeDownload(id, del, instance) { log('removeDownload', id, del, instance); return { ok: true }; },
       },
       playbackSupport: async () => null,
       now: () => 1700100000000,
@@ -1101,6 +1114,29 @@ async function main() {
     check('remove_files card is danger with the exact copy', rm.danger === true && rm.title === 'Remove 1 file?' && rm.confirmLabel === 'Remove 1 file' && rm.facts.some((f) => f === 'Deletes 1.0 GB from your phone and stops downloading it. Other files keep going.'), rm);
     const rmr = await runner.execute('c7');
     check('remove_files reports freed space', rmr.ok && rmr.summary === 'Freed 1.9 GB.', rmr);
+    const detail = w.details.get('tor1');
+    check('remove_files sends the confirmed path and instance', JSON.stringify(w.calls.find((c) => c[0] === 'removeFiles')) ===
+      JSON.stringify(['removeFiles', 'tor1', [{ index: 0, path: detail.files[0].path }], 'instance-tor1']));
+    for (const change of ['instance', 'path']) {
+      const cardId = `stale-file-${change}`;
+      const card = await runner.prepareCard(cardId, 'propose_remove_files',
+        arg('propose_remove_files', { transfer_id: 't1', file_indices: [0], reason: 'Watched.' }));
+      w.details.set('tor1', change === 'instance'
+        ? { ...detail, snapshot: { ...detail.snapshot, transferInstance: 'replacement-tor1' } }
+        : { ...detail, files: detail.files.map((f) => f.index === 0 ? { ...f, path: 'replacement/path' } : f) });
+      const revalidated = await runner.revalidate(cardId);
+      const executed = await runner.execute(cardId);
+      const sent = w.calls.filter((call) => call[0] === 'removeFiles').at(-1);
+      check('remove_files refuses changed ' + change + ' and only dispatches the confirmed selection',
+        !('error' in card) && !revalidated.ok && !executed.ok && executed.code === 'STALE_TRANSFER' &&
+        sent[2][0]?.path === detail.files[0].path && sent[3] === 'instance-tor1', executed);
+      w.details.set('tor1', detail);
+    }
+    w.details.set('tor1', { ...detail, snapshot: { ...detail.snapshot, transferInstance: undefined } });
+    const noInstance = await runner.prepareCard('file-without-instance', 'propose_remove_files',
+      arg('propose_remove_files', { transfer_id: 't1', file_indices: [0], reason: 'Watched.' }));
+    check('remove_files requires an instance on the displayed detail', 'error' in noInstance);
+    w.details.set('tor1', detail);
     const rmAll = await runner.prepareCard('c8', 'propose_remove_files', arg('propose_remove_files', { transfer_id: 't1', file_indices: [0, 1, 2], reason: 'x' }));
     check('removing every file is refused', 'error' in rmAll, rmAll);
     w.removeResult = { ok: false, code: 'INVALID_ARGUMENT', message: 'raw' };
@@ -1113,10 +1149,19 @@ async function main() {
     const delf = await runner.prepareCard('c11', 'propose_delete', arg('propose_delete', { transfer_id: 't3', delete_files: true, reason: 'Free space.' }));
     check('delete with files adds the size line and a folder line', delf.facts.some((f) => /^This permanently deletes 2\.0 GB from your device\.$/.test(f)) && delf.facts.some((f) => f === 'Folder: x') && !/\/storage\//.test(JSON.stringify(delf)), delf.facts);
     await runner.execute('c11');
-    check('delete passes deleteFiles to the engine', w.calls.some((c) => c[0] === 'delete' && c[1] === 'tor3' && c[2] === true));
+    check('delete passes deleteFiles to the engine', w.calls.some((c) => c[0] === 'delete' && c[1] === 'tor3' && c[2] === true && c[3] === 'instance-tor3'));
     const dl = await runner.prepareCard('c12', 'propose_delete', arg('propose_delete', { transfer_id: 't5', reason: 'Bad link.' }));
     await runner.execute('c12');
-    check('deleting a link download uses removeDownload', !('error' in dl) && w.calls.some((c) => c[0] === 'removeDownload' && c[1] === 'dl9'));
+    check('deleting a link download uses removeDownload', !('error' in dl) && w.calls.some((c) => c[0] === 'removeDownload' && c[1] === 'dl9' && c[3] === 'instance-dl9'));
+
+    // A replacement can have the same ID before the original confirmation reaches the engine.
+    const staleCard = await runner.prepareCard('stale', 'propose_delete', arg('propose_delete', { transfer_id: 't3', reason: 'Finished.' }));
+    w.torrents = w.torrents.map((row) => row.id === 'tor3' ? { ...row, transferInstance: 'replacement-tor3' } : row);
+    const rejected = await runner.revalidate('stale');
+    const stale = await runner.execute('stale');
+    check('a confirmed card cannot remove a different instance with the same ID',
+      !('error' in staleCard) && !rejected.ok && !stale.ok && stale.code === 'STALE_TRANSFER' &&
+      w.calls.filter((call) => call[0] === 'delete').at(-1)[3] === 'instance-tor3', stale);
 
     // Target disappears before Confirm.
     w.torrents = w.torrents.filter((t) => t.id !== 'tor3');

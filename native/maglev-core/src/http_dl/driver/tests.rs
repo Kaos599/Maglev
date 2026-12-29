@@ -175,9 +175,11 @@ fn options_accept_video_site_parts() {
 
 #[test]
 fn options_reject_bad_segments_and_unsupported_hash() {
-    assert_eq!(parse_options(r#"{"segments":0}"#).unwrap_err().code, ErrorCode::InvalidArgument);
-    assert_eq!(parse_options(r#"{"segments":33}"#).unwrap_err().code, ErrorCode::InvalidArgument);
-    assert_eq!(parse_options(r#"{"segments":32}"#).unwrap().segments, Some(32));
+    assert_eq!(parse_options("{}").unwrap().segments, None);
+    assert_eq!(parse_options(r#"{"segments":0}"#).unwrap().segments, Some(0));
+    assert_eq!(parse_options(r#"{"segments":-1}"#).unwrap_err().code, ErrorCode::InvalidArgument);
+    assert_eq!(parse_options(r#"{"segments":257}"#).unwrap_err().code, ErrorCode::InvalidArgument);
+    assert_eq!(parse_options(r#"{"segments":256}"#).unwrap().segments, Some(256));
     assert_eq!(parse_options(r#"{"segments":17}"#).unwrap().segments, Some(17));
     // The stream chunk count is pulled into 1 to 12, never refused.
     assert_eq!(parse_options("{}").unwrap().stream_chunks, None);
@@ -876,9 +878,7 @@ async fn alpn_offered(client: reqwest::Client) -> Vec<String> {
 }
 
 #[test]
-fn download_clients_start_on_http11_and_keep_an_http2_client_that_lets_the_server_pick() {
-    // Requests start over HTTP/1.1 as before. The client asked after a refusal offers h2 and http/1.1 and lets the
-    // server pick (some CDNs serve a stream only over HTTP/2). The same holds for a part's own client.
+fn download_clients_negotiate_https_and_keep_an_http11_fallback() {
     let (rt, dir) = (rt(), tmp("alpn"));
     let d = manager(&rt, &dir, &[]);
     put(&d, "dl_s", State::Downloading, |r| r.url = "https://cdn.test/hls/uwu.m3u8".into());
@@ -888,8 +888,10 @@ fn download_clients_start_on_http11_and_keep_an_http2_client_that_lets_the_serve
         ("the download's client", d.client_for_id("dl_s").unwrap()),
         ("a part's own client", d.own_client("dl_s", false).expect("a part's own client")),
     ] {
-        assert_eq!(rt.block_on(alpn_offered(c.of(Proto::H1).unwrap().clone())), h1, "{what}, first try");
-        assert_eq!(rt.block_on(alpn_offered(c.of(Proto::H2).unwrap().clone())), both, "{what}, after a refusal");
+        let first = c.first_proto(&reqwest::Url::parse("https://cdn.test/video").unwrap());
+        assert_eq!(rt.block_on(alpn_offered(c.of(first).unwrap().clone())), both, "{what}, first try");
+        assert_eq!(c.first_proto(&reqwest::Url::parse("http://cdn.test/video").unwrap()), Proto::H1);
+        assert_eq!(rt.block_on(alpn_offered(c.of(Proto::H1).unwrap().clone())), h1, "{what}, fallback");
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -1089,6 +1091,27 @@ fn resume_while_blocked_pauses_again_for_the_block() {
 
 const MIB: u64 = 1024 * 1024;
 const GIB: u64 = 1024 * MIB;
+
+#[test]
+fn resolving_existing_file_respects_storage_admission() {
+    let (rt, dir) = (rt(), tmp("existing_admission"));
+    let d = manager(&rt, &dir, &[]);
+    *d.space_test.lock() = Some(Space { free: 1536 * MIB, total: 64 * GIB });
+    put(&d, "dl_a", State::Paused(PauseReason::User), |r| {
+        r.name = "a.bin".into();
+        r.size = Some(GIB);
+        r.existing = Some(crate::http_dl::existing::Existing {
+            kind: crate::http_dl::existing::Kind::Finished, own: false, checked: false,
+            size: Some(GIB), height: None, duration_secs: None, tracks: vec![],
+        });
+    });
+    d.resolve_existing("dl_a", "again").unwrap();
+    assert_eq!(d.state_of("dl_a"), Some(State::Paused(PauseReason::Storage)));
+    assert_eq!(tag_of(&d, "dl_a").as_deref(), Some("storage_full"));
+    assert!(d.inner.lock().live.get("dl_a").map(|l| l.task.is_none()).unwrap_or(true));
+    assert_eq!(d.update("dl_a", |r, _| (r.existing.is_none(), r.held)), Some((true, 0)));
+    let _ = std::fs::remove_dir_all(&dir);
+}
 
 #[test]
 fn a_resume_in_the_band_under_the_reserve_stays_paused_as_storage_full_and_writes_nothing() {
@@ -1605,7 +1628,9 @@ fn legacy_staged_writer_owes_a_copy_after_switching_to_direct_on_the_same_drive(
 
 #[test]
 fn refreshed_confirmed_link_cannot_take_a_slot_on_a_full_destination() {
-    let (rt, dir) = (rt(), tmp("refreshed_confirmed_slot"));
+    // Observe synchronous slot admission before the transfer task can try the fixture URL.
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    let dir = tmp("refreshed_confirmed_slot");
     let d = manager(&rt, &dir, &[]);
     *d.space_test.lock() = Some(Space { free: 30 * GIB, total: 64 * GIB });
     d.set_target_snapshot(8 * GIB as i64, TargetSpaces {
@@ -2092,8 +2117,11 @@ fn a_child_is_found_by_its_debrid_job_id() {
     });
     put(&d, "dl_2", State::Queued, |r| r.debrid_job_id = Some("dj_2".into()));
     put(&d, "dl_3", State::Queued, |_| {});
-    assert_eq!(d.children_of_job("dj_1"), vec![("dl_1".to_string(), "a.mkv".to_string())]);
-    assert!(d.children_of_job("dj_9").is_empty());
+    let children = d.debrid_children("dj_1");
+    assert_eq!(children.len(), 1);
+    assert_eq!(children[0].download_id, "dl_1");
+    assert_eq!(children[0].file_key, "a.mkv");
+    assert!(d.debrid_children("dj_9").is_empty());
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -2108,8 +2136,8 @@ fn a_child_whose_job_is_gone_becomes_an_ordinary_download() {
     });
     put(&d, "dl_2", State::Queued, |r| r.debrid_job_id = Some("dj_2".into()));
     assert_eq!(d.release_debrid_children(&|j| j == "dj_2"), 1);
-    assert!(d.children_of_job("dj_1").is_empty());
-    assert_eq!(d.children_of_job("dj_2").len(), 1);
+    assert!(d.debrid_children("dj_1").is_empty());
+    assert_eq!(d.debrid_children("dj_2").len(), 1);
     let rec = d.inner.lock().records.get("dl_1").cloned().unwrap();
     assert!(rec.debrid_job_id.is_none() && rec.file_key.is_none());
     assert!(rec.secret_link, "the link stays secret");
@@ -2879,12 +2907,12 @@ async fn debrid_tree_snapshot_survives_record_reload() {
     let folder = dir.to_str().unwrap();
     for enabled in [false, true] {
         d.sort_config.lock().enabled = enabled;
-        let id = host.start_child(&format!("https://example.test/solo-{enabled}"), "solo", "solo", "clip.mkv", folder, None, "TorBox").unwrap();
+        let id = host.start_child(&format!("https://example.test/solo-{enabled}"), "solo", "solo", "clip.mkv", folder, None, "TorBox").unwrap().download_id;
         assert_eq!(d.inner.lock().records[&id].sort_pending, enabled);
     }
     for sub in ["Show/A", "Show/B"] {
         let parent = dir.join(sub);
-        let id = host.start_child(&format!("https://example.test/{sub}/clip"), "dj_1", sub, "clip.mkv", parent.to_str().unwrap(), Some(sub), "TorBox").unwrap();
+        let id = host.start_child(&format!("https://example.test/{sub}/clip"), "dj_1", sub, "clip.mkv", parent.to_str().unwrap(), Some(sub), "TorBox").unwrap().download_id;
         let record = d.inner.lock().records[&id].clone();
         assert!(!record.sort_pending);
         let saved = json!({"downloads": [persisted(&record)]}).to_string();
@@ -3321,6 +3349,222 @@ async fn backup_page_proof_survives_restart_only_for_a_whole_page() {
 }
 
 #[test]
+fn transfer_instance_link_refuses_missing_stale_and_finished_notice_instances() {
+    let (rt, dir) = (rt(), tmp("transfer-instance-checked"));
+    let d = manager(&rt, &dir, &[]);
+    put(&d, "dl_original", State::Finished, |_| {});
+    assert!(d.save());
+    drop(d);
+    let d = manager(&rt, &dir, &[]);
+    let row = d.snapshots().into_iter().find(|r| r["id"] == "dl_original").unwrap();
+    let token = row["transferInstance"].as_str().filter(|s| !s.is_empty()).unwrap();
+    for stale in ["", "a different instance"] {
+        assert_eq!(d.remove_instance("dl_original", true, stale, false, true).unwrap_err().code, ErrorCode::StaleTransfer);
+    }
+    assert_eq!(d.remove_instance("dl_original", true, token, true, false).unwrap_err().code, ErrorCode::NotActive);
+    d.remove_instance("dl_original", false, token, false, false).unwrap();
+    assert!(d.snapshots().is_empty());
+    drop(d);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn queued_post_rejects_backup_start_even_when_protecting_a_waiting_link() {
+    let (rt, dir) = (rt(), tmp("queued-post-start"));
+    let d = manager(&rt, &dir, &["offline"]);
+    let options = r#"{"paused":true,"queued":true,"skip_waiting_link_refresh":true}"#;
+    let result = d.add("https://fixture.invalid/queued-post.bin", options).unwrap();
+    let id = &result.id;
+    let token = result.transfer_instance.unwrap();
+    assert!(d.resume_restored(id, &token).is_err());
+    assert_eq!(d.state_of(id), Some(State::Paused(PauseReason::User)));
+    drop(d);
+    let reopened = manager(&rt, &dir, &["offline"]);
+    assert!(reopened.resume_restored(id, &token).is_err());
+    assert_eq!(reopened.state_of(id), Some(State::Paused(PauseReason::User)));
+    assert!(reopened.resume(id).is_ok());
+    drop(reopened);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn manual_link_pause_retires_group_authority_for_direct_and_queue_after_restart() {
+    let (rt, dir) = (rt(), tmp("backup-manual-link-pause"));
+    let d = manager(&rt, &dir, &["offline"]);
+    let mut admitted = Vec::new();
+    for (path, options) in [
+        ("direct", r#"{"paused":true,"restore_from_backup":true}"#),
+        ("queue", r#"{"paused":true,"skip_waiting_link_refresh":true}"#),
+    ] {
+        let result = d.add(&format!("https://fixture.invalid/{path}.bin"), options).unwrap();
+        admitted.push((result.id, result.transfer_instance.unwrap()));
+    }
+    let (id, token) = &admitted[0];
+    d.resume(id).unwrap();
+    d.pause_by_hand(id).unwrap();
+    assert!(d.resume_restored(id, token).is_err());
+    assert_eq!(d.state_of(id), Some(State::Paused(PauseReason::User)));
+    let (queue, queue_token) = &admitted[1];
+    d.pause(queue).unwrap();
+    assert!(d.resume_restored(queue, queue_token).is_ok());
+    d.pause_by_hand(queue).unwrap();
+    drop(d);
+    let reopened = manager(&rt, &dir, &["offline"]);
+    for (id, token) in admitted {
+        assert!(reopened.resume_restored(&id, &token).is_err());
+        assert_eq!(reopened.state_of(&id), Some(State::Paused(PauseReason::User)));
+        assert!(reopened.resume(&id).is_ok());
+    }
+    drop(reopened);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn download_again_first_save_restores_the_new_transfer_and_completion_record() {
+    // A current-thread runtime leaves the probe queued until we drive it.
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    let id = "dl_original";
+    for (case, blocked, writes, expected, restored) in [
+        ("offline", &["offline"][..], 1, State::Paused(PauseReason::Offline), State::Paused(PauseReason::Offline)),
+        ("ready", &[][..], 1, State::Resolving, State::Queued),
+        ("refused", &[][..], 0, State::Finished, State::Finished),
+    ] {
+        let dir = tmp(&format!("again-first-{case}"));
+        let d = manager(&rt, &dir, blocked);
+        put(&d, id, State::Finished, |r| {
+            r.name = "original.bin".into();
+            r.size = Some(100);
+            r.held = 100;
+        });
+        d.inner.lock().news.register(id, true, "h");
+        assert!(d.save());
+        let before = d.inner.lock().records[id].transfer_instance.clone().unwrap();
+        let old_key = d.inner.lock().news.key(id).unwrap().to_owned();
+        d.list_writes_test.store(0, Ordering::Relaxed);
+        d.list_write_limit_test.store(writes, Ordering::Relaxed);
+        let result = d.redownload(id, &before);
+        assert_eq!(result.is_ok(), writes == 1, "{case}");
+        let disk = parse_store(&std::fs::read(dir.join(STORE_FILE)).unwrap());
+        let row = &disk.records[0];
+        assert_eq!(row.state, expected, "{case}: first durable state");
+        assert_eq!(row.held, if writes == 1 { 0 } else { 100 });
+        assert_eq!(row.paused_tag.as_deref(), blocked.first().copied());
+        let token = row.transfer_instance.as_deref().unwrap();
+        let key = disk.news.key(id).unwrap();
+        assert_eq!(token != before, writes == 1);
+        assert_eq!(key != old_key, writes == 1);
+        {
+            let inner = d.inner.lock();
+            assert_eq!(inner.records[id].state, expected);
+            assert_eq!(inner.records[id].transfer_instance.as_deref(), Some(token));
+            assert_eq!(inner.news.key(id), Some(key));
+            assert_eq!(inner.live[id].task.is_some(), expected == State::Resolving);
+        }
+        drop(d);
+        let reopened = manager(&rt, &dir, blocked);
+        assert_eq!(reopened.state_of(id), Some(restored), "{case}: restart");
+        assert_eq!(reopened.inner.lock().records[id].transfer_instance.as_deref(), Some(token));
+        assert_eq!(reopened.inner.lock().news.key(id), Some(key));
+        if writes == 0 {
+            reopened.redownload(id, token).unwrap();
+            assert_eq!(reopened.state_of(id), Some(State::Resolving));
+            assert_eq!(reopened.redownload(id, token).unwrap_err().code, ErrorCode::StaleTransfer);
+        }
+        drop(reopened);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+#[test]
+fn download_again_refreshes_a_kept_link_only_after_saving() {
+    let (rt, dir) = (rt(), tmp("again-kept-link"));
+    let d = manager(&rt, &dir, &["offline"]);
+    let id = "dl_original";
+    let link = "https://cdn.test/file.bin?token=fixture";
+    put(&d, id, State::Finished, |row| {
+        row.name = "file.bin".into();
+        row.url = link.into();
+        row.keep_link = true;
+    });
+    assert!(d.save());
+    let token = d.inner.lock().records[id].transfer_instance.clone().unwrap();
+    let first = d.kept_links_since(-1);
+    assert_eq!(first["links"], json!({}));
+    let generation = first["gen"].as_i64().unwrap();
+    d.list_write_limit_test.store(0, Ordering::Relaxed);
+    assert!(d.redownload(id, &token).is_err());
+    assert!(d.kept_links_since(generation).get("links").is_none());
+    d.list_write_limit_test.store(u32::MAX, Ordering::Relaxed);
+    d.redownload(id, &token).unwrap();
+    let update = d.kept_links_since(generation);
+    assert_eq!(update["links"][id], link);
+    assert!(!std::fs::read_to_string(dir.join(STORE_FILE)).unwrap().contains("token="));
+    let links = serde_json::from_value(update["links"].clone()).unwrap();
+    drop(d);
+    set_kept_links(&dir, links);
+    let reopened = manager(&rt, &dir, &["offline"]);
+    assert_eq!(reopened.state_of(id), Some(State::Paused(PauseReason::Offline)));
+    assert_eq!(reopened.inner.lock().records[id].url, link);
+    drop(reopened);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn transfer_instance_link_download_again_rotates_across_restore() {
+    let (rt, dir) = (rt(), tmp("instance-download-again"));
+    let d = manager(&rt, &dir, &["offline"]);
+    put(&d, "dl_original", State::Finished, |row| row.debrid_job_id = Some("dj_original".into()));
+    assert!(d.save());
+    let given = d.snapshots()[0]["transferInstance"].as_str().unwrap().to_owned();
+    assert_eq!(d.retry("dl_original").unwrap_err().code, ErrorCode::InvalidState);
+    d.redownload("dl_original", &given).unwrap();
+    let current = d.snapshots()[0]["transferInstance"].as_str().unwrap().to_owned();
+    assert_ne!(given, current);
+    drop(d);
+    let d = manager(&rt, &dir, &["offline"]);
+    assert_eq!(d.snapshots()[0]["transferInstance"], current);
+    assert_eq!(d.remove_instance("dl_original", true, &given, false, false).unwrap_err().code, ErrorCode::StaleTransfer);
+    assert_eq!(d.redownload("dl_original", &given).unwrap_err().code, ErrorCode::StaleTransfer);
+    assert_eq!(d.cancel_debrid_child("dj_original", "dl_original", Some(&given)).unwrap_err().code, ErrorCode::StaleTransfer);
+    assert_eq!(d.cancel_debrid_child("dj_original", "dl_original", None).unwrap_err().code, ErrorCode::StaleTransfer);
+    assert_eq!(d.cancel_debrid_child("dj_elsewhere", "dl_original", Some(&current)).unwrap_err().code, ErrorCode::StaleTransfer);
+    d.remove_instance("dl_original", false, &current, false, false).unwrap();
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn transfer_instance_link_removal_reports_unproven_finished_file() {
+    let (rt, dir) = (rt(), tmp("instance-link-unproven"));
+    let d = manager(&rt, &dir, &[]);
+    let path = dir.join("legacy.bin");
+    std::fs::write(&path, b"keep these bytes").unwrap();
+    put(&d, "dl_original", State::Finished, |row| row.name = "legacy.bin".into());
+    assert!(d.save());
+    let token = d.snapshots()[0]["transferInstance"].as_str().unwrap().to_owned();
+    let removed = d.remove_instance("dl_original", true, &token, false, false).unwrap();
+    assert_eq!(removed["files_unconfirmed"], true);
+    assert!(d.snapshots().is_empty());
+    assert_eq!(std::fs::read(&path).unwrap(), b"keep these bytes");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn transfer_instance_link_retry_keeps_the_admission_across_restart() {
+    let (rt, dir) = (rt(), tmp("instance-retry"));
+    let d = manager(&rt, &dir, &["offline"]);
+    put(&d, "dl_original", State::Error(DlError::Network), |_| {});
+    assert!(d.save());
+    let original = d.snapshots()[0]["transferInstance"].as_str().unwrap().to_owned();
+    d.retry("dl_original").unwrap();
+    assert_eq!(d.snapshots()[0]["transferInstance"], original);
+    drop(d);
+    let d = manager(&rt, &dir, &["offline"]);
+    assert_eq!(d.snapshots()[0]["transferInstance"], original);
+    d.remove_instance("dl_original", false, &original, false, false).unwrap();
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
 fn refreshing_a_page_never_promotes_unknown_backup_proof() {
     let page = "https://site.test/watch?v=42";
     let old = DlRecord { page_url: Some(page.into()), ..DlRecord::default() };
@@ -3329,4 +3573,239 @@ fn refreshing_a_page_never_promotes_unknown_backup_proof() {
     let fresh = DlRecord { page_url: Some(page.into()), backup_page_whole: true, ..DlRecord::default() };
     assert!(keep_page_proof(&fresh, page));
     assert!(!keep_page_proof(&fresh, "https://site.test/watch?v=43"));
+}
+
+#[test]
+fn finished_removal_deletes_only_the_current_saved_name() {
+    let (rt, dir) = (rt(), tmp("remove-current"));
+    let d = manager(&rt, &dir, &[]);
+    let name = "testing (1).bin";
+    let path = dir.join(name);
+    let moved = dir.join("moved.bin");
+    std::fs::write(&path, b"original").unwrap();
+    put(&d, "dl_original", State::Finished, |row| {
+        row.name = name.into();
+        row.part_identity = Some(publication::identity(&std::fs::File::open(&path).unwrap()).unwrap());
+    });
+    assert!(d.save());
+    let token = d.snapshots()[0]["transferInstance"].as_str().unwrap().to_owned();
+    std::fs::rename(&path, &moved).unwrap();
+    std::fs::write(&path, b"replacement").unwrap();
+    let neighbors = [dir.join("testing.bin"), part_path(&dir, name), sidecar_path(&dir, name)];
+    for p in &neighbors { std::fs::write(p, b"unrelated").unwrap(); }
+    let result = d.remove_instance("dl_original", true, &token, false, true).unwrap();
+    assert!(!path.exists());
+    assert_eq!(result["files_unconfirmed"], false);
+    assert!(d.snapshots().is_empty());
+    assert_eq!(std::fs::read(moved).unwrap(), b"original");
+    for p in neighbors { assert_eq!(std::fs::read(p).unwrap(), b"unrelated"); }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn finished_removal_missing_file_leaves_neighbors_alone() {
+    for delete in [false, true] {
+        let (rt, dir) = (rt(), tmp("remove-missing"));
+        let d = manager(&rt, &dir, &[]);
+        put(&d, "dl_original", State::Finished, |row| row.name = "testing.bin".into());
+        assert!(d.save());
+        let token = d.snapshots()[0]["transferInstance"].as_str().unwrap().to_owned();
+        let neighbor = dir.join("testing.bin.maglev-dl.json");
+        std::fs::write(&neighbor, b"not ours").unwrap();
+        let result = d.remove_instance("dl_original", delete, &token, false, true).unwrap();
+        assert_eq!(result["files_unconfirmed"], false);
+        assert!(d.snapshots().is_empty());
+        assert_eq!(std::fs::read(neighbor).unwrap(), b"not ours");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+#[test]
+fn finished_removal_refuses_a_directory_and_keeps_the_row() {
+    let (rt, dir) = (rt(), tmp("remove-directory"));
+    let d = manager(&rt, &dir, &[]);
+    put(&d, "dl_original", State::Finished, |row| row.name = "testing.bin".into());
+    assert!(d.save());
+    let token = d.snapshots()[0]["transferInstance"].as_str().unwrap().to_owned();
+    std::fs::create_dir(dir.join("testing.bin")).unwrap();
+    assert!(d.remove_instance("dl_original", true, &token, false, true).is_err());
+    assert_eq!(d.snapshots().len(), 1);
+    assert!(dir.join("testing.bin").is_dir());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn checked_removal_refuses_unsaved_list_and_can_retry() {
+    let rt = rt();
+    let id = "dl_original";
+    for (label, state, delete) in [
+        ("keep", State::Finished, false),
+        ("delete", State::Finished, true),
+        ("waiting", State::Paused(PauseReason::Storage), false),
+        ("undo", State::Paused(PauseReason::User), true),
+    ] {
+        let dir = tmp(&format!("retire-{label}"));
+        let file = dir.join("original.bin");
+        std::fs::write(&file, b"user bytes").unwrap();
+        let d = manager(&rt, &dir, &[]);
+        put(&d, id, state, |r| r.name = "original.bin".into());
+        d.inner.lock().news.register(id, true, "h");
+        assert!(d.save());
+        let key = d.inner.lock().news.key(id).unwrap().to_owned();
+        let token = d.inner.lock().records[id].transfer_instance.clone().unwrap();
+        let stored = std::fs::read(dir.join(STORE_FILE)).unwrap();
+        d.list_write_limit_test.store(0, Ordering::Relaxed);
+        let result = d.remove_instance(id, delete, &token, false, label != "undo");
+        let err = result.expect_err("removal was acknowledged before the list was saved");
+        assert_eq!(err.code, ErrorCode::StorageUnavailable);
+        assert_eq!(std::fs::read(&file).unwrap(), b"user bytes", "{label}");
+        {
+            let inner = d.inner.lock();
+            assert_eq!(inner.records[id].state, state);
+            assert_eq!(inner.news.key(id), Some(key.as_str()));
+        }
+        assert_eq!(stored, std::fs::read(dir.join(STORE_FILE)).unwrap());
+        d.list_write_limit_test.store(u32::MAX, Ordering::Relaxed);
+        d.remove_instance(id, delete, &token, false, label != "undo").unwrap();
+        assert!(d.snapshots().is_empty());
+        let disk = parse_store(&std::fs::read(dir.join(STORE_FILE)).unwrap());
+        assert!(disk.records.is_empty());
+        assert!(disk.news.key(id).is_none());
+        if label == "delete" {
+            assert!(!file.exists());
+        } else {
+            assert_eq!(std::fs::read(&file).unwrap(), b"user bytes");
+        }
+        drop(d);
+        let reopened = manager(&rt, &dir, &[]);
+        assert!(reopened.snapshots().is_empty());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+#[test]
+fn checked_removal_reports_unlink_when_the_final_list_rename_fails() {
+    let rt = rt();
+    let dir = tmp("remove-late-failure");
+    let id = "dl_original";
+    let d = manager(&rt, &dir, &[]);
+    put(&d, id, State::Finished, |r| r.name = "original.bin".into());
+    let file = dir.join("original.bin");
+    std::fs::write(&file, b"original").unwrap();
+    assert!(d.save());
+    let token = d.inner.lock().records[id].transfer_instance.clone().unwrap();
+    let store = dir.join(STORE_FILE);
+    let saved = dir.join("saved-list");
+    std::fs::rename(&store, &saved).unwrap();
+    std::fs::create_dir(&store).unwrap();
+    let err = d.remove_instance(id, true, &token, false, true).unwrap_err();
+    assert_eq!(err.code, ErrorCode::StorageUnavailable);
+    assert!(!file.exists());
+    assert_eq!(d.snapshots().len(), 1);
+    assert!(err.message.contains("file is gone"));
+    std::fs::remove_dir(&store).unwrap();
+    std::fs::rename(&saved, &store).unwrap();
+    std::fs::write(&file, b"replacement").unwrap();
+    d.remove_instance(id, false, &token, false, true).unwrap();
+    assert_eq!(std::fs::read(&file).unwrap(), b"replacement");
+    assert!(d.snapshots().is_empty());
+    drop(d);
+    assert!(manager(&rt, &dir, &[]).snapshots().is_empty());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn checked_removal_retains_a_debrid_child_when_the_list_cannot_be_saved() {
+    let rt = rt();
+    let dir = tmp("child-removal-write");
+    let d = manager(&rt, &dir, &[]);
+    let id = "dl_child";
+    put(&d, id, State::Queued, |r| r.debrid_job_id = Some("dj_1".into()));
+    assert!(d.save());
+    let token = d.inner.lock().records[id].transfer_instance.clone().unwrap();
+    let saved = std::fs::read(dir.join(STORE_FILE)).unwrap();
+    d.list_write_limit_test.store(0, Ordering::Relaxed);
+    let err = d.cancel_debrid_child("dj_1", id, Some(&token)).unwrap_err();
+    assert_eq!(err.code, ErrorCode::StorageUnavailable);
+    assert_eq!(d.inner.lock().records[id].state, State::Queued);
+    assert_eq!(saved, std::fs::read(dir.join(STORE_FILE)).unwrap());
+    d.list_write_limit_test.store(u32::MAX, Ordering::Relaxed);
+    d.cancel_debrid_child("dj_1", id, Some(&token)).unwrap();
+    assert!(d.snapshots().is_empty());
+    drop(d);
+    assert!(manager(&rt, &dir, &[]).snapshots().is_empty());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn manual_link_action_reports_an_unsaved_revocation_until_retry() {
+    let rt = rt();
+    for resume in [false, true] {
+        let dir = tmp(if resume { "manual-resume-save" } else { "manual-pause-save" });
+        let d = manager(&rt, &dir, &["offline"]);
+        let result = d.add("https://fixture.invalid/clip.bin", r#"{"paused":true,"restore_from_backup":true}"#).unwrap();
+        let id = result.id;
+        let token = result.transfer_instance.unwrap();
+        let action = || if resume { d.resume(&id).map(|_| ()) } else { d.pause_by_hand(&id) };
+        d.list_write_limit_test.store(0, Ordering::Relaxed);
+        for _ in 0..2 {
+            assert_eq!(action().unwrap_err().code, ErrorCode::StorageUnavailable);
+            assert!(d.resume_restored(&id, &token).is_err());
+            assert_eq!(d.state_of(&id), Some(State::Paused(PauseReason::User)));
+        }
+        d.list_write_limit_test.store(u32::MAX, Ordering::Relaxed);
+        action().unwrap();
+        drop(d);
+        let reopened = manager(&rt, &dir, &["offline"]);
+        assert!(reopened.resume_restored(&id, &token).is_err());
+        drop(reopened);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+#[test]
+fn manual_link_failed_resume_anyway_preserves_network_rule() {
+    let (rt, dir) = (rt(), tmp("restore-manual-wifi"));
+    let d = manager(&rt, &dir, &["wifi_only"]);
+    let result = d.add("https://fixture.invalid/clip.bin", r#"{"paused":true,"restore_from_backup":true}"#).unwrap();
+    let id = result.id;
+    let token = result.transfer_instance.unwrap();
+    d.resume_restored(&id, &token).unwrap();
+    d.govern();
+    assert_eq!(d.state_of(&id), Some(State::Paused(PauseReason::Network)));
+    d.list_write_limit_test.store(0, Ordering::Relaxed);
+    assert_eq!(d.resume_anyway(&id).unwrap_err().code, ErrorCode::StorageUnavailable);
+    assert!(!d.inner.lock().records[&id].allowed_anyway);
+    d.govern();
+    assert_eq!(d.state_of(&id), Some(State::Paused(PauseReason::Network)));
+    assert!(d.resume_restored(&id, &token).is_err());
+    drop(d);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn snapshots_order_ties_and_keep_session_details_private() {
+    let (rt, dir) = (rt(), tmp("snapshot_frame"));
+    let d = manager(&rt, &dir, &[]);
+    for id in ["dl_b", "dl_a"] {
+        put(&d, id, State::Downloading, |r| {
+            r.added_at = 123;
+            r.size = Some(110);
+            r.held = 10;
+        });
+    }
+    d.update("dl_a", |_, live| {
+        live.cookie = Some("hidden_cookie".into());
+        live.bps = 20;
+    });
+    d.inner.lock().live.remove("dl_b");
+    let rows = d.snapshots();
+    assert_eq!(rows[0]["id"], "dl_a");
+    assert_eq!(rows[0]["eta"], 5);
+    assert_eq!(rows[0]["boost_off"], true);
+    assert!(!rows[0].to_string().contains("hidden_cookie"));
+    assert_eq!(rows[1]["id"], "dl_b");
+    assert_eq!(rows[1]["down_bps"], 0);
+    assert_eq!(rows[1]["segments_active"], 1);
+    let _ = std::fs::remove_dir_all(dir);
 }

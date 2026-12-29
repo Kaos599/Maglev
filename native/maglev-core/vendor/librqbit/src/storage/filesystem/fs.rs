@@ -14,7 +14,25 @@ use crate::{
 
 use crate::storage::{StorageFactory, TorrentStorage};
 
-use super::opened_file::OpenedFile;
+use super::{directories::Directories, opened_file::OpenedFile};
+
+/// The OS denied access to a selected payload, independently of session metadata.
+#[derive(Debug)]
+pub struct MemberAccessDenied;
+
+impl std::fmt::Display for MemberAccessDenied {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("selected file access denied")
+    }
+}
+
+impl MemberAccessDenied {
+    pub(crate) fn classify(err: std::io::Error) -> anyhow::Error {
+        let denied = err.kind() == std::io::ErrorKind::PermissionDenied;
+        let err = anyhow::Error::new(err);
+        if denied { err.context(Self) } else { err }
+    }
+}
 
 #[derive(Default, Clone, Copy)]
 pub struct FilesystemStorageFactory {}
@@ -30,6 +48,7 @@ impl StorageFactory for FilesystemStorageFactory {
         Ok(FilesystemStorage {
             output_folder: shared.options.output_folder.clone(),
             opened_files: Default::default(),
+            directories: Directories::new(shared.options.output_folder.clone()),
         })
     }
 
@@ -39,6 +58,7 @@ impl StorageFactory for FilesystemStorageFactory {
 }
 
 pub struct FilesystemStorage {
+    directories: std::sync::Arc<Directories>,
     pub(crate) output_folder: PathBuf,
     pub(crate) opened_files: Vec<OpenedFile>,
 }
@@ -53,6 +73,7 @@ impl FilesystemStorage {
                 .map(|f| f.take_clone())
                 .collect::<anyhow::Result<Vec<_>>>()?,
             output_folder: self.output_folder.clone(),
+            directories: self.directories.clone(),
         })
     }
 }
@@ -71,7 +92,9 @@ impl TorrentStorage for FilesystemStorage {
         #[cfg(windows)]
         return of.try_mark_sparse()?.pwrite_all(offset, buf);
         // MAGLEV PATCH (hunk 25): a skipped or closed file is created/opened by its path on first write.
-        #[cfg(not(windows))]
+        #[cfg(unix)]
+        return of.pwrite_all(offset, buf);
+        #[cfg(not(any(unix, windows)))]
         return of.lock_or_open(true)?.pwrite_all(offset, buf);
     }
 
@@ -84,7 +107,9 @@ impl TorrentStorage for FilesystemStorage {
         let of = self.opened_files.get(file_id).context("no such file")?;
         #[cfg(windows)]
         return of.try_mark_sparse()?.pwrite_all_vectored(offset, bufs);
-        #[cfg(not(windows))]
+        #[cfg(unix)]
+        return of.pwrite_all_vectored(offset, bufs);
+        #[cfg(not(any(unix, windows)))]
         return of.lock_or_open(true)?.pwrite_all_vectored(offset, bufs); // MAGLEV PATCH (hunk 25)
     }
 
@@ -96,15 +121,44 @@ impl TorrentStorage for FilesystemStorage {
         let f = &self.opened_files.get(file_id).context("no such file")?;
         #[cfg(windows)]
         f.try_mark_sparse()?;
-        // MAGLEV PATCH (hunk 25): never creates a file just to cut or grow it.
-        let f = f.lock_or_open(false)?;
-        // MAGLEV PATCH (hunk 26): leave a file that already has the right length alone. Every start calls this
-        // for every included file, and `set_len` stamps a new modified time even when the length does not
-        // change, so Maglev's file-health check read finished files as changed after each restart.
-        if f.metadata().map(|m| m.len() == len).unwrap_or(false) {
-            return Ok(());
+        // Avoid a set_len call on a file that already has the right length: it changes mtime.
+        let resize = |file: &std::fs::File| {
+            if file.metadata()?.len() != len {
+                file.set_len(len)?;
+            }
+            Ok(())
+        };
+        #[cfg(unix)]
+        return f.modify(false, resize);
+        #[cfg(not(unix))]
+        return resize(&f.lock_or_open(false)?);
+    }
+
+    #[cfg(unix)]
+    fn detach_after_failure(&self) -> bool {
+        for file in &self.opened_files {
+            file.detach_after_failure();
         }
-        Ok(f.set_len(len)?)
+        true
+    }
+
+    fn check_selected_file(&self, file_id: usize, filename: &Path) -> anyhow::Result<()> {
+        self.opened_files
+            .get(file_id)
+            .context("no such file")?
+            .check_selected(&self.output_folder.join(filename))
+    }
+
+    fn remove_selected_file(&self, file_id: usize, filename: &Path) -> anyhow::Result<()> {
+        let removed = self.opened_files
+            .get(file_id)
+            .context("no such file")?
+            .remove_selected(&self.output_folder.join(filename))?;
+        #[cfg(unix)]
+        if removed {
+            self.directories.prune(filename);
+        }
+        Ok(())
     }
 
     /// MAGLEV PATCH (hunk 25): see `TorrentStorage::close_file`.
@@ -124,6 +178,7 @@ impl TorrentStorage for FilesystemStorage {
                 .map(|f| f.take_clone())
                 .collect::<anyhow::Result<Vec<_>>>()?,
             output_folder: self.output_folder.clone(),
+            directories: self.directories.clone(),
         }))
     }
 
@@ -145,9 +200,45 @@ impl TorrentStorage for FilesystemStorage {
         shared: &ManagedTorrentShared,
         metadata: &TorrentMetadata,
     ) -> anyhow::Result<()> {
+        self.opened_files = self.open_members(shared, metadata)?;
+        Ok(())
+    }
+
+    fn open_retry(
+        &self,
+        shared: &ManagedTorrentShared,
+        metadata: &TorrentMetadata,
+    ) -> anyhow::Result<Box<dyn TorrentStorage>> {
+        Ok(Box::new(Self {
+            opened_files: self.open_members(shared, metadata)?,
+            output_folder: self.output_folder.clone(),
+            directories: self.directories.clone(),
+        }))
+    }
+}
+
+impl FilesystemStorage {
+    /// Exclusive creations update the detached record even if a later open or check fails.
+    fn open_members(
+        &self,
+        shared: &ManagedTorrentShared,
+        metadata: &TorrentMetadata,
+    ) -> anyhow::Result<Vec<OpenedFile>> {
         let mut files = Vec::<OpenedFile>::new();
         // MAGLEV PATCH (hunk 25): only included files are created and opened here.
         let only_files: Option<Vec<usize>> = shared.init_only_files.lock().clone();
+        #[cfg(unix)]
+        if !self.opened_files.is_empty() {
+            if let Some(indices) = &only_files {
+                for &idx in indices {
+                    self.opened_files.get(idx).context("no such file")?.check_for_retry()?;
+                }
+            } else {
+                for prior in &self.opened_files {
+                    prior.check_for_retry()?;
+                }
+            }
+        }
         for (idx, file_details) in metadata.file_infos.iter().enumerate() {
             let mut full_path = self.output_folder.clone();
             let relative_path = &file_details.relative_filename;
@@ -159,7 +250,7 @@ impl TorrentStorage for FilesystemStorage {
             };
             if !only_files.as_ref().map(|o| o.contains(&idx)).unwrap_or(true) {
                 // Skipped: no 0-byte file and no handle. The first write or read opens it by path.
-                files.push(OpenedFile::new_lazy(full_path));
+                files.push(OpenedFile::new(full_path, None, self.directories.clone()));
                 continue;
             }
             // MAGLEV PATCH (hunk 27): a file deleted while the app was closed stays deleted until the user
@@ -167,10 +258,15 @@ impl TorrentStorage for FilesystemStorage {
             // An empty file is still created: it has no pieces, so no write would ever make it, and a
             // missing one would stop the copy into the chosen folder. It holds no data to protect.
             if shared.options.keep_missing_files && file_details.len > 0 && !full_path.exists() {
-                files.push(OpenedFile::new_lazy(full_path));
+                files.push(OpenedFile::new(full_path, None, self.directories.clone()));
                 continue;
             }
-            std::fs::create_dir_all(full_path.parent().context("bug: no parent")?)?;
+            self.directories.prepare(full_path.parent().context("bug: no parent")?)?;
+            #[cfg(unix)]
+            if shared.options.allow_overwrite && let Some(prior) = self.opened_files.get(idx) {
+                files.push(OpenedFile::new(full_path, Some(prior.open_for_retry(file_details.len)?), self.directories.clone()));
+                continue;
+            }
             let f = if shared.options.allow_overwrite {
                 OpenOptions::new()
                     .create(true)
@@ -178,6 +274,7 @@ impl TorrentStorage for FilesystemStorage {
                     .read(true)
                     .write(true)
                     .open(&full_path)
+                    .map_err(MemberAccessDenied::classify)
                     .with_context(|| format!("error opening {full_path:?} in read/write mode"))?
             } else {
                 // create_new does not seem to work with read(true), so calling this twice.
@@ -193,10 +290,9 @@ impl TorrentStorage for FilesystemStorage {
                     })?;
                 OpenOptions::new().read(true).write(true).open(&full_path)?
             };
-            files.push(OpenedFile::new(full_path.clone(), f));
+            files.push(OpenedFile::new(full_path, Some(f), self.directories.clone()));
         }
 
-        self.opened_files = files;
-        Ok(())
+        Ok(files)
     }
 }

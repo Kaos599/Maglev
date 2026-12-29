@@ -44,10 +44,15 @@ interface PageFileHost {
  * Known limit: a blob made in another site's frame, or a page whose content policy forbids reading blob: addresses,
  * cannot be read from here, so those downloads end with the "couldn't save" note.
  */
-class PageFileJobs(private val host: PageFileHost) {
+class PageFileJobs(
+    private val host: PageFileHost,
+    private val freeBytes: (File) -> Long = { dir ->
+        try { StatFs(dir.path).availableBytes } catch (_: Throwable) { Long.MAX_VALUE }
+    },
+) {
     private enum class State { PENDING, ACTIVE }
 
-    private class Job(val id: String, val url: String, val name: String, val mime: String, val size: Long) {
+    private class Job(val id: String, val url: String, val name: String, val mime: String, val size: Long, val page: Any) {
         var part: File? = null
         var out: OutputStream? = null
         var written = 0L
@@ -60,6 +65,7 @@ class PageFileJobs(private val host: PageFileHost) {
     private val key = UUID.randomUUID().toString().replace("-", "")
     private val lock = Any()
     private val jobs = HashMap<String, Job>()
+    @Volatile private var page = Any()
     private val recent = HashMap<String, Long>()
     private val granted = HashMap<String, Long>()
     private var hintName: String? = null
@@ -73,6 +79,7 @@ class PageFileJobs(private val host: PageFileHost) {
     // region From the page (bridge threads)
 
     internal fun begin(json: String?) {
+        val opened = page
         val o = parse(json) ?: return host.trace("blob report ignored: wrong key or bad message")
         val id = o.optString("id")
         val url = o.optString("url")
@@ -83,7 +90,8 @@ class PageFileJobs(private val host: PageFileHost) {
         host.trace("blob reported by the page: size=$size mime=${o.optString("mime")}")
         val name = PageFileName.pick(o.optString("name"), null, o.optString("mime"))
         val mime = HandOver.safeMime(o.optString("mime"))
-        host.post { decide(Job(id, url, name, mime, size)) }
+        val job = Job(id, url, name, mime, size, opened)
+        host.post { decide(job) }
     }
 
     internal fun lost(json: String?) {
@@ -136,8 +144,8 @@ class PageFileJobs(private val host: PageFileHost) {
             return
         }
         host.trace("blob copied: ${j.size} bytes")
-        synchronized(lock) { jobs.remove(id) }
-        finish(part, j.name, j.mime, j.size)
+        if (!take(j)) return
+        finish(part, j.name, j.mime, j.size, j.page)
     }
 
     internal fun fail(id: String, secret: String?) {
@@ -160,7 +168,7 @@ class PageFileJobs(private val host: PageFileHost) {
 
     /** The page reported a blob it holds. Decides whether to copy it, then tells the page to go ahead or let go. */
     private fun decide(j: Job) {
-        if (!host.alive()) return
+        if (!host.alive() || page !== j.page) return
         val viaDownload = synchronized(lock) { granted.remove(j.url) != null }
         val tooMany = synchronized(lock) { jobs.size >= MAX_JOBS || jobs.containsKey(j.id) || recentSeen(j.url) }
         if (tooMany || !(viaDownload || host.userAsked(true))) {
@@ -242,22 +250,26 @@ class PageFileJobs(private val host: PageFileHost) {
         } catch (_: IOException) {
             return host.note("fileFailed")
         }
+        val opened = page
         thread(name = "DataUrlSave", isDaemon = true) {
             try {
                 part.outputStream().use { DataUrl.writeTo(url, parsed, it) }
                 if (part.length() == 0L) throw IOException("empty")
-                finish(part, name, parsed.mime, part.length())
+                finish(part, name, parsed.mime, part.length(), opened)
             } catch (t: Throwable) {
                 Log.w(TAG, "data: save failed: " + t.javaClass.simpleName)
                 part.delete()
-                host.post { if (host.alive()) host.note("fileFailed") }
+                host.post { if (host.alive() && page === opened) host.note("fileFailed") }
             }
         }
     }
 
     /** The page navigated or the tab closed: every copy in flight stops and its partial file goes. */
     fun abortAll() {
-        val all = synchronized(lock) { jobs.values.toList().also { jobs.clear() } }
+        val all = synchronized(lock) {
+            page = Any()
+            jobs.values.toList().also { jobs.clear() }
+        }
         for (j in all) cleanup(j)
     }
 
@@ -267,13 +279,19 @@ class PageFileJobs(private val host: PageFileHost) {
         if (now() - hintAt < HINT_MS && !hintName.isNullOrBlank()) hintName else null
     }
 
+    private fun take(job: Job): Boolean = synchronized(lock) {
+        if (jobs[job.id] !== job) return@synchronized false
+        jobs.remove(job.id)
+        true
+    }
+
     /** Called with the lock free. Drops a job after a failure and tells the page to stop reading. */
     private fun drop(j: Job, noteKind: String?) {
         // A job that is already gone was dropped on purpose (the page navigated or the tab closed): no note for that.
-        if (synchronized(lock) { jobs.remove(j.id) } == null) return
+        if (!take(j)) return
         cleanup(j)
         host.post {
-            if (!host.alive()) return@post
+            if (!host.alive() || page !== j.page) return@post
             host.runJs("window.__maglevBS&&window.__maglevBS.stop(" + JSONObject.quote(j.id) + ")")
             if (noteKind != null) host.note(noteKind)
         }
@@ -289,17 +307,24 @@ class PageFileJobs(private val host: PageFileHost) {
     }
 
     /** Offers a finished file to the engine and tells the screen. Any thread. */
-    private fun finish(part: File, name: String, mime: String, size: Long) {
+    private fun finish(part: File, name: String, mime: String, size: Long, opened: Any) {
+        if (page !== opened) {
+            part.delete()
+            return
+        }
         val url = HandOver.offer(part, name, mime)
         host.trace(if (url == null) "hand-over refused the file" else "file ready for the save sheet: $size bytes")
         if (url == null) {
             part.delete()
-            host.post { if (host.alive()) host.note("fileFailed") }
+            host.post { if (host.alive() && page === opened) host.note("fileFailed") }
             return
         }
         val ext = PageFileName.extOf(name)
         val installer = ext != null && ext in FoundClassifier.installers
-        host.post { if (host.alive()) host.ready(ReadyFile(url, name, mime, size, installer)) else part.delete() }
+        host.post {
+            if (host.alive() && page === opened) host.ready(ReadyFile(url, name, mime, size, installer))
+            else HandOver.discard(url)
+        }
     }
 
     /** Needs the lock. True when this address was copied (or is being copied) within the last few seconds. */
@@ -314,8 +339,6 @@ class PageFileJobs(private val host: PageFileHost) {
     private fun dataKey(url: String) = "data:" + url.length + ":" + url.hashCode()
 
     private fun now() = System.currentTimeMillis()
-
-    private fun freeBytes(dir: File): Long = try { StatFs(dir.path).availableBytes } catch (_: Throwable) { Long.MAX_VALUE }
 
     companion object {
         const val BRIDGE_NAME = "MaglevFileBridge"

@@ -2,7 +2,7 @@ import { sha256Hex } from './search/sha256.ts';
 import { sizeLabel } from '../constants/format.ts';
 import { photoCopy } from '../constants/copy.ts';
 import type { AudioFormatPref } from './audioLadder.ts';
-import { isMusicLink, languageName, photoIdentity, photoPage, photoPosition, type VideoSiteInfo, type VideoSiteOption, type VideoSitePhoto, type VideoSitePostVideo, type VideoSiteSubtitle } from './videoSites.ts';
+import { languageName, linkKind, readingLine, photoIdentity, photoPage, photoPosition, type VideoSiteInfo, type VideoSiteOption, type VideoSitePhoto, type VideoSitePostVideo, type VideoSiteSubtitle } from './videoSites.ts';
 
 /**
  * What one download is: the picture and sound, the sound alone, a post's photos, or every item of a post with photos
@@ -63,9 +63,9 @@ export function optionKey(o: Pick<VideoSiteOption, 'audioOnly' | 'height' | 'hdr
  * is not a photo); a post of photos only is Photo; photos with videos add All; a sound only is Audio. [photoCount] and
  * [videoItemCount] are the post's photos and the videos placed among them (`info.photos`, `info.videoItems`).
  */
-export function modeChoices(options: readonly VideoSiteOption[], photoCount = 0, videoItemCount = 0): ModeChoices {
+export function modeChoices(options: readonly VideoSiteOption[], photoCount = 0, videoItemCount = 0, sourceCount = 0): ModeChoices {
   const hasVideo = options.some((o) => !o.audioOnly);
-  return { hasVideo, hasAudio: options.some((o) => o.audioOnly), hasPhoto: photoCount > 0, hasAll: photoCount > 0 && videoItemCount > 0 };
+  return { hasVideo, hasAudio: sourceCount > 0 || options.some((o) => o.audioOnly), hasPhoto: photoCount > 0, hasAll: photoCount > 0 && videoItemCount > 0 };
 }
 
 /**
@@ -102,9 +102,10 @@ export function allQueueQuality(setting: string): 'best' | '1080p' | '720p' | '4
  */
 export function youllGet(p: {
   mode: DownloadMode;
-  picked: Pick<VideoSiteOption, 'height' | 'estBytes' | 'sizeExact' | 'hdr'> & { extractAudio?: boolean };
+  picked: Pick<VideoSiteOption, 'height' | 'estBytes' | 'sizeExact' | 'hdr'> & Partial<Pick<VideoSiteOption, 'audio' | 'extractAudio'>>;
   soundLanguage: string | null;
-  soundQuality: 'small' | 'normal' | null;
+  soundQuality?: 'small' | 'normal' | null;
+  videoAudioKbps?: number | null;
   subtitleCount: number;
   /** Audio only: MP3 and its quality, when the sound is saved as MP3. */
   mp3?: Mp3Quality | null;
@@ -126,10 +127,16 @@ export function youllGet(p: {
     if (p.soundQuality) parts.push(`${p.soundQuality === 'small' ? 'Small' : 'Normal'} quality`);
   } else {
     parts.push(p.picked.height ? `${p.picked.height}p${p.picked.hdr ? ' HDR' : ''} video` : 'Video');
+    if (p.videoAudioKbps) parts.push(`AAC ${Math.round(p.videoAudioKbps)} kbps`);
     if (p.soundLanguage) parts.push(`${p.soundLanguage} sound`);
     if (p.subtitleCount > 0) parts.push(`${p.subtitleCount} ${p.subtitleCount === 1 ? 'subtitle' : 'subtitles'}`);
   }
   const est = p.picked.estBytes;
+  if (p.mode === 'video' && p.picked.audio) {
+    // A joined row already includes its selected audio, even after a change of bitrate.
+    const total = est ? `${sizeLabel(est, p.picked.sizeExact)} total` : 'total size unknown';
+    return `${parts.join(', ')}\nVideo + audio · ${total}`;
+  }
   // M4A taken out of a video: the number is what is downloaded, the m4a that comes out is smaller.
   const converted = p.audio ? p.audio.format === 'mp3' || p.audio.format === 'opus' : !!p.mp3;
   const takenOut = p.mode === 'audio' && !converted && p.picked.extractAudio === true;
@@ -165,20 +172,21 @@ export function splitSubtitles(all: readonly VideoSiteSubtitle[]): { own: VideoS
 /** `maglev://download-options?url=&holder=&since=` as the router path. The holder is the read the Quick card handed over, `since` when it began (epoch ms). */
 export const OPTIONS_COPY = {
   title: 'Download options',
-  /** A video saved as audio is still a video. Only music links get song labels. */
+  /** A video saved as audio is still a video. A post or an unknown page is "media" until it is read. */
   readingFor(url: string, again: boolean): string {
-    if (isMusicLink(url)) return again ? 'Checking the song again…' : 'Reading the song…';
-    return again ? 'Checking the video again…' : 'Reading the video…';
+    return readingLine(url, false, again);
   },
   /** Show the host before the user chooses to read a link. */
   readPrompt(url: string, host: string) {
-    const song = isMusicLink(url);
-    const label = song ? 'Read this song' : 'Read this video';
-    return { label, title: `${label} from ${host}`, icon: song ? 'file-audio' : 'file-video' } as const;
+    const kind = linkKind(url);
+    if (kind === 'post' || kind === 'page') return { label: 'Look for media', title: `Look for media on ${host}`, icon: 'link' } as const;
+    const label = kind === 'song' ? 'Read this song' : 'Read this video';
+    return { label, title: `${label} from ${host}`, icon: kind === 'song' ? 'file-audio' : 'file-video' } as const;
   },
   readThisBody: 'Maglev reads the page to find the sizes you can pick.',
   pickLanguage: 'Pick a subtitle language, or turn Save subtitles off.',
   updated: 'Updated. Tap Download again.',
+  qualityChanged: 'The quality you picked has changed.',
   video: 'Video',
   audio: 'Audio',
   /** Under a quality row whose picture this phone has no decoder for. */
@@ -188,6 +196,7 @@ export const OPTIONS_COPY = {
   sound: 'Sound',
   soundLanguage: 'Sound language',
   soundQuality: 'Sound quality',
+  audioChoices: (opus: boolean) => `Choose Audio to save just the sound as MP3 or ${opus ? 'Opus' : 'M4A'}.`,
   audioFormat: 'Format',
   subtitles: 'Subtitles',
   saveSubtitles: 'Save subtitles',

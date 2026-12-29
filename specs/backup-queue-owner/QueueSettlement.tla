@@ -35,7 +35,7 @@ LostReply ==
     /\ memory' = IF RetryLostReply THEN "retry" ELSE "settled"
     /\ UNCHANGED disk
 
-Hold ==
+Refuse ==
     /\ phase = "attempt"
     /\ phase' = "save"
     /\ memory' = "retry"
@@ -57,9 +57,9 @@ Pause ==
     /\ row' = "newPause"
     /\ UNCHANGED <<disk, memory, phase, resumedAgain>>
 
-Next == Request \/ Release \/ LostReply \/ Hold \/ Checkpoint \/ Restart \/ Pause
+Next == Request \/ Release \/ LostReply \/ Refuse \/ Checkpoint \/ Restart \/ Pause
 Spec == Init /\ [][Next]_vars
 PauseWins == ~resumedAgain
-KnownHoldCanRetry == (phase = "idle" /\ memory = "retry") => ENABLED Request
+KnownRefusalCanRetry == (phase = "idle" /\ memory = "retry") => ENABLED Request
 UnknownCannotRelease == (phase = "idle" /\ memory = "unknown") => ~ENABLED Request
 ========================================================================

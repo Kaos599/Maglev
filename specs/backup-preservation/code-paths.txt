@@ -12,3 +12,5 @@ utils/backup/export.ts
 utils/browser/bookmarks.ts
 app/settings/backup.tsx
 scripts/test-backup-selection-ui.js
+utils/backup/import.ts
+utils/backup/migrate.ts

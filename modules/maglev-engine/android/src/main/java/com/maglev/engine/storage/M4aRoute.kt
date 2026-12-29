@@ -73,14 +73,16 @@ internal object M4aRoute {
         output: File,
         spec: Spec,
         asIs: Boolean,
+        audioLanguage: String?,
         isCancelled: () -> Boolean,
         onProgress: (Int) -> Unit,
     ): Report {
         if (output.exists()) throw StreamMuxer.MuxException(NAME_TAKEN)
         onProgress(-1)
+        val language = primaryLanguage(audioLanguage)
         if (!spec.isEmpty) {
             val route = try {
-                tagged(context, id, source, output, spec, isCancelled, onProgress)
+                tagged(context, id, source, output, spec, language, isCancelled, onProgress)
             } catch (c: Mp3Converter.Cancelled) {
                 throw c
             } catch (_: NameTaken) {
@@ -88,7 +90,8 @@ internal object M4aRoute {
             } catch (e: StreamMuxer.MuxException) {
                 // The copy-out inside [tagged] failed (storage full, say): the untagged save below would run the same
                 // copy again, so its real error goes to the person now.
-                throw e
+                if (!asIs) throw e
+                null
             } catch (t: Throwable) {
                 // An old engine without the writer, a file it can't read, a full disk: the sound is saved without tags.
                 Log.w(TAG, "saved without tags (${t.javaClass.simpleName})")
@@ -100,11 +103,14 @@ internal object M4aRoute {
             }
         }
         if (isCancelled()) throw Mp3Converter.Cancelled()
-        val moved = if (asIs) {
+        val moved = if (asIs && language == null) {
             keepAsIs(source, output)
-        } else {
-            StreamMuxer.extractAudio(context, id, source, output)
+        } else try {
+            StreamMuxer.extractAudio(context, id, source, output, audioLanguage = language)
             false
+        } catch (e: StreamMuxer.MuxException) {
+            if (!asIs || output.exists()) throw e
+            keepAsIs(source, output)
         }
         onProgress(1000)
         return Report(if (moved) "moved" else if (asIs) "kept as it came" else "copied out", false, output.length(), moved)
@@ -117,6 +123,7 @@ internal object M4aRoute {
         source: File,
         output: File,
         spec: Spec,
+        audioLanguage: String?,
         isCancelled: () -> Boolean,
         onProgress: (Int) -> Unit,
     ): String {
@@ -129,7 +136,8 @@ internal object M4aRoute {
             // The tagged copy is about as big as its source, plus the cover. Without room for it the tags are left out
             // before the disk is filled to the last byte.
             if (!fitsOnce(folder, need)) throw NotTagged(NATIVE_FULL)
-            var r = tag(source, tmp, spec)
+            // The tag writer preserves mdhd. A selected language needs the audio writer first.
+            var r = if (audioLanguage != null) NATIVE_NOT_PLAIN else tag(source, tmp, spec)
             var route = "save folder"
             if (r == NATIVE_NOT_PLAIN) {
                 if (isCancelled()) throw Mp3Converter.Cancelled()
@@ -139,7 +147,7 @@ internal object M4aRoute {
                 val p = File(dir, StreamMuxer.workName(id).removeSuffix(".mp4") + "-sound.m4a")
                 plain = p
                 p.delete()
-                StreamMuxer.extractAudio(context, id, source, p)
+                StreamMuxer.extractAudio(context, id, source, p, audioLanguage = audioLanguage)
                 tmp.delete()
                 r = tag(p, tmp, spec)
                 route = "app storage, then save folder"

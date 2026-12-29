@@ -1,3 +1,5 @@
 native/maglev-core/src/engine.rs
 native/maglev-core/src/http_dl/driver/actions.rs
 utils/backup/import.ts
+native/maglev-core/src/http_dl/driver/manager.rs
+native/maglev-core/src/http_dl/driver/relink_tests.rs

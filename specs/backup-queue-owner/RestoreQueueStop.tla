@@ -3,31 +3,33 @@ EXTENDS Naturals
 
 CONSTANT CheckStop
 
-VARIABLES stopped, admitted, dispatched, stopBoundary
+VARIABLES stopped, preflight, admitted, stopBoundary
 
-vars == <<stopped, admitted, dispatched, stopBoundary>>
+vars == <<stopped, preflight, admitted, stopBoundary>>
 
 Init == /\ stopped = FALSE
+        /\ preflight = FALSE
         /\ admitted = 0
-        /\ dispatched = 0
         /\ stopBoundary = 0
 
-Admit == /\ admitted < 2
-         /\ admitted = dispatched
-         /\ ~CheckStop \/ ~stopped
-         /\ admitted' = admitted + 1
-         /\ UNCHANGED <<stopped, dispatched, stopBoundary>>
+Check == /\ admitted < 2
+         /\ ~preflight
+         /\ ~stopped
+         /\ preflight' = TRUE
+         /\ UNCHANGED <<stopped, admitted, stopBoundary>>
 
-Dispatch == /\ dispatched < admitted
-            /\ dispatched' = dispatched + 1
-            /\ UNCHANGED <<stopped, admitted, stopBoundary>>
+Admit == /\ preflight
+         /\ preflight' = FALSE
+         /\ admitted' = admitted + 1
+         /\ UNCHANGED <<stopped, stopBoundary>>
 
 Stop == /\ ~stopped
+        /\ ~CheckStop \/ ~preflight
         /\ stopped' = TRUE
         /\ stopBoundary' = admitted
-        /\ UNCHANGED <<admitted, dispatched>>
+        /\ UNCHANGED <<preflight, admitted>>
 
-Next == Admit \/ Dispatch \/ Stop
+Next == Check \/ Admit \/ Stop
 Spec == Init /\ [][Next]_vars
 
 NoAdmissionAfterStop == stopped => admitted = stopBoundary

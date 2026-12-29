@@ -9,7 +9,6 @@ import androidx.documentfile.provider.DocumentFile
 import com.maglev.engine.EngineHost
 import com.maglev.engine.NativeCore
 import com.maglev.engine.share.QuickSharePrefs
-import com.maglev.engine.storage.SafStorageManager
 import com.maglev.engine.storage.StorageManager
 import com.maglev.engine.subtitles.SubtitleException
 import com.maglev.engine.subtitles.SubtitleFiles
@@ -90,14 +89,18 @@ object LyricsStaging {
     /** Download ids being written out right now. Guarded by [lock]. */
     private val placing = HashSet<String>()
     /**
-     * Download ids removed while their `.lrc` was being written, with whether their files went too: [placeOne] then
-     * deletes or keeps what it just wrote instead of recording it. Guarded by [lock].
+     * Download ids removed while their `.lrc` was being written. [placeOne] then leaves it where it was
+     * written without recording it under the retired id. Guarded by [lock].
      */
-    private val removedWhilePlacing = HashMap<String, Boolean>()
+    private val removedWhilePlacing = HashSet<String>()
 
     private fun root(context: Context) = File(context.filesDir, "lyrics-staging")
     private fun dir(context: Context, id: String) = File(root(context), id)
     private fun holderOf(id: String) = "lyrics-$id"
+
+    /** EngineHost has already converted the add options and nested Stats tag to snake_case. */
+    internal fun privateDownload(opts: Map<String, Any?>): Boolean =
+        opts["private_tab"] == true || (opts["stats"] as? Map<*, *>)?.get("no_site") == true
 
     /**
      * Starts the lookup for the download [downloadId] just added with [opts] (the add's options, snake_case), and
@@ -129,9 +132,12 @@ object LyricsStaging {
         val page = rawPage?.takeIf { it.startsWith("https://", ignoreCase = true) }
         val captions = (opts["lyrics_captions"] as? String)?.takeIf { page != null && it.matches(Regex("[A-Za-z0-9_-]{1,32}")) }
         // Nothing about a signed-in or non-public video goes to a third party, and only what the read gave goes to LRCLIB.
-        val queries = if (opts["lyrics_private"] == true) emptyList() else Lyrics.queriesOf(track, songArtist, lead, album, duration)
+        val hidden = privateDownload(opts)
+        val signIn = if (hidden) VideoSites.SIGN_IN_OFF else VideoSites.SIGN_IN_AUTO
+        val queries = if (hidden || opts["lyrics_private"] == true) emptyList() else Lyrics.queriesOf(track, songArtist, lead, album, duration)
         if (captions == null && queries.isEmpty()) {
             return skip(when {
+                hidden -> "private download without subtitles"
                 opts["lyrics_private"] == true -> "LRCLIB is not asked (not public, or a placeholder or the poster as the artist) and the site has no subtitle track"
                 track.isBlank() -> "the read named no song name, and the site has no subtitle track"
                 songArtist.isBlank() -> "the read named no song artist, and the site has no subtitle track"
@@ -149,7 +155,7 @@ object LyricsStaging {
         }
         EngineHost.ioScope.launch {
             val found = try {
-                lookUp(context, downloadId, page, captions, queries)
+                lookUp(context, downloadId, page, captions, queries, signIn)
             } catch (t: Throwable) {
                 Log.w(TAG, "lookup ended: ${t.javaClass.simpleName}")
                 null
@@ -185,11 +191,11 @@ object LyricsStaging {
      * always synced, and LRCLIB is the last source. Releases the subtitles' hold that [start] took whenever they are not
      * read.
      */
-    private fun lookUp(context: Context, id: String, page: String?, captions: String?, queries: List<Lyrics.Query>): Lyrics.Found? {
+    private fun lookUp(context: Context, id: String, page: String?, captions: String?, queries: List<Lyrics.Query>, signIn: String): Lyrics.Found? {
         // Removed, or the Lyrics setting turned off: nothing more is fetched, and LRCLIB is not asked.
         val stillWanted = { dir(context, id).isDirectory && QuickSharePrefs.lyrics(context) }
         if (captions != null) {
-            val subs = if (page != null && stillWanted()) fromCaptions(context, page, captions, id) else { VideoSites.cancel(holderOf(id)); null }
+            val subs = if (page != null && stillWanted()) fromCaptions(context, page, captions, id, signIn) else { VideoSites.cancel(holderOf(id)); null }
             if (subs != null) {
                 Log.i(TAG, "lyrics $id from subtitles")
                 return subs
@@ -204,7 +210,7 @@ object LyricsStaging {
      * [CAPTIONS_WAIT_MS] after its yt-dlp process started is stopped, so LRCLIB's answer can still come within the tag
      * step's wait.
      */
-    private fun fromCaptions(context: Context, page: String, language: String, id: String): Lyrics.Found? {
+    private fun fromCaptions(context: Context, page: String, language: String, id: String, signIn: String): Lyrics.Found? {
         val work = File(context.cacheDir, "lyrics-captions/$id")
         // Set on this thread only, right before the process starts (and again for a retry with your account, which
         // keeps the first timer).
@@ -213,13 +219,13 @@ object LyricsStaging {
             if (stop == null) {
                 stop = EngineHost.ioScope.launch {
                     delay(CAPTIONS_WAIT_MS)
-                    if (VideoSites.cancel(holderOf(id))) Log.i(TAG, "captions took too long: asking LRCLIB")
+                    if (VideoSites.cancel(holderOf(id))) Log.i(TAG, "captions took too long")
                 }
             }
         }
         return try {
             work.deleteRecursively()
-            val files = VideoSites.fetchSubtitles(context, page, listOf(language), work, holderOf(id), onRunning = running)
+            val files = VideoSites.fetchSubtitles(context, page, listOf(language), work, holderOf(id), signIn = signIn, onRunning = running)
             files.firstNotNullOfOrNull { f -> Lyrics.fromCaptions(f.readText()) }
         } catch (t: Throwable) {
             // The code only: yt-dlp's own text can hold the cookies of a read with your account.
@@ -293,21 +299,14 @@ object LyricsStaging {
 
     private fun placedPrefs(context: Context) = context.getSharedPreferences("lyrics-placed", Context.MODE_PRIVATE)
 
-    /**
-     * Delete files on a song also removes the `.lrc` Maglev wrote next to it, and only that one (the path or document
-     * URI [placeOne] recorded). A `.lrc` the user made, or another song's, is never touched. The record goes either way.
-     */
-    fun removePlaced(context: Context, downloadId: String, deleteFiles: Boolean) {
+    /** Retire location-only receipts. A write already in progress may leave a file behind. */
+    fun removePlaced(context: Context, downloadId: String, deleteFiles: Boolean): Boolean = synchronized(lock) {
         val prefs = placedPrefs(context)
-        val where = synchronized(lock) {
-            // Its .lrc is being written right now: placeOne finishes the removal once the file is there.
-            if (downloadId in placing) removedWhilePlacing[downloadId] = deleteFiles
-            val w = prefs.getString(downloadId, null)
-            if (w != null) prefs.edit().remove(downloadId).apply()
-            w
-        }
-        if (!deleteFiles || where == null) return
-        deleteWritten(context, where)
+        val wasPlacing = downloadId in placing
+        if (wasPlacing) removedWhilePlacing.add(downloadId)
+        val hasPlaced = prefs.contains(downloadId)
+        if (hasPlaced) prefs.edit().remove(downloadId).apply()
+        !deleteFiles || (!wasPlacing && !hasPlaced)
     }
 
     /**
@@ -403,23 +402,16 @@ object LyricsStaging {
                 else Log.w(TAG, "could not write the lyrics file${if (lrcAgain) " yet" else ""}: ${code ?: t.javaClass.simpleName}")
             }
         }
-        val dropWritten = synchronized(lock) {
+        synchronized(lock) {
             val removed = removedWhilePlacing.remove(id)
             // Done placing in the same step as recording, so a removal after this finds the record, not a write.
             placing.remove(id)
             // Recorded under this download's id only, so removing another download never reaches this file.
-            if (written != null && removed == null) placedPrefs(context).edit().putString(id, written).apply()
+            if (written != null && !removed) placedPrefs(context).edit().putString(id, written).apply()
             val staging = dir(context, id)
             // A full storage or a read or write error may pass: what failed stays staged for a later poll, a few times.
             val tagAgain = tagged == Retag.RETRY && !late.isNullOrEmpty()
-            if (removed != null || !(tagAgain || lrcAgain) || !keepForRetry(staging, if (tagAgain) late else null, lrcAgain)) staging.deleteRecursively()
-            removed == true
-        }
-        // The download was removed with its files while this was written: its .lrc goes too, and the song if the swap
-        // put it back.
-        if (dropWritten) {
-            written?.let { deleteWritten(context, it) }
-            if (tagged == Retag.DONE && folder != null && name != null) File(folder, name).delete()
+            if (removed || !(tagAgain || lrcAgain) || !keepForRetry(staging, if (tagAgain) late else null, lrcAgain)) staging.deleteRecursively()
         }
     }
 
@@ -526,13 +518,5 @@ object LyricsStaging {
             for (f in files) if (f.isFile && TEMP_NAME.matches(f.name) && f.delete()) n++
         }
         return n
-    }
-
-    private fun deleteWritten(context: Context, where: String) {
-        try {
-            if (where.startsWith("content://")) SafStorageManager.deleteDocument(context, Uri.parse(where)) else File(where).delete()
-        } catch (t: Throwable) {
-            Log.w(TAG, "could not delete a lyrics file: ${t.javaClass.simpleName}")
-        }
     }
 }

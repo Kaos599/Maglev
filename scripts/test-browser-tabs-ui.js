@@ -18,6 +18,12 @@ const store = read('utils/browser/tabStore.ts');
 const shared = read('utils/browser/tabData.ts');
 const opener = read('utils/browser/openBrowser.ts');
 const sw = read('components/browser/TabSwitcher.tsx');
+check('link grouping goes directly from LinkMenu to the tab store without a setup sheet',
+  scr.includes('const openLinkInGroup = useCallback(') && scr.includes('tabs.openInGroup(activeIdRef.current, url)') &&
+  scr.includes('? openLinkInGroup : undefined') && !scr.includes('<GroupSheet'));
+check('the group strip uses the same plain plus as the group page',
+  read('components/browser/GroupStrip.tsx').includes('icon="plus" color={colors.textFaint} accessibilityLabel={G.newTabInLabel(group.name)}'));
+const preview = read('components/browser/TabPreviewCard.tsx');
 const menu = read('components/browser/LinkMenu.tsx');
 const card = read('components/browser/PopupCard.tsx');
 const set = read('app/settings/browser-blocking.tsx');
@@ -28,6 +34,20 @@ const pkg = read('package.json');
 const retryBridge = read('modules/maglev-engine/src/MaglevBrowser.tsx');
 const retryModule = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/MaglevEngineModule.kt');
 const interrupted = scr.split('onPageNote: (id, e) => {')[1]?.split('onNewWindow:')[0] ?? '';
+// A playlist may arrive after the native blob hint. The hint alone must stay silent.
+{
+  const ts = require('typescript');
+  const messages = [];
+  const data = { notes: new Set() };
+  const mapping = scr.slice(scr.indexOf('const PAGE_NOTE'), scr.indexOf('/** How long the Undo'));
+  const source = mapping + '\nconst handlers = { onPageNote: (id, e) => {' + interrupted + '};';
+  const js = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+  const onNote = new Function('notices', 'getData', 'activeIdRef', 'say', js + 'return handlers.onPageNote;')(
+    { browser: { blob: 'blob', drm: 'protected', fileFailed: 'failed' } }, () => data, { current: 'tab' }, n => messages.push(n.message));
+  for (const note of ['blob', 'drm', 'drm', 'fileFailed']) onNote('tab', { note });
+  check('a blob never declares a player unsupported, while protection and file errors still show',
+    messages.join(',') === 'protected,failed');
+}
 check('an interrupted file link offers a fresh tap only on its original tab',
   interrupted.includes("e.note === 'interruptedDownload'") &&
   /activeIdRef.current[\s\S]*?say\([\s\S]*?actionLabel:[\s\S]*?onAction:[\s\S]*?activeIdRef.current[\s\S]*?retryInterruptedDownload\(e.ticket\)/.test(interrupted) &&
@@ -55,7 +75,7 @@ check('per-tab state is keyed by tab id (page, found, dismissed, blocked)', /new
 check('a tab that sleeps or closes loses its page state', /!live\.has\(id\)\) tabData\.delete\(id\)/.test(scr));
 
 console.log('tab state and saving');
-check('first open restores through loadTabs and restoreTabs, else one blank tab', /deps\.load\(\)/.test(store) && /restoreTabs\(/.test(store) && /createTabsState\(/.test(store) && /load: loadTabs/.test(hook));
+check('first open restores through loadTabs and restoreTabs, else the empty start page', /deps\.load\(\)/.test(store) && /restoreTabs\(/.test(store) && /emptyBrowser\(/.test(store) && /load: loadTabs/.test(hook));
 check('state is module-level and read with useSyncExternalStore', /let state: TabsState \| null/.test(store) && /export const tabStore = createTabStore\(\)/.test(store) && /useSyncExternalStore\(tabStore\.subscribe/.test(hook));
 check('the hook holds no per-instance tab state', !/useState|useRef/.test(hook));
 check('page changes are saved with scheduleSave, group changes at once', /deps\.scheduleSave\(rows, activeId, groups\)/.test(store) && /scheduleSave: scheduleSaveTabs/.test(hook) && /deps\.saveNow\(rows, activeId, groups\)/.test(store) && /saveNow: .*saveTabsNow/.test(hook));
@@ -87,8 +107,8 @@ check('the tab button is a 44 px target', /tabButton: \{ width: (44|touch\.min),
 
 console.log('switcher');
 check('newest first, a group as one card, through switcherEntries', /entries=\{switcherEntries\(tabsState\)\}/.test(scr));
-check('rows show title (host or New tab fallback), host and a close X', /browserTabs\.switcher\.blankTitle/.test(sw) && /hostOf\(t\.url\)/.test(sw) && /icon="close"/.test(sw));
-check('the X says Close {title}', /browserTabs\.switcher\.closeTabLabel\(title\)/.test(sw));
+check('rows show title (host or New tab fallback), host and a close X', /browserTabs\.switcher\.blankTitle/.test(preview) && /hostOf\(tab\.url\)/.test(preview) && /icon="close"/.test(preview));
+check('the X says Close {title}', /browserTabs\.switcher\.closeTabLabel\(title\)/.test(preview) && /<TabPreviewCard/.test(sw));
 check('the active row is highlighted', /rowActive/.test(sw) && /item\.id === activeId/.test(sw));
 check('the header has New tab and a menu with Close all tabs', /browserTabs\.switcher\.newTab/.test(sw) && /browserTabs\.switcher\.menuLabel/.test(sw) && /browserTabs\.switcher\.closeAll/.test(sw));
 check('closing one or all offers Undo for 5 s', /UNDO_MS = 5000/.test(scr) && /browserTabs\.closedTab/.test(scr) && /browserTabs\.closedAll/.test(scr) && /actionLabel: browserTabs\.undo/.test(scr) && /tabs\.undo\(u\)/.test(scr));
@@ -120,8 +140,8 @@ check('the card shows for the active tab', /promptFor\(popups, activeId\)/.test(
 
 console.log('back');
 check('back uses backTarget after the page cannot go back', /backTarget\(cur, activeId, !!page\?\.canGoBack\)/.test(scr));
-check('goBack, close-and-switch to the opener, or leave', /next === 'goBack'/.test(scr) && /next === 'leave'\) \{[\s\S]*?return false/.test(scr) && /tabs\.close\(activeId\)/.test(scr));
 const back = scr.slice(scr.indexOf('const handleBack'), scr.indexOf('useFocusEffect('));
+check('goBack, close-and-switch to the opener, or leave', /next === 'goBack'/.test(back) && /next === 'leave'\) \{[\s\S]*?return false/.test(back) && /tabs\.close\(activeId, \{ offerUndo: false \}\)/.test(back));
 check('order: address bar, switcher, menu, pop-up card, then the tab', ['editing', 'switcherOpen', 'linkTarget', 'prompt', 'backTarget'].map((k) => back.indexOf(k)).every((v, i, a) => v >= 0 && (i === 0 || v > a[i - 1])));
 
 console.log('This page menu');

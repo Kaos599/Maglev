@@ -57,6 +57,7 @@ internal data class MuxJob(
     val extractAudio: Boolean = false,
     val convert: AudioConvert? = null,
     val remux: Boolean = false,
+    val audioLanguage: String? = null,
 ) {
     val video: File get() = File(folder, "$name.video.part")
     val audio: File get() = File(folder, "$name.audio.part")
@@ -87,7 +88,9 @@ internal class MuxTracker {
                         val extractAudio = d["extract_audio"] == true
                         val convert = AudioConvert.from(d["audio_convert"])
                         val remux = !extractAudio && d["remux_to_mp4"] == true
-                        if (folder != null && name != null) jobs.add(MuxJob(id, folder, name, extractAudio, convert, remux))
+                        if (folder != null && name != null) {
+                            jobs.add(MuxJob(id, folder, name, extractAudio, convert, remux, d["mux_language"] as? String))
+                        }
                     }
                 }
             }

@@ -64,9 +64,26 @@ export default function OnboardingScreen() {
   const [folderNote, setFolderNote] = useState<string | null>(null);
   // Wi-Fi only starts off, like the setting. It changes only when the user taps Continue.
   const [wifiOnly, setWifiOnly] = useState(false);
-  // Reminders start off too: a habit tap on Continue turns nothing on.
-  const [remind, setRemind] = useState(false);
+  const [remind, setRemind] = useState(true);
+  const [loadingReminders, setLoadingReminders] = useState(true);
   const step = STEPS[index];
+
+  // An interrupted setup may already have saved a choice or a permanent lock.
+  useEffect(() => {
+    if (step !== 'news') return;
+    let active = true;
+    setLoadingReminders(true);
+    inTime(maglevEngine.newsState()).then((state) => {
+      if (!active) return;
+      setRemind(state.enabled && !state.locked);
+      setNewsError(state.locked ? remindersCopy.locked : null);
+    }).catch(() => {
+      if (active) setNewsError(remindersCopy.unavailable);
+    }).finally(() => {
+      if (active) setLoadingReminders(false);
+    });
+    return () => { active = false; };
+  }, [step]);
 
   // A first install never sees the new-feature sheet: remember the installed version.
   const markHighlightsSeen = useCallback(() => {
@@ -172,9 +189,7 @@ export default function OnboardingScreen() {
       ? 'App storage'
       : DEFAULT_FOLDER_LABEL;
 
-  // A previous opt-in may have reached Android before setup was interrupted, so leaving it off saves off.
-  // Setup ends even when that can't be saved: a full or damaged store must never lock someone out of the app, and
-  // Settings has the same switch. Only turning reminders on needs the save, so only that one can fail here.
+  // A failed opt-out leaves reminders enabled. Offer a retry and an explicit way to leave setup.
   const saveReminders = async (enabled: boolean) => {
     if (busy || writingNews.current) return;
     writingNews.current = true;
@@ -182,19 +197,18 @@ export default function OnboardingScreen() {
     setBusy(true);
     try {
       const saved = await inTime(maglevEngine.setNewsEnabled(enabled));
-      if (enabled && (saved.locked || !saved.enabled)) {
+      if (enabled !== (saved.enabled && !saved.locked)) {
         // A locked choice can't be turned on again, so the switch goes back off and Continue can leave.
         if (saved.locked) setRemind(false);
         return setNewsError(saved.locked ? remindersCopy.locked : remindersCopy.failed);
       }
     } catch {
-      if (enabled) return setNewsError(remindersCopy.failed);
+      return setNewsError(remindersCopy.failed);
     } finally {
       writingNews.current = false;
       setBusy(false);
     }
-    if (step === 'welcome') finish();
-    else saveNetwork();
+    saveNetwork();
   };
 
   const reminderError = newsError ? <Text accessibilityLiveRegion="polite" style={styles.caption}>{newsError}</Text> : undefined;
@@ -210,7 +224,7 @@ export default function OnboardingScreen() {
         actions={
           <ButtonPair>
             <Button label="Get started" size="lg" fullWidth disabled={busy} onPress={next} />
-            <Button label="Skip setup" variant="secondary" size="lg" fullWidth loading={busy} onPress={Platform.OS === 'android' ? () => saveReminders(false) : finish} />
+            <Button label="Skip setup" variant="secondary" size="lg" fullWidth loading={busy} onPress={finish} />
           </ButtonPair>
         }
       />
@@ -317,13 +331,21 @@ export default function OnboardingScreen() {
             <ListRow
               title={remindersCopy.choose}
               accessory={
-                <Toggle value={remind} disabled={busy || newsError === remindersCopy.locked} onValueChange={setRemind} accessibilityLabel={remindersCopy.choose} />
+                <Toggle value={remind} disabled={busy || loadingReminders || newsError === remindersCopy.locked || newsError === remindersCopy.unavailable} onValueChange={setRemind} accessibilityLabel={remindersCopy.choose} />
               }
             />
             {reminderError}
           </View>
         }
-        actions={<Button label="Continue" size="lg" fullWidth disabled={busy} onPress={() => saveReminders(remind)} />}
+        actions={newsError === remindersCopy.failed ? (
+          <ButtonPair>
+            <Button label="Retry" size="lg" fullWidth disabled={busy} onPress={() => saveReminders(remind)} />
+            <Button label="Continue without saving" variant="secondary" size="lg" fullWidth disabled={busy} onPress={saveNetwork} />
+          </ButtonPair>
+        ) : (
+          <Button label="Continue" size="lg" fullWidth disabled={busy || loadingReminders}
+            onPress={() => newsError ? saveNetwork() : saveReminders(remind)} />
+        )}
       />
     );
   }

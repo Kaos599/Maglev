@@ -2,7 +2,7 @@
 
 _Handbücher, Fehlerbehebung, Fehlermeldungen und Einstellungsreferenz für Maglev, den kostenlosen Android-Downloader für Videos, Dateien und Torrents._
 
-Neueste: **1.7**. Kopierte Linkleiste, fertige Torrents öffnen, bessere Dateinamen.
+Neueste: **1.8**
   Versionshinweise lesen
 
   Schnellreferenz

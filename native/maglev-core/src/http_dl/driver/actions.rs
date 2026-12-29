@@ -79,9 +79,10 @@ impl Downloads {
         // A checked queue add or a restore waits for Resume before its first request.
         let defer_probe = opts.paused && (opts.restore_from_backup || opts.duplicate_action.as_deref() == Some("check"));
         let block = self.first_block();
+        let instance_candidate = crate::transfer_instance::new();
         let id = {
             let replacing = opts.duplicate_action.as_deref() == Some("replace");
-            let _save = replacing.then(|| manager::SAVE_LOCK.lock());
+            let _save = (replacing || opts.restore_from_backup).then(|| manager::SAVE_LOCK.lock());
             let mut inner = self.inner.lock();
             let want_stream = opts.stream.as_ref().map(|s| (s.variant_id.clone(), s.audio_id.clone()));
             let same_stream = |r: &DlRecord| {
@@ -95,7 +96,7 @@ impl Downloads {
                         && r.base_folder.as_deref() == Some(base_folder.as_str())
                         && same_link(r, &url_str, &r.folder)))
                     && same_stream(r)
-                    && r.extract_audio == opts.extract_audio
+                    && (r.extract_audio && !r.auto_extract_audio) == opts.extract_audio
                     && r.audio_convert.as_ref().map(|c| c.format.as_str()) == opts.audio_format.as_deref().filter(|_| convert_ext.is_some())
             }) {
                 let mut e = EngineError::duplicate(existing.id.clone());
@@ -136,7 +137,10 @@ impl Downloads {
             };
             let rec = DlRecord {
                 paused_tag,
+                // Queued posts protect existing links too, but only a restored row belongs to Start all.
+                backup_start_armed: opts.paused && !opts.queued && (opts.restore_from_backup || opts.skip_waiting_link_refresh),
                 id: id.clone(),
+                instance_candidate: instance_candidate.clone(),
                 url: url_str,
                 state,
                 folder,
@@ -167,8 +171,10 @@ impl Downloads {
                 sound: opts.sound,
                 stats: opts.stats.clone().and_then(StatsTag::cleaned),
                 extract_audio: opts.extract_audio,
+                mux_language: mux_language(opts.audio_language.as_deref()),
                 secret_link: opts.secret_link,
                 debrid_job_id: opts.debrid_job_id.clone(),
+                debrid_owner_instance: opts.debrid_job_id.as_ref().and(instance_candidate.clone()),
                 debrid_batch_id: None,
                 file_key: opts.file_key.clone(),
                 debrid_subfolder: opts.debrid_subfolder.clone(),
@@ -213,29 +219,30 @@ impl Downloads {
             if replacing {
                 self.install_replacement(&mut inner, &rec, Path::new(&rec.folder), &opts)?;
             }
-            inner.live.insert(
-                id.clone(),
-                Live {
-                    auth,
-                    cookie: h.cookie,
-                    referer: h.referer,
-                    user_agent: h.user_agent,
-                    origin: h.origin,
-                    retry_origin: h.retry_origin,
-                    host_cookies,
-                    two_files,
-                    ..Live::default()
-                },
-            );
+            let live = Live {
+                auth,
+                cookie: h.cookie,
+                referer: h.referer,
+                user_agent: h.user_agent,
+                origin: h.origin,
+                retry_origin: h.retry_origin,
+                host_cookies,
+                two_files,
+                ..Live::default()
+            };
+            if opts.restore_from_backup {
+                return self.commit_restored(&mut inner, rec, live);
+            }
+            inner.live.insert(id.clone(), live);
             inner.news.register(&id, false, "h");
             inner.news_dirty = true;
             inner.records.insert(id.clone(), rec);
             id
         };
-        self.save();
+        let (_, transfer_instance) = self.save_record(instance_candidate.as_deref().map(|token| (id.as_str(), token)));
         if defer_probe || block.is_some() {
             // Paused on add: the probe runs when the transfer starts (`transfer` probes an unnamed record).
-            return Ok(AddedDownload { id, refresh_link: false });
+            return Ok(AddedDownload { id, transfer_instance, refresh_link: false });
         }
         // Persist and Probe are the effects of the `Add` row.
         // The handle is stored while the list is locked, so a fast probe that starts the transfer can't have its
@@ -244,29 +251,47 @@ impl Downloads {
             let mut inner = self.inner.lock();
             self.start_task(inner.live.entry(id.clone()).or_default(), &id, true);
         }
-        Ok(AddedDownload { id, refresh_link: false })
+        Ok(AddedDownload { id, transfer_instance, refresh_link: false })
     }
 
     pub fn pause(self: &Arc<Self>, id: &str) -> Result<(), EngineError> {
+        self.pause_with(id, false)
+    }
+
+    pub fn pause_by_hand(self: &Arc<Self>, id: &str) -> Result<(), EngineError> {
+        let _action = self.backup_start_lock.lock();
+        self.pause_with(id, true)
+    }
+
+    fn pause_with(self: &Arc<Self>, id: &str, by_hand: bool) -> Result<(), EngineError> {
         self.state_of(id).ok_or_else(EngineError::not_found)?;
         let mut marked = false;
         // What it is now and what the pause does to it are decided in one lock, so a link taken meanwhile can't leave a
         // wait unmarked and the download running behind an Ok.
-        self.dispatch_if(id, None, None, |r, _| match r.state {
-            // Nothing runs while it waits for its link, so the pause is a saved mark (`resume_paused`): the link it
-            // takes next leaves it paused, as for one you paused before a restart. Pause all and Stop Maglev reach the
-            // rows waiting for their link this way, whose page the app reads again as soon as it opens.
-            State::NeedsLink => {
-                marked = !std::mem::replace(&mut r.resume_paused, true);
-                None
+        let mut revoked = false;
+        let transitioned = self.step_unsaved(id, None, None, |_| true, |r, live| {
+            if by_hand {
+                revoked = Self::revoke_group_start(r, live);
             }
-            // A probing download, and one that governance paused, can be held by the user too (Pause all). The hold
-            // ends and the pause begins in the same lock, so nothing can find it queued in between.
-            State::Downloading | State::Queued | State::Resolving => Some(Self::user_pause(r)),
-            State::Paused(p) if p != PauseReason::User => Some(Self::user_pause(r)),
-            _ => None,
+            match r.state {
+                // Nothing runs while it waits for its link, so the pause is a saved mark (`resume_paused`): the link it
+                // takes next leaves it paused, as for one you paused before a restart. Pause all and Stop Maglev reach the
+                // rows waiting for their link this way, whose page the app reads again as soon as it opens.
+                State::NeedsLink => {
+                    marked |= !std::mem::replace(&mut r.resume_paused, true);
+                    None
+                }
+                // A probing download, and one that governance paused, can be held by the user too (Pause all). The hold
+                // ends and the pause begins in the same lock, so nothing can find it queued in between.
+                State::Downloading | State::Queued | State::Resolving => Some(Self::user_pause(r)),
+                State::Paused(p) if p != PauseReason::User => Some(Self::user_pause(r)),
+                _ => None,
+            }
         });
-        if marked {
+        if revoked {
+            return self.save_revocation(id);
+        }
+        if marked || transitioned.is_some_and(|(_, _, changed, _)| changed) {
             self.save();
         }
         Ok(())
@@ -289,9 +314,12 @@ impl Downloads {
     /// "Resume anyway": exempt the download from the rule tags, then resume it.
     /// `held` when the resume admission held it as Storage full for room.
     pub fn resume_anyway(self: &Arc<Self>, id: &str) -> Result<Admitted, EngineError> {
-        self.state_of(id).ok_or_else(EngineError::not_found)?;
-        self.update(id, |r, _| r.allowed_anyway = true);
-        let admission = self.resume(id)?.admission();
+        let admission = {
+            let _action = self.backup_start_lock.lock();
+            self.disarm_backup_start(id)?;
+            self.update(id, |r, _| r.allowed_anyway = true).ok_or_else(EngineError::not_found)?;
+            self.resume_target(id)?.admission()
+        };
         // A download that is already queued or running only needs a governance pass.
         self.pump();
         Ok(admission)
@@ -299,6 +327,48 @@ impl Downloads {
 
     /// `held` when the resume admission held it as Storage full for room, so the app can say why it didn't start.
     pub fn resume(self: &Arc<Self>, id: &str) -> Result<ResumeReceipt, EngineError> {
+        let _action = self.backup_start_lock.lock();
+        self.disarm_backup_start(id)?;
+        self.resume_target(id)
+    }
+
+    pub fn resume_restored(
+        self: &Arc<Self>, id: &str, instance: &str,
+    ) -> Result<ResumeReceipt, EngineError> {
+        let _action = self.backup_start_lock.lock();
+        {
+            let inner = self.inner.lock();
+            let row = inner.records.get(id).ok_or_else(EngineError::not_found)?;
+            crate::transfer_instance::require(row.transfer_instance.as_deref(), instance)?;
+            if !row.backup_start_armed {
+                return Err(crate::transfer_instance::stale());
+            }
+        }
+        self.resume_target(id)
+    }
+
+    fn disarm_backup_start(&self, id: &str) -> Result<(), EngineError> {
+        if self.update(id, Self::revoke_group_start) == Some(true) {
+            self.save_revocation(id)?;
+        }
+        Ok(())
+    }
+
+    fn revoke_group_start(row: &mut DlRecord, live: &mut Live) -> bool {
+        live.backup_disarm_pending |= std::mem::take(&mut row.backup_start_armed);
+        live.backup_disarm_pending
+    }
+
+    /// The manual action holds backup_start_lock through the save. A failed pause stays in force.
+    fn save_revocation(&self, id: &str) -> Result<(), EngineError> {
+        if !self.save() {
+            return Err(EngineError::new(ErrorCode::StorageUnavailable, "Couldn't save the downloads list. Try again."));
+        }
+        self.update(id, |_, live| live.backup_disarm_pending = false);
+        Ok(())
+    }
+
+    fn resume_target(self: &Arc<Self>, id: &str) -> Result<ResumeReceipt, EngineError> {
         self.state_of(id).ok_or_else(EngineError::not_found)?;
         self.started_by_hand(id);
         // A wait for its link that keeps a pause (`resume_paused`, from Pause all, Stop Maglev or a pause before the
@@ -360,6 +430,8 @@ impl Downloads {
     /// Retry from an error. After `FILE_CHANGED` it is a restart: the old bytes belong to a different file. `held` when
     /// the resume admission held it as Storage full for room, so the app can say why it didn't start.
     pub fn retry(self: &Arc<Self>, id: &str) -> Result<Admitted, EngineError> {
+        let _action = self.backup_start_lock.lock();
+        self.disarm_backup_start(id)?;
         self.retry_as(id, false)
     }
 
@@ -374,9 +446,6 @@ impl Downloads {
     /// after a `held` answer). An automatic retry leaves it paused by you: it never started on its own.
     fn retry_as(self: &Arc<Self>, id: &str, auto: bool) -> Result<Admitted, EngineError> {
         let s = self.state_of(id).ok_or_else(EngineError::not_found)?;
-        if s == State::Finished {
-            return self.redownload(id).map(|_| Admitted::GO);
-        }
         // Start over on a download waiting for a new link, from 0 on the link it has, as FILE_CHANGED's Start over
         // does: only when that link sent the file whole with nothing to prove it and is saved whole
         // (`starts_over_in_place`). Any other wait is refused as before: its bytes stay, and a new link is the way on.
@@ -446,7 +515,10 @@ impl Downloads {
     /// A new file can reuse a row and filename, never its old checkpoints. This download's own part goes, and anything else
     /// at its names stays, with a free name for the new one. An error, with the row as it was, while storage can't tell.
     pub(super) fn reset_partial(rec: &mut DlRecord) -> Result<(), Event> {
-        if rec.stream.is_some() {
+        if let Some(s) = rec.stream.as_mut() {
+            s.segments_done = 0;
+            s.segments_total = 0;
+            rec.verify_stream_prefix = false;
             delete_partial(rec);
         } else if !rec.keep_pending && !rec.name.is_empty() {
             let folder = Path::new(&rec.folder);
@@ -488,38 +560,99 @@ impl Downloads {
     /// calling (it also checks the copy in a custom folder, which Rust can't see). Every byte the record held belongs
     /// to the deleted file, so the download starts from 0. The name stays: the old file is gone, so the finish takes
     /// the same name, and only a file that came back meanwhile makes it pick a free one.
-    fn redownload(self: &Arc<Self>, id: &str) -> Result<(), EngineError> {
-        let present = self
-            .update(id, |r, _| !r.name.is_empty() && final_path(Path::new(&r.folder), &r.name).exists())
-            .ok_or_else(EngineError::not_found)?;
-        if present {
+    pub fn redownload(self: &Arc<Self>, id: &str, instance: &str) -> Result<Admitted, EngineError> {
+        let tag = top_block(&self.blocked_for(id)).cloned();
+        let token = crate::transfer_instance::new().ok_or_else(crate::transfer_instance::not_saved)?;
+        let _save = manager::SAVE_LOCK.lock();
+        let mut inner = self.inner.lock();
+        let mut next = inner.records.get(id).cloned().ok_or_else(crate::transfer_instance::stale)?;
+        crate::transfer_instance::require(next.transfer_instance.as_deref(), instance)?;
+        if next.state != State::Finished {
+            return Err(EngineError::new(ErrorCode::InvalidState, "Only a finished download can start over."));
+        }
+        if !next.name.is_empty() && final_path(Path::new(&next.folder), &next.name).exists() {
             return Err(EngineError::new(ErrorCode::InvalidState, "The file is still there"));
         }
-        self.update_side(id, |rec, live| {
-            Self::reset_partial(rec)?;
-            rec.timing.reset();
-            live.acct = Some(0);
-            rec.validator = None;
-            rec.size = None;
-            rec.resumable = false;
-            rec.split_off = false;
-            rec.boost_off = false;
-            rec.mux_needed = false;
-            rec.mux_progress = None;
-            rec.notice = None;
-            rec.status = None;
-            if let Some(s) = rec.stream.as_mut() {
-                s.segments_done = 0;
-                s.segments_total = 0;
-            }
-            Ok(())
-        }).unwrap_or(Ok(())).map_err(|ev: Event| storage_error(&ev))?;
-        if let Some(tag) = top_block(&self.blocked_for(id)).cloned() {
-            self.dispatch_tagged(id, Event::UserRedownloadBlocked(reason_for_tag(&tag)), Some(tag.as_str()));
-            return Ok(());
+        Self::reset_partial(&mut next).map_err(|event| storage_error(&event))?;
+        next.transfer_instance = Some(token);
+        next.backup_start_armed = false;
+        next.timing.reset();
+        next.validator = None;
+        next.size = None;
+        next.resumable = false;
+        next.split_off = false;
+        next.boost_off = false;
+        next.mux_needed = false;
+        if next.stream.as_ref().is_some_and(|s| !s.uses_site_language()) {
+            next.mux_language = None;
         }
-        self.dispatch(id, Event::UserRedownload);
-        Ok(())
+        next.mux_progress = None;
+        next.notice = None;
+        next.status = None;
+
+        // After a restart the new instance must already be waiting or ready to probe.
+        let event = match &tag {
+            Some(tag) => Event::UserRedownloadBlocked(reason_for_tag(tag)),
+            None => Event::UserRedownload,
+        };
+        let (state, effects) = step(next.state, event);
+        self.set_record_state(&mut next, state, tag.as_deref());
+        self.commit_redownload(&mut inner, next)?;
+        let live = inner.live.entry(id.to_string()).or_default();
+        live.sidecar_changed();
+        live.acct = Some(0);
+        live.stopped = None;
+        live.bps = 0;
+        live.stalled = false;
+        if effects.contains(&Effect::Probe) {
+            self.start_task(live, id, true);
+        }
+        Ok(Admitted::GO)
+    }
+
+    /// An old confirmation cannot authorize removal of a new lifetime of the same ID.
+    pub fn remove_instance(
+        self: &Arc<Self>, id: &str, delete_files: bool, instance: &str, only_unfinished: bool, delete_current_file: bool,
+    ) -> Result<Value, EngineError> {
+        let _save = manager::SAVE_LOCK.lock();
+        let mut inner = self.inner.lock();
+        let rec = inner.records.get(id).ok_or_else(crate::transfer_instance::stale)?;
+        crate::transfer_instance::require(rec.transfer_instance.as_deref(), instance)?;
+        if only_unfinished && matches!(rec.state, State::Finished | State::Error(_)) {
+            return Err(crate::transfer_instance::not_active());
+        }
+        let direct = delete_files && delete_current_file && rec.state == State::Finished;
+        let confirmed = self.remove_locked(&mut inner, id, delete_files, direct)?;
+        Ok(json!({ "files_unconfirmed": !confirmed }))
+    }
+
+    /// Hold SAVE_LOCK then inner from the identity check through the removal.
+    fn remove_locked(
+        self: &Arc<Self>, inner: &mut Inner, id: &str, delete_files: bool, direct: bool,
+    ) -> Result<bool, EngineError> {
+        let rec = inner.records.get(id).ok_or_else(EngineError::not_found)?;
+        let mut news = inner.news.clone();
+        news.remove(id);
+        let records = inner.records.values().filter(|row| row.id != id).map(persisted).collect();
+        let staged = self.stage_snapshot(records, &news).map_err(|_| {
+            EngineError::new(ErrorCode::StorageUnavailable, "Couldn't save the downloads list. Try again.")
+        })?;
+        if direct {
+            files::delete_current_file(rec)?;
+        }
+        staged.commit().map_err(|_| {
+            let message = if direct {
+                "The file is gone, but the download is still listed. Check Transfers."
+            } else {
+                "Couldn't save the downloads list. Try again."
+            };
+            EngineError::new(ErrorCode::StorageUnavailable, message)
+        })?;
+        let (_, _, _, confirmed) = self.step_locked(inner, id, None, None, |_, _| {
+            Some(Event::Remove { delete_files: delete_files && !direct })
+        }).ok_or_else(EngineError::not_found)?;
+        self.snapshot_committed(inner);
+        Ok(confirmed)
     }
 
     pub fn remove(self: &Arc<Self>, id: &str, delete_files: bool) -> Result<(), EngineError> {
@@ -533,16 +666,35 @@ impl Downloads {
     /// Cancel on a download's own notification: removes it with its unfinished file, and refuses one that has finished,
     /// whose file is the user's now. A notification can still offer Cancel a moment after the finish, so the check and
     /// the removal run under the one lock a finish also takes: nothing can finish between them.
+    #[cfg(test)]
     pub fn cancel_unfinished(self: &Arc<Self>, id: &str) -> Result<(), EngineError> {
-        let mut finished = false;
-        let done = self.dispatch_if(id, None, None, |rec, _| {
-            finished = rec.state == State::Finished;
-            (!finished).then_some(Event::Remove { delete_files: true })
-        });
-        if finished {
+        self.cancel_unfinished_as(id, None)
+    }
+
+    pub(crate) fn cancel_debrid_child(
+        self: &Arc<Self>, job_id: &str, id: &str, instance: Option<&str>,
+    ) -> Result<(), EngineError> {
+        self.cancel_unfinished_as(id, Some((job_id, instance.unwrap_or_default())))
+    }
+
+    fn cancel_unfinished_as(self: &Arc<Self>, id: &str, expected: Option<(&str, &str)>) -> Result<(), EngineError> {
+        let _save = manager::SAVE_LOCK.lock();
+        let mut inner = self.inner.lock();
+        let rec = inner.records.get(id).ok_or_else(EngineError::not_found)?;
+        if let Some((job_id, token)) = expected {
+            if rec.debrid_job_id.as_deref() != Some(job_id) {
+                return Err(crate::transfer_instance::stale());
+            }
+            crate::transfer_instance::require(rec.transfer_instance.as_deref(), token)?;
+        }
+        if rec.state == State::Finished {
             return Err(EngineError::new(ErrorCode::InvalidState, "This download has finished"));
         }
-        done.map(|_| ()).ok_or_else(EngineError::not_found)
+        let confirmed = self.remove_locked(&mut inner, id, true, false)?;
+        if !confirmed && expected.is_some() {
+            return Err(EngineError::new(ErrorCode::Permission, "The transfer was removed, but some files couldn't be deleted."));
+        }
+        Ok(())
     }
 
     pub fn set_limits(&self, id: &str, json: &str) -> Result<(), EngineError> {
@@ -637,6 +789,9 @@ impl Downloads {
                 )
             })
             .ok_or_else(EngineError::not_found)?;
+        if opts.confirmed_stream.is_some() && (!is_stream || opts.session || opts.kept_link || opts.parts.is_some() || opts.stream.is_some()) {
+            return Err(EngineError::new(ErrorCode::InvalidState, "This choice needs the original video stream"));
+        }
         let paused = matches!(state, State::Paused(_));
         if state != State::NeedsLink && !paused && decision.is_none() {
             let msg = if matches!(state, State::Downloading | State::Queued | State::Resolving) {
@@ -671,15 +826,15 @@ impl Downloads {
         if self.network_blocked() {
             return Err(EngineError::new(ErrorCode::Blocked, BLOCKED_MSG));
         }
-        if opts.start {
-            self.started_by_hand(id);
-        }
         if is_stream {
             // A stream's segment list can't be compared while paused; it takes a new link when it needs one.
             if paused {
                 return Err(EngineError::new(ErrorCode::InvalidState, "A video stream takes a new link only when it needs one"));
             }
-            return self.refresh_stream_url(id, clean, auth, opts).await;
+            return self.refresh_stream_url(id, clean, auth, opts, current).await;
+        }
+        if opts.start {
+            self.started_by_hand(id);
         }
         if state == State::NeedsLink && other_video && !opts.restart {
             // `link_matches` takes any link for a record that never knew its size or ETag, so a link read from another
@@ -1115,13 +1270,26 @@ impl Downloads {
     }
 
     pub fn snapshots(&self) -> Vec<Value> {
-        let inner = self.inner.lock();
-        let mut recs: Vec<&DlRecord> = inner.records.values().collect();
-        recs.sort_by(|a, b| a.added_at.cmp(&b.added_at).then_with(|| a.id.cmp(&b.id)));
+        // Capture a consistent frame. URL parsing, sorting and JSON allocation
+        // can then run without holding up progress reports or user actions.
+        let mut recs = {
+            let inner = self.inner.lock();
+            inner.records.values().map(|r| {
+                let live = inner.live.get(&r.id);
+                let downloading = r.state == State::Downloading;
+                let parts = live.and_then(|l| l.parts.as_ref());
+                let active = if downloading { parts.map_or(1, |p| p.active()) } else { 0 };
+                let mobile = if downloading {
+                    live.map_or(0, |l| parts.map_or(l.stream_mobile, |p| p.mobile_active()))
+                } else { 0 };
+                (r.clone(), live.map_or(0, |l| l.bps), downloading && live.is_some_and(|l| l.stalled),
+                    active, mobile, live.is_some_and(boost_session))
+            }).collect::<Vec<_>>()
+        };
+        recs.sort_unstable_by(|a, b| a.0.added_at.cmp(&b.0.added_at).then_with(|| a.0.id.cmp(&b.0.id)));
         recs.into_iter()
-            .map(|r| {
-                let bps = inner.live.get(&r.id).map(|l| l.bps).unwrap_or(0);
-                let stalled = r.state == State::Downloading && inner.live.get(&r.id).map(|l| l.stalled).unwrap_or(false);
+            .map(|(record, bps, stalled, active, mobile, session)| {
+                let r = &record;
                 let eta: i64 = match (r.size, r.state) {
                     (Some(total), State::Downloading) if bps > 0 => (total.saturating_sub(r.held) / bps) as i64,
                     _ => -1,
@@ -1146,8 +1314,9 @@ impl Downloads {
                     && !r.link_cut
                     && !url_display.is_empty()
                     && url_display == r.url;
-                json!({
+                let mut snapshot = json!({
                     "id": r.id,
+                    "transferInstance": r.transfer_instance,
                     "url_display": url_display,
                     "backup_link_whole": backup_link_whole,
                     "name": name,
@@ -1166,11 +1335,7 @@ impl Downloads {
                     "down_bps": bps,
                     "stalled": stalled,
                     "eta": eta,
-                    "segments_active": if r.state == State::Downloading {
-                        inner.live.get(&r.id).and_then(|l| l.parts.as_ref()).map(|p| p.active()).unwrap_or(1)
-                    } else {
-                        0
-                    },
+                    "segments_active": active,
                     "down_limit_bps": r.down_limit_bps,
                     "resumable": r.resumable || r.stream.is_some(),
                     "stream": r.stream.as_ref().map(|s| json!({
@@ -1213,13 +1378,15 @@ impl Downloads {
                     "bytes_wifi": r.timing.bytes_wifi,
                     "bytes_mobile": r.timing.bytes_mobile,
                     "boost_mobile_bytes": r.timing.boost_mobile_bytes,
-                    "segments_mobile": if r.state == State::Downloading {
-                        inner.live.get(&r.id).map(|l| l.parts.as_ref().map(|p| p.mobile_active()).unwrap_or(l.stream_mobile)).unwrap_or(0)
-                    } else {
-                        0
-                    },
-                    "boost_off": r.boost_off || inner.live.get(&r.id).map(|l| boost_skips(r, l)).unwrap_or_else(|| boost_skips(r, &Live::default())),
-                })
+                    "segments_mobile": mobile,
+                    "boost_off": r.boost_off || session || boost_link(r),
+                });
+                if r.mux_needed && r.state == State::Verifying {
+                    if let Some(language) = &r.mux_language {
+                        snapshot["mux_language"] = json!(language);
+                    }
+                }
+                snapshot
             })
             .collect()
     }

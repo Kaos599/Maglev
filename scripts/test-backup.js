@@ -436,6 +436,33 @@ async function main() {
     const r = M.parseBackup(input);
     check(`refuses ${name}`, !r.ok && r.reason === 'not_backup' && r.message === "That isn't a Maglev backup.");
   }
+  for (const v of [1, 2]) {
+    const archive = { format: F.BACKUP_FORMAT, v, prefs: { [F.PREF_KEYS.browser]: { showFilesButton: false } } };
+    const writes = [];
+    const selectAndRestore = async (file) => {
+      const result = M.parseBackup(JSON.stringify(file));
+      if (result.ok) {
+        const selected = F.availableParts(result.backup).filter((part) => part !== 'history');
+        if (selected.length) {
+          await I.restoreBackup(result.backup, new Set(selected), {
+            applyPref: async (key) => { writes.push(key); },
+          });
+        }
+      }
+      return result;
+    };
+    for (const parts of [null, 'bookmarks', { bookmarks: true }, 0, false]) {
+      const result = await selectAndRestore({ ...archive, parts });
+      check(`v${v} refuses malformed categories without writing hidden preferences: ${JSON.stringify(parts)}`,
+        !result.ok && result.reason === 'not_backup' && writes.length === 0);
+      writes.length = 0;
+    }
+    const empty = await selectAndRestore({ ...archive, parts: [] });
+    check(`v${v} keeps an explicitly empty selection empty`, empty.ok && writes.length === 0);
+    const legacy = await selectAndRestore(archive);
+    check(`v${v} still restores archived preferences when categories are absent`,
+      legacy.ok && writes.length === 1 && writes[0] === F.PREF_KEYS.browser);
+  }
   const sparse = M.parseBackup(JSON.stringify({ format: 'maglev-backup', v: 1, torrents: [{ infoHash: 'zz' }, null, 5, { infoHash: H1.toUpperCase(), name: 'N', onlyFiles: [2, 2, 0] }], downloads: [{ url: 'file:///x' }, { url: 'https://a.example/f' }] }));
   check('bad entries are dropped, good ones normalised', sparse.ok && sparse.backup.torrents.length === 1 && sparse.backup.torrents[0].infoHash === H1 && JSON.stringify(sparse.backup.torrents[0].onlyFiles) === '[0,2]' && sparse.backup.downloads.length === 1 && sparse.backup.rejectedTorrents === 3 && sparse.backup.rejectedDownloads === 1);
   check('missing parts are empty, not errors', sparse.ok && sparse.backup.settings === null && Object.keys(sparse.backup.prefs).length === 0);
@@ -473,6 +500,13 @@ async function main() {
   check('bookmark folders travel with them, under their own key', F.PART_PREFS.bookmarks.includes('maglev.browser.bookmarkFolders.v1'));
   check('browsing history is excluded by default', !text.includes('secret.example') && !('history' in b));
   check('preview counts bookmarks', F.previewCounts(b).bookmarks === 2 && /2 bookmarks/.test(F.previewSentence(F.previewCounts(b))));
+  const narrow = M.parseBackup(JSON.stringify({ ...b, parts: ['browser'] }));
+  check('preview ignores payload outside the available categories', narrow.ok &&
+    F.availableParts(narrow.backup).join(',') === 'browser' &&
+    F.previewSentence(F.previewCounts(narrow.backup)) === 'This backup has browser preferences.');
+  const noParts = M.parseBackup(JSON.stringify({ ...b, parts: [] }));
+  check('an empty selection cannot preview hidden preferences', noParts.ok &&
+    F.previewSentence(F.previewCounts(noParts.backup)) === 'This backup is empty.');
   const noBm = M.parseBackup(JSON.stringify({ format: 'maglev-backup', v: 1, prefs: { 'maglev.tabs.prefs.v1': { order: [] } } }));
   check('an older backup without bookmarks parses and previews fine', noBm.ok && noBm.backup.prefs['maglev.browser.bookmarks.v1'] === undefined && F.previewCounts(noBm.backup).bookmarks === 0);
 
@@ -487,10 +521,10 @@ async function main() {
   const calls = [];
   const engine = {
     addTorrent: async (src, o) => { calls.push(['addTorrent', src, o]); const h = parseMagnet(src).infoHash; return { ok: true, id: h, infoHash: h, backupInstanceId: h.slice(0, 32) }; },
-    addDownload: async (url, o) => { calls.push(['addDownload', url, o]); return { ok: true, id: `dl_${calls.length.toString(16).padStart(32, '0')}` }; },
+    addDownload: async (url, o) => { calls.push(['addDownload', url, o]); return { ok: true, id: `dl_${calls.length.toString(16).padStart(32, '0')}`, transferInstance: 'b'.repeat(32) }; },
     recheckRestoredTorrent: async (id) => { calls.push(['recheck', id]); return { ok: true }; },
     resumeRestoredTorrent: async (id) => { calls.push(['resume', id]); return { ok: true, started: true }; },
-    resumeDownload: async (id) => { calls.push(['resumeDownload', id]); return { ok: true, started: true }; },
+    resumeRestoredDownload: async (id) => { calls.push(['resumeDownload', id]); return { ok: true, started: true }; },
   };
   const applied = { settings: null, prefs: [] };
   const mk = (over = {}) => ({
@@ -540,6 +574,27 @@ async function main() {
   check('refused torrents do not report a folder fallback', refused.torrentsFailed === 2 && refused.defaultFolderCount === 0);
   check('added torrents are rechecked', calls.filter((c) => c[0] === 'recheck').length === 2);
   check('settings and prefs applied', r.settingsApplied && applied.settings.downloadFolder.uri === 'content://tree/x' && applied.prefs.includes('maglev.search.prefs.v2') && applied.prefs.includes('maglev.tabs.prefs.v1'));
+  {
+    const calls = [];
+    let current = 'b'.repeat(32);
+    const resumeRestoredDownload = async (id, instance) => {
+      calls.push([id, instance]);
+      return current === instance ? { ok: false, code: 'BUSY' } : { ok: false, code: 'NOT_FOUND' };
+    };
+    const held = await I.startAdded({ ...r, addedTorrents: [], torrentsAdded: 0 }, { resumeRestoredDownload });
+    current = 'c'.repeat(32);
+    const retry = await I.startAdded(held.pending, { ...engine, resumeRestoredDownload });
+    check('Download again cannot inherit a direct restore retry',
+      held.pending.addedDownloads.length === 1 && retry.downloadsMissing === 1 && retry.started === 0 &&
+      !I.hasStartTargets(retry.pending) && calls.length === 2 && calls.every(([id, instance]) =>
+        id === r.addedDownloads[0].id && instance === 'b'.repeat(32)));
+    for (const transferInstance of [undefined, '', 'invalid']) {
+      const noProof = await I.restoreBackup(bk, new Set(['downloads']), mk({
+        engine: { ...engine, addDownload: async () => ({ ok: true, id: 'dl_' + '1'.repeat(32), transferInstance }) },
+      }));
+      check('a missing or malformed direct receipt cannot start a download', noProof.downloadsFailed === 1 && !I.hasStartTargets(noProof));
+    }
+  }
   const { started, torrentsNotStarted } = await I.startAdded(r, engine);
   check('Start all resumes only what was added', started === 3 && torrentsNotStarted === 0 && calls.filter((c) => c[0] === 'resume').map((c) => c[1]).sort().join() === [H1, H3].sort().join());
 
@@ -551,7 +606,7 @@ async function main() {
       } },
     }));
     check('refreshed downloads receive no restore credit or start authority',
-      duplicate.downloadsAdded === 0 && duplicate.addedDownloadIds.length === 0 && duplicate.downloadsSkipped === 1 && duplicate.downloadsFailed === 1);
+      duplicate.downloadsAdded === 0 && duplicate.addedDownloads.length === 0 && duplicate.downloadsSkipped === 1 && duplicate.downloadsFailed === 1);
     const conflict = await I.restoreBackup(bk, new Set(['downloads']), mk({
       engine: { ...engine, addDownload: async () => ({ ok: false, code: 'DUPLICATE' }) },
     }));
@@ -561,24 +616,63 @@ async function main() {
       engine: { ...engine, addDownload: async () => ({ ok: true, id: 'dl_short' }) },
     }));
     check('an unverified link add is not credited or started',
-      invalid.downloadsAdded === 0 && invalid.downloadsFailed === 1 && invalid.addedDownloadIds.length === 0);
-    const input = { torrentsAdded: 0, addedTorrents: [], addedDownloadIds: ['started', 'held', 'already-active', 'missing', 'failed', 'thrown'], addedQueueIds: ['released', 'failed'] };
+      invalid.downloadsAdded === 0 && invalid.downloadsFailed === 1 && invalid.addedDownloads.length === 0);
+    const input = { torrentsAdded: 0, addedTorrents: [], addedDownloads: ['started', 'held', 'already-active', 'missing', 'failed', 'thrown'].map(id => ({ id, transferInstance: 'a'.repeat(32) })), addedQueueIds: ['released', 'failed'] };
     const retry = await I.startAdded(input, {
-      resumeDownload: async (id) => {
+      resumeRestoredDownload: async (id) => {
         if (id === 'thrown') throw new Error('Disconnected');
-        if (id === 'failed') return { ok: false, code: 'IO' };
+        if (id === 'failed') return { ok: false, code: 'PERMISSION' };
         if (id === 'missing') return { ok: false, code: 'NOT_FOUND' };
         if (id === 'held') return { ok: true, held: true };
         return id === 'started' ? { ok: true, started: true } : { ok: true };
       },
       videoQueueStartAll: async (id) => id === 'released' ? { ok: true, started: 0 } : { ok: false, code: 'IO' },
     });
-    check('Start all credits actual starts and retains held downloads and retryable failures',
-      retry.started === 1 && retry.downloadsHeld === 1 && retry.pending?.addedDownloadIds.join() === 'held,failed,thrown' && retry.pending?.addedQueueIds.join() === 'failed');
+    check('Start all credits actual starts and retires accepted holds and retains retryable failures',
+      retry.started === 1 && retry.downloadsHeld === 1 && retry.pending?.addedDownloads.map(x => x.id).join() === 'failed' && retry.individualResume && retry.pending?.addedQueueIds.join() === 'failed');
   }
 
   {
-    const queues = { torrentsAdded: 0, addedTorrents: [], addedDownloadIds: [], addedQueueIds: ['partial', 'done', 'missing'] };
+    const direct = (ids) => ({
+      torrentsAdded: 0, addedTorrents: [], addedQueueIds: [],
+      addedDownloads: ids.map(id => ({ id, transferInstance: 'a'.repeat(32) })),
+    });
+    for (const code of ['BUSY', 'BLOCKED', 'INVALID_STATE', 'NOT_INITIALIZED', 'ENGINE_UNAVAILABLE', 'STORAGE_UNAVAILABLE', 'PERMISSION']) {
+      const refused = await I.startAdded(direct(['one']), { resumeRestoredDownload: async () => ({ ok: false, code }) });
+      const retried = await I.startAdded(refused.pending, { resumeRestoredDownload: async () => ({ ok: true, started: true }) });
+      check('direct resume retries a confirmed refusal ' + code,
+        !refused.individualResume && !refused.downloadsMissing && retried.started === 1 && !I.hasStartTargets(retried.pending));
+    }
+    for (const reply of ['throw', { ok: false, code: 'INTERNAL' }, { ok: false, code: 'TIMEOUT' },
+      { ok: false, code: 'IO' }, null, {}, { ok: true, started: true, held: true }, { ok: false, code: 'BUSY', started: true }]) {
+      let paused = true;
+      let attempts = 0;
+      const first = await I.startAdded(direct(['uncertain', 'held', 'gone']), {
+        resumeRestoredDownload: async (id) => {
+          if (id === 'held') return { ok: true, held: true };
+          if (id === 'gone') return { ok: false, code: 'NOT_FOUND' };
+          attempts++;
+          paused = false;
+          if (reply === 'throw') throw new Error('Lost reply');
+          return reply;
+        },
+      });
+      paused = true;
+      const next = await I.startAdded(first.pending, {
+        resumeRestoredDownload: async (id) => {
+          if (id === 'uncertain') { attempts++; paused = false; }
+          return { ok: true, started: true };
+        },
+      });
+      check('an uncertain direct resume cannot undo a later pause ' + JSON.stringify(reply),
+        first.individualResume && first.started === 0 && first.downloadsMissing === 1 && first.downloadsHeld === 1 &&
+        first.pending.addedDownloads.length === 0 && next.started === 0 &&
+        !I.hasStartTargets(next.pending) && paused && attempts === 1);
+    }
+  }
+
+  {
+    const queues = { torrentsAdded: 0, addedTorrents: [], addedDownloads: [], addedQueueIds: ['partial', 'done', 'missing'] };
     const releases = [];
     const engine = {
       videoQueueStartAll: async (id) => {
@@ -597,13 +691,13 @@ async function main() {
   }
 
   {
-    const input = { torrentsAdded: 0, addedTorrents: [], addedDownloadIds: [], addedQueueIds: ['q'] };
+    const input = { torrentsAdded: 0, addedTorrents: [], addedDownloads: [], addedQueueIds: ['q'] };
     const release = (reply) => I.startAdded(input, { videoQueueStartAll: async () => reply });
     const recovered = await release({ ok: false, code: 'INVALID_STATE' });
     check('a recovered queue needs individual resume and no further queue retry',
       recovered.individualResume && !I.hasStartTargets(recovered.pending) && !recovered.queuesMissing && !recovered.started);
     const mixed = await release({ ok: true, started: 2, individualResume: true, pending: true });
-    check('a queue can need both individual resume and a retry for held siblings',
+    check('a queue can need both individual resume and a retry for refused siblings',
       mixed.individualResume && mixed.started === 2 && mixed.pending.addedQueueIds.join() === 'q');
     const uncertain = await release({ ok: true, started: 0, individualResume: true });
     check('uncertain starts alone do not keep a queue retry alive',
@@ -648,20 +742,144 @@ async function main() {
     const ids = ['started', 'already-released', 'missing', 'held', 'failed'];
     const result = await I.startAdded({
       torrentsAdded: ids.length, addedTorrents: ids.map((id) => ({ id, backupInstanceId: id })),
-      addedDownloadIds: [], addedQueueIds: [],
+      addedDownloads: [], addedQueueIds: [],
     }, {
       ...engine,
       resumeRestoredTorrent: async (id) => {
         if (id === 'started') return { ok: true, started: true };
         if (id === 'held') return { ok: true, held: true };
         if (id === 'missing') return { ok: false, code: 'NOT_FOUND' };
-        if (id === 'failed') return { ok: false, code: 'IO' };
+        if (id === 'failed') return { ok: false, code: 'UNSUPPORTED' };
         return { ok: true };
       },
     });
     check('restored torrent receipts credit actual starts, retire stale and no-op targets, and keep retryable targets',
-      result.started === 1 && result.torrentsMissing === 1 && result.torrentsNotStarted === 2 &&
-      result.pending.addedTorrents.map((target) => target.id).join() === 'held,failed');
+      result.started === 1 && result.torrentsMissing === 1 && result.torrentsNotStarted === 1 && result.torrentsHeld === 1 &&
+      result.pending.addedTorrents.map((target) => target.id).join() === 'failed');
+  }
+
+  {
+    const targets = { torrentsAdded: 0, addedTorrents: [], addedDownloads: ['gone', 'live'].map(id => ({ id, transferInstance: 'a'.repeat(32) })), addedQueueIds: [] };
+    const reply = await I.startAdded(targets, {
+      resumeRestoredDownload: async (id) => id === 'gone'
+        ? { ok: false, code: 'NOT_FOUND' } : { ok: true, started: true },
+    });
+    check('start receipt names a missing direct download and never retries it',
+      reply.started === 1 && reply.downloadsMissing === 1 && reply.pending.addedDownloads.length === 0);
+  }
+
+  {
+    for (const first of ['torrent', 'download']) {
+      let epoch = 7;
+      const admitted = [];
+      const refused = [];
+      const hashes = first === 'torrent' ? [H1, H2] : [];
+      const targets = {
+        torrentsAdded: hashes.length,
+        addedTorrents: hashes.map(id => ({ id, backupInstanceId: id.slice(0, 32) })),
+        addedDownloads: ['first-link', 'second-link'].map(id => ({ id, transferInstance: 'b'.repeat(32) })),
+        addedQueueIds: ['restored-queue'],
+      };
+      function resume(id, token, gesture) {
+        if (gesture !== undefined && gesture !== epoch) {
+          refused.push([id, token]);
+          return { ok: false, code: 'BUSY' };
+        }
+        admitted.push([id, token]);
+        if (admitted.length === 1) epoch++;
+        return { ok: true, started: true };
+      }
+      const engine = {
+        backupStartPauseEpoch: () => epoch,
+        resumeRestoredTorrent: async (id, token, gesture) => resume(id, token, gesture),
+        resumeRestoredDownload: async (id, token, gesture) => resume(id, token, gesture),
+        videoQueueStartAll: async (id, gesture) => {
+          const reply = resume(id, undefined, gesture);
+          return reply.ok ? { ...reply, started: 1 } : reply;
+        },
+      };
+      const original = await I.startAdded(targets, engine);
+      const total = hashes.length + 3;
+      check('one backup gesture preserves Pause all after the first ' + first,
+        original.started === 1 && admitted.length === 1 && refused.length === total - 1);
+      const retry = await I.startAdded(original.pending, engine);
+      check('explicit backup retry uses a new epoch and the original receipt identities after ' + first,
+        retry.started === total - 1 && !I.hasStartTargets(retry.pending) &&
+        JSON.stringify(admitted.slice(1)) === JSON.stringify(refused));
+    }
+  }
+
+  {
+    for (const reply of ['throw', undefined, {}, { ok: false, code: 'INTERNAL' },
+      { ok: false, code: 'IO' }, { ok: false, code: 'TIMEOUT' },
+      { ok: false, code: 'NOT_INITIALIZED' }, { ok: false, code: 'PERMISSION' }, { ok: false, code: 'FILES_MISSING' },
+      { ok: false, code: 'DISK_FULL' }, { ok: false, code: 'TRACKER' },
+      { ok: false, code: 'BUSY', started: true }, { ok: true, held: true, started: true }]) {
+      let epoch = 7;
+      let manuallyPaused = false;
+      let uncertainCalls = 0;
+      const target = (id) => ({ id, backupInstanceId: id.repeat(32) });
+      const lost = target('a');
+      const held = target('b');
+      const refused = target('c');
+      const retried = [];
+      const initial = await I.startAdded({
+        torrentsAdded: 3, addedTorrents: [lost, held, refused], addedDownloads: [], addedQueueIds: [],
+      }, {
+        backupStartPauseEpoch: () => epoch,
+        resumeRestoredTorrent: async (id) => {
+          if (id === held.id) return { ok: true, held: true };
+          if (id === refused.id) return { ok: false, code: 'BUSY' };
+          uncertainCalls++;
+          if (reply === 'throw') throw new Error('Reply lost after admission');
+          return reply;
+        },
+      });
+      manuallyPaused = true;
+      epoch++;
+      const retry = await I.startAdded(initial.pending, {
+        backupStartPauseEpoch: () => epoch,
+        resumeRestoredTorrent: async (id, backupInstanceId, pausesBefore) => {
+          if (id === lost.id) {
+            uncertainCalls++;
+            manuallyPaused = false;
+          }
+          retried.push([id, backupInstanceId, pausesBefore]);
+          return { ok: true, started: true };
+        },
+      });
+      check('uncertain torrent reply leaves a later manual pause alone ' + JSON.stringify(reply),
+        initial.individualResume && initial.started === 0 && initial.torrentsNotStarted === 1 && initial.torrentsHeld === 1 &&
+        initial.pending.torrentsAdded === 1 && retry.started === 1 &&
+        !I.hasStartTargets(retry.pending) && uncertainCalls === 1 && manuallyPaused &&
+        JSON.stringify(retried) === JSON.stringify([[refused.id, refused.backupInstanceId, 8]]));
+    }
+  }
+
+  {
+    const torrent = { id: 'held-torrent', backupInstanceId: 'a'.repeat(32) };
+    const link = { id: 'held-link', transferInstance: 'b'.repeat(32) };
+    const refused = { id: 'refused-link', transferInstance: 'c'.repeat(32) };
+    const result = await I.startAdded({
+      torrentsAdded: 1, addedTorrents: [torrent], addedDownloads: [link, refused], addedQueueIds: [],
+    }, {
+      resumeRestoredTorrent: async () => ({ ok: true, held: true }),
+      resumeRestoredDownload: async id => id === link.id
+        ? { ok: true, held: true } : { ok: false, code: 'BUSY' },
+    });
+    // Governance starts both storage-held rows as room returns and the user pauses both individually.
+    const manuallyPaused = new Set([torrent.id, link.id]);
+    const resume = async id => {
+      manuallyPaused.delete(id);
+      return { ok: true, started: true };
+    };
+    const retry = await I.startAdded(result.pending, {
+      resumeRestoredTorrent: resume, resumeRestoredDownload: resume,
+    });
+    check('a storage-held torrent and link are never replayed after automatic release and a manual pause',
+      result.torrentsHeld === 1 && result.downloadsHeld === 1 &&
+      result.pending.addedTorrents.length === 0 && result.pending.addedDownloads.length === 1 &&
+      result.pending.addedDownloads[0] === refused && retry.started === 1 && manuallyPaused.size === 2);
   }
 
   calls.length = 0; applied.prefs.length = 0; applied.settings = null;
@@ -681,7 +899,7 @@ async function main() {
       { url: 'https://a.example/file?id=one', name: 'one', folder: null, paused: true, state: 'paused', addedAt: 1 },
       { url: 'https://a.example/file?id=two', name: 'two', folder: null, paused: true, state: 'paused', addedAt: 2 },
     ] };
-    const override = { ...engine, addDownload: async (url) => { added.push(url); return { ok: true, id: `dl_${added.length.toString(16).padStart(32, '0')}` }; } };
+    const override = { ...engine, addDownload: async (url) => { added.push(url); return { ok: true, id: `dl_${added.length.toString(16).padStart(32, '0')}`, transferInstance: 'a'.repeat(32) }; } };
     const result = await I.restoreBackup(file, new Set(['downloads']), mk({ engine: override, existingUrls: [] }));
     check('restore retains two file downloads distinguished by query', result.downloadsAdded === 2 && result.downloadsSkipped === 0 && added.length === 2);
     added.length = 0;
@@ -804,7 +1022,7 @@ async function main() {
     ...engine,
     addDownload: async (url) => {
       restoreTargets.push(url);
-      return { ok: true, id: 'dl_' + 'c'.repeat(32) };
+      return { ok: true, id: 'dl_' + 'c'.repeat(32), transferInstance: 'a'.repeat(32) };
     },
     videoQueueStart: async (queue) => {
       restoreTargets.push(...queue.entries.map(({url}) => url));
@@ -986,7 +1204,7 @@ async function main() {
         seen.push(kind);
         if (reply === 'throw') throw new Error('failed admission');
         if (reply === 'failure') return {ok: false, code: 'BUSY'};
-        return {ok: true, id: reply === 'success' ? id : ''};
+        return {ok: true, id: reply === 'success' ? id : '', transferInstance: 'a'.repeat(32)};
       };
       const result = await I.restoreBackup(repeated, downloadPart, mk({existingUrls: [], engine: {
         addDownload: async () => submit('link', 'dl_' + 'd'.repeat(32)),
@@ -998,7 +1216,7 @@ async function main() {
       check('archive copies share one admission outcome on ' + reply,
         seen.join() === 'link,queue-1' && result.downloadsSkipped === (ok ? 3 : 0) &&
         result.downloadsFailed === (ok ? 0 : 5) && result.downloadsAdded === Number(ok) &&
-        result.downloadsQueued === Number(ok) && result.addedDownloadIds.length === Number(ok) &&
+        result.downloadsQueued === Number(ok) && result.addedDownloads.length === Number(ok) &&
         result.addedQueueIds.length === Number(ok));
     }
     const stale = '/storage/emulated/0/Android/data/com.maglev/files/Download/Staging/.picked/stale/Film';
@@ -1022,7 +1240,7 @@ async function main() {
       existingUrls: [file.url], existingVideoKeys: new Set([I.videoKindKey(page.video.page, 'video')]),
     }));
     check('all archive copies of proven local entries skip without an add',
-      local.downloadsSkipped === 5 && local.downloadsFailed === 0 && !local.addedQueueIds.length && !local.addedDownloadIds.length);
+      local.downloadsSkipped === 5 && local.downloadsFailed === 0 && !local.addedQueueIds.length && !local.addedDownloads.length);
     const videos = Array.from({length: 501}, (_, n) => {
       const url = 'https://video.example/watch?v=' + n;
       return {url, folder: n === 0 || n === 500 ? '/sdcard/Gone' : null, video: {kind: 'video', page: url}};
@@ -1066,9 +1284,9 @@ async function main() {
   check('restore: a video already here (same page, same video id) is skipped', rv2.downloadsSkipped === 1 && rv2.downloadsQueued === 1);
   check('restore: Best keeps Best and 720 stays 720p; Ask (nobody to ask in a background queue) becomes 720p', I.restoreVideoQuality('best') === 'best' && I.restoreVideoQuality('720') === '720p' && I.restoreVideoQuality(undefined) === '720p' && I.restoreVideoQuality('ask') === '720p');
   const released = [];
-  const sa = await I.startAdded({ torrentsAdded: 0, addedTorrents: [], addedDownloadIds: [], addedQueueIds: rv.addedQueueIds }, { ...engine, videoQueueStartAll: async (id) => { released.push(id); return { ok: true, started: 3 }; } });
+  const sa = await I.startAdded({ torrentsAdded: 0, addedTorrents: [], addedDownloads: [], addedQueueIds: rv.addedQueueIds }, { ...engine, videoQueueStartAll: async (id) => { released.push(id); return { ok: true, started: 3 }; } });
   check('restore: Start all releases each restored video queue and counts what it started', released.join() === 'q1,q2' && sa.started === 6 && sa.torrentsNotStarted === 0);
-  check('restore: Start all on an engine without the queue call still resolves', (await I.startAdded({ torrentsAdded: 0, addedTorrents: [], addedDownloadIds: [], addedQueueIds: ['q9'] }, engine)).started === 0);
+  check('restore: Start all on an engine without the queue call still resolves', (await I.startAdded({ torrentsAdded: 0, addedTorrents: [], addedDownloads: [], addedQueueIds: ['q9'] }, engine)).started === 0);
   check('restore: the Video quality setting keeps its own height (360 stays 360p, 1440 stays 1440p)', I.restoreVideoQuality('360') === '360p' && I.restoreVideoQuality('1440') === '1440p' && I.restoreVideoQuality('2160') === '2160p' && I.restoreVideoQuality('1080') === '1080p' && I.restoreVideoQuality('ask') === '720p');
   check('restore: a different video id on the same host is not a duplicate', I.pageKey('https://video.example/watch?v=a') !== I.pageKey('https://video.example/watch?v=b'));
   const pageAudio = (extra) => vid({ pageUrl: 'https://video.example/watch?v=both', ...extra });
