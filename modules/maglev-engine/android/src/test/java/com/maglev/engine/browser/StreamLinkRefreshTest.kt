@@ -5,6 +5,27 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 class StreamLinkRefreshTest {
+    @Test fun nestedPlayerUsesItsParentAndSharesTheFrameBudget() {
+        val page = "https://example.org/watch"
+        val selected = "https://cdn.example.org/master.m3u8?sig=abc"
+        val outer = "<iframe src='/embed/index'>"
+        val frames = mutableListOf<Pair<String, String>>()
+        val result = StreamLinkRefresh.findInFrames(selected, page, outer, listOf("example.org")) { url, parent ->
+            frames.add(url to parent)
+            if (url.endsWith("index")) "<iframe src='/watch#again'><iframe src='https://other.test/a'><iframe src='player'>"
+            else "<a href='$selected'>"
+        }
+        assertEquals(selected, result)
+        val embed = "https://example.org/embed/index"
+        assertEquals(listOf(embed to page, "https://example.org/embed/player" to embed), frames)
+        var calls = 0
+        assertNull(StreamLinkRefresh.findInFrames(selected, page, outer, listOf("example.org")) { _, _ ->
+            calls++
+            "<iframe src='/next$calls'>"
+        })
+        assertEquals(3, calls)
+    }
+
     @Test fun exactSignedRequestIsReturnedWithoutReorderingOrDroppingParameters() {
         val url = "https://cdn.test/manifest?quality=720&range=0-9&sig=a%2Fb+z&&"
         assertEquals(url, StreamLinkRefresh.findFresh(url, "<a href=\"$url\">play</a>"))

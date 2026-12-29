@@ -174,7 +174,7 @@ impl Downloads {
         // A share link is read again on every probe: an address found earlier may have run out.
         let (reply, found) = probe_any(&client, &url, auth.as_ref(), &hdrs).await?;
         self.update(id, |_, l| l.direct = found);
-        self.finalize_pending_sort(id, &reply.name, reply.content_type.as_deref())?;
+        self.finalize_pending_sort(id, &reply.name, reply.content_type.as_deref(), false)?;
         // The name this download wants, and what the folder already holds under it.
         let wanted = self.update(id, |rec, _| {
             (rec.name.is_empty() && !rec.keep_pending)

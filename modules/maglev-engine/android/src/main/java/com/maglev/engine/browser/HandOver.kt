@@ -80,6 +80,7 @@ object HandOver {
      * or too much is already held for downloads that have not finished.
      */
     fun offer(part: File, name: String, mime: String): String? {
+        if (!part.isFile) return null
         val size = part.length()
         reap()
         // Copies nobody has asked for yet make room for this one, oldest first.
@@ -101,6 +102,12 @@ object HandOver {
             return null
         }
         return "http://127.0.0.1:$port/$token/" + Uri.encode(name)
+    }
+
+    /** Removes an offer before it was published to the save sheet. */
+    fun discard(url: String) {
+        val token = Uri.parse(url).pathSegments.firstOrNull() ?: return
+        drop(token)
     }
 
     /**

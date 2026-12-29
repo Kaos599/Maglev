@@ -4,7 +4,7 @@
 //! math) are in `http_dl::stream`; this file holds what needs the list, the files and the machine:
 //!
 //! - `do_probe_stream`: reads the playlist, picks the name, sets the size estimate (`estBytes`).
-//! - `transfer_stream`: reads the playlist again, then fetches the segments of each track: as many at once as the
+//! - `transfer_stream`: takes the probe plan or resolves again, then fetches the segments of each track: as many at once as the
 //!   setting says, written strictly in order, each through the download client (headers, proxy, LAN rules). A segment
 //!   that has arrived waits in memory for the ones before it and gives its request to the next segment. A server that
 //!   takes fewer requests than the setting gets as many as it takes, each free one at once for the next segment; it is
@@ -26,6 +26,7 @@ use tokio::task::JoinError;
 use super::segments::Room;
 use super::*;
 use crate::boost;
+use crate::error::MediaReason;
 use crate::http_dl::redirect::SendError;
 use crate::http_dl::rules::STALL_WINDOW;
 use crate::http_dl::sidecar::{StreamSide, TrackSide};
@@ -64,7 +65,28 @@ pub(super) fn stream_dl_error(e: StreamError) -> DlError {
     match e {
         StreamError::Protected => DlError::StreamProtected,
         StreamError::Live => DlError::StreamLive,
-        StreamError::Unsupported => DlError::StreamUnsupported,
+        StreamError::Empty | StreamError::Nested | StreamError::ChangedInit | StreamError::Unsupported => DlError::StreamUnsupported,
+    }
+}
+
+/// Preserve the specific failure before converting it to a shared download error.
+fn media_reason(failure: &ResolveFail) -> MediaReason {
+    match failure {
+        ResolveFail::Stream(error) => match error {
+            StreamError::Empty => MediaReason::Empty,
+            StreamError::Nested => MediaReason::Nested,
+            StreamError::ChangedInit => MediaReason::ChangedInit,
+            StreamError::Live => MediaReason::Live,
+            StreamError::Protected => MediaReason::Protected,
+            StreamError::Unsupported => MediaReason::Unsupported,
+        },
+        ResolveFail::Fetch(error) => match error {
+            FetchFail::Page => MediaReason::Page,
+            FetchFail::Status(..) => MediaReason::Http,
+            FetchFail::TooBig => MediaReason::TooLarge,
+            FetchFail::RangeIgnored => MediaReason::Unsupported,
+            FetchFail::Send(_) | FetchFail::Body(_) | FetchFail::Short | FetchFail::Sink(_) => MediaReason::Network,
+        },
     }
 }
 
@@ -90,6 +112,8 @@ fn probe_fail_of(r: ResolveFail, typed_host: &str) -> ProbeFail {
 
 /// One track's part file and how far it got.
 struct TrackRun {
+    /// Starts true even for resumed files. Only a successful sync clears it.
+    needs_sync: bool,
     file: Arc<File>,
     /// Segments written (the init segment counts as the first).
     done: usize,
@@ -97,6 +121,67 @@ struct TrackRun {
     bytes: u64,
     /// Byte length of the last whole segment (saved so a later add of the same video can check it).
     last_len: u64,
+}
+
+/// One sequence for the shared request window, memory reservations and retries.
+/// Alternate pending segments until one track ends. Whole files stream directly
+/// to disk and keep their own pass. The order stores only offsets and lengths.
+struct TrackOrder {
+    first: usize,
+    start: [usize; 2],
+    left: [usize; 2],
+}
+
+impl TrackOrder {
+    /// A successful response clears the shared server backoff. Never let a video
+    /// server do that for a different audio server, even partway through a playlist.
+    fn can_pair(tracks: &[TrackPlan], runs: &[TrackRun]) -> bool {
+        if tracks.len() != 2 || tracks.iter().zip(runs).any(|(t, r)| r.done >= t.items.len()) {
+            return false;
+        }
+        let Ok(first) = reqwest::Url::parse(&tracks[0].items[runs[0].done].url) else { return false };
+        if !matches!(first.scheme(), "http" | "https") { return false; }
+        let origin = first.origin();
+        // The common case is already canonical. The slash includes the full authority.
+        let prefix = format!("{}/", origin.ascii_serialization());
+        tracks.iter().zip(runs).all(|(track, run)| track.items[run.done..].iter().all(|s| {
+            !s.whole_file && (s.url.starts_with(&prefix)
+                || reqwest::Url::parse(&s.url).is_ok_and(|url| url.origin() == origin))
+        }))
+    }
+
+    fn new(first: usize, tracks: &[TrackPlan], runs: &[TrackRun]) -> Self {
+        let pair = first == 0 && Self::can_pair(tracks, runs);
+        let mut order = Self { first, start: [0; 2], left: [0; 2] };
+        for lane in 0..=usize::from(pair) {
+            let i = first + lane;
+            order.start[lane] = runs[i].done;
+            order.left[lane] = tracks[i].items.len().saturating_sub(runs[i].done);
+        }
+        order
+    }
+
+    fn len(&self) -> usize {
+        self.left[0] + self.left[1]
+    }
+
+    fn position(&self, seq: usize) -> (usize, usize) {
+        let pairs = self.left[0].min(self.left[1]);
+        let (lane, offset) = if seq < pairs * 2 {
+            (seq % 2, seq / 2)
+        } else {
+            (usize::from(self.left[1] > self.left[0]), seq - pairs)
+        };
+        (self.first + lane, self.start[lane] + offset)
+    }
+
+    fn written(&self, runs: &[TrackRun]) -> usize {
+        let mut count = runs[self.first].done - self.start[0];
+        if self.left[1] > 0 {
+            count += runs[self.first + 1].done - self.start[1];
+        }
+        count
+    }
 }
 
 enum TrackEnd {
@@ -136,7 +221,7 @@ struct Flight {
     mobile: bool,
     /// A fetch that ended and waits for its turn to be written.
     result: Option<Result<Fetched, JoinError>>,
-    /// The request slot (`lanes` or `mobile_lanes` in `run_track`) whose client the request went out on.
+    /// The request slot whose client the request went out on.
     lane: usize,
     /// When its last request was sent.
     asked: Instant,
@@ -191,6 +276,37 @@ fn free_lane(window: &Window, mobile: bool, n: usize) -> usize {
     (0..n).find(|l| !busy(*l)).unwrap_or(0)
 }
 
+/// One network's lane clients. Each lane has its own connection pool, reused when
+/// the transfer moves to another track or waits to retry.
+#[derive(Default)]
+struct StreamLanes {
+    base: Option<Client>,
+    contexts: Vec<ReqCtx>,
+}
+
+impl StreamLanes {
+    fn use_client(&mut self, client: Client) {
+        if self.base.as_ref().is_none_or(|base| !base.shares_pool(&client)) {
+            self.contexts.clear();
+            self.base = Some(client);
+        }
+    }
+
+    fn context(&mut self, template: &ReqCtx, window: &Window, mobile: bool, limit: usize) -> (usize, &ReqCtx) {
+        let i = free_lane(window, mobile, limit);
+        while i >= self.contexts.len() {
+            let base = self.base.as_ref().unwrap_or(&template.client);
+            let mut ctx = template.clone();
+            ctx.client = base.fresh().unwrap_or_else(|e| {
+                warn!("stream lane client failed: {e}");
+                base.clone()
+            });
+            self.contexts.push(ctx);
+        }
+        (i, &self.contexts[i])
+    }
+}
+
 /// The segments being fetched. Dropping it cancels them.
 struct Window(VecDeque<Flight>);
 
@@ -213,7 +329,11 @@ impl Window {
             for f in self.0.iter_mut() {
                 if let Some(Poll::Ready(r)) = f.handle.as_mut().map(|h| Pin::new(h).poll(cx)) {
                     if !f.mobile && (matches!(r, Ok(Ok(_))) || budget.got(f.seq) > 0) {
-                        room.served(Instant::now());
+                        let now = Instant::now();
+                        if matches!(r, Ok(Ok(_))) {
+                            room.completed(f.asked, now);
+                        }
+                        room.served(now);
                     }
                     f.handle = None;
                     f.result = Some(r);
@@ -477,10 +597,16 @@ impl Downloads {
         new_parts: Option<&PartsSpec>,
     ) -> Result<Resolved, ResolveFail> {
         if spec.kind != StreamKind::Parts {
-            let resolved = stream::resolve(ctx, url, spec).await?;
             // An audio save (`.m4a`, or `.mp3` made from it) takes only the sound of the stream.
-            let audio = self.update(id, |r, _| r.extract_audio).unwrap_or(false);
-            return Ok(if audio { resolved.audio_only() } else { resolved });
+            let (extract, auto_extract) = self
+                .update(id, |r, _| (r.extract_audio, r.auto_extract_audio))
+                .unwrap_or_default();
+            let resolved = stream::resolve_for_mode(ctx, url, spec, extract && !auto_extract).await?;
+            // An automatic audio save must still find a compatible single sound track when resolved again.
+            if auto_extract && !resolved.is_tagged_aac_audio_only() {
+                return Err(StreamError::Unsupported.into());
+            }
+            return Ok(if extract { resolved.audio_only() } else { resolved });
         }
         // A relink brings its own two links, which are stored only once the link is accepted.
         match new_parts.cloned().or_else(|| self.update(id, |_, l| l.two_files.clone()).flatten()) {
@@ -504,9 +630,14 @@ impl Downloads {
         let base = plan::base_name(requested.as_deref(), &url);
         // An audio save is named for what it ends as: `.mp3` when converted, else `.m4a` (the sound copied out of the
         // stream without re-encoding, with or without tags). Left as `.ts` it would not play as a sound file in most apps.
-        let (extract, convert) = self
-            .update(id, |r, _| (r.extract_audio, r.audio_convert.as_ref().and_then(|c| convert_ext(Some(c.format.as_str())))))
-            .unwrap_or((false, None));
+        let (extract, first_probe, convert) = self
+            .update(id, |r, _| {
+                (r.extract_audio, r.name.is_empty(), r.audio_convert.as_ref().and_then(|c| convert_ext(Some(c.format.as_str()))))
+            })
+            .ok_or(ProbeFail::Net)?;
+        let auto_extract = first_probe && !extract && resolved.is_tagged_aac_audio_only();
+        let extract = extract || auto_extract;
+        let resolved = if auto_extract { resolved.audio_only() } else { resolved };
         // A video stream of one MPEG-TS track is rewrapped into an MP4 after the download, so it is named `.mp4` from
         // the start. A `.ts` plays in few gallery and chat apps; the rewrap keeps every byte of picture and sound.
         let rewrap = !extract && resolved.remuxable_ts(st.kind);
@@ -520,7 +651,7 @@ impl Downloads {
         let total_items = resolved.total_items();
         // An estimate larger than the whole volume is no size at all: it is not stored, so no space check refuses on it.
         let est = plan::usable_est(resolved.est_bytes, self.estimate_volume_total());
-        self.finalize_pending_sort(id, &wanted, None)?;
+        self.finalize_pending_sort(id, &wanted, None, auto_extract)?;
         // Maglev's own parts or finished file of this same video, when the add came from a site read.
         let shape: Vec<(String, usize)> = resolved
             .tracks
@@ -564,10 +695,25 @@ impl Downloads {
                     rec.held = on_disk.min(rec.size.unwrap_or(u64::MAX));
                 }
                 rec.remux_to_mp4 = rewrap;
+                if auto_extract {
+                    rec.extract_audio = true;
+                    rec.auto_extract_audio = true;
+                }
             } else if rec.remux_to_mp4 && !rewrap {
                 // The name is fixed at the first probe. A later probe (a new link, a restart) that no longer finds one
                 // MPEG-TS track has bytes that already end as the `.mp4` the name says, with no rewrap.
                 rec.remux_to_mp4 = false;
+            }
+            // Keep signed segment URLs only for this task's direct handoff. Queues, relinks and
+            // interrupted transfers release the plan in step_locked and must resolve afresh.
+            if st.kind != StreamKind::Parts && rec.existing.is_none() && rec.held == 0 && rec.url == url
+                && matches!(rec.state, State::Resolving | State::Downloading)
+            {
+                if let Some(live) = inner.live.get_mut(id) {
+                    if live.task.as_ref().map(|t| t.id()) == tokio::task::try_id() {
+                        live.probed_stream = Some((Instant::now(), url, st.spec(), resolved));
+                    }
+                }
             }
         }
         Ok(())
@@ -597,7 +743,12 @@ impl Downloads {
             origin_https: is_https(clean.as_str()),
             origin_port: fetch::port_of(clean.as_str()),
         };
-        stream::probe(&ctx, clean.as_str(), opts.list_stream_qualities).await.map_err(|e| probe_error(probe_fail_of(e, &host)))
+        stream::probe(&ctx, clean.as_str(), opts.list_stream_qualities).await.map_err(|(stage, failure)| {
+            let reason = media_reason(&failure);
+            let mut err = probe_error(probe_fail_of(failure, &host));
+            err.media = Some((stage, reason));
+            err
+        })
     }
 
     /// Kotlin finished (or failed) joining parts or extracting the audio track into `<name>`.
@@ -934,13 +1085,16 @@ impl Downloads {
     /// Saves where every track stands, once its bytes are on storage. None when an event came in between or the download
     /// was removed. The outer error is a failed sync: the older record stays, and it is the event to stop with
     /// (`sync_failed`), because the bytes since that record may be gone. The inner one is about the record alone.
-    fn flush_stream_side(&self, c: &StreamCtx<'_>, runs: &[TrackRun]) -> Option<Result<io::Result<()>, Event>> {
+    fn flush_stream_side(&self, c: &StreamCtx<'_>, runs: &mut [TrackRun]) -> Option<Result<io::Result<()>, Event>> {
         let (ticket, origin) = self.side_ticket(c.id, |r| r.video.as_ref().and_then(|v| v.sidecar_origin()))?;
         tokio::task::block_in_place(|| {
             let mut on_storage = true;
-            for r in runs {
+            // Audio and video advance separately. Keep the full resume record,
+            // but skip the barrier for a track unchanged since its last sync.
+            for r in runs.iter_mut().filter(|r| r.needs_sync) {
                 match self.sync_bytes(c.id, || r.file.sync_data()) {
-                    Ok(synced) => on_storage &= synced == Synced::OnStorage,
+                    Ok(Synced::OnStorage) => r.needs_sync = false,
+                    Ok(Synced::NoSyncHere) => on_storage = false,
                     Err(ev) => return Some(Err(ev)),
                 }
             }
@@ -968,7 +1122,7 @@ impl Downloads {
 
     /// `flush_stream_side` where a record that wasn't written doesn't matter, since the older one stays true. False when
     /// a sync failed: the download has been stopped, and so must the transfer.
-    fn stream_kept(self: &Arc<Self>, c: &StreamCtx<'_>, runs: &[TrackRun]) -> bool {
+    fn stream_kept(self: &Arc<Self>, c: &StreamCtx<'_>, runs: &mut [TrackRun]) -> bool {
         match self.flush_stream_side(c, runs) {
             Some(Err(ev)) => {
                 self.sync_failed(c.id, ev);
@@ -980,6 +1134,16 @@ impl Downloads {
 
     /// The transfer task of a stream download.
     pub(super) async fn transfer_stream(self: Arc<Self>, id: String) {
+        let mut expired = false;
+        self.clone().stream_attempt(id.clone(), &mut expired).await;
+        if expired && self.state_of(&id) == Some(State::Downloading) {
+            // The single-use plan has been consumed. Drop the first attempt's files, lanes and
+            // pending bodies before resolving again. A second expiry follows normal status handling.
+            self.stream_attempt(id, &mut expired).await;
+        }
+    }
+
+    async fn stream_attempt(self: Arc<Self>, id: String, expired: &mut bool) {
         // A download restored before its probe ran has no name yet.
         let probed = self.update(&id, |r, _| !r.name.is_empty()).unwrap_or(false);
         if !probed {
@@ -1059,11 +1223,16 @@ impl Downloads {
             return;
         };
 
-        // Read the playlists again: segment links are never saved. Verify a
-        // recovered prefix against the exact resolved plan the writer will use.
+        // A fresh start already fetched these playlists. Never reuse that plan for a retry or recovery.
+        let mut initial = self.update(&id, |_, live| live.probed_stream.take()).flatten()
+            .filter(|(when, source, pick, _)| !verify && bytes == 0 && done == 0
+                && source == &url && pick == &spec && when.elapsed() < Duration::from_secs(10))
+            .map(|(_, _, _, plan)| plan);
+        let reused_probe = initial.is_some();
         let (resolved, mut runs) = loop {
             let active = || self.state_of(&id) == Some(State::Downloading);
             if !active() { return; }
+            if let Some(plan) = initial.take() { break (plan, Vec::new()); }
             let failure = match self.resolve_stream(&id, &ctx, &url, &spec, None).await {
                 Ok(r) if !verify => break (r, Vec::new()),
                 Ok(r) => {
@@ -1177,7 +1346,7 @@ impl Downloads {
                     (done, bytes, last_len) = (0, 0, 0);
                 }
             }
-            runs.push(TrackRun { file: Arc::new(file), done, bytes, last_len });
+            runs.push(TrackRun { needs_sync: true, file: Arc::new(file), done, bytes, last_len });
         }
         let c = StreamCtx { id: &id, ctx: &ctx, folder: &folder, name: &name, url: &url, est, tracks };
         // A track that starts over loses its saved position before its bytes: with Maglev closed in between, that
@@ -1186,7 +1355,7 @@ impl Downloads {
             s.tracks.iter().enumerate().any(|(i, t)| runs.get(i).map_or(true, |r| r.bytes < t.bytes))
         });
         while behind {
-            match self.flush_stream_side(&c, &runs) {
+            match self.flush_stream_side(&c, &mut runs) {
                 Some(Ok(Ok(()))) => break,
                 Some(Ok(Err(e))) => {
                     self.dispatch(&id, storage_event(&e));
@@ -1211,7 +1380,8 @@ impl Downloads {
                 s.segments_done = done0;
             }
         });
-        for r in runs.iter().skip(opened) {
+        for r in runs.iter_mut().skip(opened) {
+            r.needs_sync = true;
             if let Err(e) = r.file.set_len(r.bytes) {
                 self.dispatch(&id, io_event(&e, 0));
                 return;
@@ -1246,26 +1416,30 @@ impl Downloads {
         });
         let mut keys: HashMap<String, [u8; 16]> = HashMap::new();
         let mut clock = StallClock::new(Instant::now());
-        // How many requests the server takes at once over Wi-Fi. Every track asks the same site, so what one learned the
-        // next one knows.
+        // One Wi-Fi limit for the download. Only tracks sharing an origin can occupy it together.
         let mut room = Room::new(self.stream_chunks(&id).clamp(1, stream::MAX_IN_FLIGHT as u32) as usize);
+        let mut lanes = [StreamLanes::default(), StreamLanes::default()];
         for ti in 0..tracks.len() {
+            let order = TrackOrder::new(ti, tracks, &runs);
+            if order.len() == 0 { continue; }
             // The estimates of `may_open_next` only decide how many requests to open; this counts the real bytes of
             // every body, in the one memory all streams share. Made before the window, so it ends after the bytes do.
             let chunks = self.stream_chunks(&id);
             let budget = Arc::new(self.segment_memory.budget(stream::in_flight_bytes_cap(chunks)));
             let mut window = Window(VecDeque::new());
             loop {
-                if runs[ti].done >= tracks[ti].items.len() {
+                if order.written(&runs) >= order.len() {
                     break;
                 }
-                let end = self.run_track(&c, ti, &mut runs, &mut keys, &mut clock, &mut boost, chunks, &mut window, &budget, &mut room).await;
-                window.give_back(runs[ti].done, &budget, &mut room).await;
+                let end = self.run_track(
+                    &c, &order, &mut runs, &mut keys, &mut clock, &mut boost, chunks, &mut window, &budget, &mut room, &mut lanes,
+                ).await;
+                window.give_back(order.written(&runs), &budget, &mut room).await;
                 match end {
                     TrackEnd::Done => break,
                     TrackEnd::Stopped => return,
                     TrackEnd::Broken => {
-                        if !self.stream_kept(&c, &runs) {
+                        if !self.stream_kept(&c, &mut runs) {
                             return;
                         }
                         if !self.after_break(&id, &mut clock).await {
@@ -1273,12 +1447,18 @@ impl Downloads {
                         }
                     }
                     TrackEnd::Stalled => {
+                        // A network change can leave an idle connection half open.
+                        lanes = Default::default();
                         if !self.stall_retry(&id, Some(&mut clock)).await {
                             return;
                         }
                     }
+                    TrackEnd::Status(404 | 410, _) if reused_probe && runs.iter().all(|r| r.done == 0 && r.bytes == 0) => {
+                        *expired = true;
+                        return;
+                    }
                     TrackEnd::Status(s, ra) => {
-                        if !self.stream_kept(&c, &runs) {
+                        if !self.stream_kept(&c, &mut runs) {
                             return;
                         }
                         let waiting_since = Instant::now();
@@ -1289,7 +1469,7 @@ impl Downloads {
                         clock.excuse(waiting_since.elapsed(), Instant::now());
                     }
                     TrackEnd::Send(e) => {
-                        if !self.stream_kept(&c, &runs) {
+                        if !self.stream_kept(&c, &mut runs) {
                             return;
                         }
                         if let Some(r) = refusal(&e, &typed_host) {
@@ -1303,7 +1483,7 @@ impl Downloads {
                     TrackEnd::Fatal(ev) => {
                         // Its own reason is the one to show. After a failed sync, only the transfer that still has the
                         // download may stop it.
-                        if matches!(self.flush_stream_side(&c, &runs), Some(Err(_))) {
+                        if matches!(self.flush_stream_side(&c, &mut runs), Some(Err(_))) {
                             self.sync_failed(&id, ev);
                         } else if ev != Event::StreamRefused(DlError::NotAFile) || !self.page_waits(&id) {
                             // A web page in place of a piece waits for you instead, with the pieces saved so far.
@@ -1330,6 +1510,9 @@ impl Downloads {
             r.held = held;
             r.size = Some(held);
             r.mux_needed = mux;
+            if !r.stream.as_ref().is_some_and(|s| s.uses_site_language()) {
+                r.mux_language = mux_language(resolved.audio_language.as_deref());
+            }
             r.mux_progress = None;
             if let Some(s) = r.stream.as_mut() {
                 s.segments_done = s.segments_total;
@@ -1431,7 +1614,7 @@ impl Downloads {
     async fn run_track(
         self: &Arc<Self>,
         c: &StreamCtx<'_>,
-        ti: usize,
+        order: &TrackOrder,
         runs: &mut Vec<TrackRun>,
         keys: &mut HashMap<String, [u8; 16]>,
         clock: &mut StallClock,
@@ -1440,14 +1623,25 @@ impl Downloads {
         window: &mut Window,
         budget: &Arc<stream::ByteBudget>,
         room: &mut Room,
+        lanes: &mut [StreamLanes; 2],
     ) -> TrackEnd {
-        let items = &c.tracks[ti].items;
-        let total = items.len();
-        let file = runs[ti].file.clone();
+        let total = order.len();
+        let item = |seq| {
+            let (track, index) = order.position(seq);
+            &c.tracks[track].items[index]
+        };
 
+        // A proxy change can replace the cached client during a retry wait.
+        let Ok(client) = self.client_for_id(c.id) else {
+            return TrackEnd::Fatal(Event::Transient { attempts: MAX_ATTEMPTS });
+        };
+        let mut wifi_ctx = c.ctx.clone();
+        wifi_ctx.client = client;
         // One whole file (DASH `SegmentBase`): streamed to disk, not held in memory.
-        if total == 1 && items[0].whole_file {
-            let resp = match c.ctx.send(&items[0].url, None).await {
+        if total == 1 && item(0).whole_file {
+            let ti = order.first;
+            let file = runs[ti].file.clone();
+            let resp = match wifi_ctx.send(&item(0).url, None).await {
                 Ok(r) => r,
                 Err(e) => return TrackEnd::Send(e),
             };
@@ -1466,7 +1660,8 @@ impl Downloads {
                 return end_of_fail(FetchFail::Page);
             }
             let prior_bytes: u64 = runs.iter().enumerate().filter(|(i, _)| *i != ti).map(|(_, r)| r.bytes).sum();
-            return match self.stream_body_with_base(c.id, resp, &file, 0, None, clock, prior_bytes).await {
+            runs[ti].needs_sync = true;
+            let end = match self.stream_body_with_base(c.id, resp, &file, 0, None, clock, prior_bytes).await {
                 Streamed::Done(pos) => {
                     let _ = tokio::task::block_in_place(|| file.set_len(pos));
                     runs[ti].bytes = pos;
@@ -1497,24 +1692,24 @@ impl Downloads {
                 }
                 Streamed::Stopped => TrackEnd::Stopped,
             };
+            return match end {
+                TrackEnd::Done | TrackEnd::Stalled => self.end_track(c, runs, end),
+                _ => end,
+            };
         }
 
-        let mut next = runs[ti].done + window.0.len();
+        let mut written = order.written(runs);
+        let mut next = written + window.0.len();
         let mut biggest_seen: u64 = 0;
-        // One client per request slot, so the segments in flight go over as many connections as the setting asks, also
-        // when the server speaks HTTP/2 (one client keeps one HTTP/2 connection per host; see `own_client`).
-        let lane = |base: &ReqCtx, mobile: bool| {
-            let mut cx = base.clone();
-            if let Some(client) = self.own_client(c.id, mobile) {
-                cx.client = client;
-            }
-            cx
-        };
-        let lanes: Vec<ReqCtx> = (0..=chunks.clamp(1, stream::MAX_IN_FLIGHT as u32)).map(|_| lane(c.ctx, false)).collect();
-        let mobile_lanes: Vec<ReqCtx> =
-            boost.as_ref().map(|m| (0..m.cap.max(1)).map(|_| lane(&m.ctx, true)).collect()).unwrap_or_default();
+        let [wifi_lanes, mobile_lanes] = lanes;
+        wifi_lanes.use_client(wifi_ctx.client.clone());
+        let mobile_client = boost.as_ref().filter(|m| !m.off).and_then(|_| self.boost_client(c.id));
+        let mobile_available = mobile_client.is_some();
+        if let Some(client) = mobile_client {
+            mobile_lanes.use_client(client);
+        }
         let mut limit = self.update(c.id, |r, _| r.down_limit_bps).unwrap_or(0);
-        let start_bytes = runs[ti].bytes;
+        let start_bytes: u64 = runs.iter().map(|r| r.bytes).sum();
         let mut pacer = Pacer::default();
         let mut paced = start_bytes;
         let mut last_flush = Instant::now();
@@ -1551,8 +1746,8 @@ impl Downloads {
             if room.now >= room.most && window.0.front().is_some_and(Flight::waits) {
                 let open = |f: &Flight| !f.mobile && f.handle.as_ref().is_some_and(|h| !h.is_finished());
                 loop {
-                    let flying: Vec<u64> = window.0.iter().filter(|f| open(f)).map(|f| f.weight).collect();
-                    if stream::may_start(&flying, window.0[0].weight, chunks, stream::in_flight_bytes_cap(chunks)) {
+                    let flying = window.0.iter().filter(|f| open(f)).map(|f| f.weight);
+                    if stream::may_start(flying, window.0[0].weight, chunks, stream::in_flight_bytes_cap(chunks)) {
                         break;
                     }
                     let Some(f) = window.0.iter_mut().rev().find(|f| open(f)) else { break };
@@ -1586,27 +1781,27 @@ impl Downloads {
                 if f.mobile || f.handle.is_some() || f.result.is_some() {
                     continue;
                 }
-                let flying: Vec<u64> = window.0.iter().filter(|f| !f.mobile && f.handle.is_some()).map(|f| f.weight).collect();
+                let flying = window.0.iter().filter(|f| !f.mobile && f.handle.is_some()).map(|f| f.weight);
                 let place = window.0.iter().take(i).filter(|f| !f.mobile).count();
-                if i != 0 && ((place >= most && !ahead) || !stream::may_start(&flying, f.weight, chunks, budget.cap())) {
+                if i != 0 && ((place >= most && !ahead) || !stream::may_start(flying, f.weight, chunks, budget.cap())) {
                     break;
                 }
                 let seq = f.seq;
-                let l = free_lane(window, false, lanes.len());
-                let handle = self.spawn_piece(&lanes[l], &items[seq].url, items[seq].range, seq, budget);
+                let (l, cx) = wifi_lanes.context(&wifi_ctx, window, false, most + 1);
+                let handle = self.spawn_piece(cx, &item(seq).url, item(seq).range, seq, budget);
                 window.0[i].handle = Some(handle);
                 window.0[i].lane = l;
                 window.0[i].asked = Instant::now();
             }
             while failed.is_none() && refused.is_none() && next < total && window.open_wifi() < room.now {
-                let weight = stream::segment_weight(items[next].range, biggest_seen);
-                let flying: Vec<u64> = window.0.iter().filter(|f| !f.mobile && f.handle.is_some()).map(|f| f.weight).collect();
-                let arrived: Vec<u64> = window.0.iter().filter(|f| !f.mobile).filter_map(Flight::arrived).collect();
-                if !stream::may_open_next(&flying, &arrived, weight, chunks, budget.cap(), ahead) {
+                let weight = stream::segment_weight(item(next).range, biggest_seen);
+                let flying = window.0.iter().filter(|f| !f.mobile && f.handle.is_some()).map(|f| f.weight);
+                let arrived = window.0.iter().filter(|f| !f.mobile).filter_map(Flight::arrived);
+                if !stream::may_open_next(flying, arrived, weight, chunks, budget.cap(), ahead) {
                     break;
                 }
-                let l = free_lane(window, false, lanes.len());
-                let handle = self.spawn_piece(&lanes[l], &items[next].url, items[next].range, next, budget);
+                let (l, cx) = wifi_lanes.context(&wifi_ctx, window, false, most + 1);
+                let handle = self.spawn_piece(cx, &item(next).url, item(next).range, next, budget);
                 window.0.push_back(Flight { seq: next, handle: Some(handle), weight, mobile: false, result: None, lane: l, asked: Instant::now() });
                 next += 1;
             }
@@ -1624,7 +1819,8 @@ impl Downloads {
             }
             // Mobile data takes the next new segments on top of the Wi-Fi slots.
             if let Some(m) = boost.as_ref() {
-                let open = !m.off
+                let open = mobile_available
+                    && !m.off
                     && failed.is_none()
                     && boost::enabled()
                     && m.pause_until.is_none_or(|t| Instant::now() >= t)
@@ -1633,12 +1829,11 @@ impl Downloads {
                 while open
                     && next < total
                     && window.0.iter().filter(|f| f.mobile).count() < m.cap
-                    && !boost::skip_host(&host_lower(&items[next].url))
+                    && !boost::skip_host(&host_lower(&item(next).url))
                 {
-                    let weight = stream::segment_weight(items[next].range, biggest_seen);
-                    let l = free_lane(window, true, mobile_lanes.len());
-                    let cx = mobile_lanes.get(l).unwrap_or(&m.ctx);
-                    let handle = self.spawn_piece(cx, &items[next].url, items[next].range, next, budget);
+                    let weight = stream::segment_weight(item(next).range, biggest_seen);
+                    let (l, cx) = mobile_lanes.context(&m.ctx, window, true, m.cap.max(1));
+                    let handle = self.spawn_piece(cx, &item(next).url, item(next).range, next, budget);
                     window.0.push_back(Flight { seq: next, handle: Some(handle), weight, mobile: true, result: None, lane: l, asked: Instant::now() });
                     next += 1;
                 }
@@ -1666,7 +1861,7 @@ impl Downloads {
                     clock.on_bytes(Instant::now(), came);
                     self.update(c.id, |_, live| live.stalled = false);
                 }
-                let got = budget.got(runs[ti].done);
+                let got = budget.got(written);
                 let fresh = front_seen.replace(got).map_or(0, |seen| got.saturating_sub(seen));
                 if fresh > 0 {
                     clock.on_bytes(Instant::now(), fresh);
@@ -1695,14 +1890,15 @@ impl Downloads {
             biggest_seen = biggest_seen.max(bytes.len() as u64);
 
             // Decrypt (HLS AES-128). The key is fetched once per link and kept in memory only.
-            let idx = runs[ti].done;
-            let data = match &items[idx].key {
+            let (ti, idx) = order.position(written);
+            debug_assert_eq!(runs[ti].done, idx);
+            let data = match &c.tracks[ti].items[idx].key {
                 None => bytes,
                 Some(k) => {
                     let cached = keys.get(&k.uri).copied();
                     let key = match cached {
                         Some(v) => v,
-                        None => match fetch_key(c.ctx, &k.uri, window, room, budget).await {
+                        None => match fetch_key(&wifi_ctx, &k.uri, window, room, budget).await {
                             Ok(v) => {
                                 keys.insert(k.uri.clone(), v);
                                 v
@@ -1710,7 +1906,7 @@ impl Downloads {
                             Err(end) => return end,
                         },
                     };
-                    match tokio::task::block_in_place(|| fetch::decrypt_aes128_cbc(&key, &k.iv, &bytes)) {
+                    match tokio::task::block_in_place(|| fetch::decrypt_aes128_cbc(&key, &k.iv, bytes)) {
                         Ok(d) => d,
                         Err(_) => return TrackEnd::Fatal(Event::StreamRefused(DlError::StreamUnsupported)),
                     }
@@ -1737,7 +1933,8 @@ impl Downloads {
                 clock.excuse(waiting_since.elapsed(), Instant::now());
             }
             let pos = runs[ti].bytes;
-            if let Err(e) = tokio::task::block_in_place(|| write_all_at(&file, slice, pos)) {
+            runs[ti].needs_sync = true;
+            if let Err(e) = tokio::task::block_in_place(|| write_all_at(&runs[ti].file, slice, pos)) {
                 let n = self.update(c.id, |_, l| l.attempts).unwrap_or(0);
                 self.flush_stream_side(c, runs);
                 let ev = io_event(&e, n);
@@ -1749,7 +1946,8 @@ impl Downloads {
             wrote = Some(Instant::now());
             // Written: its memory goes back to the segments waiting behind it.
             drop(data);
-            budget.release(idx);
+            budget.release(written);
+            written += 1;
 
             let held: u64 = runs.iter().map(|r| r.bytes).sum();
             let done_sum: usize = runs.iter().map(|r| r.done).sum();
@@ -1802,7 +2000,7 @@ impl Downloads {
                 }
             }
             if limit > 0 {
-                let got = runs[ti].bytes;
+                let got = held;
                 let wait = pacer.reserve(Instant::now(), got - paced, limit);
                 paced = got;
                 if !wait.is_zero() {
@@ -1816,7 +2014,7 @@ impl Downloads {
 
     /// Saves where every track stands and ends the run of this one with `end`, or with the storage's error when what was
     /// written can't be put there.
-    fn end_track(&self, c: &StreamCtx<'_>, runs: &[TrackRun], end: TrackEnd) -> TrackEnd {
+    fn end_track(&self, c: &StreamCtx<'_>, runs: &mut [TrackRun], end: TrackEnd) -> TrackEnd {
         match self.flush_stream_side(c, runs) {
             Some(Err(ev)) => TrackEnd::Fatal(ev),
             _ => end,
@@ -1854,6 +2052,75 @@ mod tests {
         let old = StreamSpec { variant_id: "v1".into(), ..choice.clone() };
         assert!(!confirms_stream(&old, Some(&choice)));
         assert!(confirms_stream(&old, None));
+    }
+
+    #[test]
+    fn another_origin_cannot_clear_audio_retry_after() {
+        let (rt, dir, d, file) = super::super::tests::gap_download("audio_retry_after");
+        let Ok(ctx) = d.req_ctx("dl_a") else { panic!("no request context") };
+        rt.block_on(async {
+            let video = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let audio = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let segment = |socket: &TcpListener| stream::Segment::plain(format!("http://{}/one.ts", socket.local_addr().unwrap()));
+            let tracks = [
+                TrackPlan { role: stream::TrackRole::Video, items: vec![segment(&video)], fmp4: false },
+                TrackPlan { role: stream::TrackRole::Audio, items: vec![segment(&audio)], fmp4: false },
+            ];
+            tokio::spawn(async move {
+                let (mut socket, _) = video.accept().await.unwrap();
+                socket.read(&mut [0u8; 2048]).await.unwrap();
+                tokio::time::sleep(Duration::from_millis(150)).await;
+                socket.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 3\r\nConnection: close\r\n\r\nabc").await.unwrap();
+            });
+            let requests = Arc::new(AtomicUsize::new(0));
+            let count = requests.clone();
+            tokio::spawn(async move {
+                while let Ok((mut socket, _)) = audio.accept().await {
+                    socket.read(&mut [0u8; 2048]).await.unwrap();
+                    count.fetch_add(1, Ordering::SeqCst);
+                    socket.write_all(b"HTTP/1.1 429 Busy\r\nRetry-After: 60\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await.unwrap();
+                }
+            });
+            let c = StreamCtx { id: "dl_a", ctx: &ctx, folder: &dir, name: "a.bin", url: &tracks[0].items[0].url, est: None, tracks: &tracks };
+            let mut runs = [file, File::create(dir.join("sound.part")).unwrap()].into_iter()
+                .map(|f| TrackRun { needs_sync: true, file: Arc::new(f), done: 0, bytes: 0, last_len: 0 }).collect::<Vec<_>>();
+            let mut room = Room::new(2);
+            let mut delayed = false;
+            for i in 0..2 {
+                let order = TrackOrder::new(i, &tracks, &runs);
+                let end = d.run_track(
+                    &c, &order, &mut runs, &mut HashMap::new(), &mut StallClock::new(Instant::now()), &mut None,
+                    2, &mut Window(VecDeque::new()), &Arc::new(stream::ByteBudget::new(stream::in_flight_bytes_cap(2))), &mut room, &mut Default::default(),
+                ).await;
+                if matches!(end, TrackEnd::Status(429, Some(left)) if left > Duration::from_secs(50)) {
+                    delayed = true;
+                    break;
+                }
+                assert!(matches!(end, TrackEnd::Done));
+            }
+            assert!(delayed, "the full retry delay must reach the scheduler");
+            assert_eq!(requests.load(Ordering::SeqCst), 1, "another origin must not allow an early retry");
+            assert_eq!(runs[0].bytes, 3);
+            assert_eq!(runs[1].bytes, 0);
+        });
+        rt.shutdown_background();
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn both_tracks_keep_their_own_order_across_uneven_resumes() {
+        for video in 0..6 {
+            for audio in 0..6 {
+                let order = TrackOrder { first: 0, start: [4, 7], left: [video, audio] };
+                let mut next = order.start;
+                for seq in 0..order.len() {
+                    let (lane, idx) = order.position(seq);
+                    assert_eq!(idx, next[lane]);
+                    next[lane] += 1;
+                }
+                assert_eq!(next, [4 + video, 7 + audio]);
+            }
+        }
     }
 
     #[test]
@@ -1964,11 +2231,14 @@ mod tests {
         let items = (0..3).map(|n| stream::Segment::plain(format!("http://127.0.0.1:1/{n}.ts"))).collect();
         let tracks = [TrackPlan { role: crate::http_dl::stream::TrackRole::Main, items, fmp4: false }];
         let c = StreamCtx { id: "dl_a", ctx: &ctx, folder: &dir, name: "a.bin", url: "http://127.0.0.1:1/index.m3u8", est: None, tracks: &tracks };
-        let mut runs = vec![TrackRun { file: Arc::new(file), done: 0, bytes: 0, last_len: 0 }];
+        let mut runs = vec![TrackRun { needs_sync: true, file: Arc::new(file), done: 0, bytes: 0, last_len: 0 }];
         let (budget, mut room, t0) = (Arc::new(stream::ByteBudget::new(1024)), Room::new(4), Instant::now());
         assert!(room.refused(0, t0, Some(Duration::from_secs(600)), t0));
         let (mut keys, mut clock, mut boost, mut window) = (HashMap::new(), StallClock::new(t0), None, Window(VecDeque::new()));
-        let end = rt.block_on(d.run_track(&c, 0, &mut runs, &mut keys, &mut clock, &mut boost, 4, &mut window, &budget, &mut room));
+        let mut lanes = Default::default();
+        let end = rt.block_on(d.run_track(
+            &c, &TrackOrder::new(0, c.tracks, &runs), &mut runs, &mut keys, &mut clock, &mut boost, 4, &mut window, &budget, &mut room, &mut lanes,
+        ));
         assert!(matches!(end, TrackEnd::Status(429, Some(left)) if left > Duration::from_secs(500)), "it asked the server");
         drop(window);
         rt.shutdown_background();
@@ -2101,6 +2371,62 @@ mod tests {
         }
     }
 
+    #[test]
+    fn completed_whole_file_track_is_saved_before_the_next_track() {
+        use super::super::tests::{gap_download, STALE_URL};
+        let (rt, dir, d, first_file) = gap_download("whole_track_checkpoint");
+        let second_file = OpenOptions::new().read(true).write(true).create(true).truncate(false).open(dir.join("second.part")).unwrap();
+        let (port, _) = rt.block_on(serve_file(128 * 1024, 5, true));
+        let ctx = d.req_ctx("dl_a").unwrap();
+        let item = stream::Segment { url: format!("http://127.0.0.1:{port}/file.mp4"), range: None, key: None, whole_file: true };
+        let tracks = [
+            TrackPlan { role: stream::TrackRole::Video, items: vec![item.clone()], fmp4: true },
+            TrackPlan { role: stream::TrackRole::Audio, items: vec![item], fmp4: true },
+        ];
+        let c = StreamCtx { id: "dl_a", ctx: &ctx, folder: &dir, name: "a.bin", url: STALE_URL, est: None, tracks: &tracks };
+        let mut runs = vec![
+            TrackRun { needs_sync: false, file: Arc::new(first_file), done: 0, bytes: 0, last_len: 0 },
+            TrackRun { needs_sync: false, file: Arc::new(second_file), done: 0, bytes: 0, last_len: 0 },
+        ];
+        let budget = Arc::new(stream::ByteBudget::new(1024));
+        let mut room = Room::new(1);
+        let mut keys = HashMap::new();
+        let mut clock = StallClock::new(Instant::now());
+        let mut boost = None;
+        let mut window = Window(VecDeque::new());
+        let mut lanes = Default::default();
+        let end = rt.block_on(d.run_track(&c, &TrackOrder::new(0, c.tracks, &runs), &mut runs, &mut keys, &mut clock, &mut boost, 1, &mut window, &budget, &mut room, &mut lanes));
+        assert!(matches!(end, TrackEnd::Done));
+        let side = Sidecar::load(&sidecar_path(&dir, "a.bin")).unwrap().stream.unwrap();
+        assert_eq!((side.tracks[0].done, side.tracks[0].bytes), (1, 128 * 1024));
+        assert_eq!((side.tracks[1].done, side.tracks[1].bytes), (0, 0));
+        assert_eq!(plan::resume_point(Some(&side.tracks[0]), 1, runs[0].file.metadata().unwrap().len()), (1, 128 * 1024));
+        rt.shutdown_background();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn only_an_unchanged_track_with_a_successful_sync_can_skip_its_next_barrier() {
+        use super::super::tests::{gap_download, STALE_URL};
+        let (_rt, dir, d, file) = gap_download("stream_checkpoint");
+        let Ok(ctx) = d.req_ctx("dl_a") else { panic!("no request context") };
+        let tracks = [TrackPlan { role: crate::http_dl::stream::TrackRole::Main, items: vec![], fmp4: false }];
+        let c = StreamCtx { id: "dl_a", ctx: &ctx, folder: &dir, name: "a.bin", url: STALE_URL, est: Some(1000), tracks: &tracks };
+        let mut runs = [TrackRun { needs_sync: true, file: Arc::new(file), done: 3, bytes: 300, last_len: 100 }];
+        d.sync_unsupported_test.store(true, Ordering::Relaxed);
+        assert!(matches!(d.flush_stream_side(&c, &mut runs), Some(Ok(Ok(())))));
+        assert!(runs[0].needs_sync);
+        d.sync_unsupported_test.store(false, Ordering::Relaxed);
+        assert!(matches!(d.flush_stream_side(&c, &mut runs), Some(Ok(Ok(())))));
+        assert!(!runs[0].needs_sync);
+        *d.sync_fails_test.lock() = Some(libc::EIO);
+        assert!(matches!(d.flush_stream_side(&c, &mut runs), Some(Ok(Ok(())))));
+        runs[0].needs_sync = true;
+        assert!(matches!(d.flush_stream_side(&c, &mut runs), Some(Err(_))));
+        assert!(runs[0].needs_sync);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     // A stream's periodic write is flushed with the list unlocked: a pause, a removal or the shutdown in that gap wins,
     // and the older track counts never land after it.
     #[test]
@@ -2114,8 +2440,8 @@ mod tests {
                 let Ok(ctx) = d2.req_ctx("dl_a") else { panic!("no request context") };
                 let tracks = [TrackPlan { role: crate::http_dl::stream::TrackRole::Main, items: vec![], fmp4: false }];
                 let c = StreamCtx { id: "dl_a", ctx: &ctx, folder: &folder, name: "a.bin", url: STALE_URL, est: Some(1000), tracks: &tracks };
-                let runs = [TrackRun { file: Arc::new(file), done: 3, bytes: 300, last_len: 100 }];
-                d2.flush_stream_side(&c, &runs);
+                let mut runs = [TrackRun { needs_sync: true, file: Arc::new(file), done: 3, bytes: 300, last_len: 100 }];
+                d2.flush_stream_side(&c, &mut runs);
             });
             let _ = std::fs::remove_dir_all(&dir);
         }
@@ -2165,7 +2491,10 @@ mod tests {
     fn a_failed_join_is_mux_failed_and_retry_only_joins_again() {
         let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().unwrap();
         let d = dir("join-bad");
-        let m = manager_with(&rt, &d, vec![waiting_record("dl_s", &d)]);
+        let mut record = serde_json::to_value(waiting_record("dl_s", &d)).unwrap();
+        record["mux_language"] = json!("fr-CA");
+        let m = manager_with(&rt, &d, vec![serde_json::from_value(record).unwrap()]);
+        assert_eq!(m.snapshots()[0]["mux_language"], "fr-CA");
         std::fs::write(d.join("Film 1080p.mp4.video.part"), b"v").unwrap();
         m.finish_mux("dl_s", false, Some("Not enough space. Free up some storage, then try again.")).unwrap();
         assert_eq!(m.state_of("dl_s"), Some(State::Error(DlError::MuxFailed)));
@@ -2178,6 +2507,7 @@ mod tests {
         m.retry("dl_s").unwrap();
         assert_eq!(m.state_of("dl_s"), Some(State::Verifying));
         assert_eq!(m.snapshots()[0]["mux_needed"], true);
+        assert_eq!(m.snapshots()[0]["mux_language"], "fr-CA");
         // Without a reason there is still one plain line.
         m.finish_mux("dl_s", false, None).unwrap();
         assert_eq!(m.snapshots()[0]["error"]["message"], "Couldn't join the video and audio. Try again.");
@@ -2415,6 +2745,10 @@ mod tests {
 
     #[derive(Default)]
     struct HlsStats {
+        paired: AtomicBool,
+        first_pieces: AtomicUsize,
+        playlists: AtomicUsize,
+        expire_plan: AtomicBool,
         redistribute: std::sync::atomic::AtomicBool,
         /// Path of every segment request and whether it came through the Boost relay.
         nets: Mutex<Vec<(String, bool)>>,
@@ -2522,6 +2856,15 @@ mod tests {
         sock.shutdown().await
     }
 
+    async fn wait_for_pair(mask: &AtomicUsize, bit: usize) -> std::io::Result<()> {
+        mask.fetch_or(bit, Ordering::SeqCst);
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while mask.load(Ordering::SeqCst) != 3 {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        }).await.map_err(|_| std::io::Error::other("tracks were fetched serially"))
+    }
+
     async fn hls_answer(mut sock: TcpStream, st: Arc<HlsStats>, refuse_mobile: bool) -> std::io::Result<()> {
         let mobile = crate::boost::test_is_relay_port(sock.peer_addr()?.port());
         let mut buf = Vec::new();
@@ -2535,6 +2878,53 @@ mod tests {
         }
         let text = String::from_utf8_lossy(&buf).into_owned();
         let path = text.split_whitespace().nth(1).unwrap_or("/").to_string();
+        if st.paired.load(Ordering::SeqCst) {
+            match path.as_str() {
+                "/seg1.ts" => wait_for_pair(&st.first_pieces, 1).await?,
+                p if p == format!("/seg{}.ts", 2 * PIECES + 1) => wait_for_pair(&st.first_pieces, 2).await?,
+                _ => {}
+            }
+        }
+        let fixture_manifest = match path.as_str() {
+            "/diagnostic-nested.m3u8?secret=CANARY" => Some("#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=10\nmaster.m3u8\n"),
+            "/diagnostic-child.m3u8" => Some("#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=10\ndiagnostic-empty.m3u8\n"),
+            "/diagnostic-empty.m3u8" => Some("#EXTM3U\n#EXT-X-ENDLIST\n"),
+            "/diagnostic-broken.m3u8" => Some("#EXTM3U\n#EXT-X-MAP:URI=\"a.mp4\"\n#EXTINF:2,\na.m4s\n#EXT-X-MAP:URI=\"b.mp4\"\n#EXTINF:2,\nb.m4s\n#EXT-X-ENDLIST"),
+            "/diagnostic-live.m3u8" => Some("#EXTM3U\n#EXTINF:4,\na.ts\n"),
+            "/diagnostic-locked.m3u8" => Some("#EXTM3U\n#EXT-X-KEY:METHOD=SAMPLE-AES,URI=\"unknown\"\n#EXTINF:1,\na.ts\n#EXT-X-ENDLIST"),
+            "/diagnostic-page.m3u8" => Some("<html>CANARY</html>"),
+            "/diagnostic-malformed.m3u8" => Some("unrecognised CANARY"),
+            "/diagnostic-large.m3u8" | "/diagnostic-short.m3u8" => {
+                let length = if path == "/diagnostic-large.m3u8" { stream::MAX_PLAYLIST_BYTES + 1 } else { 12 };
+                let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n");
+                sock.write_all(head.as_bytes()).await?;
+                return sock.shutdown().await;
+            }
+            "/sound.m3u8" => Some(r#"#EXTM3U
+#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="a",NAME="French",LANGUAGE="fr-CA"
+#EXT-X-STREAM-INF:BANDWIDTH=96000,CODECS="mp4a.40.2",AUDIO="a"
+index.m3u8
+"#),
+            "/sound.mpd" | "/unknown.mpd" => {
+                let codec = if path == "/sound.mpd" { "mp4a.40.2" } else { "opus" };
+                let mpd = format!(r#"<MPD type="static" mediaPresentationDuration="PT2S"><Period>
+<AdaptationSet mimeType="audio/mp4" lang="fr-CA">
+<SegmentTemplate timescale="1" duration="2" media="seg0.ts"/>
+<Representation id="a" bandwidth="96000" codecs="{codec}"/>
+</AdaptationSet></Period></MPD>"#);
+                let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nContent-Type: application/dash+xml\r\nConnection: close\r\n\r\n", mpd.len());
+                sock.write_all(head.as_bytes()).await?;
+                sock.write_all(mpd.as_bytes()).await?;
+                return sock.shutdown().await;
+            }
+            _ => None,
+        };
+        if let Some(m3u8) = fixture_manifest {
+            let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nContent-Type: application/vnd.apple.mpegurl\r\nConnection: close\r\n\r\n", m3u8.len());
+            sock.write_all(head.as_bytes()).await?;
+            sock.write_all(m3u8.as_bytes()).await?;
+            return sock.shutdown().await;
+        }
         if path == "/choice.m3u8" || path.split('?').next() == Some("/shuffled.m3u8") {
             let en = r#"#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="g",NAME="English",LANGUAGE="en",URI="english.m3u8""#;
             let hi = r#"#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="g",NAME="Hindi",LANGUAGE="hi",URI="hindi.m3u8""#;
@@ -2558,6 +2948,7 @@ mod tests {
             return sock.shutdown().await;
         }
         if matches!(path.as_str(), "/index.m3u8" | "/english.m3u8" | "/hindi.m3u8" | "/large.m3u8") {
+            st.playlists.fetch_add(1, Ordering::SeqCst);
             let mut m = String::from("#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:2\n");
             if st.keyed.load(Ordering::SeqCst) {
                 m.push_str("#EXT-X-KEY:METHOD=AES-128,URI=\"key\",IV=0x00000000000000000000000000000000\n");
@@ -2588,10 +2979,17 @@ mod tests {
                 let index = if position == PIECES { 4 * PIECES } else { first + position };
                 m.push_str(&format!("#EXTINF:{duration},\nseg{index}.ts\n"));
             }
+            if st.expire_plan.swap(false, Ordering::SeqCst) {
+                m = m.replace("seg0.ts", "expired.ts");
+            }
             m.push_str("#EXT-X-ENDLIST\n");
             let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nContent-Type: application/vnd.apple.mpegurl\r\nConnection: close\r\n\r\n", m.len());
             sock.write_all(head.as_bytes()).await?;
             sock.write_all(m.as_bytes()).await?;
+            return sock.shutdown().await;
+        }
+        if path == "/expired.ts" {
+            sock.write_all(b"HTTP/1.1 410 Gone\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await?;
             return sock.shutdown().await;
         }
         if path == "/key" {
@@ -2693,6 +3091,99 @@ mod tests {
         (port, st)
     }
 
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn probe_media_diagnostics_preserve_codes_and_exclude_page_data() {
+        let d = dir("probe-media-diagnostics");
+        let (port, _) = serve_hls(false).await;
+        let m = Downloads::build(tokio::runtime::Handle::current(), None, &d, &d, None, vec![]);
+        for (path, code, stage, reason) in [
+            ("diagnostic-nested.m3u8?secret=CANARY", ErrorCode::StreamUnsupported, "quality", "nested"),
+            ("diagnostic-child.m3u8", ErrorCode::StreamUnsupported, "quality", "empty"),
+            ("diagnostic-empty.m3u8", ErrorCode::StreamUnsupported, "root", "empty"),
+            ("diagnostic-broken.m3u8", ErrorCode::StreamUnsupported, "root", "changed_init"),
+            ("diagnostic-live.m3u8", ErrorCode::StreamLive, "root", "live"),
+            ("diagnostic-locked.m3u8", ErrorCode::StreamProtected, "root", "protected"),
+            ("diagnostic-page.m3u8", ErrorCode::NotAFile, "root", "page"),
+            ("diagnostic-malformed.m3u8", ErrorCode::StreamUnsupported, "root", "unsupported"),
+            ("diagnostic-large.m3u8", ErrorCode::StreamUnsupported, "root", "too_large"),
+            ("diagnostic-short.m3u8", ErrorCode::Network, "root", "network"),
+        ] {
+            let url = format!("http://127.0.0.1:{port}/{path}");
+            let err = m.probe_stream(&url, r#"{"list_stream_qualities":true}"#).await.unwrap_err();
+            assert_eq!(err.code, code, "{path}");
+            let raw = err.to_json();
+            assert!(!raw.contains("CANARY") && !raw.contains("127.0.0.1"));
+            let v: serde_json::Value = serde_json::from_str(&raw).unwrap();
+            assert_eq!(v["media_stage"], stage, "{path}");
+            assert_eq!(v["media_reason"], reason, "{path}");
+        }
+        let port = serve_status(503).await;
+        let url = format!("http://127.0.0.1:{port}/index.m3u8");
+        let err = m.probe_stream(&url, "{}").await.unwrap_err();
+        assert_eq!(err.code, ErrorCode::HttpStatus);
+        let v: serde_json::Value = serde_json::from_str(&err.to_json()).unwrap();
+        assert_eq!(v["http_status"], 503);
+        assert_eq!(v["media_stage"], "root");
+        assert_eq!(v["media_reason"], "http");
+        assert!(!EngineError::not_found().to_json().contains("media_"));
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    async fn assert_tagged_audio_save(kind: &str, manifest: &str, tagged_aac: bool) {
+        let d = dir(&format!("auto-audio-{manifest}"));
+        let (port, _) = serve_hls(false).await;
+        let m = Downloads::build(tokio::runtime::Handle::current(), None, &d, &d, None, vec![]);
+        let url = format!("http://127.0.0.1:{port}/{manifest}");
+        let probe = m.probe_stream(&url, "{}").await.unwrap();
+        let opts = json!({"name":"Interview.mp4","stream":{"kind":kind,"variantId":probe.variants[0].id}}).to_string();
+        let added = m.add(&url, &opts).unwrap();
+        let start = Instant::now();
+        let snap = loop {
+            let snap = m.snapshots().pop().unwrap();
+            match snap["state"].as_str() {
+                Some("finished") => break snap,
+                Some("verifying") if snap["mux_needed"] == true => break snap,
+                Some("verifying") => {}
+                Some("queued" | "resolving" | "downloading") => {}
+                _ => panic!("stream failed: {snap}"),
+            }
+            assert!(start.elapsed() < Duration::from_secs(10), "stream timed out: {snap}");
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        };
+        assert_eq!(snap["extract_audio"], tagged_aac);
+        assert_eq!(snap["remux_to_mp4"], false);
+        if tagged_aac {
+            assert_eq!(snap["state"], "verifying");
+            assert_eq!(snap["name"], "Interview.m4a");
+            assert_eq!(snap["mux_needed"], true);
+            assert_eq!(snap["mux_language"], "fr-CA");
+            assert!(std::fs::read(d.join("Interview.m4a.part")).unwrap().starts_with(&piece(0)));
+            assert_eq!(m.add(&url, &opts).unwrap_err().code, ErrorCode::Duplicate);
+        } else {
+            assert_eq!(snap["state"], "finished");
+            assert_eq!(snap["name"], "Interview.mp4");
+            assert_eq!(snap["mux_needed"], false);
+        }
+        assert_eq!(snap["id"], added.id);
+        m.shutdown();
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn tagged_aac_hls_waits_for_m4a_extraction() {
+        assert_tagged_audio_save("hls", "sound.m3u8", true).await;
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn tagged_aac_dash_waits_for_m4a_extraction() {
+        assert_tagged_audio_save("dash", "sound.mpd", true).await;
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn tagged_non_aac_dash_keeps_its_original_delivery() {
+        assert_tagged_audio_save("dash", "unknown.mpd", false).await;
+    }
+
     fn boost_on(tag: &str) {
         let count = dir(&format!("{tag}-count"));
         crate::boost::set_network(0);
@@ -2709,11 +3200,12 @@ mod tests {
         crate::boost::set_network(0);
     }
 
-    async fn run_hls(tag: &str, refuse_mobile: bool, boost_enabled: bool) -> (Arc<Downloads>, PathBuf, Arc<HlsStats>, Value, u64) {
+    async fn run_hls(tag: &str, refuse_mobile: bool, boost_enabled: bool, expire_plan: bool) -> (Arc<Downloads>, PathBuf, Arc<HlsStats>, Value, u64) {
         boost_on(tag);
         crate::boost::set_enabled(boost_enabled);
         let d = dir(tag);
         let (port, stats) = serve_hls(refuse_mobile).await;
+        stats.expire_plan.store(expire_plan, Ordering::SeqCst);
         let m = Downloads::build(tokio::runtime::Handle::current(), None, &d, &d, None, vec![]);
         m.boost_test.store(true, Ordering::Relaxed);
         let url = format!("http://127.0.0.1:{port}/index.m3u8");
@@ -2747,7 +3239,7 @@ mod tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn stream_segments_also_come_over_mobile_data_and_are_written_in_order() {
         let _g = crate::boost::test_lock();
-        let (_m, d, stats, snap, most_mobile) = run_hls("hls-on", false, true).await;
+        let (_m, d, stats, snap, most_mobile) = run_hls("hls-on", false, true, false).await;
         let name = snap["name"].as_str().unwrap().to_string();
         assert_eq!(std::fs::read(d.join(&name)).unwrap(), whole_stream());
         let nets = stats.nets.lock();
@@ -2773,7 +3265,7 @@ mod tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_refused_mobile_segment_turns_boost_off_and_wifi_fetches_it_again() {
         let _g = crate::boost::test_lock();
-        let (m, d, stats, snap, _) = run_hls("hls-403", true, true).await;
+        let (m, d, stats, snap, _) = run_hls("hls-403", true, true, false).await;
         let name = snap["name"].as_str().unwrap().to_string();
         assert_eq!(std::fs::read(d.join(&name)).unwrap(), whole_stream());
         assert!(stats.refused.load(Ordering::SeqCst) >= 1, "mobile data was never refused");
@@ -2852,6 +3344,91 @@ mod tests {
         assert!(std::fs::read(d.join(snap["name"].as_str().unwrap())).unwrap() == whole_stream(), "{tag}: wrong bytes");
         let _ = std::fs::remove_dir_all(&d);
         stats
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_stream_keeps_its_lane_connection_on_retry_and_across_tracks() {
+        use tokio::io::{AsyncBufReadExt, BufReader};
+
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let url = format!("http://{}/master.m3u8", listener.local_addr().unwrap());
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let requests = seen.clone();
+        tokio::spawn(async move {
+            while let Ok((sock, peer)) = listener.accept().await {
+                let requests = requests.clone();
+                tokio::spawn(async move {
+                    let mut sock = BufReader::new(sock);
+                    let mut line = String::new();
+                    while sock.read_line(&mut line).await.unwrap_or(0) > 0 {
+                        let path = line.split_whitespace().nth(1).unwrap_or("").to_owned();
+                        loop {
+                            line.clear();
+                            if sock.read_line(&mut line).await.unwrap_or(0) == 0 {
+                                return;
+                            }
+                            if line == "\r\n" { break; }
+                        }
+                        let (body, mime) = match path.as_str() {
+                            "/master.m3u8" => (
+                                b"#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"a\",NAME=\"English\",URI=\"audio.m3u8\"\n#EXT-X-STREAM-INF:BANDWIDTH=100000,RESOLUTION=320x180,AUDIO=\"a\"\nvideo.m3u8\n".as_slice(),
+                                "application/vnd.apple.mpegurl",
+                            ),
+                            "/video.m3u8" => (
+                                b"#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXTINF:2,\nvideo.ts\n#EXT-X-ENDLIST\n".as_slice(),
+                                "application/vnd.apple.mpegurl",
+                            ),
+                            "/audio.m3u8" => (
+                                b"#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXTINF:2,\naudio.ts\n#EXT-X-ENDLIST\n".as_slice(),
+                                "application/vnd.apple.mpegurl",
+                            ),
+                            "/video.ts" | "/audio.ts" => {
+                                let first = {
+                                    let mut requests = requests.lock();
+                                    let first = requests.is_empty();
+                                    requests.push((path.clone(), peer.port()));
+                                    first
+                                };
+                                if first {
+                                    let response = b"HTTP/1.1 429 Too Many Requests\r\nRetry-After: 1\r\nContent-Length: 0\r\n\r\n";
+                                    if sock.get_mut().write_all(response).await.is_err() { return; }
+                                    line.clear();
+                                    continue;
+                                }
+                                (b"\x47".as_slice(), "video/mp2t")
+                            }
+                            _ => return,
+                        };
+                        let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nContent-Type: {mime}\r\n\r\n", body.len());
+                        if sock.get_mut().write_all(head.as_bytes()).await.is_err()
+                            || sock.get_mut().write_all(body).await.is_err() {
+                            return;
+                        }
+                        line.clear();
+                    }
+                });
+            }
+        });
+
+        let d = dir("hls-lane-reuse");
+        let m = Downloads::build(tokio::runtime::Handle::current(), None, &d, &d, None, vec![]);
+        let probe = m.probe_stream(&url, r#"{"list_stream_qualities":true}"#).await.unwrap();
+        let opts = json!({"stream":{"kind":"hls","variantId":probe.variants[0].id,
+            "audioId":probe.audio_tracks[0].id},"stream_chunks":1});
+        m.add(&url, &opts.to_string()).unwrap();
+        tokio::time::timeout(Duration::from_secs(12), async {
+            loop {
+                let snap = m.snapshots().first().cloned().unwrap_or(Value::Null);
+                if snap["state"] == "verifying" { break; }
+                assert_ne!(snap["state"], "error", "{snap}");
+                tokio::time::sleep(Duration::from_millis(15)).await;
+            }
+        }).await.unwrap();
+        let requests = seen.lock();
+        let port = requests[0].1;
+        assert_eq!(&*requests, &[("/video.ts".into(), port), ("/video.ts".into(), port), ("/audio.ts".into(), port)]);
+        m.shutdown();
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     /// The storage can't keep what was written. The next sync works, but Android dropped the bytes of the failed one, so
@@ -3052,9 +3629,19 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn expired_first_segment_refreshes_the_probe_once_before_writing() {
+        let _g = crate::boost::test_lock();
+        let (_m, d, stats, snap, _) = run_hls("expired-plan", false, false, true).await;
+        assert_eq!(stats.playlists.load(Ordering::SeqCst), 2);
+        assert_eq!(std::fs::read(d.join(snap["name"].as_str().unwrap())).unwrap(), whole_stream());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn with_boost_off_stream_segments_never_use_the_relay() {
         let _g = crate::boost::test_lock();
-        let (_m, d, stats, snap, _) = run_hls("hls-off", false, false).await;
+        let (_m, d, stats, snap, _) = run_hls("hls-off", false, false, false).await;
+        assert_eq!(stats.playlists.load(Ordering::SeqCst), 1, "immediate transfer repeated the probe");
         assert_eq!(std::fs::read(d.join(snap["name"].as_str().unwrap())).unwrap(), whole_stream());
         assert!(stats.nets.lock().iter().all(|(_, mobile)| !*mobile));
         assert_eq!(snap["bytes_mobile"].as_u64(), Some(0));
@@ -3391,6 +3978,7 @@ mod tests {
             assert!(start.elapsed() < Duration::from_secs(30), "writer did not reach the join");
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
+        assert_eq!(m.snapshots()[0]["mux_language"], "en");
         for (idx, first) in [0, 2 * PIECES].into_iter().enumerate() {
             let actual = std::fs::read(&parts[idx].0).unwrap();
             let expected: Vec<u8> = (first..first + PIECES).flat_map(piece).collect();
@@ -3437,6 +4025,7 @@ mod tests {
         assert!(matches!(m.state_of("dl_s"), Some(State::Paused(_))));
         verify(&fresh);
         assert!(stats.nets.lock().is_empty(), "no media requests before Resume");
+        stats.paired.store(true, Ordering::SeqCst);
         m.resume("dl_s").unwrap();
         let start = Instant::now();
         loop {
@@ -3462,6 +4051,7 @@ mod tests {
         let mut asked: Vec<String> = stats.nets.lock().iter().map(|(path, _)| path.clone()).collect();
         asked.sort();
         wanted.sort();
+        assert_eq!(stats.first_pieces.load(Ordering::SeqCst), 3);
         assert_eq!(asked, wanted, "only the missing segments of the selected tracks");
         {
             let inner = m.inner.lock();

@@ -60,6 +60,12 @@ async function run() {
     const page = { url: ordinary.url, documentId: 'doc1', secure: true, private: false, committed: true, loading: false, progress: 100 };
     const check = (tab, data, permitted = true) => previewDocument(tab, { page, ...data }, permitted);
     assert.equal(check(ordinary, {}), 'doc1');
+    const privateTab = { ...ordinary, private: true };
+    const privatePage = { ...page, private: true, session: 'live' };
+    assert.equal(check(privateTab, { page: privatePage }), 'doc1');
+    assert.equal(check(privateTab, { page: privatePage }, false), '');
+    assert.equal(check(privateTab, { page: { ...privatePage, session: null } }), '');
+    assert.equal(check(ordinary, { page: privatePage }), '');
     assert.equal(check(ordinary, {}, false), '');
     for (const patch of [{state:'asleep'}, {private:true}, {url:''}, {url:'https://next.test'}]) {
       assert.equal(check({...ordinary, ...patch}, {}), '');
@@ -83,11 +89,26 @@ async function run() {
     await app.show(overview(asleep));
     assert.deepEqual(previews(), ['ordinary at https://ordinary.test/article', 'remote at https://remote.test/article'],
       'an unloaded tab asks for the picture drawn at its address, and never for a blank, sign-in or private one');
+    prefs.hideTabPreviews = true;
+    await app.show(overview(asleep));
+    assert.deepEqual(previews(), [], 'hidden previews cannot reuse sleeping tab images');
+    await app.show(overview());
+    assert.deepEqual(previews(), [], 'hidden previews cannot request live page images');
+    assert.deepEqual(images(), [localIcon], 'hiding previews keeps site icons');
+    prefs.hideTabPreviews = false;
     prefs.privateBrowsing = true;
     await app.show(overview(asleep));
-    assert.deepEqual(previews(), [], 'private mode hides the pictures of unloaded tabs too');
+    assert.deepEqual(previews(), ['private at https://ordinary.test/private', 'unrelated-private at https://private.test'],
+      'only private tabs request a sleeping preview in a private session');
+    assert(app.all('Thumbnail').every(p => p.privateMode === true));
+    prefs.saveHistory = false;
     await app.show(overview());
-    assert.deepEqual(previews(), [], 'private mode removes every preview');
+    assert.deepEqual(previews(), ['doc-private', 'doc-unrelated-private']);
+    assert(app.all('Thumbnail').every(p => p.privateMode === true));
+    prefs.hideTabPreviews = true;
+    await app.show(overview());
+    assert.deepEqual(previews(), [], 'private previews respect the same switch');
+    prefs.hideTabPreviews = false;
     prefs.privateBrowsing = false;
     prefs.saveHistory = false;
     await app.show(overview());

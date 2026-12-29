@@ -120,6 +120,8 @@ async function main() {
   check('torznab: entities decoded and hash lowercased', tzRows[0].name === 'Ubuntu 26.04 Desktop amd64 & Tools' && tzRows[0].infoHash === 'dafc8c076ca2f3ed376eeae7c76a0d6be2415c45');
   check('torznab: leechers = peers - seeders', tzRows[0].leechers === 8);
   check('torznab: hash taken from magnet link; item with no hash skipped', tzRows[1].infoHash.startsWith('e8cbdb') && tzRows.length === 2);
+  const tzSpacedClose = tz.parse(fx('torznab.xml').replace(/<\/([\w:.-]+)>/g, '</$1  >'), ctx());
+  check('torznab: XML closing tags allow trailing whitespace', JSON.stringify(tzSpacedClose) === JSON.stringify(tzRows));
 
   const ezRows = ez.parse(fx('eztv.json'), ctx());
   check('eztv: uppercase hash lowercased, tv category, name without site tag', ezRows[0].infoHash === '1697fa425af41580da18a07b3dd0bc6b589c51a0' && ezRows[0].category === 'tv' && !/eztv/i.test(ezRows[0].name), ezRows[0].name);
@@ -320,6 +322,20 @@ async function main() {
   const tzAdult = agg.eligibleProviders('adult', { enabled: ['torznab:abc'], extraProviders: [tprov], adult: true });
   check('torznab: respects its category list', tzAdult.length === 0);
 
+  const copied = 'http://192.168.1.5:9117/api/v2.0/indexers/all/results/torznab/api?site=one%20two&%61pikey=old&T=caps&q=old&cat=9999&limit=1&offset=3#ignored';
+  check('torznab: pasted keys and query terms stay out of saved addresses',
+    tz.torznabAddress(copied) === copied.split('?')[0] + '?site=one%20two'
+    && tz.torznabAddress('https://example.org/1/?APIKEY=old#q') === 'https://example.org/1');
+  const copiedProvider = agg.createTorznabProvider({ id: 'copied', name: 'Copied', url: copied, categories: [] }, 'new & key');
+  const copiedRows = await copiedProvider.search('ubuntu linux', 'tv', 2, { baseUrl: copied, userBase: true, signal: new AbortController().signal, hideAdult: true, limit: 25 });
+  const copiedUrl = new URL(tcalls[1].url);
+  check('torznab: copied API URL keeps its path and source parameters', copiedUrl.pathname.endsWith('/torznab/api') && copiedUrl.searchParams.get('site') === 'one two' && !copiedUrl.hash && copiedRows.length === 2);
+  check('torznab: copied search fields are replaced by the current search and secure key', copiedUrl.searchParams.getAll('apikey').length === 1 && copiedUrl.searchParams.get('apikey') === 'new & key' && copiedUrl.searchParams.get('t') === 'search' && !copiedUrl.searchParams.has('T') && copiedUrl.searchParams.get('q') === 'ubuntu linux' && copiedUrl.searchParams.get('cat') === '5000' && copiedUrl.searchParams.get('limit') === '25' && copiedUrl.searchParams.get('offset') === '25');
+  const noApi = 'http://192.168.1.5:9117/prowlarr/1?source=site';
+  await copiedProvider.search('a', 'all', 1, { baseUrl: noApi, userBase: true, signal: new AbortController().signal, hideAdult: true, limit: 10 });
+  const noApiUrl = new URL(tcalls[2].url);
+  check('torznab: appends API path before a copied query and leaves all categories unfiltered', noApiUrl.pathname === '/prowlarr/1/api' && noApiUrl.searchParams.get('source') === 'site' && !noApiUrl.searchParams.has('cat'));
+
   // 6. hideDead.
   console.log('\n[6] hideDead');
   health.resetHealth();
@@ -337,7 +353,28 @@ async function main() {
   // Magnet builder.
   console.log('\n[magnet]');
   const m = magnet.buildMagnet(A.toUpperCase(), 'A & B');
-  check('magnet: lowercase hash, encoded name, trackers', m.startsWith(`magnet:?xt=urn:btih:${A}&dn=A%20%26%20B&tr=`) && m.includes('tracker.opentrackr.org'));
+  check('magnet: lowercase hash and encoded name without a snapshot of user defaults', m === `magnet:?xt=urn:btih:${A}&dn=A%20%26%20B`);
+  const lists = await import('../utils/lists/store.ts');
+  const builtIn = magnet.defaultTrackers()[0];
+  const generated = tcsv.parse(fx('torrentscsv.json'), ctx())[0];
+  const supplied = `magnet:?xt=urn:btih:${A}&tr=${encodeURIComponent(builtIn)}&tr=https%3A%2F%2Ftracker.example%2Fannounce`;
+  const explicit = kn.parse(JSON.stringify({ hits: [{ title: 'File', hash: A, magnetUrl: supplied }] }), ctx())[0];
+  lists.setAppliedFile({ sources: {}, trackers: ['https://new.example/announce'] });
+  try {
+    for (const row of [generated, explicit, archRows[0]]) {
+      const update = { results: [row], publicSources: [row.providerId] };
+      const ready = await agg.resolveResult(row, new AbortController().signal);
+      const selected = agg.selectResolvedResult(ready, row, row, update);
+      const trackers = new URLSearchParams(selected.magnet.slice(8)).getAll('tr');
+      if (row === generated) check('old hash-only search result carries neither stale nor new defaults to Add', !trackers.length);
+      if (row === explicit) check('Add keeps supplied trackers even when one matches a former default', selected.magnet === supplied);
+      if (row === archRows[0]) check('Add keeps both Archive trackers, web seed and file source', trackers.length === 2 &&
+        trackers.every(t => t.includes('.archive.org:6969/announce')) && selected.magnet.includes('&ws=') && selected.magnet.includes('&xs='));
+      check(row.providerId + ' Share remains hash-only', agg.selectSearchShareLink(ready, row, row, update) === `magnet:?xt=urn:btih:${row.infoHash}`);
+    }
+  } finally {
+    lists.setAppliedFile(null);
+  }
   const b32 = (hex) => {
     const A32 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
     const bits = hex.match(/../g).map((h) => parseInt(h, 16).toString(2).padStart(8, '0')).join('');

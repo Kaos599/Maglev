@@ -28,6 +28,16 @@ class MuxJobsTest {
         assertTrue(t.claim(listOf(dl("c", mux = false))).isEmpty())
     }
 
+    @Test fun eachJoinUsesOnlyItsResolvedAudioLanguage() {
+        val jobs = MuxTracker().claim(listOf(
+            dl("spanish") + ("mux_language" to "es-MX"),
+            dl("old"),
+            dl("invalid") + ("mux_language" to 7),
+            dl("hindi") + ("mux_language" to "hi"),
+        ))
+        assertEquals(listOf("es-MX", null, null, "hi"), jobs.map { it.audioLanguage })
+    }
+
     @Test fun onePendingGivesOneJobWithItsFiles() {
         val jobs = MuxTracker().claim(listOf(dl("a", folder = "/dl", name = "clip 720p.mp4")))
         assertEquals(1, jobs.size)

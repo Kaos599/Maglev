@@ -36,8 +36,8 @@ impl MaglevEngine {
     }
 
     /// Both passes read folders, stat every file of every torrent and write files with a flush to the disk. On a big
-    /// library that blocks for long stretches, and the runtime has only two workers, which also carry every transfer
-    /// and the stream server: run there, a pass stalls them all. So each pass runs on the blocking pool instead.
+    /// library that can block for long stretches. Run each pass on the blocking pool to leave the shared
+    /// workers available for transfers and the stream server.
     pub(super) fn start_tick_loop(self: &Arc<Self>) {
         let me = self.clone();
         let handle = self.handle.clone();

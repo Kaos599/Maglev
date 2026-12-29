@@ -175,9 +175,11 @@ fn options_accept_video_site_parts() {
 
 #[test]
 fn options_reject_bad_segments_and_unsupported_hash() {
-    assert_eq!(parse_options(r#"{"segments":0}"#).unwrap_err().code, ErrorCode::InvalidArgument);
-    assert_eq!(parse_options(r#"{"segments":33}"#).unwrap_err().code, ErrorCode::InvalidArgument);
-    assert_eq!(parse_options(r#"{"segments":32}"#).unwrap().segments, Some(32));
+    assert_eq!(parse_options("{}").unwrap().segments, None);
+    assert_eq!(parse_options(r#"{"segments":0}"#).unwrap().segments, Some(0));
+    assert_eq!(parse_options(r#"{"segments":-1}"#).unwrap_err().code, ErrorCode::InvalidArgument);
+    assert_eq!(parse_options(r#"{"segments":257}"#).unwrap_err().code, ErrorCode::InvalidArgument);
+    assert_eq!(parse_options(r#"{"segments":256}"#).unwrap().segments, Some(256));
     assert_eq!(parse_options(r#"{"segments":17}"#).unwrap().segments, Some(17));
     // The stream chunk count is pulled into 1 to 12, never refused.
     assert_eq!(parse_options("{}").unwrap().stream_chunks, None);
@@ -876,9 +878,7 @@ async fn alpn_offered(client: reqwest::Client) -> Vec<String> {
 }
 
 #[test]
-fn download_clients_start_on_http11_and_keep_an_http2_client_that_lets_the_server_pick() {
-    // Requests start over HTTP/1.1 as before. The client asked after a refusal offers h2 and http/1.1 and lets the
-    // server pick (some CDNs serve a stream only over HTTP/2). The same holds for a part's own client.
+fn download_clients_negotiate_https_and_keep_an_http11_fallback() {
     let (rt, dir) = (rt(), tmp("alpn"));
     let d = manager(&rt, &dir, &[]);
     put(&d, "dl_s", State::Downloading, |r| r.url = "https://cdn.test/hls/uwu.m3u8".into());
@@ -888,8 +888,10 @@ fn download_clients_start_on_http11_and_keep_an_http2_client_that_lets_the_serve
         ("the download's client", d.client_for_id("dl_s").unwrap()),
         ("a part's own client", d.own_client("dl_s", false).expect("a part's own client")),
     ] {
-        assert_eq!(rt.block_on(alpn_offered(c.of(Proto::H1).unwrap().clone())), h1, "{what}, first try");
-        assert_eq!(rt.block_on(alpn_offered(c.of(Proto::H2).unwrap().clone())), both, "{what}, after a refusal");
+        let first = c.first_proto(&reqwest::Url::parse("https://cdn.test/video").unwrap());
+        assert_eq!(rt.block_on(alpn_offered(c.of(first).unwrap().clone())), both, "{what}, first try");
+        assert_eq!(c.first_proto(&reqwest::Url::parse("http://cdn.test/video").unwrap()), Proto::H1);
+        assert_eq!(rt.block_on(alpn_offered(c.of(Proto::H1).unwrap().clone())), h1, "{what}, fallback");
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -1089,6 +1091,27 @@ fn resume_while_blocked_pauses_again_for_the_block() {
 
 const MIB: u64 = 1024 * 1024;
 const GIB: u64 = 1024 * MIB;
+
+#[test]
+fn resolving_existing_file_respects_storage_admission() {
+    let (rt, dir) = (rt(), tmp("existing_admission"));
+    let d = manager(&rt, &dir, &[]);
+    *d.space_test.lock() = Some(Space { free: 1536 * MIB, total: 64 * GIB });
+    put(&d, "dl_a", State::Paused(PauseReason::User), |r| {
+        r.name = "a.bin".into();
+        r.size = Some(GIB);
+        r.existing = Some(crate::http_dl::existing::Existing {
+            kind: crate::http_dl::existing::Kind::Finished, own: false, checked: false,
+            size: Some(GIB), height: None, duration_secs: None, tracks: vec![],
+        });
+    });
+    d.resolve_existing("dl_a", "again").unwrap();
+    assert_eq!(d.state_of("dl_a"), Some(State::Paused(PauseReason::Storage)));
+    assert_eq!(tag_of(&d, "dl_a").as_deref(), Some("storage_full"));
+    assert!(d.inner.lock().live.get("dl_a").map(|l| l.task.is_none()).unwrap_or(true));
+    assert_eq!(d.update("dl_a", |r, _| (r.existing.is_none(), r.held)), Some((true, 0)));
+    let _ = std::fs::remove_dir_all(&dir);
+}
 
 #[test]
 fn a_resume_in_the_band_under_the_reserve_stays_paused_as_storage_full_and_writes_nothing() {
@@ -1605,7 +1628,9 @@ fn legacy_staged_writer_owes_a_copy_after_switching_to_direct_on_the_same_drive(
 
 #[test]
 fn refreshed_confirmed_link_cannot_take_a_slot_on_a_full_destination() {
-    let (rt, dir) = (rt(), tmp("refreshed_confirmed_slot"));
+    // Observe synchronous slot admission before the transfer task can try the fixture URL.
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    let dir = tmp("refreshed_confirmed_slot");
     let d = manager(&rt, &dir, &[]);
     *d.space_test.lock() = Some(Space { free: 30 * GIB, total: 64 * GIB });
     d.set_target_snapshot(8 * GIB as i64, TargetSpaces {
@@ -3755,5 +3780,32 @@ fn manual_link_failed_resume_anyway_preserves_network_rule() {
     assert_eq!(d.state_of(&id), Some(State::Paused(PauseReason::Network)));
     assert!(d.resume_restored(&id, &token).is_err());
     drop(d);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn snapshots_order_ties_and_keep_session_details_private() {
+    let (rt, dir) = (rt(), tmp("snapshot_frame"));
+    let d = manager(&rt, &dir, &[]);
+    for id in ["dl_b", "dl_a"] {
+        put(&d, id, State::Downloading, |r| {
+            r.added_at = 123;
+            r.size = Some(110);
+            r.held = 10;
+        });
+    }
+    d.update("dl_a", |_, live| {
+        live.cookie = Some("hidden_cookie".into());
+        live.bps = 20;
+    });
+    d.inner.lock().live.remove("dl_b");
+    let rows = d.snapshots();
+    assert_eq!(rows[0]["id"], "dl_a");
+    assert_eq!(rows[0]["eta"], 5);
+    assert_eq!(rows[0]["boost_off"], true);
+    assert!(!rows[0].to_string().contains("hidden_cookie"));
+    assert_eq!(rows[1]["id"], "dl_b");
+    assert_eq!(rows[1]["down_bps"], 0);
+    assert_eq!(rows[1]["segments_active"], 1);
     let _ = std::fs::remove_dir_all(dir);
 }

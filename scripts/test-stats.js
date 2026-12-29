@@ -98,25 +98,28 @@ async function main() {
     const { newsHistory } = await import('../utils/news.ts');
     const { privateReadMode } = await import('../utils/signIn.ts');
     const entry = { id: 'first', title: 'First', url: 'https://example.org/video' };
-    for (const privateOpen of [true, false]) {
+    for (const mode of ['private', 'ordinary', 'native-private']) {
+      const privateOpen = mode === 'private';
+      const privateUrl = { current: mode === 'native-private' ? 'https://example.org/list' : undefined };
+      const hidden = mode !== 'ordinary';
       let queue;
       await require('vm').runInNewContext(submit + '\nstart()', {
-        privateOpen, privateReadMode, modeRef: { current: undefined }, startingRef: { current: false }, count: 1, entries: [entry], picked: new Set([entry.url]),
+        privateOpen, privateUrl, privateReadMode, modeRef: { current: undefined }, startingRef: { current: false }, count: 1, entries: [entry], picked: new Set([entry.url]),
         total: 1, title: 'Playlist', url: 'https://example.org/list', chosen: '720p', prefs: {}, C: { addLimit: 10 },
         accountSite: null, privateSite: null, setStarting() {}, setStartError() {}, haptic() {}, settleMorph() {}, router: { replace() {} }, leave: go => go(), inFront: () => true, token: { current: 0 }, showNotice() {},
         maglevEngine: { videoQueueStart(spec) { queue = spec; return { ok: true, id: 'q' }; } },
       });
-      const mode = privateOpen ? 'private' : 'ordinary';
-      check(mode + ' playlist sends the right privacy flag', queue.noSite === (privateOpen ? true : undefined));
+      check(mode + ' playlist keeps the right account mode', queue.signIn === (hidden ? 'off' : undefined));
+      check(mode + ' playlist sends the right privacy flag', queue.noSite === (hidden ? true : undefined));
       const local = fakeDb();
       await Schema.migrate(local);
       const history = Store.createStatsStore(local, () => ({ keepStats: true, mobileLimitMb: null }));
       const item = { ...old, kind: 'link', id: entry.id };
       rememberSnapshots([], [{ id: item.id, pageUrl: queue.entries[0].url, stats: { via: 'video', noSite: queue.noSite === true } }]);
       await history.recordFinished({ ...item, ...deriveStats(item, {}) }, 0);
-      check(mode + ' playlist Stats host', (await history.listRecords())[0].host === (privateOpen ? null : 'example.org'));
+      check(mode + ' playlist Stats host', (await history.listRecords())[0].host === (hidden ? null : 'example.org'));
       const used = async () => newsHistory(null, null, false, await history.hasVideoUse()).used;
-      const expected = privateOpen ? [] : ['video'];
+      const expected = hidden ? [] : ['video'];
       check(mode + ' playlist reminder history before folding', eq(await used(), expected));
       await history.foldOld(T0);
       check(mode + ' playlist reminder history after folding', eq(await used(), expected));

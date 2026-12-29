@@ -20,6 +20,22 @@ function check(name, ok) {
 
 const addTorrent = read('app', 'add-torrent.tsx');
 const addDownload = read('app', 'add-download.tsx');
+{
+  const retry = addDownload.match(/label: 'Try again', onPress: (\(\) => void submit\(urlRef\.current, [^}]+?\))/)?.[1];
+  const calls = [];
+  const allowLanRef = { current: true };
+  if (retry) {
+    const press = require('node:vm').runInNewContext(retry, {
+      urlRef: { current: 'http://192.168.1.50/file' }, allowLanRef, submit: (...args) => calls.push(args),
+    });
+    press();
+    allowLanRef.current = false;
+    press();
+  }
+  check('Try again preserves the current local approval without granting a new one',
+    JSON.stringify(calls) === JSON.stringify([['http://192.168.1.50/file', true, true],
+      ['http://192.168.1.50/file', false, true]]));
+}
 const empty = read('components', 'transfers', 'TeachingEmptyState.tsx');
 const bar = read('components', 'transfers', 'useMessageBar.ts');
 const copy = read('constants', 'copy.ts');
@@ -101,6 +117,9 @@ async function finder() {
   check('a trailing dot, shared and multicast addresses are local too', kinds('http://nas./a.zip http://box.local./b.zip http://100.64.1.2/c.zip http://239.1.1.1/d.zip https://example.com./e.zip') === 'own_network,own_network,own_network,own_network,file', kinds('http://nas./a.zip http://box.local./b.zip http://100.64.1.2/c.zip http://239.1.1.1/d.zip https://example.com./e.zip'));
   const v6 = 'http://[::ffff:192.168.1.1]/a.zip http://[::0001]/b.zip http://[64:ff9b::a00:1]/c.zip http://[fe80::1%25wlan0]/d.zip http://192.168.1/e.zip http://3232235777/f.zip http://0x7f.1/g.zip http://%31%39%32.168.1.1/h.zip http://[::ffff:8.8.8.8]/i.zip http://[2606:4700::1111]/j.zip http://8.8.8.8/k.zip';
   check('every spelling of a local address the URL reader accepts is local', kinds(v6) === 'own_network,own_network,own_network,own_network,own_network,own_network,own_network,own_network,file,file,file', kinds(v6));
+  const punctuated = extractLinks('https://x.test/File_(1).zip).], https://x.test/Page_(demo))! https://x.test/end}');
+  check('trailing punctuation and extra closers leave balanced names intact',
+    punctuated.map(x => x.url).join(' ') === 'https://x.test/File_(1).zip https://x.test/Page_(demo) https://x.test/end');
   const parens = `https://example.com/a${')'.repeat(200000)}`;
   const tp = Date.now();
   check('a link followed by 200,000 closing brackets is trimmed quickly', linkKeys(parens)[0] === 'example.com/a' && Date.now() - tp < 500);
@@ -111,8 +130,11 @@ async function finder() {
   const signed = extractLinks('https://x.test/get/1?rscd=attachment; filename=My App.apk&sig=a%2Bb https://x.test/get/2?rscd=attachment; filename=a.torrent');
   check('a signed link shows its file name, and its address is kept', signed.length === 2 && signed[0].kind === 'file' && signed[0].name === 'My App.apk' && signed[0].url === 'https://x.test/get/1?rscd=attachment;%20filename=My%20App.apk&sig=a%2Bb' && signed[1].kind === 'torrent_file' && signed[1].name === 'a', JSON.stringify(signed));
   const wordy = 'https://x.test/get?d=attachment; filename=a b c d\n'.repeat(40000);
+  const repeated = extractLinks(['https://a.test/a https://b.test/b', 'https://a.test/a https://b.test/b', 'https://a.test/a', 'https://a.test/a'].join('\r\n'));
+  check('repeated lines preserve order and count every occurrence', repeated.length === 2 && repeated[0].times === 4 && repeated[1].times === 2);
   const tw = Date.now();
-  check('2 MB of links with spaces is read in under two seconds', extractLinks(wordy).length === 1 && Date.now() - tw < 2000, String(Date.now() - tw));
+  const wordyLinks = extractLinks(wordy);
+  check('2 MB of links with spaces is read in under two seconds', wordyLinks.length === 1 && wordyLinks[0].times === 40000 && Date.now() - tw < 2000, String(Date.now() - tw));
   check('a repeated link shows once with a count', two.length === 1 && two[0].times === 2);
   check('a bare hash starts unticked, a magnet ticked', extractLinks('0123456789abcdef0123456789abcdef01234567')[0].ticked === false && extractLinks('magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567')[0].ticked === true);
   const f = extractLinks('magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567\nhttps://example.com/a.zip\nhttps://example.com/b.zip');

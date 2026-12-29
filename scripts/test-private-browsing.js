@@ -541,7 +541,7 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
     const choose = read('app/choose-videos.tsx');
     check('every screen that reads a video page uses that rule', [add, options, choose].every((s) => /privateReadMode\(/.test(s)));
     check('Add a link asks for no browser session for a private link', /heldPrivate \? \{ private: true \} : await getLinkHeaders\(input\)/.test(add) && (add.match(/private: privateLink,/g) || []).length === 2);
-    check('a private playlist is saved without your account unless you asked for it', /const signIn = privateReadMode\(modeRef\.current, privateOpen\);[\s\S]*privateOpen && signIn === 'off' \? \{ signIn \}/.test(choose));
+    check('a private playlist is saved without your account unless you asked for it', /const signIn = privateReadMode\(modeRef\.current, privateQueue\);[\s\S]*privateQueue && signIn === 'off' \? \{ signIn \}/.test(choose));
     check('fresh links for a private download are read without your account', /const signIn = privateReadMode\(null, d\.stats\?\.noSite === true && d\.stats\.account !== true\);[\s\S]*videoSitesResolve\(readUrl, undefined, true, signIn\)/.test(read('components/transfers/useVideoSiteRefresh.ts')));
 
     const eng = 'modules/maglev-engine/android/src/main/java/com/maglev/engine/';
@@ -555,7 +555,8 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
       /item\.private !== true && item\.kind === 'image' && isProbeable\(item\.url\)/.test(row) && (row.match(/<Image\b/g) || []).length === 1);
     check('no picture of a video page read from a private tab is loaded',
       /peek\.thumbnail && !privatePage && failedThumb/.test(add) && (add.match(/<Image\b/g) || []).length === 1 &&
-      /<RowThumb uri=\{privateOpen \? null : item\.thumbnail\}/.test(choose) && (choose.match(/<Image\b/g) || []).length === 1 &&
+      choose.includes('const privatePage = privateOpen || privatePageUrl === url;') &&
+      /<RowThumb uri=\{privatePage \? null : item\.thumbnail\}/.test(choose) && (choose.match(/<Image\b/g) || []).length === 1 &&
       /const thumbUri = privateOpen \? null :/.test(options) && /tile=\{privateOpen \? \{ \.\.\.item, preview: null \} : item\}/.test(options) &&
       /preview\?\.preview && !privateOpen \?/.test(options) && (options.match(/<Image\b/g) || []).length === 3);
 

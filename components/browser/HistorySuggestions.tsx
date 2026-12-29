@@ -7,7 +7,7 @@ import { engineName } from '../../constants/browserSettingsCopy';
 import { useBrowserPrefs } from '../../utils/prefs/browser';
 import { resolveEngine, searchUrlFor, toBrowserUrl } from '../../utils/browserUrl';
 import { listHistory, suggestHistory, type HistoryEntry } from '../../utils/history';
-import { useBookmarks, filterBookmarks, normalizeUrl } from '../../utils/browser/bookmarks';
+import { useBookmarks, type BookmarkSearch, filterBookmarks, normalizeUrl } from '../../utils/browser/bookmarks';
 import { PixelIcon, type PixelIconName } from '../PixelIcon';
 import { IconButton, PressableScale } from '../ui';
 import { animateTo, useCopied, useReduceMotion } from '../motion';
@@ -74,7 +74,9 @@ export function HistorySuggestions({ text, skip, pageTitle, pageUrl, copied, onP
   const query = text.trim();
   const idle = query === '' || query === (skip ?? '').trim();
   const typed = !idle;
-  const matches = useMemo(() => (typed ? filterBookmarks(bookmarks, query, MAX_BOOKMARK_SUGGESTIONS) : bookmarks), [typed, bookmarks, query]);
+  // Keep typed text local to this editing session, including in private browsing.
+  const search = useMemo<BookmarkSearch>(() => ({}), [typed, bookmarks, prefs.privateBrowsing]);
+  const matches = useMemo(() => (typed ? filterBookmarks(bookmarks, query, MAX_BOOKMARK_SUGGESTIONS, search) : bookmarks), [typed, bookmarks, query, search]);
   const rows = useMemo(() => mergeSuggestions(matches, history, typed ? undefined : MAX_IDLE_BOOKMARKS), [matches, history, typed]);
 
   useEffect(() => {

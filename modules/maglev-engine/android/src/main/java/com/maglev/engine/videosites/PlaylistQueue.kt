@@ -571,6 +571,7 @@ object PlaylistQueue {
                 if (again.isEmpty()) return@synchronized false
                 for (x in again) {
                     x.put("result", "waiting")
+                    x.remove("accountRetrySite")
                     x.remove("code"); x.remove("site"); x.remove("source")
                 }
                 if (list.none { it.optString("result") == "listStopped" }) {
@@ -1023,6 +1024,12 @@ object PlaylistQueue {
                     val listStoppedForAccount = if (q.optBoolean("batch")) sites?.optString(BatchRules.siteOf(x.optString("url"))) == SIGN_MISSING else stoppedForAccount
                     if ((r == "failed" && x.optString("code") in NEEDS_ACCOUNT) || (r == "listStopped" && listStoppedForAccount)) {
                         x.put("result", "waiting")
+                        val knownSite = x.optString("site")
+                        // Only a refused entry on its own site can skip the anonymous attempt.
+                        if (r == "failed" && x.optString("code") in setOf(VideoSites.NEEDS_LOGIN, SIGN_MISSING) &&
+                            knownSite.isNotEmpty() && knownSite == SignInSites.siteOf(x.optString("url"))
+                        ) x.put("accountRetrySite", knownSite)
+                        else x.remove("accountRetrySite")
                         x.remove("code"); x.remove("site"); x.remove("source")
                     }
                 }
@@ -1250,12 +1257,9 @@ object PlaylistQueue {
                 continue
             }
             val batch = q.optBoolean("batch")
-            val list = entries(q)
-            // Only a batch takes its quick kinds first. A playlist or post queue keeps its order: an All queue's photo and
-            // video entries carry a kind too, and must not be reordered by it.
-            val kinds = list.map { if (batch) it.optString("kind").ifEmpty { "video" } else "video" }
-            val at = BatchRules.nextIndex(list.map { it.optString("result") }, kinds)
-            val e = list.getOrNull(at)
+            val list = q.getJSONArray("entries")
+            val at = BatchRules.nextIndex(list, batch)
+            val e = list.optJSONObject(at)
             if (e == null) {
                 synchronized(retryLock) {
                     val ended = synchronized(addLock) {
@@ -1282,8 +1286,8 @@ object PlaylistQueue {
             val iterSnap = snapshot()
             if (protectsExistingDownload(q) && e.optString("result") == "adding" && iterSnap["ok"] != true) return false
             if (diskFull(iterSnap)) { storageFull(c, qid); continue }
-            val total = list.size
-            val number = if (batch) list.count { it.optString("result") in FINAL } + 1 else at + 1
+            val total = list.length()
+            val number = if (batch) (0 until total).count { list.getJSONObject(it).optString("result") in FINAL } + 1 else at + 1
             // Under the lock Stop takes, and only while the queue runs, so progress never covers the result notice.
             synchronized(addLock) {
                 if (VideoWork.load(c, qid)?.optString("state") == "running") VideoNotices.queueProgress(c, qid, number, total)
@@ -1826,7 +1830,7 @@ object PlaylistQueue {
             // A photo reads its post without the place, so the read cache answers every photo of one post after the first.
             val readUrl = if (isPhoto(q, e)) VideoHosts.postLink(url) else url
             VideoSites.read(c, readUrl, holder, failedCopy, null, q.optString("signIn", VideoSites.SIGN_IN_AUTO), qid,
-                privateRead = q.optBoolean("noSite"))
+                privateRead = q.optBoolean("noSite"), accountRetrySite = e.optString("accountRetrySite").ifEmpty { null })
         } catch (x: VideoSites.VideoSitesException) {
             // The probe sends a link that names a file here only when that file is JSON or a script ([ReaderSites.afterCheck]).
             // Before the page was really read, that isn't saved as the media: the entry fails and Try again asks once more.
@@ -2364,16 +2368,28 @@ internal object BatchRules {
 
     /**
      * The next entry to run: one cut off at `adding` first, then one at `reading`, then the waiting entries that are not video
-     * pages (quick, no yt-dlp), then the waiting video pages. -1 when none is left. [kinds] is `video` for a playlist entry.
+     * pages (quick, no yt-dlp), then the waiting video pages. -1 when none is left. Only mixed batches reorder waiting entries.
      */
-    fun nextIndex(results: List<String>, kinds: List<String>): Int {
-        val adding = results.indexOf("adding")
-        if (adding >= 0) return adding
-        val reading = results.indexOf("reading")
-        if (reading >= 0) return reading
-        val quick = results.indices.firstOrNull { results[it] == "waiting" && kinds[it] != "video" }
-        if (quick != null) return quick
-        return results.indices.firstOrNull { results[it] == "waiting" } ?: -1
+    fun nextIndex(entries: JSONArray, batch: Boolean): Int {
+        var reading = -1
+        var quick = -1
+        var waiting = -1
+        for (i in 0 until entries.length()) {
+            val entry = entries.getJSONObject(i)
+            when (entry.optString("result")) {
+                "adding" -> return i
+                "reading" -> if (reading < 0) reading = i
+                "waiting" -> {
+                    if (waiting < 0) waiting = i
+                    if (batch && quick < 0 && entry.optString("kind").ifEmpty { "video" } != "video") quick = i
+                }
+            }
+        }
+        return when {
+            reading >= 0 -> reading
+            quick >= 0 -> quick
+            else -> waiting
+        }
     }
 
     /**

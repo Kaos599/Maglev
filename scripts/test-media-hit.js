@@ -551,10 +551,10 @@ function heldPictures(M, S) {
   check('hls goes to the stream path', ids(hls)[0] === 'download-stream' && hls.items[0].title === 'Download video', ids(hls));
 
   const blob = M.buildMediaMenu(M.parseMediaHit(payload({ kind: 'video', src: 'blob:https://example.com/u', poster: '/p.jpg' })));
-  check('blob video: plain note, found tray, no download, no copy', !!blob.note && /can't save/.test(blob.note) && ids(blob).includes('show-found') && !ids(blob).includes('download-video') && !ids(blob).includes('copy'), ids(blob));
+  check('blob video: offer Found without claiming a stream is unsavable', blob.note === null && ids(blob).includes('show-found') && !ids(blob).includes('download-video') && !ids(blob).includes('copy'), ids(blob));
   check('blob video with poster offers the poster', ids(blob)[0] === 'save-poster' && blob.items[0].url === 'https://example.com/p.jpg');
   const noPoster = M.buildMediaMenu(M.parseMediaHit(payload({ kind: 'video', src: 'blob:https://example.com/u' })));
-  check('blob video without poster is just the tray row', JSON.stringify(ids(noPoster)) === JSON.stringify(['show-found']));
+  check('blob video without poster is just the tray row', noPoster.note === null && JSON.stringify(ids(noPoster)) === JSON.stringify(['show-found']));
 
   const dataImg = M.buildMediaMenu(M.parseMediaHit(payload({ kind: 'image', src: 'data:image/png;base64,AAAA' })));
   check('data image: not supported, said plainly, no rows', dataImg.items.length === 0 && /can't save/.test(dataImg.note));

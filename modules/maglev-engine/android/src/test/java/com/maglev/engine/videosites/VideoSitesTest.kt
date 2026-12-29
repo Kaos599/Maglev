@@ -19,6 +19,13 @@ import org.junit.rules.TemporaryFolder
 import org.junit.Test
 
 class VideoSitesTest {
+    @Test fun privatePlaylistErrorsPreserveTheSignInDetails() {
+        val ordinary = VideoSites.VideoSitesException("SITE_NEEDS_LOGIN", "Sign in", "example.org", "browser")
+        val hidden = VideoSites.VideoSitesException("SITE_NEEDS_LOGIN", "Sign in", "example.org", "browser", privateRead = true)
+        assertFalse(ordinary.details().containsKey("private_read"))
+        assertEquals(ordinary.details() + ("private_read" to true), hidden.details())
+    }
+
     @Test fun cleanupRetryTicketsCannotOutliveTheirRun() {
         val gate = QueueCloseRetryGate()
         val first = gate.arm("q")
@@ -1167,11 +1174,18 @@ class VideoSitesTest {
 
     @Test fun aBatchTakesQuickLinksBeforeVideoPages() {
         val kinds = listOf("video", "torrent", "video", "file")
-        assertEquals(1, BatchRules.nextIndex(List(4) { "waiting" }, kinds))
-        assertEquals(3, BatchRules.nextIndex(listOf("waiting", "added", "waiting", "waiting"), kinds))
-        assertEquals(0, BatchRules.nextIndex(listOf("waiting", "added", "waiting", "added"), kinds))
-        assertEquals(2, BatchRules.nextIndex(listOf("added", "added", "adding", "waiting"), kinds))
-        assertEquals(-1, BatchRules.nextIndex(listOf("added", "failed", "stopped", "removed"), kinds))
+        fun next(vararg results: String, batch: Boolean = true): Int {
+            val entries = JSONArray()
+            results.forEachIndexed { i, result -> entries.put(JSONObject().put("result", result).put("kind", kinds[i])) }
+            return BatchRules.nextIndex(entries, batch)
+        }
+        assertEquals(1, next("waiting", "waiting", "waiting", "waiting"))
+        assertEquals(0, next("waiting", "waiting", "waiting", "waiting", batch = false))
+        assertEquals(3, next("waiting", "added", "waiting", "waiting"))
+        assertEquals(0, next("waiting", "added", "waiting", "added"))
+        assertEquals(2, next("waiting", "reading", "adding", "waiting"))
+        assertEquals(2, next("waiting", "waiting", "reading", "waiting"))
+        assertEquals(-1, next("added", "failed", "stopped", "removed"))
     }
 
     @Test fun aSiteStopOnlyStopsVideoPagesOnThatSite() {

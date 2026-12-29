@@ -389,7 +389,7 @@ globalThis.__fake = { Platform: { OS: 'android' }, native };
     check('missing native setter never reports success', await b.setNewsEnabled(false).then(() => false, () => true));
     const { MaglevMockEngine } = await import('../modules/maglev-engine/src/MaglevMockEngine.ts');
     const mock = new MaglevMockEngine();
-    check('mock needs explicit opt-in', !(await mock.newsState()).enabled && (await mock.setNewsEnabled(true)).enabled && !(await mock.setNewsEnabled(false)).enabled);
+    check('mock starts enabled and preserves an explicit opt-out', (await mock.newsState()).enabled && !(await mock.setNewsEnabled(false)).enabled && !(await mock.newsState()).enabled && (await mock.setNewsEnabled(true)).enabled);
   }
 
   // Reminder reads and passive storage probes must both leave a stopped engine alone.
@@ -830,6 +830,9 @@ globalThis.__fake = { Platform: { OS: 'android' }, native };
   const drive = fnBody(host, 'private fun driveService(');
   ok('driveService does not treat holdForPaused as wanted (keeps user_paused_all intact)',
     /val realWork\s*=/.test(drive) && /setWanted\(c,\s*realWork\s*\|\|\s*s\.pausedBySchedule\s*>\s*0\)/.test(drive));
+  const notificationPause = fnBody(host, 'fun pauseAllFromNotification(');
+  ok('notification Pause all installs the foreground hold in the same poll turn as the transfer pause',
+    /synchronized\(pollLock\) \{\s*holdForPaused = true\s*pauseAll\(\)\s*\}/.test(notificationPause));
   const pauseAll = fnBody(host, 'fun pauseAll(');
   const heldByRule = fnBody(host, 'private fun heldByRule(');
   ok('pauseAll also holds rule-paused and schedule-paused torrents (keeps user, seed_limit and the health tags that wait for the user untouched)',

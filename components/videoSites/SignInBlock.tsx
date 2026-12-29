@@ -10,7 +10,7 @@ import { Button, ButtonPair, Dialog, PressableScale } from '../ui';
 import { useScreenReader } from '../ui/useScreenReader';
 import { fromTouch, tooSoon } from '../ui/pressGuard';
 import { PixelIcon } from '../PixelIcon';
-import { useBrowserPrefs } from '../../utils/prefs/browser';
+import { getBrowserPrefs, useBrowserPrefs } from '../../utils/prefs/browser';
 import { BROWSER_ACTION_ACCESSIBILITY_LABEL, openSignInTab, signInBlock, type SignInButton, type SignInButtonId } from '../../utils/signIn';
 import { openBrowser } from '../../utils/browser/openBrowser';
 import { isPostLink } from '../../utils/videoSites';
@@ -128,7 +128,7 @@ export function SignInErrorBlock({ code, details, pageUrl, onTryWithAccount, onR
         router.push(PRIVACY_ROUTE as any);
         return;
       case 'openBrowser':
-        if (pageUrl) openBrowser(router, { url: pageUrl });
+        if (pageUrl && (!privateLink || getBrowserPrefs().privateBrowsing)) openBrowser(router, { url: pageUrl });
         return;
       case 'close':
         onClose();

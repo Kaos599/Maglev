@@ -273,6 +273,8 @@ internal class CnameCache(
 ) {
     private companion object {
         const val MAX_EVICT_PASSES = 4
+        // Each speculative hostname can start two queries. Keep both families for actual requests.
+        const val PREFETCH_NAMES = 4
     }
 
     private class Entry(val chain: List<String>, val expiresAt: Long, @Volatile var lastUsed: Long)
@@ -302,7 +304,7 @@ internal class CnameCache(
         val pending = lookup(key)
         if (missWaitMs <= 0L || !canWaitOnMiss()) return emptyList()
         // A request that joins an older lookup waits only for what is left of the window, never the whole of it again.
-        val waitMs = missWaitMs - (now - pending.startedAtMs)
+        val waitMs = missWaitMs - (nowMs() - pending.startedAtMs).coerceAtLeast(0L)
         if (waitMs <= 0L) return emptyList()
         val chain = try {
             pending.future.get(waitMs, TimeUnit.MILLISECONDS)
@@ -359,10 +361,18 @@ internal class CnameCache(
             entry.lastUsed = clock.incrementAndGet()
             entry.hosts.toList()
         }
-        for (name in names) {
+        // Always refresh known chains. Limit guesses about which other names the next page will use.
+        // A name outside this budget still goes through the normal targetsFor check on first request.
+        var remaining = PREFETCH_NAMES
+        for (name in names.asReversed()) {
             if (name == pageKey) continue
             val hit = cache[name]
-            if (hit == null || hit.expiresAt <= now) lookup(name)
+            if (hit != null && hit.expiresAt > now) continue
+            if (hit?.chain.isNullOrEmpty()) {
+                if (remaining == 0) continue
+                remaining--
+            }
+            lookup(name)
         }
     }
 

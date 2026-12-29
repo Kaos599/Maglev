@@ -83,6 +83,7 @@ pub(super) async fn verify(
             }
         }).await?;
         runs.push((track.role, before, TrackRun {
+            needs_sync: true,
             file: Arc::new(file), done: ok.done, bytes: ok.bytes, last_len: ok.last_len,
         }));
     }

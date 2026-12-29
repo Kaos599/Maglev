@@ -68,7 +68,6 @@ export const mediaMenuCopy = {
   linkOptions: 'Link options',
   imageInline: "This image is part of the page, so Maglev can't save it from here.",
   downloadPageVideo: 'Download this video',
-  videoBlob: "This video plays in a way Maglev can't save directly. Try the files found on this page.",
   videoInline: "This video is part of the page, so Maglev can't save it from here.",
   videoNone: 'This video has no address Maglev can save.',
 } as const;
@@ -202,7 +201,7 @@ export function buildMediaMenu(hit: MediaHit): MediaMenu {
       items.push({ id: 'download-page-video', title: C.downloadPageVideo, icon: 'download', url: videoUrl });
     } else {
       if (hit.poster) items.push({ id: 'save-poster', title: C.savePoster, icon: 'download', url: hit.poster });
-      note = cls === 'blob' ? C.videoBlob : cls === 'data' ? C.videoInline : C.videoNone;
+      note = cls === 'blob' ? null : cls === 'data' ? C.videoInline : C.videoNone;
       items.push({ id: 'show-found', title: C.showFound, icon: 'folder', url: null });
     }
     if (hit.url) {

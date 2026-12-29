@@ -63,7 +63,7 @@ import type { DownloadAction } from '../../utils/downloadCopy';
 import { removalSummary, removalTarget, type RemovalTarget } from '../../utils/transferRemoval';
 import { BulkVerb, bulkSummary, splitSelection, transferSelectionKey } from '../../utils/bulkSummary';
 import { useSearchPrefs } from '../../utils/prefs/search';
-import { TransferSort, loadTransferSort, saveTransferSort, useTransferNameLines } from '../../utils/prefs/transfers';
+import { saveTransferSort, useTransferNameLines, useTransferSort } from '../../utils/prefs/transfers';
 import { PLAYLIST_COPY, empty, messageBarCopy, notices, playCopy, transfersMenuCopy } from '../../constants/copy';
 import { alreadyCount, queueNoun } from '../../utils/videoPlaylist';
 import { clipboardRoute, clipboardUsesCard } from '../../constants/clipboardCopy';
@@ -210,7 +210,7 @@ export default function TransfersScreen() {
   // The debrid row whose Remove sheet is open (from a swipe or its Remove button).
   const [removeRow, setRemoveRow] = useState<DebridRow | null>(null);
 
-  const [sort, setSort] = useState<TransferSort>(loadTransferSort);
+  const sort = useTransferSort();
   const [filter, setFilter] = useState<TransferFilter>('all');
   // An optional `filter` route param (from assistant links) is applied once, then cleared.
   const { filter: filterParam } = useLocalSearchParams<{ filter?: string }>();
@@ -651,11 +651,6 @@ export default function TransfersScreen() {
     },
     [showNotice],
   );
-
-  const changeSort = useCallback((next: TransferSort) => {
-    setSort(next);
-    saveTransferSort(next);
-  }, []);
 
   const bulk = useCallback(
     async (
@@ -1155,7 +1150,7 @@ export default function TransfersScreen() {
       <SortSheet
         visible={sortOpen}
         sort={sort}
-        onChange={changeSort}
+        onChange={saveTransferSort}
         onClose={() => setSortOpen(false)}
         returnFocusRef={sortRef}
         finishedCount={finishedCount}

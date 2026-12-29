@@ -424,8 +424,10 @@ object VideoJobs {
         true
     }
 
-    /** `JobStartsRead`: a job with no read (a stale card, or a Try again) starts its own, past the read cache. */
-    private fun startRead(c: Context, id: String): Boolean = step(c, id, "waiting") { it.put("state", "reading").put("fresh", true) }
+    /** Check the old process before step records the current one. */
+    private fun startRead(c: Context, id: String): Boolean = step(c, id, "waiting") {
+        beginVideoRead(it, PROC)
+    }
 
     /**
      * The job's read: joins the card's read it took over, or reads. A video becomes `adding` with its answer; a playlist
@@ -461,10 +463,12 @@ object VideoJobs {
         val hidden = j.optBoolean("noSession")
         var explicit = hidden && explicitAccount(j)
         var postReadSite: String? = null
+        var cachedAt: Long? = null
         val trimmed = try {
             val readUrl = if (!postVideoId(j).isNullOrBlank()) VideoHosts.postLink(url) else url
             val first = JSONObject(VideoSites.read(c, readUrl, holder, fresh, null, readMode(j), privateRead = hidden,
                 accountGeneration = j.optString("postGeneration").takeIf { explicit }).also { answer ->
+                cachedAt = answer.cachedAt
                 if (hidden && answer.signIn.explicit && answer.signIn.used) explicit = explicitAccount(j)
                 if (explicit && answer.signIn.used) postReadSite = answer.signIn.site
             }.json)
@@ -483,6 +487,7 @@ object VideoJobs {
                     throw VideoSites.VideoSitesException(VideoSites.CANCELLED, "Stopped.")
                 }
                 val mode = readMode(j)
+                cachedAt = null // The selected video gets its own fresh read.
                 JSONObject(VideoSites.read(c, VideoHosts.photoLink(url, position), holder, fresh = true, signIn = mode, privateRead = hidden,
                     accountGeneration = j.optString("postGeneration").takeIf { hidden && mode == VideoSites.SIGN_IN_ON }).json)
             } ?: throw VideoSites.VideoSitesException(VideoSites.VIDEO_UNAVAILABLE, "Couldn't verify the selected video. Open the post and pick it again.")
@@ -510,7 +515,7 @@ object VideoJobs {
         val title = trimmed.optString("title").trim()
         return step(c, id, "reading") {
             savePostVideoChoice(j, it)
-            it.put("state", "adding").put("answer", trimmed.toString()).put("readAt", System.currentTimeMillis())
+            it.put("state", "adding").put("answer", trimmed.toString()).put("readAt", cachedAt ?: System.currentTimeMillis())
             it.remove("fresh")
             it.remove("account")
             it.put("postReadSite", postReadSite)
@@ -1023,4 +1028,11 @@ object VideoJobs {
         "source" to (if (j.has("source")) j.optString("source") else null),
         "private" to j.optBoolean("noSession"),
     )
+}
+
+/** Only a first public direct share in this process can reuse a cached read. */
+internal fun beginVideoRead(job: JSONObject, process: String) {
+    job.put("state", "reading")
+    // Retries and expired cards already carry fresh=true.
+    if (job.optBoolean("noSession") || job.optString("proc") != process) job.put("fresh", true)
 }

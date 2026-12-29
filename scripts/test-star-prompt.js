@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Legacy star preferences, voluntary support and opt-in reminders.
+// Legacy star preferences, voluntary support and reminders.
 // Needs Node 22.18+ (runs the TypeScript source directly).
 process.removeAllListeners('warning');
 
@@ -61,7 +61,10 @@ const read = (p) => fs.readFileSync(path.join(__dirname, '..', p), 'utf8');
   for (const page of ['add-download', 'download-options', 'choose-videos']) {
     check(page + ' records video submission', read('app/' + page + '.tsx').includes("noteNewsUse('video')"));
   }
-  check('private playlists never contribute a flag', read('app/choose-videos.tsx').includes("if (!privateOpen) void maglevEngine.noteNewsUse('video')"));
+  const picker = read('app/choose-videos.tsx');
+  const markVideo = picker.indexOf("if (!privateOpen && privateUrl.current !== url) void maglevEngine.noteNewsUse('video')");
+  check('private playlists never contribute a flag', picker.includes('privateUrl.current = url') &&
+    markVideo > picker.indexOf('privateUrl.current = url') && picker.indexOf("noteNewsUse('video')") > markVideo);
   for (const screen of ['add-download', 'download-options']) {
     const links = read('app/' + screen + '.tsx').split('\n').filter(line => line.includes("pathname: '/choose-videos'"));
     const src = read('app/' + screen + '.tsx');
@@ -79,7 +82,7 @@ const read = (p) => fs.readFileSync(path.join(__dirname, '..', p), 'utf8');
   const screen = read('app/settings/notifications.tsx');
   check('reminders use a searchable row with a single full-size switch', /<ListRow[\s\S]*?title="Reminders"/.test(screen) && /accessibilityRole="switch"/.test(screen) && /importantForAccessibility="no-hide-descendants"/.test(screen) && /pointerEvents="none"/.test(screen));
   check('blocked channel has a separate action', screen.includes("openNotificationSettings('news')") && screen.includes('Open reminder settings'));
-  check('setup makes opt-in separate from permission', read('app/onboarding.tsx').includes("step === 'news'") && read('app/onboarding.tsx').includes('setNewsEnabled(enabled)') && read('app/onboarding.tsx').includes('saveReminders(remind)') && read('app/onboarding.tsx').includes('[remind, setRemind] = useState(false)'));
+  check('setup keeps the reminder switch separate from permission', read('app/onboarding.tsx').includes("step === 'news'") && read('app/onboarding.tsx').includes('setNewsEnabled(enabled)') && read('app/onboarding.tsx').includes('saveReminders(remind)') && read('app/onboarding.tsx').includes('[remind, setRemind] = useState(true)') && read('app/onboarding.tsx').includes('maglevEngine.newsState()'));
   for (const file of ['MaglevEngine.types', 'MaglevNativeBridge', 'MaglevMockEngine']) {
     const api = read('modules/maglev-engine/src/' + file + '.ts');
     check(file + ' supports reminder contract', ['newsState', 'setNewsEnabled', 'newsReady', 'noteNewsUse'].every(method => api.includes(method + '(')));
@@ -95,23 +98,20 @@ const read = (p) => fs.readFileSync(path.join(__dirname, '..', p), 'utf8');
   const copy = await import('../constants/copy.ts');
   const c = copy.remindersCopy;
   check('setup copy', c?.title === 'Want occasional reminders?' && c.choose === 'Occasional reminders');
-  // Render the actual Android setup actions with an interrupted native opt-in.
+  // Render setup with the actual saved reminder state, including an interrupted setup.
   const ts = require('typescript');
   const js = ts.transpileModule(read('app/onboarding.tsx') + '\nexport { STEPS };', {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020, jsx: ts.JsxEmit.React },
   }).outputText;
-  let toggle;
-  async function press(label, write, setTimeout = () => 0, switchOn = false) {
-    const buttons = new Map();
-    let finished = false;
-    const state = [];
-    let at = 0;
+  async function setup(initial, label = 'Finish setup', choose) {
+    const buttons = new Map(), state = [], writes = [], effects = [];
+    let toggle, at = 0, finished = false, first = true;
     const react = {
       createElement: (_, props) => {
-        if (props?.label) buttons.set(props.label, props.onPress);
+        if (props?.label) buttons.set(props.label, props);
         if (props?.onValueChange) toggle = props;
       },
-      useCallback: fn => fn, useEffect() {}, useMemo: () => ({}), useRef: current => ({ current }),
+      useCallback: fn => fn, useEffect: fn => { if (first) effects.push(fn); }, useMemo: () => ({}), useRef: current => ({ current }),
       useState: initial => {
         const i = at++;
         if (!(i in state)) state[i] = initial === 0 && label !== 'Skip setup' ? exports.STEPS.indexOf('news') : initial;
@@ -120,47 +120,44 @@ const read = (p) => fs.readFileSync(path.join(__dirname, '..', p), 'utf8');
     };
     const deps = {
       react: { ...react, default: react }, 'react-native': { Platform: { OS: 'android', Version: 36 } },
-      'maglev-engine': { maglevEngine: { setNewsEnabled: write } },
+      'maglev-engine': { maglevEngine: {
+        newsState: async () => { if (initial.error) throw Error("unavailable"); return initial; },
+        setNewsEnabled: async enabled => { writes.push(enabled); if (initial.writeError) throw Error("save failed"); return { enabled: enabled && !initial.locked, locked: initial.locked }; },
+      } },
       '../context/SettingsContext': { useSettings: () => ({ settings: {}, updateSettings: () => { finished = true; } }) },
       '../context/EngineContext': { useEngineState: () => ({}), useEngineActions: () => ({}) },
       '../context/ThemeContext': { useTheme: () => ({}) }, '../constants/copy': copy,
       '../constants/haptics': { haptic() {} }, 'expo-constants': { default: {} },
     };
     const exports = {};
-    require('vm').runInNewContext(js, { exports, setTimeout, clearTimeout() {}, require: key => deps[key] ?? {} });
+    require('vm').runInNewContext(js, { exports, setTimeout, clearTimeout, require: key => deps[key] ?? {} });
     const render = () => { at = 0; exports.default(); };
     render();
-    if (switchOn) { toggle.onValueChange(true); render(); }
-    await buttons.get(label)();
-    return finished;
+    const loadingDisabled = buttons.get(label).disabled;
+    effects.filter(fn => String(fn).includes('newsState')).forEach(fn => fn()); first = false;
+    await new Promise(done => setImmediate(done));
+    render();
+    const checked = toggle?.value, disabled = toggle?.disabled;
+    if (choose !== undefined) { toggle.onValueChange(choose); render(); }
+    await buttons.get(label).onPress();
+    render();
+    return { checked, disabled, loadingDisabled, finished, writes, buttons };
   }
-  // The switch on the reminders step starts off, and Finish setup is the only button there.
-  for (const label of ['Finish setup', 'Skip setup']) {
-    let enabled = true;
-    const finished = await press(label, async value => {
-      enabled = value;
-      return { enabled, locked: false };
-    });
-    check(label + ' reverses interrupted consent', finished && enabled === false);
-    check(label + ' finishes setup when the choice did not stick', await press(label, async () => ({ enabled: true, locked: false })));
-    check(label + ' finishes setup after a failed save', await press(label, async () => { throw Error(); }));
-    check(label + ' finishes setup when the save never answers', await Promise.race([
-      press(label, () => new Promise(() => {}), run => { setImmediate(run); return 0; }),
-      new Promise(done => setTimeout(done, 200, false)),
-    ]));
-    check(label + ' accepts permanently locked off', await press(label, async () => ({ enabled: false, locked: true })));
-  }
-  const optIn = (write, timer) => press('Finish setup', write, timer, true);
-  const sent = [];
-  await press('Finish setup', async enabled => { sent.push(enabled); return { enabled, locked: false }; });
-  check('the reminders switch starts off, so Finish setup alone never turns reminders on', toggle.value === false && sent.join() === 'false');
-  check('opt-in saves true before finishing', await optIn(async enabled => ({ enabled, locked: false })));
-  check('locked opt-in cannot finish as enabled', !(await optIn(async () => ({ enabled: false, locked: true }))));
-  check('a failed opt-in stays on the step and can be tried again', !(await optIn(async () => { throw Error(); })));
-  check('an opt-in that never answers gives the buttons back', !(await Promise.race([
-    optIn(() => new Promise(() => {}), run => { setImmediate(run); return 0; }),
-    new Promise(done => setTimeout(done, 200, true)),
-  ])));
+  const fresh = await setup({enabled:true, locked:false});
+  check('new setup loads and saves the default on', fresh.loadingDisabled && fresh.checked && fresh.finished && fresh.writes.join() === 'true');
+  const off = await setup({enabled:false, locked:false});
+  check('interrupted setup preserves an explicit opt-out', !off.checked && off.finished && off.writes.join() === 'false');
+  const lock = await setup({enabled:false, locked:true});
+  check('permanent lock stays off and disabled', !lock.checked && lock.disabled && lock.finished && lock.writes.length === 0);
+  const changed = await setup({enabled:true, locked:false}, 'Finish setup', false);
+  check('onboarding can opt out', changed.finished && changed.writes.join() === 'false');
+  const failedOptOut = await setup({ enabled: true, writeError: true }, 'Finish setup', false);
+  check('a failed opt-out offers retry and an explicit way out', !failedOptOut.finished &&
+    failedOptOut.buttons.has('Retry') && failedOptOut.buttons.has('Continue without saving'));
+  const unavailable = await setup({error:true});
+  check('an unavailable store lets setup finish without changing the choice', unavailable.finished && unavailable.disabled && unavailable.writes.length === 0);
+  const skipped = await setup({enabled:false, locked:false}, 'Skip setup');
+  check('skipping setup does not overwrite a saved choice', skipped.finished && skipped.writes.length === 0);
   const { newsHistory, reminderRow } = await import('../utils/news.ts');
   const sample = (star, watches = null, browser = false, video = false) =>
     newsHistory(star, watches, browser, video);

@@ -13,8 +13,8 @@ import {
   closeMany,
   closeTab,
   createGroup,
-  createTabsState,
   deleteGroup,
+  emptyBrowser,
   getGroup,
   getTab,
   MAX_TABS,
@@ -25,6 +25,7 @@ import {
   removeFromGroup,
   restoreTabs,
   selectTab,
+  startPageOnly,
   toRows,
   undoClose,
   undoMove,
@@ -60,7 +61,7 @@ function carriesCredentials(value: string): boolean {
 }
 
 /** Deliberately separate from TabsState and all persistence paths. */
-type RecentGroup = { group: TabGroup; tabs: Tab[]; replacement?: Tab };
+type RecentGroup = { group: TabGroup; tabs: Tab[] };
 type UndoForget = { previous: RecentGroup[]; epoch: number };
 type UndoTabs = UndoClose & { previous: RecentGroup[] };
 
@@ -168,7 +169,7 @@ export function createTabStore(initialDeps: TabStoreDeps = noDeps) {
       const tabs = undo.closed.filter(({ tab }) => tab.group === group.id).map(({ tab }) => tab);
       if (group.private || !tabs.length || tabs.some((t) =>
         t.private || deps.isEphemeral?.(t.id) || carriesCredentials(t.url) || carriesCredentials(t.title))) continue;
-      added.push({ group, tabs, replacement: undo.replacement });
+      added.push({ group, tabs });
     }
     let remaining = MAX_TABS;
     recent = [...added, ...recent].filter(({ tabs }) => (remaining -= tabs.length) >= 0);
@@ -200,8 +201,9 @@ export function createTabStore(initialDeps: TabStoreDeps = noDeps) {
       clearRecent();
       if (priv) {
         void deps.deleteSaved(); // nothing from before survives next to a private session
+        if (startPageOnly(state)) commit(emptyBrowser(env()));
       } else if (state) {
-        commit(createTabsState(env())); // the private tabs end with the session
+        commit(emptyBrowser(env())); // the private tabs end with the session
       }
       lastSaveHistory = deps.saveHistory();
       return;
@@ -254,7 +256,7 @@ export function createTabStore(initialDeps: TabStoreDeps = noDeps) {
             const saved = deps.saveHistory() && !isPriv() ? await deps.load() : { tabs: [], activeId: null, groups: [] };
             next = restoreTabs(saved.tabs, saved.activeId, env(), saved.groups ?? []);
           } catch {
-            next = createTabsState(env());
+            next = emptyBrowser(env());
           }
           if (!state) {
             state = next;
@@ -283,12 +285,12 @@ export function createTabStore(initialDeps: TabStoreDeps = noDeps) {
       if (n === lastWipe) return;
       lastWipe = n;
       clearRecent();
-      if (state) commit(createTabsState(env()));
+      if (state) commit(emptyBrowser(env()));
     },
 
     /** Opens a tab. Its kind follows private browsing unless `private` says otherwise (a sign-in tab is always normal). */
     open(opts: OpenOpts): OpenResult {
-      const cur = state ?? createTabsState(env());
+      const cur = state ?? emptyBrowser(env());
       const r = openTab(cur, { ...opts, private: opts.private ?? isPriv() }, env());
       if (r.result === 'ok' && r.id) commit(r.state);
       return r;
@@ -334,8 +336,7 @@ export function createTabStore(initialDeps: TabStoreDeps = noDeps) {
       const current = state;
       if (entry.tabs.some((t) => getTab(current, t.id) || deps.isEphemeral?.(t.id))) return 'missing';
       // Merely inspecting the group must not wake its pages behind the switcher.
-      const active = getTab(current, current.activeId);
-      const replacement = active === entry.replacement ? active : undefined;
+      const replacement = startPageOnly(current);
       const next = undoClose(current, {
         groups: [{ group: entry.group, index: current.groups.length }],
         closed: entry.tabs.map((tab, i) => ({ tab, index: current.tabs.length + i })),
@@ -380,15 +381,15 @@ export function createTabStore(initialDeps: TabStoreDeps = noDeps) {
 
     /** "New tab group": a group with one new tab in it. Its kind follows private browsing. */
     createGroup(meta: GroupMeta): { groupId: string | null; result: 'ok' | 'cap' } {
-      const cur = state ?? createTabsState(env());
+      const cur = state ?? emptyBrowser(env());
       const r = createGroup(cur, { ...meta, private: isPriv() }, env());
       if (r.result === 'ok') commit(r.state);
       return { groupId: r.groupId, result: r.result };
     },
-    /** "Open in new tab in group" from the tab `openerId`. `meta` names the group made when the opener has none. */
-    openInGroup(openerId: string, url: string, meta?: GroupMeta): { id: string | null; groupId: string | null; result: 'ok' | 'cap' } {
+    /** "Open in new tab in group" from the tab `openerId`. A new group starts unnamed. */
+    openInGroup(openerId: string, url: string): { id: string | null; groupId: string | null; result: 'ok' | 'cap' } {
       if (!state || deps.isEphemeral?.(openerId)) return { id: null, groupId: null, result: 'ok' };
-      const r = openInGroup(state, openerId, url, { private: isPriv(), meta }, env());
+      const r = openInGroup(state, openerId, url, { private: isPriv() }, env());
       if (r.result === 'ok' && r.id) commit(r.state);
       return { id: r.id, groupId: r.groupId, result: r.result };
     },

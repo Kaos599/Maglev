@@ -61,7 +61,7 @@ async fn sort_by_type_applies_custom_names_defers_probe_and_falls_back() {
     assert_eq!(r1.sorted_into, None);
     assert!(!r1.sort_fallback);
     assert!(!dir.join("Films").exists());
-    dl.finalize_pending_sort(&a1.id, "clip.mp4", None).unwrap();
+    dl.finalize_pending_sort(&a1.id, "clip.mp4", None, false).unwrap();
     let r1_done = dl.inner.lock().records.get(&a1.id).cloned().unwrap();
     assert_eq!(PathBuf::from(&r1_done.folder), dir.join("Films"));
     assert_eq!(r1_done.sorted_into.as_deref(), Some("Films"));
@@ -107,7 +107,7 @@ async fn sort_by_type_applies_custom_names_defers_probe_and_falls_back() {
     let r4_pre = dl.inner.lock().records.get(&a4.id).cloned().unwrap();
     assert!(r4_pre.sort_pending);
     assert!(!r4_pre.sort_fallback);
-    dl.finalize_pending_sort(&a4.id, "book.pdf", None).unwrap();
+    dl.finalize_pending_sort(&a4.id, "book.pdf", None, false).unwrap();
     let r4 = dl.inner.lock().records.get(&a4.id).cloned().unwrap();
     assert_eq!(PathBuf::from(&r4.folder), dir);
     assert_eq!(r4.sorted_into.as_deref(), Some("Documents"));

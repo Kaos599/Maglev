@@ -9,26 +9,37 @@ import android.graphics.Bitmap
  * One small thing per tab, bounded by its size in bytes. The least recently used tab goes first. Every method is
  * synchronized: views use it on the main thread, and the module's calls come from its own queue.
  */
-internal class PictureShelf<T : Any>(private val limit: Int, private val size: (T) -> Int) {
-    private class Kept<T>(val document: String, val address: String, val picture: T)
+internal class PictureShelf<T : Any>(
+    private val limit: Int,
+    private val sessionOpen: (String) -> Boolean = { false },
+    private val size: (T) -> Int,
+) {
+    private class Kept<T>(val document: String, val address: String, val picture: T, val session: String?)
 
     private val kept = LinkedHashMap<String, Kept<T>>(16, 0.75f, true)
     private var used = 0
 
     @Synchronized
-    fun put(tab: String, document: String, address: String, picture: T) {
+    fun put(tab: String, document: String, address: String, picture: T, session: String? = null) {
+        if (session != null && !sessionOpen(session)) return
         drop(tab)
         if (tab.isEmpty() || document.isEmpty() || address.isEmpty() || size(picture) > limit) return
-        kept[tab] = Kept(document, address, picture)
+        kept[tab] = Kept(document, address, picture, session)
         used += size(picture)
         while (used > limit) drop(kept.keys.first())
     }
 
     /** A loaded tab names its document. A sleeping tab has none, so it must still be at the address that was drawn. */
     @Synchronized
-    fun find(tab: String, document: String, address: String): T? = kept[tab]?.takeIf {
+    fun find(tab: String, document: String, address: String, privateMode: Boolean = false): T? = kept[tab]?.takeIf {
+        if (privateMode != (it.session != null) || (it.session != null && !sessionOpen(it.session))) return null
         if (document.isNotEmpty()) it.document == document else it.address == address
     }?.picture
+
+    @Synchronized
+    fun endSession(session: String) {
+        for (tab in kept.filterValues { it.session == session }.keys) drop(tab)
+    }
 
     @Synchronized
     fun drop(tab: String) {
@@ -62,7 +73,7 @@ internal object TabPictures {
     /** Twenty pictures of 320 by 320 at two bytes a pixel. */
     private const val LIMIT_BYTES = 4 * 1024 * 1024
 
-    private val shelf = PictureShelf<Bitmap>(LIMIT_BYTES) { it.byteCount }
+    private val shelf = PictureShelf<Bitmap>(LIMIT_BYTES, DownloadCookies::sessionOpen) { it.byteCount }
     private var app: Context? = null
 
     private val memory = object : ComponentCallbacks2 {
@@ -78,13 +89,20 @@ internal object TabPictures {
         override fun onConfigurationChanged(newConfig: Configuration) = Unit
     }
 
-    fun put(context: Context, tab: String, document: String, address: String, picture: Bitmap) {
-        shelf.put(tab, document, address, picture)
+    fun put(context: Context, tab: String, document: String, address: String, picture: Bitmap, session: String?) {
+        shelf.put(tab, document, address, picture, session)
         listen(context)
         TabThumbnailView.refresh(tab)
     }
 
-    fun find(tab: String, document: String, address: String): Bitmap? = shelf.find(tab, document, address)
+    fun find(tab: String, document: String, address: String, privateMode: Boolean): Bitmap? =
+        shelf.find(tab, document, address, privateMode)
+
+    fun endSession(session: String) {
+        shelf.endSession(session)
+        settle()
+        TabThumbnailView.refresh(null)
+    }
 
     fun drop(tab: String) {
         shelf.drop(tab)

@@ -40,6 +40,23 @@ check('trims the query', f('  ubuntu ') === '1');
 check('no match gives an empty list', f('zzz') === '');
 check('keeps stored order for several matches', f('.org') === '2,3');
 
+// A new character narrows a complete search, but can reveal a match after the cap.
+const cache = {};
+const search = (items, q, limit) => filterBookmarks(items, q, limit, cache);
+const docs = [
+  mk('a', 'React state', 'https://react.dev/learn/state'),
+  mk('b', 'React refs', 'https://react.dev/learn/refs'),
+  mk('c', 'React Suspense', 'https://react.dev/reference/react/Suspense'),
+];
+check('narrowing a capped search finds matches beyond the cap',
+  search(docs, 'react', 2).length === 2 && search(docs, 'react suspense', 2)[0]?.id === 'c');
+check('editing a query can find different matches', search(docs, 'react refs', 2)[0]?.id === 'b');
+const mutableResult = search(docs, 'react');
+mutableResult.length = 0;
+check('callers can change the returned list without changing a later search', search(docs, 'react suspense')[0]?.id === 'c');
+const renamed = [...docs.slice(0, 2), { ...docs[2], title: 'Streaming UI' }];
+check('search uses the latest bookmark snapshot', search(renamed, 'streaming')[0]?.id === 'c');
+
 // 2. Route and screen.
 check('screen file exists', exists('app/browser-bookmarks.tsx'));
 const screen = exists('app/browser-bookmarks.tsx') ? read('app/browser-bookmarks.tsx') : '';

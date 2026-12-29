@@ -1446,7 +1446,7 @@ export class MaglevEngineBridge implements MaglevEngineApi {
   }
   private withVideoQuality<T extends GovernanceConfig>(g: T): T {
     const withVideo = this.videoPrefs ? { ...g, ...this.videoPrefs } : g;
-    const withParts = this.downloadParts ? { ...withVideo, downloadParts: this.downloadParts } : withVideo;
+    const withParts = this.downloadParts !== null ? { ...withVideo, downloadParts: this.downloadParts } : withVideo;
     return this.streamChunks ? { ...withParts, streamChunks: this.streamChunks } : withParts;
   }
 

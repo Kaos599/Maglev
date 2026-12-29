@@ -79,7 +79,7 @@ export const BROWSER_RESTORE_KEYS = [
   'desktopMode', 'hideSmallFiles', 'filesSort', 'nameFilesAfterPage', 'showFilesButton',
   'sayFilesFound', 'filesButtonSpot', 'browserTextZoom', 'darkPages', 'showBookmarksOnStart',
   'streamQuality', 'videoType', 'soundLanguage', 'audioQuality', 'audioFormat', 'mp3Bitrate',
-  'playlistFolders', 'playlistNumbering', 'embedInVideo', 'openLinksInGroup', 'showSiteIcons',
+  'playlistFolders', 'playlistNumbering', 'embedInVideo', 'openLinksInGroup', 'showSiteIcons', 'hideTabPreviews',
 ] as const;
 
 /** Normalize only the legacy icon setting. Other fields still need the usual validation. */

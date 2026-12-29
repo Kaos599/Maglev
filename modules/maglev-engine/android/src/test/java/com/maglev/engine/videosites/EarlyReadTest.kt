@@ -29,6 +29,14 @@ class EarlyReadTest {
         override fun getHeaderField(name: String) = location
     }
 
+    @Test fun unavailableProxySettingsReportANetworkErrorBeforeOpeningThePage() {
+        // The unit-test process has no running engine to supply settings.
+        val failure = assertThrows(VideoSites.VideoSitesException::class.java) {
+            VideoSites.fetchSpotlight(share, PhotoReader.Stop(), null, {}, open = { error("unexpected request") })
+        }
+        assertEquals(VideoSites.NETWORK, failure.code)
+    }
+
     @Test fun stoppedDuringFirstRedirect() {
         val stop = PhotoReader.Stop()
         var opened = 0

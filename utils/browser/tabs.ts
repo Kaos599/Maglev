@@ -48,7 +48,7 @@ export type TabGroup = {
   private: boolean;
 };
 
-export type TabsState = { tabs: Tab[]; activeId: string; groups: TabGroup[] };
+export type TabsState = { tabs: Tab[]; activeId: string; groups: TabGroup[]; placeholder?: Tab };
 
 /** What a saved tab looks like in the `tabs` table. */
 export type TabRow = { id: string; url: string; title: string; position: number; opener: string | null; lastActive: number; group: string | null };
@@ -84,6 +84,17 @@ const blank = (id: string, now: number, opener: string | null = null, state: Tab
 export function createTabsState(env: TabsEnv, priv = env.private === true): TabsState {
   const id = idOf(env);
   return { tabs: [blank(id, env.now, null, 'live', priv)], activeId: id, groups: [] };
+}
+
+// The start page needs a live browser surface even with no open tabs. Selecting, editing
+// or grouping it replaces the tab object, just as it does for Undo's replacement check.
+export function emptyBrowser(env: TabsEnv): TabsState {
+  const state = createTabsState(env);
+  return { ...state, placeholder: state.tabs[0] };
+}
+
+export function startPageOnly(s: TabsState | null): Tab | undefined {
+  return s?.tabs.length === 1 && s.tabs[0] === s.placeholder ? s.placeholder : undefined;
 }
 
 /** The groups of a state (an older state built without groups has none). */
@@ -135,7 +146,7 @@ export const getTab = (s: TabsState, id: string): Tab | undefined => s.tabs.find
 export const activeTab = (s: TabsState): Tab => getTab(s, s.activeId) ?? s.tabs[0];
 export const liveTabs = (s: TabsState): Tab[] => s.tabs.filter((t) => t.state === 'live');
 /** Switcher order: newest created first. */
-export const switcherOrder = (s: TabsState): Tab[] => [...s.tabs].reverse();
+export const switcherOrder = (s: TabsState): Tab[] => startPageOnly(s) ? [] : [...s.tabs].reverse();
 export const isBlank = (t: Tab): boolean => t.url === '';
 
 /** Puts the least recently active live tabs to sleep until at most MAX_LIVE are live. The active tab never sleeps. */
@@ -177,15 +188,18 @@ export function openTab(s: TabsState, opts: OpenOpts, env: TabsEnv): OpenResult 
   const id = idOf(env);
   const priv = opts.private === true;
   const g = getGroup(s, opts.group);
+  // With no open page there is nothing to leave in the foreground.
+  const first = !opts.opener && !!startPageOnly(s);
+  const background = opts.background && !first;
   const tab: Tab = {
-    ...blank(id, env.now, opts.opener ?? null, opts.background ? 'asleep' : 'live', priv),
+    ...blank(id, env.now, opts.opener ?? null, background ? 'asleep' : 'live', priv),
     url: opts.url ?? '',
     title: opts.title ?? '',
     group: g && g.private === priv ? g.id : null,
   };
-  const tabs = [...s.tabs, tab];
+  const tabs = first ? [tab] : [...s.tabs, tab];
   const groups = groupsOf(s);
-  if (opts.background) return { state: { ...s, tabs, groups }, id, result: 'ok' };
+  if (background) return { state: { ...s, tabs, groups }, id, result: 'ok' };
   return { state: enforceLive({ tabs, activeId: id, groups }), id, result: 'ok' };
 }
 
@@ -248,7 +262,7 @@ export function closeMany(s: TabsState, ids: string[], env: TabsEnv): CloseResul
     groups: settled.dead,
   };
   if (rest.length === 0) {
-    const fresh = createTabsState(env);
+    const fresh = emptyBrowser(env);
     undo.blankId = fresh.activeId;
     undo.replacement = fresh.tabs[0];
     return { state: fresh, undo };
@@ -261,7 +275,7 @@ export function closeMany(s: TabsState, ids: string[], env: TabsEnv): CloseResul
 
 /** Closes every tab and every group, and leaves one blank tab. */
 export function closeAll(s: TabsState, env: TabsEnv): CloseResult {
-  const fresh = createTabsState(env);
+  const fresh = emptyBrowser(env);
   return {
     state: fresh,
     undo: {
@@ -304,7 +318,9 @@ function putBackGroups(groups: TabGroup[], held: HeldGroup[]): TabGroup[] {
  * while it is the untouched blank left by the close.
  */
 export function undoClose(s: TabsState, undo: UndoClose, env: TabsEnv): TabsState {
-  const tabs = s.tabs.filter((t) => t !== undo.replacement);
+  // A temporary sign-in tab can close without superseding Undo and leave a new start page.
+  const replacement = s.placeholder ?? undo.replacement;
+  const tabs = s.tabs.filter((t) => t !== replacement);
   // The groups the close deleted come back whole. A tab whose group is gone by now (ungrouped meanwhile) comes back in
   // no group, and one whose group is of the other kind too.
   const groups = putBackGroups(groupsOf(s), undo.groups ?? []);
@@ -316,7 +332,7 @@ export function undoClose(s: TabsState, undo: UndoClose, env: TabsEnv): TabsStat
   }
   if (tabs.length === 0) return createTabsState(env);
   // A replacement the user has claimed must remain active while its closed tabs return.
-  const claimedActive = undo.replacement && s.activeId === undo.replacement.id && getTab(s, s.activeId) !== undo.replacement;
+  const claimedActive = replacement && s.activeId === replacement.id && getTab(s, s.activeId) !== replacement;
   const restoredActive = !claimedActive && tabs.some((t) => t.id === undo.previousActiveId) && undo.closed.some((c) => c.tab.id === undo.previousActiveId);
   const activeId = restoredActive ? undo.previousActiveId : tabs.some((t) => t.id === s.activeId) ? s.activeId : tabs[tabs.length - 1].id;
   // A group whose tabs could not come back (the tab cap) is not made again empty.
@@ -392,7 +408,7 @@ export function openInGroup(
   s: TabsState,
   openerId: string,
   url: string,
-  opts: { private: boolean; meta?: GroupMeta },
+  opts: { private: boolean },
   env: TabsEnv,
 ): OpenResult & { groupId: string | null } {
   const opener = getTab(s, openerId);
@@ -401,7 +417,7 @@ export function openInGroup(
   let cur = s;
   let groupId = opener.group ?? null;
   if (!getGroup(cur, groupId)) {
-    const made = addToNewGroup(cur, openerId, opts.meta ?? {}, env);
+    const made = addToNewGroup(cur, openerId, {}, env);
     cur = made.state;
     groupId = made.groupId;
   }
@@ -554,7 +570,7 @@ export function toRows(s: TabsState): { rows: TabRow[]; activeId: string; groups
   const saved = groupsOf(s).filter((g) => !g.private);
   const ids = new Set(saved.map((g) => g.id));
   return {
-    rows: s.tabs.map((t, position) => ({
+    rows: startPageOnly(s) ? [] : s.tabs.map((t, position) => ({
       id: t.id,
       url: /^https?:\/\//i.test(t.url) ? t.url : '',
       title: t.title,
@@ -576,7 +592,7 @@ export function restoreTabs(rows: TabRow[], activeId: string | null, env: TabsEn
   const valid = rows.filter((r) => r && typeof r.id === 'string' && r.id !== '').sort((a, b) => a.position - b.position);
   const seen = new Set<string>();
   const unique = valid.filter((r) => (seen.has(r.id) ? false : (seen.add(r.id), true))).slice(0, MAX_TABS);
-  if (unique.length === 0) return createTabsState(env);
+  if (unique.length === 0) return emptyBrowser(env);
   // Repairs what an old or broken database may hold: a tab whose group is missing loses its group, a group with no tab
   // is dropped (settleGroups), an unknown colour reads as grey.
   const gseen = new Set<string>();

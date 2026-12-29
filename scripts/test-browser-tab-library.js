@@ -18,6 +18,8 @@ async function setup() {
   });
   await store.ensureRestored();
   await store.checkWipe();
+  // These scenarios begin with a real loose tab alongside the groups.
+  store.select(store.getState().activeId);
   const group = (name = 'Work') => {
     const { groupId } = store.createGroup({ name, color: 'red' });
     store.open({ group: groupId, url: 'https://example.test/', title: 'Two' });
@@ -78,6 +80,24 @@ test('Closing an ephemeral tab with no Undo payload preserves the existing Undo.
   assert.equal(store.close(id), null);
   assert.equal(store.undo(undo), true);
   assert.deepEqual(members(store, g), before);
+});
+
+test('Undo after sign-in closes removes only an untouched start page.', async () => {
+  for (const claimed of [false, true]) {
+    const { store, m, loose } = await setup();
+    store.update(loose, { url: 'https://example.test/' });
+    const undo = store.close(loose);
+    const { id } = store.open({ url: 'https://signin.test/', private: false });
+    m.ephemeral.add(id);
+    store.resave();
+    assert.equal(store.close(id), null);
+    const blank = store.getState().activeId;
+    if (claimed) store.select(blank);
+    assert.equal(store.undo(undo), true);
+    assert.deepEqual(ids(store), claimed ? [loose, blank] : [loose]);
+    assert.equal(store.getState().activeId, claimed ? blank : loose);
+    assert.deepEqual(m.saves.at(-1).tabs.map(t => t.id), ids(store));
+  }
 });
 
 test('Forgetting a closed group invalidates the old Undo. Undo forget restores only the library entry.', async () => {
@@ -230,6 +250,16 @@ test('Opening group details keeps existing pages active and all restored tabs as
   store.reopenGroup(g);
   assert.equal(store.getState().activeId, added);
   assert.ok(groupTabs(store.getState(), g).every((t) => t.state === 'asleep'));
+});
+
+test('Reopening an earlier group after closing the last loose tab leaves no extra blank', async () => {
+  const { store, group, loose } = await setup();
+  const id = group();
+  store.closeGroup(id);
+  store.close(loose);
+  assert.equal(store.reopenGroup(id), 'ok');
+  assert.deepEqual(ids(store), members(store, id));
+  assert.equal(ids(store).length, 2);
 });
 
 test('A replacement blank tab put into another group belongs to the user and must survive reopening.', async () => {

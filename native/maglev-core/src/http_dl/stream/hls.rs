@@ -132,7 +132,7 @@ fn parse_byterange(s: &str) -> Option<(u64, Option<u64>)> {
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq)]
 struct KeyState {
     uri: String,
     iv: Option<[u8; 16]>,
@@ -246,7 +246,7 @@ fn parse_master(lines: &[&str], base: &str) -> Result<Master, StreamError> {
         i += 1;
     }
     if variants.is_empty() {
-        return Err(StreamError::Unsupported);
+        return Err(StreamError::Empty);
     }
     Ok(Master { variants, audio })
 }
@@ -280,8 +280,16 @@ fn parse_media(lines: &[&str], base: &str) -> Result<MediaPlan, StreamError> {
                 }
                 None => None,
             };
-            map = Some((uri, range, key.clone()));
-            map_key_seq = Some(media_seq + segments.len() as u64);
+            let next = (uri, range, key.clone());
+            // A second distinct initialization section cannot be represented by one output init segment.
+            // Refuse it before transfer instead of writing a corrupt file using only the final map.
+            if !segments.is_empty() && map.as_ref() != Some(&next) {
+                return Err(StreamError::ChangedInit);
+            }
+            if map.as_ref() != Some(&next) {
+                map = Some(next);
+                map_key_seq = Some(media_seq + segments.len() as u64);
+            }
         } else if let Some(rest) = l.strip_prefix("#EXTINF:") {
             let d = rest.split(',').next().unwrap_or("").trim();
             pending_dur = d.parse().unwrap_or(0.0);
@@ -318,7 +326,7 @@ fn parse_media(lines: &[&str], base: &str) -> Result<MediaPlan, StreamError> {
         }
     }
     if segments.is_empty() {
-        return Err(StreamError::Unsupported);
+        return Err(StreamError::Empty);
     }
     if !endlist {
         return Err(StreamError::Live);
@@ -384,6 +392,16 @@ https://other.test/360.m3u8\n";
         assert_eq!(m.audio[0].name.as_deref(), Some("English, main"));
         assert_eq!(m.audio[0].uri.as_deref(), Some("https://cdn.test/v/audio/en.m3u8"));
         assert!(m.audio[0].default);
+    }
+
+    #[test]
+    fn a_changed_init_map_is_rejected_before_download() {
+        let text = "#EXTM3U\n#EXT-X-MAP:URI=\"a.mp4\"\n#EXTINF:2,\na.m4s\n#EXT-X-DISCONTINUITY\n#EXT-X-MAP:URI=\"b.mp4\"\n#EXTINF:2,\nb.m4s\n#EXT-X-ENDLIST";
+        assert_eq!(parse(text, BASE), Err(StreamError::ChangedInit));
+        let same = text.replace("b.mp4", "a.mp4");
+        let Doc::Media(plan) = parse(&same, BASE).unwrap() else { panic!("not media") };
+        assert!(plan.init.unwrap().url.ends_with("a.mp4"));
+        assert_eq!(plan.segments.len(), 2);
     }
 
     #[test]
@@ -520,7 +538,7 @@ https://other.test/360.m3u8\n";
 
     #[test]
     fn empty_and_odd_input_is_unsupported() {
-        assert_eq!(media("#EXTM3U\n#EXT-X-ENDLIST"), Err(StreamError::Unsupported));
+        assert_eq!(media("#EXTM3U\n#EXT-X-ENDLIST"), Err(StreamError::Empty));
         assert!(parse("<html>", BASE).is_err());
         assert!(parse("#EXTM3U\n#EXT-X-I-FRAMES-ONLY\n#EXTINF:1,\na.ts\n#EXT-X-ENDLIST", BASE).is_err());
     }

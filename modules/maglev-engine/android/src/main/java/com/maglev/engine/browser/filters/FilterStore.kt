@@ -456,6 +456,11 @@ object FilterStore {
 
     /** One request against the engine in use: 1 block, 0 allow, 2 a block overridden by an exception, -1 no engine, -2 an address it can't read. */
     fun check(url: String, sourceUrl: String, type: String, method: String): Int {
+        val result = verdict(url, sourceUrl, type, method)
+        return if (result == FilterVerdict.REDIRECT) FilterVerdict.BLOCK else result
+    }
+
+    internal fun verdict(url: String, sourceUrl: String, type: String, method: String): Int {
         if (!NativeCore.loaded) return -1
         return try {
             NativeCore.nativeFiltersCheck(url, sourceUrl, type, method)
@@ -862,7 +867,7 @@ object FilterStore {
                 } catch (_: Throwable) {
                 }
                 NativeCore.nativeFiltersDrop(e)
-                synchronized(lock) { if (e != epoch) staging.deleteRecursively() }
+                if (synchronized(lock) { e != epoch }) staging.deleteRecursively()
             }
             compileFailed(e, staged.isNotEmpty(), canary = false, overBudget = true)
             return "failed"
@@ -899,7 +904,22 @@ object FilterStore {
      */
     private fun swap(e: Long, staging: File, metas: Map<String, Meta>, built: Set<String>, staged: Map<String, Staged>, floor: Boolean): String {
         val c = app ?: return "stale"
+        // This staging directory belongs only to this epoch. Write its manifest before taking the publication lock.
+        val now = System.currentTimeMillis()
+        val finalMetas = metas.mapValues { (id, m) -> staged[id]?.let { m.copy(updatedAt = it.at ?: now) } ?: m }
+        val manifestReady = try {
+            val lists = JSONObject()
+            for ((id, meta) in finalMetas) lists.put(id, meta.toJson())
+            val manifest = JSONObject().put("engine", JSONArray(built.toList())).put("lists", lists)
+            writeAtomic(File(staging, "manifest.json"), manifest.toString().toByteArray())
+            true
+        } catch (t: Throwable) {
+            Log.w(TAG, "couldn't write generation manifest: ${t.message}")
+            false
+        }
         var stale = false
+        var discardStaging = false
+        var obsolete = emptyList<File>()
         var outcome = "live"
         synchronized(lock) {
             if (e != epoch) {
@@ -917,14 +937,12 @@ object FilterStore {
                 }
                 // The compile ended, whether its engine goes live or not: leaving Maglev can't cut it off any more.
                 counted = null
-                val now = System.currentTimeMillis()
-                val finalMetas = metas.mapValues { (id, m) -> staged[id]?.let { m.copy(updatedAt = it.at ?: now) } ?: m }
                 if (a == null && floor && staged.isEmpty()) keepTextsLocked(c)
-                val promoted = promote(c, staging, finalMetas, built)
+                val promoted = if (manifestReady) promote(c, staging, finalMetas, built) else null
                 if (promoted == null) {
                     outcome = "failed"
                     Log.w(TAG, "couldn't promote the new generation")
-                    staging.deleteRecursively()
+                    discardStaging = true
                     NativeCore.nativeFiltersDrop(e)
                     if (a == null) {
                         giveUpLocked()
@@ -958,8 +976,8 @@ object FilterStore {
                 failedFirst = failedFirst - staged.keys
                 retry = retry - staged.keys
                 if (marked) saveMarksLocked()
-                // By name: at start the generation before is not the one in use.
-                root(c).listFiles()?.forEach { if (it.name.startsWith("gen-") && it != promoted.dir) it.deleteRecursively() }
+                // Collect the old names under the lock. The next promotion can only allocate a higher number.
+                obsolete = root(c).listFiles().orEmpty().filter { it.name.startsWith("gen-") && it != promoted.dir }
                 if (behind) {
                     // Switched during the first compile: that engine is live, now build the switches.
                     startCompileLocked("rebuild", floor = false, base = promoted)
@@ -976,6 +994,8 @@ object FilterStore {
             NativeCore.nativeFiltersDrop(e)
             return "stale"
         }
+        if (discardStaging) staging.deleteRecursively()
+        obsolete.forEach { it.deleteRecursively() }
         emit()
         return outcome
     }
@@ -1768,10 +1788,8 @@ object FilterStore {
     private fun logDiffSample(id: String, file: File, oldFile: File?) {
         if (oldFile == null) return
         try {
-            val now = file.readLines().filter { it.isNotBlank() && !it.startsWith("!") }.toHashSet()
-            val before = oldFile.readLines().filter { it.isNotBlank() && !it.startsWith("!") }.toHashSet()
-            Log.i(TAG, "$id added: ${(now - before).take(50)}")
-            Log.i(TAG, "$id removed: ${(before - now).take(50)}")
+            Log.i(TAG, "$id added: ${DiffSample.between(file, oldFile, 50)}")
+            Log.i(TAG, "$id removed: ${DiffSample.between(oldFile, file, 50)}")
         } catch (_: Throwable) {
         }
     }
@@ -2085,10 +2103,6 @@ object FilterStore {
     private fun promote(c: Context, staging: File, metas: Map<String, Meta>, built: Set<String>): Gen? = try {
         val root = root(c)
         val n = (root.listFiles()?.mapNotNull { it.name.removePrefix("gen-").toLongOrNull() }?.maxOrNull() ?: 0L) + 1
-        val lists = JSONObject()
-        for ((id, m) in metas) lists.put(id, m.toJson())
-        val manifest = JSONObject().put("engine", JSONArray(built.toList())).put("lists", lists)
-        writeAtomic(File(staging, "manifest.json"), manifest.toString().toByteArray())
         val dir = File(root, "gen-$n")
         if (!staging.renameTo(dir)) throw IllegalStateException("rename failed")
         writeAtomic(File(root, "current"), "gen-$n".toByteArray())

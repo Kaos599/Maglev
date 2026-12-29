@@ -41,7 +41,7 @@
 //!   whatever it sends instead, the tail waits until the other parts are done (`aside` in `run_parts`): the download
 //!   needed no such request before the takeover, so it must not lose its split or stop over one. Model:
 //!   specs/boost-mode/PartTakeover.tla.
-//! - Boost: when the download may use mobile data, the file is planned in up to twice as many parts as connections and
+//! - Boost: when the download may use mobile data, a short queue is expanded if file size allows and
 //!   Wi-Fi keeps exactly its own connections; mobile data gets extra slots of its own. A mobile part is never retried
 //!   in place: when it breaks, it goes back to the queue from its written position. When mobile data answers a part
 //!   in a way Wi-Fi's answer would call a fallback, the download stops using mobile data for good (`boost_off`) instead
@@ -50,7 +50,7 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 
-use std::sync::atomic::AtomicUsize;
+use std::sync::atomic::{AtomicBool, AtomicUsize};
 
 use tokio::task::{AbortHandle, Id, JoinSet};
 
@@ -64,11 +64,28 @@ pub(super) const MIN_SPLIT_BYTES: u64 = 8 * 1024 * 1024;
 /// A part is never smaller than this, so a file just over `MIN_SPLIT_BYTES` is not cut into slivers whose
 /// request overhead outweighs the gain.
 pub(super) const MIN_PART_BYTES: u64 = 1024 * 1024;
-/// The most connections one download may use (the options accept 1 to 32). `MIN_PART_BYTES` still applies, so a
-/// small file never gets 32 slivers.
-pub(super) const MAX_PARTS: u32 = 32;
-/// A layout may grow past `MAX_PARTS` when the tail of a slow part goes to another connection; this bounds it.
-const MAX_LAYOUT_PARTS: usize = 64;
+/// The setting controls range granularity. Only active requests own clients and write buffers.
+pub(super) const MAX_PARTS: u32 = 256;
+const MAX_PRIMARY: usize = 32;
+/// Keep room for the same 32 additional tail cuts even at the largest setting.
+const MAX_LAYOUT_PARTS: usize = MAX_PARTS as usize + 32;
+/// Zero in the options selects Auto. The planned ranges need not all be open at once.
+const AUTO_MAX: u32 = 8;
+const AUTO_START: usize = 4;
+const AUTO_MOBILE: usize = 2;
+const AUTO_STEP: usize = 2;
+const AUTO_WINDOW: Duration = Duration::from_millis(500);
+
+/// Auto shares its ceiling with Boost. Manual choices grant mobile slots separately.
+fn primary_limit(layout_len: usize, requested: usize, boost: bool) -> usize {
+    let limit = if requested == 0 {
+        AUTO_MAX as usize - if boost { AUTO_MOBILE } else { 0 }
+    } else {
+        requested.min(MAX_PRIMARY)
+    };
+    layout_len.min(limit).max(1)
+}
+
 /// Nothing starts on mobile data this long after a mobile connection broke or was refused, so a relay that refuses
 /// (no handle, limit reached) does not spin.
 const MOBILE_LOST_PAUSE: Duration = Duration::from_secs(5);
@@ -116,16 +133,17 @@ pub(super) struct SplitFacts<'a> {
     pub split_off: bool,
 }
 
-/// How many connections to use, or `None` for one.
+/// How many ranges to plan, or `None` for one.
 pub(super) fn split_count(f: &SplitFacts) -> Option<u32> {
     let size = f.size?;
-    if f.requested < 2 || f.split_off || !f.probe_ok || !f.resumable || size < MIN_SPLIT_BYTES {
+    let requested = if f.requested == 0 { AUTO_MAX } else { f.requested };
+    if requested < 2 || f.split_off || !f.probe_ok || !f.resumable || size < MIN_SPLIT_BYTES {
         return None;
     }
     // Only a validator we can put in `If-Range` proves that every segment is the same file.
     f.validator.filter(|v| !v.trim().is_empty())?;
     let by_size = u32::try_from(size / MIN_PART_BYTES).unwrap_or(u32::MAX);
-    Some(f.requested.min(MAX_PARTS).min(by_size).max(2))
+    Some(requested.min(MAX_PARTS).min(by_size).max(2))
 }
 
 /// The probe allows segments: it got a 206 and either the server says it counts in bytes, or the 206 itself
@@ -184,7 +202,7 @@ pub(super) fn valid_layout(segs: &[Segment], total: u64) -> bool {
         return false;
     }
     let mut sorted: Vec<&Segment> = segs.iter().collect();
-    sorted.sort_by_key(|s| s.start);
+    sorted.sort_unstable_by_key(|s| s.start);
     let mut next = 0u64;
     for s in sorted {
         if s.start != next || s.end < s.start || s.end >= total || s.pos < s.start || s.pos > s.end.saturating_add(1) {
@@ -193,6 +211,66 @@ pub(super) fn valid_layout(segs: &[Segment], total: u64) -> bool {
         next = s.end + 1;
     }
     next == total
+}
+
+/// A trial can change the admission ceiling, never the layout or a running writer.
+/// No history survives a run. After any refusal, Room alone controls recovery.
+struct AdaptiveSlots {
+    ceiling: usize,
+    since: Instant,
+    start_bytes: u64,
+    trial: Option<(usize, f64)>,
+}
+
+impl AdaptiveSlots {
+    fn new(ceiling: usize, since: Instant, start_bytes: u64) -> Self {
+        Self { ceiling, since, start_bytes, trial: None }
+    }
+
+    /// A restart starts a new measurement, but keeps the last proven limit. A
+    /// refusal has its own recovery schedule which a network stall must leave alone.
+    fn after_stall(&mut self, room: &mut Room, now: Instant, bytes: u64) {
+        self.since = now;
+        self.start_bytes = bytes;
+        if let Some((base, _)) = self.trial.take() {
+            if room.next_try.is_none() {
+                room.now = base;
+                room.most = base;
+            }
+        }
+    }
+
+    /// Compare complete windows at full occupancy. A saturated link, where extra
+    /// connections bought at most 5%, keeps the previous count for the rest of the run.
+    fn sample(&mut self, room: &mut Room, now: Instant, bytes: u64, eligible: bool) {
+        if room.next_try.is_some() || (self.trial.is_none() && room.now >= self.ceiling) {
+            return;
+        }
+        let elapsed = now.saturating_duration_since(self.since);
+        if eligible && elapsed < AUTO_WINDOW {
+            return;
+        }
+        let moved = bytes.saturating_sub(self.start_bytes);
+        self.since = now;
+        self.start_bytes = bytes;
+        if !eligible || moved == 0 {
+            return;
+        }
+        let speed = moved as f64 / elapsed.as_secs_f64();
+        if let Some((previous, baseline)) = self.trial.take() {
+            if speed <= baseline * 1.05 {
+                self.ceiling = previous;
+                room.most = previous;
+                room.now = previous;
+                return;
+            }
+        }
+        if room.now < self.ceiling {
+            self.trial = Some((room.now, speed));
+            room.now = (room.now + AUTO_STEP).min(self.ceiling);
+            room.most = room.now;
+        }
+    }
 }
 
 /// How many Wi-Fi connections the download may have open: what the setting gives, until the server refuses one. Then it
@@ -208,7 +286,7 @@ pub(super) struct Room {
     /// Refusals that count toward the wait. One that was taken since takes one off.
     refusals: u32,
     /// The last one tried was not refused so far.
-    trying: bool,
+    trial_since: Option<Instant>,
     next_try: Option<Instant>,
     /// Until when the server was last seen to serve the download. A refused request sent before that came beside a
     /// connection the server had taken.
@@ -221,7 +299,7 @@ pub(super) struct Room {
 
 impl Room {
     pub(super) fn new(most: usize) -> Self {
-        Room { most, now: most, refusals: 0, trying: false, next_try: None, served: None, rest: None, alone: 0 }
+        Room { most, now: most, refusals: 0, trial_since: None, next_try: None, served: None, rest: None, alone: 0 }
     }
 
     /// A connection that brought bytes was open until `at`.
@@ -245,7 +323,7 @@ impl Room {
             self.alone = self.alone.saturating_add(1);
         }
         self.now = self.now.min(running.max(1));
-        let tried = std::mem::take(&mut self.trying);
+        let tried = self.trial_since.take().is_some();
         if tried || self.next_try.is_none_or(|t| now >= t) {
             self.refusals = self.refusals.saturating_add(1);
         }
@@ -254,6 +332,16 @@ impl Room {
         let until = now + wait.mul_f64(1.0 + 0.25 * jitter()).max(retry_after.unwrap_or_default());
         self.next_try = Some(self.next_try.map_or(until, |t| t.max(until)));
         itself
+    }
+
+    /// Accelerate recovery only when a request opened since the last increase has
+    /// actually finished. A new refusal cancels the trial and owns the full backoff.
+    pub(super) fn completed(&mut self, asked: Instant, now: Instant) {
+        if let (Some(opened), Some(deadline)) = (self.trial_since, self.next_try) {
+            if self.now < self.most && asked >= opened && now < deadline {
+                self.next_try = Some(now.max(opened + Duration::from_millis(250)));
+            }
+        }
     }
 
     /// How long the refusals since the server last served the download ask to leave it alone.
@@ -278,7 +366,7 @@ impl Room {
         if self.now >= self.most || running < self.now || !moving || self.next_try.is_some_and(|t| now < t) {
             return false;
         }
-        if std::mem::replace(&mut self.trying, true) {
+        if self.trial_since.replace(now).is_some() {
             self.refusals = self.refusals.saturating_sub(1);
         }
         self.now += 1;
@@ -346,6 +434,8 @@ pub(super) fn judge_part(status: u16, h: &Headers, start: u64, end: u64, total: 
 /// What the segment tasks and the coordinator share for one run.
 pub(super) struct PartsShared {
     segs: Mutex<Vec<Segment>>,
+    /// Only take_tail can shorten an active request. put_back runs after its task ends.
+    tail_taken: AtomicBool,
     /// Per part, the file offset up to which its task may be writing right now. Only locked while `segs` is.
     claims: Mutex<Vec<u64>>,
     /// Every write that was allowed, as (offset, length): in a test, no byte may be written twice in one run.
@@ -373,9 +463,8 @@ pub(super) struct PartsShared {
     refresh_direct: bool,
     /// The parts ask a share link's file address. Its refusals and checks mean that the address ran out.
     share: bool,
-    /// The most bytes one request asks for, or 0 for the whole rest of a part. Set once one part at a time is asked for,
-    /// from a server that slows a long request down.
-    piece: AtomicU64,
+    /// The most bytes one request asks for, or None for the whole rest of a part. Applied to every lane.
+    piece: Option<u64>,
     /// The parts of this run that began as a taken tail. Only locked while `segs` is, or alone.
     taken: Mutex<HashSet<usize>>,
 }
@@ -385,7 +474,7 @@ impl PartsShared {
         PartsShared {
             refresh_direct: false,
             share: false,
-            piece: AtomicU64::new(0),
+            piece: None,
             taken: Mutex::new(HashSet::new()),
             resting: AtomicU32::new(0),
             mobile_active: AtomicU32::new(0),
@@ -394,6 +483,7 @@ impl PartsShared {
             #[cfg(test)]
             writes: Mutex::new(Vec::new()),
             segs: Mutex::new(segs),
+            tail_taken: AtomicBool::new(false),
             active: AtomicU32::new(0),
             bytes: AtomicU64::new(0),
             wait_ms: AtomicU64::new(0),
@@ -403,6 +493,29 @@ impl PartsShared {
             total,
             validator,
         }
+    }
+
+    /// A write still claims its exact range under the layout lock.
+    fn active_end(&self, idx: usize, original: u64) -> u64 {
+        if self.tail_taken.load(Ordering::Acquire) { self.segs.lock()[idx].end } else { original }
+    }
+
+    /// The coordinator is the only writer. Clear any outstanding reservations
+    /// when the limit changes, even if no chunk arrives while it is disabled.
+    fn set_limit(&self, limit: u64) {
+        if self.limit.load(Ordering::Relaxed) != limit {
+            let mut pacer = self.pacer.lock();
+            *pacer = Pacer::default();
+            self.limit.store(limit, Ordering::Relaxed);
+        }
+    }
+
+    fn reserve_bytes(&self, len: u64) -> Duration {
+        if self.limit.load(Ordering::Relaxed) == 0 {
+            return Duration::ZERO;
+        }
+        let mut pacer = self.pacer.lock();
+        pacer.reserve(Instant::now(), len, self.limit.load(Ordering::Relaxed))
     }
 
     /// The offsets as they are now.
@@ -438,6 +551,7 @@ impl PartsShared {
         if s.end != end || s.start >= mid || s.pos.max(claimed) > mid {
             return None;
         }
+        self.tail_taken.store(true, Ordering::Release);
         s.end = mid - 1;
         segs.push(Segment { start: mid, end, pos: mid });
         self.taken.lock().insert(segs.len() - 1);
@@ -622,7 +736,7 @@ struct Running {
     started: Instant,
     /// Where the part stood when the task began.
     from: u64,
-    /// One connection more than the server took last time (`Room`).
+    /// An additional connection trying for a slot under Room or Auto.
     trial: bool,
     abort: AbortHandle,
     /// The part's lane: its client goes back to the free lanes when the part ends (`spawn_part`).
@@ -671,8 +785,8 @@ fn put_back(shared: &PartsShared, waiting: &mut VecDeque<usize>, idx: usize, cut
 
 /// Whether a run is over: no part and no taken tail set aside is left to ask for, no part has a task (`asking`: only a
 /// taker, if anything), and that taker is dropped only once every part is written.
-fn nothing_left(waiting: usize, aside: usize, asking: bool, tasks: usize, layout: &[Segment]) -> bool {
-    waiting == 0 && aside == 0 && asking && (tasks == 0 || layout.iter().all(|s| s.pos > s.end))
+fn nothing_left(waiting: usize, aside: usize, asking: bool, tasks: usize, complete: impl FnOnce() -> bool) -> bool {
+    waiting == 0 && aside == 0 && asking && (tasks == 0 || complete())
 }
 
 pub(super) enum Parts {
@@ -809,7 +923,7 @@ impl Downloads {
         typed_host: &str,
         may_refresh: bool,
     ) -> PartsEnd {
-        let Some((folder, name, total, validator, url, limit, has_direct, origin)) = self.update(id, |r, l| {
+        let Some((folder, name, total, validator, url, limit, has_direct, origin, piece, requested)) = self.update(id, |r, l| {
             (
                 PathBuf::from(&r.folder),
                 r.name.clone(),
@@ -819,6 +933,8 @@ impl Downloads {
                 r.down_limit_bps,
                 l.direct.is_some(),
                 sidecar_origin(r),
+                chunk_span(&r.url),
+                r.segments,
             )
         }) else {
             return PartsEnd::Stop;
@@ -852,21 +968,18 @@ impl Downloads {
                 }
             }
         }
-        // Wi-Fi runs at most the connections the setting gives, also on a layout from disk: one saved while Boost was
-        // on has up to twice as many parts (more after a tail cut), and resuming it with Boost off must not open a
-        // connection per part. Boost is decided once for the run; a fresh plan is cut into twice as many parts so
-        // mobile data has parts to take beside Wi-Fi's.
+        // Never turn a large plan or a saved layout with extra tails into one socket per range.
         let boost_client = self.boost_client(id);
         let mut segs = segs;
-        let mut conns = segs.len().max(1);
-        if !fresh {
-            let requested = self.update(id, |r, _| r.segments).unwrap_or(1) as usize;
-            conns = conns.min(requested.max(1));
-        }
-        if boost_client.is_some() && fresh {
+        let automatic = requested == 0;
+        let conns = primary_limit(segs.len(), requested as usize, boost_client.is_some());
+        if boost_client.is_some() && fresh && segs.len() < conns * 2 {
+            // Leave work for the relay at 32 primary slots too. Larger plans already have a queue.
             let by_size = usize::try_from(total / MIN_PART_BYTES).unwrap_or(usize::MAX);
-            let planned = (conns * 2).min(MAX_PARTS as usize).min(by_size).max(conns);
-            segs = plan_split(total, planned as u32);
+            let planned = (conns * 2).min(by_size);
+            if planned > segs.len() {
+                segs = plan_split(total, planned as u32);
+            }
         }
         let validator_key = validator.clone().unwrap_or_default();
         let side_path = sidecar_path(&folder, &name);
@@ -888,6 +1001,7 @@ impl Downloads {
         let mut parts = PartsShared::new(file, segs, total, validator_key, limit, mobile_bytes);
         parts.refresh_direct = may_refresh && has_direct;
         parts.share = has_direct;
+        parts.piece = piece;
         let shared = Arc::new(parts);
         self.update(id, |r, live| {
             live.parts = Some(shared.clone());
@@ -898,7 +1012,7 @@ impl Downloads {
         // Kotlin keeps mobile data requested for as long as a download that Boost may help is running.
         let mut _want = boost_client.as_ref().map(|_| boost::Want::new());
         let mut mobile = boost_client.map(|client| {
-            let slots = (conns / 2).clamp(1, 4);
+            let slots = if automatic { AUTO_MOBILE } else { (conns / 2).clamp(1, 4) };
             MobileRun { client, cap: slots, pause_until: None, off: false }
         });
         // The layout is on disk before the first byte, so a crash at once still resumes per segment.
@@ -916,7 +1030,7 @@ impl Downloads {
         let mut bps_smooth: f64 = 0.0;
         let mut limit = limit;
         // How many Wi-Fi connections the server takes: the plan, until a refusal lowers it.
-        let mut room = Room::new(conns);
+        let mut room = Room::new(if automatic { conns.min(AUTO_START) } else { conns });
         // Set when the server refused the download itself: no Wi-Fi segment starts before the time it named. Kept over
         // a stall, which starts the parts again but asks the same server from the same address.
         let mut resume_at: Option<Instant> = None;
@@ -936,11 +1050,15 @@ impl Downloads {
 
         // Free lanes, Wi-Fi then mobile: clients that ended parts gave back, each with its own connection pool.
         let mut lanes: [Vec<Client>; 2] = Default::default();
+        let mut adaptive = (automatic && room.now < conns)
+            .then(|| AdaptiveSlots::new(conns, Instant::now(), shared.bytes.load(Ordering::Relaxed)));
         loop {
             let mut set: JoinSet<(usize, SegEnd)> = JoinSet::new();
             let mut running: HashMap<Id, Running> = HashMap::new();
             let (mut wifi_n, mut mobile_n) = (0usize, 0usize);
-            let mut waiting: VecDeque<usize> = (0..shared.segs.lock().len()).collect();
+            // Queue only unfinished ranges so completed ones cannot skew mobile admission on resume.
+            let mut waiting: VecDeque<usize> = shared.segs.lock().iter().enumerate()
+                .filter_map(|(idx, s)| (s.pos <= s.end).then_some(idx)).collect();
             // Parts whose mobile task was told to stop. Each goes back to the queue only once that task has ended, so
             // a part never has a Wi-Fi task and a mobile task writing at once.
             let mut stopped: HashSet<usize> = HashSet::new();
@@ -971,7 +1089,12 @@ impl Downloads {
                         if s.pos > s.end {
                             continue;
                         }
-                        self.spawn_part(&mut set, &mut running, id, client, &mut lanes, &shared, idx, typed_host, false);
+                        let task = self.spawn_part(&mut set, &mut running, id, client, &mut lanes, &shared, idx, typed_host, false);
+                        if room.next_try.is_none() && adaptive.as_ref().and_then(|a| a.trial).is_some_and(|(base, _)| wifi_n >= base) {
+                            if let Some(r) = running.get_mut(&task) {
+                                r.trial = true;
+                            }
+                        }
                         wifi_n += 1;
                     }
                     // After a refusal: one more than the server took, when it may have room again.
@@ -1014,7 +1137,9 @@ impl Downloads {
                 }
                 // Only a taker still waiting for its answer may be left once every part is written.
                 let asking = running.values().all(|r| r.idx() == NO_PART);
-                if nothing_left(waiting.len(), aside.len(), asking, set.len(), &shared.snapshot()) {
+                if nothing_left(waiting.len(), aside.len(), asking, set.len(), || {
+                    shared.segs.lock().iter().all(|s| s.pos > s.end)
+                }) {
                     break Outcome::AllDone;
                 }
                 tokio::select! {
@@ -1042,6 +1167,9 @@ impl Downloads {
                         // A connection that brought bytes: the server serves this download. For a part that broke and
                         // was then refused, that was before it asked again.
                         if !info.mobile && info.moved(&shared.snapshot()) {
+                            if matches!(res, Ok(SegEnd::Done)) {
+                                room.completed(info.started, Instant::now());
+                            }
                             room.served(match &res {
                                 Ok(SegEnd::Refused { asked, .. }) => *asked,
                                 _ => Instant::now(),
@@ -1173,7 +1301,8 @@ impl Downloads {
                     },
                     _ = tick.tick() => {
                         let now = Instant::now();
-                        let held = held_of(&shared.snapshot());
+                        let layout = shared.snapshot();
+                        let held = held_of(&layout);
                         let bytes = shared.bytes.load(Ordering::Relaxed);
                         let delta = bytes.saturating_sub(last_bytes);
                         last_bytes = bytes;
@@ -1221,17 +1350,16 @@ impl Downloads {
                             limit = rec.down_limit_bps;
                             rec.state == State::Downloading
                         });
-                        shared.limit.store(limit, Ordering::Relaxed);
+                        shared.set_limit(limit);
                         if alive != Some(true) {
                             break Outcome::Stopped;
                         }
                         if last_flush.elapsed() >= SIDECAR_FLUSH {
                             last_flush = Instant::now();
-                            if let Some(ev) = self.flush_parts(id, &shared, &mut side, &side_path) {
+                            if let Some(ev) = self.checkpoint_changes(id, &shared, &layout, &mut side, &side_path) {
                                 break Outcome::Event(ev);
                             }
                         }
-                        let layout = shared.snapshot();
                         for r in running.values() {
                             if r.trial && r.started.elapsed() >= ROOM_ANSWER && !r.moved(&layout) && stopped.insert(r.idx()) {
                                 r.abort.abort();
@@ -1288,6 +1416,13 @@ impl Downloads {
                             && layout.len() < MAX_LAYOUT_PARTS;
                         let welcome = room.next_try.is_none_or(|t| now >= t);
                         let limited = limit > 0 || self.global_down_bps().is_some();
+                        if let Some(slots) = &mut adaptive {
+                            // Never attribute mobile data, throttling or a retry to a change of Wi-Fi count.
+                            let eligible = !limited && !held_back && waited == 0 && calm && mobile_n == 0
+                                && wifi_n == room.now && (!waiting.is_empty() || room.now == slots.ceiling)
+                                && running.values().all(|r| r.moved(&layout));
+                            slots.sample(&mut room, now, bytes, eligible);
+                        }
                         if takeovers && free && calm && welcome && !limited && now >= takeover_at {
                             let slowest = running
                                 .values()
@@ -1356,9 +1491,7 @@ impl Downloads {
                 Outcome::Fallback | Outcome::Refused => return self.fall_back(id, &shared, &mut side, &side_path),
                 Outcome::OneByOne => {
                     one_by_one = true;
-                    // YouTube slows one long request to a crawl, so its parts come in the pieces a plain connection uses.
-                    let piece = self.update(id, |rec, _| chunk_span(&rec.url)).flatten();
-                    shared.piece.store(piece.unwrap_or(0), Ordering::Relaxed);
+                    adaptive = None;
                     room = Room::new(1);
                     resume_at = None;
                     mobile = None;
@@ -1421,6 +1554,9 @@ impl Downloads {
                     self.update(id, |rec, _| rec.held = held_of(&shared.snapshot()));
                     if !self.stall_retry(id, Some(&mut clock)).await {
                         return PartsEnd::Stop;
+                    }
+                    if let Some(slots) = &mut adaptive {
+                        slots.after_stall(&mut room, Instant::now(), shared.bytes.load(Ordering::Relaxed));
                     }
                     tick.reset();
                     last_report = Instant::now();
@@ -1605,6 +1741,16 @@ impl Downloads {
         PartsEnd::Fallback
     }
 
+    /// A paced part can spend many ticks filling a write buffer or waiting for Retry-After.
+    /// Compare the entire layout, since moving a boundary need not change the total held.
+    /// Stop and final flushes always go through the unconditional path.
+    fn checkpoint_changes(
+        &self, id: &str, shared: &PartsShared, layout: &[Segment], side: &mut Sidecar, path: &Path,
+    ) -> Option<Event> {
+        if layout == side.segments { return None; }
+        self.flush_parts(id, shared, side, path)
+    }
+
     /// Saves the layout of a split run, once its bytes are on storage. When they can't be put there the older record stays,
     /// and what comes back is the event to stop with (`sync_failed`).
     fn flush_parts(&self, id: &str, shared: &PartsShared, side: &mut Sidecar, path: &Path) -> Option<Event> {
@@ -1616,7 +1762,10 @@ impl Downloads {
             match self.sync_bytes(id, || shared.file.sync_data()) {
                 Ok(Synced::OnStorage) => {
                     side.segments = segments;
-                    self.save_side(id, ticket, side, path);
+                    if !self.save_side(id, ticket, side, path) {
+                        // Retry publication even if no further bytes arrive.
+                        side.segments.clear();
+                    }
                     None
                 }
                 Ok(Synced::NoSyncHere) => None,
@@ -1687,8 +1836,7 @@ impl Downloads {
 
     /// The per-download limit, against the bytes of all segments together.
     async fn pace_parts(&self, shared: &PartsShared, len: u64) {
-        let limit = shared.limit.load(Ordering::Relaxed);
-        let wait = shared.pacer.lock().reserve(Instant::now(), len, limit);
+        let wait = shared.reserve_bytes(len);
         if !wait.is_zero() {
             tokio::time::sleep(wait).await;
             shared.add_wait(wait);
@@ -1722,9 +1870,9 @@ impl Downloads {
             if pos > part_end {
                 return SegEnd::Done;
             }
-            let end = match shared.piece.load(Ordering::Relaxed) {
-                0 => part_end,
-                piece => part_end.min(pos.saturating_add(piece - 1)),
+            let end = match shared.piece {
+                None => part_end,
+                Some(piece) => part_end.min(pos.saturating_add(piece - 1)),
             };
             if self.state_of(id) != Some(State::Downloading) {
                 return SegEnd::Stopped;
@@ -1800,7 +1948,7 @@ impl Downloads {
                 PartReply::Refused { retry_after } if mobile => return SegEnd::MobileBusy { retry_after },
                 PartReply::Refused { retry_after } => return SegEnd::Refused { asked, retry_after },
             }
-            // The body is collected per connection and written in 1 MiB blocks. `segs[idx].pos` (what the sidecar, the
+            // The body is collected per connection and written in 512 KiB blocks. `segs[idx].pos` (what the sidecar, the
             // progress sum and the contiguous prefix read) moves only to `wb.written()`, after a write returned Ok,
             // so no persisted position is ever ahead of the part file. `pos` below is that written position.
             // The part may lose its tail to a free connection while the body comes in: `end` stays what this request
@@ -1848,7 +1996,7 @@ impl Downloads {
                 self.throttle_global(shared, chunk.len()).await;
                 let now = Instant::now();
                 let mut stored = wb.push(&chunk, now, &mut write);
-                let last = shared.segs.lock()[idx].end;
+                let last = shared.active_end(idx, part_end);
                 if stored.is_ok() && (wb.due(now) || wb.received() > last) {
                     stored = wb.flush(&mut write);
                 }
@@ -1967,8 +2115,188 @@ mod tests {
         let even = plan_split(80, 8);
         assert!(even.iter().all(|s| s.end - s.start + 1 == 10));
         // More parts than the cap are cut to the cap; more parts than bytes to one byte each.
-        assert_eq!(plan_split(1000, 40).len(), 32);
+        assert_eq!(plan_split(1000, 40).len(), 40);
         assert_eq!(plan_split(3, 8).len(), 3);
+    }
+
+    #[test]
+    fn automatic_connections_and_manual_queues_share_the_same_resume_limits() {
+        // A fresh plan, then a saved layout with extra ranges from Boost or a tail handoff.
+        for parts in [8, 12, 256, 288] {
+            assert_eq!(primary_limit(parts, 0, false), 8);
+            assert_eq!(primary_limit(parts, 0, true), 6);
+            assert_eq!(primary_limit(parts, 4, true), 4);
+            assert_eq!(primary_limit(parts, 256, true), parts.min(32));
+        }
+    }
+
+    #[test]
+    fn automatic_connections_measure_before_growing_and_roll_back_without_gain() {
+        let now = Instant::now();
+        let at = |ms| now + Duration::from_millis(ms);
+        let mut room = Room::new(4);
+        let mut slots = AdaptiveSlots::new(8, now, 0);
+        slots.sample(&mut room, at(100), 64, true);
+        assert_eq!(room.now, 4);
+        slots.sample(&mut room, at(500), 100, false);
+        slots.sample(&mut room, at(900), 150, true);
+        assert_eq!(room.now, 4, "no full sample since the limit was lifted");
+        slots.sample(&mut room, at(1000), 200, true);
+        assert_eq!(room.now, 6);
+        slots.sample(&mut room, at(1500), 340, true);
+        assert_eq!(room.now, 8);
+        slots.sample(&mut room, at(2000), 480, true);
+        assert_eq!((room.now, room.most), (6, 6));
+        slots.sample(&mut room, at(2500), 1000, true);
+        assert_eq!(room.now, 6, "no repeated speculative expansion");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn automatic_connections_reserve_two_of_eight_slots_for_boost() {
+        let _g = boost::test_lock();
+        boost_on("auto");
+        let dir = tmpdir("auto-boost");
+        let data = Arc::new(sample(16 * 1024 * 1024 + 5));
+        let (port, stats) = serve(data.clone(), Mode::Slow).await;
+        let d = boosted(&dir);
+        d.add(&format!("http://127.0.0.1:{port}/big.bin"), r#"{"segments":0}"#).unwrap();
+        let run = split_run(&d).await;
+        let start = Instant::now();
+        let mut peak_mobile = 0;
+        loop {
+            let snap = d.snapshots().first().cloned().unwrap_or(Value::Null);
+            peak_mobile = peak_mobile.max(snap["segments_mobile"].as_u64().unwrap_or(0));
+            if snap["state"] == "finished" {
+                break;
+            }
+            assert!(snap["state"] != "error" && start.elapsed() < Duration::from_secs(30), "{snap}");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        boost_reset();
+        assert_eq!(std::fs::read(dir.join("big.bin")).unwrap(), *data);
+        assert_written_once(&run);
+        assert!((1..=2).contains(&peak_mobile));
+        assert!(stats.wifi_max.load(Ordering::SeqCst) <= 6);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn automatic_connections_stall_keeps_decisions_and_discards_unmeasured_trials() {
+        let now = Instant::now();
+        let at = |ms| now + Duration::from_millis(ms);
+        let mut room = Room::new(4);
+        let mut slots = AdaptiveSlots::new(8, now, 0);
+        slots.sample(&mut room, at(500), 100, true);
+        slots.sample(&mut room, at(1000), 240, true);
+        assert_eq!(room.now, 8);
+        slots.after_stall(&mut room, at(5000), 350);
+        assert_eq!((room.now, room.most), (6, 6), "eight was still a trial");
+        slots.sample(&mut room, at(5400), 450, true);
+        assert_eq!(room.now, 6, "must measure a fresh window");
+        slots.sample(&mut room, at(5500), 500, true);
+        assert_eq!(room.now, 8);
+        slots.sample(&mut room, at(6000), 650, true);
+        assert_eq!(room.now, 6);
+        slots.after_stall(&mut room, at(8000), 650);
+        slots.sample(&mut room, at(8500), 950, true);
+        assert_eq!((room.now, room.most), (6, 6), "a rejected increase stays rejected");
+    }
+
+    #[test]
+    fn automatic_connections_leave_refusals_to_room() {
+        let now = Instant::now();
+        let mut room = Room::new(4);
+        let mut slots = AdaptiveSlots::new(8, now, 0);
+        room.refused(2, now, Some(Duration::from_secs(60)), now);
+        slots.after_stall(&mut room, now, 0);
+        slots.sample(&mut room, now + Duration::from_secs(1), 1000, true);
+        assert_eq!(room.now, 2);
+        assert!(!room.one_more(2, true, now + Duration::from_secs(59)));
+        assert!(room.one_more(2, true, now + Duration::from_secs(61)));
+        assert_eq!(room.now, 3);
+    }
+
+    #[test]
+    fn automatic_connections_still_require_a_safe_split() {
+        let mut f = facts(Some("\"v\""));
+        f.requested = 0;
+        assert_eq!(split_count(&f), Some(8));
+        f.validator = None;
+        assert_eq!(split_count(&f), None);
+        f.validator = Some("\"v\"");
+        f.size = Some(MIN_SPLIT_BYTES - 1);
+        assert_eq!(split_count(&f), None);
+        f.size = Some(MIN_SPLIT_BYTES);
+        f.probe_ok = false;
+        assert_eq!(split_count(&f), None);
+        f.probe_ok = true;
+        f.split_off = true;
+        assert_eq!(split_count(&f), None);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn automatic_connections_grow_only_when_the_server_has_room() {
+        let data = Arc::new(sample(32 * 1024 * 1024 + 5));
+        for (slots, requested) in [(2usize, 0), (8, 0), (8, 4), (8, 8)] {
+            let dir = tmpdir(&format!("auto-{slots}-{requested}"));
+            let (port, stats) = serve(data.clone(), Mode::LimitFor(slots, 60)).await;
+            let d = manager(&dir);
+            let start = Instant::now();
+            let options = format!(r#"{{"segments":{requested}}}"#);
+            d.add(&format!("http://127.0.0.1:{port}/big.bin"), &options).unwrap();
+            let run = split_run(&d).await;
+            wait_for(&d, "finished").await;
+            assert_eq!(std::fs::read(dir.join("big.bin")).unwrap(), *data);
+            assert_written_once(&run);
+            let peak = stats.wifi_max.load(Ordering::SeqCst);
+            let refused = stats.refused.load(Ordering::SeqCst);
+            eprintln!("server={slots} requested={requested} peak={peak} refused={refused} elapsed={:?}", start.elapsed());
+            if requested != 0 {
+                assert_eq!(peak, requested);
+                assert_eq!(refused, 0);
+            } else if slots == 2 {
+                assert!(peak <= 2);
+                assert!(refused > 0);
+                assert!(refused <= 2, "more than the initial four tried: {refused} refused");
+            } else {
+                assert!((5..=8).contains(&peak), "never grew or exceeded eight: {peak}");
+                assert_eq!(refused, 0);
+            }
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn automatic_connections_resume_only_missing_ranges() {
+        let dir = tmpdir("auto-resume");
+        let data = Arc::new(sample(16 * 1024 * 1024 + 5));
+        let (port, stats) = serve(data.clone(), Mode::LimitFor(8, 60)).await;
+        let d = manager(&dir);
+        let id = d.add(&format!("http://127.0.0.1:{port}/big.bin"), r#"{"segments":0}"#).unwrap().id;
+        let run = split_run(&d).await;
+        let start = Instant::now();
+        while held_of(&run.snapshot()) == 0 {
+            assert!(start.elapsed() < Duration::from_secs(10), "no partial data");
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        d.pause(&id).unwrap();
+        super::super::tests::stop_saved(&d, &id);
+        let saved = Sidecar::load(&sidecar_path(&dir, "big.bin")).unwrap().segments;
+        assert!(valid_layout(&saved, data.len() as u64));
+        assert_eq!(saved.len(), 8);
+        assert!(held_of(&saved) > 0);
+        let before = stats.ranges.lock().len();
+        d.resume(&id).unwrap();
+        wait_for(&d, "finished").await;
+        assert_eq!(std::fs::read(dir.join("big.bin")).unwrap(), *data);
+        let ranges = stats.ranges.lock();
+        assert!(ranges.len() > before);
+        for range in &ranges[before..] {
+            let (a, b) = range.split_once('-').unwrap();
+            let (a, b): (u64, u64) = (a.parse().unwrap(), b.parse().unwrap());
+            assert!(saved.iter().any(|s| s.pos <= a && b <= s.end), "{range} after {saved:?}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -2003,7 +2331,6 @@ mod tests {
         let mut f = facts(Some("\"v\""));
         f.split_off = true;
         assert_eq!(split_count(&f), None);
-        // Thirty-two is the most.
         let mut f = facts(Some("\"v\""));
         f.requested = 8;
         assert_eq!(split_count(&f), Some(8));
@@ -2012,8 +2339,32 @@ mod tests {
         assert_eq!(split_count(&f), Some(16));
         f.requested = 32;
         assert_eq!(split_count(&f), Some(32));
-        f.requested = 33;
-        assert_eq!(split_count(&f), Some(32));
+        f.requested = 256;
+        assert_eq!(split_count(&f), Some(100));
+    }
+
+    #[test]
+    fn large_plans_preserve_resume_offsets_and_bound_primary_requests() {
+        let total = 256 * MIN_PART_BYTES + 73;
+        for count in [32, 64, 128, 256] {
+            let mut f = facts(Some("\"v\""));
+            f.requested = count;
+            f.size = Some(total);
+            assert_eq!(split_count(&f), Some(count));
+            let mut plan = plan_split(total, count);
+            assert_eq!(plan.len(), count as usize);
+            for (i, part) in plan.iter_mut().enumerate() {
+                part.pos = if i % 2 == 0 { part.end + 1 } else { part.start + 37 };
+            }
+            let mut side = Sidecar::new("https://x.test/big", "big", Some(total), None);
+            side.segments = plan;
+            let saved: Sidecar = serde_json::from_slice(&serde_json::to_vec(&side).unwrap()).unwrap();
+            assert_eq!(saved.segments, side.segments);
+            assert!(valid_layout(&saved.segments, total));
+            assert_eq!(primary_limit(saved.segments.len(), count as usize, false), 32);
+            assert_eq!(primary_limit(saved.segments.len(), 8, false), 8);
+        }
+        assert_eq!(primary_limit(MAX_LAYOUT_PARTS, 256, false), 32);
     }
 
     #[test]
@@ -2023,7 +2374,7 @@ mod tests {
         assert_eq!(plan.len(), 32);
         assert!(plan.iter().all(|s| s.end - s.start + 1 == big / 32));
         assert!(valid_layout(&plan, big));
-        assert_eq!(plan_split(big, 33).len(), 32, "33 is clamped to 32");
+        assert_eq!(plan_split(big, 257).len(), 256);
 
         let small = 9 * 1024 * 1024;
         let mut f = facts(Some("\"v\""));
@@ -2140,6 +2491,27 @@ mod tests {
         for s in [408u16, 500, 502, 504] {
             assert!(matches!(judge_part(s, &h, 0, 9, 10, "v"), PartReply::Retry { .. }), "{s}");
         }
+    }
+
+    #[test]
+    fn fast_completed_trials_restore_slots_without_shortening_retry_after() {
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        let mut room = Room::new(6);
+        room.refused(1, start, Some(Duration::from_secs(10)), start);
+        room.completed(start, at(100));
+        assert!(!room.one_more(1, true, at(9999)));
+        assert!(room.one_more(1, true, at(10000)));
+        room.completed(at(9000), at(10100));
+        assert!(!room.one_more(2, true, at(10300)), "an old lane finished");
+        room.completed(at(10000), at(10301));
+        assert!(room.one_more(2, true, at(10301)));
+        room.completed(at(10301), at(10320));
+        assert!(!room.one_more(3, true, at(10550)));
+        assert!(room.one_more(3, true, at(10551)));
+        room.refused(3, at(10551), Some(Duration::from_secs(60)), at(10560));
+        room.completed(at(10551), at(10600));
+        assert!(!room.one_more(3, true, at(70559)));
     }
 
     #[test]
@@ -3121,8 +3493,16 @@ mod tests {
         tokio::join!(one(false), one(true));
     }
 
-    /// YouTube's media servers slow one long request down. Once a refused part leaves one connection, each part is asked for
-    /// in the pieces a plain connection uses, one after the other.
+    #[test]
+    fn only_adaptive_youtube_media_needs_short_ranges() {
+        let media = "https://rr3.googlevideo.com/videoplayback";
+        assert_eq!(chunk_span(media), Some(8 * 1024 * 1024));
+        assert_eq!(chunk_span(&format!("{media}?ratebypass=yes")), None);
+        assert_eq!(chunk_span("https://example.com/videoplayback"), None);
+        assert_eq!(chunk_span("https://rr3.googlevideo.com/other"), None);
+    }
+
+    /// Every lane uses bounded ranges from the first request, including after a refusal leaves one connection.
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn a_refused_part_of_a_youtube_file_goes_on_in_pieces() {
         let dir = tmpdir("midway-pieces");
@@ -3134,14 +3514,15 @@ mod tests {
         // The name leads to the test server.
         let here = std::net::SocketAddr::from(([127, 0, 0, 1], port));
         let client = librqbit::maglev_tls::client_builder().no_proxy().resolve(host, here).build().unwrap();
-        d.clients.lock().insert((None, LanScope::for_host(host, false, &[])), Client::plain(client));
+        d.clients.lock().insert((None, LanScope::for_host(host, false, &[]), true), Client::plain(client), 16);
         d.add(&format!("http://{host}:{port}/videoplayback"), r#"{"segments":4,"name":"big.bin"}"#).unwrap();
         wait_for(&d, "finished").await;
         assert_eq!(std::fs::read(dir.join("big.bin")).unwrap(), *data);
         assert_eq!(stats.alone.lock().len(), 1);
         let plan = plan_split(data.len() as u64, 4);
-        let mut want: Vec<(u64, u64)> = plan.iter().map(|s| (s.start, s.end)).collect();
-        for s in &plan[1..3] {
+        // The middle lanes retry their refused first piece once.
+        let mut want: Vec<_> = plan[1..3].iter().map(|s| (s.start, s.start + PART_CHUNK - 1)).collect();
+        for s in &plan {
             want.push((s.start, s.start + PART_CHUNK - 1));
             want.push((s.start + PART_CHUNK, s.end));
         }
@@ -3197,16 +3578,22 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn each_segment_resumes_from_its_own_saved_offset() {
-        let dir = tmpdir("resume");
+        for count in [4, 64, 128, 256] {
+            resume_saved_ranges(count).await;
+        }
+    }
+
+    async fn resume_saved_ranges(count: u32) {
+        let dir = tmpdir(&format!("resume-{count}"));
         let data = Arc::new(sample(BIG));
         let total = BIG as u64;
         let (port, stats) = serve(data.clone(), Mode::Normal).await;
         let url = format!("http://127.0.0.1:{port}/big.bin");
-        let mut segs = plan_split(total, 4);
+        let mut segs = plan_split(total, count);
         segs[0].pos = segs[0].end + 1; // done
         segs[1].pos = segs[1].start + 1000;
         // segment 2 has not started
-        segs[3].pos = segs[3].start + 777_777;
+        segs[3].pos = segs[3].start + 777_777.min(segs[3].end - segs[3].start);
         // The bytes that were "saved" are right; everything else in the file is junk that must be overwritten.
         let mut part = vec![0xAAu8; BIG];
         for s in &segs {
@@ -3231,7 +3618,7 @@ mod tests {
             validator: Some(ETAG.into()),
             resumable: true,
             parts_ok: true,
-            segments: 4,
+            segments: count,
             ..DlRecord::default()
         };
         {
@@ -3244,7 +3631,8 @@ mod tests {
         assert_eq!(std::fs::read(dir.join("big.bin")).unwrap(), *data);
         // Only what was missing was asked for, from each segment's own offset; the finished one not at all.
         let want: Vec<(u64, u64)> = segs.iter().filter(|s| s.pos <= s.end).map(|s| (s.pos, s.end)).collect();
-        assert_eq!(want.len(), 3);
+        assert_eq!(want.len(), count as usize - 1);
+        assert!(stats.wifi_max.load(Ordering::SeqCst) <= primary_limit(count as usize, count as usize, false));
         assert_eq!(closed_ranges(&stats), want);
         assert!(!stats.ranges.lock().iter().any(|r| r == "0-0"), "no probe on resume");
         let _ = std::fs::remove_dir_all(&dir);
@@ -3672,8 +4060,8 @@ mod tests {
         ];
         assert!(valid_layout(&cut, 150));
         assert_eq!(contiguous_prefix(&cut), 60);
-        let many: Vec<Segment> = (0..65).map(|i| Segment { start: i, end: i, pos: i }).collect();
-        assert!(!valid_layout(&many, 65), "more than the layout limit is not trusted");
+        let many: Vec<Segment> = (0..=MAX_LAYOUT_PARTS as u64).map(|i| Segment { start: i, end: i, pos: i }).collect();
+        assert!(!valid_layout(&many, many.len() as u64), "more than the layout limit is not trusted");
     }
 
     // The periodic write of a split run, and the collapse to one connection, are flushed with the list unlocked: a pause,
@@ -3710,6 +4098,24 @@ mod tests {
             });
             let _ = std::fs::remove_dir_all(&dir);
         }
+    }
+
+    #[test]
+    fn idle_ticks_skip_sync_but_changed_layouts_still_sync() {
+        let (_rt, dir, d, file) = super::super::tests::gap_download("idle_part_checkpoint");
+        let path = sidecar_path(&dir, "a.bin");
+        let mut side = Sidecar::new("https://x.test/a.bin", "a.bin", Some(1000), Some("\"v\"".into()));
+        let shared = PartsShared::new(file, vec![Segment { start: 0, end: 999, pos: 600 }], 1000, "\"v\"".into(), 0, Arc::default());
+        assert!(d.flush_parts("dl_a", &shared, &mut side, &path).is_none());
+        assert_eq!(Sidecar::load(&path).unwrap().segments, shared.snapshot());
+        *d.sync_fails_test.lock() = Some(libc::ENOSPC);
+        for _ in 0..5 {
+            assert!(d.checkpoint_changes("dl_a", &shared, &shared.snapshot(), &mut side, &path).is_none());
+        }
+        *shared.segs.lock() = vec![Segment { start: 0, end: 799, pos: 600 }, Segment { start: 800, end: 999, pos: 800 }];
+        assert!(d.checkpoint_changes("dl_a", &shared, &shared.snapshot(), &mut side, &path).is_some());
+        assert_eq!(Sidecar::load(&path).unwrap().segments.len(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     // A device file takes no sync, so it stands for a file system that has none. Nothing was lost there, so the download
@@ -3799,6 +4205,91 @@ mod tests {
         assert!(boost_skips(&rec, &Live { auth: Some(("u".into(), "p".into())), ..Live::default() }));
         let tube = DlRecord { url: "https://rr3---sn-abc.googlevideo.com/videoplayback".into(), ..DlRecord::default() };
         assert!(boost_skips(&tube, &Live::default()));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn queued_parts_survive_mobile_loss_and_server_throttling() {
+        let _g = boost::test_lock();
+        let size = if std::env::var_os("MAGLEV_LARGE_PARTS").is_some() { 256 } else { 64 };
+        let data = queued_body(size);
+        for mobile in [true, false] {
+            let tag = format!("queued-recovery-{mobile}");
+            let dir = tmpdir(&tag);
+            boost_reset();
+            if mobile { boost_on(&tag); }
+            let mode = if mobile { Mode::SlowMobile } else { Mode::LimitFor(4, 1) };
+            let (port, stats) = serve(data.clone(), mode).await;
+            let d = if mobile { boosted(&dir) } else { manager(&dir) };
+            d.add(&format!("http://127.0.0.1:{port}/big.bin"), &json!({"segments": size}).to_string()).unwrap();
+            if mobile {
+                tokio::time::timeout(Duration::from_secs(15), async {
+                    while mobile_requests(&stats) == 0 || used_bytes() == 0 {
+                        tokio::time::sleep(Duration::from_millis(10)).await;
+                    }
+                }).await.expect("no active relay traffic");
+                boost::set_network(0);
+            }
+            let snap = wait_for(&d, "finished").await;
+            assert_eq!(snap["downloaded"].as_u64(), Some(data.len() as u64));
+            assert!(std::fs::read(dir.join("big.bin")).unwrap() == *data, "{tag}");
+            if !mobile {
+                assert!(stats.refused.load(Ordering::SeqCst) > 0);
+                assert!(stats.wifi_max.load(Ordering::SeqCst) <= 4);
+            }
+            boost_reset();
+            let _ = std::fs::remove_dir_all(dir);
+        }
+    }
+
+    fn queued_body(size: usize) -> Arc<Vec<u8>> {
+        // Give even MiB-aligned ranges distinct content to catch misplaced writes.
+        let mut body = sample(size * 1024 * 1024 + 73);
+        for (i, chunk) in body.chunks_mut(4096).enumerate() {
+            chunk[..8].copy_from_slice(&(i as u64).to_le_bytes());
+        }
+        Arc::new(body)
+    }
+
+    // Set MAGLEV_LARGE_PARTS to exercise every setting on the same 256 MiB body.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn queued_parts_reach_both_networks_and_reassemble_exactly() {
+        let _g = boost::test_lock();
+        let large = std::env::var_os("MAGLEV_LARGE_PARTS").is_some();
+        let size = if large { 256 } else { 64 };
+        let data = queued_body(size);
+        // Warm up both paths, then rotate the starting setting and alternate network order.
+        let counts: &[usize] = if large {
+            &[8, 32, 64, 128, 256, 64, 128, 256, 32, 128, 256, 32, 64, 256, 32, 64, 128]
+        } else {
+            &[32, 64]
+        };
+        for (i, &parts) in counts.iter().enumerate() {
+            let boost_first = large && (i.saturating_sub(1) / 4) % 2 == 1;
+            for mobile in [boost_first, !boost_first] {
+                let tag = format!("queued-{parts}-{mobile}");
+                let dir = tmpdir(&tag);
+                boost_reset();
+                if mobile { boost_on(&tag); }
+                let (port, stats) = serve(data.clone(), Mode::Normal).await;
+                let d = if mobile { boosted(&dir) } else { manager(&dir) };
+                let start = Instant::now();
+                d.add(&format!("http://127.0.0.1:{port}/big.bin"), &json!({"segments": parts}).to_string()).unwrap();
+                let snap = wait_for(&d, "finished").await;
+                let elapsed = start.elapsed();
+                let peak = stats.wifi_max.load(Ordering::SeqCst);
+                let relay = mobile_requests(&stats);
+                eprintln!("parts,{parts},{mobile},{},{peak},{relay}", elapsed.as_millis());
+                assert_eq!(snap["downloaded"].as_u64(), Some(data.len() as u64));
+                assert!(std::fs::read(dir.join("big.bin")).unwrap() == *data, "{tag}");
+                assert!(peak <= MAX_PRIMARY && peak > 0);
+                assert_eq!(relay > 0, mobile);
+                assert_eq!(snap["boost_mobile_bytes"].as_u64().unwrap() > 0, mobile);
+                let planned = if mobile { parts.max(2 * parts.min(MAX_PRIMARY)) } else { parts };
+                assert!(closed_ranges(&stats).len() >= planned);
+                boost_reset();
+                let _ = std::fs::remove_dir_all(dir);
+            }
+        }
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -3969,14 +4460,32 @@ mod tests {
     }
 
     #[test]
+    fn unlimited_parts_skip_pacing_and_reenabling_the_limit_starts_fresh() {
+        let dir = tmpdir("part-pacing");
+        let file = File::create(dir.join("f")).unwrap();
+        let run = PartsShared::new(file, plan_split(200, 2), 200, ETAG.into(), 0, Arc::default());
+        assert!(run.reserve_bytes(10000).is_zero());
+        run.set_limit(1000);
+        assert!(!run.reserve_bytes(10000).is_zero());
+        run.set_limit(1000);
+        assert!(!run.reserve_bytes(1).is_zero());
+        run.set_limit(0);
+        run.set_limit(1000);
+        assert!(run.reserve_bytes(1).is_zero());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn a_tail_changes_hands_whole_or_not_at_all() {
         let dir = tmpdir("take-tail");
         let file = File::create(dir.join("f")).unwrap();
         let run = PartsShared::new(file, plan_split(200, 2), 200, ETAG.into(), 0, Arc::default());
+        assert_eq!(run.active_end(0, 99), 99);
         assert_eq!(run.claim(0, 0, 60), 60);
         assert_eq!(run.take_tail(0, 50, 99), None, "a write past 50 is under way");
         assert_eq!(run.take_tail(0, 70, 98), None, "not the end that was asked for");
         assert_eq!(run.take_tail(0, 70, 99), Some(2));
+        assert_eq!(run.active_end(0, 99), 69);
         assert_eq!(run.take_tail(0, 65, 99), None, "taken already");
         // What the slow connection still brings for the tail is not written.
         assert_eq!(run.claim(0, 60, 30), 10);
@@ -4151,14 +4660,13 @@ mod tests {
     /// A taken tail set aside is still to be fetched, also when the parts that were left in the queue turn out to be done.
     #[test]
     fn a_run_is_not_over_while_a_taken_tail_is_set_aside() {
-        let done = Segment { start: 0, end: 9, pos: 10 };
-        let tail = Segment { start: 10, end: 19, pos: 12 };
-        assert!(!nothing_left(0, 1, true, 0, &[done.clone(), tail.clone()]));
-        assert!(!nothing_left(1, 0, true, 0, &[done.clone(), tail.clone()]));
-        assert!(!nothing_left(0, 0, false, 1, &[done.clone(), tail.clone()]), "a part has a task");
-        assert!(!nothing_left(0, 0, true, 1, &[done.clone(), tail]), "a taker may still get the tail");
-        assert!(nothing_left(0, 0, true, 1, &[done.clone()]), "a taker that has nothing to take");
-        assert!(nothing_left(0, 0, true, 0, &[done]));
+        let unexpected = || panic!("layout inspected while work was still queued or already finished");
+        assert!(!nothing_left(0, 1, true, 0, unexpected));
+        assert!(!nothing_left(1, 0, true, 0, unexpected));
+        assert!(!nothing_left(0, 0, false, 1, unexpected), "a part has a task");
+        assert!(!nothing_left(0, 0, true, 1, || false), "a taker may still get the tail");
+        assert!(nothing_left(0, 0, true, 1, || true), "a taker that has nothing to take");
+        assert!(nothing_left(0, 0, true, 0, unexpected));
     }
 
     /// The connection that took a tail breaks, and the server answers the next request for it with a refusal, says the

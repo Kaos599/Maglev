@@ -1,3 +1,4 @@
+import { ProxyGate } from '../components/browser/ProxyGate';
 import React, { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { AccessibilityInfo, Platform, AppState, BackHandler, Keyboard, Share, StyleSheet, Text, View, type LayoutChangeEvent, type StyleProp, type ViewStyle } from 'react-native';
 import { useSharedValue } from 'react-native-reanimated';
@@ -21,6 +22,7 @@ import {
   retainTabStates,
   type BrowserDownloadRequestEvent,
   type BrowserLongPressEvent,
+  type BrowserNoteEvent,
   type BrowserPageEvent,
   type BrowserRefusalReason,
   type FoundItem,
@@ -46,7 +48,6 @@ import { TabPlaceholder } from '../components/browser/TabPlaceholder';
 import { NoWebView } from '../components/browser/NoWebView';
 import { TabSwitcher } from '../components/browser/TabSwitcher';
 import { GroupStrip } from '../components/browser/GroupStrip';
-import { GroupSheet } from '../components/browser/GroupSheet';
 import { useGroupActions } from '../components/browser/useGroupActions';
 import { AddressSwipe } from '../components/browser/AddressSwipe';
 import { IdleAddress } from '../components/browser/IdleAddress';
@@ -103,7 +104,7 @@ import { clearNormalSite, clearPrivateSite } from '../utils/browser/privateHosts
 import { buildMediaMenu, hasMenu, parseMediaHit, type MediaHit } from '../utils/browser/mediaHit';
 import { flushTabs, recordVisit } from '../utils/history';
 import { isEmbeddedVideoPage, isPostLink, isReadableSiteUrl, isVideoPageUrl, videoSiteName } from '../utils/videoSites';
-import { activeGroup, activeTab, backTarget, getGroup, getTab, isBlank, liveTabs, nextGroupColor, swipeStrip, switcherEntries, type Tab, type GroupMeta } from '../utils/browser/tabs';
+import { activeGroup, activeTab, backTarget, getGroup, getTab, isBlank, liveTabs, startPageOnly, swipeStrip, switcherEntries, type Tab } from '../utils/browser/tabs';
 import * as popupsApi from '../utils/browser/popups';
 import { cookieSiteCovers, redirectSiteKey, setRedirectBlock, siteBlocking } from '../utils/browser/siteRules';
 import { clearSignedInBack, noteSignedInBack } from '../utils/signIn';
@@ -192,17 +193,16 @@ const QUIET_NOTICE: Partial<Record<BrowserRefusalReason, string>> = {
   permission: notices.browser.permission,
 };
 
-/** The words for a note the page view raised. An unknown note falls back to the player note. */
-const PAGE_NOTE: Record<string, string> = {
+/** A blob address says nothing about whether a playlist will appear in Found. */
+const PAGE_NOTE: Record<Exclude<BrowserNoteEvent['note'], 'interruptedDownload'>, string | null> = {
   drm: notices.browser.drm,
-  blob: notices.browser.blob,
+  blob: null,
   fileBusy: notices.browser.fileBusy,
   fileFailed: notices.browser.fileFailed,
   fileTooBig: notices.browser.fileTooBig,
   fileNoSpace: notices.browser.fileNoSpace,
   archiveStopped: notices.browser.retryExpired,
 };
-const pageNoteMessage = (note: string): string => PAGE_NOTE[note] ?? notices.browser.blob;
 
 /** How long the Undo row stays after Remove, Clear or closing tabs. */
 const UNDO_MS = 5000;
@@ -243,7 +243,7 @@ function normalSite(raw: string): string | null {
 export default function BrowserRoute({ inTab = false }: { inTab?: boolean }) {
   const hasWebView = useWebViewAvailable();
   if (!hasWebView) return <NoWebView inTab={inTab} />;
-  return <BrowserScreen inTab={inTab} />;
+  return <ProxyGate><BrowserScreen inTab={inTab} /></ProxyGate>;
 }
 
 const NO_DEVICES: readonly string[] = [];
@@ -873,12 +873,11 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
   const closeWithUndo = useCallback(
     (ids: string[] | 'all' | 'groups', onUndo?: () => void) => {
       const u = ids === 'all' ? tabs.closeAll() : ids === 'groups' ? tabs.closeAllGroups() : tabs.close(ids[0]);
-      if (!u) return ids === 'all' ? tabs.ref.current?.tabs[0] : undefined;
+      if (!u) return;
       showNotice(
         { message: ids === 'all' ? browserTabs.closedAll : ids === 'groups' ? browserTabs.closedGroups : browserTabs.closedTab, actionLabel: browserTabs.undo, onAction: () => { if (tabs.undo(u)) onUndo?.(); } },
         UNDO_MS,
       );
-      return u.replacement;
     },
     [tabs, showNotice],
   );
@@ -896,12 +895,12 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
     keepEditingOnSwitch.current = !reuse;
     startEditing('');
   }, [openTabChecked, startEditing, tabs.ref, tabs.select]);
-  const newTab = useCallback(() => newTabIn(null), [newTabIn]);
+  const newTab = useCallback(() => newTabIn(null, startPageOnly(tabs.ref.current)), [newTabIn, tabs.ref]);
 
   const closeSwitcher = useCallback(() => setSwitcherOpen(false), []);
   /** The page is still on the screen here, so its picture is taken before the list covers it. */
   const openSwitcher = () => {
-    void view()?.picturePage();
+    if (!prefs.hideTabPreviews) void view()?.picturePage();
     setSwitcherOpen(true);
   };
   const selectTab = useCallback(
@@ -1362,12 +1361,14 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
         }, Math.min(8000, remaining));
         return;
       }
-      const d = getData(id);
-      // The two notes about the player show once per tab; a file the user just asked for always says how it went.
-      const once = e.note === 'drm' || e.note === 'blob';
-      if (id !== activeIdRef.current || (once && d.notes.has(e.note))) return;
-      if (once) d.notes.add(e.note);
-      say({ message: pageNoteMessage(e.note) }, 5000);
+      const message = PAGE_NOTE[e.note];
+      if (!message || id !== activeIdRef.current) return;
+      if (e.note === 'drm') {
+        const { notes } = getData(id);
+        if (notes.has(e.note)) return;
+        notes.add(e.note);
+      }
+      say({ message }, 5000);
     },
     onNewWindow: (id, e) => {
       // A window a sign-in tab opened on a tap ("Continue with Google") keeps the sign-in bar. Without a tap it is an
@@ -1444,9 +1445,9 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
     [openTabChecked, showNotice, tabs],
   );
   /** "Open in new tab in group": a background tab in this tab's group, then "Opened in <name>." with Switch. */
-  const openInGroup = useCallback(
-    (url: string, meta?: GroupMeta) => {
-      const r = tabs.openInGroup(activeIdRef.current, url, meta);
+  const openLinkInGroup = useCallback(
+    (url: string) => {
+      const r = tabs.openInGroup(activeIdRef.current, url);
       if (r.result === 'cap') {
         showNotice({ message: browserTabs.capNotice }, 4000);
         return;
@@ -1459,16 +1460,6 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
       afterSheetCloses(() => showNotice({ message: browserTabs.groups.openedInGroup(name), actionLabel: browserTabs.switchTo, onAction: () => tabs.select(id) }, 5000));
     },
     [showNotice, tabs, rememberReferrer],
-  );
-  /** The URL waiting for the create sheet: the tab on screen has no group yet, so one is made of it and the new tab. */
-  const [linkGroupUrl, setLinkGroupUrl] = useState<string | null>(null);
-  const openLinkInGroup = useCallback(
-    (url: string) => {
-      const cur = tabs.ref.current;
-      if (cur && getGroup(cur, getTab(cur, activeIdRef.current)?.group)) openInGroup(url);
-      else afterSheetCloses(() => setLinkGroupUrl(url));
-    },
-    [openInGroup, tabs],
   );
   const downloadLink = useCallback(
     (url: string) => {
@@ -1638,8 +1629,10 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
   };
 
   // Only a deliberate tray selection can enable probe diagnostics. A delayed handoff has no tab consent.
+  const canExplainMedia = earlyVisit.visible && !earlyVisit.privateTab && !earlyVisit.privateMode && !earlyVisit.signingIn &&
+    !!page?.documentId && !page.private && !page.session;
   const pickTrayStream = (item: FoundItem) => {
-    setStreamItem(selectStream(item, activeId, page, !prefs.privateBrowsing && !activeSignInSite ? activeId : undefined));
+    setStreamItem(selectStream(item, activeId, page, canExplainMedia ? activeId : undefined));
   };
 
   const pickFile = (item: FoundItem) => {
@@ -1743,7 +1736,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
   const loading = !!page?.loading;
   const tabButtonRef = useRef<React.ComponentRef<typeof View>>(null);
   const stripButtonRef = useRef<React.ComponentRef<typeof View>>(null);
-  const tabCount = tabsState?.tabs.length ?? 1;
+  const tabCount = startPageOnly(tabsState) ? 0 : tabsState?.tabs.length ?? 1;
 
   // The page menu's Reload row, which shows Stop while the page loads.
   const reloadOrStop = () => {
@@ -1922,8 +1915,9 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
   const behindSwitcher = hiddenWhen(switcherOpen);
   const previewDocuments = new Map<Tab, string>();
   // Also while the list is closed: a tab is drawn as you leave it, because a hidden page can't be.
-  if (isOwner && tabsState && prefs.saveHistory && !prefs.privateBrowsing) {
+  if (isOwner && tabsState && !prefs.hideTabPreviews && (prefs.privateBrowsing || prefs.saveHistory)) {
     for (const item of liveTabs(tabsState)) {
+      if (item.private !== prefs.privateBrowsing) continue;
       const document = previewDocument(item, getData(item.id), !signInForTab(item.id));
       if (document) previewDocuments.set(item, document);
     }
@@ -2286,7 +2280,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
           }}
           activeId={activeId}
           onSelect={(id) => {
-            void view()?.picturePage();
+            if (!prefs.hideTabPreviews) void view()?.picturePage();
             selectTab(id);
           }}
           onOpenGroup={() => {
@@ -2301,12 +2295,12 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
       </View>
 
       <FoundWatcher pageUrl={page?.url} listOpen={trayOpen} />
-      <FoundTray key={page?.documentId ?? activeId} tab={activeId} visible={trayOpen} items={found} playingIds={playing} refused={data.refusedDevices} userAgent={page?.userAgent ?? ''} onRemove={removeOne} onClear={clearAll} onOpenTransfer={openTransfer} onScanAgain={scanAgain} allImages={allImages} onAllImages={showAllImages} onRemoveMany={removeMany} onDownloadSelected={openBatch} onQueueSelected={queueSelected} note={trayNote} onNoteEnd={endNote} onNoteAction={actNote} onNoteDismiss={dismissNote} onNoteSeen={noteSeen} undo={undo} onUndo={undoDismiss} onUndoDismiss={hideUndo} onClose={() => setTrayOpen(false)} onPick={pickFile} onPickStream={(item) => { setTrayOpen(false); pickTrayStream(item); }} />
+      <FoundTray key={page?.documentId ?? activeId} tab={activeId} mediaDiagnostics={canExplainMedia} visible={trayOpen} items={found} playingIds={playing} refused={data.refusedDevices} userAgent={page?.userAgent ?? ''} onRemove={removeOne} onClear={clearAll} onOpenTransfer={openTransfer} onScanAgain={scanAgain} allImages={allImages} onAllImages={showAllImages} onRemoveMany={removeMany} onDownloadSelected={openBatch} onQueueSelected={queueSelected} note={trayNote} onNoteEnd={endNote} onNoteAction={actNote} onNoteDismiss={dismissNote} onNoteSeen={noteSeen} undo={undo} onUndo={undoDismiss} onUndoDismiss={hideUndo} onClose={() => setTrayOpen(false)} onPick={pickFile} onPickStream={(item) => { setTrayOpen(false); pickTrayStream(item); }} />
       <BatchSheet items={batchItems} page={page ? { url: page.url, title: page.title, userAgent: page.userAgent } : null} onClose={() => setBatchItems(null)} names={retryNames} onStart={(items, queued, names, to, accepted) => void runBatchFor(items, queued, names, to, retryAllowed, accepted)} />
       <FoundDownloadSheet target={target} onClose={() => setTarget(null)} onStream={(t, kind, allowLan) => { setTarget(null); openStreamFor(t.url, kind, { pageUrl: t.pageUrl, pageTitle: t.pageTitle ?? '', referer: t.referer, noReferer: t.noReferer, userAgent: t.userAgent, isPrivate: t.isPrivate, session: t.session, allowLan }); }} onView={openTransfer} relink={relink.target} onRelinkDone={relink.end} />
 
       <StreamSheet
-        mediaDiagnostics={streamItem?.diagnosticTab === activeId && !prefs.privateBrowsing && !activeSignInSite}
+        mediaDiagnostics={streamItem?.diagnosticTab === activeId && canExplainMedia}
         item={streamItem}
         pageTitle={streamItem?.page?.title}
         pageUrl={streamItem?.page?.url}
@@ -2606,17 +2600,6 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
           canGroup={(id) => !signInForTab(id)}
         />
       ) : null}
-      <GroupSheet
-        visible={linkGroupUrl !== null}
-        mode="create"
-        initial={{ name: '', color: tabsState ? nextGroupColor(tabsState) : 'blue' }}
-        onSubmit={(meta) => {
-          const url = linkGroupUrl;
-          setLinkGroupUrl(null);
-          if (url) openInGroup(url, meta);
-        }}
-        onClose={() => setLinkGroupUrl(null)}
-      />
       <BookmarkSheet visible={bookmarkEditOpen} onClose={() => setBookmarkEditOpen(false)} url={page?.url ?? ''} title={page?.title ?? ''} />
       <BookmarkSheet visible={folderFor != null} onClose={() => setFolderFor(null)} url={folderFor?.url ?? ''} title={folderFor?.title ?? ''} />
     </SafeAreaView>

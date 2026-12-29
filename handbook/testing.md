@@ -2,6 +2,9 @@
 
 Maglev has about 190 automated checks. Almost all of them are plain Node scripts in `scripts/` that finish in under a second. You can run all of them in 10 to 15 seconds.
 
+Run `npm run capture:rules` to [replay browser link detection](capture-rules.md) on local examples.
+After editing `constants/fileRegistry.ts`, run `node scripts/gen-file-registry.js` and check the generated Android rules with `node scripts/test-file-registry.js`.
+
 ## Run them
 
 ```

@@ -67,6 +67,20 @@ name: settings-screens
 - runFlow:
     file: subflows/open-settings-row.yaml
     env:
+      ROW: "Adding and finishing.*"
+- tapOn: "Default trackers.*"
+- assertVisible: "Use built-in trackers"
+- assertVisible: "Custom trackers.*"
+- assertVisible: "Import from URL.*"
+- assertVisible: "Refresh every 24 hours"
+- assertVisible: "Refresh now"
+- takeScreenshot: settings-default-trackers
+- tapOn: "Go back"
+- assertVisible: "Adding downloads"
+- tapOn: "Go back"
+- runFlow:
+    file: subflows/open-settings-row.yaml
+    env:
       ROW: "Speed and sharing"
 - assertVisible: "Download limit"
 - takeScreenshot: settings-speed-queue

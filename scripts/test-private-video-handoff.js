@@ -27,7 +27,7 @@ async function open(privateOpen, used, mode, marked = false, explicit, holder = 
     useCallback: fn => fn, cancelRead() {}, dropLimit() {}, msLeftOfReadLimit: () => 1000, setTimeout: (fn) => { timer = fn; return 0; },
     readIdRef: ref(null), limitTimer: ref(null), refreshingRef: ref(false), token: ref(0), startAfterReadRef: state.startAfter = ref(false), accountAnswerRef: ref(false), addingRef: ref(false),
     previousTiles: ref(null), modeRef: ref({ mode: 'video' }), videoPrefs: {}, router: {},
-    privateReadMode: m => m, loadPlaybackSupport: async () => null, buildVideoSiteInfo: () => ({ photos: [], videoItems: [], options: [{}] }),
+    privateReadMode: m => m, loadPlaybackSupport: async () => null, buildVideoSiteInfo: () => ({ photos: [], videoItems: [], audioSources: [], options: [{}] }),
     defaultVideoOption: () => ({}), postItemTiles: () => [], postChangedSince: () => false, modeChoices: () => [], activeModeOf: () => 'video', optionKey: () => 'row',
     isPostLink: () => false, isMusicLink: () => false, linkKind: () => 'page', videoSiteErrorMessage: () => 'failed',
     setPostGeneration: v => { state.postGeneration = v; }, setAccountOn: v => { state.accountOn = v; }, setPhase: p => { state.phase = p; }, setRaw: () => { state.accepted = true; state.swaps = (state.swaps || 0) + 1; },
@@ -72,10 +72,10 @@ async function save(privateOpen, activeMode, accountOn = false) {
   let saved;
   const noop = () => {};
   const download = callback(options, 'const download = async (queued = false)', '// The check a tap waited', 'download', {
-    privateOpen, activeMode, url, info: { thumbnail: url + '/cover', title: 'Track', artist: 'Artist', lyricsCaptions: 'en' },
-    picked: { video: { url }, ext: 'mp4' }, itemMode: false, addingRef: {}, needsLanguage: false, requestedPost: {},
+    privateOpen, activeMode, tier: null, url, info: { thumbnail: url + '/cover', title: 'Track', artist: 'Artist', lyricsCaptions: 'en' },
+    picked: { video: { url }, ext: 'mp4' }, itemMode: false, addingRef: {}, needsLanguage: false, quietChoice: { current: null }, requestedPost: {},
     refreshingRef: {}, startAfterReadRef: {}, readAt: 1, postPickKey: noop, answerIsFresh: () => true,
-    partsOption: () => activeMode === 'video' ? {} : null, audioSave: { ext: 'm4a', audioFormat: 'm4a' },
+    audioLanguageOption: () => ({}), partsOption: () => activeMode === 'video' ? {} : null, audioSave: { ext: 'm4a', audioFormat: 'm4a' },
     audioFormat: 'm4a', fetchCover: async () => 'cover', coverPath: x => x, dropCover: noop, itemTiles: [],
     engineHeaders: noop, spotlight: null, statsOption: stats => ({ stats }), audioFormatOf: noop, videoFormat: noop,
     durationSec: null, baseName: 'Track', sanitizeFileName: x => x, saveOptions: noop, save: { remember: noop },
@@ -254,11 +254,11 @@ const checks = {
   },
   'an explicitly used private playlist site is independent of the next-time question'() {
     const picker = read('app/choose-videos.tsx');
-    assert(picker.includes("setPrivateSite(privateOpen && mode === 'on' && used ? res.signIn : null)"));
+    assert(picker.includes("setPrivateSite((privateOpen || privateUrl.current === url) && mode === 'on' && used ? res.signIn : null)"));
     assert(picker.includes('postGeneration: privateSite.postGeneration'));
     assert(sites.includes('val postGeneration: String = SignInGrants.postGeneration()') && sites.includes('use.copy(postGeneration = read.postGeneration)'));
     assert(picker.includes('setPrivateSite(null)'));
-    assert(picker.includes('const queueSite = privateOpen ? privateSite?.site : accountSite'));
+    assert(picker.includes('const queueSite = privateQueue ? privateSite?.site : accountSite'));
     assert(picker.includes('...(queueSite ? { usedSite: queueSite, useAccount } : {})'));
   },
   'private takeover discards a prepared disk write before the last release'() {

@@ -19,6 +19,7 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::task::JoinHandle;
 use tokio::time::timeout;
 
+const MAX_REQUESTS: usize = 64;
 const HEAD_LIMIT: usize = 16 * 1024;
 const HEAD_TIMEOUT: Duration = Duration::from_secs(10);
 /// A read that waits longer than this for a piece ends the response; players retry with a new Range.
@@ -64,6 +65,7 @@ pub struct RequestHead {
     pub path: String,
     pub range: Option<String>,
     pub host: Option<String>,
+    pub keep_alive: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -85,12 +87,20 @@ pub fn parse_request_head(head: &str) -> Option<RequestHead> {
     if !version.starts_with("HTTP/1.") {
         return None;
     }
+    // Only reuse an unambiguous, bodyless HTTP/1.1 request. This server never consumes a request body.
+    let mut keep_alive = version == "HTTP/1.1" && parts.next().is_none();
     let mut range = None;
     let mut host = None;
     for line in lines {
         if let Some((k, v)) = line.split_once(':') {
             let k = k.trim();
-            if k.eq_ignore_ascii_case("range") {
+            if k.eq_ignore_ascii_case("connection") {
+                keep_alive &= !v.split(',').any(|v| v.trim().eq_ignore_ascii_case("close"));
+            } else if k.eq_ignore_ascii_case("transfer-encoding")
+                || (k.eq_ignore_ascii_case("content-length") && v.trim() != "0")
+            {
+                keep_alive = false;
+            } else if k.eq_ignore_ascii_case("range") {
                 range = Some(v.trim().to_string());
             } else if k.eq_ignore_ascii_case("host") {
                 host = Some(v.trim().to_string());
@@ -102,6 +112,7 @@ pub fn parse_request_head(head: &str) -> Option<RequestHead> {
         path,
         range,
         host,
+        keep_alive,
     })
 }
 
@@ -271,17 +282,24 @@ async fn write_simple(sock: &mut TcpStream, status: &str, body: &str) {
     let _ = timeout(WRITE_TIMEOUT, sock.write_all(resp.as_bytes())).await;
 }
 
-async fn read_head(sock: &mut TcpStream) -> Option<String> {
-    let mut buf: Vec<u8> = Vec::with_capacity(1024);
+// A single read can contain the first bytes of the next range request.
+async fn read_head(sock: &mut TcpStream, buf: &mut Vec<u8>) -> Option<String> {
+    let mut from = 0;
     let mut tmp = [0u8; 1024];
     loop {
-        if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
-            buf.truncate(pos);
-            return String::from_utf8(buf).ok();
+        if let Some(offset) = buf[from..].windows(4).position(|w| w == b"\r\n\r\n") {
+            let pos = from + offset;
+            if pos > HEAD_LIMIT {
+                return None;
+            }
+            let head = std::str::from_utf8(&buf[..pos]).ok()?.to_owned();
+            buf.drain(..pos + 4);
+            return Some(head);
         }
-        if buf.len() > HEAD_LIMIT {
+        if buf.len() > HEAD_LIMIT + 3 {
             return None;
         }
+        from = buf.len().saturating_sub(3);
         let n = sock.read(&mut tmp).await.ok()?;
         if n == 0 {
             return None;
@@ -290,133 +308,169 @@ async fn read_head(sock: &mut TcpStream) -> Option<String> {
     }
 }
 
-async fn handle_connection(mut sock: TcpStream, session: Arc<Session>, auth: Arc<Auth>) {
-    let head = match timeout(HEAD_TIMEOUT, read_head(&mut sock)).await {
-        Ok(Some(h)) => h,
-        _ => {
-            write_simple(&mut sock, "400 Bad Request", "Bad request").await;
-            return;
-        }
-    };
-    let req = match parse_request_head(&head) {
-        Some(r) => r,
-        None => {
-            write_simple(&mut sock, "400 Bad Request", "Bad request").await;
-            return;
-        }
-    };
-    if req.method != "GET" && req.method != "HEAD" {
-        write_simple(&mut sock, "405 Method Not Allowed", "Use GET").await;
-        return;
-    }
-    // Host first (403), then path shape and token (404).
-    let expected_host = format!("127.0.0.1:{}", auth.port);
-    if !req
-        .host
-        .as_deref()
-        .is_some_and(|h| h.eq_ignore_ascii_case(&expected_host))
-    {
-        write_simple(&mut sock, "403 Forbidden", "Forbidden").await;
-        return;
-    }
-    let (token, id, file) = match parse_stream_path(&req.path) {
-        Some(x) => x,
-        None => {
-            write_simple(&mut sock, "404 Not Found", "Not found").await;
-            return;
-        }
-    };
-    if let Err(status) = authorize(req.host.as_deref(), &token, &auth.token, auth.port) {
-        write_simple(&mut sock, status, "Not found").await;
-        return;
-    }
-    let hash = match Id20::from_str(&id) {
-        Ok(h) => h,
-        Err(_) => {
-            write_simple(&mut sock, "404 Not Found", "Not found").await;
-            return;
-        }
-    };
-    let handle = match session.get(TorrentIdOrHash::Hash(hash)) {
-        Some(h) => h,
-        None => {
-            write_simple(&mut sock, "404 Not Found", "That torrent isn't in your list").await;
-            return;
-        }
-    };
-    let mime = handle
-        .with_metadata(|m| {
-            m.file_infos
-                .get(file)
-                .and_then(|fi| fi.relative_filename.extension())
-                .and_then(|e| e.to_str())
-                .map(mime_for_extension)
-                .unwrap_or("application/octet-stream")
-        })
-        .unwrap_or("application/octet-stream");
+async fn handle_connection(sock: TcpStream, session: Arc<Session>, auth: std::sync::Weak<Auth>) {
+    serve_connection(sock, auth, |hash, file| {
+        let session = session.clone();
+        async move {
+            let handle = session
+                .get(TorrentIdOrHash::Hash(hash))
+                .ok_or("That torrent isn't in your list")?;
+            let mime = handle
+                .with_metadata(|m| {
+                    m.file_infos
+                        .get(file)
+                        .and_then(|fi| fi.relative_filename.extension())
+                        .and_then(|e| e.to_str())
+                        .map(mime_for_extension)
+                        .unwrap_or("application/octet-stream")
+                })
+                .unwrap_or("application/octet-stream");
 
-    let mut stream = match handle.clone().stream(file).await {
-        Ok(s) => s,
-        Err(_) => {
-            write_simple(&mut sock, "404 Not Found", "That file can't be streamed right now").await;
-            return;
+            let stream = handle
+                .stream(file)
+                .await
+                .map_err(|_| "That file can't be streamed right now")?;
+            let len = stream.len();
+            Ok((stream, len, mime))
         }
-    };
-    let len = stream.len();
-    let (status, start, end, content_range) = match parse_range(req.range.as_deref(), len) {
-        RangeSpec::Full => ("200 OK", 0u64, len.saturating_sub(1), None),
-        RangeSpec::Partial { start, end } => (
-            "206 Partial Content",
-            start,
-            end,
-            Some(format!("bytes {start}-{end}/{len}")),
-        ),
-        RangeSpec::Unsatisfiable => {
-            let resp = format!(
-                "HTTP/1.1 416 Range Not Satisfiable\r\nContent-Range: bytes */{len}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
-            );
-            let _ = timeout(WRITE_TIMEOUT, sock.write_all(resp.as_bytes())).await;
-            return;
-        }
-    };
-    let body_len = if len == 0 { 0 } else { end - start + 1 };
-    let mut headers = format!(
-        "HTTP/1.1 {status}\r\nContent-Type: {mime}\r\nContent-Length: {body_len}\r\nAccept-Ranges: bytes\r\nConnection: close\r\n"
-    );
-    if let Some(cr) = content_range {
-        headers.push_str(&format!("Content-Range: {cr}\r\n"));
-    }
-    headers.push_str("\r\n");
-    if timeout(WRITE_TIMEOUT, sock.write_all(headers.as_bytes()))
-        .await
-        .map(|r| r.is_err())
-        .unwrap_or(true)
-    {
-        return;
-    }
-    if req.method == "HEAD" || body_len == 0 {
-        return;
-    }
-    if start > 0 && stream.seek(SeekFrom::Start(start)).await.is_err() {
-        return;
-    }
-    let mut remaining = body_len;
-    let mut buf = vec![0u8; CHUNK];
-    while remaining > 0 {
-        // Clamped as u64 first: on 32-bit phones a cast to usize drops the top bits, and a body of exactly 4 GiB
-        // would ask for 0 bytes and end the stream.
-        let want = remaining.min(CHUNK as u64) as usize;
-        let n = match timeout(READ_TIMEOUT, stream.read(&mut buf[..want])).await {
-            Ok(Ok(0)) | Ok(Err(_)) | Err(_) => break,
-            Ok(Ok(n)) => n,
+    })
+    .await;
+}
+
+// Reopen the requested file after checking each request. No torrent stream stays pinned between seeks.
+async fn serve_connection<F, Fut, R>(mut sock: TcpStream, auth: std::sync::Weak<Auth>, open: F)
+where
+    F: Fn(Id20, usize) -> Fut,
+    Fut: std::future::Future<Output = Result<(R, u64, &'static str), &'static str>>,
+    R: tokio::io::AsyncRead + tokio::io::AsyncSeek + Unpin,
+{
+    let _ = sock.set_nodelay(true);
+    let mut pending = Vec::with_capacity(1024);
+    let mut buf = Vec::new();
+    for number in 1..=MAX_REQUESTS {
+        let head = match timeout(HEAD_TIMEOUT, read_head(&mut sock, &mut pending)).await {
+            Ok(Some(h)) => h,
+            _ if number > 1 && pending.is_empty() => return,
+            _ => {
+                write_simple(&mut sock, "400 Bad Request", "Bad request").await;
+                return;
+            }
         };
-        match timeout(WRITE_TIMEOUT, sock.write_all(&buf[..n])).await {
-            Ok(Ok(())) => note_served(),
-            _ => break,
+        // Stopping the listener also retires its token for already-open connections.
+        let Some(auth) = auth.upgrade() else {
+            return;
+        };
+        let req = match parse_request_head(&head) {
+            Some(r) => r,
+            None => {
+                write_simple(&mut sock, "400 Bad Request", "Bad request").await;
+                return;
+            }
+        };
+        if req.method != "GET" && req.method != "HEAD" {
+            write_simple(&mut sock, "405 Method Not Allowed", "Use GET").await;
+            return;
         }
-        remaining -= n as u64;
+        // Host first (403), then path shape and token (404).
+        let expected_host = format!("127.0.0.1:{}", auth.port);
+        if !req
+            .host
+            .as_deref()
+            .is_some_and(|h| h.eq_ignore_ascii_case(&expected_host))
+        {
+            write_simple(&mut sock, "403 Forbidden", "Forbidden").await;
+            return;
+        }
+        let (token, id, file) = match parse_stream_path(&req.path) {
+            Some(x) => x,
+            None => {
+                write_simple(&mut sock, "404 Not Found", "Not found").await;
+                return;
+            }
+        };
+        if let Err(status) = authorize(req.host.as_deref(), &token, &auth.token, auth.port) {
+            write_simple(&mut sock, status, "Not found").await;
+            return;
+        }
+        drop(auth);
+        let hash = match Id20::from_str(&id) {
+            Ok(h) => h,
+            Err(_) => {
+                write_simple(&mut sock, "404 Not Found", "Not found").await;
+                return;
+            }
+        };
+        let (mut stream, len, mime) = match open(hash, file).await {
+            Ok(opened) => opened,
+            Err(message) => {
+                write_simple(&mut sock, "404 Not Found", message).await;
+                return;
+            }
+        };
+        let keep = req.keep_alive && number < MAX_REQUESTS;
+        let connection = if keep { "keep-alive" } else { "close" };
+        let (status, start, end, content_range) = match parse_range(req.range.as_deref(), len) {
+            RangeSpec::Full => ("200 OK", 0u64, len.saturating_sub(1), None),
+            RangeSpec::Partial { start, end } => (
+                "206 Partial Content",
+                start,
+                end,
+                Some(format!("bytes {start}-{end}/{len}")),
+            ),
+            RangeSpec::Unsatisfiable => {
+                let resp = format!(
+                    "HTTP/1.1 416 Range Not Satisfiable\r\nContent-Range: bytes */{len}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                );
+                let _ = timeout(WRITE_TIMEOUT, sock.write_all(resp.as_bytes())).await;
+                return;
+            }
+        };
+        let body_len = if len == 0 { 0 } else { end - start + 1 };
+        let mut headers = format!(
+            "HTTP/1.1 {status}\r\nContent-Type: {mime}\r\nContent-Length: {body_len}\r\nAccept-Ranges: bytes\r\nConnection: {connection}\r\n"
+        );
+        if let Some(cr) = content_range {
+            headers.push_str(&format!("Content-Range: {cr}\r\n"));
+        }
+        headers.push_str("\r\n");
+        if timeout(WRITE_TIMEOUT, sock.write_all(headers.as_bytes()))
+            .await
+            .map(|r| r.is_err())
+            .unwrap_or(true)
+        {
+            return;
+        }
+        if req.method == "HEAD" || body_len == 0 {
+            if keep {
+                continue;
+            }
+            return;
+        }
+        if start > 0 && stream.seek(SeekFrom::Start(start)).await.is_err() {
+            return;
+        }
+        let mut remaining = body_len;
+        if buf.is_empty() {
+            buf.resize(CHUNK, 0);
+        }
+        while remaining > 0 {
+            // Clamped as u64 first: on 32-bit phones a cast to usize drops the top bits, and a body of exactly 4 GiB
+            // would ask for 0 bytes and end the stream.
+            let want = remaining.min(CHUNK as u64) as usize;
+            let n = match timeout(READ_TIMEOUT, stream.read(&mut buf[..want])).await {
+                Ok(Ok(0)) | Ok(Err(_)) | Err(_) => return,
+                Ok(Ok(n)) => n,
+            };
+            match timeout(WRITE_TIMEOUT, sock.write_all(&buf[..n])).await {
+                Ok(Ok(())) => note_served(),
+                _ => return,
+            }
+            remaining -= n as u64;
+        }
+        if !keep {
+            return;
+        }
     }
-    let _ = sock.shutdown().await;
 }
 
 struct Auth {
@@ -445,7 +499,7 @@ impl StreamServer {
                 match listener.accept().await {
                     Ok((sock, _)) => {
                         let session = session.clone();
-                        let auth = auth.clone();
+                        let auth = Arc::downgrade(&auth);
                         tokio::spawn(handle_connection(sock, session, auth));
                     }
                     Err(_) => tokio::time::sleep(Duration::from_millis(200)).await,
@@ -470,6 +524,88 @@ impl StreamServer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // The same TCP and range handling as the player uses, with a seekable in-memory torrent file.
+    async fn exchange(requests: &[&str], length: u64) -> String {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let auth = Arc::new(Auth {
+            token: "secret".into(),
+            port: addr.port(),
+        });
+        let mut player = TcpStream::connect(addr).await.unwrap();
+        let (socket, _) = listener.accept().await.unwrap();
+        let server = tokio::spawn(serve_connection(
+            socket,
+            Arc::downgrade(&auth),
+            move |_, file| async move {
+                assert_eq!(file, 0);
+                Ok((std::io::Cursor::new(b"abcdefgh"), length, "video/mp4"))
+            },
+        ));
+        let mut wire = String::new();
+        for request in requests {
+            wire.push_str(&request.replace("HOST", &addr.to_string()).replace(
+                "FILE",
+                "/stream/secret/0123456789abcdef0123456789abcdef01234567/0",
+            ));
+        }
+        player.write_all(wire.as_bytes()).await.unwrap();
+        let mut reply = String::new();
+        timeout(Duration::from_secs(3), player.read_to_string(&mut reply))
+            .await
+            .unwrap()
+            .unwrap();
+        server.await.unwrap();
+        reply
+    }
+
+    #[tokio::test]
+    async fn player_can_probe_and_seek_on_one_socket() {
+        let reply = exchange(
+            &[
+                "HEAD FILE HTTP/1.1\r\nHost: HOST\r\n\r\n",
+                "GET FILE HTTP/1.1\r\nHost: HOST\r\nRange: bytes=5-7\r\n\r\n",
+                "GET FILE HTTP/1.1\r\nHost: HOST\r\nRange: bytes=1-2\r\nConnection: close\r\n\r\n",
+            ],
+            8,
+        )
+        .await;
+        assert_eq!(reply.matches("Connection: keep-alive").count(), 2);
+        assert!(reply.contains("keep-alive\r\n\r\nHTTP/1.1 206"));
+        assert!(reply.contains("bytes 5-7/8\r\n\r\nfghHTTP/1.1 206"));
+        assert!(reply.ends_with("bytes 1-2/8\r\n\r\nbc"));
+    }
+
+    #[tokio::test]
+    async fn each_seek_checks_the_host_and_token_and_an_incomplete_body_ends_the_socket() {
+        let get = "GET FILE HTTP/1.1\r\nHost: HOST\r\n\r\n";
+        let wrong = get.replace(
+            "FILE",
+            "/stream/wrong/0123456789abcdef0123456789abcdef01234567/0",
+        );
+        assert!(exchange(&[get, &wrong], 8)
+            .await
+            .contains("abcdefghHTTP/1.1 404"));
+        assert!(exchange(&[get, &get.replace("HOST", "other")], 8)
+            .await
+            .contains("abcdefghHTTP/1.1 403"));
+        let short = exchange(&[get, get], 12).await;
+        assert_eq!(short.matches("HTTP/1.1").count(), 1);
+        assert!(short.ends_with("abcdefgh"));
+    }
+
+    #[test]
+    fn only_bodyless_http_11_requests_can_reuse_the_socket() {
+        for head in [
+            "GET / HTTP/1.0",
+            "GET / HTTP/1.1\r\nConnection: keep-alive, CLOSE",
+            "GET / HTTP/1.1\r\nTransfer-Encoding: chunked",
+            "GET / HTTP/1.1\r\nContent-Length: 2",
+        ] {
+            assert!(!parse_request_head(head).unwrap().keep_alive);
+        }
+    }
 
     #[test]
     fn served_within_window() {

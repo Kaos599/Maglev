@@ -636,6 +636,9 @@ impl Downloads {
         if matches!(next, State::Finished | State::NeedsLink | State::Gone) {
             live.sign_in = None;
         }
+        if before != State::Resolving || next != State::Downloading {
+            live.probed_stream = None;
+        }
         if next != State::Downloading {
             live.bps = 0;
             live.stalled = false;

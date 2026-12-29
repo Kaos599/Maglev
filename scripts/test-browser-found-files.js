@@ -304,7 +304,7 @@ async function main() {
         if (ready) { sent.shift(); bind('A'); }
         const feed = (names) => observer(({ getEntries: () => names.map(name => ({ name, initiatorType: 'fetch' })) }));
         return { win, sent, timers, bind, ready, buffering,
-          blob: () => events.play({ target: { tagName: 'VIDEO', src: 'blob:local' } }), fire: key => events[key]?.({ isTrusted: true, persisted: true }),
+          blob: (tagName = 'VIDEO') => events.play({ target: { tagName, src: 'blob:local' } }), fire: key => events[key]?.({ isTrusted: true, persisted: true }),
           capture: () => observer, started: () => started, peak: () => peak, feed };
       };
       // Modern resource timing can be present and still describe a playlist as CSS or plain text.
@@ -746,6 +746,8 @@ async function main() {
         player.feed([same]);
         await sleep(0);
         check(world + ' cached document can bind again', player.sent.at(-1)?.n === 'A2');
+        player.blob('AUDIO');
+        check(world + ' audio blob triggers inspection after rebind', player.sent.at(-1)?.t === 'b' && player.sent.at(-1).n === 'A2');
       }
       const queued = await run(() => '', true);
       queued.feed(Array.from({ length: 8 }, (_, i) => 'https://cdn.test/pending/' + i));
@@ -784,8 +786,10 @@ async function main() {
     check('media an element loaded with no Referer gets none made up later',
       /referer = seen\.referer, userAgent = ua, noReferer = seen\.referer == null/.test(viewKt.slice(viewKt.indexOf('fun onMediaLoaded'))));
     check('only a stream selected from an ordinary tab opts into probe diagnostics',
-      /mediaDiagnostics=\{streamItem\?\.diagnosticTab === activeId && !prefs.privateBrowsing && !activeSignInSite\}/.test(read('app/browser.tsx')));
+      /mediaDiagnostics=\{streamItem\?\.diagnosticTab === activeId && canExplainMedia\}/.test(read('app/browser.tsx')));
     const engine = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/EngineHost.kt');
+    check('unrequested probes drop both diagnostic fields before crossing the Android bridge',
+      engine.includes('if (options["mediaDiagnostics"] != true) return result - "media_stage" - "media_reason"'));
     const probeLog = engine.split('\n').find(line => line.includes('Log.i("MaglevMedia", "probe '));
     check('PR probe reports contain outcome and numeric status only',
       /ctx\?\.packageName == "com\.maglev\.pr" && options\["mediaDiagnostics"\] == true/.test(engine) &&
@@ -1409,7 +1413,7 @@ async function main() {
           return { told, nav, heard };
         };
         const asks = page();
-        check('a page that asks about protection gets its answer and only the note', asks.nav.requestMediaKeySystemAccess('com.widevine.alpha', []) === 'answer' &&
+        check('a capability query reports no locked player', asks.nav.requestMediaKeySystemAccess('com.widevine.alpha', []) === 'answer' &&
           asks.told.length === 1 && asks.told[0].eme === true && !asks.told[0].locked, JSON.stringify(asks.told));
         asks.heard.encrypted({});
         asks.heard.encrypted({});
@@ -1460,6 +1464,8 @@ async function main() {
       /FilterStore.check\(referer, curUrl, "subdocument"/.test(viewKt) && /e.embedUrl/.test(viewKt));
     {
       const body = (name) => new RegExp('\\n( +)private fun ' + name + '\\([\\s\\S]*?\\n\\1\\}\\n').exec(viewKt)?.[0] ?? '';
+      check('only a locked player triggers the protection warning',
+        /if \(report\.locked\) \{\s+lockedSeen = true\s+takeBack\(scripted\.keys\.toSet\(\)\)\s+onPageNote\(mapOf\("note" to "drm"\)\)\s+\}/.test(body('onScanReport')));
       check('a protected page and a request that sent something list no file', /if \(streamFound \|\| lockedSeen\) return/.test(body('onWholeFile')) && /if \(!seen\.byGet/.test(body('onWholeFile')) && /if \(report\.locked\) \{\s+lockedSeen = true\s+takeBack\(scripted\.keys\.toSet\(\)\)/.test(viewKt) && (viewKt.match(/lockedSeen = true/g) ?? []).length === 1);
       const branches = [...(scanKt.split('fun parse(data: String?, documentId: String)')[1]?.split('private fun addresses')[0] ?? '').matchAll(/^ +((?:"\w", )*"\w") -> /gm)].flatMap((m) => m[1].match(/\w/g));
       const letters = [...new Set([...scanKt.matchAll(/send\(\{ t: ([^,]+),/g)].flatMap((m) => m[1].match(/'\w'/g)).map((l) => l[1]))];

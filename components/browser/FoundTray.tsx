@@ -6,6 +6,8 @@ import type { FoundItem } from 'maglev-engine';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, spacing, type, touch } from '../../constants/theme';
 import { haptic } from '../../constants/haptics';
+import { mediaHelp } from '../../constants/mediaDiagnostics';
+import { MediaDetails } from './MediaDetails';
 import { empty, foundTray, queueCopy } from '../../constants/copy';
 import { motion } from '../../constants/theme';
 import { batchUndoWindowMs } from '../../utils/undoWindow';
@@ -52,6 +54,7 @@ export interface FoundUndo {
 
 export interface FoundTrayProps {
   visible: boolean;
+  mediaDiagnostics?: boolean;
   /** The tab whose list this is: filters, search and ticks are kept with it (utils/browser/tabData.ts). */
   tab: string;
   items: readonly FoundItem[];
@@ -106,7 +109,7 @@ function useKeyboardUp(): boolean {
 }
 
 /** The files the page loaded or links to: search, filter and sort them, tap one to download it, or select several. */
-export function FoundTray({ visible, tab, items, playingIds = NONE_PLAYING, refused, onClose, onPick, onPickStream, onRemove, onRemoveMany, onClear, onScanAgain, allImages = false, onAllImages, onDownloadSelected, onQueueSelected, note = null, onNoteEnd, onNoteAction, onNoteSeen, undo = null, onUndo, onUndoDismiss, onNoteDismiss, onOpenTransfer, userAgent = '' }: FoundTrayProps) {
+export function FoundTray({ visible, mediaDiagnostics = false, tab, items, playingIds = NONE_PLAYING, refused, onClose, onPick, onPickStream, onRemove, onRemoveMany, onClear, onScanAgain, allImages = false, onAllImages, onDownloadSelected, onQueueSelected, note = null, onNoteEnd, onNoteAction, onNoteSeen, undo = null, onUndo, onUndoDismiss, onNoteDismiss, onOpenTransfer, userAgent = '' }: FoundTrayProps) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const { height, fontScale } = useWindowDimensions();
@@ -506,6 +509,18 @@ export function FoundTray({ visible, tab, items, playingIds = NONE_PLAYING, refu
     </View>
   );
 
+  const videoHelp = useMemo(() => {
+    if (!visible || !mediaDiagnostics || scanning || looking || picked || testing || filterOpen) return undefined;
+    const isVideo = (item: FoundItem) => item.kind === 'video' || !!item.stream;
+    if (list.shown.some(isVideo)) return undefined;
+    let detail: string = mediaHelp.none;
+    for (const item of list.items) {
+      if (item.private || item.session) return undefined;
+      if (isVideo(item)) detail = mediaHelp.hidden;
+    }
+    return <MediaDetails label={mediaHelp.missing} detail={detail} />;
+  }, [visible, mediaDiagnostics, scanning, looking, picked, testing, filterOpen, list.shown, list.items]);
+
   const filtersOn = filterCount(filters);
   const formats = useMemo(() => [...new Set([...availableFormats(list.base, filters.types), ...filters.formats])], [list.base, filters.types, filters.formats]);
   return (
@@ -589,7 +604,10 @@ export function FoundTray({ visible, tab, items, playingIds = NONE_PLAYING, refu
                 <LoadingDots color={colors.textMuted} />
               </View>
             ) : (
-              <EmptyBlock icon="file" title={empty.browser.noFiles.title} body={empty.browser.noFiles.body} primary={{ label: foundTray.scanAgain, onPress: scanAgain }} />
+              <ScrollView style={styles.none}>
+                <EmptyBlock icon="file" title={empty.browser.noFiles.title} body={empty.browser.noFiles.body} primary={{ label: foundTray.scanAgain, onPress: scanAgain }} />
+                {videoHelp}
+              </ScrollView>
             )}
           </>
         ) : (
@@ -612,6 +630,7 @@ export function FoundTray({ visible, tab, items, playingIds = NONE_PLAYING, refu
                 goTo={newRow}
                 sorted={list.settled}
                 header={tight ? top : undefined}
+                footer={videoHelp}
                 onTouch={list.noteTouch}
                 onPress={onRowPress}
                 onLongPress={onRowHold}
@@ -634,6 +653,7 @@ export function FoundTray({ visible, tab, items, playingIds = NONE_PLAYING, refu
                 ) : (
                   <EmptyBlock icon="file" title={foundTray.noMatch} body={foundTray.onlySmall(list.smallHidden)} primary={{ label: foundTray.showSmall(list.smallHidden), onPress: () => setShowSmall(true) }} />
                 )}
+                {videoHelp}
               </ScrollView>
             )}
           </View>

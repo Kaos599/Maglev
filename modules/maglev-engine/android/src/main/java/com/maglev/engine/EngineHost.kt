@@ -1436,8 +1436,7 @@ object EngineHost {
             telemetryGate.offer { number ->
                 forceEmit = false
                 lastEmitAt = nowMs
-                @Suppress("UNCHECKED_CAST")
-                val body = LinkedHashMap(Json.camelize(withFileMissing(res)) as Map<String, Any?>)
+                val body = Json.camelMap(withFileMissing(res))
                 body["serviceBlocked"] = serviceBlocked
                 body["seq"] = number.toDouble()
                 emit("onTelemetry", body)
@@ -2319,8 +2318,10 @@ object EngineHost {
         pauseAllRequested()
         scope.launch {
             if (!engineReadyForAction("pause_all")) return@launch
-            pauseAll()
-            holdForPaused = true
+            synchronized(pollLock) {
+                holdForPaused = true
+                pauseAll()
+            }
             emit("onNotificationAction", mapOf("action" to "pause_all"))
             pollNow()
         }
@@ -2760,6 +2761,21 @@ object EngineHost {
         return if (isOk(eff) && eff.containsKey("sort_by_type")) eff else null
     }
 
+    /** No config, or an enabled but incomplete proxy, cannot authorize a direct read. */
+    internal fun pageProxy(): String? {
+        val config = savedConfig() ?: throw java.io.IOException("Proxy settings unavailable")
+        val address = config["proxy_url"] as? String
+        if (address == null && governance.boost.proxySet) throw java.io.IOException("Proxy setup incomplete")
+        return address
+    }
+
+    internal fun openPage(url: java.net.URL): java.net.HttpURLConnection {
+        val (socks, error) = TorrentFetcher.socksFrom(pageProxy())
+        // This helper cannot safely install a process-wide Authenticator for concurrent page reads.
+        if (error != null || socks?.login != null) throw java.io.IOException("Proxy unavailable")
+        return (if (socks == null) url.openConnection() else url.openConnection(socks.proxy)) as java.net.HttpURLConnection
+    }
+
     private fun isLocalUri(source: String): Boolean =
         source.startsWith("file://", ignoreCase = true) || source.startsWith("content://", ignoreCase = true)
 
@@ -2864,6 +2880,10 @@ object EngineHost {
         }
         if (TorrentFetcher.isWeb(src)) return Json.failure("NOT_INITIALIZED", "The engine is not running")
         val ticket = java.util.UUID.randomUUID().toString()
+        if (!repair && c != null) {
+            val saved = c.getSharedPreferences("trackers", Context.MODE_PRIVATE).getString("state", null)
+            if (saved != null) opts["default_trackers"] = Json.parseObject(saved)["effective"]
+        }
         opts["host_ticket"] = ticket
         opts["host_pause_epoch"] = pausesBefore
         val failure = Json.failure("INTERNAL", "Couldn't finish adding this torrent. Check your downloads.")
@@ -5087,6 +5107,7 @@ object EngineHost {
     /** Reads an HLS or DASH link: qualities, audio tracks and size estimates. */
     fun probeStream(url: String, options: Map<String, Any?>, timeoutMs: Long): Map<String, Any?> {
         val result = call { NativeCore.nativeProbeStream(url, Json.toJson(Json.snakeify(options - "mediaDiagnostics")), timeoutMs) }
+        if (options["mediaDiagnostics"] != true) return result - "media_stage" - "media_reason"
         if (ctx?.packageName == "com.maglev.pr" && options["mediaDiagnostics"] == true) {
             val ok = isOk(result)
             val status = (result["http_status"] as? Number)?.toInt()?.takeIf { it in 100..599 }
@@ -5192,9 +5213,12 @@ object EngineHost {
                     job,
                     mux = { v, a, o ->
                         if (c == null) {
-                            StreamMuxer.mux(v, a, o)
+                            StreamMuxer.mux(v, a, o, audioLanguage = job.audioLanguage)
                         } else {
-                            val r = StreamMuxer.mux(c, job.id, v, a, o, com.maglev.engine.videosites.VideoEmbed.finisher(c, job.id))
+                            val r = StreamMuxer.mux(
+                                c, job.id, v, a, o, com.maglev.engine.videosites.VideoEmbed.finisher(c, job.id),
+                                audioLanguage = job.audioLanguage,
+                            )
                             Log.i(TAG, "join ${job.id}: ${r.bytes / 1024} KiB via ${r.route} (${r.reason}), mux ${r.muxMs} ms, copy ${r.copyMs} ms")
                         }
                     },
@@ -5205,17 +5229,17 @@ object EngineHost {
                     },
                     remux = { src, o ->
                         if (c == null) {
-                            StreamMuxer.remux(src, o)
+                            StreamMuxer.remux(src, o, audioLanguage = job.audioLanguage)
                         } else {
-                            val r = StreamMuxer.remux(c, job.id, src, o, com.maglev.engine.videosites.VideoEmbed.finisher(c, job.id))
+                            val r = StreamMuxer.remux(c, job.id, src, o, com.maglev.engine.videosites.VideoEmbed.finisher(c, job.id), audioLanguage = job.audioLanguage)
                             Log.i(TAG, "rewrap ${job.id}: ${r.bytes / 1024} KiB via ${r.route} (${r.reason}), mux ${r.muxMs} ms, copy ${r.copyMs} ms")
                         }
                     },
                     extract = { src, o ->
                         if (c == null) {
-                            StreamMuxer.extractAudio(src, o)
+                            StreamMuxer.extractAudio(src, o, audioLanguage = job.audioLanguage)
                         } else {
-                            val r = StreamMuxer.extractAudio(c, job.id, src, o)
+                            val r = StreamMuxer.extractAudio(c, job.id, src, o, audioLanguage = job.audioLanguage)
                             Log.i(TAG, "extractAudio ${job.id}: ${r.bytes / 1024} KiB via ${r.route} (${r.reason}), mux ${r.muxMs} ms, copy ${r.copyMs} ms")
                         }
                     },
@@ -5229,7 +5253,7 @@ object EngineHost {
                     convert = convert@{ src, o, spec ->
                         if (spec.format == "m4a") {
                             joinTries.begin(job.id) { muxTracker.isWaiting(job.id) }
-                            return@convert saveM4a(c, job.id, src, o, spec)
+                            return@convert saveM4a(c, job.id, src, o, spec, job.audioLanguage)
                         }
                         val opus = spec.format == "opus"
                         if (c == null) throw StreamMuxer.MuxException(if (opus) OpusRoute.FAILED else Mp3Route.FAILED)
@@ -5287,7 +5311,7 @@ object EngineHost {
      * decoder runs, so it doesn't wait for the conversion slot. Without tags it saves the sound as before tags existed.
      * True when the downloaded part itself was moved into place (see [M4aRoute.Report.moved]).
      */
-    private fun saveM4a(c: Context?, id: String, src: File, o: File, spec: AudioConvert): Boolean {
+    private fun saveM4a(c: Context?, id: String, src: File, o: File, spec: AudioConvert, audioLanguage: String?): Boolean {
         // No context, no temp-file route: fail as MP3 and Opus do, rather than write the real name in place.
         if (c == null) throw StreamMuxer.MuxException(StreamMuxer.failedMessage(true))
         // Only a picture Maglev made for this download is read; anything else is ignored.
@@ -5297,7 +5321,7 @@ object EngineHost {
         val r = M4aRoute.convert(
             c, id, src, o,
             M4aRoute.Spec(spec.title, spec.artist, spec.album, spec.track, cover, com.maglev.engine.videosites.LyricsStaging.forEmbed(c, id), spec.trackTotal),
-            spec.asIs,
+            spec.asIs, audioLanguage,
             isCancelled = { !muxTracker.isWaiting(id) },
             onProgress = { p -> NativeCore.nativeMuxProgress(id, p) },
         )

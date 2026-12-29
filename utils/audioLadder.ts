@@ -196,9 +196,12 @@ export function rungEstimate(rung: AudioRung, format: AudioFormatPref, mp3: Mp3B
   return { bytes: s.estBytes, exact: s.estBytes !== null && s.sizeExact };
 }
 
-/** "160 kbps · Best · 4.1 MB", "Lossless (FLAC) · 31 MB", "Audio · 3 MB" when the bitrate is unknown, and "—" for an unknown size. */
+/** "Opus · 160 kbps · Best · 4.1 MB", "Lossless (FLAC) · 31 MB", "AAC · 3 MB" when the bitrate is unknown, and "—" for an unknown size. */
 export function rungLabel(rung: AudioRung, format: AudioFormatPref, mp3: Mp3BitratePref, durationSec: number | null): string {
-  const head = rung.lossless ? `Lossless (${sourceFor(rung)?.codec === 'wav' ? 'WAV' : 'FLAC'})` : rung.kbps !== null ? `${rung.kbps} kbps` : 'Audio';
+  const source = sourceFor(rung);
+  const rate = source?.kbps ?? rung.kbps;
+  const codec = source?.codec === 'opus' ? 'Opus' : source?.codec.toUpperCase();
+  const head = rung.lossless ? `Lossless (${codec ?? 'FLAC'})` : rate !== null ? `${codec ? codec + ' · ' : ''}${rate} kbps` : codec ?? 'Audio';
   const est = rungEstimate(rung, format, mp3, durationSec);
   const parts = [head];
   if (rung.best) parts.push('Best');
@@ -210,7 +213,8 @@ export function rungLabel(rung: AudioRung, format: AudioFormatPref, mp3: Mp3Bitr
 /** The source's kbps when a fixed MP3 bitrate is above it (a bigger file, not a better one); null when the note doesn't apply. */
 export function mp3AboveSource(rung: AudioRung, mp3: Mp3BitratePref): number | null {
   const fixed = mp3Kbps(mp3);
-  return fixed > 0 && !rung.lossless && rung.kbps !== null && fixed > rung.kbps ? rung.kbps : null;
+  const rate = sourceFor(rung)?.kbps ?? rung.kbps;
+  return fixed > 0 && !rung.lossless && rate !== null && fixed > rate ? rate : null;
 }
 
 /** The note under the MP3 bitrate chips. */

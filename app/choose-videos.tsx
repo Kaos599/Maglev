@@ -16,7 +16,7 @@ import { SignInErrorBlock } from '../components/videoSites/SignInBlock';
 import { BROWSER_ACTION_ACCESSIBILITY_LABEL, isSignInCode, privateReadMode } from '../utils/signIn';
 import { ChipGroup } from '../components/settings/SettingsParts';
 import { Checkbox } from '../components/detail/Checkbox';
-import { useBrowserPrefs } from '../utils/prefs/browser';
+import { getBrowserPrefs, useBrowserPrefs } from '../utils/prefs/browser';
 import { isMusicLink, isPostLink, isVideoSiteErrorCode, videoSiteErrorAction, videoSiteErrorMessage, type VideoSiteErrorDetails, type VideoSiteErrorStep } from '../utils/videoSites';
 import { openBrowser } from '../utils/browser/openBrowser';
 import {
@@ -40,7 +40,7 @@ const QUALITY_OPTIONS = PLAYLIST_QUALITIES.map((q) => ({ value: q, label: C.qual
  * ones to the queue in Kotlin and moves to `?queue=<id>`, which shows the queue's progress and, once it ends, its results.
  */
 export default function ChooseVideosScreen() {
-  const params = useLinkParams<{ url?: string; queue?: string; private?: string }>();
+  const params = useLinkParams<{ url?: string; queue?: string; private?: string; playlistRead?: string }>();
   const router = useRouter();
   const { leave, inFront } = useLeaveScreen();
   const close = useCallback(() => {
@@ -53,7 +53,10 @@ export default function ChooseVideosScreen() {
   const url = typeof params.url === 'string' ? params.url.trim() : '';
   if (queueId) return <QueueView id={queueId} onClose={close} />;
   // One way to leave for the whole screen, so Back and a playlist that has started can't both close it.
-  return <PickerView privateOpen={params.private === '1'} url={url} onClose={close} leave={leave} inFront={inFront} />;
+  const ticket = params.playlistRead;
+  const playlistRead = typeof ticket === 'string' && /^playlist-share-[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(ticket)
+    ? ticket : undefined;
+  return <PickerView key={url} playlistRead={playlistRead} privateOpen={params.private === '1'} url={url} onClose={close} leave={leave} inFront={inFront} />;
 }
 
 // ---------- Picker ----------
@@ -78,7 +81,7 @@ const RowThumb = React.memo(function RowThumb({ uri, style }: { uri: string | nu
   );
 });
 
-function PickerView({ url, privateOpen, onClose, leave, inFront }: { url: string; privateOpen: boolean; onClose: () => void } & ReturnType<typeof useLeaveScreen>) {
+function PickerView({ url, playlistRead, privateOpen, onClose, leave, inFront }: { url: string; playlistRead?: string; privateOpen: boolean; onClose: () => void } & ReturnType<typeof useLeaveScreen>) {
   // A music site's album or set is songs: the words say so there, and stay "videos" on video sites.
   const C = playlistCopy(isMusicLink(url));
   const { colors } = useTheme();
@@ -128,10 +131,21 @@ function PickerView({ url, privateOpen, onClose, leave, inFront }: { url: string
     if (id) void maglevEngine.videoSitesCancel(id);
   }, []);
 
-  const newReadId = () => `playlist-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+  const newReadId = (privateList = false) =>
+    `playlist-${privateList ? 'private-' : ''}${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 
+  const usedHandoff = useRef<string | undefined>(undefined);
+  const privateUrl = useRef<string | undefined>(undefined);
+  const [privatePageUrl, setPrivatePageUrl] = useState<string>();
+  const privatePage = privateOpen || privatePageUrl === url;
+  const rememberPrivatePage = useCallback(() => {
+    privateUrl.current = url;
+    setPrivatePageUrl(url);
+    if (modeRef.current !== 'on') modeRef.current = 'off';
+  }, [url]);
   const read = useCallback(async (asked?: SignInMode) => {
-    const mode = privateReadMode(asked, privateOpen);
+    const privateList = privateOpen || privateUrl.current === url;
+    const mode = privateReadMode(asked, privateList);
     if (!url) {
       setErrorCode('PLAYLIST_EMPTY');
       setErrorDetails(null);
@@ -150,13 +164,15 @@ function PickerView({ url, privateOpen, onClose, leave, inFront }: { url: string
     nextStart.current = 1;
     setAccountSite(null);
     setPrivateSite(null);
-    const readId = newReadId();
+    const handoff = !asked && !privateList && playlistRead !== usedHandoff.current ? playlistRead : undefined;
+    if (handoff) usedHandoff.current = handoff;
+    const readId = handoff ?? newReadId(privateList);
     readIdRef.current = readId;
-    if (!privateOpen) void maglevEngine.noteNewsUse('video');
     const res = await maglevEngine.videoSitesResolvePlaylist(url, 1, readId, mode);
     if (readIdRef.current === readId) readIdRef.current = null;
     if (mine !== token.current) return;
     if (!res.ok) {
+      if (res.details?.private_read === true) rememberPrivatePage();
       setErrorCode(res.code ?? null);
       setErrorDetails(res.details ?? null);
       setError(videoSiteErrorMessage(res.code, res.details, isPostLink(url), isMusicLink(url)));
@@ -165,7 +181,9 @@ function PickerView({ url, privateOpen, onClose, leave, inFront }: { url: string
     }
     let info;
     try {
-      info = buildVideoPlaylistInfo(JSON.parse(res.json));
+      const raw = JSON.parse(res.json);
+      if (raw.private_read === true) rememberPrivatePage();
+      info = buildVideoPlaylistInfo(raw);
     } catch {
       info = null;
     }
@@ -176,6 +194,8 @@ function PickerView({ url, privateOpen, onClose, leave, inFront }: { url: string
       setPhase('error');
       return;
     }
+    // Native may have switched to private mode while the picker was opening.
+    if (!privateOpen && privateUrl.current !== url) void maglevEngine.noteNewsUse('video');
     nextStart.current = info.next ?? 1 + PAGE;
     setTitle(info.title);
     setEntries(info.entries);
@@ -189,7 +209,7 @@ function PickerView({ url, privateOpen, onClose, leave, inFront }: { url: string
     // The switches only make sense for a site that isn't on the list yet (a listed site already uses your account).
     // The list shows only once that is known: a Download tapped before it would leave out the account choice.
     const used = res.signIn?.used ? res.signIn.site : null;
-    setPrivateSite(privateOpen && mode === 'on' && used ? res.signIn : null);
+    setPrivateSite((privateOpen || privateUrl.current === url) && mode === 'on' && used ? res.signIn : null);
     if (used) {
       try {
         const st = await maglevEngine.signInStatus(used);
@@ -200,7 +220,7 @@ function PickerView({ url, privateOpen, onClose, leave, inFront }: { url: string
       }
     }
     setPhase('ready');
-  }, [url, stopRead, privateOpen]);
+  }, [url, stopRead, privateOpen, playlistRead, rememberPrivatePage]);
 
   useEffect(() => {
     void read();
@@ -237,15 +257,18 @@ function PickerView({ url, privateOpen, onClose, leave, inFront }: { url: string
     const mine = token.current;
     setLoadingMore(true);
     setMoreFailed(false);
-    const readId = newReadId();
+    const readId = newReadId(privateOpen || privateUrl.current === url);
     readIdRef.current = readId;
     const res = await maglevEngine.videoSitesResolvePlaylist(url, nextStart.current, readId, modeRef.current);
     if (readIdRef.current === readId) readIdRef.current = null;
     if (mine !== token.current) return;
     setLoadingMore(false);
+    if (!res.ok && res.details?.private_read === true) rememberPrivatePage();
     let info;
     try {
-      info = res.ok ? buildVideoPlaylistInfo(JSON.parse(res.json)) : null;
+      const raw = res.ok ? JSON.parse(res.json) : null;
+      if (raw?.private_read === true) rememberPrivatePage();
+      info = raw ? buildVideoPlaylistInfo(raw) : null;
     } catch {
       info = null;
     }
@@ -324,15 +347,16 @@ function PickerView({ url, privateOpen, onClose, leave, inFront }: { url: string
         id: e.id, title: e.title, url: e.url, ...(prefs.playlistNumbering ? { number: playlistNumber(position, width) } : {}),
         trackNumber: position, ...(size ? { totalTracks: size } : {}),
       }));
-    const signIn = privateReadMode(modeRef.current, privateOpen);
-    const queueSite = privateOpen ? privateSite?.site : accountSite;
+    const privateQueue = privateOpen || privateUrl.current === url;
+    const signIn = privateReadMode(modeRef.current, privateQueue);
+    const queueSite = privateQueue ? privateSite?.site : accountSite;
     const res = await maglevEngine.videoQueueStart({
       title,
       pageUrl: url,
       quality: chosen,
-      ...(privateOpen ? { noSite: true } : {}),
+      ...(privateQueue ? { noSite: true } : {}),
       // Each video is read again by the queue: without your account too, unless you asked for it here.
-      ...(privateOpen && signIn === 'off' ? { signIn } : {}),
+      ...(privateQueue && signIn === 'off' ? { signIn } : {}),
       ...(prefs.playlistFolders && title.trim() ? { subfolder: title.trim() } : {}),
       // The audio settings are snapshotted now, so a change in Settings mid-queue doesn't change later videos.
       ...(chosen === 'audio' ? { audio: { audioFormat: prefs.audioFormat, audioQuality: prefs.audioQuality, mp3Bitrate: prefs.mp3Bitrate } } : {}),
@@ -381,7 +405,7 @@ function PickerView({ url, privateOpen, onClose, leave, inFront }: { url: string
           code={errorCode}
           details={errorDetails}
           pageUrl={url}
-          privateLink={privateOpen}
+          privateLink={privatePage}
           onTryWithAccount={() => void read('on')}
           onRetry={() => void read('auto')}
           onClose={onClose}
@@ -393,15 +417,25 @@ function PickerView({ url, privateOpen, onClose, leave, inFront }: { url: string
     // The buttons are the code's own steps, as on Add a link: a site that blocks the reader or a page Maglev can't read
     // offers Maglev's browser, Try again only shows where a second read can work, and Update now where the message names it.
     const steps = videoSiteErrorAction(errorCode ?? undefined);
-    const button = (step: VideoSiteErrorStep) =>
-      step === 'browser'
-        ? { label: signInCopy.openInBrowser, accessibilityLabel: BROWSER_ACTION_ACCESSIBILITY_LABEL, onPress: () => openBrowser(router, { url }, 'replace') }
-        : step === 'close'
-          ? { label: C.back, onPress: onClose }
-          : step === 'update'
-            ? { label: videoSitesCopy.add.updateNow, onPress: () => void updateReader() }
-            : { label: C.tryAgain, onPress: () => void read() };
+    const button = (step: VideoSiteErrorStep) => {
+      if (step === 'close' || (step === 'browser' && privatePage && !prefs.privateBrowsing)) {
+        return { label: C.back, onPress: onClose };
+      }
+      if (step === 'browser') {
+        return {
+          label: signInCopy.openInBrowser,
+          accessibilityLabel: BROWSER_ACTION_ACCESSIBILITY_LABEL,
+          onPress: () => {
+            if (!privatePage || getBrowserPrefs().privateBrowsing) openBrowser(router, { url }, 'replace');
+          },
+        };
+      }
+      return step === 'update'
+        ? { label: videoSitesCopy.add.updateNow, onPress: () => void updateReader() }
+        : { label: C.tryAgain, onPress: () => void read() };
+    };
     // A code with its own title says it; the rest keep the playlist's.
+    const hideBrowser = steps.primary === 'browser' && privatePage && !prefs.privateBrowsing;
     const ownTitle = errorCode ? videoReadErrorTitle(errorCode, isPostLink(url), isMusicLink(url)) : null;
     return (
       <Screen title={C.title} onBack={onClose} scroll>
@@ -412,7 +446,7 @@ function PickerView({ url, privateOpen, onClose, leave, inFront }: { url: string
           title={ownTitle && ownTitle !== videoReadErrorTitle(null, isPostLink(url), isMusicLink(url)) ? ownTitle : C.readFailedTitle}
           body={error}
           primary={button(steps.primary)}
-          secondary={steps.secondary ? button(steps.secondary) : steps.primary === 'close' ? undefined : { label: C.back, onPress: onClose }}
+          secondary={hideBrowser ? undefined : steps.secondary ? button(steps.secondary) : steps.primary === 'close' ? undefined : { label: C.back, onPress: onClose }}
         />
       </Screen>
     );
@@ -462,7 +496,7 @@ function PickerView({ url, privateOpen, onClose, leave, inFront }: { url: string
                 importantForAccessibility="no"
                 accessibilityElementsHidden
               >
-                <RowThumb uri={privateOpen ? null : item.thumbnail} style={styles.thumb} />
+                <RowThumb uri={privatePage ? null : item.thumbnail} style={styles.thumb} />
                 <View style={styles.rowText}>
                   <Text style={[styles.rowTitle, item.unavailable && styles.rowMuted]} numberOfLines={2}>{`${index + 1}. ${item.title}`}</Text>
                   {item.unavailable ? <Text style={styles.rowMeta}>{C.unavailable}</Text> : dur ? <Text style={styles.rowMeta}>{dur}</Text> : null}

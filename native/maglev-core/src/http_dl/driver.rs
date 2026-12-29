@@ -29,7 +29,7 @@ use reqwest::header::{
 };
 use reqwest::redirect;
 
-use super::client::{Client, Proto};
+use super::client::{self, Client, Proto};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tokio::runtime::Handle;
@@ -173,8 +173,8 @@ fn parse_options(json: &str) -> Result<DownloadOptions, EngineError> {
     let mut o: DownloadOptions = serde_json::from_str(t)
         .map_err(|_| EngineError::new(ErrorCode::InvalidArgument, "Those download options aren't valid"))?;
     if let Some(s) = o.segments {
-        if !(1..=segments::MAX_PARTS).contains(&s) {
-            return Err(EngineError::new(ErrorCode::InvalidArgument, "Use 1 to 32 connections"));
+        if s > segments::MAX_PARTS {
+            return Err(EngineError::new(ErrorCode::InvalidArgument, "Use 1 to 256 parts or Auto"));
         }
     }
     // A stream count outside the range is not an error: the setting only ever offers 3 to 12, so anything else is a
@@ -212,6 +212,8 @@ fn parse_options(json: &str) -> Result<DownloadOptions, EngineError> {
 /// Runtime only: credentials, request headers, the task and the speed meter.
 #[derive(Default)]
 struct Live {
+    /// Single-use handoff to the immediately following stream transfer. Never persisted or kept while queued.
+    probed_stream: Option<(Instant, String, StreamSpec, super::stream::Resolved)>,
     /// A failed write must not let the next manual action skip saving a revoked restore receipt.
     backup_disarm_pending: bool,
     /// What the last 401 to this download asked for. The record keeps it once the download waits (`asks_password`).
@@ -863,9 +865,18 @@ fn site_of(host: &str) -> String {
     labels[n.saturating_sub(take)..].join(".")
 }
 
+fn mux_language(tag: Option<&str>) -> Option<String> {
+    tag.map(str::trim)
+        .filter(|s| !s.is_empty() && s.len() <= 255 && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_'))
+        .map(str::to_owned)
+}
+
 /// A taken link from a read names the video the download now is, so a later link is compared with that one. A
 /// record with no video (from an older build, or a read with no id) takes it from the link.
 fn take_video(rec: &mut DlRecord, opts: &DownloadOptions) {
+    if opts.from_read || opts.parts.is_some() {
+        rec.mux_language = mux_language(opts.audio_language.as_deref());
+    }
     let Some(o) = opts.video.as_ref().map(|v| v.origin.trim()).filter(|o| !o.is_empty()) else {
         return;
     };
@@ -1147,12 +1158,19 @@ async fn resolve_ips(host: &str) -> Result<Vec<String>, EngineError> {
 /// Downloads Boost never touches: a debrid link, anything signed in (a cookie, basic auth) that a second address
 /// would not be allowed to use, and hosts that sign links for one address.
 fn boost_skips(r: &DlRecord, live: &Live) -> bool {
-    r.secret_link
-        || r.debrid_job_id.is_some()
-        || live.cookie.is_some()
+    boost_session(live) || boost_link(r)
+}
+
+fn boost_session(live: &Live) -> bool {
+    live.cookie.is_some()
         || !live.host_cookies.is_empty()
         || live.auth.is_some()
         || live.sign_in.is_some()
+}
+
+fn boost_link(r: &DlRecord) -> bool {
+    r.secret_link
+        || r.debrid_job_id.is_some()
         || boost::skip_host(&host_of(&r.url))
         || r.final_url.as_deref().is_some_and(|u| boost::skip_host(&host_of(u)))
 }
@@ -1755,9 +1773,8 @@ fn write_all_at(f: &File, mut buf: &[u8], mut off: u64) -> io::Result<()> {
 
 /// How much one connection collects before it writes. One `pwrite` per network chunk (a few KiB) is thousands of
 /// calls a second, and on Android shared storage every one goes through FUSE. Memory is bounded by this times the
-/// connection count: at most `MAX_PARTS` (32) buffers, 16 MiB in the worst case. It is half of what it was when 16
-/// was the most, so the worst case stays the same. Each connection carries a small share of the speed at 32 parts, so
-/// it mostly writes on the age timer below, not on a full buffer, and the write count hardly changes.
+/// active request count. A split download uses up to 32 primary buffers (16 MiB)
+/// plus at most four mobile buffers (2 MiB). Queued ranges need no write buffer.
 pub(super) const WRITE_BUF_BYTES: usize = 512 * 1024;
 /// A part-filled buffer is written once it has waited this long, so a slow link still shows true progress and
 /// loses at most this much on an abort.
@@ -1874,7 +1891,7 @@ pub(super) fn build_client(proxy: Option<&str>, scope: LanScope) -> Result<Clien
 
 /// `loopback_direct` is false only for Boost's relay, which is itself the way out for every host it is given.
 ///
-/// Requests start over HTTP/1.1; a host that refuses one is asked again over HTTP/2, and back (see `http_dl::client`).
+/// HTTPS negotiates the first request and tries HTTP/1.1 on refusal (see `http_dl::client`).
 pub(super) fn build_client_with(proxy: Option<&str>, scope: LanScope, loopback_direct: bool) -> Result<Client, String> {
     let proxy = proxy.map(str::to_string);
     Client::build(move |proto| build_one(proxy.as_deref(), scope.clone(), loopback_direct, proto))
@@ -1898,6 +1915,9 @@ fn build_one(proxy: Option<&str>, scope: LanScope, loopback_direct: bool, proto:
         .redirect(policy)
         .connect_timeout(Duration::from_secs(15))
         .read_timeout(Duration::from_secs(45))
+        .tcp_nodelay(true)
+        .tcp_keepalive(Duration::from_secs(60))
+        .http2_adaptive_window(true)
         // Every connection, redirects included, goes through the address check. A proxy resolves names itself.
         .dns_resolver(Arc::new(GuardedResolver { scope }))
         .user_agent(USER_AGENT_DEFAULT);
@@ -1994,8 +2014,8 @@ pub struct Downloads {
     inner: Mutex<Inner>,
     blocked: Mutex<Vec<String>>,
     proxy: Mutex<Option<String>>,
-    /// One client per proxy and local-network scope (a handful at most).
-    clients: Mutex<HashMap<(Option<String>, LanScope), Client>>,
+    /// Clients keyed by proxy, local-network scope and loopback policy.
+    clients: Mutex<client::RecentCache<(Option<String>, LanScope, bool), Client>>,
     /// Links that aren't downloads yet whose server was too busy to say who wants a sign-in, and until when it is left
     /// alone. In memory only: a link can hold a secret.
     busy_links: Mutex<HashMap<String, Instant>>,
@@ -2068,6 +2088,7 @@ impl Downloads {
         id: &str,
         probed_name: &str,
         content_type: Option<&str>,
+        auto_extract_audio: bool,
     ) -> Result<(), ProbeFail> {
         let snap = self.inner.lock().records.get(id).and_then(|r| {
             r.sort_pending.then(|| {
@@ -2091,7 +2112,7 @@ impl Downloads {
             sort_cat.as_deref(),
             Some(effective_name),
             content_type,
-            extract_audio,
+            extract_audio || auto_extract_audio,
             is_stream,
         );
         if type_folder.is_some() || sub.is_some() {

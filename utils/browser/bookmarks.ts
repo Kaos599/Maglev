@@ -154,16 +154,23 @@ export function restoreIn(list: readonly Bookmark[], b: Bookmark, index: number)
   return next;
 }
 
+/** The most recent complete search in each immutable list, for the next character typed. */
+export type BookmarkSearch = { list?: readonly Bookmark[]; query?: string; matches?: readonly Bookmark[] };
+
 /** Bookmarks whose title, host or address contains the query (case-insensitive, trimmed), in stored order. `limit` caps how many are returned. */
-export function filterBookmarks(list: readonly Bookmark[], query: string, limit: number = Infinity): Bookmark[] {
+export function filterBookmarks(list: readonly Bookmark[], query: string, limit: number = Infinity, search?: BookmarkSearch): Bookmark[] {
   const q = (query ?? '').trim().toLowerCase();
   if (!q) return limit < list.length ? list.slice(0, Math.max(0, limit)) : [...list];
-  // Stops at `limit` matches: the suggestions surface shows a handful, so a 5,000-row list isn't scanned on every keystroke.
+
+  // A longer query can only match bookmarks that matched its prefix. A capped
+  // search cannot narrow a later query because it might have stopped early.
+  const candidates = search?.list === list && search.query && q.startsWith(search.query) && search.matches ? search.matches : list;
   const out: Bookmark[] = [];
-  for (const b of list) {
+  for (const b of candidates) {
     if (out.length >= limit) break;
     if (b.title.toLowerCase().includes(q) || b.host.includes(q) || b.url.toLowerCase().includes(q)) out.push(b);
   }
+  if (search && out.length < limit) Object.assign(search, { list, query: q, matches: out.slice() });
   return out;
 }
 

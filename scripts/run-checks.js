@@ -105,6 +105,7 @@ test-crash-safety|engine|Local crash log, redaction, report, global handler and 
 test-018-bugs|engine|A call made during engine start waits for it; before any start it fails fast; no mock fallback in release.
 test-play-storage|downloads|Play while downloading and the low-storage protection rules.
 test-backup|settings|Backup and restore modules round-trip the data they own.
+test-backup-rotation|settings|A scheduled backup replaces the previous copy only after verification and survives interrupted cleanup.
 test-backup-selection-ui|settings|Backup screens reset history consent and show partial restore failures.
 test-backup-preservation|settings|Backup validation and imports preserve existing choices and reject ambiguous updates.
 test-backup-restore-reads|settings|A failed read blocks restoration before it can replace local data.
@@ -137,7 +138,7 @@ test-lists|engine|Self-updating lists: schema, serial rule, mirrors, gates, trac
 test-subtitles|subtitles|File name reading, grouping, zip choice, decoding, naming, settings.
 test-opensubtitles|subtitles|OpenSubtitles.com key/token/quota state machine, query params, matching, and error recovery.
 test-lists-native|engine|Signed lists: Kotlin signature check, conditional ad-list requests, TS binding.
-test-star-prompt|ui|Optional reminders, consent, settings and retirement of the automatic star prompt.
+test-star-prompt|ui|Reminders, settings and retirement of the automatic star prompt.
 test-settings-search|settings|Every settings page has index entries, ids are unique, search finds rows.
 test-router-hook|ui|The global router is not used before the first render.
 test-about-updates|updates,ui|About stays calm; update controls live on the Updates page.
@@ -218,6 +219,7 @@ test-page-url-sent|browser,downloads|The page URL is sent with every browser dow
 test-search-header-height|search,ui|The N of M sources button stays one line tall.
 test-selection-contrast|ui|Selected text reaches 4.5:1 in every theme and accent.
 test-video-sites|downloads|Video site detection, quality list, error copy and the parts options shape.
+test-download-audio|downloads|Download options sends the selected AAC rate, MP3 bitrate and Opus file to the engine.
 test-assistant-card|assistant|Proposal card state machine, one assertion per transition.
 test-assistant-plan|assistant|Plan card state machine, one assertion per transition.
 test-assistant-sanitize|assistant|Tool results are sanitised and session handles registered.
@@ -245,6 +247,13 @@ test-assistant-models|assistant|OpenRouter model list: parse, filter, sort, cach
 test-assistant-capabilities|assistant|What the Assistant can do copy helpers.
 test-assistant-017|assistant|Working phase, instant Stop, live step detail, unseen reply.
 test-assistant-chat-save|assistant|The chat is saved and restored; an interrupted turn offers Retry.
+test-capture-rules|browser|Replay the browser capture rules on local examples.
+test-file-registry|browser|File types stay consistent across the page scan, Android and saved files.
+test-incremental-scan|browser|Changed links, full scan fallbacks and page limits.
+test-media-diagnostics|browser|Media explanations leave out private and identifying information.
+test-ext-selectors|search|Ext keeps the right results when page attributes move.
+test-list-recipes|lists,search|Only validated source selectors reach a known search provider.
+test-adaptive-prefs|settings,downloads|Automatic connections require an explicit choice and survive a restart.
 test-search|search|Search core: parsing, ranking and merging on mocked fetch.
 test-search-general|search|General torrent providers parse recorded pages.
 test-search-dht|search|DHT and meta providers parse recorded pages.

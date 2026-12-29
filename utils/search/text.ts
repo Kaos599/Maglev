@@ -28,7 +28,7 @@ export function stripTags(s: string): string {
 /** Returns the raw inner text of each <tag>...</tag> block. */
 export function extractBlocks(xml: string, tag: string): string[] {
   const out: string[] = [];
-  const re = new RegExp(`<${tag}(?:\\s[^>]*)?>([\\s\\S]*?)</${tag}>`, 'gi');
+  const re = new RegExp(`<${tag}(?:\\s[^>]*)?>([\\s\\S]*?)</${tag}\\s*>`, 'gi');
   let m: RegExpExecArray | null;
   while ((m = re.exec(xml))) out.push(m[1]);
   return out;
@@ -41,7 +41,7 @@ function escapeRe(s: string): string {
 /** Text of the first <tag> (namespaces allowed, e.g. "nyaa:seeders"), CDATA unwrapped, entities decoded. */
 export function tagText(block: string, tag: string): string | undefined {
   const t = escapeRe(tag);
-  const m = new RegExp(`<${t}(?:\\s[^>]*)?>([\\s\\S]*?)</${t}>`, 'i').exec(block);
+  const m = new RegExp(`<${t}(?:\\s[^>]*)?>([\\s\\S]*?)</${t}\\s*>`, 'i').exec(block);
   if (!m) return undefined;
   let v = m[1].trim();
   const cdata = /^<!\[CDATA\[([\s\S]*?)\]\]>$/.exec(v);

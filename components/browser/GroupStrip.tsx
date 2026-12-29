@@ -269,7 +269,7 @@ export function GroupStrip({
           </View>
         );
       })}
-      <IconButton icon="plus-box" color={colors.textFaint} accessibilityLabel={G.newTabInLabel(group.name)} onPress={onNewTab} />
+      <IconButton icon="plus" color={colors.textFaint} accessibilityLabel={G.newTabInLabel(group.name)} onPress={onNewTab} />
     </View>
   );
 }

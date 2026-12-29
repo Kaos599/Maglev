@@ -80,6 +80,7 @@ pub struct DlRecord {
     pub resumable: bool,
     pub added_at: i64,
     pub down_limit_bps: u64,
+    /// Zero keeps the experimental automatic connection mode across restarts.
     pub segments: u32,
     /// The probe answered `Range: bytes=0-0` with 206 and the server says `Accept-Ranges: bytes`.
     pub parts_ok: bool,
@@ -137,6 +138,9 @@ pub struct DlRecord {
     /// All bytes of a stream with separate video and audio parts (or a single file waiting for audio extraction or an
     /// MP4 rewrap) are in.
     pub mux_needed: bool,
+    /// Kept with the downloaded tracks so a process restart or a failed join needs no new playlist.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mux_language: Option<String>,
     /// An HLS stream of one MPEG-TS track: once its bytes are in, Kotlin rewraps `<name>.part` into the MP4 `<name>`
     /// (no re-encoding). When that can't be done the bytes are kept and the download finishes as a `.ts` file instead
     /// (`finish_mux`). Set once, when the first probe picks the name; records from before this field load as false
@@ -149,6 +153,9 @@ pub struct DlRecord {
     pub ts_fallback: Option<String>,
     /// Download a single video file, then extract its audio track into `<name>` during `Verifying`.
     pub extract_audio: bool,
+    /// An audio-only stream that needs the extraction step to save its language. Distinguishes it from an explicit audio request.
+    #[serde(default)]
+    pub auto_extract_audio: bool,
     /// Set when the extracted sound is converted (MP3). `None` keeps the site's sound as it is.
     pub audio_convert: Option<AudioConvert>,
     /// How far the conversion has come, in thousandths. Not saved: a restart starts the conversion over. `None` = unknown.
@@ -314,9 +321,11 @@ impl Default for DlRecord {
             stream: None,
             verify_stream_prefix: false,
             mux_needed: false,
+            mux_language: None,
             remux_to_mp4: false,
             ts_fallback: None,
             extract_audio: false,
+            auto_extract_audio: false,
             audio_convert: None,
             mux_progress: None,
             allowed_anyway: false,

@@ -46,7 +46,7 @@ People who keep many tabs open lose track of them. The Tabs list is one long col
 | New tab group | Tab options | Opens the create sheet, then makes the group with one new tab and opens its group page. |
 | Add tab to group | Long-press a tab row in the Tabs list or the group page | Opens the group picker: "New group" first, then the groups (same kind only, see Private browsing). |
 | Remove from group | Long-press a tab row on the group page; or drag it below the list onto "Remove from group" | The menu row is the main way; the drag is a shortcut. |
-| Open in new tab in group | Long-press a link in a page | Opens in the background. When the current tab has no group, it makes one of the two tabs and opens the create sheet first. |
+| Open in new tab in group | Long-press a link in a page | Opens in the background. When the current tab has no group, the two tabs immediately form an unnamed group. |
 | New tab in this group | "+" on the group page and at the end of the group strip | Opens a blank tab in the group with the address field ready. |
 | Rename | Group title or Rename in the menu | Saves up to 40 characters. |
 | Change colour | Group dot or Change colour in the menu | Offers the same ten colours as group creation. |
@@ -71,9 +71,9 @@ Not in the browser's main ⋮ menu: it already has many rows, and the tab long-p
 
 **Group page.** The group strip opens the active group directly. Back returns to the browser in this case. Otherwise Back returns to the opening section and search. Tap the title to rename, the colour dot to recolour, + to add, and ⋮ for group actions. Hold a card to reorder in either direction or drag it to Remove from group. Each card also offers a menu and a separate close button. On narrow screens or at large font sizes the grid becomes a single column.
 
-**Preview privacy.** An eligible live tab can show a small picture of its current WebView. It needs a matching observed HTTPS GET, history enabled, an attached card, a ready foreground browser and support for an isolated script. Skip private, sign-in, uncertain, failed or still loading pages. Reject sensitive routes, cookies, storage, forms, frames, user input and other sensitive signals. The script checks before drawing and after the visual callback. A mutation, timeout, change of owner or page, memory pressure, backgrounding or removing demand drops the result. A picture is at most 320 × 320 ARGB pixels. Up to three live tabs can hold one each. The app never saves, exports or fetches a picture.
+**Preview privacy.** A card can show the current document or the last picture for a sleeping tab at the same address. Normal previews require history. Private previews require an active private session and disappear when it ends. Sign-in tabs and failed pages have no preview. The native browser keeps at most 4 MB of pictures in memory and never writes them to disk.
 
-The guard cannot interpret arbitrary text, images or hidden content inside closed shadow trees. Test the actual WebView before shipping. Without a picture the card shows the title or host and, when enabled, a local site identity. Private tabs keep their private indicator. Sign-in tabs and private sessions receive no cached icons, including when an ordinary tab shares their host.
+Without a picture the card shows the title or host and, when enabled, a local site identity. Hide website content in tab previews is off by default. Turning it on stops page captures and hides live and sleeping previews. Private tabs use the site initial when icons are enabled. Sign-in tabs and private sessions receive no cached icons, including when an ordinary tab shares their host.
 
 **Create sheet** ("New tab group" or "Edit group"). A `Sheet` with a text field "Name" (placeholder "Optional", 40 characters at most), the ten colours as a single-choice row of 44 dp swatches (the 24 dp dot inside, a check icon on the chosen one), and one primary button: "Create group" or "Done". The default colour is the first of them not used by another group, else blue.
 
@@ -97,7 +97,7 @@ The model's `StripStays` design is Brave's behaviour and breaks `StripMatchesTab
 
 ## Links and the group
 
-- **Long-press a link, "Open in new tab in group".** Shown after "Open in background tab" for links and image links, not for magnet links or images alone. It opens in the background, in the current tab's group, and shows "Opened in <name>." with "Switch". When the current tab has no group, the create sheet opens first; "Create group" makes a group of the current tab and the new one.
+- **Long-press a link, "Open in new tab in group".** Shown after "Open in background tab" for links and image links, not for magnet links or images alone. It opens in the background, in the current tab's group, and shows "Opened in <name>." with "Switch". When the current tab has no group, both tabs immediately form an unnamed group with the next available colour. Name it or change its colour later from the group page.
 - **The setting "Open links in this group"** (off by default). When on, every new tab that a tab in a group opens joins that group: "Open in new tab", "Open in background tab", and a page's own new windows (`target=_blank`, pop-ups you allow). When off, those open outside any group, as today.
 - A sign-in tab and its pop-ups never join a group; they are never saved, and a group of them would vanish half-empty on restart.
 

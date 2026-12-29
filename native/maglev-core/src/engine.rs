@@ -1,4 +1,4 @@
-//! The Maglev engine: one tokio runtime (2 workers) and one librqbit `Session`.
+//! The Maglev engine: one shared Tokio runtime and one librqbit `Session`.
 //!
 //! Every public method here is blocking and is meant to be called from a Kotlin `Dispatchers.IO` thread.
 //! Torrent ids are lower case 40 character hex info hashes. Queue, seed-limit and governance decisions
@@ -74,6 +74,25 @@ use crate::types::{
     can_open_for_write, choose_torrent_dir, existing_in, file_is_blank, foreign_file_in, longer_file_in, subfolder_for, AddOptions, Detail, ErrorInfo,
     ExistingFiles, FileDetail, FileEntry, Metadata, PeerDetail, ReadyFiles, Snapshot, TrackerDetail,
 };
+
+// Tokio counts blocking threads separately from async workers. Allow a full
+// 32-part download to hand off its workers, with at most 38 runtime threads
+// (36 on low-memory phones). Further blocking jobs queue until a thread frees up.
+const MAX_BLOCKING_THREADS: usize = 32;
+
+fn worker_count(cores: std::io::Result<std::num::NonZeroUsize>, low_memory: bool) -> usize {
+    cores.map(usize::from).unwrap_or(2).clamp(2, if low_memory { 4 } else { 6 })
+}
+
+fn shared_runtime(workers: usize) -> std::io::Result<Runtime> {
+    tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(workers)
+        .max_blocking_threads(MAX_BLOCKING_THREADS)
+        .thread_keep_alive(Duration::from_secs(5))
+        .thread_name("maglev-rt")
+        .enable_all()
+        .build()
+}
 
 mod snapshot;
 mod news;
@@ -1088,17 +1107,10 @@ impl MaglevEngine {
         }
         let network_off = NETWORK_OFF.load(Ordering::SeqCst);
 
-        let runtime = tokio::runtime::Builder::new_multi_thread()
-            .worker_threads(2)
-            .thread_name("maglev-rt")
-            .enable_all()
-            .build()
-            .map_err(|_| {
-                EngineError::new(
-                    ErrorCode::EngineUnavailable,
-                    "The download engine couldn't start",
-                )
-            })?;
+        let workers = worker_count(std::thread::available_parallelism(), crate::http_dl::stream::low_memory());
+        let runtime = shared_runtime(workers).map_err(|_| {
+            EngineError::new(ErrorCode::EngineUnavailable, "The download engine couldn't start")
+        })?;
         let handle = runtime.handle().clone();
         // librqbit may add extra peers over mobile data through Boost's relay while Boost holds it.
         crate::boost_torrent::install(handle.clone());

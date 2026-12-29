@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ChipGroup } from '../components/settings/SettingsParts';
 import { PartsRow } from '../components/add/PartsRow';
-import { DownloadParts, partsDecidedByFile, useLinkDownloadPrefs } from '../utils/prefs/linkDownloads';
+import { DownloadParts, partsDecidedByFile, segmentCount, useLinkDownloadPrefs } from '../utils/prefs/linkDownloads';
 import { Image, StyleSheet, Text, useWindowDimensions, View, type ScrollViewInstance } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useLinkParams } from '../utils/useLinkParams';
@@ -52,7 +52,7 @@ import { afterCheck, mayBeReaderPage } from '../utils/readerSites';
 import { readerStartHelp, videoSitesCopy } from '../constants/selfUpdateCopy';
 import {
   applySoundQuality, baseNameProblem, buildVideoSiteInfo, defaultSoundQuality, defaultVideoOption, engineHeaders, errorEndsHere, errorOffersBrowser, offersOtherApps,
-  isMusicLink, isNoVideoError, videoSiteErrorAction, isPostLink, isVideoLink, offersReaderUpdate, linkKind, partsOption, readingLine, suggestedBaseName, videoSiteErrorMessage,
+  isMusicLink, isNoVideoError, videoSiteErrorAction, isPostLink, isVideoLink, offersReaderUpdate, linkKind, audioLanguageOption, partsOption, readingLine, suggestedBaseName, videoSiteErrorMessage,
   type SoundQuality, type VideoSiteErrorDetails, type VideoSiteInfo,
 } from '../utils/videoSites';
 import { startVideoSiteStream } from '../utils/videoSiteStream';
@@ -206,7 +206,7 @@ export default function AddDownloadScreen() {
   // Parts default to the Settings > Downloads pref; the chips below override it for this download only.
   const [linkPrefs] = useLinkDownloadPrefs();
   const [partsOverride, setPartsOverride] = useState<DownloadParts | null>(null);
-  const parts: DownloadParts = partsOverride ?? linkPrefs.downloadParts;
+  const parts = segmentCount(partsOverride ?? linkPrefs.downloadParts);
   const token = useRef(0);
   const urlRef = useRef('');
   // A video link gets the Subtitles row.
@@ -866,6 +866,7 @@ export default function AddDownloadScreen() {
           }
         : {};
       const base = {
+        ...audioLanguageOption(picked),
         headers: engineHeaders(picked.video),
         pageUrl: spotlight ?? urlRef.current,
         ...(spotlight && picked.audioOnly ? { sound: true } : {}),
@@ -1127,7 +1128,7 @@ export default function AddDownloadScreen() {
                 // Only you can do the site's check, on its page; the file is then tapped there.
                 : errorView?.primary === 'openPage' && opensPage
                   ? { label: sessionCopy.openPage, onPress: () => openBrowser(router, { url: urlRef.current }, 'replace') }
-                : { label: 'Try again', onPress: () => void submit(urlRef.current, false, true) }
+                : { label: 'Try again', onPress: () => void submit(urlRef.current, allowLanRef.current, true) }
           }
           secondary={
             notAFile

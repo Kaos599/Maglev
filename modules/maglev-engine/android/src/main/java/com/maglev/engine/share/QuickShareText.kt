@@ -198,9 +198,12 @@ object QuickShareText {
     /** The Video quality setting reaches a taller height, but this phone can't play it, so a shorter one is picked. */
     const val TALLER_WONT_PLAY = "Taller sizes won't play on this phone"
 
-    /** "You'll get 1080p video · 252 MB", "You'll get 1080p video · ~252 MB", "You'll get M4A audio · size unknown": what the read says the file will be. */
-    /** [size] is already a size label from `VideoSiteInfo.sizeLabel`, null when the site gave none. */
-    fun youllGet(what: String, size: String?) = "You'll get $what · ${size ?: "size unknown"}"
+    /** For joined tracks [size] already includes the selected audio. Preserve the estimate marker. */
+    fun youllGet(what: String, size: String?, joined: Boolean = false): String {
+        if (!joined) return "You'll get $what · ${size ?: "size unknown"}"
+        val total = if (size == null) "total size unknown" else "$size total"
+        return "$what · $total"
+    }
     /** [line] is the Audio plan's own line ("Opus audio, 160 kbps · ~4.1 MB"): the kind, the bitrate and the size in one. */
     fun youllGetLine(line: String) = "You'll get $line"
     fun postVideos(n: Int) = "This post has $n videos. Maglev saves the first."

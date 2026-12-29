@@ -63,11 +63,12 @@ check('network facts distinguish unmetered cellular from Wi-Fi and Ethernet', ()
   must(/"wifiOrEthernet" to [\s\S]{0,160}TRANSPORT_WIFI[\s\S]{0,120}TRANSPORT_ETHERNET/.test(net), 'missing active network transports');
 });
 check('native filter policy follows every request through pinned commits, fallback, includes and redirects', () => {
-  const get = fetcher.slice(fetcher.indexOf('private fun get('), fetcher.indexOf('private fun readCapped('));
+  const get = fetcher.slice(fetcher.indexOf('private fun get('), fetcher.indexOf('internal fun readCapped('));
   must(/while \(true\)[\s\S]*?if \(!allowed\(\)\) throw PolicyBlocked\(\)[\s\S]*?\.openConnection\(\)/.test(get), 'no current policy inside redirect loop');
   for (const name of ['fetch', 'fetchFrom', 'expandIncludes', 'pinnedCommit', 'lookupCommit', 'get']) {
-    must(new RegExp('fun ' + name + '\\([^\\n]*allowed: \\(\\) -> Boolean[,)]').test(fetcher), 'required policy missing from ' + name);
+    must(new RegExp('fun ' + name + '\\(\\s*[^\\n]*allowed: \\(\\) -> Boolean[,)]').test(fetcher), 'required policy missing from ' + name);
   }
+  must(/readInclude: [^\n]*= \{ url -> get\(url, null, host, allowed = allowed\)\.second \}/.test(fetcher), 'include requests must check the same network policy');
   must(/catch \(e: PolicyBlocked\) \{\s*throw e\s*\} catch \(e: Exception\) \{\s*synchronized\(pins\)/.test(fetcher), 'blocked lookup poisoned the pin cache');
   must(/runFetch\(e, todo, "update", byHand = !background\)/.test(store), 'lost explicit manual mode');
   const run = store.slice(store.indexOf('private fun runFetch('));

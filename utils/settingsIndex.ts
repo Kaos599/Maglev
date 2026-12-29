@@ -723,6 +723,8 @@ const ALL_SETTINGS: SettingEntry[] = [
   ),
 
   // Backup
+  e("backup-backup-folder-and-contents", "Backup folder and contents", "backup", "Backup and restore", ["periodic backup selection"]),
+  e("backup-hourly-backups", "Hourly backups", "backup", "Backup and restore", ["automatic scheduled backups"]),
   e(
     "backup-export",
     "Export backup",
@@ -2600,11 +2602,25 @@ const ALL_SETTINGS: SettingEntry[] = [
     "Adding downloads",
   ),
   e(
+    "downloads-default-trackers",
+    "Default trackers",
+    "downloads",
+    "Adding and finishing",
+    ["torrent", "public torrents", "announce", "add trackers"],
+    "Adding downloads",
+    { lead: ["trackers", "torrent trackers"] },
+  ),
+  e("trackers-built-in", "Use built-in trackers", "default-trackers", "Default trackers", ["torrent", "built in", "announce"]),
+  e("trackers-custom", "Custom trackers", "default-trackers", "Default trackers", ["torrent", "manual", "paste", "tracker addresses"]),
+  e("trackers-import", "Import from URL", "default-trackers", "Default trackers", ["import tracker list", "HTTPS", "tracker link"]),
+  e("trackers-daily", "Refresh every 24 hours", "default-trackers", "Default trackers", ["daily tracker refresh", "automatic", "schedule"]),
+  e("trackers-refresh", "Refresh now", "default-trackers", "Default trackers", ["refresh trackers now", "update tracker list"]),
+  e(
     "downloads-parts",
     "Parts per download",
     "downloads",
     "Adding and finishing",
-    ["parts", "threads", "split", "segments", "connections", "faster", "speed", "link"],
+    ["parts", "threads", "split", "segments", "connections", "faster", "speed", "link", "auto", "automatic", "adaptive", "experimental"],
     "Link downloads",
   ),
   e(
@@ -2757,6 +2773,14 @@ const ALL_SETTINGS: SettingEntry[] = [
     "browser-general",
     "Browser · General",
     ["tab groups", "tab icons", "favicon", "favicons", "bookmarks", "history", "frequent sites", "start page", "bottom bar", "strip", "switch tabs", "close tab"],
+    "Tabs",
+  ),
+  e(
+    "browser-hide-tab-previews",
+    "Hide website content in tab previews",
+    "browser-general",
+    "Browser · General",
+    ["tabs", "screenshots", "thumbnails", "privacy", "tab switcher", "page images"],
     "Tabs",
   ),
   e(

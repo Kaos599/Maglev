@@ -496,7 +496,7 @@ async function main() {
     check('a failed read behind the open form leaves the form', !behind.to && behind.phase === null, JSON.stringify(behind));
     check('the card says that a file is known, or still asked about, only while the page is read', /val file = \(phase == Phase\.READING \|\| phase == Phase\.SLOW\) && \(host\.knownFile\(\) != null \|\| host\.asking\(\)\)/.test(read('modules/maglev-engine/android/src/main/java/com/maglev/engine/share/QuickVideoFlow.kt')));
   }
-  // Add a link: the "is it a file" check beside the page read, with the screen's own code and a clock 250 times as fast.
+  // Add a link: exercise the screen's probe/read race on a virtual clock.
   {
     const ts = require('typescript'), vm = require('node:vm');
     const add = read('app/add-download.tsx');
@@ -507,14 +507,25 @@ async function main() {
       ...await import('../utils/videoPlaylist.ts'), ...await import('../utils/linkRecognised.ts'), ...await import('../utils/signIn.ts'),
       ...await import('../utils/downloadCopy.ts'), ...await import('../utils/readerSites.ts') };
     const pageOf = JSON.stringify(JSON.parse(read('scripts/fixtures/video-sites/one-address.json')).tmz.read);
-    const later = (ms, value) => new Promise((resolve) => setTimeout(() => resolve(value), ms / 250));
     const run = async (url, { check: [checkMs, answer], read: [readMs, found] }, handed = { url: '', page: '', file: false }) => {
+      let now = 0;
+      let nextTimer = 0;
+      const timers = new Map();
+      const schedule = (fn, ms) => {
+        const id = ++nextTimer;
+        timers.set(id, { fn, at: now + ms });
+        return id;
+      };
+      const later = (ms, value) => new Promise(resolve => schedule(() => resolve(value), ms));
+      class TestDate extends Date {
+        static now() { return now; }
+      }
       const s = { reads: 0, cancels: 0, phases: [] };
       const token = { current: 0 }, readIdRef = { current: null };
       const set = (key) => (v) => { s[key] = v; };
       const cancelRead = () => { if (readIdRef.current) s.cancels++; readIdRef.current = null; };
       const submit = vm.runInNewContext(consts + code + '\n;submit', { ...shared, token, readIdRef, cancelRead, privateOpen: false,
-        setTimeout: (f, ms) => setTimeout(f, ms / 250), clearTimeout, console, Date, Math, JSON, Promise, Set, Array, Object,
+        setTimeout: schedule, clearTimeout: id => timers.delete(id), console, Date: TestDate, Math, JSON, Promise, Set, Array, Object,
         useCallback: (f) => f, leftRef: { current: false }, urlRef: {}, linkHeadersRef: {}, allowLanRef: {}, privateLinkRef: { current: false }, privateAccountRef: { current: false }, setDetectedPrivate() {}, handed: { current: handed }, streamQualityRef: { current: '720p' },
         resetState: () => { token.current++; }, router: { push(to) { s.pushed = to; }, replace() {} }, infoHashToMagnet: () => null, normalizeIncoming: (x) => x,
         isTorrentSource: () => false, INVALID_TEXT: '', getLinkHeaders: async () => ({}), streamKindOfLink: () => null, probeStream: async () => ({ ok: false }),
@@ -525,9 +536,22 @@ async function main() {
         setProbe: set('probe'), setSite: set('site'), setSiteCode: set('siteCode'), setErrorView: set('error'), setPhase: (p) => { s.phases.push(p); },
         probeUrl: () => later(checkMs, answer),
         maglevEngine: { noteNewsUse() {}, videoSitesPeek: async () => null, videoSitesCancel() {}, videoSitesResolve: () => { s.reads++; return later(readMs, found); } } });
-      const began = Date.now();
-      await submit(url);
-      return { ...s, end: s.phases.at(-1), secs: (Date.now() - began) * 250 / 1000 };
+      let settled = false;
+      const submitted = submit(url).finally(() => { settled = true; });
+      // Drain promise continuations before advancing to the next timer. A continuation
+      // can cancel the timer or schedule another probe at the current virtual time.
+      await new Promise(setImmediate);
+      while (!settled) {
+        const next = [...timers].sort((a, b) => a[1].at - b[1].at)[0];
+        if (!next) throw new Error('link submission is pending with no timer left to run');
+        const [id, { fn, at }] = next;
+        timers.delete(id);
+        now = at;
+        fn();
+        await new Promise(setImmediate);
+      }
+      await submitted;
+      return { ...s, end: s.phases.at(-1), secs: now / 1000 };
     };
     const lego = 'https://www.lego.com/en-us/videos/themes/club/blocumentary', unknown = 'https://example.com/watch/1';
     const FOUND = { ok: true, json: pageOf }, NONE = { ok: false, code: 'SITE_NO_VIDEO' }, LOGIN = { ok: false, code: 'SITE_NEEDS_LOGIN', details: { site: 'lego.com' } };

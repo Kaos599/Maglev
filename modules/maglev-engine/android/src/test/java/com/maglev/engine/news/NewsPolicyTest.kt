@@ -20,6 +20,14 @@ class NewsPolicyTest {
         count = n
     }
 
+    @Test fun freshDefaultPreservesStoredChoices() {
+        assertTrue(NewsPolicy().enabled)
+        assertTrue(NewsPolicy(NewsPolicy().encode()).enabled)
+        assertFalse(NewsPolicy("{\"enabled\":false}").enabled)
+        assertFalse(NewsPolicy("{}").enabled)
+        assertFalse(NewsPolicy("{\"enabled\":false,\"strikes\":2}").apply { setSwitch(true) }.enabled)
+    }
+
     @Test fun installedBuildLabelsUseTheBundledReleaseKey() {
         assertEquals("1.7", reminderVersion("1.7-pr.3904"))
         assertEquals("1.7.2", reminderVersion("1.7.2-dev.23"))
@@ -230,7 +238,7 @@ class NewsPolicyTest {
             assertEquals(n + 1, NewsPolicy(blocked.encode()).count)
             assertNull(blocked.decide(false, true, null, later, "replay"))
         }
-        val off = NewsPolicy()
+        val off = NewsPolicy().apply { setSwitch(false) }
         off.count = 4
         assertFalse(off.enabled)
         assertNull(off.decide(true, true, first, start, "off"))

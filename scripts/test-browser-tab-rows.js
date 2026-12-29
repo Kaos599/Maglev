@@ -45,7 +45,8 @@ async function run() {
   assert.deepEqual(requests.at(-1), ['a.test', 'b.test'], 'only regular hosts reach the icon cache');
   const images = () => app.all('Image').map(i => i.source.uri);
   assert.equal(images().filter(uri => uri === png).length, 1, 'strip the data URI query, keep the private tab generic');
-  assert(app.find('PixelIcon', i => i.name === 'eye-off'));
+  assert.equal(app.find('PixelIcon', i => i.name === 'eye-off'), undefined);
+  assert(app.find('Text', t => t.children === 'A'), 'private tabs use a local site initial');
   assert(app.find('PixelIcon', i => i.name === 'browser'));
   assert.equal(images().length, 2);
   assert(app.find('PressableScale', p => p.accessibilityLabel === 'Alpha, a.test').accessibilityState.selected);
@@ -64,7 +65,7 @@ async function run() {
   await app.show(h(TabSwitcher, { ...props }));
   assert.deepEqual(requests.at(-1), [], 'no tab or group hosts while icons are off');
   noTiles();
-  assert(app.find('PixelIcon', i => i.name === 'eye-off'), 'private indicator stays visible');
+  assert.equal(app.find('PixelIcon', i => i.name === 'eye-off'), undefined);
   assert(app.find('View', v => v.style?.width === 12 && v.style?.borderRadius === 6), 'group color stays visible');
   assert(app.find('PressableScale', p => p.accessibilityLabel === 'Alpha, a.test').accessibilityState.selected);
   assert(app.find('PressableScale', p => p.accessibilityLabel === 'Book, b.test').accessibilityActions.some(a => a.name === 'remove'));

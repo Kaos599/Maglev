@@ -17,6 +17,7 @@ object VideoSiteInfo {
         val headers: Map<String, String>,
         val size: Long?,
         val streamSoundConflict: StreamSoundConflict? = null,
+        val language: String? = null,
     )
 
     /** Two identified languages share the reader's HLS URL and height. The selected row can itself be unlabelled. */
@@ -397,7 +398,8 @@ object VideoSiteInfo {
         val headers = LinkedHashMap<String, String>()
         f.optJSONObject("http_headers")?.let { h -> h.keys().forEach { k -> headers[k] = h.optString(k) } }
         val conflict = if (hlsSoundTarget(f) in soundConflicts) StreamSoundConflict(identifiedLanguage(f.opt("language"))) else null
-        return Part(streamUrlOf(f) ?: "", headers, null, conflict)
+        val language = if (conflict == null) identifiedLanguage(f.opt("language")) else null
+        return Part(streamUrlOf(f) ?: "", headers, null, conflict, language)
     }
 
     /** A stream's size is never stated: the bitrate (audio gives `abr`) times the length, or null when either is unknown. */
@@ -449,7 +451,7 @@ object VideoSiteInfo {
     private fun part(f: JSONObject): Part {
         val headers = LinkedHashMap<String, String>()
         f.optJSONObject("http_headers")?.let { h -> h.keys().forEach { k -> headers[k] = h.optString(k) } }
-        return Part(str(f, "url") ?: "", headers, num(f, "filesize")?.toLong())
+        return Part(str(f, "url") ?: "", headers, num(f, "filesize")?.toLong(), language = identifiedLanguage(f.opt("language")))
     }
 
     private fun sizeOf(f: JSONObject): Long? = (num(f, "filesize") ?: num(f, "filesize_approx"))?.toLong()
@@ -726,8 +728,8 @@ object VideoSiteInfo {
                 if (canExtractM4a(single.f)) extractable += single to o
             } else if (video != null && audio != null) {
                 val sound = if (h != null && h <= SMALL_SOUND_MAX_HEIGHT && smallAudio != null) smallAudio else audio
-                val v = sizeOf(video.f)
-                val a = sizeOf(sound.f)
+                val v = sizeOrRate(video.f, duration)
+                val a = sizeOf(sound.f) ?: streamSizeOf(sound.f, duration)
                 options += Option(
                     "${str(video.f, "format_id") ?: video.index}+${str(sound.f, "format_id") ?: sound.index}", h, false, false, "mp4",
                     if (v != null && a != null) v + a else null, part(video.f), part(sound.f),
@@ -1056,6 +1058,7 @@ object VideoSiteInfo {
         }
         if (folder != null) opts["folder"] = folder
         val a = o.audio
+        (a ?: o.video).language?.let { opts["audioLanguage"] = it }
         if (a != null) {
             fun side(p: Part): Map<String, Any?> = if (p.size != null) mapOf("url" to p.url, "size" to p.size) else mapOf("url" to p.url)
             opts["parts"] = mapOf("video" to side(o.video), "audio" to side(a))

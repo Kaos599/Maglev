@@ -136,7 +136,6 @@ export const notices = {
     scheme: 'Blocked a link that opens another app.',
     permission: 'Blocked a request for your camera, mic or location.',
     drm: "This video is protected. Maglev can't save it.",
-    blob: "This player streams in a way Maglev can't save.",
     /** Copying a file the page built itself (a Download or Export button). */
     fileBusy: 'Getting the file from the page.',
     interruptedDownload: 'The page interrupted the download.',
@@ -359,6 +358,7 @@ export const empty = {
     duplicate: { title: 'Already in Transfers', body: 'This torrent is already added.' },
     timedOut: { title: "Couldn't find torrent info" },
     timedOutMagnet: 'No peers answered in time. Retry, or add it anyway and Maglev keeps looking.',
+    noTracker: 'This link has no tracker. Open the original .torrent file or turn on DHT in Settings.',
     timedOutFile: 'No peers answered in time.',
     readFailed: { title: "Couldn't read this torrent" },
     /** A .torrent another app handed over could not be read (Android only shares it for a moment): the picker is the way out. */
@@ -557,6 +557,14 @@ export const historyCopy = {
   },
 } as const;
 
+export const proxyUnavailable = {
+  title: 'Browser proxy unavailable',
+  connection: 'Check that your SOCKS5 proxy is running and the address is correct.',
+  login: 'Android WebView needs a SOCKS5 proxy without a login. No page was opened.',
+  setup: 'Check the proxy address and update Android System WebView. No page was opened.',
+  settings: 'Network settings',
+};
+
 /** Labels for browser tabs, the link menu and pop-ups. */
 /**
  * A phone with no working WebView (Chrome and Android System WebView both off or broken). Maglev's browser, its sign-in
@@ -720,6 +728,8 @@ export const browserTabs = {
     setting: 'Open links in this group',
     settingSubtitle: 'New tabs opened from a tab in a group join that group.',
     settingsSection: 'Tabs',
+    hidePreviews: 'Hide website content in tab previews',
+    hidePreviewsSubtitle: 'Show page titles and site names without screenshots. This also applies to private tabs.',
     stripSetting: 'Site icons',
     stripSubtitle: 'Show icons in tabs, bookmarks, history and on the start page. Turn off to see site names in the bottom bar.',
     colours: {
@@ -904,15 +914,15 @@ export const partsRow = {
   close: 'Close',
   defaultTag: 'default',
   thisFile: 'this file',
-  chipDefault: (n: number) => `${n} default`,
+  chipDefault: (n: number | string) => `${n} default`,
   decided: {
     sizeUnknown: 'size unknown',
     oneServer: "this server can't be split safely",
     small: 'small file',
   },
   /** Screen reader text: the row reads as one sentence, and Change stays its own button. */
-  readDefault: (n: number) => `Parts, ${n}, your default`,
-  readPicked: (n: number) => `Parts, ${n}, this download only`,
+  readDefault: (n: number | string) => `Parts, ${n}, your default`,
+  readPicked: (n: number | string) => `Parts, ${n}, this download only`,
   readDecided: (n: number, why: string) => `Parts, ${n}, ${why}`,
 } as const;
 
@@ -1356,6 +1366,14 @@ export const backupCopy = {
   exportAction: (n: number) => `Export backup (${n})`,
   historyNote: 'Includes sites you visited. Anyone with the file can read them.',
   fileAccess: 'This backup is not encrypted. Anyone with the file can read what you include.',
+  encryptedFileAccess: 'This backup is encrypted. Only this copy of Maglev can restore it.',
+  chooseFolder: 'Choose a folder to save the selection above, excluding browsing history.',
+  renewFolder: 'Choose a folder or renew access. Your hourly backup contents stay the same.',
+  reviewHourly: 'Review selection',
+  confirmHourly: 'Use these choices for hourly backups?',
+  applyHourly: 'Use these choices',
+  scheduleLoadFailed: { text: 'Couldn’t load automatic backups', body: 'Reopen this screen to try again.' },
+  scheduleSaveFailed: { text: 'Couldn’t set up automatic backups', body: 'Check folder access and allow background work, then try again.' },
   last: (when: string) => `Last backup ${when}`,
   never: 'No backup yet',
   secrets: 'Passwords from the password manager are never saved in a backup. Maglev removes cookies, keys and tokens it recognizes. Links can still contain private information.',
@@ -2127,7 +2145,7 @@ export const highlightCopy = {
 /** app/settings/network.tsx, app/settings/network-advanced.tsx, components/settings/NetworkRestartBanner.tsx, utils/networkStatus.ts */
 export const networkAdvancedCopy = {
   rowTitle: 'Advanced',
-  rowSubtitle: 'Port, encryption, proxy, peer finding and blocked addresses.',
+  rowSubtitle: 'SOCKS5 proxy, port, encryption, peer discovery and blocked addresses.',
   pageTitle: 'Advanced network',
   restartTitle: 'Restart the downloader to apply these changes',
   restartAction: 'Restart',
@@ -2830,7 +2848,7 @@ export const audioCopy = {
   lyricsSent: 'If the site has none or is slow, looks them up online by title, artist, album and length. Not for private videos.',
   mp3Rates: { variable: 'Variable', '320': '320 kbps', '256': '256 kbps', '192': '192 kbps', '128': '128 kbps', '96': '96 kbps' },
   /** Download options: the section titles above the ladder, the format chips and the MP3 chips. */
-  soundQuality: 'Sound quality',
+  sourceQuality: 'Source audio',
   format: 'Format',
   mp3Bitrate: 'MP3 bitrate',
   /** The lead of a Transfers row while the sound is being converted. */

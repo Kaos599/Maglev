@@ -24,6 +24,11 @@ impl AskedPassword {
         }
     }
 
+    /// Publishes a 401 challenge that was recorded separately while requests ran concurrently.
+    pub(super) fn copy_from(&self, other: &Self) {
+        self.0.store(other.get(), Relaxed);
+    }
+
     pub fn get(&self) -> bool {
         self.0.load(Relaxed)
     }

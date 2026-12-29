@@ -34,6 +34,70 @@ const ktUnder = (rel) => {
 const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`));
 
 (async () => {
+  const playlistSites = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/VideoSites.kt');
+  const playlistCard = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/share/QuickVideoFlow.kt');
+  const playlistPicker = read('app/choose-videos.tsx');
+  check('public YouTube reads opt into the wrapper cache without account or private data',
+    /if \(youtube && acct == null && !read\.memoryOnly &&[\s\S]*?LinkSignIn\.heldBack\(context\)[\s\S]*?request\.addOption\("--cache-dir"/.test(playlistSites) && /playerCache\.clear\(playerCacheDir\(context\)\)/.test(playlistSites));
+  check('only an anonymous first playlist page can transfer from Quick Share to its picker',
+    /playlist === current\) current\?\.handoff\?\.let \{ VideoSites\.holdPlaylistPage\(link, it, current\.readAt\)/.test(playlistCard) &&
+    /answer\.takeIf \{ !held && how == SIGN_AUTO && !it\.signIn\.used && !it\.keepsCookies \}/.test(playlistCard) &&
+    /if \(answer\.signIn\.used \|\| answer\.keepsCookies\) return null/.test(playlistSites) &&
+    /if \(ticket && cached\?\.holder == holder\)[\s\S]*?sharedPlaylist = null[\s\S]*?if \(share && cached\.url == clean[\s\S]*?cached\.at in 0 until PLAYLIST_HANDOFF_MS/.test(playlistSites) &&
+    /playlistHandoffRemaining\(result\.readAt\)/.test(playlistCard) &&
+    /const readId = handoff \?\? newReadId\(privateList\)/.test(playlistPicker));
+  check('a private playlist stays private when the picker opens after private browsing ends',
+    playlistCard.includes('playlistResult(answer.json, handoff, readAt, held)') &&
+    playlistCard.includes('val privatePage = held || o.optBoolean("private_read")') &&
+    playlistCard.includes('handoff.takeUnless { privatePage }, readAt, privatePage') &&
+    playlistCard.includes('launchLink("choose-videos", link, keepPrivate = current?.privateRead != false)') &&
+    playlistCard.includes('launchLink("choose-videos", link, keepPrivate = video?.privateRead != false)') &&
+    playlistCard.includes('if (!held && playlist === current)'));
+  check('a transferred playlist expires or is cleared by its holder without disturbing later tickets',
+    /limitTimer\.schedule\(\{\s*synchronized\(readsLock\) \{\s*if \(sharedPlaylist\?\.holder == holder\) sharedPlaylist = null\s*\}\s*\}, remaining/.test(playlistSites) &&
+    /fun cancel\(holder: String\)[\s\S]*?if \(sharedPlaylist\?\.holder == holder\) \{\s*sharedPlaylist = null/.test(playlistSites));
+  check('private playlist pages preserve privacy and explicit sign-in choices',
+    /val held = queueId == null && runCatching \{ LinkSignIn\.heldBack\(context\) \}[\s\S]*?val mode = if \(privateRead && requestedMode == SIGN_IN_AUTO\) SIGN_IN_OFF else requestedMode/.test(playlistSites) &&
+    /if \(privateRead\) out\.put\("private_read", true\)/.test(playlistSites) &&
+    /raw\?\.private_read === true\) rememberPrivatePage\(\)/.test(playlistPicker) &&
+    /if \(privateRead\) read\.cache\.makePrivate\(\)/.test(playlistSites) &&
+    /if \(modeRef\.current !== 'on'\) modeRef\.current = 'off'/.test(playlistPicker) &&
+    /const privateQueue = privateOpen \|\| privateUrl\.current === url/.test(playlistPicker));
+  check('the picker remounts for a different URL and carries native privacy into failures',
+    /<PickerView key=\{url\}/.test(playlistPicker) &&
+    (playlistPicker.match(/res\.details\?\.private_read === true\) rememberPrivatePage\(\)/g) ?? []).length === 2 &&
+    /privateLink=\{privatePage\}/.test(playlistPicker) &&
+    /if \(!privatePage \|\| getBrowserPrefs\(\)\.privateBrowsing\) openBrowser/.test(playlistPicker));
+  {
+    const ts = require('typescript');
+    const vm = require('node:vm');
+    const start = playlistPicker.indexOf('    const button = (step: VideoSiteErrorStep)');
+    const end = playlistPicker.indexOf('    const hideBrowser', start);
+    const js = ts.transpileModule(playlistPicker.slice(start, end), {}).outputText;
+    const actions = [];
+    const prefs = { privateBrowsing: true };
+    const browserAction = vm.runInNewContext(js + "\nbutton('browser')", {
+      prefs, privatePage: true, getBrowserPrefs: () => prefs, url: 'https://example.test/private',
+      signInCopy: { openInBrowser: 'Browser' }, BROWSER_ACTION_ACCESSIBILITY_LABEL: 'Open in browser',
+      C: { back: 'Back' }, onClose: () => actions.push('close'), router: {},
+      openBrowser: (_, { url }) => actions.push(url),
+    });
+    browserAction.onPress();
+    prefs.privateBrowsing = false;
+    browserAction.onPress();
+    check('a private playlist cannot open in a browser that left private mode',
+      actions.length === 1 && actions[0] === 'https://example.test/private');
+  }
+  check('returning a signed-in cached answer rechecks the current grant',
+    /cachedAccount\(context, read\.url, source, site\)\?\.let \{ cached ->[\s\S]*?if \(SignInGrants\.allows\(context, site, need\)\) return cached[\s\S]*?throw VideoSitesException\(SignInCodes\.NEEDS_LOGIN/.test(playlistSites));
+
+  const playlistQueue = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/PlaylistQueue.kt');
+  check('only a definite same-site account retry can prefer a live queue grant',
+    /knownSite == SignInSites\.siteOf\(x\.optString\("url"\)\)/.test(playlistQueue) &&
+    /accountRetrySite = e\.optString\("accountRetrySite"\)/.test(playlistQueue) &&
+    /retrySite == linkSite[\s\S]*?Need\.Grant\(read\.queueId, grantOnly = true\)/.test(playlistSites) &&
+    /e\.code != SignInCodes\.NEEDS_LOGIN \|\| SignInGrants\.allows\(context, retrySite, need\)/.test(playlistSites));
+
   const V = await import('../utils/videoSites.ts');
   const { defaultVideoOption } = V;
 
@@ -199,9 +263,9 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
   // ---- You'll get and the mobile-data line follow the same rule, and MP3 is always an estimate
   const DO = await import('../utils/downloadOptions.ts');
   const CP = await import('../constants/copy.ts');
-  const pickOf = (o) => ({ height: o.height, estBytes: o.estBytes, sizeExact: o.sizeExact, extractAudio: o.extractAudio });
+  const pickOf = (o) => ({ height: o.height, estBytes: o.estBytes, sizeExact: o.sizeExact, audio: o.audio, extractAudio: o.extractAudio });
   check('youllGet: exact single video is plain', DO.youllGet({ mode: 'video', picked: pickOf(exactSingle.options[0]), soundLanguage: null, soundQuality: null, subtitleCount: 0 }) === '360p video · 4.8 MB');
-  check('youllGet: a joined video of two exact parts is plain', DO.youllGet({ mode: 'video', picked: pickOf(top), soundLanguage: null, soundQuality: null, subtitleCount: 0 }).endsWith('· 255 MB'));
+  check('youllGet: a joined video labels the sum of both exact parts', DO.youllGet({ mode: 'video', picked: pickOf(top), soundLanguage: null, soundQuality: null, subtitleCount: 0 }) === top.height + 'p · 255 MB total');
   check('youllGet: M4A taken out of a video says downloads ~', DO.youllGet({ mode: 'audio', picked: pickOf(exactSingle.options[1]), soundLanguage: null, soundQuality: null, subtitleCount: 0 }) === 'M4A audio · downloads ~4.8 MB');
   check('youllGet: the m4a stream itself is plain', DO.youllGet({ mode: 'audio', picked: pickOf(aud), soundLanguage: null, soundQuality: 'normal', subtitleCount: 0 }) === 'M4A audio, Normal quality · 9.8 MB');
   const mp3Est = DO.mp3EstBytes('small', 600);
@@ -230,6 +294,28 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
   check('dubbed: picking Spanish uses its tracks for every row', dEs.options.filter((o) => !o.audioOnly).every((o) => o.audio.url.includes('-es')) && dEs.options.find((o) => o.audioOnly).video.url.endsWith('140-es.m4a'));
   const hi = d0.audioTracks.find((t) => t.key === 'hi');
   check('dubbed: a language with one quality keeps the nearest level', V.soundAfterLanguageChange(hi, 'small') === 'normal' && V.soundAfterLanguageChange(d0.audioTracks[0], 'small') === 'small');
+  const multi = { ...dubbed, formats: [...dubbed.formats,
+    dub('mid', 'en', 10, 96), dub('mid-copy', 'en', 10, 96),
+    dub('near', 'en', 10, 120), dub('mid-es', 'es', -1, 96),
+    { ...dub('locked', 'en', 10, 192), has_drm: true },
+    { ...dub('opus', 'en', 10, 160), acodec: 'opus', ext: 'webm' },
+  ] };
+  const rates = V.buildVideoSiteInfo(multi);
+  check('video sound: each distinct playable AAC rate, including nearby rates, with its size',
+    rates.audioOptions.map(a => a.abrKbps).join() === '48,96,120,129' &&
+    rates.audioOptions.every(a => a.label.startsWith(`AAC · ${a.abrKbps} kbps (`)), rates.audioOptions);
+  const middle = rates.audioOptions.find(a => a.abrKbps === 96);
+  const at96 = V.applySoundQuality(rates, middle.tier);
+  check('video sound: a middle rate switches the actual file and total at every height',
+    at96.filter(o => o.audio).length === 2 && at96.filter(o => o.audio).every(o =>
+      o.audio.url === middle.part.url && o.estBytes === o.videoEstBytes + 96000 && o.sound === middle.tier));
+  check('video sound: the same explicit rate follows a language change when offered',
+    V.soundAfterLanguageChange(rates.audioTracks.find(t => t.key === 'es'), middle.tier) === middle.tier &&
+    V.buildVideoSiteInfo(multi, { track: 'es', quality: middle.tier }).options[0].audio.url.endsWith('mid-es.m4a'));
+  check('video sound: an unknown rate stays unknown', V.buildVideoSiteInfo({ formats: [
+    { ...dub('unknown', 'en', 10, 0), filesize: undefined },
+  ] }).audioOptions[0].label === 'AAC');
+  check('video summary names the actual AAC rate', DO.youllGet({ mode: 'video', picked: at96[0], videoAudioKbps: 96, subtitleCount: 0 }).includes('AAC 96 kbps'));
   const dSmall = V.buildVideoSiteInfo(dubbed, { quality: 'small' });
   check('dubbed: a picked quality applies to every row', dSmall.options.filter((o) => o.audio).every((o) => o.audio.url.endsWith('139-en.m4a')));
   const tall = (h) => V.buildVideoSiteInfo({ formats: [{ format_id: 'u', url: 'https://a.test/u.mp4', ext: 'mp4', height: h, protocol: 'https' }] }).options.map((o) => o.height).filter((x) => x !== null);
@@ -278,7 +364,7 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
   check('HDR: rows say "2160p HDR" and carry the flag; SDR rows do not', hdrRows.map((o) => `${o.label.split(' · ')[0]}:${o.hdr === true}`).join() === '2160p:false,2160p HDR:true,1080p HDR:true,720p:false', hdrRows.map((o) => o.label));
   check('HDR: an HDR row is a joined mp4 with the SDR sound', hdrRows[1].ext === 'mp4' && hdrRows[1].audio !== null && hdrRows[1].height === 2160);
   check('HDR: the Video quality setting never starts on an HDR row', ['2160', '1080', '720', 'ask'].every((q) => !defaultVideoOption(hdrInfo.options, q).hdr));
-  check('HDR: the HDR row has its own key, name and "You\'ll get" line', DO.optionKey(hdrRows[0]) !== DO.optionKey(hdrRows[1]) && V.suggestedBaseName(hdrInfo, hdrRows[1]) === 'Sky 2160p HDR' && V.suggestedBaseName(hdrInfo, hdrRows[0]) === 'Sky 2160p' && DO.youllGet({ mode: 'video', picked: hdrRows[1], soundLanguage: null, soundQuality: null, subtitleCount: 0 }).startsWith('2160p HDR video'));
+  check('HDR: the HDR row has its own key, name and "You\'ll get" line', DO.optionKey(hdrRows[0]) !== DO.optionKey(hdrRows[1]) && V.suggestedBaseName(hdrInfo, hdrRows[1]) === 'Sky 2160p HDR' && V.suggestedBaseName(hdrInfo, hdrRows[0]) === 'Sky 2160p' && DO.youllGet({ mode: 'video', picked: hdrRows[1], soundLanguage: null, soundQuality: null, subtitleCount: 0 }).startsWith('2160p HDR'));
   check('HDR: a sound quality change keeps the HDR label', V.applySoundQuality(hdrInfo, 'normal').filter((o) => o.hdr).every((o) => o.label.startsWith(`${o.height}p HDR`)));
   const hdrHlg = V.buildVideoSiteInfo({ formats: [m4a, ytf('s', 'avc1.640028', 1080, 3000), ytf('g', 'vp09.02.40.10.01.09.18.09.00', 1080, 4000, { dynamic_range: 'HLG' }), ytf('x', 'vp09.02.40.10', 1080, 5000, { dynamic_range: 'HDR10+' }), ytf('v', 'dvh1.08.06', 1080, 6000, { dynamic_range: 'DV' }), ytf('e', 'hvc1.2.4.L120', 1080, 7000, { dynamic_range: 'HDR10' })] });
   check('HDR: HLG is offered; HDR10+, Dolby Vision and HEVC HDR are not', hdrHlg.options.filter((o) => !o.audioOnly).map((o) => o.id).join() === 's+140,g+140', hdrHlg.options.map((o) => o.id));
@@ -314,6 +400,13 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
   check('base name falls back to the site and id, then Video', V.suggestedBaseName({ ...ig, title: '', id: 'abc' }, ig.options[0]) === 'Instagram abc' && V.suggestedBaseName({ ...ig, title: '', id: '', site: '' }, ig.options[0]) === 'Video');
   const hdr = V.engineHeaders({ url: 'https://a.test', size: null, headers: { 'user-agent': 'UA', Referer: 'https://r.test', Accept: 'x', 'Sec-Fetch-Mode': 'navigate' } });
   check('only the headers the engine understands are sent', JSON.stringify(hdr) === JSON.stringify({ 'User-Agent': 'UA', Referer: 'https://r.test' }), hdr);
+  const tagged = fixture('youtube');
+  for (const f of tagged.formats) f.language = f.vcodec === 'none' ? 'gu' : 'en';
+  const joined = V.buildVideoSiteInfo(tagged).options.find((o) => o.audio);
+  const solo = { stream: 'hls', video: { soundIdentity: { language: 'es' } } };
+  check('a shared playlist cannot identify its own sound', !V.audioLanguageOption({ ...solo, video: { ...solo.video, sharedStreamSoundConflict: true } }).audioLanguage);
+  check("single site playlist keeps the selected language", V.audioLanguageOption(solo).audioLanguage === "es");
+  check('joined video takes Gujarati from the selected audio', joined && V.audioLanguageOption(joined).audioLanguage === 'gu');
   const parts = V.partsOption(top);
   check('parts: video and audio links with exact sizes', parts && parts.video.url === top.video.url && parts.audio.url === top.audio.url && parts.video.size === 257619653 && parts.audio.size === 10271496);
   check('parts: a single file has none', V.partsOption(x.options[0]) === null && V.partsOption(aud) === null);
@@ -468,7 +561,7 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
     quickText.includes('const val OPEN_IN_BROWSER = "Browser"'));
   check('media error screens share the Browser label and still open the link',
     ['add-download', 'choose-videos', 'download-options'].every(name =>
-      /label: signInCopy\.openInBrowser, accessibilityLabel: BROWSER_ACTION_ACCESSIBILITY_LABEL, onPress: \(\) => openBrowser\(router,/.test(read('app/' + name + '.tsx'))));
+      /label: signInCopy\.openInBrowser,\s*accessibilityLabel: BROWSER_ACTION_ACCESSIBILITY_LABEL,\s*onPress:[\s\S]{0,170}openBrowser\(router,/.test(read('app/' + name + '.tsx'))));
   // "Media" until Maglev knows what a link is: only a video site's link is called a video, and only a music site's a song.
   {
     const PIN = 'https://pin.it/abc', PAGE = 'https://example.com/a', CLIP = 'https://youtu.be/dQw4w9WgXcQ', SONG = 'https://www.jiosaavn.com/song/a/b';
@@ -1332,7 +1425,7 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
     check('kotlin info: both builders pick photos the same way', read(`${KT}videosites/VideoSiteInfo.kt`).includes('fun photosOf') && read(`${KT}videosites/VideoSiteInfo.kt`).includes('photosOf(r),'));
     const opts = read('app/download-options.tsx');
     check('options: Photo saves one photo as a file and a carousel through the queue, each with its place', /photos\.length === 1[\s\S]{0,300}startDownload\(p\.url, \{ pageUrl: photoPage\(url, p\.position, photos\.length\)/.test(opts) && /videoQueueStart\(\{[\s\S]{0,200}quality: all \? allQueueQuality\(videoPrefs\.streamQuality\) : 'photo'/.test(opts));
-    check('options: All lists every photo and video to pick, and marks each photo in the queue', DO.postEntries(grid, 'https://www.instagram.com/p/example/', 'Garden', true).map(e => e.kind).join() === 'video,photo,photo' && opts.includes('entries: postEntries(itemTiles, url, base, all)') && /activeModeOf\(mode, choices, modeTouched\)/.test(opts) && /modeChoices\(displayed, photos\.length, videoItems\.length\)/.test(opts));
+    check('options: All lists every photo and video to pick, and marks each photo in the queue', DO.postEntries(grid, 'https://www.instagram.com/p/example/', 'Garden', true).map(e => e.kind).join() === 'video,photo,photo' && opts.includes('entries: postEntries(itemTiles, url, base, all)') && /activeModeOf\(mode, choices, modeTouched\)/.test(opts) && /modeChoices\(displayed, photos\.length, videoItems\.length, info\?\.audioSources\.length\)/.test(opts));
     check('queue grant: a read that used your account sends its site and the yes with the All and Photo queues, from the screen and from the card', /\.\.\.\(accountSite && accountOn \? \{ usedSite: accountSite, useAccount: true \} : \{\}\)/.test(opts) && /VideoJobs\.postQueueSpec\(items, link, noSession, v\.accountSite, generation\)/.test(flow) && /PlaylistQueue\.start\(app, granted\)/.test(flow));
     check('queue names: an All video is saved under the entry title, a playlist video under the site title', /e\.optString\("kind"\) == "video"\) e\.optString\("title"\)\.ifEmpty \{ null \} else null/.test(pq) && /addOptions\(info, row, url, folder, (?:batch|tag), named = named, noSite = hidden, account = account\)/.test(pq) && /cleanTitle\(named \?: info\.title\)/.test(read(`${KT}videosites/VideoSiteInfo.kt`)));
     check('queue retry: each entry keeps its kind from the engine to the retry request, so a retried photo stays a photo', /"kind" to \(if \(e\.has\("kind"\)\) e\.optString\("kind"\) else null\)/.test(pq) && /kind\?: 'photo' \| 'video' \| null/.test(read('modules/maglev-engine/src/MaglevEngine.types.ts')) && /url: e\.url, \.\.\.\(e\.kind === 'photo' \|\| e\.kind === 'video' \? \{ kind: e\.kind \} : \{\}\)/.test(read('app/choose-videos.tsx')));
@@ -1574,7 +1667,7 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
   const ytMenu = mh.buildMediaMenu(ytHit);
   check('long-press on a YouTube video offers Download this video for the page, no dead-end note', ytMenu.note === null && ytMenu.items[0]?.id === 'download-page-video' && ytMenu.items[0]?.url === ytHit.pageUrl);
   const otherMenu = mh.buildMediaMenu({ ...ytHit, pageUrl: 'https://example.com/v' });
-  check('other blob videos keep the files-found note', otherMenu.note === mh.mediaMenuCopy.videoBlob && !otherMenu.items.some((i) => i.id === 'download-page-video'));
+  check('other blob videos offer Found without an unsupported warning', otherMenu.note === null && otherMenu.items.some(i => i.id === 'show-found') && !otherMenu.items.some((i) => i.id === 'download-page-video'));
   check('browser sends the page to the add sheet', /onDownloadPage=\{\(u\) => router\.push\(\{ pathname: '\/add-download', params: \{ url: u, foundOn: page\?\.url \?\? '', \.\.\.privateParam\(page\?\.private\) \} \}\)\}/.test(read('app/browser.tsx')));
   {
     const br = read('app/browser.tsx');
@@ -2444,6 +2537,9 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
   const mp3Src = read(`${ktDir}storage/Mp3Route.kt`);
   check('mp3: the final name is claimed with an exclusive create just before the rename, so another file is never overwritten', mp3Src.includes('output.createNewFile()') && mp3Src.indexOf('output.createNewFile()') < mp3Src.indexOf('tmp.renameTo(output)'));
   const storeSrc = read(`${ktDir}videosites/signin/SignInStore.kt`);
+  check('cookie failure cleanup checks the exact snapshot under the file lock before touching the saved import',
+    /fun unreadableSnapshot[\s\S]*?synchronized\(SignInFiles\.lock\)[\s\S]*?!enc\.isFile \|\| !enc\.readBytes\(\)\.contentEquals\(raw\)[\s\S]*?enc\.delete\(\)[\s\S]*?writeAtomic\(infoFile/.test(storeSrc) &&
+    /readKey\(\): SecretKey = KeystoreKey\.obtain\(ALIAS, sealedDataExists = true\)/.test(storeSrc));
   check('cookies import: both files are staged whole, then moved, and a half pair is settled on the next read', storeSrc.includes('private fun settleImport') && storeSrc.includes('ENC + STAGED') && storeSrc.includes('INFO + STAGED') && /fun readFileCookies[\s\S]*?settleImport\(c\)/.test(storeSrc) && !/writeAtomic\(encFile\(c\), packed\)/.test(storeSrc));
   const viewSrc = read(`${ktDir}browser/MaglevBrowserView.kt`);
   check('private browsing: a profile whose setProfile threw is handed back by name, so it is deleted', viewSrc.includes('PrivateProfiles.viewClosed(name)') && viewSrc.includes('PrivateProfiles.viewClosed(kept)') && !/PrivateProfiles\.viewClosed\(\)/.test(viewSrc));
@@ -2775,9 +2871,9 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
 
   const withSize = (src, bytes, exact) => ({ ...src, estBytes: bytes, sizeExact: exact });
   const r1 = (src) => AL.audioLadder([src], 'original')[0];
-  check('rungLabel: kbps, size (exact plain, estimate "~")', AL.rungLabel(r1(withSize(o160, 4300000, true)), 'original', 'variable', 100) === '160 kbps · 4.1 MB' && AL.rungLabel(r1(withSize(o160, 4300000, false)), 'original', 'variable', 100) === '160 kbps · ~4.1 MB');
+  check('rungLabel: kbps, size (exact plain, estimate "~")', AL.rungLabel(r1(withSize(o160, 4300000, true)), 'original', 'variable', 100) === 'Opus · 160 kbps · 4.1 MB' && AL.rungLabel(r1(withSize(o160, 4300000, false)), 'original', 'variable', 100) === 'Opus · 160 kbps · ~4.1 MB');
   check('rungLabel: Best and Smallest only on two or more rungs', AL.rungLabel(yt4[0], 'original', 'variable', 100).includes('160 kbps · Best · ') && AL.rungLabel(yt4[3], 'original', 'variable', 100).includes('50 kbps · Smallest · ') && !/Best|Smallest/.test(AL.rungLabel(yt4[1], 'original', 'variable', 100)) && !/Best|Smallest/.test(AL.rungLabel(one[0], 'original', 'variable', 100)));
-  check('rungLabel: lossless, no bitrate and an unknown size', AL.rungLabel(AL.audioLadder([withSize(SRC('f', 'flac', null), 32505856, true)], 'original')[0], 'original', 'variable', 100) === 'Lossless (FLAC) · 31.0 MB' && AL.rungLabel(AL.audioLadder([withSize(SRC('w', 'wav', null), 1, true)], 'original')[0], 'original', 'variable', 100).startsWith('Lossless (WAV)') && AL.rungLabel(r1(withSize(SRC('a', 'aac', null), 3145728, true)), 'original', 'variable', null) === 'Audio · 3.0 MB' && AL.rungLabel(r1(withSize(o160, null, false)), 'original', 'variable', null) === '160 kbps · —');
+  check('rungLabel: lossless, no bitrate and an unknown size', AL.rungLabel(AL.audioLadder([withSize(SRC('f', 'flac', null), 32505856, true)], 'original')[0], 'original', 'variable', 100) === 'Lossless (FLAC) · 31.0 MB' && AL.rungLabel(AL.audioLadder([withSize(SRC('w', 'wav', null), 1, true)], 'original')[0], 'original', 'variable', 100).startsWith('Lossless (WAV)') && AL.rungLabel(r1(withSize(SRC('a', 'aac', null), 3145728, true)), 'original', 'variable', null) === 'AAC · 3.0 MB' && AL.rungLabel(r1(withSize(o160, null, false)), 'original', 'variable', null) === 'Opus · 160 kbps · —');
   check('rungEstimate: an MP3 is always an estimate: constant bitrate times length, variable at most 190 or the source', JSON.stringify(AL.rungEstimate(r1(o160), 'mp3', '192', 100)) === '{"bytes":2400000,"exact":false}' && AL.rungEstimate(r1(o160), 'mp3', 'variable', 100).bytes === 2000000 && AL.rungEstimate(r1(SRC('h', 'aac', 320)), 'mp3', 'variable', 100).bytes === 2375000 && AL.rungEstimate(r1(o160), 'mp3', '192', null).bytes === null);
   // A rung with no source (the sound taken out of a combined video has no ladder) must size an MP3, never throw.
   const bare = (kbps = null) => ({ kbps, lossless: false, sources: [], best: true, smallest: true });
@@ -2890,6 +2986,13 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
   check('a ranked read with no AAC at all: the original track\'s Opus is found', ids(opusOriginal.audioSources) === 'en-o' && opusOriginal.trackKey === null);
   const noAac = V.buildVideoSiteInfo({ title: 'T', id: 'x', duration: 100, extractor_key: 'Youtube', formats: [fmtA('o', { ext: 'webm', acodec: 'opus', abr: 130 }), fmtA('o2', { ext: 'webm', acodec: 'opus', abr: 60 })] });
   check('opus only, no AAC at all: sources exist, trackKey is null, no Audio only row from the old rule', noAac.audioSources.length === 2 && noAac.trackKey === null && !noAac.options.some((o) => o.audioOnly));
+  const audioModes = DO.modeChoices(noAac.options, 0, 0, noAac.audioSources.length);
+  check('Opus-only pages open in Audio with Opus and MP3 available',
+    DO.activeModeOf('video', audioModes) === 'audio' && DO.modeOptions(audioModes).join() === 'audio' &&
+    AL.formatsOffered(noAac.audioSources).join() === 'best,original,opus,mp3');
+  const grouped = AL.audioLadder([SRC('aac', 'aac', 130), SRC('opus', 'opus', 124)], 'best')[0];
+  check('nearby rates: use the selected source for the codec, rate and MP3 warning',
+    AL.rungLabel(grouped, 'best', 'variable', 60).startsWith('Opus · 124 kbps') && AL.mp3AboveSource(grouped, '128') === 124);
   const surround = V.buildVideoSiteInfo({ title: 'T', id: 'x', duration: 100, extractor_key: 'Youtube', formats: [
     fmtA('st', { ext: 'm4a', acodec: 'mp4a.40.2', abr: 128, audio_channels: 2 }), fmtA('51', { ext: 'm4a', acodec: 'mp4a.40.2', abr: 384, audio_channels: 6 }),
   ] });

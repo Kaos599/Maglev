@@ -1,5 +1,6 @@
 package com.maglev.engine.browser
 
+import com.maglev.engine.EngineHost
 import com.maglev.engine.util.Json
 import com.maglev.engine.util.OwnNetwork
 import java.io.ByteArrayOutputStream
@@ -51,16 +52,31 @@ object StreamLinkRefresh {
             return Json.failure("NETWORK", "Couldn't read the page.")
         }
         findFresh(foundUrl, html)?.let { return linkedMapOf("ok" to true, "url" to it, "userAgent" to userAgent) }
-        // The player is often an iframe of the page: read those too, a few at most, the player's own site first.
-        for (src in iframeSources(html, page, sites).take(MAX_IFRAMES)) {
-            val inner = try {
-                fetch(src, userAgent, cookie, frameUrl, page, readMs, homeStart)
-            } catch (e: Exception) {
-                continue
-            }
-            findFresh(foundUrl, inner)?.let { return linkedMapOf("ok" to true, "url" to it, "userAgent" to userAgent) }
-        }
+        findInFrames(foundUrl, page, html, sites) { src, parent ->
+            fetch(src, userAgent, cookie, frameUrl, parent, readMs, homeStart)
+        }?.let { return linkedMapOf("ok" to true, "url" to it, "userAgent" to userAgent) }
         return Json.failure("NOT_FOUND", "The page doesn't hold a new link for this stream.")
+    }
+
+    /** Breadth first, with the same site allowlist and request budget across the entire frame tree. */
+    internal fun findInFrames(found: String, page: String, html: String, sites: List<String>, load: (String, String) -> String): String? {
+        val pending = ArrayDeque<Pair<String, String>>()
+        val seen = mutableSetOf(page.substringBefore('#'))
+        fun enqueue(parent: String, body: String) {
+            for (url in iframeSources(body, parent, sites)) {
+                if (seen.size > MAX_IFRAMES) break
+                val src = url.substringBefore('#')
+                if (seen.add(src)) pending.addLast(src to parent)
+            }
+        }
+        enqueue(page, html)
+        while (pending.isNotEmpty()) {
+            val (src, parent) = pending.removeFirst()
+            val inner = try { load(src, parent) } catch (_: Exception) { continue }
+            findFresh(found, inner)?.let { return it }
+            if (seen.size <= MAX_IFRAMES) enqueue(src, inner)
+        }
+        return null
     }
 
     /**
@@ -195,10 +211,12 @@ object StreamLinkRefresh {
             } catch (e: java.net.MalformedURLException) {
                 throw IllegalArgumentException("unclear host", e)
             }
-            val hopOwn = OwnNetwork.isOwn(host, resolve = true)
+            // A written local address is conclusive even when the proxy settings are unavailable.
+            val hopOwn = OwnNetwork.isOwn(host, resolve = false) ||
+                (EngineHost.pageProxy() == null && OwnNetwork.isOwn(host, resolve = true))
             require(own || !hopOwn)
             own = hopOwn
-            val conn = u.openConnection() as HttpURLConnection
+            val conn = EngineHost.openPage(u)
             try {
                 conn.connectTimeout = CONNECT_MS
                 conn.readTimeout = readMs

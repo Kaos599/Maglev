@@ -289,6 +289,9 @@ async function main() {
     const { classifyShare } = await import('../modules/maglev-engine/src/shareClassify.ts');
     const { extractLinks } = await import('../utils/linkBatch.ts');
     const { toBrowserUrl } = await import('../utils/browserUrl.ts');
+    // The parsers are synchronous. Measure CPU work so other CI jobs cannot consume their 400 ms budget.
+    // Node versions without threadCpuUsage use the process total, including helper threads.
+    const usage = process.threadCpuUsage ?? process.cpuUsage;
     const n = 200000;
     const texts = {
       'closing brackets after a file name': `https://x.test/get?filename=a ${')'.repeat(n)}x`,
@@ -308,10 +311,11 @@ async function main() {
     for (const [name, text] of Object.entries(texts)) {
       const slow = [];
       for (const [who, read1] of Object.entries({ joinLinks: lt.joinLinks, typedLink: lt.typedLink, linkFromApp: lt.linkFromApp, linkAttachment: lt.linkAttachment, normalizeIncoming, classifyShare, extractLinks, toBrowserUrl })) {
-        const from = performance.now();
+        const from = usage();
         read1(text);
-        const took = Math.round(performance.now() - from);
-        if (took > 400) slow.push(`${who} ${took} ms`);
+        const { user, system } = usage(from);
+        const took = Math.round((user + system) / 1000);
+        if (took > 400) slow.push(`${who} ${took} ms CPU`);
       }
       check(`${name}: 200 KB is read quickly`, slow.length === 0, slow);
     }

@@ -94,9 +94,18 @@ async function run() {
   assert(main.accessibilityActions.some(a => a.name === 'remove'));
   await app.run(() => main.onPress());
   assert.deepEqual(selected, ['a']);
-  await app.run(() => app.find('IconButton', p => p.accessibilityLabel === 'Close A').onPress());
+  const close = app.find('IconButton', p => p.accessibilityLabel === 'Close A');
+  const more = app.find('IconButton', p => p.accessibilityLabel?.includes('A') && p.icon === 'more');
+  assert.equal(close.size, 24);
+  assert.equal(more.size, 24);
+  const { touch } = app.use('constants/theme');
+  assert(touch.min >= 44);
+  const dividers = app.all('View').filter(p => p.pointerEvents === 'none' && p.style?.position === 'absolute' &&
+    p.style.start === touch.min && p.style.width === 1);
+  assert.equal(dividers.length, tabs.length, 'one divider per card outside the touch layout');
+  await app.run(() => close.onPress());
   assert.deepEqual(closed, ['a']);
-  await app.run(() => app.find('IconButton', p => p.accessibilityLabel?.includes('A') && p.icon === 'more').onPress());
+  await app.run(() => more.onPress());
   assert.deepEqual(menus, [['a', 'more']]);
   await app.run(() => {
     const { gesture } = app.all('GestureDetector')[0];

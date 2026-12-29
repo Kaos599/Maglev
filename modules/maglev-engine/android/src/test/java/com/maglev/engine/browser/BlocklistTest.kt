@@ -686,6 +686,21 @@ class BlocklistTest {
         assertTrue(cache.hasSite("s3.com"))
     }
 
+    @Test fun cnamePrefetchBoundsSpeculationButKeepsKnownChainsAndOnDemandChecks() {
+        var now = 0L
+        val started = mutableListOf<String>()
+        val cache = CnameCache(nowMs = { now }) { key, _ -> started.add(key) }
+        val page = "www.example.com"
+        for (i in 1..20) cache.noteHost("h$i.example.com", page)
+        cache.remember("h1.example.com", listOf("tracker.test"), 300)
+        now += 301_000
+        cache.prefetch(page)
+        assertEquals(listOf(page, "h20.example.com", "h19.example.com", "h18.example.com", "h17.example.com", "h1.example.com"), started)
+        cache.targetsFor("h2.example.com")
+        assertEquals("h2.example.com", started.last())
+        assertEquals(listOf("tracker.test"), cache.targetsFor("h1.example.com"))
+    }
+
     @Test fun cnamePrefetchWarmsNormalizedPageHostAndRememberedHosts() {
         val started = ArrayList<String>()
         val cache = CnameCache { key, _ -> started.add(key) }

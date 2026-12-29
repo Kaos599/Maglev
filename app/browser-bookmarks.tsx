@@ -18,6 +18,7 @@ import { BOOKMARK_UNDO_MS, removeWithUndo } from '../components/browser/bookmark
 import {
   bookmarksIn,
   deleteFolder,
+  type BookmarkSearch,
   filterBookmarks,
   findFolder,
   folderCounts,
@@ -75,9 +76,10 @@ export default function BrowserBookmarksScreen() {
   const searching = text.trim() !== '';
   const selected = useMemo(() => bookmarks.filter((b) => picked.has(b.id)), [bookmarks, picked]);
   const selecting = selected.length > 0;
+  const search = useMemo<BookmarkSearch>(() => ({}), [searching, bookmarks]);
   const shown = useMemo(
-    () => (searching ? filterBookmarks(bookmarks, text) : bookmarksIn(bookmarks, folders, current)),
-    [bookmarks, folders, current, searching, text],
+    () => (searching ? filterBookmarks(bookmarks, text, Infinity, search) : bookmarksIn(bookmarks, folders, current)),
+    [bookmarks, folders, current, searching, text, search],
   );
   const rows = useMemo<Row[]>(() => {
     const counts = folderCounts(bookmarks, folders);

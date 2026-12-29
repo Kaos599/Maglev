@@ -17,7 +17,7 @@ async function run() {
   });
   const h = app.React.createElement;
   const { TabSwitcher } = app.use('components/browser/TabSwitcher');
-  const { switcherEntries } = app.use('utils/browser/tabs');
+  const { switcherEntries, closeAll, closeTab, createTabsState, selectTab, undoClose, toRows, restoreTabs } = app.use('utils/browser/tabs');
   const tab = (id, group, title) => ({ id, title, url: 'https://' + id + '.test/path?private=value', group });
   const state = {
     activeId: 'one',
@@ -29,16 +29,42 @@ async function run() {
   const backRef = { current: null };
   let reuse;
   const useBlank = (id, candidate) => { reuse = candidate; };
-  const blank = tab('blank', null, 'New tab');
+  const emptied = closeAll(state, { now: 1 }).state;
+  const blank = emptied.tabs[0];
   let undo;
-  const props = { backRef, onCloseAll: (scope, callback) => { closed.push(scope); undo = callback; return blank; }, state, activeId: 'one', entries: switcherEntries(state), groups: {}, canGroup: () => true,
+  const props = { backRef, onCloseAll: (scope, callback) => { closed.push(scope); undo = callback; }, state, activeId: 'one', entries: switcherEntries(state), groups: {}, canGroup: () => true,
     onSelect: id => events.push(['select', id]), onNewTab: id => events.push(['add', id]), onDismiss: () => events.push(['dismiss']) };
   const section = () => app.find('SegmentedControl');
   const field = () => app.find('TextField');
   const rows = () => app.find('FlatList').data.map(e => e.kind === 'tab' ? e.tab.id : e.group.id);
   const search = query => app.run(() => field().onChangeText(query));
   const trip = () => app.find('PressableScale', p => p.accessibilityLabel?.startsWith('Trip, group'));
-  await app.mount(h(TabSwitcher, props));
+  // A user-created blank is a real tab. Closing it must leave no card, even across remounts.
+  const single = createTabsState({ now: 1 });
+  let result;
+  const showTabs = state => h(TabSwitcher, { ...props, state, activeId: state.activeId, entries: switcherEntries(state),
+    onClose: id => { result = closeTab(state, id, { now: 2 }); }, onNewTab: useBlank });
+  await app.mount(showTabs(single));
+  assert.deepEqual(rows(), [single.activeId]);
+  await app.run(() => app.find('IconButton', p => p.accessibilityLabel === 'Close New tab').onPress());
+  await app.show(showTabs(result.state));
+  assert.deepEqual(rows(), []);
+  assert.equal(section().options[0].label, 'Open (0)');
+  assert.equal(app.find('EmptyBlock').title, 'No open tabs');
+  const emptyRows = toRows(result.state);
+  assert.deepEqual(emptyRows.rows, []);
+  await app.show(showTabs(restoreTabs(emptyRows.rows, null, { now: 3 })));
+  assert.deepEqual(rows(), []);
+  await app.show(showTabs(result.state));
+  await app.run(() => app.find('IconButton', p => p.accessibilityLabel === 'New tab').onPress());
+  assert.equal(reuse, result.undo.replacement);
+  const claimed = selectTab(result.state, reuse.id, { now: 4 });
+  await app.show(showTabs(claimed));
+  assert.deepEqual(rows(), [reuse.id]);
+  assert.equal(toRows(claimed).rows.length, 1);
+  await app.show(showTabs(undoClose(result.state, result.undo, { now: 5 })));
+  assert.deepEqual(rows(), [single.activeId]);
+  await app.show(h(TabSwitcher, props));
   assert.equal(section()?.value, 'tabs');
   assert.deepEqual(rows(), ['b', 'a', 'free']);
   assert.equal(app.find('FlatList').numColumns, 2);
@@ -66,7 +92,7 @@ async function run() {
   await action('Close all');
   await action('Close all');
   assert.deepEqual(closed, ['tabs']);
-  const emptied = { activeId: blank.id, tabs: [blank], groups: [] };
+
   await app.show(h(TabSwitcher, { ...props, state: emptied, entries: switcherEntries(emptied), onNewTab: useBlank }));
   assert.deepEqual(rows(), []);
   assert.equal(section().options[0].label, 'Open (0)');

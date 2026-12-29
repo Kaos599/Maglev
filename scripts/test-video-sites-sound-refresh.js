@@ -16,9 +16,9 @@ const callbacks = [
   between('const download = async (queued = false)', '// The check a tap waited'),
   'function render() {',
   between('const info = useMemo(', 'const spotlight ='),
-  between('const displayed = useMemo(', '// Two tiles a row'),
+  between('const selectedTier = ', '// Two tiles a row'),
   between('const audioRow = displayed.find', "// A photo's size"),
-  'Object.assign(globalThis, { info, activeMode, itemMode, picked, qualityPick, track, audioSave, audioFormat, durationSec });',
+  'Object.assign(globalThis, { info, activeMode, itemMode, picked, qualityPick, selectedTier, track, audioSave, audioFormat, durationSec });',
   between('// The check a tap waited', '// ---------- Waiting for a tap'),
   '} ({ startRead, download, render })',
 ].join('\n');
@@ -30,18 +30,19 @@ const sound = (id, language, rank, stream = false) => ({
 });
 const picture = { ...sound('picture', null, null), height: 720, vcodec: 'avc1.4d401f', acodec: 'none', ext: 'mp4', url: 'https://media.test/v.mp4' };
 
-async function run(modules, { before, after, chosen = null, queued = false, running = false, mode = 'audio', review = true, expected, notice }) {
+async function run(modules, { before, after, tier = null, chosen = null, queued = false, running = false, beforeTap = false, mode = 'audio', review = true, expected, notice }) {
   const noop = () => {}, ref = current => ({ current });
   const saves = [], probes = [];
   let finish, message, reads = 0;
   const ctx = {
     ...modules, C: modules.OPTIONS_COPY, ...Object.fromEntries([...code.matchAll(/\bset[A-Z]\w+/g)].map(([name]) => [name, noop])),
-    raw: { formats: before }, mode, modeTouched: true, support: null, tier: null, trackKey: chosen, pickKey: null,
+    raw: { formats: before }, mode, modeTouched: true, support: null, tier, trackKey: chosen, pickKey: null,
     mp3Pick: null, formatPick: null, rungPick: null, videoPrefs: { audioFormat: 'best', audioQuality: 'best', soundLanguage: 'original' },
-    requestedPost: ref(''), requestedTrack: ref(null), previousTiles: ref([]), itemTiles: [], needsLanguage: false, subsOn: false,
+    quietChoice: ref(null), requestedPost: ref(''), requestedTrack: ref(null), previousTiles: ref([]), itemTiles: [], needsLanguage: false, subsOn: false,
     useCallback: f => f, useEffect: f => f(), useMemo: f => f(), setTimeout: noop, cancelRead: noop, dropLimit: noop,
     readAt: 1, startTick: 0, answerIsFresh: time => time === 2,
     setReadAt: time => { ctx.readAt = time; }, setRaw: raw => { ctx.raw = raw; },
+    setTier: value => { ctx.tier = value; },
     setTrackKey: change => { ctx.trackKey = typeof change === 'function' ? change(ctx.trackKey) : change; },
     setStartTick: update => { ctx.startTick = update(ctx.startTick); }, setAddError: text => { message = text; },
     url: 'https://media.test/page', since: null, file: false, privateOpen: false, router: {}, loadPlaybackSupport: async () => null,
@@ -64,15 +65,17 @@ async function run(modules, { before, after, chosen = null, queued = false, runn
   screen.render();
   assert.equal(ctx.activeMode, mode);
   assert.equal((ctx.picked.audio ?? ctx.picked.video).url, before[0].url);
-  if (running) void screen.startRead(true, null, true);
-  await screen.download(queued);
+  ctx.modeRef.current.visible = mode === 'video' ? modules.optionSoundIdentity(ctx.picked, ctx.qualityPick) : null;
+  if (running || beforeTap) void screen.startRead(true, null, true);
+  if (!beforeTap) await screen.download(queued);
   assert.equal(reads, 1);
-  assert.equal(ctx.startAfterReadRef.current, true);
+  assert.equal(ctx.startAfterReadRef.current, !beforeTap);
   assert.deepEqual(saves, []);
   finish({ ok: true, readAt: 2, json: JSON.stringify({ formats: after }) });
   await new Promise(resolve => setImmediate(resolve));
-  assert.equal(ctx.startTick, 1);
+  assert.equal(ctx.startTick, beforeTap ? 0 : 1);
   screen.render();
+  if (beforeTap) await screen.download(queued);
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(ctx.startAfterReadRef.current, false);
   if (review) {
@@ -107,12 +110,29 @@ async function checkSoundRefresh() {
     }]);
   }
   const plain = sound('english', 'en', 10);
+  const low = { ...plain, abr: 48, url: plain.url + '?48' };
+  const mid = { ...plain, abr: 96, url: plain.url + '?96' };
+  const fresh = { ...mid, abr: 95.9, url: mid.url + '-fresh' };
+  const smallPicture = { ...picture, height: 144 };
+  for (const queued of [false, true]) {
+    cases.push([`quiet refresh lost the chosen rate before ${queued ? 'queue' : 'download'}`, {
+      before: [mid, low, plain, picture], after: [plain, low, picture], mode: 'video', tier: 'kbps-96',
+      beforeTap: true, queued, notice: /quality you picked has changed/,
+    }]);
+  }
   const renewed = { ...german, url: german.url + '?renewed' };
   const germanPlaylist = sound('german-list', 'de', -1, true);
   const unknown = sound('unknown', null, null);
   const unnamed = { ...picture, acodec: 'mp4a.40.2', language: null };
   const combined = { ...picture, acodec: 'mp4a.40.2', language: 'de', language_preference: -1 };
   cases.push(
+    ...[true, false].flatMap(beforeTap => [true, false].map(queued => [
+      'named video changes from 240p after refresh', {
+        before: [{ ...combined, height: 240, filesize: 11000000 }], after: [{ ...combined, filesize: 117000000 }],
+        mode: 'video', beforeTap, queued, notice: /quality you picked has changed/,
+      },
+    ])),
+    ['same row grows after refresh', { before: [{ ...combined, filesize: 11000000 }], after: [{ ...combined, filesize: 117000000 }], mode: 'video', notice: /quality you picked has changed/ }],
     ['explicit German survives reordering and a new URL', { before: [german, plain], after: [plain, renewed], expected: renewed, chosen: 'de', review: false }],
     ['explicit German stays selected when only its playlist remains', {
       before: [german, plain], after: [plain, germanPlaylist], expected: germanPlaylist, chosen: 'de', review: false, queued: true,
@@ -129,6 +149,28 @@ async function checkSoundRefresh() {
     ['unnamed sound at another bitrate', { before: [unknown], after: [{ ...unknown, abr: 48 }], notice: /quality you picked has changed/ }],
     ['same language switches from video to audio', { before: [german, picture], after: [renewed], mode: 'video', chosen: 'de' }],
     ['same language different region', { before: [{ ...plain, language: 'pt-BR' }], after: [{ ...plain, language: 'pt-PT' }], notice: /Portuguese \(Portugal\)/ }],
+    ['joined video keeps the picked intermediate bitrate after refresh', {
+      before: [{ ...plain, abr: 96, url: plain.url + '?old' }, { ...plain, abr: 48 }, plain, picture], after: [plain, { ...plain, abr: 48 }, picture, { ...plain, abr: 96, url: plain.url + '?fresh' }],
+      expected: { ...plain, url: plain.url + '?fresh' }, mode: 'video', tier: 'kbps-96', review: false,
+    }],
+    ['picked 96 becomes the lowest rate on refresh', {
+      before: [mid, low, plain, picture], after: [plain, fresh, picture], expected: fresh, mode: 'video', tier: 'kbps-96', review: false,
+    }],
+    ['picked 96 becomes the highest rate while a low-resolution queue tap waits', {
+      before: [mid, low, plain, smallPicture], after: [low, fresh, smallPicture], expected: fresh, mode: 'video', tier: 'kbps-96', review: false, running: true, queued: true,
+    }],
+    ['picked lowest rate becomes an intermediate rate', {
+      before: [mid, plain, picture], after: [plain, fresh, low, picture], expected: fresh, mode: 'video', tier: 'kbps-96', review: false,
+    }],
+    ['picked highest rate becomes an intermediate rate', {
+      before: [mid, low, smallPicture], after: [plain, fresh, low, smallPicture], expected: fresh, mode: 'video', tier: 'kbps-96', review: false,
+    }],
+    ['lost explicit video rate waits for confirmation even for the same named language', {
+      before: [mid, low, plain, picture], after: [plain, low, picture], mode: 'video', tier: 'kbps-96', notice: /quality you picked has changed/,
+    }],
+    ['an automatic video rate follows the refreshed low-resolution default', {
+      before: [low, mid, plain, smallPicture], after: [fresh, plain, smallPicture], mode: 'video', review: false,
+    }],
     ['joined video preserves explicit sound', { before: [german, plain, picture], after: [plain, picture, renewed], expected: renewed, mode: 'video', chosen: 'de', review: false }],
     ['combined video changes language', { before: [combined], after: [{ ...combined, language: 'en' }], mode: 'video' }],
   );

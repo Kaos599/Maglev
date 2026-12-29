@@ -31,6 +31,11 @@ class TabThumbnailView(context: Context, appContext: AppContext) : ExpoView(cont
             field = value
             invalidate()
         }
+    internal var privateMode = false
+        set(value) {
+            field = value
+            invalidate()
+        }
     internal var address = ""
         set(value) {
             field = value
@@ -62,7 +67,7 @@ class TabThumbnailView(context: Context, appContext: AppContext) : ExpoView(cont
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
-        val image = MaglevBrowserView.thumbnailFor(tabId, documentId, address) ?: return
+        val image = MaglevBrowserView.thumbnailFor(tabId, documentId, address, privateMode) ?: return
         val size = maxOf(width, height)
         val start = (width - size) / 2
         bounds.set(start, 0, start + size, size)

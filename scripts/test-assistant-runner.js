@@ -1335,7 +1335,7 @@ async function main() {
     const add = w.calls.find((c) => c[0] === 'addTorrent');
     check('the engine gets a rebuilt magnet', add && add[1].startsWith(`magnet:?xt=urn:btih:${hash('8')}&dn=`), add && add[1]);
     check('xs, ws and the stranger tracker are gone', add && !/xs=|ws=|evil/.test(add[1]), add && add[1]);
-    check('the rebuilt magnet keeps Maglev trackers', add && /tr=udp/.test(add[1]));
+    check('the rebuilt magnet leaves default trackers to the public metadata check', add && !add[1].includes('&tr='));
   }
   {
     // The card keeps the source's name out of facts.

@@ -1,7 +1,7 @@
 package com.maglev.engine.browser.filters
 
 import org.json.JSONArray
-import java.io.ByteArrayOutputStream
+import java.io.FilterInputStream
 import java.io.IOException
 import java.io.InputStream
 import java.net.HttpURLConnection
@@ -146,9 +146,12 @@ object FilterFetch {
      * them together stay under [MAX_BYTES], so a list can't make the phone fetch a chain of files that adds up to
      * more than one list may be.
      */
-    private fun expandIncludes(text: String, folder: String, host: String?, allowed: () -> Boolean): String {
+    internal fun expandIncludes(
+        text: String, folder: String, host: String?, allowed: () -> Boolean,
+        readInclude: (String) -> String? = { url -> get(url, null, host, allowed = allowed).second },
+    ): String {
         if (!text.contains("!#include")) return text
-        val out = StringBuilder(text.length * 2)
+        val out = StringBuilder(text.length + 1)
         var total = byteCount(text)
         var includes = 0
         for (line in text.lineSequence()) {
@@ -161,7 +164,7 @@ object FilterFetch {
             // Same folder only, as uBlock Origin itself allows; one level, which is all its lists use.
             if (!SAME_FOLDER.matches(name)) continue
             if (++includes > MAX_INCLUDES) throw FetchException("LIST_TOO_LARGE", "That list includes too many files.", host)
-            val (_, sub, _) = get(folder + name, null, host, allowed = allowed)
+            val sub = readInclude(folder + name)
             total += byteCount(sub ?: "")
             if (total > MAX_BYTES) throw FetchException("LIST_TOO_LARGE", "That list is too big (over 10 MB).", host)
             out.append(INCLUDE_MARK).append(name).append(" ***\n")
@@ -240,7 +243,7 @@ object FilterFetch {
                 if (code == 304 && validators != null) return Triple(304, null, validators)
                 if (code != 200) throw FetchException("HTTP_STATUS", "The list server answered $code.", host)
                 if (conn.contentLengthLong > MAX_BYTES) throw FetchException("LIST_TOO_LARGE", "That list is too big (over 10 MB).", host)
-                val text = conn.inputStream.use { readCapped(it, host) }
+                val text = conn.inputStream.use { readCapped(it, host, conn.contentLengthLong) }
                 return Triple(200, text, Validators(conn.getHeaderField("ETag"), conn.getHeaderField("Last-Modified")))
             } catch (e: FetchException) {
                 throw e
@@ -252,17 +255,38 @@ object FilterFetch {
         }
     }
 
-    private fun readCapped(input: InputStream, host: String?): String {
-        val out = ByteArrayOutputStream()
-        val buf = ByteArray(16 * 1024)
-        var total = 0
-        while (true) {
-            val n = input.read(buf)
-            if (n < 0) break
-            total += n
-            if (total > MAX_BYTES) throw FetchException("LIST_TOO_LARGE", "That list is too big (over 10 MB).", host)
-            out.write(buf, 0, n)
+    internal fun readCapped(input: InputStream, host: String?, contentLength: Long = -1): String {
+        val limited = object : FilterInputStream(input) {
+            private var remaining = MAX_BYTES
+
+            private fun atLimit(): Int {
+                if (input.read() >= 0) throw FetchException("LIST_TOO_LARGE", "That list is too big (over 10 MB).", host)
+                return -1
+            }
+
+            override fun read(): Int {
+                if (remaining == 0) return atLimit()
+                val byte = input.read()
+                if (byte >= 0) remaining--
+                return byte
+            }
+
+            override fun read(bytes: ByteArray, offset: Int, length: Int): Int {
+                if (length == 0) return 0
+                if (remaining == 0) return atLimit()
+                val count = input.read(bytes, offset, minOf(length, remaining))
+                if (count > 0) remaining -= count
+                return count
+            }
         }
-        return out.toString(Charsets.UTF_8.name())
+        val reader = limited.reader(Charsets.UTF_8)
+        // The byte count is only a small allocation hint for the decoded string.
+        val text = StringBuilder(contentLength.coerceIn(0, 64 * 1024L).toInt())
+        val chars = CharArray(8 * 1024)
+        while (true) {
+            val count = reader.read(chars)
+            if (count < 0) return text.toString()
+            text.append(chars, 0, count)
+        }
     }
 }

@@ -96,7 +96,7 @@ impl Downloads {
             inner: Mutex::new(Inner::default()),
             blocked: Mutex::new(download_tags(&blocked)),
             proxy: Mutex::new(proxy),
-            clients: Mutex::new(HashMap::new()),
+            clients: Mutex::new(client::RecentCache::default()),
             busy_links: Mutex::new(HashMap::new()),
             counter: AtomicU64::new(1),
             max_active: AtomicU32::new(DEFAULT_MAX_ACTIVE_DOWNLOADS),
@@ -655,20 +655,17 @@ impl Downloads {
         self.cached_client(proxy, scope, true)
     }
 
-    /// The relay and the user's proxy are never the same address (Boost is off while a proxy is set), so one cache holds both.
+    /// Cache separately by loopback policy: the relay must proxy loopback while a user proxy bypasses it.
     fn cached_client(&self, proxy: Option<String>, scope: LanScope, loopback_direct: bool) -> Result<Client, EngineError> {
         let mut clients = self.clients.lock();
-        if let Some(c) = clients.get(&(proxy.clone(), scope.clone())) {
+        if let Some(c) = clients.get(&(proxy.clone(), scope.clone(), loopback_direct)) {
             return Ok(c.clone());
         }
         let c = build_client_with(proxy.as_deref(), scope.clone(), loopback_direct).map_err(|e| {
             warn!("download client failed: {e}");
             EngineError::new(ErrorCode::Network, "The download client couldn't start. Check the proxy address.")
         })?;
-        if clients.len() >= 16 {
-            clients.clear();
-        }
-        clients.insert((proxy, scope), c.clone());
+        clients.insert((proxy, scope, loopback_direct), c.clone(), 16);
         Ok(c)
     }
 

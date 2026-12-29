@@ -96,7 +96,7 @@ impl Downloads {
                         && r.base_folder.as_deref() == Some(base_folder.as_str())
                         && same_link(r, &url_str, &r.folder)))
                     && same_stream(r)
-                    && r.extract_audio == opts.extract_audio
+                    && (r.extract_audio && !r.auto_extract_audio) == opts.extract_audio
                     && r.audio_convert.as_ref().map(|c| c.format.as_str()) == opts.audio_format.as_deref().filter(|_| convert_ext.is_some())
             }) {
                 let mut e = EngineError::duplicate(existing.id.clone());
@@ -171,6 +171,7 @@ impl Downloads {
                 sound: opts.sound,
                 stats: opts.stats.clone().and_then(StatsTag::cleaned),
                 extract_audio: opts.extract_audio,
+                mux_language: mux_language(opts.audio_language.as_deref()),
                 secret_link: opts.secret_link,
                 debrid_job_id: opts.debrid_job_id.clone(),
                 debrid_owner_instance: opts.debrid_job_id.as_ref().and(instance_candidate.clone()),
@@ -582,6 +583,9 @@ impl Downloads {
         next.split_off = false;
         next.boost_off = false;
         next.mux_needed = false;
+        if next.stream.as_ref().is_some_and(|s| !s.uses_site_language()) {
+            next.mux_language = None;
+        }
         next.mux_progress = None;
         next.notice = None;
         next.status = None;
@@ -1266,13 +1270,26 @@ impl Downloads {
     }
 
     pub fn snapshots(&self) -> Vec<Value> {
-        let inner = self.inner.lock();
-        let mut recs: Vec<&DlRecord> = inner.records.values().collect();
-        recs.sort_by(|a, b| a.added_at.cmp(&b.added_at).then_with(|| a.id.cmp(&b.id)));
+        // Capture a consistent frame. URL parsing, sorting and JSON allocation
+        // can then run without holding up progress reports or user actions.
+        let mut recs = {
+            let inner = self.inner.lock();
+            inner.records.values().map(|r| {
+                let live = inner.live.get(&r.id);
+                let downloading = r.state == State::Downloading;
+                let parts = live.and_then(|l| l.parts.as_ref());
+                let active = if downloading { parts.map_or(1, |p| p.active()) } else { 0 };
+                let mobile = if downloading {
+                    live.map_or(0, |l| parts.map_or(l.stream_mobile, |p| p.mobile_active()))
+                } else { 0 };
+                (r.clone(), live.map_or(0, |l| l.bps), downloading && live.is_some_and(|l| l.stalled),
+                    active, mobile, live.is_some_and(boost_session))
+            }).collect::<Vec<_>>()
+        };
+        recs.sort_unstable_by(|a, b| a.0.added_at.cmp(&b.0.added_at).then_with(|| a.0.id.cmp(&b.0.id)));
         recs.into_iter()
-            .map(|r| {
-                let bps = inner.live.get(&r.id).map(|l| l.bps).unwrap_or(0);
-                let stalled = r.state == State::Downloading && inner.live.get(&r.id).map(|l| l.stalled).unwrap_or(false);
+            .map(|(record, bps, stalled, active, mobile, session)| {
+                let r = &record;
                 let eta: i64 = match (r.size, r.state) {
                     (Some(total), State::Downloading) if bps > 0 => (total.saturating_sub(r.held) / bps) as i64,
                     _ => -1,
@@ -1297,7 +1314,7 @@ impl Downloads {
                     && !r.link_cut
                     && !url_display.is_empty()
                     && url_display == r.url;
-                json!({
+                let mut snapshot = json!({
                     "id": r.id,
                     "transferInstance": r.transfer_instance,
                     "url_display": url_display,
@@ -1318,11 +1335,7 @@ impl Downloads {
                     "down_bps": bps,
                     "stalled": stalled,
                     "eta": eta,
-                    "segments_active": if r.state == State::Downloading {
-                        inner.live.get(&r.id).and_then(|l| l.parts.as_ref()).map(|p| p.active()).unwrap_or(1)
-                    } else {
-                        0
-                    },
+                    "segments_active": active,
                     "down_limit_bps": r.down_limit_bps,
                     "resumable": r.resumable || r.stream.is_some(),
                     "stream": r.stream.as_ref().map(|s| json!({
@@ -1365,13 +1378,15 @@ impl Downloads {
                     "bytes_wifi": r.timing.bytes_wifi,
                     "bytes_mobile": r.timing.bytes_mobile,
                     "boost_mobile_bytes": r.timing.boost_mobile_bytes,
-                    "segments_mobile": if r.state == State::Downloading {
-                        inner.live.get(&r.id).map(|l| l.parts.as_ref().map(|p| p.mobile_active()).unwrap_or(l.stream_mobile)).unwrap_or(0)
-                    } else {
-                        0
-                    },
-                    "boost_off": r.boost_off || inner.live.get(&r.id).map(|l| boost_skips(r, l)).unwrap_or_else(|| boost_skips(r, &Live::default())),
-                })
+                    "segments_mobile": mobile,
+                    "boost_off": r.boost_off || session || boost_link(r),
+                });
+                if r.mux_needed && r.state == State::Verifying {
+                    if let Some(language) = &r.mux_language {
+                        snapshot["mux_language"] = json!(language);
+                    }
+                }
+                snapshot
             })
             .collect()
     }

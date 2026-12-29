@@ -34,6 +34,9 @@ async function main() {
   check('sameFields: missing and null differ', !sameFields({ id: 'a' }, { id: 'a', health: null }));
   check('sameFields: an added marker differs', !sameFields({ id: 'a' }, { id: 'a', lastKnown: true }));
 
+  check('sameFields: a removed marker differs', !sameFields({ id: 'a', lastKnown: true }, { id: 'a' }));
+  check('sameFields: a removed undefined marker is unchanged', sameFields({ id: 'a', health: undefined }, { id: 'a' }));
+
   // ---- shareRows
   const a = { id: 'a', v: 1 };
   const b = { id: 'b', v: 2 };
@@ -43,6 +46,10 @@ async function main() {
   check('shareRows: one change gives a new array', oneChanged !== prev);
   check('shareRows: the unchanged row keeps its object', oneChanged[0] === a);
   check('shareRows: the changed row is the new object', oneChanged[1] !== b && oneChanged[1].v === 3);
+  const inserted = shareRows(prev, [{ ...a }, { id: 'c', v: 0 }, { ...b }]);
+  check('shareRows: insertion preserves both neighbours', inserted.length === 3 && inserted[0] === a && inserted[1].id === 'c' && inserted[2] === b);
+  const trimmed = shareRows(prev, [{ ...a }]);
+  check('shareRows: truncating a stable prefix drops the tail', trimmed.length === 1 && trimmed[0] === a && prev.length === 2);
   const reordered = shareRows(prev, [{ id: 'b', v: 2 }, { id: 'a', v: 1 }]);
   check('shareRows: a new order is a change, rows reused', reordered !== prev && reordered[0] === b && reordered[1] === a);
   check('shareRows: a removed row is a change', shareRows(prev, [{ id: 'a', v: 1 }]) !== prev);

@@ -87,8 +87,9 @@ export function TabPreviewCard({ tab, icon, preview, compact, active, onSelect, 
         <TabPreviewContent tab={tab} icon={icon} preview={preview} compact={compact} />
       </PressableScale>
       <View style={[s.controls, compact && s.compactControls]}>
-        <IconButton icon="more" accessibilityLabel={moreLabel} pressableRef={moreRef} onPress={onMore} />
-        <IconButton icon="close" accessibilityLabel={browserTabs.switcher.closeTabLabel(title)} onPress={onClose} />
+        <IconButton icon="more" accessibilityLabel={moreLabel} size={24} color={colors.textMuted} pressableRef={moreRef} onPress={onMore} />
+        <View pointerEvents="none" accessible={false} style={s.divider} />
+        <IconButton icon="close" size={24} accessibilityLabel={browserTabs.switcher.closeTabLabel(title)} onPress={onClose} />
       </View>
     </View>
   );
@@ -109,5 +110,6 @@ const makeStyles = perTheme((c: ThemeColors) => StyleSheet.create({
   title: { ...type.bodyStrong, flexShrink: 1, fontSize: type.size.sm, color: c.text },
   host: { ...type.body, paddingHorizontal: spacing.sm, fontSize: type.size.sm, color: c.textMuted, textAlign: 'center' },
   controls: { position: 'absolute', top: 0, end: 0, flexDirection: 'row' },
+  divider: { position: 'absolute', start: touch.min, top: (touch.min - 18) / 2, width: 1, height: 18, backgroundColor: c.borderStrong, opacity: 0.5 },
   compactControls: { position: 'relative' },
 }));

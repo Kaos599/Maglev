@@ -140,7 +140,7 @@ Refuse(d, reason) ==
   /\ st' = [st EXCEPT ![d] = "refused"] /\ why' = [why EXCEPT ![d] = reason]
   /\ want' = [want EXCEPT ![d] = FALSE]
 
-\* Rust sends one request itself (HTTP/1.1, then HTTP/2 once: one step). The first refusal switches the host.
+\* Rust sends one request itself (HTTPS negotiation and one HTTP/1.1 fallback in one step). The first refusal switches the host.
 RustFetchesDirect(d) ==
   /\ On /\ st[d] = "running" /\ left[d] > 0 /\ route[d] = "direct"
   /\ IF directOk
