@@ -206,3 +206,11 @@ for the engine or its locks. Kotlin sends the original count as
 `nativeFinishTorrentAddV3(Ljava/lang/String;ZZ)I`. Its results are failed
 (`0`), published (`1`), and pause membership required (`2`). The loader
 requires `nativeTorrentTicketAbiVersion()I` to return `3`.
+
+`CheckWake.tla` covers the first check in `engine/tick.rs`. A resume requested
+during the check can leave librqbit paused when the check finishes. For the
+first second, `ensure_running` asks the planner to run again as soon as that
+happens. Later completions rely on the regular tick. Both use the same
+planner, so a hold can still prevent the start. `Plan` represents either
+pass. `resume_during_initial_check_wakes_the_planner` drives the check and
+scheduler on separate runtimes to exercise this ordering.

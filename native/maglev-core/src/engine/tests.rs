@@ -183,6 +183,39 @@ fn suspend_at_store<F: Future>(mut add: std::pin::Pin<&mut F>) -> Runtime {
 }
 
 #[test]
+fn resume_during_initial_check_wakes_the_planner() {
+    admission_fixture("check-wake", |engine, resolved| {
+        // Hold the only async worker so the spawned check waits for the first
+        // tick. The caller drives add_resolved and the blocking pool handles I/O.
+        let io = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().unwrap();
+        let (ready, started) = std::sync::mpsc::channel();
+        let (release, wait) = std::sync::mpsc::channel::<()>();
+        io.spawn(async move {
+            ready.send(()).unwrap();
+            let _ = wait.recv();
+        });
+        started.recv().unwrap();
+        let id = &resolved.info_hash;
+        engine.meta.lock().insert(id, TorrentMeta {
+            added_at: now_secs(), timing: Timing::new(), queued: true, ..Default::default()
+        });
+        io.block_on(engine.add_resolved(&resolved, &AddOptions::default())).unwrap();
+        let h = engine.find(MaglevEngine::parse_id(id).unwrap().1).unwrap();
+        assert_eq!(rq_state(&h.stats()), RqState::Initializing { paused: true });
+        engine.run(OP_TIMEOUT, engine.tick()).unwrap();
+        assert_eq!(rq_state(&h.stats()), RqState::Initializing { paused: false });
+        drop(release);
+        engine.run(OP_TIMEOUT, h.wait_until_initialized()).unwrap().unwrap();
+        // The fixture disables the periodic loop. Only the completion can signal.
+        engine.run(OP_TIMEOUT, engine.check_wake.notified()).unwrap();
+        assert_eq!(rq_state(&h.stats()), RqState::Paused);
+        engine.run(OP_TIMEOUT, engine.tick()).unwrap();
+        assert_eq!(rq_state(&h.stats()), RqState::Live);
+        assert!(!h.stats().finished);
+    });
+}
+
+#[test]
 fn governance_waits_for_initial_admission_before_resuming() {
     admission_fixture("start", |engine, resolved| {
         let id = &resolved.info_hash;
