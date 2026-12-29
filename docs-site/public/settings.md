@@ -1,8 +1,8 @@
 # Maglev settings reference
 
-_Complete index of all 40 Settings screens and 263 options in Maglev for Android, with plain-English explanations and defaults._
+_Complete index of all 40 Settings screens and 269 options in Maglev for Android, with plain-English explanations and defaults._
 
-Use the search box at the top of the **Settings** tab in Maglev to jump directly to any option and highlight it. This page lists all 263 options across 40 screens.
+Use the search box at the top of the **Settings** tab in Maglev to jump directly to any option and highlight it. This page lists all 269 options across 40 screens.
 
 ## About
 
@@ -44,6 +44,12 @@ Use the search box at the top of the **Settings** tab in Maglev to jump directly
 | UPnP | Connection | Asks your router to open the incoming port automatically. Default: On. |
 | DHT | Connection | Finds peers without a tracker through the distributed hash table. Default: On. |
 | Local peer discovery | Connection | Finds peers for the same torrent on your local network. Default: On. |
+| Default trackers | General | No note yet. |
+| Use built-in trackers | General | No note yet. |
+| Custom trackers | General | No note yet. |
+| Import from URL | General | No note yet. |
+| Refresh every 24 hours | General | No note yet. |
+| Refresh now | General | No note yet. |
 | SOCKS5 proxy | Proxy | Sends peer and web traffic through a SOCKS5 proxy. Default: Off. |
 | Host | Proxy | The address of the SOCKS5 proxy. Default: 127.0.0.1. |
 | Port | Proxy | The port the SOCKS5 proxy listens on. Default: 1080. |
