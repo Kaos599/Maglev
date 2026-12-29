@@ -2567,15 +2567,18 @@ impl DebridJobs {
                 let queued = j.retry_at_ms.filter(|_| j.there_answers > 0);
                 let check_at = j.settle_at_ms.max(queued)
                     .filter(|at| j.phase == Phase::Adding && !in_flight && j.service != Service::Premiumize && *at > now_ms);
+                let selected = j.chosen.as_ref().map(|keys| keys.iter().collect::<HashSet<_>>());
+                let implicit_single = j.implicit_single();
+                let mut children = HashMap::new();
+                for child in &j.children {
+                    children.entry(&child.file_key).or_insert(&child.download_id);
+                }
                 let files: Vec<Value> = j
                     .files
                     .iter()
                     .map(|f| {
-                        let chosen = match &j.chosen {
-                            Some(k) => k.contains(&f.key),
-                            None => j.implicit_single(),
-                        };
-                        let download_id = j.children.iter().find(|c| c.file_key == f.key).map(|c| c.download_id.clone());
+                        let chosen = selected.as_ref().map_or(implicit_single, |keys| keys.contains(&f.key));
+                        let download_id = children.get(&f.key);
                         json!({ "key": f.key, "path": f.path, "size": f.size, "chosen": chosen, "download_id": download_id })
                     })
                     .collect();
@@ -5028,6 +5031,27 @@ mod tests {
         let j = only_job(&r);
         assert_eq!((j.phase, j.still_on_service, j.error.is_none()), (Phase::Done, true, true));
         assert!(r.net.log.lock().is_empty());
+    }
+
+    #[test]
+    fn snapshots_keep_file_order_and_the_first_child_for_each_key() {
+        let r = rig("snapshot-file-order");
+        let mut job = Job::new("saved".into(), Service::TorBox, MAGNET.into(), HASH.into(), 100);
+        job.files = ["c", "b", "a"].into_iter()
+            .map(|key| JobFile { key: key.into(), path: key.into(), size: 1, service_id: key.into() })
+            .collect();
+        job.chosen = Some(vec!["a".into(), "c".into(), "a".into()]);
+        job.children = [("a", "first"), ("c", "second"), ("a", "later")].into_iter()
+            .map(|(key, id)| Child { file_key: key.into(), download_id: id.into(), transfer_instance: None })
+            .collect();
+        assert_eq!(job.wanted_files().iter().map(|f| f.key.as_str()).collect::<Vec<_>>(), ["c", "a"]);
+        r.jobs.insert_for_test(job);
+
+        assert_eq!(r.jobs.snapshots(1)[0]["files"], json!([
+            { "key": "c", "path": "c", "size": 1, "chosen": true, "download_id": "second" },
+            { "key": "b", "path": "b", "size": 1, "chosen": false, "download_id": null },
+            { "key": "a", "path": "a", "size": 1, "chosen": true, "download_id": "first" }
+        ]));
     }
 
     /// Mark a saved job as an older version may have left it: sent to a service although its source is restricted.
