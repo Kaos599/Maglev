@@ -10,6 +10,7 @@
 //!
 //! Nothing here logs a link, and no key ever leaves memory.
 
+pub mod captions;
 pub mod dash;
 pub mod fetch;
 pub mod hls;
@@ -453,6 +454,8 @@ impl Segment {
 #[derive(Debug, Clone, PartialEq)]
 pub struct MediaPlan {
     pub init: Option<Segment>,
+    /// Additional HLS initialization sections must describe the same track.
+    pub later_maps: Vec<Segment>,
     pub segments: Vec<Segment>,
     pub duration_sec: f64,
     /// fMP4 / CMAF (has an init segment or `.m4s`-like names). Otherwise MPEG-TS.
@@ -475,6 +478,10 @@ impl MediaPlan {
 pub enum TrackRole {
     /// One track holds everything (muxed audio).
     Main,
+    /// A standalone audio representation has no picture to rewrap.
+    SoundOnly,
+    Vtt,
+    Ttml,
     Video,
     Audio,
 }
@@ -531,6 +538,13 @@ impl Resolved {
 
     /// `ts` only for a single MPEG-TS track; everything else ends up as `mp4`.
     pub fn extension(&self) -> &'static str {
+        if let [track] = &self.tracks[..] {
+            match track.role {
+                TrackRole::Vtt => return "vtt",
+                TrackRole::Ttml => return "ttml",
+                _ => {}
+            }
+        }
         if self.mux_needed() || self.tracks.iter().any(|t| t.fmp4) {
             "mp4"
         } else {
@@ -650,9 +664,27 @@ fn media_of(doc: hls::Doc) -> Result<MediaPlan, StreamError> {
     }
 }
 
+// Distinct CDN addresses can serve identical initialization data. Only
+// collapse them after comparing the bytes. A codec change needs a new file.
+async fn verify_maps(ctx: &fetch::ReqCtx, plan: &MediaPlan) -> Result<(), ResolveFail> {
+    if plan.later_maps.is_empty() { return Ok(()); }
+    let first = plan.init.as_ref().ok_or(StreamError::ChangedInit)?;
+    const LIMIT: u64 = 1024 * 1024;
+    let init = fetch::fetch_vec(ctx, &first.url, first.range, LIMIT).await?;
+    if init.is_empty() { return Err(StreamError::ChangedInit.into()); }
+    for map in &plan.later_maps {
+        if fetch::fetch_vec(ctx, &map.url, map.range, LIMIT).await? != init {
+            return Err(StreamError::ChangedInit.into());
+        }
+    }
+    Ok(())
+}
+
 async fn fetch_media(ctx: &fetch::ReqCtx, url: &str) -> Result<MediaPlan, ResolveFail> {
     let (text, final_url) = fetch::fetch_text(ctx, url).await?;
-    Ok(media_of(hls::parse(&text, &final_url)?)?)
+    let plan = media_of(hls::parse(&text, &final_url)?)?;
+    verify_maps(ctx, &plan).await?;
+    Ok(plan)
 }
 
 fn track_of(role: TrackRole, plan: &MediaPlan) -> TrackPlan {
@@ -734,6 +766,12 @@ pub async fn resolve_for_mode(ctx: &fetch::ReqCtx, url: &str, spec: &StreamSpec,
     match found {
         Detected::Hls => match hls::parse(&text, &final_url)? {
             hls::Doc::Master(m) => {
+                if spec.variant_id.starts_with("sub1") {
+                    let c = captions::select(&m.subtitles, spec, audio_only)?;
+                    let p = fetch_media(ctx, &c.uri).await?;
+                    if p.init.is_some() || p.fmp4 { return Err(StreamError::Unsupported.into()); }
+                    return Ok(captions::resolve(c, p.segments, p.duration_sec));
+                }
                 let sel = plan::select_hls(&m, spec)?;
                 if !audio_only && sel.audio_uri.is_some() && incompatible_join_audio(sel.codecs.as_deref()) {
                     return Err(StreamError::Unsupported.into());
@@ -767,11 +805,17 @@ pub async fn resolve_for_mode(ctx: &fetch::ReqCtx, url: &str, spec: &StreamSpec,
                 }
                 let no_video_dimensions = m.variants.iter().filter(|v| v.uri == sel.video_uri)
                     .all(|v| v.width.is_none() && v.height.is_none());
+                if no_video_dimensions && sel.audio_uri.is_none()
+                    && sel.codecs.as_deref().is_some_and(|cs| cs.split(',').all(plan::hls_audio_codec))
+                {
+                    tracks[0].role = TrackRole::SoundOnly;
+                }
                 let tagged = tagged_aac(sel.codecs.as_deref(), sel.audio_language.as_deref(),
                     sel.audio_uri.is_none() && no_video_dimensions);
                 Ok(Resolved { tagged_aac_audio_only: tagged, tracks, audio_language: sel.audio_language, duration_sec: video.duration_sec, est_bytes: est, height: sel.height })
             }
             hls::Doc::Media(p) => {
+                verify_maps(ctx, &p).await?;
                 if !plan::matches_hls_media(&final_url, spec) {
                     return Err(StreamError::Unsupported.into());
                 }
@@ -787,6 +831,10 @@ pub async fn resolve_for_mode(ctx: &fetch::ReqCtx, url: &str, spec: &StreamSpec,
         },
         Detected::Dash => {
             let d = dash::parse(&text, &final_url)?;
+            if spec.variant_id.starts_with("sub1") {
+                let c = captions::select(&d.subtitles, spec, audio_only)?;
+                return Ok(captions::resolve(c, vec![Segment::plain(c.uri.clone())], d.duration_sec));
+            }
             let (video, audio) = plan::select_dash(&d, spec)?;
             if !audio_only && audio.is_some_and(|a| incompatible_join_audio(a.codecs.as_deref())) {
                 return Err(StreamError::Unsupported.into());
@@ -803,6 +851,7 @@ pub async fn resolve_for_mode(ctx: &fetch::ReqCtx, url: &str, spec: &StreamSpec,
                         est = Some(v + x);
                     }
                 }
+                None if d.video.is_empty() => tracks.push(track_of(TrackRole::SoundOnly, &vp)),
                 None => tracks.push(track_of(TrackRole::Main, &vp)),
             }
             // In an audio-only MPD the first selected representation is itself the sound track.

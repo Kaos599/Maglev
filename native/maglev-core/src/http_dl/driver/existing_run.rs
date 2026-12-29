@@ -579,7 +579,12 @@ impl Downloads {
                 }
             }
         };
-        let slice = if track.fmp4 { &data[..] } else { super::stream_run::strip_ts_prefix(&data) };
+        let caption;
+        let slice = if matches!(track.role, stream::TrackRole::Vtt | stream::TrackRole::Ttml) {
+            let Some(text) = stream::captions::text(track.role, saved.done - 1, &data) else { return false };
+            caption = text;
+            &caption[..]
+        } else if track.fmp4 { &data[..] } else { super::stream_run::strip_ts_prefix(&data) };
         slice.len() as u64 == n && on_disk(n).is_some_and(|tail| stream::plan::last_segment_matches(saved, slice, &tail))
     }
 }

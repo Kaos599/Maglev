@@ -195,6 +195,24 @@ class BlocklistTest {
         assertEquals(emptyList<String>(), DnsAnswer.cnameChain(msg, "metrics.example.com")!!.chain)
     }
 
+    @Test fun directAddressFinishesWithoutWaitingForASecondFamily() {
+        for ((type, size) in listOf(1 to 4, 28 to 16)) {
+            val future = CompletableFuture<List<String>?>()
+            val pending = Pending("metrics.example.com", future) { _, _ -> }
+            pending.answer(type == 1, DnsAnswer.cnameChain(message(listOf(record(ptr, type, 60, ByteArray(size)))), pending.key))
+            assertTrue(future.isDone)
+            assertEquals(emptyList<String>(), future.get())
+            assertFalse(pending.setCancel(type != 1) {})
+        }
+    }
+
+    @Test fun unrelatedOrMalformedAddressesDoNotSuppressTheFallback() {
+        val host = "metrics.example.com"
+        for (rr in listOf(record(name("other", "com"), 1, 60, ByteArray(4)), record(ptr, 28, 60, ByteArray(4)))) {
+            assertFalse(DnsAnswer.cnameChain(message(listOf(rr)), host)!!.directAddress)
+        }
+    }
+
     @Test fun cnameChainStopsAtLoop() {
         val msg = message(listOf(
             record(byteArrayOf(0xc0.toByte(), 12), 5, 60, name("a", "tracker", "net")),

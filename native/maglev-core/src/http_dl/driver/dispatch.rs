@@ -895,7 +895,7 @@ impl Downloads {
     /// disk. Only the rename runs under the list lock, and only when the download is still there and nothing has written
     /// or deleted its sidecar since `ticket` (`Live::sidecar_changed`): a pause or the shutdown has written its own
     /// sidecar, a removal has deleted it, and neither may be undone by an older snapshot. A write that loses is dropped
-    /// with its temp file; the next one comes 2 s later. Blocking file IO.
+    /// with its temp file; the next checkpoint retries it. Blocking file IO.
     pub(super) fn save_side(&self, id: &str, ticket: u64, side: &Sidecar, path: &Path) -> bool {
         matches!(self.put_side(id, ticket, side, path), Some(Ok(())))
     }

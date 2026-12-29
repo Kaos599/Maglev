@@ -243,7 +243,7 @@ check('a single MPEG-TS stream is rewrapped into MP4 and kept as .ts when that f
   // Saved with the download; records from before the field load as false and keep their .ts name.
   assert(/#\[serde\(default\)\]\s*pub remux_to_mp4: bool/.test(driver), 'DlRecord.remux_to_mp4 with a serde default');
   // Set once, from the plan, never for an audio save.
-  assert(/let rewrap = !extract && resolved\.remuxable_ts\(st\.kind\)/.test(run), 'the flag follows the plan, not a switch');
+  assert(/let rewrap = !extract && \(resolved\.remuxable_ts\(st\.kind\) \|\| fragmented\)/.test(run), 'the flag follows the plan, not a switch');
   assert(/rec\.remux_to_mp4 = rewrap/.test(run), 'the flag is set when the name is picked');
   // The rewrap waits like a join, and a failed one finishes as .ts instead of MUX_FAILED.
   assert(/resolved\.mux_needed\(\) \|\| extract \|\| rewrap/.test(run), 'a rewrap waits in verifying');

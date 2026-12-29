@@ -5,7 +5,7 @@
 //! a strong ETag.
 //!
 //! - The part file is pre-allocated and every segment writes at its own offsets (`pwrite`), so there is no
-//!   re-assembly. The sidecar holds one `{start, end, pos}` per segment and is flushed at most every 2 s.
+//!   re-assembly. The sidecar holds one `{start, end, pos}` per segment and is periodically checkpointed after progress.
 //! - One task per segment, all inside the download's one transfer task (a `JoinSet`): pausing or removing the
 //!   download aborts the transfer task, which drops the set and so stops every segment.
 //! - The per-download speed limit is paced against the bytes of ALL segments together. The global limit is the
@@ -1117,7 +1117,7 @@ impl Downloads {
         let mut clock = StallClock::new(Instant::now());
         let mut tick = tokio::time::interval(REPORT_EVERY);
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-        let mut last_flush = Instant::now();
+        let mut checkpoint = Checkpoint::new(held_of(&side.segments));
         let mut last_report = Instant::now();
         let mut last_bytes = 0u64;
         let mut bps_smooth: f64 = 0.0;
@@ -1166,6 +1166,9 @@ impl Downloads {
             let mut refused_itself = 0u32;
             // A tail got a check with nothing else left to do, and is asked for once more.
             let mut tail_checked = false;
+            // One periodic snapshot at a time. Drain it before any terminal
+            // flush or change of layout owner.
+            let mut saves: JoinSet<(Sidecar, Option<Event>)> = JoinSet::new();
             let outcome = loop {
                 let now = Instant::now();
                 deferred.retain(|&(idx, until)| {
@@ -1246,6 +1249,13 @@ impl Downloads {
                     break Outcome::AllDone;
                 }
                 tokio::select! {
+                    saved = saves.join_next(), if !saves.is_empty() => {
+                        match saved {
+                            Some(Ok((saved, None))) => side = saved,
+                            Some(Ok((_, Some(ev)))) => break Outcome::Event(ev),
+                            _ => break Outcome::Event(Event::StorageGone),
+                        }
+                    }
                     joined = set.join_next_with_id(), if !set.is_empty() => {
                         let (tid, res, was_taker) = match joined {
                             None => continue,
@@ -1481,11 +1491,8 @@ impl Downloads {
                         if alive != Some(true) {
                             break Outcome::Stopped;
                         }
-                        if last_flush.elapsed() >= SIDECAR_FLUSH {
-                            last_flush = Instant::now();
-                            if let Some(ev) = self.checkpoint_changes(id, &shared, &layout, &mut side, &side_path) {
-                                break Outcome::Event(ev);
-                            }
+                        if saves.is_empty() && checkpoint.due(held, Instant::now()) {
+                            self.checkpoint_changes(id, &shared, &layout, &side, &side_path, &mut saves);
                         }
                         // Each part's own speed, from how far its written position moved.
                         let secs = last_speed.elapsed().as_secs_f64().max(0.001);
@@ -1577,6 +1584,12 @@ impl Downloads {
             set.abort_all();
             while set.join_next().await.is_some() {}
             drop(set);
+            let outcome = match saves.join_next().await {
+                Some(Ok((saved, None))) => { side = saved; outcome }
+                Some(Ok((_, Some(ev)))) => Outcome::Event(ev),
+                Some(Err(_)) => Outcome::Event(Event::StorageGone),
+                None => outcome,
+            };
 
             // A fallback GET can cover every unfinished range. Wait only at this transition,
             // after all workers have joined. Independent ranges can run during normal retries.
@@ -1879,33 +1892,44 @@ impl Downloads {
     /// Compare the entire layout, since moving a boundary need not change the total held.
     /// Stop and final flushes always go through the unconditional path.
     fn checkpoint_changes(
-        &self, id: &str, shared: &PartsShared, layout: &[Segment], side: &mut Sidecar, path: &Path,
-    ) -> Option<Event> {
-        if layout == side.segments { return None; }
-        self.flush_parts(id, shared, side, path)
+        self: &Arc<Self>, id: &str, shared: &Arc<PartsShared>, layout: &[Segment], side: &Sidecar, path: &Path,
+        saves: &mut JoinSet<(Sidecar, Option<Event>)>,
+    ) {
+        if layout == side.segments || !saves.is_empty() { return; }
+        // Capture the generation before the snapshot. A delayed worker must
+        // never acquire the ticket belonging to a later pause or restart.
+        let Some((ticket, ())) = self.side_ticket(id, |_| ()) else { return };
+        let (manager, key, parts) = (self.clone(), id.to_owned(), shared.clone());
+        let (mut copy, path) = (side.clone(), path.to_owned());
+        saves.spawn_blocking(move || {
+            let error = manager.sync_parts(&key, &parts, &mut copy, &path, ticket);
+            (copy, error)
+        });
     }
 
     /// Saves the layout of a split run, once its bytes are on storage. When they can't be put there the older record stays,
     /// and what comes back is the event to stop with (`sync_failed`).
     fn flush_parts(&self, id: &str, shared: &PartsShared, side: &mut Sidecar, path: &Path) -> Option<Event> {
         let (ticket, ()) = self.side_ticket(id, |_| ())?;
-        tokio::task::block_in_place(|| {
-            // Snapshot first, then sync: a position only advances after its bytes are written, so every byte the
-            // snapshot claims is on disk once sync_data succeeds. Syncing first could record bytes written after it.
-            let segments = shared.snapshot();
-            match self.sync_bytes(id, || shared.file.sync_data()) {
-                Ok(Synced::OnStorage) => {
-                    side.segments = segments;
-                    if !self.save_side(id, ticket, side, path) {
-                        // Retry publication even if no further bytes arrive.
-                        side.segments.clear();
-                    }
-                    None
+        tokio::task::block_in_place(|| self.sync_parts(id, shared, side, path, ticket))
+    }
+
+    fn sync_parts(&self, id: &str, shared: &PartsShared, side: &mut Sidecar, path: &Path, ticket: u64) -> Option<Event> {
+        // Snapshot first, then sync: a position only advances after its bytes are written, so every byte the
+        // snapshot claims is on disk once sync_data succeeds. Syncing first could record bytes written after it.
+        let segments = shared.snapshot();
+        match self.sync_bytes(id, || shared.file.sync_data()) {
+            Ok(Synced::OnStorage) => {
+                side.segments = segments;
+                if !self.save_side(id, ticket, side, path) {
+                    // Retry publication even if no further bytes arrive.
+                    side.segments.clear();
                 }
-                Ok(Synced::NoSyncHere) => None,
-                Err(ev) => Some(ev),
+                None
             }
-        })
+            Ok(Synced::NoSyncHere) => None,
+            Err(ev) => Some(ev),
+        }
     }
 
     /// The ranged GET of one segment, with the same headers as every other request of the download.
@@ -4599,11 +4623,21 @@ mod tests {
         assert!(d.flush_parts("dl_a", &shared, &mut side, &path).is_none());
         assert_eq!(Sidecar::load(&path).unwrap().segments, shared.snapshot());
         *d.sync_fails_test.lock() = Some(libc::ENOSPC);
-        for _ in 0..5 {
-            assert!(d.checkpoint_changes("dl_a", &shared, &shared.snapshot(), &mut side, &path).is_none());
-        }
-        *shared.segs.lock() = vec![Segment { start: 0, end: 799, pos: 600 }, Segment { start: 800, end: 999, pos: 800 }];
-        assert!(d.checkpoint_changes("dl_a", &shared, &shared.snapshot(), &mut side, &path).is_some());
+        let shared = Arc::new(shared);
+        _rt.block_on(async {
+            let mut saves = JoinSet::new();
+            for _ in 0..5 {
+                d.checkpoint_changes("dl_a", &shared, &shared.snapshot(), &side, &path, &mut saves);
+                assert!(saves.is_empty());
+            }
+            *shared.segs.lock() = vec![Segment { start: 0, end: 799, pos: 600 }, Segment { start: 800, end: 999, pos: 800 }];
+            for _ in 0..2 {
+                d.checkpoint_changes("dl_a", &shared, &shared.snapshot(), &side, &path, &mut saves);
+            }
+            assert_eq!(saves.len(), 1);
+            let (_, error) = saves.join_next().await.unwrap().unwrap();
+            assert!(matches!(error, Some(Event::Enospc)));
+        });
         assert_eq!(Sidecar::load(&path).unwrap().segments.len(), 1);
         let _ = std::fs::remove_dir_all(&dir);
     }

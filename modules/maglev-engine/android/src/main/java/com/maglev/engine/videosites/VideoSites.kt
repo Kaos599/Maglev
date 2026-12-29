@@ -633,6 +633,8 @@ object VideoSites {
         @Volatile var error: VideoSitesException? = null
         @Volatile var finished = false
         @Volatile var killing = false
+        var publishCaptions: (() -> Unit)? = null
+        @Volatile var captionCall: okhttp3.Call? = null
         /** An `auto` read that must not go on with your account any more ([leaveAccountOut]). */
         @Volatile var accountOut = false
         /** Disconnects this read's photo or Spotlight lookup (a Stop must not wait for it). */
@@ -1004,7 +1006,11 @@ object VideoSites {
                 }
                 read.cache.release(last = read.holders.isEmpty())
             }
-            write?.invoke()
+            // A handoff to private browsing also discards the pending caption links.
+            if (write != null) {
+                read.publishCaptions?.invoke()
+                write()
+            }
         }
     }
 
@@ -1564,6 +1570,9 @@ object VideoSites {
         // Some sites (TikTok) only serve a link with the cookies its page set: the downloader gets them from here. Only a
         // read that is answered takes one of the kept reads, so failed reads never push out a good read's cookies.
         val keepsCookies = ReadCookies.noteRead(cookies)
+        if (acct == null && !read.memoryOnly && !keepsCookies && !read.killing && !raw.has("entries")) {
+            read.publishCaptions = captionLinks.stage(read.url, raw)
+        }
         val text = trimmed.toString()
         // A tweet's answer is cached by photosOr once its photos are looked for: caching it now would hand a video-only answer to a second reader meanwhile.
         // An answer whose links need the read's cookies is never cached (see [Answer]).
@@ -1644,6 +1653,7 @@ object VideoSites {
             if (read.holders.isNotEmpty() || read.finished) return true
             read.killing = true
             read.photoStop.stop()
+            read.captionCall?.cancel()
             if (readsByKey[read.key] === read) readsByKey.remove(read.key)
         }
         Thread({
@@ -1819,6 +1829,7 @@ object VideoSites {
             sharedPlaylist = null
         }
         listAnswers.clear()
+        captionLinks.clear()
         playerCache.clear(playerCacheDir(context))
         try {
             cacheDir(context).listFiles()?.forEach { it.delete() }
@@ -2154,8 +2165,8 @@ object VideoSites {
 
     /**
      * Keeps only what the app needs: title, thumbnail, duration, site, live state, the formats' addresses, codecs,
-     * sizes and headers, and the subtitle languages (`{language: [ext]}`, no links: they expire, so subtitles are
-     * fetched again at add time). A page with several videos gives its first one and says how many in `playlist_count`;
+     * sizes and headers, and the subtitle languages (`{language: [ext]}`, no links in the saved answer).
+     * A page with several videos gives its first one and says how many in `playlist_count`;
      * with [position] (1-based) it gives the video at that place when there is one there. A single plain address becomes a
      * list of one ([formatsOf]). yt-dlp's per-format `cookies`
      * never go into the answer; with [cookies] each kept format's field is put there by its link, for [ReadCookies].
@@ -2339,7 +2350,7 @@ object VideoSites {
         return if (out.length() > 0) out else null
     }
 
-    private val SUBTITLE_EXTS = setOf("vtt", "srt", "ttml", "srv1", "srv2", "srv3", "json3")
+    private val SUBTITLE_EXTS = setOf("vtt", "srt", "ttml", "dfxp", "srv1", "srv2", "srv3", "json3")
 
     // endregion
 
@@ -2599,12 +2610,13 @@ object VideoSites {
 
     // region subtitles
 
+    private val captionLinks = CaptionLinks()
+
     /**
-     * Saves the site's subtitles for [languages] into [dir] with a short second yt-dlp call (the read's subtitle links
-     * expire quickly). Returns the files written; an empty list when the site gave none. Throws [VideoSitesException].
+     * Tries fresh public links first, then asks yt-dlp for [languages] on a miss or expiry.
+     * Returns the files written, or an empty list when the site gave none. Throws [VideoSitesException].
      * [signIn] is `auto` or `off`: like a read, the call starts without your account and uses it only when the site asks
-     * and is listed. [onRunning] is called on this thread right before each yt-dlp process starts, after yt-dlp is
-     * ready and its file lock is held.
+     * and is listed. [onRunning] starts the caption deadline when the direct request or extractor starts.
      */
     fun fetchSubtitles(
         context: Context, url: String, languages: List<String>, dir: java.io.File, holder: String = newHolder(), signIn: String? = null,
@@ -2623,9 +2635,21 @@ object VideoSites {
             read.holders += holder
             readsByHolder[holder] = read
         }
-        // A second short call: it never takes more than the read limit, or the staged subtitles end as failed.
         limitRead(holder, null)
         try {
+            // The direct caption client has no page proxy. Let the extractor route these reads.
+            if (mode == SIGN_IN_AUTO && pageProxy() == null) {
+                val files = captionLinks.save(clean, languages, dir) { url ->
+                    onRunning?.invoke()
+                    captionLinks.request(url) { call ->
+                        read.captionCall = call
+                        !read.killing
+                    }
+                }
+                read.captionCall = null
+                if (read.killing) throw VideoSitesException(CANCELLED, "Stopped.")
+                if (files != null) return files
+            }
             ensureReadReady(context) { read.killing }
             val once = { acct: Account? ->
                 runRequest(
@@ -2636,10 +2660,10 @@ object VideoSites {
                         it.addOption("--write-subs")
                         it.addOption("--write-auto-subs")
                         it.addOption("--sub-langs", languages.filter { l -> SUBTITLE_LANG.matches(l) }.joinToString(","))
-                        it.addOption("--sub-format", "vtt/srt/best")
+                        it.addOption("--sub-format", "vtt/srt/ttml/dfxp/best")
                         it.addOption("-o", java.io.File(dir, "sub.%(ext)s").absolutePath)
                     },
-                    finish = { _, _ -> dir.listFiles()?.filter { it.isFile && (it.name.endsWith(".vtt") || it.name.endsWith(".srt")) } ?: emptyList() },
+                    finish = { _, _ -> dir.listFiles()?.filter { it.isFile && (it.extension in setOf("vtt", "srt", "ttml", "dfxp")) } ?: emptyList() },
                     onRunning = onRunning,
                 )
             }

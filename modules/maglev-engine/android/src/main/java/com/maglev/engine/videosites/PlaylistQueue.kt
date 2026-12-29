@@ -13,7 +13,9 @@ import com.maglev.engine.share.LinkSignIn
 import com.maglev.engine.share.QuickShareAdd
 import com.maglev.engine.share.QuickSharePrefs
 import com.maglev.engine.util.Json
+import com.maglev.engine.videosites.signin.Need
 import com.maglev.engine.videosites.signin.SignInException
+import com.maglev.engine.videosites.signin.SignInFiles
 import com.maglev.engine.videosites.signin.SignInGrants
 import com.maglev.engine.videosites.signin.SignInSites
 import org.json.JSONArray
@@ -47,7 +49,7 @@ internal class QueueCloseRetryGate {
  * picked in Choose videos, added one at a time under the foreground service, with every step written to disk first.
  *
  * - An entry is marked `reading`, read with a 90 s limit (then its read is killed and it's `timeout`), marked
- *   `adding`, added, and given its result. Nothing else moves while it runs.
+ *   `adding`, added, and given its result. Only the next playlist read may overlap it.
  * - Stop adding kills the read and gives every entry left `stopped`. The add itself checks the queue still runs under
  *   [VideoWork.lock], which Stop also takes, so nothing is added after the tap.
  * - The engine never refuses an add for space (on a full disk it adds the download paused with `storage_full`), so the
@@ -169,6 +171,7 @@ object PlaylistQueue {
                 .put("title", (e["title"] as? String) ?: "")
                 .put("url", url)
                 .put("result", "waiting")
+            if (useAccount) QueueRetryRules.accountHint(url, usedSite)?.let { entry.put("accountRetrySite", it) }
             // In a queue of a post's photos and videos ("All"): a photo is saved as the photo whatever the queue's quality, and a video under its own title.
             (e["kind"] as? String)?.takeIf { it == "photo" || it == "video" }?.let { entry.put("kind", it) }
             // The position in the playlist as the screen wrote it ("01"): the file is named "01 - Title". Digits only.
@@ -775,7 +778,7 @@ object PlaylistQueue {
                 }
             }
         }
-        if (cancelRead && currentQueue == id) currentHolder?.let { VideoSites.cancel(it) }
+        if (cancelRead) cancelReads(id)
         // After the VideoWork step: the queue's grant ends with it.
         if (!closeOutSafely(c, id)) return Json.failure("INTERNAL", "Couldn't finish stopping the list. Try again.")
         EngineHost.pollNow()
@@ -804,6 +807,7 @@ object PlaylistQueue {
                 // Out of memory too: the lists stay on disk and the next start goes on, where letting it through would close Maglev.
                 Log.w(TAG, "queue runner stopped: ${t.javaClass.simpleName}")
             } finally {
+                discardAhead()
                 running.set(false)
                 EngineHost.pollNow()
             }
@@ -1025,8 +1029,10 @@ object PlaylistQueue {
                     if ((r == "failed" && x.optString("code") in NEEDS_ACCOUNT) || (r == "listStopped" && listStoppedForAccount)) {
                         x.put("result", "waiting")
                         val knownSite = x.optString("site")
-                        // Only a refused entry on its own site can skip the anonymous attempt.
-                        if (r == "failed" && x.optString("code") in setOf(VideoSites.NEEDS_LOGIN, SIGN_MISSING) &&
+                        // A stopped entry never ran. Its own site must be one the user just approved.
+                        val ownSite = SignInSites.siteOf(x.optString("url"))
+                        if (r == "listStopped" && ownSite != null && ownSite in again) x.put("accountRetrySite", ownSite)
+                        else if (r == "failed" && x.optString("code") in setOf(VideoSites.NEEDS_LOGIN, SIGN_MISSING) &&
                             knownSite.isNotEmpty() && knownSite == SignInSites.siteOf(x.optString("url"))
                         ) x.put("accountRetrySite", knownSite)
                         else x.remove("accountRetrySite")
@@ -1242,6 +1248,7 @@ object PlaylistQueue {
             // A queue Stop Maglev held meanwhile is skipped here; one whose add was on its way is held at that add.
             val q = nextRunning(c) ?: return true
             val qid = q.getString("id")
+            if (ahead != null && ahead?.queue != qid) discardAhead()
             if (q.optString("state") == "undoing") {
                 // A remove the engine refused leaves the queue undoing for another attempt.
                 // It steps aside for a while (other queues carry on) and the runner is kicked again to retry it.
@@ -1775,6 +1782,66 @@ object PlaylistQueue {
 
     // endregion
 
+    /** Read one neighbour in parallel, never add it until its own turn. The worker receives only
+     * immutable values, since the queue can be saved, stopped or retried while it is reading. */
+    private class Ahead(
+        val queue: String, val run: String, val entry: String, val url: String, val holder: String,
+        val answer: Future<Result<VideoSites.Answer>>, val timeout: AtomicBoolean,
+        val generation: Long, val consent: String,
+    )
+
+    private val reader = Executors.newSingleThreadExecutor { r -> Thread(r, "maglev-next-video").apply { isDaemon = true } }
+    @Volatile private var ahead: Ahead? = null
+
+    private fun discardAhead(queue: String? = null) {
+        val drop = synchronized(addLock) {
+            ahead?.takeIf { queue == null || it.queue == queue }?.also { ahead = null }
+        }
+        drop?.let { VideoSites.cancel(it.holder) }
+    }
+
+    private fun cancelReads(id: String) {
+        discardAhead(id)
+        if (currentQueue == id) currentHolder?.let { VideoSites.cancel(it) }
+    }
+
+    private fun readAhead(c: Context, q: JSONObject, e: JSONObject, budget: Int, snap: Map<String, Any?>) {
+        // Mixed batches have separate site stops, and post entries can share the same read.
+        if (budget < 2 || q.optBoolean("batch") || q.optBoolean("noSite") || e.has("kind") || isPhoto(q, e) ||
+            EngineHost.wifiOnlyBlocked()) return
+        val list = q.getJSONArray("entries")
+        val at = (0 until list.length()).firstOrNull { list.getJSONObject(it).optString("id") == e.optString("id") } ?: return
+        val next = list.optJSONObject(at + 1) ?: return
+        if (next.optString("result") != "waiting" || next.has("kind")) return
+        val url = next.getString("url")
+        if (Json.list(snap["downloads"]).any { it["state"] == "error" && VideoWork.pageLinkMatches(it["page_url"] as? String, url) }) return
+        val qid = q.getString("id")
+        val run = q.optString("cleanupRun")
+        val eid = next.getString("id")
+        val mode = q.optString("signIn", VideoSites.SIGN_IN_AUTO)
+        val site = next.optString("accountRetrySite").ifEmpty { null }
+        val token = VideoSites.newHolder()
+        val timeout = AtomicBoolean()
+        synchronized(addLock) {
+            val live = VideoWork.load(c, qid)
+            if (live == null || live.optString("state") != "running" || live.optString("cleanupRun") != run ||
+                EngineHost.videoHeld(c, qid) || !VideoJobs.readSlots.acquire(token, budget)) return
+            VideoSites.reserve(token)
+            val generation = SignInFiles.readCacheGeneration()
+            val consent = SignInGrants.postGeneration()
+            val result = reader.submit<Result<VideoSites.Answer>> {
+                val limit = timer.schedule({ timeout.set(true); VideoSites.cancel(token) }, ENTRY_LIMIT_MS, TimeUnit.MILLISECONDS)
+                try {
+                    runCatching { VideoSites.read(c, url, token, signIn = mode, queueId = qid, accountRetrySite = site) }
+                } finally {
+                    limit.cancel(false)
+                    VideoJobs.readSlots.release(token)
+                }
+            }
+            ahead = Ahead(qid, run, eid, url, token, result, timeout, generation, consent)
+        }
+    }
+
     /**
      * A video page. For a playlist entry or a batch's video: read with the 90 s limit, pick by quality, check space, mark
      * `adding`, add under the lock. [quiet] is a batch link that was not a file and is read as a guess (20 s): a page with
@@ -1814,22 +1881,47 @@ object PlaylistQueue {
         val live = if (batch) isRunning(c, qid) else updateMemory(c, qid, eid) { _, x -> x.put("result", "reading") }
         if (!live) return
         val holder = "queue-$qid-$eid"
-        // Registered before Stop can see it, so a Stop between here and the read's start still stops the read.
-        VideoSites.reserve(holder)
-        currentHolder = holder
-        currentQueue = qid
-        val timedOut = AtomicBoolean(false)
-        val limit = timer.schedule({ timedOut.set(true); VideoSites.cancel(holder) }, if (quiet) PAGE_GUESS_MS else ENTRY_LIMIT_MS, TimeUnit.MILLISECONDS)
         // A failed download of this page was added from an earlier read, whose file links the engine refuses to take twice:
         // the page is read afresh (not from the read cache), so adding the list again gets that video back.
         val failedCopy = !isPhoto(q, e) && Json.list(iterSnap["downloads"]).any { d -> d["state"] == "error" && VideoWork.pageLinkMatches(d["page_url"] as? String, url) }
+        val pending = ahead?.takeIf { it.queue == qid && it.run == q.optString("cleanupRun") && it.entry == eid &&
+            it.url == url && !failedCopy && it.generation == SignInFiles.readCacheGeneration() && it.consent == SignInGrants.postGeneration() }
+        var budget = 0
+        if (pending == null) {
+            if (ahead != null) discardAhead()
+            budget = VideoJobs.readLimit()
+            while (!VideoJobs.readSlots.acquire(holder, budget)) {
+                if (!isRunning(c, qid) || EngineHost.videoHeld(c, qid)) return
+                Thread.sleep(250)
+                budget = VideoJobs.readLimit()
+            }
+        }
+        synchronized(addLock) {
+            if (!isRunning(c, qid) || EngineHost.videoHeld(c, qid)) {
+                VideoJobs.readSlots.release(holder)
+                return
+            }
+            if (pending == null) VideoSites.reserve(holder)
+            currentHolder = pending?.holder ?: holder
+            currentQueue = qid
+        }
+        val timedOut = pending?.timeout ?: AtomicBoolean(false)
+        val limit = if (pending != null) null else timer.schedule({ timedOut.set(true); VideoSites.cancel(holder) },
+            if (quiet) PAGE_GUESS_MS else ENTRY_LIMIT_MS, TimeUnit.MILLISECONDS)
         var nothing = false
         val read: VideoSites.Answer? = try {
+            if (pending == null) readAhead(c, q, e, budget, iterSnap)
+
             // The queue's `signIn` and its id: a read that needs your account may use it only for a listed site or a site the
             // queue has a grant for, checked again where the cookies file is written.
             // A photo reads its post without the place, so the read cache answers every photo of one post after the first.
             val readUrl = if (isPhoto(q, e)) VideoHosts.postLink(url) else url
-            VideoSites.read(c, readUrl, holder, failedCopy, null, q.optString("signIn", VideoSites.SIGN_IN_AUTO), qid,
+            pending?.answer?.get()?.getOrThrow()?.also { answer ->
+                // Consent can end while the queue is still adding the previous entry. Leave this
+                // entry at reading and repeat under the current policy if its account is gone.
+                if (answer.signIn.used && (pending.generation != SignInFiles.readCacheGeneration() ||
+                    !SignInGrants.allows(c, answer.signIn.site, Need.Grant(qid, grantOnly = e.has("accountRetrySite"))))) return
+            } ?: VideoSites.read(c, readUrl, holder, failedCopy, null, q.optString("signIn", VideoSites.SIGN_IN_AUTO), qid,
                 privateRead = q.optBoolean("noSite"), accountRetrySite = e.optString("accountRetrySite").ifEmpty { null })
         } catch (x: VideoSites.VideoSitesException) {
             // The probe sends a link that names a file here only when that file is JSON or a script ([ReaderSites.afterCheck]).
@@ -1850,7 +1942,9 @@ object PlaylistQueue {
             }
             null
         } finally {
-            limit.cancel(false)
+            if (pending != null) ahead = null
+            limit?.cancel(false)
+            VideoJobs.readSlots.release(holder)
             currentHolder = null
             currentQueue = null
         }
@@ -2025,7 +2119,7 @@ object PlaylistQueue {
         }
         undoRetryAt.remove(id)
         try {
-            if (currentQueue == id) currentHolder?.let { VideoSites.cancel(it) }
+            cancelReads(id)
             BackgroundStart.start(c, MaglevTorrentService.ACTION_START)
         } finally {
             kick(c, resumeId = id)

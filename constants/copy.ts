@@ -983,6 +983,7 @@ export const savedFoldersCopy = {
 /** Labels on the browser's stream sheet. Not linted as notices; they are short field names. */
 export const streamSheet = {
   title: 'Video stream',
+  captions: 'Save subtitles only',
   reading: 'Reading the stream',
   quality: 'Quality',
   audio: 'Audio',

@@ -191,3 +191,11 @@ python3 scripts/device/check-hls-frames.py reference.ts high.m3u8 saved.mp4
 For a six-second, 24 fps sample, expect 144 pictures including the last frame.
 The AAC packet count must match the reference. A completed transfer and the
 correct duration alone can still hide extra header-only video samples.
+
+The one-input remux path also covers fragmented MP4. The saved fallback name
+in the model means the original container's name, with .ts for transport
+streams and .mp4 for fragmented MP4. No fragment is deleted before publication.
+
+A caption selection follows the existing single-file path. It has no join,
+audio extraction or video conversion. The manifest must still offer the
+selected rendition when it is read again. A missing choice stops the download.

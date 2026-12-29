@@ -640,7 +640,9 @@ impl Downloads {
         let resolved = if auto_extract { resolved.audio_only() } else { resolved };
         // A video stream of one MPEG-TS track is rewrapped into an MP4 after the download, so it is named `.mp4` from
         // the start. A `.ts` plays in few gallery and chat apps; the rewrap keeps every byte of picture and sound.
-        let rewrap = !extract && resolved.remuxable_ts(st.kind);
+        let fragmented = !extract && st.kind != StreamKind::Parts && matches!(&resolved.tracks[..],
+            [track] if track.role == stream::TrackRole::Main && track.fmp4 && track.items.iter().any(|s| !s.whole_file));
+        let rewrap = !extract && (resolved.remuxable_ts(st.kind) || fragmented);
         let ext = match (extract, convert) {
             (true, Some(e)) => e,
             (true, None) => "m4a",
@@ -695,6 +697,7 @@ impl Downloads {
                     rec.held = on_disk.min(rec.size.unwrap_or(u64::MAX));
                 }
                 rec.remux_to_mp4 = rewrap;
+                rec.fragmented_input = fragmented;
                 if auto_extract {
                     rec.extract_audio = true;
                     rec.auto_extract_audio = true;
@@ -813,7 +816,8 @@ impl Downloads {
                 }
                 if r.ts_fallback.is_none() {
                     let folder = PathBuf::from(&r.folder);
-                    r.ts_fallback = Some(unique_name(&ts_name(&r.name), |n| final_path(&folder, n).exists()));
+                    let original = if r.fragmented_input { r.name.clone() } else { ts_name(&r.name) };
+                    r.ts_fallback = Some(unique_name(&original, |n| final_path(&folder, n).exists()));
                 }
                 true
             })
@@ -829,7 +833,7 @@ impl Downloads {
                 return None;
             }
             if let Some(m) = message {
-                tracing::info!("stream {id}: kept as .ts, the MP4 rewrap failed: {}", m.chars().take(200).collect::<String>());
+                tracing::info!("stream {id}: kept original container, the MP4 rewrap failed: {}", m.chars().take(200).collect::<String>());
             }
             r.mux_needed = false;
             r.mux_progress = None;
@@ -1712,7 +1716,7 @@ impl Downloads {
         let start_bytes: u64 = runs.iter().map(|r| r.bytes).sum();
         let mut pacer = Pacer::default();
         let mut paced = start_bytes;
-        let mut last_flush = Instant::now();
+        let mut checkpoint = Checkpoint::new(start_bytes);
         let mut last_report = Instant::now();
         let mut last_space = Instant::now();
         let mut report_held: u64 = runs.iter().map(|r| r.bytes).sum();
@@ -1913,7 +1917,14 @@ impl Downloads {
                 }
             };
 
-            let slice = if c.tracks[ti].fmp4 { &data[..] } else { strip_ts_prefix(&data) };
+            let role = c.tracks[ti].role;
+            let data = if matches!(role, stream::TrackRole::Vtt | stream::TrackRole::Ttml) {
+                let Some(text) = stream::captions::text(role, idx, &data) else {
+                    return TrackEnd::Fatal(Event::StreamRefused(DlError::StreamUnsupported));
+                };
+                text
+            } else { data };
+            let slice = if c.tracks[ti].fmp4 || matches!(role, stream::TrackRole::Vtt | stream::TrackRole::Ttml) { &data[..] } else { strip_ts_prefix(&data) };
             let len = slice.len() as u64;
             clock.on_bytes(Instant::now(), len.saturating_sub(front_counted));
             front_seen = None;
@@ -1986,15 +1997,14 @@ impl Downloads {
                 return self.end_track(c, runs, TrackEnd::Stalled);
             }
             // The final size is unknown: stop when the free space drops below the reserve.
-            if last_space.elapsed() >= SIDECAR_FLUSH {
+            if last_space.elapsed() >= SPACE_CHECK {
                 last_space = Instant::now();
                 let free = tokio::task::block_in_place(|| free_space(c.folder));
                 if !fits(None, 0, free) {
                     return TrackEnd::Fatal(Event::Enospc);
                 }
             }
-            if last_flush.elapsed() >= SIDECAR_FLUSH {
-                last_flush = Instant::now();
+            if checkpoint.due(held, Instant::now()) {
                 if let Some(Err(ev)) = self.flush_stream_side(c, runs) {
                     return TrackEnd::Fatal(ev);
                 }

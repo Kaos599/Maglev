@@ -28,7 +28,7 @@ export const FILE_RULES: readonly FileRule[] = [
     extensions: ['zip', 'rar', '7z', 'tar', 'gz', 'tgz', 'bz2', 'tbz2', 'xz', 'txz', 'zst', 'lz', 'lz4', 'cab'],
     saved: 'archive', browser: 'other', anchor: true,
   },
-  { extensions: ['srt', 'vtt', 'ass', 'sub'], saved: 'doc', browser: 'other', anchor: true, subtitle: true },
+  { extensions: ['srt', 'vtt', 'ttml', 'dfxp', 'ass', 'sub'], saved: 'doc', browser: 'other', anchor: true, subtitle: true },
   { extensions: ['torrent'], saved: 'other', browser: 'other', anchor: true },
   { extensions: ['apk'], saved: 'app', browser: 'other', anchor: true, installer: true },
   { extensions: ['exe', 'msi', 'dmg', 'bat', 'cmd', 'scr'], saved: 'other', browser: 'other', anchor: true, installer: true },

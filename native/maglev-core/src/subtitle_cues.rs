@@ -1,4 +1,4 @@
-//! Subtitle cues read from an SRT or WebVTT file, and laid out as the back-to-back samples an MP4 text track holds.
+//! Subtitle cues read from an SRT, WebVTT or TTML file, and laid out as the back-to-back samples an MP4 text track holds.
 //!
 //! The reader is lenient on purpose: sites and subtitle sources write both formats loosely (no numbers, a dot or a
 //! comma before the milliseconds, hours left out, styling tags, YouTube's word timings). A cue is any block with a
@@ -45,10 +45,13 @@ pub fn read_file(path: &std::path::Path) -> Vec<Cue> {
     }
 }
 
-/// Reads the cues of an SRT or WebVTT file. Unreadable blocks are skipped; a file with none gives an empty list.
+/// Reads the cues of an SRT, WebVTT or TTML file. Unreadable blocks are skipped; a file with none gives an empty list.
 pub fn parse(bytes: &[u8]) -> Vec<Cue> {
     let text = String::from_utf8_lossy(bytes);
     let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
+    if text.trim_start().starts_with('<') {
+        if let Some(cues) = ttml(&text) { return cues; }
+    }
     let lines: Vec<&str> = text.lines().map(|l| l.trim_end_matches('\r')).collect();
     let mut out = Vec::new();
     let mut i = 0;
@@ -69,6 +72,61 @@ pub fn parse(bytes: &[u8]) -> Vec<Cue> {
         }
     }
     out
+}
+
+/// TTML and DFXP share a timed-text document. Keep unsupported time bases
+/// in the original sidecar instead of manufacturing a misleading MP4 track.
+fn ttml_time(value: &str) -> Option<u64> {
+    if value.contains(':') { return time(value); }
+    let (value, factor) = if let Some(ms) = value.strip_suffix("ms") { (ms, 1.0) }
+        else { (value.strip_suffix('s')?, 1000.0) };
+    if !value.bytes().all(|b| b.is_ascii_digit() || b == b'.') { return None; }
+    let ms = value.parse::<f64>().ok()? * factor;
+    (ms < 3_600_000_000.0).then(|| ms.round() as u64)
+}
+
+fn ttml(text: &str) -> Option<Vec<Cue>> {
+    let doc = roxmltree::Document::parse_with_options(text, roxmltree::ParsingOptions {
+        nodes_limit: 250_000, ..Default::default()
+    }).ok()?;
+    if doc.root_element().tag_name().name() != "tt" { return None; }
+    let mut out = Vec::new();
+    for n in doc.descendants().filter(|n| n.is_element()) {
+        if n.attribute("timeContainer") == Some("seq") { return Some(vec![]); }
+        if n.tag_name().name() != "p" {
+            if n.attribute("begin").is_some() || n.attribute("end").is_some() || n.attribute("dur").is_some() {
+                return Some(vec![]);
+            }
+            continue;
+        }
+        let Some(start_ms) = n.attribute("begin").and_then(ttml_time) else { continue };
+        let end = n.attribute("end").and_then(ttml_time)
+            .or_else(|| start_ms.checked_add(ttml_time(n.attribute("dur")?)?));
+        let Some(end_ms) = end.filter(|&end| end > start_ms) else { continue };
+        let mut body = String::new();
+        for part in n.descendants() {
+            if part.is_text() { body.push_str(part.text().unwrap_or_default()); }
+            if part.is_element() && part.tag_name().name() == "br" { body.push('\n'); }
+            if body.len() >= MAX_CUE_TEXT { break; }
+        }
+        let text = cut(body.trim().to_owned(), MAX_CUE_TEXT);
+        if !text.is_empty() { out.push(Cue { start_ms, end_ms, text }); }
+        if out.len() == MAX_CUES { break; }
+    }
+    Some(out)
+}
+
+#[test]
+fn timed_text_to_mp4_samples_preserves_spans_breaks_and_offsets() {
+    let cues = parse(br#"<tt xmlns="http://www.w3.org/ns/ttml"><body><div>
+        <p begin="1.25s" dur="500ms"><span>A &amp; B</span><br/>Next</p>
+        <p begin="00:00:02.000" end="3s">More</p>
+    </div></body></tt>"#);
+    assert_eq!(cues.len(), 2);
+    assert_eq!(cues[0], Cue { start_ms: 1250, end_ms: 1750, text: "A & B\nNext".into() });
+    assert_eq!(cues[1].start_ms, 2000);
+    assert!(layout(&cues, Some(4000), 4096).iter().any(|s| s.text == "More"));
+    assert!(parse(br#"<tt><body begin="2s"><p begin="0s" end="3s">x</p></body></tt>"#).is_empty());
 }
 
 /// The times of a `start --> end` line (WebVTT settings after the end are ignored), or None for any other line.

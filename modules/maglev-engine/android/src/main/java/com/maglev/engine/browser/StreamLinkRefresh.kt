@@ -14,7 +14,7 @@ import java.net.URL
  * Some hosts sign the playlist link when they serve the player page and tie the signature to the User-Agent that
  * asked for the page. When none of the WebView's UAs gets the link accepted, the app reads the page once itself with
  * one known UA and uses the link that page hands out, together with that same UA. No host is named here: the link is
- * accepted only when the address retains the selected path and query. Taking the page-read-and-unpack idea from a contributor's host-specific version.
+ * accepted only with the same selection and a unique refresh. Taking the page-read-and-unpack idea from a contributor's host-specific version.
  */
 object StreamLinkRefresh {
     private const val CONNECT_MS = 10_000
@@ -51,7 +51,6 @@ object StreamLinkRefresh {
         } catch (e: Exception) {
             return Json.failure("NETWORK", "Couldn't read the page.")
         }
-        findFresh(foundUrl, html)?.let { return linkedMapOf("ok" to true, "url" to it, "userAgent" to userAgent) }
         findInFrames(foundUrl, page, html, sites) { src, parent ->
             fetch(src, userAgent, cookie, frameUrl, parent, readMs, homeStart)
         }?.let { return linkedMapOf("ok" to true, "url" to it, "userAgent" to userAgent) }
@@ -60,10 +59,12 @@ object StreamLinkRefresh {
 
     /** Breadth first, with the same site allowlist and request budget across the entire frame tree. */
     internal fun findInFrames(found: String, page: String, html: String, sites: List<String>, load: (String, String) -> String): String? {
+        val selection = Selection(found)
+        selection.scan(html)?.let { return it }
         val pending = ArrayDeque<Pair<String, String>>()
         val seen = mutableSetOf(page.substringBefore('#'))
         fun enqueue(parent: String, body: String) {
-            for (url in iframeSources(body, parent, sites)) {
+            for (url in iframeSources(body, parent, sites, found)) {
                 if (seen.size > MAX_IFRAMES) break
                 val src = url.substringBefore('#')
                 if (seen.add(src)) pending.addLast(src to parent)
@@ -73,23 +74,27 @@ object StreamLinkRefresh {
         while (pending.isNotEmpty()) {
             val (src, parent) = pending.removeFirst()
             val inner = try { load(src, parent) } catch (_: Exception) { continue }
-            findFresh(found, inner)?.let { return it }
+            selection.scan(inner)?.let { return it }
             if (seen.size <= MAX_IFRAMES) enqueue(src, inner)
         }
-        return null
+        return selection.result()
     }
 
     /**
      * Absolute http(s) addresses of the iframes in [html] whose site is one of [sites] (default: [base]'s), ordered
      * by [sites] so the player's own site comes first.
      */
-    fun iframeSources(html: CharSequence, base: String, sites: List<String> = emptyList()): List<String> {
+    fun iframeSources(html: CharSequence, base: String, sites: List<String> = emptyList(), selected: String? = null): List<String> {
         val baseUrl = try { URL(base) } catch (_: Exception) { return emptyList() }
+        val media = try { selected?.let { URI(it) } } catch (_: Exception) { null }
         val wanted = sites.ifEmpty { listOf(baseUrl.host) }
         return srcValues(html).mapNotNull { src ->
             try {
                 val u = URL(baseUrl, unescape(src).trim())
-                val rank = wanted.indexOfFirst { RegistrableHost.same(u.host, it) }
+                if (u.userInfo != null) return@mapNotNull null
+                val observed = media != null && media.scheme == "https" && u.protocol == "https" &&
+                    u.host.equals(media.host, true) && u.port == media.port
+                val rank = if (observed) 0 else wanted.indexOfFirst { RegistrableHost.sameSite(u.host, it) }
                 if ((u.protocol == "http" || u.protocol == "https") && rank >= 0) rank to u.toString() else null
             } catch (_: Exception) { null }
         }.sortedBy { it.first }.map { it.second }.distinct()
@@ -148,28 +153,98 @@ object StreamLinkRefresh {
         u.host != null && (u.rawPath.isNullOrEmpty() || u.rawPath == "/") && u.rawQuery == null
     } catch (_: Exception) { false }
 
-    /** A link in [page] (or a packed script) that is exactly the selected address, apart from its fragment. */
-    fun findFresh(foundUrl: String, page: String): String? {
-        val selected = foundUrl.substringBefore('#')
-        if (pathOf(selected) == null || hostOf(selected) == null) return null
-        val texts = ArrayList<String>()
-        texts.add(page)
-        texts.addAll(PackedScript.unpackAll(page))
-        for (t in texts) {
-            for (m in urlRe.findAll(unescape(t))) {
-                val u = m.value
-                // Punctuation can be part of a signed query. Never turn a different candidate into the selected URL.
-                if (u.substringBefore('#') == selected) return foundUrl
-            }
+    // Keep every selection byte intact, including query order. A later expiry and a changed,
+    // explicitly labelled signature are both required. An opaque path alone never identifies a film.
+    private val signedPath = Regex("""/(?:token|signature)/([A-Za-z0-9_~-]{16,512})/""")
+    private val expiry = Regex("""(?:exp|expires)=([0-9]{10})""", RegexOption.IGNORE_CASE)
+    private val signature = Regex("""(?:signature|sig|token)=([A-Za-z0-9_~-]{16,512}={0,2})""", RegexOption.IGNORE_CASE)
+    private val manifest = Regex("""/(?:[A-Za-z0-9_-]++/)++[A-Za-z0-9_.-]+\.(?:m3u8|mpd)""", RegexOption.IGNORE_CASE)
+    private val encoded = Regex("""["'](aHR0cHM6Ly[A-Za-z0-9+/=]{4,2730}|https%3[Aa]%2[Ff]%2[Ff][^"'\s]{1,6144})["']""")
+
+    private data class Signed(val identity: String, val expires: Long, val token: String)
+
+    private fun signed(address: String): Signed? {
+        val u = try { URI(address) } catch (_: Exception) { return null }
+        if (address.length > 2048 || u.scheme != "https" || u.host == null || u.rawUserInfo != null || !manifest.matches(u.rawPath)) return null
+        var token: String? = null
+        var expires: Long? = null
+        val part = signedPath.find(u.rawPath)?.groups?.get(1)
+        val path = if (part == null) u.rawPath else {
+            // The token and its label cannot be the only path components identifying the asset.
+            if (!manifest.matches(u.rawPath.substring(part.range.last + 1))) return null
+            token = part.value
+            u.rawPath.replaceRange(part.range, "<signature>")
         }
-        return null
+        val query = u.rawQuery?.split('&') ?: return null
+        val fields = ArrayList<String>()
+        for (field in query) {
+            val exp = expiry.matchEntire(field)
+            val sig = signature.matchEntire(field)
+            when {
+                exp != null -> {
+                    if (expires != null) return null
+                    expires = exp.groupValues[1].toLong()
+                }
+                sig != null -> {
+                    if (token != null) return null
+                    token = sig.groupValues[1]
+                }
+                else -> { fields.add(field); continue }
+            }
+            fields.add(field.substringBefore('=') + "=<value>")
+        }
+        return Signed(u.rawAuthority + path + "?" + fields.joinToString("&"), expires ?: return null, token ?: return null)
+    }
+
+    private class Selection(private val found: String) {
+        private val selected = found.substringBefore('#')
+        private val initial = signed(selected)
+        private var newer: String? = null
+        private var ambiguous = false
+        private var exact = false
+        private var remaining = 256
+        fun result(): String? = if (ambiguous) null else newer ?: found.takeIf { exact }
+
+        fun scan(page: String): String? {
+            if (hostOf(selected) == null || originOnly(selected)) return null
+            for (text in listOf(page) + PackedScript.unpackAll(page)) {
+                val plain = unescape(text)
+                val links = urlRe.findAll(plain).map { it.value }
+                val decoded = encoded.findAll(plain).take(16).mapNotNull {
+                    val value = it.groupValues[1]
+                    try {
+                        if (value.startsWith("https%")) java.net.URLDecoder.decode(value.replace("+", "%2B"), "UTF-8")
+                        else kotlin.io.encoding.Base64.decode(value).decodeToString()
+                    } catch (_: IllegalArgumentException) { null }
+                }
+                for (url in links + decoded) {
+                    val bare = url.substringBefore('#')
+                    if (bare == selected) {
+                        if (initial == null) return found
+                        exact = true
+                        continue
+                    }
+                    if (initial == null || bare.length > 2048) continue
+                    if (--remaining < 0) { ambiguous = true; return null }
+                    val other = signed(bare) ?: continue
+                    if (other.identity != initial.identity || other.expires <= initial.expires || other.token == initial.token) continue
+                    if (newer != null && newer != bare) ambiguous = true
+                    newer = bare
+                }
+            }
+            return null
+        }
+    }
+
+    fun findFresh(foundUrl: String, page: String): String? {
+        val selection = Selection(foundUrl)
+        return selection.scan(page) ?: selection.result()
     }
 
     private fun unescape(s: String): String =
         s.replace("\\/", "/").replace("\\u002F", "/", ignoreCase = true).replace("\\u0026", "&", ignoreCase = true)
             .replace("&amp;", "&")
 
-    private fun pathOf(url: String): String? = try { URI(url).rawPath?.takeIf { it.isNotEmpty() } } catch (_: Exception) { null }
     private fun hostOf(url: String): String? = try { URI(url).host?.lowercase() } catch (_: Exception) { null }
 
     /**
@@ -190,6 +265,14 @@ object StreamLinkRefresh {
      */
     internal fun cookieGoesTo(owner: URL?, to: URL): Boolean =
         owner != null && to.host.equals(owner.host, ignoreCase = true) && (to.protocol == "https" || owner.protocol == "http")
+
+    internal fun referrerFor(from: String?, to: URL): String? {
+        val source = try { URI(from ?: return null) } catch (_: Exception) { return null }
+        if (source.host == null || source.rawUserInfo != null || source.scheme !in setOf("http", "https")) return null
+        if (source.scheme == "https" && to.protocol != "https") return null
+        if (source.scheme == to.protocol && source.host.equals(to.host, true) && source.port == to.port) return from.substringBefore('#')
+        return "${source.scheme}://${source.rawAuthority}/"
+    }
 
     /**
      * Reads [start], following redirects. [cookie] is the one the browser holds for [cookieUrl]. [homeStart] lets the first
@@ -223,7 +306,7 @@ object StreamLinkRefresh {
                 conn.instanceFollowRedirects = false
                 conn.setRequestProperty("User-Agent", ua)
                 conn.setRequestProperty("Accept", "text/html,application/xhtml+xml,*/*;q=0.8")
-                if (!referer.isNullOrBlank()) conn.setRequestProperty("Referer", referer)
+                referrerFor(referer, u)?.let { conn.setRequestProperty("Referer", it) }
                 if (cookieGoesTo(owner, u) && !cookie.isNullOrBlank()) conn.setRequestProperty("Cookie", cookie)
                 val code = conn.responseCode
                 if (code in 300..399) {
@@ -268,13 +351,14 @@ object PackedScript {
         var left = MAX_UNPACKED
         var from = 0
         while (out.size < 8) {
-            val start = text.indexOf("}('", from)
+            val start = text.indexOf("}(", from)
             if (start < 0) break
-            from = start + 3
+            from = start + 2
+            if (from >= text.length || (text[from] != '\'' && text[from] != '"')) continue
             val payloadEnd = quoteEnd(text, start + 3) ?: continue
             val (base, count, wordsStart) = argsAt(text, payloadEnd + 1) ?: continue
             val wordsEnd = quoteEnd(text, wordsStart) ?: continue
-            if (!text.startsWith(SPLIT, wordsEnd + 1)) continue
+            if (!text.startsWith(SPLIT, wordsEnd + 1) && !text.startsWith(""".split("|")""", wordsEnd + 1)) continue
             if (base !in 2..95 || count !in 0..200_000) continue
             val words = unescapeJs(text.substring(wordsStart, wordsEnd)).split('|')
             // Past the limit the rest of the page's scripts are left packed too, so many such scripts cost no more than one.
@@ -286,13 +370,13 @@ object PackedScript {
         return out
     }
 
-    /** The index of the `'` that closes a single-quoted JS string whose body starts at [from], skipping `\` escapes. */
+    /** The index of the quote that closes a JS string whose body starts at [from], skipping `\` escapes. */
     private fun quoteEnd(s: CharSequence, from: Int): Int? {
         var i = from
         while (i < s.length) {
             when (s[i]) {
                 '\\' -> i += 2
-                '\'' -> return i
+                s[from - 1] -> return i
                 else -> i++
             }
         }
@@ -321,7 +405,7 @@ object PackedScript {
         val base = number() ?: return null
         if (!take(',')) return null
         val count = number() ?: return null
-        return if (take(',') && take('\'')) Triple(base, count, i) else null
+        return if (take(',') && (take('\'') || take('"'))) Triple(base, count, i) else null
     }
 
     private fun isWordChar(c: Char): Boolean = c in 'a'..'z' || c in 'A'..'Z' || c in '0'..'9' || c == '_'
