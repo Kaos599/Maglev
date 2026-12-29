@@ -1646,6 +1646,12 @@ const ALL_SETTINGS: SettingEntry[] = [
   ],
     "Connection",
   ),
+  e("network-advanced-default-trackers", "Default trackers", "network-advanced", "Advanced network", ["default trackers torrent announce"]),
+  e("network-advanced-use-built-in-trackers", "Use built-in trackers", "network-advanced", "Advanced network", ["default trackers torrent announce"]),
+  e("network-advanced-custom-trackers", "Custom trackers", "network-advanced", "Advanced network", ["default trackers torrent announce"]),
+  e("network-advanced-import-from-url", "Import from URL", "network-advanced", "Advanced network", ["default trackers torrent announce"]),
+  e("network-advanced-refresh-every-24-hours", "Refresh every 24 hours", "network-advanced", "Advanced network", ["default trackers torrent announce"]),
+  e("network-advanced-refresh-now", "Refresh now", "network-advanced", "Advanced network", ["default trackers torrent announce"]),
   e(
     "network-proxy-enable",
     "SOCKS5 proxy",

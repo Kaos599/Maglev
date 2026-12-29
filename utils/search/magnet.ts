@@ -37,9 +37,14 @@ export const DEFAULT_TRACKERS = [
   'udp://tracker.tiny-vps.com:6969/announce',
 ];
 
+let useBuiltIns = true;
+export function setBuiltInTrackers(enabled: boolean) {
+  useBuiltIns = enabled;
+}
+
 /** The default trackers in force now: the applied source list's, else the built-in ones. */
 export function defaultTrackers(): string[] {
-  return listTrackers() ?? DEFAULT_TRACKERS;
+  return useBuiltIns ? listTrackers() ?? DEFAULT_TRACKERS : [];
 }
 
 const B32 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';

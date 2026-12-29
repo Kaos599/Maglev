@@ -927,6 +927,10 @@ Planned, not built: this is the contract the build follows (design: [designs/net
 - **Errors.** No new code reaches TS. `LINK_REFUSED` keeps its words and actions (Paste new link); for a host in `browserHosts` it now comes only after the relay was tried or couldn't start, and its `details.relay` is `refused`, `unavailable` or `not_from_browser` (shown nowhere; the debug log only). An answer with `Maglev-Relay: refused-target` or `refused-proxy` is the relay's, never the site's refusal: it makes the relay `unavailable` for that host and is not the round's try. `NETWORK` with `details.relay: "busy"` is the busy stop (a download after 60 s of busy answers, or a probe whose own time limit ran out while busy); `utils/downloadCopy.ts` gives it its own words, "Too many downloads are going through Android's connection at once. Maglev tries again shortly.", with Retry, instead of NETWORK's connection-error copy.
 - **Log.** A refused stream probe logs `probe refused status= proto= via= host= server= cf_ray= referer= origin= user_agent= cookie=` (header presence as `yes`/`no`, never a value, a path, a query or a secret); the relay logs `relay wanted`, `granted`, `answered`, `refused`, `busy`, `busy_gave_up`, `redirect_host`, `unavailable`, `not_from_browser` and `revoked` with the host, the stack and the protocol only.
 
+## Default trackers
+
+Android snapshots trackerDefaults into default_trackers for new adds. Rust waits for public metadata before installing the selection, never during magnet resolution, repair, restore or duplicate merging. HTTPS updates are capped at 512 KiB while reading. Scheduling errors are independent of import success.
+
 ## Events
 
 | Event | Payload | When |

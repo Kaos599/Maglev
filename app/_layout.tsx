@@ -19,6 +19,7 @@ import { endPrivateSiteChoices, privateSession } from '../utils/browser/privateS
 import { afterFirstFrame } from '../utils/afterFirstFrame';
 import { installGlobalHandler, setCurrentRoute } from '../utils/crashLog';
 import { watchRollup } from '../utils/stats';
+import { syncTrackers } from '../utils/trackers';
 import { syncWatchTask } from '../utils/watch/task';
 import { useVideoSiteRefresh } from '../components/transfers/useVideoSiteRefresh';
 import { useSubtitleRequests } from '../components/subtitles/useSubtitleRequests';
@@ -172,6 +173,7 @@ const AppScreens = React.memo(function AppScreens({ engineFirst }: { engineFirst
   const showTransferHosts = main && (cachedBoot || engineReady);
   useEffect(() => {
     if (!engineReady) return;
+    void syncTrackers().catch(() => {});
     void syncScheduleToNative();
     void syncFeedAutomationToNative();
     void syncWatchTask();

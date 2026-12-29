@@ -97,10 +97,69 @@ async function main() {
   check('empty list is refused', !t.checkTrackerLines(['', ' ']).ok);
   const many = Array.from({ length: t.MAX_TRACKERS_PER_CALL + 1 }, (_, i) => `http://t${i}.example.com/announce`);
   check('more than the limit is refused', !t.checkTrackerLines(many).ok);
+  const { readCapped } = await import('../utils/guardedFetch.ts');
+  let stopped = false;
+  const body = new ReadableStream({ start(c) {
+    c.enqueue(new Uint8Array(524288));
+    c.enqueue(new Uint8Array(1));
+  } });
+  check('an unknown length list stops at the byte limit',
+    await readCapped(new Response(body), 524288, () => { stopped = true; }) === null && stopped);
+  const fetched = t.parseTrackerImport('# daily\r\nhttps://EXAMPLE.com:443/a\r\n\nhttps://example.com/a#copy');
+  check('imports ignore comments and collapse canonical duplicates', fetched?.length === 1 && fetched[0] === 'https://example.com/a');
+  check('an empty list cannot replace a working one', !t.parseTrackerImport('  # empty\n'));
+  check('one invalid address rejects the entire import', !t.parseTrackerImport('udp://ok.example:1234/a\n<html>failed'));
+  check('oversized imports are refused', !t.parseTrackerImport('#'.repeat(524289) + '\nhttps://example.com/a'));
+  const magnets = await import('../utils/search/magnet.ts');
+  magnets.setBuiltInTrackers(false);
+  check('turning off defaults preserves supplied trackers only',
+    magnets.buildMagnet('a'.repeat(40), 'File', ['https://example.com/a']).split('&tr=').length === 2);
+  magnets.setBuiltInTrackers(true);
+  check('the built-in list is available again', magnets.defaultTrackers().length > 0);
   const pasted = t.checkTrackerText('udp://a.example.com:1337/announce\r\n\r\nhttp://b.example.com/announce\n');
   check('pasted text splits on lines', pasted.ok && pasted.urls.length === 2);
   check('key ignores case and default port', t.trackerKey('http://T.example.com:80/a') === t.trackerKey('http://t.example.com/a'));
 
+  {
+    const fs = require('node:fs');
+    const vm = require('node:vm');
+    const assert = require('node:assert/strict');
+    const ts = require('typescript');
+    const trackers = {};
+    let stored, response, schedulingFails = false;
+    const mocks = {
+      './guardedFetch': { readCapped: require('../utils/guardedFetch.ts').readCapped, guardedFetch: async () => new Response(response) },
+      'expo-modules-core': { requireOptionalNativeModule: () => ({
+        trackerDefaults: () => stored,
+        saveTrackerDefaults(s) { stored = s; return true; },
+      }) },
+      'expo-background-task': { async registerTaskAsync() { if (schedulingFails) throw Error('scheduler unavailable'); } },
+      'expo-task-manager': { defineTask() {}, isTaskRegisteredAsync: async () => false },
+      './lists/network': { catalogAllowed: async () => true },
+      './lists/store': require('../utils/lists/store.ts'),
+      './search/magnet': magnets,
+      '../modules/maglev-engine/src/trackerUrl': t,
+    };
+    vm.runInNewContext(ts.transpileModule(fs.readFileSync('utils/trackers.ts', 'utf8'), {
+      compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+    }).outputText, { exports: trackers, require: k => mocks[k], setTimeout, clearTimeout, AbortController, TextDecoder });
+    const url = 'https://example.invalid/list';
+    response = 'https://EXAMPLE.org:443/announce\nhttps://example.org/announce';
+    const good = await trackers.refreshTrackers(url);
+    assert.equal(good.imported.length, 1);
+    for (response of ['https://other.example\nbad', 'x'.repeat(524289)]) {
+      await assert.rejects(trackers.refreshTrackers(url));
+      assert.deepEqual(trackers.trackerSettings().imported, good.imported);
+      assert.equal(trackers.trackerSettings().updated, good.updated);
+    }
+    schedulingFails = true;
+    response = 'https://second.example/announce';
+    const saved = await trackers.refreshTrackers(url);
+    check('scheduler failure keeps a successful import', saved.scheduleFailed && !saved.failed && saved.imported[0] === response);
+    schedulingFails = false;
+    await trackers.changeTrackers({});
+    check('scheduler warning clears on retry', !trackers.trackerSettings().scheduleFailed);
+  }
   console.log(`\n${passed} passed, ${failed} failed`);
   process.exit(failed ? 1 : 0);
 }

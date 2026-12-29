@@ -106,3 +106,17 @@ export function checkTrackerLines(lines: readonly string[]): TrackerListCheck {
 export function checkTrackerText(text: string): TrackerListCheck {
   return checkTrackerLines(text.split(/\s+/));
 }
+
+/** An empty or partially malformed download must never displace the previous list. */
+export function parseTrackerImport(body: string): string[] | null {
+  if (body.length > 524288) return null;
+  const imported = new Set<string>();
+  for (const line of body.split(/\r?\n/)) {
+    if (!line.trim() || line.trim().startsWith('#')) continue;
+    const result = validateTrackerUrl(line);
+    if (!result.ok) return null;
+    imported.add(result.url);
+    if (imported.size > 1000) return null;
+  }
+  return imported.size ? [...imported] : null;
+}
