@@ -1,5 +1,22 @@
 # Constrained origins and whole responses
 
+[Final 26-case report](expanded.md) · [Original 20](matrix.md) · [Six additional cases](field.md) · [Memory with two](retest-2.md) · [Memory with four](retest-4.md)
+
+## Guarded confirmation
+
+All 650 transfers verified. Using unique lowest five-run medians, Auto led **19/26**, including 16/23 HTTP and 3/3 private torrents. Fourteen leads exceeded 5% and 4 ms with a majority of faster paired rounds against each rival. Shared, opens-up, staggered, sequential and recover-limit had narrower leads. Maglev was within 5% of the fastest on 21 cases. Against identical competitor medians the previous Auto build would have led 15/26. See the [original](matrix.jsonl) and [additional](field.jsonl) observations, [settings](settings.txt) and [binary hashes](binaries.sha256).
+
+Compared with the preceding 18/26 evaluation, Maglev picked up limited, staggered and sequential but lost small and delayed-limit. Staggered improved from the concurrent control's 4.096 to 3.697 s in all five pairs. Sequential fell only 11 ms, with one request instead of two. Delayed-limit was nearly unchanged from the control even though aria2-next won that workload in this run. The seven losses were small, distance, single, no-validator, mobile-rtt, delayed-limit and edge-redirect. Results describe a local cold-process experiment. Private torrent exit behavior, resource contention and polling affect timings. No torrent implementation changed.
+
+### Regression checks
+
+Relative to the paired control, eight completion medians fell by over 5% and four rose by over 5%. A [ten-round repeat](variance.jsonl) on the four slower cases brought bt-small, short and slow-lane within 2% of their controls. Small remained 5 ms slower, so a [60-round isolated repeat](tiny.jsonl) followed after other jobs finished. The new median was 17.70 versus 17.95 ms for the control (32 of 60 faster) and 13.80 ms for aria2-next. The Maglev adapter checks completion every 5 ms. The 60-round peak RSS median was 14,474 versus 13,718 KiB, an increase of 756 KiB. Across the main comparison, RSS rose over 5% in nine cases and fell over 5% in one. Do not infer a general memory improvement from the smaller requested buffer. These diagnostics are excluded from scoring.
+
+```sh
+taskset -c 0 ./benchmark.sh --engines baseline maglev --cases small short slow-lane bt-small --rounds 10 --seed 12103 --output variance.jsonl
+taskset -c 0 ./benchmark.sh --engines baseline maglev aria --cases small --rounds 60 --seed 12439 --output tiny.jsonl
+```
+
 [Previous results](../v4/README.md) · [Pilot data](pilots/) · [Method](../../README.md)
 
 ## Architecture review
