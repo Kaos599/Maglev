@@ -95,7 +95,7 @@ async function run(modules, { before, after, tier = null, chosen = null, queued 
 
 async function checkSoundRefresh() {
   const modules = Object.assign({}, ...await Promise.all([
-    import('../utils/videoSites.ts'), import('../utils/downloadOptions.ts'), import('../utils/audioLadder.ts'), import('../utils/videoSiteStream.ts'),
+    import('../constants/copy.ts'), import('../utils/videoSites.ts'), import('../utils/downloadOptions.ts'), import('../utils/audioLadder.ts'), import('../utils/videoSiteStream.ts'),
   ]));
   const english = sound('original', 'en', 10, true);
   const german = sound('dub', 'de', -1);
