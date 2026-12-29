@@ -276,6 +276,23 @@ impl AdaptiveSlots {
         }
     }
 
+    /// Periodic samples can repeatedly land just after a group of ranges turns over.
+    /// Count the successful worker before replacing it. One queued range fills its
+    /// slot, so growth needs another. A missed opportunity leaves the tick alone.
+    fn sample_before_refill(
+        &mut self,
+        room: &mut Room,
+        now: Instant,
+        bytes: u64,
+        remaining: usize,
+        queued: usize,
+        eligible: impl FnOnce() -> bool,
+    ) {
+        if room.next_try.is_none() && remaining + 1 == room.now && queued >= 2 && eligible() {
+            self.sample(room, now, bytes, true);
+        }
+    }
+
     /// Compare complete windows at full occupancy. A saturated link, where extra
     /// connections bought at most 5%, keeps the previous count for the rest of the run.
     fn sample(&mut self, room: &mut Room, now: Instant, bytes: u64, eligible: bool) {
@@ -1220,9 +1237,24 @@ impl Downloads {
                         let cut_it = cutting.remove(&idx);
                         // A connection that brought bytes: the server serves this download. For a part that broke and
                         // was then refused, that was before it asked again.
-                        if !info.mobile && info.moved(&shared.snapshot()) {
+                        let layout = shared.snapshot();
+                        let moved = info.moved(&layout);
+                        if !info.mobile && moved {
                             if matches!(res, Ok(SegEnd::Done)) {
-                                room.completed(info.started, Instant::now());
+                                let now = Instant::now();
+                                room.completed(info.started, now);
+                                if let Some(slots) = &mut adaptive {
+                                    let bytes = shared.bytes.load(Ordering::Relaxed);
+                                    slots.sample_before_refill(&mut room, now, bytes, wifi_n, waiting.len(), || {
+                                        mobile.is_none() && !was_taker && resume_at.is_none() && limit == 0
+                                            && shared.resting.load(Ordering::Relaxed) == 0
+                                            && shared.server_waits.load(Ordering::Relaxed) == 0
+                                            && shared.wait_ms.load(Ordering::Relaxed) == 0
+                                            && layout.len() < MAX_LAYOUT_PARTS && running.values().all(|r| r.moved(&layout))
+                                            && self.global_down_bps().is_none()
+                                            && self.update(id, |r, _| r.state == State::Downloading && r.down_limit_bps == 0) == Some(true)
+                                    });
+                                }
                             }
                             room.served(match &res {
                                 Ok(SegEnd::Refused { asked, .. }) => *asked,
@@ -1254,7 +1286,7 @@ impl Downloads {
                             // Closed now, they are not beside the tail when it is asked for again.
                             lanes = [vec![client.clone()], Vec::new()];
                         }
-                        if info.moved(&shared.snapshot()) {
+                        if moved {
                             refused_itself = 0;
                         }
                         match end {
@@ -2251,6 +2283,42 @@ mod tests {
         assert!(slots.trial.is_some(), "two MiB across eight lanes is an incomplete sample");
         slots.sample(&mut room, at(1000), 26 * mib, true);
         assert_eq!(room.now, 16, "eligible ticks accumulate until the trial has enough bytes");
+    }
+
+    #[test]
+    fn automatic_connections_can_measure_a_completed_group_between_ticks() {
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        let mib = 1024 * 1024;
+        let mut room = Room::new(4);
+        let mut slots = AdaptiveSlots::new(16, start, 0);
+        slots.sample(&mut room, at(250), mib, false);
+        slots.sample_before_refill(&mut room, at(495), 4 * mib, 3, 12, || true);
+        assert_eq!(room.now, 8);
+        // The replacements have yet to write at the next tick. An equally
+        // fast second group provides no gain, so keep the original four.
+        slots.sample(&mut room, at(500), 4 * mib, false);
+        slots.sample_before_refill(&mut room, at(990), 10 * mib, 7, 4, || true);
+        assert_eq!((room.now, slots.ceiling), (4, 4));
+    }
+
+    #[test]
+    fn automatic_connections_skip_incomplete_or_blocked_finishes_without_resetting_the_window() {
+        let start = Instant::now();
+        let mut room = Room::new(4);
+        let mut slots = AdaptiveSlots::new(16, start, 0);
+        let now = start + Duration::from_millis(300);
+        let bytes = 4 * 1024 * 1024;
+        slots.sample_before_refill(&mut room, now, bytes, 3, 1, || true);
+        slots.sample_before_refill(&mut room, now, bytes, 2, 4, || true);
+        slots.sample_before_refill(&mut room, now, bytes, 3, 4, || false);
+        slots.sample_before_refill(&mut room, now, bytes / 8, 3, 4, || true);
+        slots.sample_before_refill(&mut room, start + Duration::from_millis(230), bytes, 3, 4, || true);
+        assert_eq!((room.now, slots.since, slots.start_bytes), (4, start, 0));
+        room.refused(3, start, Some(Duration::from_secs(10)), now);
+        let deadline = room.next_try;
+        slots.sample_before_refill(&mut room, now, bytes, 2, 4, || true);
+        assert_eq!((room.now, room.next_try, slots.since), (3, deadline, start));
     }
 
     #[test]
