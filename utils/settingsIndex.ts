@@ -1321,7 +1321,7 @@ const ALL_SETTINGS: SettingEntry[] = [
   ),
   e(
     "browser-export-bookmarks",
-    "Export bookmarks",
+    "Export all bookmarks",
     "browser",
     "Browser",
     ["export", "bookmarks", "backup", "save", "html", "transfer", "move", "chrome", "firefox", "safari", "favorites", "favourites"],

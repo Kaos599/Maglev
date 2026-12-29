@@ -223,11 +223,11 @@ export function AssistantChatView({ chat, onOpenSettings, onChooseFiles, onOpenT
           </View>
         ) : null}
       </View>
-      <Sheet visible={confirmClear} onClose={() => setConfirmClear(false)} title="Clear this chat?" subtitle="Messages and cards go. Downloads stay.">
+      <Sheet visible={confirmClear} onClose={() => setConfirmClear(false)} title="Clear this chat?" subtitle="Messages and cards will be deleted. Downloads stay.">
         <View style={styles.sheetActions}>
           <ButtonPair>
             <Button
-              label="Clear"
+              label="Clear chat"
               variant="dangerFilled"
               fullWidth
               onPress={() => {

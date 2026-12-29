@@ -854,11 +854,11 @@ function judgeFooterList(allow, found) {
   const red = (b) => b.filter((x) => x.variant === 'dangerFilled');
   const labels = (b) => b.map((x) => x.label + (x.pair ? '*' : '')).join(', ');
   const ask = draw();
-  if (labels(ask) !== 'Keep files, Delete files*, Cancel*') problems.push(`first step shows ${labels(ask)}`);
+  if (labels(ask) !== 'Remove transfer, keep files, Delete files*, Cancel*') problems.push(`first step shows ${labels(ask)}`);
   if (red(ask).length !== 1 || !red(ask)[0]?.guardKey) problems.push('the first red button is not filled and guarded');
   red(ask)[0]?.onPress();
   const confirm = draw();
-  if (labels(confirm) !== 'Delete 2.9 GB*, Cancel*') problems.push(`second step shows ${labels(confirm)}`);
+  if (labels(confirm) !== 'Delete files permanently*, Cancel*') problems.push(`second step shows ${labels(confirm)}`);
   if (red(confirm).length !== 1 || !red(confirm)[0]?.guardKey || red(confirm)[0].guardKey === red(ask)[0]?.guardKey) problems.push('the second red button does not start its own wait');
   if (said.length) problems.push('the first tap already did something');
   red(confirm)[0]?.onPress();
@@ -866,14 +866,14 @@ function judgeFooterList(allow, found) {
   // Sliding out: a third quick tap does nothing now, and the next sheet starts at the first question.
   red(draw({ visible: false }))[0]?.onPress();
   if (said.join() !== 'delete') problems.push('a tap on the closing sheet deletes again');
-  if (!labels(draw()).startsWith('Keep files')) problems.push('opened again, the sheet does not ask the first question');
+  if (!labels(draw()).startsWith('Remove transfer, keep files')) problems.push('opened again, the sheet does not ask the first question');
   red(draw())[0]?.onPress();
   const restricted = draw({ count: 2, keepOnly: true });
-  if (labels(restricted) !== 'Keep files*, Cancel*') problems.push('an inaccessible member must restrict the whole selection');
+  if (labels(restricted) !== 'Remove transfers, keep files*, Cancel*') problems.push('an inaccessible member must restrict the whole selection');
   restricted[0]?.onPress();
   if (said.join() !== 'delete,keep') problems.push('a restricted confirmation can only keep files');
   const unknown = draw({ bytes: 0 });
-  if (labels(unknown).includes('Delete files')) problems.push('with no known size the second button reads like the first');
+  if (labels(unknown) !== 'Delete files permanently*, Cancel*') problems.push('with no known size the second button reads like the first');
   check('the delete sheet asks twice, in one place, with a second button that reads differently', problems);
 
   const own = [];

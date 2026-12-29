@@ -142,7 +142,7 @@ Use the search box at the top of the **Settings** tab in Maglev to jump directly
 |---|---|---|
 | <span id="setting-browser-open-bookmarks">Bookmarks</span> | Your pages | Opens your saved pages, where you can search, rename or remove them. |
 | <span id="setting-browser-import-bookmarks">Import bookmarks</span> | Your pages | Adds bookmarks from an HTML file or a Safari ZIP. |
-| <span id="setting-browser-export-bookmarks">Export bookmarks</span> | Your pages | Saves your bookmarks as an HTML file that other browsers can import. |
+| <span id="setting-browser-export-bookmarks">Export all bookmarks</span> | Your pages | Saves your bookmarks as an HTML file that other browsers can import. |
 | <span id="setting-browser-open-history">History</span> | Your pages | Opens the pages you visited, grouped by day. |
 | <span id="setting-browser-passwords">Passwords</span> | Privacy and safety | Opens the Passwords page, where you choose which app keeps your passwords and manage the ones Maglev saved. |
 | <span id="setting-browser-hub-general">General</span> | Browsing | Opens the browser's general settings: search engine, text size, pages, links and tabs. |
