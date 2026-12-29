@@ -25,9 +25,17 @@ It covers a single decision. The existing model still owns the ceiling, rollback
 
 | Action | Driver behavior in `segments.rs` |
 | --- | --- |
-| Write | `Running::moved` observes committed progress on the completed range and checks the other slots. |
-| Finish | `run_parts` can offer the occupied window to `AdaptiveSlots::sample` before filling the free slot. At least one more range must wait after that refill. |
+| Retry, Write | A worker can request its remaining bytes again. A write from the old request no longer proves progress on the current request. |
+| Finish | At a successful primary completion, the coordinator can offer the occupied window to `AdaptiveSlots` before assigning a new range. |
+| Refill | `run_parts` admits queued work up to the revised cap. A reduced cap lets running requests drain. |
 
-`RequiresEvidence` excludes a partial window, throttling, a retry, mobile traffic or a refusal. The unconditional control breaks it.
-`UsesOpportunity` checks that a complete eligible sample survives a turnover between ticks. The tick-only control misses it.
-The model treats elapsed time and the required volume as one input. It cannot establish a speedup.
+`RequiresEvidence` excludes stale writes, partial measurements, throttling, a retry wait, mobile traffic or backoff.
+`UsesOpportunity` checks that a complete window with a gain survives turnover between ticks.
+`DrainsFlatTrial` requires a trial without a gain to drain even when just one replacement waits.
+`NoSpareWork` forbids growth if that replacement would empty the queue.
+The three negative controls reuse a prior request’s write, rely on ticks alone or skip the last evaluation.
+The tick-only design can violate both opportunity and rollback. Its control isolates the missed opportunity.
+
+The model scales four and eight slots down to two and four. It abstracts the other workers as productive,
+treats time and volume as inputs and omits the ceiling already checked in AdaptiveConnections.
+It checks the refill decision between ticks. It cannot establish a speedup.

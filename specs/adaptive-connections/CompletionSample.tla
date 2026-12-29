@@ -1,38 +1,56 @@
 ------------------------- MODULE CompletionSample -------------------------
 EXTENDS Naturals
 
-\* Two occupied primary slots represent a full Auto window. A tick can
-\* always coincide with new requests. Model a successful finish between
-\* ticks, before the coordinator assigns the next queued range.
+\* A successful range ends between ticks. Two occupied slots represent
+\* the initial group, four an outstanding trial. One sibling can retry a
+\* partial range while the coordinator collects the successful worker.
 CONSTANT Mode
-VARIABLES phase, available, queued, elapsed, decided, evidence
-vars == <<phase, available, queued, elapsed, decided, evidence>>
+VARIABLES phase, queued, trial, speed, block, attempt, proof, cap, running
+vars == <<phase, queued, trial, speed, block, attempt, proof, cap, running>>
+Width == IF trial THEN 4 ELSE 2
+Init == /\ phase = "reading"
+        /\ queued \in 0..5
+        /\ trial \in BOOLEAN
+        /\ speed \in {"incomplete", "flat", "gain"}
+        /\ block \in {"open", "limited", "backoff", "mobile", "waiting"}
+        /\ attempt = 1
+        /\ proof \in {0, 1}
+        /\ cap = Width
+        /\ running = Width
 
-Init == /\ phase = "opening"
-        /\ available \in {"open", "limited", "backoff", "mobile", "retry"}
-        /\ queued \in 0..2
-        /\ elapsed \in BOOLEAN
-        /\ decided = FALSE
-        /\ evidence = FALSE
+Retry == /\ phase = "reading" /\ attempt = 1 /\ proof = 1
+         /\ attempt' = 2
+         /\ UNCHANGED <<phase, queued, trial, speed, block, proof, cap, running>>
+Write == /\ phase = "reading" /\ proof < attempt
+         /\ proof' = attempt
+         /\ UNCHANGED <<phase, queued, trial, speed, block, attempt, cap, running>>
 
-Write == /\ phase = "opening"
-         /\ phase' \in {"one", "both"}
-         /\ UNCHANGED <<available, queued, elapsed, decided, evidence>>
+\* Finish removes one worker. A single queued range can replace it but
+\* cannot use a larger cap. A measured no-gain trial can still drain.
+Finish == /\ phase = "reading"
+          /\ phase' = "joined"
+          /\ running' = running - 1
+          /\ cap' = IF Mode = "tick" \/ block # "open" \/ speed = "incomplete"
+                        \/ (IF Mode = "stale" THEN proof = 0 ELSE proof # attempt)
+                        \/ (Mode = "skipLast" /\ queued < 2)
+                    THEN cap
+                    ELSE IF trial /\ speed = "flat" THEN 2
+                    ELSE IF queued >= 2 THEN 2 * cap ELSE cap
+          /\ UNCHANGED <<queued, trial, speed, block, attempt, proof>>
 
-\* Elapsed abstracts both interval and rate checks by AdaptiveSlots.
-Eligible == /\ phase = "both"
-            /\ available = "open"
-            /\ queued >= 2
-            /\ elapsed
+Refill == /\ phase = "joined"
+          /\ phase' = "refilled"
+          /\ running' = IF running >= cap THEN running
+                         ELSE IF running + queued < cap THEN running + queued ELSE cap
+          /\ UNCHANGED <<queued, trial, speed, block, attempt, proof, cap>>
 
-Finish == /\ phase \in {"one", "both"}
-          /\ phase' = "replaced"
-          /\ decided' = (Mode = "unconditional" \/ (Mode = "completion" /\ Eligible))
-          /\ evidence' = Eligible
-          /\ UNCHANGED <<available, queued, elapsed>>
-
-Next == Write \/ Finish \/ (phase = "replaced" /\ UNCHANGED vars)
+Next == Write \/ Retry \/ Finish \/ Refill \/ (phase = "refilled" /\ UNCHANGED vars)
 Spec == Init /\ [][Next]_vars
-RequiresEvidence == decided => evidence
-UsesOpportunity == evidence => decided
+
+RequiresEvidence == running > Width => (proof = attempt /\ speed # "incomplete" /\ block = "open")
+UsesOpportunity == (phase = "refilled" /\ queued >= 2 /\ proof = attempt
+                    /\ speed = "gain" /\ block = "open") => running > Width
+DrainsFlatTrial == (phase = "refilled" /\ proof = attempt /\ trial /\ queued > 0
+                    /\ speed = "flat" /\ block = "open") => running = Width - 1
+NoSpareWork == queued <= 1 => cap <= Width
 ============================================================================
