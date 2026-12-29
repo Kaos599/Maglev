@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # Many engine and download tests wait on local servers or hold a process-wide
-# test lock. Let those waits overlap without raising libtest's thread count.
+# test lock. Overlap these waits, but limit CPU contention between the four
+# groups so timing-sensitive network fixtures can still make progress.
 # Cargo shares one build directory and releases its lock before running tests.
 set -euo pipefail
+export RUST_TEST_THREADS=2
 
 logs=$(mktemp -d)
 trap 'rm -rf "$logs"' EXIT
