@@ -57,6 +57,7 @@ const toName = (s: string | number) => String(s);
 // Notices
 // ---------------------------------------------------------------------------------------------
 export const addFlowCopy = {
+  repairQueueNote: 'Your folder and file choices stay. Previously active downloads may resume. This won’t add queue entries.',
   downloadFailed: "Couldn't start the download",
   transfersChanged: 'Transfers changed. Check the file again.',
   mobileData: 'Using mobile data',
@@ -1719,7 +1720,6 @@ export const quickShareCopy = {
   added: 'Added to Maglev',
   repair: 'Restore torrent details',
   repairNote: 'Your folder and file choices stay the same.',
-  repairQueueNote: 'Your folder and file choices stay. Previously active downloads may resume. This won’t add queue entries.',
   repaired: 'Torrent details restored.',
   addedServiceLater: 'Added to Maglev. It starts when you open the app.',
   couldNotAdd: "Couldn't add that. Try again.",

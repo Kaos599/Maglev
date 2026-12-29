@@ -1193,7 +1193,7 @@ export default function AddTorrentScreen() {
           <EmptyBlock
             icon="file"
             title={meta.name}
-            body={repickQueue ? quickShareCopy.repairQueueNote : quickShareCopy.repairNote}
+            body={repickQueue ? addFlowCopy.repairQueueNote : quickShareCopy.repairNote}
           />
           {addFailureBanner}
           <Button

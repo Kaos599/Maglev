@@ -72,11 +72,11 @@ async function main() {
   collect(banners, ['banners'], 'banner', items);
   collect(empty, ['empty'], 'empty', items);
   // These titles and bodies reach the screen through conditional props and callbacks.
-  for (const key of ['repairNote', 'repairQueueNote']) {
-    collect(copy.quickShareCopy[key], ['quickShareCopy', key], 'empty.body', items);
-  }
+  collect(copy.quickShareCopy.repairNote, ['quickShareCopy', 'repairNote'], 'empty.body', items);
   for (const [key, value] of Object.entries(copy.addFlowCopy)) {
-    if (key === 'duplicate') {
+    if (key === 'repairQueueNote') {
+      collect(value, ['addFlowCopy', key], 'empty.body', items);
+    } else if (key === 'duplicate') {
       const titles = new Set(['fileExists', 'inTransfers', 'actionFailed', 'verifyFailed', 'replace']);
       for (const [name, text] of Object.entries(value)) {
         collect(text, ['addFlowCopy', key, name], titles.has(name) ? 'banner.title' : 'banner.body', items);
