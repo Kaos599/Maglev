@@ -1203,10 +1203,10 @@ impl Downloads {
                 }
                 tokio::select! {
                     joined = set.join_next_with_id(), if !set.is_empty() => {
-                        let (tid, res) = match joined {
+                        let (tid, res, was_taker) = match joined {
                             None => continue,
-                            Some(Ok((tid, (_, end)))) => (tid, Ok(end)),
-                            Some(Err(e)) => (e.id(), Err(e)),
+                            Some(Ok((tid, (start_idx, end)))) => (tid, Ok(end), start_idx == NO_PART),
+                            Some(Err(e)) => (e.id(), Err(e), false),
                         };
                         let Some(info) = running.remove(&tid) else {
                             if res.is_err() {
@@ -1300,6 +1300,14 @@ impl Downloads {
                             Some(SegEnd::Fallback { refused: Some(_) }) if !shared.share => break Outcome::Refused,
                             Some(SegEnd::Fallback { .. }) => break Outcome::Fallback,
                             Some(SegEnd::Expired) => break Outcome::Expired,
+                            // The original connection may finish while a broken taker waits
+                            // to reconnect. Give its unexpected page the same single check
+                            // alone as a tail set aside earlier. A queued retry has a real
+                            // starting index, so a second page still ends the run.
+                            Some(SegEnd::Page) if tail && was_taker => {
+                                waiting.push_back(idx);
+                                resume_at = Some(Instant::now() + backoff_delay(0, None, jitter()));
+                            }
                             Some(SegEnd::Page) => break Outcome::Page,
                             // Nothing runs now, but the last other part may still have run when this tail was asked for,
                             // and then the check can be about the second connection.
@@ -3045,6 +3053,13 @@ mod tests {
                 breaks = !st.tail_broke.swap(true, Ordering::SeqCst);
                 if !breaks && st.refused.load(Ordering::SeqCst) < refusals {
                     st.refused.fetch_add(1, Ordering::SeqCst);
+                    if status == 200 && refusals == 1 {
+                        // Force the original part to finish before the retry sees a page.
+                        while st.inflight.load(Ordering::SeqCst) > 0 {
+                            pause(&mut sock, Duration::from_millis(20)).await?;
+                        }
+                        pause(&mut sock, Duration::from_millis(500)).await?;
+                    }
                     let head = format!("HTTP/1.1 {status} No\r\nContent-Type: text/html\r\nContent-Length: 4\r\nConnection: close\r\n\r\npage");
                     sock.write_all(head.as_bytes()).await?;
                     return sock.shutdown().await;
