@@ -229,7 +229,7 @@ impl ByteBudget {
     pub fn open(&self, seq: usize, size: Option<u64>) {
         let mut all = self.memory.inner.lock();
         let seg = all.streams.entry(self.id).or_default().entry(seq).or_default();
-        *seg = BudgetSeg { size: size.or(seg.size), got: Some(Arc::new(AtomicU64::new(0))), ..Default::default() };
+        *seg = BudgetSeg { size: size.or(seg.size), ..Default::default() };
     }
 
     /// Takes `bytes` in all for segment `seq` if the rule above allows it now. A segment that has some keeps it either way.
@@ -277,7 +277,10 @@ impl ByteBudget {
 
     /// Counts bytes for the current request. A retry opens a fresh counter.
     pub(super) fn progress(&self, seq: usize) -> Option<Arc<AtomicU64>> {
-        self.read(seq, |s| s.got.clone()).flatten()
+        // A retry can reclaim its reserved place before another open. Allocate only when the body starts.
+        let mut all = self.memory.inner.lock();
+        let seg = all.streams.get_mut(&self.id)?.get_mut(&seq)?;
+        Some(seg.got.get_or_insert_with(Default::default).clone())
     }
 
     /// How much of segment `seq`'s body has come in, 0 before its request.
@@ -1096,6 +1099,7 @@ mod tests {
         // A body that broke gives its bytes back, and what is known of its size stays.
         assert!(b.try_take(1, 8 * MIB));
         b.progress(1).unwrap().store(5, Ordering::Relaxed);
+        assert_eq!(b.got(1), 5);
         b.ask_again(1);
         assert_eq!((b.held(), b.got(1)), (8 * MIB, 0));
         assert!(!b.try_take(3, 8 * MIB));
