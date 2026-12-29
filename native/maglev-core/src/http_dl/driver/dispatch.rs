@@ -459,6 +459,7 @@ impl Downloads {
             }
         });
         if let Some(old) = live.task.replace(jh) {
+            if let Some(parts) = &live.parts { parts.close_writes(); }
             old.abort();
         }
     }
@@ -664,6 +665,7 @@ impl Downloads {
                 }
                 Effect::CancelTasks => {
                     if let Some(t) = live.task.take() {
+                        if let Some(parts) = &live.parts { parts.close_writes(); }
                         t.abort();
                     }
                 }
@@ -807,6 +809,9 @@ impl Downloads {
             if let Some(hook) = hook {
                 hook();
             }
+        }
+        if let Some(parts) = at.writers.as_ref().and_then(std::sync::Weak::upgrade) {
+            parts.drain_writes();
         }
         let folder = Path::new(&rec.folder);
         let path = sidecar_path(folder, &rec.name);

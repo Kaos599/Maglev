@@ -282,6 +282,7 @@ struct Live {
 struct StoppedAt {
     /// `Live::side_epoch` when it was noted: tells this stop from a later one.
     token: u64,
+    writers: Option<std::sync::Weak<PartsShared>>,
     /// The offsets of every segment, when the download ran over several connections.
     segments: Option<Vec<Segment>>,
     held: u64,
@@ -996,7 +997,12 @@ fn backup_page_whole(rec: &DlRecord) -> bool {
 fn stopped_at(rec: &DlRecord, live: &Live) -> Option<StoppedAt> {
     let resumes = can_resume(rec.resumable, rec.validator.as_deref(), rec.size) && !rec.name.is_empty();
     (resumes && !live.opening && !rec.keep_pending)
-        .then(|| StoppedAt { token: live.side_epoch, segments: live.parts.as_ref().map(|p| p.snapshot()), held: rec.held })
+        .then(|| StoppedAt {
+            token: live.side_epoch,
+            writers: live.parts.as_ref().map(Arc::downgrade),
+            segments: live.parts.as_ref().map(|p| p.snapshot()),
+            held: rec.held,
+        })
 }
 
 /// The resume record of a download that stopped at `at`, or None to keep the one on disk: when that one is split

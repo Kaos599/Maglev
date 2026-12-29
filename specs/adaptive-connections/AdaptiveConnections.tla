@@ -42,7 +42,7 @@ Verify ==
   /\ headers' = headers + 1
   /\ UNCHANGED <<plan, cap, allowed, running, opening, trial, state, bad>>
 
-\* The first reporting deadline, a retry or a limit can end the shortcut.
+\* The header deadline, a retry or a limit can end the shortcut.
 CloseWave ==
   /\ headers # Off
   /\ headers' = Off

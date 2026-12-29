@@ -1411,6 +1411,7 @@ impl Downloads {
         for id in &ids {
             self.update(id, |rec, live| {
                 if let Some(t) = live.task.take() {
+                    if let Some(parts) = &live.parts { parts.close_writes(); }
                     t.abort();
                 }
                 // The state stays `Downloading` on disk, and `Restore` turns it into `Queued` at the next start.

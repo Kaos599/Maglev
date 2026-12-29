@@ -21,10 +21,38 @@ A compact run can grow from four to eight, sixteen and thirty-two during its fir
 | Stall | Drain the workers. Discard unconfirmed opening growth or the last unmeasured rate trial. Preserve settled limits and server backoff. |
 | Refusal, Recover | Server backoff takes precedence over both kinds of growth. After waiting, the coordinator can restore one slot at a time up to the plan limit or a lower settled limit. |
 
-The model abstracts elapsed time into the precondition for Recover. In the driver, a compact transfer may try one extra connection after a jittered one-second minimum if each refusal in the initial burst includes a positive Retry-After and another connection is still serving the file. A longer server hint always wins. During this first recovery, progress on every active connection allows further probes one at a time at intervals of at least 125 ms. A missing or zero hint, a failed probe, a new burst or a refusal of the whole download turns off the shortcut for the rest of the run. The driver tests exercise the deadlines and mixed responses.
+## Recovering capacity
+
+`TimedRecovery` follows consecutive refusals. An opening burst on a compact transfer gets a jittered one-second minimum while every refusal includes a positive Retry-After and another connection serves the file. If one slot survives and the first probe beside it gets a fresh positive hint, the next minimum is two seconds. Another rejection restores the full eight-second minimum and ordinary exponential backoff. With multiple survivors the first failed probe already restores the four-second minimum. A longer server hint always wins. Missing or zero hints and whole-download refusals disable the shortcut.
+
+`Wake` expires a pending timer once. `Probe` requires a due deadline and represents progress on every active connection. If a worker still needs to make progress, the coordinator waits for a report or completion. Successful probes during early recovery can add one slot every 125 ms. The model bounds the first four consecutive refusal rounds, represents missing and zero hints together and omits additive jitter. Driver tests check actual deadline bounds and the effect of a fast completion.
+
+## Batching queued ranges
+
+`CompactSuffix` starts at the first successful compact completion after an initial refusal with one to three slots left. The first validated response took at least 125 ms to return headers. `FirstFinish` preserves the first four ranges and their indices, including any refused ranges queued for another attempt. It replaces the remaining ranges with two per surviving slot only if this reduces their count. A retry, a taken tail or a missing, active, written or claimed suffix range blocks the change.
+
+The model checks 5–32 initial ranges with representative exact and uneven divisions. Exclusive end offsets encode adjacent ranges. `PrefixStable`, `WholeFile` and `SafeQueue` check that the prefix stays in place, the new layout covers every byte once and the queue references the new suffix in order. The model uses a representative refused prefix and checks each disqualifying condition separately.
+
+## Connection invariants
 
 `UnderCap` bounds primary requests. `FirstWave` restricts header growth to compact layouts before any slots are recycled. `RespectsRoom` prevents growth from overriding a refusal. `Drains` allows active requests to finish after a reduction.
 
-The model checks all compact layout sizes and the full limits of the other two plans. It represents the first-response bit set by a count because no worker is replaced during the first wave. It abstracts time, speed limits and progress into eligibility for each action. Smaller ordinary layouts clip the limit to the available ranges. Resume integrity, tail handover and mobile data accounting are covered by the link and Boost models and driver tests.
+`AdaptiveConnections` checks all compact layout sizes and the full limits of the other two plans. It represents the first-response bit set by a count because no worker is replaced during the first wave. It abstracts time, speed limits and progress into eligibility for each action. Smaller ordinary layouts clip the limit to the available ranges. Resume integrity, tail handover and mobile data accounting are covered by the link and Boost models and driver tests.
 
-Run `npm run models -- specs/adaptive-connections --jobs 1` to check the model.
+## Stopping segment writes
+
+`WriteFence` follows two writes to different segments in one run. One runs on a blocking worker and may still be queued when its owner is cancelled. The other writes inline. Each has a read permit while it can modify the file. A drain briefly takes the exclusive permit. Closing the run or revoking a job before draining prevents a queued request from starting a write after the drain.
+
+| Action | Driver behavior |
+| --- | --- |
+| Worker | In `segments.rs`, acquire a permit before checking the run and job flags. Claim bytes under the layout lock before writing. The blocking worker publishes progress before releasing its permit. Inline progress can be published later. |
+| Cancel, HandBack | `PendingWrite::drop` revokes the job, tries to abort it and drains existing writes before its segment can be reassigned. Other segments can keep working. |
+| Stop | The cancellation paths in `dispatch.rs` and shutdown in `actions.rs` close admission under the download list lock. The stop record in `driver.rs` keeps a snapshot and a weak reference to the run. |
+| SaveStop | `save_stop` releases the list lock before draining writes and syncing the file. A snapshot taken during a write may safely omit its bytes. |
+| Retire, Restart | `PartsGuard::drop` closes admission and drains before removing the run from the list. The next task acquires `Live::turn` after the guard drops and settles any outstanding stop before resuming. |
+
+Writers take the permit, then the layout lock, then the claims lock. They release the layout and claims locks before file I/O. They never need the list lock under a write permit. The stop and retirement paths release the exclusive permit before taking the list lock.
+
+`SafeCheckpoint` checks that saved progress never exceeds synced bytes. `NoOldWriter` and `NoReusedWriter` exclude writes by obsolete owners. The four negative configurations remove one check or drain each and must produce a counterexample. `EventuallyRestarts` checks progress in this finite stop-and-resume scenario under weak fairness, assuming disk operations return. The model abstracts successful sync, treats a missing weak reference as a completed drain and omits filesystem errors, shutdown timeouts and runtime scheduling.
+
+Run `npm run models -- specs/adaptive-connections --jobs 1` to check the models.
