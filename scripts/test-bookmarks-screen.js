@@ -91,7 +91,7 @@ check('Bookmarks row sits outside the page-only block', (() => {
 
 // 4. Start page.
 const start = read('components/browser/StartPage.tsx');
-check('start page caps tiles at 8', /START_BOOKMARK_LIMIT\s*=\s*8/.test(start) && /bookmarksIn\(bookmarks, folders, ''\)\.slice\(0, START_BOOKMARK_LIMIT - folderTiles\.length\)/.test(start));
+check('start page caps tiles at 8', /START_BOOKMARK_LIMIT\s*=\s*8/.test(start) && /const slots = START_BOOKMARK_LIMIT - folderTiles\.length/.test(start) && /bookmarksIn\(bookmarks, folders, ''\)\.slice\(0, slots\)/.test(start));
 check('See all link goes to /browser-bookmarks', /router\.push\('\/browser-bookmarks'\)/.test(start));
 check('See all shows whenever there is a bookmark', /!nothingSaved\s*\?\s*\(\s*<PressableScale[\s\S]{0,200}browser-bookmarks/.test(start) && !/bookmarks\.length\s*>\s*START_BOOKMARK_LIMIT/.test(start));
 check('See all has its own label', /bookmarkCopy\.seeAllBookmarksLabel/.test(start));
