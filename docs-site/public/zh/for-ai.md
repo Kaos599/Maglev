@@ -12,7 +12,7 @@ _粘贴现成的提示词，或让 AI 助手直接读取 Maglev 文档的纯 Mar
 
 - **llms.txt**（索引）：https://harshdayal.dev/maglev/docs/llms.txt - 网站的简短概述和每页一行，包含标题、地址和描述，另有每种已有翻译语言的分区。用它来选择页面。
 - **llms-full.txt**（所有英文页面合集）：https://harshdayal.dev/maglev/docs/llms-full.txt - 按顺序包含每个英文页面的全文，每个条目以其 URL 开头。当问题跨越多个页面时使用。
-- **单页 Markdown**：可索引的页面在其地址后加 `.md` 即可获取。本页是 https://harshdayal.dev/maglev/docs/for-ai，因此其 Markdown 为 https://harshdayal.dev/maglev/docs/for-ai.md。首页是 https://harshdayal.dev/maglev/docs/index.md。在语言 URL 下只显示英文文本的页面不会被索引，也可能没有 Markdown 副本。
+- **单页 Markdown**：可索引的页面在其地址后加 `.md` 即可获取。本页是 [https://harshdayal.dev/maglev/docs/for-ai](https://harshdayal.dev/maglev/docs/for-ai)，因此其 Markdown 为 [https://harshdayal.dev/maglev/docs/for-ai.md](https://harshdayal.dev/maglev/docs/for-ai.md)。首页是 [https://harshdayal.dev/maglev/docs/index.md](https://harshdayal.dev/maglev/docs/index.md)。在语言 URL 下只显示英文文本的页面不会被索引，也可能没有 Markdown 副本。
 - **站点地图**：https://harshdayal.dev/maglev/docs/sitemap-index.xml - 网站上的所有页面地址，供抓取工具使用。
 
 读取这些内容不需要账号、API 密钥或私有数据。它们和页面本身一样都是公开文件。
