@@ -85,6 +85,7 @@ function PickerView({ url, playlistRead, privateOpen, onClose, leave, inFront }:
   // A music site's album or set is songs: the words say so there, and stay "videos" on video sites.
   const C = playlistCopy(isMusicLink(url));
   const { colors } = useTheme();
+  const narrow = useNarrowText();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const router = useRouter();
   const { showNotice } = useEngineActions();
@@ -464,12 +465,28 @@ function PickerView({ url, playlistRead, privateOpen, onClose, leave, inFront }:
         <Button label={C.pickRange} variant="secondary" onPress={() => { setFrom(''); setTo(''); setRangeOpen(true); }} />
       </View>
       <ChipGroup label={C.qualityLabel} options={QUALITY_OPTIONS} value={chosen} onChange={(q) => { haptic('select'); setQuality(q); }} />
+      <View style={styles.pickerExtras}>
+        {accountSite ? (
+          <>
+            <ListRow
+              title={signInCopy.queueUseAccount(count)}
+              accessory={<Toggle value={useAccount} onValueChange={setUseAccount} accessibilityLabel={signInCopy.queueUseAccount(count)} disabled={starting} />}
+            />
+            <ListRow
+              title={signInCopy.queueNextTime(accountSite)}
+              accessory={<Toggle value={alsoNextTime} onValueChange={setAlsoNextTime} accessibilityLabel={signInCopy.queueNextTime(accountSite)} disabled={starting} />}
+            />
+            {accountSite === 'youtube.com' ? <Text style={styles.meta}>{signInCopy.ytRisk}</Text> : null}
+          </>
+        ) : null}
+        {count > C.addLimit ? <Text style={styles.meta}>{C.capNote(C.addLimit, count)}</Text> : null}
+      </View>
     </View>
   );
 
   const footer = more ? (
     <View style={styles.moreWrap}>
-      {moreFailed ? <Text style={styles.meta}>{videoSiteErrorMessage('SITE_FAILED', null, isPostLink(url), isMusicLink(url))}</Text> : null}
+      {moreFailed ? <Text style={styles.meta} accessibilityLiveRegion="polite">{videoSiteErrorMessage('SITE_FAILED', null, isPostLink(url), isMusicLink(url))}</Text> : null}
       <Button label={loadingMore ? C.loadingMore : C.loadMore} variant="secondary" disabled={loadingMore} fullWidth onPress={() => void loadMore()} />
     </View>
   ) : undefined;
@@ -496,9 +513,9 @@ function PickerView({ url, playlistRead, privateOpen, onClose, leave, inFront }:
                 importantForAccessibility="no"
                 accessibilityElementsHidden
               >
-                <RowThumb uri={privatePage ? null : item.thumbnail} style={styles.thumb} />
+                <RowThumb uri={privatePage ? null : item.thumbnail} style={narrow ? styles.thumbCompact : styles.thumb} />
                 <View style={styles.rowText}>
-                  <Text style={[styles.rowTitle, item.unavailable && styles.rowMuted]} numberOfLines={2}>{`${index + 1}. ${item.title}`}</Text>
+                  <Text style={[styles.rowTitle, item.unavailable && styles.rowMuted]} numberOfLines={narrow ? undefined : 2}>{`${index + 1}. ${item.title}`}</Text>
                   {item.unavailable ? <Text style={styles.rowMeta}>{C.unavailable}</Text> : dur ? <Text style={styles.rowMeta}>{dur}</Text> : null}
                 </View>
               </PressableScale>
@@ -508,20 +525,6 @@ function PickerView({ url, playlistRead, privateOpen, onClose, leave, inFront }:
         }}
       />
       <View style={styles.bottom}>
-        {accountSite ? (
-          <>
-            <ListRow
-              title={signInCopy.queueUseAccount(count)}
-              accessory={<Toggle value={useAccount} onValueChange={setUseAccount} accessibilityLabel={signInCopy.queueUseAccount(count)} disabled={starting} />}
-            />
-            <ListRow
-              title={signInCopy.queueNextTime(accountSite)}
-              accessory={<Toggle value={alsoNextTime} onValueChange={setAlsoNextTime} accessibilityLabel={signInCopy.queueNextTime(accountSite)} disabled={starting} />}
-            />
-            {accountSite === 'youtube.com' ? <Text style={styles.meta}>{signInCopy.ytRisk}</Text> : null}
-          </>
-        ) : null}
-        {count > C.addLimit ? <Text style={styles.meta}>{C.capNote(C.addLimit, count)}</Text> : null}
         {startError ? <Text style={styles.error} accessibilityRole="alert" accessibilityLiveRegion="polite">{startError}</Text> : null}
         <Text style={styles.picked}>{count === 0 ? C.pickAtLeastOne : C.toDownload(Math.min(count, C.addLimit))}</Text>
         <ButtonPair>
@@ -1002,6 +1005,8 @@ const makeStyles = (c: ThemeColors) =>
     rowPress: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: spacing.md, paddingVertical: spacing.sm, paddingRight: spacing.lg, minHeight: touch.min },
     rowText: { flex: 1, justifyContent: 'center' },
     thumb: { width: 96, height: 54, borderRadius: radius.sm, backgroundColor: c.surface, borderWidth: 1, borderColor: c.border },
+    thumbCompact: { width: 48, height: 27, borderRadius: radius.sm, backgroundColor: c.surface, borderWidth: 1, borderColor: c.border },
+    pickerExtras: { gap: spacing.sm },
     rowTitle: { ...type.mono, fontSize: type.size.md, color: c.text },
     rowMuted: { color: c.textMuted },
     rowMeta: { ...type.mono, fontSize: type.size.sm, color: c.textMuted, marginTop: spacing.xs },

@@ -1,5 +1,5 @@
 import React, { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { FlatList, Image, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { FlatList, Image, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { useLinkParams } from '../utils/useLinkParams';
 import { useLeaveScreen } from '../utils/useLeaveScreen';
@@ -16,6 +16,7 @@ import { hostOf } from '../utils/browserUrl';
 import { ArrivalSlide, useArrivalClock } from '../components/ui/ArrivalSlide';
 import { Banner, Button, ButtonPair, EmptyBlock, ListRow, MorphButton, PressableScale, ProgressBar, RadioCard, Screen, SegmentedControl, SelectionRow, Sheet, TextField, Toggle, useMorphSettle, useNarrowText } from '../components/ui';
 import { PixelIcon } from '../components/PixelIcon';
+import { MIN_PINNED_HEIGHT } from '../components/ui/Screen';
 import { useKeyboardInset } from '../components/assistant/useKeyboardInset';
 import { noteStarted, visitOf } from '../components/browser/foundButtonMarks';
 import { ChipGroup } from '../components/settings/SettingsParts';
@@ -144,6 +145,10 @@ function DownloadOptions({ url, holder, since, file, handoff, ticketSite, accoun
   const { colors } = useTheme();
   // Edge-to-edge Android does not resize for the keyboard, so lift the list and the Download button by what it covers.
   const { ref: kbRef, inset: kbInset } = useKeyboardInset();
+  const { height, fontScale } = useWindowDimensions();
+  const pinActions = height - kbInset >= MIN_PINNED_HEIGHT;
+  const stackExt = fontScale >= 1.295;
+
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const router = useRouter();
   const { onMeteredNetwork } = useEngineState();
@@ -1109,14 +1114,31 @@ function DownloadOptions({ url, holder, since, file, handoff, ticketSite, accoun
           multiline
           minLines={1}
           // Only the extension: the numbered names are explained under the field, and a longer suffix got cut off beside a wrapped name.
-          trailing={<Text style={styles.ext}>{dotExt(firstExt)}</Text>}
+          trailing={stackExt ? undefined : <Text style={styles.ext}>{dotExt(firstExt)}</Text>}
           error={nameError ?? undefined}
           accessibilityLabel="File name"
         />
+        {stackExt ? <Text style={styles.meta}>{`File extension: ${dotExt(firstExt)}`}</Text> : null}
         {single ? null : <Text style={styles.meta}>{all ? photoCopy.itemNamesHint : photoCopy.namesHint(firstExt)}</Text>}
         {all ? <Text style={styles.meta}>{photoCopy.allOneByOne(allQueueQuality(videoPrefs.streamQuality))}</Text> : null}
         {destBlock}
         {addErrorBlock}
+      </View>
+    );
+    const actions = (
+      <View style={styles.footer}>
+        <Text style={styles.footerSize} accessibilityLiveRegion="polite">{summary}</Text>
+        <ButtonPair>
+          <Button
+            label={C.download}
+            size="lg"
+            fullWidth
+            loading={adding || startAfterRead}
+            disabled={adding || nameProblem !== null || itemCount === 0 || save.blocked}
+            onPress={() => void download()}
+          />
+          <Button label="Cancel" variant="secondary" size="lg" fullWidth disabled={adding} onPress={close} />
+        </ButtonPair>
       </View>
     );
     return (
@@ -1126,7 +1148,7 @@ function DownloadOptions({ url, holder, since, file, handoff, ticketSite, accoun
             columns={columns}
             tiles={single ? EMPTY_POST_TILES : tiles}
             header={listHeader}
-            footer={listFooter}
+            footer={pinActions ? listFooter : <>{listFooter}{actions}</>}
             disabled={adding}
             privateOpen={privateOpen}
             arriving={itemsArriving}
@@ -1137,20 +1159,7 @@ function DownloadOptions({ url, holder, since, file, handoff, ticketSite, accoun
           <Sheet visible={!!preview} title={preview?.name ?? ''} onClose={() => setPreview(null)}>
             {preview?.preview && !privateOpen ? <Image source={{ uri: preview.preview }} style={styles.enlarged} resizeMode="contain" accessible={false} /> : null}
           </Sheet>
-          <View style={styles.footer}>
-            <Text style={styles.footerSize} accessibilityLiveRegion="polite">{summary}</Text>
-            <ButtonPair>
-              <Button
-                label={C.download}
-                size="lg"
-                fullWidth
-                loading={adding || startAfterRead}
-                disabled={adding || nameProblem !== null || itemCount === 0 || save.blocked}
-                onPress={() => void download()}
-              />
-              <Button label="Cancel" variant="secondary" size="lg" fullWidth disabled={adding} onPress={close} />
-            </ButtonPair>
-          </View>
+          {pinActions ? actions : null}
         </View>
       </Screen>
     );
@@ -1186,6 +1195,20 @@ function DownloadOptions({ url, holder, since, file, handoff, ticketSite, accoun
   });
   const meta = [siteName, info.durationSec ? clockText(info.durationSec) : null].filter(Boolean).join(' · ');
   const blocked = adding || doesntFit || nameProblem !== null || needsLanguage || save.blocked;
+  const actions = (
+      <View style={styles.footer}>
+        <Text style={styles.footerSize} accessibilityLiveRegion="polite">{`${C.youllGet} ${summary}`}</Text>
+        {/* A batch of photos or a whole post goes through the playlist queue, which has its own list. A full phone still
+            allows this: it downloads nothing. */}
+        {itemMode || kbInset > 0 ? null : (
+          <Button label={queueCopy.addToQueue} variant="secondary" size="lg" fullWidth loading={(adding || startAfterRead) && queuedAdd} disabled={((adding || startAfterRead) && !queuedAdd) || nameProblem !== null || needsLanguage || save.blocked} onPress={() => void download(true)} />
+        )}
+        <ButtonPair>
+          <MorphButton label={C.download} morphed={(adding || startAfterRead) && !queuedAdd} disabled={blocked || ((adding || startAfterRead) && queuedAdd)} onPress={() => void download()} />
+          <Button label="Cancel" variant="secondary" size="lg" fullWidth disabled={adding} onPress={close} />
+        </ButtonPair>
+      </View>
+  );
   return (
     <Screen title={C.title} onBack={close} edges={['top', 'left', 'right', 'bottom']}>
       <View ref={kbRef} style={[styles.fill, { paddingBottom: kbInset }]}>
@@ -1302,29 +1325,20 @@ function DownloadOptions({ url, holder, since, file, handoff, ticketSite, accoun
           mono
           multiline
           minLines={1}
-          trailing={<Text style={styles.ext}>{dotExt(outExtShown)}</Text>}
+          trailing={stackExt ? undefined : <Text style={styles.ext}>{dotExt(outExtShown)}</Text>}
           error={nameError ?? undefined}
           accessibilityLabel="File name"
         />
+        {stackExt ? <Text style={styles.meta}>{`File extension: ${dotExt(outExtShown)}`}</Text> : null}
         {destBlock}
 
         {mobileNote ? <Banner tone="info" title={mobileNote} /> : null}
         <NoSpaceBanner admission={space} />
         {addErrorBlock}
+        {pinActions ? null : actions}
       </ScrollView>
 
-      <View style={styles.footer}>
-        <Text style={styles.footerSize} accessibilityLiveRegion="polite">{`${C.youllGet} ${summary}`}</Text>
-        {/* A batch of photos or a whole post goes through the playlist queue, which has its own list. A full phone still
-            allows this: it downloads nothing. */}
-        {itemMode || kbInset > 0 ? null : (
-          <Button label={queueCopy.addToQueue} variant="secondary" size="lg" fullWidth loading={(adding || startAfterRead) && queuedAdd} disabled={((adding || startAfterRead) && !queuedAdd) || nameProblem !== null || needsLanguage || save.blocked} onPress={() => void download(true)} />
-        )}
-        <ButtonPair>
-          <MorphButton label={C.download} morphed={(adding || startAfterRead) && !queuedAdd} disabled={blocked || ((adding || startAfterRead) && queuedAdd)} onPress={() => void download()} />
-          <Button label="Cancel" variant="secondary" size="lg" fullWidth disabled={adding} onPress={close} />
-        </ButtonPair>
-      </View>
+      {pinActions ? actions : null}
       </View>
 
       <Sheet visible={langOpen} onClose={() => setLangOpen(false)} title={C.soundLanguage}>
