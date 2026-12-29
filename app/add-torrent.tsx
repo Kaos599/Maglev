@@ -33,7 +33,7 @@ import { takePrefetchedMetadata, waitForPrefetchCancellation } from '../componen
 import { buildDownloadHeaders } from '../components/browser/downloadHeaders';
 import { pageUrlOption } from '../components/browser/pageUrlOption';
 import { cachedTorrentSource, removeCachedTorrent } from '../components/browser/torrentFile';
-import { quickShareCopy, queueCopy, torrentLinkCopy, addMenu, addTorrentFilterCopy, banners, folderViewCopy, linkBatchCopy, empty, mobileDataLine, notices, recognisedCopy, watchCopy } from '../constants/copy';
+import { addFlowCopy, quickShareCopy, queueCopy, torrentLinkCopy, addMenu, addTorrentFilterCopy, banners, folderViewCopy, linkBatchCopy, empty, mobileDataLine, notices, recognisedCopy, watchCopy } from '../constants/copy';
 import { recognisedLink } from '../utils/linkRecognised';
 import { providerMap } from '../components/search/meta';
 import { getSearchPrefs } from '../utils/prefs/search';
@@ -1252,7 +1252,7 @@ export default function AddTorrentScreen() {
         {canSaveRaw ? <Button label={torrentLinkCopy.saveFile} icon="download" variant="secondary" fullWidth loading={savingRaw} disabled={adding} onPress={() => void saveRawTorrent()} /> : null}
         {subs.show && !debridOn ? <SubtitlesAutoRow on={subs.on} onChange={subs.setOn} disabled={adding} /> : null}
         {debridOn ? null : subs.node}
-        {mobileNote ? <Banner tone="info" title={mobileNote} /> : null}
+        {mobileNote ? <Banner tone="info" title={addFlowCopy.mobileData} body={mobileNote} /> : null}
         {sendError}
         {!debridView && addFailureBanner}
       </View>
@@ -1288,7 +1288,7 @@ export default function AddTorrentScreen() {
         <View style={[styles.bar, { paddingBottom: kbInset > 0 ? spacing.md : barPadding }]}>
           {kbInset > 0 && selected.size > 0 ? null : (
             <Text style={styles.picked} accessibilityLiveRegion="polite">
-              {selected.size === 0 ? 'Select a file to start' : [`${selected.size} ${selected.size === 1 ? 'file' : 'files'}`, sizesKnown ? formatBytes(selectedBytes) : null].filter(Boolean).join(' · ')}
+              {selected.size === 0 ? addFlowCopy.selectFile : [`${selected.size} ${selected.size === 1 ? 'file' : 'files'}`, sizesKnown ? formatBytes(selectedBytes) : null].filter(Boolean).join(' · ')}
             </Text>
           )}
           {/* Not for a debrid send. It downloads nothing, so it stays allowed when the files do not fit. */}

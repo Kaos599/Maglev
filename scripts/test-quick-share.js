@@ -195,7 +195,7 @@ async function main() {
     const { debridSheetCopy: copy } = await import('../constants/debridSettingsCopy.ts');
     const theme = await import('../constants/theme.ts');
     const colors = {};
-    const slots = [], events = [], submissions = [], cancellations = [], disconnects = [], replies = new Map(), screen = {};
+    const slots = [], events = [], submissions = [], cancellations = [], disconnects = [], handoffs = [], replies = new Map(), screen = {};
     let cursor, nodes, writes = 0, uuid = 0, closeRequests = 0;
     const hooks = {
       useMemo(fn, deps) {
@@ -241,6 +241,7 @@ async function main() {
       '../../constants/haptics': { haptic: kind => { if (kind === 'fail') events.push(kind); } },
       '../../utils/debridCopy': { DEBRID_NAMES: { premiumize: 'Premiumize' }, isExperimentalService: () => true },
       '../../utils/debridAccounts': { activeJobCount: async () => 0, isFreeTorBox: () => false, planText: () => null },
+      '../browser/FloatingSheet': { afterSheetCloses: fn => handoffs.push(fn) },
       '../motion': { useCopied: () => [] }, '../ui': { Sheet: 'Sheet', TextField: 'Input' },
     };
     require('node:vm').runInNewContext(js, { exports: screen, require: id => modules[id] ?? {} });
@@ -444,6 +445,9 @@ async function main() {
       nodes.find(n => n.label === copy.disconnect && n.variant === 'danger').onPress();
       await settle();
       render(true, connectedAccount);
+      assert.equal(nodes.filter(n => n.type === 'Sheet' && n.visible).length, 0, 'both windows stay closed during the handoff');
+      handoffs.shift()();
+      render(true, connectedAccount);
       assert.ok(disconnectSheet().visible, 'the disconnect confirmation must be visible');
       return {
         press: nodes.find(n => n.label === copy.disconnect && n.variant === 'dangerFilled').onPress,
@@ -454,6 +458,7 @@ async function main() {
     dismissedConfirmation.dismiss();
     dismissedConfirmation.press();
     check('dismissal prevents a queued Disconnect before the next render', disconnects.length === 0);
+    handoffs.shift()();
     disconnects.splice(0).forEach(call => call.resolve({ ok: false, code: 'CANCELLED' }));
     await settle();
 

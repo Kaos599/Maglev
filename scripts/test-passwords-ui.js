@@ -984,6 +984,7 @@ function check(name, fn) {
     const request = { id: 'h1', origin: 'https://a.example', realm: 'Media', reuse: true, inCharge: 'maglev', privateMode: false };
     const p = open('components/browser/HttpAuthDialog.tsx', { passwordsForSite: async () => ({ ok: true, names: [], canSave: true }) }, { name: 'HttpAuthDialog', props: { visible: true, request, browser, close: () => {} } });
     await settle();
+    assert(p.one('Sheet').scroll && p.one('Sheet').footer, 'auth form scrolls with a pinned footer');
     const word = () => p.one('PasswordField').value;
     p.one('NameField').onChangeText('anna');
     p.one('PasswordField').onChangeText('typed-1');
@@ -998,7 +999,7 @@ function check(name, fn) {
     await settle();
     p.app.go('active');
     await settle();
-    assert.deepEqual([word(), p.one('Dialog').visible], ['typed-2', true], 'the unlock screen of an older phone');
+    assert.deepEqual([word(), p.one('Sheet').visible], ['typed-2', true], 'the unlock screen of an older phone');
     p.app.go('background');
     assert.equal(word(), '', 'and the next leave counts again');
   });

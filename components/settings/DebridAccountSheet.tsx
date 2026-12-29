@@ -1,3 +1,4 @@
+import { afterSheetCloses } from '../browser/FloatingSheet';
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Linking, StyleSheet, Text, View } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
@@ -82,6 +83,8 @@ export function DebridAccountSheet({
     keyDraft.current = value;
     setRenderedKey(value);
   }, []);
+  const [moving, setMoving] = useState(false);
+  const handoff = useRef<object | null>(null);
   const [confirm, setConfirm] = useState<{ jobs: number } | null>(null);
   const disconnectInFlight = useRef(false);
   // A sign-in that is open. Closing the sheet, or a new start, ends the previous one.
@@ -90,7 +93,7 @@ export function DebridAccountSheet({
   const opening = useMemo(() => ({ visible, confirm, service, attempt, view, connected }),
     [visible, confirm, service, attempt, view, connected]);
   const committedOpening = useRef<typeof opening | null>(null);
-  const ownsOpening = () => committedOpening.current === opening;
+  const ownsOpening = () => committedOpening.current === opening && !handoff.current;
 
   const cancelSession = useCallback(() => {
     const current = live.current;
@@ -106,6 +109,23 @@ export function DebridAccountSheet({
     committedOpening.current = opening;
     return () => { committedOpening.current = null; };
   }, [opening]);
+
+  useLayoutEffect(() => {
+    setMoving(false);
+    return () => { handoff.current = null; };
+  }, [visible, service]);
+  const moveToConfirm = (next: typeof confirm) => {
+    if (!ownsOpening() || handoff.current) return;
+    const ticket = {};
+    handoff.current = ticket;
+    setMoving(true);
+    afterSheetCloses(() => {
+      if (handoff.current !== ticket) return;
+      handoff.current = null;
+      if (ownsOpening()) setConfirm(next);
+      setMoving(false);
+    });
+  };
 
   const close = () => {
     if (!ownsOpening() || confirm) return;
@@ -290,7 +310,7 @@ export function DebridAccountSheet({
     haptic('warn');
     const ticket = generation.current;
     const jobs = await activeJobCount(service);
-    if (ownsOpening() && ticket === generation.current) setConfirm({ jobs });
+    if (ownsOpening() && ticket === generation.current) moveToConfirm({ jobs });
   };
   const disconnect = async () => {
     if (!ownsOpening() || !confirm || busy || disconnectInFlight.current) return;
@@ -335,8 +355,7 @@ export function DebridAccountSheet({
 
   const closeConfirm = () => {
     if (!ownsOpening() || !confirm || busy || disconnectInFlight.current) return;
-    committedOpening.current = null;
-    setConfirm(null);
+    moveToConfirm(null);
   };
 
   const problemLine =
@@ -355,7 +374,7 @@ export function DebridAccountSheet({
 
   return (
     <>
-      <Sheet visible={visible && !confirm} onClose={close} title={title}>
+      <Sheet visible={visible && !moving && !confirm} onClose={close} title={title}>
         <View style={s.body}>
           {view === 'start' ? (
             <>
@@ -469,7 +488,7 @@ export function DebridAccountSheet({
         </View>
       </Sheet>
 
-      <Sheet visible={visible && !!confirm} onClose={closeConfirm} title={copy.disconnectTitle(name)}>
+      <Sheet visible={visible && !moving && !!confirm} onClose={closeConfirm} title={copy.disconnectTitle(name)}>
         <View style={s.body}>
           <Text style={s.text}>{copy.disconnectBody(name)}</Text>
           {confirm && confirm.jobs > 0 ? <Text style={s.text}>{copy.disconnectJobs(confirm.jobs, name)}</Text> : null}

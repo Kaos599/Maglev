@@ -32,7 +32,7 @@ import { useSaveTo } from '../components/add/useSaveTo';
 import { saveOptions } from '../utils/saveChoice';
 import { NoSpaceBanner } from '../components/add/NoSpaceBanner';
 import { CARD_TOO_BIG_TITLE, probeErrorView } from '../utils/downloadCopy';
-import { banners, empty, mobileDataLine, notices, queueCopy, recognisedCopy, sessionCopy, signInCopy, videoReadErrorTitle } from '../constants/copy';
+import { addFlowCopy, banners, empty, mobileDataLine, notices, queueCopy, recognisedCopy, sessionCopy, signInCopy, videoReadErrorTitle } from '../constants/copy';
 import { isCloudShareLink, recognisedLink } from '../utils/linkRecognised';
 import { useSettings } from '../context/SettingsContext';
 import { START_ENGINE_LABEL, engineStoppedBody, isEngineStopped } from '../utils/addErrorNotice';
@@ -815,7 +815,7 @@ export default function AddDownloadScreen() {
       if (res.code === 'DUPLICATE') {
         duplicate.recheck();
         setPhase(fromError ? 'error' : 'ready');
-        setAddError('Transfers changed. Check the file again.');
+        setAddError(addFlowCopy.transfersChanged);
         return;
       }
       haptic('fail');
@@ -1237,7 +1237,7 @@ export default function AddDownloadScreen() {
           </PressableScale>
         </View>
         <SaveToCard save={save} disabled={adding} />
-        {mobileNote ? <Banner tone="info" title={mobileNote} /> : null}
+        {mobileNote ? <Banner tone="info" title={addFlowCopy.mobileData} body={mobileNote} /> : null}
         <NoSpaceBanner admission={space} />
         {addError ? (
           addStopped ? (
@@ -1250,7 +1250,7 @@ export default function AddDownloadScreen() {
               actionBeside
             />
           ) : (
-            <Banner tone="danger" title={addError} />
+            <Banner tone="danger" title={addFlowCopy.downloadFailed} body={addError} />
           )
         ) : null}
       </Screen>
@@ -1303,9 +1303,9 @@ export default function AddDownloadScreen() {
         {subs.show ? <SubtitlesAutoRow on={subs.on} onChange={subs.setOn} disabled={adding} /> : null}
         {subs.node}
         <PartsRow defaultParts={linkPrefs.downloadParts} picked={partsOverride} onPick={setPartsOverride} decided={partsDecidedByFile(probe)} disabled={adding} />
-        {mobileNote ?<Banner tone="info" title={mobileNote} /> : null}
+        {mobileNote ?<Banner tone="info" title={addFlowCopy.mobileData} body={mobileNote} /> : null}
         <NoSpaceBanner admission={space} />
-        {addError && !addStopped ? <Banner tone="danger" title={addError} /> : null}
+        {addError && !addStopped ? <Banner tone="danger" title={addFlowCopy.downloadFailed} body={addError} /> : null}
         {addStopped ? (
           <StoppedProbe error={{ engineStopped: true }} reason={addError ?? undefined} retry={() => {
             // Transfers may have changed while the downloader was off, so the file is checked again and Start is the user's.

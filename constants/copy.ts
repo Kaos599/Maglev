@@ -56,6 +56,27 @@ const toName = (s: string | number) => String(s);
 // ---------------------------------------------------------------------------------------------
 // Notices
 // ---------------------------------------------------------------------------------------------
+export const addFlowCopy = {
+  downloadFailed: "Couldn't start the download",
+  transfersChanged: 'Transfers changed. Check the file again.',
+  mobileData: 'Using mobile data',
+  selectFile: 'Select a file to start',
+  duplicate: {
+    fileExists: 'File already exists',
+    inTransfers: 'Already in Transfers',
+    actionFailed: 'Check the existing download',
+    openFailed: "Couldn't open the file. Check the folder again.",
+    resumeFailed: "Couldn't resume. Check the link and the transfer.",
+    finishFailed: "Couldn't finish. Check Transfers and try again.",
+    unchecked: 'Network settings prevent checking this link. Keep both uses the name from the link.',
+    choose: (name: string) => `${name} · Edit the name above or keep both to number the new file.`,
+    verifyFailed: "Couldn't verify the same file",
+    progressKept: 'Your saved progress is unchanged.',
+    replace: 'Replace the existing download?',
+    replaceBody: (name: string) => `${name} will restart from zero. Saved progress will be discarded.`,
+  },
+} as const;
+
 export const downloadOptionsNotice = {
   title: "Check the download options",
   confirmAgain: "Tap Download or Add to queue again to confirm.",

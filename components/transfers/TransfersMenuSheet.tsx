@@ -58,7 +58,7 @@ export function TransfersMenuSheet(p: TransfersMenuSheetProps) {
         subtitle={p.finishedCount > 0 ? copy.clearFinishedBody : copy.clearFinishedNone}
         accessibilityLabel={copy.clearFinished}
         disabled={p.finishedCount === 0}
-        onPress={run(p.onClearFinished)}
+        onPress={run(() => afterSheetCloses(p.onClearFinished))}
       />
       {p.hiddenMessages > 0 ? (
         <ListRow

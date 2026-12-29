@@ -172,6 +172,19 @@ export default function TorrentDetailScreen() {
   const [tab, setTab] = useState<Tab>('files');
   const { detail, pieces, status, error, tick, retry } = useTorrentDetail(id, tab === 'pieces');
   const focused = useIsFocused();
+  const handoff = useRef<object | null>(null);
+  useLayoutEffect(() => () => { handoff.current = null; }, [id, focused]);
+  const openAfterSheet = (open: () => void) => {
+    if (!focused) return;
+    const ticket = {};
+    handoff.current = ticket;
+    afterSheetCloses(() => {
+      if (handoff.current !== ticket) return;
+      handoff.current = null;
+      open();
+    });
+  };
+
 
   const [moreOpen, setMoreOpen] = useState(false);
   const moreRef = useRef<any>(null);
@@ -1731,7 +1744,11 @@ export default function TorrentDetailScreen() {
         })()}
         error={prioError}
         onSelect={(p) => prioTarget && applyPriority(prioTarget, p)}
-        onRemove={prioTarget && prioTarget.length === 1 ? () => askRemove(prioTarget) : undefined}
+        onRemove={prioTarget && prioTarget.length === 1 ? () => {
+          setPrioTarget(null);
+          setPrioError(null);
+          openAfterSheet(() => askRemove(prioTarget));
+        } : undefined}
       />
       <RemoveFilesSheet
         visible={removeState.kind === 'confirming' || removeState.kind === 'removing' || removeState.kind === 'failed'}
@@ -1762,7 +1779,7 @@ export default function TorrentDetailScreen() {
           setMoreOpen(false);
           if (torrentSubtitles.file) {
             const target = torrentTarget(id, snap.outputFolder, torrentSubtitles.file, downloadedFiles);
-            afterSheetCloses(() => setSubtitleTarget(target));
+            openAfterSheet(() => setSubtitleTarget(target));
           }
         }}
         limitSummary={limitSummary}
@@ -1855,7 +1872,8 @@ export default function TorrentDetailScreen() {
         subtitles={fileSheet && !missingSet.has(fileSheet.index) ? fileEntryMode(fileSheet, { ...subtitleAvail, folder: snap.outputFolder }) : 'hidden'}
         onFindSubtitles={(f) => {
           setFileSheet(null);
-          setSubtitleTarget(torrentTarget(id, snap.outputFolder, f, downloadedFiles));
+          const target = torrentTarget(id, snap.outputFolder, f, downloadedFiles);
+          openAfterSheet(() => setSubtitleTarget(target));
         }}
       />
       <SubtitleSheet
@@ -1866,7 +1884,7 @@ export default function TorrentDetailScreen() {
           setSubtitleStart('results');
           if (backToAll) {
             setBackToAll(false);
-            setSubtitlesAll(true);
+            openAfterSheet(() => setSubtitlesAll(true));
           }
         }}
       />
@@ -1882,9 +1900,11 @@ export default function TorrentDetailScreen() {
           const target = f ? torrentTarget(id, snap.outputFolder, f, downloadedFiles) : null;
           if (!target) return;
           setSubtitlesAll(false);
-          setBackToAll(true);
-          setSubtitleStart(start);
-          setSubtitleTarget(target);
+          openAfterSheet(() => {
+            setBackToAll(true);
+            setSubtitleStart(start);
+            setSubtitleTarget(target);
+          });
         }}
       />
     </Screen>

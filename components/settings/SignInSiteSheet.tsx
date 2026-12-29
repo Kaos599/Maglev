@@ -1,3 +1,4 @@
+import { afterSheetCloses } from '../browser/FloatingSheet';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
@@ -34,7 +35,8 @@ export function SignInSiteSheet({ site, status, onClose, onChanged }: Props) {
   const s = useMemo(() => makeStyles(colors), [colors]);
   const router = useRouter();
   const { showNotice } = useEngineActions();
-  const [step, setStep] = useState<Step>('sheet');
+  const [step, setStep] = useState<Step | 'moving'>('sheet');
+  const handoff = useRef<object | null>(null);
   const [fresh, setFresh] = useState<{ word: SignInStatusWord; canSignIn: boolean; privateActive: boolean } | null>(null);
   const [busy, setBusy] = useState(false);
   // The sheet and the dialogs keep their last site while they slide out.
@@ -43,6 +45,7 @@ export function SignInSiteSheet({ site, status, onClose, onChanged }: Props) {
   const shown = site ?? lastSite.current;
 
   useEffect(() => {
+    handoff.current = null;
     if (!site) return;
     setStep('sheet');
     setFresh(null);
@@ -55,18 +58,31 @@ export function SignInSiteSheet({ site, status, onClose, onChanged }: Props) {
       .catch(() => {});
     return () => {
       cancelled = true;
+      handoff.current = null;
     };
   }, [site]);
 
   const word = fresh?.word ?? status;
   const close = () => {
+    handoff.current = null;
     setStep('sheet');
     onClose();
   };
 
+  const moveTo = (next: 'stop' | 'private') => {
+    if (!site || handoff.current) return;
+    const ticket = {};
+    handoff.current = ticket;
+    setStep('moving');
+    afterSheetCloses(() => {
+      if (handoff.current !== ticket) return;
+      handoff.current = null;
+      setStep(next);
+    });
+  };
   const signIn = () => {
     if (fresh?.privateActive) {
-      setStep('private');
+      moveTo('private');
       return;
     }
     close();
@@ -96,7 +112,7 @@ export function SignInSiteSheet({ site, status, onClose, onChanged }: Props) {
       <Sheet visible={site !== null && step === 'sheet'} onClose={close} title={shown}>
         <View style={s.body}>
           {word ? <SiteStatusLine label={signInStatusLabel(word)} warning={isSignInWarning(word)} /> : null}
-          <Button label={signInCopy.stopUsing} variant="secondary" fullWidth onPress={() => setStep('stop')} />
+          <Button label={signInCopy.stopUsing} variant="secondary" fullWidth onPress={() => moveTo('stop')} />
           {fresh?.canSignIn ? (
             <ButtonPair>
               <Button label={signInCopy.signIn} accessibilityLabel={signInCopy.signInTo(shown)} icon="lock" variant="primary" fullWidth onPress={signIn} />

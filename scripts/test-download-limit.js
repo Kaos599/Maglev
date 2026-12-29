@@ -21,7 +21,7 @@ check('upload group hidden in download mode', /mode !== 'download'|mode === 'bot
 check('download mode says link, torrent copy kept', /Only for this download/.test(sheet) && /Only for this torrent/.test(sheet));
 // The per-transfer limit is the Settings slider (same stops, No limit at the right end), not a row of preset chips.
 check('limit is the shared SliderSetting, no chips', /<SliderSetting/.test(sheet) && !/ChipGroup/.test(sheet) && /SPEED_STOPS/.test(sheet));
-check('Custom opens the exact-value field', /customLabel="Custom"/.test(sheet) && /onCustom=\{\(\) => setCustom\('down'\)\}/.test(sheet) && /parseMb\(raw\)/.test(sheet));
+check('Custom opens the exact-value field', /customLabel="Custom"/.test(sheet) && /onCustom=\{\(\) => moveTo\('down'\)\}/.test(sheet) && /afterSheetCloses\(\(\) =>/.test(sheet) && /parseMb\(raw\)/.test(sheet));
 check('SliderSetting Custom can be handled by its owner', /onCustom \? onCustom\(\) : setOpen\(true\)/.test(read('components/settings/SliderSetting.tsx')));
 
 const settingSlider = read('components/settings/SliderSetting.tsx');
