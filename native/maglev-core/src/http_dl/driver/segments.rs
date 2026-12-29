@@ -1953,26 +1953,23 @@ impl Downloads {
             // so no persisted position is ever ahead of the part file. `pos` below is that written position.
             // The part may lose its tail to a free connection while the body comes in: `end` stays what this request
             // asked for, and a write covers only what the part still owns.
-            let mut wb = WriteBuf::new(pos);
+            let request_start = pos;
+            let mut wb = WriteBuf::with_capacity(pos, end - pos + 1);
             let mut write = |b: &[u8], off: u64| {
                 let own = shared.claim(idx, off, b.len());
                 tokio::task::block_in_place(|| write_all_at(&shared.file, &b[..own], off))
             };
-            loop {
+            let stored = loop {
                 let chunk = match tokio::time::timeout(STALL_TICK, resp.chunk()).await {
                     Ok(Ok(Some(c))) => c,
-                    Ok(Ok(None)) | Ok(Err(_)) => break,
+                    Ok(Ok(None)) | Ok(Err(_)) => break wb.flush(&mut write),
                     Err(_) => {
                         // Nothing for a few seconds: the coordinator's stall rule judges the sum. Held bytes go to
                         // disk now, so a quiet link does not sit on them and a pause finds them written.
                         let flushed = wb.flush(&mut write);
                         publish(shared, idx, &wb, &mut pos, mobile);
                         if let Err(e) = flushed {
-                            let ev = io_event(&e, attempts);
-                            if matches!(ev, Event::Transient { .. }) {
-                                break;
-                            }
-                            return SegEnd::Fatal(ev);
+                            break Err(e);
                         }
                         if self.state_of(id) != Some(State::Downloading) {
                             return SegEnd::Stopped;
@@ -2002,23 +1999,26 @@ impl Downloads {
                 }
                 publish(shared, idx, &wb, &mut pos, mobile);
                 if let Err(e) = stored {
-                    let ev = io_event(&e, attempts);
-                    if matches!(ev, Event::Transient { .. }) {
-                        break;
-                    }
-                    return SegEnd::Fatal(ev);
+                    break Err(e);
                 }
                 // Speed and the stall clock count what arrived; progress counts what is written.
                 shared.bytes.fetch_add(len, Ordering::Relaxed);
-                attempts = 0;
                 self.pace_parts(shared, len).await;
                 if pos > last {
                     return SegEnd::Done;
                 }
-            }
-            // The connection ended or broke: write what is held (a failure only means those bytes are asked for again).
-            let _ = wb.flush(&mut write);
+            };
             publish(shared, idx, &wb, &mut pos, mobile);
+            // Reset retries only when the next request can start further into the file.
+            if pos > request_start {
+                attempts = 0;
+            }
+            if let Err(e) = stored {
+                let ev = io_event(&e, attempts);
+                if !matches!(ev, Event::Transient { .. }) {
+                    return SegEnd::Fatal(ev);
+                }
+            }
             if pos > shared.segs.lock()[idx].end {
                 return SegEnd::Done;
             }
@@ -2611,6 +2611,8 @@ mod tests {
     #[derive(Clone, Copy, PartialEq, Eq)]
     enum Mode {
         Normal,
+        /// Sends one 64 KiB chunk, then closes before delivering the declared length.
+        ShortBody,
         /// A closed range that does not start at 0 is answered with the whole file (a server that ignores it).
         Segment200,
         /// A part that does not start at 0 gets this status (with any headers after it), as from a server that refuses a
@@ -3012,6 +3014,9 @@ mod tests {
             }
             sock.write_all(&data[at..next]).await?;
             at = next;
+            if mode == Mode::ShortBody {
+                return sock.shutdown().await;
+            }
             if slow || (mode == Mode::Gap && !gapped) {
                 pause(&mut sock, Duration::from_millis(50)).await?;
             }
@@ -3109,6 +3114,41 @@ mod tests {
     }
 
     const BIG: usize = 9 * 1024 * 1024 + 123;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_broken_response_flushes_its_prefix_or_reports_full_storage() {
+        let (rt, dir, d, file) = super::super::tests::gap_download("broken_response_flush");
+        let data = Arc::new(sample(128 * 1024));
+        let total = data.len() as u64;
+        let segs = vec![Segment { start: 0, end: total - 1, pos: 0 }];
+        let full = OpenOptions::new().write(true).open("/dev/full").unwrap();
+        rt.block_on(async {
+            let (port, stats) = serve(data.clone(), Mode::ShortBody).await;
+            let url = format!("http://127.0.0.1:{port}/file.bin");
+            d.update("dl_a", |r, _| r.url = url.clone());
+            let raw = reqwest::Client::builder().no_proxy().build().unwrap();
+            let client = Client::plain(raw.clone());
+            let writable = Arc::new(PartsShared::new(file.try_clone().unwrap(), segs.clone(), total, ETAG.into(), 0, Arc::default()));
+            let stop = d.segment_loop("dl_a", &client, &writable, 0, None, "127.0.0.1", false).await;
+            assert!(matches!(stop, SegEnd::Done));
+            assert_eq!(closed_ranges(&stats), vec![(0, total - 1), (64 * 1024, total - 1)]);
+            assert_eq!(writable.snapshot()[0].pos, total);
+            assert_eq!(std::fs::read(part_path(&dir, "a.bin")).unwrap(), data.as_slice());
+
+            let unwritable = Arc::new(PartsShared::new(full.try_clone().unwrap(), segs, total, ETAG.into(), 0, Arc::default()));
+            let stop = d.segment_loop("dl_a", &client, &unwritable, 0, None, "127.0.0.1", true).await;
+            assert!(matches!(stop, SegEnd::Fatal(Event::Enospc)));
+            assert_eq!(unwritable.snapshot()[0].pos, 0);
+
+            let response = raw.get(&url).send().await.unwrap();
+            let mut clock = StallClock::new(Instant::now());
+            let stop = d.stream_body_with_base("dl_a", response, &full, 0, Some(total), &mut clock, 0).await;
+            assert!(matches!(stop, Streamed::Stopped));
+            assert_eq!(d.state_of("dl_a"), Some(State::Paused(PauseReason::Storage)));
+        });
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn four_parts_are_written_at_their_offsets_and_make_the_file() {

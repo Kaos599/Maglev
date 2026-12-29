@@ -1795,7 +1795,12 @@ pub(super) struct WriteBuf {
 
 impl WriteBuf {
     pub(super) fn new(offset: u64) -> Self {
-        WriteBuf { buf: Vec::with_capacity(WRITE_BUF_BYTES), start: offset, since: None }
+        Self::with_capacity(offset, WRITE_BUF_BYTES as u64)
+    }
+
+    pub(super) fn with_capacity(offset: u64, remaining: u64) -> Self {
+        let capacity = remaining.min(WRITE_BUF_BYTES as u64) as usize;
+        WriteBuf { buf: Vec::with_capacity(capacity), start: offset, since: None }
     }
 
     /// Bytes on disk up to here (a file offset). Safe to persist.
@@ -1820,6 +1825,18 @@ impl WriteBuf {
     {
         while !data.is_empty() {
             if self.buf.is_empty() {
+                if data.len() >= WRITE_BUF_BYTES {
+                    let (block, rest) = data.split_at(WRITE_BUF_BYTES);
+                    if let Err(err) = write(block, self.start) {
+                        // Keep the failed block available for a flush at the same offset.
+                        self.buf.extend_from_slice(block);
+                        self.since = Some(now);
+                        return Err(err);
+                    }
+                    self.start += WRITE_BUF_BYTES as u64;
+                    data = rest;
+                    continue;
+                }
                 self.since = Some(now);
             }
             let take = (WRITE_BUF_BYTES - self.buf.len()).min(data.len());

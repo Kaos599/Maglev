@@ -33,6 +33,67 @@ fn a_full_buffer_is_written_in_one_call_at_its_start() {
 }
 
 #[test]
+fn full_blocks_after_a_buffered_prefix_are_written_from_the_input_slice() {
+    let data: Vec<u8> = (0..WRITE_BUF_BYTES * 3 + 17).map(|i| (i % 251) as u8).collect();
+    let (mut calls, mut disk) = (Vec::new(), Vec::new());
+    let mut w = sink(&mut calls, &mut disk);
+    let (mut pointers, mut b) = (Vec::new(), WriteBuf::new(1000));
+    let now = Instant::now();
+    b.push(&data[..13], now, &mut w).unwrap();
+    b.push(&data[13..], now, &mut |block, off| {
+        pointers.push(block.as_ptr());
+        w(block, off)
+    }).unwrap();
+    assert_eq!(pointers.len(), 3);
+    assert_eq!(pointers[1], data[WRITE_BUF_BYTES..].as_ptr());
+    assert_eq!(pointers[2], data[2 * WRITE_BUF_BYTES..].as_ptr());
+    let written = 1000 + (3 * WRITE_BUF_BYTES) as u64;
+    assert_eq!((b.written(), b.received()), (written, written + 17));
+    b.flush(&mut w).unwrap();
+    drop(w);
+    assert_eq!(calls, vec![
+        (1000, WRITE_BUF_BYTES),
+        (1000 + WRITE_BUF_BYTES as u64, WRITE_BUF_BYTES),
+        (1000 + 2 * WRITE_BUF_BYTES as u64, WRITE_BUF_BYTES),
+        (written, 17),
+    ]);
+    assert_eq!(&disk[1000..], data.as_slice());
+}
+
+#[test]
+fn a_failed_direct_write_is_held_for_a_retry_at_the_same_offset() {
+    let data = vec![7; WRITE_BUF_BYTES];
+    let mut b = WriteBuf::new(1000);
+    let now = Instant::now();
+    let mut fail = |block: &[u8], off| {
+        assert_eq!(off, 1000);
+        assert_eq!(block, data);
+        Err(io::ErrorKind::Other.into())
+    };
+    assert!(b.push(&data, now, &mut fail).is_err());
+    assert_eq!((b.written(), b.received()), (1000, 1000 + WRITE_BUF_BYTES as u64));
+    assert!(b.due(now + WRITE_BUF_MAX_AGE));
+    assert!(b.flush(&mut fail).is_err());
+    assert_eq!(b.written(), 1000);
+    b.flush(&mut |block, off| {
+        assert_eq!(off, 1000);
+        assert_eq!(block, data);
+        Ok(())
+    }).unwrap();
+    assert_eq!((b.written(), b.pending()), (1000 + WRITE_BUF_BYTES as u64, 0));
+    assert!(!b.due(now + WRITE_BUF_MAX_AGE));
+}
+
+#[test]
+fn a_short_range_reserves_only_enough_for_its_remaining_bytes() {
+    let mut b = WriteBuf::with_capacity(1000, 17);
+    assert_eq!(b.buf.capacity(), 17);
+    let now = Instant::now();
+    b.push(&[1; 17], now, &mut |_, _| panic!("short range fills below the write threshold")).unwrap();
+    assert_eq!((b.written(), b.received()), (1000, 1017));
+}
+
+#[test]
 fn an_explicit_flush_writes_the_partial_buffer_and_an_empty_flush_writes_nothing() {
     let (mut calls, mut disk) = (Vec::new(), Vec::new());
     let mut w = sink(&mut calls, &mut disk);

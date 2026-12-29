@@ -1241,10 +1241,13 @@ impl Downloads {
                     return Streamed::Done(pos);
                 }
                 Ok(Err(_)) => {
-                    // Broken: keep what already arrived if the disk takes it; a failure here only costs a re-download.
-                    let _ = wb.flush(&mut write);
+                    // Preserve bytes already received and handle storage errors before retrying the connection.
+                    let flushed = wb.flush(&mut write);
                     if stopped() {
                         return Streamed::Stopped;
+                    }
+                    if let Err(e) = flushed {
+                        return self.write_failed(id, &e, &mut side, &side_path, file, wb.written(), resumable);
                     }
                     let pos = wb.written();
                     if let Some(ev) = self.flush_side(id, &mut side, &side_path, file, pos, resumable) {
