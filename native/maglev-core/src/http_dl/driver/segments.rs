@@ -206,8 +206,8 @@ fn tail_keep(left: u64, slow: f64, fast: f64) -> Option<u64> {
 
 /// A measured fast lane can rescue even a short tail. Leave half a second
 /// for setup and require enough remaining work to justify another request.
-fn wifi_tail_keep(auto: bool, age: Duration, left: u64, speed: f64, free: f64) -> Option<u64> {
-    if auto && age >= Duration::from_secs(1) && speed > 0.0 && free >= 3.0 * speed
+fn wifi_tail_keep(age: Duration, left: u64, speed: f64, free: f64) -> Option<u64> {
+    if age >= Duration::from_secs(1) && speed > 0.0 && free >= 3.0 * speed
         && left as f64 > speed && left > WRITE_BUF_BYTES as u64
     {
         return Some(((speed * 0.5) as u64).max(TAIL_KEEP_BYTES).min(left / 2));
@@ -1490,7 +1490,7 @@ impl Downloads {
                                     let s = layout.get(r.idx())?;
                                     let left = (s.end + 1).saturating_sub(s.pos);
                                     let speed = part_speed.get(r.idx()).copied().unwrap_or(0.0);
-                                    let keep = wifi_tail_keep(automatic, r.started.elapsed(), left, speed, free_speed)?;
+                                    let keep = wifi_tail_keep(r.started.elapsed(), left, speed, free_speed)?;
                                     Some((left as f64 / speed.max(1.0), r.idx(), s.pos + keep, s.end))
                                 })
                                 .max_by(|a, b| a.0.total_cmp(&b.0));
@@ -2263,6 +2263,27 @@ mod tests {
         slots.sample(&mut room, at(500), 10 * mib, true);
         assert_eq!((room.now, room.most), (6, 6));
         assert!(slots.trial.is_none());
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn smaller_files_split_without_starting_boost() {
+        let _g = boost::test_lock();
+        let data = Arc::new(sample(6 * 1024 * 1024));
+        for (requested, planned) in [(0, 4), (8, 6)] {
+            let tag = format!("short-boost-{requested}");
+            let dir = tmpdir(&tag);
+            boost_on(&tag);
+            let (port, stats) = serve(data.clone(), Mode::Normal).await;
+            let d = boosted(&dir);
+            d.add(&format!("http://127.0.0.1:{port}/big.bin"), &json!({"segments": requested}).to_string()).unwrap();
+            let snap = wait_for(&d, "finished").await;
+            boost_reset();
+            assert_eq!(closed_ranges(&stats).len(), planned);
+            assert_eq!(mobile_requests(&stats), 0);
+            assert_eq!(snap["boost_mobile_bytes"].as_u64(), Some(0));
+            assert_eq!(std::fs::read(dir.join("big.bin")).unwrap(), *data);
+            let _ = std::fs::remove_dir_all(dir);
+        }
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -4663,11 +4684,11 @@ mod tests {
         let age = Duration::from_secs(1);
         let mib = MIN_PART_BYTES;
         let slow = mib as f64 / 2.0;
-        assert_eq!(wifi_tail_keep(true, age, mib, slow, 4.0 * slow), Some(mib / 4));
-        assert_eq!(wifi_tail_keep(false, age, mib, slow, 4.0 * slow), None);
-        assert_eq!(wifi_tail_keep(true, age, mib, slow, 2.0 * slow), None);
-        assert_eq!(wifi_tail_keep(true, age, mib / 2, slow, 4.0 * slow), None);
-        assert_eq!(wifi_tail_keep(true, age, mib, 0.0, 4.0 * slow), None);
+        assert_eq!(wifi_tail_keep(age, mib, slow, 4.0 * slow), Some(mib / 4));
+        assert_eq!(wifi_tail_keep(Duration::from_millis(999), mib, slow, 4.0 * slow), None);
+        assert_eq!(wifi_tail_keep(age, mib, slow, 2.0 * slow), None);
+        assert_eq!(wifi_tail_keep(age, mib / 2, slow, 4.0 * slow), None);
+        assert_eq!(wifi_tail_keep(age, mib, 0.0, 4.0 * slow), None);
     }
 
     #[test]
