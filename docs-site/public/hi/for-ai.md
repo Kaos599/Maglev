@@ -12,7 +12,7 @@ _Maglev डॉक्यूमेंटेशन के लिए तैयार
 
 - **llms.txt** (इंडेक्स): https://harshdayal.dev/maglev/docs/llms.txt - साइट का छोटा सारांश और हर पेज की एक पंक्ति, उसके शीर्षक, पते और विवरण के साथ, और हर उस भाषा के लिए एक अनुभाग जिसके अनुवाद हैं। पेज चुनने के लिए इसका इस्तेमाल करें।
 - **llms-full.txt** (हर अंग्रेज़ी पेज एक फ़ाइल में): https://harshdayal.dev/maglev/docs/llms-full.txt - हर अंग्रेज़ी पेज का पूरा टेक्स्ट क्रम में, हर प्रविष्टि उसके URL से शुरू होती है। जब सवाल कई पेजों में फैला हो तब इसका इस्तेमाल करें।
-- **प्रति-पेज Markdown**: इंडेक्स होने योग्य पेज अपने पते और `.md` पर भी होता है। यह पेज https://harshdayal.dev/maglev/docs/for-ai है, इसलिए इसका Markdown https://harshdayal.dev/maglev/docs/for-ai.md है। होम पेज https://harshdayal.dev/maglev/docs/index.md है। भाषा URL के तहत सिर्फ़ अंग्रेज़ी टेक्स्ट दिखाने वाला पेज इंडेक्स नहीं होता और उसकी Markdown कॉपी नहीं हो सकती।
+- **प्रति-पेज Markdown**: इंडेक्स होने योग्य पेज अपने पते और `.md` पर भी होता है। यह पेज [https://harshdayal.dev/maglev/docs/for-ai](https://harshdayal.dev/maglev/docs/for-ai) है, इसलिए इसका Markdown [https://harshdayal.dev/maglev/docs/for-ai.md](https://harshdayal.dev/maglev/docs/for-ai.md) है। होम पेज [https://harshdayal.dev/maglev/docs/index.md](https://harshdayal.dev/maglev/docs/index.md) है। भाषा URL के तहत सिर्फ़ अंग्रेज़ी टेक्स्ट दिखाने वाला पेज इंडेक्स नहीं होता और उसकी Markdown कॉपी नहीं हो सकती।
 - **Sitemap**: https://harshdayal.dev/maglev/docs/sitemap-index.xml - साइट पर हर पेज का पता, क्रॉल करने वाले टूल के लिए।
 
 इनमें से किसी को पढ़ने के लिए अकाउंट, API key या निजी डेटा नहीं चाहिए। ये सार्वजनिक फ़ाइलें हैं, पेजों की तरह ही।
