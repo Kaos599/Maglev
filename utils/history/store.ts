@@ -260,31 +260,32 @@ export function createHistoryStore(db: HistoryDb, prefs: () => HistoryPrefs) {
       const pattern = like(typed);
       const pageSize = Math.max(24, Math.min(wanted, 128));
       const hits: HistoryEntry[] = [];
-      // SQLite can strip regular ASCII addresses before ranking. Keep the JS matcher for Unicode
-      // lowercasing and older rows with irregular addresses, and limit the rows sent over the bridge.
-      let offset = 0;
-      for (const take of [pageSize, pageSize * 4, -1]) {
-        if (hits.length >= wanted) break;
-        const rows = await db.all<Row>(
-          `WITH candidates AS (
-             SELECT rowid, *, CASE
-               WHEN lower(url) LIKE 'https://%' THEN substr(lower(url), 9)
-               WHEN lower(url) LIKE 'http://%' THEN substr(lower(url), 8)
-             END AS address
+      // SQLite lower() handles ASCII only. Kelvin sign and dotted capital I are the
+      // only non-ASCII characters whose JavaScript lowercase contains ASCII.
+      const fold = /^[\x00-\x7f]+$/.test(typed) ? (/[ki]/.test(typed) ? 1 : 2) : 0;
+      const ranked = `WITH candidates AS (
+             SELECT rowid, *, substr(url, 1, CASE WHEN instr(url, '#') > 0 THEN instr(url, '#') - 1 ELSE length(url) END) AS clean_url
              FROM pages WHERE lower(url) LIKE ? ESCAPE '\\' OR lower(title) LIKE ? ESCAPE '\\'
+           ), addresses AS (
+             SELECT *, CASE
+               WHEN lower(clean_url) LIKE 'https://%' THEN substr(lower(clean_url), 9)
+               WHEN lower(clean_url) LIKE 'http://%' THEN substr(lower(clean_url), 8)
+             END AS address
+             FROM candidates
            ), stripped AS (
              SELECT *, CASE WHEN substr(address, 1, 4) = 'www.' THEN substr(address, 5) ELSE address END AS bare_address
-             FROM candidates
+             FROM addresses
            )
-           SELECT url, title, host, first_visited, last_visited, visits FROM stripped
-           WHERE bare_address IS NULL OR instr(url, '#') > 0
-             OR length(CAST(url AS BLOB)) <> length(url) OR length(CAST(title AS BLOB)) <> length(title)
+           SELECT rowid AS page_rowid, url, title, host, first_visited, last_visited, visits FROM stripped
+           WHERE bare_address IS NULL
              OR ((CASE WHEN substr(bare_address, -1) = '/' THEN substr(bare_address, 1, length(bare_address)-1) ELSE bare_address END) <> ?
-                 AND (instr(bare_address, ?) > 0 OR instr(lower(title), ?) > 0))
-           ORDER BY (instr(host, ?) = 1) DESC, visits DESC, last_visited DESC, rowid
-           LIMIT ? OFFSET ?`,
-          [pattern, pattern, exact, typed, typed, typed, take, offset],
-        );
+                 AND (instr(bare_address, ?) > 0 OR instr(lower(title), ?) > 0
+                 OR (CASE ? WHEN 2 THEN 0 WHEN 1 THEN bare_address GLOB '*[Kİ]*' OR title GLOB '*[Kİ]*'
+                          ELSE length(CAST(bare_address AS BLOB)) <> length(bare_address)
+                            OR length(CAST(title AS BLOB)) <> length(title) END)))
+           ORDER BY (instr(host, ?) = 1) DESC, visits DESC, last_visited DESC, rowid`;
+      const params = [pattern, pattern, exact, typed, typed, fold, typed];
+      const append = (rows: Row[]) => {
         for (const row of rows) {
           const entry = toEntry(row);
           const addr = bare(entry.url);
@@ -293,10 +294,30 @@ export function createHistoryStore(db: HistoryDb, prefs: () => HistoryPrefs) {
             if (hits.length === wanted) break;
           }
         }
-        // If Unicode candidates keep missing in JavaScript, finish with one scan of the rest.
-        if (take < 0 || rows.length < take) break;
-        offset += rows.length;
+      };
+      const first = await db.all<Row>(`${ranked} LIMIT ?`, [...params, pageSize]);
+      append(first);
+      if (first.length === pageSize && hits.length < wanted) {
+        // Only ambiguous searches spill to a temporary ranked table. Fetch it in
+        // bounded batches without repeating the sort or retaining search data.
+        try {
+          await db.run(`CREATE TEMP TABLE history_suggest_candidates AS SELECT page_rowid FROM (${ranked})`, params);
+          let after = first.length;
+          while (hits.length < wanted && prefs().suggestFromHistory && !prefs().privateBrowsing) {
+            const rows = await db.all<Row & { rowid: number }>(
+              `SELECT c.rowid, p.* FROM temp.history_suggest_candidates AS c
+               JOIN pages AS p ON p.rowid = c.page_rowid WHERE c.rowid > ? ORDER BY c.rowid LIMIT ?`,
+              [after, pageSize],
+            );
+            append(rows);
+            if (rows.length < pageSize) break;
+            after = rows[rows.length - 1].rowid;
+          }
+        } finally {
+          await db.exec('DROP TABLE IF EXISTS temp.history_suggest_candidates');
+        }
       }
+      if (!prefs().suggestFromHistory || prefs().privateBrowsing) return [];
       return hits;
     });
   }

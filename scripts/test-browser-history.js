@@ -249,19 +249,47 @@ async function main() {
     }
     db.raw.exec('COMMIT');
     let queries = 0;
+    let fetched = 0;
     const all = db.all;
     db.all = async (sql, params) => {
       queries++;
-      return all(sql, params);
+      const rows = await all(sql, params);
+      fetched += rows.length;
+      return rows;
     };
     const hits = await store.suggest('https');
     check('scheme-only Unicode history candidates use a bounded number of scans',
-      hits.length === 0 && queries <= 3, queries);
+      hits.length === 0 && queries === 1 && fetched === 0, { queries, fetched });
     db.raw.prepare('UPDATE pages SET title = ? WHERE url = ?').run('HTTPS help', 'https://example.org/0');
     queries = 0;
     const [last] = await store.suggest('https');
     check('the last scan still finds a matching title after higher-ranked misses',
-      last?.url === 'https://example.org/0' && queries <= 3, queries);
+      last?.url === 'https://example.org/0' && queries === 1 && fetched === 1, { queries, fetched });
+  }
+
+  {
+    const { db, store, p } = await fresh();
+    const insert = db.raw.prepare('INSERT INTO pages VALUES (?, ?, ?, ?, ?, ?)');
+    for (let i = 0; i < 100; i++) insert.run('https://a.example/' + i + '#key', 'Kite', 'a.example', T0, T0 + i, i + 10);
+    insert.run('https://b.example/#key', 'Key', 'b.example', T0, T0, 1);
+    let largest = 0;
+    const all = db.all;
+    db.all = async (sql, params) => {
+      const rows = await all(sql, params);
+      largest = Math.max(largest, rows.length);
+      return rows;
+    };
+    const [hit] = await store.suggest('key');
+    const temp = db.raw.prepare("SELECT name FROM sqlite_temp_master WHERE name = 'history_suggest_candidates'");
+    check('Unicode fallback returns the later match in bounded ranked batches and drops its temporary table',
+      hit?.host === 'b.example' && largest <= 24 && temp.all().length === 0);
+    db.all = async (sql, params) => {
+      const rows = await all(sql, params);
+      if (sql.startsWith('SELECT c.rowid, p.* FROM temp.history_suggest_candidates')) p.privateBrowsing = true;
+      return rows;
+    };
+    check('switching to private browsing during the fallback discards results and drops its temporary table',
+      (await store.suggest('key')).length === 0 && temp.all().length === 0);
   }
 
   console.log('removing and restoring');
