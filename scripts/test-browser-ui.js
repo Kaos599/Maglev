@@ -315,19 +315,48 @@ async function main() {
     const ts = require('typescript'), vm = require('node:vm');
     const compile = code => ts.transpileModule(code, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
     const br = read('app/browser.tsx'), add = read('app/add-download.tsx');
-    const pickCode = compile(br.slice(br.indexOf('  const pickFile ='), br.indexOf('  const copy = async', br.indexOf('  const pickFile ='))) + '\npickFile(item)');
+    const pickCode = compile(br.slice(br.indexOf('  const openFoundFile ='), br.indexOf('  const copy = async', br.indexOf('  const openFoundFile ='))) + '\npickFile(item)');
+    const guardCode = compile(br.slice(br.indexOf('  const downloadHandoff ='), br.indexOf('  const targetVisit =')) + '\nafterDownloadSheet');
+    const tryHandoff = (change) => {
+      const state = { id: 'tab', view: 'browser', private: false, page: { url: video, documentId: 'id', session: 'browser-session' } };
+      const screenUp = { current: true }, activeIdRef = { current: 'tab' }, tabs = { ref: { current: state } };
+      const focused = true, refs = [];
+      const waiting = [];
+      const after = vm.runInNewContext(guardCode, {
+        useRef: (current) => { const ref = { current }; refs.push(ref); return ref; }, useCallback: f => f, activeIdRef, screenUp, tabs, focused,
+        getTabData: () => ({ page: state.page }), tabIsPrivate: () => state.private,
+        instanceId: 'browser', getViewOwner: () => state.view, activeTab: (v) => ({ id: v.id }),
+        afterSheetCloses: (f) => waiting.push(f),
+      });
+      let opened = 0;
+      after(() => { opened++; });
+      check('Files handoff waits for the closing window', opened === 0);
+      change?.({ state, screenUp, activeIdRef, after, refs });
+      for (const run of waiting) run();
+      return opened;
+    };
     const addCode = compile(add.slice(add.indexOf('  const showReadError ='), add.indexOf('  const updateReaderAndRetry =')) +
       add.slice(add.indexOf('  const lastIncoming ='), add.indexOf('  // Free space refreshes')));
     const link = await import('../modules/maglev-engine/src/downloadLink.ts');
     const shared = { ...er, ...link, ...await import('../utils/videoSites.ts'), ...await import('../utils/videoPlaylist.ts'),
       ...await import('../utils/linkRecognised.ts') };
     const video = 'https://www.youtube.com/watch?v=abcdefghijk';
+    check('Files handoff opens from the same visit', tryHandoff() === 1);
+    check('Files handoff drops a closed tab', tryHandoff(({ state }) => { state.id = 'next-tab'; }) === 0);
+    check('Files handoff drops a new document at the same address', tryHandoff(({ state }) => { state.page.documentId = 'reload'; }) === 0);
+    check('Files handoff drops a changed private session', tryHandoff(({ state }) => { state.page.session = 'other-session'; }) === 0);
+    check('Files handoff drops a changed privacy mode', tryHandoff(({ state }) => { state.private = true; }) === 0);
+    check('Files handoff drops the superseded action', tryHandoff(({ after }) => { after(() => {}); }) === 0);
+    check('Files handoff drops a blurred browser even while it owns the WebView', tryHandoff(({ refs }) => { refs[1].current = false; }) === 0);
+    check('Files handoff drops a previous focus session after returning', tryHandoff(({ refs }) => { refs[2].current++; }) === 0);
+    check('Back cancels a pending sheet handoff', /handleBack = useCallback\(\(\): boolean => \{\s*downloadHandoff\.current\+\+/.test(br));
+
     const vimeo = 'https://vimeo.com/123456';
     const pick = (url, flags = {}, expectAdd = true) => {
       let route;
       vm.runInNewContext(pickCode, { ...shared, item: { kind: 'video', url }, page: { url: 'https://blog.test/' },
         earlyVisit: { visible: true, privateTab: false, privateMode: false, signingIn: false, ...flags },
-        openTarget() {}, isInstaller: () => false, randomUUID: require('node:crypto').randomUUID, privateParam: () => ({}), setTrayOpen() {},
+        openTarget() {}, afterDownloadSheet: (go) => go(() => true), isInstaller: () => false, randomUUID: require('node:crypto').randomUUID, privateParam: () => ({}), setTrayOpen() {},
         router: { push: target => { route = target; } } });
       if (expectAdd) check('Files goes to Add', route?.pathname === '/add-download');
       return route?.params ?? {};

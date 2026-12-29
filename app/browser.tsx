@@ -512,6 +512,38 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
       screenUp.current = false;
     };
   }, []);
+  const downloadHandoff = useRef(0);
+  const screenFocused = useRef(focused);
+  screenFocused.current = focused;
+  const focusEpoch = useRef(0);
+  const downloadVisit = useCallback(() => {
+    const epoch = focusEpoch.current;
+    const id = activeIdRef.current;
+    const { documentId, url, session } = getTabData(id).page ?? {};
+    const privateTab = tabIsPrivate(id);
+    return () => {
+      const state = tabs.ref.current;
+      if (!screenUp.current || !screenFocused.current || focusEpoch.current !== epoch || getViewOwner() !== instanceId ||
+        !state || activeTab(state)?.id !== id || activeIdRef.current !== id || tabIsPrivate(id) !== privateTab) return false;
+      const next = getTabData(id).page;
+      return next?.documentId === documentId && next?.url === url && next?.session === session;
+    };
+  }, [instanceId, tabs.ref]);
+  const afterDownloadSheet = useCallback((go: (current: () => boolean) => void) => {
+    const sameVisit = downloadVisit();
+    const request = ++downloadHandoff.current;
+    const current = () => downloadHandoff.current === request && sameVisit();
+    afterSheetCloses(() => {
+      if (current()) go(current);
+    });
+  }, [downloadVisit]);
+  const targetVisit = useRef<(() => boolean) | null>(null);
+  const batchVisit = useRef<(() => boolean) | null>(null);
+  const closeDownloadSheet = (close: () => void) => {
+    // The Modal can still receive Back during its closing animation.
+    downloadHandoff.current++;
+    close();
+  };
   const [streamItem, setStreamItem] = useState<SelectedStream | null>(null);
   const blockedPage = data.blockedPage;
   const loadError = blockedPage ? null : data.loadError;
@@ -743,8 +775,9 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
   // cache with the page's cookie and referer; if that gives no torrent, the normal save sheet opens as before.
   const pendingTorrent = useRef<AbortController | null>(null);
   const openTarget = useCallback(
-    (raw: Omit<DownloadTarget, 'isPrivate'> & { isPrivate?: boolean }) => {
+    (raw: Omit<DownloadTarget, 'isPrivate'> & { isPrivate?: boolean }, current?: () => boolean) => {
       // A file can come from a tab that is not on screen any more: only one that doesn't say so is asked about the tab on screen.
+      targetVisit.current = downloadVisit();
       const known = raw.isPrivate !== undefined;
       const t: DownloadTarget = {
         ...raw,
@@ -766,7 +799,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
         if (pendingTorrent.current === ctl) pendingTorrent.current = null;
         // The user left the browser (or tapped another link) while this was loading: do not pull them back, and
         // do not leave the file behind.
-        if (ctl.signal.aborted) {
+        if (ctl.signal.aborted || current?.() === false) {
           removeCachedTorrent(path);
           return;
         }
@@ -777,7 +810,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
         router.push({ pathname: '/add-torrent', params: { source: path } });
       });
     },
-    [router, showNotice],
+    [downloadVisit, router, showNotice],
   );
 
   const go = useCallback(
@@ -992,6 +1025,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
   // Android back: leave a fullscreen video (the view reports canGoBack while one is up), then close the address bar,
   // find in page, the switcher, the long-press menu or the pop-up card, then go back in the page, then close a tab that has an opener, then leave.
   const handleBack = useCallback((): boolean => {
+    downloadHandoff.current++;
     if (editing) {
       // The keyboard takes the first Back by itself; this runs when it is already down (or hidden by a scroll).
       leaveEditing();
@@ -1051,6 +1085,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
   useFocusEffect(
     useCallback(
       () => () => {
+        focusEpoch.current++;
         pendingTorrent.current?.abort();
         pendingTorrent.current = null;
       },
@@ -1461,7 +1496,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
     [showNotice, tabs, rememberReferrer],
   );
   const downloadLink = useCallback(
-    (url: string) => {
+    (url: string, current?: () => boolean) => {
       const d = getData(activeIdRef.current);
       openTarget({
         url,
@@ -1471,7 +1506,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
         // The tab's title is read now, from this tab's view only, and kept nowhere (private tabs too).
         ...(getBrowserPrefs().nameFilesAfterPage ? { pageTitle: d.page?.title ?? '' } : {}),
         userAgent: d.page?.userAgent ?? '',
-      });
+      }, current);
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [openTarget],
@@ -1546,6 +1581,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
   // failed ones. It goes on when the page or the browser is left, and what a closed app still had to add is written down.
   const runBatchFor = useCallback(
     async (items: FoundItem[], queued: boolean, names: Record<string, string>, to: Pick<DownloadOptions, 'sort' | 'category' | 'folder'>, allowed: readonly string[] = [], accepted?: () => void) => {
+      const sameVisit = downloadVisit();
       const isPrivate = getBrowserPrefs().privateBrowsing || batchJournal.wasPrivate(items);
       // `names` is what the sheet showed. A file it had no full name for is named after its page like a single one.
       // Files of one page share the title, and the engine numbers a name that is already taken, so they stay apart.
@@ -1584,8 +1620,10 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
       const ask = result.deviceToAllow;
       const retry = () => {
         // A refused folder would refuse again: the sheet opens to choose another.
-        if (result.folderRefused && screenUp.current) {
+        if (result.folderRefused) {
+          if (!sameVisit()) return;
           setTrayOpen(false);
+          batchVisit.current = sameVisit;
           setRetryNames(names);
           setRetryAllowed(allowed);
           setBatchItems(result.failed);
@@ -1609,7 +1647,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
       );
       journal.end();
     },
-    [activeId, patch, page?.url, page?.title, page?.userAgent, probeUrl, startDownload, say, endNote, openTransfers],
+    [activeId, patch, page?.url, page?.title, page?.userAgent, probeUrl, startDownload, say, endNote, openTransfers, downloadVisit],
   );
 
   // Straight from the ticked rows to the queue, into the folder the settings give. An app's warning, a file of unknown
@@ -1617,9 +1655,12 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
   const queueSave = useSaveTo({ batch: true });
   const openBatch = (items: FoundItem[]) => {
     setTrayOpen(false);
-    setRetryNames(undefined);
-    setRetryAllowed(NO_DEVICES);
-    setBatchItems(items);
+    afterDownloadSheet(() => {
+      batchVisit.current = downloadVisit();
+      setRetryNames(undefined);
+      setRetryAllowed(NO_DEVICES);
+      setBatchItems(items);
+    });
   };
   const queueSelected = (items: FoundItem[], nameOf: (item: FoundItem) => string) => {
     if (queueSave.blocked || needsBatchSheet(items, nameOf)) return openBatch(items);
@@ -1630,16 +1671,19 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
   // Only a deliberate tray selection can enable probe diagnostics. A delayed handoff has no tab consent.
   const canExplainMedia = earlyVisit.visible && !earlyVisit.privateTab && !earlyVisit.privateMode && !earlyVisit.signingIn &&
     !!page?.documentId && !page.private && !page.session;
-  const pickTrayStream = (item: FoundItem) => {
+  const openTrayStream = (item: FoundItem) => {
     setStreamItem(selectStream(item, activeId, page, canExplainMedia ? activeId : undefined));
   };
-
-  const pickFile = (item: FoundItem) => {
+  const pickTrayStream = (item: FoundItem) => {
     setTrayOpen(false);
+    afterDownloadSheet(() => openTrayStream(item));
+  };
+
+  const openFoundFile = (item: FoundItem, current: () => boolean) => {
     // A found stream (HLS or DASH) always opens the stream sheet, whatever site the page is on. Sending it back to a read
     // of the page would loop: a site that only streams answers that read with "Save this one from Maglev's browser".
     if (item.stream) {
-      pickTrayStream(item);
+      openTrayStream(item);
       return;
     }
     // A video found on a video site (YouTube, X, Instagram): its address is the page or a stream the site guards, not
@@ -1667,7 +1711,12 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
       installer: isInstaller(item),
       isPrivate: item.private,
       session: item.session,
-    });
+    }, current);
+  };
+
+  const pickFile = (item: FoundItem) => {
+    setTrayOpen(false);
+    afterDownloadSheet((current) => openFoundFile(item, current));
   };
 
   const copy = async (text: string) => {
@@ -2295,9 +2344,18 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
       </View>
 
       <FoundWatcher pageUrl={page?.url} listOpen={trayOpen} />
-      <FoundTray key={page?.documentId ?? activeId} tab={activeId} mediaDiagnostics={canExplainMedia} visible={trayOpen} items={found} playingIds={playing} refused={data.refusedDevices} userAgent={page?.userAgent ?? ''} onRemove={removeOne} onClear={clearAll} onOpenTransfer={openTransfer} onScanAgain={scanAgain} allImages={allImages} onAllImages={showAllImages} onRemoveMany={removeMany} onDownloadSelected={openBatch} onQueueSelected={queueSelected} note={trayNote} onNoteEnd={endNote} onNoteAction={actNote} onNoteDismiss={dismissNote} onNoteSeen={noteSeen} undo={undo} onUndo={undoDismiss} onUndoDismiss={hideUndo} onClose={() => setTrayOpen(false)} onPick={pickFile} onPickStream={(item) => { setTrayOpen(false); pickTrayStream(item); }} />
-      <BatchSheet items={batchItems} page={page ? { url: page.url, title: page.title, userAgent: page.userAgent } : null} onClose={() => setBatchItems(null)} names={retryNames} onStart={(items, queued, names, to, accepted) => void runBatchFor(items, queued, names, to, retryAllowed, accepted)} />
-      <FoundDownloadSheet target={target} onClose={() => setTarget(null)} onStream={(t, kind, allowLan) => { setTarget(null); openStreamFor(t.url, kind, { pageUrl: t.pageUrl, pageTitle: t.pageTitle ?? '', referer: t.referer, noReferer: t.noReferer, userAgent: t.userAgent, isPrivate: t.isPrivate, session: t.session, allowLan }); }} onView={openTransfer} relink={relink.target} onRelinkDone={relink.end} />
+      <FoundTray key={page?.documentId ?? activeId} tab={activeId} mediaDiagnostics={canExplainMedia} visible={trayOpen} items={found} playingIds={playing} refused={data.refusedDevices} userAgent={page?.userAgent ?? ''} onRemove={removeOne} onClear={clearAll} onOpenTransfer={(id) => { setTrayOpen(false); afterDownloadSheet(() => openTransfer(id)); }} onScanAgain={scanAgain} allImages={allImages} onAllImages={showAllImages} onRemoveMany={removeMany} onDownloadSelected={openBatch} onQueueSelected={queueSelected} note={trayNote} onNoteEnd={endNote} onNoteAction={actNote} onNoteDismiss={dismissNote} onNoteSeen={noteSeen} undo={undo} onUndo={undoDismiss} onUndoDismiss={hideUndo} onClose={() => closeDownloadSheet(() => setTrayOpen(false))} onPick={pickFile} onPickStream={pickTrayStream} />
+      <BatchSheet items={batchItems} page={page ? { url: page.url, title: page.title, userAgent: page.userAgent } : null} onClose={() => closeDownloadSheet(() => setBatchItems(null))} names={retryNames} onStart={(items, queued, names, to, accepted) => {
+        if (batchVisit.current?.()) afterDownloadSheet(() => void runBatchFor(items, queued, names, to, retryAllowed, accepted));
+      }} />
+      <FoundDownloadSheet target={target} onClose={() => closeDownloadSheet(() => setTarget(null))} onStream={(t, kind, allowLan) => {
+        if (targetVisit.current?.() !== true) {
+          setTarget(null);
+          return;
+        }
+        setTarget(null);
+        afterDownloadSheet(() => openStreamFor(t.url, kind, { pageUrl: t.pageUrl, pageTitle: t.pageTitle ?? '', referer: t.referer, noReferer: t.noReferer, userAgent: t.userAgent, isPrivate: t.isPrivate, session: t.session, allowLan }));
+      }} onView={openTransfer} relink={relink.target} onRelinkDone={relink.end} />
 
       <StreamSheet
         mediaDiagnostics={streamItem?.diagnosticTab === activeId && canExplainMedia}
@@ -2316,27 +2374,27 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
 
       <LinkMenu
         target={linkTarget}
-        onClose={() => setLinkTarget(null)}
+        onClose={() => closeDownloadSheet(() => setLinkTarget(null))}
         openInTab={openLinkInTab}
         // Hidden on a sign-in tab, and on a normal tab while private browsing is on: its tabs could never share a group.
         openInGroup={tab && !signInForTab(tab.id) && (tab.private === true) === prefs.privateBrowsing ? openLinkInGroup : undefined}
-        download={downloadLink}
-        addTorrent={toAddTorrent}
+        download={(url) => afterDownloadSheet((current) => downloadLink(url, current))}
+        addTorrent={(uri) => afterDownloadSheet(() => toAddTorrent(uri))}
         notify={notify}
       />
       <MediaMenu
         hit={mediaHit}
-        onClose={() => setMediaHit(null)}
-        onSave={(_h, u) => afterSheetCloses(() => downloadLink(u))}
-        onStream={streamFromHit}
+        onClose={() => closeDownloadSheet(() => setMediaHit(null))}
+        onSave={(_h, u) => afterDownloadSheet((current) => downloadLink(u, current))}
+        onStream={(hit, url, kind) => afterDownloadSheet(() => streamFromHit(hit, url, kind))}
         onOpenNewTab={(u) => openLinkInTab(u, false)}
         onCopy={(u) => afterSheetCloses(() => void copy(u))}
         onShare={(u) => {
           Share.share({ message: u }).catch(() => {});
         }}
-        onShowFound={() => setTrayOpen(true)}
-        onDownloadPage={(u) => router.push({ pathname: '/add-download', params: { url: u, foundOn: page?.url ?? '', ...privateParam(page?.private) } })}
-        onLinkOptions={(href) => afterSheetCloses(() => setLinkTarget({ kind: 'link', url: href, imageUrl: null, text: null }))}
+        onShowFound={() => afterDownloadSheet(() => setTrayOpen(true))}
+        onDownloadPage={(u) => afterDownloadSheet(() => router.push({ pathname: '/add-download', params: { url: u, foundOn: page?.url ?? '', ...privateParam(page?.private) } }))}
+        onLinkOptions={(href) => afterDownloadSheet(() => setLinkTarget({ kind: 'link', url: href, imageUrl: null, text: null }))}
       />
       <PopupCard prompt={prompt} onAllowOnce={popupOpen} onBlock={popupBlock} onAlwaysAllow={popupAlways} onDismiss={popupDismiss} />
 
@@ -2621,7 +2679,7 @@ const makeStyles = (c: ThemeColors) =>
       paddingHorizontal: spacing.md,
       backgroundColor: c.surface,
       borderWidth: 1,
-      borderColor: c.border,
+      borderColor: c.borderStrong,
       borderRadius: radius.md,
     },
     // A fixed 16×16 box centred in the bar, so the tappable icon lines up with the shield and lock beside it.
@@ -2629,7 +2687,7 @@ const makeStyles = (c: ThemeColors) =>
     redirectControl: { width: 'auto', flexDirection: 'row', gap: spacing.xs, paddingHorizontal: spacing.xs },
     redirectLabel: { ...type.body, fontSize: type.size.xs, color: c.warning },
     savedIcon: { width: 16, height: 16, alignSelf: 'center', alignItems: 'center', justifyContent: 'center' },
-    addressEditing: { borderColor: c.borderStrong },
+    addressEditing: { borderColor: c.focus },
     // While editing the bar is Back arrow, field, Clear: no tab count, no menu.
     editBar: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: spacing.xs, paddingRight: spacing.md, minHeight: 56 },
     clearButton: { width: touch.min, height: touch.min, marginRight: -spacing.md, alignItems: 'center', justifyContent: 'center' },
