@@ -652,6 +652,38 @@ async function main() {
     const local = fakeDb();
     await Schema.migrate(local);
     const restoreStore = Store.createStatsStore(local, () => ({ keepStats: true, mobileLimitMb: null }));
+    const records = Array.from({ length: 100 }, (_, i) => ({ ...rec, id: 'batched-' + i }));
+    const days = Array.from({ length: 90 }, (_, i) => ({
+      day: new Date(T0 - i * DAYMS).toISOString().slice(0, 10), downloaded: 200, uploaded: 0, mobile: 0,
+      wifi: 0, finished: 0, failed: 0, cancelled: 0,
+    }));
+    const section = Bk.buildStatsSection({ records, daily: days, monthly: [] });
+    let writes = 0, binds = 0;
+    const run = local.run;
+    local.run = (sql, params = []) => {
+      if (/^INSERT (?:OR IGNORE )?INTO stats(?:_daily)? \(/.test(sql)) {
+        writes++;
+        binds = Math.max(binds, params.length);
+      }
+      return run(sql, params);
+    };
+    local.raw.exec("CREATE TRIGGER ignore_mid_batch BEFORE INSERT ON stats WHEN new.id = 'batched-51' BEGIN SELECT RAISE(IGNORE); END");
+    let rejected = false;
+    try { await restoreStore.importSection(section, { now: T0, tz: 0 }); } catch { rejected = true; }
+    check('an ignored detail inside a batch rolls back earlier batches', rejected && (await restoreStore.listRecords()).length === 0);
+    local.raw.exec('DROP TRIGGER ignore_mid_batch');
+    writes = binds = 0;
+    const result = await restoreStore.importSection(section, { now: T0, tz: 0 });
+    check('detail and daily restore batch writes under the SQLite bind limit',
+      result.records === 100 && result.daily === 90 && writes <= 5 && binds <= 999, JSON.stringify({ writes, binds }));
+    const replay = await restoreStore.importSection(section, { now: T0, tz: 0 });
+    check('batched detail and daily replay adds nothing', replay.records === 0 && replay.daily === 0);
+    local.raw.close();
+  }
+  {
+    const local = fakeDb();
+    await Schema.migrate(local);
+    const restoreStore = Store.createStatsStore(local, () => ({ keepStats: true, mobileLimitMb: null }));
     const day = '2026-11-16';
     await restoreStore.addDaily(day, { downloaded: 900 });
     const restore = (days, months = []) => restoreStore.importSection(

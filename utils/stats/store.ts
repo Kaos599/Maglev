@@ -33,13 +33,36 @@ const CHUNK = 300;
 /** Set while the baseline is empty on purpose (history forgotten, or Keep stats was off): what moved before the next first look must not be counted. */
 const BASELINE_RESUMED_KEY = 'baseline_resumed';
 
-const ROW_SQL = `INSERT OR IGNORE INTO stats (id, kind, name, size, category, source, active_secs, session_bytes, uploaded, bytes_wifi, bytes_mobile, added_at, finished_at, retries,
-  via, host, media, format, duration_secs, batch, boost_mobile_bytes, no_site, backup_instance_id, backup_public) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
+const ROW_INSERT = `INSERT OR IGNORE INTO stats (id, kind, name, size, category, source, active_secs, session_bytes, uploaded, bytes_wifi, bytes_mobile, added_at, finished_at, retries,
+  via, host, media, format, duration_secs, batch, boost_mobile_bytes, no_site, backup_instance_id, backup_public) VALUES`;
+const ROW_WIDTH = 24;
+const placeholders = (count: number) => Array<string>(count).fill('?').join(', ');
+const ROW_SQL = `${ROW_INSERT} (${placeholders(ROW_WIDTH)})`;
 const rowParams = (r: StatsRecord) => [
   r.id, r.kind, r.name, r.size, r.category, r.source, r.activeSecs, r.sessionBytes, r.uploaded, r.bytesWifi, r.bytesMobile, r.addedAt, r.finishedAt, r.retries,
   r.via ?? null, r.host ?? null, r.media ?? null, r.format ?? null, r.durationSecs ?? null, r.batch ?? null, r.boostMobileBytes ?? 0, r.noSite ?? 0,
   r.backupInstanceId ?? null, r.backupPublic === true ? 1 : null,
 ];
+
+/** Preserve write order for repeated keys and stay below the 999-variable SQLite limit. */
+function* restoreBatches<T>(rows: Iterable<T>, width: number, keyOf: (row: T) => string): Generator<T[]> {
+  const maxRows = Math.floor(999 / width);
+  let batch: T[] = [];
+  const keys = new Set<string>();
+  for (const row of rows) {
+    const key = keyOf(row);
+    if (batch.length === maxRows || keys.has(key)) {
+      yield batch;
+      batch = [];
+      keys.clear();
+    }
+    batch.push(row);
+    keys.add(key);
+  }
+  if (batch.length > 0) yield batch;
+}
+
+const valueRows = (rows: number, width: number) => Array<string>(rows).fill(`(${placeholders(width)})`).join(', ');
 
 /** One day's additions: the day counts plus the extras that only the recorder writes. */
 type DayAdd = Partial<DayCounts & DayExtras>;
@@ -697,32 +720,46 @@ export function createStatsStore(db: StatsDb, _prefs: () => StatsPrefs) {
         const o: ImportResult = { records: 0, daily: 0, monthly: 0, parts: 0, best: 0, milestones: 0 };
         const phoneMonths = new Set((await t.all<{ month: string }>('SELECT month FROM stats_monthly')).map((r) => String(r.month)));
         const rowMonths = new Set((await t.all<{ finished_at: number }>('SELECT finished_at FROM stats')).map((r) => dayKey(Number(r.finished_at) * 1000, tz).slice(0, 7)));
-        for (const r of s.records) {
-          if (phoneMonths.has(dayKey(r.finishedAt * 1000, tz).slice(0, 7))) continue;
-          const write = await t.run(ROW_SQL, rowParams(r));
-          // The local copy's metadata wins, but the same ID can identify a different completion.
-          if (write.changes === 0 && !(await t.all(
-            'SELECT 1 FROM stats WHERE id = ? AND kind = ? AND added_at = ? AND finished_at = ? AND no_site = ?',
-            [r.id, r.kind, r.addedAt, r.finishedAt, r.noSite ?? 0],
-          )).length) throw new Error('Stats detail was not restored');
+        const records = s.records.filter((r) => !phoneMonths.has(dayKey(r.finishedAt * 1000, tz).slice(0, 7)));
+        for (const batch of restoreBatches(records, ROW_WIDTH, (r) => r.id)) {
+          const write = await t.run(`${ROW_INSERT} ${valueRows(batch.length, ROW_WIDTH)}`, batch.flatMap(rowParams));
+          if (write.changes !== batch.length) {
+            const saved = await t.all<Pick<RecRow, 'id' | 'kind' | 'added_at' | 'finished_at' | 'no_site'>>(
+              `SELECT id, kind, added_at, finished_at, no_site FROM stats WHERE id IN (${placeholders(batch.length)})`,
+              batch.map((r) => r.id),
+            );
+            const byId = new Map(saved.map((r) => [r.id, r]));
+            // The local copy's metadata wins only when its ID still identifies the same completion.
+            if (batch.some((r) => {
+              const row = byId.get(r.id);
+              return row?.kind !== r.kind || row.added_at !== r.addedAt || row.finished_at !== r.finishedAt || row.no_site !== (r.noSite ?? 0);
+            })) throw new Error('Stats detail was not restored');
+          }
           o.records += write.changes;
         }
-        for (const d of s.daily) {
-          const v = [d.downloaded, d.uploaded, d.mobile, d.wifi, d.finished, d.failed, d.cancelled, d.activeSecs ?? 0, d.torrentDownloaded ?? 0, d.blocked ?? 0, d.blockedTrackers ?? 0, d.cookiesHidden ?? 0];
-          const before = await t.all('SELECT 1 AS x FROM stats_daily WHERE day = ?', [d.day]);
+        const dayWidth = DAY_COLS.length + 1;
+        for (const batch of restoreBatches(s.daily, dayWidth, (d) => d.day)) {
+          const values = batch.map((d) => [d.downloaded, d.uploaded, d.mobile, d.wifi, d.finished, d.failed, d.cancelled, d.activeSecs ?? 0, d.torrentDownloaded ?? 0, d.blocked ?? 0, d.blockedTrackers ?? 0, d.cookiesHidden ?? 0]);
+          const days = batch.map((d) => d.day);
+          const where = `WHERE day IN (${placeholders(batch.length)})`;
+          const [before] = await t.all<{ n: number }>(`SELECT COUNT(*) AS n FROM stats_daily ${where}`, days);
           const written = await t.run(
-            `INSERT INTO stats_daily (day, ${DAY_COLS.join(', ')}) VALUES (?, ${DAY_COLS.map(() => '?').join(', ')})
+            `INSERT INTO stats_daily (day, ${DAY_COLS.join(', ')}) VALUES ${valueRows(batch.length, dayWidth)}
              ON CONFLICT(day) DO UPDATE SET ${DAY_COLS.map((c) => `${c} = max(${c}, excluded.${c})`).join(', ')}`,
-            [d.day, ...v],
+            batch.flatMap((d, i) => [d.day, ...values[i]]),
           );
-          if (written.changes === 0) {
+          if (written.changes !== batch.length) {
             // An ignored write is only harmless if this day already has every requested total.
-            const [saved] = await t.all<Record<(typeof DAY_COLS)[number], number>>(
-              `SELECT ${DAY_COLS.join(', ')} FROM stats_daily WHERE day = ?`, [d.day],
+            const saved = await t.all<{ day: string } & Record<(typeof DAY_COLS)[number], number>>(
+              `SELECT day, ${DAY_COLS.join(', ')} FROM stats_daily ${where}`, days,
             );
-            if (!saved || DAY_COLS.some((col, i) => !(saved[col] >= v[i]))) throw new Error('Stats day was not restored');
+            const byDay = new Map(saved.map((d) => [d.day, d]));
+            if (batch.some((d, i) => {
+              const row = byDay.get(d.day);
+              return !row || DAY_COLS.some((col, j) => !(row[col] >= values[i][j]));
+            })) throw new Error('Stats day was not restored');
           }
-          if (before.length === 0) o.daily += 1;
+          o.daily += batch.length - before.n;
         }
         const accepted = new Set<string>();
         for (const m of s.monthly) {
