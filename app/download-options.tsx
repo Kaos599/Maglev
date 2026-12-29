@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import React, { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { FlatList, Image, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { useLinkParams } from '../utils/useLinkParams';
@@ -10,9 +10,10 @@ import { useEngineActions, useEngineFact, useEngineState, type EngineTelemetryVa
 import { useSettings } from '../context/SettingsContext';
 import { ThemeColors, alpha, radius, spacing, type } from '../constants/theme';
 import { haptic } from '../constants/haptics';
+import { perTheme } from '../constants/perTheme';
 import { audioCopy, downloadOptionsNotice, empty, mobileDataLine, notices, photoCopy, queueCopy, videoReadErrorTitle } from '../constants/copy';
 import { hostOf } from '../utils/browserUrl';
-import { ArrivalSlide, useArrival } from '../components/ui/ArrivalSlide';
+import { ArrivalSlide, useArrivalClock } from '../components/ui/ArrivalSlide';
 import { Banner, Button, ButtonPair, EmptyBlock, ListRow, MorphButton, PressableScale, ProgressBar, RadioCard, Screen, SegmentedControl, SelectionRow, Sheet, TextField, Toggle, useMorphSettle, useNarrowText } from '../components/ui';
 import { PixelIcon } from '../components/PixelIcon';
 import { useKeyboardInset } from '../components/assistant/useKeyboardInset';
@@ -176,13 +177,13 @@ function DownloadOptions({ url, holder, since, file, handoff, ticketSite, accoun
   const previousTiles = useRef<PostItemTile[] | null>(null);
   const requestedPost = useRef('');
   const requestedTrack = useRef<ReturnType<typeof optionSoundIdentity>>(null);
-  const [visibleItems, setVisibleItems] = useState<Set<number>>(() => new Set());
-  const showItems = useCallback(({ viewableItems }: { viewableItems: { item: PostItemTile }[] }) => {
-    setVisibleItems(new Set(viewableItems.map(({ item }) => item.position)));
-  }, []);
   const [preview, setPreview] = useState<PostItemTile | null>(null);
   const [reviewSingle, setReviewSingle] = useState(false);
   const [itemOff, setItemOff] = useState<number[]>([]);
+  const togglePostTile = useCallback((position: number, next: boolean) => {
+    setItemOff((off) => (next ? off.filter((x) => x !== position) : [...off, position]));
+  }, []);
+
   // The switch was tapped on this screen: until then a post with photos and videos stays on All, whatever Save as says.
   const [modeTouched, setModeTouched] = useState(false);
   // A thumbnail that failed to load is left out, so the head never shows an empty box beside the title.
@@ -268,7 +269,7 @@ function DownloadOptions({ url, holder, since, file, handoff, ticketSite, accoun
   // Two tiles a row, or one when large text leaves too little room for two.
   const narrow = useNarrowText();
   // The tiles slide in as the list arrives, like the files of a torrent.
-  const itemsArriving = useArrival(itemMode);
+  const itemsArriving = useArrivalClock(itemMode);
   // The preview grid's tiles, kept while nothing they show changes: typing a file name does not rebuild them.
   const itemTiles = useMemo(() => postItemTiles(photos, activeMode === 'all' ? videoItems : [], itemOff), [photos, videoItems, itemOff, activeMode]);
   // Explicitly switching to Photo picks the sole image unless a refreshed set needs review.
@@ -1121,36 +1122,16 @@ function DownloadOptions({ url, holder, since, file, handoff, ticketSite, accoun
     return (
       <Screen title={C.title} onBack={close} edges={['top', 'left', 'right', 'bottom']}>
         <View ref={kbRef} style={[styles.fill, { paddingBottom: kbInset }]}>
-          <FlatList
-            key={`items-${columns}`}
-            data={single ? [] : tiles}
-            keyExtractor={(t) => `${t.kind}-${t.position}`}
-            numColumns={columns}
-            columnWrapperStyle={columns > 1 ? styles.gridRow : undefined}
-            contentContainerStyle={styles.gridContent}
-            ListHeaderComponent={listHeader}
-            ListFooterComponent={listFooter}
-            extraData={adding}
-            keyboardShouldPersistTaps="handled"
-            // FlatList prepares rows ahead of the viewport. Only visible rows request images.
-            onViewableItemsChanged={showItems}
-            viewabilityConfig={{ itemVisiblePercentThreshold: 1 }}
-            initialNumToRender={4}
-            maxToRenderPerBatch={4}
-            windowSize={5}
-            renderItem={({ item, index }) => (
-              <View style={[styles.tileCell, columns > 1 && styles.tileCellHalf]}>
-                <ArrivalSlide index={itemsArriving ? index : undefined}>
-                  <PostTile
-                    tile={privateOpen ? { ...item, preview: null } : item}
-                    visible={visibleItems.has(item.position)}
-                    onPreview={() => setPreview(item)}
-                    disabled={adding}
-                    onToggle={(next) => setItemOff((off) => (next ? off.filter((x) => x !== item.position) : [...off, item.position]))}
-                  />
-                </ArrivalSlide>
-              </View>
-            )}
+          <PostGrid
+            columns={columns}
+            tiles={single ? EMPTY_POST_TILES : tiles}
+            header={listHeader}
+            footer={listFooter}
+            disabled={adding}
+            privateOpen={privateOpen}
+            arriving={itemsArriving}
+            onPreview={setPreview}
+            onToggle={togglePostTile}
           />
 
           <Sheet visible={!!preview} title={preview?.name ?? ''} onClose={() => setPreview(null)}>
@@ -1372,18 +1353,78 @@ function DownloadOptions({ url, holder, since, file, handoff, ticketSite, accoun
   );
 }
 
+const POST_VIEWABILITY = { itemVisiblePercentThreshold: 1 };
+const EMPTY_POST_TILES: PostItemTile[] = [];
+const postTileKey = (tile: PostItemTile) => `${tile.kind}-${tile.position}`;
+
+/** Viewport changes belong to the grid, so scrolling leaves the rest of Download options alone. */
+function PostGrid({ columns, tiles, header, footer, disabled, privateOpen, arriving, onPreview, onToggle }: {
+  columns: number;
+  tiles: PostItemTile[];
+  header: React.ReactElement;
+  footer: React.ReactElement;
+  disabled: boolean;
+  privateOpen: boolean;
+  arriving: () => boolean;
+  onPreview: (tile: PostItemTile) => void;
+  onToggle: (position: number, next: boolean) => void;
+}) {
+  const { colors } = useTheme();
+  const styles = makeStyles(colors);
+  const [visibleItems, setVisibleItems] = useState<Set<number>>(() => new Set());
+  const showItems = useCallback(({ viewableItems }: { viewableItems: { item: PostItemTile }[] }) => {
+    const next = new Set(viewableItems.map(({ item }) => item.position));
+    setVisibleItems((previous) => next.size === previous.size && [...next].every((position) => previous.has(position)) ? previous : next);
+  }, []);
+  const renderTile = useCallback(({ item, index }: { item: PostItemTile; index: number }) => (
+    <View style={[styles.tileCell, columns > 1 && styles.tileCellHalf]}>
+      <ArrivalSlide index={arriving() ? index : undefined}>
+        <PostTile
+          tile={item}
+          visible={visibleItems.has(item.position)}
+          privateOpen={privateOpen}
+          disabled={disabled}
+          onPreview={onPreview}
+          onToggle={onToggle}
+        />
+      </ArrivalSlide>
+    </View>
+  ), [arriving, columns, disabled, onPreview, onToggle, privateOpen, styles, visibleItems]);
+  return (
+    <FlatList
+      key={`items-${columns}`}
+      data={tiles}
+      keyExtractor={postTileKey}
+      numColumns={columns}
+      columnWrapperStyle={columns > 1 ? styles.gridRow : undefined}
+      contentContainerStyle={styles.gridContent}
+      ListHeaderComponent={header}
+      ListFooterComponent={footer}
+      keyboardShouldPersistTaps="handled"
+      // FlatList prepares rows ahead of the viewport. Only visible rows request images.
+      onViewableItemsChanged={showItems}
+      viewabilityConfig={POST_VIEWABILITY}
+      initialNumToRender={4}
+      maxToRenderPerBatch={4}
+      windowSize={5}
+      renderItem={renderTile}
+    />
+  );
+}
+
 /** Keep inspection separate from the checkbox so opening a picture never changes the queue. */
-function PostTile({ tile, visible, disabled, onToggle, onPreview }: {
+const PostTile = memo(function PostTile({ tile, visible, privateOpen, disabled, onToggle, onPreview }: {
   visible: boolean;
   tile: PostItemTile;
+  privateOpen: boolean;
   disabled: boolean;
-  onToggle: (next: boolean) => void;
-  onPreview: () => void;
+  onToggle: (position: number, next: boolean) => void;
+  onPreview: (tile: PostItemTile) => void;
 }) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const [failed, setFailed] = useState<string | null>(null);
-  const uri = tile.preview === failed ? null : tile.preview;
+  const uri = privateOpen || tile.preview === failed ? null : tile.preview;
   return (
     <View style={[styles.tile, tile.checked && styles.tileOn]}>
       <PressableScale
@@ -1391,7 +1432,7 @@ function PostTile({ tile, visible, disabled, onToggle, onPreview }: {
         disabled={disabled || !uri}
         accessibilityRole="button"
         accessibilityLabel={uri ? photoCopy.enlarge(tile.name) : photoCopy.noPreview}
-        onPress={onPreview}
+        onPress={() => onPreview(tile)}
       >
         {visible && uri ? (
           <Image
@@ -1414,7 +1455,7 @@ function PostTile({ tile, visible, disabled, onToggle, onPreview }: {
         ) : null}
       </PressableScale>
       <PressableScale
-        onPress={() => onToggle(!tile.checked)}
+        onPress={() => onToggle(tile.position, !tile.checked)}
         disabled={disabled || !tile.selectable}
         haptic="select"
         accessibilityRole="checkbox"
@@ -1430,7 +1471,7 @@ function PostTile({ tile, visible, disabled, onToggle, onPreview }: {
       </PressableScale>
     </View>
   );
-}
+});
 
 function SubtitleRow({ language, note, checked, onChange, styles }: {
   language: string;
@@ -1453,7 +1494,7 @@ function SubtitleRow({ language, note, checked, onChange, styles }: {
   );
 }
 
-const makeStyles = (c: ThemeColors) =>
+const makeStyles = perTheme((c: ThemeColors) =>
   StyleSheet.create({
     fill: { flex: 1 },
     content: { padding: spacing.lg, gap: spacing.md },
@@ -1500,4 +1541,4 @@ const makeStyles = (c: ThemeColors) =>
     tileText: { padding: spacing.md, gap: spacing.xs },
     tileName: { ...type.bodyStrong, fontSize: type.size.md, color: c.text },
     tileDetail: { ...type.mono, fontSize: type.size.sm, color: c.textMuted },
-  });
+  }));

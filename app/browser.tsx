@@ -70,7 +70,7 @@ import { addWithNotice } from '../components/browser/bookmarkActions';
 import { BookmarkSheet } from '../components/browser/BookmarkSheet';
 import { findBookmark, useBookmarks } from '../utils/browser/bookmarks';
 import { savePageNotice, savePageRow } from '../utils/browser/savePage';
-import { usePageIcons, useSiteIcons } from '../utils/browser/siteIcons';
+import { usePageIcons, useSiteIconSync } from '../utils/browser/siteIcons';
 import { randomUUID } from 'expo-crypto';
 import { earlyCandidate, scheduleEarlyRead, videoPick } from '../utils/browser/earlyRead';
 import { StreamSheet } from '../components/browser/StreamSheet';
@@ -478,7 +478,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
   /** The page just saved, while its folder is being chosen (the tab may have moved on). */
   const [folderFor, setFolderFor] = useState<{ url: string; title: string } | null>(null);
   // Saving or removing a bookmark says at once which icons to keep.
-  useSiteIcons(null, prefs.showSiteIcons);
+  useSiteIconSync(prefs.showSiteIcons);
   const switcherBack = useRef<(() => void) | null>(null);
   const [switcherOpen, setSwitcherOpen] = useState(false);
   const stripHosts = useMemo(() => {
