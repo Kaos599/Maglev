@@ -113,7 +113,7 @@ class ParallelTest(unittest.TestCase):
 
 
 class MemoryTest(unittest.TestCase):
-    def render(self, rows):
+    def render(self, rows, *args):
         from pathlib import Path
         from tempfile import TemporaryDirectory
         from unittest.mock import patch
@@ -122,7 +122,7 @@ class MemoryTest(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             source, dest = Path(tmp) / 'input', Path(tmp) / 'report'
             source.write_text(''.join(json.dumps(r) + '\n' for r in rows))
-            with patch('sys.argv', ['memory_summary.py', str(source), '--output', str(dest), '--engines', 'maglev']):
+            with patch('sys.argv', ['memory_summary.py', str(source), '--output', str(dest), '--engines', 'maglev', *args]):
                 main()
             return dest.read_text()
 
@@ -134,6 +134,14 @@ class MemoryTest(unittest.TestCase):
         self.assertIn('| 3/3 | 4.0 | 3.0 |', self.render(rows))
         rows[2]['samples'].pop(0)
         self.assertIn('| unknown | unknown |', self.render(rows))
+
+    def test_extended_rounds_still_require_unique_iterations(self):
+        seen = dict(roots_sampled=2, rss_kib=4096, pss_kib=3072)
+        rows = [dict(engine='maglev', case='single', downloads=2, iteration=i, ok=True,
+                     exit=[0, 0], timeout=False, samples=[seen] * 3) for i in range(10)]
+        self.assertIn('| 10/10 | 4.0 | 3.0 |', self.render(rows, '--rounds', '10'))
+        rows[-1]['iteration'] = 0
+        self.assertIn('| unknown | unknown |', self.render(rows, '--rounds', '10'))
 
     def test_mixed_concurrency_cannot_be_pooled(self):
         from contextlib import redirect_stderr

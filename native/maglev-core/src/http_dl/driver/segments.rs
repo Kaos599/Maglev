@@ -704,6 +704,11 @@ impl PartsShared {
         let short = waiting.len().checked_sub(suffix)?;
         let skip = (slots - short % slots) % slots;
         let first = probe + 1 + skip;
+        // A partial extra wave can finish on faster lanes. Removing it can
+        // leave the slowest lane responsible for a longer final request.
+        if suffix < skip + 2 * slots {
+            return None;
+        }
         drop(layout);
         self.batch_suffix(waiting, first, skip, slots).then_some(first)
     }
@@ -1561,7 +1566,9 @@ impl Downloads {
                                 let probe = room.trial_since.is_some_and(|opened| asked >= opened);
                                 refused = room.refused(wifi_n, asked, retry_after, at);
                                 if compact && probe && info.trial && room.refusals == 2 && wifi_n == room.now
-                                    && running.values().all(|r| r.idx() < idx) && limit == 0 && self.global_down_bps().is_none()
+                                    // A surviving opening range signals skew between lanes.
+                                    && running.values().all(|r| (AUTO_START..idx).contains(&r.idx()))
+                                    && limit == 0 && self.global_down_bps().is_none()
                                 {
                                     let wait = room.next_try.unwrap_or(at).saturating_duration_since(at);
                                     if let Some(first) = shared.batch_after_probe(&mut waiting, idx, wifi_n, at.duration_since(clock_start), wait) {
@@ -2730,6 +2737,35 @@ mod tests {
             assert!(valid_layout(&after, total));
             assert_eq!(queue.len() % slots, 0);
             assert_eq!(queue, (8..first).chain(slots..4).chain([7]).chain(first..after.len()).collect::<VecDeque<_>>());
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_partial_wave_stays_available_to_faster_lanes() {
+        let dir = tmpdir("batch-skew");
+        for n in [20, 21] {
+            let total = n * MIN_PART_BYTES;
+            let file = File::create(dir.join("f")).unwrap();
+            let mut layout = plan_split(total, n as u32);
+            for (i, s) in layout[..10].iter_mut().enumerate() {
+                if i != 3 { s.pos = s.end + 1; }
+            }
+            let run = PartsShared::new(file, layout.clone(), total, ETAG.into(), 0, Arc::default());
+            let mut queue: VecDeque<_> = (14..n as usize).chain([3, 13]).collect();
+            let before = queue.clone();
+            // Keep index 14 to balance 3 and 13. Five untouched ranges
+            // cannot fill two waves of three, but six can.
+            let first = run.batch_after_probe(&mut queue, 13, 3, Duration::from_secs(1), Duration::from_secs(4));
+            if n == 20 {
+                assert_eq!(first, None);
+                assert_eq!(queue, before);
+                assert_eq!(run.snapshot(), layout);
+            } else {
+                assert_eq!(first, Some(15));
+                assert_eq!(queue, VecDeque::from([14, 3, 13, 15, 16, 17]));
+                assert!(valid_layout(&run.snapshot(), total));
+            }
         }
         let _ = std::fs::remove_dir_all(dir);
     }
@@ -4911,9 +4947,13 @@ mod tests {
         let d = manager(&dir);
         let t0 = Instant::now();
         d.add(&format!("http://127.0.0.1:{port}/big.bin"), r#"{"segments":4}"#).unwrap();
-        // The engine's own count of running parts, once the server has refused all four.
+        // The fixture counts a refusal before sending its headers. The
+        // engine can still be processing the first wave at that instant.
+        // Observe the engine after recovery starts and check every accepted
+        // body independently at the origin, including between UI samples.
         let mut most_after = 0u64;
         loop {
+            let recovering = stats.wifi_max.load(Ordering::SeqCst) > 0;
             let snap = d.snapshots();
             let cur = snap.first().cloned().unwrap_or(Value::Null);
             if cur["state"] == "finished" {
@@ -4921,7 +4961,7 @@ mod tests {
             }
             assert!(cur["state"] != "error", "download failed: {cur}");
             assert!(t0.elapsed() < Duration::from_secs(60), "timed out: {cur}");
-            if stats.refused.load(Ordering::SeqCst) >= 4 {
+            if recovering {
                 most_after = most_after.max(cur["segments_active"].as_u64().unwrap_or(0));
             }
             tokio::time::sleep(Duration::from_millis(10)).await;
@@ -4929,6 +4969,7 @@ mod tests {
         assert_eq!(std::fs::read(dir.join("big.bin")).unwrap(), *data);
         assert_eq!(stats.refused.load(Ordering::SeqCst), 4);
         assert!(t0.elapsed() >= Duration::from_millis(950), "did not wait Retry-After: {:?}", t0.elapsed());
+        assert_eq!(stats.wifi_max.load(Ordering::SeqCst), 1, "overlapping responses after a full refusal");
         assert_eq!(most_after, 1, "more than one part at a time after a full refusal");
         assert!(!stats.ranges.lock().iter().any(|r| r.ends_with('-')), "fell back: {:?}", stats.ranges.lock());
         assert!(d.inner.lock().records.values().all(|r| !r.split_off));

@@ -32,3 +32,55 @@ A public GitHub search covered Rust transfer engines and runtime implementations
 [Delayed-wave pilot](pilots/wave.jsonl) used seed 9451, five rounds and both Maglev builds. The 60 outputs verified. It shifted up to a third of the second wave's original byte count from later lanes to earlier ones after slow headers. Distance fell from 1.090 to 1.043 s and edge-redirect from 1.027 to 0.991 s, but shared mobile RTT rose from 8.442 to 8.529 s. Rejected because setup delay alone could not establish an advantage on a shared link. Neither pilot enters the confirmation score.
 
 The whole-response path accepts only classified, unencoded, non-multipart 200 responses longer than one byte without Content-Range. A queued, paused or conflicting transfer discards the response. The worker still owns the file turn and uses the normal validation, pacing, retry and publication code. Tests exercise exact data, truncation, a contradictory one-byte 200, a user pause and an occupied queue. The contradictory response must fail the existing changed-file check. The compact suffix model checked 51,156 states. It checks layout and queue invariants after admission, not the accuracy of timing predictions.
+
+## First confirmation and follow-up
+
+[First comparison](first-expanded.md) · [Raw original cases](first-matrix.jsonl) · [Raw additional cases](first-field.jsonl) · [Two processes](paired-2.md) · [Four processes](paired-4.md)
+
+At `c0db3663d` all 650 speed transfers verified. The new Auto led 17/26, with 14 stronger leads and 21 within 5% of the fastest. The previous Auto would have won 12 against the same rivals. Staggered improved in all five pairs from a median 4.035 to 3.718 s, with 23 → 15 requests. The ordinary flat server went from two requests to one. The older build typically discarded about 32 KiB on its first request, not the entire 12 MiB file. Edge-redirect took 6% longer than the paired control. All 84 first-pass memory groups verified. Peak PSS was mixed, including 17.9 → 18.0 MiB on two one-slot downloads and 27.2 → 25.7 MiB on four.
+
+[Additional stress run](stress.jsonl) · [After the guard](guard-stress.jsonl)
+
+The extra cases run separately from the fixed 26. These are medians of three comparisons against the same previous Auto binary, in seconds. They are development and regression tests. The cap-tail result prompted the guard, so these cases are not independent validation.
+
+| Case | First control | First Auto | Repeat control | Guarded Auto |
+| --- | ---: | ---: | ---: | ---: |
+| flat-latency | 1.0214 | 0.7689 | 1.0382 | 0.7750 |
+| flat-redirect | 1.5355 | 1.3090 | 1.5706 | 1.2989 |
+| shared-cap | 4.1507 | 4.0379 | 4.1764 | 3.9800 |
+| cap-returns | 6.7991 | 6.9691 | 7.2580 | 7.0880 |
+| cap-tail | 2.0467 | 2.1653 | 2.0637 | 2.0579 |
+| cap-drop | 2.0635 | 2.0360 | 2.0858 | 2.1580 |
+
+Both flat origins enforce latency before sending a full 200. The guarded build issued one request instead of two on flat-latency, and two instead of four on flat-redirect. Both were faster in each pair. The first cap-tail run was 5.8% slower in all three pairs. The new guard requires no surviving opening range and at least two complete waves of untouched requests before combining them. The repeat used 21 requests on both builds and the medians were within 6 ms. This tests load imbalance more than capacity recovery because little remained when the cap rose. The four non-flat timings stayed within 5% of their repeat controls.
+
+## Reproduction
+
+Use the [existing setup](../../README.md) with the previous build at `60e91db35` staged as `baseline`. Both builds use Auto and identical release settings. Check the adjacent settings and binary hashes. The speed suite rotates all five engines through each position. The baseline is excluded from the four-way rankings. The first confirmation used seed 10301. The repeat uses 11437. The stress command is identical for both. The pilot hashes name development binaries, separate from the full runs.
+
+```sh
+BENCH_CONTROL=1 BENCH_ROUNDS=5 BENCH_SEED=11437 ./confirm.sh results/repeat
+taskset -c 0 ./benchmark.sh --stress --engines baseline maglev --seed 10639 --rounds 3 --output guard-stress.jsonl
+mkdir -p /tmp/memory-builds
+cp -L "$MAGLEV_BENCH_ENGINES"/{maglev,baseline} /tmp/memory-builds/
+for n in 2 4; do
+    MAGLEV_BENCH_ENGINES=/tmp/memory-builds taskset -c 0 ./memory-suite.sh --engines baseline maglev \
+        --cases short single limited staggered sequential no-validator disconnect \
+        --rounds 3 --downloads "$n" --interval .025 --output "retest-$n.jsonl"
+    python3 memory_summary.py --cpu 0 "retest-$n.jsonl" --output "retest-$n.md" --engines baseline maglev
+done
+```
+
+Speed groups ran on CPUs 1–4. Memory and stress ran on CPU 0, with separate copies of the binaries for memory sampling. The host shared a four-CPU quota and storage. Some compilation and native tests overlapped. Small differences and cold-start timings are sensitive to scheduling. RSS counts shared pages in full per process and PSS apportions them. Neither captures every transient peak or predicts Android memory use. Each memory table has an adjacent JSONL of the same name.
+
+## Repeat memory measurements
+
+[Two downloads](retest-2.md) · [Four downloads](retest-4.md) · [Ten-round follow-up](dense.md)
+
+Both the first and the guarded build verified all 252 output files in their respective three-round memory trials. With four simultaneous transfers the guarded build used 22.0 versus 22.8 MiB median sampled peak PSS for sequential and 29.1 versus 29.6 MiB for limited. It used 22.8 versus 21.7 MiB without a validator. Four disconnects went from 37.5 to 45.7 MiB. In the denser follow-up that gap narrowed to 37.2 versus 38.0 MiB. There is no consistent overall resident-memory reduction in this pass. Tiny files often finished before three scans observed all four processes, so their memory result is unknown. All 160 outputs in the follow-up verified. Keep the follow-up separate because timing and observation cadence differ.
+
+```sh
+MAGLEV_BENCH_ENGINES=/tmp/memory-builds taskset -c 0 ./memory-suite.sh --engines baseline maglev \
+    --cases small disconnect --rounds 10 --downloads 4 --interval .005 --output dense.jsonl
+python3 memory_summary.py --cpu 0 dense.jsonl --rounds 10 --engines baseline maglev --output dense.md
+```
