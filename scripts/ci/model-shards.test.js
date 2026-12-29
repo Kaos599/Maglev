@@ -135,11 +135,31 @@ try {
   for (const { name, code, reuse = outcome('skipped'), intentionalSkip = false } of scopeCases) {
     for (const status of modelOutcomes) {
       const needs = { changes: { result: 'success', outputs: { code } }, reuse, sign: outcome('skipped') };
+      needs['apk-check'] = outcome('skipped');
       if (status !== undefined) needs.models = outcome(status);
       const expected = status === 'success' || (intentionalSkip && status === 'skipped') ? 0 : 1;
       const actual = runGate(run, { NEEDS: JSON.stringify(needs), MUST_SIGN: 'false' });
       if (actual.status !== expected) failures.push(`${name}, Models ${status ?? 'absent'}: expected ${expected}, got ${actual.status}`);
       else if (expected === 1) assert.match(actual.stdout, /Not passed:.*models/);
+    }
+  }
+  for (const [build, reuse, allowSkip] of [
+    ['true', outcome('skipped'), false],
+    ['true', { result: 'skipped', outputs: { found: 'true' } }, false],
+    ['true', { result: 'success', outputs: { found: 'false' } }, false],
+    ['true', { result: 'success', outputs: { found: 'true' } }, true],
+    ['false', outcome('skipped'), true],
+  ]) {
+    for (const status of modelOutcomes) {
+      const needs = {
+        changes: { result: 'success', outputs: { build_apk: build, code: 'true' } },
+        reuse, models: outcome('success'), apk: outcome('skipped'), lint: outcome('skipped'),
+      };
+      if (status !== undefined) needs['apk-check'] = outcome(status);
+      const expected = status === 'success' || (allowSkip && status === 'skipped') ? 0 : 1;
+      const actual = runGate(run, { NEEDS: JSON.stringify(needs), MUST_SIGN: 'false' });
+      assert.equal(actual.status, expected, `APK gate ${JSON.stringify(needs)}`);
+      if (expected === 1) assert.match(actual.stdout, /Not passed:.*apk-check/);
     }
   }
   assert.deepEqual(failures, []);
