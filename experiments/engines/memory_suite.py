@@ -106,7 +106,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--engines', nargs='+', choices=ENGINES, default=('maglev', 'aria', 'mister', 'fluxdown'))
-    parser.add_argument('--cases', nargs='+', choices=CASES_RUN, default=CASES_RUN)
+    parser.add_argument('--cases', nargs='+', choices=CASES_RUN + ('short', 'shared'), default=CASES_RUN)
     parser.add_argument('--downloads', type=int, choices=(1, 2, 4), default=2)
     parser.add_argument('--rounds', type=int, default=1)
     parser.add_argument('--start-iteration', type=int, default=0)

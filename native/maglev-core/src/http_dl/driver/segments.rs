@@ -469,11 +469,19 @@ impl Room {
         if self.now >= self.most || running < self.now || !moving || self.next_try.is_some_and(|t| now < t) {
             return false;
         }
-        if self.trial_since.replace(now).is_some() {
+        let proved = self.trial_since.replace(now).is_some();
+        if proved {
             self.refusals = self.refusals.saturating_sub(1);
         }
         self.now += 1;
-        self.next_try = Some(now + ROOM_STEP);
+        // Keep the first interval after a timed refusal. Only shorten later
+        // intervals once the previous extra slot and all its peers made progress.
+        let step = if self.hinted_opening {
+            if proved { REPORT_EVERY / 4 } else { REPORT_EVERY / 2 }
+        } else {
+            ROOM_STEP
+        };
+        self.next_try = Some(now + step);
         true
     }
 }
@@ -1204,7 +1212,11 @@ impl Downloads {
             .unwrap_or_default();
         let mut parts = PartsShared::new(file, segs, total, validator_key, limit, mobile_bytes);
         // Keep Auto within its original 4 MiB write-buffer budget.
-        if automatic && conns > 8 {
+        if compact {
+            // A compact range is usually only 1 MiB. Bound its staging buffer
+            // to the same size as the widest Auto plan.
+            parts.write_block = WRITE_BUF_BYTES / 4;
+        } else if automatic && conns > 8 {
             parts.write_block = WRITE_BUF_BYTES / if conns > 16 { 4 } else { 2 };
         }
         parts.compact = compact;
@@ -1330,9 +1342,8 @@ impl Downloads {
                         if (!automatic || !limited) && room.one_more(wifi_n, moving, now) {
                             // This deadline follows an admitted trial, never a refusal.
                             // A new 429/503 replaces it with the full server backoff.
-                            if automatic {
-                                let step = if room.hinted_opening { REPORT_EVERY / 2 } else { REPORT_EVERY };
-                                room.next_try = Some(now + step);
+                            if automatic && !room.hinted_opening {
+                                room.next_try = Some(now + REPORT_EVERY);
                             }
                             while let Some(idx) = waiting.pop_front() {
                                 if layout[idx].pos > layout[idx].end {
@@ -3360,12 +3371,33 @@ mod tests {
         assert!(!room.refused(1, now, Some(Duration::from_secs(1)), now));
         assert_eq!(room.next_try, Some(opened), "keep the longest hint");
         assert!(room.one_more(1, true, opened));
-        // The coordinator sets this shorter deadline only after admitting the probe.
         let deadline = opened + REPORT_EVERY / 2;
-        room.next_try = Some(deadline);
+        assert_eq!(room.next_try, Some(deadline));
         room.completed(opened, opened + Duration::from_millis(20));
         assert_eq!(room.next_try, Some(deadline));
         assert!(room.one_more(2, true, deadline));
+    }
+
+    #[test]
+    fn timed_recovery_accelerates_only_after_a_moving_trial_and_stops_at_refusal() {
+        let now = Instant::now();
+        let mut room = Room::new(8);
+        room.hinted_opening = true;
+        room.refused(2, now, Some(Duration::from_secs(10)), now);
+        let first = now + Duration::from_secs(10);
+        assert!(room.one_more(2, true, first));
+        let second = first + REPORT_EVERY / 2;
+        assert!(!room.one_more(3, true, first + REPORT_EVERY / 4));
+        assert!(!room.one_more(3, false, second));
+        assert!(room.one_more(3, true, second));
+        let third = second + REPORT_EVERY / 4;
+        assert!(!room.one_more(4, true, third - Duration::from_millis(1)));
+        assert!(!room.one_more(4, false, third));
+        assert!(room.one_more(4, true, third));
+        room.refused(4, third, Some(Duration::from_secs(60)), third);
+        assert!(!room.hinted_opening);
+        assert!(!room.one_more(4, true, third + Duration::from_secs(59)));
+        assert!(room.one_more(4, true, third + Duration::from_secs(60)));
     }
 
     #[test]

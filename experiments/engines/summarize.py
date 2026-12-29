@@ -84,7 +84,7 @@ def report(lines, rounds, *, field_suite=False, expanded=False):
             def display(engine):
                 if engine not in values:
                     return 'incomplete'
-                value = f'{values[engine]:.3f}'
+                value = f'{values[engine]:.4f}' if expanded and field == 'seconds' else f'{values[engine]:.3f}'
                 if engine != 'baseline' and len(scored) == 4 and values[engine] == min(scored.values()):
                     return '**' + value + '**'
                 return value

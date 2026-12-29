@@ -55,6 +55,7 @@ class ReportTest(unittest.TestCase):
         with redirect_stdout(io.StringIO()) as output:
             report(rows, 1, expanded=True)
         self.assertIn('Across 26 complete', output.getvalue())
+        self.assertIn('**1.0000**', output.getvalue())
         self.assertIn('first places were New Auto 20, aria2-next 6', output.getvalue())
 
     def test_fast_median_alone_is_not_a_clear_lead(self):

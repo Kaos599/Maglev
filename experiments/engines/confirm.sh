@@ -7,7 +7,10 @@ mkdir "$dest"
 rounds=${BENCH_ROUNDS:-3}
 seed=${BENCH_SEED:-2927}
 export MAGLEV_BENCH_ENGINES=${MAGLEV_BENCH_ENGINES:-/tmp/engines}
-(cd "$MAGLEV_BENCH_ENGINES" && sha256sum maglev aria mister fluxdown fluxdown-agent fluxdownd measure) > "$dest/binaries.sha256"
+engines=(maglev aria mister fluxdown)
+if [[ ${BENCH_CONTROL:-0} == 1 ]]; then engines+=(baseline); fi
+printf 'rounds=%s\nseed=%s\nengines=%s\n' "$rounds" "$seed" "${engines[*]}" > "$dest/settings.txt"
+(cd "$MAGLEV_BENCH_ENGINES" && sha256sum "${engines[@]}" fluxdown-agent fluxdownd measure) > "$dest/binaries.sha256"
 matrix=('elastic' 'bt-medium staggered shared redirect short slow-lane'
     'bt-large opens-up limited busy distance lan' 'bt-small single sequential no-validator disconnect per-flow small')
 field=('mobile-tail large-fast edge-redirect' 'recover-limit' 'delayed-limit' 'mobile-rtt')
@@ -15,9 +18,9 @@ worker() {
     local i=$1 cpu=$(( $1 + 1 ))
     local -a cases
     read -ra cases <<< "${matrix[i]}"
-    taskset -c "$cpu" ./benchmark.sh --rounds "$rounds" --seed "$seed" --cases "${cases[@]}" --output "$dest/matrix-$i.jsonl"
+    taskset -c "$cpu" ./benchmark.sh --engines "${engines[@]}" --rounds "$rounds" --seed "$seed" --cases "${cases[@]}" --output "$dest/matrix-$i.jsonl"
     read -ra cases <<< "${field[i]}"
-    taskset -c "$cpu" ./benchmark.sh --field --rounds "$rounds" --seed "$seed" --cases "${cases[@]}" --output "$dest/field-$i.jsonl"
+    taskset -c "$cpu" ./benchmark.sh --field --engines "${engines[@]}" --rounds "$rounds" --seed "$seed" --cases "${cases[@]}" --output "$dest/field-$i.jsonl"
 }
 pids=()
 for index in 0 1 2 3; do

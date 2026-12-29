@@ -1,5 +1,7 @@
 # Engine comparison
 
+[Paired Auto comparison and compact memory](results/v4/README.md)
+
 [Expanded 26-case comparison and memory trials](results/v3/README.md)
 
 [Five-round results](results/v2/five-round.md) · [Second pass and memory comparison](results/v2/README.md)
