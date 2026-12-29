@@ -3,6 +3,7 @@
 // Changes from the reference: the site's plain title search (page=cautare) instead of the advanced search, no IMDb ids,
 // and about half of the files on this site are RAR, which Maglev can't open: those fail at download with the
 // "file type isn't supported" message, because the listing doesn't say which kind a file is.
+import { searchPages } from './searchPages.ts';
 import { stripTags } from '../../search/text.ts';
 import { ProviderError, httpText } from '../../search/http.ts';
 import { normalizeLanguage } from '../languages.ts';
@@ -144,12 +145,11 @@ export const titrari: SubtitleProvider = {
   group: 'B',
   enabledByDefault: false,
   async search(q, ctx) {
-    const out: SubtitleCandidate[] = [];
-    for (const lang of wantedSiteIds(q)) {
+    const results = await searchPages(wantedSiteIds(q), ctx.signal, async (lang) => {
       const text = await httpText(searchUrl(ctx.baseUrl, q.title, lang), { signal: ctx.signal, accept: 'text/html' });
-      out.push(...toCandidates(parseRows(text), q).filter((c) => c.language === SITE_LANG[lang]));
-    }
-    return out;
+      return toCandidates(parseRows(text), q).filter((c) => c.language === SITE_LANG[lang]);
+    });
+    return results.flat();
   },
   async download(c, ctx) {
     // get.php sends a visitor with no Referer back to the film's page instead of the file.
