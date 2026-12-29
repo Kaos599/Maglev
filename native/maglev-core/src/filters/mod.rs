@@ -19,7 +19,7 @@ pub mod preprocess;
 #[cfg(feature = "jni-bridge")]
 pub mod jni;
 
-use std::collections::HashSet;
+use std::collections::{hash_map::Entry, HashMap, HashSet};
 use std::fs;
 use std::io::Write;
 use std::sync::{Arc, LazyLock};
@@ -617,45 +617,48 @@ pub struct Inspect {
     pub removed: usize,
 }
 
-fn rule_lines(text: &str, format: FilterFormat) -> (HashSet<&str>, usize) {
-    let opts = ParseOptions {
-        format,
-        ..ParseOptions::default()
-    };
-    let mut rules = HashSet::new();
-    let mut bad = 0;
-    for line in text.lines() {
-        let t = line.trim();
-        if t.is_empty() {
-            continue;
-        }
-        match parse_filter(t, false, opts) {
-            Ok(_) => {
-                rules.insert(t);
-            }
-            Err(FilterParseError::Network(_)) | Err(FilterParseError::Cosmetic(_)) => bad += 1,
-            // Comments, headers and syntax adblock-rust deliberately leaves out (HTML filters).
-            Err(_) => {}
-        }
-    }
-    (rules, bad)
-}
-
 /// Counts one list text after `!#if`, and how its rules differ from `old`'s.
 pub fn inspect_texts(text: &str, format: &str, old: Option<&str>) -> Inspect {
-    let f = format_of(format);
-    let now = preprocess::preprocess(text);
-    let (rules, bad) = rule_lines(&now, f);
-    let mut out = Inspect {
-        rules: rules.len(),
-        bad_lines: bad,
-        ..Inspect::default()
+    let opts = ParseOptions {
+        format: format_of(format),
+        ..ParseOptions::default()
     };
+    let mut out = Inspect::default();
+    // The key is the exact trimmed rule text. The value records whether the old list has the rule.
+    let mut rules = HashMap::new();
+    preprocess::for_each_line(text, |line| {
+        let t = line.trim();
+        if let Entry::Vacant(rule) = rules.entry(t) {
+            match parse_filter(t, false, opts) {
+                Ok(_) => {
+                    rule.insert(false);
+                }
+                Err(FilterParseError::Network(_)) | Err(FilterParseError::Cosmetic(_)) => {
+                    out.bad_lines += 1;
+                }
+                // Comments, headers and syntax adblock-rust deliberately leaves out (HTML filters).
+                Err(_) => {}
+            }
+        }
+    });
+    out.rules = rules.len();
     if let Some(old) = old {
-        let before_text = preprocess::preprocess(old);
-        let (before, _) = rule_lines(&before_text, f);
-        out.added = rules.iter().filter(|r| !before.contains(*r)).count();
-        out.removed = before.iter().filter(|r| !rules.contains(*r)).count();
+        out.added = out.rules;
+        preprocess::for_each_line(old, |line| {
+            let t = line.trim();
+            match rules.entry(t) {
+                // A successful parse is reusable because both lists use the same format and options.
+                Entry::Occupied(mut rule) if !*rule.get() => {
+                    *rule.get_mut() = true;
+                    out.added -= 1;
+                }
+                Entry::Vacant(rule) if parse_filter(t, false, opts).is_ok() => {
+                    rule.insert(true);
+                    out.removed += 1;
+                }
+                _ => {}
+            }
+        });
     }
     out
 }
