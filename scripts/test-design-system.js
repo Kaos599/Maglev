@@ -916,7 +916,7 @@ function judgeFooterList(allow, found) {
 
   const signIn = button(src('components/settings/SignInSiteSheet.tsx'), 'onPress={signIn}');
   check('the signed-in site sheet says Sign in, short enough to sit beside Close, and TalkBack still hears the site',
-    /\slabel=\{signInCopy\.signIn\}/.test(signIn) && /accessibilityLabel=\{signInCopy\.signInTo\(shown\)\}/.test(signIn) && /\n  signIn: 'Sign in',/.test(src('constants/copy.ts').split('export const signInCopy = {')[1] || '') ? [] : ['components/settings/SignInSiteSheet.tsx']);
+    /\slabel=\{signInCopy\.signIn\}/.test(signIn) && /accessibilityLabel=\{signInCopy\.signInTo\(shown\)\}/.test(signIn) && require(path.join(root, 'constants/copy.ts')).signInCopy.signIn === 'Sign in' ? [] : ['components/settings/SignInSiteSheet.tsx']);
 }
 
 console.log(failed === 0 ? '\ndesign-system: all checks passed' : `\ndesign-system: ${failed} check(s) failed`);

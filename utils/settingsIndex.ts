@@ -493,6 +493,14 @@ const ALL_SETTINGS: SettingEntry[] = [
   ],
   ),
   e(
+    "appearance-language",
+    "App language",
+    "interface",
+    "Appearance",
+    ["language", "phone language", "system language", "english", "locale", "translation", "change language"],
+    undefined, { lead: ["language", "language app", "app language"] },
+  ),
+  e(
     "appearance-font",
     "Font",
     "interface",

@@ -1,0 +1,7 @@
+app/settings/interface.tsx
+constants/languageCopy.ts
+modules/maglev-engine/src/MaglevSettings.types.ts
+modules/maglev-engine/src/MaglevSettingsStore.ts
+utils/i18n/locale.ts
+utils/settingsIndex.ts
+scripts/test-app-language.js

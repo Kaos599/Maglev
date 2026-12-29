@@ -20,6 +20,7 @@ export type ThemeMode = 'TACTICAL_DARK' | 'PURE_OLED';
 export type TelemetryDensity = 'COMPACT' | 'VERBOSE';
 /** UI font style. Never sent to the engine. */
 export type FontStyle = 'clean' | 'retro' | 'mono';
+export type AppLanguage = 'system' | 'en';
 export type AppearanceMode = 'oled' | 'dim' | 'light' | 'system';
 export type AccentName = 'lime' | 'cyan' | 'pink' | 'orange' | 'violet' | 'blue' | 'amber' | 'mint';
 export type StorageMode = 'POSIX' | 'SAF';
@@ -160,6 +161,8 @@ export interface AppearanceSettings {
   accent: AccentName;
   telemetryDensity: TelemetryDensity;
   fontStyle: FontStyle;
+  /** Follow the phone or keep English even when another catalog becomes available. */
+  appLanguage: AppLanguage;
   /** Transfers screen: show the total speeds strip with Pause all / Resume all. Off by default. */
   showSpeedTotals: boolean;
   /** Transfers screen: swipe a row right to Pause or Resume, left to Remove from the list. UI only. On by default. */
@@ -272,6 +275,7 @@ export const DEFAULT_SETTINGS: MaglevSettings = {
     accent: 'lime',
     telemetryDensity: 'COMPACT',
     fontStyle: 'clean',
+    appLanguage: 'system',
     showSpeedTotals: false,
     swipeActions: true,
     showFileIcons: true,

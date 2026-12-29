@@ -1,8 +1,8 @@
 # Maglev settings reference
 
-_Complete index of all 41 Settings screens and 271 options in Maglev for Android, with plain-English explanations and defaults._
+_Complete index of all 41 Settings screens and 272 options in Maglev for Android, with plain-English explanations and defaults._
 
-Use the search box at the top of the **Settings** tab in Maglev to jump directly to any option and highlight it. This page lists all 271 options across 41 screens.
+Use the search box at the top of the **Settings** tab in Maglev to jump directly to any option and highlight it. This page lists all 272 options across 41 screens.
 
 ## About
 
@@ -59,6 +59,7 @@ Use the search box at the top of the **Settings** tab in Maglev to jump directly
 |---|---|---|
 | Mode | General | Sets the look of the app: OLED, Dim, Light or System. Default: OLED. Pick System to follow your phone's dark or light setting. |
 | Accent | General | Picks the highlight color used for buttons, active states and progress. Default: Lime. |
+| App language | General | Follow your phone's language or keep Maglev in English. Default: Phone's language. English is the only language available right now. |
 | Font | General | Picks the font style for the interface: Clean, Retro or Mono. Default: Clean. It applies as soon as you pick it. |
 | Download page look | General | Chooses how much each download shows on the download page: Compact or Detailed. Default: Compact. Detailed adds amounts, connections and timing. |
 | Transfer name lines | General | Sets how many lines a long transfer name can use on its card, or Full name to show all of it. Default: 2. |

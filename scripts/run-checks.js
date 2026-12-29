@@ -61,7 +61,9 @@ test-follow|feeds|Follow this: result to rule, feed choice, and saving through t
 test-optimistic|transfers|Pause, resume and remove show at once, then settle.
 test-tab-glyphs|ui|Each tab icon draws the original icon at rest and every animated track ends at rest.
 test-haptics|ui|Every buzz uses a named haptic verb, and none fires without a user action.
-test-copy-voice|ui|Every string in constants/copy.ts follows the copy voice, and call sites read from it.
+test-copy-voice|ui|Copy voice and hardcoded text checks in app screens and Android.
+test-i18n|ui|English catalog freshness, stable keys, message formatting and language fallback.
+test-app-language|settings,ui|App language selection, storage, restart and backup migration.
 test-font-style|settings,ui|Clean, Retro and Mono map every font slot to a loaded font; the setting persists.
 test-browser-contract|browser,engine|Browser Kotlin view, module registration, TS binding and the bundled block list agree.
 test-browser-ui|browser|Address bar parsing, browser prefs, found-files tray and screen wiring.

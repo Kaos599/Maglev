@@ -63,7 +63,63 @@ function universalProblems(text, acronyms, proper, glossary) {
   return p;
 }
 
+async function hardcodedTextChecks() {
+  console.log('\nhardcoded text');
+  const { scanTs, scanKt, audit, compare, resources, suppressions } = require('./lib/i18n-guard');
+  const literal = 'const a = <Text>Hello there</Text>;';
+  const old = scanTs(literal, 'app/x.tsx').map((finding) => finding.id);
+  const changes = (source) => compare({'app/x.tsx': scanTs(source, 'app/x.tsx')}, {'app/x.tsx': old});
+  check('moving a literal does not create new debt', changes('\n' + literal).added.length === 0);
+  check('replacing a literal at the same count still fails', changes(literal.replace('Hello', 'Stop')).added.length === 1);
+  check('a second occurrence of a known literal fails', changes(literal + literal).added.length === 1);
+  check('removing text lowers the baseline', changes('').lower.length === 1);
+  check('an escape needs a reason', suppressions(literal + ' // i18n-ok:', []).bad.length === 1 && suppressions(literal + ' // i18n-ok: sample', scanTs(literal, 'app/x.tsx')).kept.length === 0);
+  const n = (src, f = 'app/x.tsx', copy = false) => scanTs(src, f, copy).length;
+  check('rule: <Text>Hello there</Text> is caught', n('const a = <Text>Hello there</Text>;') === 1);
+  check('rule: <Text>{n} files</Text> is caught', n('const a = <Text>{n} files</Text>;') === 1);
+  check('rule: a title wrapped over two lines counts once', n('const a = <Row\n  title=\n    "Speed limit"\n/>;') === 1);
+  check('rule: a template accessibilityLabel is caught', n('const a = <Row accessibilityLabel={`Speed limit, ${x}`} />;') === 1);
+  check('rule: { label: "mkv" } and { code: "DISK_FULL" } are not text', n("const a = { label: 'mkv', message: 'DISK_FULL' };") === 0);
+  check('rule: { message: "Storage full." } is caught', n("const a = { message: 'Storage full.' };") === 1);
+  check('rule: a plural ternary counts once', n("const a = n === 1 ? 'peer' : 'peers';") === 1);
+  check('rule: toLocaleString and Intl are caught', n("const a = x.toLocaleString('en-US'); const b = new Intl.NumberFormat('en');") === 2);
+  check('rule: a button label passed as submitLabel is caught', n('const a = <InputSheet submitLabel="Add" />;') === 1);
+  check('rule: generic props count only on text components', n('const a = <ListRow value="Off" />; const b = <Switch value="Off" />;') === 1);
+  check('rule: copy file sentence built with a template is caught', n('export const f = (n: number) => `${n} more sources are off.`;', 'constants/aCopy.ts', true) === 1);
+  check('rule: copy file tree needs defineCopy', n("export const fooCopy = { a: 'Hello there' };", 'constants/fooCopy.ts', true) === 1 && n("export const fooCopy = defineCopy('foo', { a: 'Hello there' });", 'constants/fooCopy.ts', true) === 0);
+  check('copy text as a bare exported constant needs a key', n("export const title = 'A heading';", 'constants/aCopy.ts', true) === 1);
+  check('copy text from msg and plural through defineCopy is accepted', n("export const fooCopy = defineCopy('foo', { a: msg('Hello {{name}}'), b: plural({one: '{{count}} file', other: '{{count}} files'}) });", 'constants/fooCopy.ts', true) === 0);
+  const copyRules = (src) => n(src, 'constants/addCopy.ts', true);
+  check('typed messages outside a registered tree fail', copyRules("export const a = msg<{n: string}>('Hello {{n}}');") === 1);
+  check('a function that makes a message later is not registered', copyRules("const tree = defineCopy('a', { say: () => msg('Word') });") === 1);
+  check('inline typed messages in a copy module pass', copyRules("const tree = defineCopy('a', { say: msg<{n: string}>('Hello {{n}}') } as const);") === 0);
+  check('a page cannot register messages outside catalog discovery', n("const tree = defineCopy('a', { say: 'Word' });") === 1);
+  check('the old formatting helper with the same name is not a translation builder', n("const x = plural(count, 'row')") === 0);
+  check('aliased imports cannot hide an unregistered message', copyRules("import { msg as m } from '../utils/i18n/messages.ts'; const y = m('Word');") > 0);
+  check('a callback returning raw copy has no catalog key', copyRules("const tree = defineCopy('a', { title: (ok) => ok ? 'Done' : 'Start' });") === 2);
+  check('a callback selecting registered words adds no copy', copyRules("const tree = defineCopy('a', { title: (ok) => ok ? labels.done : labels.start });") === 0);
+  check('a new label in a legacy tree cannot share an old exemption', copyRules("export const old = { a: 'Old', b: 'New' };") === 2);
+  check('IDs and action codes in legacy trees stay data', copyRules("export const old = [{ id: 'foo', icon: 'download', action: { route: '/settings', focus: 'tip-font' } }];") === 0);
+  check('one-argument legacy plural helpers are not translation builders', n("const x = plural(n);") === 0);
+  check('control identifiers from typed state functions are not copy', copyRules("function kind(): State | null { return 'waiting'; }") === 0);
+  const kt = (s) => scanKt(s).length;
+  check('lowercase UI literals passed straight to a text call still count', kt('b.setContentText("waiting")') === 1);
+  check('rule: Kotlin setContentTitle("Hi there") is caught', kt('fun f() { builder.setContentTitle("Hi there") }') === 1);
+  check('rule: Kotlin getString and codes are not text', kt('fun f() { builder.setContentTitle(getString(R.string.maglev_x)); Log.d("Maglev", "oops") }') === 0);
+  check('rule: Kotlin string template and String.format are caught', kt('fun f() { b.setContentText("Done $n") ; b.setContentText(String.format("%d left", n)) }') === 2);
+  check('rule: Kotlin text in a *Text object is caught, when-keys are not', kt('object FooText { const val A = "Adding…"; fun f(c: String) = when (c) { "DISK_FULL" -> x else -> y } }') === 1);
+  check('rule: Kotlin comments are not text', kt('// setContentTitle("Hi there")\nfun f() {}') === 0);
+  check('rule: a template with only variable names is not hardcoded', kt('b.setContentTitle("$name")') === 0);
+  const xml = (one, other) => `<resources><plurals name="maglev_count"><item quantity="one">${one}</item><item quantity="other">${other}</item></plurals></resources>`;
+  const sample = await resources(xml('%1$.2f MB', '%1$.1f MB'));
+  check('Android resources allow different width and precision for the same argument', sample.problems.length === 0);
+  check('Android resource arguments preserve types', (await resources(xml('%1$d', '%1$s'))).problems.length > 0);
+  check('Android resources must be well formed', (await resources('<resources><string></resources>')).problems.length > 0);
+  await audit(check, process.argv.includes('--write-baseline'));
+}
+
 async function main() {
+  await hardcodedTextChecks();
   const copy = await import('../constants/copy.ts');
   const { notices, banners, empty, glossary, ACRONYMS, PROPER_WORDS } = copy;
 

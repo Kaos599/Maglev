@@ -12,6 +12,7 @@ import { useFileNameLines, useTransferNameLines, type NameLines } from '../../ut
 import { FontStyle, TelemetryDensity } from 'maglev-engine';
 import { fontFamilies, resolveFontStyle } from '../../constants/fontStyles';
 import { fontStyleCopy, tabsCopy } from '../../constants/copy';
+import { languageCopy } from '../../constants/languageCopy';
 import { haptic, setHapticsEnabled } from '../../constants/haptics';
 import { DensityThumb } from '../../components/settings/DensityThumb';
 import { DensitySheet } from '../../components/settings/DensitySheet';
@@ -102,6 +103,13 @@ export default function InterfaceSettings() {
             })}
           </View>
         </View>
+        <ChipGroup
+          label={languageCopy.label}
+          options={languageCopy.options}
+          value={a.appLanguage}
+          onChange={(appLanguage) => appLanguage !== a.appLanguage && set({ appLanguage })}
+          caption={languageCopy.caption}
+        />
         <View style={s.block} accessibilityRole="radiogroup" accessibilityLabel={fontStyleCopy.label}>
           <Text style={s.label}>{fontStyleCopy.label}</Text>
           {fontStyleCopy.options.map((o) => {

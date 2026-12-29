@@ -8,16 +8,10 @@ const format = require('../utils/backup/format.ts');
 const importBackup = require('../utils/backup/import.ts');
 
 const source = fs.readFileSync('app/settings/backup.tsx', 'utf8');
-const copySource = fs.readFileSync('constants/copy.ts', 'utf8');
-const begin = copySource.indexOf('export const backupCopy =');
-const end = copySource.indexOf('\n} as const;', begin) + '\n} as const;'.length;
-assert(begin >= 0 && end > begin, 'backup copy exists');
+const { backupCopy: copy } = require('../constants/copy.ts');
 const compile = (text, jsx = false) => ts.transpileModule(text, { compilerOptions: {
   module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020, ...(jsx ? { jsx: ts.JsxEmit.React } : {}),
 } }).outputText;
-const copyExports = {};
-vm.runInNewContext(compile(copySource.slice(begin, end)), { exports: copyExports });
-const copy = copyExports.backupCopy;
 const all = ['settings', 'browser', 'bookmarks', 'search', 'feeds', 'schedule', 'assistant', 'torrents', 'downloads', 'history'];
 assert.deepEqual([...format.BACKUP_PARTS], all, 'backend and screen agree on all categories and their order');
 const emptyPending = { torrentsAdded: 0, addedTorrents: [], addedDownloads: [], addedQueueIds: [] };

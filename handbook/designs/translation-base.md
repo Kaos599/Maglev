@@ -1,8 +1,8 @@
 # Translation base (phase 1)
 
-Issues: #222 (Korean), #223 (Spanish). Not built yet. This page is the design the code will follow. Where it says "must", a pull request that breaks it will not be merged.
+Tracking issue [#549](https://github.com/Kaos599/Maglev/issues/549). The English foundation covers the registered trees in `constants/copy.ts` and the new [App language setting](../../specs/ui-language/). Other copy files, handwritten functions, screen literals and native strings still need migration. The original estimates and build units below describe the wider plan.
 
-Phase 1 ships **no language**. It makes Maglev ready for translation, and it makes every string added from now on ready without anyone thinking about it. Phase 2 is the first real language.
+Settings → Appearance → App language saves either **Phone's language** or **English**. Both resolve to English in this build. No additional language is advertised to Android. Weblate is not needed to build, test or run the app.
 
 Maglev never ships machine translation. Each language needs a native translator and a native reviewer before it ships.
 
@@ -77,7 +77,7 @@ typesafe-i18n (about 1 kB, typed, plural-aware) was looked at as prior art for A
 - The copy files are already the single English source, typed and linted. Option A keeps that and adds the one thing missing: a way to swap the words. B and C both move text out of the place where the voice lint can see it, or force us to write A's façade anyway.
 - Hermes has no `PluralRules`, so every option needs a plural rule source that we choose. A lets that be a small table for the languages we ship (CLDR rules for English, Spanish and Korean are a few lines each) instead of a polyfill with locale data.
 - i18next JSON v4 is the format Weblate handles best for plurals: it shows one field per CLDR plural form of the target language (Korean: one field; Spanish: three). The same file would drop into i18next if we ever change runtime, so the format choice is not locked to our code.
-- Phase 1 changes nothing a user can see. The English catalog is generated from the copy files, and the acceptance check is that every English string renders exactly as before.
+- The migration preserves existing English. The language preference is the only new control. The English catalog is generated from the copy files, and the acceptance check is that every English string renders exactly as before.
 
 Doubts worth saying out loud: our layer is code we own, and the export script must give every string a stable key. The [key rules](#keys) below are what keeps that safe.
 
@@ -147,9 +147,9 @@ A copy function may still hold logic (`mobileDataLine` picks one of two sentence
 
 ### Locale at start-up
 
-`uiLocale()` is resolved once, synchronously, before the first copy file loads, from `Intl.DateTimeFormat().resolvedOptions().locale` (already used in three places, works on Hermes, no new dependency; `expo-localization` is not installed and would add a native module). The tag is normalised first: `_` becomes `-`, any `-u-…` extension is dropped, an empty or unreadable value reads as `'en'`. It then picks the first catalog that matches the language part, else `'en'`. Phase 1 has only `'en'`, so the result is always `'en'`.
+The first copy tree calls `uiLocale()` synchronously. The resolver reads the saved appearance preference from the settings store directly, without importing the engine entry point. The system choice uses the phone locale. A specific supported choice wins over the phone. Unsupported tags use English. For Chinese, an explicit script wins over the region. Never substitute the other script when the requested one is unavailable.
 
-Copy is resolved at module load, so changing language needs a JS reload. That is a phase 2 problem (see [Phase 2](#phase-2-the-first-real-language)).
+Copy binds once when modules load. Both choices currently use the same catalog, so neither needs a reload. Extend the model for a real catalog switch, restart and headless Android resources before enabling a second language.
 
 ## Phase 1 scope
 
@@ -166,7 +166,7 @@ In:
 
 Out (phase 2 or later):
 
-- A language picker in Settings, and Android 13's per-app language list (`locales_config`).
+- Switching between different catalogs and Android 13's per-app language list (`locales_config`).
 - Right-to-left layout.
 - Any translated catalog.
 - Translating engine messages from Rust and Kotlin (phase 1 only stops new ones, see [Engine text](#engine-text-from-rust-and-kotlin)).
@@ -218,17 +218,11 @@ A line ending in `// i18n-ok: <reason>` (Kotlin: same) is skipped. It is for thi
 
 ### Baseline
 
-`scripts/i18n-baseline.json` maps each file to its count of hardcoded strings, for example `{ "app/settings/storage.tsx": 7 }`. It is data read by the existing script, not a new test.
+`scripts/i18n-baseline.json` records a list of fingerprints per file. Each includes the rule and normalized finding. Line moves do not change them. Replacing one hardcoded label with another fails even if the total stays the same. Removing a finding is allowed. Run `node scripts/test-copy-voice.js --write-baseline` to drop retired entries. The command refuses additions. Resolve conflicts by rechecking the merged sources against the common baseline and recording only the remaining findings.
 
-- A file not in the baseline must have 0.
-- A file's count must be **at most** its baseline. Higher fails with "new hardcoded text" and the file, line and text. Lower passes and prints "baseline for this file can drop to N". (Exact match was considered: it would stop a swap of one string for another in the same file, but it makes every unrelated fix, and every contributor pull request touching a baselined file, fail on someone else's count.)
-- `node scripts/test-copy-voice.js --write-baseline` rewrites the file. It refuses to raise any count. Each migration unit runs it at the end, so the baseline drops as files are cleaned and the headroom a swap could use stays small.
-- A merge conflict in the baseline is resolved by taking either side and running `--write-baseline` again.
-- When every count is 0, the baseline file is deleted and the check runs with no baseline.
+### Catalog checks
 
-The counting is by syntax node (TS) and by call (Kotlin), so wrapping a line does not change a count.
-
-### Catalog checks (same script)
+Run `node scripts/test-i18n.js` for routine changes. During the initial migration, `node scripts/export-catalog.js --check-snapshot` also compares English output with the pre-migration fixture. Deliberate later copy edits do not have to match a historical sentence.
 
 - `locales/en.json` equals what `scripts/export-catalog.js` builds now.
 - The voice rules run on the English catalog (as today on the copy objects). They are English rules and never run on other languages.
@@ -336,7 +330,7 @@ Order of value: U1, U2 and U7 are the base. Once they are in, every new string c
 
 ## Acceptance rules
 
-1. Phase 1 shows the same English text everywhere as before it. The snapshot check and the existing render tests prove it for TS; the phone checks for Kotlin.
+1. Existing English remains unchanged except for deliberate additions such as App language. The snapshot check and the existing render tests prove it for TS; the phone checks for Kotlin.
 2. After U5 and U6, the guardrail baseline is empty and deleted.
 3. `npm test && npm run test:assistant` and `npx tsc --noEmit` pass on each unit.
 4. No new dependency in phase 1.
@@ -359,13 +353,29 @@ Needed before any language ships:
 2. **Weblate:** project on Hosted Weblate Libre with two components (`locales/*.json` as i18next JSON v4, `res/values-*/strings.xml` as Android strings), no machine translation services installed, reviews on, commits only of approved strings, pull requests into `dev`.
 3. **Plural rules** for the language in `pluralRules.ts` (Spanish: `one`, `many`, `other`; Korean: `other`).
 4. **Locale resolution** in `uiLocale()` picks the catalog; `formatLocale()` follows the UI language.
-5. **Language picker** in Settings › Interface, with "Phone's language" first. Android 13+: the per-app language list through `expo-localization`'s `supportedLocales` plugin option or AGP's `generateLocaleConfig` (one, not both). Changing language reloads the JS bundle, because copy is resolved at load; this flow needs a decision on how to reload.
+5. **Language picker** in Settings → Appearance, with "Phone's language" first. Android 13+: the per-app language list through `expo-localization`'s `supportedLocales` plugin option or AGP's `generateLocaleConfig` (one, not both). Changing language reloads the JS bundle, because copy is resolved at load; this flow needs a decision on how to reload.
 6. **Engine text:** the 20 `debugMessage` readers show code copy when the UI is not English.
 7. **Fonts:** Korean needs Hangul. Inter and Space Mono have none; check the system fallback renders cleanly in every font style. Never subset fonts.
 8. **Layout:** check long Spanish strings against fixed slots (the 9-character speed slot, tab labels, buttons). Korean has no plural forms and different word order; templates must allow it.
 9. **Voice rules** for the language: a short style note per language written by its reviewer (formal or informal "you", how to write "torrent"). The English lint never runs on it.
 10. **RTL** only when an RTL language is wanted.
-11. **Release:** a language ships when 100% of strings are approved by its reviewer. A partly translated language does not ship.
+11. **First release of a language** requires 100% current approval and a phone pass. See the proposed maintenance policy below for later changes.
+
+## Maintaining translations
+
+**Proposed policy after a language launches.** Confirm this policy before enabling a second language. The initial launch gate remains full approval by an independent native speaker and a device check.
+
+The feature author owns the English and provides context. Each language has a translator and a different native reviewer, with a backup reviewer where possible. The maintainer coordinates replacements if a volunteer steps away. A reviewer who rewrites a message asks another native speaker to approve the edit. A screen moving without a change in meaning keeps its keys. Recheck constrained layouts and send updated screenshots even when the words stay the same.
+
+For every approved import retain its matching English source, the original target export, reviewer evidence and revision in version control. Run `node scripts/catalog-changes.js previous-en.json approved-target.json` against the new `locales/en.json`. Omitting the target prints the work list without reusable translations. Added and changed IDs need review. Retired IDs leave the build. A change to any source plural form reopens the group. Always compare against the paired English revision, never against a newer draft. A newly approved partial batch must update only its matching source and target entries. The report assumes the caller supplies an already approved export. It cannot verify who reviewed it.
+
+A language backlog alone should not delay an app release. Keep current translations and use English for missing or changed messages. For a deletion, permission, privacy or payment flow, fall back as a whole if any part is stale. Keep source validity, safe behavior, build checks and English parity as release gates. Do not package stale native XML or machine-generated text. The first additional locale needs an importer that enforces approval, required plural forms and these grouped fallbacks for both components. The English foundation provides the comparison tool and per-message fallback only.
+
+### Reusing translations in Kotlin
+
+Keep dotted message IDs independent of screen paths. Retain source and target JSON, the matching revisions, glossary and review records even if Weblate or the UI framework changes. The English JSON is generated today. Before retiring TypeScript, freeze it as the baseline for the next source of truth.
+
+For a Kotlin migration, keep existing Android XML names. Map other stable IDs to unique Android resource names in a checked-in mapping. Detect collisions before generating XML. Map named variables to fixed positional arguments by name, including reordered variables, and map plural categories to Android quantities. Test escapes, decimal and date rules, accessibility, screenshot layout and old preferences. Reuse approvals only for messages with unchanged meaning and arguments. The TS rendering layer and runtime helpers need Kotlin equivalents. Review history stays in Weblate unless explicitly exported or backed up.
 
 ## Owner answers
 
