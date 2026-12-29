@@ -1,6 +1,6 @@
 # Engine comparison
 
-[Post-review measurements and regression checks](results/v6/README.md) cover the current scheduler. Earlier reports describe different implementations.
+[Auto sampling at range completion](results/v7/README.md) covers the current scheduler and compares it with [reviewed v6](results/v6/README.md). Earlier reports describe different implementations.
 
 [Constrained origins and whole responses](results/v5/README.md)
 
