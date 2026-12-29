@@ -1,8 +1,8 @@
 //! The pure decisions of the URL download driver: how to read a probe answer, what a resume answer means,
-//! retry timing and pacing. No IO, no clock, no randomness (the caller passes the jitter).
+//! retry timing and pacing. The caller passes the jitter. HTTP dates are relative to the wall clock.
 
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use super::machine::Event;
 use super::sidecar::safe_url;
@@ -736,10 +736,18 @@ impl LanScope {
     }
 }
 
-/// `Retry-After` in seconds. The HTTP-date form is not parsed; the normal backoff covers it.
+/// `Retry-After` as a delay in seconds or an HTTP date, capped at ten minutes.
 pub fn parse_retry_after(v: Option<&str>) -> Option<Duration> {
-    let secs: u64 = v?.trim().parse().ok()?;
-    Some(Duration::from_secs(secs.min(600)))
+    parse_retry_after_at(v, SystemTime::now())
+}
+
+fn parse_retry_after_at(v: Option<&str>, now: SystemTime) -> Option<Duration> {
+    let value = v?.trim();
+    let delay = match value.parse() {
+        Ok(secs) => Duration::from_secs(secs),
+        Err(_) => httpdate::parse_http_date(value).ok()?.duration_since(now).ok()?,
+    };
+    Some(delay.min(Duration::from_secs(600)))
 }
 
 /// Exponential backoff: 1 s, 2 s, 4 s ... capped at 60 s, plus up to 25 % jitter (`jitter` is 0.0 to 1.0).
@@ -1796,9 +1804,14 @@ mod tests {
             judge_response(429, &hd, 0, None, false),
             Reply::Retry { retry_after: Some(Duration::from_secs(30)) }
         );
-        assert_eq!(parse_retry_after(Some("99999")), Some(Duration::from_secs(600)));
-        assert_eq!(parse_retry_after(Some("Wed, 21 Oct 2026 07:28:00 GMT")), None);
-        assert_eq!(parse_retry_after(None), None);
+        let now = SystemTime::UNIX_EPOCH + Duration::from_secs(784_111_777);
+        assert_eq!(parse_retry_after_at(Some(" 30 "), now), Some(Duration::from_secs(30)));
+        assert_eq!(parse_retry_after_at(Some("99999"), now), Some(Duration::from_secs(600)));
+        assert_eq!(parse_retry_after_at(Some("Sun, 06 Nov 1994 08:50:00 GMT"), now), Some(Duration::from_secs(23)));
+        assert_eq!(parse_retry_after_at(Some("Sun, 06 Nov 1994 09:00:00 GMT"), now), Some(Duration::from_secs(600)));
+        assert_eq!(parse_retry_after_at(Some("Sun, 06 Nov 1994 08:49:36 GMT"), now), None);
+        assert_eq!(parse_retry_after_at(Some("soon"), now), None);
+        assert_eq!(parse_retry_after_at(None, now), None);
     }
 
     // ---- backoff and pacing ----

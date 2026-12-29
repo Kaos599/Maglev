@@ -1938,6 +1938,7 @@ dependencies = [
  "bytes",
  "cbc",
  "futures",
+ "httpdate",
  "jni",
  "libc",
  "librqbit",
