@@ -23,7 +23,7 @@ class VideoSitesTest {
         val dir = workTmp.newFolder("projection")
         val store = WorkStore(syncFd = {})
         val queue = JSONObject().put("id", "queue").put("kind", "queue").put("state", "running")
-            .put("createdAt", 2).put("accountGrantRun", "run1")
+            .put("entries", JSONArray()).put("createdAt", 2).put("accountGrantRun", "run1")
         val job = JSONObject().put("id", "job").put("kind", "job").put("state", "waiting").put("createdAt", 1)
         store.putMemory(dir, queue)
         store.putMemory(dir, job)
