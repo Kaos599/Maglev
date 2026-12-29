@@ -96,8 +96,8 @@ export function allQueueQuality(setting: string): 'best' | '1080p' | '720p' | '4
 }
 
 /**
- * The "You'll get" line under the choices, from what is picked and nothing else: "1080p video, English sound, 2
- * subtitles · 252 MB", "M4A audio, Small quality · ~4 MB". The sound language shows only when the video
+ * The footer summarizes the selected file. For a joined video the total follows the resolution,
+ * before optional sound and subtitle details. The sound language shows only when the video
  * has more than one; the sound quality only when there is a choice. The size is plain when the site gave the real length, "~" when it is an estimate, and "size unknown" when there is none.
  */
 export function youllGet(p: {
@@ -126,7 +126,8 @@ export function youllGet(p: {
     parts.push('M4A audio');
     if (p.soundQuality) parts.push(`${p.soundQuality === 'small' ? 'Small' : 'Normal'} quality`);
   } else {
-    parts.push(p.picked.height ? `${p.picked.height}p${p.picked.hdr ? ' HDR' : ''} video` : 'Video');
+    const quality = p.picked.height ? `${p.picked.height}p${p.picked.hdr ? ' HDR' : ''}` : null;
+    parts.push(quality ? (p.picked.audio ? quality : `${quality} video`) : 'Video');
     if (p.videoAudioKbps) parts.push(`AAC ${Math.round(p.videoAudioKbps)} kbps`);
     if (p.soundLanguage) parts.push(`${p.soundLanguage} sound`);
     if (p.subtitleCount > 0) parts.push(`${p.subtitleCount} ${p.subtitleCount === 1 ? 'subtitle' : 'subtitles'}`);
@@ -135,7 +136,8 @@ export function youllGet(p: {
   if (p.mode === 'video' && p.picked.audio) {
     // A joined row already includes its selected audio, even after a change of bitrate.
     const total = est ? `${sizeLabel(est, p.picked.sizeExact)} total` : 'total size unknown';
-    return `${parts.join(', ')}\nVideo + audio · ${total}`;
+    parts.splice(1, 0, total);
+    return parts.join(' · ');
   }
   // M4A taken out of a video: the number is what is downloaded, the m4a that comes out is smaller.
   const converted = p.audio ? p.audio.format === 'mp3' || p.audio.format === 'opus' : !!p.mp3;
@@ -196,7 +198,9 @@ export const OPTIONS_COPY = {
   sound: 'Sound',
   soundLanguage: 'Sound language',
   soundQuality: 'Sound quality',
-  audioChoices: (opus: boolean) => `Choose Audio to save just the sound as MP3 or ${opus ? 'Opus' : 'M4A'}.`,
+  audioChoices: (opus: boolean) => opus
+    ? 'MP4 video uses AAC for playback compatibility. To save Opus, choose Audio.'
+    : 'Choose Audio to save just the sound as MP3 or M4A.',
   audioFormat: 'Format',
   subtitles: 'Subtitles',
   saveSubtitles: 'Save subtitles',

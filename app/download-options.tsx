@@ -1351,7 +1351,7 @@ function DownloadOptions({ url, holder, since, file, handoff, ticketSite, accoun
       </ScrollView>
 
       <View style={styles.footer}>
-        <Text style={styles.footerSize} accessibilityLiveRegion="polite">{`${C.youllGet} ${summary}`}</Text>
+        <Text style={styles.footerSize} accessibilityLiveRegion="polite">{!audioMode && picked.audio ? summary : `${C.youllGet} ${summary}`}</Text>
         {/* A batch of photos or a whole post goes through the playlist queue, which has its own list. A full phone still
             allows this: it downloads nothing. */}
         {itemMode || kbInset > 0 ? null : (
