@@ -583,6 +583,7 @@ pub(super) struct PartsShared {
     slow_open: AtomicBool,
     retried: AtomicBool,
     ready: tokio::sync::Notify,
+    recovering: AtomicBool,
     segs: Mutex<Vec<Segment>>,
     /// Only take_tail can shorten an active request. put_back runs after its task ends.
     tail_taken: AtomicBool,
@@ -631,6 +632,7 @@ impl PartsShared {
             slow_open: AtomicBool::new(false),
             retried: AtomicBool::new(false),
             ready: tokio::sync::Notify::new(),
+            recovering: AtomicBool::new(false),
             refresh_direct: false,
             share: false,
             piece: None,
@@ -1371,6 +1373,9 @@ impl Downloads {
                 }) {
                     break Outcome::AllDone;
                 }
+                let recovering = compact && ready && !one_by_one && room.now < room.most
+                    && room.next_try.is_some() && !waiting.is_empty();
+                shared.recovering.store(recovering, Ordering::Relaxed);
                 let wake = room.recovery_wake(now);
                 tokio::select! {
                     _ = async {
@@ -1378,7 +1383,12 @@ impl Downloads {
                             tokio::time::sleep_until(deadline.into()).await;
                         }
                     }, if compact && ready && !waiting.is_empty() && wake.is_some() => {},
-                    _ = shared.ready.notified(), if warmup => {
+                    _ = shared.ready.notified(), if warmup || recovering => {
+                        // A recovery deadline may have elapsed before the last worker
+                        // published its first block. Recheck admission in the coordinator.
+                        if !warmup {
+                            continue;
+                        }
                         let verified = shared.first_headers.load(Ordering::Relaxed).count_ones() as usize;
                         if verified == AUTO_START {
                             tail_setup = clock_start.elapsed().min(HEADER_WINDOW);
@@ -1480,6 +1490,11 @@ impl Downloads {
                                 }
                                 let got = shared.segs.lock()[idx].pos.saturating_sub(info.from);
                                 free_speed = got as f64 / info.started.elapsed().as_secs_f64().max(0.001);
+                                // A constrained origin may still count the just-finished response
+                                // until its writer returns. Give it a timer tick before reusing the slot.
+                                if compact && !waiting.is_empty() && room.next_try.is_some() && room.now < AUTO_START {
+                                    tokio::time::sleep(Duration::from_millis(1)).await;
+                                }
                                 if waiting.is_empty() && std::mem::take(&mut first_free) && wifi_n > 1 && room.next_try.is_none() {
                                     // The first spare lane can rescue a slow range while the others finish.
                                     tick.reset_after(REPORT_EVERY / 16);
@@ -2329,16 +2344,21 @@ impl Downloads {
                     wb.push(&chunk, now, &mut write)
                 };
                 let last = shared.active_end(idx, part_end);
-                // One early progress point for a slow compact request. Later writes
+                // One early progress point for a slow or recovering compact request. Later writes
                 // keep the normal block size and maximum age.
-                let first_sample = shared.compact && wb.written() == request_start
-                    && wb.received() - request_start >= TAIL_KEEP_BYTES && now.duration_since(asked) >= REPORT_EVERY;
+                let first_block = shared.compact && wb.written() == request_start;
+                let recovering = first_block && shared.recovering.load(Ordering::Relaxed);
+                let first_sample = first_block && wb.received() - request_start >= TAIL_KEEP_BYTES
+                    && (recovering || now.duration_since(asked) >= REPORT_EVERY);
                 if stored.is_ok() && (first_sample || wb.due(now) || wb.received() > last) {
                     stored = wb.flush(&mut write);
                 }
                 publish(shared, idx, &wb, &mut pos, mobile);
                 if let Err(e) = stored {
                     break Err(e);
+                }
+                if recovering && pos > request_start {
+                    shared.ready.notify_one();
                 }
                 // Speed and the stall clock count what arrived; progress counts what is written.
                 shared.bytes.fetch_add(len, Ordering::Relaxed);

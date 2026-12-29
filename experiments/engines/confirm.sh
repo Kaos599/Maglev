@@ -33,3 +33,4 @@ for suite in matrix field; do
     cat "$dest/$suite"-[0-3].jsonl > "$dest/$suite.jsonl"
     python3 summarize.py --rounds "$rounds" "${flags[@]}" "$dest/$suite.jsonl" > "$dest/$suite.md"
 done
+cat "$dest/matrix.jsonl" "$dest/field.jsonl" | python3 summarize.py --expanded --rounds "$rounds" - > "$dest/expanded.md"

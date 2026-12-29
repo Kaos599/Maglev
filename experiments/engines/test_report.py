@@ -43,6 +43,20 @@ class ReportTest(unittest.TestCase):
         with self.assertRaises(ValueError), redirect_stdout(io.StringIO()):
             report(self.controls, 1, field_suite=True)
 
+    def test_expanded_requires_every_cell_and_keeps_the_denominator(self):
+        from field import FIELD_CASES
+        from run import ALL
+        rows = [json.dumps(json.loads(sample(engine, time)) | dict(case=case, phases={}, refused=0))
+                for case in ALL + list(FIELD_CASES)
+                for engine, time in [('aria', 2), ('maglev', 1 if case in ALL else 3),
+                                     ('mister', 4), ('fluxdown', 5)]]
+        with self.assertRaises(ValueError):
+            report(rows[:-1], 1, expanded=True)
+        with redirect_stdout(io.StringIO()) as output:
+            report(rows, 1, expanded=True)
+        self.assertIn('Across 26 complete', output.getvalue())
+        self.assertIn('first places were New Auto 20, aria2-next 6', output.getvalue())
+
     def test_fast_median_alone_is_not_a_clear_lead(self):
         rows = []
         for i, (current, rival) in enumerate([(1, 0.9), (2, 5), (10, 6)]):
@@ -87,3 +101,32 @@ class ParallelTest(unittest.TestCase):
             for mode in ['manual8', 'manual16']:
                 rows = (Path(folder) / (mode + '.jsonl')).read_text().splitlines()
                 self.assertCountEqual(rows, [f'{mode} {case}' for case in CASES])
+
+
+class MemoryTest(unittest.TestCase):
+    def render(self, rows):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from unittest.mock import patch
+        from memory_summary import main
+
+        with TemporaryDirectory() as tmp:
+            source, dest = Path(tmp) / 'input', Path(tmp) / 'report'
+            source.write_text(''.join(json.dumps(r) + '\n' for r in rows))
+            with patch('sys.argv', ['memory_summary.py', str(source), '--output', str(dest), '--engines', 'maglev']):
+                main()
+            return dest.read_text()
+
+    def test_four_downloads_require_every_root_in_three_samples_per_round(self):
+        seen = dict(roots_sampled=4, rss_kib=4096, pss_kib=3072)
+        missed = dict(roots_sampled=3, rss_kib=8192, pss_kib=8192)
+        rows = [dict(engine='maglev', case='large-fast', downloads=4, iteration=i, ok=True,
+                     exit=[0] * 4, timeout=False, samples=[seen] * 3 + [missed]) for i in range(3)]
+        self.assertIn('| 3/3 | 4.0 | 3.0 |', self.render(rows))
+        rows[2]['samples'].pop(0)
+        self.assertIn('| unknown | unknown |', self.render(rows))
+
+    def test_mixed_concurrency_cannot_be_pooled(self):
+        from contextlib import redirect_stderr
+        with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            self.render([dict(downloads=2), dict(downloads=4)])

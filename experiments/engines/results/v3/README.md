@@ -1,0 +1,27 @@
+# Auto speed and memory experiments
+
+[Method and adapters](../../README.md) · [Earlier five-round baseline](../v2/README.md) · [Memory samples](memory.jsonl) · [Memory table](memory.md) · [Pilot data](pilots/)
+
+## Memory and disk writes
+
+In the earlier 128 MiB test each full application buffer entered Tokio's blocking section on a runtime worker. Allocator retention was a suspect because RSS rose well beyond the write buffers. In a Linux diagnostic, limiting glibc to one arena reduced single-process RSS from 50,244 / 48,272 / 49,556 KiB to 22,072 / 26,116 / 21,260 KiB. This experiment does not isolate one cause or predict the Android allocator. No allocator setting ships.
+
+For Auto over 32 MiB without Boost, a lane now moves its buffer and incoming bytes to the blocking pool for a full write and awaits the result. Each lane has at most one outstanding write. A stop closes admission, revokes queued work and drains active writes before syncing or letting a replacement run start. Progress is published after writing. The 4 MiB primary buffer budget excludes network, runtime and allocator memory.
+
+The first comparison used the same Maglev binary as the first five-round speed pass, with the previous Auto at `73835e59f` as baseline. See [binary hashes](memory.sha256). All 90 pairs passed byte verification. On two 128 MiB files, median sampled peak PSS fell from 90.5 to 31.8 MiB, RSS from 102.3 to 48.2 MiB. Only 4, 8 and 4 overlapping samples qualified for the new build compared with 11, 9 and 6 for the baseline. Faster downloads can hide peaks. On mobile-rtt PSS rose from 22.8 to 23.1 MiB. Tiny downloads lacked enough samples.
+
+Run from `experiments/engines` with the binaries staged in `MAGLEV_BENCH_ENGINES`. These runs share a four-CPU quota and disk. Compilation, tests and other workers can add noise. Each comparison rotates engine order. Results describe these Linux adapters in fresh processes, including startup and shutdown. The app still defaults to manual eight. The torrent cases use one private seed.
+
+```sh
+BENCH_ROUNDS=5 BENCH_SEED=5309 ./confirm.sh results/first
+taskset -c 0 ./memory-suite.sh --engines baseline maglev aria mister fluxdown --rounds 3 --output memory.jsonl
+python3 memory_summary.py --cpu 0 memory.jsonl --output memory.md
+```
+
+## Iterations
+
+Pilot rows are development diagnostics and excluded from scoring. The start pilot evaluated scheduling. The disk pilot moved writes off the worker but failed cancellation review. The fence pilot added cancellation and draining. The early pilot added earlier tail measurements. [Ten constrained-origin traces](single-traces.jsonl) show requests overlapping server cleanup. In one run a 429 arrived at 2312.5 ms while the origin recorded return from its prior final write at 2312.8 ms. The next successful body began around 3772 ms. These server-side observations are consistent with a slot reuse race. They do not prove how a remote CDN schedules cleanup.
+
+The [first 520 transfers](first.md) at `696c9b32f` yielded 13/26 unique lowest medians, 11 passing the stronger margin. All files verified. See the [original cases](first-matrix.jsonl), [additional cases](first-field.jsonl) and [binary hashes](first-binaries.sha256). One recovering-limit transfer took 9.17 seconds while others took 4.52–4.75 seconds. The one-slot median was 4.28 seconds and the two-slot median was 3.39 seconds.
+
+The release pilot added a one-millisecond pause when recycling constrained slots. The progress pilot also rechecked recovery on first written progress, preserving the deadline and the requirement that every active connection has made progress. All five opens-up samples reached eight slots, with median 2.87 seconds. One-slot and two-slot medians were 3.15 and 2.72 seconds. The delay costs some time on hosts that release their slots immediately. All 263 pilot transfers, including the rejected variant, remain separate from the two full comparisons.

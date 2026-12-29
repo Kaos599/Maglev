@@ -8,15 +8,17 @@ from field import FIELD_CASES
 from run import ALL
 
 
-def report(lines, rounds, *, field_suite=False):
-    cases = list(FIELD_CASES) if field_suite else ALL
+def report(lines, rounds, *, field_suite=False, expanded=False):
+    if expanded and field_suite:
+        raise ValueError('choose one suite')
+    cases = ALL + list(FIELD_CASES) if expanded else (list(FIELD_CASES) if field_suite else ALL)
     if rounds < 1:
         raise ValueError("expected positive rounds")
     samples = defaultdict(dict)
     for line in lines:
         row = json.loads(line)
-        if field_suite and row['case'] not in FIELD_CASES:
-            raise ValueError('unexpected field case: ' + row['case'])
+        if (expanded or field_suite) and row['case'] not in cases:
+            raise ValueError('unexpected case: ' + row['case'])
         cell = samples[row['case'], row['engine']]
         key = row['iteration']
         if key in cell or not 0 <= key < rounds:
@@ -28,7 +30,12 @@ def report(lines, rounds, *, field_suite=False):
     if not any(engine == 'baseline' for _, engine in samples):
         engines.pop(0)
         names.pop(0)
-    print('# Field workload results\n' if field_suite else '# Synthetic engine results\n')
+    if expanded:
+        for case in cases:
+            for engine in engines:
+                if len(samples[case, engine]) != rounds:
+                    raise ValueError(f'missing round for {case} / {engine}')
+    print('# Expanded engine comparison\n' if expanded else '# Field workload results\n' if field_suite else '# Synthetic engine results\n')
     print(f'Medians of {rounds} runs. Only complete, byte-verified cells are scored. See [method](../../README.md).\n')
     def verified(row):
         return row['ok'] and row.get('exit') == 0 and row.get('timeout') is False
@@ -133,6 +140,8 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('input', type=argparse.FileType())
     parser.add_argument('--rounds', type=int, default=3)
-    parser.add_argument('--field', action='store_true', help='score only the separate field workload suite')
+    suite = parser.add_mutually_exclusive_group()
+    suite.add_argument('--expanded', action='store_true', help='require all original and additional workloads in a combined input')
+    suite.add_argument('--field', action='store_true', help='score only the separate field workload suite')
     args = parser.parse_args()
-    report(args.input, args.rounds, field_suite=args.field)
+    report(args.input, args.rounds, field_suite=args.field, expanded=args.expanded)

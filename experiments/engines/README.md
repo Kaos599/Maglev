@@ -1,5 +1,7 @@
 # Engine comparison
 
+[Expanded 26-case comparison and memory trials](results/v3/README.md)
+
 [Five-round results](results/v2/five-round.md) · [Second pass and memory comparison](results/v2/README.md)
 
 [First pass settings](results/v1/settings.md) · [Parallel comparison](results/v1/retest.md) · [Initial comparison](results/v1/report.md) · [Tuning history](results/v1/README.md)
