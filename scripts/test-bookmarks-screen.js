@@ -85,8 +85,8 @@ check('Bookmarks row comes before the History row', bm > 0 && hist > bm);
 check('Bookmarks row uses the bookmark icon and menuRow copy', /icon="bookmark"\s+title=\{bookmarkCopy\.menuRow\}/.test(browser));
 check('Bookmarks row sits outside the page-only block', (() => {
   const row = browser.indexOf('bookmarkCopy.menuRow');
-  const pageOnlyEnd = browser.indexOf(') : null}', browser.indexOf('<BookmarkToggle'));
-  return row > pageOnlyEnd;
+  const start = browser.lastIndexOf('{hasPage ? (', row);
+  return start >= 0 && /<\/>\s*\) : null\}\s*<ListRow\s+icon="bookmark"\s+title=\{$/.test(browser.slice(start, row));
 })());
 
 // 4. Start page.

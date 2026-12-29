@@ -1193,9 +1193,7 @@ export default function AddTorrentScreen() {
           <EmptyBlock
             icon="file"
             title={meta.name}
-            body={repickQueue
-              ? 'Restore keeps the saved folder and file choices. A previously active download may resume. This won’t add a new torrent to the queue.'
-              : quickShareCopy.repairNote}
+            body={repickQueue ? quickShareCopy.repairQueueNote : quickShareCopy.repairNote}
           />
           {addFailureBanner}
           <Button
