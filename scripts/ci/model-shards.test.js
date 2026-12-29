@@ -50,9 +50,19 @@ assert.throws(() => validateReports(expectedReports, [results[0], { ...results[1
 const temporary = fs.mkdtempSync(path.join(process.cwd(), '.model-cache-test-'));
 try {
   const cache = path.join(temporary, 'models');
-  assert.equal(hasReusableResult(expectedReports, cache), false);
+  function* firstOnly() {
+    yield expectedReports[0];
+    assert.fail('Planning continued past the first cache hit');
+  }
+  function* noReads() {
+    assert.fail('Planning computed fingerprints without cached results');
+  }
+  assert.equal(hasReusableResult(noReads(), cache), false);
+  const empty = path.join(temporary, 'empty');
+  fs.mkdirSync(path.join(empty, 'passed'), { recursive: true });
+  assert.equal(hasReusableResult(noReads(), empty), false);
   writeCache(cache, merged);
-  assert.equal(hasReusableResult(expectedReports, cache), true);
+  assert.equal(hasReusableResult(firstOnly(), cache), true);
   assert.equal(hasReusableResult([{ marker: 'new' }, expectedReports[1]], cache), true);
   assert.equal(hasReusableResult([{ marker: 'old-toolchain' }], cache), false);
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(cache, 'timings.json'))), merged.timings);
