@@ -1,3 +1,4 @@
+import { syncBackgroundJobs, TRACKER_TASK } from './backgroundJobs';
 import { requireOptionalNativeModule } from 'expo-modules-core';
 import * as BackgroundTask from 'expo-background-task';
 import * as TaskManager from 'expo-task-manager';
@@ -11,7 +12,7 @@ const native = requireOptionalNativeModule<{
   trackerDefaults(): string | null;
   saveTrackerDefaults(json: string): boolean;
 }>('MaglevEngine');
-const task = 'maglev-tracker-refresh';
+
 const day = 86400000;
 const initial = { scheduleFailed: false, builtIn: true, manual: '', source: '', imported: [] as string[], updated: 0, auto: true, failed: false };
 export type Defaults = typeof initial;
@@ -66,12 +67,10 @@ async function reconcileSchedule() {
   const next = trackerSettings();
   let scheduleFailed = false;
   try {
-    if (next.auto && next.source) {
-      await BackgroundTask.registerTaskAsync(task, { minimumInterval: 60 });
-      scheduleFailed = !await TaskManager.isTaskRegisteredAsync(task);
-    } else if (await TaskManager.isTaskRegisteredAsync(task)) {
-      await BackgroundTask.unregisterTaskAsync(task);
-    }
+    await syncBackgroundJobs({ task: TRACKER_TASK, enabled: async () => {
+      const latest = trackerSettings();
+      return latest.auto && !!latest.source;
+    } });
   } catch {
     scheduleFailed = true;
   }
@@ -132,7 +131,7 @@ if (native?.trackerDefaults) {
     try { persist(trackerSettings()); } catch { /* Retry at startup. */ }
   });
 }
-TaskManager.defineTask(task, async () => {
+TaskManager.defineTask(TRACKER_TASK, async () => {
   try {
     await refreshIfDue();
     return BackgroundTask.BackgroundTaskResult.Success;

@@ -134,13 +134,21 @@ async function main() {
         trackerDefaults: () => stored,
         saveTrackerDefaults(s) { stored = s; return true; },
       }) },
-      'expo-background-task': { async registerTaskAsync() { if (schedulingFails) throw Error('scheduler unavailable'); } },
-      'expo-task-manager': { defineTask() {}, isTaskRegisteredAsync: async () => !!stored && !!JSON.parse(stored).source },
+      'expo-background-task': {
+        BackgroundTaskStatus: { Available: 2 },
+        async getStatusAsync() { return schedulingFails ? 1 : 2; },
+        async registerTaskAsync() {},
+      },
+      'expo-task-manager': { defineTask() {}, getTaskOptionsAsync: async () => null, isTaskRegisteredAsync: async () => !!stored && !!JSON.parse(stored).source },
       './lists/network': { catalogAllowed: async () => true },
       './lists/store': require('../utils/lists/store.ts'),
       './search/magnet': magnets,
       '../modules/maglev-engine/src/trackerUrl': t,
     };
+    mocks['./backgroundJobs'] = {};
+    vm.runInNewContext(ts.transpileModule(fs.readFileSync('utils/backgroundJobs.ts', 'utf8'), {
+      compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+    }).outputText, { exports: mocks['./backgroundJobs'], require: k => mocks[k] });
     vm.runInNewContext(ts.transpileModule(fs.readFileSync('utils/trackers.ts', 'utf8'), {
       compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
     }).outputText, { exports: trackers, require: k => mocks[k], setTimeout, clearTimeout, AbortController, TextDecoder });
