@@ -183,7 +183,7 @@ export default function OnboardingScreen() {
     try {
       const saved = await inTime(maglevEngine.setNewsEnabled(enabled));
       if (enabled && (saved.locked || !saved.enabled)) {
-        // A locked choice can't be turned on again, so the switch goes back off and Continue can leave.
+        // A locked choice can't be turned on again, so the switch goes back off and Finish setup can leave.
         if (saved.locked) setRemind(false);
         return setNewsError(saved.locked ? remindersCopy.locked : remindersCopy.failed);
       }
@@ -244,7 +244,7 @@ export default function OnboardingScreen() {
               </Text>
             </View>
             {folder?.mode === 'staging' ? (
-              <Text style={styles.caption}>Files are copied there when they finish.</Text>
+              <Text style={styles.caption}>Finished files are copied here.</Text>
             ) : null}
             {folderNote ? <Banner tone="warning" title={folderNote} /> : null}
           </View>
@@ -268,7 +268,7 @@ export default function OnboardingScreen() {
         body={copy.background.body}
         actions={
           <ButtonPair>
-            <Button label="Allow" size="lg" fullWidth loading={busy} onPress={allowBackground} />
+            <Button label="Open battery settings" size="lg" fullWidth loading={busy} onPress={allowBackground} />
             <Button label="Skip" variant="secondary" size="lg" fullWidth disabled={busy} onPress={next} />
           </ButtonPair>
         }
@@ -284,7 +284,7 @@ export default function OnboardingScreen() {
           <View style={styles.optionWrap}>
             <ListRow
               title="Wi-Fi only"
-              subtitle="Downloads wait until you are on Wi-Fi"
+              subtitle="Wait for Wi-Fi"
               selected={wifiOnly}
               onPress={() => {
                 if (!wifiOnly) haptic('select');
@@ -323,7 +323,7 @@ export default function OnboardingScreen() {
             {reminderError}
           </View>
         }
-        actions={<Button label="Continue" size="lg" fullWidth disabled={busy} onPress={() => saveReminders(remind)} />}
+        actions={<Button label="Finish setup" size="lg" fullWidth disabled={busy} onPress={() => saveReminders(remind)} />}
       />
     );
   }

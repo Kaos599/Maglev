@@ -312,11 +312,11 @@ export const RESTART_MAGLEV = 'Restart Maglev';
 
 export const empty = {
   settingsFeedRules: { title: 'No rules yet', body: 'A rule picks which new items to download.' },
-  settingsFeedRulesNoFeeds: { title: 'No feeds followed', body: 'Add a feed in Feeds first, then make a rule here.' },
+  settingsFeedRulesNoFeeds: { title: 'No feeds followed', body: 'Follow a feed to create a rule.' },
   settingsScheduleRules: { title: 'No rules yet', body: 'Add one to pause or limit speed at certain times.' },
   settingsSourcesNoneOn: { title: 'No sources on', body: 'Turn on a source below.' },
   settingsSourcesNoneCover: (category: string) => ({ title: 'Nothing covers this', body: `No source that's on covers ${category}.` }),
-  statsCargo: { title: 'Nothing finished here', body: 'Finished downloads in this range show up here, by where they came from.' },
+  statsCargo: { title: 'No downloads finished this period', body: 'Finished downloads in this range show up here, by where they came from.' },
   statsSites: { title: 'No sites yet', body: 'Downloads from video sites, links and the browser show their site here. Torrents have none.' },
   statsQuality: { title: 'No site downloads yet', body: 'Pick a quality when you download from a video site and it shows up here.' },
   statsSpeed: { title: 'Not enough downloads yet', body: 'After 5 finished downloads, your busiest day and hour show up here.' },
@@ -324,7 +324,7 @@ export const empty = {
   statsStreak: { title: 'No streak yet', body: 'Finish a download today to start one.' },
   statsAll: { title: 'Nothing downloaded yet', body: 'Download something and your first building appears here.' },
   transfers: {
-    none: { title: 'Nothing downloading', body: 'Paste a link to a video, file, magnet or torrent, or find something.' },
+    none: { title: 'No downloads yet', body: 'Paste a video, file, magnet or torrent link.' },
     /** Under the finder tiles: the Share route, which the screen's buttons don't cover. */
     shareHint: 'In another app, tap "Share", then Maglev.',
     noMatch: { title: 'No matching transfers', body: 'Try a different search.' },
@@ -334,14 +334,13 @@ export const empty = {
     }),
   },
   search: {
-    unavailable: { title: 'Search is unavailable right now', body: 'Check your connection and try again.' },
+    unavailable: { title: 'Search unavailable', body: 'Check your connection and try again.' },
     noSource: { title: 'No source covers this category', body: 'Turn on a source that searches it.' },
     /** Every source is off, so no category (including All) can be searched. */
     noneOn: { title: 'No sources are on', body: 'Turn on a source in Settings → Search sources.' },
-    /** `canAdd`: some source is still off and can be turned on, so the body points at the Add sources button. */
-    idle: (sources: number | string, canAdd = false) => ({
-      title: `Search ${toName(sources)} ${Number(sources) === 1 ? 'source' : 'sources'} at once`,
-      body: canAdd ? 'Add more sources for wider results. Tap the box for recent searches.' : 'Tap the box to see your recent searches.',
+    idle: (sources: number | string, hasRecents = false) => ({
+      title: `Search ${toName(sources)} ${Number(sources) === 1 ? 'source' : 'sources'}`,
+      body: hasRecents ? 'Tap the search bar for recent searches.' : undefined,
     }),
     noAnswer: { title: 'No source answered', body: 'Check your connection or try other sources.' },
     /** `off`: the sources that are switched off and could have answered. */
@@ -385,14 +384,14 @@ export const empty = {
     noTrackers: { title: 'No trackers', body: 'Peers can still be found without one. Add a tracker to look for more.' },  },
   browser: {
     start: { title: 'Nothing open yet', body: 'Type an address or search for something above.' },
-    crashed: { title: 'This page stopped working', body: 'Reload to try it again.' },
+    crashed: { title: 'Page stopped responding' },
     noFiles: { title: 'No files found yet', body: 'Play a video or open a page with files. Maglev lists what it finds here.' },
     noAllowedSites: { title: 'No allowed sites', body: 'Sites where you turn blocking off show up here.' },
     historyEmpty: { title: 'No history yet', body: 'Pages you open in the browser show up here.' },
     historyOff: { title: 'History is off', body: 'Turn it on in the browser settings to keep pages you open.' },
-    historyNoneInRange: { title: 'Nothing here', body: 'No pages from this time. Tap the chip again to see everything.' },
+    historyNoneInRange: { title: 'No pages in this period', body: 'Tap the selected filter to show all history.' },
     historyNoResults: { title: 'No matches', body: 'Try another word or part of an address.' },
-    historyFailed: { title: "History isn't available", body: "Maglev couldn't open it. Try again." },
+    historyFailed: { title: "Couldn't load history" },
   },
   engineError: {
     title: "The downloader didn't start",
@@ -990,16 +989,16 @@ export const onboarding = {
     detail: 'Search many sources at once, find videos in the browser, and follow feeds for new releases.',
   },
   notifications: {
-    title: 'Know when it is done',
-    body: 'Maglev tells you when a download finishes, and shows progress while it runs in the background.',
+    title: 'Download notifications',
+    body: 'See download progress and get notified when downloads finish.',
   },
   folder: {
     title: 'Download folder',
-    body: 'Finished files are saved here. You can change it later in Settings.',
+    body: 'Change this folder anytime in Settings.',
   },
   background: {
-    title: 'Keep running',
-    body: 'Android may stop downloads to save battery. Allow Maglev to keep running?',
+    title: 'Background downloads',
+    body: 'Android may pause downloads to save battery.',
   },
   mobileData: {
     title: 'Download on mobile data?',
@@ -1037,17 +1036,17 @@ export const linkBatchCopy = {
   fileUnreadable: "Couldn't read this file.",
   counts: {
     found: (n: number) => `${n} found`,
-    ticked: (n: number) => `${n} ticked`,
+    ticked: (n: number) => `${n} selected`,
     inTransfers: (n: number) => `${n} already in Transfers`,
     cantAdd: (n: number) => `${n} can't be added`,
   },
-  filters: { label: 'Show', all: 'All', ticked: 'Ticked', notTicked: 'Not ticked', selectAll: 'Select all', clear: 'Clear' },
+  filters: { label: 'Show', all: 'All', ticked: 'Selected', notTicked: 'Unselected', selectAll: 'Select all', clear: 'Clear selection' },
   add: (n: number) => `Add ${n} ${n === 1 ? 'link' : 'links'}`,
-  addNone: 'Tick at least one link',
-  capNote: (n: number) => `Only the first ${n} are added`,
+  addNone: 'Select a link',
+  capNote: (n: number) => `Select up to ${n} links`,
   lines: {
     torrent: 'Magnet link',
-    hash: 'Info hash. Tick it to add it as a torrent.',
+    hash: 'Info hash. Select it to add it as a torrent.',
     hashName: 'Torrent by info hash',
     serviceOn: 'Your saved service is on. Add this on its own.',
     torrentFile: (host: string) => `Torrent file · ${host}`,
@@ -1056,8 +1055,8 @@ export const linkBatchCopy = {
     stream: (host: string) => `Stream · ${host}`,
     file: (host: string) => `File · ${host}`,
     link: (host: string) => `Link · ${host}`,
-    playlist: 'A playlist. Add it on its own to pick videos.',
-    ownNetwork: 'On your own network. Add it on its own.',
+    playlist: 'Add this playlist separately to choose videos.',
+    ownNetwork: 'Local network link. Add separately.',
     unsupported: "Not a web link. Maglev can't add it.",
     inTransfers: 'Already in Transfers',
     overCap: 'Over the limit for one add',
@@ -1259,10 +1258,10 @@ export const storageCopy = {
   reserveLabel: 'Kept free for your phone',
   unknown: '—',
   listTitle: 'Finished downloads, largest first',
-  emptyTitle: 'Nothing finished to remove',
-  emptyBody: 'Finished torrents and downloads show up here, largest first.',
+  emptyTitle: 'No completed downloads',
+  emptyBody: 'Completed downloads appear here, largest first.',
   removeAction: 'Remove and delete files',
-  removeSelected: (n: number) => `Remove and delete ${n} ${n === 1 ? 'item' : 'items'}`,
+  removeSelected: (n: number) => `Review removal (${n})`,
   confirmTitle: 'Delete files from your phone?',
   confirmBody: (count: number, size: string) =>
     `This removes ${count} ${count === 1 ? 'item' : 'items'} and deletes up to ${size} from your phone. There is no undo.`,

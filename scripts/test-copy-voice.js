@@ -134,8 +134,11 @@ async function main() {
     }
   }
   check('empty titles exist', emptyBlocks.length > 10);
-  // Empty states without a body here get one from the engine at run time (an error message).
-  check('only run-time-body empty states omit a body', noBody.every((k) => ['timedOut', 'readFailed', 'waitingForNetwork', 'deviceOnNetwork', 'badLink', 'loadFailed'].includes(k)), noBody.join(', '));
+  // The engine supplies error details. Search may have no recents, and Reload and Retry stand alone.
+  const optionalBody = ['timedOut', 'readFailed', 'waitingForNetwork', 'deviceOnNetwork', 'badLink', 'loadFailed', 'idle', 'crashed', 'historyFailed'];
+  check('only known dynamic or action-only states omit a body', noBody.every((k) => optionalBody.includes(k)), noBody.join(', '));
+  const screenSource = (file) => fs.readFileSync(path.join(root, file), 'utf8');
+  check('browser failures offer recovery without repeating the action', !empty.browser.crashed.body && !empty.browser.historyFailed.body && /label: 'Reload'/.test(screenSource('app/browser.tsx')) && /label: historyCopy.retry/.test(screenSource('app/browser-history.tsx')));
 
   // ---- call sites ----
   const SKIP = new Set(['node_modules', '.git']);

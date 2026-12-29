@@ -52,7 +52,7 @@ check('add-download has a Save to card', /<SaveToCard/.test(addDownload) && /tit
 check('add-download can pick a folder from the phone', /maglevEngine\.pickFolder\(\)/.test(useSaveTo) && /Choose from phone/.test(read('constants', 'copy.ts')));
 check('the Save to card keeps 44px chips and rows', /<Chip/.test(saveToCard) && /<ListRow/.test(saveToCard) && !/numberOfLines/.test(saveToCard));
 
-check('empty state copy mentions links and torrents', /Nothing downloading/.test(copy) && /link/i.test(copy.match(/none:\s*\{[^}]*\}/)[0]) && /torrent/i.test(copy.match(/none:\s*\{[^}]*\}/)[0]));  // 0.15: new title
+check('empty state copy mentions links and torrents', /No downloads yet/.test(copy) && /link/i.test(copy.match(/none:\s*\{[^}]*\}/)[0]) && /torrent/i.test(copy.match(/none:\s*\{[^}]*\}/)[0]));  // 0.15: new title
 // 0.15: Search and Browser are now always-shown tiles (required props), not optional quiet buttons.
 check('empty state offers Search and Browser tiles', /onSearch:/.test(empty) && /onBrowse:/.test(empty) && /title="Search"/.test(empty) && /title="Browser"/.test(empty));
 check('empty state tiles are wired to Search and Browser', /onPress=\{onSearch\}/.test(empty) && /onPress=\{onBrowse\}/.test(empty));

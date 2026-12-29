@@ -37,8 +37,8 @@ export const bookmarkCopy = {
   transfer: {
     importRow: 'Import bookmarks',
     importSubtitle: "From an HTML file or Safari's ZIP.",
-    exportRow: 'Export bookmarks',
-    exportSubtitle: 'Save them as an HTML file.',
+    exportRow: 'Export all bookmarks',
+    exportSubtitle: 'HTML file',
     importLabel: 'Import bookmarks',
   },
   /** One line after an import or export. Plain counts, no jargon. */
@@ -78,7 +78,7 @@ export const bookmarkCopy = {
     rename: 'Rename',
     renameTitle: 'Rename folder',
     remove: 'Delete folder',
-    removeSubtitle: 'Its bookmarks stay, outside the folder.',
+    removeSubtitle: 'Bookmarks move to the main list.',
     exists: 'A folder with that name already exists.',
     full: "You can't add more folders. Delete one first.",
     pages: (n: number) => (n === 1 ? '1 page' : `${groupDigits(n)} pages`),

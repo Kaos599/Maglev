@@ -762,6 +762,7 @@ function SearchScreen() {
   const offCount = useMemo(() => countOffSources([...providers.values()], prefs.enabled, prefs.adult), [providers, prefs.enabled, prefs.adult]);
   let body: React.ReactNode;
   if (idle) {
+    const prompt = empty.search.idle(enabledCount, recents.length > 0);
     body =
       enabledCount === 0 ? (
         <EmptyBlock
@@ -774,8 +775,8 @@ function SearchScreen() {
         <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.idle}>
           <EmptyBlock
             icon="search"
-            title={empty.search.idle(enabledCount, offCount > 0).title}
-            body={empty.search.idle(enabledCount, offCount > 0).body}
+            title={prompt.title}
+            body={prompt.body}
             primary={offCount > 0 ? { label: SEARCH_ADD_SOURCES, onPress: openProviders } : undefined}
           />
           <View style={styles.disclaimerRow}>

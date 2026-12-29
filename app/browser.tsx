@@ -2210,7 +2210,6 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
               icon="warning"
               error
               title={empty.browser.crashed.title}
-              body={empty.browser.crashed.body}
               primary={{
                 label: 'Reload',
                 onPress: () => {

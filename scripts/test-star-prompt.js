@@ -134,8 +134,8 @@ const read = (p) => fs.readFileSync(path.join(__dirname, '..', p), 'utf8');
     await buttons.get(label)();
     return finished;
   }
-  // The switch on the reminders step starts off, and Continue is the only button there.
-  for (const label of ['Continue', 'Skip setup']) {
+  // The switch on the reminders step starts off, and Finish setup is the only button there.
+  for (const label of ['Finish setup', 'Skip setup']) {
     let enabled = true;
     const finished = await press(label, async value => {
       enabled = value;
@@ -150,10 +150,10 @@ const read = (p) => fs.readFileSync(path.join(__dirname, '..', p), 'utf8');
     ]));
     check(label + ' accepts permanently locked off', await press(label, async () => ({ enabled: false, locked: true })));
   }
-  const optIn = (write, timer) => press('Continue', write, timer, true);
+  const optIn = (write, timer) => press('Finish setup', write, timer, true);
   const sent = [];
-  await press('Continue', async enabled => { sent.push(enabled); return { enabled, locked: false }; });
-  check('the reminders switch starts off, so Continue alone never turns reminders on', toggle.value === false && sent.join() === 'false');
+  await press('Finish setup', async enabled => { sent.push(enabled); return { enabled, locked: false }; });
+  check('the reminders switch starts off, so Finish setup alone never turns reminders on', toggle.value === false && sent.join() === 'false');
   check('opt-in saves true before finishing', await optIn(async enabled => ({ enabled, locked: false })));
   check('locked opt-in cannot finish as enabled', !(await optIn(async () => ({ enabled: false, locked: true }))));
   check('a failed opt-in stays on the step and can be tried again', !(await optIn(async () => { throw Error(); })));
