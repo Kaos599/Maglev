@@ -2761,6 +2761,21 @@ object EngineHost {
         return if (isOk(eff) && eff.containsKey("sort_by_type")) eff else null
     }
 
+    /** No config, or an enabled but incomplete proxy, cannot authorize a direct read. */
+    internal fun pageProxy(): String? {
+        val config = savedConfig() ?: throw java.io.IOException("Proxy settings unavailable")
+        val address = config["proxy_url"] as? String
+        if (address == null && governance.boost.proxySet) throw java.io.IOException("Proxy setup incomplete")
+        return address
+    }
+
+    internal fun openPage(url: java.net.URL): java.net.HttpURLConnection {
+        val (socks, error) = TorrentFetcher.socksFrom(pageProxy())
+        // This helper cannot safely install a process-wide Authenticator for concurrent page reads.
+        if (error != null || socks?.login != null) throw java.io.IOException("Proxy unavailable")
+        return (if (socks == null) url.openConnection() else url.openConnection(socks.proxy)) as java.net.HttpURLConnection
+    }
+
     private fun isLocalUri(source: String): Boolean =
         source.startsWith("file://", ignoreCase = true) || source.startsWith("content://", ignoreCase = true)
 

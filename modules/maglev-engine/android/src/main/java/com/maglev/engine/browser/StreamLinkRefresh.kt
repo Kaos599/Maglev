@@ -210,10 +210,10 @@ object StreamLinkRefresh {
             } catch (e: java.net.MalformedURLException) {
                 throw IllegalArgumentException("unclear host", e)
             }
-            val hopOwn = OwnNetwork.isOwn(host, resolve = true)
+            val hopOwn = OwnNetwork.isOwn(host, resolve = com.maglev.engine.EngineHost.pageProxy() == null)
             require(own || !hopOwn)
             own = hopOwn
-            val conn = u.openConnection() as HttpURLConnection
+            val conn = com.maglev.engine.EngineHost.openPage(u)
             try {
                 conn.connectTimeout = CONNECT_MS
                 conn.readTimeout = readMs

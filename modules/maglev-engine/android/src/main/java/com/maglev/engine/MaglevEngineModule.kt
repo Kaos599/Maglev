@@ -861,6 +861,9 @@ class MaglevEngineModule : Module() {
 
         // False when this phone has no working WebView (Chrome and Android System WebView both off or broken): the
         // browser, browser sign-in and the Cloudflare check are hidden. Sync, so a screen can decide before it renders.
+        AsyncFunction("browserProxy") { address: String?, promise: Promise ->
+            com.maglev.engine.browser.BrowserProxy.configure(address) { promise.resolve(it) }
+        }
         Function("webViewAvailable") { WebViewSupport.available(context) }
 
         // Whether this is a phone where work ahead of time costs too much memory (WebViewSupport.lowMemory).
