@@ -37,6 +37,19 @@ The baseline is Maglev `8068c760b` on dev. These are independent changes to Magl
 | Range fallback | FluxDown can stage a second full copy after ignored ranges. Extra storage and metered traffic require an explicit policy. Preserve Maglev's existing resume and validator checks. |
 | Protocols, automation and search scope | aria2-next offers SFTP, ED2K and RPC. FluxDown also offers FTP and ED2K. Mister offers remote control and watched folders. These expand the product and permission surface. None demonstrates faster transfers for existing links. Keep source selection and browser interception opt-in as currently configured. |
 
+### Measured follow-up
+
+The [Linux suite](../experiments/engines/README.md) records real CLI and Rust engine runs with synthetic HTTP origins and a private torrent peer. Its old Auto control includes the initial fixes above. See the [results and rejected tuning passes](../experiments/engines/results/v1/README.md).
+
+| Observation | Action and guard |
+| --- | --- |
+| Four starting connections could not fill an origin that opened to sixteen. | Double on measured gains and ease back after refusals. Keep the lower ceiling after a failed trial, preserve Retry-After and leave Boost at six primary plus two mobile. |
+| A single slow response determined completion time. | Hand off part of its tail only after a measured advantage, with the existing range and ownership checks. |
+| More slots raised peak memory. | Use 256 KiB write blocks on wide Auto plans. Sixteen buffers still total 4 MiB. Additional writes can cost more on Android shared storage. |
+| A 6 MiB file stayed on one connection despite verified range support. | Allow splits from 4 MiB, retain the minimum 1 MiB planned part and keep Boost off below 8 MiB. |
+| A broken response waited through the first backoff despite successfully writing a substantial prefix. | Permit one online primary reconnect per run after 512 KiB of newly written data. Disk failures, server status codes and later interruptions retain their handling. |
+| Torrent verification sometimes finished paused after the planner requested a start. | Wake the planner when the check completes and re-evaluate current rules. Keep the periodic pass. |
+
 ### How to compare speed
 
 Run the same file and range-capable local server against both revisions on the same phone. Alternate the order and record median and p95 completion, requests, bytes received, peak memory and final file equality. Repeat with throttling, high latency, a slow tail, ignored ranges and dropped connections. For torrents use the same controlled seeds and file selection. A local search timing or a saved allocation measures only that operation. Neither establishes an end-to-end speed ranking.

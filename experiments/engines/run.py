@@ -1,0 +1,102 @@
+"""Linux cold-process runs. One engine and a fresh origin per sample."""
+import argparse
+import json
+import os
+from pathlib import Path
+import random
+import signal
+import subprocess
+import tempfile
+import time
+
+from competitors import command
+from origin import CASES, MIB, origin
+from torrent import TORRENTS, torrent
+
+ALL = list(CASES) + ['bt-' + k for k in TORRENTS]
+
+
+def launch(argv, env, folder, timeout):
+    with tempfile.TemporaryFile() as log:
+        start = time.monotonic()
+        wrapper = Path(os.environ.get("MAGLEV_BENCH_ENGINES", "/tmp/engines")) / "measure"
+        with subprocess.Popen([str(wrapper.resolve()), *argv], env=env, cwd=folder, stdout=log, stderr=log,
+                              stdin=subprocess.DEVNULL, start_new_session=True) as child:
+            timeout_hit = False
+            try:
+                while True:
+                    pid, status, usage = os.wait4(child.pid, os.WNOHANG)
+                    if pid:
+                        child.returncode = os.waitstatus_to_exitcode(status)
+                        break
+                    if time.monotonic() - start > timeout:
+                        timeout_hit = True
+                        os.killpg(child.pid, signal.SIGKILL)
+                    time.sleep(.002)
+            finally:
+                if child.returncode is None:
+                    os.killpg(child.pid, signal.SIGKILL)
+            elapsed = time.monotonic() - start
+        log.seek(max(0, log.tell() - 600))
+        return dict(seconds=round(elapsed, 4), rss_kib=None if timeout_hit else int((folder / 'rss').read_text()),
+                    cpu_s=round(usage.ru_utime + usage.ru_stime, 4), exit=child.returncode,
+                    timeout=timeout_hit), log.read().decode(errors='replace')
+
+
+def run(engine, case, data, timeout):
+    stats = {}
+    with tempfile.TemporaryDirectory() as tmp:
+        folder = Path(tmp)
+        out = folder / 'out'
+        out.mkdir()
+        fixture = (torrent(case[3:], folder, data, stats) if case.startswith('bt-')
+                   else origin(case, data, stats))
+        with fixture as source:
+            if engine in ('aria', 'mister', 'fluxdown'):
+                argv, env = command(engine, source, str(out))
+            else:
+                build, parts = {'default': ('baseline', 8), 'manual8': ('maglev', 8),
+                                'manual16': ('maglev', 16)}.get(engine, (engine, 0))
+                binary = Path(os.environ.get('MAGLEV_BENCH_ENGINES', '/tmp/engines')) / build
+                argv = [str(binary.resolve()), source, str(out)]
+                env = {k: v for k, v in os.environ.items() if not k.lower().endswith('_proxy')}
+                env.update(HOME=tmp, MAGLEV_PARTS=str(parts))
+            result, log = launch(argv, env, folder, timeout)
+        dest = out / 'payload.bin'
+        ok = not result['timeout'] and result['exit'] == 0 and dest.is_file() and dest.read_bytes() == data
+        result.update(ok=ok, size=len(data), **stats)
+        if not ok:
+            result['log'] = log
+        return result
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--cases', nargs='+', choices=ALL, default=ALL)
+    parser.add_argument('--engines', nargs='+', choices=['maglev', 'aria', 'mister', 'fluxdown',
+                       'baseline', 'default', 'trial', 'manual8', 'manual16'], default=['maglev', 'aria', 'mister', 'fluxdown'])
+    parser.add_argument('--rounds', type=int, default=3)
+    parser.add_argument('--timeout', type=float, default=35)
+    parser.add_argument('--output', type=Path, required=True)
+    args = parser.parse_args()
+    if args.rounds < 1 or not 0 < args.timeout < float("inf"):
+        parser.error("rounds and timeout must be positive and finite")
+    if len(set(args.engines)) != len(args.engines) or len(set(args.cases)) != len(args.cases):
+        parser.error("each engine and case can appear only once")
+    with args.output.open('x') as output:
+        for i in range(args.rounds):
+            for j, case in enumerate(args.cases):
+                size = TORRENTS[case[3:]] if case.startswith('bt-') else CASES[case]['size']
+                data = random.Random(739 + i).randbytes(int(size*MIB))
+                offset = (i + j) % len(args.engines)
+                for engine in args.engines[offset:] + args.engines[:offset]:
+                    result = run(engine, case, data, args.timeout)
+                    result.update(engine=engine, case=case, iteration=i)
+                    diagnostic = result.pop('log', 'ok')
+                    print(json.dumps(result), file=output, flush=True)
+                    print(i, case, engine, result['seconds'], result['rss_kib'],
+                          result.get('peak'), result.get('refused'), diagnostic, flush=True)
+
+
+if __name__ == '__main__':
+    main()
