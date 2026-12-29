@@ -824,16 +824,19 @@ function soundIdentity(f: RawFormat): VideoSitePart['soundIdentity'] {
  */
 export function optionSoundIdentity(
   option: VideoSiteOption | null, pick: string, choice: SoundQuality | null = null,
-): { key: string; label: string | null; rate: SoundQuality | null } | null {
+): { key: string; label: string | null; rate: SoundQuality | null; quality: string; bytes: number | null } | null {
   if (!option) return null;
   const sound = (option.audio ?? option.video).soundIdentity;
   const rate = option.audio ? choice : null;
+  // Audio can renew at another automatic bitrate. A different video row needs consent even in the same language.
+  const quality = option.audioOnly ? '' : JSON.stringify([pick, option.id]);
+  const bytes = option.audioOnly ? null : option.estBytes;
   if (!sound) {
     if (option.video.sharedStreamSoundConflict || option.audio?.sharedStreamSoundConflict) return null;
-    return { key: JSON.stringify([option.audioOnly, null, pick]), label: null, rate };
+    return { key: JSON.stringify([option.audioOnly, null, pick]), label: null, rate, quality, bytes };
   }
   return {
-    rate,
+    rate, quality, bytes,
     key: JSON.stringify([option.audioOnly, sound.language, sound.rank, sound.isDescription]),
     label: soundLabel(languageName(sound.language), sound.isDescription, sound.rank === 10),
   };
