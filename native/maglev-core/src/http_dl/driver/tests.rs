@@ -2578,6 +2578,41 @@ fn only_three_backups_are_kept() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+#[tokio::test]
+async fn a_numeric_host_is_pinned_in_the_first_save_only_when_allowed() {
+    let dir = tmp("pin-at-add");
+    let d = Downloads::build(tokio::runtime::Handle::current(), None, &dir, &dir, None, tags(&["wifi_only"]));
+    let added = d.add("http://127.0.0.1/allowed.bin", r#"{"allow_lan":true}"#).unwrap();
+    let saved = std::fs::read_to_string(dir.join(STORE_FILE)).unwrap();
+    assert!(saved.contains(r#""lan_pinned":["127.0.0.1"]"#));
+    let writes = d.list_writes_test.load(Ordering::Relaxed);
+    d.pin_lan_host(&added.id).await.unwrap();
+    assert_eq!(d.list_writes_test.load(Ordering::Relaxed), writes);
+
+    let ordinary = d.add("http://127.0.0.1/other.bin", "{}").unwrap();
+    let named = d.add("https://example.test/named.bin", r#"{"allow_lan":true}"#).unwrap();
+    for id in [ordinary.id, named.id] {
+        assert!(d.update(&id, |r, _| r.lan_pinned.is_empty()).unwrap());
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn a_probe_reserves_only_names_in_the_chosen_folder() {
+    let (rt, dir) = (rt(), tmp("probe-names"));
+    let d = manager(&rt, &dir, &[]);
+    put(&d, "dl_a", State::Resolving, |_| {});
+    put(&d, "dl_b", State::Queued, |r| r.name = "taken.bin".into());
+    put(&d, "dl_c", State::Finished, |r| {
+        r.folder = dir.join("elsewhere").to_string_lossy().into_owned();
+        r.name = "available.bin".into();
+    });
+    let names = transfer::reserved_names(&d.inner.lock().records, dir.to_str().unwrap());
+    assert_eq!(names.len(), 1);
+    assert!(names.contains("taken.bin"));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
 async fn allowing_a_lan_host_pins_its_addresses_and_needs_the_lan_error() {
     let dir = tmp("allow");

@@ -161,6 +161,14 @@ impl Downloads {
                 start_paused: opts.paused && reason.is_none(),
                 queued: opts.queued,
                 allow_lan: opts.allow_lan,
+                // A numeric IPv4 host already gives the exact pin. Persist it with the add,
+                // leaving hostnames to the resolver after governance permits the probe.
+                lan_pinned: if opts.allow_lan {
+                    clean.host_str().and_then(|h| h.parse::<std::net::Ipv4Addr>().ok())
+                        .map(|ip| vec![ip.to_string()]).unwrap_or_default()
+                } else {
+                    Vec::new()
+                },
                 page_url,
                 // Only meaningful with a page to read again; without one there is nothing to mark.
                 from_read,

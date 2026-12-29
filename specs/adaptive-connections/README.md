@@ -1,14 +1,28 @@
 # Automatic connection count
 
-One experimental HTTP download. An eligible split starts with up to four active primary connections. Auto doubles up to 16 after a full sample with more work waiting. After growth it keeps the new ceiling only if measured throughput improves by more than 5%. Boost retains a separate ceiling of six primary connections plus two on mobile data. Small layouts clip each count to the available parts. Manual counts and stream downloads never enter this model.
+The model follows one HTTP download using experimental Auto. Each run starts with up to four primary requests. Manual settings and media stream chunks are outside this model.
+
+| Plan | Primary limit | How requests start |
+| --- | ---: | --- |
+| Fresh compact file | 4–32 | A file of 4 to 32 MiB with no speed limit and no Boost connection gets one range per whole MiB. When all current requests have verified range headers, the coordinator can double the count up to the available ranges. |
+| Longer file or ordinary resume | 16 | Growth requires measured progress. |
+| Boost | 6 | Growth requires measured progress. Two additional slots are reserved for mobile data. |
+
+A compact run can grow from four to eight, sixteen and thirty-two during its first wave. These increases remain provisional until a sample shows progress at full occupancy. A stall before that point returns the run to four. Once the first wave closes, only the usual measured growth and server recovery rules apply.
 
 | Action | Driver behavior |
 | --- | --- |
-| Admit, Finish | The coordinator starts a queued range under the current limit or reclaims a finished slot. |
-| Grow | A full window of progress can increase the admission cap. |
-| Accept | At the final ceiling a faster sample finishes the trial. |
-| Stall | Drop an unmeasured increase and start a fresh sample. Settled ceilings and server backoff survive. |
-| NoGain | A failed trial lowers the cap for future starts. Already running ranges finish in place. |
-| Refusal, Recover | Room takes over for the rest of the run. After its backoff, it can recover one slot at a time up to the layout limit, or the lower limit settled by a no-gain trial. |
+| Admit, Finish | Start a queued range under the current limit or reclaim a finished slot. The first completion closes the header shortcut. |
+| Verify, HeaderGrow | Count each distinct, validated range response once. A full set allows one provisional doubling, clipped to the plan. Existing responses count toward the next doubling. |
+| CloseWave | The reporting deadline or an ineligible notification ends header growth. |
+| ConfirmOpening | A full set of active workers making progress confirms the provisional opening count. |
+| Grow, Accept | A comparable throughput sample can start a rate trial. A gain above 5% accepts the trial and allows another doubling if work remains. |
+| NoGain | Return to the previous measured limit. Already running ranges finish in place. |
+| Stall | Drain the workers. Discard unconfirmed opening growth or the last unmeasured rate trial. Preserve settled limits and server backoff. |
+| Refusal, Recover | Server backoff takes precedence over both kinds of growth. After waiting, the coordinator can restore one slot at a time up to the plan limit or a lower settled limit. |
 
-UnderCap bounds active connections including the mobile reserve. RespectsRoom prevents a throughput sample from overriding a refusal. Drains allows a reduction without aborting a worker. The model starts with a full-size fresh plan. Resume, tail handover and integrity remain covered by the existing link and Boost models and the driver tests.
+`UnderCap` bounds primary requests. `FirstWave` restricts header growth to compact layouts before any slots are recycled. `RespectsRoom` prevents growth from overriding a refusal. `Drains` allows active requests to finish after a reduction.
+
+The model checks all compact layout sizes and the full limits of the other two plans. It represents the first-response bit set by a count because no worker is replaced during the first wave. It abstracts time, speed limits and progress into eligibility for each action. Smaller ordinary layouts clip the limit to the available ranges. Resume integrity, tail handover and mobile data accounting are covered by the link and Boost models and driver tests.
+
+Run `npm run models -- specs/adaptive-connections --jobs 1` to check the model.

@@ -53,3 +53,18 @@ The [Linux suite](../experiments/engines/README.md) records real CLI and Rust en
 ### How to compare speed
 
 Run the same file and range-capable local server against both revisions on the same phone. Alternate the order and record median and p95 completion, requests, bytes received, peak memory and final file equality. Repeat with throttling, high latency, a slow tail, ignored ranges and dropped connections. For torrents use the same controlled seeds and file selection. A local search timing or a saved allocation measures only that operation. Neither establishes an end-to-end speed ranking.
+
+### Second pass on Auto
+
+The [saved profiles and results](../experiments/engines/results/v2/README.md) distinguish request timing, completion, process CPU and concurrent memory. Experimental Auto remains opt-in. The application still defaults to eight manual parts.
+
+| Area | Finding and decision |
+| --- | --- |
+| Scheduling | On the 24 MiB per-flow fixture the sixteenth payload request arrived at 515 ms with earlier Auto, 20 ms with manual 16 and 17 ms with aria2-next. Start at four. Only fresh compact downloads with no Boost connection, no speed limit and normal memory can grow early. During the first 240 ms, double after each complete set of valid range responses. Stop on a completion, retry or refusal. Keep the normal measured controller after startup. |
+| Overload | Direct fan-out on the two-slot fixture caused 14 refusals. A long probe alone cannot authorize growth. Use at most one initial range per full MiB up to 32, keep trial timeouts, discard unconfirmed growth on a stall and drop idle clients above demand. |
+| Tail | On a compact plan a slow writer can dominate a subsecond transfer. After 250 ms consider a smaller handoff only when a completed lane was at least four times faster, and over a second of work and 512 KiB remain. The owner must still yield its tail safely. |
+| Memory and I/O | Keep at most 4 MiB of planned primary write blocks with 512, 256 or 128 KiB per worker. This excludes sockets, TLS, task state and client pools. Wider plans can increase CPU use and system memory. |
+| Cold starts | The numeric IPv4 LAN path persisted its pin separately. Save it during add. Preserve DNS checks for hostnames. Skip finished-name scans in folders without finished rows. Index only same-folder names for new unnamed rows. |
+| Open issues | aria2-next can use its initial GET as payload and reuse the redirected destination. Maglev's validator probe adds latency and redirected parts may repeat the redirect. Retain validator, host and redirect policy checks. |
+
+Reviewed against [rust-skills 1.7.0](https://github.com/leonardomso/rust-skills/tree/0e94a9e517cb2539bfd30694f5d785f610c27374). Applied profiling and equal release settings (perf-profile-first, perf-release-profile), deferred clones and filtered collection construction (own-borrow-over-clone, perf-iter-lazy), bounded writes (perf-io-buffering), structured task ownership (async-joinset-structured, async-cancel-safety) and independent atomic counters (conc-atomic-ordering). The readiness bits carry no file data. The coordinator still owns worker admission. No compiler flag or forced inlining change was needed.
