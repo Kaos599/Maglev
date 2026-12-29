@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef } from 'react';
 import { Animated, BackHandler, Platform, StyleSheet, ToastAndroid, View } from 'react-native';
+import { useFocusRing } from '../../components/ui/useFocusRing';
 import { DebugPressable as Pressable } from '../../components/ui/DebugPressable';
 import { Tabs, useFocusEffect } from 'expo-router';
 import type { BottomTabBarButtonProps } from 'expo-router/build/layouts/Tabs';
@@ -58,11 +59,14 @@ function TabButton({
   onPressIn,
   onPressOut,
   onLongPress,
+  onFocus,
+  onBlur,
   ...rest
 }: TabButtonProps) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const reduce = useReduceMotion();
+  const ring = useFocusRing({ onFocus, onBlur, offset: -2, borderRadius: 8 });
   const focused = rest['aria-selected'] === true;
   // Every tab has a signature move; a plain pixel icon is the fallback for any future tab without one.
   const hasGlyph = icon in TAB_GLYPHS;
@@ -87,7 +91,9 @@ function TabButton({
     <Pressable
       {...rest}
       aria-label={a11yLabel}
-      style={[style, styles.button]}
+      style={[style, styles.button, ring.focusStyle]}
+      onFocus={ring.onFocus}
+      onBlur={ring.onBlur}
       onPressIn={(e) => {
         animateTo(sink, 1, motion.duration.press, reduce);
         onPressIn?.(e);
