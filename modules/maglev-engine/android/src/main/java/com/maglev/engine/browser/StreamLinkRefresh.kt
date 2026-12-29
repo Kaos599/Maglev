@@ -6,6 +6,8 @@ import java.io.ByteArrayOutputStream
 import java.net.HttpURLConnection
 import java.net.URI
 import java.net.URL
+import kotlin.io.encoding.Base64
+import kotlin.io.encoding.ExperimentalEncodingApi
 
 /**
  * Re-reads the page a found stream came from and checks for its selected playlist address.
@@ -23,6 +25,9 @@ object StreamLinkRefresh {
     private const val MAX_REDIRECTS = 3
     private const val MAX_IFRAMES = 3
 
+    private const val MAX_ENCODED_URL = 16 * 1024
+
+    private val literalCall = Regex("""(?<![\w$.])(atob|decodeURIComponent)\((['"])""")
     private val urlRe = Regex("""https?://[^\s"'<>\\()]+""", RegexOption.IGNORE_CASE)
 
     /**
@@ -160,8 +165,64 @@ object StreamLinkRefresh {
                 // Punctuation can be part of a signed query. Never turn a different candidate into the selected URL.
                 if (u.substringBefore('#') == selected) return foundUrl
             }
+            if (containsEncodedUrl(t, selected)) return foundUrl
         }
         return null
+    }
+
+    @OptIn(ExperimentalEncodingApi::class)
+    private fun containsEncodedUrl(text: String, selected: String): Boolean {
+        if (!selected.startsWith("https://", ignoreCase = true) && !selected.startsWith("http://", ignoreCase = true)) return false
+        for (call in literalCall.findAll(text)) {
+            val quote = text[call.range.last]
+            val start = call.range.last + 1
+            val limit = start + minOf(MAX_ENCODED_URL, text.length - start)
+            var end = start
+            // The bounded literal must end before any escape or line break.
+            while (end < limit && text[end] != quote && text[end] != '\\' && text[end] != '\n' && text[end] != '\r') end++
+            if (text.getOrNull(end) != quote || text.getOrNull(end + 1) != ')') continue
+            val literal = text.substring(start, end)
+            val decoded = try {
+                if (call.groupValues[1] == "atob") {
+                    val padded = if ('=' in literal) literal else literal.padEnd((literal.length + 3) / 4 * 4, '=')
+                    Base64.decode(padded).toString(Charsets.ISO_8859_1)
+                } else {
+                    decodeUriLiteral(literal)
+                }
+            } catch (_: IllegalArgumentException) {
+                continue
+            } catch (_: java.nio.charset.CharacterCodingException) {
+                continue
+            }
+            if (decoded?.substringBefore('#') == selected) return true
+        }
+        return false
+    }
+
+    /** Percent decoding with strict UTF-8, leaving literal plus signs as JavaScript does. */
+    private fun decodeUriLiteral(literal: String): String? {
+        val decoded = StringBuilder(literal.length)
+        val bytes = ByteArray(literal.length / 3)
+        var i = 0
+        while (i < literal.length) {
+            if (literal[i] != '%') {
+                decoded.append(literal[i++])
+                continue
+            }
+            var size = 0
+            while (i < literal.length && literal[i] == '%') {
+                if (i + 2 >= literal.length) return null
+                val high = literal[i + 1]
+                val low = literal[i + 2]
+                if (high.code >= 128 || low.code >= 128) return null
+                val upper = high.digitToIntOrNull(16) ?: return null
+                val lower = low.digitToIntOrNull(16) ?: return null
+                bytes[size++] = (upper * 16 + lower).toByte()
+                i += 3
+            }
+            decoded.append(bytes.decodeToString(endIndex = size, throwOnInvalidSequence = true))
+        }
+        return decoded.toString()
     }
 
     private fun unescape(s: String): String =
@@ -255,7 +316,6 @@ object PackedScript {
     // Read by hand, not with a regex. One over the quoted payload recurses once per character in java.util.regex and
     // overflows the stack on a real player script (tens of KB); a search for the arguments runs on to the end of the page
     // for every script that has none; and on Android each new match takes the whole text again.
-    private const val SPLIT = ".split('|')"
     /** Characters all scripts of one page may unpack to. A few long words used often grow without end; a player script is far smaller. */
     private const val MAX_UNPACKED = 4_000_000
 
@@ -265,38 +325,62 @@ object PackedScript {
         var left = MAX_UNPACKED
         var from = 0
         while (out.size < 8) {
-            val start = text.indexOf("}('", from)
+            val start = text.indexOf("}(", from)
             if (start < 0) break
-            from = start + 3
-            val payloadEnd = quoteEnd(text, start + 3) ?: continue
-            val (base, count, wordsStart) = argsAt(text, payloadEnd + 1) ?: continue
-            val wordsEnd = quoteEnd(text, wordsStart) ?: continue
-            if (!text.startsWith(SPLIT, wordsEnd + 1)) continue
+            val payloadQuote = start + 2
+            from = payloadQuote
+            if (payloadQuote >= text.length) break
+            val quote = text[payloadQuote]
+            if (!isQuote(quote)) continue
+            val payloadEnd = quoteEnd(text, payloadQuote + 1, quote)
+            if (payloadEnd == text.length) continue
+            val (base, count, dictionaryQuote) = argsAt(text, payloadEnd + 1) ?: continue
             if (base !in 2..95 || count !in 0..200_000) continue
+            val wordsStart = dictionaryQuote + 1
+            val wordsEnd = quoteEnd(text, wordsStart, text[dictionaryQuote])
+            if (wordsEnd == text.length || !hasPipeSplit(text, wordsEnd + 1)) continue
             val words = unescapeJs(text.substring(wordsStart, wordsEnd)).split('|')
             // Past the limit the rest of the page's scripts are left packed too, so many such scripts cost no more than one.
-            val script = unpack(unescapeJs(text.substring(start + 3, payloadEnd)), base, count, words, left) ?: break
+            val script = unpack(unescapeJs(text.substring(payloadQuote + 1, payloadEnd)), base, count, words, left) ?: break
             left -= script.length
             out.add(script)
-            from = wordsEnd
+            from = wordsEnd + 1
         }
         return out
     }
 
-    /** The index of the `'` that closes a single-quoted JS string whose body starts at [from], skipping `\` escapes. */
-    private fun quoteEnd(s: CharSequence, from: Int): Int? {
+    private fun isQuote(c: Char): Boolean = c == '\'' || c == '"'
+
+    // Every candidate starts at an unescaped quote. A search ends at or before any later candidate with the same
+    // quote, so each character can only be scanned once per quote type for payloads and once for dictionaries.
+    private fun quoteEnd(s: CharSequence, from: Int, quote: Char): Int {
         var i = from
         while (i < s.length) {
-            when (s[i]) {
-                '\\' -> i += 2
-                '\'' -> return i
-                else -> i++
-            }
+            val c = s[i]
+            if (c == quote) return i
+            i += if (c == '\\') 2 else 1
         }
-        return null
+        return s.length
     }
 
-    /** The base, the count and where the word list starts, when `, base, count, '` stands at [from]; else null. */
+    private fun hasPipeSplit(s: CharSequence, from: Int): Boolean {
+        if (!s.startsWith(".split(", from)) return false
+        val opening = from + ".split(".length
+        if (opening >= s.length) return false
+        val quote = s[opening]
+        if (!isQuote(quote)) return false
+        val body = opening + 1
+        val end = body + when {
+            s.startsWith("|", body) -> 1
+            s.startsWith("\\|", body) -> 2
+            s.startsWith("\\x7c", body) || s.startsWith("\\x7C", body) -> 4
+            s.startsWith("\\u007c", body) || s.startsWith("\\u007C", body) -> 6
+            else -> return false
+        }
+        return end + 1 < s.length && s[end] == quote && s[end + 1] == ')'
+    }
+
+    /** The base, count, and opening quote of the word list after the payload. */
     private fun argsAt(s: CharSequence, from: Int): Triple<Int, Int, Int>? {
         var i = from
         fun skipSpaces() {
@@ -318,7 +402,10 @@ object PackedScript {
         val base = number() ?: return null
         if (!take(',')) return null
         val count = number() ?: return null
-        return if (take(',') && take('\'')) Triple(base, count, i) else null
+        if (!take(',')) return null
+        skipSpaces()
+        if (i >= s.length || !isQuote(s[i])) return null
+        return Triple(base, count, i)
     }
 
     private fun isWordChar(c: Char): Boolean = c in 'a'..'z' || c in 'A'..'Z' || c in '0'..'9' || c == '_'

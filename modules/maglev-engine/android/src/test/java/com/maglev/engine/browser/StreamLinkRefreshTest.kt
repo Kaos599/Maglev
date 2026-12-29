@@ -50,6 +50,31 @@ class StreamLinkRefreshTest {
         }
     }
 
+    @Test fun encodedLiteralsMatchOnlyTheSelectedAddress() {
+        val selected = "https://cdn.test/manifest?token=a%2Fb+c"
+        val encoded = "https%3A%2F%2Fcdn.test%2Fmanifest%3Ftoken%3Da%252Fb+c"
+        assertEquals(selected, StreamLinkRefresh.findFresh(selected, """decodeURIComponent("$encoded")"""))
+        assertEquals(
+            selected,
+            StreamLinkRefresh.findFresh(selected, "atob('aHR0cHM6Ly9jZG4udGVzdC9tYW5pZmVzdD90b2tlbj1hJTJGYitj')"),
+        )
+        assertNull(StreamLinkRefresh.findFresh(selected, """decodeURIComponent("prefix$encoded")"""))
+        assertNull(StreamLinkRefresh.findFresh(selected, """decodeURIComponent("${encoded}d")"""))
+        assertNull(StreamLinkRefresh.findFresh(selected, """decodeURIComponent("$encoded%GG")"""))
+        assertNull(StreamLinkRefresh.findFresh(selected, """decodeURIComponent("$encoded" + tail)"""))
+        assertNull(StreamLinkRefresh.findFresh(selected, """decoder.decodeURIComponent("$encoded")"""))
+        assertNull(StreamLinkRefresh.findFresh(selected, """atob("aHR0cHM6Ly9jZG4udGVzdC9tYW5pZmVzdD90b2tlbj1hJTJGYitj!")"""))
+    }
+
+    @Test fun oversizedEncodedLiteralIsSkippedAndLaterCandidateCanMatch() {
+        val encoded = "https%3A%2F%2Fcdn.test%2Fmanifest%3Ftoken%3D"
+        val large = "a".repeat(20_000)
+        val page = """decodeURIComponent("$encoded$large");decodeURIComponent("${encoded}ok")"""
+        assertNull(StreamLinkRefresh.findFresh("https://cdn.test/manifest?token=$large", page))
+        val selected = "https://cdn.test/manifest?token=ok"
+        assertEquals(selected, StreamLinkRefresh.findFresh(selected, page))
+    }
+
     @Test fun matchingFragmentDoesNotChangeTheSelectedAddress() {
         val selected = "https://cdn.test/manifest?sig=a%2Fb#selected"
         assertEquals(selected, StreamLinkRefresh.findFresh(selected, "<a href=\"https://cdn.test/manifest?sig=a%2Fb#other\">play</a>"))
