@@ -16,3 +16,18 @@ UnderCap bounds active connections including the mobile reserve. RespectsRoom pr
 ## Trial response timeout
 
 The trial timeout wraps only the first request through response headers. A 502 with Retry-After enters worker backoff, outside that timeout. TrialAnswer checks that requeuing an unanswered trial cannot allow another request before an accepted delay expires. Two clock steps represent the initial timeout and three represent a longer delay. Admitting the backoff state to TimeoutTrial violates RespectsDelay. The model covers one trial and its first retry. It excludes explicit stop, process restart, and independent requests for other ranges. The Rust loopback test exercises a 12 second delay against the 10 second timeout.
+
+## Sampling before a slot is reused
+
+A periodic sample can fall during request setup every time a group of ranges turns over.
+`CompletionSample` models the extra chance to measure the occupied group before replacing a successful primary.
+It covers a single decision. The existing model still owns the ceiling, rollback and recovery.
+
+| Action | Driver behavior in `segments.rs` |
+| --- | --- |
+| Write | `Running::moved` observes committed progress on the completed range and checks the other slots. |
+| Finish | `run_parts` can offer the occupied window to `AdaptiveSlots::sample` before filling the free slot. At least one more range must wait after that refill. |
+
+`RequiresEvidence` excludes a partial window, throttling, a retry, mobile traffic or a refusal. The unconditional control breaks it.
+`UsesOpportunity` checks that a complete eligible sample survives a turnover between ticks. The tick-only control misses it.
+The model treats elapsed time and the required volume as one input. It cannot establish a speedup.
