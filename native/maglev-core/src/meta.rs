@@ -64,6 +64,9 @@ pub struct PendingAdd {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
 #[serde(default)]
 pub struct TorrentMeta {
+    /// Snapshot only while waiting for metadata or a folder decision.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub pending_trackers: Vec<String>,
     /// Opaque per-addition identity for backup; missing when randomness or persistence is unavailable.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub backup_instance_id: Option<String>,

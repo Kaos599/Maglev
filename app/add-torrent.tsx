@@ -43,6 +43,7 @@ import { largestSelectedFileName } from '../utils/sortDestination';
 import { sortByTypeCopy } from '../constants/copy';
 import { queuedNotice } from '../utils/queueNotice';
 import { useSettings } from '../context/SettingsContext';
+import { settingsStore } from '../modules/maglev-engine/src/MaglevSettingsStore';
 import { fileKind } from '../utils/fileKind';
 import { MAX_TEXT_BYTES, extractLinks } from '../utils/linkBatch';
 import { useLinkParams } from '../utils/useLinkParams';
@@ -81,6 +82,8 @@ const INVALID_TEXT = "That isn't a link, magnet link or torrent file.";
 const LOCAL_SOURCE = /^(file|content):\/\//i;
 /** The same file with its scheme stripped on the way in: an absolute path ending in .torrent. */
 const BARE_TORRENT_PATH = /^\/[^?#]*\.torrent$/i;
+// Only the hash and an optional name. A supplied tracker, file or privacy marker rules out this advice.
+const HASH_ONLY_MAGNET = /^magnet:\?xt=urn:btih:[a-z0-9]+(?:&dn=[^&]*)?$/i;
 
 type AddTorrentParams = { source?: string; uri?: string; magnet?: string; risky?: string; multiple?: string; from?: string; repick?: string };
 
@@ -490,6 +493,14 @@ export default function AddTorrentScreen() {
           setPhase('error');
           break;
         default:
+          if (res.code === 'NETWORK' && !isEngineStopped(res) && HASH_ONLY_MAGNET.test(source)) {
+            const network = settingsStore.getSettings().network;
+            if (!network.dhtEnabled && !network.lsdEnabled) {
+              setMessage(empty.addTorrent.noTracker);
+              setPhase('error');
+              break;
+            }
+          }
           setAddStopped(isEngineStopped(res));
           setMessage(isEngineStopped(res) ? engineStoppedBody(res) : res.debugMessage || notices.addTorrent.addFailed);
           setPhase('error');
@@ -1020,6 +1031,8 @@ export default function AddTorrentScreen() {
   };
 
   const isMagnetSource = !fromFileRef.current && /^magnet:/i.test(sourceRef.current);
+  const discoveryHint = isMagnetSource && settings.network.dhtEnabled === false && HASH_ONLY_MAGNET.test(sourceRef.current)
+    ? empty.addTorrent.noTracker : undefined;
   // A watch's Download for a copy only risky sources list carries `risky=<source ids>` in its route, so the warning
   // Search shows reaches this screen too. It stays with that link only: a different link typed here has no banner.
   const riskyHere = risky && sourceRef.current === (params.source ?? '').trim() ? risky : null;
@@ -1400,6 +1413,7 @@ export default function AddTorrentScreen() {
         {riskyBanner ? <View style={styles.riskTop}>{riskyBanner}</View> : null}
         <ResolveProgress
           infoHash={isMagnetSource ? parseSource(sourceRef.current)?.infoHash ?? null : null}
+          discoveryHint={discoveryHint}
           starting={starting}
           onStartNow={() => void startNow(startGeneration)}
           sortNote={save.choice.kind === 'auto' ? sortByTypeCopy.preview.pickedWhenItStarts : null}
@@ -1445,7 +1459,7 @@ export default function AddTorrentScreen() {
           body={
             addError ??
             (isMagnetSource
-              ? empty.addTorrent.timedOutMagnet
+              ? discoveryHint ?? empty.addTorrent.timedOutMagnet
               : empty.addTorrent.timedOutFile)
           }
           primary={

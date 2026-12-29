@@ -7,6 +7,14 @@ They test `com.maglev` by default. A pull request build is `com.maglev.pr` ("Mag
 real app; pass `--package com.maglev.pr` to test it (`MAGLEV_PACKAGE=com.maglev.pr` for `scripts/perf/measure.sh`).
 Never uninstall `com.maglev` to make room for a test build: nothing needs it.
 
+## Default trackers
+
+In Maglev PR, open Settings → Adding and finishing → Adding downloads → Default trackers.
+Search for Custom trackers and Import from URL and verify that each result highlights the right row.
+Use disposable torrents and a lab tracker. Add a public torrent, change the default and add it again.
+The original default should appear only once. The new default should stay off the duplicate, a private
+torrent and a torrent restored from backup. Restore the previous tracker settings after the check.
+
 ## test-link-faults.sh
 
 Checks link downloads against `faultserver.py`, a small server on this Mac that breaks downloads on purpose.

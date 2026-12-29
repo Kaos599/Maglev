@@ -2,6 +2,7 @@
  * Tracker address rules. The same rules run in Rust (`native/maglev-core/src/trackers.rs`),
  * in the mock engine and in the Add tracker sheet, so a bad line is caught before it is sent and the three agree.
  */
+import { ipv4Bytes, ipv6Groups } from '../../../utils/ownNetwork.ts';
 
 export const MAX_TRACKERS_PER_CALL = 100;
 const MAX_URL_LEN = 2048;
@@ -53,7 +54,7 @@ export function validateTrackerUrl(raw: string): TrackerUrlCheck {
     const close = a.indexOf(']');
     if (close < 0) return bad('its IPv6 address is not closed with ]');
     host = a.slice(1, close);
-    if (!/^[0-9a-f:.]*$/.test(host)) return bad('its IPv6 address is not valid');
+    if (!/^[0-9a-f:.]+$/.test(host) || !ipv6Groups(host)) return bad('its IPv6 address is not valid');
     const after = a.slice(close + 1);
     if (after === '') port = null;
     else if (after.startsWith(':')) port = after.slice(1);
@@ -64,6 +65,8 @@ export function validateTrackerUrl(raw: string): TrackerUrlCheck {
     port = colon < 0 ? null : a.slice(colon + 1);
     if (!host) return bad('it has no host name');
     if (!/^[a-z0-9._-]+$/.test(host)) return bad('its host name is not valid');
+    const address = host.replace(/\.$/, '');
+    if (/^[\d.]+$/.test(host) && !ipv4Bytes(address)) return bad('its IPv4 address is not valid');
   }
   if (!host) return bad('it has no host name');
   if (port !== null) {
@@ -105,4 +108,18 @@ export function checkTrackerLines(lines: readonly string[]): TrackerListCheck {
 /** Pasted text: one address per line (any whitespace also separates, since an address has none). */
 export function checkTrackerText(text: string): TrackerListCheck {
   return checkTrackerLines(text.split(/\s+/));
+}
+
+/** An empty or partially malformed download must never displace the previous list. */
+export function parseTrackerImport(body: string): string[] | null {
+  if (body.length > 524288) return null;
+  const imported = new Set<string>();
+  for (const line of body.split(/\r?\n/)) {
+    if (!line.trim() || line.trim().startsWith('#')) continue;
+    const result = validateTrackerUrl(line);
+    if (!result.ok) return null;
+    imported.add(result.url);
+    if (imported.size > 1000) return null;
+  }
+  return imported.size ? [...imported] : null;
 }

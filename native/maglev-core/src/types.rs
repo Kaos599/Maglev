@@ -250,6 +250,7 @@ fn repair_hash<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>,
 #[derive(Debug, Clone, Deserialize, Default)]
 #[serde(default)]
 pub struct AddOptions {
+    pub default_trackers: Vec<String>,
     /// Android releases this ticket after its queue mark is settled.
     pub host_ticket: Option<String>,
     /// Pause all count from when Android started this add, before reading its source.

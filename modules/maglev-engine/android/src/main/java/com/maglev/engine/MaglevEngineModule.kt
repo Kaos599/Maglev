@@ -373,6 +373,12 @@ class MaglevEngineModule : Module() {
         AsyncFunction("cancelResolve") { infoHash: String, promise: Promise ->
             io(promise) { EngineHost.cancelResolve(infoHash) }
         }
+        Function("trackerDefaults") {
+            requireContext().getSharedPreferences("trackers", Context.MODE_PRIVATE).getString("state", null)
+        }
+        Function("saveTrackerDefaults") { json: String ->
+            requireContext().getSharedPreferences("trackers", Context.MODE_PRIVATE).edit().putString("state", json).commit()
+        }
         AsyncFunction("addTorrent") { source: String, options: Map<String, Any?>?, promise: Promise ->
             io(promise) { EngineHost.addTorrent(source, options ?: emptyMap()) }
         }

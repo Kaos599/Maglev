@@ -2241,7 +2241,7 @@ export function createToolRunner(deps: ToolRunnerDeps): ToolRunner {
   }
 
   /**
-   * The magnet Maglev hands to the engine: rebuilt from the verified hash and our own trackers, never the
+   * The magnet Maglev hands to the engine is rebuilt from the verified hash and name, never the
    * provider's raw string (it can carry xs, ws or other parameters). Null when the link's hash differs from
    * the verified hash (or, before the result is opened, from the hash the result is keyed by).
    */

@@ -2880,6 +2880,10 @@ object EngineHost {
         }
         if (TorrentFetcher.isWeb(src)) return Json.failure("NOT_INITIALIZED", "The engine is not running")
         val ticket = java.util.UUID.randomUUID().toString()
+        if (!repair && c != null) {
+            val saved = c.getSharedPreferences("trackers", Context.MODE_PRIVATE).getString("state", null)
+            if (saved != null) opts["default_trackers"] = Json.parseObject(saved)["effective"]
+        }
         opts["host_ticket"] = ticket
         opts["host_pause_epoch"] = pausesBefore
         val failure = Json.failure("INTERNAL", "Couldn't finish adding this torrent. Check your downloads.")

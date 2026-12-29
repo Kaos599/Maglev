@@ -353,7 +353,28 @@ async function main() {
   // Magnet builder.
   console.log('\n[magnet]');
   const m = magnet.buildMagnet(A.toUpperCase(), 'A & B');
-  check('magnet: lowercase hash, encoded name, trackers', m.startsWith(`magnet:?xt=urn:btih:${A}&dn=A%20%26%20B&tr=`) && m.includes('tracker.opentrackr.org'));
+  check('magnet: lowercase hash and encoded name without a snapshot of user defaults', m === `magnet:?xt=urn:btih:${A}&dn=A%20%26%20B`);
+  const lists = await import('../utils/lists/store.ts');
+  const builtIn = magnet.defaultTrackers()[0];
+  const generated = tcsv.parse(fx('torrentscsv.json'), ctx())[0];
+  const supplied = `magnet:?xt=urn:btih:${A}&tr=${encodeURIComponent(builtIn)}&tr=https%3A%2F%2Ftracker.example%2Fannounce`;
+  const explicit = kn.parse(JSON.stringify({ hits: [{ title: 'File', hash: A, magnetUrl: supplied }] }), ctx())[0];
+  lists.setAppliedFile({ sources: {}, trackers: ['https://new.example/announce'] });
+  try {
+    for (const row of [generated, explicit, archRows[0]]) {
+      const update = { results: [row], publicSources: [row.providerId] };
+      const ready = await agg.resolveResult(row, new AbortController().signal);
+      const selected = agg.selectResolvedResult(ready, row, row, update);
+      const trackers = new URLSearchParams(selected.magnet.slice(8)).getAll('tr');
+      if (row === generated) check('old hash-only search result carries neither stale nor new defaults to Add', !trackers.length);
+      if (row === explicit) check('Add keeps supplied trackers even when one matches a former default', selected.magnet === supplied);
+      if (row === archRows[0]) check('Add keeps both Archive trackers, web seed and file source', trackers.length === 2 &&
+        trackers.every(t => t.includes('.archive.org:6969/announce')) && selected.magnet.includes('&ws=') && selected.magnet.includes('&xs='));
+      check(row.providerId + ' Share remains hash-only', agg.selectSearchShareLink(ready, row, row, update) === `magnet:?xt=urn:btih:${row.infoHash}`);
+    }
+  } finally {
+    lists.setAppliedFile(null);
+  }
   const b32 = (hex) => {
     const A32 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
     const bits = hex.match(/../g).map((h) => parseInt(h, 16).toString(2).padStart(8, '0')).join('');
