@@ -56,7 +56,7 @@ export const settingsIndexCopy = defineCopy('settingsIndex', {
     "subtitle-sources-list": "subtitles | sources | providers | opensubtitles | fingerprint | imdb | turned off by maglev | list updated | on | off | captions",
     "appearance-mode": "dark | light | oled | dim | night | theme | black | system | color | colour | day",
     "appearance-accent": "color | colour | theme | lime | cyan | pink | orange | highlight | violet | blue | amber | mint | purple | magenta | yellow | green",
-    "appearance-language": "language | app language | phone language | system language | english | locale | translation | change language | appearance | general",
+    "appearance-language": "language | app language | phone language | system language | english | locale | translation | change language | general",
     "appearance-font": "font style | typeface | text | clean | retro | mono | inter | pixel | change font | font size",
     "appearance-transfer-details": "compact | detailed | download page | download page look | transfer page | details | stats | peers | ratio | density",
     "appearance-transfer-name-lines": "name lines | long names | long name | full name | title | wrap | lines | cut off | truncated | filename | transfers | cards",

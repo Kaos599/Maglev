@@ -28,6 +28,7 @@ if (usingTestCatalog) {
     "subtitleSettings.languages.title": "语言",
     "settingsA.interface.appearance": "Pruebas de apariencia",
     "settingsIndex.keywords.appearance-language": "preferencia lingüística | localización",
+    "settingsIndex.lead.subtitles-languages": "语言 | 英语 | 手机语言",
     "settingsIndex.lead.appearance-language": "idioma experimental",
   };
   const catalogUrl = pathToFileURL(path.join(root, "utils/i18n/catalogs.ts")).href;
@@ -47,6 +48,7 @@ if (usingTestCatalog) {
 
 // Rows that are not settings. Keyed "page: title". Keep short, one reason each.
 const ALLOW = {
+  "language: label": "each language is an option of the single indexed Language setting, checked by test-app-language",
   // Read-only values, not controls.
   "feeds: Last checked": "feed status, read-only",
   "feeds: Added so far": "feed status, read-only",
@@ -300,11 +302,12 @@ async function main() {
       assert.equal(language.title, "语言");
       assert.equal(language.page, "language");
       assert.equal(language.pageTitle, "语言");
-      for (const query of ["语言", "通用 语言", "手机语言", "英语", "preferencia lingüística", "idioma experimental", "App language"]) {
+      for (const query of ["语言", "通用 语言", "手机语言", "preferencia lingüística", "idioma experimental", "App language"]) {
         const first = searchSettings(query)[0];
         assert.equal(first?.id, language.id, `Language must rank first for '${query}'`);
         assert.equal(first.page, "language");
       }
+      assert.ok(searchSettings("英语").some(({ id }) => id === language.id), "English option remains searchable by its translated name");
       assert.ok(searchSettings("phone language").some(({ id }) => id === language.id), "The picker remains discoverable by phone language");
       const font = SETTINGS_INDEX.find(({ id }) => id === "appearance-font");
       assert.equal(font.pageTitle, "Pruebas de apariencia");

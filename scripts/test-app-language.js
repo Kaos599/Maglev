@@ -35,8 +35,8 @@ async function main() {
   }
   const home = (app) => app.React.createElement(app.use('app/(tabs)/settings').default);
   const language = (app) => app.React.createElement(app.use('app/settings/language').default);
-  const chips = (app) => app.all('Chip').filter((p) => p.role === 'radio');
-  const chip = (app, label) => chips(app).find((p) => p.label === label);
+  const choices = (app) => app.all('ListRow').filter((p) => typeof p.selected === 'boolean');
+  const choice = (app, label) => choices(app).find((p) => p.title === label);
   const phone = "Phone's language";
   const app = open();
   const { settingsStore } = app.use('modules/maglev-engine/src/MaglevSettingsStore');
@@ -60,25 +60,28 @@ async function main() {
     await app.show(language(app));
     assert.equal(app.find('Screen').title, 'Language');
     assert.ok(!app.all('Text').some((p) => p.children === 'Language'), 'the screen title already names the radio group');
-    assert.deepEqual(chips(app).map((p) => p.label), [phone, 'English']);
-    assert.equal(chip(app, phone).selected, true);
-    assert.equal(chip(app, 'English').selected, false);
+    assert.equal(app.all('Chip').length, 0);
+    assert.equal(app.all('Toggle').length, 0);
+    assert.deepEqual(choices(app).map((p) => p.title), [phone, 'English']);
+    assert.equal(choice(app, phone).selected, true);
+    assert.equal(choice(app, 'English').selected, false);
     assert.match(app.text, /English is the only language available right now\./);
     await app.run(() => {
-      chip(app, 'English').onPress();
-      chip(app, phone).onPress();
+      choice(app, 'English').onPress();
+      choice(app, phone).onPress();
     });
     assert.equal(settingsStore.getSettings().appearance.appLanguage, 'system', 'the last tap wins within one render');
-    await app.run(() => chip(app, 'English').onPress());
-    assert.equal(chip(app, phone).selected, false);
-    assert.equal(chip(app, 'English').selected, true);
+    await app.run(() => choice(app, 'English').onPress());
+    assert.equal(choice(app, phone).selected, false);
+    assert.equal(choice(app, 'English').selected, true);
     assert.equal(settingsStore.getSettings().appearance.appLanguage, 'en');
 
     await app.show(home(app));
     assert.equal(app.find('ListRow', (p) => p.title === 'Language').value, 'English');
     await app.show(app.React.createElement(app.use('app/settings/interface').default));
-    assert.equal(chip(app, phone), undefined, 'Appearance has no duplicate language control');
-    assert.equal(chip(app, 'English'), undefined);
+    assert.equal(choice(app, phone), undefined, 'Appearance has no duplicate language control');
+    assert.ok(!app.all('Chip').some((p) => p.label === phone || p.label === 'English'));
+    assert.equal(choice(app, 'English'), undefined);
   } finally {
     await app.unmount();
   }
@@ -88,12 +91,24 @@ async function main() {
   assert.equal(restored.getSettings().appearance.appLanguage, 'en', 'pin survives a fresh app');
   await restarted.mount(language(restarted));
   try {
-    assert.equal(chip(restarted, 'English').selected, true);
-    await restarted.run(() => chip(restarted, phone).onPress());
+    assert.equal(choice(restarted, 'English').selected, true);
+    await restarted.run(() => choice(restarted, phone).onPress());
     assert.equal(restored.getSettings().appearance.appLanguage, 'system');
     assert.equal(JSON.parse(data.get('maglev_settings')).settings.appearance.appLanguage, 'system');
   } finally {
     await restarted.unmount();
+  }
+  const accessible = createApp({ realUi: true, fontScale: 2 });
+  await accessible.mount(language(accessible));
+  try {
+    const radios = () => accessible.all('Pressable').filter((row) => row.accessibilityRole === 'radio');
+    const selected = () => radios().filter((row) => row.accessibilityState.checked).map((row) => row.accessibilityLabel);
+    assert.deepEqual(radios().map((row) => row.accessibilityLabel), [phone, 'English']);
+    assert.deepEqual(selected(), [phone]);
+    await accessible.run(() => radios()[1].onPress());
+    assert.deepEqual(selected(), ['English']);
+  } finally {
+    await accessible.unmount();
   }
   console.log('App language routing, choices, migration, backup and restart passed.');
 }

@@ -554,6 +554,9 @@ const e = (
   const localizedPage = pageTitles[page] ?? englishPage;
   const localizedSection = englishSection && (sectionTitles[id] ?? englishSection);
   const localizedKeywords = phrases(translatedKeywords[id]).filter((word) => !keywords.includes(word));
+  // In some languages the app and subtitle labels are identical. Keep the
+  // picker first for its own title and the option that follows the phone.
+  const lead = [...new Set([...(extra?.lead ?? []), ...phrases(translatedLeads[id])])];
   const englishTitleAlias = localizedTitle === englishTitle ? [] : [englishTitle];
   return {
     ...extra,
@@ -566,9 +569,9 @@ const e = (
       ? undefined
       : [englishSection, englishPage].filter(Boolean).join(' '),
     keywords: [...keywords, ...localizedKeywords, ...englishTitleAlias],
-    lead: extra?.lead || translatedLeads[id]
-      ? [...new Set([...(extra?.lead ?? []), ...phrases(translatedLeads[id])])]
-      : undefined,
+    lead: id === "subtitles-languages"
+      ? lead.filter((phrase) => ![languageCopy.label, languageCopy.options[0].label].some((label) => norm(phrase) === norm(label)))
+      : lead.length ? lead : undefined,
   };
 };
 
@@ -1029,9 +1032,13 @@ const ALL_SETTINGS: SettingEntry[] = [
     "language",
     "Language",
     ["language", "app language", "phone language", "system language", "english", "locale", "translation", "change language",
-      "appearance", "general", settingsBCopy.settings.sections.general, settingsACopy.interface.appearance,
+      "general", settingsBCopy.settings.sections.general,
       ...languageCopy.options.map((option) => option.label)],
-    undefined, { lead: [languageCopy.label, languageCopy.options[0].label, "language", "language app", "app language", "phone's language", "ui language"] },
+    undefined,
+    { lead: [
+      languageCopy.label, languageCopy.options[0].label, "language", "language app", "app language", "phone's language", "ui language",
+      "appearance language", `${settingsACopy.interface.appearance} ${languageCopy.label}`,
+    ] },
   ),
   e(
     "appearance-font",

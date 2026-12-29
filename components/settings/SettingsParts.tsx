@@ -112,7 +112,6 @@ export function ChipGroup<T extends string | number>({
   value = null,
   onChange,
   minChipWidth,
-  hideLabel,
   control,
 }: {
   label: string;
@@ -124,15 +123,13 @@ export function ChipGroup<T extends string | number>({
   control?: React.ReactNode;
   /** A floor for each chip's width. A one-character label ("1") leaves a chip narrower than the 44 dp touch target. */
   minChipWidth?: number;
-  /** The page title already names this group. Keep the radio label and focus target. */
-  hideLabel?: boolean;
 }) {
   const { colors } = useTheme();
   const s = useMemo(() => makeStyles(colors), [colors]);
   return (
     <FocusAnchor anchorKey={rowKey(label)}>
       <View style={s.group} accessibilityRole={control ? undefined : "radiogroup"} accessibilityLabel={control ? undefined : label}>
-        {!hideLabel && <Text style={s.groupLabel}>{label}</Text>}
+        <Text style={s.groupLabel}>{label}</Text>
         {control ?? (
           <View style={s.chips}>
           {options.map((o) => {

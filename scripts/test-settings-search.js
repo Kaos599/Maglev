@@ -669,6 +669,7 @@ async function main() {
     ["language", "appearance-language"],
     ["General Language", "appearance-language"],
     ["Language General", "appearance-language"],
+    ["Appearance", "appearance-mode"],
     ["Appearance language", "appearance-language"],
     ["Languages", "subtitles-languages"],
     ["subtitle languages", "subtitles-languages"],

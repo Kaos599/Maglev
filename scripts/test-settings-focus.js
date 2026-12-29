@@ -48,7 +48,7 @@ function check(name, cond, extra) {
     languageCopy.label === 'Language');
   check('The Language page registers the same title as its search target',
     /<SettingsPage title=\{languageCopy\.label\}/.test(languagePage) &&
-    /<ChipGroup\s+label=\{languageCopy\.label\}/.test(languagePage) &&
+    /<FocusAnchor anchorKey=\{rowKey\(languageCopy\.label\)\}/.test(languagePage) &&
     !!m && m(languageEntry, [f.rowKey(languageCopy.label)]) === f.rowKey(languageCopy.label));
 
   const parts = read('components/settings/SettingsParts.tsx');
