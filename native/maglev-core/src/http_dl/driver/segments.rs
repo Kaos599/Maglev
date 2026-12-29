@@ -1,7 +1,7 @@
 //! One link download over several connections.
 //!
 //! A child of `driver`, so it can use the manager's private state. The split is only used when the probe proved the
-//! server can do it (`Accept-Ranges: bytes`, a 206 for `Range: bytes=0-0`), the size is at least 8 MiB and there is
+//! server can do it (`Accept-Ranges: bytes`, a 206 for `Range: bytes=0-0`), the size is at least 4 MiB and there is
 //! a strong validator (a strong ETag, else Last-Modified).
 //!
 //! - The part file is pre-allocated and every segment writes at its own offsets (`pwrite`), so there is no
@@ -60,7 +60,9 @@ use crate::http_dl::rules::{is_page, parse_content_range, parse_retry_after, not
 use crate::http_dl::sidecar::{contiguous_prefix, held_of, Segment};
 
 /// Below this size a download is never split.
-pub(super) const MIN_SPLIT_BYTES: u64 = 8 * 1024 * 1024;
+pub(super) const MIN_SPLIT_BYTES: u64 = 4 * 1024 * 1024;
+/// Keep the original floor for adding mobile traffic.
+const MIN_BOOST_BYTES: u64 = 8 * 1024 * 1024;
 /// A part is never smaller than this, so a file just over `MIN_SPLIT_BYTES` is not cut into slivers whose
 /// request overhead outweighs the gain.
 pub(super) const MIN_PART_BYTES: u64 = 1024 * 1024;
@@ -102,6 +104,8 @@ const ROOM_WAIT_ALL: Duration = Duration::from_secs(30);
 const ROOM_STEP: Duration = Duration::from_secs(1);
 /// A server may also hold a connection it has no room for. One more that got no byte for this long counts as refused.
 const ROOM_ANSWER: Duration = Duration::from_secs(10);
+/// A broken body can reconnect without a delay once per run after at least this much new data reached the file.
+const EARLY_RECONNECT_BYTES: u64 = 512 * 1024;
 /// A part with more than this many seconds left at its own speed holds up the end of the file while a connection idles.
 const TAIL_SECS: f64 = 4.0;
 /// A part must have run this long before its speed is trusted for the tail rule.
@@ -137,7 +141,11 @@ pub(super) struct SplitFacts<'a> {
 /// How many ranges to plan, or `None` for one.
 pub(super) fn split_count(f: &SplitFacts) -> Option<u32> {
     let size = f.size?;
-    let requested = if f.requested == 0 { AUTO_MAX } else { f.requested };
+    let requested = match f.requested {
+        0 if size < MIN_BOOST_BYTES => AUTO_START as u32,
+        0 => AUTO_MAX,
+        n => n,
+    };
     if requested < 2 || f.split_off || !f.probe_ok || !f.resumable || size < MIN_SPLIT_BYTES {
         return None;
     }
@@ -467,6 +475,7 @@ pub(super) fn judge_part(status: u16, h: &Headers, start: u64, end: u64, total: 
 
 /// What the segment tasks and the coordinator share for one run.
 pub(super) struct PartsShared {
+    write_block: usize,
     segs: Mutex<Vec<Segment>>,
     /// Only take_tail can shorten an active request. put_back runs after its task ends.
     tail_taken: AtomicBool,
@@ -489,6 +498,7 @@ pub(super) struct PartsShared {
     validator: String,
     /// Segment tasks that wait before they ask again (a refusal, a broken connection, no network).
     resting: AtomicU32,
+    early_reconnect_used: AtomicBool,
     /// Segment tasks that run over mobile data right now (they are part of `active` too).
     mobile_active: AtomicU32,
     /// Bytes written by mobile tasks, not yet counted by the timing pass (shared with the download's `Live`).
@@ -506,11 +516,13 @@ pub(super) struct PartsShared {
 impl PartsShared {
     pub(super) fn new(file: File, segs: Vec<Segment>, total: u64, validator: String, limit: u64, mobile_bytes: Arc<AtomicU64>) -> Self {
         PartsShared {
+            write_block: WRITE_BUF_BYTES,
             refresh_direct: false,
             share: false,
             piece: None,
             taken: Mutex::new(HashSet::new()),
             resting: AtomicU32::new(0),
+            early_reconnect_used: AtomicBool::new(false),
             mobile_active: AtomicU32::new(0),
             mobile_bytes,
             claims: Mutex::new(Vec::new()),
@@ -1003,7 +1015,7 @@ impl Downloads {
             }
         }
         // Never turn a large plan or a saved layout with extra tails into one socket per range.
-        let boost_client = self.boost_client(id);
+        let boost_client = if total >= MIN_BOOST_BYTES { self.boost_client(id) } else { None };
         let mut segs = segs;
         let automatic = requested == 0;
         let conns = primary_limit(segs.len(), requested as usize, boost_client.is_some());
@@ -1033,6 +1045,10 @@ impl Downloads {
             })
             .unwrap_or_default();
         let mut parts = PartsShared::new(file, segs, total, validator_key, limit, mobile_bytes);
+        // Keep Auto at its original 4 MiB write-buffer budget even at 16 lanes.
+        if automatic && conns > 8 {
+            parts.write_block = WRITE_BUF_BYTES / 2;
+        }
         parts.refresh_direct = may_refresh && has_direct;
         parts.share = has_direct;
         parts.piece = piece;
@@ -1368,7 +1384,7 @@ impl Downloads {
                         }
                         let dt = last_report.elapsed().as_secs_f64().max(0.001);
                         last_report = Instant::now();
-                        // Speed counts bytes off the wire, not bytes on disk: each part writes in 1 MiB blocks, so on a
+                        // Speed counts bytes off the wire, not bytes on disk: each part batches writes, so on a
                         // throttled link the written count stands still for seconds and then jumps. A slower blend
                         // (about 1 s) keeps a paced stream from flickering.
                         let inst = delta as f64 / dt;
@@ -1991,13 +2007,13 @@ impl Downloads {
                 PartReply::Refused { retry_after } if mobile => return SegEnd::MobileBusy { retry_after },
                 PartReply::Refused { retry_after } => return SegEnd::Refused { asked, retry_after },
             }
-            // The body is collected per connection and written in 512 KiB blocks. `segs[idx].pos` (what the sidecar, the
+            // The body is collected per connection and written in blocks up to 512 KiB. `segs[idx].pos` (what the sidecar, the
             // progress sum and the contiguous prefix read) moves only to `wb.written()`, after a write returned Ok,
             // so no persisted position is ever ahead of the part file. `pos` below is that written position.
             // The part may lose its tail to a free connection while the body comes in: `end` stays what this request
             // asked for, and a write covers only what the part still owns.
             let request_start = pos;
-            let mut wb = WriteBuf::with_capacity(pos, end - pos + 1);
+            let mut wb = WriteBuf::with_block(pos, end - pos + 1, shared.write_block);
             let mut write = |b: &[u8], off: u64| {
                 let own = shared.claim(idx, off, b.len());
                 tokio::task::block_in_place(|| write_all_at(&shared.file, &b[..own], off))
@@ -2056,8 +2072,8 @@ impl Downloads {
             if pos > request_start {
                 attempts = 0;
             }
-            if let Err(e) = stored {
-                let ev = io_event(&e, attempts);
+            if let Err(e) = &stored {
+                let ev = io_event(e, attempts);
                 if !matches!(ev, Event::Transient { .. }) {
                     return SegEnd::Fatal(ev);
                 }
@@ -2073,6 +2089,13 @@ impl Downloads {
             // is missing.
             if mobile {
                 return SegEnd::MobileLost;
+            }
+            if stored.is_ok() && pos.saturating_sub(request_start) >= EARLY_RECONNECT_BYTES
+                && attempts < MAX_ATTEMPTS && !self.is_offline()
+                && !shared.early_reconnect_used.swap(true, Ordering::Relaxed)
+            {
+                attempts += 1;
+                continue;
             }
             if !self.part_retry(shared, &mut attempts, None).await {
                 return SegEnd::Exhausted;
@@ -2330,6 +2353,10 @@ mod tests {
     fn automatic_connections_still_require_a_safe_split() {
         let mut f = facts(Some("\"v\""));
         f.requested = 0;
+        assert_eq!(split_count(&f), Some(4));
+        f.size = Some(MIN_BOOST_BYTES - 1);
+        assert_eq!(split_count(&f), Some(4));
+        f.size = Some(MIN_BOOST_BYTES);
         assert_eq!(split_count(&f), Some(8));
         f.size = Some(16 * MIN_PART_BYTES);
         assert_eq!(split_count(&f), Some(16));
@@ -2413,7 +2440,7 @@ mod tests {
     }
 
     #[test]
-    fn eight_mib_is_the_threshold() {
+    fn four_mib_is_the_threshold() {
         let mut f = facts(Some("\"v\""));
         f.size = Some(MIN_SPLIT_BYTES - 1);
         assert_eq!(split_count(&f), None);
@@ -2446,6 +2473,7 @@ mod tests {
         assert_eq!(split_count(&f), None);
         let mut f = facts(Some("\"v\""));
         f.requested = 8;
+        f.size = Some(8 * MIN_PART_BYTES);
         assert_eq!(split_count(&f), Some(8));
         f.size = Some(100 * 1024 * 1024);
         f.requested = 16;
@@ -2724,8 +2752,8 @@ mod tests {
     #[derive(Clone, Copy, PartialEq, Eq)]
     enum Mode {
         Normal,
-        /// Sends one 64 KiB chunk, then closes before delivering the declared length.
-        ShortBody,
+        /// Closes after sending up to this many bytes, even if the declared length is larger.
+        ShortBody(usize),
         /// A closed range that does not start at 0 is answered with the whole file (a server that ignores it).
         Segment200,
         /// A part that does not start at 0 gets this status (with any headers after it), as from a server that refuses a
@@ -3127,7 +3155,7 @@ mod tests {
             }
             sock.write_all(&data[at..next]).await?;
             at = next;
-            if mode == Mode::ShortBody {
+            if matches!(mode, Mode::ShortBody(bytes) if at - start >= bytes) {
                 return sock.shutdown().await;
             }
             if slow || (mode == Mode::Gap && !gapped) {
@@ -3237,7 +3265,7 @@ mod tests {
         let segs = vec![Segment { start: 0, end: total - 1, pos: 0 }];
         let full = OpenOptions::new().write(true).open("/dev/full").unwrap();
         rt.block_on(async {
-            let (port, stats) = serve(data.clone(), Mode::ShortBody).await;
+            let (port, stats) = serve(data.clone(), Mode::ShortBody(64 * 1024)).await;
             let url = format!("http://127.0.0.1:{port}/file.bin");
             d.update("dl_a", |r, _| r.url = url.clone());
             let raw = librqbit::maglev_tls::client_builder().no_proxy().build().unwrap();
@@ -3247,6 +3275,7 @@ mod tests {
             assert!(matches!(stop, SegEnd::Done));
             assert_eq!(closed_ranges(&stats), vec![(0, total - 1), (64 * 1024, total - 1)]);
             assert_eq!(writable.snapshot()[0].pos, total);
+            assert!(!writable.early_reconnect_used.load(Ordering::Relaxed));
             assert_eq!(std::fs::read(part_path(&dir, "a.bin")).unwrap(), data.as_slice());
 
             let unwritable = Arc::new(PartsShared::new(full.try_clone().unwrap(), segs, total, ETAG.into(), 0, Arc::default()));
@@ -3259,6 +3288,37 @@ mod tests {
             let stop = d.stream_body_with_base("dl_a", response, &full, 0, Some(total), &mut clock, 0).await;
             assert!(matches!(stop, Streamed::Stopped));
             assert_eq!(d.state_of("dl_a"), Some(State::Paused(PauseReason::Storage)));
+        });
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_written_prefix_earns_one_immediate_reconnect_shared_by_the_parts() {
+        let (rt, dir, d, file) = super::super::tests::gap_download("early_reconnect");
+        let cut = EARLY_RECONNECT_BYTES;
+        let total = 4 * cut;
+        let data = Arc::new(sample(total as usize));
+        let shared = Arc::new(PartsShared::new(file, plan_split(total, 2), total, ETAG.into(), 0, Arc::default()));
+        rt.block_on(async {
+            let (port, stats) = serve(data.clone(), Mode::ShortBody(cut as usize)).await;
+            d.update("dl_a", |r, _| r.url = format!("http://127.0.0.1:{port}/file.bin"));
+            let raw = librqbit::maglev_tls::client_builder().no_proxy().build().unwrap();
+            let client = Client::plain(raw);
+
+            let first = d.segment_loop("dl_a", &client, &shared, 0, None, "127.0.0.1", false).await;
+            assert!(matches!(first, SegEnd::Done));
+            assert!(shared.early_reconnect_used.load(Ordering::Relaxed));
+
+            let second = d.segment_loop("dl_a", &client, &shared, 1, None, "127.0.0.1", false).await;
+            assert!(matches!(second, SegEnd::Done));
+            assert_eq!(
+                closed_ranges(&stats),
+                vec![(0, 2 * cut - 1), (cut, 2 * cut - 1), (2 * cut, total - 1), (3 * cut, total - 1)],
+            );
+            let windows = stats.windows.lock();
+            let body_started = |start| windows.iter().find(|(from, ..)| *from == start).unwrap().2;
+            assert!(body_started(3 * cut) - body_started(2 * cut) >= Duration::from_secs(1));
+            assert_eq!(std::fs::read(part_path(&dir, "a.bin")).unwrap(), *data);
         });
         let _ = std::fs::remove_dir_all(&dir);
     }

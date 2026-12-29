@@ -135,7 +135,7 @@ The order matters. The model shows two shortcuts fail: clearing the handle witho
 
 ## Link downloads
 
-The split machinery already exists (`http_dl/driver/segments.rs`): a file of 8 MiB or more, from a server that answers a range request with 206 and has a strong validator, is cut into parts, and each part writes at its own offsets.
+The split machinery already exists (`http_dl/driver/segments.rs`): a file of 4 MiB or more, from a server that answers a range request with 206 and has a strong validator, is cut into parts, and each part writes at its own offsets.
 
 ### Connections per network
 
@@ -154,7 +154,7 @@ Two rules stop the slower network from holding up the end:
 
 ### A download that does not split
 
-A file under 8 MiB, a server without ranges or validators, or `split_off` set from an earlier refusal: nothing goes over mobile data. The download behaves exactly as today.
+A file under 8 MiB, a server without ranges or validators, or `split_off` set from an earlier refusal: nothing goes over mobile data. Eligible files from 4 MiB up to 8 MiB can split on the primary connection alone.
 
 ### Parts the server refuses on mobile data
 

@@ -171,3 +171,27 @@ fn a_waiting_buffer_becomes_due_after_the_max_age() {
     b.flush(&mut w).unwrap();
     assert!(!b.due(t0 + Duration::from_secs(10)));
 }
+
+#[test]
+fn smaller_blocks_batch_and_preserve_short_tail_after_failure() {
+    let block = 256 * 1024;
+    let data: Vec<u8> = (0..block * 2 + 37).map(|i| (i % 251) as u8).collect();
+    let mut b = WriteBuf::with_block(1000, data.len() as u64, block);
+    let (mut calls, mut disk) = (Vec::new(), Vec::new());
+    let now = Instant::now();
+    {
+        let mut w = sink(&mut calls, &mut disk);
+        for chunk in data.chunks(70_001) {
+            b.push(chunk, now, &mut w).unwrap();
+        }
+    }
+    assert_eq!(calls, vec![(1000, block), (1000 + block as u64, block)]);
+    let tail_offset = 1000 + (2 * block) as u64;
+    assert_eq!((b.written(), b.pending()), (tail_offset, 37));
+    assert!(b.flush(&mut |_, _| Err(io::ErrorKind::Other.into())).is_err());
+    assert_eq!((b.written(), b.pending()), (tail_offset, 37));
+    b.flush(&mut sink(&mut calls, &mut disk)).unwrap();
+    assert_eq!(calls.last(), Some(&(tail_offset, 37)));
+    assert_eq!(&disk[1000..], data.as_slice());
+    assert_eq!(b.written(), 1000 + data.len() as u64);
+}

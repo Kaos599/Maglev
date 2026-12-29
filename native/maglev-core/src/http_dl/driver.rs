@@ -1786,6 +1786,7 @@ pub(super) const WRITE_BUF_MAX_AGE: Duration = Duration::from_millis(250);
 /// `held`, segment `pos`). `received()` counts the bytes taken off the wire and may drive speed and overrun checks.
 /// `written()` moves only after a write returned `Ok`, so it can never be ahead of the file.
 pub(super) struct WriteBuf {
+    block: usize,
     buf: Vec<u8>,
     /// File offset of `buf[0]`; equals the number of bytes safely written (counted from offset 0).
     start: u64,
@@ -1799,8 +1800,13 @@ impl WriteBuf {
     }
 
     pub(super) fn with_capacity(offset: u64, remaining: u64) -> Self {
-        let capacity = remaining.min(WRITE_BUF_BYTES as u64) as usize;
-        WriteBuf { buf: Vec::with_capacity(capacity), start: offset, since: None }
+        Self::with_block(offset, remaining, WRITE_BUF_BYTES)
+    }
+
+    fn with_block(offset: u64, remaining: u64, block: usize) -> Self {
+        assert!(block > 0);
+        let capacity = remaining.min(block as u64) as usize;
+        WriteBuf { block, buf: Vec::with_capacity(capacity), start: offset, since: None }
     }
 
     /// Bytes on disk up to here (a file offset). Safe to persist.
@@ -1825,24 +1831,24 @@ impl WriteBuf {
     {
         while !data.is_empty() {
             if self.buf.is_empty() {
-                if data.len() >= WRITE_BUF_BYTES {
-                    let (block, rest) = data.split_at(WRITE_BUF_BYTES);
+                if data.len() >= self.block {
+                    let (block, rest) = data.split_at(self.block);
                     if let Err(err) = write(block, self.start) {
                         // Keep the failed block available for a flush at the same offset.
                         self.buf.extend_from_slice(block);
                         self.since = Some(now);
                         return Err(err);
                     }
-                    self.start += WRITE_BUF_BYTES as u64;
+                    self.start += self.block as u64;
                     data = rest;
                     continue;
                 }
                 self.since = Some(now);
             }
-            let take = (WRITE_BUF_BYTES - self.buf.len()).min(data.len());
+            let take = (self.block - self.buf.len()).min(data.len());
             self.buf.extend_from_slice(&data[..take]);
             data = &data[take..];
-            if self.buf.len() >= WRITE_BUF_BYTES {
+            if self.buf.len() >= self.block {
                 self.flush(write)?;
             }
         }
