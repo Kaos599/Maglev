@@ -92,17 +92,20 @@ object CodecProbe {
     /** Runs once, then returns the cached result. Never throws. */
     fun get(context: Context?): Map<String, Any?> {
         cached?.let { return it }
-        val result: Map<String, Any?> = try {
-            map(listCodecs(), Build.VERSION.SDK_INT, displayHdrTypes(context))
-        } catch (e: Throwable) {
-            linkedMapOf(
-                "avc" to "unknown", "hevc" to "unknown", "hevc10" to "unknown",
-                "av1" to "unknown", "av1_10" to "unknown", "vp9" to "unknown", "vp9_10" to "unknown",
-                "dolbyVision" to "unknown", "hdr10" to null, "hdr10plus" to null, "hlg" to null,
-            )
+        return synchronized(this) {
+            cached?.let { return@synchronized it }
+            val result: Map<String, Any?> = try {
+                map(listCodecs(), Build.VERSION.SDK_INT, displayHdrTypes(context))
+            } catch (e: Throwable) {
+                linkedMapOf(
+                    "avc" to "unknown", "hevc" to "unknown", "hevc10" to "unknown",
+                    "av1" to "unknown", "av1_10" to "unknown", "vp9" to "unknown", "vp9_10" to "unknown",
+                    "dolbyVision" to "unknown", "hdr10" to null, "hdr10plus" to null, "hlg" to null,
+                )
+            }
+            cached = result
+            result
         }
-        cached = result
-        return result
     }
 
     private fun listCodecs(): List<CodecDesc> =

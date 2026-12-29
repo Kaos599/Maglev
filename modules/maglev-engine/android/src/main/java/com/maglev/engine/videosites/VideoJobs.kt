@@ -347,8 +347,8 @@ object VideoJobs {
                 Log.w(TAG, "job failed: ${(t as? VideoSites.VideoSitesException)?.code ?: t.javaClass.simpleName}")
                 fail(c, id, VideoSites.FAILED)
             } finally {
+                readSlots.release(id)
                 running.remove(id)
-                synchronized(readSlots) { readSlots.remove(id) }
                 EngineHost.pollNow()
             }
             // A Try again that landed while this thread was leaving had its `kick` refused (the id still counted as
@@ -388,7 +388,7 @@ object VideoJobs {
      * already running. A read handed over by the card or resumed at `reading` is counted but never held back, and a
      * lower setting never stops a read that started. In memory only: it changes nothing on disk.
      */
-    private val readSlots: MutableSet<String> = HashSet()
+    private val readSlots = VideoReadSlots()
 
     private fun readLimit(): Int = try {
         (EngineHost.call { NativeCore.nativeGetEffectiveConfig() }["max_active_downloads"] as? Number)?.toInt()?.takeIf { it > 0 }
@@ -399,18 +399,17 @@ object VideoJobs {
     /** Waits for a read slot. False when the job moved on while it waited (Undo or Cancel). */
     private fun awaitReadSlot(c: Context, id: String): Boolean {
         var limit = readLimit()
-        var waited = 0
+        var refreshAt = android.os.SystemClock.elapsedRealtime() + 10_000
         while (true) {
-            synchronized(readSlots) {
-                if (id in readSlots || readSlots.size < limit) {
-                    readSlots.add(id)
-                    return true
-                }
-            }
+            if (EngineHost.videoHeld(c, id)) return false
             if (synchronized(VideoWork.lock) { VideoWork.load(c, id)?.optString("state") } != "waiting") return false
-            Thread.sleep(1000)
-            // The setting can change while a job waits.
-            if (++waited % 10 == 0) limit = readLimit()
+            if (readSlots.awaitAvailable(id, limit)) return true
+            // Timeout still observes cancellations and setting changes without a slot release.
+            val now = android.os.SystemClock.elapsedRealtime()
+            if (now >= refreshAt) {
+                limit = readLimit()
+                refreshAt = now + 10_000
+            }
         }
     }
 
@@ -443,7 +442,7 @@ object VideoJobs {
             return false
         }
         val holder = holderOf(id)
-        synchronized(readSlots) { readSlots.add(id) }
+        readSlots.reserve(id)
         // Cancel deletes the job under this lock and then kills the read by its holder. Checking the job and reserving
         // the holder in one step means a Cancel in between either leaves no job here (no read starts) or finds the
         // reservation to cancel; otherwise a cancelled job's read would run to its time limit.
@@ -453,7 +452,7 @@ object VideoJobs {
             here
         }
         if (!alive) {
-            synchronized(readSlots) { readSlots.remove(id) }
+            readSlots.release(id)
             return false
         }
         // A restored job may predate the local feature history.
@@ -505,7 +504,7 @@ object VideoJobs {
             return false
         } finally {
             limit.cancel(false)
-            synchronized(readSlots) { readSlots.remove(id) }
+            readSlots.release(id)
         }
         if (trimmed.optString("_type") == "playlist") {
             if (addKnownFile(c, id)) return false
