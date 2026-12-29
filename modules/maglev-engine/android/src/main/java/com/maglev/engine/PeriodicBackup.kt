@@ -194,6 +194,7 @@ internal object PeriodicBackup {
             }
             else -> error("Unknown backup command")
         }
-        return state.toString()
+        // Only this process knows whether a claim is live. Never persist it across a crash.
+        return state.put("running", running).toString()
     }
 }

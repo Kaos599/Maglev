@@ -9,7 +9,7 @@ import { parseBackup } from './migrate';
 const native = requireOptionalNativeModule<{ periodicBackup(command: string, payload: string): Promise<string> }>('MaglevEngine');
 type Store = Parameters<typeof recoverPeriodicBackup>[0];
 export type Schedule = Awaited<ReturnType<Store['load']>> & {
-  folder?: string; name?: string; failed?: boolean; retained?: number; options?: ScheduledRun['options'];
+  folder?: string; name?: string; failed?: boolean; running?: boolean; retained?: number; options?: ScheduledRun['options'];
 };
 
 export async function periodic<T = Schedule>(command: string, args: object = {}): Promise<T> {

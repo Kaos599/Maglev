@@ -1,7 +1,8 @@
 import { periodic, syncPeriodic, type Schedule } from '../../utils/backup/periodic';
 import React, { useCallback, useMemo, useRef, useState } from 'react';
 import { AppState, StyleSheet, Text } from 'react-native';
-import { Stack, useFocusEffect, useRouter } from 'expo-router';
+import { Stack, useFocusEffect, useIsFocused, useRouter } from 'expo-router';
+import { useForegroundPoll } from '../../utils/useForegroundPoll';
 import { maglevEngine } from 'maglev-engine';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, spacing, type } from '../../constants/theme';
@@ -62,16 +63,24 @@ export default function BackupSettings() {
   const focused = useRef(false);
   const focusGeneration = useRef(0);
   const scheduleRead = useRef(0);
-  const loadSchedule = useCallback(async () => {
+  const loadSchedule = useCallback(async (refresh = false) => {
     const read = ++scheduleRead.current;
-    setSchedule(undefined);
+    if (!refresh) setSchedule(undefined);
     try {
       const saved = await periodic('load');
-      if (read === scheduleRead.current) setSchedule(saved);
+      if (read !== scheduleRead.current) return;
+      setSchedule(saved);
+      setMessage(previous => previous?.text === copy.scheduleLoadFailed.text ? null : previous);
     } catch {
-      if (read === scheduleRead.current) setMessage({ tone: 'danger', ...copy.scheduleLoadFailed });
+      if (read !== scheduleRead.current) return;
+      setSchedule(undefined);
+      setMessage({ tone: 'danger', ...copy.scheduleLoadFailed });
     }
   }, []);
+  const onScreen = useIsFocused();
+  useForegroundPoll(async () => {
+    if (focused.current && !savingSchedule.current) await loadSchedule(true);
+  }, { enabled: onScreen && !!schedule?.running && !changing, intervalMs: 2000, initialDelayMs: 2000 });
   useFocusEffect(useCallback(() => {
     focused.current = true;
     setFocusVersion(++focusGeneration.current);
@@ -409,7 +418,7 @@ export default function BackupSettings() {
             <Text style={s.lead}>{hourlyContents(proposed)}</Text>
           </Dialog>
           {schedule?.retained ? <Caption>Maglev left an unfinished or changed file in your folder. Keep your last working copy. Automatic backups can continue.</Caption> : null}
-          {schedule?.failed || schedule?.cleanup ? <Caption>Backup unfinished. Choose the same folder again to renew access. Keep the previous copy until the next backup succeeds.</Caption> : null}
+          {!schedule?.running && (schedule?.failed || schedule?.cleanup) ? <Caption>Backup unfinished. Choose the same folder again to renew access. Keep the previous copy until the next backup succeeds.</Caption> : null}
           <Caption>{copy.secrets}</Caption>
           <Caption>{copy.notIncluded}</Caption>
         </>

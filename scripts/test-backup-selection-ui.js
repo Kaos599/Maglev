@@ -27,6 +27,7 @@ function screen({ storedStats = false, restore, schedule = {}, syncPeriodic = as
   let states = [], at = 0, tree;
   let focusSetup, focusCleanup;
   const listeners = new Set();
+  let poll;
   const calls = { exports: [], restores: [], picks: 0, starts: [] };
   let startResult = { started: 0, torrentsNotStarted: 0, pending: emptyPending, queuesMissing: 0 };
   let saveResult = { cancelled: true }, pickResult = { cancelled: true }, applyResult = {
@@ -56,13 +57,16 @@ function screen({ storedStats = false, restore, schedule = {}, syncPeriodic = as
   const parts = Object.fromEntries(['Banner', 'Button', 'ButtonPair', 'ListRow', 'Toggle', 'SectionHeader'].map((x) => [x, x]));
   const mock = {
     react: { __esModule: true, default: hooks, ...hooks },
+    '../../utils/useForegroundPoll': { useForegroundPoll: (refresh, options) => {
+      poll = options.enabled ? refresh : undefined;
+    } },
     'react-native': { StyleSheet: { create: (x) => x }, Text: 'Text',
       AppState: { addEventListener: (event, fn) => {
         assert.equal(event, 'change');
         listeners.add(fn);
         return { remove: () => listeners.delete(fn) };
       } } },
-    'expo-router': { Stack: { Screen: 'Stack.Screen' }, useRouter: () => ({ push() {} }),
+    'expo-router': { Stack: { Screen: 'Stack.Screen' }, useRouter: () => ({ push() {} }), useIsFocused: () => true,
       useFocusEffect: (fn) => { if (!focusSetup) { focusSetup = fn; focusCleanup = fn(); } } },
     'maglev-engine': { maglevEngine: { pickFolder: async () => ({ uri: 'content://folder', displayName: 'Copies', permissionPersisted: true }) } },
     '../../utils/backup/periodic': { periodic: async (command, args) => {
@@ -137,6 +141,7 @@ function screen({ storedStats = false, restore, schedule = {}, syncPeriodic = as
     blur: () => { if (focusCleanup) focusCleanup(); },
     appState: state => listeners.forEach(fn => fn(state)),
     subscriptions: () => listeners.size,
+    poll: () => poll,
     focus: () => { if (focusSetup) focusCleanup = focusSetup(); render(); } };
 }
 
@@ -305,6 +310,24 @@ function screen({ storedStats = false, restore, schedule = {}, syncPeriodic = as
     assert.equal(foreground.subscriptions(), 0);
     foreground.focus();
     assert.equal(foreground.subscriptions(), 1);
+    const running = screen({ schedule: { ...saved, running: true } });
+    await settle(running);
+    assert(!running.rows('Caption').some(row => String(row.props.children).includes('Backup unfinished')),
+      'a pending backup is not a failure');
+    assert(running.poll(), 'track completion while the worker is writing');
+    running.setSchedule({ ...saved, running: false, failed: false, current: { verifiedAt: 123 } });
+    await running.poll()();
+    await settle(running);
+    assert.equal(running.poll(), undefined, 'stop checking once the worker finishes');
+    assert.match(running.find('ListRow', p => p.title === 'Hourly backups').props.subtitle, /Last saved/);
+    running.setSchedule(Promise.reject(Error('load failed')));
+    running.appState('active');
+    await settle(running);
+    assert(running.find('Banner', p => p.title === copy.scheduleLoadFailed.text));
+    running.setSchedule(saved);
+    running.appState('active');
+    await settle(running);
+    assert(!running.find('Banner', p => p.title === copy.scheduleLoadFailed.text), 'successful reload clears the load error');
     const ui = screen({ schedule: saved, storedStats: true });
     await settle(ui);
     await ui.press(folderRow(ui));
