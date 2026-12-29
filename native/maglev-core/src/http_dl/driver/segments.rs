@@ -3821,9 +3821,12 @@ mod tests {
         let d = manager(&dir);
         let t0 = Instant::now();
         d.add(&format!("http://127.0.0.1:{port}/big.bin"), r#"{"segments":4}"#).unwrap();
-        // The engine's own count of running parts, once the server has refused all four.
+        // The server counts refusals before sending the 429s. Wait for the engine to
+        // drain those requests during Retry-After before counting retries.
+        let mut drained = false;
         let mut most_after = 0u64;
         loop {
+            let refused = stats.refused.load(Ordering::SeqCst);
             let snap = d.snapshots();
             let cur = snap.first().cloned().unwrap_or(Value::Null);
             if cur["state"] == "finished" {
@@ -3831,14 +3834,20 @@ mod tests {
             }
             assert!(cur["state"] != "error", "download failed: {cur}");
             assert!(t0.elapsed() < Duration::from_secs(60), "timed out: {cur}");
-            if stats.refused.load(Ordering::SeqCst) >= 4 {
-                most_after = most_after.max(cur["segments_active"].as_u64().unwrap_or(0));
+            let active = cur["segments_active"].as_u64().unwrap_or(0);
+            if refused == 4 && active == 0 {
+                drained = true;
+            }
+            if drained {
+                most_after = most_after.max(active);
             }
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
         assert_eq!(std::fs::read(dir.join("big.bin")).unwrap(), *data);
         assert_eq!(stats.refused.load(Ordering::SeqCst), 4);
         assert!(t0.elapsed() >= Duration::from_millis(950), "did not wait Retry-After: {:?}", t0.elapsed());
+        assert!(drained, "no idle interval after a full refusal");
+        assert_eq!(stats.wifi_max.load(Ordering::SeqCst), 1, "server served concurrent retries");
         assert_eq!(most_after, 1, "more than one part at a time after a full refusal");
         assert!(!stats.ranges.lock().iter().any(|r| r.ends_with('-')), "fell back: {:?}", stats.ranges.lock());
         assert!(d.inner.lock().records.values().all(|r| !r.split_off));

@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
-const { targets, plan, validateReports, writeCache } = require('./model-shards.js');
+const { targets, plan, hasReusableResult, validateReports, writeCache } = require('./model-shards.js');
 
 // Discover the expected set independently, as check-models.js does when called on a folder.
 function files(target) {
@@ -50,7 +50,11 @@ assert.throws(() => validateReports(expectedReports, [results[0], { ...results[1
 const temporary = fs.mkdtempSync(path.join(process.cwd(), '.model-cache-test-'));
 try {
   const cache = path.join(temporary, 'models');
+  assert.equal(hasReusableResult(expectedReports, cache), false);
   writeCache(cache, merged);
+  assert.equal(hasReusableResult(expectedReports, cache), true);
+  assert.equal(hasReusableResult([{ marker: 'new' }, expectedReports[1]], cache), true);
+  assert.equal(hasReusableResult([{ marker: 'old-toolchain' }], cache), false);
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(cache, 'timings.json'))), merged.timings);
   assert.deepEqual(fs.readdirSync(path.join(cache, 'passed')).sort(), merged.markers.sort());
   // A failed or stale report cannot replace an already published cache.
@@ -84,6 +88,14 @@ try {
     return proc;
   }
   const modelOutcomes = ['success', 'failure', 'cancelled', 'skipped', undefined];
+  const apkGate = stepShell('Require assembly and Android checks');
+  for (const assembly of modelOutcomes) {
+    for (const checks of modelOutcomes) {
+      const result = runGate(apkGate, { ASSEMBLY: assembly ?? '', CHECKS: checks ?? '' });
+      const passed = assembly === 'success' && checks === 'success';
+      assert.equal(result.status, passed ? 0 : 1, `APK result ${assembly}/${checks}`);
+    }
+  }
   for (const mode of ['true', 'false', '', 'maybe', 'True']) {
     for (const status of modelOutcomes) {
       const valid = (mode === 'true' || mode === 'false') && status === 'success';
@@ -121,7 +133,7 @@ try {
     }
   }
   assert.deepEqual(failures, []);
-  console.log('Models and CI result gates: passed');
+  console.log('Models, APK and CI result gates passed');
 } finally {
   fs.rmSync(temporary, { recursive: true, force: true });
 }
