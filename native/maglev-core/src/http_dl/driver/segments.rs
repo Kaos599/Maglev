@@ -288,14 +288,21 @@ impl AdaptiveSlots {
         queued: usize,
         eligible: impl FnOnce() -> bool,
     ) {
-        if room.next_try.is_none() && remaining + 1 == room.now && queued >= 2 && eligible() {
-            self.sample(room, now, bytes, true);
+        // Even when the last range can only replace the finisher, a flat trial
+        // should drain before that replacement is admitted.
+        let can_grow = queued >= 2 && room.now < self.ceiling;
+        if room.next_try.is_none() && remaining + 1 == room.now && (can_grow || self.trial.is_some()) && eligible() {
+            self.measure(room, now, bytes, true, can_grow);
         }
     }
 
     /// Compare complete windows at full occupancy. A saturated link, where extra
     /// connections bought at most 5%, keeps the previous count for the rest of the run.
     fn sample(&mut self, room: &mut Room, now: Instant, bytes: u64, eligible: bool) {
+        self.measure(room, now, bytes, eligible, true);
+    }
+
+    fn measure(&mut self, room: &mut Room, now: Instant, bytes: u64, eligible: bool, can_grow: bool) {
         if room.next_try.is_some() || (self.trial.is_none() && room.now >= self.ceiling) {
             return;
         }
@@ -325,7 +332,7 @@ impl AdaptiveSlots {
                 return;
             }
         }
-        if room.now < self.ceiling {
+        if can_grow && room.now < self.ceiling {
             self.trial = Some((room.now, speed));
             room.now = (room.now * 2).min(self.ceiling);
             room.most = room.now;
@@ -771,13 +778,31 @@ enum NotTaken {
     Odd,
 }
 
+/// A task can issue several requests for the same part. Its first written
+/// prefix proves service, but says nothing about a reconnect still opening.
+struct WorkerPart {
+    idx: AtomicUsize,
+    request_from: AtomicU64,
+}
+
+impl WorkerPart {
+    fn new(idx: usize) -> Self {
+        Self { idx: AtomicUsize::new(idx), request_from: AtomicU64::new(u64::MAX) }
+    }
+
+    fn current_request_moved(&self, layout: &[Segment]) -> bool {
+        layout.get(self.idx.load(Ordering::Relaxed))
+            .is_some_and(|s| s.pos > self.request_from.load(Ordering::Relaxed))
+    }
+}
+
 /// A free connection asks for the tail `mid..=end` of the part `from`.
 struct Takeover {
     from: usize,
     mid: u64,
     end: u64,
     /// `Running::part` of the taker, set once the tail is its own.
-    part: Arc<AtomicUsize>,
+    part: Arc<WorkerPart>,
 }
 
 impl Takeover {
@@ -786,7 +811,7 @@ impl Takeover {
         match reply {
             PartReply::Body => {
                 let idx = shared.take_tail(self.from, self.mid, self.end).ok_or(NotTaken::Late)?;
-                self.part.store(idx, Ordering::Relaxed);
+                self.part.idx.store(idx, Ordering::Relaxed);
                 Ok(idx)
             }
             PartReply::Refused { retry_after } => Err(NotTaken::Busy { retry_after }),
@@ -798,7 +823,7 @@ impl Takeover {
 /// What the coordinator knows about a segment task, by tokio task id.
 struct Running {
     /// The part it writes, or `NO_PART`.
-    part: Arc<AtomicUsize>,
+    part: Arc<WorkerPart>,
     mobile: bool,
     started: Instant,
     /// Where the part stood when the task began.
@@ -819,7 +844,7 @@ enum Lane {
 
 impl Running {
     fn idx(&self) -> usize {
-        self.part.load(Ordering::Relaxed)
+        self.part.idx.load(Ordering::Relaxed)
     }
 
     /// Bytes of the part were written since the task began, so the server took its request.
@@ -1170,7 +1195,9 @@ impl Downloads {
                     if room.now < room.most && !waiting.is_empty() {
                         let layout = shared.snapshot();
                         let moving = shared.resting.load(Ordering::Relaxed) == 0
-                            && running.values().filter(|r| !r.mobile).all(|r| r.moved(&layout));
+                            && running.values().filter(|r| !r.mobile).all(|r| {
+                                if automatic { r.part.current_request_moved(&layout) } else { r.moved(&layout) }
+                            });
                         if (!automatic || !limited) && room.one_more(wifi_n, moving, now) {
                             // This deadline follows an admitted trial, never a refusal.
                             // A new 429/503 replaces it with the full server backoff.
@@ -1250,9 +1277,11 @@ impl Downloads {
                                             && shared.resting.load(Ordering::Relaxed) == 0
                                             && shared.server_waits.load(Ordering::Relaxed) == 0
                                             && shared.wait_ms.load(Ordering::Relaxed) == 0
-                                            && layout.len() < MAX_LAYOUT_PARTS && running.values().all(|r| r.moved(&layout))
+                                            && layout.len() < MAX_LAYOUT_PARTS && info.part.current_request_moved(&layout)
+                                            && running.values().all(|r| r.part.current_request_moved(&layout))
                                             && self.global_down_bps().is_none()
-                                            && self.update(id, |r, _| r.state == State::Downloading && r.down_limit_bps == 0) == Some(true)
+                                            && self.inner.lock().records.get(id)
+                                                .is_some_and(|r| r.state == State::Downloading && r.down_limit_bps == 0)
                                     });
                                 }
                             }
@@ -1506,7 +1535,7 @@ impl Downloads {
                             // Never attribute mobile data, throttling or a retry to a change of Wi-Fi count.
                             let eligible = !limited && !held_back && waited == 0 && calm && mobile_n == 0
                                 && wifi_n == room.now && (!waiting.is_empty() || room.now == slots.ceiling)
-                                && running.values().all(|r| r.moved(&layout));
+                                && running.values().all(|r| r.part.current_request_moved(&layout));
                             slots.sample(&mut room, now, bytes, eligible);
                         }
                         if takeovers && free && calm && welcome && !limited && now >= takeover_at {
@@ -1522,7 +1551,7 @@ impl Downloads {
                                 })
                                 .max_by(|a, b| a.0.total_cmp(&b.0));
                             if let Some((_, from, mid, end)) = slowest {
-                                let part = Arc::new(AtomicUsize::new(NO_PART));
+                                let part = Arc::new(WorkerPart::new(NO_PART));
                                 let take = Takeover { from, mid, end, part: part.clone() };
                                 self.spawn_task(&mut set, &mut running, id, client, &mut lanes, &shared, part, mid, Some(take), typed_host, Lane::Primary);
                                 wifi_n += 1;
@@ -1732,7 +1761,7 @@ impl Downloads {
         kind: Lane,
     ) {
         let from = shared.segs.lock()[idx].pos;
-        let part = Arc::new(AtomicUsize::new(idx));
+        let part = Arc::new(WorkerPart::new(idx));
         self.spawn_task(set, running, id, client, lanes, shared, part, from, None, typed_host, kind);
     }
 
@@ -1746,7 +1775,7 @@ impl Downloads {
         client: &Client,
         lanes: &mut [Vec<Client>; 2],
         shared: &Arc<PartsShared>,
-        part: Arc<AtomicUsize>,
+        part: Arc<WorkerPart>,
         from: u64,
         take: Option<Takeover>,
         typed_host: &str,
@@ -1761,8 +1790,9 @@ impl Downloads {
             .or_else(|| self.own_client(id, mobile))
             .unwrap_or_else(|| client.clone());
         let (me, id2, client2, sh, host) = (self.clone(), id.to_string(), lane.clone(), shared.clone(), typed_host.to_string());
-        let idx = part.load(Ordering::Relaxed);
-        let abort = set.spawn(async move { (idx, me.segment_loop(&id2, &client2, &sh, idx, take, &host, kind).await) });
+        let idx = part.idx.load(Ordering::Relaxed);
+        let worker = part.clone();
+        let abort = set.spawn(async move { (idx, me.segment_loop(&id2, &client2, &sh, &worker, take, &host, kind).await) });
         let task = abort.id();
         running.insert(task, Running { part, mobile, started: Instant::now(), from, abort, lane });
     }
@@ -1938,13 +1968,14 @@ impl Downloads {
         id: &str,
         client: &Client,
         shared: &Arc<PartsShared>,
-        mut idx: usize,
+        part: &WorkerPart,
         mut take: Option<Takeover>,
         typed_host: &str,
         kind: Lane,
     ) -> SegEnd {
         let mobile = kind == Lane::Mobile;
         let mut trial = kind == Lane::Trial;
+        let mut idx = part.idx.load(Ordering::Relaxed);
         let _live = ActiveTick::new(shared);
         let _mobile = mobile.then(|| MobileTick::new(shared));
         let mut attempts = 0u32;
@@ -1969,6 +2000,9 @@ impl Downloads {
             let Some((builder, picker)) = self.build_part_get(id, client, pos, end, &shared.validator) else {
                 return SegEnd::Stopped;
             };
+            // Publish the new baseline before asking. It remains in force even
+            // after a refusal until the coordinator has collected this worker.
+            part.request_from.store(pos, Ordering::Relaxed);
             let asked = Instant::now();
             let answer = send_following(client, builder, &picker);
             let answer = match &take {
@@ -2124,6 +2158,8 @@ impl Downloads {
             if mobile {
                 return SegEnd::MobileLost;
             }
+            // Invalidate the old prefix before entering or leaving retry sleep.
+            part.request_from.store(pos, Ordering::Relaxed);
             if stored.is_ok() && pos.saturating_sub(request_start) >= EARLY_RECONNECT_BYTES
                 && attempts < MAX_ATTEMPTS && !self.is_offline()
                 && !shared.early_reconnect_used.swap(true, Ordering::Relaxed)
@@ -2300,6 +2336,21 @@ mod tests {
         slots.sample(&mut room, at(500), 4 * mib, false);
         slots.sample_before_refill(&mut room, at(990), 10 * mib, 7, 4, || true);
         assert_eq!((room.now, slots.ceiling), (4, 4));
+    }
+
+    #[test]
+    fn a_final_refill_can_drain_a_flat_trial_but_never_grows_the_window() {
+        let start = Instant::now();
+        let mib = 1024 * 1024;
+        for (moved, expected) in [(4, 4), (8, 8)] {
+            let mut room = Room::new(4);
+            let mut slots = AdaptiveSlots::new(16, start, 0);
+            slots.sample(&mut room, start + Duration::from_millis(250), 4 * mib, true);
+            assert_eq!(room.now, 8);
+            slots.sample_before_refill(&mut room, start + Duration::from_millis(500), (4 + moved) * mib, 7, 1, || true);
+            assert_eq!((room.now, room.most), (expected, expected));
+            assert!(slots.trial.is_none());
+        }
     }
 
     #[test]
@@ -3400,7 +3451,7 @@ mod tests {
             let raw = librqbit::maglev_tls::client_builder().no_proxy().build().unwrap();
             let client = Client::plain(raw.clone());
             let writable = Arc::new(PartsShared::new(file.try_clone().unwrap(), segs.clone(), total, ETAG.into(), 0, Arc::default()));
-            let stop = d.segment_loop("dl_a", &client, &writable, 0, None, "127.0.0.1", Lane::Primary).await;
+            let stop = d.segment_loop("dl_a", &client, &writable, &WorkerPart::new(0), None, "127.0.0.1", Lane::Primary).await;
             assert!(matches!(stop, SegEnd::Done));
             assert_eq!(closed_ranges(&stats), vec![(0, total - 1), (64 * 1024, total - 1)]);
             assert_eq!(writable.snapshot()[0].pos, total);
@@ -3408,7 +3459,7 @@ mod tests {
             assert_eq!(std::fs::read(part_path(&dir, "a.bin")).unwrap(), data.as_slice());
 
             let unwritable = Arc::new(PartsShared::new(full.try_clone().unwrap(), segs, total, ETAG.into(), 0, Arc::default()));
-            let stop = d.segment_loop("dl_a", &client, &unwritable, 0, None, "127.0.0.1", Lane::Mobile).await;
+            let stop = d.segment_loop("dl_a", &client, &unwritable, &WorkerPart::new(0), None, "127.0.0.1", Lane::Mobile).await;
             assert!(matches!(stop, SegEnd::Fatal(Event::Enospc)));
             assert_eq!(unwritable.snapshot()[0].pos, 0);
 
@@ -3419,6 +3470,47 @@ mod tests {
             assert_eq!(d.state_of("dl_a"), Some(State::Paused(PauseReason::Storage)));
         });
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_reconnect_must_write_again_before_auto_can_expand() {
+        let (rt, dir, d, file) = super::super::tests::gap_download("retry_evidence");
+        let cut = EARLY_RECONNECT_BYTES;
+        let total = 2 * cut;
+        let data = Arc::new(sample(total as usize));
+        let shared = Arc::new(PartsShared::new(file, plan_split(total, 1), total, ETAG.into(), 0, Arc::default()));
+        rt.block_on(async {
+            let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+            let port = listener.local_addr().unwrap().port();
+            d.update("dl_a", |r, _| r.url = format!("http://127.0.0.1:{port}/file.bin"));
+            let client = Client::plain(librqbit::maglev_tls::client_builder().no_proxy().build().unwrap());
+            let part = WorkerPart::new(0);
+            let stats = Arc::new(Stats::default());
+            let server = async {
+                let (first, _) = listener.accept().await.unwrap();
+                answer(first, data.clone(), Mode::ShortBody(cut as usize), stats.clone()).await.unwrap();
+                let (retry, _) = listener.accept().await.unwrap();
+                // Hold the retry before headers, just as a sibling finishes.
+                let layout = shared.snapshot();
+                assert_eq!(layout[0].pos, cut);
+                assert_eq!(shared.resting.load(Ordering::Relaxed), 0);
+                assert!(!part.current_request_moved(&layout));
+                answer(retry, data.clone(), Mode::LimitFor(0, 60), stats.clone()).await.unwrap();
+            };
+            let worker = d.segment_loop("dl_a", &client, &shared, &part, None, "127.0.0.1", Lane::Trial);
+            let (_, end) = tokio::time::timeout(Duration::from_secs(10), async { tokio::join!(server, worker) }).await.unwrap();
+            assert!(matches!(end, SegEnd::Refused { retry_after: Some(d), .. } if d == Duration::from_secs(60)));
+            assert_eq!(closed_ranges(&stats), vec![(0, total - 1), (cut, total - 1)]);
+            // The refusal is still waiting for the coordinator to consume it.
+            let start = Instant::now();
+            let mut room = Room::new(4);
+            let mut slots = AdaptiveSlots::new(16, start, 0);
+            slots.sample_before_refill(&mut room, start + Duration::from_secs(1), cut, 3, 4, || {
+                part.current_request_moved(&shared.snapshot())
+            });
+            assert_eq!(room.now, 4);
+        });
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
@@ -3434,11 +3526,13 @@ mod tests {
             let raw = librqbit::maglev_tls::client_builder().no_proxy().build().unwrap();
             let client = Client::plain(raw);
 
-            let first = d.segment_loop("dl_a", &client, &shared, 0, None, "127.0.0.1", Lane::Primary).await;
+            let part = WorkerPart::new(0);
+            let first = d.segment_loop("dl_a", &client, &shared, &part, None, "127.0.0.1", Lane::Primary).await;
             assert!(matches!(first, SegEnd::Done));
+            assert!(part.current_request_moved(&shared.snapshot()));
             assert!(shared.early_reconnect_used.load(Ordering::Relaxed));
 
-            let second = d.segment_loop("dl_a", &client, &shared, 1, None, "127.0.0.1", Lane::Primary).await;
+            let second = d.segment_loop("dl_a", &client, &shared, &WorkerPart::new(1), None, "127.0.0.1", Lane::Primary).await;
             assert!(matches!(second, SegEnd::Done));
             assert_eq!(
                 closed_ranges(&stats),
