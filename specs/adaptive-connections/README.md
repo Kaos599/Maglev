@@ -47,3 +47,5 @@ An ETag is scoped to a resource. In RangeSafety, Body models accepting the rest 
 Wait and Reconnect model a longer refusal followed by a shorter one. The current request must have written bytes for the coordinator to count it as served. Cancel models a split falling back while a worker waits after an error. The coordinator joins all workers and keeps the latest applicable deadline before replacing the split. The Stale and Forget controls each violate Deadline.
 
 The model abstracts a saved prefix and one affected replacement. The loopback tests check actual response ordering and progress on independent ranges. The model does not predict speed or represent a complete HTTP client.
+
+FreeSlot models a successful sibling vacating a slot. A primary part with a positive 429 or 503 delay stays in deferred until its own deadline. Other ready parts can still be admitted at the reduced cap. A replacement covering all missing bytes waits for all pending ranges. RangeSafety-Slot shows that returning the refused part to the ready queue immediately violates Deadline.

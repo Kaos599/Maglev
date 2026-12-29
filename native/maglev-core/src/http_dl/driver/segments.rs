@@ -15,8 +15,8 @@
 //! - A 429 or 503 on a segment is a refusal: servers such as proof.ovh.net allow a few connections
 //!   per address and refuse the rest, then hold new connections for minutes. The refused segment waits, the parts
 //!   that were accepted keep going, the connection cap drops to what the server accepted, and each finished part
-//!   hands its connection slot to the next waiting segment at once. Its `Retry-After` is only about one connection
-//!   more: until it is over no further one is tried, and later ones come back one at a time, with a longer wait after
+//!   hands its slot to the next eligible segment. An explicit delay holds the refused range out of the ready queue,
+//!   even when a slot opens. Extra connections also wait, then come back one at a time, with a longer wait after
 //!   every refusal (`Room`). Only when the server refuses the download itself (no other Wi-Fi connection is open, and
 //!   none brought bytes since the refused request was sent) does no Wi-Fi request start before its `Retry-After` is
 //!   over; then the download goes on one segment at a time. Nothing already written is thrown away. What a run learned
@@ -1159,6 +1159,8 @@ impl Downloads {
             let mut cutting: HashSet<usize> = HashSet::new();
             // Taken tails the server did not give again. They wait until nothing else is left to do.
             let mut aside: Vec<usize> = Vec::new();
+            // Only refused ranges need storage. Each is owned by exactly one queue or worker.
+            let mut deferred: Vec<(usize, Instant)> = Vec::new();
             // How often in a row a request with nothing beside it was refused: for a tail with nothing else left to do, or
             // for any part once there is only one connection.
             let mut refused_itself = 0u32;
@@ -1166,7 +1168,12 @@ impl Downloads {
             let mut tail_checked = false;
             let outcome = loop {
                 let now = Instant::now();
-                if running.is_empty() && waiting.is_empty() {
+                deferred.retain(|&(idx, until)| {
+                    if now < until { return true; }
+                    waiting.push_back(idx);
+                    false
+                });
+                if running.is_empty() && waiting.is_empty() && deferred.is_empty() {
                     waiting.extend(aside.drain(..));
                 }
                 let ready = resume_at.is_none_or(|t| now >= t);
@@ -1233,7 +1240,7 @@ impl Downloads {
                 }
                 // Only a taker still waiting for its answer may be left once every part is written.
                 let asking = running.values().all(|r| r.idx() == NO_PART);
-                if nothing_left(waiting.len(), aside.len(), asking, set.len(), || {
+                if nothing_left(waiting.len() + deferred.len(), aside.len(), asking, set.len(), || {
                     shared.segs.lock().iter().all(|s| s.pos > s.end)
                 }) {
                     break Outcome::AllDone;
@@ -1301,7 +1308,7 @@ impl Downloads {
                         let tail = shared.is_taken(idx) && end.as_ref().is_some_and(SegEnd::ends_the_run);
                         if tail {
                             takeovers = false;
-                            if !running.is_empty() || !waiting.is_empty() {
+                            if !running.is_empty() || !waiting.is_empty() || !deferred.is_empty() {
                                 aside.push(idx);
                                 continue;
                             }
@@ -1341,8 +1348,13 @@ impl Downloads {
                             Some(SegEnd::NotTaken(NotTaken::Odd)) => takeovers = false,
                             Some(SegEnd::Refused { asked, retry_after }) => {
                                 // The server took the others (or none): it stays at that many connections for now.
-                                waiting.push_back(idx);
-                                refused = room.refused(wifi_n, asked, retry_after, Instant::now());
+                                let now = Instant::now();
+                                if let Some(delay) = retry_after.filter(|d| !d.is_zero()) {
+                                    deferred.push((idx, now + delay));
+                                } else {
+                                    waiting.push_back(idx);
+                                }
+                                refused = room.refused(wifi_n, asked, retry_after, now);
                             }
                             Some(SegEnd::Fallback { refused: Some(_) }) if !shared.share => break Outcome::Refused,
                             Some(SegEnd::Fallback { .. }) => break Outcome::Fallback,
@@ -1424,7 +1436,8 @@ impl Downloads {
                             clock.on_bytes(now, delta);
                         }
                         // Waiting out the server's Retry-After, tick by tick, is not a stall either.
-                        let held_back = resume_at.is_some() || shared.retry_until.lock().is_some_and(|t| t > now);
+                        let held_back = resume_at.is_some() || shared.retry_until.lock().is_some_and(|t| t > now)
+                            || (running.is_empty() && !deferred.is_empty());
                         if held_back {
                             clock.excuse(last_report.elapsed(), now);
                         }
@@ -1570,7 +1583,7 @@ impl Downloads {
             if matches!(outcome, Outcome::Fallback | Outcome::Refused | Outcome::Expired | Outcome::Stalled)
                 || (matches!(outcome, Outcome::Page) && held_of(&layout) == 0)
             {
-                let deadline = *shared.retry_until.lock();
+                let deadline = (*shared.retry_until.lock()).max(deferred.iter().map(|&(_, until)| until).max());
                 if let Some(until) = deadline.max(resume_at).filter(|t| *t > Instant::now()) {
                     tokio::time::sleep_until(until.into()).await;
                 }
@@ -2531,7 +2544,7 @@ mod tests {
             let mib = if slots == 16 { 64 } else { 32 };
             let data = Arc::new(sample(mib * 1024 * 1024 + 5));
             let dir = tmpdir(&format!("auto-{slots}-{requested}"));
-            let (port, stats) = serve(data.clone(), Mode::LimitFor(slots, 60)).await;
+            let (port, stats) = serve(data.clone(), Mode::LimitFor(slots, 6)).await;
             let d = manager(&dir);
             let start = Instant::now();
             let options = format!(r#"{{"segments":{requested}}}"#);
@@ -5020,30 +5033,32 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// A part is needed, unlike a tail. The server refused it beside two others and named ten minutes: that is about one
-    /// more connection, so the part goes to the first connection that is free.
+    /// Even when a sibling finishes, an explicit delay still applies to the refused offset.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn a_refused_part_starts_on_the_first_free_connection() {
+    async fn a_refused_part_observes_its_deadline_after_a_slot_opens() {
         let dir = tmpdir("part-busy");
         let data = Arc::new(sample(BIG));
-        let (port, stats) = serve(data.clone(), Mode::LastBusy(600)).await;
+        let (port, stats) = serve(data.clone(), Mode::LastBusy(2)).await;
         let d = manager(&dir);
         d.add(&format!("http://127.0.0.1:{port}/big.bin"), r#"{"segments":3}"#).unwrap();
         wait_for(&d, "finished").await;
         assert_eq!(std::fs::read(dir.join("big.bin")).unwrap(), *data);
+        let refused = stats.refused_at.lock().unwrap();
+        let start = plan_split(BIG as u64, 3)[2].start;
+        let retry = stats.windows.lock().iter().find(|w| w.0 == start).unwrap().2;
+        assert!(retry.duration_since(refused) >= Duration::from_secs(2));
         assert_eq!(stats.refused.load(Ordering::SeqCst), 1);
         assert!(!stats.ranges.lock().iter().any(|r| r.ends_with('-')), "fell back to one connection");
         assert!(d.inner.lock().records.values().all(|r| !r.split_off));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// Eight parts, and a server that allows one connection and tells every other one to come back in ten minutes. The
-    /// next part starts as soon as the one connection is free, and no other one is tried before the ten minutes.
+    /// A refusal with no positive delay still allows immediate reuse of the accepted slot.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn one_allowed_connection_goes_from_part_to_part_without_a_wait() {
         let dir = tmpdir("one-allowed");
         let data = Arc::new(sample(BIG));
-        let (port, stats) = serve(data.clone(), Mode::LimitFor(1, 600)).await;
+        let (port, stats) = serve(data.clone(), Mode::LimitFor(1, 0)).await;
         let d = manager(&dir);
         d.add(&format!("http://127.0.0.1:{port}/big.bin"), r#"{"segments":8}"#).unwrap();
         wait_for(&d, "finished").await;
@@ -5103,30 +5118,28 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// One part is told to come back in ten minutes, and another one's answer ends the split. The one connection that
-    /// goes on from there is the only one, so it does not wait for a refusal that was about one more.
+    /// A whole-file fallback would cover the refused range and must respect its explicit delay.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn one_connection_takes_over_without_waiting_for_a_refused_part() {
+    async fn a_whole_response_cannot_release_a_refused_offset() {
         let dir = tmpdir("fallback-busy");
         let data = Arc::new(sample(BIG));
-        let (port, stats) = serve(data.clone(), Mode::OneBusyOneWhole(600)).await;
+        let (port, stats) = serve(data.clone(), Mode::OneBusyOneWhole(2)).await;
         let d = manager(&dir);
         d.add(&format!("http://127.0.0.1:{port}/big.bin"), r#"{"segments":3}"#).unwrap();
         wait_for(&d, "finished").await;
         assert_eq!(std::fs::read(dir.join("big.bin")).unwrap(), *data);
+        assert!(stats.refused_at.lock().unwrap().elapsed() >= Duration::from_secs(2));
         assert!(stats.refused.load(Ordering::SeqCst) >= 1, "no part was refused");
         assert!(d.inner.lock().records.values().all(|r| r.split_off));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// Only one connection is allowed, and the first refusal says ten minutes. The connection that is served goes silent
-    /// and the stall rule ends it. The next request is refused for one second: the ten minutes were about a second
-    /// connection beside the one that was served, so the download waits the one second.
+    /// A served connection stalls after an earlier refusal has expired. The new refusal still applies.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn an_older_refusal_says_nothing_once_a_served_connection_has_stalled() {
         let dir = tmpdir("stall-refused");
         let data = Arc::new(sample(BIG));
-        let (port, stats) = serve(data.clone(), Mode::SilentFirst(600)).await;
+        let (port, stats) = serve(data.clone(), Mode::SilentFirst(3)).await;
         let d = manager(&dir);
         d.add(&format!("http://127.0.0.1:{port}/big.bin"), r#"{"segments":2}"#).unwrap();
         // 40 s of silence, then a second or two for the stall and for the refusal.

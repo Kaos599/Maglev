@@ -1,6 +1,6 @@
 -------------------------- MODULE RangeSafety --------------------------
 EXTENDS Naturals
-CONSTANTS TrustTag, Stale, Forget
+CONSTANTS TrustTag, Stale, Forget, SkipWait
 VARIABLES phase, time, bound, mixed, early
 vars == <<phase, time, bound, mixed, early>>
 Init == /\ phase = "prefix" /\ time = 0 /\ bound = 0 /\ mixed = FALSE /\ early = FALSE
@@ -23,12 +23,16 @@ Reconnect == /\ phase = "retry" /\ phase' = "queued"
 Cancel == /\ phase = "retry" /\ phase' = "queued"
           /\ bound' = IF Forget THEN 0 ELSE bound
           /\ UNCHANGED <<time, mixed, early>>
+\* A sibling finishes different bytes. Its free slot does not release the refused range.
+FreeSlot == /\ phase = "retry" /\ phase' = "queued"
+            /\ bound' = IF SkipWait THEN 0 ELSE bound
+            /\ UNCHANGED <<time, mixed, early>>
 Send == /\ phase = "queued" /\ time >= bound
         /\ phase' = "done" /\ early' = (time < 3)
         /\ UNCHANGED <<time, bound, mixed>>
 Tick == /\ time < 3 /\ time' = time + 1
         /\ UNCHANGED <<phase, bound, mixed, early>>
-Next == Body \/ Wait \/ Reconnect \/ Cancel \/ Send \/ Tick
+Next == Body \/ Wait \/ Reconnect \/ Cancel \/ FreeSlot \/ Send \/ Tick
         \/ (phase \in {"done","stop"} /\ UNCHANGED vars)
 Spec == Init /\ [][Next]_vars
 OneTarget == ~mixed
