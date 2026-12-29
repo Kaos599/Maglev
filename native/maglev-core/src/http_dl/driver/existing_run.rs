@@ -44,7 +44,7 @@ fn different_notice(wanted: &str, name: &str) -> String {
 
 impl Downloads {
     /// Looks at `wanted` in the record's folder. Reads the network only for a few slices of a finished file or a part.
-    pub(super) async fn inspect_link(&self, id: &str, client: &Client, reply: &ProbeReply, wanted: &str) -> Inspect {
+    pub(super) async fn inspect_link(&self, id: &str, client: &Client, reply: &ProbeReply, wanted: &str, body: &mut ProbeBody) -> Inspect {
         let Some((folder, links, auth, hdrs, video, url)) = self.update(id, |r, l| {
             (
                 PathBuf::from(&r.folder),
@@ -67,6 +67,8 @@ impl Downloads {
         let part = part_path(&folder, wanted);
         let side_path = sidecar_path(&folder, wanted);
         if let (Some(mut side), true) = (Sidecar::load(&side_path), part.is_file()) {
+            // A comparison may need the origin's only connection.
+            *body = None;
             let same_link = links.iter().chain(std::iter::once(&final_link)).any(|l| may_adopt(&side, l, origin.as_deref()));
             // A split download has holes between its parts: its bytes are summed, and the file must reach the end of
             // the last range it claims.
@@ -77,6 +79,13 @@ impl Downloads {
             // A stream record of the same video is a different layout, never a single file's offset.
             if same_link && side.stream.is_none() && held > 0 && len >= last_end && side.total == reply.info.size {
                 if origin.is_none() {
+                    // An orphaned sidecar has no private target key. Its redacted link cannot
+                    // establish that a redirect with the same tag still names these bytes.
+                    if side.validator.as_deref().is_some_and(crate::http_dl::rules::strong_etag)
+                        && target_key(&side.url) != reply.target
+                    {
+                        return Inspect::Fresh;
+                    }
                     return Inspect::Adopt;
                 }
                 // A video's media link is signed anew on every read, so its validator may differ: the last bytes of
@@ -116,6 +125,7 @@ impl Downloads {
         if !meta.is_file() {
             return Inspect::Fresh;
         }
+        *body = None;
         let size = meta.len();
         let own = File::open(&fin).is_ok();
         // Another downloader's shorter file of this name (one that writes in place): offered as a part to continue,

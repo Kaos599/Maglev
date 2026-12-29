@@ -1,0 +1,3 @@
+{"seconds": 1.0923, "rss_kib": 15692, "cpu_s": 0.045, "exit": 0, "timeout": false, "ok": true, "size": 4194304, "connections": 2, "engine": "baseline", "case": "bt-small", "iteration": 0}
+{"seconds": 4.4844, "rss_kib": 15496, "cpu_s": 0.249, "exit": 0, "timeout": false, "ok": true, "size": 16777216, "connections": 2, "engine": "baseline", "case": "bt-medium", "iteration": 0}
+{"seconds": 0.2602, "rss_kib": 16076, "cpu_s": 0.221, "exit": 0, "timeout": false, "ok": true, "size": 33554432, "connections": 2, "engine": "baseline", "case": "bt-large", "iteration": 0}

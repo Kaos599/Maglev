@@ -586,19 +586,23 @@ pub fn cosmetic(url: &str) -> Cosmetic {
     }
 }
 
+#[cfg(any(feature = "jni-bridge", test))]
+fn parse_exceptions(json: &str) -> serde_json::Result<HashSet<String>> {
+    serde_json::from_str(json)
+}
+
 /// The generic selectors for the classes and ids a page has, minus the page's exceptions.
 pub fn hidden_selectors_with(
     engine: &Engine,
     classes: &[String],
     ids: &[String],
-    exceptions: &[String],
+    exceptions: &HashSet<String>,
 ) -> Vec<String> {
-    let ex: HashSet<String> = exceptions.iter().cloned().collect();
-    engine.hidden_class_id_selectors(classes, ids, &ex)
+    engine.hidden_class_id_selectors(classes, ids, exceptions)
 }
 
 /// Same, against the engine in use. No engine: nothing to hide.
-pub fn hidden_selectors(classes: &[String], ids: &[String], exceptions: &[String]) -> Vec<String> {
+pub fn hidden_selectors(classes: &[String], ids: &[String], exceptions: &HashSet<String>) -> Vec<String> {
     match ACTIVE.load_full() {
         Some(engine) => hidden_selectors_with(&engine, classes, ids, exceptions),
         None => Vec::new(),

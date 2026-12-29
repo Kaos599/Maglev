@@ -282,6 +282,14 @@ async fn write_simple(sock: &mut TcpStream, status: &str, body: &str) {
     let _ = timeout(WRITE_TIMEOUT, sock.write_all(resp.as_bytes())).await;
 }
 
+fn grow_body_buffer(buf: &mut Vec<u8>, body_len: u64) {
+    let needed = body_len.min(CHUNK as u64) as usize;
+    if needed > buf.len() {
+        buf.reserve_exact(needed - buf.len());
+        buf.resize(needed, 0);
+    }
+}
+
 // A single read can contain the first bytes of the next range request.
 async fn read_head(sock: &mut TcpStream, buf: &mut Vec<u8>) -> Option<String> {
     let mut from = 0;
@@ -450,9 +458,7 @@ where
             return;
         }
         let mut remaining = body_len;
-        if buf.is_empty() {
-            buf.resize(CHUNK, 0);
-        }
+        grow_body_buffer(&mut buf, body_len);
         while remaining > 0 {
             // Clamped as u64 first: on 32-bit phones a cast to usize drops the top bits, and a body of exactly 4 GiB
             // would ask for 0 bytes and end the stream.
@@ -613,6 +619,19 @@ mod tests {
         assert!(served_within(1_000, 61_000, 60_000));
         assert!(!served_within(1_000, 61_001, 60_000));
         assert!(served_within(5_000, 1_000, 60_000));
+    }
+
+    #[test]
+    fn body_buffer_grows_only_as_needed() {
+        let mut buf = Vec::new();
+        grow_body_buffer(&mut buf, 3);
+        assert_eq!(buf.len(), 3);
+        grow_body_buffer(&mut buf, 1);
+        assert_eq!(buf.len(), 3);
+        grow_body_buffer(&mut buf, u64::MAX);
+        assert_eq!(buf.len(), CHUNK);
+        grow_body_buffer(&mut buf, 4);
+        assert_eq!(buf.len(), CHUNK);
     }
 
     #[test]

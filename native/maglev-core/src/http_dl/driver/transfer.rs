@@ -21,6 +21,11 @@ pub(super) fn proposed_name(rec: &DlRecord, fallback: &str, content_type: Option
     name.to_owned()
 }
 
+/// Only an unnamed row needs this index. Equal names in different folders are independent.
+pub(super) fn reserved_names(records: &BTreeMap<String, DlRecord>, folder: &str) -> std::collections::HashSet<String> {
+    records.values().filter(|r| !r.name.is_empty() && r.folder == folder).map(|r| r.name.clone()).collect()
+}
+
 /// The machine event for a share link read that failed while downloading (the network and busy cases retry).
 fn share_read_event(d: &Downloads, id: &str, f: ProbeFail) -> Event {
     match f {
@@ -68,7 +73,8 @@ impl Downloads {
 
     /// Probe task for `Add` and `UserRetry`. Feeds the machine the probe events.
     pub(super) async fn run_probe(self: Arc<Self>, id: String) {
-        let outcome = self.do_probe(&id).await;
+        let mut body = None;
+        let outcome = self.do_probe(&id, &mut body).await;
         match outcome {
             Ok(()) => {
                 // Playlist adds skip a finished file; any other file already there waits for an answer.
@@ -95,7 +101,7 @@ impl Downloads {
                         let space_ok = space_ok && !self.copy_start_blocked(&id);
                         Event::ProbeOk { slot_free, gov_allows, space_ok }
                     };
-                    self.dispatch(&id, ev)
+                    self.admit_probe(&id, ev, body)
                 };
                 if start_paused && state == State::Queued {
                     // The hold ends and the pause by you begins in one lock: with a gap between, a check that ends
@@ -159,7 +165,7 @@ impl Downloads {
     }
 
     /// Probes the record's link and fills in name, size, validator and resume support.
-    async fn do_probe(&self, id: &str) -> Result<(), ProbeFail> {
+    async fn do_probe(&self, id: &str, body: &mut ProbeBody) -> Result<(), ProbeFail> {
         if self.update(id, |r, _| r.stream.is_some()).unwrap_or(false) {
             return self.do_probe_stream(id).await;
         }
@@ -172,7 +178,15 @@ impl Downloads {
         }
         let client = self.client_for_id(id).map_err(|_| ProbeFail::Net)?;
         // A share link is read again on every probe: an address found earlier may have run out.
-        let (reply, found) = probe_any(&client, &url, auth.as_ref(), &hdrs).await?;
+        let fresh = self.update(id, |r, _| r.segments == 0 && r.name.is_empty() && r.held == 0
+            && !r.start_paused && !r.keep_pending && r.state == State::Resolving) == Some(true);
+        let (reply, found) = if fresh && chunk_span(&url).is_none() && !share_link::is_share_link(&url) {
+            let (reply, whole) = probe_with_body(&client, &url, auth.as_ref(), &hdrs, true).await?;
+            *body = whole;
+            (reply, None)
+        } else {
+            probe_any(&client, &url, auth.as_ref(), &hdrs).await?
+        };
         self.update(id, |_, l| l.direct = found);
         self.finalize_pending_sort(id, &reply.name, reply.content_type.as_deref(), false)?;
         // The name this download wants, and what the folder already holds under it.
@@ -181,9 +195,12 @@ impl Downloads {
                 .then(|| proposed_name(rec, &reply.name, reply.content_type.as_deref()))
         }).flatten();
         let found = match wanted.as_deref() {
-            Some(w) => self.inspect_link(id, &client, &reply, w).await,
+            Some(w) => self.inspect_link(id, &client, &reply, w, body).await,
             None => Inspect::Fresh,
         };
+        if !matches!(found, Inspect::Fresh) {
+            *body = None;
+        }
         // Pick a free name once, on the first probe. A resumed download keeps the name its part file has. The names
         // of the other downloads are read under the same lock that stores this one, so two downloads of the same
         // name can't both take it.
@@ -191,7 +208,7 @@ impl Downloads {
         let inner = &mut *guard;
         if let Some(r) = inner.records.get_mut(id) {
             let live = inner.live.entry(id.to_string()).or_default();
-            if !Self::before_new_facts(r, live, reply.info.size, reply.info.validator.as_deref(), &reply.final_url) {
+            if !Self::before_new_facts(r, live, &reply) {
                 return Ok(());
             }
         }
@@ -202,32 +219,31 @@ impl Downloads {
         } else {
             None
         };
-        let taken_by_others: Vec<String> = inner
-            .records
-            .values()
-            .filter(|r| r.id != id && !r.name.is_empty())
-            .map(|r| format!("{}\u{0}{}", r.folder, r.name))
-            .collect();
+        let taken_by_others = wanted.as_ref()
+            .and_then(|_| inner.records.get(id))
+            .filter(|rec| kept.is_none() && rec.name.is_empty())
+            .map(|rec| reserved_names(&inner.records, &rec.folder))
+            .unwrap_or_default();
         if let Some(rec) = inner.records.get_mut(id) {
             rec.size = reply.info.size;
             rec.validator = reply.info.validator.clone();
             rec.resumable = reply.info.resumable;
             rec.parts_ok = reply.ranges_ok;
             rec.final_url = Some(reply.final_url.clone());
+            rec.validator_target = Some(reply.target);
             if let Some(name) = kept {
                 rec.name = name;
             // Reserve exactly the name inspected above. A resumed transfer keeps its existing part.
             } else if let Some(wanted) = wanted.filter(|_| rec.name.is_empty()) {
                 let folder = PathBuf::from(&rec.folder);
-                let key = rec.folder.clone();
                 let free = |n: &str| {
                     final_path(&folder, n).exists()
                         || part_path(&folder, n).exists()
                         || !duplicates::absent(&sidecar_path(&folder, n))
-                        || taken_by_others.contains(&format!("{key}\u{0}{n}"))
+                        || taken_by_others.contains(n)
                 };
                 // A name another transfer of this list holds is never adopted.
-                let found = if taken_by_others.contains(&format!("{key}\u{0}{wanted}")) { Inspect::Fresh } else { found };
+                let found = if taken_by_others.contains(&wanted) { Inspect::Fresh } else { found };
                 Downloads::apply_inspect(rec, found, &wanted, free);
             }
         }
@@ -271,7 +287,12 @@ impl Downloads {
     }
 
     /// The transfer task of one download: prepare the part file, then request, judge, write, retry.
+    #[cfg(test)]
     pub(super) async fn transfer(self: Arc<Self>, id: String) {
+        self.transfer_with_body(id, None).await;
+    }
+
+    pub(super) async fn transfer_with_body(self: Arc<Self>, id: String, mut body: ProbeBody) {
         if self.update(&id, |r, _| r.stream.is_some()).unwrap_or(false) {
             tokio::task::block_in_place(|| self.trust_syncs(&id));
             return self.transfer_stream(id).await;
@@ -282,7 +303,7 @@ impl Downloads {
             // A network error waits out its backoff and probes again: going on would write a part file with no name,
             // size or validator.
             loop {
-                match self.do_probe(&id).await {
+                match self.do_probe(&id, &mut None).await {
                     Ok(()) => break,
                     Err(ProbeFail::Auth(s)) | Err(ProbeFail::Refused(s)) => {
                         self.update(&id, |r, _| r.status = Some(s));
@@ -483,7 +504,15 @@ impl Downloads {
             let Some((builder, picker, ranged, total, validator, chunked)) = self.build_get(&id, &client, held) else {
                 return;
             };
-            let mut resp = match send_following(&client, builder, &picker).await {
+            let received = match body.take() {
+                Some(_) if !self.owns_transfer(&id, tokio::task::id()) => return,
+                Some(whole) if held == 0 && !share && !ranged && !chunked && total == whole.content_length() => Ok(*whole),
+                unused => {
+                    drop(unused);
+                    send_following(&client, builder, &picker).await
+                }
+            };
+            let mut resp = match received {
                 Ok(r) => r,
                 Err(e) => {
                     if let Some(r) = refusal(&e, &typed_host) {
@@ -541,7 +570,6 @@ impl Downloads {
             // A resume of a link with no ETag or date answered with that file sent whole again (see below).
             let mut sent_whole = false;
             if held > 0
-                && ranged
                 && crate::http_dl::rules::resume_met_a_page(status, &headers, held, total, validator.as_deref())
             {
                 if share && !read_again {
@@ -567,7 +595,10 @@ impl Downloads {
                     return;
                 }
             }
-            let reply = if bare_changed {
+            let changed_target = matches!(status, 200 | 206)
+                && validator.as_deref().is_some_and(crate::http_dl::rules::strong_etag)
+                && self.update(&id, |r, live| response_matches(r, live, resp.url().as_str())) != Some(true);
+            let reply = if bare_changed || changed_target {
                 Reply::Event(Event::ValidatorChanged)
             } else if sent_whole {
                 Reply::Event(Event::Got200OnResume)
@@ -576,7 +607,7 @@ impl Downloads {
             };
             // Both open-ended and bounded ranges can be answered with the whole file.
             // Until the first chunk passes admission the only safe retry point is the old one.
-            let restart = status == 200 && ranged && held > 0
+            let restart = matches!(status, 200 | 206) && held > 0
                 && matches!(reply, Reply::Event(Event::Got200OnResume) | Reply::Body { offset: 0, .. });
             let reply = if restart {
                 Reply::Body { offset: 0, total: headers.content_length }
@@ -1105,6 +1136,20 @@ impl Downloads {
             if let Some((u, p)) = bytes_auth(live) {
                 b = b.basic_auth(u, Some(p));
             }
+            // A Last-Modified second can cover two different representations. Keep the old
+            // prefix until a whole response passes restart admission, never append to it.
+            if rec.validator.as_deref().is_some_and(|v| !crate::http_dl::rules::strong_etag(v)) {
+                // A fresh media file can still use one bounded request. Judge the
+                // response as a whole file, so a shorter 206 cannot start a chain.
+                if held == 0 {
+                    if let (Some(span), Some(total)) = (chunk_span(rec.url.as_str()), rec.size) {
+                        if (1..=span).contains(&total) {
+                            b = b.header(RANGE, format!("bytes=0-{}", total - 1));
+                        }
+                    }
+                }
+                return (b, hdrs.picker(url.as_str()), false, rec.size, rec.validator.clone(), false);
+            }
             let mut ranged = false;
             let mut chunked = false;
             let validator = rec.validator.as_deref().and_then(|v| HeaderValue::from_str(v).ok());
@@ -1167,7 +1212,8 @@ impl Downloads {
         // value use it, so a resume point can never be ahead of the part file.
         let owner = progress.restart_from.map(|_| tokio::task::id());
         let stopped = || owner.is_some_and(|task| !self.owns_transfer(id, task));
-        let mut wb = WriteBuf::new(offset);
+        let remaining = total.map_or(WRITE_BUF_BYTES as u64, |size| size.saturating_sub(offset));
+        let mut wb = WriteBuf::with_capacity(offset, remaining);
         // Live::turn serializes file access. Recheck ownership for each buffered write,
         // including a flush after the limiter or a slow sidecar operation.
         let mut write = |b: &[u8], off: u64| tokio::task::block_in_place(|| {
@@ -1241,10 +1287,13 @@ impl Downloads {
                     return Streamed::Done(pos);
                 }
                 Ok(Err(_)) => {
-                    // Broken: keep what already arrived if the disk takes it; a failure here only costs a re-download.
-                    let _ = wb.flush(&mut write);
+                    // Preserve bytes already received and handle storage errors before retrying the connection.
+                    let flushed = wb.flush(&mut write);
                     if stopped() {
                         return Streamed::Stopped;
+                    }
+                    if let Err(e) = flushed {
+                        return self.write_failed(id, &e, &mut side, &side_path, file, wb.written(), resumable);
                     }
                     let pos = wb.written();
                     if let Some(ev) = self.flush_side(id, &mut side, &side_path, file, pos, resumable) {

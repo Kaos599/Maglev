@@ -135,7 +135,7 @@ The order matters. The model shows two shortcuts fail: clearing the handle witho
 
 ## Link downloads
 
-The split machinery already exists (`http_dl/driver/segments.rs`): a file of 8 MiB or more, from a server that answers a range request with 206 and has a strong validator, is cut into parts, and each part writes at its own offsets.
+The split machinery already exists (`http_dl/driver/segments.rs`): a file of 8 MiB or more, from a server that answers a range request with 206 and has a strong ETag, is cut into parts, and each part writes at its own offsets.
 
 ### Connections per network
 

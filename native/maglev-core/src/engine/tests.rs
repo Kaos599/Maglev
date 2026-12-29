@@ -183,6 +183,61 @@ fn suspend_at_store<F: Future>(mut add: std::pin::Pin<&mut F>) -> Runtime {
 }
 
 #[test]
+fn resume_during_initial_check_wakes_the_planner() {
+    check_initial_resume("check-wake", false);
+}
+
+#[test]
+fn slow_initial_check_resumes_on_the_periodic_pass_after_wake_timeout() {
+    check_initial_resume("check-timeout", true);
+}
+
+fn check_initial_resume(label: &str, slow: bool) {
+    admission_fixture(label, |engine, resolved| {
+        // Hold the only async worker so the spawned check waits for the first
+        // tick. The caller drives add_resolved and the blocking pool handles I/O.
+        let io = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().unwrap();
+        let (ready, started) = std::sync::mpsc::channel();
+        let (release, wait) = std::sync::mpsc::channel::<()>();
+        io.spawn(async move {
+            ready.send(()).unwrap();
+            let _ = wait.recv();
+        });
+        started.recv().unwrap();
+        let id = &resolved.info_hash;
+        engine.meta.lock().insert(id, TorrentMeta {
+            added_at: now_secs(), timing: Timing::new(), queued: true, ..Default::default()
+        });
+        io.block_on(engine.add_resolved(&resolved, &AddOptions::default())).unwrap();
+        let h = engine.find(MaglevEngine::parse_id(id).unwrap().1).unwrap();
+        assert_eq!(rq_state(&h.stats()), RqState::Initializing { paused: true });
+        engine.run(OP_TIMEOUT, engine.tick()).unwrap();
+        assert_eq!(rq_state(&h.stats()), RqState::Initializing { paused: false });
+        if slow {
+            // Only the waiter owns a clone of this Notify. Keep the check suspended
+            // until that task has timed out, so completion cannot send a wake.
+            engine.run(OP_TIMEOUT, async {
+                while Arc::strong_count(&engine.check_wake) > 1 {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            }).unwrap();
+        }
+        drop(release);
+        engine.run(OP_TIMEOUT, h.wait_until_initialized()).unwrap().unwrap();
+        assert_eq!(rq_state(&h.stats()), RqState::Paused);
+        // Exercise the real select loop. For a quick check the first scheduled
+        // pass is beyond the test deadline, so only a wake can finish the test.
+        engine.start_tick_loop(if slow { Duration::ZERO } else { OP_TIMEOUT * 2 });
+        engine.run(OP_TIMEOUT, async {
+            while rq_state(&h.stats()) != RqState::Live {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        }).unwrap();
+        assert!(!h.stats().finished);
+    });
+}
+
+#[test]
 fn governance_waits_for_initial_admission_before_resuming() {
     admission_fixture("start", |engine, resolved| {
         let id = &resolved.info_hash;
