@@ -1184,6 +1184,30 @@ async function main() {
     check('hidden and tiny players contribute no watch links', !has('https://vimeo.com/991') && !has('https://vimeo.com/992'));
     check('JSON-LD VideoObject gives its file and its player page',
       has('https://cdn.test/ld.mp4') && has('https://www.youtube.com/watch?v=aaaaaaaaaaa', { nm: 'LD video' }));
+    const audio = items(run('maglevFrameScan', { selectors: {
+      'meta[property="og:audio"],meta[property="og:audio:url"],meta[property="og:audio:secure_url"]': [
+        el('meta', { content: '/podcast/bonus' }),
+        el('meta', { content: 'javascript:alert(1)' }),
+      ],
+      script: [
+        el('script', { type: 'application/ld+json' }, JSON.stringify({ '@graph': [
+          { '@type': ['CreativeWork', 'https://schema.org/AudioObject'], name: 'The episode', contentUrl: { url: 'https://cdn.test/player/episode' } },
+        ] })),
+        el('script', {}, String.raw`["/clip.mp3?token=1","sample.opus","https://cdn.test/art.jpg?name=/clip.wav","/live.m3u8"]`),
+        el('script', {}, 'x'.repeat(24000) + ' const player = { src: "https://cdn.test/song.m4a" };'),
+      ],
+    } }));
+    const byUrl = new Map(audio.map(row => [row.u, row]));
+    check('structured audio names opaque files and Open Graph can declare a second audio address',
+      byUrl.get('https://cdn.test/player/episode')?.pt === 'The episode' &&
+      byUrl.get('https://cdn.test/player/episode')?.t === 'audio' &&
+      byUrl.get('https://blog.test/podcast/bonus')?.t === 'audio' &&
+      !audio.some(row => row.u.startsWith('javascript:')));
+    check('direct audio is found alongside an HLS manifest without accepting a query-only extension or a bare filename',
+      byUrl.get('https://blog.test/clip.mp3?token=1')?.t === 'audio' &&
+      byUrl.get('https://blog.test/live.m3u8')?.t === 'video' &&
+      byUrl.get('https://cdn.test/song.m4a')?.t === 'audio' &&
+      !audio.some(row => row.u.includes('sample.opus') || row.u.includes('art.jpg')));
     check('a YouTube or Vimeo embed becomes the video\'s own page, named by its title',
       has('https://www.youtube.com/watch?v=bbbbbbbbbbb', { nm: 'A video' }) && has('https://vimeo.com/123456'));
     check('a script with a src is not read as the page\'s own words', !got.some((i) => i.u.includes('not-read')));

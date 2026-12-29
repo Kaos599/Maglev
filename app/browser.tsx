@@ -1416,11 +1416,11 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
     onFindResult: (id, e) => {
       if (id === findTab.current) setFindResult(e);
     },
-    // A long press over a video. The payload is checked in parseMediaHit; images stay on the link menu.
+    // Audio and video share the media menu. Images stay on the link menu.
     onMediaHit: (id, e) => {
       if (id !== activeIdRef.current) return;
       const hit = parseMediaHit(e.json);
-      if (hit && hit.kind === 'video' && hasMenu(buildMediaMenu(hit))) setMediaHit(hit);
+      if (hit && hit.kind !== 'image' && hasMenu(buildMediaMenu(hit))) setMediaHit(hit);
     },
   };
   const implRef = useRef(impl);

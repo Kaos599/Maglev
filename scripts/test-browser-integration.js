@@ -33,14 +33,14 @@ check('the bookmark action sits in the icon row, before the page-only rows', /ke
 // ---- media long press ----
 check('TS: onMediaHit is a wrapper prop and a native event', /onMediaHit\?: \(e: BrowserMediaHitEvent\) => void;/.test(wrap) && /onMediaHit\?: \(e: NativeEvent<BrowserMediaHitEvent>\) => void;/.test(wrap) && /onMediaHit=\{onMediaHit \? \(e\) => onMediaHit\(e\.nativeEvent\)/.test(wrap));
 check('TS: the view gets mediaHitScript(\'\') (no nonce is needed)', /mediaHitScript\(''\)/.test(tab) && /mediaHitScript=\{MEDIA_HIT_SCRIPT\}/.test(tab) && /onMediaHit:\s*\(e[^)]*\)\s*=>\s*h\.onMediaHit\(id, e\)/.test(tab) && /\{\.\.\.boundHandlers\}/.test(tab));
-check('screen: only a video hit for the active tab opens the media menu', /onMediaHit: \(id, e\) => \{\s*if \(id !== activeIdRef\.current\) return;\s*const hit = parseMediaHit\(e\.json\);\s*if \(hit && hit\.kind === 'video' && hasMenu\(buildMediaMenu\(hit\)\)\) setMediaHit\(hit\);/.test(scr));
+check('screen: only video and audio hits for the active tab open the media menu', /onMediaHit: \(id, e\) => \{\s*if \(id !== activeIdRef\.current\) return;\s*const hit = parseMediaHit\(e\.json\);\s*if \(hit && hit\.kind !== 'image' && hasMenu\(buildMediaMenu\(hit\)\)\) setMediaHit\(hit\);/.test(scr));
 check('screen: MediaMenu is wired to save, stream, tab, copy, share, files and link options', /<MediaMenu[\s\S]*?onSave=[\s\S]*?onStream=\{streamFromHit\}[\s\S]*?onOpenNewTab=[\s\S]*?onCopy=[\s\S]*?onShare=[\s\S]*?Share\.share[\s\S]*?onShowFound=\{\(\) => setTrayOpen\(true\)\}[\s\S]*?onLinkOptions=/.test(scr));
 check('screen: Back closes the media menu', /if \(mediaHit\) \{\s*setMediaHit\(null\);\s*return true;/.test(scr));
 check('Kotlin: onMediaHit is registered in the view events and as a dispatcher', /"onFindResult", "onMediaHit",\s*"onReloadState"(, "onBlockedPage")?(, "onLoadError")?(, "onNoWebView")?\)/.test(mod) && /private val onMediaHit by EventDispatcher/.test(kt));
 check('Kotlin: the long press asks the page for __maglevMediaHit and emits the decoded payload', /evaluateJavascript\("window\.__maglevMediaHit && window\.__maglevMediaHit\(\)"\)/.test(kt) && /JSONTokener\(value\)\.nextValue\(\) as\? String/.test(kt) && /optString\("type"\) != "maglev-media-hit"/.test(kt) && /onMediaHit\(mapOf\("json" to payload\)\)/.test(kt));
 check('Kotlin: text selection is kept (the listener returns false for a non-image, non-link hit)', /askMediaHit\(w\)\s*return false/.test(kt));
 check('Kotlin: the media script is injected at both PageScan call sites', (kt.match(/if \(mediaHitJs\.isNotEmpty\(\)\) (?:webView|view)\.evaluateJavascript\(mediaHitJs, null\)/g) || []).length === 2 && /Prop\("mediaHitScript"/.test(mod));
-check('images stay on the link menu', /kind: 'link', url: href/.test(scr) && /hit\.kind === 'video'/.test(scr));
+check('images stay on the link menu', /kind: 'link', url: href/.test(scr) && /hit\.kind !== 'image'/.test(scr));
 
 // ---- pull to reload ----
 check('Kotlin: the WebView sits in a SwipeRefreshLayout', /import androidx\.swiperefreshlayout\.widget\.SwipeRefreshLayout/.test(kt) && /private val refresh = SwipeRefreshLayout\(context\)/.test(kt) && /refresh\.addView\(webHolder/.test(kt) && (kt.match(/webHolder\.addView\(webView/g) || []).length === 2);

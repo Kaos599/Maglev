@@ -161,15 +161,21 @@ ${sources(max = 500, scanExtra = "      if (m.mediaKeys) lock();", after = "    
     return out;
   }
   function asText(v){ return typeof v === 'string' ? v : (v && typeof v.url === 'string' ? v.url : ''); }
-  // A VideoObject in JSON-LD, wherever it sits in the graph: contentUrl is the file, embedUrl the player.
+  // A media object in JSON-LD, wherever it sits in the graph: contentUrl is the file, embedUrl the video player.
+  function schemaType(types, name){
+    var values = Array.isArray(types) ? types : [types];
+    return values.some(function(t){ return typeof t === 'string' && t.replace(/^https?:\/\/schema\.org\//i, '') === name; });
+  }
   function structured(o, list, depth){
     if (!o || typeof o !== 'object' || depth > 8) return;
     if (Object.prototype.toString.call(o) === '[object Array]') { for (var i = 0; i < o.length; i++) structured(o[i], list, depth + 1); return; }
     var t = o['@type'];
-    if (t === 'VideoObject' || (Object.prototype.toString.call(t) === '[object Array]' && t.indexOf('VideoObject') >= 0)) {
+    if (schemaType(t, 'VideoObject')) {
       push(list, asText(o.contentUrl), 'video', 0, 0, null, undefined, o.name);
       var e = embedPage(asText(o.embedUrl));
       if (e) push(list, e, 'video', 0, 0, o.name, abs(asText(o.embedUrl)));
+    } else if (schemaType(t, 'AudioObject')) {
+      push(list, asText(o.contentUrl), 'audio', 0, 0, null, undefined, o.name);
     }
     for (var k in o) if (k !== '@context') structured(o[k], list, depth + 1);
   }
@@ -193,7 +199,7 @@ ${sources(max = 500, scanExtra = "      if (m.mediaKeys) lock();", after = "    
       return c || (!code ? all : /5c/i.test(code) ? '' : String.fromCharCode(parseInt(code, 16)));
     });
   }
-  // Some pages keep an address in base64 until play. It is one when the text decodes to a whole address of a video or
+  // Some pages keep an address in base64 until play. It is one when the text decodes to a whole media address or
   // playlist: a page or a picture in base64 is of no use here. Quoted, so [addresses] reads it like any other.
   function decoded(s){
     var out = '', found = 0, tries = 0, at = -1, m, u;
@@ -203,7 +209,7 @@ ${sources(max = 500, scanExtra = "      if (m.mediaKeys) lock();", after = "    
       m = /^([\w+\/-]{16,2800})=*(?:["'`)\s]|$)/.exec(plain(s.slice(at, at + 3000)));
       if (!m) continue;
       try { u = atob(m[1].replace(/-/g, '+').replace(/_/g, '/')); } catch (e) { continue; }
-      if (!/^https?:\/\/[^"'\s<>{}\\\x00-\x1f\x7f-\xff]+$/i.test(u) || !/\.(?:m3u8|mpd|mp4|webm)(?:[?#]|$)/i.test(u)) continue;
+      if (!/^https?:\/\/[^"'\s<>{}\\\x00-\x1f\x7f-\xff]+$/i.test(u) || !/\.(?:m3u8|mpd|mp4|webm|mp3|m4a|aac|flac|ogg|opus|wav|wma|m4b)(?:[?#]|$)/i.test(u)) continue;
       out += '\n\0\n"' + u + '"';
       found++;
     }
@@ -213,7 +219,7 @@ ${sources(max = 500, scanExtra = "      if (m.mediaKeys) lock();", after = "    
   // costs the text budget no more than a short script does.
   function around(s){
     var out = '', end = 0, m, from, to, edge = /["'\s<>]/;
-    var re = /\.(?:m3u8|mpd|mp4|webm)\b|\btype\\*["']?\s*:\s*\\*["'](?:hls|dash|application.{1,16}(?:mpegurl|apple\.mpegurl|dash.{1,6}xml))\\*["']/gi;
+    var re = /\.(?:m3u8|mpd|mp4|webm|mp3|m4a|aac|flac|ogg|opus|wav|wma|m4b)\b|\btype\\*["']?\s*:\s*\\*["'](?:hls|dash|application.{1,16}(?:mpegurl|apple\.mpegurl|dash.{1,6}xml))\\*["']/gi;
     while (out.length < 20000 && (m = re.exec(s))) {
       if (m.index < end) continue;
       from = Math.max(end, m.index - 600);
@@ -248,7 +254,7 @@ ${sources(max = 500, scanExtra = "      if (m.mediaKeys) lock();", after = "    
     // An address that names a file is that file whatever the entry says. The next pass reads the media ones.
     function add(u, type){
       if (!u || guard >= 20 || !/^(?:https?:)?\/[^"'\s<>{}]{1,2048}${'$'}/i.test(u) ||
-        /\.(?:m3u8|mpd|mp4|m4v|webm|mkv|mov|avi|ts|mp3|m4a|aac|flac|ogg|opus|wav|jpe?g|png|gif|webp|avif|svg|vtt|srt|ttml|dfxp|html?|pdf|zip)${'$'}/i.test(u.split(/[?#]/, 1)[0])) return;
+        /\.(?:m3u8|mpd|mp4|m4v|webm|mkv|mov|avi|ts|mp3|m4a|aac|flac|ogg|opus|wav|wma|m4b|jpe?g|png|gif|webp|avif|svg|vtt|srt|ttml|dfxp|html?|pdf|zip)${'$'}/i.test(u.split(/[?#]/, 1)[0])) return;
       guard++;
       push(list, u, 'video', 0, 0, null, undefined, undefined, /dash/i.test(type) ? 'application/dash+xml' : 'application/vnd.apple.mpegurl');
     }
@@ -286,9 +292,17 @@ ${sources(max = 500, scanExtra = "      if (m.mediaKeys) lock();", after = "    
       }
     }
     // A quoted address is an address; a bare "video.mp4" in code is not, and neither is a template with {braces}.
-    re = /["']([^"'\s<>{}]{1,2048}?\.(?:m3u8|mpd|mp4|webm)(?:[?#][^"'\s<>{}]*)?)["']/gi;
+    re = /["']([^"'\s<>{}]{1,2048}?\.(?:m3u8|mpd|mp4|webm|mp3|m4a|aac|flac|ogg|opus|wav|wma|m4b)(?:[?#][^"'\s<>{}]*)?)["']/gi;
     guard = 0;
-    while ((hit = re.exec(txt)) && guard++ < 20) if (hit[1].indexOf('/') >= 0) push(list, hit[1], 'video');
+    while ((hit = re.exec(txt)) && guard++ < 20) {
+      var u = hit[1];
+      if (u.indexOf('/') >= 0) {
+        var path;
+        try { path = new URL(u, document.baseURI).pathname; } catch (e) { continue; }
+        if (/\.(?:mp3|m4a|aac|flac|ogg|opus|wav|wma|m4b)$/i.test(path)) push(list, u, 'audio');
+        else if (/\.(?:m3u8|mpd|mp4|webm)$/i.test(path)) push(list, u, 'video');
+      }
+    }
   }
   // A poster can keep a real video at zero size until Play. Only measure likely ads.
   function hiddenAd(el, path){
@@ -428,9 +442,13 @@ $scanExtra
     for (i = 0; i < els.length; i++) push(list, els[i].getAttribute('content'), 'meta-video');
     els = document.querySelectorAll('meta[name="twitter:player:stream"]');
     for (i = 0; i < els.length; i++) push(list, els[i].getAttribute('content'), 'meta-video');
+    els = document.querySelectorAll('meta[property="og:audio"],meta[property="og:audio:url"],meta[property="og:audio:secure_url"]');
+    for (i = 0; i < els.length; i++) push(list, els[i].getAttribute('content'), 'audio');
     // Lazy players keep the real address in a data attribute until they start.
     each('video[data-src],audio[data-src],source[data-src],video[data-video-src],source[data-video-src]', 100, function(m){
-      declared(list, m, m.getAttribute('data-src'), m.tagName.toLowerCase() === 'audio' ? 'audio' : 'video');
+      var tag = m.tagName.toLowerCase();
+      var parent = tag === 'source' && m.parentElement;
+      declared(list, m, m.getAttribute('data-src'), tag === 'audio' || (parent && parent.tagName.toLowerCase() === 'audio') ? 'audio' : 'video');
       declared(list, m, m.getAttribute('data-video-src'), 'video');
     });
     // Structured data, inline scripts and player settings share one text budget per document, in that order.
