@@ -37,8 +37,8 @@ class Server(ThreadingHTTPServer):
 
 
 @contextmanager
-def origin(case, data, metrics):
-    cfg = CASES[case]
+def origin(case, data, metrics, *, config=None):
+    cfg = CASES[case] if config is None else config
     lock = threading.Lock()
     active = set()
     start = None
@@ -68,6 +68,8 @@ def origin(case, data, metrics):
             with lock:
                 metrics['requests'] += 1
             if self.path == '/start':
+                if cfg.get('redirect_delay'):
+                    time.sleep(cfg['redirect_delay'])
                 return self.empty(302, Location='/payload.bin')
             if self.path != '/payload.bin':
                 return self.empty(404)

@@ -16,7 +16,7 @@ build_engine() {
 if [[ ${1:-} == --baseline ]]; then
     tmp=$(mktemp -d)
     trap 'rm -rf "$tmp"' EXIT
-    git archive 10d343ae8 native/maglev-core | tar -x -C "$tmp"
+    git archive "${MAGLEV_BASELINE_REF:-10d343ae8}" native/maglev-core | tar -x -C "$tmp"
     cp -r native/maglev-core/examples "$tmp/native/maglev-core/"
     build_engine "$tmp" baseline
 fi

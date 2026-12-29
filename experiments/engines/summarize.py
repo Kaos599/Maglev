@@ -4,15 +4,19 @@ from collections import defaultdict
 import json
 from statistics import median
 
+from field import FIELD_CASES
 from run import ALL
 
 
-def report(lines, rounds):
+def report(lines, rounds, *, field_suite=False):
+    cases = list(FIELD_CASES) if field_suite else ALL
     if rounds < 1:
         raise ValueError("expected positive rounds")
     samples = defaultdict(dict)
     for line in lines:
         row = json.loads(line)
+        if field_suite and row['case'] not in FIELD_CASES:
+            raise ValueError('unexpected field case: ' + row['case'])
         cell = samples[row['case'], row['engine']]
         key = row['iteration']
         if key in cell or not 0 <= key < rounds:
@@ -24,8 +28,11 @@ def report(lines, rounds):
     if not any(engine == 'baseline' for _, engine in samples):
         engines.pop(0)
         names.pop(0)
-    print('# Synthetic engine results\n')
+    print('# Field workload results\n' if field_suite else '# Synthetic engine results\n')
     print(f'Medians of {rounds} runs. Only complete, byte-verified cells are scored. See [method](../../README.md).\n')
+    def verified(row):
+        return row['ok'] and row.get('exit') == 0 and row.get('timeout') is False
+
     for field, title, divisor in [('seconds', 'Completion time in seconds', 1),
                                   ('rss_kib', 'Peak resident memory in MiB', 1024),
                                   ('cpu_s', 'CPU time in seconds', 1)]:
@@ -33,17 +40,18 @@ def report(lines, rounds):
         print('| Scenario | ' + ' | '.join(names) + ' |')
         print('| --- |' + ' ---: |' * len(names))
         wins = defaultdict(int)
+        clear = []
         ahead = defaultdict(int)
         clustered = 0
         common = 0
         improved = 0
         regressed = 0
         pairs = 0
-        for case in ALL:
+        for case in cases:
             values = {}
             for engine in engines:
                 rows = samples[case, engine].values()
-                if len(rows) == rounds and all(r['ok'] and r[field] is not None for r in rows):
+                if len(rows) == rounds and all(verified(r) and r[field] is not None for r in rows):
                     values[engine] = median(r[field] for r in rows) / divisor
             scored = {k: v for k, v in values.items() if k != 'baseline'}
             if len(scored) == 4:
@@ -51,6 +59,13 @@ def report(lines, rounds):
                 for other in ('aria', 'mister', 'fluxdown'):
                     ahead[other] += scored['maglev'] < scored[other]
                 best = min(scored.values())
+                if field == 'seconds' and all(
+                    value - scored['maglev'] > max(.004, value * .05)
+                    and sum(samples[case, 'maglev'][i][field] < samples[case, other][i][field]
+                            for i in range(rounds)) > rounds // 2
+                    for other, value in scored.items() if other != 'maglev'
+                ):
+                    clear.append(case)
                 if scored['maglev'] <= best * 1.05:
                     clustered += 1
                 if list(scored.values()).count(best) == 1:
@@ -71,6 +86,9 @@ def report(lines, rounds):
         print('Outright first places were ' + ', '.join(f'{name} {wins[key]}' for key, name in zip(engines, names) if key != 'baseline') + '.')
         if common:
             print('Maglev beat ' + ', '.join(f'{name} in {ahead[key]}' for key, name in zip(engines, names) if key in ahead) + '.')
+        if field == 'seconds':
+            print(f'Maglev led by over 5% and over 4 ms against each rival with a majority of paired rounds faster '
+                  f'against each in {len(clear)} cases (' + (', '.join(clear) or 'none') + ').')
         if pairs:
             print(f'Against old Auto, {improved} were more than 5% lower and {regressed} more than 5% higher out of {pairs}.')
         print()
@@ -78,13 +96,13 @@ def report(lines, rounds):
     print('## End-to-end payload rate in MiB/s\n')
     print('| Scenario | MiB | ' + ' | '.join(names) + ' |')
     print('| --- | ---: |' + ' ---: |' * len(names))
-    for case in ALL:
+    for case in cases:
         rates = []
         sizes = set()
         for engine in engines:
             rows = samples[case, engine].values()
             sizes.update(r['size'] for r in rows)
-            if len(rows) == rounds and all(r['ok'] for r in rows):
+            if len(rows) == rounds and all(verified(r) for r in rows):
                 rate = median(r['size'] / 2**20 / r['seconds'] for r in rows)
                 rates.append(f'{rate:.2f}')
             else:
@@ -93,6 +111,9 @@ def report(lines, rounds):
             raise ValueError('payload size changed within ' + case)
         if sizes:
             print(f'| {case} | {sizes.pop()/2**20:g} | ' + ' | '.join(rates) + ' |')
+
+    if field_suite:
+        return
 
     print('\n## Elastic origin by round\n')
     print('Each phase shows peak simultaneous bodies and MiB sent. Counts include retries.\n')
@@ -112,5 +133,6 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('input', type=argparse.FileType())
     parser.add_argument('--rounds', type=int, default=3)
+    parser.add_argument('--field', action='store_true', help='score only the separate field workload suite')
     args = parser.parse_args()
-    report(args.input, args.rounds)
+    report(args.input, args.rounds, field_suite=args.field)

@@ -8,7 +8,7 @@ from summarize import report
 
 def sample(engine, seconds, ok=True):
     return json.dumps(dict(engine=engine, case='small', iteration=0, seconds=seconds,
-                           rss_kib=100, cpu_s=.1, ok=ok, size=262144))
+                           rss_kib=100, cpu_s=.1, ok=ok, exit=0, timeout=False, size=262144))
 
 
 class ReportTest(unittest.TestCase):
@@ -23,10 +23,36 @@ class ReportTest(unittest.TestCase):
         for extra in ([], [sample('maglev', 1, ok=False)]):
             self.assertIn('Across 0 complete', self.render(self.controls + extra))
 
+    def test_clear_leads_require_margin_and_verified_runs(self):
+        for value, count in [(1.99, 0), (1, 1)]:
+            self.assertIn(f'against each in {count} cases', self.render(self.controls + [sample('maglev', value)]))
+        for change in [dict(exit=1), dict(timeout=True)]:
+            row = json.loads(sample('maglev', 1))
+            self.assertIn('Across 0 complete', self.render(self.controls + [json.dumps(row | change)]))
+
     def test_old_auto_is_a_control(self):
         rows = self.controls + [sample('baseline', .5), sample('maglev', 1)]
         self.assertIn('first places were New Auto 1', self.render(rows))
         self.assertIn('first places were New Auto 0, aria2-next 1', self.render(self.controls + [sample('maglev', 5)]))
+
+    def test_field_is_separate(self):
+        from field import FIELD_CASES
+        from run import ALL
+        self.assertEqual((len(ALL), len(FIELD_CASES)), (20, 6))
+        self.assertFalse(set(ALL).intersection(FIELD_CASES))
+        with self.assertRaises(ValueError), redirect_stdout(io.StringIO()):
+            report(self.controls, 1, field_suite=True)
+
+    def test_fast_median_alone_is_not_a_clear_lead(self):
+        rows = []
+        for i, (current, rival) in enumerate([(1, 0.9), (2, 5), (10, 6)]):
+            for engine in ('maglev', 'aria', 'mister', 'fluxdown'):
+                row = json.loads(sample(engine, current if engine == 'maglev' else rival))
+                rows.append(json.dumps(row | dict(iteration=i)))
+        with redirect_stdout(io.StringIO()) as output:
+            report(rows, 3)
+        self.assertIn('first places were New Auto 1', output.getvalue())
+        self.assertIn('against each in 0 cases', output.getvalue())
 
     def test_duplicate_is_rejected(self):
         with self.assertRaises(ValueError):

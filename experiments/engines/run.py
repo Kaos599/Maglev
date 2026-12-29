@@ -10,6 +10,7 @@ import tempfile
 import time
 
 from competitors import command
+from field import FIELD_CASES
 from origin import CASES, MIB, origin
 from torrent import TORRENTS, torrent
 
@@ -43,14 +44,14 @@ def launch(argv, env, folder, timeout):
                     timeout=timeout_hit), log.read().decode(errors='replace')
 
 
-def run(engine, case, data, timeout):
+def run(engine, case, data, timeout, *, config=None):
     stats = {}
     with tempfile.TemporaryDirectory() as tmp:
         folder = Path(tmp)
         out = folder / 'out'
         out.mkdir()
         fixture = (torrent(case[3:], folder, data, stats) if case.startswith('bt-')
-                   else origin(case, data, stats))
+                   else origin(case, data, stats, config=config))
         with fixture as source:
             if engine in ('aria', 'mister', 'fluxdown'):
                 argv, env = command(engine, source, str(out))
@@ -72,13 +73,19 @@ def run(engine, case, data, timeout):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--cases', nargs='+', choices=ALL, default=ALL)
+    parser.add_argument('--field', action='store_true', help='run the separate field workload suite')
+    parser.add_argument('--seed', type=int, default=739, help='initial payload seed')
+    parser.add_argument('--cases', nargs='+', help='run only selected workloads from the chosen suite')
     parser.add_argument('--engines', nargs='+', choices=['maglev', 'aria', 'mister', 'fluxdown',
                        'baseline', 'default', 'trial', 'manual8', 'manual16'], default=['maglev', 'aria', 'mister', 'fluxdown'])
     parser.add_argument('--rounds', type=int, default=3)
     parser.add_argument('--timeout', type=float, default=35)
     parser.add_argument('--output', type=Path, required=True)
     args = parser.parse_args()
+    cases = list(FIELD_CASES) if args.field else ALL
+    args.cases = args.cases or cases
+    if any(case not in cases for case in args.cases):
+        parser.error('cases for the selected suite: ' + ', '.join(cases))
     if args.rounds < 1 or not 0 < args.timeout < float("inf"):
         parser.error("rounds and timeout must be positive and finite")
     if len(set(args.engines)) != len(args.engines) or len(set(args.cases)) != len(args.cases):
@@ -86,11 +93,15 @@ def main():
     with args.output.open('x') as output:
         for i in range(args.rounds):
             for j, case in enumerate(args.cases):
-                size = TORRENTS[case[3:]] if case.startswith('bt-') else CASES[case]['size']
-                data = random.Random(739 + i).randbytes(int(size*MIB))
+                config = FIELD_CASES[case] if args.field else None
+                if case.startswith('bt-'):
+                    size = TORRENTS[case[3:]]
+                else:
+                    size = (CASES[case] if config is None else config)['size']
+                data = random.Random(args.seed + i).randbytes(int(size*MIB))
                 offset = (i + j) % len(args.engines)
                 for engine in args.engines[offset:] + args.engines[:offset]:
-                    result = run(engine, case, data, args.timeout)
+                    result = run(engine, case, data, args.timeout, config=config)
                     result.update(engine=engine, case=case, iteration=i)
                     diagnostic = result.pop('log', 'ok')
                     print(json.dumps(result), file=output, flush=True)

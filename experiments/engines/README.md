@@ -1,6 +1,8 @@
 # Engine comparison
 
-[Final settings](results/v1/settings.md) · [Parallel comparison](results/v1/retest.md) · [Initial comparison](results/v1/report.md) · [Tuning history](results/v1/README.md)
+[Five-round results](results/v2/five-round.md) · [Second pass and memory comparison](results/v2/README.md)
+
+[First pass settings](results/v1/settings.md) · [Parallel comparison](results/v1/retest.md) · [Initial comparison](results/v1/report.md) · [Tuning history](results/v1/README.md)
 
 This Linux experiment exercises the real transfer engines with synthetic HTTP responses and private torrents. It runs outside the app. The repository contains the adapters, fixtures and measurements. The installer fetches upstream releases separately and verifies SHA-256 before extracting.
 
@@ -51,3 +53,33 @@ In **elastic**, the first body starts the clock. Each flow can send 1 MiB/s. Cap
 - Wall time spans process launch through exit. Goodput divides verified payload bytes by wall time. CPU includes user and system time from wait4. Peak RSS is the largest individual process peak in the waited tree. It does not sum concurrent processes. A small C launcher excludes the fixture's resident memory. Timed-out CPU readings are unusable.
 - HTTP rows contain requests, refusals, server payload bytes sent (including probes and retries), peak active bodies, last send time relative to first body and per-phase [bytes, peak] by start second. Phase attribution uses the start of each paced chunk. Torrent rows count peer connections.
 - Score medians only when every round verifies. Exclude incomplete comparisons from four-way wins. Old Auto is a separate control. A 5% band highlights close results. Three rounds do not support p95 or significance claims. Keep failures in the archive and avoid pooling different builds or scenarios.
+
+## Second pass
+
+After installing the competitors as above, use four available logical CPUs numbered 0 to 3. The historical control for this run is the v1 manual-tail revision. Both builds run with Auto selected.
+
+```sh
+MAGLEV_BASELINE_REF=d4f59db742926cbfa662c9eb8939384ee0886684 ./setup-maglev.sh --baseline
+./record-v2.sh results/second-pass
+```
+
+The optional `./benchmark.sh --field` suite uses six separate synthetic workloads. They model a shared mobile link, a mobile straggler, recovery from a single-slot limit, a large local copy, a two-slot server with high latency and a delayed redirect. See [field.py](field.py) and [memory_suite.py](memory_suite.py) for sizes, caps and delays. Use `python3 summarize.py --field results/second-pass/field.jsonl` for a separate score.
+
+For the startup diagnostic build Auto at `527cbc07e` with the same adapter and settings, preserve that binary as `$MAGLEV_BENCH_ENGINES/v1`, and keep the d4f59db74 control as baseline. Then run
+
+```sh
+./reproduce-maglev-http-startup.sh --v1 "$MAGLEV_BENCH_ENGINES/v1" --output startup.jsonl
+python3 summarize-maglev-http-startup.py startup.jsonl > startup.csv
+```
+
+The timing wrapper records requests at the origin relative to the parent process clock. The first payload byte includes client startup and network pacing. The last byte recorded there precedes final verification and exit. These diagnostic runs are separate from scoring.
+
+The first scored second-pass candidate is `0d2cb1e54`. The confirmatory run uses the later delayed-response adjustment. To reproduce the initial series with the current harness, build `0d2cb1e54` as the baseline with `setup-maglev.sh`, copy that binary aside, then build the historical control at `d4f59db74` and replace only the maglev binary with the saved candidate before running `record-v2.sh`. For the final confirmation rebuild Maglev from this branch and run `./confirm.sh results/confirmation` on logical CPUs 1–4. It changes the initial payload seed to 2927 and rotates the four engines again. See [memory measurement commands](results/v2/memory/method.txt) for the separate two-process experiment.
+
+For the five-round recovery evaluation, after setting up the final binaries, run
+
+```sh
+BENCH_SEED=4111 BENCH_ROUNDS=5 ./confirm.sh results/five-round
+```
+
+The script saves worker files as they finish, combines them and produces separate reports. Use `--rounds 5` with `summarize.py` when regenerating these reports.
