@@ -2,7 +2,8 @@ import React, { useMemo } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, radius, spacing, type } from '../../constants/theme';
-import { loadErrorCopy } from '../../constants/copy';
+import { useSettings } from '../../context/SettingsContext';
+import { loadErrorCopy, proxyUnavailable } from '../../constants/copy';
 import type { BrowserLoadErrorKind } from 'maglev-engine';
 import { PixelIcon } from '../PixelIcon';
 import { Button } from '../ui';
@@ -23,6 +24,7 @@ export interface LoadErrorPageProps {
 export function LoadErrorPage({ url, kind, busy = false, onTryAgain, onGoBack }: LoadErrorPageProps) {
   const { colors } = useTheme();
   const s = useMemo(() => makeStyles(colors), [colors]);
+  const { settings } = useSettings();
   const c = loadErrorCopy[kind];
   return (
     <ScrollView style={s.root} contentContainerStyle={s.content}>
@@ -31,6 +33,7 @@ export function LoadErrorPage({ url, kind, busy = false, onTryAgain, onGoBack }:
         {c.title}
       </Text>
       <Text style={s.body}>{c.body}</Text>
+      {settings.network.proxy.enabled ? <Text style={s.body}>{proxyUnavailable.connection}</Text> : null}
       <View style={s.urlBox}>
         <Text style={s.url} numberOfLines={2} ellipsizeMode="middle">
           {url}

@@ -16,6 +16,7 @@ const POLL_MS = 1000;
 interface Props {
   /** 40-char info-hash of the magnet being resolved, or null for sources that show no activity. */
   infoHash: string | null;
+  discoveryHint?: string;
   /** True once the user tapped Start now and the cancel plus add are running. */
   starting: boolean;
   onStartNow: () => void;
@@ -32,7 +33,7 @@ function clock(ms: number): string {
 type ActivitySnapshot = Pick<ResolveActivity, 'peersFound' | 'dht'>;
 
 /** Resolving block of the Add screen. Polls what the engine can see, never guesses. */
-export function ResolveProgress({ infoHash, starting, onStartNow, onCancel, sortNote }: Props) {
+export function ResolveProgress({ infoHash, discoveryHint, starting, onStartNow, onCancel, sortNote }: Props) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const focused = useIsFocused();
@@ -74,7 +75,8 @@ export function ResolveProgress({ infoHash, starting, onStartNow, onCancel, sort
   useForegroundPoll(pollActivity, { enabled: focused && !!infoHash, intervalMs: POLL_MS, resetKey: infoHash });
 
   let line: string | null = null;
-  if (infoHash && activity !== undefined) {
+  const hint = activity && !activity.dht && !activity.peersFound ? discoveryHint : undefined;
+  if (infoHash && activity !== undefined && !hint) {
     line = activity && activity.dht ? `Looking for people sharing it${activity.peersFound > 0 ? ` · trying ${activity.peersFound.toLocaleString('en-US')} ${activity.peersFound === 1 ? 'address' : 'addresses'}` : ''}` : 'Asking trackers…';
   }
   const showStartNow = !!infoHash && elapsed >= START_NOW_AFTER_MS;
@@ -95,7 +97,7 @@ export function ResolveProgress({ infoHash, starting, onStartNow, onCancel, sort
         <PixelIcon name="clock" size={16} color={colors.textMuted} />
         <Text style={styles.timer} accessibilityLabel={`${Math.floor(elapsed / 1000)} seconds`}>{clock(elapsed)}</Text>
       </View>
-      <Text style={styles.body}>This can take up to a minute for magnet links.</Text>
+      <Text style={styles.body}>{hint ?? 'This can take up to a minute for magnet links.'}</Text>
       {sortNote ? <Text style={styles.body}>{sortNote}</Text> : null}
       {showStartNow ? (
         <Button label="Start now, choose files later" variant="secondary" loading={starting} onPress={onStartNow} />

@@ -69,6 +69,7 @@ function layout({ cache = true, pathname = '/', onboarded = true } = {}) {
       return key;
     },
     clearTimeout: (key) => timers.delete(key),
+    async syncTrackers() {},
     SplashScreen: { preventAutoHideAsync: async () => {}, hideAsync: async () => {} },
     lazyHost: () => 'NewsSync', installGlobalHandler() {}, setCurrentRoute() {}, afterFirstFrame: () => () => {},
     privateSession: { wipe() {} }, endPrivateSiteChoices() {}, watchRollup() {},

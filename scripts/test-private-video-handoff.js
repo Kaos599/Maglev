@@ -73,7 +73,7 @@ async function save(privateOpen, activeMode, accountOn = false) {
   const noop = () => {};
   const download = callback(options, 'const download = async (queued = false)', '// The check a tap waited', 'download', {
     privateOpen, activeMode, tier: null, url, info: { thumbnail: url + '/cover', title: 'Track', artist: 'Artist', lyricsCaptions: 'en' },
-    picked: { video: { url }, ext: 'mp4' }, itemMode: false, addingRef: {}, needsLanguage: false, requestedPost: {},
+    picked: { video: { url }, ext: 'mp4' }, itemMode: false, addingRef: {}, needsLanguage: false, quietChoice: { current: null }, requestedPost: {},
     refreshingRef: {}, startAfterReadRef: {}, readAt: 1, postPickKey: noop, answerIsFresh: () => true,
     audioLanguageOption: () => ({}), partsOption: () => activeMode === 'video' ? {} : null, audioSave: { ext: 'm4a', audioFormat: 'm4a' },
     audioFormat: 'm4a', fetchCover: async () => 'cover', coverPath: x => x, dropCover: noop, itemTiles: [],

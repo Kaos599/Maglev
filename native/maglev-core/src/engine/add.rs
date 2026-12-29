@@ -560,6 +560,11 @@ impl MaglevEngine {
             .await
         {
             Ok(AddTorrentResponse::Added(_, handle)) => {
+                let defaults = self.meta.lock().get_mut(&r.info_hash)
+                    .map(|m| std::mem::take(&mut m.pending_trackers)).unwrap_or_default();
+                if !r.private && handle.maglev_private() == Some(false) && !defaults.is_empty() {
+                    self.install_default_trackers(&r.info_hash, &handle, defaults);
+                }
                 if let Some(p) = planned {
                     handle.set_file_priority_order(p.order);
                     self.remember_first_files(&r.info_hash, p.first);
@@ -716,6 +721,11 @@ impl MaglevEngine {
         let ticket = opts.host_ticket.clone();
 
         let initial_meta = |pending: Option<PendingAdd>| TorrentMeta {
+            pending_trackers: if opts.restore_from_backup || opts.repair_info_hash.is_some() {
+                Vec::new()
+            } else {
+                opts.default_trackers.clone()
+            },
             backup_actions_armed: true,
             private_discovery: matches!(&src, Source::Magnet(m) if m.discovery != Discovery::Normal),
             host_ticket: opts.host_ticket.clone(),
@@ -1151,6 +1161,7 @@ impl MaglevEngine {
             }
             private = Some(resolved.private);
             let opts = AddOptions {
+                default_trackers: Vec::new(),
                 host_ticket: None,
                 host_pause_epoch: None,
                 repair_info_hash: None,

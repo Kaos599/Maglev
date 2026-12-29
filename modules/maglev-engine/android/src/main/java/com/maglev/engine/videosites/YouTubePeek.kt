@@ -49,7 +49,7 @@ object YouTubePeek {
     /** A [Peek], [Miss] when YouTube refused to describe the video, or null for anything that may work next time. */
     private fun fetch(id: String): Any? {
         val watch = "https://www.youtube.com/watch?v=$id"
-        val c = URL("https://www.youtube.com/oembed?format=json&url=" + Uri.encode(watch)).openConnection() as HttpURLConnection
+        val c = com.maglev.engine.EngineHost.openPage(URL("https://www.youtube.com/oembed?format=json&url=" + Uri.encode(watch)))
         c.connectTimeout = TIMEOUT_MS
         c.readTimeout = TIMEOUT_MS
         c.instanceFollowRedirects = false

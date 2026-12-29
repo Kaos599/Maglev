@@ -84,7 +84,7 @@ export default function NetworkAdvancedSettings() {
           </>
         ) : null}
       </Card>
-      <Caption>Peer and web traffic only</Caption>
+      <Caption>Video pages use this proxy. The browser needs Android WebView with proxy support and a proxy without a login.</Caption>
 
       <SectionHeader title="Encryption" />
       <Card>
