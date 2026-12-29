@@ -2,6 +2,7 @@ import React, { memo, useMemo, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, alpha, radius, spacing, type } from '../../constants/theme';
+import { perTheme } from '../../constants/perTheme';
 import { CARD_EXPIRED_CAPTION, type CardState } from '../../utils/assistant/cardMachine';
 import type { ProposalCardView } from '../../utils/assistant/runtime';
 import { Button, ButtonPair, Sheet } from '../ui';
@@ -111,7 +112,7 @@ export const ProposalCard = memo(function ProposalCard({ view, state, onConfirm,
       <Text style={styles.footer}>Sizes and space are checked by Maglev. The name comes from the source.</Text>
 
       {problem ? (
-        <View style={styles.problem} accessibilityRole="alert">
+        <View style={styles.problem} accessibilityRole="alert" accessibilityLiveRegion="polite">
           <PixelIcon name="warning" size={16} color={colors.danger} />
           <Text style={styles.problemText}>{problem}</Text>
         </View>
@@ -148,7 +149,7 @@ export const ProposalCard = memo(function ProposalCard({ view, state, onConfirm,
   );
 });
 
-const makeStyles = (c: ThemeColors) =>
+const makeStyles = perTheme((c: ThemeColors) =>
   StyleSheet.create({
     card: {
       alignSelf: 'stretch',
@@ -183,4 +184,4 @@ const makeStyles = (c: ThemeColors) =>
     sheetActions: { gap: spacing.sm },
     note: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, alignSelf: 'flex-start', paddingHorizontal: spacing.xs },
     noteText: { ...type.body, fontSize: type.size.md, color: c.textMuted },
-  });
+  }));

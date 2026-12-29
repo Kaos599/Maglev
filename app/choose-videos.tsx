@@ -522,7 +522,7 @@ function PickerView({ url, playlistRead, privateOpen, onClose, leave, inFront }:
           </>
         ) : null}
         {count > C.addLimit ? <Text style={styles.meta}>{C.capNote(C.addLimit, count)}</Text> : null}
-        {startError ? <Text style={styles.error} accessibilityRole="alert">{startError}</Text> : null}
+        {startError ? <Text style={styles.error} accessibilityRole="alert" accessibilityLiveRegion="polite">{startError}</Text> : null}
         <Text style={styles.picked}>{count === 0 ? C.pickAtLeastOne : C.toDownload(Math.min(count, C.addLimit))}</Text>
         <ButtonPair>
           <MorphButton label={C.download} morphed={starting} disabled={count === 0} onPress={() => void start()} />
@@ -897,11 +897,11 @@ function QueueView({ id, onClose }: { id: string; onClose: () => void }) {
             {queue.omittedVideos ? <Text style={styles.meta}>{C.omittedVideos(queue.omittedVideos)}</Text> : null}
             {stoppedLine ? <Text style={styles.meta}>{stoppedLine}</Text> : null}
             {needAccount > 0 && !running ? <Text style={styles.meta}>{signInCopy.queueNeedAccount(needAccount)}</Text> : null}
-            {refused ? <Text style={styles.error}>{signInCopy.queueRetryFailed}</Text> : null}
-            {undoRefused ? <Text style={styles.error}>{BC.undoRetryFailed}</Text> : null}
-            {stopFailed ? <Text style={styles.error} accessibilityRole="alert">{C.stopFailed} {C.tryAgain}.</Text> : null}
-            {cleanupPending && !stopFailed ? <Text style={styles.error} accessibilityRole="alert">{C.cleanupFailed}</Text> : null}
-            {accountStopFailed ? <Text style={styles.error} accessibilityRole="alert">{C.accountStopFailed} {C.tryAgain}.</Text> : null}
+            {refused ? <Text style={styles.error} accessibilityRole="alert" accessibilityLiveRegion="polite">{signInCopy.queueRetryFailed}</Text> : null}
+            {undoRefused ? <Text style={styles.error} accessibilityRole="alert" accessibilityLiveRegion="polite">{BC.undoRetryFailed}</Text> : null}
+            {stopFailed ? <Text style={styles.error} accessibilityRole="alert" accessibilityLiveRegion="polite">{C.stopFailed} {C.tryAgain}.</Text> : null}
+            {cleanupPending && !stopFailed ? <Text style={styles.error} accessibilityRole="alert" accessibilityLiveRegion="polite">{C.cleanupFailed}</Text> : null}
+            {accountStopFailed ? <Text style={styles.error} accessibilityRole="alert" accessibilityLiveRegion="polite">{C.accountStopFailed} {C.tryAgain}.</Text> : null}
             {accountStopFailed || canStopAdding || canRetryStop ? (
               <View style={styles.headerActions}>
                 <ButtonPair keepOrder>
@@ -943,7 +943,7 @@ function QueueView({ id, onClose }: { id: string; onClose: () => void }) {
           {reopen ? <Button label={C.chooseAgain} variant="secondary" size="lg" fullWidth disabled={busy} onPress={() => router.push({ pathname: '/download-options', params: reopen })} /> : null}
           {!undoIncomplete && !reopen && canTryWithAccount(queue) ? <Button label={signInCopy.queueTryWithAccount} variant="secondary" size="lg" fullWidth disabled={busy || stopping} onPress={() => void tryWithAccount()} /> : null}
           {undoIncomplete && queue.undoRetryable ? <Button label={cleanupPending ? BC.undo : C.tryAgain} variant="secondary" size="lg" fullWidth disabled={busy || stopping} onPress={() => void retryUndo()} /> : null}
-          {noRoom ? <Text style={styles.error} accessibilityRole="alert">{notices.engine.retryNoSpace}</Text> : null}
+          {noRoom ? <Text style={styles.error} accessibilityRole="alert" accessibilityLiveRegion="polite">{notices.engine.retryNoSpace}</Text> : null}
           <QueueActions
             canRetry={retryable > 0}
             canRemove={keepsWaiting(queue) && !queuePaused(queue) && !queue.cleanupPending && !queue.undoRetryable}
