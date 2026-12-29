@@ -13,6 +13,8 @@ import java.io.ByteArrayInputStream
 import java.net.HttpURLConnection
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
@@ -73,16 +75,22 @@ class FeedWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         val episodes = HashMap<String, MutableSet<String>>()
         val seenUpdates = LinkedHashMap<String, List<String>>()
         val rules = cfg.rules.filter { it.enabled }.map { it to FeedRuleMatcher.compile(it) }
-        for (feed in cfg.feeds) {
-            ensureActive()
+        readFeedPairs(cfg.feeds, { feed ->
             try {
-                val items = fetch(feed.url)?.let(::parse)
-                ensureActive()
+                fetch(feed.url)?.let(::parse)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "feed ${feed.id} could not be read", e)
+                null
+            }
+        }) { feed, items ->
+            try {
                 if (items == null) {
                     error = "Could not read ${feed.name}."
-                    continue
+                } else {
+                    queued.addAll(process(c, feed, items, queuedBefore, episodes, seenUpdates, rules))
                 }
-                queued.addAll(process(c, feed, items, queuedBefore, episodes, seenUpdates, rules))
             } catch (e: CancellationException) {
                 throw e
             } catch (t: Throwable) {
@@ -144,5 +152,22 @@ class FeedWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
     private fun startDrain(c: Context) {
         if (BackgroundStart.start(c, MaglevTorrentService.ACTION_DRAIN_FEED_ADDS)) return
         Notifications.notifyFeedMatches(c, FeedStore.pending(c))
+    }
+}
+
+/** Only reads overlap. Matching and seen keys still follow configured feed order. */
+internal suspend fun readFeedPairs(
+    feeds: List<FeedSource>,
+    read: suspend (FeedSource) -> List<FeedItem>?,
+    consume: (FeedSource, List<FeedItem>?) -> Unit,
+) = coroutineScope {
+    for (pair in feeds.chunked(2)) {
+        ensureActive()
+        val reads = pair.map { feed -> async { read(feed) } }
+        for ((index, feed) in pair.withIndex()) {
+            val items = reads[index].await()
+            ensureActive()
+            consume(feed, items)
+        }
     }
 }
