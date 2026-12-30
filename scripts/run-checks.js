@@ -150,6 +150,7 @@ test-download-limit-snapshot|downloads|A link download reports its own limit, so
 test-clipboard-prompt|downloads|Copied-link prompt: copy, Not now persists, toggle gates the read, routing.
 test-info-hash|torrents|A bare info hash is accepted as a magnet; hashes inside other text are not.
 test-download-parts|downloads|Parts per link download: pref, Settings row, segments sent with every add.
+test-auto-parts-upgrade|downloads|One-time Auto offer, existing installs and foreground eligibility.
 test-auto-retry|downloads|Retry failed downloads automatically: setting, scheduler, codes, rounds.
 test-hide-gallery|settings,downloads|Hide downloads from gallery: setting, governance payload, .nomedia.
 test-about-extras|ui|Website link, licence page and What's new for the installed version.
