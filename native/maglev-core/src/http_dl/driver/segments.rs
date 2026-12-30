@@ -3042,6 +3042,8 @@ mod tests {
         admitted: AtomicUsize,
         /// 429s sent.
         refused: AtomicUsize,
+        /// Request times in the order RefuseFirst decides which parts to refuse.
+        part_requests: Mutex<Vec<Instant>>,
         /// When the first part was asked for.
         first_part: Mutex<Option<Instant>>,
         /// `TailBreaks`: the tail's first body has been cut.
@@ -3337,7 +3339,11 @@ mod tests {
                     false
                 }
             }
-            Mode::RefuseFirst(n) if part => st.refused.load(Ordering::SeqCst) < n,
+            Mode::RefuseFirst(n) if part => {
+                let mut requests = st.part_requests.lock();
+                requests.push(Instant::now());
+                requests.len() <= n
+            }
             _ => false,
         };
         if too_many {
@@ -4350,7 +4356,11 @@ mod tests {
         }
         assert_eq!(std::fs::read(dir.join("big.bin")).unwrap(), *data);
         assert_eq!(stats.refused.load(Ordering::SeqCst), 4);
-        assert!(t0.elapsed() >= Duration::from_millis(950), "did not wait Retry-After: {:?}", t0.elapsed());
+        // Compare the last refusal with the very next request. The slow response
+        // bodies alone take longer than Retry-After, even if the retry is early.
+        let requests = stats.part_requests.lock();
+        let waited = requests[4] - requests[3];
+        assert!(waited >= Duration::from_secs(1), "retried after {waited:?} despite Retry-After: 1");
         assert!(drained, "no idle interval after a full refusal");
         assert_eq!(stats.wifi_max.load(Ordering::SeqCst), 1, "server served concurrent retries");
         assert_eq!(most_after, 1, "more than one part at a time after a full refusal");

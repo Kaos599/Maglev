@@ -410,7 +410,9 @@ jobs:
         env:
           MAGLEV_FILTER_LISTS: ${{ runner.temp }}/filter-lists
           MAGLEV_FILTER_RESOURCES: ${{ runner.temp }}/filter-resources.json
-        run: bash scripts/ci/rust-tests.sh
+        run: |
+          bash scripts/ci/rust-tests.test.sh
+          bash scripts/ci/rust-tests.sh
 
       - name: Test torrent file writes and deletion
         shell: bash
@@ -1500,13 +1502,15 @@ jobs:
           echo "$LINES"
           { echo '```'; echo "$LINES"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           BAD=$(echo "$NEEDS" | jq -r '
-            def model_skip_allowed:
-              .changes.outputs.code == "false" or
-              (.reuse.result == "success" and .reuse.outputs.found == "true");
+            def reused: .reuse.result == "success" and .reuse.outputs.found == "true";
+            def check($job; $allow_skip):
+              .[$job].result as $result |
+              select($result != "success" and ($result != "skipped" or ($allow_skip | not))) | $job;
             [
-              (to_entries[] | select(.key != "models" and .value.result != "success" and .value.result != "skipped") | .key),
-              (select(.models.result != "success" and
-                (.models.result != "skipped" or (model_skip_allowed | not))) | "models")
+              (to_entries[] | select(.key != "models" and .key != "apk-check" and
+                .value.result != "success" and .value.result != "skipped") | .key),
+              check("models"; .changes.outputs.code == "false" or reused),
+              check("apk-check"; .changes.outputs.build_apk != "true" or reused)
             ] | join(" ")
           ')
           if [ "$MUST_SIGN" = true ] && [ "$(echo "$NEEDS" | jq -r '.sign.result')" != success ]; then BAD="$BAD sign (no release signature)"; fi

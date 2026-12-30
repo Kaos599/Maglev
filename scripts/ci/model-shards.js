@@ -23,7 +23,14 @@ function targets() {
 // A cache hit on GitHub can still be cold for TLC, for example after a
 // Java upgrade. Only the checker knows which fingerprints it will accept.
 function hasReusableResult(expected, state) {
-  return expected.some(({ marker }) => fs.existsSync(path.join(state, 'passed', marker)));
+  const passed = path.join(state, 'passed');
+  if (!fs.statSync(passed, { throwIfNoEntry: false })?.isDirectory()) return false;
+  const markers = new Set(fs.readdirSync(passed));
+  if (!markers.size) return false;
+  for (const { marker } of expected) {
+    if (markers.has(marker)) return true;
+  }
+  return false;
 }
 
 function plan(groups, timings) {
@@ -142,7 +149,7 @@ if (require.main === module) {
     const folders = fs.readdirSync(dir, { withFileTypes: true });
     assert(folders.every(entry => entry.isDirectory()), 'Unexpected artifact entry');
     const reports = folders.map(entry => JSON.parse(fs.readFileSync(path.join(dir, entry.name, 'result.json'), 'utf8')));
-    const merged = validateReports(expectedForCheckout(), reports, id);
+    const merged = validateReports([...expectedForCheckout()], reports, id);
     writeCache(path.join('.cache', 'models'), merged);
     console.log(`Verified ${Object.keys(merged.timings).length} configurations from ${id.shards} shards`);
   } else {
