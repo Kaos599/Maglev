@@ -1610,7 +1610,7 @@ const makeStyles = perTheme((c: ThemeColors) =>
     tileImage: { width: '100%', height: '100%' },
     enlarged: { width: '100%', aspectRatio: 1, alignItems: 'center', justifyContent: 'center' },
     pictureStatus: { ...type.body, position: 'absolute', textAlign: 'center', color: c.text },
-    loadFull: { ...type.bodyStrong, textAlign: 'center', paddingHorizontal: spacing.sm, color: c.accent },
+    loadFull: { ...type.bodyStrong, textAlign: 'center', paddingHorizontal: spacing.sm, color: c.accentText },
     tileTick: { width: 24, height: 24, borderRadius: radius.sm, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
     tileTickOn: { backgroundColor: c.accent, borderColor: c.accent },
     tileTickOff: { backgroundColor: c.overlay, borderColor: c.borderStrong },
