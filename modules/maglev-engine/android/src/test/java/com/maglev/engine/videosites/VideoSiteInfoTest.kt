@@ -443,6 +443,14 @@ class VideoSiteInfoTest {
             mapOf("avc" to "hardware", "hevc" to "hardware", "hevc10" to "none", "av1" to "none", "av1_10" to "none", "vp9" to "hardware", "vp9_10" to "none") + o
         fun ids(info: VideoSiteInfo.Info) = info.options.filter { !it.audioOnly }.joinToString(",") { "${it.height}:${it.id}${if (it.wontPlay) "!" else ""}" }
         // The same reads and answers as the "playable" checks in scripts/test-video-sites.js.
+        val streams = fixture("stream-playback")
+        val compatible = VideoSiteInfo.build(streams, null, phone())
+        assertEquals("1080:high!,720:compatible", ids(compatible))
+        assertEquals(720, VideoSiteInfo.pick(compatible, "1080p")?.height)
+        assertEquals("1080:high,720:fast", ids(VideoSiteInfo.build(streams)))
+        streams.getJSONArray("formats").getJSONObject(1).put("language", "en")
+        streams.getJSONArray("formats").getJSONObject(2).put("language", "de")
+        assertEquals("1080:high!,720:fast!", ids(VideoSiteInfo.build(streams, null, phone())))
         val old = VideoSiteInfo.build(fixture("youtube"), null, phone("vp9" to "none"))
         assertTrue(ids(old), ids(old).startsWith("2160:315+140!,1440:308+140!,1080:299+140,"))
         assertEquals(1080, VideoSiteInfo.pick(old, "2160p")?.height)

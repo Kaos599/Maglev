@@ -18,9 +18,13 @@ object VideoSiteInfo {
         val size: Long?,
         val streamSoundConflict: StreamSoundConflict? = null,
         val language: String? = null,
+        val streamPicture: StreamPicture? = null,
     )
 
-    /** Two identified languages share the reader's HLS URL and height. The selected row can itself be unlabelled. */
+    /** Match the original picture dimensions, even when the picker shows a portrait video's short edge. */
+    data class StreamPicture(val kind: String, val codec: String, val height: Int?, val width: Int?, val bandwidth: Long?)
+
+    /** Two identified languages share the reader's playlist URL and height. The selected row can itself be unlabelled. */
     data class StreamSoundConflict(val selectedLanguage: String?)
 
     data class Option(
@@ -364,29 +368,31 @@ object VideoSiteInfo {
 
     private val unknownLanguage = setOf("und", "mul", "zxx", "unknown")
 
-    /** Reader and HLS probe labels must agree exactly after case and separator normalization. */
+    private fun languageTag(value: Any?): String = (value as? String)?.trim()?.lowercase()?.replace('_', '-').orEmpty()
+
+    /** Reader and probe labels must agree exactly after case and separator normalization. */
     internal fun identifiedLanguage(value: Any?): String? {
-        val tag = (value as? String)?.trim()?.lowercase()?.replace('_', '-') ?: return null
+        val tag = languageTag(value)
         return tag.takeIf { it.isNotEmpty() && it.substringBefore('-') !in unknownLanguage }
     }
 
-    private data class HlsSoundTarget(val url: String, val audioOnly: Boolean, val height: Double?)
+    private data class StreamSoundTarget(val url: String, val audioOnly: Boolean, val height: Double?)
 
-    private fun hlsSoundTarget(f: JSONObject): HlsSoundTarget? {
-        if (streamKindOf(f) != "hls") return null
+    private fun streamSoundTarget(f: JSONObject): StreamSoundTarget? {
+        if (streamKindOf(f) == null) return null
         val url = streamUrlOf(f) ?: return null
         val kind = kindOf(f)
         if (kind == Kind.VIDEO) return null
         val audioOnly = kind == Kind.AUDIO
-        return HlsSoundTarget(url, audioOnly, if (audioOnly) null else num(f, "height"))
+        return StreamSoundTarget(url, audioOnly, if (audioOnly) null else num(f, "height"))
     }
 
     /** Find language conflicts before the reader filters formats to the chosen sound. */
-    private fun streamSoundConflicts(streams: List<Cand>): Set<HlsSoundTarget> {
-        val languages = mutableMapOf<HlsSoundTarget, String>()
-        val conflicts = mutableSetOf<HlsSoundTarget>()
+    private fun streamSoundConflicts(streams: List<Cand>): Set<StreamSoundTarget> {
+        val languages = mutableMapOf<StreamSoundTarget, String>()
+        val conflicts = mutableSetOf<StreamSoundTarget>()
         for (candidate in streams) {
-            val target = hlsSoundTarget(candidate.f) ?: continue
+            val target = streamSoundTarget(candidate.f) ?: continue
             val language = identifiedLanguage(candidate.f.opt("language")) ?: continue
             val first = languages.putIfAbsent(target, language)
             if (first != null && first != language) conflicts += target
@@ -394,12 +400,16 @@ object VideoSiteInfo {
         return conflicts
     }
 
-    private fun streamPart(f: JSONObject, soundConflicts: Set<HlsSoundTarget>): Part {
+    private fun streamPart(f: JSONObject, soundConflicts: Set<StreamSoundTarget>): Part {
         val headers = LinkedHashMap<String, String>()
         f.optJSONObject("http_headers")?.let { h -> h.keys().forEach { k -> headers[k] = h.optString(k) } }
-        val conflict = if (hlsSoundTarget(f) in soundConflicts) StreamSoundConflict(identifiedLanguage(f.opt("language"))) else null
+        val conflict = if (streamSoundTarget(f) in soundConflicts) StreamSoundConflict(identifiedLanguage(f.opt("language"))) else null
         val language = if (conflict == null) identifiedLanguage(f.opt("language")) else null
-        return Part(streamUrlOf(f) ?: "", headers, null, conflict, language)
+        val picture = if (kindOf(f) == Kind.SINGLE) StreamPicture(
+            requireNotNull(streamKindOf(f)), (f.opt("vcodec") as? String)?.trim()?.lowercase().orEmpty(),
+            num(f, "height")?.toInt(), num(f, "width")?.toInt(), num(f, "tbr")?.let { Math.round(it * 1000) },
+        ) else null
+        return Part(streamUrlOf(f) ?: "", headers, null, conflict, language, picture)
     }
 
     /** A stream's size is never stated: the bitrate (audio gives `abr`) times the length, or null when either is unknown. */
@@ -579,7 +589,7 @@ object VideoSiteInfo {
     /**
      * The ladder's already-matched sources: plain files of the selected track, or its AAC playlists, preferring stereo.
      */
-    private fun audioSourcesOf(all: List<Cand>, streams: List<Cand>, duration: Double?, soundConflicts: Set<HlsSoundTarget>): List<AudioLadder.Source> {
+    private fun audioSourcesOf(all: List<Cand>, streams: List<Cand>, duration: Double?, soundConflicts: Set<StreamSoundTarget>): List<AudioLadder.Source> {
         val plain = all.filter {
             kindOf(it.f) == Kind.AUDIO && !(str(it.f, "format_id") ?: "").endsWith("-drc") && !it.f.optBoolean("has_drm", false) && audioCodecOf(it.f) != null
         }
@@ -632,8 +642,8 @@ object VideoSiteInfo {
             ?: referenceAudio.firstOrNull { isTop(it, topRank) }
         fun sameSound(a: Cand, b: Cand): Boolean {
             if (description(a) != description(b)) return false
-            val aLang = (str(a.f, "language") ?: "").trim().lowercase()
-            val bLang = (str(b.f, "language") ?: "").trim().lowercase()
+            val aLang = languageTag(a.f.opt("language"))
+            val bLang = languageTag(b.f.opt("language"))
             if (aLang.isNotEmpty() || bLang.isNotEmpty()) return aLang.isNotEmpty() && aLang == bLang
             return rankOf(a) == rankOf(b)
         }
@@ -646,8 +656,8 @@ object VideoSiteInfo {
             kindOf(it.f) == Kind.VIDEO && pictureJoins(str(it.f, "vcodec"), str(it.f, "dynamic_range")) && shortEdge(it.f) != null
         }
         val phone = phoneLanguage?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
-        fun baseLang(c: Cand) = (str(c.f, "language") ?: "").trim().lowercase().substringBefore('-')
-        val groupCount = referenceAudio.map { (str(it.f, "language") ?: "").trim().lowercase() to description(it) }.distinct().size
+        fun baseLang(c: Cand) = languageTag(c.f.opt("language")).substringBefore('-')
+        val groupCount = referenceAudio.map { languageTag(it.f.opt("language")) to description(it) }.distinct().size
         val defaultLead = if (originalLead != null && originalLead in all &&
             savableAudio.none { sameSound(it, originalLead) } && streams.none { sameSound(it, originalLead) }) {
             savableAudio.filter { description(it) == description(originalLead) }
@@ -674,11 +684,11 @@ object VideoSiteInfo {
         val audio = best(audioPool)
         val lowest = smallest(audioPool)
         val smallAudio = if (audio != null && lowest != null && quality(lowest) <= quality(audio) * 0.75) lowest else audio
-        val selectedLanguage = (str(selectedLead?.f ?: JSONObject(), "language") ?: "").trim().lowercase()
+        val selectedLanguage = languageTag(selectedLead?.f?.opt("language"))
         val selectedRank = selectedLead?.let(::rankOf)
         val selectedDescription = selectedLead?.let(description) ?: false
         fun matchesSound(c: Cand): Boolean {
-            val language = (str(c.f, "language") ?: "").trim().lowercase()
+            val language = languageTag(c.f.opt("language"))
             val rank = rankOf(c)
             if (description(c) != selectedDescription) return false
             if (selectedLanguage.isNotEmpty() && language.isNotEmpty()) return language == selectedLanguage
@@ -688,7 +698,7 @@ object VideoSiteInfo {
             return phoneLead == null
         }
         fun knownMatch(c: Cand): Boolean {
-            val language = (str(c.f, "language") ?: "").trim().lowercase()
+            val language = languageTag(c.f.opt("language"))
             return if (selectedLanguage.isNotEmpty()) language == selectedLanguage else selectedRank != null && rankOf(c) == selectedRank
         }
         val singles = singleFiles.filter(::matchesSound)
@@ -760,8 +770,11 @@ object VideoSiteInfo {
                 .mapNotNull { h ->
                     val atHeight = pictures.filter { shortEdge(it.f) == h }
                     val known = atHeight.filter(::knownMatch)
-                    val c = best(known.ifEmpty { atHeight }) ?: return@mapNotNull null
-                    Option(str(c.f, "format_id") ?: "stream-${c.index}", h, false, false, "mp4", streamSizeOf(c.f, duration), streamPart(c.f, soundConflicts), null, false, streamKindOf(c.f))
+                    // With no separate audio rows the bitrate winner still determines which dub this row represents.
+                    val pool = known.ifEmpty { atHeight }
+                    val lead = best(pool) ?: return@mapNotNull null
+                    val c = best(bestPlaying(pool.filter { sameSound(it, lead) })) ?: lead
+                    Option(str(c.f, "format_id") ?: "stream-${c.index}", h, false, false, "mp4", streamSizeOf(c.f, duration), streamPart(c.f, soundConflicts), null, false, streamKindOf(c.f), wontPlay = !plays(c))
                 }
             options.addAll(0, rows)
         }
@@ -786,7 +799,7 @@ object VideoSiteInfo {
         // The sound track the rows use, named when the video has more than one (the same rule as `showSoundLanguage` on the
         // Download options screen). A track is a language, with audio description as its own.
         fun trackKey(c: Cand): String {
-            val lang = (str(c.f, "language") ?: "").trim().lowercase()
+            val lang = languageTag(c.f.opt("language"))
             val base = lang.ifEmpty { rankOf(c)?.let { "rank$it" } ?: "default" }
             return if (description(c)) "$base#ad" else base
         }

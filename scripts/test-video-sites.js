@@ -361,6 +361,11 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
   const phone = (o) => ({ avc: 'hardware', hevc: 'hardware', hevc10: 'none', av1: 'none', av1_10: 'none', vp9: 'hardware', vp9_10: 'none', dolbyVision: 'none', hdr10: false, hdr10plus: false, hlg: false, ...o });
   const ids = (info) => info.options.filter((o) => !o.audioOnly).map((o) => `${o.height}:${o.id}${o.wontPlay ? '!' : ''}`).join();
   check('playable: decodeLevelOf reads each codec and its 10-bit profile from the probe', [['avc1.640028', 'avc'], ['vp9', 'vp9'], ['vp09.00.41.08', 'vp9'], ['vp9.2', 'vp9_10'], ['vp09.02.51.10', 'vp9_10'], ['av01.0.09M.08', 'av1'], ['av01.0.13M.10', 'av1_10'], ['hvc1.1.6.L120', 'hevc'], ['hvc1.2.4.L153', 'hevc10']].every(([c, k]) => V.decodeLevelOf(c, phone({ [k]: 'software' })) === 'software') && V.decodeLevelOf('vp8', phone({})) === 'unknown' && V.decodeLevelOf('avc1.640028', null) === 'unknown');
+  const streamsOnly = fixture('stream-playback');
+  const compatibleStream = V.buildVideoSiteInfo(streamsOnly, {}, phone({}));
+  check('playable: stream rows keep manual heights and prefer a playable codec at each height',
+    ids(compatibleStream) === '1080:high!,720:compatible' && defaultVideoOption(compatibleStream.options, '1080').height === 720, ids(compatibleStream));
+  check('playable: without a probe stream rows keep their bitrate order', ids(V.buildVideoSiteInfo(streamsOnly)) === '1080:high,720:fast');
   const ytOld = V.buildVideoSiteInfo(fixture('youtube'), {}, phone({ vp9: 'none' }));
   check('playable: no probe lists exactly as before', ids(V.buildVideoSiteInfo(fixture('youtube'), {}, null)) === ids(V.buildVideoSiteInfo(fixture('youtube'))) && !ids(V.buildVideoSiteInfo(fixture('youtube'))).includes('!'));
   check('playable: heights only VP9 and AV1 reach are marked when the phone decodes neither; H.264 heights still play', ids(ytOld).startsWith('2160:315+140!,1440:308+140!,1080:299+140,'), ids(ytOld));
@@ -2394,13 +2399,14 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
   check('shared HLS: default and explicit reads pick different languages', originalRow?.id === 'original' && dubbedRow?.id === 'dubbed');
 
   const bestMuxed = { ...master.variants[1], id: 'dubbed-child', bandwidth: 3000000 };
-  const sharedMuxed = { ...master, audioTracks: [], variants: [{ ...bestMuxed, id: 'original-child', bandwidth: 2000000 }, bestMuxed] };
+  const dubbedChild = { ...bestMuxed, id: 'hevc-child', width: 960, codecs: 'hvc1.1.6.L120,mp4a.40.2' };
+  const sharedMuxed = { ...master, audioTracks: [], variants: [{ ...bestMuxed, id: 'original-child', bandwidth: 2000000 }, dubbedChild] };
   const scoped = {
     ...sharedMuxed,
     audioTracks: [
       { id: 'other-de', lang: 'de' }, { id: 'scoped-de', lang: ' DE ' }, { id: 'scoped-en', lang: 'EN' },
     ],
-    variants: [{ ...bestMuxed, audio: 'separate', audioTrackIds: ['scoped-de', 'scoped-en'] }],
+    variants: [bestMuxed, dubbedChild].map(v => ({ ...v, audio: 'separate', audioTrackIds: ['scoped-de', 'scoped-en'] })),
   };
   const startFromProbe = async (row, probe) => {
     const adds = [];
@@ -2410,6 +2416,51 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
     }, row, {});
     return { result, adds };
   };
+  for (const kind of ['hls', 'dash']) {
+    const formats = streamsOnly.formats.slice(1).map(f => ({
+      ...f, language: 'en', url: sharedUrl, manifest_url: 'https://site.test/shared.mpd',
+      protocol: kind === 'dash' ? 'http_dash_segments' : 'm3u8_native',
+    }));
+    const row = V.buildVideoSiteInfo({ formats }, {}, phone({})).options[0];
+    const compatible = { ...bestMuxed, id: 'avc', bandwidth: 1500000, codecs: 'mp4a.40.2, AVC1.64001F',
+      audio: 'separate', ...(kind === 'hls' ? { audioTrackIds: ['de', 'en'] } : {}) };
+    const fast = { ...compatible, id: 'av1', bandwidth: 3000000, codecs: 'av01.0.05M.08' };
+    const launch = variants => startFromProbe(row, { ...master, kind, variants, audioTracks: [{ id: 'de', lang: 'de' }, { id: 'en', lang: 'en' }] });
+    for (const order of [[fast, compatible], [compatible, fast]]) {
+      const actual = await launch(order);
+      check(`${kind} launch keeps the picked codec and language across probe order`,
+        row.id === 'compatible' && actual.adds[0]?.stream.variantId === 'avc' && actual.adds[0]?.stream.audioId === 'en', actual);
+    }
+    if (kind === 'hls') {
+      const scopedRate = await launch([{ ...compatible, id: 'de-picture', audioTrackIds: ['de'] },
+        { ...compatible, id: 'en-picture', audioTrackIds: ['en'], bandwidth: 1800000 }]);
+      check('HLS launch requires the chosen language before matching bitrate', scopedRate.adds[0]?.stream.variantId === 'en-picture');
+    }
+    const silent = await launch([{ ...compatible, audio: 'none' }]);
+    check(`${kind} launch cannot replace a picture with sound by a silent rendition`, !silent.result.ok && silent.adds.length === 0);
+    const aliases = V.buildVideoSiteInfo({ formats: [
+      { ...formats[0], language: 'en_US' }, { ...formats[1], language: 'en-US', vcodec: 'h264' },
+    ] }, {}, phone({})).options[0];
+    const aliasLaunch = await startFromProbe(aliases, { ...master, kind, variants: [{ ...compatible, audio: 'muxed' }] });
+    check(`${kind} h264 and avc1 can match across equivalent language tags`, aliases.id === 'compatible' && aliasLaunch.adds[0]?.stream.variantId === 'avc');
+    const av1 = V.buildVideoSiteInfo({ formats: [formats[0]] }).options[0];
+    const wrongDepth = await startFromProbe(av1, { ...master, kind, variants: [{ ...fast, audio: 'muxed', codecs: 'av01.0.05M.10' }] });
+    check(`${kind} cannot substitute 10-bit AV1 for 8-bit`, !wrongDepth.result.ok && wrongDepth.adds.length === 0);
+    const wrongProfile = await launch([{ ...compatible, codecs: 'avc1.4d401f' }]);
+    check(`${kind} cannot substitute a different AVC profile`, !wrongProfile.result.ok && wrongProfile.adds.length === 0);
+    const rates = await launch([{ ...compatible, id: 'larger', bandwidth: 2400000 }, compatible]);
+    check(`${kind} launch resolves same-codec ties by the reader bitrate`, rates.adds[0]?.stream.variantId === 'avc', rates);
+    for (const changed of [[fast], [compatible, { ...fast, id: compatible.id }], [fast, { ...compatible, codecs: {} }], [fast, { ...compatible, height: 480 }],
+      [compatible, { ...compatible, id: 'copy' }]]) {
+      const actual = await launch(changed);
+      check(`${kind} launch declines changed or ambiguous pictures`, !actual.result.ok && actual.adds.length === 0, actual);
+    }
+  }
+  const dubbedOnly = { formats: streamsOnly.formats.slice(1).map((f, i) => ({ ...f, language: i ? 'de' : 'en' })) };
+  check('when only dubbed pictures exist codec ranking preserves the original row language',
+    ids(V.buildVideoSiteInfo(dubbedOnly, {}, phone({}))) === '720:fast!');
+  const malformed = V.buildVideoSiteInfo({ formats: [{ ...originalVideo, vcodec: {} }] }, {}, phone({}));
+  check('malformed stream codec is treated as unknown', !malformed.options[0]?.wontPlay);
   for (const [mode, row, audioId] of [['automatic', originalRow, 'scoped-en'], ['explicit', dubbedRow, 'scoped-de']]) {
     const refused = await startFromProbe(row, sharedMuxed);
     check(`shared HLS: ${mode} muxed selection refuses without starting`, refused.result.code === 'STREAM_UNSUPPORTED' && refused.adds.length === 0, refused);
@@ -2453,11 +2504,14 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
     ['same-language ladder', readPicture([originalVideo, { ...dubbedVideo, language: ' EN ' }]), sharedMuxed],
     ['different target height', readPicture([originalVideo, { ...dubbedVideo, height: 1080 }]), sharedMuxed],
     ['distinct child URLs', readPicture([originalVideo, { ...dubbedVideo, url: 'https://site.test/de.m3u8' }]), media],
-    ['DASH', readPicture([originalVideo, dubbedVideo].map((f) => ({ ...f, protocol: 'http_dash_segments', manifest_url: 'https://site.test/master.mpd' }))), { ...sharedMuxed, kind: 'dash' }],
+    ['DASH', readPicture([{ ...originalVideo, protocol: 'http_dash_segments', manifest_url: 'https://site.test/master.mpd' }]), { ...sharedMuxed, kind: 'dash' }],
   ]) {
     const started = await startFromProbe(row, probe);
     check(`stream start keeps ordinary ${name} behavior`, started.result.ok && started.adds.length === 1 && started.adds[0].url === row.video.url, started);
   }
+  const conflictingDash = readPicture([originalVideo, dubbedVideo].map(f => ({ ...f, protocol: 'http_dash_segments', manifest_url: 'https://site.test/master.mpd' })));
+  const unresolvedDash = await startFromProbe(conflictingDash, { ...sharedMuxed, kind: 'dash' });
+  check('shared DASH never substitutes a muxed language for a conflicting row', !unresolvedDash.result.ok && unresolvedDash.adds.length === 0);
   const started = await S.startVideoSiteStream(deps, sc.options[0], { name: 'Flickermood.m4a', pageUrl: 'https://soundcloud.com/forss/flickermood' });
   check('stream start: reads the playlist, then adds with the stream selection and the row\'s headers', started.ok && calls[0][0] === 'probe' && calls[1][2].variantId === 'v0' && calls[1][2].kind === 'hls' && calls[1][1] === sc.options[0].video.url, calls);
   check('stream start: Audio only asks the engine to take the sound out, so the file is an .m4a', calls[1][4].extractAudio === true);
