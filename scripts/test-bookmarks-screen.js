@@ -83,14 +83,7 @@ const hist = browser.indexOf("router.push('/browser-history')");
 check('page menu pushes /browser-bookmarks', bm > 0);
 check('Bookmarks row comes before the History row', bm > 0 && hist > bm);
 check('Bookmarks row uses the bookmark icon and menuRow copy', /icon="bookmark"\s+title=\{bookmarkCopy\.menuRow\}/.test(browser));
-check('Library and Bookmarks remain reachable on a blank tab', (() => {
-  const root = browser.slice(browser.indexOf("{menuSection === 'root' ? (<>"), browser.indexOf("{menuSection === 'tools' && hasPage"));
-  const library = browser.slice(browser.indexOf("{menuSection === 'library' ? (<>"), browser.indexOf('</Sheet>', browser.indexOf("{menuSection === 'library' ? (<>")));
-  return /<ListRow icon="bookmark" title="Library" onPress=\{\(\) => setMenuSection\('library'\)\} \/>/.test(root) &&
-    /title=\{bookmarkCopy\.menuRow\}[\s\S]*?router\.push\('\/browser-bookmarks'\)/.test(library) &&
-    !/menuSection === 'library' && hasPage/.test(browser);
-})());
-
+check('Bookmarks and history are direct menu items even on a blank tab', /title=\{pageMenuCopy\.browserSettings\}[^?]*title=\{bookmarkCopy\.menuRow\}[^?]*title=\{historyCopy\.menuRow\}/.test(browser));
 // 4. Start page.
 const start = read('components/browser/StartPage.tsx');
 check('start page caps tiles at 8', /START_BOOKMARK_LIMIT\s*=\s*8/.test(start) && /const slots = START_BOOKMARK_LIMIT - folderTiles\.length/.test(start) && /bookmarksIn\(bookmarks, folders, ''\)\.slice\(0, slots\)/.test(start));

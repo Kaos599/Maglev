@@ -144,7 +144,11 @@ const back = scr.slice(scr.indexOf('const handleBack'), scr.indexOf('useFocusEff
 check('goBack, close-and-switch to the opener, or leave', /next === 'goBack'/.test(back) && /next === 'leave'\) \{[\s\S]*?return false/.test(back) && /tabs\.close\(activeId, \{ offerUndo: false \}\)/.test(back));
 check('order: address bar, switcher, menu, pop-up card, then the tab', ['editing', 'switcherOpen', 'linkTarget', 'prompt', 'backTarget'].map((k) => back.indexOf(k)).every((v, i, a) => v >= 0 && (i === 0 || v > a[i - 1])));
 
-check('menu groups secondary actions and handles Back', /menuSection === 'root'/.test(scr) && /setMenuSection\('tools'\)/.test(scr) && /setMenuSection\('site'\)/.test(scr) && /setMenuSection\('library'\)/.test(scr) && /onBack=\{\(\) => \{[\s\S]*?setMenuSection\('root'\)/.test(scr) && /menuSection === 'root'[\s\S]*?findCopy\.menuRow[\s\S]*?pageMenuCopy\.desktopSite/.test(scr));
+const pageMenu = scr.slice(scr.indexOf('<Sheet visible={menuOpen}'), scr.indexOf('<SiteSettingsSheet'));
+check('New tab and Home lead. Find, Desktop site, Site settings and Browser settings are direct actions',
+  ['title="New tab"', 'title="Home"', 'findCopy.menuRow', 'pageMenuCopy.desktopSite', 'pageMenuCopy.siteSettings', 'pageMenuCopy.browserSettings']
+    .every((key, i, keys) => pageMenu.indexOf(key) > (i ? pageMenu.indexOf(keys[i - 1]) : -1)) &&
+  !/menuSection|Page tools|Site controls|Library/.test(pageMenu) && /pageMenuCopy\.browserSettings[\s\S]*?router\.push\('\/settings\/browser'\)/.test(pageMenu));
 
 console.log('This page menu');
 const site = read('components/browser/SiteSettingsSheet.tsx');
@@ -171,7 +175,9 @@ check('in the tab bar the screen skips the bottom inset (the tab bar already pad
 const recent = read('components/browser/StartPage.tsx'); // the Recent list now lives in StartPage (RecentHistory.tsx is gone)
 check('⋮ is enabled on a blank tab (gated on ready, not on a page)', /accessibilityLabel="More"[\s\S]{0,40}disabled=\{!ready\}/.test(scr) && !/accessibilityLabel="More"[\s\S]{0,40}disabled=\{!hasPage\}/.test(scr));
 check('with no page the sheet is titled Browser', /hasPage \? historyCopy\.menuTitlePage : historyCopy\.menuTitleBlank/.test(scr) && /menuTitleBlank: 'Browser'/.test(read('constants/copy.ts')));
-check('page tools and site controls require a page; library remains available on a blank tab', /hasPage \? <ListRow icon="file-doc" title="Page tools"/.test(scr) && /hasPage \? <ListRow icon="shield" title="Site controls"/.test(scr) && /<ListRow icon="bookmark" title="Library"/.test(scr) && /menuSection === 'library'[\s\S]*?bookmarkCopy\.menuRow[\s\S]*?historyCopy\.menuRow[\s\S]*?pageMenuCopy\.browserSettings/.test(scr));
+check('New tab remains available on a blank page while Home and PDF require a page',
+  /title="New tab".*newTab\(\)/.test(pageMenu) && /\{hasPage \? \(\s*<>\s*<ListRow icon="browser" title="Home".*blankTab\(activeId\)/.test(pageMenu) &&
+  /\{hasPage \? \(\s*<ListRow\s+icon="file-doc"\s+title=\{pageMenuCopy\.savePdf\}[\s\S]*?onPress=\{savePage\}/.test(pageMenu));
 check('a blank tab shows the start page (Recent folded in, with its own empty state)', /<StartPage[\s\S]{0,200}onOpen=/.test(scr) && /<EmptyBlock icon="bookmark"/.test(recent));
 check('Recent lists 6 from history, refreshes on change, and links to the History screen', /listHistory\(\{ limit: HISTORY_SAMPLE \}\)/.test(recent) && /START_RECENT_LIMIT = 6/.test(recent) && /useHistoryVersion\(\)/.test(recent) && /\/browser-history/.test(recent) && /bookmarkCopy\.seeAll/.test(recent));
 check('Recent shows nothing when Save history is off or the store fails', /saveHistory/.test(recent) && /\(\) => live && setRows\(\[\]\)/.test(recent));

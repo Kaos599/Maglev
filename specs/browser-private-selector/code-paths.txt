@@ -11,3 +11,4 @@ modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/MaglevBrow
 modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/signin/PrivateMarker.kt
 modules/maglev-engine/src/MaglevBrowser.tsx
 utils/browser/privateSession.ts
+components/browser/LinkMenu.tsx

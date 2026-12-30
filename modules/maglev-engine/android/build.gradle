@@ -63,6 +63,27 @@ android {
     }
 }
 
+// Main-frame requests wait for the bundled lists on a clean install. Catch incomplete
+// local release builds before packaging, without fetching anything from Gradle.
+def browserFilterIds = [
+    'easylist', 'easyprivacy', 'ubo-filters', 'ubo-privacy', 'ubo-badware', 'ubo-unbreak',
+    'ubo-quick-fixes', 'anti-adblock', 'maglev-fixes'
+]
+def browserAssets = browserFilterIds.collect { file("src/main/assets/filters/${it}.txt") }
+browserAssets.add(file('src/main/assets/filter-resources.json'))
+def verifyBrowserAssets = tasks.register('verifyBrowserAssets') {
+    doLast {
+        def missing = browserAssets.findAll { !it.isFile() || it.length() <= 1000 }
+        if (missing) {
+            throw new GradleException("Missing or incomplete browser assets: ${missing*.name.join(', ')}. " +
+                "From the repository root run node scripts/build-filter-lists.js and node scripts/build-filter-resources.js.")
+        }
+    }
+}
+tasks.configureEach {
+    if (name == 'mergeReleaseAssets') dependsOn(verifyBrowserAssets)
+}
+
 // CI keeps the log of a failed run, not the test report: print a failed test's message, not only its line.
 tasks.withType(Test).configureEach {
     testLogging {

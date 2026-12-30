@@ -164,6 +164,7 @@ export const notices = {
     permission: 'Blocked a request for your camera, mic or location.',
     drm: "This video is protected. Maglev can't save it.",
     /** Copying a file the page built itself (a Download or Export button). */
+    privateUnavailable: 'Private tabs need separate cookies. Update your browser and try again.',
     fileBusy: 'Getting the file from the page.',
     interruptedDownload: 'The page interrupted the download.',
     retryExpired: 'Tap the file on the page again.',
@@ -672,6 +673,7 @@ export const browserTabs = {
   capNotice: 'You have 50 tabs open. Close some to open more.',
   longPress: {
     openNewTab: 'Open in new tab',
+    openPrivate: 'Open in private tab',
     openBackground: 'Open in background tab',
     copyLink: 'Copy link',
     downloadLink: 'Download link',

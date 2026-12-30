@@ -962,6 +962,8 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
                 if (!DownloadCookies.sessionOpen(kept)) TabPictures.endSession(kept)
                 profileName = null
                 privateSession = null
+                privateRefused = true
+                return
             }
         } else if (PrivateProfiles.supportedAfterBuild()) {
             val name = PrivateProfiles.viewOpened()
@@ -972,9 +974,13 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
                 PrivateProfiles.keepJar(name, w)
                 return
             } catch (t: Throwable) {
-                // Not private through a profile: the marker keeps the Default jar's reads honest instead.
+                // A profile was promised. Never retry this page with the regular cookie jar.
                 Log.w(PRIVACY_TAG, "setProfile failed: ${t.javaClass.simpleName}")
                 PrivateProfiles.viewClosed(name)
+                profileName = null
+                privateSession = null
+                privateRefused = true
+                return
             }
         }
         if (!markedFallback) {

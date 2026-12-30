@@ -21,8 +21,13 @@ function bounded<T>(work: Promise<T>): Promise<T> {
 export function createModeChange(deps: ModeDeps) {
   let phase: Phase = 'restore';
   let target = false;
+  let pendingLink: ((allowed: boolean) => void) | undefined;
   const listeners = new Set<() => void>();
   function publish(next: Phase) {
+    if (pendingLink && (next === 'open' || next === 'failed' || next === 'blocked')) {
+      pendingLink(phase === 'ready' && next === 'open' && deps.current());
+      pendingLink = undefined;
+    }
     phase = next;
     listeners.forEach(fn => fn());
   }
@@ -56,6 +61,16 @@ export function createModeChange(deps: ModeDeps) {
     subscribe(fn: () => void) {
       listeners.add(fn);
       return () => { listeners.delete(fn); };
+    },
+    /** Release a long-pressed link only after its confirmed switch, never on a later retry. */
+    askForPrivateLink(): Promise<boolean> {
+      if (phase !== 'open') return Promise.resolve(false);
+      if (deps.current()) return Promise.resolve(true);
+      target = true;
+      return new Promise<boolean>(resolve => {
+        pendingLink = resolve;
+        publish('ask');
+      });
     },
     ask(next: boolean) {
       if (phase !== 'open' || next === deps.current()) return;

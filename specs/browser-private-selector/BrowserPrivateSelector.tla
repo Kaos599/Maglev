@@ -1,12 +1,15 @@
 --------------------- MODULE BrowserPrivateSelector ---------------------
 CONSTANT EarlySwitch
-VARIABLES mode, view, phase, owner, target
-vars == <<mode, view, phase, owner, target>>
+VARIABLES mode, view, phase, owner, target, link
+vars == <<mode, view, phase, owner, target, link>>
 
 Modes == {"regular", "private"}
 Other(m) == IF m = "regular" THEN "private" ELSE "regular"
 
+LinkOnlyInPrivate == link = "opened" => (mode = "private" /\ owner = "private" /\ phase = "open")
+
 TypeOK ==
+  /\ link \in {"none", "pending", "opened"}
   /\ mode \in Modes
   /\ view \in {"tabs", "groups"}
   /\ phase \in {"open", "ask", "reset", "failed", "ready", "restore", "recovering", "blocked"}
@@ -20,6 +23,7 @@ WaitForReset ==
   IF phase \in {"open", "restore", "recovering", "blocked"} THEN target = "none" ELSE target = Other(mode)
 
 Init ==
+  /\ link = "none"
   /\ mode \in Modes
   /\ owner = "none"
   /\ view = "tabs"
@@ -87,6 +91,15 @@ OpenDestination ==
   /\ target' = "none"
   /\ view' = "tabs"
 
-Next == Recover \/ Refused \/ RecoveryResult \/ ChangeView \/ Ask \/ Cancel \/ Confirm \/ ResetResult \/ Retry \/ OpenDestination
+Switch == Recover \/ Refused \/ RecoveryResult \/ ChangeView \/ Ask \/ Cancel \/ Confirm \/ ResetResult \/ Retry \/ OpenDestination
+Next ==
+  /\ Switch
+  /\ IF phase = "open" /\ phase' = "ask" /\ target' = "private"
+     THEN link' \in {"none", "pending"}
+     ELSE IF link = "pending" /\ phase' \in {"reset", "ready"}
+          THEN link' = "pending"
+          ELSE IF link = "pending" /\ phase = "ready" /\ phase' = "open"
+               THEN link' \in {"opened", "none"}
+               ELSE link' = "none"
 Spec == Init /\ [][Next]_vars
 =========================================================================
