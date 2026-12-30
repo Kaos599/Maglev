@@ -1,7 +1,7 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { AppState, StyleSheet, Text, View } from 'react-native';
 import { useNavigation } from 'expo-router';
-import { getCookies, getDownloadCookies, sanitizeFileName, type FoundItem, type StreamProbe, type StreamSelection } from 'maglev-engine';
+import { getCookies, getDownloadCookies, previewStream, sanitizeFileName, type FoundItem, type StreamProbe, type StreamSelection } from 'maglev-engine';
 import { explainStreamFailure, mediaHelp } from '../../constants/mediaDiagnostics';
 import { MediaDetails } from './MediaDetails';
 import { useTheme } from '../../context/ThemeContext';
@@ -18,6 +18,8 @@ import { queuedNotice, toTransfers } from '../../utils/queueNotice';
 import { startFailedNotice } from '../../utils/startFailedNotice';
 import { useUnreadFailure } from '../../utils/useUnreadFailure';
 import { NoSpaceBanner } from '../add/NoSpaceBanner';
+import { isOwnNetworkHost } from '../../utils/ownNetwork';
+import { debugActionsOn } from '../../utils/debug/uiTrace';
 import { hostOf } from '../../utils/browserUrl';
 import { Banner, Button, ButtonPair, LoadingDots, MorphButton, RadioCard, TextField, useMorphSettle } from '../ui';
 import { FloatingSheet, afterSheetCloses, NoteRow } from './FloatingSheet';
@@ -35,6 +37,18 @@ import { audioLabel, audioTracksFor, buildSelection, displayedAudio, isAudioOnly
 import { preferredStreamName } from './defaultName';
 import { getBrowserPrefs } from '../../utils/prefs/browser';
 import { browserTag, statsOption } from '../../utils/stats/tag';
+
+/** Keep the original signed URL intact. Android also checks the resolved addresses of each media request. */
+function previewSource(url: string, allowLan: boolean): boolean {
+  try {
+    const source = new URL(url);
+    if (source.username || source.password) return false;
+    if (source.protocol === 'http:' && source.hostname === '127.0.0.1') return !!source.port && debugActionsOn();
+    return !allowLan && source.protocol === 'https:' && !isOwnNetworkHost(source.hostname);
+  } catch {
+    return false;
+  }
+}
 
 type Phase = 'probing' | 'ready' | 'error' | 'adding';
 
@@ -94,6 +108,9 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
   const [audioId, setAudioId] = useState<string | null>(null);
   const [name, setName] = useState('');
   const [message, setMessage] = useState<string | null>(null);
+  const pendingPreview = useRef<(() => void) | null>(null);
+  const [opening, setOpening] = useState(false);
+  const [previewFailure, setPreviewFailure] = useState<number | null>(null);
   const [canRetry, setCanRetry] = useState(false);
   const [tries, setTries] = useState(0);
   const token = useRef(0);
@@ -229,6 +246,14 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [url, referer, tries, item?.id, item?.pageUrl, selectionOwner, probeStream, resolveFreshStreamLink]);
 
+  useLayoutEffect(() => {
+    const retire = () => pendingPreview.current?.();
+    const unsubscribe = navigation.addListener('blur', retire);
+    return () => {
+      unsubscribe();
+      retire();
+    };
+  }, [navigation, scope, referer, tries, settings.network.proxy.enabled, allowLan, relink?.download.id]);
   useLayoutEffect(() => { setDetail(null); }, [scope, tries, referer]);
 
   // A replacement hand-off must remain usable while an earlier refresh settles.
@@ -265,6 +290,7 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
   // Declared before the early return: the sheet mounts with no item and gets one later, so a hook below it would change the hook count.
   const settleMorph = useMorphSettle();
   const closeSheet = () => {
+    pendingPreview.current?.();
     token.current++;
     onClose();
   };
@@ -441,6 +467,37 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
     );
   }
 
+  // The same visible, ordinary Found page that owns diagnostics also owns the preview tap.
+  const previewUrl = scope && previewStream && !settings.network.proxy.enabled && !relink && phase === 'ready' &&
+    probe?.variants.length && accepted.current && previewSource(accepted.current.url, allowLan) ? accepted.current.url : null;
+  const play = async () => {
+    if (!previewUrl || !previewStream || !probe || diagnosticsNow.current !== scope || getBrowserPrefs().privateBrowsing ||
+        AppState.currentState !== 'active' || !navigation.isFocused()) return;
+    const release = claimAction(selectionChanged);
+    if (!release) return;
+    setOpening(true);
+    setPreviewFailure(null);
+    const finish = (result: 'opened' | 'failed' | 'cancelled' | 'timeout') => {
+      if (pendingPreview.current !== retire) return;
+      pendingPreview.current = null;
+      clearTimeout(deadline);
+      release();
+      setOpening(false);
+      if ((result === 'failed' || result === 'timeout') && !selectionChanged() && diagnosticsNow.current === scope) setPreviewFailure(actionToken);
+      // Expo may still have the launch queued. Revoke it synchronously before closing the sheet.
+      if (result === 'cancelled' || result === 'timeout') previewStream.nextToken();
+    };
+    const retire = () => finish('cancelled');
+    pendingPreview.current = retire;
+    const deadline = setTimeout(() => finish('timeout'), 8000);
+    try {
+      await previewStream.open(previewUrl, probe.kind, previewStream.nextToken());
+      finish('opened');
+    } catch {
+      finish('failed');
+    }
+  };
+
   return (
     <FloatingSheet visible={item != null} onClose={closeSheet} title={streamSheet.title} subtitle={hostOf(it.url)}>
       <View style={styles.body}>
@@ -453,11 +510,18 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
 
         {probe && phase !== 'probing' && phase !== 'error' ? (
           <>
+            {previewUrl ? (
+              <>
+                <Button label={streamSheet.preview} icon="play" variant="secondary" fullWidth loading={opening} onPress={() => void play()} />
+                {onMeteredNetwork ? <NoteRow text={streamSheet.previewData} /> : null}
+                {previewFailure === actionToken ? <Banner tone="danger" title={streamSheet.previewFailed} /> : null}
+              </>
+            ) : null}
             <Text style={styles.label}>{streamSheet.quality}</Text>
             <View style={styles.cards} accessibilityRole="radiogroup">
               {probe.variants.map((v) => (
                 <RadioCard
-                  disabled={adding || relinking}
+                  disabled={adding || relinking || opening}
                   key={v.id}
                   title={qualityLabel(v, probe.variants)}
                   description={v.audio === 'none' ? 'No sound' : streamBitrate(v.bandwidth)}
@@ -479,7 +543,7 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
                 <View style={styles.cards} accessibilityRole="radiogroup">
                   {tracks.map((t) => (
                     <RadioCard
-                      disabled={adding || relinking}
+                      disabled={adding || relinking || opening}
                       key={t.id}
                       title={audioLabel(t, probe.audioTracks.indexOf(t))}
                       icon="play"
@@ -506,7 +570,7 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
                       icon="subtitles"
                       title={t.name}
                       description={[t.lang, t.format.toUpperCase()].filter(Boolean).join(' · ')}
-                      disabled={adding || relinking}
+                      disabled={adding || relinking || opening}
                       selected={variantId === t.id}
                       onPress={() => {
                         if (!rememberChoice(null)) return;
@@ -534,7 +598,7 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
               editable={!adding}
               accessibilityLabel="File name"
             />
-            <SaveToCard save={save} disabled={adding} />
+            <SaveToCard save={save} disabled={adding || opening} />
           </>
         ) : null}
 
@@ -565,7 +629,7 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
               size="lg"
               fullWidth
               loading={adding && queuedAdd}
-              disabled={(phase !== 'ready' && !(adding && queuedAdd)) || (!variant && !caption) || !selection || save.blocked || relinking}
+              disabled={opening || (phase !== 'ready' && !(adding && queuedAdd)) || (!variant && !caption) || !selection || save.blocked || relinking}
               onPress={() => void start(true)}
             />
           )}
@@ -576,7 +640,7 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
               {phase === 'error' ? (
                 <Button label="Try again" fullWidth onPress={() => setTries((n) => n + 1)} />
               ) : (
-                <MorphButton label="Start" morphed={adding && !queuedAdd} disabled={phase !== 'ready' || (!variant && !caption) || !selection || doesntFit || save.blocked || relinking} onPress={() => void start()} />
+                <MorphButton label="Start" morphed={adding && !queuedAdd} disabled={opening || phase !== 'ready' || (!variant && !caption) || !selection || doesntFit || save.blocked || relinking} onPress={() => void start()} />
               )}
               <Button label="Cancel" variant="secondary" size="lg" fullWidth disabled={adding || relinking} onPress={closeSheet} />
             </ButtonPair>

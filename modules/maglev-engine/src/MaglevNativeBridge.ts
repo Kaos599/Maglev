@@ -22,6 +22,7 @@ import type {
   ExistingAnswer,
   TakeOverStart,
   StreamProbe,
+  StreamKind,
   DownloadSnapshot,
   EngineErrorCode,
   EngineResult,
@@ -129,6 +130,14 @@ try {
 } catch {
   NativeModule = null;
 }
+
+/** Android opens its own player without starting the transfer engine or forwarding browser headers. */
+export const previewStream = typeof NativeModule?.previewStream === 'function' && typeof NativeModule?.streamPreviewToken === 'function'
+  ? {
+    nextToken: (): number => NativeModule.streamPreviewToken(),
+    open: (url: string, kind: StreamKind, token: number): Promise<void> => NativeModule.previewStream(url, kind, token),
+  }
+  : undefined;
 
 /**
  * Kotlin still names the engine's own text `message`. It is moved to `debugMessage` here, once, so no screen can read

@@ -1307,10 +1307,10 @@ async function main() {
     /const selectionChanged = \(\) => actionToken !== token\.current;/.test(sheetSrc) &&
     /await streamHeaders\(target, selectionChanged\);\s*if \(!headers \|\| selectionChanged\(\)\)/.test(sheetSrc));
   check('quality, audio and caption choices lock while the selection is submitted',
-    (sheetSrc.match(/<RadioCard\s+[^>]*?disabled=\{adding \|\| relinking\}/g) ?? []).length === 3 &&
+    (sheetSrc.match(/<RadioCard\s+[^>]*?disabled=\{adding \|\| relinking \|\| opening\}/g) ?? []).length === 3 &&
     /<PressableScale\s+[^>]*?disabled=\{disabled\}/.test(read('components/ui/RadioCard.tsx')));
   check('closing the sheet retires its requests before the parent renders',
-    /const closeSheet = \(\) => \{\s*token\.current\+\+;\s*onClose\(\);/.test(sheetSrc) &&
+    /const closeSheet = \(\) => \{\s*pendingPreview\.current\?\.\(\);\s*token\.current\+\+;\s*onClose\(\);/.test(sheetSrc) &&
     /<FloatingSheet[^>]+onClose=\{closeSheet\}/.test(sheetSrc));
   check('a replacement retires the previous probe at commit time',
     /useLayoutEffect\(\(\) => \{\s*if \(!url \|\| !item\)/.test(sheetSrc));

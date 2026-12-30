@@ -46,6 +46,13 @@
         android:requestLegacyExternalStorage="true"
         tools:targetApi="q">
 
+        <activity
+            android:name=".preview.StreamPreviewActivity"
+            android:exported="false"
+            android:noHistory="true"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize"
+            android:theme="@android:style/Theme.Material.NoActionBar" />
+
         <receiver android:name=".news.NewsReceiver" android:exported="false" />
         <activity
             android:name=".news.NewsOpenActivity"

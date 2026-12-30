@@ -124,7 +124,7 @@ async function pickerActions() {
       relinkNow.current = { id: 'waiting', done };
       accepted.current = { url: `${it.url}?probe`, userAgent: name };
       const ctx = {
-        exports: {}, token, accepted, actionAttempt, relinkNow, explicitPick,
+        exports: {}, token, accepted, actionAttempt, relinkNow, explicitPick, pendingPreview: { current: null },
         it, phase: 'ready', probe: {}, variant: {}, selection: { variantId: name }, name, pageUrl: '',
         relink: { download: { id: 'waiting' } }, onRelinkDone: done, relinking: false,
         takesStream: () => true, looksLikeSameStream: () => false,
