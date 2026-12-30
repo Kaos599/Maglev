@@ -248,7 +248,7 @@ impl Downloads {
                 if self.state_of(&id) != Some(State::Queued) || !self.gov_allows_for(&id) {
                     continue;
                 }
-                let event = if self.copy_start_blocked(&id) {
+                let event = if self.resume_admission(&id).held {
                     Event::GovBlock(PauseReason::Storage)
                 } else {
                     Event::SlotFree { gov_allows: true }

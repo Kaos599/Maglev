@@ -1718,7 +1718,7 @@ export const quickShareCopy = {
   sizeUnknown: 'Size unknown',
   savesTo: 'Saves to',
   download: 'Download',
-  downloadAnyway: 'Download anyway',
+  downloadAnyway: 'Add anyway',
   openInMaglev: 'Open in Maglev',
   freeUpSpace: 'Free up space',
   findVideos: 'Find media on this page',

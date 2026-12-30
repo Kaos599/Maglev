@@ -2,17 +2,18 @@
 (* The space check before a NEW download, for two downloads that each fit alone but not together. A resume, a retry or
    a rule's lift is another check, made by the engine under one lock: specs/transfer-rules/ResumeAll.tla.
 
-   A new download's check has no lock. It reads free space and what other downloads still need (pendingNeed), and the
+   A new download's sheet check has no lock. It reads free space and what other downloads still need (pendingNeed), and the
    add is a later step that checks neither again:
      - an app sheet (utils/useDownloadAdmission.ts, app/add-torrent.tsx) reads free space when it opens and follows
        pendingNeed live;
      - the share card and the background adds (QuickShareAdd.lowSpace, EngineHost.feedFits) read both once.
-   What stops a start that slipped through is the storage guard, which pauses downloads under the reserve. *)
+   HTTP links check again in the engine under the admission lock when the size arrives (oneLock).
+   Other starts rely on the storage guard to pause downloads under the reserve. *)
 EXTENDS Naturals
 
 CONSTANTS
   Sheets,  \* the downloads added from an app sheet; the others come from the share card or a background add
-  DESIGN   \* "today"; "ignoresLinks" (the check leaves out what other downloads need); "oneLock" (not built: the
+  DESIGN   \* "today"; "ignoresLinks" (the check leaves out what other downloads need); "oneLock" (HTTP links: the
            \* engine checks again under its lock, both numbers read in that one step)
 
 Items == {"a", "b"}

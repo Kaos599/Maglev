@@ -3846,7 +3846,7 @@ fn snapshots_order_ties_and_keep_session_details_private() {
 }
 
 #[derive(Clone, Copy, PartialEq)]
-enum ProbeCase { Fresh, Inspected, Paused, Queued, Truncated, OneByte }
+enum ProbeCase { LowSpace, Fresh, Inspected, Paused, Queued, Truncated, OneByte }
 
 fn inspected_payload(size: usize) -> Vec<u8> {
     let mut bytes: Vec<u8> = (0..size).map(|i| (i % 251) as u8).collect();
@@ -3906,6 +3906,9 @@ async fn ignored_range_probe_download(tag: &str, case: ProbeCase) {
     });
 
     let d = Downloads::build(tokio::runtime::Handle::current(), None, &dir, &dir, None, vec![]);
+    if case == ProbeCase::LowSpace {
+        *d.space_test.lock() = Some(Space { free: GIB + SIZE as u64 - 1, total: 64 * GIB });
+    }
     if case == ProbeCase::Queued {
         d.set_max_active(1);
         put(&d, "active", State::Downloading, |r| r.name = "active.bin".into());
@@ -3937,6 +3940,16 @@ async fn ignored_range_probe_download(tag: &str, case: ProbeCase) {
         d.resume(&id).unwrap();
     }
 
+    if case == ProbeCase::LowSpace {
+        wait_for(State::Paused(PauseReason::Storage)).await;
+        assert_eq!(d.update(&id, |r, _| (r.held, r.size)), Some((0, Some(SIZE as u64))));
+        assert!(!dir.join("probe.bin").exists());
+        assert!(!part_path(&dir, "probe.bin").exists());
+        assert_eq!(requests.lock().unwrap().len(), 1);
+        server.abort();
+        let _ = std::fs::remove_dir_all(&dir);
+        return;
+    }
     if case == ProbeCase::Queued {
         wait_for(State::Queued).await;
         assert_eq!(requests.lock().unwrap().len(), 1);
@@ -3997,4 +4010,71 @@ async fn auto_add_does_not_publish_a_one_byte_200_as_the_whole_file() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn auto_add_drops_a_whole_probe_when_no_slot_is_available() {
     ignored_range_probe_download("auto-probe-queued", ProbeCase::Queued).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn late_storage_budget_before_consuming_a_probe_body() {
+    ignored_range_probe_download("probe-reserve", ProbeCase::LowSpace).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn late_storage_budget_on_body_headers_counts_other_writers() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let dir = tmp("body-reserve");
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/late.bin", listener.local_addr().unwrap());
+    let d = Downloads::build(tokio::runtime::Handle::current(), None, &dir, &dir, None, vec![]);
+    *d.space_test.lock() = Some(Space { free: GIB + 10, total: 64 * GIB });
+    put(&d, "other", State::Downloading, |r| {
+        r.size = Some(7);
+        r.held = 4;
+        r.name = "other.bin".into();
+    });
+    put(&d, "late", State::Downloading, |r| {
+        r.name = "late.bin".into();
+        r.url = url;
+    });
+    let task = tokio::spawn(d.clone().transfer("late".into()));
+    let (mut socket, _) = tokio::time::timeout(Duration::from_secs(5), listener.accept()).await.unwrap().unwrap();
+    let mut buf = [0; 1024];
+    assert!(socket.read(&mut buf).await.unwrap() > 0);
+    socket.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 8\r\nConnection: close\r\n\r\noriginal").await.unwrap();
+    tokio::time::timeout(Duration::from_secs(5), task).await.unwrap().unwrap();
+    assert_eq!(d.state_of("late"), Some(State::Paused(PauseReason::Storage)));
+    assert_eq!(d.update("late", |r, _| (r.size, r.held)), Some((Some(8), 0)));
+    assert!(!dir.join("late.bin").exists());
+    *d.space_test.lock() = Some(Space { free: GIB + 11, total: 64 * GIB });
+    assert_eq!(d.resume_admission("late"), Admitted::GO);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn late_storage_budget_rechecks_a_direct_queue_when_a_slot_opens() {
+    let rt = tokio::runtime::Builder::new_current_thread().build().unwrap();
+    let dir = tmp("queue-reserve");
+    let d = manager(&rt, &dir, &[]);
+    *d.space_test.lock() = Some(Space { free: 1434 * MIB, total: 64 * GIB });
+    put(&d, "large", State::Queued, |r| r.size = Some(500 * MIB));
+    d.pump();
+    assert_eq!(d.state_of("large"), Some(State::Paused(PauseReason::Storage)));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn late_storage_budget_gives_the_oldest_queued_writer_first_claim() {
+    let rt = tokio::runtime::Builder::new_current_thread().build().unwrap();
+    let dir = tmp("queue-reserve-order");
+    let d = manager(&rt, &dir, &[]);
+    *d.space_test.lock() = Some(Space { free: 2 * GIB, total: 64 * GIB });
+    for (id, added) in [("first", 1), ("second", 2)] {
+        put(&d, id, State::Queued, |r| {
+            r.size = Some(GIB);
+            r.added_at = added;
+        });
+    }
+    d.max_active.store(2, Ordering::Relaxed);
+    d.pump();
+    assert_eq!(d.state_of("first"), Some(State::Downloading));
+    assert_eq!(d.state_of("second"), Some(State::Paused(PauseReason::Storage)));
+    let _ = std::fs::remove_dir_all(dir);
 }
