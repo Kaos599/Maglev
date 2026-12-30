@@ -3901,7 +3901,7 @@ fn inspected_payload(size: usize) -> Vec<u8> {
     bytes
 }
 
-async fn ignored_range_probe_download(tag: &str, case: ProbeCase) {
+async fn ignored_range_probe_download(tag: &str, case: ProbeCase, segments: u32) {
     let paused = case == ProbeCase::Paused;
     let truncated = case == ProbeCase::Truncated;
     let one_byte = case == ProbeCase::OneByte;
@@ -3959,7 +3959,7 @@ async fn ignored_range_probe_download(tag: &str, case: ProbeCase) {
         d.set_max_active(1);
         put(&d, "active", State::Downloading, |r| r.name = "active.bin".into());
     }
-    let opts = format!(r#"{{"segments":0,"paused":{paused}}}"#);
+    let opts = format!(r#"{{"segments":{segments},"paused":{paused}}}"#);
     let id = d.add(&url, &opts).unwrap().id;
     let wait_for = |state| {
         let d = d.clone();
@@ -4030,37 +4030,52 @@ async fn ignored_range_probe_download(tag: &str, case: ProbeCase) {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn auto_add_reuses_the_whole_probe_response_from_a_server_that_ignores_range() {
-    ignored_range_probe_download("auto-probe-whole", ProbeCase::Fresh).await;
+    ignored_range_probe_download("auto-probe-whole", ProbeCase::Fresh, 0).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn auto_add_replays_a_split_manifest_prefix_once() {
-    ignored_range_probe_download("auto-probe-inspected", ProbeCase::Inspected).await;
+    ignored_range_probe_download("auto-probe-inspected", ProbeCase::Inspected, 0).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn auto_add_paused_drops_the_probe_and_fetches_a_fresh_body_on_resume() {
-    ignored_range_probe_download("auto-probe-paused", ProbeCase::Paused).await;
+    ignored_range_probe_download("auto-probe-paused", ProbeCase::Paused, 0).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn auto_add_replaces_a_truncated_whole_probe_without_publishing_its_prefix() {
-    ignored_range_probe_download("auto-probe-short", ProbeCase::Truncated).await;
+    ignored_range_probe_download("auto-probe-short", ProbeCase::Truncated, 0).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn auto_add_does_not_publish_a_one_byte_200_as_the_whole_file() {
-    ignored_range_probe_download("auto-probe-one-byte", ProbeCase::OneByte).await;
+    ignored_range_probe_download("auto-probe-one-byte", ProbeCase::OneByte, 0).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn auto_add_drops_a_whole_probe_when_no_slot_is_available() {
-    ignored_range_probe_download("auto-probe-queued", ProbeCase::Queued).await;
+    ignored_range_probe_download("auto-probe-queued", ProbeCase::Queued, 0).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn late_storage_budget_before_consuming_a_probe_body() {
-    ignored_range_probe_download("probe-reserve", ProbeCase::LowSpace).await;
+    ignored_range_probe_download("probe-reserve", ProbeCase::LowSpace, 0).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn manual_connections_reuse_a_whole_probe_only_on_fresh_admission() {
+    for (tag, case) in [
+        ("manual-fresh", ProbeCase::Fresh),
+        ("manual-inspected", ProbeCase::Inspected),
+        ("manual-paused", ProbeCase::Paused),
+        ("manual-queued", ProbeCase::Queued),
+        ("manual-short", ProbeCase::Truncated),
+        ("manual-one", ProbeCase::OneByte),
+        ("manual-reserve", ProbeCase::LowSpace),
+    ] {
+        ignored_range_probe_download(tag, case, 8).await;
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

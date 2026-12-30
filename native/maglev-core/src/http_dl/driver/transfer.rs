@@ -171,7 +171,9 @@ impl Downloads {
         }
         let client = self.client_for_id(id).map_err(|_| ProbeFail::Net)?;
         // A share link is read again on every probe: an address found earlier may have run out.
-        let fresh = self.update(id, |r, _| r.segments == 0 && r.name.is_empty() && r.held == 0
+        // A complete 200 rules out splitting, regardless of the requested part count.
+        // Only immediate admission can consume this response.
+        let fresh = self.update(id, |r, _| r.name.is_empty() && r.held == 0
             && !r.start_paused && !r.keep_pending && r.state == State::Resolving) == Some(true);
         let (reply, found) = if fresh && chunk_span(&url).is_none() && !share_link::is_share_link(&url) {
             let (reply, whole) = probe_with_body(&client, &url, auth.as_ref(), &hdrs, true).await?;
