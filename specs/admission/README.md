@@ -49,6 +49,8 @@ stateDiagram-v2
 | `SheetOldFreeSpace.cfg` | Sheet or card alone: both come from app sheets. A sheet follows what others still need, but sets it against the free space it read earlier, so every byte another download writes counts as room again. | `StartsWithRoom` breaks in 6 steps: one download runs, you open a sheet for a second that doesn't fit, the first writes on, and Start turns on. A sheet that doesn't fit reads free space again within 5 s. One that fits doesn't, so picking a larger quality later is checked against the old figure. |
 | `CheckInEngine.cfg` | HTTP links check again under `Downloads::admission()` after a probe, when a queue slot opens and when a response reveals its size. These checks reuse the resume budget. | All rules hold, `StartsWithRoom` and `ReserveKept` included. |
 
+For the pending writer count, link downloads held for lack of space have no claim until the engine checks their resume again. A torrent held by the storage guard can restart directly and still counts. A finished staged file waiting for its copy keeps its claim.
+
 ## Actions and the code they stand for
 
 | Action | Code |

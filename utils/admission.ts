@@ -259,11 +259,8 @@ export function tooBigForCard(fs: { fatCard?: boolean } | null | undefined, larg
 const RETRYABLE_STATUSES = [408, 429, 500, 502, 503, 504];
 
 /**
- * Will this link download write bytes without the person doing anything? queued, resolving, downloading, and paused
- * by a rule (storage, Wi-Fi, schedule, battery; or no reason given) will: the rule lifts and it goes on by itself.
- * Paused by the user will not: pausing is how someone makes room for something else, and the engine checks a resume
- * for space (`storage_guard::resume_fits`: what is left to write must leave the storage reserve free), holding it as
- * Storage full without that room.
+ * A user or storage pause always goes through a fresh engine budget before a link can resume.
+ * Count other rule pauses and missing reasons conservatively. Torrent guard pauses are different.
  * `error` will only when auto-retry would retry it. `finished`, `verifying` (everything is written),
  * `needs_link` (waits for the user) and any other error will not.
  */
@@ -274,7 +271,7 @@ function downloadStillWrites(d: Pick<PendingDownload, 'state' | 'error' | 'pause
     case 'downloading':
       return true;
     case 'paused':
-      return d.pausedBy !== 'user';
+      return d.pausedBy !== 'user' && d.pausedBy !== 'storage_full' && d.pausedBy !== 'storage_unavailable';
     case 'error': {
       const code = d.error?.code;
       if (code === 'NETWORK' || code === 'STALLED') return true;
