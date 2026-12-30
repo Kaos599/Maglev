@@ -74,7 +74,7 @@
     "home.how.title": "Maglev 작동 방식",
     "home.how.lede": "Maglev가 파일을 저장할 때 쓰는 도구를 알아보세요.",
     "home.compare.title": "Maglev와 다른 앱 비교",
-    "home.compare.lede": "{{DATE}}에 각 앱 웹사이트에서 확인한 정보입니다. 사이트에 설명이 없는 기능도 “아니요”에 포함됩니다.",
+    "home.compare.lede": "{{DATE}}에 각 앱 웹사이트에서 확인한 정보입니다.",
     "home.compare.full": "전체 비교 보기",
     "home.compare.switching": "다른 앱에서 갈아타시나요?",
     "home.compare.caption": "Maglev와 {{APPS}} 비교",

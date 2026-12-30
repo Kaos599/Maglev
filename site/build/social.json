@@ -1,0 +1,114 @@
+{
+  "guides": [
+    {
+      "slug": "youtube-shorts-downloader-android",
+      "published": "2026-12-30",
+      "short": "YouTube Shorts",
+      "title": "YouTube Shorts Downloader for Android | Maglev",
+      "description": "Save YouTube Shorts on Android with Maglev. Share or paste a Shorts link, choose an offered video quality or audio, and download to your phone.",
+      "h1": "YouTube Shorts downloader for Android",
+      "answer": "Maglev downloads YouTube Shorts on Android from a shared or pasted link. Open the Shorts link, choose an available video quality or Audio only, then tap Download. The file can pause and resume and saves in Download/Maglev by default. For age-restricted Shorts, sign in to YouTube in Maglev's browser first.",
+      "stepsTitle": "How to download YouTube Shorts on Android",
+      "steps": [
+        [
+          "Copy or share a Shorts link",
+          "In YouTube, open the Short, tap Share and copy its link. You can also share it to Maglev. The link should point to the Short itself, not just the channel or a playlist."
+        ],
+        [
+          "Paste the link and choose a quality",
+          "Open Maglev, tap + and paste the link if you did not share it directly. When the download card appears, choose one of the video qualities YouTube offers for that Short, or choose Audio only when you want its sound."
+        ],
+        [
+          "Tap Download and find the file",
+          "Tap Download to start. You can pause and resume it from Transfers. The saved video goes to Download/Maglev, in the Videos folder on new installs, unless you chose another folder."
+        ]
+      ],
+      "extra": {
+        "heading": "A Short or a channel?",
+        "body": [
+          "A link containing /shorts/ and a video ID identifies one Short. An address ending in /@creator/shorts opens a collection. Open the clip you want and use its Share button to get the individual link.",
+          "For longer videos and audio formats, see the [YouTube guide](youtube-downloader-android)."
+        ]
+      },
+      "limits": [
+        "YouTube sets the available qualities for each Short.",
+        "Age-restricted Shorts may need your YouTube account. Sign in to YouTube in Maglev's browser and try again.",
+        "Live streams and DRM-protected video cannot be saved.",
+        "YouTube can change its pages, so a link may need a video support update before it works again."
+      ],
+      "faq": [
+        [
+          "Can I download every Short from one channel?",
+          "These steps save an individual Short. Sharing the creator’s Shorts tab may only open the channel page."
+        ],
+        [
+          "Can I choose the resolution?",
+          "Pick one of the qualities Maglev lists. A vertical clip can have different options from a longer video by the same creator."
+        ],
+        [
+          "Why does Maglev ask for my account?",
+          "YouTube can restrict a Short by age or membership. If you already have access, sign in through Maglev’s browser and retry."
+        ],
+        [
+          "Can I save just the audio?",
+          "Choose Audio only when available for a Short you have permission to save. See the [audio format guide](docs/guides/video-and-audio)."
+        ]
+      ]
+    },
+    {
+      "slug": "instagram-photo-downloader-android",
+      "published": "2026-12-30",
+      "short": "Instagram",
+      "title": "Instagram Photo Downloader for Android | Maglev",
+      "description": "Save full-size Instagram post photos on Android with Maglev. Paste or share a post, select carousel photos, and download each picture as its own file.",
+      "h1": "Instagram photo downloader for Android",
+      "answer": "Maglev saves photos from Instagram posts on Android, including carousels. Share or paste a post link, choose Photo, tick the pictures you want or select all, then tap Download. Each selected picture saves at full size as its own numbered file. Sign in to Instagram in Maglev's browser when a post requires your account.",
+      "stepsTitle": "How to download Instagram photos on Android",
+      "steps": [
+        [
+          "Share or copy the post link",
+          "Open the Instagram post and use Share to copy its link, or share the link to Maglev. In Maglev, tap + and paste it if needed. For a carousel, use the post link so Maglev can show its pictures together."
+        ],
+        [
+          "Choose Photo and select pictures",
+          "On the download options sheet, choose Photo. Tick the carousel pictures you want, or select all. Maglev shows how many photos it will save before you start. A post with photos and a video opens on All. Switch to Photo to save pictures only."
+        ],
+        [
+          "Download the selected photos",
+          "Tap Download. Each selected photo is saved at full size as its own numbered file in Download/Maglev by default. You can choose a different folder in the download options."
+        ]
+      ],
+      "extra": {
+        "heading": "Posts with video",
+        "body": [
+          "Use the [Instagram Reels guide](instagram-reels-downloader) for a video-only post. If you want pictures from a carousel, share the post URL so Maglev can list its items together.",
+          "A mixed post opens on All so you can save its photos and video together. Choose Photo or Video when you only want one kind."
+        ]
+      },
+      "limits": [
+        "Instagram can require a sign-in or limit access to a post. Signing in cannot grant access to a post you cannot see.",
+        "The highest available image size depends on the post.",
+        "A Reel can have a cover picture without offering a separate photo to download."
+      ],
+      "faq": [
+        [
+          "Can I save just two photos from a carousel?",
+          "Choose Photo, tick the two pictures you want and check the number on the Download button before starting."
+        ],
+        [
+          "Will the photos stay in order?",
+          "Each picture gets a separate file, numbered by its place in the post. Sort by filename to see the sequence."
+        ],
+        [
+          "Do I need to sign in?",
+          "For some posts, yes. Open Settings → Video sites → Sites that use your account and choose Instagram, then try again."
+        ],
+        [
+          "Can I save the photos and video together?",
+          "On a mixed post, keep All selected. Switch to Photo to leave the video out."
+        ]
+      ]
+    }
+  ],
+  "respect": "Download only what you have the right to. Maglev is a tool, and what you save is up to you."
+}
