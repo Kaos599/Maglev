@@ -378,16 +378,23 @@ async function runFound() {
 }
 
 async function runBrowserUndo() {
-  const app = mountHarness(false, { stubs: {
-    'components/browser/AddressSwipe': { AddressSwipe: ({ children }) => children },
-
-    'components/browser/FoundTray': { FoundTray: (props) => app.React.createElement(app.primitive('FilesTray'), props) },
-  } });
+  let finishCleanup;
+  const isolation = new Promise(resolve => { finishCleanup = resolve; });
+  const app = mountHarness(false, {
+    engine: { browserPrivateIsolation: () => isolation },
+    stubs: {
+      'components/browser/AddressSwipe': { AddressSwipe: ({ children }) => children },
+      'components/browser/FoundTray': { FoundTray: (props) => app.React.createElement(app.primitive('FilesTray'), props) },
+    },
+  });
   const Browser = app.use('app/browser').default;
   const { getTabData, notifyTabData } = app.use('utils/browser/tabData');
   const tray = () => app.find('FilesTray');
   await app.mount(app.React.createElement(Browser));
   try {
+    assert.equal(tray(), undefined, 'Files stays hidden while the previous browser session is being cleaned up');
+    await app.run(() => finishCleanup({ ok: true, profiles: true, ready: true }));
+    assert.ok(tray()?.tab, 'Files belongs to a restored tab once the native cleanup check succeeds');
     const tab = getTabData(tray().tab);
     await app.run(() => {
       tab.found = ['a', 'b', 'c'].map((id) => ({
