@@ -5,9 +5,10 @@ vars == <<lists, active, eligible, asked, ready, watched, draft>>
 
 Background == eligible \ {"web", "adult"}
 Watchable == active = "all" /\ eligible = Background
+Closed == [list |-> "closed", available |-> {}]
 Choices == [list: Names \cup {"all"}, available: SUBSET Sources]
 TypeOK ==
-  /\ draft \in Choices \cup {"closed"}
+  /\ draft \in Choices \cup {Closed}
   /\ ready \in BOOLEAN /\ watched \in BOOLEAN
   /\ lists \in [Names -> SUBSET Sources]
   /\ active \in Names \cup {"all"}
@@ -16,7 +17,7 @@ TypeOK ==
   /\ IF active = "all" THEN TRUE ELSE lists[active] # {}
 
 Init ==
-  /\ draft = "closed"
+  /\ draft = Closed
   /\ ready = TRUE
   /\ watched = FALSE
   /\ lists = [n \in Names |-> {}]
@@ -25,7 +26,7 @@ Init ==
   /\ asked = {}
 
 Save(n, ids) ==
-  /\ draft = "closed"
+  /\ draft = Closed
   /\ UNCHANGED draft
   /\ ids # {}
   /\ lists' = [lists EXCEPT ![n] = ids]
@@ -36,7 +37,7 @@ Save(n, ids) ==
   /\ UNCHANGED eligible
 
 Delete(n) ==
-  /\ draft = "closed"
+  /\ draft = Closed
   /\ UNCHANGED draft
   /\ lists' = [lists EXCEPT ![n] = {}]
   /\ active' = IF active = n THEN "all" ELSE active
@@ -51,21 +52,21 @@ Stage(choice) ==
   /\ UNCHANGED <<active, eligible, asked, watched, ready, lists>>
 
 Dismiss ==
-  /\ draft # "closed"
-  /\ draft' = "closed"
+  /\ draft # Closed
+  /\ draft' = Closed
   /\ UNCHANGED <<active, eligible, asked, watched, ready, lists>>
 
 Apply ==
-  /\ draft # "closed"
+  /\ draft # Closed
   /\ active' = draft.list
   /\ eligible' = draft.available
-  /\ draft' = "closed"
+  /\ draft' = Closed
   /\ asked' = {}
   /\ watched' = FALSE
   /\ UNCHANGED <<lists, ready>>
 
 ChangeSources ==
-  /\ draft' = "closed"
+  /\ draft' = Closed
   /\ eligible' \in SUBSET Sources
   /\ asked' = {}
   /\ watched' = FALSE
