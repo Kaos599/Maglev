@@ -163,12 +163,17 @@ fn has_audio_attrs(a: &AudioEntry) -> bool {
     a.uri.is_some() && !a.identity_attrs.is_empty()
 }
 
+fn unique_audio_attrs(m: &Master, a: &AudioEntry) -> bool {
+    has_audio_attrs(a)
+        && m.audio.iter().filter(|other| other.uri.is_some() && other.group == a.group && other.identity_attrs == a.identity_attrs).count() == 1
+}
+
 fn audio_attrs_identity(a: &AudioEntry) -> String {
     identity("ht2", &format!("{:?}", (&a.group, &a.identity_attrs)))
 }
 
-fn audio_choice_id(a: &AudioEntry) -> String {
-    if has_audio_attrs(a) {
+fn audio_choice_id(m: &Master, a: &AudioEntry) -> String {
+    if unique_audio_attrs(m, a) {
         format!("{}~{}", audio_identity(a), audio_attrs_identity(a))
     } else {
         audio_identity(a)
@@ -183,6 +188,10 @@ fn has_rendition_attrs(v: &Variant) -> bool {
     v.identity_attrs.iter().any(|(k, val)| {
         !val.is_empty() && matches!(k.as_str(), "BANDWIDTH" | "AVERAGE-BANDWIDTH" | "RESOLUTION" | "CODECS" | "NAME")
     })
+}
+
+fn unique_variant_attrs(m: &Master, v: &Variant) -> bool {
+    has_rendition_attrs(v) && m.variants.iter().filter(|other| other.identity_attrs == v.identity_attrs).count() == 1
 }
 
 fn variant_attrs_identity(v: &Variant) -> String {
@@ -243,10 +252,10 @@ fn variant_choice_id(m: &Master, v: &Variant) -> String {
     let tracks = group_audio(m, v);
     let automatic = tracks.iter().copied().find(|a| a.default).or_else(|| tracks.first().copied());
     let suffix = match automatic {
-        Some(a) => automatic_external(m, a).then(|| audio_choice_id(a)),
+        Some(a) => automatic_external(m, a).then(|| audio_choice_id(m, a)),
         None => embedded_identity(m, v),
     };
-    let variant = if has_rendition_attrs(v) {
+    let variant = if unique_variant_attrs(m, v) {
         format!("{}~{}", variant_identity(v), variant_attrs_identity(v))
     } else {
         variant_identity(v)
@@ -269,18 +278,18 @@ pub fn probe_hls_master(m: &Master, duration_sec: f64, _interactive: bool) -> St
                 codecs: v.codecs.clone(),
                 est_bytes: est_bytes(v.avg_bandwidth.unwrap_or(v.bandwidth), duration_sec),
                 audio,
-                audio_track_ids: Some(tracks.iter().map(|a| audio_choice_id(a)).collect()),
+                audio_track_ids: Some(tracks.iter().map(|a| audio_choice_id(m, a)).collect()),
                 mixed_audio: tracks.first().filter(|first| {
                     m.audio.iter().any(|a| a.group == first.group && a.uri.is_none())
                 }).map(|_| MixedAudio {
-                    default_id: tracks.iter().find(|a| a.default).filter(|a| automatic_external(m, a)).map(|a| audio_choice_id(a)),
+                    default_id: tracks.iter().find(|a| a.default).filter(|a| automatic_external(m, a)).map(|a| audio_choice_id(m, a)),
                 }),
             }
         })
         .collect();
     sort_variants(&mut variants);
     let audio_tracks = m.audio.iter().filter(|a| a.uri.is_some()).map(|a| AudioOut {
-        id: audio_choice_id(a), lang: a.lang.clone(), name: a.name.clone(), bandwidth: None,
+        id: audio_choice_id(m, a), lang: a.lang.clone(), name: a.name.clone(), bandwidth: None,
     }).collect();
     StreamProbe { kind: StreamKind::Hls, title: None, duration_sec, variants, audio_tracks, subtitle_tracks: m.subtitles.clone() }
 }
@@ -739,7 +748,7 @@ mod tests {
         assert!(select_hls(&ext_default, &auto).is_err());
         let hints = |m: &Master| serde_json::to_value(probe_hls_master(m, 12.0, true)).unwrap();
         assert_eq!(hints(&mixed)["variants"][0]["mixed_audio"], serde_json::json!({"default_id":null}));
-        assert_eq!(hints(&ext_default)["variants"][0]["mixed_audio"]["default_id"], audio_choice_id(&ext_default.audio[1]));
+        assert_eq!(hints(&ext_default)["variants"][0]["mixed_audio"]["default_id"], audio_choice_id(&ext_default, &ext_default.audio[1]));
         assert!(hints(&audio_master(INSIDE))["variants"][0].get("mixed_audio").is_none());
         assert_eq!(select_hls(&ext_default, &automatic_spec(&ext_default)), select_hls(&mixed, &explicit));
     }
@@ -798,7 +807,7 @@ mod tests {
         // The 720p entry has no audio group and no audio codec listed.
         assert_eq!(p.variants[1].audio, "none");
         assert_eq!(p.audio_tracks.len(), 2);
-        assert_eq!(p.audio_tracks[0].id, audio_choice_id(&m.audio[0]));
+        assert_eq!(p.audio_tracks[0].id, audio_choice_id(&m, &m.audio[0]));
         assert_eq!(p.audio_tracks[1].lang.as_deref(), Some("fr"));
         assert_eq!(best_hls_variant(&m).unwrap().index, 1);
     }
@@ -811,8 +820,8 @@ mod tests {
             #EXT-X-STREAM-INF:BANDWIDTH=900000,AUDIO=\"en\"\n720.m3u8\n\
             #EXT-X-STREAM-INF:BANDWIDTH=500000,AUDIO=\"fr\"\n480.m3u8\n");
         let data = serde_json::to_value(probe_hls_master(&m, 4.0, true)).unwrap();
-        assert_eq!(data["variants"][0]["audio_track_ids"], serde_json::json!([audio_choice_id(&m.audio[0])]));
-        assert_eq!(data["variants"][1]["audio_track_ids"], serde_json::json!([audio_choice_id(&m.audio[1])]));
+        assert_eq!(data["variants"][0]["audio_track_ids"], serde_json::json!([audio_choice_id(&m, &m.audio[0])]));
+        assert_eq!(data["variants"][1]["audio_track_ids"], serde_json::json!([audio_choice_id(&m, &m.audio[1])]));
     }
 
     #[test]
@@ -1046,6 +1055,31 @@ https://edge2.cdn.test/b/chunk.m3u8?wmsAuthSign=s2\n");
         // Embedded audio never ignores a trailing `~` suffix.
         let bogus_embedded = spec(StreamKind::Hls, &format!("{}~bogus", picked.id), None);
         assert_eq!(select_hls(&first, &bogus_embedded), Err(StreamError::Unsupported));
+
+        // Duplicate attributes in the probed master never emit a fallback, so removing the chosen URI fails closed.
+        let dup_probed = probe_hls_master(&ambiguous, 402.0, true);
+        let picked_a = &dup_probed.variants[0];
+        assert!(!picked_a.id.contains('~'));
+        let only_b = master("#EXTM3U\n\
+#EXT-X-STREAM-INF:BANDWIDTH=3974568,CODECS=\"avc1.640032,mp4a.40.2\",RESOLUTION=1920x1080,CLOSED-CAPTIONS=NONE,NAME=1080p\n\
+https://edge2.cdn.test/b/chunk.m3u8?wmsAuthSign=s2\n");
+        assert_eq!(select_hls(&only_b, &spec(StreamKind::Hls, &picked_a.id, None)), Err(StreamError::Unsupported));
+
+        // Duplicate external audio attributes in the same group also never emit a fallback.
+        let dup_audio = master("#EXTM3U\n\
+#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"a\",NAME=\"Track\",LANGUAGE=\"fa\",DEFAULT=YES,URI=\"https://s1.test/fa1.m3u8?t=1\"\n\
+#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"a\",NAME=\"Track\",LANGUAGE=\"fa\",DEFAULT=YES,URI=\"https://s1.test/fa2.m3u8?t=1\"\n\
+#EXT-X-STREAM-INF:BANDWIDTH=2000000,RESOLUTION=1280x720,AUDIO=\"a\"\nhttps://s1.test/720.m3u8?t=1\n");
+        let dup_ap = probe_hls_master(&dup_audio, 100.0, true);
+        assert!(!dup_ap.audio_tracks[0].id.contains('~'));
+        assert!(!dup_ap.variants[0].id.split('.').nth(1).unwrap().contains('~'));
+        let only_fa2 = master("#EXTM3U\n\
+#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"a\",NAME=\"Track\",LANGUAGE=\"fa\",DEFAULT=YES,URI=\"https://s1.test/fa2.m3u8?t=1\"\n\
+#EXT-X-STREAM-INF:BANDWIDTH=2000000,RESOLUTION=1280x720,AUDIO=\"a\"\nhttps://s1.test/720.m3u8?t=1\n");
+        assert_eq!(
+            select_hls(&only_fa2, &spec(StreamKind::Hls, &dup_ap.variants[0].id, Some(&dup_ap.audio_tracks[0].id))),
+            Err(StreamError::Unsupported),
+        );
 
         // Legacy ID without `~` fallback never matches a rotated URI.
         let legacy = spec(StreamKind::Hls, &format!("{}.none", variant_identity(&first.variants[1])), None);
