@@ -926,6 +926,48 @@ mod tests {
         (result, requests)
     }
 
+    #[tokio::test]
+    async fn dash_reordered_manifest_fetches_selected_bytes() {
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/master.mpd", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move {
+            let mut reads = 0;
+            while let Ok((mut socket, _)) = listener.accept().await {
+                let mut lines = BufReader::new(&mut socket).lines();
+                let request = lines.next_line().await.unwrap().unwrap();
+                while let Ok(Some(line)) = lines.next_line().await {
+                    if line.is_empty() { break; }
+                }
+                let body = match request.split_whitespace().nth(1).unwrap() {
+                    "/master.mpd" => {
+                        reads += 1;
+                        let a = r#"<Representation id="a" height="720" bandwidth="800"><BaseURL>a.mp4</BaseURL></Representation>"#;
+                        let b = r#"<Representation id="b" height="720" bandwidth="800"><BaseURL>b.mp4</BaseURL></Representation>"#;
+                        let rows = if reads == 1 { [a, b] } else { [b, a] };
+                        format!(r#"<MPD mediaPresentationDuration="PT4S"><Period><AdaptationSet mimeType="video/mp4">{}</AdaptationSet></Period></MPD>"#, rows.concat())
+                    }
+                    "/a.mp4" => String::from("selected"),
+                    "/b.mp4" => String::from("other"),
+                    _ => panic!("unexpected request {request}"),
+                };
+                let response = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+                socket.write_all(response.as_bytes()).await.unwrap();
+            }
+        });
+        let ctx = fetch::ReqCtx {
+            client: crate::http_dl::client::Client::new(), asked_password: Default::default(), origin_host: "127.0.0.1".into(), origin_https: false, origin_port: None,
+            user_agent: None, referer: None, origin: None, cookie: None, auth: None, host_cookies: Vec::new(),
+        };
+        let choices = probe(&ctx, &url, true).await.unwrap();
+        let spec = StreamSpec { kind: StreamKind::Dash, variant_id: choices.variants[0].id.clone(), audio_id: None };
+        let resolved = resolve(&ctx, &url, &spec).await.unwrap();
+        let item = &resolved.tracks[0].items[0];
+        let bytes = fetch::fetch_vec(&ctx, &item.url, item.range, 1024).await.unwrap();
+        server.abort();
+        assert_eq!(bytes, b"selected");
+    }
+
     async fn resolve_overlapping_playlists(video_status: u16, audio_status: u16) -> (Result<Resolved, ResolveFail>, bool) {
         use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
         use tokio::sync::Barrier;
