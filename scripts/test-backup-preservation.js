@@ -2318,3 +2318,30 @@ test('scheduled settings keep valid legacy migrations and omit device-only proxy
   assert.equal(saved.network.proxy.username, undefined);
   assert.equal(saved.network.proxy.password, undefined);
 });
+
+test('scheduled settings compare nested proxy choices by value and still detect changed credentials', async t => {
+  const f = fixture(t);
+  const { settingsStore } = f.reboot();
+  settingsStore.updateSettings({ network: { proxy: { password: 'local-only' } } });
+  settingsStore.updateSettings({ network: { proxy: { username: 'synthetic' } } });
+  const stored = f.read(settingsKey);
+  assert.notEqual(JSON.stringify(stored.settings.network.proxy), JSON.stringify(f.loadSettings().settingsStore.getSettings().network.proxy));
+  const io = ioModule({ ...f.mocks, 'expo-modules-core': { requireOptionalNativeModule: () => f.engine } });
+  const collect = () => io.collectBackup({ parts: ['settings'], scheduled: true });
+  const backup = await collect();
+  assert.equal(backup.settings.network.proxy.password, undefined);
+  stored.settings.network.proxy.password = 'changed';
+  f.seed(settingsKey, stored);
+  await assert.rejects(collect, /Settings changed/);
+});
+
+test('cleared proxy credentials are absent from storage and allow scheduled backup', async t => {
+  const f = fixture(t);
+  localSettings(f);
+  const { settingsStore } = f.reboot();
+  settingsStore.updateSettings({ network: { proxy: { username: undefined, password: undefined } } });
+  assert.equal(Object.hasOwn(f.read(settingsKey).settings.network.proxy, 'username'), false);
+  const io = ioModule({ ...f.mocks, 'expo-modules-core': { requireOptionalNativeModule: () => f.engine } });
+  const backup = await io.collectBackup({ parts: ['settings'], scheduled: true });
+  assert.equal(backup.settings.network.proxy.username, undefined);
+});

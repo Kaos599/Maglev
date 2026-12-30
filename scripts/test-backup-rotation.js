@@ -3,6 +3,7 @@ const test = require('node:test');
 const { publishPeriodicBackup, recoverPeriodicBackup } = require('../utils/backup/rotation.ts');
 
 const previous = { id: 'previous', verifiedAt: 100, fingerprint: 'initial' };
+const pinned = { id: 'pinned', verifiedAt: 10, fingerprint: 'initial' };
 const unrelated = { id: 'unrelated' };
 const { buildBackup, serializeBackup } = require('../utils/backup/export.ts');
 const { parseBackup } = require('../utils/backup/migrate.ts');
@@ -18,10 +19,10 @@ const collect = opts => buildBackup(source, opts);
 
 class Interrupted extends Error {}
 
-function fixture({ current = previous, pending = null, cleanup = null, enabled = true } = {}) {
-  const state = { enabled, revision: 7, current, pending, cleanup };
+function fixture({ current = previous, safeguard = current ? pinned : null, pending = null, cleanup = null, enabled = true } = {}) {
+  const state = { enabled, revision: 7, current, safeguard, pending, cleanup };
   const documents = new Map([[unrelated.id, 'user file']]);
-  for (const copy of [current, pending, cleanup]) {
+  for (const copy of [current, safeguard, pending, cleanup]) {
     if (copy && !documents.has(copy.id)) documents.set(copy.id, 'existing backup');
   }
   const calls = [];
@@ -39,6 +40,7 @@ function fixture({ current = previous, pending = null, cleanup = null, enabled =
     async create() {
       const candidate = { id: `candidate-${++attempts}` };
       calls.push('create');
+      if (faults.pinAlias) return { id: state.safeguard.id };
       if (faults.alias) return { id: current.id };
       documents.set(candidate.id, '');
       checkInterrupted('create');
@@ -93,11 +95,21 @@ function fixture({ current = previous, pending = null, cleanup = null, enabled =
       assert.equal(next.current.id, expected.pending.id);
       assert.equal(next.current.verifiedAt, 200);
       assert.equal(next.pending, null);
-      assert.equal(next.cleanup?.id, expected.current?.id);
+      assert.deepEqual(expected.safeguard ?? null, state.safeguard);
+      assert.equal(next.cleanup?.id, state.safeguard && state.safeguard.id !== state.current?.id ? state.current?.id : undefined);
+      if (state.safeguard) assert.deepEqual(next.safeguard, state.safeguard);
       checkInterrupted('commit-before');
       Object.assign(state, next);
       if (faults.loseAfterCommit) documents.delete(next.current.id);
       checkInterrupted('commit-after');
+      return true;
+    },
+    async retainLegacy(current, cleanup) {
+      calls.push('retainLegacy');
+      assert.equal(state.safeguard, null);
+      assert.deepEqual(state.current, current);
+      assert.deepEqual(state.cleanup, cleanup);
+      state.cleanup = null;
       return true;
     },
     async retainPartial(doc) {
@@ -112,6 +124,7 @@ function fixture({ current = previous, pending = null, cleanup = null, enabled =
     async removeIfUnchanged(document) {
       calls.push(`remove:${document.id}`);
       assert.notEqual(document.id, unrelated.id);
+      assert.notEqual(document.id, state.safeguard?.id);
       assert.notEqual(document.id, state.current?.id);
       assert.equal(document.id, (state.pending ?? state.cleanup)?.id);
       if (faults.refuseCleanup) return false;
@@ -172,7 +185,7 @@ test('interrupted publication recovers the abandoned candidate before rotating a
   delete f.faults.interrupt;
   assert.equal(await f.publish(), 'saved');
   assert.equal(f.state.current.id, 'candidate-2');
-  assert.deepEqual(f.documents, new Map([[unrelated.id, 'user file'], ['candidate-2', serializeBackup(await collect(options))]]));
+  assert.deepEqual(f.documents, new Map([[unrelated.id, 'user file'], [pinned.id, 'existing backup'], ['candidate-2', serializeBackup(await collect(options))]]));
 });
 
 test('an interruption after commit preserves the replacement and leaves debt to reconcile', async () => {
@@ -298,14 +311,16 @@ test('failed cleanup keeps debt and blocks the next rotation', async () => {
   assert.equal(f.state.cleanup.id, previous.id);
 });
 
-test('first publication and rotation both retain one verified scheduled copy', async () => {
+test('first publication pins a safeguard and subsequent rotations retain it', async () => {
   for (const current of [null, previous]) {
     const f = fixture({ current });
     assert.equal(await f.publish(), 'saved');
     assert.deepEqual(f.state.current, { id: 'candidate-1', verifiedAt: 200, fingerprint: 'initial' });
     assert.equal(f.state.pending, null);
     assert.equal(f.state.cleanup, null);
-    assert.deepEqual(f.documents, new Map([[unrelated.id, 'user file'], ['candidate-1', serializeBackup(await collect(options))]]));
+    assert.deepEqual(f.state.safeguard, current ? pinned : f.state.current);
+    assert.deepEqual(f.documents, new Map([[unrelated.id, 'user file'], ['candidate-1', serializeBackup(await collect(options))],
+      ...(current ? [[pinned.id, 'existing backup']] : [])]));
     const write = f.calls.indexOf('write');
     const read = f.calls.indexOf('read:candidate-1');
     const commit = f.calls.indexOf('commit');
@@ -539,4 +554,177 @@ test('partial pending bytes remain untouched and the next backup can publish', a
   assert.equal(await f.publish(), 'saved');
   assert.equal(f.documents.get('partial'), 'partial bytes');
   assert(!f.calls.includes('remove:partial'));
+});
+
+test('rotation requires restorable feeds, search addresses and schedules before creating a document', async (t) => {
+  const feed = { id: 'b', name: 'B', url: 'https://example.org/b' };
+  const automation = feedIds => ({ enabled: false, intervalMins: 30, rules: [{
+    id: 'rule', name: 'News', feedIds, include: '', exclude: '', episodes: 'all', startPaused: true, enabled: true,
+  }] });
+  const schedule = { id: 'night', days: [1], start: '22:00', end: '06:00', action: 'pause' };
+  const prefs = {
+    [PREF_KEYS.feeds]: [feed], [PREF_KEYS.feedAutomation]: automation(['b']),
+    [PREF_KEYS.search]: { torznab: [{ ...feed, categories: [] }] },
+    [PREF_KEYS.schedule]: { enabled: true, rules: [schedule] },
+  };
+  const selection = { parts: ['feeds', 'search', 'schedule'], includeStats: false };
+  const read = patch => opts => buildBackup({ ...source, readPref: key => ({ ...prefs, ...patch })[key] }, opts);
+  for (const [name, patch] of [
+    ['removed feed', { [PREF_KEYS.feedAutomation]: automation(['a', 'b']) }],
+    ['missing list', { [PREF_KEYS.feeds]: undefined }],
+    ['unscoped rule', { [PREF_KEYS.feeds]: [], [PREF_KEYS.feedAutomation]: automation([]) }],
+    ['private rule target', { [PREF_KEYS.feeds]: [{ ...feed, url: feed.url + '?token=private' }] }],
+    ['redacted address', { [PREF_KEYS.search]: { torznab: [{ ...feed, categories: [], url: feed.url + '?apikey=private' }] } }],
+    ['already redacted', { [PREF_KEYS.search]: { torznab: [{ ...feed, categories: [], needsLink: true }] } }],
+    ...[
+      ['missing enabled source', { enabled: ['torznab:removed'] }],
+      ['missing restricted source', { useFor: { 'torznab:removed': ['tv'] } }],
+      ['bad restriction', { useFor: { 'torznab:b': ['unknown'] } }],
+      ['missing categories', { torznab: [feed] }],
+      ['unknown category', { torznab: [{ ...feed, categories: ['invalid'] }] }],
+      ['invalid identity', { torznab: [{ ...feed, id: 'not valid', categories: [] }] }],
+      ['enabled adult source', { torznab: [{ ...feed, categories: ['adult'] }], enabled: ['torznab:b'] }],
+      ['bad limit', { limit: -1 }],
+      ['bad sort', { sort: 'invalid' }],
+      ['bad timeout', { waitSeconds: 0 }],
+      ['bad dead filter', { hideDead: 1 }],
+      ['bad result lines', { resultNameLines: 4 }],
+      ['no portable choices', { torznab: [], enabled: ['site'] }],
+    ].map(([name, patch]) => [name, { [PREF_KEYS.search]: { ...prefs[PREF_KEYS.search], ...patch } }]),
+    ['bad clock', { [PREF_KEYS.schedule]: { enabled: true, rules: [{ ...schedule, start: '25:00' }] } }],
+    ['dayless', { [PREF_KEYS.schedule]: { enabled: true, rules: [{ ...schedule, days: [] }] } }],
+  ]) await t.test(name, async () => {
+    const f = fixture();
+    const manual = serializeBackup(await read(patch)(selection));
+    assert.equal(parseBackup(manual).ok, true);
+    assert(!manual.includes('=private'));
+    await assert.rejects(f.publish(read(patch), selection), /incomplete scheduled backup/i);
+    assert.deepEqual(f.calls, []);
+    const interrupted = fixture({ current: { id: 'replacement', verifiedAt: 200, fingerprint: 'initial' }, cleanup: previous });
+    interrupted.documents.set('replacement', manual);
+    assert.equal(await interrupted.recover(), false);
+    assert.equal(interrupted.documents.get(previous.id), 'existing backup');
+    assert.deepEqual(interrupted.state.cleanup, previous);
+    assertPrevious(f);
+  });
+  assert.equal(await fixture().publish(read({}), selection), 'saved');
+});
+
+test('an interval selected before the first feed does not block unrelated scheduled backup parts', async () => {
+  for (const feeds of [undefined, []]) {
+    const selection = { parts: ['browser', 'feeds'], includeStats: false };
+    const automation = { enabled: false, intervalMins: 60, rules: [] };
+    const read = opts => buildBackup({ ...source, readPref: key => key === PREF_KEYS.feedAutomation ? automation :
+      key === PREF_KEYS.feeds ? feeds : source.readPref(key) }, opts);
+    assert.deepEqual((await read(selection)).prefs[PREF_KEYS.feedAutomation], automation);
+    const f = fixture();
+    assert.equal(await f.publish(read, selection), 'saved');
+    const saved = parseBackup(f.documents.get(f.state.current.id)).backup;
+    assert.equal(saved.prefs[PREF_KEYS.feedAutomation], undefined);
+    assert.deepEqual(saved.prefs[PREF_KEYS.browser], { desktopMode: true });
+  }
+});
+
+test('first verified copy survives three publications, crashes and recovery', async () => {
+  const f = fixture({ current: null });
+  f.faults.interrupt = 'commit-after';
+  await runUntilInterrupted(f);
+  assert.deepEqual(f.state.safeguard, f.state.current);
+  const bytes = f.documents.get('candidate-1');
+  assert.equal(await f.recover(), true);
+  f.faults.interrupt = null;
+  assert.equal(await f.publish(), 'saved');
+  assert.equal(f.state.safeguard.id, 'candidate-1');
+  assert.equal(f.state.current.id, 'candidate-2');
+  f.faults.interrupt = 'commit-after';
+  await runUntilInterrupted(f);
+  assert.equal(f.state.cleanup.id, 'candidate-2');
+  assert.equal(await f.recover(), true);
+  assert.equal(f.state.current.id, 'candidate-3');
+  assert.equal(f.documents.get('candidate-1'), bytes);
+  assert(!f.documents.has('candidate-2'));
+});
+
+test('legacy upgrade pins only a reverified current and never deletes an unverified legacy file', async () => {
+  for (const mode of ['verified', 'unreadable', 'changed', 'unrestorable']) {
+    const f = fixture({ safeguard: null });
+    if (mode !== 'unrestorable') f.documents.set(previous.id, serializeBackup(await collect(options)));
+    if (mode === 'unreadable') f.faults.invalidRead = previous.id;
+    if (mode === 'changed') f.faults.changedAfterCommit = true;
+    await f.publish();
+    assert.equal(f.state.safeguard.id, mode === 'verified' ? previous.id : 'candidate-1');
+    assert.equal(f.state.cleanup, null);
+    assert(f.documents.has(previous.id));
+  }
+});
+
+test('a provider alias of the safeguard is never written, adopted or removed', async () => {
+  const f = fixture();
+  f.faults.pinAlias = true;
+  assert.equal(await f.publish(), 'unverified');
+  assert(!f.calls.includes('write'));
+  for (const field of ['cleanup', 'pending']) {
+    const interrupted = fixture({ [field]: pinned });
+    assert.equal(await interrupted.recover(), false);
+    assert.deepEqual(interrupted.calls, []);
+  }
+});
+
+test('an interrupted legacy rotation can recover and pin a usable archive with only local feed policy', async () => {
+  const current = { id: 'legacy', verifiedAt: 200, fingerprint: 'initial' };
+  const f = fixture({ current, safeguard: null, cleanup: previous });
+  const backup = await collect({ parts: ['browser', 'feeds'], includeStats: false });
+  backup.prefs[PREF_KEYS.feedAutomation] = { enabled: false, intervalMins: 60, rules: [] };
+  const bytes = serializeBackup(backup);
+  f.documents.set(current.id, bytes);
+  assert.equal(await f.recover(), true);
+  assert.equal(f.state.cleanup, null);
+  assert.equal(await f.publish(), 'saved');
+  assert.deepEqual(f.state.safeguard, current);
+  assert.equal(f.documents.get(current.id), bytes);
+});
+
+test('recovery and migration refuse empty or rejected archives even if manual salvage succeeds', async () => {
+  const current = { id: 'legacy', verifiedAt: 200, fingerprint: 'initial' };
+  const base = await collect(options);
+  for (const patch of [
+    { parts: ['settings'], settings: 'broken', prefs: {} },
+    { parts: ['browser', 'settings'], settings: 'broken' },
+    { parts: ['browser'], stats: 'broken' },
+    { parts: ['downloads'], downloads: [{ url: 'file:///bad' }], prefs: {} },
+    { parts: ['torrents'], torrents: [{ infoHash: 'bad' }], prefs: {} },
+    { parts: ['feeds'], prefs: { [PREF_KEYS.feedAutomation]: { enabled: false, intervalMins: 60, rules: [] } } },
+    { parts: ['feeds'], prefs: { [PREF_KEYS.feeds]: [], [PREF_KEYS.feedAutomation]: { enabled: false, intervalMins: 60, rules: [] } } },
+    { parts: ['browser'], prefs: {} },
+    { parts: ['feeds'] },
+    { parts: ['browser', 'history'] },
+  ]) {
+    const bytes = JSON.stringify({ ...base, ...patch });
+    assert.equal(parseBackup(bytes).ok, true);
+    const f = fixture({ current, safeguard: null, cleanup: previous });
+    f.documents.set(current.id, bytes);
+    assert.equal(await f.recover(), true, JSON.stringify(patch));
+    assert.deepEqual(f.calls, ['read:legacy', 'retainLegacy']);
+    assert.equal(f.state.cleanup, null);
+    assert.equal(await f.publish(), 'saved');
+    assert.equal(f.state.safeguard.id, 'candidate-1');
+    assert.equal(f.documents.get(current.id), bytes);
+    assert.equal(f.documents.get(previous.id), 'existing backup');
+    const upgrade = fixture({ current, safeguard: null });
+    upgrade.documents.set(current.id, bytes);
+    assert.equal(await upgrade.publish(), 'saved');
+    assert.equal(upgrade.state.safeguard.id, 'candidate-1');
+    assert.equal(upgrade.documents.get(current.id), bytes);
+  }
+});
+
+test('transient or changed legacy reads cannot disown the fallback', async () => {
+  for (const fault of ['invalidRead', 'wrongRead', 'changedAfterCommit']) {
+    const current = { id: 'legacy', verifiedAt: 200, fingerprint: 'initial' };
+    const f = fixture({ current, safeguard: null, cleanup: previous });
+    f.faults[fault] = current.id;
+    assert.equal(await f.recover(), false);
+    assert.deepEqual(f.calls, ['read:legacy']);
+    assert.deepEqual(f.state.cleanup, previous);
+  }
 });

@@ -289,6 +289,13 @@ function screen({ storedStats = false, restore, schedule = {}, syncPeriodic = as
       options: { parts: ['bookmarks'], includeStats: false } };
     const folderRow = ui => ui.find('ListRow', p => p.title === 'Backup folder and contents');
     const settle = async ui => { await new Promise(setImmediate); ui.render(); };
+    const pin = screen({ schedule: { ...saved, safeguard: { fileName: 'old.maglev', folderName: 'Original', verifiedAt: 123 } } });
+    await settle(pin);
+    const details = pin.rows('Caption').map(row => String(row.props.children)).join(' ');
+    assert.match(details, /safeguard/i);
+    assert.match(details, /old.maglev/);
+    assert.match(details, /Original/);
+    assert.match(details, /uninstalling or clearing app data/);
     const foreground = screen({ schedule: saved });
     const unfinished = () => foreground.rows('Caption').some(row => String(row.props.children).includes('Backup unfinished'));
     await settle(foreground);
