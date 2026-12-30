@@ -80,8 +80,8 @@ def verifyBrowserAssets = tasks.register('verifyBrowserAssets') {
         }
     }
 }
-tasks.configureEach {
-    if (name == 'mergeReleaseAssets') dependsOn(verifyBrowserAssets)
+rootProject.project(':app').tasks.configureEach {
+    if (name in ['packageRelease', 'packageReleaseBundle']) dependsOn(verifyBrowserAssets)
 }
 
 // CI keeps the log of a failed run, not the test report: print a failed test's message, not only its line.

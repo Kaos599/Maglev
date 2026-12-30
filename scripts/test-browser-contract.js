@@ -429,14 +429,16 @@ check('filter lists: functions, https only, atomic generations, 10 MB cap, 30 s 
   assert(/failed === 'load'/.test(read('app/settings/browser-blocklists.tsx')) && /l\.failed === 'load' && autoThisRun\.has/.test(read('utils/filters/index.ts')), 'the row shows it and Maglev does not switch it on again at every start');
 });
 
-check('release asset merging requires the complete offline browser filter set', () => {
+check('release packaging alone requires the complete offline browser filter set', () => {
   const gradle = read(`${ENGINE}/android/build.gradle`);
   const catalog = read(`${BROWSER}/filters/FilterCatalog.kt`);
   const bundled = [...catalog.matchAll(/FilterList\("([^"]+)", [^\n]+?, "(?:standard|hosts)", true,/g)].map(m => m[1]).sort();
   const ids = /def browserFilterIds = \[([^\]]+)\]/.exec(gradle)?.[1].match(/[a-z][a-z-]*/g) ?? [];
   assert.deepStrictEqual(ids.sort(), bundled);
   assert(gradle.includes('filter-resources.json') && gradle.includes('filters/${it}.txt'));
-  assert(/name == 'mergeReleaseAssets'\) dependsOn\(verifyBrowserAssets\)/.test(gradle));
+  assert(gradle.includes("rootProject.project(':app').tasks.configureEach"));
+  assert(gradle.includes("if (name in ['packageRelease', 'packageReleaseBundle']) dependsOn(verifyBrowserAssets)"));
+  assert(!gradle.includes("name == 'mergeReleaseAssets'"), 'lint also merges library assets without packaging the app');
   assert(gradle.includes('it.isFile()') && gradle.includes('it.length() <= 1000') && gradle.includes('throw new GradleException'));
 });
 
