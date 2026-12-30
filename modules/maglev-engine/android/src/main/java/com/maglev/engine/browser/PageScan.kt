@@ -99,11 +99,11 @@ ${sources(max = 500, scanExtra = "      if (m.mediaKeys) lock();", after = "    
         return """
   var sent = {}, known = {}, revisit = false, count = 0, MAX = $max, timer = 0, last = 0, blobSeen = false, blobSent = false;
   // Where players keep their settings. At most 60 elements are read, and an element inside a link is a preview.
-  var DATA = ['data-setup', 'data-config', 'data-player', 'data-stream', 'data-sources', 'data-video', 'data-video-url', 'data-video-src', 'data-file', 'data-hls', 'data-mp4'];
+  var DATA = ['data-setup', 'data-config', 'data-player', 'data-stream', 'data-sources', 'data-video', 'data-video-url', 'data-video-src', 'data-file', 'data-hls', 'data-dash', 'data-mp4'];
   // How far a page's long scripts are searched for an address, over all of them, and what was found in each.
   var look = 2000000, longText = new WeakMap();
   // Script text rarely changes: one WeakMap keeps a rescan from regexing the same bundles every second.
-  var titled = {}, typed = {}, downloaded = {}, live = {}, forceReport = false, scriptKeys = new WeakMap(), collecting = null;
+  var titled = {}, typed = {}, typedNow = {}, downloaded = {}, live = {}, forceReport = false, scriptKeys = new WeakMap(), collecting = null;
   var scriptsSeen = new WeakMap(), budget = 200000;
   // Set while a search result inside a web component is read. [eyes] watches the page, [eyed] says for which components.
   var inside = false, eyes = null, eyed = new WeakSet(), roots = [];
@@ -149,7 +149,7 @@ ${sources(max = 500, scanExtra = "      if (m.mediaKeys) lock();", after = "    
     if (u.length > 2048 || !/^https?:/i.test(u)) return;
     var k = mediaKey(t, u);
     // Cache only admitted keys. Reuse them while the same script still declares them.
-    if ($frame && collecting && (known[k] || count < MAX)) collecting[k] = true;
+    if (collecting && (sent[k] || known[k] || count < MAX)) collecting[k] = collecting[k] || mime || '';
     pt = playerTitle(pt);
     // A title, playlist type or download name may arrive after the address. Send each once without taking another URL slot.
     // Keep one report for each stronger kind of evidence, so a placeholder can give way to an installer warning.
@@ -160,7 +160,9 @@ ${sources(max = 500, scanExtra = "      if (m.mediaKeys) lock();", after = "    
     if (INSTALLER.test(download)) downloadEvidence |= 8;
     if (sent[k]) {
       if ($frame) live[k] = sent[k];
-      if ((!pt || titled[k]) && (!mime || typed[k]) && !(downloadEvidence & ~(downloaded[k] || 0))) return;
+      if (typedNow[k]) mime = undefined;
+      if (mime) typedNow[k] = true;
+      if ((!pt || titled[k]) && (!mime || typed[k] === mime) && !(downloadEvidence & ~(downloaded[k] || 0))) return;
     }
     // Frame retries may repeat a known item but never create a second allowance.
     if (!sent[k] && (!$frame || !known[k])) {
@@ -169,7 +171,7 @@ ${sources(max = 500, scanExtra = "      if (m.mediaKeys) lock();", after = "    
       count++;
     }
     if (pt) titled[k] = true;
-    if (mime) typed[k] = true;
+    if (mime) { typed[k] = mime; typedNow[k] = true; }
     if (downloadEvidence) downloaded[k] = (downloaded[k] || 0) | downloadEvidence;
     sent[k] = $frame ? (live[k] = known[k]) : 1;
     // Stay below both native report limits, even with long addresses and player titles.
@@ -244,7 +246,7 @@ ${sources(max = 500, scanExtra = "      if (m.mediaKeys) lock();", after = "    
   // costs the text budget no more than a short script does.
   function around(s){
     var out = '', end = 0, m, from, to, edge = /["'\s<>]/;
-    var re = /\.(?:m3u8|mpd|mp4|webm|mp3|m4a|aac|flac|ogg|opus|wav|wma|m4b)\b|\btype\\*["']?\s*:\s*\\*["'](?:hls|dash|application.{1,16}(?:mpegurl|apple\.mpegurl|dash.{1,6}xml))\\*["']/gi;
+    var re = /\.(?:m3u8|mpd|mp4|webm|mp3|m4a|aac|flac|ogg|opus|wav|wma|m4b)\b|\b(?:mime)?type\\*["']?\s*:\s*\\*["'](?:hls|dash|(?:application|audio).{1,16}(?:mpegurl|apple\.mpegurl|dash.{1,6}xml))\s*(?:;|\\*["'])/gi;
     while (out.length < 20000 && (m = re.exec(s))) {
       if (m.index < end) continue;
       from = Math.max(end, m.index - 600);
@@ -272,14 +274,29 @@ ${sources(max = 500, scanExtra = "      if (m.mediaKeys) lock();", after = "    
     }
     return saved.near;
   }
+  // Inline configuration can list an ad break or the individual pieces alongside the player.
+  // Check only the resolved path. The query can contain any text, including another address.
+  function playerPath(raw){
+    var path;
+    try { path = new URL(raw, document.baseURI).pathname; } catch (e) { return ''; }
+    if (/(?:^|\/)(?:ads?|advertisement|preroll|beacon|pixel)(?:[./]|$)/i.test(path) ||
+        /\.(?:m4s|m4f|cmfv|cmfa|key)$/i.test(path) ||
+        /\/(?:init(?:[-_.]\d+)?|(?:seg(?:ment)?|frag(?:ment)?|chunk)[-_.]?\d+)(?:\.(?:mp4|aac|m4a|webm))?$/i.test(path)) return '';
+    return path;
+  }
   // Media addresses in text that is not markup: an inline script or a player's settings.
   function addresses(list, txt){
     var re, hit, guard = 0, open = [entry(null)], o, t;
-    function entry(up){ return { key: {}, up: up, inside: 0, kids: [] }; }
+    function entry(up){ return { key: {}, up: up, inside: 0, kids: [], hasSource: false }; }
+    function format(value){
+      var kind = (value || '').split(';', 1)[0].trim();
+      return /^(?:hls|dash|audio\/(?:x-)?mpegurl|application\/(?:x-mpegurl|vnd\.apple\.mpegurl|dash\+xml))$/i.test(kind) ? kind : '';
+    }
     // An address that names a file is that file whatever the entry says. The next pass reads the media ones.
     function add(u, type){
-      if (!u || guard >= 20 || !/^(?:https?:)?\/[^"'\s<>{}]{1,2048}${'$'}/i.test(u) ||
-        /\.(?:m3u8|mpd|mp4|m4v|webm|mkv|mov|avi|ts|mp3|m4a|aac|flac|ogg|opus|wav|wma|m4b|jpe?g|png|gif|webp|avif|svg|vtt|srt|ttml|dfxp|html?|pdf|zip)${'$'}/i.test(u.split(/[?#]/, 1)[0])) return;
+      if (!u || guard >= 20 || !/^(?:https?:|\.{0,2})\/[^"'\\\s<>{}]{1,2048}$/i.test(u)) return;
+      var path = playerPath(u);
+      if (!path || (FILE.test(path) && !/\.txt$/i.test(path)) || EXTRA_NAME.test(path) || /\.(?:html?|css|js|json)$/i.test(path)) return;
       guard++;
       push(list, u, 'video', 0, 0, null, undefined, undefined, /dash/i.test(type) ? 'application/dash+xml' : 'application/vnd.apple.mpegurl');
     }
@@ -305,25 +322,30 @@ ${sources(max = 500, scanExtra = "      if (m.mediaKeys) lock();", after = "    
         open.pop();
         // A piece of a long script can start inside an entry.
         if (!open.length) open.push(entry(null));
-        t = o.key.type || '';
-        if (/^(?:hls|dash|application\/(?:x-mpegurl|vnd\.apple\.mpegurl|dash\+xml))${'$'}/i.test(t)) {
-          // A url beside a file or src is usually the video's page.
-          add(o.key.file || o.key.src || (o.kids.length ? '' : o.key.url), t);
+        var src = o.key.file || o.key.src;
+        t = format(o.key.mimetype) || format(o.key.type);
+        // A publisher may have a URL, but only a source with a media address displaces the player's URL.
+        if (o.up && /^(?:https?:|\.{0,2})\//i.test(src || (t && o.key.url) || '')) {
+          o.up.hasSource = true;
+          if (!o.key.type && !o.key.mimetype) o.up.kids.push(src);
+        }
+        if (t) {
+          add(src || (o.hasSource ? '' : o.key.url), t);
           for (hit = 0; hit < o.kids.length; hit++) add(o.kids[hit], t);
-        } else if (!t && o.up && /^(?:https?:)?\//i.test(t = o.key.file || o.key.src || '')) {
-          // Not a url: a source can also name who published the video.
-          o.up.kids.push(t);
         }
       }
     }
     // A quoted address is an address; a bare "video.mp4" in code is not, and neither is a template with {braces}.
     re = /["']([^"'\s<>{}]{1,2048}?\.(?:m3u8|mpd|mp4|webm|mp3|m4a|aac|flac|ogg|opus|wav|wma|m4b)(?:[?#][^"'\s<>{}]*)?)["']/gi;
+    // Skip a short run of ads or pieces without spending all twenty media candidates on them.
+    var inspected = 0;
     guard = 0;
-    while ((hit = re.exec(txt)) && guard++ < 20) {
+    while (guard < 20 && inspected++ < 80 && (hit = re.exec(txt))) {
       var u = hit[1];
       if (u.indexOf('/') >= 0) {
-        var path;
-        try { path = new URL(u, document.baseURI).pathname; } catch (e) { continue; }
+        var path = playerPath(u);
+        if (!path) continue;
+        guard++;
         if (/\.(?:mp3|m4a|aac|flac|ogg|opus|wav|wma|m4b)$/i.test(path)) push(list, u, 'audio');
         else if (/\.(?:m3u8|mpd|mp4|webm)$/i.test(path)) push(list, u, 'video');
       }
@@ -384,14 +406,20 @@ ${sources(max = 500, scanExtra = "      if (m.mediaKeys) lock();", after = "    
   function settings(el){
     var out = '', i, v;
     if (!describes(el) || previews(el)) return out;
-    for (i = 0; i < DATA.length; i++) if ((v = el.getAttribute(DATA[i]))) out += '"' + v.trim() + '"\n';
+    for (i = 0; i < DATA.length; i++) if ((v = el.getAttribute(DATA[i]))) {
+      v = v.trim();
+      // A playlist-specific attribute supplies the missing type for an opaque address.
+      if ((DATA[i] === 'data-hls' || DATA[i] === 'data-dash') && /^(?:https?:|\.{0,2})\/[^"'\\\s<>]{1,2048}$/i.test(v))
+        out += '{type:"' + DATA[i].slice(5) + '",src:"' + v + '"}\n';
+      else out += '"' + v + '"\n';
+    }
     return out;
   }
   function declared(list, el, url, type){
     if (!url) return;
     var source = el.tagName === 'SOURCE';
     var player = source ? el.parentElement : el;
-    if (player && player.tagName === 'VIDEO') {
+    if (player && (player.tagName === 'VIDEO' || player.tagName === 'AUDIO')) {
       if (player.getAttribute('data-maglev-hid') !== null || hiddenAd(player, abs(url).split(/[?#]/, 1)[0])) return;
     }
     var title = player && (player.tagName === 'VIDEO' || player.tagName === 'AUDIO') ? player.getAttribute('title') : '';
@@ -446,7 +474,10 @@ ${sources(max = 500, scanExtra = "      if (m.mediaKeys) lock();", after = "    
         }
       } catch (e) {}
     }
+    // A base change invalidates resolved addresses even when the script text has not changed.
+    if (linkBase && linkBase !== document.baseURI) revisit = true;
     linkBase = document.baseURI;
+    typedNow = {};
     if ($frame) {
       if (!owner) return;
       live = {};
@@ -480,18 +511,23 @@ $scanExtra
     els = document.querySelectorAll('meta[property="og:audio"],meta[property="og:audio:url"],meta[property="og:audio:secure_url"]');
     for (i = 0; i < els.length; i++) push(list, els[i].getAttribute('content'), 'audio');
     // Lazy players keep the real address in a data attribute until they start.
-    each('video[data-src],audio[data-src],source[data-src],video[data-video-src],source[data-video-src]', 100, function(m){
-      var tag = m.tagName.toLowerCase();
-      var parent = tag === 'source' && m.parentElement;
-      declared(list, m, m.getAttribute('data-src'), tag === 'audio' || (parent && parent.tagName.toLowerCase() === 'audio') ? 'audio' : 'video');
+    each('video[data-src],audio[data-src],video > source[data-src],audio > source[data-src],' +
+         'video[data-video-src],video > source[data-video-src],audio > source[data-video-src],' +
+         'video[data-lazy-src],audio[data-lazy-src],video > source[data-lazy-src],audio > source[data-lazy-src]', 100, function(m){
+      var player = m.tagName === 'SOURCE' ? m.parentElement : m;
+      if (!player || (player.tagName !== 'VIDEO' && player.tagName !== 'AUDIO')) return;
+      var kind = player.tagName.toLowerCase();
+      var lazy = m.getAttribute('data-lazy-src');
+      declared(list, m, m.getAttribute('data-src'), kind);
+      if (lazy && lazy.length <= 2048 && playerPath(lazy)) declared(list, m, lazy, kind);
       declared(list, m, m.getAttribute('data-video-src'), 'video');
     });
     // Structured data, inline scripts and player settings share one text budget per document, in that order.
-    els = Array.prototype.slice.call(document.querySelectorAll('script'));
+    els = [];
+    each('script:not([src])', 512, function(script){ els.push(script); });
     scripts = els.length;
     each('[' + DATA.join('],[') + ']', 60, function(m){ els.push(m); });
     for (i = 0; i < els.length && ($frame || budget > 0 || revisit); i++) {
-      if (i < scripts && els[i].getAttribute('src')) continue;
       txt = i < scripts ? els[i].textContent || '' : settings(els[i]);
       if (!txt) continue;
       var ld = i < scripts && (els[i].getAttribute('type') || '').trim().toLowerCase() === 'application/ld+json';
@@ -501,10 +537,13 @@ $scanExtra
       if (!ld) txt = txt.slice(0, Math.min(20000, Math.max(budget, prior ? prior.length : 0)));
       if (prior === txt) {
         if (!revisit) {
-          if (!$frame) continue;
-          var keys = Object.keys(scriptKeys.get(els[i]) || {});
-          if (keys.every(function(k){ return sent[k]; })) {
-            keys.forEach(function(k){ live[k] = sent[k]; });
+          // An earlier declaration may have disappeared. Replay this script if its type now wins.
+          var cached = scriptKeys.get(els[i]) || {}, keys = Object.keys(cached);
+          if (keys.every(function(k){ return sent[k] && (!cached[k] || typedNow[k] || typed[k] === cached[k]); })) {
+            keys.forEach(function(k){
+              if ($frame) live[k] = sent[k];
+              if (cached[k]) typedNow[k] = true;
+            });
             continue;
           }
         }
@@ -514,13 +553,13 @@ $scanExtra
         scriptsSeen.set(els[i], txt);
         budget -= txt.length;
       }
-      if ($frame) collecting = {};
+      collecting = {};
       if (ld) {
         try { structured(JSON.parse(txt), list, 0); } catch (e) {}
       } else {
         addresses(list, txt);
       }
-      if ($frame) { scriptKeys.set(els[i], collecting); collecting = null; }
+      scriptKeys.set(els[i], collecting); collecting = null;
     }
     revisit = false;
     each('iframe[src],embed[src]', 50, function(m){
@@ -529,12 +568,11 @@ $scanExtra
       if (page) push(list, page, 'video', 0, 0, m.getAttribute('title'), abs(m.getAttribute('src')));
     });
     // Some pages load the player only after a tap or a scroll and keep its address until then. It can have no size yet.
-    els = document.querySelectorAll('iframe[data-src],iframe[data-lazy-src],div[data-src]');
-    for (i = 0; i < els.length && i < 50; i++) {
-      t = els[i].getAttribute('data-src') || els[i].getAttribute('data-lazy-src');
-      m = embedPage(t);
-      if (m && !els[i].hidden && describes(els[i])) push(list, m, 'video', 0, 0, els[i].getAttribute('title'), abs(t));
-    }
+    each('iframe[data-src],iframe[data-lazy-src],div[data-src]', 50, function(frame){
+      var src = frame.getAttribute('data-src') || frame.getAttribute('data-lazy-src');
+      var page = embedPage(src);
+      if (page && !frame.hidden && describes(frame)) push(list, page, 'video', 0, 0, frame.getAttribute('title'), abs(src));
+    });
     // Discover declared videos before a gallery or a long file list can exhaust the allowance.
     if (!$frame) {
       els = document.images;

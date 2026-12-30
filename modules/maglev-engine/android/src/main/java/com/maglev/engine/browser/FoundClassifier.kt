@@ -455,7 +455,8 @@ class FoundTracker(
     private val items = LinkedHashMap<String, FoundItem>()
     private val pending = ArrayList<FoundItem>()
     // An id has owners here only while frames are its sole evidence. A network or main page hit is durable.
-    private val frameOwners = mutableMapOf<String, MutableMap<Pair<Any, Int>, String?>>()
+    private data class Declaration(val referer: String?, val stream: String?, val mime: String?, val ext: String?, val kind: String)
+    private val frameOwners = mutableMapOf<String, MutableMap<Pair<Any, Int>, Declaration>>()
     // Files that made room for newer ones. Scan again reports them once more, and taking one back would push out
     // another, so on a full page a scan would swap files the person can see.
     private val madeRoom = LinkedHashSet<String>()
@@ -515,15 +516,23 @@ class FoundTracker(
         val owners = frameOwners[item.id]
         if (frame == null) frameOwners.remove(item.id)
         else if (prev == null || owners != null) {
-            frameOwners.getOrPut(item.id) { linkedMapOf() }[frame to slot] = item.referer
+            val slots = frameOwners.getOrPut(item.id) { linkedMapOf() }
+            val owner = frame to slot
+            if (item.stream != null || slots[owner]?.stream == null) {
+                slots[owner] = Declaration(item.referer, item.stream, item.mime, item.ext, item.kind)
+            }
+            // Keep the type and Referer together until this declaration takes over.
+            if (slots.keys.first() != owner) return returns
         }
         if (prev != null) {
             // A response that proved this address is a playlist (an earlier hit took it for a file by its address)
             // turns the entry into a stream, so it lands under Video and opens the stream sheet.
-            val promote = item.stream != null && prev.stream == null
+            // A player can correct a declaration. Once the response confirms its type, keep that evidence.
+            val promote = item.stream != null && (frame == null || owners != null) && (prev.stream == null ||
+                prev.source == "page" && (item.source == "stream-sniff" || item.source == "page" && item.stream != prev.stream))
             // A real request or the main document supersedes provisional frame evidence, even without a Referer.
             val nextReferer = when {
-                frame != null -> if (owners == null) prev.referer else owners.values.first()
+                frame != null -> if (owners == null) prev.referer else owners.values.first().referer
                 owners != null -> item.referer
                 else -> prev.referer ?: item.referer
             }
@@ -661,9 +670,10 @@ class FoundTracker(
                 gone.add(id)
             } else {
                 val current = items.getValue(id)
-                val referer = slots.values.first()
-                if (current.referer == referer) continue
-                val replacement = current.copy(referer = referer)
+                val next = slots.values.first()
+                val replacement = current.copy(referer = next.referer, stream = next.stream, mime = next.mime, ext = next.ext, kind = next.kind)
+                if (current == replacement) continue
+                if (current.stream != null && next.stream == null) removed.add(id)
                 items[id] = replacement
                 pending.removeAll { it.id == id }
                 pending.add(replacement)

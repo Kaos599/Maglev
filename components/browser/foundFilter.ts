@@ -117,7 +117,8 @@ export function mergeFound(
       const userAgent = userAgents[0] ?? prev.userAgent ?? item.userAgent;
       const sameUas = (userAgents.length === 0 && !prev.userAgents) || (prev.userAgents?.length === userAgents.length && userAgents.every((u, k) => u === prev.userAgents![k]));
       // The native side turns an entry into a stream once a response proves it is a playlist; take its new type.
-      const promote = !!item.stream && !prev.stream;
+      const promote = !!item.stream && (!prev.stream ||
+        prev.source === 'page' && (item.source === 'stream-sniff' || item.source === 'page' && item.stream !== prev.stream));
       // Confirmation survives later declarations until this row is withdrawn or the document changes.
       const confirm = prev.provisional && !item.provisional;
       // A picture that was only a background is now on the page itself, so it stays when Show all images goes off.
