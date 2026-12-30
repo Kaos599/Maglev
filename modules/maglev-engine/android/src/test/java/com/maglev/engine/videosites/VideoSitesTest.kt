@@ -778,6 +778,83 @@ class VideoSitesTest {
         assertEquals("Post by someone 2.jpg", VideoSiteInfo.photoFileName(info.copy(title = "Post by someone"), info.photos[0]))
     }
 
+    @Test fun instagramCarouselKeepsEachItemsOwnPreviewWithoutChangingTheDownload() {
+        val cdn = "https://scontent.cdninstagram.com/v"
+        val first = "$cdn/one.jpg?stp=dst-jpg_s320x320_e35&oe=1"
+        val full = "$cdn/one.jpg?oe=2"
+        val raw = JSONObject("""{"extractor_key":"Instagram","entries":[
+            {"id":"one","thumbnails":[{"url":"$first"},{"url":"$full","width":1080,"height":1350}]},
+            {"id":"clip","duration":3,"thumbnail":"https://example.org/wrong.jpg","thumbnails":[{"url":"$cdn/clip.jpg"}],"formats":[{"url":"$cdn/clip.mp4","protocol":"https"}]},
+            {"id":"two","thumbnails":[{"url":"$cdn/two.jpg","width":1080,"height":1350}]}
+        ]}""")
+        val many = thumbs(150, 640)
+        repeat(12) { many.put(thumbs(1080).getJSONObject(0).put("url", "$cdn/three.jpg?oe=$it")) }
+        raw.getJSONArray("entries").put(JSONObject().put("id", "three").put("thumbnails", many))
+        val info = VideoSiteInfo.build(VideoSites.trim(raw))
+        assertEquals(listOf(1, 3, 4), info.photos.map { it.position })
+        assertEquals(listOf(first, null, "$cdn/p150.jpg"), info.photos.map { it.preview })
+        assertEquals(listOf(full, "$cdn/two.jpg", "$cdn/three.jpg?oe=11"), info.photos.map { it.url })
+        assertEquals(2, info.videoItems.single().position)
+        assertEquals("$cdn/clip.jpg", info.videoItems.single().thumbnail)
+    }
+
+    @Test fun instagramPreviewUsesTheMeasuredDuplicateAndKeepsTheOriginalTailPick() {
+        val cdn = "https://scontent.cdninstagram.com/v"
+        val many = thumbs(2048)
+        many.put(JSONObject().put("url", "$cdn/p150.jpg"))
+        many.put(thumbs(150).getJSONObject(0))
+        repeat(12) { many.put(thumbs(1080).getJSONObject(0)) }
+        val raw = JSONObject().put("extractor_key", "Instagram").put("thumbnails", many)
+        val photo = VideoSiteInfo.build(VideoSites.trim(raw)).photos.single()
+        assertEquals("$cdn/p1080.jpg", photo.url)
+        assertEquals("$cdn/p150.jpg", photo.preview)
+    }
+
+    @Test fun instagramRanksExplicitResizesForTheAlbumAndCarousel() {
+        val cdn = "https://scontent.cdninstagram.com/v/item.jpg?stp=dst-jpg_s"
+        val raw = JSONObject("""{"extractor_key":"Instagram","thumbnails":[
+            {"url":"${cdn}320x320"},{"url":"${cdn}640x640"},
+            {"url":"${cdn}1080x1080","width":1080,"height":1080}
+        ]}""")
+        val photo = VideoSiteInfo.build(VideoSites.trim(raw)).photos.single()
+        assertEquals("${cdn}1080x1080", photo.url)
+        assertEquals("${cdn}320x320", photo.preview)
+        assertEquals("${cdn}640x640", photo.whole)
+    }
+
+    @Test fun instagramWholeKeepsTheSizeThatIdentifiesTheClosestCrop() {
+        val cdn = "https://scontent.cdninstagram.com/v"
+        val sizes = listOf(10 to 20, 150 to 142, 500 to 525, 1000 to 1070) + List(9) { 1080 to 1080 }
+        val thumbnails = org.json.JSONArray(sizes.mapIndexed { i, (w, h) ->
+            JSONObject().put("url", "$cdn/$i.jpg").put("width", w).put("height", h)
+        })
+        val raw = JSONObject().put("extractor_key", "Instagram").put("thumbnails", thumbnails)
+        val photo = VideoSiteInfo.build(VideoSites.trim(raw)).photos.single()
+        assertEquals("$cdn/12.jpg", photo.url)
+        assertEquals("$cdn/1.jpg", photo.preview)
+        assertEquals("$cdn/3.jpg", photo.whole)
+    }
+
+    @Test fun instagramUsesOnlyQueryFieldsToCompareUnmeasuredResizes() {
+        val cdn = "https://scontent.cdninstagram.com/v/item.jpg"
+        val small = "$cdn?stp=dst-jpg_s320x320"
+        val full = "$cdn?stp=dst-jpg_s1080x1080"
+        fun photo(preview: String, original: JSONObject): VideoSiteInfo.Photo {
+            val thumbnails = org.json.JSONArray(listOf(JSONObject().put("url", preview), original))
+            val raw = JSONObject().put("extractor_key", "Instagram").put("thumbnails", thumbnails)
+            return VideoSiteInfo.build(VideoSites.trim(raw)).photos.single()
+        }
+        val unmeasured = photo(small, JSONObject().put("url", full))
+        assertEquals(full, unmeasured.url)
+        assertEquals(null, unmeasured.width)
+        assertEquals(null, unmeasured.height)
+        assertEquals(small, unmeasured.preview)
+        assertEquals(small, unmeasured.whole)
+
+        val original = JSONObject().put("url", full).put("width", 1080).put("height", 1080)
+        assertEquals(null, photo("$cdn?ref=x?stp=dst-jpg_s320x320", original).preview)
+    }
+
     @Test fun aCarouselOfPhotosOnlyIsOnePostNotAPlaylist() {
         val photo = { JSONObject().put("title", "Video by someone").put("formats", org.json.JSONArray()).put("thumbnails", thumbs(640, 1080)) }
         val raw = JSONObject().put("_type", "playlist").put("title", "Post by someone").put("extractor_key", "Instagram")

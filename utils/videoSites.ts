@@ -1569,6 +1569,29 @@ function blueskyPreview(original: string, hint: unknown, mediaId?: string): stri
   return blob && blob[1] === encodeURIComponent(did) && blob[2] === cid ? hint : null;
 }
 
+/** Read the resize from a real query field on the supplied CDN link. */
+function instagramResizeOf(url: string) {
+  const link = url.split('#', 1)[0];
+  const queryStart = link.indexOf('?');
+  if (queryStart === -1) return null;
+  const match = /(?:^|&)stp=[^&?]*_s([1-9]\d{0,4})x([1-9]\d{0,4})(?=[_&]|$)/.exec(link.slice(queryStart + 1));
+  return match ? { w: Number(match[1]), h: Number(match[2]) } : null;
+}
+
+/** Compare explicit resizes on the same file without changing the chosen download. */
+function instagramResize(url: string, original: string, width: number, height: number, full: ReturnType<typeof instagramResizeOf>) {
+  if (url.split(/[?#]/)[0] !== original.split(/[?#]/)[0]) return null;
+  const size = instagramResizeOf(url);
+  if (!size) return null;
+  const { w, h } = size;
+  if (full && (w >= full.w || h >= full.h)) return null;
+  if (full && (!width || width === full.w) && (!height || height === full.h)) {
+    width = full.w;
+    height = full.h;
+  }
+  return w < width && h < height ? { url, w, h } : null;
+}
+
 /**
  * The post's photos from the trimmed read's `images` (Kotlin's `trim` keeps them for Instagram): per photo the largest
  * measured area (a jpg wins a tie). Keep the last link only as a fallback when all dimensions are missing.
@@ -1608,11 +1631,16 @@ export function photosOf(r: Record<string, unknown>): VideoSitePhoto[] {
     else if (!tallest.w && tallest.h > best.h) best = tallest;
     // Instagram sizes can differ only in the signed query. A fragment never changes the requested bytes.
     const instagram = typeof r.extractor_key === 'string' && /^instagram/i.test(r.extractor_key);
-    const smaller = list.filter(c => {
-      if (c.url.split('#')[0] === best.url.split('#')[0]) return false;
-      if (instagram && !/^https:\/\/(?:[\w-]+\.)*(?:cdninstagram\.com|fbcdn\.net)\/[^\\\s]+$/i.test(c.url)) return false;
+    const full = instagram ? instagramResizeOf(best.url) : null;
+    const smaller = list.flatMap(c => {
+      if (c.url.split('#')[0] === best.url.split('#')[0]) return [];
+      if (instagram && !/^https:\/\/(?:[\w-]+\.)*(?:cdninstagram\.com|fbcdn\.net)\/[^\\\s]+$/i.test(c.url)) return [];
+      if (instagram && !c.w && !c.h) {
+        const resized = instagramResize(c.url, best.url, best.w, best.h, full);
+        return resized ? [resized] : [];
+      }
       return (c.w > 0 && c.w < best.w && (!best.h || c.h <= best.h)) ||
-        (c.h > 0 && c.h < best.h && (!best.w || c.w <= best.w));
+        (c.h > 0 && c.h < best.h && (!best.w || c.w <= best.w)) ? [c] : [];
     }).sort((a, b) => a.w - b.w);
     const wide = smaller.find((c) => c.w >= 150) ?? smaller[smaller.length - 1];
     // Mirror VideoSiteInfo.providerPreview. Provider thumbnails never enter the candidate list.
