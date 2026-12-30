@@ -22,6 +22,11 @@ export type FoundItem = {
   mime: string | null;
   ext: string | null;
   name: string;
+  /** The page suggested this filename on a download link. */
+  declaredName?: boolean;
+  /** This page explicitly marks the full request address as a download. */
+  explicitDownload?: boolean;
+  installer?: boolean;
   size: number | null;
   width: number | null;
   height: number | null;

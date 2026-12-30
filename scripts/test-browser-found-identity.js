@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 async function testFoundIdentity() {
-  const { dedupeByUrl, selectStream, followStreamPage, withPlayerTitle } = await import('../components/browser/foundFilter.ts');
+  const { dedupeByUrl, selectStream, followStreamPage, withPlayerTitle, mergeFound, isInstaller } = await import('../components/browser/foundFilter.ts');
   const { visibleFound } = await import('../components/browser/foundDismiss.ts');
   const item = (id, url, over = {}) => ({ id, url, kind: 'video', mime: 'application/vnd.apple.mpegurl', ext: 'm3u8',
     name: 'master.m3u8', source: 'network', stream: 'hls', pageUrl: 'https://page.invalid/watch', pageTitle: '', ...over });
@@ -33,6 +33,26 @@ async function testFoundIdentity() {
   const plain = item('file', 'https://media.invalid/manifest?utm_source=one', { stream: null });
   const stream = item('stream', 'https://media.invalid/manifest');
   assert.equal(dedupeByUrl([plain, stream]).length, 2, 'a file tracking key cannot hide a different HLS request');
+  const unnamed = item('file', 'https://media.invalid/export', { kind: 'other', ext: null, stream: null, name: 'export' });
+  const named = { ...unnamed, kind: 'document', ext: 'pdf', name: 'Manual.pdf', declaredName: true };
+  assert.deepEqual(mergeFound([unnamed], [named]), [named], 'a later native filename hint enriches the existing row');
+  assert.equal(isInstaller({ ext: 'pdf', name: 'setup.apks' }), true, 'a known path ending cannot suppress a filename warning');
+  assert.equal(isInstaller({ ext: 'apk', name: 'manual.pdf' }), true, 'a filename hint cannot suppress a path warning');
+  const explicit = { ...named, explicitDownload: true, url: unnamed.url + '?range=full&sig=a%2Fb' };
+  assert.equal(mergeFound([unnamed], [explicit])[0].url, explicit.url);
+  assert.equal(dedupeByUrl([explicit, { ...explicit, url: explicit.url.replace('range=full', 'range=part') }]).length, 2);
+  assert.equal(isInstaller({ ext: 'm3u8', name: 'master.m3u8', installer: true }), true);
+  const typed = { ...unnamed, kind: 'document', ext: 'pdf', mime: 'application/pdf', explicitDownload: true };
+  assert.deepEqual(mergeFound([{ ...unnamed, explicitDownload: true }], [typed]), [typed]);
+  const encoded = { ...named, url: 'https://media.invalid/manual%2epdf?range=full&sig=a&&' };
+  assert.equal(dedupeByUrl([encoded, { ...encoded, url: encoded.url.slice(0, -2) }]).length, 2);
+  const tracked = { ...unnamed, url: unnamed.url + '?utm_source=page' };
+  assert.equal(dedupeByUrl([tracked, { ...typed, installer: true }]).length, 2);
+  const dash = { ...unnamed, stream: 'dash', ext: 'mpd', url: explicit.url + '&&' };
+  assert.equal(mergeFound([unnamed], [dash])[0].url, dash.url);
+  assert.equal(dedupeByUrl([dash, { ...dash, url: explicit.url }]).length, 2);
+  const existingVideo = { ...unnamed, kind: 'video' };
+  assert.equal(mergeFound([existingVideo], [{ ...unnamed, declaredName: true }])[0].kind, 'video');
   const { probeStreamWithAgents } = await import('../components/browser/streamProbe.ts');
   const probes = [];
   const selected = urls[0];

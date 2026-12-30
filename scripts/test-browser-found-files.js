@@ -492,6 +492,17 @@ async function main() {
         check(world + ' fallback reservations preserve all forty legacy header checks', headers.started() === 40 && headers.sent.some(m => m.u.endsWith('/39')));
         const explicit = await masked(world, [css, [css[0], 'application/vnd.apple.mpegurl']], [], checkBody);
         check(world + ' explicit MIME wins over a pending check', explicit.hits.length === 1 && explicit.calls.length === 0);
+        const hlsType = 'application/vnd.apple.mpegurl';
+        const statuses = [404, 503, 0, 200].map(responseStatus =>
+          ['https://cdn.test/list-' + responseStatus, hlsType, 'fetch', undefined, { responseStatus }]);
+        const byStatus = await masked(world, statuses, [], checkBody);
+        check(world + ' failed requests cannot establish a playlist by MIME, unknown status still can',
+          byStatus.hits.map(m => m.u).join() === statuses.slice(2).map(([u]) => u).join() &&
+          byStatus.calls.every(({ url }) => byStatus.hits.some(m => m.u === url)));
+        const failedHeader = await masked(world, [txt], [], () => new Response('', {
+          status: 404, headers: { 'content-type': hlsType },
+        }), false, true);
+        check(world + ' failed legacy header probes cannot establish a playlist', !failedHeader.hits.length);
         const oldRequest = await masked(world, [[...css, 'fetch', 0]], [], checkBody, 'before');
         check(world + ' a request started on the old route is never adopted by the new observer', !oldRequest.calls.length && !oldRequest.hits.length);
         const reuse = await masked(world, [[...css, 'fetch', 0]], [[...css, 'fetch', performance.now() + 1000]], checkBody, 'before');
@@ -523,6 +534,29 @@ async function main() {
           status: 206, headers: { 'Content-Range': 'bytes 0-' + (master.trim().length - 1) + '/100' },
         }));
         check(world + ' partial HTTP response cannot finish an incomplete URI', !partial.hits.length);
+        const renditions = '#EXTM3U\n' + Array.from({ length: 50 }, (_, i) =>
+          '#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="subs",NAME="Language' + i + '",URI="captions/' + i + '.m3u8"\n').join('');
+        const variant = '#EXT-X-STREAM-INF:BANDWIDTH=500000,SUBTITLES="subs"\nvideo.m3u8\n';
+        const longMaster = renditions + variant;
+        const large = [...txt, undefined, { decodedBodySize: longMaster.length }];
+        const ranged = await masked(world, [large], [], (_, init) => {
+          const bytes = longMaster.slice(0, Number(init.headers.Range.split('-')[1]) + 1);
+          return new Response(bytes, { status: 206, headers: { 'Content-Range': 'bytes 0-' + (bytes.length - 1) + '/' + longMaster.length } });
+        });
+        check(world + ' a long subtitle list leaves room for the first variant in one bounded read',
+          ranged.hits.length === 1 && ranged.calls.length === 1 && ranged.calls[0].init.headers.Range === 'bytes=0-16383');
+        const fullMaster = await masked(world, [txt], [], () => new Response(new ReadableStream({
+          start(controller) {
+            for (const chunk of [longMaster.slice(0, 4096), longMaster.slice(4096)]) controller.enqueue(new TextEncoder().encode(chunk));
+            controller.close();
+          },
+        })));
+        check(world + ' a full reply with unknown timing size can prove a long HLS master', fullMaster.hits.length === 1);
+        for (const body of [renditions, '#EXTM3U\n' + '# comment\n'.repeat(500) + variant,
+          renditions + '# comment\n'.repeat(1700) + variant]) {
+          const hidden = await masked(world, [large], [], () => body);
+          check(world + ' only rendition prefixes can extend a read, and a complete variant must fit', !hidden.hits.length);
+        }
         const typed = await masked(world, [txt], [], () => new Response(master, {
           headers: { 'content-type': 'application/vnd.apple.mpegurl' },
         }), false, true);

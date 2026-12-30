@@ -41,6 +41,9 @@ async function generate(check) {
 
   const links = FILE_RULES.filter(r => r.anchor).flatMap(r => r.extensions);
   update('PageScan.kt', /^  var FILE = .*;$/m, "  var FILE = /\\.(?:" + links.join('|') + ")(?:[?#]|${'$'})/i;", check);
+  const extra = FILE_RULES.filter(r => r.browser && !r.anchor).flatMap(r => r.extensions);
+  update('PageScan.kt', /^  var EXTRA_NAME = .*;$/m, "  var EXTRA_NAME = /\\.(?:" + extra.join('|') + ")${'$'}/i;", check);
+  update('PageScan.kt', /^  var INSTALLER = .*;$/m, "  var INSTALLER = /\\.(?:" + [...INSTALLER_EXT].join('|') + ")${'$'}/i;", check);
 }
 
 if (require.main === module) generate(process.argv.includes('--check')).catch(error => { console.error(error); process.exitCode = 1; });

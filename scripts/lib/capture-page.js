@@ -47,7 +47,7 @@ function scanAnchors(links, base) {
   };
   // Record raw values before URL normalization merges distinct aliases. Set.add always returns the set.
   const accepted = new Set();
-  const observed = source.replace('if (isFileLink(href))', 'if (isFileLink(href) && accepted.add(href))');
+  const observed = source.replace("if (url) push(list, url, 'link'", "if (url && accepted.add(href)) push(list, url, 'link'");
   if (observed === source) throw new Error('Missing scanner link filter');
   const run = new Function('window', 'document', 'MutationObserver', 'setTimeout', 'navigator', 'accepted', observed);
   run(window, document, class { observe() {} }, () => 1, {}, accepted);

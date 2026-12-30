@@ -123,14 +123,22 @@ export function mergeFound(
       // A picture that was only a background is now on the page itself, so it stays when Show all images goes off.
       const shown = isMore(prev) && !isMore(item);
       const playerTitle = usablePlayerTitle(prev.playerTitle) ? prev.playerTitle : item.playerTitle;
-      if (confirm || promote || shown || playerTitle !== prev.playerTitle || !!noReferer !== !!prev.noReferer || referer !== prev.referer || userAgent !== prev.userAgent || !sameUas) {
+      const named = item.declaredName && (!prev.declaredName || item.name !== prev.name);
+      const newType = prev.kind === 'other' && prev.ext == null && item.ext != null;
+      const explicit = item.explicitDownload && !prev.explicitDownload;
+      const installer = item.installer && !prev.installer;
+      if (confirm || promote || shown || named || newType || explicit || installer || playerTitle !== prev.playerTitle || !!noReferer !== !!prev.noReferer || referer !== prev.referer || userAgent !== prev.userAgent || !sameUas) {
         const base = promote
-          ? { ...prev, kind: item.kind, ext: item.ext, stream: item.stream, mime: item.mime ?? prev.mime, source: item.source, name: foundStreamItemName(item) }
+          ? { ...prev, url: item.url, kind: item.kind, ext: item.ext, stream: item.stream, mime: item.mime ?? prev.mime, source: item.source, name: foundStreamItemName(item) }
           : shown
             ? { ...prev, source: item.source, width: item.width ?? prev.width, height: item.height ?? prev.height }
             : prev;
         next[idx] = {
           ...base,
+          ...(named ? { declaredName: true, name: foundStreamItemName(item) } : {}),
+          ...(newType ? { kind: item.kind, ext: item.ext, mime: item.mime ?? prev.mime } : {}),
+          ...(explicit ? { explicitDownload: true, url: item.url } : {}),
+          ...(installer ? { installer: true } : {}),
           ...(confirm ? { provisional: false } : {}),
           ...(playerTitle ? { playerTitle } : {}),
           ...(noReferer ? { noReferer } : {}),
@@ -212,15 +220,17 @@ export function foundUrlKey(url: string, exactQuery = false): string {
 }
 
 /**
- * Lists each request once. Files may ignore sharing parameters; an HLS query is kept whole because any field may
+ * Lists each request once. Ordinary files may ignore sharing parameters. Stream and download queries stay whole because any field may
  * select or authorize the stream. Fragments do not go in requests.
  */
 export function dedupeByUrl(items: readonly FoundItem[]): FoundItem[] {
   const seen = new Set<string>();
   const out: FoundItem[] = [];
   for (const item of items) {
-    const hls = item.stream === 'hls';
-    const key = `${hls ? 'hls:' : 'file:'}${foundUrlKey(item.url, hls)}`;
+    const path = item.url.split(/[?#]/, 1)[0];
+    const encoded = path.lastIndexOf('%') > path.lastIndexOf('/');
+    const group = item.stream ?? (item.explicitDownload ? 'download' : encoded ? 'encoded' : 'file');
+    const key = `${group}:${foundUrlKey(item.url, group !== 'file')}`;
     if (seen.has(key)) continue;
     seen.add(key);
     out.push(item);
@@ -228,10 +238,11 @@ export function dedupeByUrl(items: readonly FoundItem[]): FoundItem[] {
   return out.length === items.length ? (items as FoundItem[]) : out;
 }
 
-export function isInstaller(item: Pick<FoundItem, 'ext' | 'name'> & { mime?: string | null }): boolean {
+export function isInstaller(item: Pick<FoundItem, 'ext' | 'name'> & { mime?: string | null; installer?: boolean }): boolean {
+  if (item.installer) return true;
   if ((item.mime ?? '').split(';')[0].trim().toLowerCase() === 'application/vnd.android.package-archive') return true;
-  const ext = (item.ext ?? /\.([A-Za-z0-9]+)$/.exec(item.name)?.[1] ?? '').toLowerCase();
-  return INSTALLER_EXT.has(ext);
+  const nameExt = /\.([A-Za-z0-9]+)$/.exec(item.name)?.[1] ?? '';
+  return INSTALLER_EXT.has((item.ext ?? '').toLowerCase()) || INSTALLER_EXT.has(nameExt.toLowerCase());
 }
 
 /**

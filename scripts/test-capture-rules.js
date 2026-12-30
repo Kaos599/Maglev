@@ -57,6 +57,10 @@ assert.deepEqual(aliases.rows.map(r => [r.reason, r.slot]), [
   ['not-reported', null], ['reported', 1], ['not-reported', null], ['duplicate', null],
 ]);
 
+assert.deepEqual(replay(['/manual%2epdf?label=canary', '/page?label=manual%2epdf#canary']).rows.map(r => [r.reason, r.type]), [
+  ['reported', 'document'], ['query-or-fragment-only', null],
+]);
+
 const links = Array.from({ length: 500 }, (_, i) => '/file' + i + '.pdf');
 const capped = replay([...links, links[0], '/other.pdf']);
 assert.equal(capped.reports, 500);
