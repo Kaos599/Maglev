@@ -26,7 +26,7 @@ check('SliderSetting Custom can be handled by its owner', /onCustom \? onCustom\
 
 const settingSlider = read('components/settings/SliderSetting.tsx');
 check('large text can move the speed value and Custom below the label',
-  /head: \{[^}]*flexWrap: 'wrap'/.test(settingSlider) && /valueRow: \{[^}]*flexWrap: 'wrap'/.test(settingSlider));
+  /head: \{[^}]*flexWrap: 'wrap'/.test(settingSlider) && /valueButton: \{[^}]*maxWidth: '100%'[^}]*flexShrink: 0/.test(settingSlider));
 
 const ds = read('app/download/[id].tsx');
 check('download page imports SpeedLimitSheet', /SpeedLimitSheet/.test(ds));
