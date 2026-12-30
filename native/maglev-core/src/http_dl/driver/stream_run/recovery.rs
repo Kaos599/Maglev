@@ -21,7 +21,7 @@ impl Recovered {
         }
         [TrackRole::Main, TrackRole::Video, TrackRole::Audio].into_iter().all(|role| {
             let path = folder.join(plan::part_file_name(name, role));
-            let entry = self.runs.iter().find(|(r, _, _)| *r == role);
+            let entry = self.runs.iter().find(|(r, _, _)| plan::part_file_name(name, *r) == plan::part_file_name(name, role));
             match (entry, std::fs::symlink_metadata(path)) {
                 (None, Err(e)) => e.kind() == std::io::ErrorKind::NotFound,
                 (Some((_, expected, _)), Ok(info)) => stamp(info) == Some(*expected),
@@ -75,6 +75,9 @@ pub(super) async fn verify(
                 if !active { return Err(FetchFail::Short); }
                 budget.open(i, item.range.map(|(_, len)| len));
                 let mut data = fetch::fetch_segment(ctx, &item.url, item.range, MAX_SEGMENT_BYTES, budget, i).await?;
+                if matches!(track.role, TrackRole::Vtt | TrackRole::Ttml) {
+                    return stream::captions::text(track.role, i, &data).ok_or(FetchFail::Short);
+                }
                 if !track.fmp4 {
                     let trim = data.len() - strip_ts_prefix(&data).len();
                     data.drain(..trim);
@@ -83,6 +86,7 @@ pub(super) async fn verify(
             }
         }).await?;
         runs.push((track.role, before, TrackRun {
+            needs_sync: true,
             file: Arc::new(file), done: ok.done, bytes: ok.bytes, last_len: ok.last_len,
         }));
     }

@@ -1881,7 +1881,7 @@ export class MaglevMockEngine implements MaglevEngineApi {
 
   public async openLiveUpdateSettings(): Promise<void> {}
 
-  private remindersEnabled = false;
+  private remindersEnabled = true;
 
   public async newsState(): Promise<NewsState> {
     return { enabled: this.remindersEnabled, locked: false, channelBlocked: false };

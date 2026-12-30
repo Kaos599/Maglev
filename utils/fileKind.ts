@@ -1,20 +1,10 @@
 import { canInstallApks } from './installFlag.ts';
 import type { PixelIconName } from '../components/PixelIcon';
-
-export type FileKind = 'video' | 'audio' | 'image' | 'archive' | 'doc' | 'app' | 'disc' | 'other';
-
-const KINDS: Record<Exclude<FileKind, 'other'>, readonly string[]> = {
-  video: ['mp4', 'mkv', 'avi', 'mov', 'webm', 'm4v', 'wmv', 'flv', 'ts', 'mpg', 'mpeg'],
-  audio: ['mp3', 'flac', 'ogg', 'opus', 'wav', 'm4a', 'aac', 'wma'],
-  image: ['jpg', 'jpeg', 'png', 'gif', 'webp', 'bmp', 'heic', 'svg'],
-  archive: ['zip', 'rar', '7z', 'tar', 'gz', 'bz2', 'xz', 'tgz'],
-  doc: ['pdf', 'txt', 'nfo', 'md', 'doc', 'docx', 'epub', 'mobi', 'azw3', 'cbz', 'cbr', 'srt', 'sub'],
-  app: ['apk', 'xapk', 'aab'],
-  disc: ['iso', 'img', 'bin', 'cue'],
-};
+import { FILE_RULES, type FileKind } from '../constants/fileRegistry.ts';
+export type { FileKind } from '../constants/fileRegistry.ts';
 
 const BY_EXT = new Map<string, FileKind>();
-for (const [kind, exts] of Object.entries(KINDS)) for (const e of exts) BY_EXT.set(e, kind as FileKind);
+for (const { extensions, saved } of FILE_RULES) for (const ext of extensions) BY_EXT.set(ext, saved);
 
 /** Maps a file path to a coarse kind by its extension. Unknown extensions are 'other'. */
 export function fileKind(path: string): FileKind {

@@ -1,0 +1,37 @@
+# Web sources
+
+One source can be a public directory or a search page. Saving it leaves it off.
+Test requests the page once, using the displayed sample for search pages.
+Only searches on the Search screen may send the user's query.
+
+```mermaid
+stateDiagram-v2
+  [*] --> Absent
+  Absent --> Off: Save
+  Off --> On: Turn on
+  On --> Off: Turn off
+  On --> On: Search or test
+  Off --> Off: Test
+  Off --> Absent: Remove
+  On --> Absent: Remove
+```
+
+## Rules
+
+| Rule | In plain words |
+|---|---|
+| TypeOK | State, kind and request are known values. |
+| ExplicitConsent | Only an enabled source receives a real query. |
+| LocalFilter | A directory never receives a search term. |
+| NoDeletedRequests | A removed source receives no new requests. |
+| BackgroundQuiet | A background search makes no web request. |
+
+## Actions and the code they stand for
+
+Save, Toggle and Remove are the actions in `components/search/WebSources.tsx`
+persisted by `utils/prefs/webSources.ts`. Test uses `testProvider`.
+Request uses `components/search/extra.ts` and `utils/search/web.ts`.
+The model covers dispatch decisions. A request already sent cannot be recalled.
+The offline checks in `scripts/test-search-web.js` cover parsing, transport and URLs.
+
+Run `node scripts/check-models.js specs/search-web --jobs 2`.

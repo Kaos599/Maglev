@@ -55,7 +55,7 @@
 
   --maglev-surface: #0d1117;
   --maglev-surface-hover: #111824;
-  --maglev-border-strong: #2d3748;
+  --maglev-border-strong: #7d8796;
   --maglev-active-ring: rgba(204, 255, 0, 0.22);
   --maglev-cyan: #00e5ff;
 }
@@ -86,7 +86,7 @@
 
   --maglev-surface: #f8fafc;
   --maglev-surface-hover: #f1f5f9;
-  --maglev-border-strong: #cbd5e1;
+  --maglev-border-strong: #596576;
   --maglev-active-ring: rgba(46, 107, 0, 0.24);
   --maglev-cyan: #006d8f;
 }
@@ -145,7 +145,7 @@ mobile-starlight-toc nav {
 button.sl-menu-button {
   background-color: var(--maglev-surface) !important;
   color: var(--sl-color-white) !important;
-  border: 1px solid var(--sl-color-hairline);
+  border: 1px solid var(--maglev-border-strong);
 }
 
 button.sl-menu-button:has(~ :popover-open) {
@@ -214,7 +214,7 @@ button.sl-menu-button::after {
 /* Search trigger */
 site-search button[data-open-modal] {
   border-radius: 10px;
-  border: 1px solid var(--sl-color-hairline);
+  border: 1px solid var(--maglev-border-strong);
   background: var(--maglev-surface);
   transition: border-color 140ms ease, transform 140ms ease;
 }
@@ -430,7 +430,7 @@ h1#_top {
 @media (hover: none) {
   .sl-markdown-content .sl-heading-wrapper .sl-anchor-link {
     /* The # is all there is to find it by, so it keeps 3:1 against the page. */
-    opacity: 0.75;
+    opacity: 1;
   }
 }
 
@@ -438,7 +438,7 @@ h1#_top {
 .pagination-links a {
   padding: 0.65rem 0.9rem !important;
   border-radius: 10px !important;
-  border: 1px solid var(--sl-color-hairline) !important;
+  border: 1px solid var(--maglev-border-strong) !important;
   background: var(--maglev-surface) !important;
   box-shadow: none !important;
   gap: 0.5rem !important;
@@ -637,7 +637,7 @@ h1#_top {
   gap: 0.35rem;
   min-height: 36px;
   padding: 0 0.7rem;
-  border: 1px solid var(--sl-color-hairline);
+  border: 1px solid var(--maglev-border-strong);
   border-radius: 999px;
   background: var(--maglev-surface);
   color: var(--sl-color-gray-2);
@@ -718,7 +718,7 @@ h1#_top {
   align-items: center;
   min-height: 44px;
   padding: 0 0.75rem;
-  border: 1px solid var(--sl-color-hairline);
+  border: 1px solid var(--maglev-border-strong);
   border-radius: 999px;
   background: var(--maglev-surface);
   color: var(--sl-color-gray-2);
@@ -760,7 +760,7 @@ h1#_top {
   align-items: center;
   min-height: 36px;
   padding: 0 0.7rem;
-  border: 1px solid var(--sl-color-hairline);
+  border: 1px solid var(--maglev-border-strong);
   border-radius: 999px;
   background: var(--maglev-surface);
   color: var(--sl-color-gray-2);
@@ -842,7 +842,7 @@ h1#_top {
   color: var(--sl-color-accent-high);
 }
 
-/* Neutral hairline cards */
+/* Decorative cards keep the quieter outline. */
 .sl-link-card,
 .card {
   background: var(--maglev-surface) !important;
@@ -851,6 +851,8 @@ h1#_top {
   box-shadow: none !important;
   transition: border-color 140ms ease, background-color 140ms ease;
 }
+
+.sl-link-card { border-color: var(--maglev-border-strong) !important; }
 
 .sl-link-card:hover {
   background: var(--maglev-surface-hover) !important;
@@ -1058,7 +1060,7 @@ footer .meta {
   align-items: flex-start;
   gap: 0.8rem;
   padding: 1rem;
-  border: 1px solid var(--sl-color-hairline);
+  border: 1px solid var(--maglev-border-strong);
   border-radius: 12px;
   background: var(--maglev-surface);
   text-decoration: none;

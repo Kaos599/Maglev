@@ -83,6 +83,7 @@ object VideoJobs {
         j.remove("explicitAccount")
         j.remove("answer")
         j.remove("readAt")
+        j.remove("answerRoute")
         j.remove("title")
         return true
     }
@@ -103,7 +104,7 @@ object VideoJobs {
         c: Context, url: String, title: String?, quality: String, cardHolder: String?, answer: String?, readAt: Long?,
         signIn: String? = null, anyway: Boolean = false, queued: Boolean = false, videoOnly: Boolean = false, audioOnly: Boolean = false,
         file: QuickShareAdd.Info? = null, askFile: Boolean = false, noSession: Boolean = false, account: Boolean = false,
-        postGeneration: String? = null,
+        postGeneration: String? = null, answerRoute: String? = null,
     ): String? {
         val id = VideoWork.newId("job")
         val now = System.currentTimeMillis()
@@ -138,7 +139,7 @@ object VideoJobs {
         }
         capturePostVideo(j, answer)
         if (state == "adding") {
-            j.put("answer", answer).put("readAt", readAt)
+            j.put("answer", answer).put("readAt", readAt).put("answerRoute", answerRoute)
         }
         // A stale answer is read again past the 10-minute read cache.
         if (state == "waiting") j.put("fresh", true)
@@ -347,8 +348,8 @@ object VideoJobs {
                 Log.w(TAG, "job failed: ${(t as? VideoSites.VideoSitesException)?.code ?: t.javaClass.simpleName}")
                 fail(c, id, VideoSites.FAILED)
             } finally {
+                readSlots.release(id)
                 running.remove(id)
-                synchronized(readSlots) { readSlots.remove(id) }
                 EngineHost.pollNow()
             }
             // A Try again that landed while this thread was leaving had its `kick` refused (the id still counted as
@@ -388,9 +389,9 @@ object VideoJobs {
      * already running. A read handed over by the card or resumed at `reading` is counted but never held back, and a
      * lower setting never stops a read that started. In memory only: it changes nothing on disk.
      */
-    private val readSlots: MutableSet<String> = HashSet()
+    internal val readSlots = ReadSlots()
 
-    private fun readLimit(): Int = try {
+    internal fun readLimit(): Int = try {
         (EngineHost.call { NativeCore.nativeGetEffectiveConfig() }["max_active_downloads"] as? Number)?.toInt()?.takeIf { it > 0 }
     } catch (t: Throwable) {
         null
@@ -399,18 +400,17 @@ object VideoJobs {
     /** Waits for a read slot. False when the job moved on while it waited (Undo or Cancel). */
     private fun awaitReadSlot(c: Context, id: String): Boolean {
         var limit = readLimit()
-        var waited = 0
+        var refreshAt = android.os.SystemClock.elapsedRealtime() + 10_000
         while (true) {
-            synchronized(readSlots) {
-                if (id in readSlots || readSlots.size < limit) {
-                    readSlots.add(id)
-                    return true
-                }
-            }
+            if (EngineHost.videoHeld(c, id)) return false
             if (synchronized(VideoWork.lock) { VideoWork.load(c, id)?.optString("state") } != "waiting") return false
-            Thread.sleep(1000)
-            // The setting can change while a job waits.
-            if (++waited % 10 == 0) limit = readLimit()
+            if (readSlots.awaitAvailable(id, limit)) return true
+            // Timeout still observes cancellations and setting changes without a slot release.
+            val now = android.os.SystemClock.elapsedRealtime()
+            if (now >= refreshAt) {
+                limit = readLimit()
+                refreshAt = now + 10_000
+            }
         }
     }
 
@@ -424,8 +424,10 @@ object VideoJobs {
         true
     }
 
-    /** `JobStartsRead`: a job with no read (a stale card, or a Try again) starts its own, past the read cache. */
-    private fun startRead(c: Context, id: String): Boolean = step(c, id, "waiting") { it.put("state", "reading").put("fresh", true) }
+    /** Check the old process before step records the current one. */
+    private fun startRead(c: Context, id: String): Boolean = step(c, id, "waiting") {
+        beginVideoRead(it, PROC)
+    }
 
     /**
      * The job's read: joins the card's read it took over, or reads. A video becomes `adding` with its answer; a playlist
@@ -441,7 +443,7 @@ object VideoJobs {
             return false
         }
         val holder = holderOf(id)
-        synchronized(readSlots) { readSlots.add(id) }
+        readSlots.countRunning(id)
         // Cancel deletes the job under this lock and then kills the read by its holder. Checking the job and reserving
         // the holder in one step means a Cancel in between either leaves no job here (no read starts) or finds the
         // reservation to cancel; otherwise a cancelled job's read would run to its time limit.
@@ -451,7 +453,7 @@ object VideoJobs {
             here
         }
         if (!alive) {
-            synchronized(readSlots) { readSlots.remove(id) }
+            readSlots.release(id)
             return false
         }
         // A restored job may predate the local feature history.
@@ -461,10 +463,14 @@ object VideoJobs {
         val hidden = j.optBoolean("noSession")
         var explicit = hidden && explicitAccount(j)
         var postReadSite: String? = null
+        var cachedAt: Long? = null
+        var answerRoute: String? = null
         val trimmed = try {
             val readUrl = if (!postVideoId(j).isNullOrBlank()) VideoHosts.postLink(url) else url
             val first = JSONObject(VideoSites.read(c, readUrl, holder, fresh, null, readMode(j), privateRead = hidden,
                 accountGeneration = j.optString("postGeneration").takeIf { explicit }).also { answer ->
+                cachedAt = answer.cachedAt
+                answerRoute = answer.routeId
                 if (hidden && answer.signIn.explicit && answer.signIn.used) explicit = explicitAccount(j)
                 if (explicit && answer.signIn.used) postReadSite = answer.signIn.site
             }.json)
@@ -483,8 +489,9 @@ object VideoJobs {
                     throw VideoSites.VideoSitesException(VideoSites.CANCELLED, "Stopped.")
                 }
                 val mode = readMode(j)
+                cachedAt = null // The selected video gets its own fresh read.
                 JSONObject(VideoSites.read(c, VideoHosts.photoLink(url, position), holder, fresh = true, signIn = mode, privateRead = hidden,
-                    accountGeneration = j.optString("postGeneration").takeIf { hidden && mode == VideoSites.SIGN_IN_ON }).json)
+                    accountGeneration = j.optString("postGeneration").takeIf { hidden && mode == VideoSites.SIGN_IN_ON }).also { answerRoute = it.routeId }.json)
             } ?: throw VideoSites.VideoSitesException(VideoSites.VIDEO_UNAVAILABLE, "Couldn't verify the selected video. Open the post and pick it again.")
         } catch (e: VideoSites.VideoSitesException) {
             // The read is over: asking for a file below must not run into its limit.
@@ -500,7 +507,7 @@ object VideoJobs {
             return false
         } finally {
             limit.cancel(false)
-            synchronized(readSlots) { readSlots.remove(id) }
+            readSlots.release(id)
         }
         if (trimmed.optString("_type") == "playlist") {
             if (addKnownFile(c, id)) return false
@@ -510,7 +517,8 @@ object VideoJobs {
         val title = trimmed.optString("title").trim()
         return step(c, id, "reading") {
             savePostVideoChoice(j, it)
-            it.put("state", "adding").put("answer", trimmed.toString()).put("readAt", System.currentTimeMillis())
+            it.put("answerRoute", answerRoute)
+            it.put("state", "adding").put("answer", trimmed.toString()).put("readAt", cachedAt ?: System.currentTimeMillis())
             it.remove("fresh")
             it.remove("account")
             it.put("postReadSite", postReadSite)
@@ -601,19 +609,20 @@ object VideoJobs {
         val discarded = discardAccountAnswer(j)
         val readAt = j.optLong("readAt", 0L)
         val answer = j.optString("answer").ifEmpty { null }
-        if (answer == null || System.currentTimeMillis() - readAt !in 0 until VideoSites.FRESH_MS) {
-            return step(c, id, "adding") {
-                preservePostVideo(it)
-                it.put("state", "waiting").put("fresh", true)
-                if (discarded) {
-                    it.remove("account")
-                    it.remove("explicitAccount")
-                    it.remove("title")
-                }
-                it.remove("answer")
-                it.remove("readAt")
+        fun reread(): Boolean = step(c, id, "adding") {
+            preservePostVideo(it)
+            it.put("state", "waiting").put("fresh", true)
+            if (discarded) {
+                it.remove("account")
+                it.remove("explicitAccount")
+                it.remove("title")
             }
+            it.remove("answer")
+            it.remove("readAt")
+            it.remove("answerRoute")
         }
+        if (answer == null || System.currentTimeMillis() - readAt !in 0 until VideoSites.FRESH_MS ||
+            !VideoSites.routeMatches(j.optString("answerRoute"))) return reread()
         val result = runCatching { JSONObject(answer) }.getOrNull()
         val hidden = j.optBoolean("noSession")
         // VideoEmbed fetches the thumbnail in the tags even when no audio cover was requested.
@@ -667,6 +676,7 @@ object VideoJobs {
                 // Another job for this page link may have added it since the check above: one live job at a time is not
                 // enough when a failed job is retried beside a new share, so look again right before the add.
                 if (inTransfers(transfer, audio != null)) { alreadyIn(c, id, audio != null, transfer.ordinaryVideo); return false }
+                if (!VideoSites.routeMatches(j.optString("answerRoute"))) return reread()
                 val added = if (audio != null) {
                     AudioAdd.add(info, audio, transfer.page, null, cover, extra = hold, noSite = hidden, account = account)
                 } else {
@@ -967,6 +977,7 @@ object VideoJobs {
         preservePostVideo(j)
         j.remove("answer")
         j.remove("readAt")
+        j.remove("answerRoute")
     }
 
     /** Ends the job on a notification and a Transfers line. Nothing more happens to it until Try again or Dismiss. */
@@ -1023,4 +1034,11 @@ object VideoJobs {
         "source" to (if (j.has("source")) j.optString("source") else null),
         "private" to j.optBoolean("noSession"),
     )
+}
+
+/** Only a first public direct share in this process can reuse a cached read. */
+internal fun beginVideoRead(job: JSONObject, process: String) {
+    job.put("state", "reading")
+    // Retries and expired cards already carry fresh=true.
+    if (job.optBoolean("noSession") || job.optString("proc") != process) job.put("fresh", true)
 }

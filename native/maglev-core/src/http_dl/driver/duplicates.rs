@@ -203,16 +203,19 @@ impl Downloads {
     /// its record, under the link the person gave, which no redirect changes. For another file the download starts over.
     /// False when the row must keep the facts it has: the whole file is already there, or storage can't tell or save the
     /// record. The transfer asks again before it touches anything, and ends on the storage's own error.
-    pub(super) fn before_new_facts(r: &mut DlRecord, live: &mut Live, size: Option<u64>, validator: Option<&str>, final_url: &str) -> bool {
+    pub(super) fn before_new_facts(r: &mut DlRecord, live: &mut Live, reply: &ProbeReply) -> bool {
         if r.stream.is_some() || r.keep_pending || r.name.is_empty() { return true; }
         match publication::find(r) {
             Ok(Found::Part(part)) if !part.whole => {}
             Err(_) | Ok(Found::Whole | Found::Part(_)) => return false,
             Ok(_) => return true,
         }
-        if r.size == size && r.validator.as_deref() == validator {
-            let link = if r.secret_link { origin_only(final_url) } else { r.url.clone() };
-            return Self::follow_link(r, live, &link).is_ok();
+        if r.size == reply.info.size && r.validator == reply.info.validator {
+            let link = if r.secret_link { origin_only(&reply.final_url) } else { r.url.clone() };
+            if Self::follow_link(r, live, &link).is_err() { return false; }
+            if !r.validator.as_deref().is_some_and(crate::http_dl::rules::strong_etag) || same_target(r, reply.target) {
+                return true;
+            }
         }
         live.sidecar_changed();
         live.stopped = None;

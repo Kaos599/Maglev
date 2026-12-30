@@ -22,7 +22,7 @@ object CosmeticScripts {
     const val WORLD_NAME = "maglev"
 
     /**
-     * The hider. `host` is `{ask(kind, payload, cb), sheet(cssText)}`; `r` is the answer for the frame:
+     * The hider. `host` is `{ask(kind, payload, cb), hide(selectors)}`; `r` is the answer for the frame:
      * `{css, procedural, exceptions, generichide}`. `ask("ids", {classes, ids, exceptions}, cb)` calls `cb(selectors)`, or `cb(null)`
      * when the allowance for such questions is used up (model: specs/filter-lists/HiderQuestions.tla). `blankFrame` is the
      * document to work on when it isn't this script's own ([BLANK_FRAMES]).
@@ -31,7 +31,7 @@ object CosmeticScripts {
   var ownDocument = document;
   function Hider(host, r, blankFrame) {
     var document = blankFrame || ownDocument;
-    var exceptions = r.exceptions || [];
+    var exceptions = r.exceptions || [], exceptionKey = r.exceptionKey || 0;
     var seenC = {}, seenI = {}, newC = [], newI = [], gTimer = 0;
     // The longest name in the lists is half as long. A page could use one to push a whole batch over the cap on a question.
     var BATCH = 400, NAME = 128;
@@ -45,7 +45,7 @@ object CosmeticScripts {
     }
     function scan(root) {
       note(root);
-      if (root.querySelectorAll) {
+      if (root.childElementCount !== 0 && root.querySelectorAll) {
         var all = root.querySelectorAll('[class],[id]');
         for (var i = 0; i < all.length; i++) note(all[i]);
       }
@@ -55,14 +55,17 @@ object CosmeticScripts {
       resting = false;
       var c = newC.splice(0, BATCH), n = newI.splice(0, BATCH);
       if (c.length || n.length) {
-        host.ask('ids', { classes: c, ids: n, exceptions: exceptions }, function (sel) {
+        var question = { classes: c, ids: n, exceptions: exceptions };
+        if (exceptionKey) question.exceptionKey = exceptionKey;
+        host.ask('ids', question, function (sel) {
           if (!sel) askLater(c, n);
-          else if (sel.length) host.sheet(rulesOf(sel));
+          else if (sel.length) host.hide(sel);
         });
       }
       if (newC.length || newI.length) later();
     }
-    function later() { if (!gTimer) gTimer = setTimeout(flush, 300); }
+    // Feed updates often reuse only names already checked. No batch means no wakeup.
+    function later() { if (!gTimer && (newC.length || newI.length)) gTimer = setTimeout(flush, 300); }
     // The frames in a page share an allowance, so one that asks late can find it used up. Its names go back in line, and it
     // asks nothing at all until the ten seconds the allowance is for are over. Every name gets its turn that way, and a
     // page that makes names without end is refused once in that time, not at every pass.
@@ -85,9 +88,9 @@ object CosmeticScripts {
       var m = /^\/(.+)\/([imsu]*)$/.exec(arg);
       try { return m ? new RegExp(m[1], m[2]) : null; } catch (e) { return null; }
     }
-    function textMatch(arg, text) {
+    function textTest(arg) {
       var re = regexOf(arg);
-      return re ? re.test(text) : text.indexOf(arg) !== -1;
+      return re ? function (text) { return re.test(text); } : function (text) { return text.indexOf(arg) !== -1; };
     }
     function unquote(s) { s = s.trim(); return /^(["']).*\1$/.test(s) ? s.slice(1, -1) : s; }
     function nameValue(arg) {
@@ -99,20 +102,28 @@ object CosmeticScripts {
       if (re) return re;
       try { return new RegExp('^' + s.replace(/[.+?^()|[\]\\{}$]/g, '\\$&').replace(/\*/g, '.*') + '$'); } catch (e) { return null; }
     }
-    function attrMatch(el, arg) {
-      var nv = nameValue(arg), nr = globRe(nv[0]), vr = nv[1] === null ? null : globRe(nv[1]);
-      var names = el.getAttributeNames();
-      for (var i = 0; i < names.length; i++) {
-        if (!nr.test(names[i])) continue;
-        if (vr === null || vr.test(el.getAttribute(names[i]))) return true;
+    // Arguments are constant for the life of this filter. Compile once when a selector first has candidates.
+    // regexOf accepts no global or sticky flag, so a test never carries a cursor to the next element.
+    function elementTest(type, arg) {
+      if (type === 'has-text') {
+        var matches = textTest(arg);
+        return function (el) { return matches(el.textContent || ''); };
       }
-      return false;
-    }
-    function cssMatch(el, arg, pseudo) {
+      if (type === 'matches-attr') {
+        var nv = nameValue(arg), nr = globRe(nv[0]), vr = nv[1] === null ? null : globRe(nv[1]);
+        return function (el) {
+          var names = el.getAttributeNames();
+          for (var i = 0; i < names.length; i++) {
+            if (nr.test(names[i]) && (vr === null || vr.test(el.getAttribute(names[i])))) return true;
+          }
+          return false;
+        };
+      }
       var c = arg.indexOf(':');
-      if (c < 0) return false;
+      if (c < 0) return function () { return false; };
       var prop = arg.slice(0, c).trim(), re = globRe(arg.slice(c + 1).trim());
-      return !!re && re.test(getComputedStyle(el, pseudo || null).getPropertyValue(prop));
+      var pseudo = type === 'matches-css-before' ? '::before' : type === 'matches-css-after' ? '::after' : null;
+      return function (el) { return !!re && re.test(getComputedStyle(el, pseudo).getPropertyValue(prop)); };
     }
     function within(els, sel) {
       var out = [];
@@ -145,13 +156,15 @@ object CosmeticScripts {
           }
           els = xs;
         } else if (els === null) return [];
-        else if (t === 'has-text') els = els.filter(function (e) { return textMatch(a, e.textContent || ''); });
-        else if (t === 'min-text-length') els = els.filter(function (e) { return (e.textContent || '').length >= +a; });
-        else if (t === 'matches-attr') els = els.filter(function (e) { return attrMatch(e, a); });
-        else if (t === 'matches-css') els = els.filter(function (e) { return cssMatch(e, a, null); });
-        else if (t === 'matches-css-before') els = els.filter(function (e) { return cssMatch(e, a, '::before'); });
-        else if (t === 'matches-css-after') els = els.filter(function (e) { return cssMatch(e, a, '::after'); });
-        else if (t === 'matches-path') { if (!textMatch(a, location.pathname + location.search)) return []; }
+        else if (t === 'has-text' || t === 'matches-attr' || t === 'matches-css' || t === 'matches-css-before' || t === 'matches-css-after') {
+          if (!els.length) return [];
+          if (!ops[i].test) ops[i].test = elementTest(t, a);
+          els = els.filter(ops[i].test);
+        } else if (t === 'min-text-length') els = els.filter(function (e) { return (e.textContent || '').length >= +a; });
+        else if (t === 'matches-path') {
+          if (!ops[i].test) ops[i].test = textTest(a);
+          if (!ops[i].test(location.pathname + location.search)) return [];
+        }
         else if (t === 'upward') {
           var n = /^\d+$/.test(a) ? +a : 0, up = [];
           for (var k = 0; k < els.length; k++) {
@@ -188,7 +201,11 @@ object CosmeticScripts {
       var act = f.action;
       for (var i = 0; i < els.length; i++) {
         var e = els[i];
-        if (!act) e.style.setProperty('display', 'none', 'important');
+        if (!act) {
+          if (e.style.getPropertyValue('display') !== 'none' || e.style.getPropertyPriority('display') !== 'important') {
+            e.style.setProperty('display', 'none', 'important');
+          }
+        }
         else if (act.type === 'remove') e.remove();
         else if (act.type === 'style') applyStyle(e, act.arg);
         else if (act.type === 'remove-attr') e.removeAttribute(act.arg);
@@ -223,24 +240,35 @@ object CosmeticScripts {
       }, gap);
     }
 
+    if (r.generichide && !procs.length) return;
     function observe() {
       var root = document.documentElement;
       if (!root) return false;
       new MutationObserver(function (list) {
-        for (var i = 0; i < list.length; i++) {
-          var m = list[i];
-          if (m.type === 'attributes') { note(m.target); }
-          else for (var j = 0; j < m.addedNodes.length; j++) scan(m.addedNodes[j]);
+        if (!r.generichide) {
+          for (var i = 0; i < list.length; i++) {
+            var m = list[i];
+            if (m.type === 'attributes') { note(m.target); }
+            else for (var j = 0; j < m.addedNodes.length; j++) scan(m.addedNodes[j]);
+          }
+          later();
         }
-        if (!r.generichide) later();
-        laterProcs();
-      }).observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'id'] });
+        for (var k = 0; procs.length && k < list.length; k++) {
+          var change = list[k];
+          if (change.type !== 'attributes' || change.oldValue !== change.target.getAttribute(change.attributeName)) {
+            laterProcs();
+            break;
+          }
+        }
+      }).observe(root, { childList: true, subtree: true, attributes: true, attributeOldValue: procs.length > 0, attributeFilter: ['class', 'id'] });
       return true;
     }
     // At once only when the page is parsed: before that there is little to find, and a phone has the most to do.
     function begin(parsed) {
-      if (document.documentElement) scan(document.documentElement);
-      if (!r.generichide) later();
+      if (!r.generichide) {
+        if (document.documentElement) scan(document.documentElement);
+        later();
+      }
       if (!procs.length) return;
       if (parsed) { cancelProcs(); runProcs(); } else laterProcs();
     }
@@ -278,25 +306,55 @@ object CosmeticScripts {
     /** Adds CSS to the document, or to that of a blank frame in it: a constructed stylesheet, or a `<style>` element where those aren't available. */
     private const val SHEET = """
   var pageDocument = document;
-  function addSheet(css, blankFrame) {
-    if (!css) return;
+  function adoptSheet(css, blankFrame) {
     var document = blankFrame || pageDocument;
-    try {
-      // A document takes only sheets made in its own window.
-      var s = blankFrame ? new blankFrame.defaultView.CSSStyleSheet() : new CSSStyleSheet();
-      s.replaceSync(css);
-      document.adoptedStyleSheets = document.adoptedStyleSheets.concat([s]);
-      return;
-    } catch (e) {}
+    // A document takes only sheets made in its own window.
+    var s = blankFrame ? new blankFrame.defaultView.CSSStyleSheet() : new CSSStyleSheet();
+    if (css) s.replaceSync(css);
+    document.adoptedStyleSheets = document.adoptedStyleSheets.concat([s]);
+    return s;
+  }
+  function addStyle(css, document) {
     var st = document.createElement('style');
     st.textContent = css;
     var add = function () { var h = document.head || document.documentElement; if (h) { h.appendChild(st); return true; } return false; };
     if (!add()) { var w = new MutationObserver(function () { if (add()) w.disconnect(); }); w.observe(document, { childList: true }); }
+    return st;
   }
+  function addSheet(css, blankFrame) {
+    if (!css) return;
+    try { adoptSheet(css, blankFrame); }
+    catch (e) { addStyle(css, blankFrame || pageDocument); }
+  }
+  function ruleOf(selector) { return selector + '{display:none!important}'; }
   function rulesOf(list) {
     var out = [];
-    for (var i = 0; i < list.length; i++) out.push(list[i] + '{display:none!important}');
+    for (var i = 0; i < list.length; i++) out.push(ruleOf(list[i]));
     return out.join('\n');
+  }
+  function genericSheet(blankFrame) {
+    var document = blankFrame || pageDocument;
+    var sheet = null, style = null, applied = new Set();
+    return function (selectors) {
+      var fresh = selectors.filter(function (sel) {
+        if (applied.has(sel)) return false;
+        applied.add(sel);
+        return true;
+      });
+      if (!fresh.length) return;
+      if (!sheet && !style) {
+        try { sheet = adoptSheet('', blankFrame); }
+        catch (e) { style = addStyle('', document); }
+      }
+      if (sheet) {
+        // Append only new rules. Unsupported selectors must leave the rest of the batch intact.
+        for (var i = 0; i < fresh.length; i++) {
+          try { sheet.insertRule(ruleOf(fresh[i]), sheet.cssRules.length); } catch (e) {}
+        }
+      } else {
+        style.appendChild(document.createTextNode(rulesOf(fresh) + '\n'));
+      }
+    };
   }
 """
 
@@ -406,14 +464,17 @@ object CosmeticScripts {
         var sweepFrames = function (root) {
           if (root.nodeType !== 1) return;
           if (root.localName === 'iframe' || root.localName === 'frame') collapseFrame(root);
-          var inner = root.querySelectorAll ? root.querySelectorAll('iframe[src],frame[src]') : [];
+          if (!root.firstElementChild) return;
+          var inner = root.querySelectorAll('iframe[src],frame[src]');
           for (var i = 0; i < inner.length; i++) collapseFrame(inner[i]);
         };
         new MutationObserver(function (list) {
           for (var i = 0; i < list.length; i++) {
             var m = list[i];
-            if (m.type === 'attributes') sweepFrames(m.target);
-            else for (var j = 0; j < m.addedNodes.length; j++) sweepFrames(m.addedNodes[j]);
+            if (m.type === 'attributes') {
+              var target = m.target;
+              if (target.localName === 'iframe' || target.localName === 'frame') collapseFrame(target);
+            } else for (var j = 0; j < m.addedNodes.length; j++) sweepFrames(m.addedNodes[j]);
           }
         }).observe(document, { childList: true, subtree: true, attributes: true, attributeFilter: ['src'] });
         // Frames parsed before this script's observer existed are checked once now.
@@ -449,7 +510,7 @@ object CosmeticScripts {
             append(
                 """
     if ((r.procedural && r.procedural.length) || !r.generichide) Hider({
-      sheet: addSheet,
+      hide: genericSheet(),
       ask: function (kind, payload, cb) {
         try { var a = JSON.parse(b.hiddenIds(JSON.stringify(payload.classes), JSON.stringify(payload.ids), JSON.stringify(payload.exceptions))); cb(a.again ? null : a.selectors || []); } catch (e) {}
       }
@@ -482,7 +543,7 @@ object CosmeticScripts {
         if (styles === null) styles = rulesOf(m.css || []);
         addSheet(styles, doc);
         if ((m.procedural && m.procedural.length) || m.generichide === false) {
-          Hider({ sheet: function (css) { addSheet(css, doc); }, ask: ask }, m, doc);
+          Hider({ hide: genericSheet(doc), ask: ask }, m, doc);
         }
       });
     }
@@ -500,12 +561,15 @@ object CosmeticScripts {
       watched.add(doc);
       function sweep(node) {
         if (node.nodeType !== 1) return;
-        var all = node.querySelectorAll ? Array.prototype.slice.call(node.querySelectorAll('iframe')) : [];
-        if (node.localName === 'iframe') all.push(node);
-        for (var i = 0; i < all.length; i++) {
-          var src = all[i].getAttribute('src');
-          if (!src || /^(about|javascript):/i.test(src)) look(all[i], mute);
+        if (node.firstElementChild) {
+          var inner = node.querySelectorAll('iframe');
+          for (var i = 0; i < inner.length; i++) checkFrame(inner[i]);
         }
+        if (node.localName === 'iframe') checkFrame(node);
+      }
+      function checkFrame(frame) {
+        var src = frame.getAttribute('src');
+        if (!src || /^(about|javascript):/i.test(src)) look(frame, mute);
       }
       new MutationObserver(function (list) {
         // document.open() takes the listeners off as well. Adding one that is still there does nothing.
@@ -651,10 +715,22 @@ object CosmeticScripts {
     var waiting = {}, seq = 0, started = false;
     // borrowed: a blank frame's address is that of the page that wrote it, so what Maglev noted of it says nothing of this frame.
     var page = frameAddress(), borrowed = page !== location.href, waits = [1000, 4000, 11000];
-    function init() { h.postMessage(JSON.stringify({ t: 'init', url: page, borrowed: borrowed })); }
-    var askIds = function (kind, payload, cb) {
-      var n = ++seq; waiting[n] = cb;
-      payload.t = 'ids'; payload.n = n;
+    function init() { h.postMessage(JSON.stringify({ t: 'init', borrowed: borrowed, url: page })); }
+    var askIds = function (kind, data, cb) {
+      var n = ++seq;
+      var payload = { t: 'ids', n: n, frame: !!data.frame, classes: data.classes, ids: data.ids, exceptions: data.exceptions };
+      if (data.exceptionKey) payload.exceptionKey = data.exceptionKey;
+      var exceptions = payload.exceptions;
+      if (payload.exceptionKey) delete payload.exceptions;
+      waiting[n] = function receive(m) {
+        if (m.missingExceptions && payload.exceptionKey && !payload.exceptions) {
+          payload.exceptions = exceptions;
+          waiting[n] = receive;
+          h.postMessage(JSON.stringify(payload));
+          return;
+        }
+        cb(m.again ? null : m.selectors || []);
+      };
       h.postMessage(JSON.stringify(payload));
     };
     // WebView takes this script's questions for the page's own, so those for a blank frame say what they are.
@@ -662,7 +738,7 @@ object CosmeticScripts {
     // The rules for the blank frames in this page, asked for once, when the first one is found. "borrowed" has Maglev send
     // the styles as well: what it gave this page's start script never got into those frames.
     var frameRules = null, inLine = [], frameWaits = waits.slice();
-    function askFrameRules() { h.postMessage(JSON.stringify({ t: 'init', url: page, borrowed: true })); }
+    function askFrameRules() { h.postMessage(JSON.stringify({ t: 'init', borrowed: true, url: page })); }
     var rulesForFrames = function (cb) {
       if (frameRules) { cb(frameRules); return; }
       if (inLine.push(cb) === 1) askFrameRules();
@@ -679,14 +755,14 @@ object CosmeticScripts {
         started = true;
         if (m.css && m.css.length) addSheet(rulesOf(m.css));
         if ((m.procedural && m.procedural.length) || m.generichide === false) {
-          Hider({ sheet: addSheet, ask: askIds }, m);
+          Hider({ hide: genericSheet(), ask: askIds }, m);
         }
         // An answer without this one means that blocking is off here.
         if (typeof m.generichide === 'boolean') tendBlankFrames(rulesForFrames, askIdsForFrame);
         // Last, and on its own: whatever a page does to these, its ads are hidden.
         if (m.script_calls) { try { runIsolatedCalls(m.script_calls); } catch (e) {} }
       } else if (m.t === 'ids' && waiting[m.n]) {
-        var cb = waiting[m.n]; delete waiting[m.n]; cb(m.again ? null : m.selectors || []);
+        var cb = waiting[m.n]; delete waiting[m.n]; cb(m);
       }
     };
     // Longer than the part Maglev looks a page up by, and far below what a message may hold.

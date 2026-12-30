@@ -67,7 +67,7 @@
   "home.how.title": "How Maglev works",
   "home.how.lede": "See which tools Maglev uses to save files.",
   "home.compare.title": "How Maglev compares",
-  "home.compare.lede": "Based on each app’s website on {{DATE}}. “No” includes features the site doesn’t mention.",
+  "home.compare.lede": "Based on each app’s website on {{DATE}}.",
   "home.compare.full": "See the full comparison",
   "home.compare.switching": "Switching from another app?",
   "home.compare.caption": "Maglev compared with {{APPS}}",

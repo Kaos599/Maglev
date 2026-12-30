@@ -74,7 +74,7 @@ export interface ExportDeps {
   readHistory?: () => Promise<unknown>;
 }
 
-export type ExportOptions = { parts?: readonly BackupPart[]; includeStats?: boolean };
+export type ExportOptions = { parts?: readonly BackupPart[]; includeStats?: boolean; scheduled?: boolean };
 export function exportParts(opts: ExportOptions = {}): Set<BackupPart> {
   return new Set(opts.parts === undefined ? ALL_BACKUP_PARTS.filter((p) => p !== 'history') : opts.parts.filter((p) => ALL_BACKUP_PARTS.includes(p)));
 }
@@ -248,6 +248,7 @@ export function downloadToBackup(d: DownloadSnapshot): BackupDownload | null {
 }
 
 export async function buildBackup(deps: ExportDeps, opts: ExportOptions = {}): Promise<Backup> {
+  if (opts.scheduled) deps = { ...deps, requireTorrentDetails: true, requireWholeDownloadLinks: true };
   const selected = exportParts(opts);
   const prefs: Backup['prefs'] = {};
   const keys = new Set([...selected].flatMap((part) => part === 'torrents' || part === 'downloads' || part === 'history' ? [] : PART_PREFS[part]));
@@ -271,7 +272,13 @@ export async function buildBackup(deps: ExportDeps, opts: ExportOptions = {}): P
   }
   const torrents: BackupTorrent[] = [];
   for (const s of selected.has('torrents') ? deps.torrents : []) {
-    if (s.metadataKnown !== true || s.privateDiscovery !== false) continue;
+    if (s.metadataKnown !== true || s.privateDiscovery !== false) {
+      // While moving or rechecking, the engine can report private as a precaution.
+      if (opts.scheduled && !(s.metadataKnown === true && s.privateDiscovery === true)) {
+        throw new TransferReadError('Incomplete scheduled backup');
+      }
+      continue;
+    }
     let data: TorrentRestoreData | null = null;
     try {
       data = await deps.torrentData(s.id);
@@ -279,7 +286,11 @@ export async function buildBackup(deps: ExportDeps, opts: ExportOptions = {}): P
       data = null;
     }
     if (!data && deps.requireTorrentDetails) throw new TransferReadError();
-    if (data?.metadataKnown !== true || data.privateDiscovery !== false) continue;
+    if (data?.metadataKnown !== true || data.privateDiscovery !== false) {
+      // A listed public row lost its proof during collection. Keep the previous scheduled copy.
+      if (opts.scheduled) throw new TransferReadError('Incomplete scheduled backup');
+      continue;
+    }
     // Seconds are not an identity: a torrent can be removed and re-added inside one second.
     if (!Number.isSafeInteger(s.addedAt) || s.addedAt <= 0 || data.id !== s.id || typeof s.backupInstanceId !== 'string' || !/^[0-9a-f]{32}$/.test(s.backupInstanceId) ||
         data.backupInstanceId !== s.backupInstanceId || data.addedAt !== s.addedAt) {

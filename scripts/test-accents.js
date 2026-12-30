@@ -89,6 +89,10 @@ const hueGap = (a, b) => {
         for (const [where, hex] of [['bg', c.bg], ['surface', c.surface], ['raised surface', c.surfaceRaised]]) {
           const r = contrast(c.focus, hex);
           check(`${tag}: focus ring on ${where}`, r >= 3, r.toFixed(2));
+          const edge = contrast(c.borderStrong, hex);
+          check(`${tag}: control boundary on ${where}`, edge >= 3, edge.toFixed(2));
+          const muted = contrast(c.textMuted, hex);
+          check(`${tag}: muted labels and placeholder text on ${where}`, muted >= MIN, muted.toFixed(2));
         }
       }
     }

@@ -40,7 +40,7 @@ if (exists('components/search/sharing.ts')) {
   check('max size filter drops big files, keeps unknown sizes', s.passesResultFilter({ seeders: 5, sizeBytes: 200 }, { hideDead: false, minBytes: 0, maxBytes: 100 }) === false && s.passesResultFilter({ seeders: 5 }, { hideDead: false, minBytes: 0, maxBytes: 100 }) === true);
 }
 check('row shows the zero-seeder badge', /sharingBadge/.test(row));
-check('row is dimmed for low sharing', /isLowShare/.test(row) && /opacity/.test(row));
+check('row identifies low sharing without dimming the text', /sharingBadge\(seeders\)/.test(row) && !/styles\.dim/.test(row));
 check('whole row opens the preview (onOpen)', /onOpen/.test(row) && /Pressable/.test(row));
 check('row keeps the quick add', /Add \$\{name\}/.test(row) && /onAdd/.test(row));
 check('row label says sharing, not seeds', !/seeds/.test(row.replace(/\/\*[\s\S]*?\*\//g, '')));
@@ -80,7 +80,7 @@ check('settings page titles are sentence case', caps.length === 0, caps.join('; 
 const queue = read('components/settings/QueueSection.tsx');
 check('queue: no "Active seeds" / "Seed ratio limit"', !/Active seeds|Seed ratio limit/.test(queue) && /Sharing at once/.test(queue) && /Share until I have uploaded this many times the size/.test(queue));
 const copy = read('constants/copy.ts');
-check('copy: empty transfers title', /none: \{ title: 'Nothing downloading'/.test(copy));
+check('copy: empty transfers title', /none: \{ title: 'No downloads yet'/.test(copy));
 check('copy: Wi-Fi wait title', /waitingForNetwork: \{ title: 'Waiting for Wi-Fi' \}/.test(copy));
 
 // --- One toast: Search and Feeds raise the app's notice instead of a banner of their own that pushes the page down.

@@ -1,13 +1,13 @@
 import React, { useCallback, useRef, useState } from 'react';
-import { AppState, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { AppState, Platform, StyleSheet, View } from 'react-native';
 import { Stack, useFocusEffect } from 'expo-router';
 import { maglevEngine, type DownloadNoticeMode, type NewsState } from 'maglev-engine';
-import { useTheme } from '../../context/ThemeContext';
+import { haptic } from '../../constants/haptics';
 import { reminderRow } from '../../utils/news';
-import { spacing, type } from '../../constants/theme';
+import { spacing } from '../../constants/theme';
 import { useEngineActions, useEngineState } from '../../context/EngineContext';
 import { useSettings } from '../../context/SettingsContext';
-import { Button, ListRow, SegmentedControl, Toggle, useFocusRing } from '../../components/ui';
+import { Banner, Button, ListRow, PressableScale, SegmentedControl, Toggle } from '../../components/ui';
 import { Card, ChipGroup, SettingsPage } from '../../components/settings/SettingsParts';
 import { NotificationPreview } from '../../components/settings/NotificationPreview';
 import { notificationsCopy as copy, remindersCopy } from '../../constants/copy';
@@ -15,7 +15,7 @@ import { notificationsCopy as copy, remindersCopy } from '../../constants/copy';
 /** Live Updates (promoted notifications) exist from Android 16 (API 36). */
 const LIVE_UPDATES_API = 36;
 
-const s = StyleSheet.create({ pick: { gap: spacing.md } });
+const s = StyleSheet.create({ pick: { gap: spacing.md }, reminderActions: { padding: spacing.lg, gap: spacing.md } });
 
 const CHOICES: readonly { value: DownloadNoticeMode; label: string }[] = [
   { value: 'summary', label: copy.summaryTitle },
@@ -23,7 +23,6 @@ const CHOICES: readonly { value: DownloadNoticeMode; label: string }[] = [
 ];
 
 function Reminders() {
-  const { colors } = useTheme();
   const [state, setState] = useState<NewsState | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(true);
@@ -58,7 +57,6 @@ function Reminders() {
 
   const row = reminderRow(state);
   const { disabled } = row;
-  const { focusStyle, onFocus, onBlur } = useFocusRing({ disabled, offset: -2 });
   const toggle = async () => {
     // Keep the focused switch available while a save is pending, but ignore repeat presses.
     if (disabled || busy || writing.current) return;
@@ -69,9 +67,13 @@ function Reminders() {
     try {
       const next = await maglevEngine.setNewsEnabled(!row.checked);
       setState(next);
-      if (!next.locked && next.enabled === row.checked) setError(remindersCopy.failed);
+      if (!next.locked && next.enabled === row.checked) {
+        haptic('fail');
+        setError(remindersCopy.failed);
+      } else haptic('done');
     } catch {
       setState(null);
+      haptic('fail');
       setError(remindersCopy.failed);
     } finally {
       writing.current = false;
@@ -84,35 +86,37 @@ function Reminders() {
   return (
     <Card>
       {state ? (
-        <Pressable
+        <PressableScale
           accessibilityRole="switch"
-          accessibilityLabel={`Reminders. ${explanation}`}
+          accessibilityLabel={`${remindersCopy.settingsTitle}. ${explanation}`}
           accessibilityState={{ checked: row.checked, disabled, busy }}
           disabled={disabled}
           focusable={!disabled}
-          onFocus={onFocus}
-          onBlur={onBlur}
           onPress={toggle}
-          style={[{ minHeight: 48 }, focusStyle]}
+          focusRingOffset={-2}
         >
           <View pointerEvents="none" importantForAccessibility="no-hide-descendants" accessibilityElementsHidden>
             <ListRow
-              title="Reminders"
+              title={remindersCopy.settingsTitle}
               subtitle={explanation}
-              accessory={<Toggle decorative value={row.checked} disabled={disabled} onValueChange={toggle} accessibilityLabel={`Reminders. ${explanation}`} />}
+              accessory={<Toggle decorative value={row.checked} disabled={disabled} onValueChange={toggle} accessibilityLabel={`${remindersCopy.settingsTitle}. ${explanation}`} />}
             />
           </View>
-        </Pressable>
+        </PressableScale>
       ) : (
-        <ListRow title="Reminders" subtitle={busy ? 'Checking reminders…' : row.body} />
+        <ListRow title={remindersCopy.settingsTitle} subtitle={busy ? remindersCopy.checking : row.body} />
       )}
       {(!state && !busy) || error || blocked ? (
-        <View style={{ padding: spacing.lg, gap: spacing.md }}>
+        <View style={s.reminderActions}>
           {!state && !busy ? <Button label="Retry" variant="secondary" onPress={refresh} /> : null}
-          {error ? <Text accessibilityLiveRegion="polite" style={{ ...type.body, color: colors.danger }}>{error}</Text> : null}
+          {error || (!state && !busy) ? (
+            <View accessibilityLiveRegion="polite">
+              <Banner tone="warning" title={remindersCopy.problemTitle} body={error || remindersCopy.unavailable} />
+            </View>
+          ) : null}
           {blocked ? (
-            <Button label="Open reminder settings" variant="secondary" fullWidth onPress={() => {
-              void maglevEngine.openNotificationSettings('news').catch(() => setError('Couldn’t open Android settings. Try again.'));
+            <Button label={remindersCopy.openSettings} variant="secondary" fullWidth onPress={() => {
+              void maglevEngine.openNotificationSettings('news').catch(() => setError(remindersCopy.settingsFailed));
             }} />
           ) : null}
         </View>

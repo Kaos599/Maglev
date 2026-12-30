@@ -175,9 +175,11 @@ fn options_accept_video_site_parts() {
 
 #[test]
 fn options_reject_bad_segments_and_unsupported_hash() {
-    assert_eq!(parse_options(r#"{"segments":0}"#).unwrap_err().code, ErrorCode::InvalidArgument);
-    assert_eq!(parse_options(r#"{"segments":33}"#).unwrap_err().code, ErrorCode::InvalidArgument);
-    assert_eq!(parse_options(r#"{"segments":32}"#).unwrap().segments, Some(32));
+    assert_eq!(parse_options("{}").unwrap().segments, None);
+    assert_eq!(parse_options(r#"{"segments":0}"#).unwrap().segments, Some(0));
+    assert_eq!(parse_options(r#"{"segments":-1}"#).unwrap_err().code, ErrorCode::InvalidArgument);
+    assert_eq!(parse_options(r#"{"segments":257}"#).unwrap_err().code, ErrorCode::InvalidArgument);
+    assert_eq!(parse_options(r#"{"segments":256}"#).unwrap().segments, Some(256));
     assert_eq!(parse_options(r#"{"segments":17}"#).unwrap().segments, Some(17));
     // The stream chunk count is pulled into 1 to 12, never refused.
     assert_eq!(parse_options("{}").unwrap().stream_chunks, None);
@@ -876,9 +878,7 @@ async fn alpn_offered(client: reqwest::Client) -> Vec<String> {
 }
 
 #[test]
-fn download_clients_start_on_http11_and_keep_an_http2_client_that_lets_the_server_pick() {
-    // Requests start over HTTP/1.1 as before. The client asked after a refusal offers h2 and http/1.1 and lets the
-    // server pick (some CDNs serve a stream only over HTTP/2). The same holds for a part's own client.
+fn download_clients_negotiate_https_and_keep_an_http11_fallback() {
     let (rt, dir) = (rt(), tmp("alpn"));
     let d = manager(&rt, &dir, &[]);
     put(&d, "dl_s", State::Downloading, |r| r.url = "https://cdn.test/hls/uwu.m3u8".into());
@@ -888,8 +888,10 @@ fn download_clients_start_on_http11_and_keep_an_http2_client_that_lets_the_serve
         ("the download's client", d.client_for_id("dl_s").unwrap()),
         ("a part's own client", d.own_client("dl_s", false).expect("a part's own client")),
     ] {
-        assert_eq!(rt.block_on(alpn_offered(c.of(Proto::H1).unwrap().clone())), h1, "{what}, first try");
-        assert_eq!(rt.block_on(alpn_offered(c.of(Proto::H2).unwrap().clone())), both, "{what}, after a refusal");
+        let first = c.first_proto(&reqwest::Url::parse("https://cdn.test/video").unwrap());
+        assert_eq!(rt.block_on(alpn_offered(c.of(first).unwrap().clone())), both, "{what}, first try");
+        assert_eq!(c.first_proto(&reqwest::Url::parse("http://cdn.test/video").unwrap()), Proto::H1);
+        assert_eq!(rt.block_on(alpn_offered(c.of(Proto::H1).unwrap().clone())), h1, "{what}, fallback");
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -1089,6 +1091,27 @@ fn resume_while_blocked_pauses_again_for_the_block() {
 
 const MIB: u64 = 1024 * 1024;
 const GIB: u64 = 1024 * MIB;
+
+#[test]
+fn resolving_existing_file_respects_storage_admission() {
+    let (rt, dir) = (rt(), tmp("existing_admission"));
+    let d = manager(&rt, &dir, &[]);
+    *d.space_test.lock() = Some(Space { free: 1536 * MIB, total: 64 * GIB });
+    put(&d, "dl_a", State::Paused(PauseReason::User), |r| {
+        r.name = "a.bin".into();
+        r.size = Some(GIB);
+        r.existing = Some(crate::http_dl::existing::Existing {
+            kind: crate::http_dl::existing::Kind::Finished, own: false, checked: false,
+            size: Some(GIB), height: None, duration_secs: None, tracks: vec![],
+        });
+    });
+    d.resolve_existing("dl_a", "again").unwrap();
+    assert_eq!(d.state_of("dl_a"), Some(State::Paused(PauseReason::Storage)));
+    assert_eq!(tag_of(&d, "dl_a").as_deref(), Some("storage_full"));
+    assert!(d.inner.lock().live.get("dl_a").map(|l| l.task.is_none()).unwrap_or(true));
+    assert_eq!(d.update("dl_a", |r, _| (r.existing.is_none(), r.held)), Some((true, 0)));
+    let _ = std::fs::remove_dir_all(&dir);
+}
 
 #[test]
 fn a_resume_in_the_band_under_the_reserve_stays_paused_as_storage_full_and_writes_nothing() {
@@ -1605,7 +1628,9 @@ fn legacy_staged_writer_owes_a_copy_after_switching_to_direct_on_the_same_drive(
 
 #[test]
 fn refreshed_confirmed_link_cannot_take_a_slot_on_a_full_destination() {
-    let (rt, dir) = (rt(), tmp("refreshed_confirmed_slot"));
+    // Observe synchronous slot admission before the transfer task can try the fixture URL.
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    let dir = tmp("refreshed_confirmed_slot");
     let d = manager(&rt, &dir, &[]);
     *d.space_test.lock() = Some(Space { free: 30 * GIB, total: 64 * GIB });
     d.set_target_snapshot(8 * GIB as i64, TargetSpaces {
@@ -2551,6 +2576,41 @@ fn only_three_backups_are_kept() {
     assert!(!left.contains(&corrupt_backup_name(100)));
     assert!(!left.contains(&corrupt_backup_name(200)));
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn a_numeric_host_is_pinned_in_the_first_save_only_when_allowed() {
+    let dir = tmp("pin-at-add");
+    let d = Downloads::build(tokio::runtime::Handle::current(), None, &dir, &dir, None, tags(&["wifi_only"]));
+    let added = d.add("http://127.0.0.1/allowed.bin", r#"{"allow_lan":true}"#).unwrap();
+    let saved = std::fs::read_to_string(dir.join(STORE_FILE)).unwrap();
+    assert!(saved.contains(r#""lan_pinned":["127.0.0.1"]"#));
+    let writes = d.list_writes_test.load(Ordering::Relaxed);
+    d.pin_lan_host(&added.id).await.unwrap();
+    assert_eq!(d.list_writes_test.load(Ordering::Relaxed), writes);
+
+    let ordinary = d.add("http://127.0.0.1/other.bin", "{}").unwrap();
+    let named = d.add("https://example.test/named.bin", r#"{"allow_lan":true}"#).unwrap();
+    for id in [ordinary.id, named.id] {
+        assert!(d.update(&id, |r, _| r.lan_pinned.is_empty()).unwrap());
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn a_probe_reserves_only_names_in_the_chosen_folder() {
+    let (rt, dir) = (rt(), tmp("probe-names"));
+    let d = manager(&rt, &dir, &[]);
+    put(&d, "dl_a", State::Resolving, |_| {});
+    put(&d, "dl_b", State::Queued, |r| r.name = "taken.bin".into());
+    put(&d, "dl_c", State::Finished, |r| {
+        r.folder = dir.join("elsewhere").to_string_lossy().into_owned();
+        r.name = "available.bin".into();
+    });
+    let names = transfer::reserved_names(&d.inner.lock().records, dir.to_str().unwrap());
+    assert_eq!(names.len(), 1);
+    assert!(names.contains("taken.bin"));
+    let _ = std::fs::remove_dir_all(dir);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
@@ -3756,4 +3816,185 @@ fn manual_link_failed_resume_anyway_preserves_network_rule() {
     assert!(d.resume_restored(&id, &token).is_err());
     drop(d);
     let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn snapshots_order_ties_and_keep_session_details_private() {
+    let (rt, dir) = (rt(), tmp("snapshot_frame"));
+    let d = manager(&rt, &dir, &[]);
+    for id in ["dl_b", "dl_a"] {
+        put(&d, id, State::Downloading, |r| {
+            r.added_at = 123;
+            r.size = Some(110);
+            r.held = 10;
+        });
+    }
+    d.update("dl_a", |_, live| {
+        live.cookie = Some("hidden_cookie".into());
+        live.bps = 20;
+    });
+    d.inner.lock().live.remove("dl_b");
+    let rows = d.snapshots();
+    assert_eq!(rows[0]["id"], "dl_a");
+    assert_eq!(rows[0]["eta"], 5);
+    assert_eq!(rows[0]["boost_off"], true);
+    assert!(!rows[0].to_string().contains("hidden_cookie"));
+    assert_eq!(rows[1]["id"], "dl_b");
+    assert_eq!(rows[1]["down_bps"], 0);
+    assert_eq!(rows[1]["segments_active"], 1);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum ProbeCase { Fresh, Inspected, Paused, Queued, Truncated, OneByte }
+
+fn inspected_payload(size: usize) -> Vec<u8> {
+    let mut bytes: Vec<u8> = (0..size).map(|i| (i % 251) as u8).collect();
+    // This looks like the beginning of a playlist until the next read.
+    bytes[..6].copy_from_slice(b"#EXTM3");
+    bytes
+}
+
+async fn ignored_range_probe_download(tag: &str, case: ProbeCase) {
+    let paused = case == ProbeCase::Paused;
+    let truncated = case == ProbeCase::Truncated;
+    let one_byte = case == ProbeCase::OneByte;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    const SIZE: usize = 64 * 1024;
+    let dir = tmp(tag);
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/probe.bin", listener.local_addr().unwrap());
+    let requests = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    let seen = requests.clone();
+    let server = tokio::spawn(async move {
+        while let Ok((mut socket, _)) = listener.accept().await {
+            let seen = seen.clone();
+            tokio::spawn(async move {
+                let mut head = Vec::new();
+                let mut buf = [0; 1024];
+                while !head.windows(4).any(|part| part == b"\r\n\r\n") {
+                    let Ok(n) = socket.read(&mut buf).await else { return };
+                    if n == 0 {
+                        return;
+                    }
+                    head.extend_from_slice(&buf[..n]);
+                }
+                let first = {
+                    let mut seen = seen.lock().unwrap();
+                    seen.push(String::from_utf8_lossy(&head).to_ascii_lowercase());
+                    seen.len() == 1
+                };
+                // The origin ignores Range. A fresh request serves distinguishable bytes.
+                let declared = if first && one_byte { 1 } else { SIZE };
+                let header = format!("HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: {declared}\r\nAccept-Ranges: none\r\nConnection: close\r\n\r\n");
+                if socket.write_all(header.as_bytes()).await.is_ok() {
+                    let len = if first && truncated { SIZE / 2 } else { declared };
+                    if first && case == ProbeCase::Inspected {
+                        let bytes = inspected_payload(len);
+                        let _ = socket.write_all(&bytes[..6]).await;
+                        tokio::time::sleep(Duration::from_millis(10)).await;
+                        let _ = socket.write_all(&bytes[6..]).await;
+                    } else {
+                        let byte = if first { 0x31 } else { 0x72 };
+                        let _ = socket.write_all(&vec![byte; len]).await;
+                    }
+                    let _ = socket.shutdown().await;
+                }
+            });
+        }
+    });
+
+    let d = Downloads::build(tokio::runtime::Handle::current(), None, &dir, &dir, None, vec![]);
+    if case == ProbeCase::Queued {
+        d.set_max_active(1);
+        put(&d, "active", State::Downloading, |r| r.name = "active.bin".into());
+    }
+    let opts = format!(r#"{{"segments":0,"paused":{paused}}}"#);
+    let id = d.add(&url, &opts).unwrap().id;
+    let wait_for = |state| {
+        let d = d.clone();
+        let id = id.clone();
+        async move {
+            tokio::time::timeout(Duration::from_secs(15), async {
+                loop {
+                    let current = d.state_of(&id);
+                    if current == Some(state) {
+                        break;
+                    }
+                    assert!(!matches!(current, Some(State::Error(_))), "{current:?}");
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            }).await.unwrap_or_else(|_| panic!("never reached {state:?}: {:?}", d.state_of(&id)));
+        }
+    };
+
+    if paused {
+        wait_for(State::Paused(PauseReason::User)).await;
+        assert_eq!(requests.lock().unwrap().len(), 1);
+        assert_eq!(d.update(&id, |r, _| r.held), Some(0));
+        assert!(!dir.join("probe.bin").exists());
+        d.resume(&id).unwrap();
+    }
+
+    if case == ProbeCase::Queued {
+        wait_for(State::Queued).await;
+        assert_eq!(requests.lock().unwrap().len(), 1);
+        assert!(!dir.join("probe.bin").exists());
+        d.set_max_active(2);
+    }
+    let fresh = !matches!(case, ProbeCase::Fresh | ProbeCase::Inspected);
+    if one_byte {
+        // A normal GET that contradicts the probe must retain the size check.
+        wait_for(State::Error(DlError::FileChanged)).await;
+        assert!(!dir.join("probe.bin").exists());
+    } else {
+        wait_for(State::Finished).await;
+        let expected = match case {
+            ProbeCase::Inspected => inspected_payload(SIZE),
+            ProbeCase::Fresh => vec![0x31; SIZE],
+            _ => vec![0x72; SIZE],
+        };
+        let actual = std::fs::read(dir.join("probe.bin")).unwrap();
+        assert_eq!(actual.len(), expected.len());
+        assert_eq!(actual.iter().zip(expected).position(|(a, b)| *a != b), None, "first differing byte");
+    }
+    let seen = requests.lock().unwrap();
+    assert_eq!(seen.len(), if fresh { 2 } else { 1 }, "{seen:?}");
+    assert!(seen[0].starts_with("get ") && seen[0].contains("\r\nrange: bytes=0-0\r\n"));
+    if fresh {
+        assert!(seen[1].starts_with("get ") && !seen[1].contains("\r\nrange:"));
+    }
+    server.abort();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn auto_add_reuses_the_whole_probe_response_from_a_server_that_ignores_range() {
+    ignored_range_probe_download("auto-probe-whole", ProbeCase::Fresh).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn auto_add_replays_a_split_manifest_prefix_once() {
+    ignored_range_probe_download("auto-probe-inspected", ProbeCase::Inspected).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn auto_add_paused_drops_the_probe_and_fetches_a_fresh_body_on_resume() {
+    ignored_range_probe_download("auto-probe-paused", ProbeCase::Paused).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn auto_add_replaces_a_truncated_whole_probe_without_publishing_its_prefix() {
+    ignored_range_probe_download("auto-probe-short", ProbeCase::Truncated).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn auto_add_does_not_publish_a_one_byte_200_as_the_whole_file() {
+    ignored_range_probe_download("auto-probe-one-byte", ProbeCase::OneByte).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn auto_add_drops_a_whole_probe_when_no_slot_is_available() {
+    ignored_range_probe_download("auto-probe-queued", ProbeCase::Queued).await;
 }

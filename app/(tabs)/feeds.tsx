@@ -31,7 +31,7 @@ import { syncFeedAutomationToNative } from '../../utils/prefs/feedAutomation';
 import { banners, empty, notices } from '../../constants/copy';
 import { RefreshTrain, renderRefreshScroll } from '../../components/transfers/RefreshTrain';
 import { DEBRID_SERVICES, useDebridAccounts, usableServices } from '../../utils/debridAccounts';
-import { peerReadAllowed, unusableDefault } from '../../utils/debridAdd';
+import { debridOn, effectiveDefault, peerReadAllowed, unusableDefault } from '../../utils/debridAdd';
 
 interface FeedState {
   status: 'loading' | 'ok' | 'error';
@@ -57,10 +57,11 @@ export default function FeedsScreen() {
       void reloadDebrid();
     }, [reloadDebrid]),
   );
-  const peersFirst = peerReadAllowed(
-    settings.debrid.downloadWith,
+  const debridDefault = effectiveDefault(settings.debrid);
+  const peersFirst = !debridOn(settings.debrid) || peerReadAllowed(
+    debridDefault,
     usableServices(debridAccounts),
-    unusableDefault(settings.debrid.downloadWith, debridAccounts, debridFailed, DEBRID_SERVICES),
+    unusableDefault(debridDefault, debridAccounts, debridFailed, DEBRID_SERVICES),
     debridLoaded,
   );
 

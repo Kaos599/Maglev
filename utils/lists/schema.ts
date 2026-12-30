@@ -15,7 +15,16 @@ const TRACKERS_MAX = 40;
 const BLOCKLIST_URLS_MIN = 1;
 const BLOCKLIST_URLS_MAX = 5;
 
+/** Only class names used inside the built-in Ext row reader. */
+export interface ExtRecipe {
+  version: 1;
+  tableClass: string;
+  titleClass: string;
+  idClass: string;
+}
+
 export interface SourceEntry {
+  recipe?: ExtRecipe;
   /** https only, at most 5. */
   mirrors?: string[];
   enabled?: boolean;
@@ -84,10 +93,27 @@ function urlList(v: unknown, ok: (s: unknown) => boolean, min: number, max: numb
   return out.length >= min ? out : null;
 }
 
-function entryOf(raw: unknown): SourceEntry | null {
+/** One literal HTML class token, never a selector expression. */
+function classToken(value: unknown): value is string {
+  return typeof value === 'string' && /^[a-zA-Z_][a-zA-Z0-9_-]{0,63}$/.test(value);
+}
+
+/** A partial recipe could join a title to the wrong row. Keep or drop all three names together. */
+function extRecipeOf(raw: unknown): ExtRecipe | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw) || Object.keys(raw).length !== 4) return;
+  const { version, tableClass, titleClass, idClass } = raw as Record<string, unknown>;
+  if (version !== 1 || !classToken(tableClass) || !classToken(titleClass) || !classToken(idClass)) return;
+  return { version, tableClass, titleClass, idClass };
+}
+
+function entryOf(raw: unknown, provider?: string): SourceEntry | null {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const o = raw as Record<string, unknown>;
   const e: SourceEntry = {};
+  if (provider === 'ext') {
+    const recipe = extRecipeOf(o.recipe);
+    if (recipe) e.recipe = recipe;
+  }
   const mirrors = urlList(o.mirrors, isHttpsUrl, 1, MAX_MIRRORS);
   if (mirrors) e.mirrors = mirrors;
   if (typeof o.enabled === 'boolean') e.enabled = o.enabled;
@@ -105,12 +131,12 @@ function entryOf(raw: unknown): SourceEntry | null {
  * Validates a parsed file. `known` limits `sources` to real provider ids (unknown ids are ignored); omit it to keep
  * every id (used when reading back a file this code already filtered). `knownSubtitles` does the same for `subtitles`.
  */
-function entryMap(src: unknown, known?: ReadonlySet<string>): Record<string, SourceEntry> {
+function entryMap(src: unknown, kind: 'search' | 'subtitles', known?: ReadonlySet<string>): Record<string, SourceEntry> {
   const out: Record<string, SourceEntry> = {};
   if (src && typeof src === 'object' && !Array.isArray(src)) {
     for (const [id, v] of Object.entries(src as Record<string, unknown>)) {
       if (known && !known.has(id)) continue;
-      const e = entryOf(v);
+      const e = entryOf(v, kind === 'search' ? id : undefined);
       if (e) out[id] = e;
     }
   }
@@ -129,9 +155,9 @@ export function validateFile(raw: unknown, known?: ReadonlySet<string>, knownSub
     generatedAt: typeof o.generatedAt === 'string' && !Number.isNaN(Date.parse(o.generatedAt)) ? o.generatedAt : '',
     sources: {},
   };
-  file.sources = entryMap(o.sources, known);
+  file.sources = entryMap(o.sources, 'search', known);
   // `subtitles` is optional: older files and older apps simply don't have it. A wrong type drops only this field.
-  if (o.subtitles && typeof o.subtitles === 'object' && !Array.isArray(o.subtitles)) file.subtitles = entryMap(o.subtitles, knownSubtitles);
+  if (o.subtitles && typeof o.subtitles === 'object' && !Array.isArray(o.subtitles)) file.subtitles = entryMap(o.subtitles, 'subtitles', knownSubtitles);
   const trackers = urlList(o.trackers, isAnnounceUrl, TRACKERS_MIN, TRACKERS_MAX);
   if (trackers) file.trackers = trackers;
   const blocklistUrls = urlList(o.blocklistUrls, isHttpsUrl, BLOCKLIST_URLS_MIN, BLOCKLIST_URLS_MAX);

@@ -98,25 +98,28 @@ async function main() {
     const { newsHistory } = await import('../utils/news.ts');
     const { privateReadMode } = await import('../utils/signIn.ts');
     const entry = { id: 'first', title: 'First', url: 'https://example.org/video' };
-    for (const privateOpen of [true, false]) {
+    for (const mode of ['private', 'ordinary', 'native-private']) {
+      const privateOpen = mode === 'private';
+      const privateUrl = { current: mode === 'native-private' ? 'https://example.org/list' : undefined };
+      const hidden = mode !== 'ordinary';
       let queue;
       await require('vm').runInNewContext(submit + '\nstart()', {
-        privateOpen, privateReadMode, modeRef: { current: undefined }, startingRef: { current: false }, count: 1, entries: [entry], picked: new Set([entry.url]),
+        privateOpen, privateUrl, privateReadMode, modeRef: { current: undefined }, startingRef: { current: false }, count: 1, entries: [entry], picked: new Set([entry.url]),
         total: 1, title: 'Playlist', url: 'https://example.org/list', chosen: '720p', prefs: {}, C: { addLimit: 10 },
         accountSite: null, privateSite: null, setStarting() {}, setStartError() {}, haptic() {}, settleMorph() {}, router: { replace() {} }, leave: go => go(), inFront: () => true, token: { current: 0 }, showNotice() {},
         maglevEngine: { videoQueueStart(spec) { queue = spec; return { ok: true, id: 'q' }; } },
       });
-      const mode = privateOpen ? 'private' : 'ordinary';
-      check(mode + ' playlist sends the right privacy flag', queue.noSite === (privateOpen ? true : undefined));
+      check(mode + ' playlist keeps the right account mode', queue.signIn === (hidden ? 'off' : undefined));
+      check(mode + ' playlist sends the right privacy flag', queue.noSite === (hidden ? true : undefined));
       const local = fakeDb();
       await Schema.migrate(local);
       const history = Store.createStatsStore(local, () => ({ keepStats: true, mobileLimitMb: null }));
       const item = { ...old, kind: 'link', id: entry.id };
       rememberSnapshots([], [{ id: item.id, pageUrl: queue.entries[0].url, stats: { via: 'video', noSite: queue.noSite === true } }]);
       await history.recordFinished({ ...item, ...deriveStats(item, {}) }, 0);
-      check(mode + ' playlist Stats host', (await history.listRecords())[0].host === (privateOpen ? null : 'example.org'));
+      check(mode + ' playlist Stats host', (await history.listRecords())[0].host === (hidden ? null : 'example.org'));
       const used = async () => newsHistory(null, null, false, await history.hasVideoUse()).used;
-      const expected = privateOpen ? [] : ['video'];
+      const expected = hidden ? [] : ['video'];
       check(mode + ' playlist reminder history before folding', eq(await used(), expected));
       await history.foldOld(T0);
       check(mode + ' playlist reminder history after folding', eq(await used(), expected));
@@ -645,6 +648,38 @@ async function main() {
   const added = await stB.importSection(sec);
   check('restore adds missing, keeps existing', added.records === 3 && (await stB.listRecords()).length === 4 && (await stB.listDaily()).length === 5);
   check('restore twice adds nothing', (await stB.importSection(sec)).records === 0);
+  {
+    const local = fakeDb();
+    await Schema.migrate(local);
+    const restoreStore = Store.createStatsStore(local, () => ({ keepStats: true, mobileLimitMb: null }));
+    const records = Array.from({ length: 100 }, (_, i) => ({ ...rec, id: 'batched-' + i }));
+    const days = Array.from({ length: 90 }, (_, i) => ({
+      day: new Date(T0 - i * DAYMS).toISOString().slice(0, 10), downloaded: 200, uploaded: 0, mobile: 0,
+      wifi: 0, finished: 0, failed: 0, cancelled: 0,
+    }));
+    const section = Bk.buildStatsSection({ records, daily: days, monthly: [] });
+    let writes = 0, binds = 0;
+    const run = local.run;
+    local.run = (sql, params = []) => {
+      if (/^INSERT (?:OR IGNORE )?INTO stats(?:_daily)? \(/.test(sql)) {
+        writes++;
+        binds = Math.max(binds, params.length);
+      }
+      return run(sql, params);
+    };
+    local.raw.exec("CREATE TRIGGER ignore_mid_batch BEFORE INSERT ON stats WHEN new.id = 'batched-51' BEGIN SELECT RAISE(IGNORE); END");
+    let rejected = false;
+    try { await restoreStore.importSection(section, { now: T0, tz: 0 }); } catch { rejected = true; }
+    check('an ignored detail inside a batch rolls back earlier batches', rejected && (await restoreStore.listRecords()).length === 0);
+    local.raw.exec('DROP TRIGGER ignore_mid_batch');
+    writes = binds = 0;
+    const result = await restoreStore.importSection(section, { now: T0, tz: 0 });
+    check('detail and daily restore batch writes under the SQLite bind limit',
+      result.records === 100 && result.daily === 90 && writes <= 5 && binds <= 999, JSON.stringify({ writes, binds }));
+    const replay = await restoreStore.importSection(section, { now: T0, tz: 0 });
+    check('batched detail and daily replay adds nothing', replay.records === 0 && replay.daily === 0);
+    local.raw.close();
+  }
   {
     const local = fakeDb();
     await Schema.migrate(local);

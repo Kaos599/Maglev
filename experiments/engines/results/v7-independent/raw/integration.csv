@@ -1,0 +1,8 @@
+case,engine,wall_ms,size,cpu_ms,rss_kib,mib_s,coverage_ms,requests,refused,sent,peak_bodies,excess_bytes,peer_connections
+edge-redirect,maglev,1686.9,16777216,253.4,20136,9.4848539,1417.0,34,0,16777217,12,1,
+edge-redirect,default,1029.4,16777216,80.9,19936,15.5430348,749.4,18,0,16777217,8,1,
+recover-limit,default,8024.0,25165824,534.3,18216,2.9910269,8000.7,17,8,25165825,2,1,
+recover-limit,maglev,7776.9,25165824,412.5,15904,3.0860626,7750.6,21,4,25165825,2,1,
+bt-small,maglev,70.9,4194304,17.3,16068,56.4174894,,,,,,,2
+bt-medium,maglev,3689.6,16777216,265.0,15864,4.3365134,,,,,,,2
+bt-large,maglev,143.1,33554432,75.7,19172,223.6198463,,,,,,,2

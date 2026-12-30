@@ -200,8 +200,12 @@ NextEntry(e) ==
   /\ cur' = e /\ st' = [st EXCEPT ![e] = "reading"]
   /\ UNCHANGED <<listed, grant, flag, queue, pend, alive, kills, ok, bad, card>>
 
-\* The site asked for your account: SignInGrants.allows reads the list and the
-\* grants (SignInFiles.lock). No: the entry ends on SITE_NEEDS_LOGIN. Picking
+\* The site asked for your account on this read or on a previous attempt of the
+\* same entry. An explicit retry can reuse that information for its own site.
+\* The shortcut requires a queue grant, a subset of Allowed. On withdrawal it
+\* falls back to the ordinary read. Any account attempt still checks again at
+\* Write. SignInGrants.allows reads the list and grants (SignInFiles.lock).
+\* Without authorization the entry ends on SITE_NEEDS_LOGIN. Picking
 \* the source (SignInSources.pick) runs after it with no lock: it reads the
 \* jar and the file, never the list or the grants, so it needs no step here.
 Check ==

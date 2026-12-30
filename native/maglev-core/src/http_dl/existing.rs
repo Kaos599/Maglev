@@ -134,8 +134,8 @@ fn boxes(buf: &[u8]) -> Vec<([u8; 4], std::ops::Range<usize>)> {
         let kind: [u8; 4] = buf[at + 4..at + 8].try_into().unwrap();
         let (head, size) = match size32 {
             0 => (8usize, buf.len() - at),
-            1 => match be64(buf, at + 8) {
-                Some(s) => (16usize, s as usize),
+            1 => match be64(buf, at + 8).and_then(|s| usize::try_from(s).ok()) {
+                Some(s) => (16usize, s),
                 None => break,
             },
             n => (8usize, n as usize),
@@ -154,21 +154,21 @@ fn boxes(buf: &[u8]) -> Vec<([u8; 4], std::ops::Range<usize>)> {
 pub fn mp4_facts<R: Read + Seek>(r: &mut R) -> Option<Mp4Facts> {
     let total = r.seek(SeekFrom::End(0)).ok()?;
     let mut at = 0u64;
-    while at + 8 <= total {
+    while total - at >= 8 {
         r.seek(SeekFrom::Start(at)).ok()?;
-        let mut head = [0u8; 16];
-        let got = r.read(&mut head).ok()?;
-        if got < 8 {
-            return None;
-        }
-        let size32 = u32::from_be_bytes(head[0..4].try_into().ok()?) as u64;
-        let size = match size32 {
-            0 => total - at,
-            1 => u64::from_be_bytes(head[8..16].try_into().ok()?),
-            n => n,
+        let mut head = [0u8; 8];
+        r.read_exact(&mut head).ok()?;
+        let (header, size) = match u32::from_be_bytes(head[..4].try_into().ok()?) {
+            0 => (8, total - at),
+            1 => {
+                let mut extended = [0; 8];
+                r.read_exact(&mut extended).ok()?;
+                (16, u64::from_be_bytes(extended))
+            }
+            n => (8, u64::from(n)),
         };
-        let header = if size32 == 1 { 16 } else { 8 };
-        if size < header || at + size > total {
+        // Bound the advance before adding. Every accepted box moves forward within the file.
+        if size < header || size > total - at {
             return None;
         }
         if &head[4..8] == b"moov" {
@@ -177,7 +177,6 @@ pub fn mp4_facts<R: Read + Seek>(r: &mut R) -> Option<Mp4Facts> {
                 return None;
             }
             let mut body = vec![0u8; (size - header) as usize];
-            r.seek(SeekFrom::Start(at + header)).ok()?;
             r.read_exact(&mut body).ok()?;
             return facts_of_moov(&body);
         }
@@ -276,6 +275,25 @@ mod tests {
             out.extend(mdat);
         }
         out
+    }
+
+    #[test]
+    fn extended_box_sizes_must_fit_the_file() {
+        let mut data = bx(b"free", &[]);
+        data.extend_from_slice(b"\0\0\0\x01wide");
+        for n in 0..8 {
+            let mut cut = data.clone();
+            cut.extend_from_slice(&16u64.to_be_bytes()[..n]);
+            assert!(mp4_facts(&mut Cursor::new(cut)).is_none());
+        }
+        for size in [0, 15, 17, u64::MAX] {
+            let mut invalid = data.clone();
+            invalid.extend_from_slice(&size.to_be_bytes());
+            assert!(mp4_facts(&mut Cursor::new(invalid)).is_none());
+        }
+        data.extend_from_slice(&16u64.to_be_bytes());
+        data.extend(mp4(60, 720, false));
+        assert_eq!(mp4_facts(&mut Cursor::new(data)).unwrap().height, Some(720));
     }
 
     #[test]

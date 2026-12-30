@@ -32,6 +32,32 @@ class SignInStoreTest {
 
     @Before fun setUp() { phone = Phone(folder.newFolder()) }
 
+    @Test fun staleDecryptionFailureCannotDeleteAReplacementOrRecreateAMarker() {
+        val dir = SignInFiles.dir(phone).apply { mkdirs() }
+        val enc = File(dir, "cookies.enc")
+        val info = File(dir, "cookies.json")
+        val failed = byteArrayOf(1, 2, 3)
+        val replacement = byteArrayOf(4, 5, 6)
+        enc.writeBytes(replacement)
+        val metadata = """{"importedAt":42,"sites":["example.com"],"cookies":2}"""
+        info.writeText(metadata)
+
+        assertEquals(SignInCodes.UNAVAILABLE, SignInStore.unreadableSnapshot(phone, failed).code)
+        assertTrue(enc.readBytes().contentEquals(replacement))
+        assertEquals(metadata, info.readText())
+
+        enc.delete()
+        info.delete()
+        assertEquals(SignInCodes.UNAVAILABLE, SignInStore.unreadableSnapshot(phone, failed).code)
+        assertFalse(info.exists())
+
+        enc.writeBytes(failed)
+        info.writeText(metadata)
+        assertEquals(SignInCodes.FILE_UNREADABLE, SignInStore.unreadableSnapshot(phone, failed).code)
+        assertFalse(enc.exists())
+        assertTrue(JSONObject(info.readText()).getBoolean("unreadable"))
+    }
+
     private fun legacyGrant(queue: String, site: String) {
         if (VideoWork.load(phone, queue) == null) {
             VideoWork.save(phone, JSONObject().put("id", queue).put("kind", "queue").put("state", "running"))

@@ -3,6 +3,7 @@ import { StyleSheet, Text, View } from 'react-native';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, spacing, type } from '../../constants/theme';
 import { Button, ButtonPair, Sheet, TextField } from '../ui';
+import { torznabAddress } from '../../utils/search/providers/torznab';
 import { notices } from '../../constants/copy';
 
 export interface TorznabDraft {
@@ -43,7 +44,7 @@ export function TorznabSheet({
     }
   }, [visible]);
 
-  const cleanUrl = url.trim().replace(/\/+$/, '');
+  const cleanUrl = torznabAddress(url);
   const ready = name.trim().length > 0 && validUrl(cleanUrl) && apiKey.trim().length > 0;
 
   const submit = async () => {

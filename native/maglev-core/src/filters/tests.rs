@@ -25,7 +25,7 @@ fn engine() -> Engine {
 }
 
 fn blocks(e: &Engine, url: &str, source: &str, kind: &str) -> bool {
-    check_with(e, url, source, kind, "GET") == BLOCK
+    matches!(check_with(e, url, source, kind, "GET"), BLOCK | REDIRECT)
 }
 
 #[test]
@@ -285,6 +285,50 @@ fn inspect_counts_rules_bad_lines_and_changes() {
     assert_eq!(hosts.rules, 2);
 }
 
+#[test]
+fn inspect_counts_unique_active_rules_and_every_bad_new_line() {
+    let old = "\
+!#if env_mobile
+||same.example^
+!#else
+||added.example^
+!#endif
+||old.example^
+||old.example^
+||bad.example^$unknownoption
+";
+    let new = "\
+  ||same.example^
+||same.example^
+!#if env_firefox
+||old.example^
+!#else
+||added.example^
+||added.example^
+||bad.example^$unknownoption
+||bad.example^$unknownoption
+!#endif
+";
+    assert_eq!(inspect_texts(new, "standard", Some(old)), Inspect {
+        rules: 2, bad_lines: 2, added: 1, removed: 1,
+    });
+    assert_eq!(inspect_texts(new, "standard", Some(new)), Inspect {
+        rules: 2, bad_lines: 2, added: 0, removed: 0,
+    });
+    assert_eq!(inspect_texts(new, "standard", Some("")), Inspect {
+        rules: 2, bad_lines: 2, added: 2, removed: 0,
+    });
+}
+
+#[test]
+fn inspect_compares_hosts_rule_lines_with_their_inline_comments() {
+    let old = "0.0.0.0 host.example # previous\r\n0.0.0.0 same.example\r\n";
+    let new = "0.0.0.0 host.example # current\n  0.0.0.0 same.example  \n";
+    assert_eq!(inspect_texts(new, "hosts", Some(old)), Inspect {
+        rules: 2, bad_lines: 0, added: 1, removed: 1,
+    });
+}
+
 /// Everything that touches the one engine in use runs in this single test, so parallel tests never race it.
 #[test]
 fn compile_keeps_then_load_swaps_and_drop_frees() {
@@ -496,7 +540,7 @@ fn bundled_lists_compile_and_pass_the_canaries() {
         .map(String::from)
         .collect();
     let ids: Vec<String> = ["ads", "taboola-ad", "static-ad-bait"].iter().map(|s| s.to_string()).collect();
-    let hidden = hidden_selectors_with(&back, &classes, &ids, &[]);
+    let hidden = hidden_selectors_with(&back, &classes, &ids, &Default::default());
     println!("generic selectors with ads/adsbox/adsbygoogle: {:?}", hidden.iter().filter(|s| s.contains("adsbox") || s.contains("adsbygoogle") || s.contains("#ads") || s.starts_with(".ads")).collect::<Vec<_>>());
     println!("generic hide for the test page's names: {} selectors, e.g. {:?}", hidden.len(), &hidden[..hidden.len().min(12)]);
 }
@@ -546,15 +590,19 @@ fn procedural_and_action_filters_come_back_as_json() {
 #[test]
 fn generic_selectors_come_from_class_and_id_names_minus_exceptions() {
     let e = cosmetic_engine();
-    let got = hidden_selectors_with(&e, &[], &["sidebar-ad".to_string()], &[]);
+    let got = hidden_selectors_with(&e, &[], &["sidebar-ad".to_string()], &Default::default());
     assert!(got.iter().any(|s| s == "#sidebar-ad"), "got {got:?}");
-    let none = hidden_selectors_with(&e, &[], &["nothing-here".to_string()], &[]);
+    let none = hidden_selectors_with(&e, &[], &["nothing-here".to_string()], &Default::default());
     assert!(none.is_empty());
+    assert!(parse_exceptions("[]").unwrap().is_empty());
+    assert!(parse_exceptions("[1]").is_err());
+    let exceptions = parse_exceptions(r##"["#sidebar-ad","#sidebar-ad"]"##).unwrap();
+    assert_eq!(exceptions.len(), 1);
     let excepted = hidden_selectors_with(
         &e,
         &[],
         &["sidebar-ad".to_string()],
-        &["#sidebar-ad".to_string()],
+        &exceptions,
     );
     assert!(excepted.is_empty(), "got {excepted:?}");
 }
@@ -687,12 +735,14 @@ fn a_redirect_file_answers_redirects_as_javascript_but_never_runs_as_a_scriptlet
 fn redirect_rules_answer_with_the_resource_as_a_data_url() {
     let mut e = compile_texts(&[("l", "||r.example/x.js$script,redirect=noop.js\n", "standard")]);
     e.use_resources([js("noop.js", "(function(){})()")]);
+    assert_eq!(check_with(&e, "https://r.example/x.js", "https://news.example/", "script", "GET"), REDIRECT);
+    assert_eq!(check_with(&e, "https://r.example/other.js", "https://news.example/", "script", "GET"), ALLOW);
     let got = redirect_with(&e, "https://r.example/x.js", "https://news.example/", "script", "GET");
     assert!(got.expect("a redirect").starts_with("data:application/javascript;base64,"));
     // Still a plain block when no resource is loaded, and nothing for a request no rule matches.
     let bare = compile_texts(&[("l", "||r.example/x.js$script,redirect=noop.js\n", "standard")]);
     assert_eq!(redirect_with(&bare, "https://r.example/x.js", "https://news.example/", "script", "GET"), None);
-    assert!(blocks(&bare, "https://r.example/x.js", "https://news.example/", "script"));
+    assert_eq!(check_with(&bare, "https://r.example/x.js", "https://news.example/", "script", "GET"), BLOCK);
     assert_eq!(redirect_with(&e, "https://r.example/other.js", "https://news.example/", "script", "GET"), None);
 }
 
@@ -1198,4 +1248,30 @@ fn cosmetic_with_populates_script_calls_and_omits_when_empty() {
     assert!(none.script_calls.is_empty());
     let none_json = serde_json::to_value(&none).expect("serializes");
     assert!(none_json.get("script_calls").is_none());
+}
+
+/// Run this test alone to compare peak resident memory while compiling the same raw inputs.
+#[test]
+#[ignore = "large synthetic filter list benchmark"]
+fn compile_large_lists_memory() {
+    let dir = std::env::temp_dir().join(format!("maglev-list-memory-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("source.txt");
+    let mut file = fs::File::create(&path).unwrap();
+    let block = format!("! {}\n", "x".repeat(1021));
+    for _ in 0..4096 {
+        file.write_all(block.as_bytes()).unwrap();
+    }
+    file.write_all(b"||sample.example^\n").unwrap();
+    drop(file);
+    let specs: Vec<_> = (0..8).map(|n| ListSpec {
+        id: format!("test-{n}"),
+        path: path.to_string_lossy().into(),
+        format: "standard".into(),
+        trusted: false,
+    }).collect();
+    let compiled = compile_to_file(77, &specs, &dir.join("engine.bin").to_string_lossy()).unwrap();
+    assert!(compiled.bytes > 0);
+    drop_pending(77);
+    fs::remove_dir_all(dir).unwrap();
 }

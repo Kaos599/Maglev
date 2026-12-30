@@ -379,11 +379,24 @@ pub enum RelayUse {
     Peers,
 }
 
+// Process totals include peers. The separate failure streak drives policy and excludes peers.
+static MOBILE_ATTEMPTS: AtomicU64 = AtomicU64::new(0);
+static MOBILE_FAILURES: AtomicU64 = AtomicU64::new(0);
+static MOBILE_CONNECTED: AtomicU64 = AtomicU64::new(0);
+static MOBILE_RECEIVED_BYTES: AtomicU64 = AtomicU64::new(0);
+
+/// Count only terminal errors, excluding cancellation and retries on another address.
+fn failed_dial(error: io::Error) -> io::Error {
+    MOBILE_FAILURES.fetch_add(1, Ordering::Relaxed);
+    error
+}
+
 /// Opens a TCP connection on mobile data: register first (refused without a handle), then resolve on the mobile
 /// network, make the socket, mark it for the network and connect. A cancel at any await ends it. Failures count toward
 /// "mobile data isn't reaching the server" only for `RelayUse::Downloads`.
 pub async fn connect_on(host: &str, port: u16, usage: RelayUse) -> io::Result<(TcpStream, Ticket)> {
     let t = register().ok_or_else(|| refused("boost is off"))?;
+    MOBILE_ATTEMPTS.fetch_add(1, Ordering::Relaxed);
     let counted = usage == RelayUse::Downloads;
     let handle = t.handle;
     let cancel = t.cancel.clone();
@@ -394,7 +407,7 @@ pub async fn connect_on(host: &str, port: u16, usage: RelayUse) -> io::Result<(T
             let lookup = tokio::task::spawn_blocking(move || net::resolve(handle, &host_owned, port));
             let found = tokio::select! {
                 _ = cancel.cancelled() => return Err(refused("boost stopped")),
-                r = lookup => r.map_err(|_| refused("lookup stopped"))?,
+                r = lookup => r.map_err(|_| failed_dial(refused("lookup stopped")))?,
             };
             match found {
                 Ok(a) => a,
@@ -402,7 +415,7 @@ pub async fn connect_on(host: &str, port: u16, usage: RelayUse) -> io::Result<(T
                     if counted {
                         note_connect_failure(handle, FailKind::Dns, &e);
                     }
-                    return Err(e);
+                    return Err(failed_dial(e));
                 }
             }
         }
@@ -410,7 +423,8 @@ pub async fn connect_on(host: &str, port: u16, usage: RelayUse) -> io::Result<(T
     let mut last = refused("no address");
     let mut tried = false;
     for addr in addrs.into_iter().filter(|a| public(a.ip())).take(2) {
-        let sock = if addr.is_ipv4() { tokio::net::TcpSocket::new_v4()? } else { tokio::net::TcpSocket::new_v6()? };
+        let sock = if addr.is_ipv4() { tokio::net::TcpSocket::new_v4() } else { tokio::net::TcpSocket::new_v6() }
+            .map_err(failed_dial)?;
         #[cfg(unix)]
         {
             use std::os::fd::AsRawFd;
@@ -421,7 +435,7 @@ pub async fn connect_on(host: &str, port: u16, usage: RelayUse) -> io::Result<(T
                     count_connect_failure(handle);
                 }
                 bind_result(handle, false);
-                return Err(e);
+                return Err(failed_dial(e));
             }
         }
         bind_result(handle, true);
@@ -438,6 +452,7 @@ pub async fn connect_on(host: &str, port: u16, usage: RelayUse) -> io::Result<(T
             r = tokio::time::timeout(CONNECT_TIMEOUT, sock.connect(addr)) => match r {
                 Ok(Ok(s)) => {
                     let _ = s.set_nodelay(true);
+                    MOBILE_CONNECTED.fetch_add(1, Ordering::Relaxed);
                     return Ok((s, t));
                 }
                 Ok(Err(e)) => {
@@ -460,7 +475,7 @@ pub async fn connect_on(host: &str, port: u16, usage: RelayUse) -> io::Result<(T
         // the line's: logged under its own kind and never counted.
         log_connect_failure(FailKind::NoAddress, &last);
     }
-    Err(last)
+    Err(failed_dial(last))
 }
 
 // ---- the count -------------------------------------------------------------------------------------------------
@@ -488,6 +503,8 @@ struct Count {
     /// The period the count belongs to: `2026-12-05` for a day, `2026-12` for a month (the month that started on
     /// the chosen day).
     key: String,
+    /// Local day used for the key. A settings change always recomputes it.
+    key_day: Option<(i32, u32, u32)>,
     /// Counts of the other periods seen lately (the clock went back or forward): a period's count is never
     /// forgotten while it is in this small window, so moving the clock gives no extra data and a clock that
     /// jumped ahead for one write does not pin the count to a future day.
@@ -512,6 +529,7 @@ static COUNT: LazyLock<Mutex<Count>> = LazyLock::new(|| {
         period: Period::Day,
         month_start: 1,
         key: String::new(),
+        key_day: None,
         others: BTreeMap::new(),
         saved: 0,
         lease: 0,
@@ -647,7 +665,14 @@ impl Count {
 
     /// `keep`: the move comes from a setting change (the reset day), not from the clock, so the count goes with it.
     fn move_to_today(&mut self, keep: bool) {
-        let key = period_key(self.period, self.month_start, today());
+        // Every relay read checks the local day, even if the clock went back.
+        // Only format a new string under the counter lock when its inputs change.
+        let day = today();
+        if !keep && self.key_day == Some(day) {
+            return;
+        }
+        self.key_day = Some(day);
+        let key = period_key(self.period, self.month_start, day);
         if key == self.key {
             return;
         }
@@ -708,15 +733,17 @@ fn write_count(dir: &Path, key: &str, used: u64) -> io::Result<()> {
 
 /// `period` and `used` are the current period, as before; `others` is the rest of the window.
 fn write_counts(dir: &Path, key: &str, used: u64, others: &BTreeMap<String, u64>) -> io::Result<()> {
-    let tmp = dir.join(format!("{COUNT_FILE}.tmp"));
-    let body = serde_json::json!({ "period": key, "used": used, "others": others }).to_string();
-    {
-        let mut f = std::fs::File::create(&tmp)?;
-        io::Write::write_all(&mut f, body.as_bytes())?;
-        f.sync_all()?;
-    }
-    std::fs::rename(&tmp, dir.join(COUNT_FILE))?;
-    Ok(())
+    crate::persistence::on_disk(|| {
+        let tmp = dir.join(format!("{COUNT_FILE}.tmp"));
+        let body = serde_json::json!({ "period": key, "used": used, "others": others }).to_string();
+        {
+            let mut f = std::fs::File::create(&tmp)?;
+            io::Write::write_all(&mut f, body.as_bytes())?;
+            f.sync_all()?;
+        }
+        std::fs::rename(&tmp, dir.join(COUNT_FILE))?;
+        Ok(())
+    })
 }
 
 /// Reads the count from the engine's state folder. Called on every engine start; a second call with the same folder
@@ -729,7 +756,9 @@ pub fn init(dir: &Path) {
         return;
     }
     c.dir = Some(dir.to_path_buf());
-    c.key = period_key(c.period, c.month_start, today());
+    let day = today();
+    c.key = period_key(c.period, c.month_start, day);
+    c.key_day = Some(day);
     let disk: Option<Saved> = std::fs::read(dir.join(COUNT_FILE)).ok().and_then(|b| serde_json::from_slice(&b).ok());
     c.saved = 0;
     c.lease = 0;
@@ -923,6 +952,11 @@ pub fn status_json() -> serde_json::Value {
         "limit_bytes": if limit == NO_LIMIT { 0 } else { limit },
         "period": period.word(),
         "mobile_bps": bps,
+        "mobile_attempts": MOBILE_ATTEMPTS.load(Ordering::Relaxed),
+        "mobile_failures": MOBILE_FAILURES.load(Ordering::Relaxed),
+        "mobile_connected": MOBILE_CONNECTED.load(Ordering::Relaxed),
+        "mobile_bytes": MOBILE_BYTES.load(Ordering::Relaxed),
+        "mobile_received_bytes": MOBILE_RECEIVED_BYTES.load(Ordering::Relaxed),
         "mobile_conns": conns,
         "bind_failed": bind_failed,
         "bind_errno": LAST_BIND_ERRNO.load(Ordering::Relaxed),
@@ -995,6 +1029,8 @@ pub fn relay_url(rt: &tokio::runtime::Handle, usage: RelayUse) -> Option<String>
         let Ok(listener) = TcpListener::from_std(std_listener) else { return };
         loop {
             let Ok((s, _)) = listener.accept().await else { continue };
+            // The loopback handshake exchanges several short messages before relaying data.
+            let _ = s.set_nodelay(true);
             let r = r2.clone();
             tokio::spawn(async move {
                 let _ = serve(s, &r).await;
@@ -1135,6 +1171,7 @@ where
         }
         MOBILE_BYTES.fetch_add(n as u64, Ordering::Relaxed);
         if downstream {
+            MOBILE_RECEIVED_BYTES.fetch_add(n as u64, Ordering::Relaxed);
             connect_works();
         }
         if w.write_all(&buf[..n]).await.is_err() {
@@ -1567,6 +1604,7 @@ mod tests {
         set_network(9);
         let (_held, port) = refusing_port();
         assert_eq!(status_json()["mobile_failing"], false);
+        let before = status_json();
         // Torrent peers refuse all the time on a line that works: they never count.
         for _ in 0..5 {
             assert!(connect_on("127.0.0.1", port, RelayUse::Peers).await.is_err());
@@ -1577,6 +1615,11 @@ mod tests {
             assert!(connect_on("127.0.0.1", port, RelayUse::Downloads).await.is_err());
         }
         assert_eq!(status_json()["mobile_failing"], true);
+        let after = status_json();
+        for key in ["mobile_attempts", "mobile_failures"] {
+            assert_eq!(after[key], before[key].as_u64().unwrap() + 8);
+        }
+        assert_eq!(after["mobile_connected"], before["mobile_connected"]);
         assert_eq!(lost_pause(Duration::from_secs(5)), FAILING_PAUSE);
         // A mobile byte ends the run of failures.
         connect_works();
@@ -1602,6 +1645,7 @@ mod tests {
     #[test]
     fn relay_carries_bytes_with_the_password_and_refuses_without() {
         let _g = test_lock();
+        let before = status_json();
         let d = tmpdir("relay");
         fresh(&d, 100 * 1024 * 1024);
         let rt = tokio::runtime::Builder::new_multi_thread().enable_all().worker_threads(2).build().unwrap();
@@ -1643,6 +1687,13 @@ mod tests {
             s.read_to_end(&mut got).await.unwrap();
             assert_eq!(got, b"hello from the far side");
             assert!(COUNT.lock().used >= 23);
+            let after = status_json();
+            for key in ["mobile_attempts", "mobile_connected"] {
+                assert_eq!(after[key], before[key].as_u64().unwrap() + 1);
+            }
+            for key in ["mobile_bytes", "mobile_received_bytes"] {
+                assert_eq!(after[key], before[key].as_u64().unwrap() + got.len() as u64);
+            }
 
             // A wrong password is refused.
             let mut s = TcpStream::connect(addr).await.unwrap();

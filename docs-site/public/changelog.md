@@ -14,7 +14,7 @@ What changed in each Maglev release, newest first.
 
 #### 1.8 · What's new
 
-- **Tab groups** let you switch tabs with one tap in the new bottom strip.
+- **Tab groups** let you open links in the background and switch tabs from the bottom strip.
 - **Files** lets you search and filter videos, photos and other files on a page.
 - **Batch downloads** let you rename files and choose a folder before saving.
 - **Saved passwords** let you sign in to sites from Maglev’s browser.
@@ -26,14 +26,18 @@ What changed in each Maglev release, newest first.
 - **Site icons** appear in tabs, history, bookmarks and on the start page.
 - **Browser downloads** show progress on the download button when the size is known.
 - **Large downloads** can finish sooner when a free connection helps with a slow part.
+- **Sound quality** lets you pick an available audio bitrate for your video.
 - **Photo posts** let you preview pictures and choose which to save.
 - **Backups** let you choose what to save and restore.
 - **Temporary messages** can be swiped away without triggering Undo or Retry.
+- **Occasional reminders** start on unless you’ve already turned them off.
 
 #### 1.8 · What's fixed
 
 - **Bulk delete** tells you when Maglev can’t confirm that files were deleted.
 - **Wi-Fi downloads** can start before Android finishes checking a working connection.
+- **Closing the last tab** leaves the tab list empty, even after a restart.
+- **Streaming videos** no longer show a warning just because the player is still loading.
 - **Closing private tabs** keeps regular tabs signed in on phones that support separate browser profiles.
 - **Open folder** can take you to Downloads if the saved folder won’t open.
 - **Shared torrents** keep your queue choice if you have to pick the file again.

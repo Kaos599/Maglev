@@ -342,6 +342,9 @@ class MaglevEngineModule : Module() {
 
     /** The engine session and adding torrents. */
     private fun ModuleDefinitionBuilder.engineFunctions() {
+        AsyncFunction("periodicBackup") { command: String, payload: String ->
+            PeriodicBackup.execute(requireContext(), command, payload)
+        }
         AsyncFunction("init") { config: Map<String, Any?>, promise: Promise ->
             engine(promise) { EngineHost.init(config) }
         }
@@ -372,6 +375,12 @@ class MaglevEngineModule : Module() {
         }
         AsyncFunction("cancelResolve") { infoHash: String, promise: Promise ->
             io(promise) { EngineHost.cancelResolve(infoHash) }
+        }
+        Function("trackerDefaults") {
+            requireContext().getSharedPreferences("trackers", Context.MODE_PRIVATE).getString("state", null)
+        }
+        Function("saveTrackerDefaults") { json: String ->
+            requireContext().getSharedPreferences("trackers", Context.MODE_PRIVATE).edit().putString("state", json).commit()
         }
         AsyncFunction("addTorrent") { source: String, options: Map<String, Any?>?, promise: Promise ->
             io(promise) { EngineHost.addTorrent(source, options ?: emptyMap()) }
@@ -604,7 +613,7 @@ class MaglevEngineModule : Module() {
             io(promise) { EngineHost.shareDebugLog(uri) }
         }
         AsyncFunction("getPlaybackSupport") { promise: Promise ->
-            EngineHost.scope.launch { promise.resolve(CodecProbe.get(context)) }
+            EngineHost.ioScope.launch { promise.resolve(CodecProbe.get(context)) }
         }
         AsyncFunction("getPieceBitfield") { id: String, promise: Promise ->
             EngineHost.scope.launch { promise.resolve(EngineHost.pieceBitfield(id)) }
@@ -644,6 +653,10 @@ class MaglevEngineModule : Module() {
         }
         AsyncFunction("cancelTakeOver") { id: String, promise: Promise ->
             io(promise) { EngineHost.cancelTakeOver(id) }
+        }
+        Function("streamPreviewToken") { com.maglev.engine.preview.StreamPreviewActivity.tokens.next() }
+        AsyncFunction("previewStream") { url: String, kind: String, token: Int, promise: Promise ->
+            com.maglev.engine.preview.StreamPreviewActivity.open(appContext.currentActivity, url, kind, token, promise)
         }
         AsyncFunction("openStream") { url: String, mime: String, title: String, promise: Promise ->
             io(promise) { EngineHost.openStream(url, mime, title) }
@@ -861,6 +874,9 @@ class MaglevEngineModule : Module() {
 
         // False when this phone has no working WebView (Chrome and Android System WebView both off or broken): the
         // browser, browser sign-in and the Cloudflare check are hidden. Sync, so a screen can decide before it renders.
+        AsyncFunction("browserProxy") { address: String?, promise: Promise ->
+            com.maglev.engine.browser.BrowserProxy.configure(address) { promise.resolve(it) }
+        }
         Function("webViewAvailable") { WebViewSupport.available(context) }
 
         // Whether this is a phone where work ahead of time costs too much memory (WebViewSupport.lowMemory).
@@ -1205,6 +1221,7 @@ class MaglevEngineModule : Module() {
             OnViewDestroys { view: MaglevBrowserView -> view.destroyBrowser() }
         }
         View(TabThumbnailView::class) {
+            Prop("privateMode") { view: TabThumbnailView, value: Boolean -> view.privateMode = value }
             Prop("documentId") { view: TabThumbnailView, id: String? -> view.documentId = id.orEmpty() }
             Prop("tabId") { view: TabThumbnailView, id: String? -> view.tabId = id.orEmpty() }
             Prop("address") { view: TabThumbnailView, url: String? -> view.address = url.orEmpty() }

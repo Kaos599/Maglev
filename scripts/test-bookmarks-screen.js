@@ -40,6 +40,23 @@ check('trims the query', f('  ubuntu ') === '1');
 check('no match gives an empty list', f('zzz') === '');
 check('keeps stored order for several matches', f('.org') === '2,3');
 
+// A new character narrows a complete search, but can reveal a match after the cap.
+const cache = {};
+const search = (items, q, limit) => filterBookmarks(items, q, limit, cache);
+const docs = [
+  mk('a', 'React state', 'https://react.dev/learn/state'),
+  mk('b', 'React refs', 'https://react.dev/learn/refs'),
+  mk('c', 'React Suspense', 'https://react.dev/reference/react/Suspense'),
+];
+check('narrowing a capped search finds matches beyond the cap',
+  search(docs, 'react', 2).length === 2 && search(docs, 'react suspense', 2)[0]?.id === 'c');
+check('editing a query can find different matches', search(docs, 'react refs', 2)[0]?.id === 'b');
+const mutableResult = search(docs, 'react');
+mutableResult.length = 0;
+check('callers can change the returned list without changing a later search', search(docs, 'react suspense')[0]?.id === 'c');
+const renamed = [...docs.slice(0, 2), { ...docs[2], title: 'Streaming UI' }];
+check('search uses the latest bookmark snapshot', search(renamed, 'streaming')[0]?.id === 'c');
+
 // 2. Route and screen.
 check('screen file exists', exists('app/browser-bookmarks.tsx'));
 const screen = exists('app/browser-bookmarks.tsx') ? read('app/browser-bookmarks.tsx') : '';
@@ -68,13 +85,13 @@ check('Bookmarks row comes before the History row', bm > 0 && hist > bm);
 check('Bookmarks row uses the bookmark icon and menuRow copy', /icon="bookmark"\s+title=\{bookmarkCopy\.menuRow\}/.test(browser));
 check('Bookmarks row sits outside the page-only block', (() => {
   const row = browser.indexOf('bookmarkCopy.menuRow');
-  const pageOnlyEnd = browser.indexOf(') : null}', browser.indexOf('<BookmarkToggle'));
-  return row > pageOnlyEnd;
+  const start = browser.lastIndexOf('{hasPage ? (', row);
+  return start >= 0 && /<\/>\s*\) : null\}\s*<ListRow\s+icon="bookmark"\s+title=\{$/.test(browser.slice(start, row));
 })());
 
 // 4. Start page.
 const start = read('components/browser/StartPage.tsx');
-check('start page caps tiles at 8', /START_BOOKMARK_LIMIT\s*=\s*8/.test(start) && /bookmarksIn\(bookmarks, folders, ''\)\.slice\(0, START_BOOKMARK_LIMIT - folderTiles\.length\)/.test(start));
+check('start page caps tiles at 8', /START_BOOKMARK_LIMIT\s*=\s*8/.test(start) && /const slots = START_BOOKMARK_LIMIT - folderTiles\.length/.test(start) && /bookmarksIn\(bookmarks, folders, ''\)\.slice\(0, slots\)/.test(start));
 check('See all link goes to /browser-bookmarks', /router\.push\('\/browser-bookmarks'\)/.test(start));
 check('See all shows whenever there is a bookmark', /!nothingSaved\s*\?\s*\(\s*<PressableScale[\s\S]{0,200}browser-bookmarks/.test(start) && !/bookmarks\.length\s*>\s*START_BOOKMARK_LIMIT/.test(start));
 check('See all has its own label', /bookmarkCopy\.seeAllBookmarksLabel/.test(start));

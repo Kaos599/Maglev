@@ -10,8 +10,8 @@ node scripts/check-models.js specs/news-reminders --jobs 1
 
 ```mermaid
 stateDiagram-v2
-  [*] --> Off
-  Off --> Waiting: opt in
+  [*] --> Waiting
+  Off --> Waiting: switch on
   Waiting --> Off: switch off
   Waiting --> Waiting: miss a moment or fail a check
   Waiting --> Visible: eligible milestone or upgrade
@@ -42,7 +42,7 @@ The cooldown starts with the post. Waiting includes the entire cooldown and any 
 | NoCatchUp | The count and version identify all passed opportunities. Replaying a skipped key with eligibility restored cannot post it. |
 | RefusalPolicy | An independent record of the last explicit answer checks each refusal. Refuse, swipe, refuse must lock. Refuse, open, refuse must leave one strike and keep news enabled. |
 | Stopped | The second consecutive refusal prevents re-enabling. An off switch leaves no card. |
-| CanNotify | With a free slot, consent and elapsed gap, each next valid event has a path to its intended message, including both the priority and fallback choices in a collision. This checks reachability at the boundary without promising that anyone opts in. |
+| CanNotify | With a free slot, consent and elapsed gap, each next valid event has a path to its intended message, including both the priority and fallback choices in a collision. This checks reachability at the boundary. |
 
 [Lifetimes](Lifetimes.tla) starts at four earned completions with one additional pre-rollout success already receipted. A new link, a torrent and a second download of the link can bring the count to seven. Success keys survive restart. Running observations can arrive late, repeat after a recheck or never arrive. Only the first receipt for a new success feeds one logical completion to News.
 
@@ -67,7 +67,7 @@ Trace the approved rules through [completion receipts](../../native/maglev-core/
 
 | Action | Source and acceptance check |
 | --- | --- |
-| Init, Switch | [Notifications settings](../../app/settings/notifications.tsx), the switch on the last [setup](../../app/onboarding.tsx) step (starts off; Continue with it off turns nothing on) and [search](../../utils/settingsIndex.ts). Verify default off, persist, find, toggle, cancel and lock on API 24 and 36. |
+| Init, Switch | [Notifications settings](../../app/settings/notifications.tsx), the switch on the last [setup](../../app/onboarding.tsx) step (reads the saved choice; a new store starts on) and [search](../../utils/settingsIndex.ts). Verify default on, saved opt-outs, persist, find, toggle, cancel and lock on API 24 and 36. |
 | Add, Complete | Persist a generation before work starts and record success with the completed state. Test a re-add with the same ID, a cancelled transfer and a pre-rollout finished row. |
 | ObserveRunning, ObserveFinished, Finish | [EngineHost](../../modules/maglev-engine/android/src/main/java/com/maglev/engine/EngineHost.kt) currently requires a previous unfinished observation in both `detectCompletions` and `detectDownloadCompletions`. Keep those notification detectors separate. For each engine, start at four, add and finish before polling, then consume the durable success. Expect five and one milestone decision. Replay after restart, recheck and consume again. Expect no change. Race two distinct finishes and expect six with just one fifth milestone. |
 | Restart (Lifetimes) | Kill before receipt commit and after commit but before acknowledgement. Recover the count exactly once in both cases, with no delayed reminder. |
@@ -85,18 +85,18 @@ Each configuration checks its named rule on the shortest counterexample. A step 
 
 | Configuration | Fault | Rule | Steps |
 | --- | --- | --- | --- |
-| NotesFirst | Choose notes over an eligible simultaneous milestone | MilestoneFirst | 3 |
-| CatchUp | Replay an expired opportunity once gates allow delivery | NoCatchUp | 4 |
-| SwipeResets | Forget the first refusal on swipe and allow news after the next refusal | RefusalPolicy | 12 |
-| OpenKeeps | Keep a refusal across an open and stop news after one more refusal | RefusalPolicy | 12 |
-| StaleNote | Leave the first note visible through another upgrade | CurrentNotes | 4 |
+| NotesFirst | Choose notes over an eligible simultaneous milestone | MilestoneFirst | 2 |
+| CatchUp | Replay an expired opportunity once gates allow delivery | NoCatchUp | 3 |
+| SwipeResets | Forget the first refusal on swipe and allow news after the next refusal | RefusalPolicy | 11 |
+| OpenKeeps | Keep a refusal across an open and stop news after one more refusal | RefusalPolicy | 11 |
+| StaleNote | Leave the first note visible through another upgrade | CurrentNotes | 3 |
 | EdgeOnly | Require a running observation before crediting success | FirstFinished | 2 |
-| EarlyUpdate | Opt in and upgrade before five | FifthFirst | 2 |
-| ShortGap | Post again too soon | Fortnight | 4 |
-| Overwrite | Replace a still visible card after the gap | OneSlot | 6 |
-| Duplicate | Repost a consumed key | Once | 7 |
-| ForgetStop | Allow the switch after two refusals | Stopped | 9 |
-| ResetOnRestart | Lose the cooldown on restart | NoClockReset | 4 |
+| EarlyUpdate | Upgrade before five downloads | FifthFirst | 1 |
+| ShortGap | Post again too soon | Fortnight | 3 |
+| Overwrite | Replace a still visible card after the gap | OneSlot | 5 |
+| Duplicate | Repost a consumed key | Once | 6 |
+| ForgetStop | Allow the switch after two refusals | Stopped | 8 |
+| ResetOnRestart | Lose the cooldown on restart | NoClockReset | 3 |
 | AtNight, DuringDownload | Ignore quiet hours or a running transfer | GoodMoment | 1 each |
 | UsedFeature | Always pick Browser | Unused | 1 |
 | SharedChannel | Blocking news also changes transfer settings | Independent | 1 |

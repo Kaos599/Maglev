@@ -96,7 +96,7 @@ export function moreTemplate(C, cmp, dlStrings) {
   const out = {
     'alt.breadcrumb': 'Compare apps',
     'alt.caption': 'Maglev compared with {{APP}}',
-    'alt.meta': "Checked {{DATE}} against {{APP}}'s own pages and store listing. Anything those pages don't list counts as No.",
+    'alt.meta': "Checked {{DATE}} against {{APP}}'s own pages and store listing.",
     'alt.tableTitle': 'Side by side',
     'alt.tableIntro.home': "{{APP}}'s main area comes first, followed by where the two apps differ. The [full comparison](compare) has every row.",
     'alt.tableIntro.diff': 'Only the rows where the two apps differ. The [full comparison](compare) has every row.',

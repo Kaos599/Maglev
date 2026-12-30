@@ -36,22 +36,29 @@ impl MaglevEngine {
     }
 
     /// Both passes read folders, stat every file of every torrent and write files with a flush to the disk. On a big
-    /// library that blocks for long stretches, and the runtime has only two workers, which also carry every transfer
-    /// and the stream server: run there, a pass stalls them all. So each pass runs on the blocking pool instead.
-    pub(super) fn start_tick_loop(self: &Arc<Self>) {
+    /// library that can block for long stretches. Run each pass on the blocking pool to leave the shared
+    /// workers available for transfers and the stream server.
+    pub(super) fn start_tick_loop(self: &Arc<Self>, first_delay: Duration) {
         let me = self.clone();
         let handle = self.handle.clone();
         let jh = self.handle.spawn(async move {
-            let mut iv = tokio::time::interval(Duration::from_secs(1));
+            let first = tokio::time::Instant::now() + first_delay;
+            let mut iv = tokio::time::interval_at(first, Duration::from_secs(1));
             iv.set_missed_tick_behavior(MissedTickBehavior::Skip);
             let mut passes: u64 = 0;
             loop {
-                iv.tick().await;
-                passes += 1;
+                let periodic = tokio::select! {
+                    _ = iv.tick() => true,
+                    _ = me.check_wake.notified() => false,
+                };
                 let e = me.clone();
                 // Awaited, so a slow pass delays the next one (missed seconds are skipped) and passes never pile up.
                 // A panic in one tick must not stop the loop.
                 let _ = off_workers(&handle, move || async move { e.tick().await }).await;
+                if !periodic {
+                    continue;
+                }
+                passes += 1;
                 // The file health scan runs on its own thread, outside the tick lock, because fixing a torrent can
                 // mean a recheck. Not awaited; while one still runs, the next is skipped before it takes a thread
                 // (`scan_file_health` also refuses to overlap itself).
@@ -214,6 +221,19 @@ impl MaglevEngine {
                         m.last_error = Some(ErrorInfo { code, message });
                     }
                     m.queued = false;
+                });
+            } else if matches!(rq, RqState::Initializing { .. }) {
+                // A check already in flight keeps its original start-paused mode. Wake
+                // the planner when it lands paused, never replay an old resume decision.
+                // A stopped check must not keep the handle alive indefinitely.
+                let wake = self.check_wake.clone();
+                let h = h.clone();
+                self.handle.spawn(async move {
+                    if let Ok(Ok(())) = tokio::time::timeout(Duration::from_secs(1), h.wait_until_initialized()).await {
+                        if rq_state(&h.stats()) == RqState::Paused {
+                            wake.notify_one();
+                        }
+                    }
                 });
             }
         }

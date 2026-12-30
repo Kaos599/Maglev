@@ -129,12 +129,17 @@ check('Settings reset leaves unpublished staged links and torrents in recoverabl
   publication.includes('StorageManager.destinationLost(id,') &&
   publication.includes('val copyFailed = failedBefore || stuck || lostDestination') &&
   publication.includes('val copyFailed = lostDestination ||'));
+check('a staged link fails for a missing name, never for time waiting on another copy',
+  publication.includes('val stuck = awaitingCopy && ((d["name"] as? String).isNullOrBlank()') &&
+  (publication.match(/copying\.historyUnavailable\(/g) || []).length === 2 &&
+  (host.match(/if \(generations\?\.known\(id\) != true\) \{\s*copying\.missingHistory\(/g) || []).length === 2 &&
+  !host.includes('copyPendingSince') && !host.includes('COPY_START_GRACE_MS'));
 check('a lost destination cannot trigger a Saved notice for a link or torrent',
   /val lost = c != null && reportLostDestination[\s\S]*?if \(!lost && c != null && CompletionPolicy/.test(host) &&
   /val lost = reportLostDestination\(c, DL_PREFIX \+ id, folder, key, id, name\) \{\s+stagedDownloadTree\(c, d, id, it, downloads\)\s+\}\s+if \(lost\) continue\s+batchDoneLock.register\(key\) \{\s+noticeBatch.recordSaved/.test(host));
-const poll = host.slice(host.indexOf('private fun pollLocked'), host.indexOf('private fun copyCannotStart'));
+const poll = host.slice(host.indexOf('private fun pollLocked'), host.indexOf('private fun withFileMissing'));
 check('claim both copy kinds before service reconciliation and start only afterward',
-  /val copyPoll = copying\.snapshot\(\)[\s\S]*copyStagedTorrents\(torrents, copyPoll\)[\s\S]*copyStagedDownloads\(downloads, copyPoll\)[\s\S]*driveService\([\s\S]*copies\.forEach \{ it\.start\(\) \}/.test(poll) &&
+  /val copyPoll = copying\.snapshot\(\)[\s\S]*copyStagedTorrents\(torrents, copyPoll\)[\s\S]*copyStagedDownloads\(downloads, copyPoll\)[\s\S]*copying\.turns\(copyPoll, candidates\.keys\)[\s\S]*driveService\([\s\S]*copies\.forEach \{ it\.start\(\) \}/.test(poll) &&
   (host.match(/ioScope\.launch\(start = CoroutineStart\.LAZY\)/g) || []).length >= 2);
 check('copy work holds the service and defers auto exit',
   /val realWork = .*copying\.isNotEmpty\(\)/.test(host) && /fun checkAutoExit[\s\S]{0,180}copying\.isNotEmpty\(\)/.test(host));
@@ -194,7 +199,7 @@ check('a stale receipt defers both kinds of copy until a fresh snapshot',
   /copying\.changeRows \{\s*if \(copyPoll !== copying\.snapshot\(\) \|\| id in copying\) return@changeRows null\s*synchronized\(selectionLock\) \{\s*currentCopy\(c, id, id, folder, treeStr\)\.also \{ copied ->\s*if \(copied == true\) \{\s*recordTorrentPublication\(generations, id, replay = true\)/.test(host) &&
   /copying\.changeRows \{\s*if \(copyPoll !== copying\.snapshot\(\) \|\| key in copying\) return@changeRows null\s*synchronized\(downloadReceiptLock\) \{\s*currentCopy\(c, key, id, folder, treeStr\)\.also \{ copied ->\s*if \(copied == true\) recoverLinkPublication\([^\n]+\)\s*}\s*}\s*} \?: continue/.test(host));
 check('copy ownership rejects stale polls and keeps one worker until its own finish',
-  /@Synchronized fun start\(\s*poll: Any, key: String, snapshot: NewsCompletions\.Snapshot\?, targets: Set<String> = emptySet\(\),\s*\): Work\? \{\s*if \(epoch !== poll \|\| key in this \|\| cleanups\.any \{ overlaps\(it\.targets, targets\) }\) return null\s*return Work\(key, snapshot, targets\)\.also \{ active\[key\] = it }/.test(owners) &&
+  /@Synchronized fun start\(\s*poll: Any, key: String, snapshot: NewsCompletions\.Snapshot\?, targets: Set<String> = emptySet\(\),\s*\): Work\? \{\s*if \(epoch !== poll \|\| active\.size >= maxActive \|\| key in this \|\| cleanups\.any \{ overlaps\(it\.targets, targets\) }\) return null\s*missingSince\.remove\(key\)\s*waiting\.remove\(key\)\s*return Work\(key, snapshot, targets\)\.also \{ active\[key\] = it }/.test(owners) &&
   /@Synchronized fun retire\(key: String, delete: Boolean, clear: \(\) -> Unit\) \{\s*epoch = Any\(\)/.test(owners) &&
   /@Synchronized fun finish\(work: Work\) \{\s*active\.remove\(work\.key, work\)/.test(owners));
 check('cleanup reservation excludes stale, overlapping and in-flight work until the owner finishes',
@@ -238,9 +243,10 @@ check('staged link cleanup reserves its targets before freeing and releases them
   /reservation = copying\.reserveCleanup\(copyPoll, copyTargets\(folder, tree\.toString\(\)\) \+ "row:\$key", awaitWork = key\)\s*\?: return[\s\S]*?StorageManager\.copiedUri\(c, key\) != doc[\s\S]*?StorageManager\.freeStagedDownload\([\s\S]*?finally \{\s*reservation\?\.let\(copying::finishCleanup\)\s*copying\.endFileChange\(id, change\)/.test(host));
 check('a late claim rechecks the durable receipt before starting another copy',
   ['key', 'id'].every(key => {
-    const start = host.indexOf('val work = copying.start(copyPoll, ' + key + ', generations, copyTargets(folder, treeStr) + "row:$' + key + '") ?: continue');
+    const start = host.indexOf('val work = copying.start(copyPoll, ' + key + ', generations, copyTargets(folder, treeStr) + "row:$' + key + '") ?: return@claim null');
     if (start < 0) return false;
-    const end = host.indexOf('} finally {', start);
+    const end = host.indexOf('worker.invokeOnCompletion {', start);
+    if (end < 0 || !host.slice(end, host.indexOf('return jobs', end)).includes('copying.finish(work)')) return false;
     const claim = host.slice(start, end);
     const checkAt = claim.indexOf('if (StorageManager.publishedTree(c, ' + key + ', folder) != null) return@launch');
     return checkAt > 0 && checkAt < claim.indexOf('copyOne');

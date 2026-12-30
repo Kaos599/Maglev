@@ -77,9 +77,10 @@ async function main() {
   }
   const native = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/VideoWork.kt');
   assert.match(native, /fun mayUseAccount\([\s\S]{0,200}catch \(_: Exception\) \{ true \}/, 'unknown grant state retains Stop');
-  assert.match(native, /row\["usesAccount"\] = mayUseAccount\([^\n]*"waitingNetwork"/, 'a network wait still offers revocation');
-  assert.match(native, /row\["usesAccount"\] = mayUseAccount\([\s\S]{0,250}SignInGrants\.sitesOf\(/, 'queue list uses the fail-closed helper');
-  assert.match(native, /if \(state != "undoing" && PlaylistQueue\.cleanupPending\(it\.optString\("id"\)\)\) row\["cleanupPending"\] = true/,
+  assert.match(native, /liveQueueStates = setOf\("running", "waitingNetwork"\)/, 'a network wait still offers revocation');
+  assert.match(native, /val grants by lazy [^\n]*SignInGrants\.activeQueues\(c, liveIds\)/, 'one fresh grant read per interested poll');
+  assert.match(native, /row\["usesAccount"\] = mayUseAccount\(item\.state in liveQueueStates, held\) \{ item\.id in grants\.getOrThrow\(\) \}/, 'grant read errors still use the fail-closed helper');
+  assert.match(native, /if \(item\.state != "undoing" && PlaylistQueue\.cleanupPending\(item\.id\)\) row\["cleanupPending"\] = true/,
     'only a close that failed is offered to the person: not one under way, not one a start will finish, not a running Undo');
   assert.match(native, /optBoolean\("cleanupDue"\)[\s\S]{0,150}Finish stopping this list first/, 'unfinished cleanup cannot be silently dismissed');
   const playlist = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/PlaylistQueue.kt');

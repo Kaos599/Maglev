@@ -22,7 +22,7 @@ function checkHttpAuthScreens() {
   const tab = read('components/browser/TabWebView.tsx');
   const copy = read('constants/copy.ts');
   check('a prompt hidden by another app stays open', /\{auth && auth\.privateMode === !!privateMode \? \(\s*<HttpAuthDialog[^>]*visible=\{active\}/.test(tab) &&
-    /<Dialog\s+visible=\{visible && !waiting\}/.test(dialog));
+    /<Sheet\s+variant="full"\s+scroll\s+visible=\{visible && !waiting\}/.test(dialog));
   check('TalkBack hears a rejected sign-in and a failed save', /<Note alert>\{c\.box\.refused\}/.test(dialog) && /<Note alert>\{error\}/.test(dialog) &&
     /accessibilityRole=\{alert \? 'alert' : undefined\}[\s\S]*accessibilityLiveRegion=\{alert \? 'assertive' : 'none'\}/.test(dialog));
   check('a site cannot fill the dialog with its realm', /<Note lines=\{2\}>\{c\.area\(realm\)\}<\/Note>/.test(dialog) && /numberOfLines=\{lines\}/.test(dialog));
@@ -315,19 +315,48 @@ async function main() {
     const ts = require('typescript'), vm = require('node:vm');
     const compile = code => ts.transpileModule(code, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
     const br = read('app/browser.tsx'), add = read('app/add-download.tsx');
-    const pickCode = compile(br.slice(br.indexOf('  const pickFile ='), br.indexOf('  const copy = async', br.indexOf('  const pickFile ='))) + '\npickFile(item)');
+    const pickCode = compile(br.slice(br.indexOf('  const openFoundFile ='), br.indexOf('  const copy = async', br.indexOf('  const openFoundFile ='))) + '\npickFile(item)');
+    const guardCode = compile(br.slice(br.indexOf('  const downloadHandoff ='), br.indexOf('  const targetVisit =')) + '\nafterDownloadSheet');
+    const tryHandoff = (change) => {
+      const state = { id: 'tab', view: 'browser', private: false, page: { url: video, documentId: 'id', session: 'browser-session' } };
+      const screenUp = { current: true }, activeIdRef = { current: 'tab' }, tabs = { ref: { current: state } };
+      const focused = true, refs = [];
+      const waiting = [];
+      const after = vm.runInNewContext(guardCode, {
+        useRef: (current) => { const ref = { current }; refs.push(ref); return ref; }, useCallback: f => f, activeIdRef, screenUp, tabs, focused,
+        getTabData: () => ({ page: state.page }), tabIsPrivate: () => state.private,
+        instanceId: 'browser', getViewOwner: () => state.view, activeTab: (v) => ({ id: v.id }),
+        afterSheetCloses: (f) => waiting.push(f),
+      });
+      let opened = 0;
+      after(() => { opened++; });
+      check('Files handoff waits for the closing window', opened === 0);
+      change?.({ state, screenUp, activeIdRef, after, refs });
+      for (const run of waiting) run();
+      return opened;
+    };
     const addCode = compile(add.slice(add.indexOf('  const showReadError ='), add.indexOf('  const updateReaderAndRetry =')) +
       add.slice(add.indexOf('  const lastIncoming ='), add.indexOf('  // Free space refreshes')));
     const link = await import('../modules/maglev-engine/src/downloadLink.ts');
     const shared = { ...er, ...link, ...await import('../utils/videoSites.ts'), ...await import('../utils/videoPlaylist.ts'),
       ...await import('../utils/linkRecognised.ts') };
     const video = 'https://www.youtube.com/watch?v=abcdefghijk';
+    check('Files handoff opens from the same visit', tryHandoff() === 1);
+    check('Files handoff drops a closed tab', tryHandoff(({ state }) => { state.id = 'next-tab'; }) === 0);
+    check('Files handoff drops a new document at the same address', tryHandoff(({ state }) => { state.page.documentId = 'reload'; }) === 0);
+    check('Files handoff drops a changed private session', tryHandoff(({ state }) => { state.page.session = 'other-session'; }) === 0);
+    check('Files handoff drops a changed privacy mode', tryHandoff(({ state }) => { state.private = true; }) === 0);
+    check('Files handoff drops the superseded action', tryHandoff(({ after }) => { after(() => {}); }) === 0);
+    check('Files handoff drops a blurred browser even while it owns the WebView', tryHandoff(({ refs }) => { refs[1].current = false; }) === 0);
+    check('Files handoff drops a previous focus session after returning', tryHandoff(({ refs }) => { refs[2].current++; }) === 0);
+    check('Back cancels a pending sheet handoff', /handleBack = useCallback\(\(\): boolean => \{\s*downloadHandoff\.current\+\+/.test(br));
+
     const vimeo = 'https://vimeo.com/123456';
     const pick = (url, flags = {}, expectAdd = true) => {
       let route;
       vm.runInNewContext(pickCode, { ...shared, item: { kind: 'video', url }, page: { url: 'https://blog.test/' },
         earlyVisit: { visible: true, privateTab: false, privateMode: false, signingIn: false, ...flags },
-        openTarget() {}, isInstaller: () => false, randomUUID: require('node:crypto').randomUUID, privateParam: () => ({}), setTrayOpen() {},
+        openTarget() {}, afterDownloadSheet: (go) => go(() => true), isInstaller: () => false, randomUUID: require('node:crypto').randomUUID, privateParam: () => ({}), setTrayOpen() {},
         router: { push: target => { route = target; } } });
       if (expectAdd) check('Files goes to Add', route?.pathname === '/add-download');
       return route?.params ?? {};
@@ -496,7 +525,7 @@ async function main() {
     check('a failed read behind the open form leaves the form', !behind.to && behind.phase === null, JSON.stringify(behind));
     check('the card says that a file is known, or still asked about, only while the page is read', /val file = \(phase == Phase\.READING \|\| phase == Phase\.SLOW\) && \(host\.knownFile\(\) != null \|\| host\.asking\(\)\)/.test(read('modules/maglev-engine/android/src/main/java/com/maglev/engine/share/QuickVideoFlow.kt')));
   }
-  // Add a link: the "is it a file" check beside the page read, with the screen's own code and a clock 250 times as fast.
+  // Add a link: exercise the screen's probe/read race on a virtual clock.
   {
     const ts = require('typescript'), vm = require('node:vm');
     const add = read('app/add-download.tsx');
@@ -507,14 +536,25 @@ async function main() {
       ...await import('../utils/videoPlaylist.ts'), ...await import('../utils/linkRecognised.ts'), ...await import('../utils/signIn.ts'),
       ...await import('../utils/downloadCopy.ts'), ...await import('../utils/readerSites.ts') };
     const pageOf = JSON.stringify(JSON.parse(read('scripts/fixtures/video-sites/one-address.json')).tmz.read);
-    const later = (ms, value) => new Promise((resolve) => setTimeout(() => resolve(value), ms / 250));
     const run = async (url, { check: [checkMs, answer], read: [readMs, found] }, handed = { url: '', page: '', file: false }) => {
+      let now = 0;
+      let nextTimer = 0;
+      const timers = new Map();
+      const schedule = (fn, ms) => {
+        const id = ++nextTimer;
+        timers.set(id, { fn, at: now + ms });
+        return id;
+      };
+      const later = (ms, value) => new Promise(resolve => schedule(() => resolve(value), ms));
+      class TestDate extends Date {
+        static now() { return now; }
+      }
       const s = { reads: 0, cancels: 0, phases: [] };
       const token = { current: 0 }, readIdRef = { current: null };
       const set = (key) => (v) => { s[key] = v; };
       const cancelRead = () => { if (readIdRef.current) s.cancels++; readIdRef.current = null; };
       const submit = vm.runInNewContext(consts + code + '\n;submit', { ...shared, token, readIdRef, cancelRead, privateOpen: false,
-        setTimeout: (f, ms) => setTimeout(f, ms / 250), clearTimeout, console, Date, Math, JSON, Promise, Set, Array, Object,
+        setTimeout: schedule, clearTimeout: id => timers.delete(id), console, Date: TestDate, Math, JSON, Promise, Set, Array, Object,
         useCallback: (f) => f, leftRef: { current: false }, urlRef: {}, linkHeadersRef: {}, allowLanRef: {}, privateLinkRef: { current: false }, privateAccountRef: { current: false }, setDetectedPrivate() {}, handed: { current: handed }, streamQualityRef: { current: '720p' },
         resetState: () => { token.current++; }, router: { push(to) { s.pushed = to; }, replace() {} }, infoHashToMagnet: () => null, normalizeIncoming: (x) => x,
         isTorrentSource: () => false, INVALID_TEXT: '', getLinkHeaders: async () => ({}), streamKindOfLink: () => null, probeStream: async () => ({ ok: false }),
@@ -525,9 +565,22 @@ async function main() {
         setProbe: set('probe'), setSite: set('site'), setSiteCode: set('siteCode'), setErrorView: set('error'), setPhase: (p) => { s.phases.push(p); },
         probeUrl: () => later(checkMs, answer),
         maglevEngine: { noteNewsUse() {}, videoSitesPeek: async () => null, videoSitesCancel() {}, videoSitesResolve: () => { s.reads++; return later(readMs, found); } } });
-      const began = Date.now();
-      await submit(url);
-      return { ...s, end: s.phases.at(-1), secs: (Date.now() - began) * 250 / 1000 };
+      let settled = false;
+      const submitted = submit(url).finally(() => { settled = true; });
+      // Drain promise continuations before advancing to the next timer. A continuation
+      // can cancel the timer or schedule another probe at the current virtual time.
+      await new Promise(setImmediate);
+      while (!settled) {
+        const next = [...timers].sort((a, b) => a[1].at - b[1].at)[0];
+        if (!next) throw new Error('link submission is pending with no timer left to run');
+        const [id, { fn, at }] = next;
+        timers.delete(id);
+        now = at;
+        fn();
+        await new Promise(setImmediate);
+      }
+      await submitted;
+      return { ...s, end: s.phases.at(-1), secs: now / 1000 };
     };
     const lego = 'https://www.lego.com/en-us/videos/themes/club/blocumentary', unknown = 'https://example.com/watch/1';
     const FOUND = { ok: true, json: pageOf }, NONE = { ok: false, code: 'SITE_NO_VIDEO' }, LOGIN = { ok: false, code: 'SITE_NEEDS_LOGIN', details: { site: 'lego.com' } };
@@ -1029,7 +1082,7 @@ async function main() {
         const cat = kt('filters/FilterCatalog.kt');
         const fixes = /FilterList\("maglev-fixes"[^\n]*/.exec(cat)?.[0] ?? '';
         check('wiring: Maglev fixes is carried by the APK only: never downloaded, so no address that does not exist yet can fail it', /refresh = false/.test(fixes) && !/raw\.githubusercontent|GitHubSource/.test(fixes));
-        check('wiring: a bundled list the phone has no copy of, or one only the APK carries, is taken from the APK and never fetched', /private fun fromApk\(list: FilterList, old: Meta\?\): Boolean = list\.bundled && \(!list\.refresh \|\| old == null\)/.test(store) && /if \(fromApk\(list, old\)\) \{[^}]*copyAsset\(c, id, target\)[\s\S]{0,600}?staged\[id\] = Staged\(m\)\s*continue\s*\}\s*try \{[\s\S]{0,400}?FilterFetch\.fetch\(list/.test(store));
+        check('wiring: a bundled list the phone has no copy of, or one only the APK carries, is taken from the APK and never fetched', /private fun fromApk\(list: FilterList, old: Meta\?\): Boolean = list\.bundled && \(!list\.refresh \|\| old == null\)/.test(store) && /if \(fromApk\(list, old\)\) \{[^}]*copyAsset\(c, id, target\)[\s\S]{0,600}?staged\[id\] = Staged\(m\)\s*continue\s*\}\s*try \{\s*val ready = pending/.test(store) && /!fromApk\(nextList, nextOld\)[\s\S]{0,950}?FilterFetch\.prefetch\([\s\S]{0,600}?FilterFetch\.fetch\(list/.test(store));
         check('wiring: taking a list from the APK never waits for the network rules and its row never says Downloading', /val ids = \(if \(held\) local \+ setAside else all\) - later/.test(store) && /val setAside = if \(kind == "download"\) \(all - local\)\.filter \{ kept\[it\] != null \}\.toSet\(\) else emptySet\(\)/.test(store) && /val later = if \(kind == "download" && !again\) \(all - local\)/.test(store) && /downloading = downloading \+ remote/.test(store));
         check('wiring: after an app update, a list only the APK carries is taken again when its copy in use differs', /apkShaLocked\(id\)\?\.let \{ it != m\.sha \}/.test(store));
       }
@@ -1154,6 +1207,10 @@ async function main() {
     check('scoped submission rejects stale or missing tracks without substituting audio',
       select(low, 't1') === null && select(low, 'gone') === null &&
       select({ ...low, audioTrackIds: [] }) === null && select({ ...low, audioTrackIds: ['gone'] }) === null);
+    const combined = { ...low, audio: 'muxed' };
+    const nextAudio = tracks(combined).find(t => t.id === 't2')?.id ?? null;
+    check('switching to a muxed picture clears the separate pick before saving',
+      nextAudio === null && select(combined, nextAudio)?.variantId === combined.id && select(combined, 't2') === null);
     const mixed = { ...one, mixedAudio: { defaultId: null } };
     const automatic = { ...low, mixedAudio: { defaultId: 't3' } };
     check('a mixed group needs a real press even for one external alternative',
@@ -1246,16 +1303,20 @@ async function main() {
     /stream: selection,/.test(sheetSrc) &&
     /<Button\s+label=\{queueCopy\.addToQueue\}[^>]*disabled=\{[^}]*!selection/.test(sheetSrc) &&
     /<MorphButton\s+label="Start"[^>]*disabled=\{[^}]*!selection/.test(sheetSrc));
+  check('captions select the exact subtitle id without audio and stay out of relinks',
+    sheetSrc.includes('!waiting && !!probe.subtitleTracks?.length') &&
+    sheetSrc.includes('{ kind: probe.kind, variantId: caption.id }') &&
+    /setVariantId\(t.id\);\s*setAudioId\(null\)/.test(sheetSrc));
   check('the quality sheet shows no MP4 switch', !/Toggle/.test(sheetSrc) && !/saveAsMp4/i.test(sheetSrc));
-  check('the quality sheet adds once, even on a double tap', /if \(phase !== 'ready' \|\| !probe \|\| !variant\) return;/.test(sheetSrc));
+  check('the quality sheet adds once, even on a double tap', /if \(phase !== 'ready' \|\| !probe \|\| \(!variant && !caption\)\) return;/.test(sheetSrc));
   check('Start and Add to queue stop reading cookies when the sheet closes',
     /const selectionChanged = \(\) => actionToken !== token\.current;/.test(sheetSrc) &&
     /await streamHeaders\(target, selectionChanged\);\s*if \(!headers \|\| selectionChanged\(\)\)/.test(sheetSrc));
-  check('quality and audio choices lock while the selection is submitted',
-    (sheetSrc.match(/<RadioCard\s+[^>]*?disabled=\{adding \|\| relinking\}/g) ?? []).length === 2 &&
+  check('quality, audio and caption choices lock while the selection is submitted',
+    (sheetSrc.match(/<RadioCard\s+[^>]*?disabled=\{adding \|\| relinking \|\| opening\}/g) ?? []).length === 3 &&
     /<PressableScale\s+[^>]*?disabled=\{disabled\}/.test(read('components/ui/RadioCard.tsx')));
   check('closing the sheet retires its requests before the parent renders',
-    /const closeSheet = \(\) => \{\s*token\.current\+\+;\s*onClose\(\);/.test(sheetSrc) &&
+    /const closeSheet = \(\) => \{\s*pendingPreview\.current\?\.\(\);\s*token\.current\+\+;\s*onClose\(\);/.test(sheetSrc) &&
     /<FloatingSheet[^>]+onClose=\{closeSheet\}/.test(sheetSrc));
   check('a replacement retires the previous probe at commit time',
     /useLayoutEffect\(\(\) => \{\s*if \(!url \|\| !item\)/.test(sheetSrc));

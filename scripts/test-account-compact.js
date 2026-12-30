@@ -107,6 +107,7 @@ module.exports = async ({ read, check }) => {
       for (const [privateFirst, privateLink] of [[false, false], [true, false], [false, true]]) {
         const actual = [], opened = { private: privateLink };
         const press = require('node:vm').runInNewContext(pressJs, {
+          getBrowserPrefs: () => ({ privateBrowsing: opened.private }),
           haptic() {}, model: { askPrivateFirst: privateFirst }, site: 'example.invalid', router: {}, pageUrl: 'https://example.invalid/post', rereadsOnReturn: true, privateLink: opened.private,
           setPrivateAsk: () => actual.push('private'), openSignInTab: (_router, _site, ...pages) => { actual.push('signIn'); opened.pages = pages; }, openBrowser: () => actual.push('browser'),
           onTryWithAccount: () => actual.push('tryWithAccount'), onRetry() {}, onClose() {}, OTHER_WAYS_ROUTE: '', PRIVACY_ROUTE: '',
@@ -115,6 +116,11 @@ module.exports = async ({ read, check }) => {
         const actualItems = []; const walk = (node) => { if (!React.isValidElement(node)) return; if (node.type === RetryAccountAction) return walk(RetryAccountAction(node.props)); if (node.type === 'Button' || node.type === 'PressableScale') actualItems.push(node); React.Children.forEach(node.props.children, walk); }; walk(actualTree);
         actualItems.forEach((b) => b.props.onPress());
         check('compact actions keep existing destinations' + (privateFirst ? ' and the private prompt' : ''), actual.join('|') === (privateFirst ? 'private|browser|tryWithAccount' : 'signIn|browser|tryWithAccount'), actual);
+        if (privateLink) {
+          opened.private = false;
+          press('openBrowser');
+          check('a private link cannot open after leaving private browsing', actual.filter(id => id === 'browser').length === 1);
+        }
         if (!privateFirst) check('the sign-in tab gets the link' + (privateLink ? ' never from private browsing, since that tab is not private' : ', also to read again on return'),
           opened.pages.join('|') === (privateLink ? '|' : 'https://example.invalid/post|https://example.invalid/post'), opened.pages);
       }

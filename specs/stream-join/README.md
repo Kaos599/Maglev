@@ -6,6 +6,12 @@ Writing the join straight into a shared folder such as `Download/Maglev` is slow
 
 Android also restarts Maglev by itself after it closes in the background, and the waiting joins then start again. When one of them is what closed it (a very long video used to run out of memory), Maglev closed at every start, forever. So Maglev marks a join before it starts, looks at the next start how it ended, and stops a join that crashed it three times. Only that join: one that ran beside it, or that a phone restart cut short, is never stopped. `JoinTries.tla` is the model of this, with two downloads; `StreamJoin.tla` has the files of one.
 
+## Fetching both tracks
+
+For separate HLS renditions, Maglev requests the two selected media playlists together. The stream driver alternates pending video and audio segments in one request window when all pending segment addresses share a scheme, host and port. Different origins get separate passes so a video response cannot cancel an audio server’s retry delay. Each track starts from its own saved count. When either track finishes, the other can use every slot. A track that has to be read as a whole file still gets its own pass.
+
+`TrackWindow.tla` models the shared request limit, out-of-order arrivals, ordered writes and recovery from a refusal. It allows a retry to discard all pending requests. The implementation also keeps completed responses when possible. `StreamFront.tla` in `specs/boost-mode` checks the memory rule. The Rust test `resolves_selected_hls_playlists_concurrently` covers playlist concurrency. The two-server test `another_origin_cannot_clear_audio_retry_after` checks that an audio refusal keeps its delay. The test `restored_hls_confirms_only_the_saved_video_and_sound_after_reorder` withholds each first missing segment until the sibling request arrives, then checks both files byte for byte.
+
 Check it:
 
 ```bash
@@ -185,3 +191,11 @@ python3 scripts/device/check-hls-frames.py reference.ts high.m3u8 saved.mp4
 For a six-second, 24 fps sample, expect 144 pictures including the last frame.
 The AAC packet count must match the reference. A completed transfer and the
 correct duration alone can still hide extra header-only video samples.
+
+The one-input remux path also covers fragmented MP4. The saved fallback name
+in the model means the original container's name, with .ts for transport
+streams and .mp4 for fragmented MP4. No fragment is deleted before publication.
+
+A caption selection follows the existing single-file path. It has no join,
+audio extraction or video conversion. The manifest must still offer the
+selected rendition when it is read again. A missing choice stops the download.

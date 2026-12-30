@@ -625,3 +625,19 @@ transfer's file records until that check succeeds.
 See the `transfer_instance`, `whole_delete` and `prunes_only_empty_engine_directories`
 tests in maglev-core. The Unix tests for fatal errors, short writes and
 partial-file replacement run in librqbit's own library test target.
+
+## Torrent chunk writes on Unix
+
+In `src/storage/filesystem/opened_file.rs`, the writer checks the descriptor and reopens it if necessary under the same exclusive lock that protects file versions. A contiguous receive buffer goes straight to `FileExt::write_at`. Split buffers use `pwritev` where the offset fits. Both paths keep the short-write loop, interruption checks and version comparisons used for safe retry and removal.
+
+## Torrent file lookup
+
+In `src/file_ops.rs`, reads, writes and piece checks use binary search on the ordered file offsets from torrent metadata. Empty files consume no bytes. The iterator preserves the original storage indices across file boundaries and padding. The test `file_spans_keep_storage_indices` checks every byte against a linear walk.
+
+### Peer message scheduling
+
+The loops in `src/peer_connection.rs` charge each incoming message and outgoing batch to
+[Tokio's cooperative budget](https://docs.rs/tokio/latest/tokio/task/coop/fn.consume_budget.html).
+This keeps buffered reads cooperative without an unconditional yield on every message.
+The writer combines up to 16 immediately available block requests in one write. It stops
+at the first other command and handles it next. Upload checks and keepalive deadlines are unchanged.

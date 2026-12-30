@@ -186,7 +186,7 @@ export default function AutoDownloadSettings() {
           <ListRow title="Waiting to be added" value={String(status?.pending ?? 0)} />
         </Card>
         {status?.lastError ? (
-          <Text style={styles.error} accessibilityRole="alert">
+          <Text style={styles.error} accessibilityRole="alert" accessibilityLiveRegion="polite">
             {status.lastError}
           </Text>
         ) : null}

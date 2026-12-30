@@ -126,7 +126,7 @@ export function RangeSlider({ steps, low, high, onChange, labelLow, labelHigh, v
 const makeStyles = (c: ThemeColors) =>
   StyleSheet.create({
     root: { height: touch.min, justifyContent: 'center' },
-    track: { position: 'absolute', top: (touch.min - TRACK_H) / 2, height: TRACK_H, borderRadius: TRACK_H / 2, backgroundColor: c.border },
+    track: { position: 'absolute', top: (touch.min - TRACK_H) / 2, height: TRACK_H, borderRadius: TRACK_H / 2, backgroundColor: c.borderStrong },
     selected: { position: 'absolute', top: (touch.min - TRACK_H) / 2, height: TRACK_H, backgroundColor: c.accent },
     hit: { position: 'absolute', top: 0, width: touch.min, height: touch.min, alignItems: 'center', justifyContent: 'center' },
     thumb: { width: THUMB, height: THUMB, borderRadius: THUMB / 2, backgroundColor: c.accent, borderWidth: 2, borderColor: c.bg },

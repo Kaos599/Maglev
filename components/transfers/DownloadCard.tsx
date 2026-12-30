@@ -2,6 +2,7 @@ import React, { memo, useMemo, useRef } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import type { DownloadSnapshot } from 'maglev-engine';
+import { perTheme } from '../../constants/perTheme';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, alpha, radius, spacing, touch, type } from '../../constants/theme';
 import { formatEta } from '../../utils/rates';
@@ -76,7 +77,7 @@ function DownloadCardImpl({ download: d, onPress, onAction: onActionProp, select
     else if (a.kind === 'remove') onPress(dl.id, dl);
     else onActionProp(dl, a);
   };
-  const styles = useMemo(() => makeStyles(colors), [colors]);
+  const styles = makeStyles(colors);
   const etaRef = useRef<string | null>(null);
   const etaLabel = formatEta(d.state === 'downloading' ? d.eta : -1, etaRef.current);
   etaRef.current = etaLabel === '—' ? null : etaLabel;
@@ -229,7 +230,7 @@ function same(a: DownloadCardProps, b: DownloadCardProps): boolean {
 
 export const DownloadCard = memo(DownloadCardImpl, same);
 
-const makeStyles = (c: ThemeColors) =>
+const makeStyles = perTheme((c: ThemeColors) =>
   StyleSheet.create({
     card: {
       minHeight: CARD_HEIGHT,
@@ -258,4 +259,4 @@ const makeStyles = (c: ThemeColors) =>
     actionSlot: { width: touch.min, height: touch.min },
     cardSelected: { borderColor: c.accent, backgroundColor: alpha(c.accent, 0.08) },
     name: { ...type.mono, fontSize: type.size.md, lineHeight: NAME_LINE, color: c.text, flex: 1 },
-  });
+  }));

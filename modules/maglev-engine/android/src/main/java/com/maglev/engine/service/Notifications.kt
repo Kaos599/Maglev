@@ -67,6 +67,8 @@ data class TransferSummary(
 }
 
 object Notifications {
+    @Volatile private var channelsReady = false
+
     const val CH_TRANSFERS = "transfers"
     const val CH_COMPLETED = "completed"
     const val ID_ONGOING = 4101
@@ -100,9 +102,8 @@ object Notifications {
         val reminders = NotificationChannel(CH_NEEDS_YOU, "Needs you", NotificationManager.IMPORTANCE_DEFAULT).apply {
             description = "Only when you need to do something, with the fix as its button"
         }
-        nm.createNotificationChannel(transfers)
-        nm.createNotificationChannel(completed)
-        nm.createNotificationChannel(reminders)
+        nm.createNotificationChannels(listOf(transfers, completed, reminders))
+        channelsReady = true
         NoticeGate.migrateOnce(context)
     }
 
@@ -717,7 +718,8 @@ object Notifications {
     /** True when the notification was handed to the system (notifications allowed, permission granted). */
     internal fun post(context: Context, id: Int, n: Notification): Boolean {
         return try {
-            ensureChannels(context)
+            // Service startup and channel settings still refresh channel metadata explicitly.
+            if (!channelsReady) ensureChannels(context)
             val nm = NotificationManagerCompat.from(context)
             if (nm.areNotificationsEnabled()) {
                 nm.notify(id, n)

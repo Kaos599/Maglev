@@ -1,6 +1,7 @@
-import React, { useMemo } from 'react';
+import React, { memo, useMemo } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { useTheme } from '../../context/ThemeContext';
+import { perTheme } from '../../constants/perTheme';
 import { ThemeColors, spacing, type } from '../../constants/theme';
 import { IconButton, Toggle } from '../ui';
 import { FocusAnchor, rowKey } from './settingsFocus';
@@ -9,15 +10,17 @@ import { FocusAnchor, rowKey } from './settingsFocus';
 export type FilterMetaPart = { text: string; tone?: 'danger' | 'download' };
 
 export interface FilterListRowProps {
+  id: string;
   name: string;
   /** One plain line on what the list blocks, or a region's country codes. Left out when there is nothing to say. */
   line?: string;
   /** "Updated 3 h ago", "Downloading", or a failure. Mono, like other telemetry. */
   meta?: FilterMetaPart[];
   on: boolean;
-  onToggle: (on: boolean) => void;
+  onToggle: (id: string, on: boolean) => void;
   /** An address added before 1.4 can be removed. */
-  onRemove?: () => void;
+  customUrl?: string;
+  onRemove?: (id: string, url: string) => void;
   removeLabel?: string;
 }
 
@@ -25,7 +28,7 @@ export interface FilterListRowProps {
  * A filter list on Settings › Filter lists: name, one line, "Updated", and its switch. Three lines, which ListRow
  * doesn't do, so it is its own row; it wraps itself in FocusAnchor by name like ListRow, so Settings search lands on it.
  */
-export function FilterListRow({ name, line, meta, on, onToggle, onRemove, removeLabel }: FilterListRowProps) {
+export const FilterListRow = memo(function FilterListRow({ id, name, line, meta, on, onToggle, customUrl, onRemove, removeLabel }: FilterListRowProps) {
   const { colors } = useTheme();
   const s = useMemo(() => makeStyles(colors), [colors]);
   return (
@@ -47,14 +50,20 @@ export function FilterListRow({ name, line, meta, on, onToggle, onRemove, remove
             </Text>
           ) : null}
         </View>
-        {onRemove ? <IconButton icon="close" accessibilityLabel={removeLabel ?? name} onPress={onRemove} /> : null}
-        <Toggle value={on} onValueChange={onToggle} accessibilityLabel={name} />
+        {customUrl && onRemove ? <IconButton icon="close" accessibilityLabel={removeLabel ?? name} onPress={() => onRemove(id, customUrl)} /> : null}
+        <Toggle value={on} onValueChange={(value) => onToggle(id, value)} accessibilityLabel={name} />
       </View>
     </FocusAnchor>
   );
-}
+}, (a, b) => {
+  if (a.id !== b.id || a.name !== b.name || a.line !== b.line || a.on !== b.on ||
+      a.onToggle !== b.onToggle || a.onRemove !== b.onRemove || a.customUrl !== b.customUrl || a.removeLabel !== b.removeLabel) return false;
+  if (a.meta === b.meta) return true;
+  return a.meta?.length === b.meta?.length && !!a.meta?.every((part, i) =>
+    part.text === b.meta?.[i]?.text && part.tone === b.meta?.[i]?.tone);
+});
 
-const makeStyles = (c: ThemeColors) =>
+const makeStyles = perTheme((c: ThemeColors) =>
   StyleSheet.create({
     row: {
       minHeight: 72,
@@ -70,4 +79,4 @@ const makeStyles = (c: ThemeColors) =>
     meta: { ...type.mono, fontSize: type.size.sm, color: c.textMuted, marginTop: 4 },
     danger: { color: c.danger },
     download: { color: c.download },
-  });
+  }));

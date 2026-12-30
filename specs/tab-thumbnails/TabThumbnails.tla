@@ -6,7 +6,7 @@ vars == <<tab, page, private, asked, kept>>
 
 \* asked and kept hold the page they belong to. 0 is none.
 Init == /\ tab = "front" /\ page = 1 /\ private \in BOOLEAN /\ asked = 0 /\ kept = 0
-Drawable == ~private \/ DESIGN = "private"
+Drawable == tab # "ended"
 
 \* The overview opens over the tab in front and waits for WebView's next frame.
 Ask == /\ tab = "front" /\ Drawable /\ asked = 0 /\ asked' = page /\ UNCHANGED <<tab, page, private, kept>>
@@ -26,15 +26,18 @@ Navigate == /\ tab \in {"front", "hidden"} /\ page < 3 /\ page' = page + 1
 \* At most three tabs stay loaded. A sleeping tab has no WebView and loads its page again when it wakes.
 Sleep == /\ tab = "hidden" /\ tab' = "asleep" /\ UNCHANGED <<page, private, asked, kept>>
 Wake == /\ tab = "asleep" /\ tab' = "front" /\ kept' = 0 /\ UNCHANGED <<page, private, asked>>
-Close == /\ tab # "closed" /\ tab' = "closed" /\ asked' = 0
+Close == /\ tab \notin {"closed", "ended"} /\ tab' = "closed" /\ asked' = 0
          /\ kept' = IF DESIGN = "leaked" THEN kept ELSE 0
          /\ UNCHANGED <<page, private>>
 \* History or site data is cleared, or memory runs short.
 Clear == /\ kept' = 0 /\ asked' = 0 /\ UNCHANGED <<tab, page, private>>
-Next == Ask \/ Frame \/ Leave \/ Settle \/ Return \/ Navigate \/ Sleep \/ Wake \/ Close \/ Clear
+EndSession == /\ private /\ tab # "ended" /\ tab' = "ended"
+              /\ kept' = IF DESIGN = "private" THEN kept ELSE 0
+              /\ asked' = 0 /\ UNCHANGED <<page, private>>
+Next == EndSession \/ Ask \/ Frame \/ Leave \/ Settle \/ Return \/ Navigate \/ Sleep \/ Wake \/ Close \/ Clear
 Spec == Init /\ [][Next]_vars
 
-NeverPrivate == private => kept = 0
+SessionCleared == tab = "ended" => kept = 0 /\ asked = 0
 OnlyCurrent == kept # 0 => kept = page
 ClosedIsGone == tab = "closed" => kept = 0
 =============================================================================

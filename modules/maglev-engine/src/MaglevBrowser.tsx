@@ -22,6 +22,11 @@ export type FoundItem = {
   mime: string | null;
   ext: string | null;
   name: string;
+  /** The page suggested this filename on a download link. */
+  declaredName?: boolean;
+  /** This page explicitly marks the full request address as a download. */
+  explicitDownload?: boolean;
+  installer?: boolean;
   size: number | null;
   width: number | null;
   height: number | null;
@@ -129,7 +134,7 @@ export type BrowserDownloadRequestEvent = {
 export type BrowserMagnetEvent = { uri: string };
 export type BrowserRefusedEvent = { url: string; reason: BrowserRefusalReason };
 /**
- * `drm`: the page uses protected video. `blob`: the player streams in a way Maglev can't save.
+ * `drm`: the page uses protected video. `blob`: the player uses a local address. A playlist can still appear later.
  * `fileBusy`, `fileFailed`, `fileTooBig`, `fileNoSpace`: copying a file the page built itself (it is working, couldn't, is over the size limit, doesn't fit).
  */
 export type BrowserNoteEvent =
@@ -390,16 +395,16 @@ const browserAvailable: boolean = Native != null;
 const NativeBrowser: React.ComponentType<NativeProps & React.RefAttributes<MaglevBrowserRef>> | null =
   browserAvailable ? requireNativeViewManager<NativeProps>('MaglevEngine', 'MaglevBrowserView') : null;
 
-type ThumbnailProps = { tabId: string; documentId?: string; address?: string; style?: StyleProp<ViewStyle> };
+type ThumbnailProps = { tabId: string; privateMode: boolean; documentId?: string; address?: string; style?: StyleProp<ViewStyle> };
 const NativeThumbnail = browserAvailable ? requireNativeViewManager<ThumbnailProps>('MaglevEngine', 'TabThumbnailView') : null;
 
 /**
  * A tab's picture, drawn natively. It is transparent until there is one. A loaded tab names its document. A sleeping
  * tab gives its address, and shows the picture only if it was drawn there.
  */
-export function TabThumbnail({ tabId, documentId, address }: Omit<ThumbnailProps, 'style'>) {
+export function TabThumbnail({ tabId, privateMode, documentId, address }: Omit<ThumbnailProps, 'style'>) {
   return NativeThumbnail && (documentId || address)
-    ? <NativeThumbnail tabId={tabId} documentId={documentId} address={address} style={StyleSheet.absoluteFill} /> : null;
+    ? <NativeThumbnail tabId={tabId} privateMode={privateMode} documentId={documentId} address={address} style={StyleSheet.absoluteFill} /> : null;
 }
 
 const NOT_AVAILABLE = "The browser isn't available in this build.";

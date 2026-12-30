@@ -1,4 +1,5 @@
 // Ported from LavX/bazarr-provider-catalog (MIT), https://github.com/LavX/bazarr-provider-catalog/blob/main/providers/subclub/provider.py
+import { searchPages } from './searchPages.ts';
 import { decodeEntities, stripTags } from '../../search/text.ts';
 import { baseLanguage } from '../languages.ts';
 import type { SubFormat, SubtitleCandidate, SubtitleContext, SubtitleProvider, SubtitleQuery } from '../types.ts';
@@ -114,13 +115,14 @@ export const subclub: SubtitleProvider = {
     const hits = parseSearch(await httpPageBytes(url, { signal: ctx.signal, accept: 'text/html' })).filter((h) => hitFits(h, q)).slice(0, 5);
     const out: SubtitleCandidate[] = [];
     const seen = new Set<string>();
-    for (const h of hits) {
-      const list = parseArchiveList(await httpPageBytes(`${joinBase(ctx.baseUrl, '/subtitles_archivecontent.php')}?id=${h.archiveId}`, { signal: ctx.signal, accept: 'text/html', referer: url }), ctx.baseUrl);
-      for (const c of candidatesFor(h, list)) {
-        if (seen.has(c.id)) continue;
-        seen.add(c.id);
-        out.push(c);
-      }
+    const results = await searchPages(hits, ctx.signal, async (hit) => {
+      const list = parseArchiveList(await httpPageBytes(`${joinBase(ctx.baseUrl, '/subtitles_archivecontent.php')}?id=${hit.archiveId}`, { signal: ctx.signal, accept: 'text/html', referer: url }), ctx.baseUrl);
+      return candidatesFor(hit, list);
+    });
+    for (const c of results.flat()) {
+      if (seen.has(c.id)) continue;
+      seen.add(c.id);
+      out.push(c);
     }
     return out;
   },

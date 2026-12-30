@@ -113,20 +113,19 @@ const base = (over = {}) => ({ schema: 1, serial: 2026111402, generatedAt: '2026
   const A = 'a'.repeat(40);
   const trackersFor = (extra) => new URLSearchParams(magnet.buildMagnet(A, 'x', extra).split('?')[1]).getAll('tr');
   store.setAppliedFile(null);
-  check('a provider repeating the first built-in tracker adds no duplicate', eq(trackersFor([magnet.DEFAULT_TRACKERS[0]]), magnet.DEFAULT_TRACKERS));
-  check('built-in trackers without a file', magnet.buildMagnet(A, 'x').includes('tracker.opentrackr.org'));
+  check('a provider repeating the first built-in tracker adds no duplicate', eq(trackersFor([magnet.DEFAULT_TRACKERS[0], magnet.DEFAULT_TRACKERS[0]]), [magnet.DEFAULT_TRACKERS[0]]));
+  check('built-in trackers without a file', magnet.defaultTrackers().some(t => t.includes('tracker.opentrackr.org')));
   store.setAppliedFile(base({ trackers: T(3) }));
-  const m = magnet.buildMagnet(A, 'x', ['udp://extra.example:1']);
-  check('the file replaces the default trackers', m.includes(encodeURIComponent(T(3)[0])) && !m.includes('opentrackr'));
-  check('a tracker the caller passes still comes first', m.indexOf('extra.example') < m.indexOf('t0.example'));
+  check('the file replaces the default trackers', eq(magnet.defaultTrackers(), T(3)));
+  check('the magnet keeps only the tracker the provider supplied', eq(trackersFor(['udp://extra.example:1']), ['udp://extra.example:1']));
   const [firstTracker, second, third] = T(3);
   const preferred = 'udp://T1.example.org:80/announce';
   const https = 'https://Example.org:443/A?k=X';
   const distinct = ['https://example.org/a?k=X', 'https://example.org/A?k=x'];
   store.setAppliedFile(base({ trackers: [firstTracker, second, 'https://example.org/A?k=X', third, preferred] }));
-  check('first spelling wins within and across lists, preserving provider order, path and query case',
-    eq(trackersFor([preferred, https, preferred, ...distinct]), [preferred, https, ...distinct, firstTracker, third]));
-  check('provider order does not change later defaults', eq(trackersFor([]), [firstTracker, second, 'https://example.org/A?k=X', third]));
+  check('first spelling wins, preserving provider order, path and query case',
+    eq(trackersFor([preferred, https, preferred, ...distinct, second, 'https://example.org/A?k=X']), [preferred, https, ...distinct]));
+  check('provider order does not change the applied list', eq(magnet.defaultTrackers(), [firstTracker, second, 'https://example.org/A?k=X', third, preferred]));
   const torznab = await import('../utils/search/providers/torznab.ts');
   const privateMagnet = `magnet:?xt=urn:btih:${A}&tr=https%3A%2F%2Fprivate.example%2Fannounce`;
   const restrictedMagnet = privateMagnet + '&x.maglev.private=1';
@@ -148,8 +147,8 @@ const base = (over = {}) => ({ schema: 1, serial: 2026111402, generatedAt: '2026
   const jackett = type => `<jackettindexer id="example">Example</jackettindexer><type>${type}</type>`;
   const plain = magnet.bareMagnet(A, 'Example');
   for (const marker of [jackett, prowlarr]) {
-    check(marker.name + ' public proxy uses applied trackers',
-      itemMagnet(marker('public') + proxy + onlyHash) === magnet.buildMagnet(A, 'Example'));
+    check(marker.name + ' public proxy defers applied trackers until public metadata',
+      itemMagnet(marker('public') + proxy + onlyHash) === plain);
     check(marker.name + ' unknown proxy stays bare', itemMagnet(marker('other') + proxy + onlyHash) === plain);
     check(marker.name + ' unknown keeps its https .torrent link',
       indexerItem(marker('other') + proxy + onlyHash)?.torrentUrl === 'https://indexer.example/download/1');
@@ -2504,7 +2503,7 @@ const base = (over = {}) => ({ schema: 1, serial: 2026111402, generatedAt: '2026
   store.setAppliedFile(base({ trackers: T(3) }));
   h.d.apply = store.setAppliedFile;
   await C.runListCheck(h.d, { manual: false });
-  check('failed refresh keeps the last applied trackers in provider-first order', eq(trackersFor([second]), [second, firstTracker, third]));
+  check('failed refresh keeps the last applied list separate from the provider', eq(magnet.defaultTrackers(), T(3)) && eq(trackersFor([second]), [second]));
   store.setAppliedFile(null);
   check('network error: failed (network), the ad list still runs', eq(h.state().sources, { kind: 'failed', why: 'network' }) && h.log.ad.length === 1);
   h = harness({ status: 503 });

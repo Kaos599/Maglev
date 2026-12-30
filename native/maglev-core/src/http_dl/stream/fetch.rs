@@ -9,8 +9,8 @@
 //!
 //! API checked against reqwest 0.13 (docs.rs/reqwest/0.13): `Client::get`, `RequestBuilder::{header, basic_auth,
 //! send}`, `Response::{status, headers, url, content_length, chunk}`; and RustCrypto `cbc` 0.1.2 / `aes` 0.8.4
-//! (docs.rs/cbc/0.1.2): `cbc::Decryptor<aes::Aes128>`, `KeyIvInit::new`, `BlockDecryptMut::decrypt_padded_vec_mut`
-//! (feature `alloc`), `aes::cipher::block_padding::Pkcs7`.
+//! (docs.rs/cbc/0.1.2): `cbc::Decryptor<aes::Aes128>`, `KeyIvInit::new`, `BlockDecryptMut::decrypt_padded_mut`,
+//! `aes::cipher::block_padding::Pkcs7`.
 
 use std::time::Duration;
 
@@ -21,7 +21,7 @@ use crate::http_dl::client::Client;
 
 use super::{StreamError, MAX_PLAYLIST_BYTES};
 use crate::http_dl::cookies::{pick_cookie, HostCookie};
-use crate::http_dl::redirect::{is_https, send_following, CookiePicker, SendError};
+use crate::http_dl::redirect::{send_following, CookiePicker, SendError};
 
 type Aes128CbcDec = cbc::Decryptor<aes::Aes128>;
 
@@ -93,7 +93,10 @@ impl ReqCtx {
 
     /// True for an address on the same scheme, host and port as the link the user gave.
     fn at_origin(&self, url: &str) -> bool {
-        host_lower(url) == self.origin_host.to_ascii_lowercase() && is_https(url) == self.origin_https && port_of(url) == self.origin_port
+        let Ok(target) = reqwest::Url::parse(url) else { return false };
+        target.host_str().is_some_and(|host| host.eq_ignore_ascii_case(&self.origin_host))
+            && target.scheme() == if self.origin_https { "https" } else { "http" }
+            && target.port_or_known_default() == self.origin_port
     }
 
     /// `request`, sent; its redirects are followed here so each hop gets the cookie of its own host.
@@ -125,8 +128,8 @@ impl ReqCtx {
         if let Some(c) = self.cookie_for(url).and_then(|v| reqwest::header::HeaderValue::from_str(&v).ok()) {
             b = b.header(COOKIE, c);
         }
-        if self.at_origin(url) {
-            if let Some((u, p)) = &self.auth {
+        if let Some((u, p)) = &self.auth {
+            if self.at_origin(url) {
                 b = b.basic_auth(u, Some(p));
             }
         }
@@ -209,6 +212,7 @@ async fn fetch_vec_in(
     cap: u64,
     budget: Option<(&super::ByteBudget, usize)>,
 ) -> Result<Vec<u8>, FetchFail> {
+    let progress = budget.and_then(|(b, seq)| b.progress(seq));
     let mut resp = open(ctx, url, range).await?;
     let labelled_page = is_page_response(&resp);
     let too_big = || if labelled_page { FetchFail::Page } else { FetchFail::TooBig };
@@ -239,7 +243,9 @@ async fn fetch_vec_in(
                 b.take(seq, now).await;
                 counted = now;
             }
-            b.came(seq, chunk.len() as u64);
+            if let Some(progress) = &progress {
+                progress.store(now, std::sync::atomic::Ordering::Relaxed);
+            }
         }
         out.extend_from_slice(&chunk);
     }
@@ -278,17 +284,18 @@ pub async fn fetch_slice(ctx: &ReqCtx, url: &str, total: u64, from: u64, len: u6
 pub async fn fetch_text(ctx: &ReqCtx, url: &str) -> Result<(String, String), FetchFail> {
     let mut resp = open(ctx, url, None).await?;
     let final_url = resp.url().to_string();
-    if resp.content_length().map(|l| l > MAX_PLAYLIST_BYTES).unwrap_or(false) {
+    let size = resp.content_length().unwrap_or(0);
+    if size > MAX_PLAYLIST_BYTES {
         return Err(FetchFail::TooBig);
     }
-    let mut out: Vec<u8> = Vec::new();
+    let mut out = Vec::with_capacity(size as usize);
     while let Some(chunk) = resp.chunk().await.map_err(FetchFail::Body)? {
         if (out.len() + chunk.len()) as u64 > MAX_PLAYLIST_BYTES {
             return Err(FetchFail::TooBig);
         }
         out.extend_from_slice(&chunk);
     }
-    Ok((playlist_text(&out)?, final_url))
+    Ok((playlist_text(out)?, final_url))
 }
 
 /// How much of a labelled segment or key is read for a document marker: room for a few leading comments.
@@ -313,28 +320,41 @@ fn is_document(text: &str) -> bool {
 }
 
 /// Decode playlist responses separately from binary segments and keys.
-fn playlist_text(bytes: &[u8]) -> Result<String, FetchFail> {
-    let text = String::from_utf8_lossy(bytes);
+fn playlist_text(bytes: Vec<u8>) -> Result<String, FetchFail> {
+    let text = String::from_utf8(bytes).unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned());
     // A server can label a real playlist as HTML or return a login page with a media label, so the label is not used.
     // A title inside a playlist may contain markup.
     if is_document(&text) {
         return Err(FetchFail::Page);
     }
-    Ok(text.into_owned())
+    Ok(text)
 }
 
 /// AES-128-CBC with PKCS#7 padding (HLS `METHOD=AES-128`, whole segment). A length that is not a multiple of 16, or
 /// bad padding, is `STREAM_UNSUPPORTED`.
-pub fn decrypt_aes128_cbc(key: &[u8; 16], iv: &[u8; 16], data: &[u8]) -> Result<Vec<u8>, StreamError> {
-    Aes128CbcDec::new(&(*key).into(), &(*iv).into())
-        .decrypt_padded_vec_mut::<Pkcs7>(data)
-        .map_err(|_| StreamError::Unsupported)
+pub fn decrypt_aes128_cbc(key: &[u8; 16], iv: &[u8; 16], mut data: Vec<u8>) -> Result<Vec<u8>, StreamError> {
+    // Keep the segment within its memory reservation, even while removing padding.
+    let len = Aes128CbcDec::new(&(*key).into(), &(*iv).into())
+        .decrypt_padded_mut::<Pkcs7>(&mut data)
+        .map_err(|_| StreamError::Unsupported)?
+        .len();
+    data.truncate(len);
+    Ok(data)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use aes::cipher::{block_padding::NoPadding, BlockEncryptMut};
+
+    #[test]
+    fn playlist_decode_reuses_valid_utf8_and_preserves_lossy_fallback() {
+        let body = b"#EXTM3U\n".to_vec();
+        let ptr = body.as_ptr();
+        let decoded = playlist_text(body).unwrap();
+        assert_eq!(decoded.as_ptr(), ptr);
+        assert_eq!(playlist_text(b"#EXTM3U\n#\xff".to_vec()).unwrap(), "#EXTM3U\n#\u{fffd}");
+    }
 
     #[test]
     fn playlist_text_rejects_web_documents_without_guessing_from_the_mime() {
@@ -345,14 +365,14 @@ mod tests {
             "<!-- heading -->\n<!-- hint --><html>",
             "<?xml version='1.0'?><html xmlns='http://www.w3.org/1999/xhtml'>",
         ] {
-            assert!(matches!(playlist_text(page.as_bytes()), Err(FetchFail::Page)), "{page}");
+            assert!(matches!(playlist_text(page.as_bytes().to_vec()), Err(FetchFail::Page)), "{page}");
         }
         for other in [
             "#EXTM3U\n#EXTINF:4,<html>\na.ts",
             "<?xml version='1.0'?><!-- <html> --><MPD/>",
             "<htmlish>", "<!DOCTYPE html5>", "", "<html", "<!DOCTYPE>html", "<!-- <html>", "><html>",
         ] {
-            assert_eq!(playlist_text(other.as_bytes()).unwrap(), other);
+            assert_eq!(playlist_text(other.as_bytes().to_vec()).unwrap(), other);
         }
     }
 
@@ -389,7 +409,10 @@ mod tests {
             let plain: Vec<u8> = (0..len).map(|i| (i % 251) as u8).collect();
             let enc = Aes128CbcEnc::new(&key.into(), &iv.into()).encrypt_padded_vec_mut::<Pkcs7>(&plain);
             assert_eq!(enc.len() % 16, 0);
-            assert_eq!(decrypt_aes128_cbc(&key, &iv, &enc).unwrap(), plain, "len {len}");
+            let buffer = enc.as_ptr();
+            let decrypted = decrypt_aes128_cbc(&key, &iv, enc).unwrap();
+            assert_eq!(decrypted.as_ptr(), buffer, "segment allocation changed");
+            assert_eq!(decrypted, plain, "len {len}");
         }
     }
 
@@ -399,7 +422,7 @@ mod tests {
         let iv = [2u8; 16];
         let plain = vec![9u8; 100];
         let enc = Aes128CbcEnc::new(&key.into(), &iv.into()).encrypt_padded_vec_mut::<Pkcs7>(&plain);
-        let wrong = decrypt_aes128_cbc(&[3u8; 16], &iv, &enc);
+        let wrong = decrypt_aes128_cbc(&[3u8; 16], &iv, enc);
         assert!(wrong.is_err() || wrong.unwrap() != plain);
     }
 
@@ -409,9 +432,9 @@ mod tests {
         let iv = arr(hex("000102030405060708090a0b0c0d0e0f"));
         // This block decrypts to the NIST plaintext, whose last byte (0x2a) is not valid PKCS#7 padding.
         let cipher = hex("7649abac8119b246cee98e9b12e9197d");
-        assert_eq!(decrypt_aes128_cbc(&key, &iv, &cipher), Err(StreamError::Unsupported));
-        assert_eq!(decrypt_aes128_cbc(&key, &iv, &cipher[..15]), Err(StreamError::Unsupported));
-        assert_eq!(decrypt_aes128_cbc(&key, &iv, &[]), Err(StreamError::Unsupported));
+        assert_eq!(decrypt_aes128_cbc(&key, &iv, cipher.clone()), Err(StreamError::Unsupported));
+        assert_eq!(decrypt_aes128_cbc(&key, &iv, cipher[..15].to_vec()), Err(StreamError::Unsupported));
+        assert_eq!(decrypt_aes128_cbc(&key, &iv, Vec::new()), Err(StreamError::Unsupported));
     }
 
     #[test]

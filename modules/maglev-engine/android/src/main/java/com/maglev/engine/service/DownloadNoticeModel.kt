@@ -432,16 +432,17 @@ object DownloadNoticeModel {
         val indeterminate = saved.isEmpty() && shown.none { known(it) }
 
         val barItems = if (downloading.isNotEmpty()) downloading else onWay.filter { it.phase != Phase.READING }
-        val withSize = barItems.filter { it.total > 0 }
-        val totalSize = withSize.sumOf { it.total }
-        val barPct = if (totalSize > 0) pctOf(withSize.sumOf { it.done.coerceAtMost(it.total) }, totalSize) else -1
-        val chipPct = if (downloading.isNotEmpty()) {
-            val d = downloading.filter { it.total > 0 }
-            val tot = d.sumOf { it.total }
-            if (tot > 0) pctOf(d.sumOf { it.done.coerceAtMost(it.total) }, tot) else -1
-        } else {
-            -1
+        var totalSize = 0L
+        var doneSize = 0L
+        for (item in barItems) {
+            if (item.total > 0) {
+                totalSize += item.total
+                doneSize += item.done.coerceAtMost(item.total)
+            }
         }
+        val barPct = if (totalSize > 0) pctOf(doneSize, totalSize) else -1
+        // When downloads exist, the bar and chip use the same items and size calculation.
+        val chipPct = if (downloading.isNotEmpty()) barPct else -1
 
         val tapKey = if (downloading.size == 1 && onWay.size == 1) downloading[0].key else null
 

@@ -67,19 +67,25 @@ const SOURCE = String.raw`
       return u ? abs(u) : '';
     }
 
-    function videoSrc(v) {
+    function playerSrc(v) {
       var u = s(v.currentSrc) || s(v.getAttribute('src'));
       if (!u) { var src = v.querySelector('source[src]'); if (src) u = s(src.getAttribute('src')); }
+      if (!u && v.tagName === 'AUDIO') {
+        var lazy = v.querySelector('source[data-src]');
+        u = s(v.getAttribute('data-src')) || (lazy ? s(lazy.getAttribute('data-src')) : '');
+      }
       return u ? abs(u) : '';
     }
 
+    function isPlayer(m) { return m && (m.tagName === 'VIDEO' || m.tagName === 'AUDIO'); }
+
     function mediaOf(el) {
       if (!el || el.nodeType !== 1) return null;
-      var m = el.closest ? el.closest('img,video,picture,source') : null;
+      var m = el.closest ? el.closest('img,video,audio,picture,source') : null;
       if (!m) return null;
       if (m.tagName === 'PICTURE') m = m.querySelector('img') || m;
-      else if (m.tagName === 'SOURCE') m = m.closest('video') || (m.parentNode && m.parentNode.querySelector('img')) || m;
-      return m && (m.tagName === 'IMG' || m.tagName === 'VIDEO') ? m : null;
+      else if (m.tagName === 'SOURCE') m = m.closest('video,audio') || (m.parentNode && m.parentNode.querySelector('img')) || m;
+      return m && (m.tagName === 'IMG' || isPlayer(m)) ? m : null;
     }
 
     // ---- The picture under the finger
@@ -247,7 +253,7 @@ const SOURCE = String.raw`
         return Math.max(fill, line);
       }
       // Nobody can tell from here what these show.
-      if (/^(IFRAME|FRAME|OBJECT|EMBED|CANVAS|VIDEO|INPUT|TEXTAREA|SELECT)$/.test(tag)) return 1;
+      if (/^(IFRAME|FRAME|OBJECT|EMBED|CANVAS|VIDEO|AUDIO|INPUT|TEXTAREA|SELECT)$/.test(tag)) return 1;
       // A component closed to scripts, with nothing of the page at the point: what it shows is unknown as well.
       if (tag.indexOf('-') > 0 && !dom.shadow(el) && !before.some(function (b) { return dom.contains(el, b); })) return 1;
       return inBox(box, x, y, 0) ? paintOf(css) : 0;
@@ -294,7 +300,7 @@ const SOURCE = String.raw`
       // A transparent overlay often sits on top of a picture or a video: look through the stack under the finger.
       if (document.elementsFromPoint && typeof x === 'number') {
         var stack = (dom ? dom.docStack(document, x, y) : document.elementsFromPoint(x, y)) || [];
-        for (var i = 0; i < stack.length && i < 8; i++) { m = mediaOf(stack[i]); if (m) return m; }
+        for (var i = 0; i < stack.length && i < 8; i++) { m = mediaOf(stack[i]); if (m && m.tagName !== 'AUDIO') return m; }
       }
       return null;
     }
@@ -328,7 +334,7 @@ const SOURCE = String.raw`
     function hitFor(t, x, y) {
       try {
         var m = find(t, x, y), src = '';
-        if (dom && typeof x === 'number' && typeof y === 'number' && !(m && m.tagName === 'VIDEO')) {
+        if (dom && typeof x === 'number' && typeof y === 'number' && !isPlayer(m)) {
           var p = better(m, t, x, y);
           if (!p) return null;
           m = p.el; src = p.src;
@@ -342,10 +348,10 @@ const SOURCE = String.raw`
       try {
         var link = m.closest ? m.closest('a[href]') : null;
         var o = { type: TYPE, kind: 'image', src: '', pageUrl: location.href };
-        if (m.tagName === 'VIDEO') {
-          o.kind = 'video';
-          o.src = videoSrc(m);
-          var poster = s(m.getAttribute('poster'));
+        if (isPlayer(m)) {
+          o.kind = m.tagName === 'AUDIO' ? 'audio' : 'video';
+          o.src = playerSrc(m);
+          var poster = o.kind === 'video' ? s(m.getAttribute('poster')) : '';
           if (poster) o.poster = abs(poster);
           o.alt = s(m.getAttribute('aria-label')) || s(m.title);
         } else {
@@ -405,7 +411,7 @@ const SOURCE = String.raw`
         down = e.target;
         timer = setTimeout(function () { timer = 0; last = last || look(); if (last) send(last); }, 550);
         var m = find(down, sx, sy);
-        if (m && m.tagName === 'VIDEO') held = hitOf(m, '');
+        if (isPlayer(m)) held = hitOf(m, '');
       } catch (x) {}
     }, { capture: true, passive: true });
 

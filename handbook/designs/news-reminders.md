@@ -4,11 +4,11 @@
 
 ## Decisions
 
-1. **Start off.** Offer one optional invitation in setup, separate from Android permission. “Want occasional reminders?” A switch that starts off, then **Continue**. Continue with the switch off keeps it off. Existing installs stay off and can use Settings. This trades reach for less risk to download notices.
+1. **Start on for a new reminder store.** Setup offers a switch, separate from Android notification permission. Read any saved choice before showing it; an explicit off or permanent lock stays off. Skipping setup leaves the saved choice unchanged. Existing stores retain their choices, and Settings can change an unlocked choice.
 2. **Retire the automatic star prompt.** The previous prompt could appear after three completions and seven days and could ask again. Keeping both would allow two requests on different clocks. Keep the voluntary [star ticket](../../components/settings/StarTicket.tsx). Import the old starred, never and prior dismissal signals to suppress the support message. Never interpret an old dismissal as consent or a news strike.
 3. **Offer one feature ever.** Try Browser first because it accepts a page, then video links for a specific download, then Watches for recurring searches. Skip unavailable or already used choices. Skip the whole opportunity if none qualify.
 4. **Let missed moments expire.** No morning catch-up or backlog. One release note per distinct installed upgrade with bundled changes, even if earlier versions also had notes. If a milestone and upgrade arrive together, check the milestone first. The first eligible post consumes the slot. A skipped milestone never shifts another message forward.
-5. **Make two consecutive refusals permanent for this installation.** Lock the switch off with an explanation. Ordinary switch-off remains reversible. Clearing app data or reinstalling starts fresh with reminders off.
+5. **Make two consecutive refusals permanent for this installation.** Lock the switch off with an explanation. Ordinary switch-off remains reversible. Clearing app data or reinstalling starts fresh with reminders on.
 
 ## Notification previews
 
@@ -63,7 +63,7 @@ Open [the installed release notes](../../app/settings/whats-new.tsx) at `/settin
 
 ## Settings → Notifications
 
-> **Reminders**　 Off
+> **Reminders**　 On
 >
 > Occasional tips, updates and ways to support Maglev.
 
@@ -95,7 +95,7 @@ For example, at four completions a new link can finish before the first poll. Cr
 
 ## Review and verification after approval
 
-1. Review the recommendations, all copy, the permanent lock and the local-evidence limit. The opt-in design is approved. Specify the durable completion and acknowledgement contract in the engine boundary before changing the bridge.
+1. Review the recommendations, all copy, the permanent lock and the local-evidence limit. The reminder design is approved. Specify the durable completion and acknowledgement contract in the engine boundary before changing the bridge.
 2. Write failing Kotlin policy and persistence tests against the [model traces](../../specs/news-reminders/README.md). Exercise 4/5/6, 19/20/21 and 49/50/51, concurrent completions, upgrade collisions, 335 h 59 min versus 336 h, reboot, clock changes, revoked permission and crash before and after post. Verify no second send, catch-up, or duplicate action.
 3. Wire native decisions, search and the switch. Test all destinations cold and warm, including creating a first Watch from Search. Check missing notes, stale actions after another upgrade and a missing external handler. Leave the user in Maglev with a recoverable error if the link cannot open.
 4. On API 24 and 36 use controlled completion and update fixtures. Verify each card at its moment, silence at 07:59 and 22:00, allowance at 08:00 and 21:59, busy suppression and cancellation. Check two refusals across restart, a positive action between them and ordinary switch-off. On API 36 block only news in Android. On both phones prove Downloading, Finished and Needs you still arrive. Record accessibility and device evidence separately from TLC.

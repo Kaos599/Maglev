@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { AccessibilityInfo, FlatList, StyleSheet, Text, View } from 'react-native';
+import { AccessibilityInfo, FlatList, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { sanitizeFileName, type FoundItem } from 'maglev-engine';
 import { useTheme } from '../../context/ThemeContext';
 import { useEngineActions, useEngineState } from '../../context/EngineContext';
@@ -16,7 +16,8 @@ import { useDownloadAdmission } from '../../utils/useDownloadAdmission';
 import { useBrowserPrefs } from '../../utils/prefs/browser';
 import { NoSpaceBanner } from '../add/NoSpaceBanner';
 import { PixelIcon } from '../PixelIcon';
-import { Banner, Button, ButtonPair, PressableScale, TextField } from '../ui';
+import { Banner, Button, ButtonPair, PressableScale, TextField, useNarrowText } from '../ui';
+import { MIN_PINNED_HEIGHT } from '../ui/Screen';
 import { FloatingSheet, NoteRow, afterSheetCloses } from './FloatingSheet';
 import { CHECK_LIMIT_MS, askServer, batchGate, batchTotals, filesToAsk, namesToSend, pinnedReason, savedBatchName, type ServerFile } from './foundBatch';
 import { downloadHeaders } from './FoundDownload';
@@ -62,6 +63,16 @@ export function BatchSheet({
   const startedRef = useRef(false);
   const [customNames, setCustomNames] = useState<Record<string, string>>({});
   const [editingId, setEditingId] = useState<string | null>(null);
+  const { height } = useWindowDimensions();
+  const narrow = useNarrowText();
+  const pinActions = editingId === null && !narrow && height >= MIN_PINNED_HEIGHT;
+  const rows = useRef<FlatList<FoundItem>>(null);
+  const editingIndex = editingId === null ? -1 : list.findIndex((item) => item.id === editingId);
+  // The edited row is mounted, since editing starts from its own button. Recenter it when the IME resizes the list.
+  const centerEditor = () => {
+    if (editingIndex >= 0) rows.current?.scrollToIndex({ index: editingIndex, viewPosition: 0.5, animated: false });
+  };
+
   // The field and its Done button leave the row, so a screen reader goes on from the row's rename button.
   const renameNodes = useRef(new Map<string, unknown>());
   const doneRenaming = (id: string) => {
@@ -120,8 +131,8 @@ export function BatchSheet({
     // Each row is sent as it reads on screen.
     const finalNames = namesToSend(list, customNames, (item) => shown(item));
     try {
-      onStart(list, queued, finalNames, saveOptions(save.target), save.remember);
       onClose();
+      onStart(list, queued, finalNames, saveOptions(save.target), save.remember);
     } catch (e) {
       // A throw from the caller must not leave the buttons dead.
       startedRef.current = false;
@@ -175,6 +186,7 @@ export function BatchSheet({
                 mono
                 size="md"
                 autoFocus
+                onFocus={centerEditor}
                 returnKeyType="done"
                 onSubmitEditing={() => doneRenaming(item.id)}
                 accessibilityLabel={foundTray.nameField(item.name)}
@@ -228,10 +240,15 @@ export function BatchSheet({
   );
 
   return (
-    <FloatingSheet visible={items != null} onClose={onClose} title={foundTray.batchTitle(list.length)} footer={actions} scroll={false}>
+    <FloatingSheet visible={items != null} onClose={onClose} title={foundTray.batchTitle(list.length)} footer={pinActions ? actions : undefined} scroll={false}>
       {/* Only the rows near the screen are drawn: a batch can have hundreds. */}
       <FlatList
+        ref={rows}
         data={list}
+        onLayout={centerEditor}
+        onScrollToIndexFailed={({ averageItemLength, index }) => {
+          rows.current?.scrollToOffset({ offset: averageItemLength * index, animated: false });
+        }}
         renderItem={renderRow}
         keyExtractor={(i) => i.id}
         style={styles.list}
@@ -253,6 +270,7 @@ export function BatchSheet({
             {gate.held && pinned !== 'checking' ? <NoteRow text={foundTray.checking} /> : null}
             {gate.unchecked > 0 && pinned !== 'unchecked' ? <NoteRow text={foundTray.unchecked(gate.unchecked)} /> : null}
             <NoSpaceBanner admission={space} leave={(go) => { onClose(); afterSheetCloses(go); }} />
+            {pinActions ? null : actions}
           </View>
         }
       />

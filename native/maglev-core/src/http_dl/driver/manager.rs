@@ -96,7 +96,7 @@ impl Downloads {
             inner: Mutex::new(Inner::default()),
             blocked: Mutex::new(download_tags(&blocked)),
             proxy: Mutex::new(proxy),
-            clients: Mutex::new(HashMap::new()),
+            clients: Mutex::new(client::RecentCache::default()),
             busy_links: Mutex::new(HashMap::new()),
             counter: AtomicU64::new(1),
             max_active: AtomicU32::new(DEFAULT_MAX_ACTIVE_DOWNLOADS),
@@ -140,20 +140,16 @@ impl Downloads {
     /// left temp files next to the user's downloads, in the default folder or in a download's own one. Only ones older
     /// than `SIDECAR_TMP_MIN_AGE` go; that is long past any write, and nothing of this process has written yet.
     fn sweep_sidecar_temps(&self) {
-        let mut folders: std::collections::BTreeSet<PathBuf> = self
-            .inner
-            .lock()
-            .records
-            .values()
-            .filter(|r| !r.folder.is_empty())
-            .map(|r| PathBuf::from(&r.folder))
-            .collect();
-        folders.insert(self.default_dir.clone());
-        for f in folders {
+        let mut folders = BTreeMap::from([(self.default_dir.clone(), false)]);
+        for rec in self.inner.lock().records.values().filter(|r| !r.folder.is_empty()) {
+            let finished = folders.entry(PathBuf::from(&rec.folder)).or_default();
+            *finished |= rec.state == State::Finished;
+        }
+        for (f, has_finished) in folders {
             super::super::sidecar::sweep_stale_sidecar_tmp(&f, SIDECAR_TMP_MIN_AGE);
             // An unfinished download settles its names when it is restored. A finished one can still have a note of a name
             // that could not be settled then. A look at the folder first: few have a note, and a list can be long.
-            if files::has_name_note(&f) {
+            if has_finished && files::has_name_note(&f) {
                 for rec in self.inner.lock().records.values().filter(|r| r.state == State::Finished && Path::new(&r.folder) == f) {
                     files::settle_name(rec);
                 }
@@ -484,6 +480,10 @@ impl Downloads {
 
     /// When acknowledging an add, the receipt is captured from the exact record written by this save.
     pub(super) fn save_record(&self, added: Option<(&str, &str)>) -> (bool, Option<String>) {
+        crate::persistence::on_disk(|| self.save_record_ordered(added))
+    }
+
+    fn save_record_ordered(&self, added: Option<(&str, &str)>) -> (bool, Option<String>) {
         // One save at a time, snapshot and write together: two saves racing would let an older list land after a newer
         // one, and a removed download would come back after a restart.
         let _one_at_a_time = SAVE_LOCK.lock();
@@ -655,20 +655,17 @@ impl Downloads {
         self.cached_client(proxy, scope, true)
     }
 
-    /// The relay and the user's proxy are never the same address (Boost is off while a proxy is set), so one cache holds both.
+    /// Cache separately by loopback policy: the relay must proxy loopback while a user proxy bypasses it.
     fn cached_client(&self, proxy: Option<String>, scope: LanScope, loopback_direct: bool) -> Result<Client, EngineError> {
         let mut clients = self.clients.lock();
-        if let Some(c) = clients.get(&(proxy.clone(), scope.clone())) {
+        if let Some(c) = clients.get(&(proxy.clone(), scope.clone(), loopback_direct)) {
             return Ok(c.clone());
         }
         let c = build_client_with(proxy.as_deref(), scope.clone(), loopback_direct).map_err(|e| {
             warn!("download client failed: {e}");
             EngineError::new(ErrorCode::Network, "The download client couldn't start. Check the proxy address.")
         })?;
-        if clients.len() >= 16 {
-            clients.clear();
-        }
-        clients.insert((proxy, scope), c.clone());
+        clients.insert((proxy, scope, loopback_direct), c.clone(), 16);
         Ok(c)
     }
 
@@ -748,12 +745,10 @@ impl Downloads {
     /// Resolves the typed host once and keeps its addresses with the download. Later lookups of that
     /// host may only return these. Nothing to do when it is already pinned.
     pub(super) async fn pin_lan_host(&self, id: &str) -> Result<(), EngineError> {
-        let (url, allow, pinned) = self
-            .update(id, |r, _| (r.url.clone(), r.allow_lan, r.lan_pinned.clone()))
+        let url = self
+            .update(id, |r, _| (r.allow_lan && r.lan_pinned.is_empty()).then(|| r.url.clone()))
             .ok_or_else(EngineError::not_found)?;
-        if !allow || !pinned.is_empty() {
-            return Ok(());
-        }
+        let Some(url) = url else { return Ok(()) };
         let ips = resolve_ips(&host_of(&url)).await?;
         self.update(id, |r, _| r.lan_pinned = ips);
         self.save();

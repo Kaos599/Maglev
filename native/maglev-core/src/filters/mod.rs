@@ -19,7 +19,7 @@ pub mod preprocess;
 #[cfg(feature = "jni-bridge")]
 pub mod jni;
 
-use std::collections::HashSet;
+use std::collections::{hash_map::Entry, HashMap, HashSet};
 use std::fs;
 use std::io::Write;
 use std::sync::{Arc, LazyLock};
@@ -124,7 +124,7 @@ fn read_text(path: &str) -> Result<String, FilterError> {
         )
     })?;
     // A list with a stray invalid byte is still a list: replace it rather than refuse the whole text.
-    Ok(String::from_utf8_lossy(&bytes).into_owned())
+    Ok(String::from_utf8(bytes).unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned()))
 }
 
 /// Builds an engine from list texts that are already in memory: `(id, text, format)`.
@@ -137,7 +137,7 @@ pub fn compile_texts_trusted(lists: &[(&str, &str, &str)], trusted: &[&str]) -> 
     let mut set = FilterSet::new(false);
     for (id, text, format) in lists {
         let f = format_of(format);
-        set.add_filter_list(preprocess::preprocess(text), parse_options(f, trusted.contains(id)));
+        set.add_filter_list(preprocess::preprocess(*text).into_owned(), parse_options(f, trusted.contains(id)));
     }
     let mut engine = Engine::new_with_filter_set(set);
     use_loaded_resources(&mut engine);
@@ -176,13 +176,16 @@ fn header_line() -> String {
 
 /// Maglev's engine file: magic, the version line ([header_line]), then adblock-rust's own bytes (which carry their
 /// own format version and checksum).
+fn write_engine(mut out: impl Write, body: &[u8]) -> std::io::Result<()> {
+    out.write_all(MAGIC)?;
+    writeln!(out, "{}", header_line())?;
+    out.write_all(body)
+}
+
 pub fn encode(engine: &Engine) -> Vec<u8> {
     let body = engine.serialize();
-    let mut out = Vec::with_capacity(MAGIC.len() + 16 + body.len());
-    out.extend_from_slice(MAGIC);
-    out.extend_from_slice(header_line().as_bytes());
-    out.push(b'\n');
-    out.extend_from_slice(&body);
+    let mut out = Vec::with_capacity(MAGIC.len() + header_line().len() + 1 + body.len());
+    write_engine(&mut out, &body).expect("writing to a Vec cannot fail");
     out
 }
 
@@ -205,8 +208,8 @@ pub fn decode(bytes: &[u8]) -> Result<Engine, FilterError> {
     Ok(engine)
 }
 
-/// Writes `bytes` to `path` through a temp file in the same folder, synced, then renamed over it.
-fn write_atomic(path: &str, bytes: &[u8]) -> Result<(), FilterError> {
+/// Writes the engine header and body to `path` through a temp file in the same folder, synced, then renamed over it.
+fn write_atomic(path: &str, body: &[u8]) -> Result<(), FilterError> {
     let err = || {
         FilterError::new(
             "FILTERS_WRITE",
@@ -216,7 +219,7 @@ fn write_atomic(path: &str, bytes: &[u8]) -> Result<(), FilterError> {
     let tmp = format!("{path}.tmp");
     let res = (|| -> std::io::Result<()> {
         let mut f = fs::File::create(&tmp)?;
-        f.write_all(bytes)?;
+        write_engine(&mut f, body)?;
         f.sync_all()?;
         fs::rename(&tmp, path)
     })();
@@ -262,29 +265,27 @@ pub fn compile_to_file(
     out_path: &str,
 ) -> Result<Compiled, FilterError> {
     let started = Instant::now();
-    let mut texts = Vec::with_capacity(specs.len());
-    for s in specs {
-        texts.push(read_text(&s.path)?);
+    // FilterSet owns the processed lists. Move each plain list into it directly and
+    // drop each conditional list's raw text before reading the next file.
+    let trusted = trusted_ids(specs);
+    let mut set = FilterSet::new(false);
+    for spec in specs {
+        let text = preprocess::preprocess(read_text(&spec.path)?).into_owned();
+        let opts = parse_options(format_of(&spec.format), trusted.contains(&spec.id.as_str()));
+        set.add_filter_list(text, opts);
     }
-    let built = {
-        let lists: Vec<(&str, &str, &str)> = specs
-            .iter()
-            .zip(texts.iter())
-            .map(|(s, t)| (s.id.as_str(), t.as_str(), s.format.as_str()))
-            .collect();
-        let trusted = trusted_ids(specs);
-        compile_texts_trusted(&lists, &trusted)
-    };
-    // The texts can be large; free them before the engine is written and read back.
-    drop(texts);
-    let bytes = encode(&built);
+    let built = Engine::new_with_filter_set(set);
+    // Resources are not serialized. decode() attaches them to the verified engine.
+    let body = built.serialize();
     drop(built);
-    write_atomic(out_path, &bytes)?;
-    drop(bytes);
+    write_atomic(out_path, &body)?;
+    drop(body);
     let written = fs::read(out_path).map_err(|_| {
         FilterError::new("FILTERS_WRITE", "The filter engine couldn't be read back.")
     })?;
+    let bytes = written.len();
     let engine = decode(&written)?;
+    drop(written);
     let ids: Vec<&str> = specs.iter().map(|s| s.id.as_str()).collect();
     canary::run(&engine, &ids).map_err(|m| FilterError::new("FILTERS_CANARY", m))?;
     {
@@ -294,7 +295,7 @@ pub fn compile_to_file(
     }
     Ok(Compiled {
         epoch,
-        bytes: written.len(),
+        bytes,
         ms: started.elapsed().as_millis() as u64,
     })
 }
@@ -329,6 +330,8 @@ pub fn drop_pending(epoch: i64) {
 
 /// `nativeFiltersCheck`'s answers.
 pub const BLOCK: i32 = 1;
+/// A block with a replacement body. Android only needs a second lookup to retrieve that body.
+pub const REDIRECT: i32 = 3;
 pub const ALLOW: i32 = 0;
 /// A blocking rule matched and an exception rule overrode it. Callers that try several request types need this
 /// apart from ALLOW: an exception for one type wins, but a type no rule matched must not undo another type's block.
@@ -348,7 +351,10 @@ pub fn check_with(engine: &Engine, url: &str, source: &str, kind: &str, method: 
         Ok(req) => {
             let result = engine.check_network_request(&req);
             if result.should_block() {
-                BLOCK
+                match result.redirect.as_deref() {
+                    Some(url) if url.starts_with("data:") => REDIRECT,
+                    _ => BLOCK,
+                }
             } else if result.exception.is_some() {
                 EXCEPTED
             } else {
@@ -361,8 +367,8 @@ pub fn check_with(engine: &Engine, url: &str, source: &str, kind: &str, method: 
 
 /// One request against the engine in use.
 pub fn check(url: &str, source: &str, kind: &str, method: &str) -> i32 {
-    match ACTIVE.load_full() {
-        Some(engine) => check_with(&engine, url, source, kind, method),
+    match ACTIVE.load().as_ref() {
+        Some(engine) => check_with(engine, url, source, kind, method),
         None => NO_ENGINE,
     }
 }
@@ -407,7 +413,7 @@ pub fn rewrite_with(engine: &Engine, url: &str, source: &str) -> Option<String> 
 }
 
 pub fn rewrite(url: &str, source: &str) -> Option<String> {
-    ACTIVE.load_full().and_then(|e| rewrite_with(&e, url, source))
+    ACTIVE.load().as_ref().and_then(|e| rewrite_with(e, url, source))
 }
 
 /// A single parsed scriptlet call from `adblock-rust`'s `injected_script`.
@@ -574,10 +580,15 @@ fn wrap_scriptlets(script: &str) -> String {
 
 /// The cosmetic resources of one address against the engine in use.
 pub fn cosmetic(url: &str) -> Cosmetic {
-    match ACTIVE.load_full() {
-        Some(engine) => cosmetic_with(&engine, url),
+    match ACTIVE.load().as_ref() {
+        Some(engine) => cosmetic_with(engine, url),
         None => Cosmetic::default(),
     }
+}
+
+#[cfg(any(feature = "jni-bridge", test))]
+fn parse_exceptions(json: &str) -> serde_json::Result<HashSet<String>> {
+    serde_json::from_str(json)
 }
 
 /// The generic selectors for the classes and ids a page has, minus the page's exceptions.
@@ -585,16 +596,15 @@ pub fn hidden_selectors_with(
     engine: &Engine,
     classes: &[String],
     ids: &[String],
-    exceptions: &[String],
+    exceptions: &HashSet<String>,
 ) -> Vec<String> {
-    let ex: HashSet<String> = exceptions.iter().cloned().collect();
-    engine.hidden_class_id_selectors(classes, ids, &ex)
+    engine.hidden_class_id_selectors(classes, ids, exceptions)
 }
 
 /// Same, against the engine in use. No engine: nothing to hide.
-pub fn hidden_selectors(classes: &[String], ids: &[String], exceptions: &[String]) -> Vec<String> {
-    match ACTIVE.load_full() {
-        Some(engine) => hidden_selectors_with(&engine, classes, ids, exceptions),
+pub fn hidden_selectors(classes: &[String], ids: &[String], exceptions: &HashSet<String>) -> Vec<String> {
+    match ACTIVE.load().as_ref() {
+        Some(engine) => hidden_selectors_with(engine, classes, ids, exceptions),
         None => Vec::new(),
     }
 }
@@ -611,45 +621,48 @@ pub struct Inspect {
     pub removed: usize,
 }
 
-fn rule_lines(text: &str, format: FilterFormat) -> (HashSet<&str>, usize) {
-    let opts = ParseOptions {
-        format,
-        ..ParseOptions::default()
-    };
-    let mut rules = HashSet::new();
-    let mut bad = 0;
-    for line in text.lines() {
-        let t = line.trim();
-        if t.is_empty() {
-            continue;
-        }
-        match parse_filter(t, false, opts) {
-            Ok(_) => {
-                rules.insert(t);
-            }
-            Err(FilterParseError::Network(_)) | Err(FilterParseError::Cosmetic(_)) => bad += 1,
-            // Comments, headers and syntax adblock-rust deliberately leaves out (HTML filters).
-            Err(_) => {}
-        }
-    }
-    (rules, bad)
-}
-
 /// Counts one list text after `!#if`, and how its rules differ from `old`'s.
 pub fn inspect_texts(text: &str, format: &str, old: Option<&str>) -> Inspect {
-    let f = format_of(format);
-    let now = preprocess::preprocess(text);
-    let (rules, bad) = rule_lines(&now, f);
-    let mut out = Inspect {
-        rules: rules.len(),
-        bad_lines: bad,
-        ..Inspect::default()
+    let opts = ParseOptions {
+        format: format_of(format),
+        ..ParseOptions::default()
     };
+    let mut out = Inspect::default();
+    // The key is the exact trimmed rule text. The value records whether the old list has the rule.
+    let mut rules = HashMap::new();
+    preprocess::for_each_line(text, |line| {
+        let t = line.trim();
+        if let Entry::Vacant(rule) = rules.entry(t) {
+            match parse_filter(t, false, opts) {
+                Ok(_) => {
+                    rule.insert(false);
+                }
+                Err(FilterParseError::Network(_)) | Err(FilterParseError::Cosmetic(_)) => {
+                    out.bad_lines += 1;
+                }
+                // Comments, headers and syntax adblock-rust deliberately leaves out (HTML filters).
+                Err(_) => {}
+            }
+        }
+    });
+    out.rules = rules.len();
     if let Some(old) = old {
-        let before_text = preprocess::preprocess(old);
-        let (before, _) = rule_lines(&before_text, f);
-        out.added = rules.iter().filter(|r| !before.contains(*r)).count();
-        out.removed = before.iter().filter(|r| !rules.contains(*r)).count();
+        out.added = out.rules;
+        preprocess::for_each_line(old, |line| {
+            let t = line.trim();
+            match rules.entry(t) {
+                // A successful parse is reusable because both lists use the same format and options.
+                Entry::Occupied(mut rule) if !*rule.get() => {
+                    *rule.get_mut() = true;
+                    out.added -= 1;
+                }
+                Entry::Vacant(rule) if parse_filter(t, false, opts).is_ok() => {
+                    rule.insert(true);
+                    out.removed += 1;
+                }
+                _ => {}
+            }
+        });
     }
     out
 }

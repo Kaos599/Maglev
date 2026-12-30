@@ -96,7 +96,7 @@ impl Downloads {
                         && r.base_folder.as_deref() == Some(base_folder.as_str())
                         && same_link(r, &url_str, &r.folder)))
                     && same_stream(r)
-                    && r.extract_audio == opts.extract_audio
+                    && (r.extract_audio && !r.auto_extract_audio) == opts.extract_audio
                     && r.audio_convert.as_ref().map(|c| c.format.as_str()) == opts.audio_format.as_deref().filter(|_| convert_ext.is_some())
             }) {
                 let mut e = EngineError::duplicate(existing.id.clone());
@@ -165,12 +165,21 @@ impl Downloads {
                 // Only meaningful with a page to read again; without one there is nothing to mark.
                 from_read,
                 photo_suffix: opts.photo_suffix && from_read,
+                // A numeric IPv4 host already gives the exact pin. Persist it with the add,
+                // leaving hostnames to the resolver after governance permits the probe.
+                lan_pinned: if opts.allow_lan {
+                    clean.host_str().and_then(|h| h.parse::<std::net::Ipv4Addr>().ok())
+                        .map(|ip| vec![ip.to_string()]).unwrap_or_default()
+                } else {
+                    Vec::new()
+                },
                 backup_page_whole,
                 private_tab: opts.private_tab,
                 origin: Some(clip_text(opts.origin.as_deref(), 200)).filter(|o| !o.is_empty()),
                 sound: opts.sound,
                 stats: opts.stats.clone().and_then(StatsTag::cleaned),
                 extract_audio: opts.extract_audio,
+                mux_language: mux_language(opts.audio_language.as_deref()),
                 secret_link: opts.secret_link,
                 debrid_job_id: opts.debrid_job_id.clone(),
                 debrid_owner_instance: opts.debrid_job_id.as_ref().and(instance_candidate.clone()),
@@ -582,6 +591,9 @@ impl Downloads {
         next.split_off = false;
         next.boost_off = false;
         next.mux_needed = false;
+        if next.stream.as_ref().is_some_and(|s| !s.uses_site_language()) {
+            next.mux_language = None;
+        }
         next.mux_progress = None;
         next.notice = None;
         next.status = None;
@@ -726,7 +738,7 @@ impl Downloads {
                 },
                 size: r.info.size,
                 resumable: r.info.resumable,
-                splittable: r.ranges_ok && r.info.resumable && r.info.validator.as_deref().is_some_and(|v| !v.trim().is_empty()),
+                splittable: r.ranges_ok && r.info.resumable && r.info.validator.as_deref().is_some_and(crate::http_dl::rules::strong_etag),
                 url_display: display_url(&r.final_url),
             }),
             Err(f) => Err(probe_error(f)),
@@ -870,7 +882,7 @@ impl Downloads {
             Some(d) => (d.url.clone(), LinkHeaders::from_options(&h).for_direct(d)),
             None => (clean.to_string(), LinkHeaders::from_options(&h)),
         };
-        let bind = NewLinkBind { clean: &clean, final_url: &reply.final_url, auth, opts: &opts, allow_lan, pinned };
+        let bind = NewLinkBind { clean: &clean, final_url: &reply.final_url, target: reply.target, auth, opts: &opts, allow_lan, pinned };
 
         // A pause just before this may still be saving where it stopped. Everything below goes by that record.
         let (me, of) = (self.clone(), id.to_string());
@@ -879,6 +891,12 @@ impl Downloads {
         if opts.restart {
             return self.start_over(id, &bind, &reply);
         }
+        // Rechecking the original URL must not rebind saved bytes to a different redirect.
+        let changed_target = |r: &DlRecord| {
+            clean.as_str() == r.url && r.held > 0 && r.validator == reply.info.validator
+                && r.validator.as_deref().is_some_and(crate::http_dl::rules::strong_etag)
+                && !same_target(r, reply.target)
+        };
         if state == State::NeedsLink && decision.is_none() {
             // As it always was: the old comparison, the record's facts untouched. After a link that may lead to another file,
             // the bytes on disk have to agree too when nothing else can tell.
@@ -890,7 +908,7 @@ impl Downloads {
                 Compared::Unknown => return Err(EngineError::new(ErrorCode::AddAgain, ADD_AGAIN_MSG)),
                 Compared::Same | Compared::Differs => {}
             }
-            let same = matches!(bytes, Compared::Same) && link_matches(size, validator.as_deref(), &reply.info);
+            let mut same = matches!(bytes, Compared::Same) && link_matches(size, validator.as_deref(), &reply.info);
             if opts.session && !same {
                 // You gave it no other link: the download's own answered with something else, perhaps a page of a sign-in
                 // that isn't done. It goes on waiting with its bytes.
@@ -925,6 +943,11 @@ impl Downloads {
                 // A kept link given back is checked again in the step that takes it: the wait it was kept for and the
                 // saved path, so a link pasted while it was probed is never overwritten by the stored one.
                 if opts.kept_link && !(lost_kept_link(rec) && safe_url(clean.as_str()) == rec.url) {
+                    return None;
+                }
+                if changed_target(rec) {
+                    waited = true;
+                    same = false;
                     return None;
                 }
                 if !same && rec.link_unproven {
@@ -1009,7 +1032,7 @@ impl Downloads {
             // Even without a validator or any saved bytes, contradictory sizes
             // rule out the proposed duplicate. Leave ordinary manual relinks alone.
             let different_size = rec.size.zip(reply.info.size).is_some_and(|(old, new)| old != new);
-            if decision.is_some() && (different_size || (rec.held > 0 && overlap != Some(true))) {
+            if changed_target(rec) || (decision.is_some() && (different_size || (rec.held > 0 && overlap != Some(true)))) {
                 refusal = Some(EngineError::new(ErrorCode::FileChanged, FILE_CHANGED_MSG));
                 return None;
             }
@@ -1266,13 +1289,26 @@ impl Downloads {
     }
 
     pub fn snapshots(&self) -> Vec<Value> {
-        let inner = self.inner.lock();
-        let mut recs: Vec<&DlRecord> = inner.records.values().collect();
-        recs.sort_by(|a, b| a.added_at.cmp(&b.added_at).then_with(|| a.id.cmp(&b.id)));
+        // Capture a consistent frame. URL parsing, sorting and JSON allocation
+        // can then run without holding up progress reports or user actions.
+        let mut recs = {
+            let inner = self.inner.lock();
+            inner.records.values().map(|r| {
+                let live = inner.live.get(&r.id);
+                let downloading = r.state == State::Downloading;
+                let parts = live.and_then(|l| l.parts.as_ref());
+                let active = if downloading { parts.map_or(1, |p| p.active()) } else { 0 };
+                let mobile = if downloading {
+                    live.map_or(0, |l| parts.map_or(l.stream_mobile, |p| p.mobile_active()))
+                } else { 0 };
+                (r.clone(), live.map_or(0, |l| l.bps), downloading && live.is_some_and(|l| l.stalled),
+                    active, mobile, live.is_some_and(boost_session))
+            }).collect::<Vec<_>>()
+        };
+        recs.sort_unstable_by(|a, b| a.0.added_at.cmp(&b.0.added_at).then_with(|| a.0.id.cmp(&b.0.id)));
         recs.into_iter()
-            .map(|r| {
-                let bps = inner.live.get(&r.id).map(|l| l.bps).unwrap_or(0);
-                let stalled = r.state == State::Downloading && inner.live.get(&r.id).map(|l| l.stalled).unwrap_or(false);
+            .map(|(record, bps, stalled, active, mobile, session)| {
+                let r = &record;
                 let eta: i64 = match (r.size, r.state) {
                     (Some(total), State::Downloading) if bps > 0 => (total.saturating_sub(r.held) / bps) as i64,
                     _ => -1,
@@ -1297,7 +1333,7 @@ impl Downloads {
                     && !r.link_cut
                     && !url_display.is_empty()
                     && url_display == r.url;
-                json!({
+                let mut snapshot = json!({
                     "id": r.id,
                     "transferInstance": r.transfer_instance,
                     "url_display": url_display,
@@ -1318,11 +1354,7 @@ impl Downloads {
                     "down_bps": bps,
                     "stalled": stalled,
                     "eta": eta,
-                    "segments_active": if r.state == State::Downloading {
-                        inner.live.get(&r.id).and_then(|l| l.parts.as_ref()).map(|p| p.active()).unwrap_or(1)
-                    } else {
-                        0
-                    },
+                    "segments_active": active,
                     "down_limit_bps": r.down_limit_bps,
                     "resumable": r.resumable || r.stream.is_some(),
                     "stream": r.stream.as_ref().map(|s| json!({
@@ -1365,13 +1397,15 @@ impl Downloads {
                     "bytes_wifi": r.timing.bytes_wifi,
                     "bytes_mobile": r.timing.bytes_mobile,
                     "boost_mobile_bytes": r.timing.boost_mobile_bytes,
-                    "segments_mobile": if r.state == State::Downloading {
-                        inner.live.get(&r.id).map(|l| l.parts.as_ref().map(|p| p.mobile_active()).unwrap_or(l.stream_mobile)).unwrap_or(0)
-                    } else {
-                        0
-                    },
-                    "boost_off": r.boost_off || inner.live.get(&r.id).map(|l| boost_skips(r, l)).unwrap_or_else(|| boost_skips(r, &Live::default())),
-                })
+                    "segments_mobile": mobile,
+                    "boost_off": r.boost_off || session || boost_link(r),
+                });
+                if r.mux_needed && r.state == State::Verifying {
+                    if let Some(language) = &r.mux_language {
+                        snapshot["mux_language"] = json!(language);
+                    }
+                }
+                snapshot
             })
             .collect()
     }

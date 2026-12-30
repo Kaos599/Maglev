@@ -1,0 +1,17 @@
+# Measurement plan
+
+## Decision before testing
+
+Use reviewed v6 `ae5eb60e0878f5a58938e7441961bdcd0d306c5d` as the control. Default means the same candidate binary with manual eight. Old8 means the control in that mode. Only Auto changes. The first candidate `4a2d5dd70` was rejected in code review before timing. A sibling could count a previous request’s write during reconnect. One waiting replacement could escape a measured rollback. Recheck both in the revised model, unit tests and independent review before publication.
+
+The [diagnostics](diagnostics/README.md) show two distinct effects. There was no queued work after a successful additional connection on the first changing-cap origin. Keep the refusal schedule. Test one change to regular Auto sampling. A successful completion can expose a fully occupied, productive window that a periodic check misses during turnover. Predict gains when request setup repeatedly overlaps periodic checks. A flat link still needs to roll back, and this change should not be credited with gains on server backoff, torrents, manual eight or unsplit files.
+
+Run [the pilot](../../pilot-recovery.sh) with four rotated modes and seed 91573 on published workloads only. Keep every observation. Check for repeatable improvement, especially under request setup delays. Investigate regressions, including shared bandwidth, changing caps and refusal counts. Avoid selecting by rank or adjusting constants to move a close result. Reject unsafe admissions, changes to the default or material systematic losses elsewhere. Recheck at both sizes around 32 MiB, same-second revisions, broken whole responses and long Retry-After delays. Expected rejection is separate from speed.
+
+After freezing the candidate, run the twelve known regressions, the independent profiles frozen in `b30321962` and the five-round suite with seed 39117. Do not tune on the independent observations. Report all losses. A clear lead requires more than 5% and 4 ms and a majority of faster paired rounds against each competitor. Other gaps are descriptive. No inference about p95, Android performance, TLS, HTTP/2, battery, thermals or public swarms.
+
+## Source checks
+
+- [Rust Skills v1.7.0](https://github.com/leonardomso/rust-skills/tree/0e94a9e517cb2539bfd30694f5d785f610c27374/rules) guided profiling before edits and identical release flags. Keep the benchmark profile used for v6. The Android library has different optimization settings.
+- [HTTP semantics](https://github.com/httpwg/http-core/blob/main/draft-ietf-httpbis-semantics-latest.xml#L5765-L5798) describes server delay in seconds or as a date. [HTTP/1.1 messaging](https://github.com/httpwg/http-core/blob/main/draft-ietf-httpbis-messaging-latest.xml#L1751-L1783) cautions against excessive parallel connections.
+- [aria2-next](https://github.com/AnInsomniacy/aria2-next/blob/86d0a1b18eb0637bf299ac45b37952b34ddff038/src/http/SegmentPlanner.cc#L89-L166) estimates when splitting repays setup. Its [overload handling](https://github.com/AnInsomniacy/aria2-next/blob/86d0a1b18eb0637bf299ac45b37952b34ddff038/src/http/HttpTask.cc#L1665-L1693) keeps the longer wait. [Mister](https://github.com/anefzaoui/misterdownloadmanager/blob/1783656c2da093d0f402bed3969c61a1152c1b0f/crates/engine/src/download.rs#L783-L840) separates explicit server waits from wakeable local waits. The comparison motivated measuring setup and delays independently. No competitor implementation was imported.

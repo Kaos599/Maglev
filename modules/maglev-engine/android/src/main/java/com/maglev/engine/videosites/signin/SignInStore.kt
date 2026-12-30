@@ -320,7 +320,7 @@ object SignInStore {
     }
 
     /** Reading never makes a key: a missing or unreadable one is "try later", and the file stays. */
-    private fun readKey(c: Context): SecretKey = KeystoreKey.obtain(ALIAS, sealedDataExists = encFile(c).isFile) { newKey() }
+    private fun readKey(): SecretKey = KeystoreKey.obtain(ALIAS, sealedDataExists = true) { newKey() }
 
     /**
      * An import replaces the whole file, so it is the user's own action: a key that stays unreadable is replaced then
@@ -335,10 +335,10 @@ object SignInStore {
         return cipher.iv + cipher.doFinal(plain)
     }
 
-    private fun decrypt(c: Context, raw: ByteArray): ByteArray {
+    private fun decrypt(raw: ByteArray): ByteArray {
         if (raw.size <= IV_BYTES + GCM_TAG_BITS / 8) throw AEADBadTagException("short")
         val cipher = Cipher.getInstance(TRANSFORM)
-        cipher.init(Cipher.DECRYPT_MODE, readKey(c), GCMParameterSpec(GCM_TAG_BITS, raw, 0, IV_BYTES))
+        cipher.init(Cipher.DECRYPT_MODE, readKey(), GCMParameterSpec(GCM_TAG_BITS, raw, 0, IV_BYTES))
         return cipher.doFinal(raw, IV_BYTES, raw.size - IV_BYTES)
     }
 
@@ -360,34 +360,36 @@ object SignInStore {
         }
         // The Keystore call holds no lock: the Keystore can take its time.
         val plain = try {
-            decrypt(c, raw)
+            decrypt(raw)
         } catch (_: AEADBadTagException) {
-            markUnreadable(c)
-            throw SignInException(SignInCodes.FILE_UNREADABLE, source = SignInSource.FILE)
+            throw unreadableSnapshot(c, raw)
         } catch (_: KeyPermanentlyInvalidatedException) {
-            markUnreadable(c)
-            throw SignInException(SignInCodes.FILE_UNREADABLE, source = SignInSource.FILE)
+            throw unreadableSnapshot(c, raw)
         } catch (t: Throwable) {
             throw unavailable(t = t)
         }
         return try {
             parseNetscape(String(plain, Charsets.UTF_8), nowSec = 0).cookies
         } catch (_: SignInException) {
-            markUnreadable(c)
-            throw SignInException(SignInCodes.FILE_UNREADABLE, source = SignInSource.FILE)
+            throw unreadableSnapshot(c, raw)
         }
     }
 
-    private fun markUnreadable(c: Context) {
-        try {
+    internal fun unreadableSnapshot(c: Context, raw: ByteArray): SignInException {
+        val marked = try {
             synchronized(SignInFiles.lock) {
                 val old = fileInfo(c)
-                encFile(c).delete()
+                val enc = encFile(c)
+                // Decryption ran unlocked. Only the exact encrypted file we read may be discarded.
+                if (!enc.isFile || !enc.readBytes().contentEquals(raw)) return@synchronized false
+                if (!enc.delete()) return@synchronized false
                 val j = JSONObject().put("importedAt", old?.importedAt ?: 0).put("sites", JSONArray(old?.sites ?: emptyList<String>()))
                     .put("cookies", old?.cookies ?: 0).put("unreadable", true)
                 SignInFiles.writeAtomic(infoFile(c), j.toString().toByteArray(Charsets.UTF_8))
+                true
             }
-        } catch (_: Throwable) { }
+        } catch (_: Throwable) { false }
+        return if (marked) SignInException(SignInCodes.FILE_UNREADABLE, source = SignInSource.FILE) else unavailable()
     }
 
     /** `signInRemoveCookies`: removes the whole file. `SIGN_IN_UNAVAILABLE` if it can't be removed. */

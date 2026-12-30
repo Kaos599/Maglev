@@ -3,9 +3,11 @@
  * so node tests run it directly.
  */
 import { isSoundCloudSecret } from '../videoSites.ts';
+import type { FeedRule, ScheduleConfig, ScheduleRule } from '../../modules/maglev-engine/src/MaglevEngine.types.ts';
 import type { MaglevSettings } from '../../modules/maglev-engine/src/MaglevSettings.types.ts';
 import { privateFileHash, privateMagnet } from '../search/magnet.ts';
 import { normalizeInfoHash, parseMagnet } from '../../modules/maglev-engine/src/magnet.ts';
+import type { SearchPrefs } from '../prefs/search.ts';
 import type { StatsSection } from '../stats/store.ts';
 
 export const BACKUP_FORMAT = 'maglev-backup';
@@ -79,7 +81,7 @@ export const BROWSER_RESTORE_KEYS = [
   'desktopMode', 'hideSmallFiles', 'filesSort', 'nameFilesAfterPage', 'showFilesButton',
   'sayFilesFound', 'filesButtonSpot', 'browserTextZoom', 'darkPages', 'showBookmarksOnStart',
   'streamQuality', 'videoType', 'soundLanguage', 'audioQuality', 'audioFormat', 'mp3Bitrate',
-  'playlistFolders', 'playlistNumbering', 'embedInVideo', 'openLinksInGroup', 'showSiteIcons',
+  'playlistFolders', 'playlistNumbering', 'embedInVideo', 'openLinksInGroup', 'showSiteIcons', 'hideTabPreviews',
 ] as const;
 
 /** Normalize only the legacy icon setting. Other fields still need the usual validation. */
@@ -432,14 +434,127 @@ export function scrubSecrets<T>(value: T, key = ''): T {
   return value;
 }
 
-/**
- * One pref without its secrets. A feed whose link lost its private key is marked `needsLink`, so a restore can say that
- * the link is needed again.
- */
+/** Preserve evidence of redaction so restore cannot mistake a stripped URL for a usable source. */
 export function scrubPref(key: PrefKey, value: unknown): unknown {
-  const clean = scrubSecrets(value);
-  if (key !== PREF_KEYS.feeds || !Array.isArray(value)) return clean;
-  return (clean as unknown[]).map((f, i) => (isPlainObject(f) && hasUrlSecret(value[i].url) ? { ...f, needsLink: true } : f));
+  const mark = (row: unknown) => isPlainObject(row) && hasUrlSecret(row.url) ? { ...row, needsLink: true } : row;
+  if (key === PREF_KEYS.feeds && Array.isArray(value)) return scrubSecrets(value.map(mark));
+  if (key === PREF_KEYS.search && isPlainObject(value) && Array.isArray(value.torznab)) {
+    return scrubSecrets({ ...value, torznab: value.torznab.map(mark) });
+  }
+  return scrubSecrets(value);
+}
+
+type SavedSource = { id: string; name: string; url: string; needsLink?: boolean; categories?: unknown };
+
+/** Reject ambiguous identities before matching archived feeds or search sources. */
+export function sources(value: unknown): SavedSource[] {
+  if (!Array.isArray(value)) throw new Error('Missing source list');
+  const ids = new Set<string>();
+  const urls = new Set<string>();
+  for (const row of value) {
+    if (!isPlainObject(row) || typeof row.id !== 'string' || !row.id.trim() ||
+        typeof row.name !== 'string' || typeof row.url !== 'string' || !/^https?:\/\//i.test(row.url)) {
+      throw new Error('Invalid source');
+    }
+    const url = new URL(scrubUrl(row.url)).href;
+    if (ids.has(row.id) || urls.has(url)) throw new Error('Ambiguous sources');
+    ids.add(row.id);
+    urls.add(url);
+  }
+  return value;
+}
+
+// Keep the archive schema independent of the live search store and its one-time migrations.
+const searchChoices = {
+  sort: ['best', 'seeders', 'newest', 'size', 'name'],
+  limit: [25, 50, 100],
+  waitSeconds: [5, 8, 15],
+  hideDead: [true, false],
+  resultNameLines: [0, 1, 2, 3],
+} satisfies { [K in keyof SearchPrefs]?: SearchPrefs[K][] };
+export const PORTABLE_SEARCH = Object.keys(searchChoices) as (keyof typeof searchChoices)[];
+const searchCategories: readonly SearchPrefs['lastCategory'][] = [
+  'all', 'movies', 'tv', 'anime', 'music', 'apps', 'games', 'books', 'other', 'adult',
+];
+
+/** Reject choices that would be dropped or widened by the tolerant search loader. */
+export function checkedSearchSources(value: Record<string, unknown>, requireAll: boolean) {
+  const saved = sources(value.torznab === undefined ? [] : value.torznab);
+  const { enabled = [], useFor = {} } = value;
+  if (!Array.isArray(enabled) || enabled.some(id => typeof id !== 'string') || !isPlainObject(useFor)) {
+    throw new Error('Invalid search choices');
+  }
+  const reserved = new Set(saved.map(row => row.id));
+  for (const id of [...enabled, ...Object.keys(useFor)]) {
+    if (id.startsWith('torznab:') && !reserved.has(id.slice('torznab:'.length))) throw new Error('Missing search source');
+  }
+  const checkCategories = (categories: unknown) => {
+    if (!Array.isArray(categories) || categories.some(category => !searchCategories.includes(category))) {
+      throw new Error('Invalid search categories');
+    }
+  };
+  for (const categories of Object.values(useFor)) checkCategories(categories);
+  for (const row of saved) {
+    if (row.needsLink || hasUrlSecret(row.url)) throw new Error('Incomplete search address');
+    if (!/^[A-Za-z0-9._-]+$/.test(row.id)) throw new Error('Invalid search source identity');
+    if (requireAll || row.categories !== undefined) checkCategories(row.categories);
+    if (enabled.includes(`torznab:${row.id}`) && Array.isArray(row.categories) && row.categories.includes('adult')) {
+      throw new Error('Adult source needs a local choice');
+    }
+  }
+  for (const key of PORTABLE_SEARCH) {
+    if (key in value && !searchChoices[key].some(choice => choice === value[key])) throw new Error('Unsupported search setting');
+  }
+  if (requireAll && !saved.length && !PORTABLE_SEARCH.some(key => key in value)) throw new Error('No portable search changes');
+  return { saved, reserved };
+}
+
+/** Validate the complete rule list before resolving any feed references. */
+export function feedRules(value: unknown): FeedRule[] {
+  if (!isPlainObject(value) || !Array.isArray(value.rules)) throw new Error('Invalid feed rules');
+  const ids = new Set<string>();
+  return value.rules.map((r) => {
+    if (!isPlainObject(r) || typeof r.id !== 'string' || !r.id.trim() || ids.has(r.id) ||
+        !Array.isArray(r.feedIds) || !r.feedIds.every((id) => typeof id === 'string' && id.length > 0) ||
+        typeof r.name !== 'string' || typeof r.include !== 'string' || typeof r.exclude !== 'string' ||
+        (r.episodes !== 'all' && r.episodes !== 'new_only') || typeof r.startPaused !== 'boolean' || typeof r.enabled !== 'boolean') {
+      throw new Error('Invalid feed rule');
+    }
+    ids.add(r.id);
+    return {
+      id: r.id, name: r.name, feedIds: r.feedIds, include: r.include, exclude: r.exclude,
+      episodes: r.episodes, startPaused: r.startPaused, enabled: r.enabled,
+    };
+  });
+}
+
+/** Mirror the schedule store's wire shape before publication. Never silently discard a rule. */
+export function scheduleSnapshot(raw: unknown, current: ScheduleConfig): ScheduleConfig {
+  if (!isPlainObject(raw)) throw new Error('Invalid schedule');
+  const { enabled = current.enabled, rules = current.rules } = raw;
+  if (typeof enabled !== 'boolean' || !Array.isArray(rules)) throw new Error('Invalid schedule');
+  const clock = /^([01]\d|2[0-3]):[0-5]\d$/;
+  const normalized = rules.map((rule): ScheduleRule => {
+    if (!isPlainObject(rule)) throw new Error('Invalid schedule rule');
+    const { id, days, start, end, action, downBps = 0, upBps = 0 } = rule;
+    if (typeof id !== 'string' || !id || typeof start !== 'string' || !clock.test(start) ||
+        typeof end !== 'string' || !clock.test(end) || !Array.isArray(days) ||
+        days.some((d) => !Number.isInteger(d) || d < 0 || d > 6) ||
+        (action !== 'limit' && action !== 'pause')) throw new Error('Invalid schedule rule');
+    const next: ScheduleRule = { id, days: [...new Set<number>(days)].sort(), start, end, action };
+    if (action === 'pause') return next;
+    if (typeof downBps !== 'number' || !Number.isSafeInteger(downBps) || downBps < 0 ||
+        typeof upBps !== 'number' || !Number.isSafeInteger(upBps) || upBps < 0) throw new Error('Invalid schedule speed');
+    return { ...next, downBps, upBps };
+  });
+  return { enabled, rules: normalized };
+}
+
+/** Android silently skips dayless rules, even in an otherwise accepted schedule. */
+export function restorableSchedule(value: unknown, current: ScheduleConfig): ScheduleConfig {
+  const candidate = scheduleSnapshot(value, current);
+  if (candidate.rules.some((rule) => !rule.days.length)) throw new Error('Schedule rule has no days');
+  return candidate;
 }
 
 // ---- Device-bound settings -----------------------------------------------------------------
@@ -634,6 +749,8 @@ export const NEVER_BACK_UP: Readonly<Record<string, string>> = {
   'maglev.feeds.seen.v1': 'feed check state',
   'maglev.filters.ubo.v1': 'downloaded list catalog cache',
   'maglev.search.recents.v1': 'past searches',
+  'maglev.search.sourceLists.v1': 'personal lists refer to sources on this device',
+  'maglev.search.web.v1': 'user-supplied addresses and permission to receive searches',
   'maglev.settings.moreHintSeen.v2': 'one-time hint flag',
   'maglev.star.prefs.v1': 'prompt state',
   'maglev.stats.baseline.v1': 'counter baseline for this phone',

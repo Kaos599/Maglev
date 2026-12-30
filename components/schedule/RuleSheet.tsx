@@ -68,7 +68,7 @@ export function RuleSheet({ visible, rule, isNew, onClose, onSave, onDelete }: R
         <Text style={styles.label}>Days</Text>
         <View style={styles.wrap}>
           {DAY_LABELS.map((label, d) => (
-            <Chip key={label} label={label} selected={draft.days.includes(d)} onPress={() => toggleDay(d)} />
+            <Chip key={label} label={label} role="checkbox" selected={draft.days.includes(d)} onPress={() => toggleDay(d)} />
           ))}
         </View>
 

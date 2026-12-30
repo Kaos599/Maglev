@@ -1,0 +1,22 @@
+native-main maglev 115 1991 143 142 142 24 9757656 16
+native-main baseline 115 1997 141 141 141 24 706210 16
+native-main default 115 1271 249 244 244 34 7070377 8
+native-regressions maglev 48 671 28 28 28 2 1084005 12
+native-regressions baseline 48 671 30 30 30 2 65580 12
+native-regressions default 48 481 81 77 77 22 312291 8
+native-turnover maglev 64 1065 0 0 0 0 196672 16
+native-turnover baseline 64 1064 0 0 0 0 64 16
+native-unseen maglev 52 1067 143 143 131 10 32820 8
+native-unseen baseline 52 1070 146 146 134 13 52 8
+native-unseen default 52 841 325 325 297 66 52 8
+translated-main maglev 115 1989 146 146 146 23 3093909 16
+translated-main baseline 115 1943 124 124 124 9 717338 16
+fresh-head maglev 50 910 55 43 43 10 50 16
+fresh-head baseline 50 906 50 44 44 8 50 11
+fresh-head default 50 624 86 87 87 35 50 8
+fresh-maglev maglev 50 909 44 44 44 8 50 8
+fresh-maglev baseline 50 907 45 42 42 6 50 16
+fresh-maglev default 50 621 86 86 86 40 50 8
+quiet maglev 28 528 16 16 16 0 28 16
+quiet baseline 28 529 17 17 17 0 28 16
+PSS groups 304 max gap ms 7198 max PSS 144.633 min roots 3

@@ -18,6 +18,11 @@ const store = read('utils/browser/tabStore.ts');
 const shared = read('utils/browser/tabData.ts');
 const opener = read('utils/browser/openBrowser.ts');
 const sw = read('components/browser/TabSwitcher.tsx');
+check('link grouping goes directly from LinkMenu to the tab store without a setup sheet',
+  scr.includes('const openLinkInGroup = useCallback(') && scr.includes('tabs.openInGroup(activeIdRef.current, url)') &&
+  scr.includes('? openLinkInGroup : undefined') && !scr.includes('<GroupSheet'));
+check('the group strip uses the same plain plus as the group page',
+  read('components/browser/GroupStrip.tsx').includes('icon="plus" accessibilityLabel={G.newTabInLabel(group.name)}'));
 const preview = read('components/browser/TabPreviewCard.tsx');
 const menu = read('components/browser/LinkMenu.tsx');
 const card = read('components/browser/PopupCard.tsx');
@@ -29,6 +34,20 @@ const pkg = read('package.json');
 const retryBridge = read('modules/maglev-engine/src/MaglevBrowser.tsx');
 const retryModule = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/MaglevEngineModule.kt');
 const interrupted = scr.split('onPageNote: (id, e) => {')[1]?.split('onNewWindow:')[0] ?? '';
+// A playlist may arrive after the native blob hint. The hint alone must stay silent.
+{
+  const ts = require('typescript');
+  const messages = [];
+  const data = { notes: new Set() };
+  const mapping = scr.slice(scr.indexOf('const PAGE_NOTE'), scr.indexOf('/** How long the Undo'));
+  const source = mapping + '\nconst handlers = { onPageNote: (id, e) => {' + interrupted + '};';
+  const js = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+  const onNote = new Function('notices', 'getData', 'activeIdRef', 'say', js + 'return handlers.onPageNote;')(
+    { browser: { blob: 'blob', drm: 'protected', fileFailed: 'failed' } }, () => data, { current: 'tab' }, n => messages.push(n.message));
+  for (const note of ['blob', 'drm', 'drm', 'fileFailed']) onNote('tab', { note });
+  check('a blob never declares a player unsupported, while protection and file errors still show',
+    messages.join(',') === 'protected,failed');
+}
 check('an interrupted file link offers a fresh tap only on its original tab',
   interrupted.includes("e.note === 'interruptedDownload'") &&
   /activeIdRef.current[\s\S]*?say\([\s\S]*?actionLabel:[\s\S]*?onAction:[\s\S]*?activeIdRef.current[\s\S]*?retryInterruptedDownload\(e.ticket\)/.test(interrupted) &&
@@ -56,7 +75,7 @@ check('per-tab state is keyed by tab id (page, found, dismissed, blocked)', /new
 check('a tab that sleeps or closes loses its page state', /!live\.has\(id\)\) tabData\.delete\(id\)/.test(scr));
 
 console.log('tab state and saving');
-check('first open restores through loadTabs and restoreTabs, else one blank tab', /deps\.load\(\)/.test(store) && /restoreTabs\(/.test(store) && /createTabsState\(/.test(store) && /load: loadTabs/.test(hook));
+check('first open restores through loadTabs and restoreTabs, else the empty start page', /deps\.load\(\)/.test(store) && /restoreTabs\(/.test(store) && /emptyBrowser\(/.test(store) && /load: loadTabs/.test(hook));
 check('state is module-level and read with useSyncExternalStore', /let state: TabsState \| null/.test(store) && /export const tabStore = createTabStore\(\)/.test(store) && /useSyncExternalStore\(tabStore\.subscribe/.test(hook));
 check('the hook holds no per-instance tab state', !/useState|useRef/.test(hook));
 check('page changes are saved with scheduleSave, group changes at once', /deps\.scheduleSave\(rows, activeId, groups\)/.test(store) && /scheduleSave: scheduleSaveTabs/.test(hook) && /deps\.saveNow\(rows, activeId, groups\)/.test(store) && /saveNow: .*saveTabsNow/.test(hook));
@@ -104,7 +123,7 @@ check('magnet: Add torrent and Copy link only', /startsWith\('magnet:'\)[\s\S]{0
 check('copy uses expo-clipboard, share uses Share', /Clipboard\.setStringAsync/.test(menu) && /Share\.share/.test(menu));
 check('Download goes through the found-file download card', /downloadLink/.test(scr) && /openTarget\(\{\s*url,\s*name: nameFromUrl\(url\)/.test(scr) && /<FoundDownloadSheet target=\{target\}/.test(scr));
 check('Open in background tab opens asleep and offers Switch', /background/.test(scr) && /browserTabs\.openedInNewTab/.test(scr) && /actionLabel: browserTabs\.switchTo/.test(scr));
-check('a magnet goes to the add-torrent route', /addTorrent=\{toAddTorrent\}/.test(scr));
+check('a magnet goes to the add-torrent route', /addTorrent=\{\(uri\) => afterDownloadSheet\(\(\) => toAddTorrent\(uri\)\)\}/.test(scr));
 check('a tab switch closes the menu', /setLinkTarget\(null\);\s*setUndo\(null\);\s*\}, \[activeId\]\)/.test(scr));
 check('only the active tab opens the menu', /if \(id === activeIdRef\.current\) setLinkTarget\(e\)/.test(scr));
 

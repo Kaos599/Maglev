@@ -1,0 +1,12 @@
+Control ae5eb60e0878f5a58938e7441961bdcd0d306c5d
+Candidate engine 9a6007333c45187656b41627135ee025c70fe611
+Harness 11dce57f40e74ca9264d4b8dc6cb0e7045160a9b
+Frozen workloads b30321962dc1c2c0e1f3c7deb21cc787d87ef782
+CPU quota and period in microseconds 400000 100000
+Kernel Linux 6.18.64 x86_64 GNU/Linux
+Python 3.12.14
+rustc 1.100.0 (0ef1bc386 2026-11-09)
+Each worker uses a private copy of each binary and an isolated loopback namespace.
+Timing shards 0 through 3 use CPUs 1 through 4. Concurrent memory sampling uses CPU 0.
+Start 2026-12-29T09:54:34Z
+End 2026-12-29T09:58:50Z

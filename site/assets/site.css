@@ -79,7 +79,7 @@ code { font: 0.9em/1.5 ui-monospace, 'SF Mono', Menlo, Consolas, monospace; colo
 .lang-menu summary svg { flex-shrink: 0; width: 16px; height: 16px; }
 .lang-menu summary::-webkit-details-marker { display: none; }
 .lang-menu summary:hover, .lang-menu[open] summary { color: var(--text); background: var(--card); }
-.lang-menu nav { position: absolute; left: var(--gutter); right: var(--gutter); top: calc(100% + 8px); display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2px; max-height: calc(100dvh - 88px); overflow-y: auto; padding: 6px; background: var(--card); border: 1px solid var(--hairline); border-radius: 12px; z-index: 20; }
+.lang-menu nav { position: absolute; left: var(--gutter); right: var(--gutter); top: calc(100% + 8px); display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2px; max-height: calc(100dvh - 88px); overflow-y: auto; padding: 6px; background: var(--card); border: 1px solid var(--hairline-ui); border-radius: 12px; z-index: 20; }
 .lang-menu nav a { justify-content: flex-start; min-height: 44px; padding: 0 12px; white-space: nowrap; }
 .lang-menu nav a[aria-current="page"] { color: var(--lime); background: rgba(204, 255, 0, 0.08); }
 @media (min-width: 721px) {
@@ -245,7 +245,7 @@ section { padding: 56px 0; }
   .hero-art .rails i {
     height: 1.4em;
     background: url('current.svg') repeat-x center / 16em 1.4em;
-    animation: current-trail .375s linear infinite;
+    animation: current-trail .375s linear 10;
   }
   .hero-art .rails i:nth-child(2) { animation-delay: -.13s; }
   .hero-art .rails i:nth-child(3) { animation-delay: -.23s; }
@@ -315,6 +315,7 @@ section { padding: 56px 0; }
 .cmp thead .kind { display: block; color: var(--muted); font-weight: 400; font-size: 0.75rem; }
 .cmp tbody th { color: var(--text); font-weight: 700; }
 .cmp th[scope="row"], .cmp thead th:first-child { position: sticky; inset-inline-start: 0; z-index: 1; background: var(--void); min-width: 132px; max-width: 200px; border-inline-end: 1px solid var(--hairline); }
+.table-scroll:focus-within .cmp th[scope="row"], .table-scroll:focus-within .cmp thead th:first-child { position: static; }
 .cmp thead th:first-child { background: var(--card); }
 .cmp .help { display: none; margin-top: 2px; color: var(--muted); font-weight: 400; font-size: 0.75rem; }
 .cmp .grp th { background: var(--card); color: var(--muted); font-size: 0.75rem; letter-spacing: 0.04em; text-transform: uppercase; padding-top: 14px; }
@@ -367,6 +368,16 @@ section { padding: 56px 0; }
 .cta-card p { margin-top: 8px; }
 .cta-card .ctas { margin-top: 18px; }
 
+
+.cmp.guide-table { min-width: 100%; }
+.cmp.guide-table td { white-space: normal; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.cmp.guide-table th[scope="row"], .cmp.guide-table thead th:first-child { min-width: 100px; }
+@media (max-width: 600px) {
+  .cmp.guide-table:has(th:nth-child(5)) { font-size: .8125rem; }
+  .cmp.guide-table:has(th:nth-child(5)) :is(th, td) { min-width: 0; padding: 11px 5px; }
+  .cmp.guide-table:has(th:nth-child(5)) th { white-space: normal; overflow-wrap: anywhere; }
+  .cmp.guide-table:has(th:nth-child(5)) td { white-space: nowrap; }
+}
 
 /* Install */
 .steps { display: grid; gap: 16px; margin: 32px 0 0; padding: 0; list-style: none; }
@@ -660,7 +671,7 @@ details[open] > summary .chev { transform: rotate(180deg); }
       background-clip: text;
       color: transparent;
       text-shadow: 0 0 .4em rgb(180 255 0 / 24%);
-      animation: current-flow 1s linear infinite;
+      animation: current-flow 1s linear 4;
     }
   }
   .hero h1 strong::after {
@@ -668,7 +679,7 @@ details[open] > summary .chev { transform: rotate(180deg); }
     pointer-events: none;
     position: absolute;
     background: url('current.svg') repeat-x center / 16em 1.4em;
-    animation: current-trail .375s linear infinite;
+    animation: current-trail .375s linear 10;
   }
 }
 /* The gradient tile is 160% wide. Moving by one full tile keeps the seam invisible. */

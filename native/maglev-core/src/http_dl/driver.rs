@@ -29,7 +29,7 @@ use reqwest::header::{
 };
 use reqwest::redirect;
 
-use super::client::{Client, Proto};
+use super::client::{self, Client, Proto};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tokio::runtime::Handle;
@@ -71,7 +71,41 @@ pub const TARGET_UNKNOWN: i64 = -2;
 /// How long one wait for the next chunk lasts before the stall rule looks at the clock again.
 const STALL_TICK: Duration = Duration::from_secs(5);
 const STORE_FILE: &str = "maglev-downloads.json";
-const SIDECAR_FLUSH: Duration = Duration::from_secs(2);
+const SPACE_CHECK: Duration = Duration::from_secs(2);
+
+/// Bound periodic disk barriers on slow links. Stop, pause and completion still
+/// force their own checkpoint, independent of this transfer's byte budget.
+struct Checkpoint {
+    since: Instant,
+    bytes: u64,
+}
+
+impl Checkpoint {
+    fn new(bytes: u64) -> Self { Self { since: Instant::now(), bytes } }
+
+    fn due(&mut self, bytes: u64, now: Instant) -> bool {
+        let age = now.duration_since(self.since);
+        if age < Duration::from_secs(2)
+            || (age < Duration::from_secs(10) && bytes.saturating_sub(self.bytes) < 16 * 1024 * 1024)
+        {
+            return false;
+        }
+        self.since = now;
+        self.bytes = bytes;
+        true
+    }
+}
+
+#[test]
+fn checkpoints_bound_both_barrier_frequency_and_slow_link_replay() {
+    let mut c = Checkpoint::new(100);
+    let start = c.since;
+    let large = 100 + 16 * 1024 * 1024;
+    assert!(!c.due(large, start + Duration::from_secs(1)));
+    assert!(c.due(large, start + Duration::from_secs(2)));
+    assert!(!c.due(large + 1, start + Duration::from_secs(11)));
+    assert!(c.due(large + 1, start + Duration::from_secs(12)));
+}
 /// How long the shutdown waits for the part files of the downloads it stopped to reach the storage.
 const SHUTDOWN_SYNC_WAIT: Duration = Duration::from_secs(5);
 /// How long a look for the same file waits for a download that has just stopped to save where it stopped.
@@ -173,8 +207,8 @@ fn parse_options(json: &str) -> Result<DownloadOptions, EngineError> {
     let mut o: DownloadOptions = serde_json::from_str(t)
         .map_err(|_| EngineError::new(ErrorCode::InvalidArgument, "Those download options aren't valid"))?;
     if let Some(s) = o.segments {
-        if !(1..=segments::MAX_PARTS).contains(&s) {
-            return Err(EngineError::new(ErrorCode::InvalidArgument, "Use 1 to 32 connections"));
+        if s > segments::MAX_PARTS {
+            return Err(EngineError::new(ErrorCode::InvalidArgument, "Use 1 to 256 parts or Auto"));
         }
     }
     // A stream count outside the range is not an error: the setting only ever offers 3 to 12, so anything else is a
@@ -212,6 +246,8 @@ fn parse_options(json: &str) -> Result<DownloadOptions, EngineError> {
 /// Runtime only: credentials, request headers, the task and the speed meter.
 #[derive(Default)]
 struct Live {
+    /// Single-use handoff to the immediately following stream transfer. Never persisted or kept while queued.
+    probed_stream: Option<(Instant, String, StreamSpec, super::stream::Resolved)>,
     /// A failed write must not let the next manual action skip saving a revoked restore receipt.
     backup_disarm_pending: bool,
     /// What the last 401 to this download asked for. The record keeps it once the download waits (`asks_password`).
@@ -290,6 +326,28 @@ impl Live {
     /// is dropped (`Downloads::save_side`).
     fn sidecar_changed(&mut self) {
         self.side_epoch = self.side_epoch.wrapping_add(1);
+    }
+}
+
+fn target_key(url: &str) -> [u8; 32] {
+    let uri = url.split_once('#').map_or(url, |(uri, _)| uri);
+    let mut key = [0; 32];
+    key.copy_from_slice(ring::digest::digest(&ring::digest::SHA256, uri.as_bytes()).as_ref());
+    key
+}
+
+// An entity tag identifies a representation of one resource. A display URL loses the query.
+fn response_matches(rec: &DlRecord, live: &Live, actual: &str) -> bool {
+    // A share resolver renews the address of the same file ID. A further HTTP redirect
+    // from that signed address still has to match the target that answered the probe.
+    let key = if live.direct.as_ref().is_some_and(|d| d.url == actual) { &rec.url } else { actual };
+    same_target(rec, target_key(key))
+}
+
+fn same_target(rec: &DlRecord, actual: [u8; 32]) -> bool {
+    match rec.validator_target {
+        Some(expected) => expected == actual,
+        None => target_key(rec.final_url.as_deref().unwrap_or(&rec.url)) == actual,
     }
 }
 
@@ -863,9 +921,18 @@ fn site_of(host: &str) -> String {
     labels[n.saturating_sub(take)..].join(".")
 }
 
+fn mux_language(tag: Option<&str>) -> Option<String> {
+    tag.map(str::trim)
+        .filter(|s| !s.is_empty() && s.len() <= 255 && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_'))
+        .map(str::to_owned)
+}
+
 /// A taken link from a read names the video the download now is, so a later link is compared with that one. A
 /// record with no video (from an older build, or a read with no id) takes it from the link.
 fn take_video(rec: &mut DlRecord, opts: &DownloadOptions) {
+    if opts.from_read || opts.parts.is_some() {
+        rec.mux_language = mux_language(opts.audio_language.as_deref());
+    }
     let Some(o) = opts.video.as_ref().map(|v| v.origin.trim()).filter(|o| !o.is_empty()) else {
         return;
     };
@@ -985,7 +1052,11 @@ fn backup_page_whole(rec: &DlRecord) -> bool {
 fn stopped_at(rec: &DlRecord, live: &Live) -> Option<StoppedAt> {
     let resumes = can_resume(rec.resumable, rec.validator.as_deref(), rec.size) && !rec.name.is_empty();
     (resumes && !live.opening && !rec.keep_pending)
-        .then(|| StoppedAt { token: live.side_epoch, segments: live.parts.as_ref().map(|p| p.snapshot()), held: rec.held })
+        .then(|| StoppedAt {
+            token: live.side_epoch,
+            segments: live.parts.as_ref().map(|p| p.snapshot()),
+            held: rec.held,
+        })
 }
 
 /// The resume record of a download that stopped at `at`, or None to keep the one on disk: when that one is split
@@ -1147,12 +1218,19 @@ async fn resolve_ips(host: &str) -> Result<Vec<String>, EngineError> {
 /// Downloads Boost never touches: a debrid link, anything signed in (a cookie, basic auth) that a second address
 /// would not be allowed to use, and hosts that sign links for one address.
 fn boost_skips(r: &DlRecord, live: &Live) -> bool {
-    r.secret_link
-        || r.debrid_job_id.is_some()
-        || live.cookie.is_some()
+    boost_session(live) || boost_link(r)
+}
+
+fn boost_session(live: &Live) -> bool {
+    live.cookie.is_some()
         || !live.host_cookies.is_empty()
         || live.auth.is_some()
         || live.sign_in.is_some()
+}
+
+fn boost_link(r: &DlRecord) -> bool {
+    r.secret_link
+        || r.debrid_job_id.is_some()
         || boost::skip_host(&host_of(&r.url))
         || r.final_url.as_deref().is_some_and(|u| boost::skip_host(&host_of(u)))
 }
@@ -1186,6 +1264,7 @@ const CHANGED_MEANWHILE_MSG: &str = "The download changed while the link was che
 struct NewLinkBind<'a> {
     clean: &'a reqwest::Url,
     final_url: &'a str,
+    target: [u8; 32],
     auth: Option<(String, String)>,
     opts: &'a DownloadOptions,
     /// The local-network permission the link goes on with: asked for now, or carried from the old link.
@@ -1204,6 +1283,7 @@ impl NewLinkBind<'_> {
         let host_cookies = h.host_cookies();
         rec.url = self.clean.to_string();
         rec.final_url = Some(self.final_url.to_string());
+        rec.validator_target = Some(self.target);
         rec.status = None;
         rec.needs_login = self.auth.is_some()
             || h.cookie.is_some()
@@ -1755,9 +1835,8 @@ fn write_all_at(f: &File, mut buf: &[u8], mut off: u64) -> io::Result<()> {
 
 /// How much one connection collects before it writes. One `pwrite` per network chunk (a few KiB) is thousands of
 /// calls a second, and on Android shared storage every one goes through FUSE. Memory is bounded by this times the
-/// connection count: at most `MAX_PARTS` (32) buffers, 16 MiB in the worst case. It is half of what it was when 16
-/// was the most, so the worst case stays the same. Each connection carries a small share of the speed at 32 parts, so
-/// it mostly writes on the age timer below, not on a full buffer, and the write count hardly changes.
+/// active request count. A split download uses up to 32 primary buffers (16 MiB)
+/// plus at most four mobile buffers (2 MiB). Queued ranges need no write buffer.
 pub(super) const WRITE_BUF_BYTES: usize = 512 * 1024;
 /// A part-filled buffer is written once it has waited this long, so a slow link still shows true progress and
 /// loses at most this much on an abort.
@@ -1769,6 +1848,7 @@ pub(super) const WRITE_BUF_MAX_AGE: Duration = Duration::from_millis(250);
 /// `held`, segment `pos`). `received()` counts the bytes taken off the wire and may drive speed and overrun checks.
 /// `written()` moves only after a write returned `Ok`, so it can never be ahead of the file.
 pub(super) struct WriteBuf {
+    block: usize,
     buf: Vec<u8>,
     /// File offset of `buf[0]`; equals the number of bytes safely written (counted from offset 0).
     start: u64,
@@ -1777,8 +1857,19 @@ pub(super) struct WriteBuf {
 }
 
 impl WriteBuf {
+    #[cfg(test)]
     pub(super) fn new(offset: u64) -> Self {
-        WriteBuf { buf: Vec::with_capacity(WRITE_BUF_BYTES), start: offset, since: None }
+        Self::with_capacity(offset, WRITE_BUF_BYTES as u64)
+    }
+
+    pub(super) fn with_capacity(offset: u64, remaining: u64) -> Self {
+        Self::with_block(offset, remaining, WRITE_BUF_BYTES)
+    }
+
+    fn with_block(offset: u64, remaining: u64, block: usize) -> Self {
+        assert!(block > 0);
+        let capacity = remaining.min(block as u64) as usize;
+        WriteBuf { block, buf: Vec::with_capacity(capacity), start: offset, since: None }
     }
 
     /// Bytes on disk up to here (a file offset). Safe to persist.
@@ -1803,12 +1894,24 @@ impl WriteBuf {
     {
         while !data.is_empty() {
             if self.buf.is_empty() {
+                if data.len() >= self.block {
+                    let (block, rest) = data.split_at(self.block);
+                    if let Err(err) = write(block, self.start) {
+                        // Keep the failed block available for a flush at the same offset.
+                        self.buf.extend_from_slice(block);
+                        self.since = Some(now);
+                        return Err(err);
+                    }
+                    self.start += self.block as u64;
+                    data = rest;
+                    continue;
+                }
                 self.since = Some(now);
             }
-            let take = (WRITE_BUF_BYTES - self.buf.len()).min(data.len());
+            let take = (self.block - self.buf.len()).min(data.len());
             self.buf.extend_from_slice(&data[..take]);
             data = &data[take..];
-            if self.buf.len() >= WRITE_BUF_BYTES {
+            if self.buf.len() >= self.block {
                 self.flush(write)?;
             }
         }
@@ -1849,7 +1952,8 @@ fn read_headers(h: &HeaderMap) -> Headers {
         content_length: text(CONTENT_LENGTH).and_then(|s| s.trim().parse().ok()),
         content_range: text(CONTENT_RANGE),
         accept_ranges: text(ACCEPT_RANGES),
-        etag: text(ETAG),
+        // Two ETag fields cannot identify a unique representation.
+        etag: if h.get_all(ETAG).iter().nth(1).is_some() { None } else { text(ETAG) },
         last_modified: text(LAST_MODIFIED),
         content_disposition: text(CONTENT_DISPOSITION),
         retry_after: text(RETRY_AFTER),
@@ -1874,7 +1978,7 @@ pub(super) fn build_client(proxy: Option<&str>, scope: LanScope) -> Result<Clien
 
 /// `loopback_direct` is false only for Boost's relay, which is itself the way out for every host it is given.
 ///
-/// Requests start over HTTP/1.1; a host that refuses one is asked again over HTTP/2, and back (see `http_dl::client`).
+/// HTTPS negotiates the first request and tries HTTP/1.1 on refusal (see `http_dl::client`).
 pub(super) fn build_client_with(proxy: Option<&str>, scope: LanScope, loopback_direct: bool) -> Result<Client, String> {
     let proxy = proxy.map(str::to_string);
     Client::build(move |proto| build_one(proxy.as_deref(), scope.clone(), loopback_direct, proto))
@@ -1898,6 +2002,9 @@ fn build_one(proxy: Option<&str>, scope: LanScope, loopback_direct: bool, proto:
         .redirect(policy)
         .connect_timeout(Duration::from_secs(15))
         .read_timeout(Duration::from_secs(45))
+        .tcp_nodelay(true)
+        .tcp_keepalive(Duration::from_secs(60))
+        .http2_adaptive_window(true)
         // Every connection, redirects included, goes through the address check. A proxy resolves names itself.
         .dns_resolver(Arc::new(GuardedResolver { scope }))
         .user_agent(USER_AGENT_DEFAULT);
@@ -1922,7 +2029,7 @@ pub struct ProbeResult {
     pub name: String,
     pub size: Option<u64>,
     pub resumable: bool,
-    /// Several parts could be used: the probe allows ranges and the server sent an ETag or date for `If-Range`
+    /// Several parts could be used: the probe allows ranges and the server sent a strong ETag for `If-Range`
     /// (`split_count` needs both). A link without one resumes on one part only.
     pub splittable: bool,
     pub url_display: String,
@@ -1971,6 +2078,7 @@ struct ProbeReply {
     ranges_ok: bool,
     name: String,
     final_url: String,
+    target: [u8; 32],
     content_type: Option<String>,
 }
 
@@ -1994,8 +2102,8 @@ pub struct Downloads {
     inner: Mutex<Inner>,
     blocked: Mutex<Vec<String>>,
     proxy: Mutex<Option<String>>,
-    /// One client per proxy and local-network scope (a handful at most).
-    clients: Mutex<HashMap<(Option<String>, LanScope), Client>>,
+    /// Clients keyed by proxy, local-network scope and loopback policy.
+    clients: Mutex<client::RecentCache<(Option<String>, LanScope, bool), Client>>,
     /// Links that aren't downloads yet whose server was too busy to say who wants a sign-in, and until when it is left
     /// alone. In memory only: a link can hold a secret.
     busy_links: Mutex<HashMap<String, Instant>>,
@@ -2068,6 +2176,7 @@ impl Downloads {
         id: &str,
         probed_name: &str,
         content_type: Option<&str>,
+        auto_extract_audio: bool,
     ) -> Result<(), ProbeFail> {
         let snap = self.inner.lock().records.get(id).and_then(|r| {
             r.sort_pending.then(|| {
@@ -2091,7 +2200,7 @@ impl Downloads {
             sort_cat.as_deref(),
             Some(effective_name),
             content_type,
-            extract_audio,
+            extract_audio || auto_extract_audio,
             is_stream,
         );
         if type_folder.is_some() || sub.is_some() {
@@ -2121,7 +2230,7 @@ impl Downloads {
 
 // ---- probe request ------------------------------------------------------------------------------------------------
 
-/// `GET` with `Range: bytes=0-0`. Only the start of a web page is read, to name a check; dropping the response closes
+/// `GET` with `Range: bytes=0-0`. A bounded prefix identifies a check or a mislabeled playlist; dropping the response closes
 /// the connection.
 async fn probe_request(
     client: &Client,
@@ -2129,6 +2238,26 @@ async fn probe_request(
     auth: Option<&(String, String)>,
     hdrs: &LinkHeaders,
 ) -> Result<ProbeReply, ProbeFail> {
+    probe_with_body(client, url, auth, hdrs, false).await.map(|(reply, _)| reply)
+}
+
+/// Only a full 200 can replace a fresh single-stream GET. Keep its original
+/// length because reading a manifest prefix changes the remaining size hint.
+/// Keep this local to the probe task until admission has been decided.
+struct WholeProbe {
+    response: reqwest::Response,
+    original_length: Option<u64>,
+}
+
+type ProbeBody = Option<Box<WholeProbe>>;
+
+async fn probe_with_body(
+    client: &Client,
+    url: &str,
+    auth: Option<&(String, String)>,
+    hdrs: &LinkHeaders,
+    retain: bool,
+) -> Result<(ProbeReply, ProbeBody), ProbeFail> {
     let mut b = hdrs.apply(client.get(url).header(ACCEPT_ENCODING, "identity").header(RANGE, "bytes=0-0"), url);
     if let Some((u, p)) = auth {
         b = b.basic_auth(u, Some(p));
@@ -2142,7 +2271,10 @@ async fn probe_request(
     let mut headers = read_headers(resp.headers());
     let final_url = resp.url().to_string();
     session::mark_check(&mut resp, status, &mut headers).await;
-    drop(resp);
+    let original_length = resp.content_length();
+    if session::probe_manifest(&mut resp, &headers).await {
+        return Err(ProbeFail::Playlist);
+    }
     match classify_probe(status, &headers, &final_url) {
         ProbeVerdict::Ok(info) => {
             let name = with_type_extension(
@@ -2150,7 +2282,17 @@ async fn probe_request(
                 headers.content_type.as_deref(),
             );
             let ranges_ok = segments::parts_probe_ok(&info, &headers);
-            Ok(ProbeReply { info, ranges_ok, name, final_url: display_url(&final_url), content_type: headers.content_type })
+            let body = (retain && status == 200 && info.size.is_some_and(|size| size > 1)
+                // A broken server can label the requested single byte as a full 200.
+                && !resp.headers().contains_key(reqwest::header::CONTENT_RANGE)
+                && !resp.headers().contains_key(reqwest::header::CONTENT_ENCODING)
+                && !headers.content_type.as_deref().unwrap_or_default().to_ascii_lowercase().starts_with("multipart/"))
+                .then(|| Box::new(WholeProbe { response: resp, original_length }));
+            let reply = ProbeReply {
+                info, ranges_ok, name, target: target_key(&final_url),
+                final_url: display_url(&final_url), content_type: headers.content_type,
+            };
+            Ok((reply, body))
         }
         ProbeVerdict::Auth => Err(ProbeFail::Auth(status)),
         ProbeVerdict::Refused => Err(with_link_login(ProbeFail::Refused(status), auth.is_some())),
@@ -2337,6 +2479,9 @@ async fn probe_any(
     };
     let found = read_share(client, &link, url, hdrs).await?;
     let mut reply = probe_request(client, &found.url, None, &hdrs.for_direct(&found)).await?;
+    if reply.target == target_key(&found.url) {
+        reply.target = target_key(url);
+    }
     reply.final_url = url.to_string();
     Ok((reply, Some(found)))
 }

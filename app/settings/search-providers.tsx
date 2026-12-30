@@ -1,14 +1,14 @@
 import React, { useCallback, useMemo, useRef, useState } from 'react';
 import { AccessibilityInfo, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { Stack, useRouter } from 'expo-router';
+import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, spacing, type } from '../../constants/theme';
-import { Chip, EmptyBlock, ListRow, SectionHeader, Toggle } from '../../components/ui';
+import { Chip, EmptyBlock, ListRow, SectionHeader, TextField, Toggle } from '../../components/ui';
 import { Caption, Card, ChipGroup, SettingsPage } from '../../components/settings/SettingsParts';
 import { ProviderRow } from '../../components/search-providers/ProviderRow';
 import { ProviderSheet, TestOutcome } from '../../components/search-providers/ProviderSheet';
 import { TorznabDraft, TorznabSheet } from '../../components/search-providers/TorznabSheet';
-import { CATEGORY_LABEL, ProviderInfo, TORZNAB_PREFIX, allProviderInfo, coverage, formatSeconds } from '../../components/search/meta';
+import { CATEGORY_LABEL, ProviderInfo, TORZNAB_PREFIX, allProviderInfo, providerMap, coverage, formatSeconds } from '../../components/search/meta';
 import { loadExtraProviders } from '../../components/search/extra';
 import { clearCookies } from 'maglev-engine';
 import { SearchPrefs, clearSiteChecks, deleteTorznabApiKey, setTorznabApiKey, useSearchPrefs } from '../../utils/prefs/search';
@@ -22,6 +22,10 @@ import { openBrowser } from '../../utils/browser/openBrowser';
 import { returnFocusTo } from '../../utils/lastPressed';
 import { CATEGORY_ORDER, type Category } from '../../utils/search/types';
 import { providerCovers } from '../../utils/search/providerFilter';
+import { useNamedPage } from '../../components/search/NamedChoices';
+import { SourceLists } from '../../components/search/SourceLists';
+import { enabledWebIds, useWebSources } from '../../utils/prefs/webSources';
+import { WebSources } from '../../components/search/WebSources';
 
 const WAITS = [
   { value: 5, label: '5 s' },
@@ -62,6 +66,10 @@ export default function SearchProvidersSettings() {
   const [prefs, update] = useSearchPrefs();
   const [openId, setOpenId] = useState<string | null>(null);
   const [category, setCategory] = useState<Category>('all');
+  const [group, setGroup] = useState<'on' | 'off' | 'risky'>('on');
+  const [query, setQuery] = useState('');
+  const { focus } = useLocalSearchParams<{ focus?: string }>();
+  const [showOptions, setShowOptions] = useState(!!focus);
   const [torznabOpen, setTorznabOpen] = useState(false);
   const [tests, setTests] = useState<Record<string, TestOutcome>>({});
   const [testing, setTesting] = useState<string | null>(null);
@@ -73,16 +81,17 @@ export default function SearchProvidersSettings() {
   // The source whose check is open, and the page it opens on: kept from the tap, so nothing reloads it meanwhile.
   const [solving, setSolving] = useState<{ id: string; page: string } | null>(null);
   // When the check closes, TalkBack focus goes back to the source's "?" button, or, once it answered and moved under On,
-  // to its row there. Both are read when focus moves, after the list has re-rendered.
+  // to its row there. The On chip remains available if paging or a filter hides the row.
   const checked = useRef<string | null>(null);
   if (solving) checked.current = solving.id;
   const checkBtns = useRef(new Map<string, any>());
+  const onGroupRef = useRef(null);
   const onRows = useRef(new Map<string, any>());
   const checkReturnRef = useMemo(
     () => ({
       get current() {
         const id = checked.current ?? '';
-        return checkBtns.current.get(id) ?? onRows.current.get(id) ?? null;
+        return checkBtns.current.get(id) ?? onRows.current.get(id) ?? onGroupRef.current;
       },
     }),
     [],
@@ -90,22 +99,29 @@ export default function SearchProvidersSettings() {
 
   // A new source list changes mirrors, warnings and which sources are turned off.
   const listsVersion = useListsVersion();
+  const web = useWebSources();
+  const listProviders = useMemo(() => providerMap(prefs, web), [prefs, web, listsVersion]);
   const all = useMemo(() => allProviderInfo(prefs), [prefs, listsVersion]);
   const byId = useMemo(() => new Map(all.map((p) => [p.id, p])), [all]);
   // Sources that last sat behind a Cloudflare check get their own section on top and are not listed twice.
+  const position = useMemo(() => new Map(prefs.enabled.map((id, i) => [id, i + 1])), [prefs.enabled]);
   const checkList = useMemo(
-    () => prefs.needsCheck.filter((id) => prefs.enabled.includes(id) && !byId.get(id)?.turnedOff).map((id) => byId.get(id)).filter((p): p is ProviderInfo => !!p?.cloudflare),
-    [prefs.needsCheck, prefs.enabled, byId],
+    () => prefs.needsCheck.filter((id) => position.has(id) && !byId.get(id)?.turnedOff).map((id) => byId.get(id)).filter((p): p is ProviderInfo => !!p?.cloudflare),
+    [prefs.needsCheck, position, byId],
   );
   const checkIds = useMemo(() => new Set(checkList.map((p) => p.id)), [checkList]);
   const onList = useMemo(() => prefs.enabled.filter((id) => !checkIds.has(id)).map((id) => byId.get(id)).filter((p): p is ProviderInfo => !!p && !p.turnedOff), [prefs.enabled, byId, checkIds]);
   const offList = useMemo(
-    () => all.filter((p) => (!prefs.enabled.includes(p.id) || !!p.turnedOff) && (prefs.adult || !p.nsfw)),
-    [all, prefs.enabled, prefs.adult],
+    () => all.filter((p) => (!position.has(p.id) || !!p.turnedOff) && (prefs.adult || !p.nsfw)),
+    [all, position, prefs.adult],
   );
   // The category filter narrows On and Off; sources needing a check always show.
-  const shownOn = useMemo(() => onList.filter((p) => providerCovers(p, category)), [onList, category]);
-  const shownOff = useMemo(() => offList.filter((p) => providerCovers(p, category)), [offList, category]);
+  const covers = (p: ProviderInfo) => providerCovers(p, category);
+  const riskyList = all.filter((p) => !!p.unsafeReason && (prefs.adult || !p.nsfw));
+  const { rows: shownOn, controls: onPages } = useNamedPage(onList.filter(covers), query, category);
+  const { rows: shownOff, controls: offPages } = useNamedPage(offList.filter(covers), query, category);
+  const { rows: shownRisky, controls: riskyPages } = useNamedPage(riskyList.filter(covers), query, category);
+  const { rows: shownChecks, controls: checkPages } = useNamedPage(checkList, query);
 
   const setEnabled = useCallback(
     (id: string, on: boolean) =>
@@ -251,11 +267,27 @@ export default function SearchProvidersSettings() {
       <Stack.Screen options={{ headerShown: false }} />
       <Caption>Maglev asks every source you turn on at the same time. Open a source to set which one wins when two return the same torrent.</Caption>
 
-      {checkList.length > 0 ? (
+      <View style={styles.section}>
+        <SectionHeader title="Manage sources" />
+        <WebSources title="Web sources" />
+        <Card>
+          <ListRow icon="plus" title="Connect Jackett or Prowlarr" subtitle="Search any tracker your server supports, including private ones" onPress={() => setTorznabOpen(true)} />
+        </Card>
+        <SourceLists title="Source lists" providers={listProviders} enabled={[...prefs.enabled, ...enabledWebIds(web)]} adult={prefs.adult} />
+        <TextField leadingIcon="search" clearable clearLabel="Clear source search" value={query} onChangeText={setQuery} placeholder="Find a source" accessibilityLabel="Find a source" autoCapitalize="none" autoCorrect={false} />
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filterRow} accessibilityRole="radiogroup" accessibilityLabel="Source groups">
+          <Chip label="On" pressableRef={onGroupRef} count={onList.length + checkList.length} role="radio" selected={group === 'on'} onPress={() => setGroup('on')} />
+          <Chip label="Off" count={offList.length} role="radio" selected={group === 'off'} onPress={() => setGroup('off')} />
+          <Chip label="Risky" count={riskyList.length} role="radio" selected={group === 'risky'} onPress={() => setGroup('risky')} />
+        </ScrollView>
+      </View>
+
+      {group === 'on' && shownChecks.length > 0 ? (
         <View style={styles.section}>
           <SectionHeader title="Needs a quick check" />
+          {checkPages}
           <Card>
-            {checkList.map((p, i) => (
+            {shownChecks.map((p, i) => (
               <ProviderRow
                 key={p.id}
                 provider={p}
@@ -275,6 +307,8 @@ export default function SearchProvidersSettings() {
         </View>
       ) : null}
 
+      <Card><ListRow title="Search options" subtitle={showOptions ? "Hide options" : "Adult sources, warnings and search behaviour"} onPress={() => setShowOptions((v) => !v)} /></Card>
+      {showOptions ? <>
       <View style={styles.section}>
         <SectionHeader title="What sources to show" />
         <Card>
@@ -346,6 +380,8 @@ export default function SearchProvidersSettings() {
         <Caption>How many lines a long result name can use in Search.</Caption>
       </View>
 
+      </> : null}
+
       <View style={styles.section}>
         <SectionHeader title="Show sources for" />
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filterRow} accessibilityRole="radiogroup" accessibilityLabel="Show sources for">
@@ -355,13 +391,14 @@ export default function SearchProvidersSettings() {
         </ScrollView>
       </View>
 
-      <View style={styles.section}>
+      {group === 'on' ? <View style={styles.section}>
         <SectionHeader title={`On · ${onList.length + checkList.length}`} />
+        {onPages}
         <Card>
-          {onList.length === 0 ? (
-            <EmptyBlock icon="search" title={empty.settingsSourcesNoneOn.title} body={empty.settingsSourcesNoneOn.body} />
-          ) : shownOn.length === 0 ? (
-            <EmptyBlock icon="search" title={empty.settingsSourcesNoneCover(CATEGORY_LABEL[category]).title} body={empty.settingsSourcesNoneCover(CATEGORY_LABEL[category]).body} />
+          {shownOn.length === 0 && shownChecks.length === 0 ? (
+            query.trim() ? <EmptyBlock icon="search" title={empty.settingsSourcesMissing.title} body={empty.settingsSourcesMissing.body} /> : onList.length === 0 && checkList.length === 0 ? (
+              <EmptyBlock icon="search" title={empty.settingsSourcesNoneOn.title} body={empty.settingsSourcesNoneOn.body} />
+            ) : <EmptyBlock icon="search" title={empty.settingsSourcesNoneCover(CATEGORY_LABEL[category]).title} body={empty.settingsSourcesNoneCover(CATEGORY_LABEL[category]).body} />
           ) : null}
           {shownOn.map((p, i) => {
             const n = note(p);
@@ -370,7 +407,7 @@ export default function SearchProvidersSettings() {
                 key={p.id}
                 provider={p}
                 enabled
-                position={prefs.enabled.indexOf(p.id) + 1}
+                position={position.get(p.id)}
                 note={n.text}
                 noteTone={n.tone}
                 first={i === 0}
@@ -381,12 +418,14 @@ export default function SearchProvidersSettings() {
             );
           })}
         </Card>
-      </View>
+      </View> : null}
 
-      {shownOff.length > 0 ? (
+      {group === 'off' ? (
         <View style={styles.section}>
           <SectionHeader title="Off" />
+          {offPages}
           <Card>
+            {shownOff.length === 0 ? <EmptyBlock icon="search" title={empty.settingsSourcesMissing.title} body={empty.settingsSourcesMissing.body} /> : null}
             {shownOff.map((p, i) => {
               const n = note(p);
               return (
@@ -407,17 +446,19 @@ export default function SearchProvidersSettings() {
         </View>
       ) : null}
 
-      <View style={styles.section}>
-        <SectionHeader title="Your own indexer" />
-        <Card>
-          <ListRow
-            icon="plus"
-            title="Connect Jackett or Prowlarr"
-            subtitle="Search any tracker your server supports, including private ones"
-            onPress={() => setTorznabOpen(true)}
-          />
-        </Card>
-      </View>
+      {group === 'risky' ? (
+        <View style={styles.section}>
+          <SectionHeader title="Risky" />
+          {riskyPages}
+          <Card>
+            {shownRisky.length === 0 ? <EmptyBlock icon="search" title={empty.settingsRiskyMissing.title} body={empty.settingsRiskyMissing.body} /> : null}
+            {shownRisky.map((p, i) => {
+              const n = note(p);
+              return <ProviderRow key={p.id} provider={p} enabled={prefs.enabled.includes(p.id) && !p.turnedOff} note={n.text} noteTone={n.tone} first={i === 0} locked={!!p.turnedOff} onOpen={() => setOpenId(p.id)} onToggle={(on) => setEnabled(p.id, on)} />;
+            })}
+          </Card>
+        </View>
+      ) : null}
 
       <Caption>Maglev doesn't host or index anything. Sources are third-party websites; you're responsible for what you download.</Caption>
 

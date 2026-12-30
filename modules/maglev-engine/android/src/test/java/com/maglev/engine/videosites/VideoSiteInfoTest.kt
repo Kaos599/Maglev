@@ -8,6 +8,20 @@ import org.junit.Test
 
 /** The Kotlin pick gives the rows scripts/test-video-sites.js expects from the TypeScript pick, on the same saved reads. */
 class VideoSiteInfoTest {
+    @Test fun joinedSizeUsesBothRatesWhenLengthsAreMissing() {
+        val read = JSONObject("""{"duration":80,"formats":[
+          {"format_id":"v","url":"https://media.test/v.mp4","protocol":"https","ext":"mp4","height":720,"vcodec":"avc1.4d401f","acodec":"none","tbr":1000},
+          {"format_id":"a","url":"https://media.test/a.m4a","protocol":"https","ext":"m4a","vcodec":"none","acodec":"mp4a.40.2","abr":128}
+        ]}""")
+        val row = VideoSiteInfo.build(read).options.first()
+        assertEquals(11_280_000L, row.estBytes)
+        assertFalse(row.sizeExact)
+        assertEquals(null, row.video.size)
+        assertEquals(null, row.audio?.size)
+        read.remove("duration")
+        assertEquals(null, VideoSiteInfo.build(read).options.first().estBytes)
+    }
+
     private fun fixture(name: String) = JSONObject(java.io.File("../../../scripts/fixtures/video-sites/$name.json").readText())
 
     @Test fun formatSafetyMatchesTheApp() {
@@ -98,6 +112,7 @@ class VideoSiteInfoTest {
         ]}""")
         val info = VideoSiteInfo.build(read)
         assertEquals(listOf("audio-en"), info.options.map { it.id })
+        assertEquals("en", VideoSiteInfo.addOptions(info, info.options.single(), "https://media.test/watch", null)["audioLanguage"])
         assertEquals(listOf("en"), info.audioSources.map { it.id })
     }
 
@@ -166,6 +181,18 @@ class VideoSiteInfoTest {
         val conversion = AudioAdd.Choice(prefs, null, video.copy(audioOnly = true))
         assertEquals(big, conversion.needBytes)
         assertEquals(null, conversion.outputBytes)
+    }
+
+    @Test fun joinedSoundKeepsItsOwnLanguage() {
+        val read = fixture("youtube")
+        val formats = read.getJSONArray("formats")
+        for (i in 0 until formats.length()) {
+            val f = formats.getJSONObject(i)
+            f.put("language", if (f.optString("vcodec") == "none") "gu" else "en")
+        }
+        val info = VideoSiteInfo.build(read)
+        val row = info.options.first { it.audio != null }
+        assertEquals("gu", VideoSiteInfo.addOptions(info, row, "https://www.youtube.com/watch?v=x", null)["audioLanguage"])
     }
 
     @Test fun youTubeMatchesTheAppPick() {
@@ -428,16 +455,15 @@ class VideoSiteInfoTest {
             mapOf("avc" to "hardware", "hevc" to "hardware", "hevc10" to "none", "av1" to "none", "av1_10" to "none", "vp9" to "hardware", "vp9_10" to "none") + o
         fun ids(info: VideoSiteInfo.Info) = info.options.filter { !it.audioOnly }.joinToString(",") { "${it.height}:${it.id}${if (it.wontPlay) "!" else ""}" }
         // The same reads and answers as the "playable" checks in scripts/test-video-sites.js.
-        val old = VideoSiteInfo.build(fixture("youtube"), null, phone("vp9" to "none"))
-        val streams = JSONObject("""{"formats":[
-            {"format_id":"high","height":1080,"vcodec":"av01.0.08M.08","acodec":"mp4a.40.2","tbr":4000,"url":"https://s.test/high.m3u8","protocol":"m3u8_native"},
-            {"format_id":"fast","height":720,"vcodec":"av01.0.05M.08","acodec":"mp4a.40.2","tbr":3000,"url":"https://s.test/fast.m3u8","protocol":"m3u8_native"},
-            {"format_id":"compatible","height":720,"vcodec":"avc1.64001f","acodec":"mp4a.40.2","tbr":1500,"url":"https://s.test/compatible.m3u8","protocol":"m3u8_native"}
-        ]}""")
-        val streamed = VideoSiteInfo.build(streams, null, phone())
-        assertEquals("1080:high!,720:compatible", ids(streamed))
-        assertEquals("compatible", VideoSiteInfo.pick(streamed, "1080p")?.id)
+        val streams = fixture("stream-playback")
+        val compatible = VideoSiteInfo.build(streams, null, phone())
+        assertEquals("1080:high!,720:compatible", ids(compatible))
+        assertEquals(720, VideoSiteInfo.pick(compatible, "1080p")?.height)
         assertEquals("1080:high,720:fast", ids(VideoSiteInfo.build(streams)))
+        streams.getJSONArray("formats").getJSONObject(1).put("language", "en")
+        streams.getJSONArray("formats").getJSONObject(2).put("language", "de")
+        assertEquals("1080:high!,720:fast!", ids(VideoSiteInfo.build(streams, null, phone())))
+        val old = VideoSiteInfo.build(fixture("youtube"), null, phone("vp9" to "none"))
         val languageStreams = JSONObject("""{"formats":[
             {"format_id":"en-audio","vcodec":"none","acodec":"mp4a.40.2","language":"en","language_preference":10,"tbr":64,"url":"https://s.test/en-audio.m3u8","protocol":"m3u8_native"},
             {"format_id":"en-fast","height":720,"vcodec":"av01.0.05M.08","acodec":"mp4a.40.2","language":"en","tbr":3000,"url":"https://s.test/en-fast.m3u8","protocol":"m3u8_native"},

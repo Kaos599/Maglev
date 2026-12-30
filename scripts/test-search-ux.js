@@ -108,8 +108,12 @@ function check(name, cond, extra) {
   check('search: no SourcesCard', !/SourcesCard/.test(code) && !exists('components/search/SourcesCard.tsx'));
   check('search: Browser button, labelled, hidden when the Browser tab shows', />\s*Browser\s*</.test(code) && /Open the browser/.test(code) && /useTabPrefs/.test(code) && /'browse'/.test(code));
   check('search: header dot instead of a count badge', /dot=\{/.test(code) && !/badge=\{prefs\.enabled/.test(code));
-  const copySrc = read('constants/copy.ts');
-  check('search: idle title and body come from copy', /empty\.search\.idle\(enabledCount, offCount > 0\)/.test(code) && /sources at once/.test(copySrc) && /Tap the box to see your recent searches\./.test(copySrc) && /Add more sources for wider results\./.test(copySrc) && /SEARCH_ADD_SOURCES/.test(code));
+  const { idle } = require('../constants/copy.ts').empty.search;
+  check('search: idle prompt uses saved searches and Add sources uses disabled sources',
+    /empty\.search\.idle\(enabledCount, recents.length > 0\)/.test(code) && /offCount > 0 \? \{ label: SEARCH_ADD_SOURCES/.test(code));
+  check('search: show the recent searches hint only with history',
+    idle(1, false).title === 'Search 1 source' && !idle(1, false).body &&
+    idle(2, true).title === 'Search 2 sources' && idle(2, true).body === 'Tap the search bar for recent searches.');
   check('search: recent dropdown on focus, with remove and Clear', /onFocus/.test(code) && /onBlur/.test(code) && /removeRecentSearch/.test(code) && /Clear/.test(code));
   check('search: one progress line while searching', /Searching… \$\{[^}]+\} of \$\{[^}]+\}/.test(code) && !/sources answered, results appear/.test(code));
   check('search: exactly one Stop button', (code.match(/label="Stop"/g) || []).length === 1);
@@ -139,10 +143,12 @@ function check(name, cond, extra) {
   check('row: no seeding/downloading words on screen', !/>[^<{]*(seeding|downloading)[^<]*</.test(visible));
   check('row: accessibility label spells out seeding, downloading, uploaded and via', /seeding/.test(rowCode) && /downloading/.test(rowCode) && /uploaded \$\{/.test(rowCode) && /via \$\{via\}/.test(rowCode));
   check('row: title is one line', /numberOfLines=\{1\}/.test(rowCode));
-  check('row: keeps follow, add, added, risky and dim', /onFollow/.test(rowCode) && /Add \$\{name\}/.test(rowCode) && /, added/.test(rowCode) && /Risky source/.test(rowCode) && /isLowShare/.test(rowCode));
+  check('row: keeps follow, add, added, and warning labels', /onFollow/.test(rowCode) && /Add \$\{name\}/.test(rowCode) && /, added/.test(rowCode) && /Risky source/.test(rowCode) && /sharingBadge\(seeders\)/.test(rowCode));
 
   console.log('\n[settings: search sources]');
   const sp = read('app/settings/search-providers.tsx');
+  check('sources: filter names and switch between On, Off and Risky', /accessibilityLabel="Find a source"/.test(sp) && /Source groups/.test(sp) && ['on','off','risky'].every(group => sp.includes("setGroup('" + group + "')")));
+  check('sources: add either kind before the list', ['Connect Jackett or Prowlarr', 'Web sources'].every(title => sp.includes(title) && sp.indexOf(title) < sp.indexOf('Needs a quick check')));
   check('sources: needs-a-check section on top', /Needs a quick check/.test(sp) && /sourceCheckCopy\.tap/.test(sp) && copy.sourceCheckCopy.tap === 'Tap ? to open the site once' && sp.indexOf('Needs a quick check') < sp.indexOf('What sources to show'));
   check('sources: opens the solver', /CloudflareSolverSheet/.test(sp) && /solverUrl=\{solving\.page\}/.test(sp));
   const onSolved = sp.slice(sp.indexOf('onSolved={'), sp.indexOf('/>', sp.indexOf('onSolved={')));

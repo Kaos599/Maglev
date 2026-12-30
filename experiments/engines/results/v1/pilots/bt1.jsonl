@@ -1,0 +1,12 @@
+{"seconds": 1.0923, "rss_kib": 14488, "cpu_s": 0.0554, "exit": 0, "timeout": false, "ok": true, "size": 4194304, "connections": 2, "engine": "baseline", "case": "bt-small", "iteration": 0}
+{"seconds": 6.1483, "rss_kib": 18416, "cpu_s": 0.0707, "exit": 0, "timeout": false, "ok": true, "size": 4194304, "connections": 2, "engine": "aria", "case": "bt-small", "iteration": 0}
+{"seconds": 5.3547, "rss_kib": 84428, "cpu_s": 0.589, "exit": 0, "timeout": false, "ok": true, "size": 4194304, "connections": 2, "engine": "fluxdown", "case": "bt-small", "iteration": 0}
+{"seconds": 2.0822, "rss_kib": 48768, "cpu_s": 0.137, "exit": 0, "timeout": false, "ok": true, "size": 4194304, "connections": 2, "engine": "mister", "case": "bt-small", "iteration": 0}
+{"seconds": 9.5384, "rss_kib": 15444, "cpu_s": 0.1381, "exit": 0, "timeout": false, "ok": true, "size": 16777216, "connections": 2, "engine": "aria", "case": "bt-medium", "iteration": 0}
+{"seconds": 6.7276, "rss_kib": 40604, "cpu_s": 0.2639, "exit": 0, "timeout": false, "ok": true, "size": 16777216, "connections": 3, "engine": "fluxdown", "case": "bt-medium", "iteration": 0}
+{"seconds": 6.0767, "rss_kib": 48768, "cpu_s": 0.332, "exit": 0, "timeout": false, "ok": true, "size": 16777216, "connections": 2, "engine": "mister", "case": "bt-medium", "iteration": 0}
+{"seconds": 4.6441, "rss_kib": 15228, "cpu_s": 0.2919, "exit": 0, "timeout": false, "ok": true, "size": 16777216, "connections": 2, "engine": "baseline", "case": "bt-medium", "iteration": 0}
+{"seconds": 5.9239, "rss_kib": 93528, "cpu_s": 0.5464, "exit": 0, "timeout": false, "ok": true, "size": 33554432, "connections": 2, "engine": "fluxdown", "case": "bt-large", "iteration": 0}
+{"seconds": 3.1034, "rss_kib": 48768, "cpu_s": 0.3609, "exit": 0, "timeout": false, "ok": true, "size": 33554432, "connections": 2, "engine": "mister", "case": "bt-large", "iteration": 0}
+{"seconds": 1.4055, "rss_kib": 19808, "cpu_s": 0.1988, "exit": 0, "timeout": false, "ok": true, "size": 33554432, "connections": 2, "engine": "baseline", "case": "bt-large", "iteration": 0}
+{"seconds": 6.0978, "rss_kib": 24376, "cpu_s": 0.1373, "exit": 0, "timeout": false, "ok": true, "size": 33554432, "connections": 2, "engine": "aria", "case": "bt-large", "iteration": 0}

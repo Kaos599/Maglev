@@ -937,11 +937,12 @@ async fn extract_audio_waits_in_verifying_survives_retry_and_cleans_part_on_fini
     let dir = tmpdir("extract_flow");
     let port = serve().await;
     let d = Downloads::build(tokio::runtime::Handle::current(), None, &dir, &dir, None, Vec::new());
-    let opts = r#"{"segments":1,"extract_audio":true,"name":"clip.m4a","headers":{"User-Agent":"PageUA/1","Referer":"https://page.test/v","Origin":"https://page.test","Cookies":[{"host":"127.0.0.1","cookie":"sid=abc"}]}}"#;
+    let opts = r#"{"audio_language":"gu","segments":1,"extract_audio":true,"name":"clip.m4a","headers":{"User-Agent":"PageUA/1","Referer":"https://page.test/v","Origin":"https://page.test","Cookies":[{"host":"127.0.0.1","cookie":"sid=abc"}]}}"#;
     let id = d.add(&format!("http://127.0.0.1:{port}/a.mp4"), opts).unwrap().id;
     let snap = wait_state(&d, "verifying").await;
     assert_eq!(snap["mux_needed"], true);
     assert_eq!(snap["extract_audio"], true);
+    assert_eq!(snap["mux_language"], "gu");
     assert_eq!(snap["name"], "clip.m4a");
     assert!(dir.join("clip.m4a.part").is_file());
     assert!(!dir.join("clip.m4a").exists());
@@ -1018,7 +1019,13 @@ async fn serve_media(mime: &'static str, partial: bool) -> u16 {
                 let mut status = "200 OK";
                 let (ctype, body): (&str, Vec<u8>) = match path.as_str() {
                     "/ts.m3u8" => ("application/vnd.apple.mpegurl", b"#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXTINF:4,\ns0.ts\n#EXTINF:4,\ns1.ts\n#EXT-X-ENDLIST\n".to_vec()),
-                    "/fmp4.m3u8" => ("application/vnd.apple.mpegurl", b"#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXT-X-MAP:URI=\"init.mp4\"\n#EXTINF:4,\ns0.m4s\n#EXTINF:4,\ns1.m4s\n#EXT-X-ENDLIST\n".to_vec()),
+                    "/subs.m3u8" => ("application/vnd.apple.mpegurl", b"#EXTM3U\n#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID=\"s\",NAME=\"French\",LANGUAGE=\"fr\",URI=\"fr.m3u8\"\n#EXT-X-STREAM-INF:BANDWIDTH=80000,SUBTITLES=\"s\"\nts.m3u8\n".to_vec()),
+                    "/fr.m3u8" => ("application/vnd.apple.mpegurl", b"#EXTM3U\n#EXTINF:4,\na.vtt\n#EXTINF:4,\nb.vtt\n#EXT-X-ENDLIST\n".to_vec()),
+                    "/a.vtt" => ("text/vtt", b"WEBVTT\n\n00:01.000 --> 00:02.000\nBonjour".to_vec()),
+                    "/b.vtt" => ("text/vtt", b"WEBVTT\n\n00:05.000 --> 00:06.000\nSalut".to_vec()),
+                    "/subs.mpd" => ("application/dash+xml", br#"<MPD mediaPresentationDuration="PT8S"><Period><AdaptationSet mimeType="video/mp4"><Representation id="1" bandwidth="100"><BaseURL>film.mp4</BaseURL></Representation></AdaptationSet><AdaptationSet lang="fr" mimeType="application/ttml+xml"><Representation id="2"><BaseURL>fr.dfxp</BaseURL></Representation></AdaptationSet></Period></MPD>"#.to_vec()),
+                    "/fr.dfxp" => ("application/ttml+xml", b"<tt><body><p begin=\"1s\" end=\"2s\">Bonjour</p></body></tt>".to_vec()),
+                    "/fmp4.m3u8" => ("application/vnd.apple.mpegurl", b"#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXT-X-MAP:URI=\"init.mp4\"\n#EXTINF:4,\ns0.m4s\n#EXT-X-DISCONTINUITY\n#EXT-X-MAP:URI=\"init-two.mp4\"\n#EXTINF:4,\ns1.m4s\n#EXT-X-ENDLIST\n".to_vec()),
                     "/media.m3u8" | "/range.m3u8" => {
                         let last = if path == "/range.m3u8" { "#EXT-X-BYTERANGE:8@8\nrange.ts" } else { "last.ts" };
                         let list = format!("#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXTINF:4,\nfirst.ts\n#EXTINF:4,\n{last}\n#EXT-X-ENDLIST\n");
@@ -1059,6 +1066,12 @@ async fn serve_media(mime: &'static str, partial: bool) -> u16 {
                         (mime, b"<html>\0B".to_vec())
                     }
                     "/later.ts" => ("video/mp2t", ts_packet(3)),
+                    "/languages.mpd" => ("application/dash+xml", br#"<MPD type="static" mediaPresentationDuration="PT10S"><Period>
+                        <AdaptationSet mimeType="video/mp4" lang="de"><Representation id="v"><BaseURL>v.mp4</BaseURL></Representation></AdaptationSet>
+                        <AdaptationSet mimeType="audio/mp4" lang="en"><Representation id="a"><BaseURL>en.m4a</BaseURL></Representation></AdaptationSet>
+                        <AdaptationSet mimeType="audio/mp4" lang="pt-BR"><Representation id="b"><BaseURL>br.m4a</BaseURL></Representation></AdaptationSet>
+                        <AdaptationSet mimeType="audio/mp4"><Label>Spanish</Label><Representation id="c"><BaseURL>unknown.m4a</BaseURL></Representation></AdaptationSet>
+                    </Period></MPD>"#.to_vec()),
                     "/index.mpd" | "/mislabeled.mpd" => (if path == "/mislabeled.mpd" { "text/html" } else { "application/dash+xml" }, br#"<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="static" mediaPresentationDuration="PT30S">
                         <Period><AdaptationSet mimeType="video/mp4"><Representation id="r" bandwidth="50000" height="480">
                         <BaseURL>movie.mp4</BaseURL><SegmentBase indexRange="100-500"/>
@@ -1127,6 +1140,32 @@ async fn media_case_options(downloads: &Downloads, url: &str, dash: bool) -> Str
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+async fn manifest_subtitles_save_selected_text_without_exposing_urls() {
+    let port = serve_hls().await;
+    for (kind, path, ext) in [("hls", "subs.m3u8", "vtt"), ("dash", "subs.mpd", "ttml")] {
+        let dir = tmpdir(ext);
+        let d = Downloads::build(tokio::runtime::Handle::current(), None, &dir, &dir, None, Vec::new());
+        let url = format!("http://127.0.0.1:{port}/{path}");
+        let probe = d.probe_stream(&url, "{}").await.unwrap();
+        assert_eq!(probe.subtitle_tracks.len(), 1);
+        assert!(!serde_json::to_string(&probe).unwrap().contains("127.0.0.1"));
+        let caption = &probe.subtitle_tracks[0];
+        assert_eq!(caption.lang.as_deref(), Some("fr"));
+        let opts = serde_json::json!({"name":"French", "stream":{"kind":kind,"variantId":caption.id}});
+        d.add(&url, &opts.to_string()).unwrap();
+        wait_state(&d, "finished").await;
+        let text = std::fs::read_to_string(dir.join(format!("French.{ext}"))).unwrap();
+        assert!(text.contains("Bonjour"));
+        if kind == "hls" {
+            assert_eq!(text.matches("WEBVTT").count(), 1);
+            assert!(text.ends_with("Salut\n\n"));
+        }
+        d.shutdown();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 1)]
 async fn hls_media_fixture_submits_the_inspected_master_variant() {
     let dir = tmpdir("hls-inspected-fixture");
     let port = serve_media("video/mp2t", false).await;
@@ -1164,6 +1203,28 @@ async fn hls_master_reorder_resolves_the_inspected_video_and_audio_ids() {
     }
     let missing = StreamSpec { audio_id: Some("missing".into()), ..spec };
     assert!(matches!(stream::resolve(&ctx, &reordered, &missing).await, Err(ResolveFail::Stream(StreamError::Unsupported))));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn mux_language_comes_from_the_resolved_audio_only() {
+    let port = serve_media("video/mp2t", false).await;
+    for (kind, selection, expected) in [
+        ("hls", None, Some("en")), ("hls", Some("fr"), Some("fr")),
+        ("dash", None, Some("en")), ("dash", Some("pt-BR"), Some("pt-BR")), ("dash", Some("unknown"), None),
+    ] {
+        let dir = tmpdir(&format!("mux-lang-{kind}-{selection:?}"));
+        let d = Downloads::build(tokio::runtime::Handle::current(), None, &dir, &dir, None, Vec::new());
+        let path = if kind == "hls" { "master-audio-reordered.m3u8" } else { "languages.mpd" };
+        let url = format!("http://127.0.0.1:{port}/{path}");
+        let probe = d.probe_stream(&url, r#"{"list_stream_qualities":true}"#).await.unwrap();
+        let audio = selection.map(|lang| &probe.audio_tracks.iter().find(|a| a.lang.as_deref().unwrap_or("unknown") == lang).unwrap().id);
+        let opts = serde_json::json!({"stream":{"kind":kind,"variant_id":probe.variants[0].id,"audio_id":audio}});
+        d.add(&url, &opts.to_string()).unwrap();
+        let snap = wait_state(&d, "verifying").await;
+        assert_eq!(snap.get("mux_language"), expected.map(serde_json::Value::from).as_ref(), "{kind} {selection:?}");
+        d.shutdown();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
 
 /// Check the retained bytes as well as the state, including a valid segment before a page.
@@ -1308,7 +1369,7 @@ async fn a_stream_paused_before_the_restart_stays_paused_for_the_page_read_and_r
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn only_a_single_ts_track_video_stream_waits_to_be_rewrapped_into_mp4() {
+async fn single_track_video_rewrap_falls_back_to_the_original_container() {
     let port = serve_hls().await;
     // A video stream of one MPEG-TS track: named `.mp4` from the start, and it waits for Kotlin's rewrap.
     let dir = tmpdir("rewrap-ts");
@@ -1334,20 +1395,26 @@ async fn only_a_single_ts_track_video_stream_waits_to_be_rewrapped_into_mp4() {
     let dir = tmpdir("rewrap-audio");
     let d = Downloads::build(tokio::runtime::Handle::current(), None, &dir, &dir, None, Vec::new());
     let url = format!("http://127.0.0.1:{port}/ts.m3u8");
-    let opts = r#"{"name":"Clip","extract_audio":true,"stream":{"kind":"hls","variant_id":"v0"}}"#.replace("v0", &crate::http_dl::stream::plan::media_variant_id(&url));
+    let opts = r#"{"name":"Clip","audio_language":"es","extract_audio":true,"stream":{"kind":"hls","variant_id":"v0"}}"#.replace("v0", &crate::http_dl::stream::plan::media_variant_id(&url));
     d.add(&url, &opts).unwrap();
     let snap = wait_state(&d, "verifying").await;
     assert_eq!(snap["name"], "Clip.m4a");
+    assert_eq!(snap["mux_language"], "es");
     assert_eq!((snap["mux_needed"].clone(), snap["remux_to_mp4"].clone()), (true.into(), false.into()));
     d.shutdown();
     let _ = std::fs::remove_dir_all(&dir);
 
-    // An fMP4 stream is already an MP4: a plain finish, no wait and no rewrap.
+    // Flatten an fMP4 for tagging. A failed attempt must never rename its bytes to .ts.
     let dir = tmpdir("rewrap-fmp4");
     let d = Downloads::build(tokio::runtime::Handle::current(), None, &dir, &dir, None, Vec::new());
     let url = format!("http://127.0.0.1:{port}/fmp4.m3u8");
     let opts = r#"{"name":"Clip","stream":{"kind":"hls","variant_id":"v0"}}"#.replace("v0", &crate::http_dl::stream::plan::media_variant_id(&url));
-    d.add(&url, &opts).unwrap();
+    let id = d.add(&url, &opts).unwrap().id;
+    let pending = wait_state(&d, "verifying").await;
+    assert_eq!(pending["remux_to_mp4"], true);
+    let original = std::fs::read(dir.join("Clip.mp4.part")).unwrap();
+    d.finish_mux(&id, false, Some("Unsupported codec")).unwrap();
+    assert_eq!(std::fs::read(dir.join("Clip.mp4")).unwrap(), original);
     let snap = wait_state(&d, "finished").await;
     assert_eq!(snap["name"], "Clip.mp4");
     assert_eq!(snap["remux_to_mp4"], false);

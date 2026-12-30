@@ -1,0 +1,199 @@
+{
+  "guides": [
+    {
+      "slug": "universal-downloader-android",
+      "published": "2026-12-30",
+      "short": "Android",
+      "title": "Universal Downloader for Android | Maglev",
+      "description": "Find an all-in-one Android downloader for video, photos, direct files and torrents. Maglev is free, open source and ad-free, with browser downloads.",
+      "h1": "Universal downloader for Android",
+      "answer": "Maglev is a free, open source all-in-one downloader for Android. You can share a post, paste a file link or open a magnet in the same app. Maglev shows the available photos, video qualities or torrent files before you start. You can manage them together in Transfers.",
+      "stepsTitle": "How to download different links on Android",
+      "steps": [
+        [
+          "Install Maglev",
+          "Get Maglev from [GitHub releases](https://github.com/Kaos599/Maglev/releases/latest) or add it to Obtainium. It needs Android 7 or later."
+        ],
+        [
+          "Open or share a link",
+          "Share a video or post link to Maglev, paste a link with +, open a magnet or torrent file, or visit a page in Maglev's Browser."
+        ],
+        [
+          "Choose what to save",
+          "Pick a video quality or audio format, select post photos, choose torrent files, or save a file found on a page. Downloads appear in Transfers and save to Download/Maglev by default."
+        ]
+      ],
+      "extra": {
+        "heading": "Which kind of link do you have?",
+        "body": [
+          "A link to a page needs a different first step from a link to a file. For example, sharing a YouTube page opens a quality picker. A direct PDF link goes straight to the file options."
+        ],
+        "table": {
+          "jump": "Find your link type",
+          "caption": "Choose a download route",
+          "columns": [
+            "Link or content",
+            "Where to start"
+          ],
+          "rows": [
+            [
+              "Video page",
+              "Share the [YouTube video](youtube-downloader-android) and pick video or audio."
+            ],
+            [
+              "Photo post",
+              "Select pictures from an [Instagram carousel](instagram-photo-downloader-android) or a [Pinterest Pin](pinterest-downloader-android)."
+            ],
+            [
+              "Direct file",
+              "Paste the [file link](file-downloader-android) and choose its name and folder."
+            ],
+            [
+              "Embedded video",
+              "Play it in Maglev’s [browser](docs/guides/browser) and look in Found for a stream you can save."
+            ],
+            [
+              "Magnet or .torrent",
+              "Open the [torrent](torrent-downloader-android) and choose the files you need."
+            ]
+          ]
+        },
+        "after": [
+          "For more sites, see [social media downloads](social-media-downloader-android). For a closer look at parallel transfers, see the [speed tests](download-speed-benchmarks)."
+        ]
+      },
+      "faq": [
+        [
+          "What can this Android downloader save?",
+          "Maglev handles video and music links, post photos, direct file links, files and streams found in its browser, magnets and torrents. Site access and the content itself affect what can be saved."
+        ],
+        [
+          "What does AIO downloader mean here?",
+          "AIO means all-in-one. Maglev brings video and music links, post photos, direct files, browser downloads, magnets and torrents into one Android app."
+        ],
+        [
+          "What is the difference between a universal downloader and the universal APK?",
+          "The downloader handles many types of links. The universal APK is an installer that includes all supported processor types. The smaller APK for your phone has the same download features."
+        ],
+        [
+          "Where do downloads go?",
+          "The default folder is Download/Maglev. You can choose another folder in Settings → Storage."
+        ]
+      ],
+      "limits": [
+        "What a site lets Maglev read depends on its access rules. Some links need sign-in, and DRM-protected video cannot be saved.",
+        "Browser downloads depend on files or streams the page makes available to Maglev.",
+        "Torrent speed depends on your connection and the peers sharing the files."
+      ]
+    },
+    {
+      "slug": "pinterest-downloader-android",
+      "published": "2026-12-30",
+      "short": "Pinterest",
+      "title": "Pinterest Downloader for Android and Pin Photos | Maglev",
+      "description": "Save pictures from public Pinterest pins on Android with Maglev. Share or paste a pin, review its photos, then download them in full size.",
+      "h1": "Pinterest downloader for Android",
+      "answer": "Maglev can save pictures from public Pinterest pins on Android. Share or paste a pin link and choose Photo to review the pictures. Multi-picture carousel and idea pins can provide their images at the largest size Pinterest lists. Video pins use the video download options. Some pins may ask you to sign in or may not be readable.",
+      "stepsTitle": "How to download Pinterest pictures on Android",
+      "steps": [
+        [
+          "Install Maglev",
+          "Get Maglev from [GitHub releases](https://github.com/Kaos599/Maglev/releases/latest) or add it to Obtainium. It needs Android 7 or later."
+        ],
+        [
+          "Share or paste the pin link",
+          "Share the pin to Maglev, or copy its link, open Maglev and tap + to paste it."
+        ],
+        [
+          "Review the photos and download",
+          "Choose Photo, leave selected the pictures you want, then tap Download. Each saved picture is its own file in Download/Maglev by default."
+        ]
+      ],
+      "extra": {
+        "heading": "What Maglev can read from a pin",
+        "body": [
+          "Multi-picture carousel and idea pins can provide their pictures, each saved as a separate file. Maglev uses the largest image size Pinterest lists for a carousel pin.",
+          "A pin that mixes pictures and video is handled as a video pin. Pinterest may hide some pins from people who are not signed in. If Maglev cannot read one, follow its sign-in or browser prompt."
+        ]
+      },
+      "faq": [
+        [
+          "Can I download Pinterest pictures on Android?",
+          "Yes. Share or paste a readable pin link in Maglev, choose Photo, review the pictures and tap Download."
+        ],
+        [
+          "Can Maglev save all pictures in a Pinterest carousel?",
+          "Maglev reads multi-picture carousel and idea pins and can save their pictures as separate files. You can review the selection before downloading."
+        ],
+        [
+          "Can I download Pinterest videos too?",
+          "Video pins use Maglev's video download options. A pin that includes both pictures and video is handled as a video pin."
+        ],
+        [
+          "Why can’t Maglev read a Pinterest pin?",
+          "Some pins are hidden from signed-out visitors, and a site may limit access. If Maglev offers sign-in or its browser, follow that prompt and try again."
+        ]
+      ],
+      "limits": [
+        "Some pins are hidden from signed-out visitors or cannot be read. Follow Maglev’s sign-in or browser prompt when offered.",
+        "A pin that includes a video is handled as a video pin. Some video cannot be saved if it is protected.",
+        "The images Maglev can save depend on what Pinterest makes available for that pin."
+      ]
+    },
+    {
+      "slug": "file-downloader-android",
+      "published": "2026-12-30",
+      "short": "file",
+      "title": "File Downloader for Android with Pause and Resume | Maglev",
+      "description": "Download direct files on Android with Maglev. Pause and resume supported links, refresh expired URLs, and save public cloud share links in one app.",
+      "h1": "File downloader for Android",
+      "answer": "Maglev downloads direct file links on Android and supports public Google Drive, OneDrive, SharePoint and MediaFire share links. Paste a link or open it with Maglev. Transfers can pause, resume and retry when the server supports it. Expired links can be replaced while keeping downloaded progress.",
+      "stepsTitle": "How to download a file on Android",
+      "steps": [
+        [
+          "Install Maglev",
+          "Get Maglev from [GitHub releases](https://github.com/Kaos599/Maglev/releases/latest) or add it to Obtainium. It needs Android 7 or later."
+        ],
+        [
+          "Open or paste the file link",
+          "Tap a direct download link and choose Maglev, or open Maglev, tap + and paste the link. Public Google Drive, OneDrive, SharePoint and MediaFire shares are supported."
+        ],
+        [
+          "Choose the folder and start",
+          "Check the file name and destination, then tap Download. The transfer appears in Transfers and saves to Download/Maglev by default."
+        ]
+      ],
+      "extra": {
+        "heading": "When a link stops working",
+        "body": [
+          "If a server lets Maglev request different parts of the same file, several can download at once. A small file, an unknown size or a server that cannot safely split the file can leave you with one part. Read [how download speed varies](download-speed-benchmarks).",
+          "Temporary file links can expire. Open the transfer and choose Update link to paste a fresh URL and keep the progress already downloaded. Private or sign-in-only shares may need to be opened in the [built-in browser](docs/guides/browser).",
+          "If the file at the source has changed, choose Start over. A replacement link can only preserve progress for the same file."
+        ]
+      },
+      "faq": [
+        [
+          "Can Maglev download files from links?",
+          "Yes. Paste a direct file URL or open it with Maglev. Public Google Drive, OneDrive, SharePoint and MediaFire share links are recognized too."
+        ],
+        [
+          "Can I pause and resume a file download?",
+          "Maglev supports pause and resume when the server supports resuming. It retries after a connection drop."
+        ],
+        [
+          "What if a file link expires?",
+          "Open the transfer and tap Update link to supply a fresh address for the same file. Choose Start over if the file itself changed."
+        ],
+        [
+          "Where are downloaded files saved?",
+          "Files go to Download/Maglev by default. You can choose a different folder in Settings → Storage."
+        ]
+      ],
+      "limits": [
+        "Pause, resume and multi-part downloads depend on what the server supports.",
+        "Private or sign-in-only file shares may need to be opened in Maglev’s browser.",
+        "A FAT32 card cannot hold a single file of 4 GiB or more."
+      ]
+    }
+  ]
+}

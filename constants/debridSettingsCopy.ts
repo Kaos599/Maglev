@@ -23,7 +23,7 @@ export const debridSettingsCopy = {
   useDebridTitle: 'Use debrid',
   useDebridSubtitle: 'Show Direct or Debrid when you add a torrent.',
   defaultTitle: 'Default for new torrents',
-  defaultCaption: 'Add torrent starts on this choice. You can change it each time.',
+  defaultCaption: 'You can change this when adding a torrent.',
   defaultPrivacy: "With Debrid, a magnet isn't looked up through peers.",
   /** The two segments of the one-line choice (Add torrent and this page) and the words under it. */
   directLabel: 'Direct',
@@ -35,7 +35,7 @@ export const debridSettingsCopy = {
   notCachedTitle: "If the service doesn't have it",
   notCachedCaption: "Fetching uses one of your account's active downloads.",
   notCachedAsk: 'Ask',
-  notCachedFetch: 'Fetch it there',
+  notCachedFetch: 'Fetch on service',
   notCachedMaglev: 'Download directly',
   removeDoneTitle: 'Remove from the service after download',
   removeDoneSubtitle: "Tries to remove transfers Maglev added after saving your files. This doesn't apply to Premiumize. Premiumize keeps cloud files and folders. Turn this off to pick more files later.",
@@ -46,7 +46,7 @@ export const debridSettingsCopy = {
   /** Under the Services card. Every service is Experimental. */
   experimentalNote: 'Experimental. Each needs a paid plan and may not work for every account.',
   /** Under a TorBox row on its Free plan. The account stays connected. */
-  torboxFreeNote: "TorBox Free doesn't work in apps. A paid plan does.",
+  torboxFreeNote: 'TorBox requires a paid plan for apps.',
 } as const;
 
 /** One account sheet. `code` is "code" for TorBox and Real-Debrid, "PIN" for AllDebrid; Offcloud and Premiumize use pasted keys. */
@@ -64,7 +64,7 @@ export const debridSheetCopy = {
     `Experimental: it needs a paid ${service} plan and may not work for every account. Tell us how it goes on GitHub.`,
   /** The sheet's title already names the service. */
   signInButton: (_service: string) => 'Sign in',
-  pasteKeyButton: 'Paste API key',
+  pasteKeyButton: 'Enter API key',
   signedOutBody: (service: string) => `${service} signed you out. Sign in again to keep your transfers going.`,
   openBody: (service: string, word: string) => `Open ${service} and enter this ${word}.`,
   codeWord: { torbox: 'code', alldebrid: 'PIN', realdebrid: 'code', offcloud: 'code', premiumize: 'code' },

@@ -160,6 +160,14 @@ function heldPictures(M, S) {
   const none = (name, build, x, y, size) => { const got = at(build, x, y, size); check(name, got === null, got); };
   const finds = (name, want, build, x, y, size) => { const got = at(build, x, y, size); check(name, got === want, got); };
 
+  const voice = hold(start(fakePage(p => [p.el('audio', [20, 20, 200, 40], { at: { 'data-src': '/held.mp3' } })])), 40, 40);
+  check('the live hit script reports a held lazy audio player as audio',
+    voice?.kind === 'audio' && voice.url === 'https://pins.test/held.mp3');
+  none('audio covered by a dialog is not offered', p => [
+    p.el('audio', [20, 20, 200, 40], { at: { src: '/held.mp3' } }),
+    p.el('div', [0, 0, 180, 100], { z: 1, at: { role: 'dialog' } }),
+  ], 40, 40);
+
   const PIN = 'https://i.pins.test/736x/cat.jpg', DOG = 'https://i.pins.test/736x/dog.jpg';
   const FULL = [0, 0, 180, 300];
   const pic = (p, src = PIN, box = FULL, more = {}) => p.el('img', box, { at: { src }, ...more });
@@ -548,13 +556,19 @@ function heldPictures(M, S) {
   check('direct video titles', mp4.items.map((i) => i.title).join('|') === 'Download video|Open video in new tab|Copy video address');
 
   const hls = M.buildMediaMenu(M.parseMediaHit(payload({ kind: 'video', src: 'https://a.test/m.m3u8' })));
+  const sound = M.parseMediaHit(payload({ kind: 'audio', src: '/episode.mp3', poster: '/unexpected.jpg' }));
+  const soundMenu = M.buildMediaMenu(sound);
+  check('a held audio file opens download, open and copy actions with audio labels',
+    sound.kind === 'audio' && sound.poster === null &&
+    JSON.stringify(ids(soundMenu)) === JSON.stringify(['download-audio', 'open-tab', 'copy']) &&
+    soundMenu.items.map(i => i.title).join('|') === 'Download audio|Open audio in new tab|Copy audio address');
   check('hls goes to the stream path', ids(hls)[0] === 'download-stream' && hls.items[0].title === 'Download video', ids(hls));
 
   const blob = M.buildMediaMenu(M.parseMediaHit(payload({ kind: 'video', src: 'blob:https://example.com/u', poster: '/p.jpg' })));
-  check('blob video: plain note, found tray, no download, no copy', !!blob.note && /can't save/.test(blob.note) && ids(blob).includes('show-found') && !ids(blob).includes('download-video') && !ids(blob).includes('copy'), ids(blob));
+  check('blob video: offer Found without claiming a stream is unsavable', blob.note === null && ids(blob).includes('show-found') && !ids(blob).includes('download-video') && !ids(blob).includes('copy'), ids(blob));
   check('blob video with poster offers the poster', ids(blob)[0] === 'save-poster' && blob.items[0].url === 'https://example.com/p.jpg');
   const noPoster = M.buildMediaMenu(M.parseMediaHit(payload({ kind: 'video', src: 'blob:https://example.com/u' })));
-  check('blob video without poster is just the tray row', JSON.stringify(ids(noPoster)) === JSON.stringify(['show-found']));
+  check('blob video without poster is just the tray row', noPoster.note === null && JSON.stringify(ids(noPoster)) === JSON.stringify(['show-found']));
 
   const dataImg = M.buildMediaMenu(M.parseMediaHit(payload({ kind: 'image', src: 'data:image/png;base64,AAAA' })));
   check('data image: not supported, said plainly, no rows', dataImg.items.length === 0 && /can't save/.test(dataImg.note));

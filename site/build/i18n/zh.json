@@ -74,7 +74,7 @@
     "home.how.title": "Maglev 的工作原理",
     "home.how.lede": "了解 Maglev 使用哪些工具来保存文件。",
     "home.compare.title": "Maglev 对比其他应用",
-    "home.compare.lede": "根据各应用在 {{DATE}} 的网站信息整理。“否”也包括网站未提及的功能。",
+    "home.compare.lede": "根据各应用在 {{DATE}} 的网站信息整理。",
     "home.compare.full": "查看完整对比",
     "home.compare.switching": "从其他应用换过来？",
     "home.compare.caption": "Maglev 与 {{APPS}} 的对比",

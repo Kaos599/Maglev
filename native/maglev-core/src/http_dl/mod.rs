@@ -6,7 +6,7 @@
 //! - `sidecar`: the resume record beside the `.part` file.
 //! - `stream`: HLS and DASH downloads: playlist parsers, plan, segment fetching.
 //! - `asked_password`: whether a site asks for a name and password itself.
-//! - `client`: the download client, HTTP/1.1 first and HTTP/2 when a host refuses it (and back).
+//! - `client`: the download client, HTTPS negotiation and HTTP/1.1 fallback.
 //! - `redirect`: following redirects by hand, one cookie per hop.
 //! - `sign_in`: a saved password for one download, sent only to the address and area that ask for it.
 //! - `share_link`: Google Drive, MediaFire and OneDrive share links, read to the file's own address.

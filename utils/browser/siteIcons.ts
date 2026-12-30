@@ -2,7 +2,7 @@
  * The icons of bookmarked and often-visited sites, saved natively from pages the browser loaded (SiteIcons.kt). This
  * tells the native side which hosts may keep one and hands back the files there are. A host with none shows its letter.
  */
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { addSiteIconsListener, getPageIcons, pruneSiteIcons, syncSiteIcons } from 'maglev-engine';
 import { useBookmarks } from './bookmarks';
 import { MAX_TABS } from './tabs';
@@ -12,21 +12,60 @@ export type SiteIconMap = Record<string, string>;
 /** The last answer, so a screen that opens again draws its icons at once. */
 let last: SiteIconMap = {};
 const savedResets = new Set<() => void>();
+const reads = new Map<string, Promise<SiteIconMap>>();
+const prunes = new Map<string, Promise<SiteIconMap>>();
+const bookmarkKeys = new WeakMap<ReturnType<typeof useBookmarks>, string>();
+
+function useSavedHosts(): string {
+  const bookmarks = useBookmarks();
+  let key = bookmarkKeys.get(bookmarks);
+  if (key === undefined) {
+    key = JSON.stringify([...new Set(bookmarks.map((b) => b.host))]);
+    bookmarkKeys.set(bookmarks, key);
+  }
+  return key;
+}
+
+function requestSavedIcons(saved: string, frequent: string, enabled: boolean): Promise<SiteIconMap> {
+  // After cleanup or disabling icons, turning them on must read again even if an old read is still finishing.
+  if (!enabled) reads.clear();
+  const pending = enabled ? reads : prunes;
+  const key = `${saved}
+${frequent}`;
+  const running = pending.get(key);
+  if (running) return running;
+  const hosts = JSON.parse(saved);
+  const wanted = JSON.parse(frequent);
+  const request = enabled ? syncSiteIcons(hosts, wanted) : pruneSiteIcons(hosts, wanted).then(() => empty);
+  pending.set(key, request);
+  const complete = () => {
+    if (pending.get(key) === request) pending.delete(key);
+  };
+  void request.then(complete, complete);
+  return request;
+}
+
+/** Keep the saved hosts in sync without subscribing the browser screen to the icon result. */
+export function useSiteIconSync(enabled: boolean): void {
+  const saved = useSavedHosts();
+  useEffect(() => {
+    void requestSavedIcons(saved, 'null', enabled);
+  }, [saved, enabled]);
+}
+
 
 /**
  * `frequentHosts` is the start page's Frequent sites, [] when there are none to keep, or null when the caller doesn't
  * know them (the last list stays).
  */
 export function useSiteIcons(frequentHosts: readonly string[] | null, enabled = true): SiteIconMap {
-  const bookmarks = useBookmarks();
+  const saved = useSavedHosts();
   const [icons, setIcons] = useState<SiteIconMap>(last);
-  // The browser screen draws often, and a list can hold thousands of bookmarks.
-  const saved = useMemo(() => JSON.stringify([...new Set(bookmarks.map((b) => b.host))]), [bookmarks]);
   const frequent = JSON.stringify(frequentHosts);
   useEffect(() => {
     if (!enabled) {
       // Removing a bookmark still retires its cached file while icons are hidden.
-      void pruneSiteIcons(JSON.parse(saved), JSON.parse(frequent));
+      void requestSavedIcons(saved, frequent, false);
       setIcons(empty);
       return;
     }
@@ -36,7 +75,7 @@ export function useSiteIcons(frequentHosts: readonly string[] | null, enabled = 
       setIcons({});
     };
     savedResets.add(reset);
-    void syncSiteIcons(JSON.parse(saved), JSON.parse(frequent)).then((found) => {
+    void requestSavedIcons(saved, frequent, true).then((found) => {
       if (!live) return;
       last = { ...last, ...found };
       setIcons(found);
@@ -52,6 +91,8 @@ export function useSiteIcons(frequentHosts: readonly string[] | null, enabled = 
 /** Saved icons were deleted: forget the remembered answer too. */
 export function forgetSiteIcons(): void {
   last = {};
+  reads.clear();
+  prunes.clear();
   for (const reset of savedResets) reset();
 }
 

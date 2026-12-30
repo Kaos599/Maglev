@@ -22,12 +22,14 @@ pub struct Dash {
     /// Video representations, in manifest order. Ids are `v<adaptation>.<representation>`.
     pub video: Vec<DashRep>,
     pub audio: Vec<AudioSet>,
+    pub subtitles: Vec<super::captions::Caption>,
 }
 
 /// One audio `AdaptationSet` (an id is `a<index>`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct AudioSet {
     pub index: usize,
+    pub manifest_id: Option<String>,
     pub lang: Option<String>,
     pub label: Option<String>,
     pub reps: Vec<DashRep>,
@@ -43,6 +45,9 @@ impl AudioSet {
 #[derive(Debug, Clone, PartialEq)]
 pub struct DashRep {
     pub id: String,
+    pub adaptation_id: Option<String>,
+    pub representation_id: String,
+    pub lang: Option<String>,
     pub bandwidth: u64,
     pub width: Option<u32>,
     pub height: Option<u32>,
@@ -64,6 +69,7 @@ struct Tpl {
     media: String,
     start: u64,
     timescale: f64,
+    presentation_time_offset: u64,
     duration: Option<u64>,
     /// `(t, d, r)` of every `<S>`.
     timeline: Vec<(Option<u64>, u64, i64)>,
@@ -269,6 +275,7 @@ fn template_src(
         media,
         start: first("startNumber").and_then(|v| v.trim().parse().ok()).unwrap_or(1),
         timescale: first("timescale").and_then(|v| v.trim().parse::<f64>().ok()).filter(|t| *t > 0.0).unwrap_or(1.0),
+        presentation_time_offset: first("presentationTimeOffset").and_then(|v| v.trim().parse().ok()).unwrap_or(0),
         duration: first("duration").and_then(|v| v.trim().parse().ok()),
         timeline,
         rep_id: rep_id.to_string(),
@@ -332,6 +339,9 @@ fn build_rep(
     };
     Ok(DashRep {
         id,
+        adaptation_id: adapt.attribute("id").map(str::to_owned),
+        representation_id: rep_id.to_owned(),
+        lang: inherited(&nodes[..2], "lang").map(str::to_string),
         bandwidth,
         width: parse_u32(inherited(&nodes[..2], "width")),
         height: parse_u32(inherited(&nodes[..2], "height")),
@@ -342,16 +352,41 @@ fn build_rep(
 }
 
 impl DashRep {
+    /// Hash only the addresses used by a template. A relative segment path discards the manifest query.
+    pub(super) fn anonymous_source(&self) -> Option<String> {
+        if !self.representation_id.is_empty() { return None; }
+        let source = match &self.src {
+            SegSource::Template(t) => {
+                let address = |s: &str| resolve_url(&t.base, s).unwrap_or_else(|| s.to_owned());
+                let paths = (t.init.as_deref().map(address), address(&t.media));
+                let timing = (t.start, t.timescale, t.presentation_time_offset, t.duration, &t.timeline);
+                format!("Template({paths:?}, {timing:?})")
+            }
+            other => format!("{other:?}"),
+        };
+        Some(super::plan::identity("ds1", &source))
+    }
+
+    /// Bind anonymous video to its source as equal dimensions and bitrate can describe different pictures.
+    pub(super) fn video_identity(&self) -> String {
+        let source = self.anonymous_source();
+        let picture = (&self.adaptation_id, &self.representation_id, &self.lang, &self.codecs,
+                       self.width, self.height, self.bandwidth, source);
+        super::plan::identity("dv1", &format!("{picture:?}"))
+    }
+
     /// The segments of this representation (`STREAM_UNSUPPORTED` when there would be too many or none).
     pub fn plan(&self) -> Result<MediaPlan, StreamError> {
         match &self.src {
             SegSource::Single(url) => Ok(MediaPlan {
+                later_maps: vec![],
                 init: None,
                 segments: vec![Segment { url: url.clone(), range: None, key: None, whole_file: true }],
                 duration_sec: self.period_dur,
                 fmp4: true,
             }),
             SegSource::List { init, items } => Ok(MediaPlan {
+                later_maps: vec![],
                 init: init.clone(),
                 segments: items.clone(),
                 duration_sec: self.period_dur,
@@ -364,7 +399,8 @@ impl DashRep {
                 };
                 let mut segments: Vec<Segment> = Vec::new();
                 if !t.timeline.is_empty() {
-                    let end_ticks = (self.period_dur * t.timescale) as u64;
+                    let end_ticks = ((self.period_dur * t.timescale) as u64)
+                        .checked_add(t.presentation_time_offset).ok_or(StreamError::Unsupported)?;
                     let mut cursor: u64 = 0;
                     let mut number = t.start;
                     for (i, (tt, d, r)) in t.timeline.iter().enumerate() {
@@ -415,7 +451,7 @@ impl DashRep {
                     }
                     None => None,
                 };
-                Ok(MediaPlan { init, segments, duration_sec: self.period_dur, fmp4: true })
+                Ok(MediaPlan { later_maps: vec![], init, segments, duration_sec: self.period_dur, fmp4: true })
             }
         }
     }
@@ -451,8 +487,9 @@ pub fn parse(text: &str, base: &str) -> Result<Dash, StreamError> {
         .map(|t| t.trim().to_string())
         .filter(|t| !t.is_empty());
 
-    let (mpd_base, _) = base_of(root, base);
+    let (mpd_base, mpd_has) = base_of(root, base);
     let (period_base, period_has) = base_of(period, &mpd_base);
+    let mut subtitles = Vec::new();
     let mut video = Vec::new();
     let mut audio = Vec::new();
     let adapts = period.children().filter(|c| c.is_element() && c.tag_name().name() == "AdaptationSet");
@@ -464,13 +501,29 @@ pub fn parse(text: &str, base: &str) -> Result<Dash, StreamError> {
         for (ri, rep) in reps.enumerate() {
             let kind = kind_of(adapt, rep);
             if kind == Kind::Other {
+                // A text BaseURL is a complete sidecar. Fragmented MP4 text
+                // needs a sample demuxer and cannot be saved as raw XML.
+                let nodes = [rep, adapt, period];
+                let format = match inherited(&nodes, "mimeType") {
+                    Some("text/vtt") => "vtt",
+                    Some("application/ttml+xml" | "application/dfxp+xml") => "ttml",
+                    _ => continue,
+                };
+                if subtitles.len() >= 64 || nodes.iter().any(|&n| ["SegmentTemplate", "SegmentList", "SegmentBase"]
+                    .iter().any(|tag| child(n, tag).is_some())) { continue; }
+                let (uri, direct) = base_of(rep, &adapt_base);
+                if direct || (adapt_has && child(rep, "BaseURL").is_none() && !uri.ends_with('/')) {
+                    let label = child(adapt, "Label").and_then(|n| n.text());
+                    let caption = super::captions::Caption::new(uri, inherited(&nodes, "lang"), label, format);
+                    if !subtitles.contains(&caption) { subtitles.push(caption); }
+                }
                 continue;
             }
             set_kind = kind;
             let (rep_base, rep_has) = base_of(rep, &adapt_base);
             let prefix = if kind == Kind::Video { "v" } else { "a" };
             let id = format!("{prefix}{ai}.{ri}");
-            let r = build_rep(rep, adapt, period, &rep_base, period_has || adapt_has || rep_has, id, duration_sec)?;
+            let r = build_rep(rep, adapt, period, &rep_base, mpd_has || period_has || adapt_has || rep_has, id, duration_sec)?;
             if kind == Kind::Video {
                 video.push(r);
             } else {
@@ -480,6 +533,7 @@ pub fn parse(text: &str, base: &str) -> Result<Dash, StreamError> {
         if set_kind == Kind::Audio && !set_reps.is_empty() {
             audio.push(AudioSet {
                 index: ai,
+                manifest_id: adapt.attribute("id").map(str::to_owned),
                 lang: adapt.attribute("lang").map(str::to_string),
                 label: child(adapt, "Label").and_then(|l| l.text()).map(|t| t.trim().to_string()).filter(|t| !t.is_empty()),
                 reps: set_reps,
@@ -489,7 +543,7 @@ pub fn parse(text: &str, base: &str) -> Result<Dash, StreamError> {
     if video.is_empty() && audio.is_empty() {
         return Err(StreamError::Unsupported);
     }
-    Ok(Dash { duration_sec, title, video, audio })
+    Ok(Dash { duration_sec, title, video, audio, subtitles })
 }
 
 #[cfg(test)]
@@ -507,6 +561,24 @@ mediaPresentationDuration=\"PT30S\">{body}</MPD>"
 
     fn urls(p: &MediaPlan) -> Vec<String> {
         p.segments.iter().map(|s| s.url.clone()).collect()
+    }
+
+    #[test]
+    fn open_timeline_ends_at_period_offset_plus_duration() {
+        let text = r#"<MPD type="static" mediaPresentationDuration="PT6S"><Period><AdaptationSet mimeType="video/mp4"><SegmentTemplate timescale="1000" presentationTimeOffset="90000" media="$Time$.m4s"><SegmentTimeline><S t="90000" d="2000" r="-1"/></SegmentTimeline></SegmentTemplate><Representation id="v"/></AdaptationSet></Period></MPD>"#;
+        let plan = parse(text, BASE).unwrap().video[0].plan().unwrap();
+        assert_eq!(plan.segments.iter().map(|s| s.url.as_str()).collect::<Vec<_>>(), vec![
+            "https://cdn.test/dash/90000.m4s", "https://cdn.test/dash/92000.m4s", "https://cdn.test/dash/94000.m4s"
+        ]);
+    }
+
+    #[test]
+    fn mpd_level_base_url_resolves_single_file_representation() {
+        let text = r#"<MPD type="static" mediaPresentationDuration="PT6S"><BaseURL>movie.mp4</BaseURL><Period><AdaptationSet mimeType="video/mp4"><Representation id="v"><SegmentBase indexRange="0-10"/></Representation></AdaptationSet></Period></MPD>"#;
+        let plan = parse(text, BASE).unwrap().video[0].plan().unwrap();
+        assert_eq!(plan.segments.len(), 1);
+        assert!(plan.segments[0].whole_file);
+        assert_eq!(plan.segments[0].url, "https://cdn.test/dash/movie.mp4");
     }
 
     #[test]

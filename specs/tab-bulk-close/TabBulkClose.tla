@@ -24,6 +24,11 @@ Confirm == /\ phase = "confirm" /\ Target # {}
            /\ open' = open \ (IF DESIGN = "filtered" THEN Target \cap matches ELSE Target)
            /\ phase' = "closed"
            /\ UNCHANGED <<scope, matches, before>>
+\* The last card's X skips confirmation. The internal start page is not an open card.
+CloseLast == /\ phase = "menu" /\ scope = "tabs" /\ open = {"loose"}
+             /\ phase' = "closed"
+             /\ open' = IF DESIGN = "phantom" THEN {"startPage"} ELSE {}
+             /\ UNCHANGED <<scope, matches, before>>
 Undo == /\ phase = "closed"
         /\ phase' = "restored"
         /\ open' = before
@@ -34,7 +39,7 @@ Changed == /\ phase = "confirm"
            /\ open' \in SUBSET Tabs \ {open}
            /\ before' = open'
            /\ UNCHANGED <<scope, matches>>
-Next == Review \/ Changed \/ Cancel \/ Confirm \/ Undo \/ (phase \in {"restored","cancelled"} /\ UNCHANGED vars)
+Next == CloseLast \/ Review \/ Changed \/ Cancel \/ Confirm \/ Undo \/ (phase \in {"restored","cancelled"} /\ UNCHANGED vars)
 Spec == Init /\ [][Next]_vars
 ExactScope == phase = "closed" => open = Remaining
 NoLoss == phase # "closed" => open = before

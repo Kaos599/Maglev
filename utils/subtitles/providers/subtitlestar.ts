@@ -1,4 +1,5 @@
 // Ported from LavX/bazarr-provider-catalog (MIT), https://github.com/LavX/bazarr-provider-catalog/blob/main/providers/subtitlestar/provider.py
+import { searchPages } from './searchPages.ts';
 import { ProviderError } from '../../search/http.ts';
 import { decodeEntities, stripTags } from '../../search/text.ts';
 import { baseLanguage } from '../languages.ts';
@@ -131,13 +132,16 @@ export const subtitlestar: SubtitleProvider = {
     for (const query of queriesFor(q)) {
       const url = `${joinBase(ctx.baseUrl, '/')}?s=${encodeURIComponent(query)}&post_type=post`;
       const posts = parseSearch(await httpPageBytes(url, { signal: ctx.signal, accept: 'text/html' })).filter((p) => postFits(p, q)).slice(0, 3);
-      const out: SubtitleCandidate[] = [];
-      for (const p of posts) {
-        if (seenPages.has(p.url)) continue;
-        seenPages.add(p.url);
-        const detail = parseDetail(await httpPageBytes(p.url, { signal: ctx.signal, accept: 'text/html', referer: url }));
-        if (detail) out.push(...candidatesFor(detail, q));
-      }
+      const unseen = posts.filter(({ url: page }) => {
+        if (seenPages.has(page)) return false;
+        seenPages.add(page);
+        return true;
+      });
+      const results = await searchPages(unseen, ctx.signal, async (post) => {
+        const detail = parseDetail(await httpPageBytes(post.url, { signal: ctx.signal, accept: 'text/html', referer: url }));
+        return detail ? candidatesFor(detail, q) : [];
+      });
+      const out = results.flat();
       if (out.length) return out;
     }
     return [];

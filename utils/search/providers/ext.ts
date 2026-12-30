@@ -4,7 +4,9 @@ import { httpText, parseJson, ProviderError, onUserHost } from '../http.ts';
 import { infoHashFromMagnet } from '../magnet.ts';
 import { parseDayMonthYear } from '../dates.ts';
 import { sha256Hex } from '../sha256.ts';
-import { decodeEntities, parseSize, stripTags, toInt } from '../text.ts';
+import { parseSize, toInt } from '../text.ts';
+import { extRecipe } from '../extRecipe.ts';
+import { extRows } from '../extRows.ts';
 
 export const ID = 'ext';
 
@@ -27,7 +29,7 @@ function categoryFromPath(seg: string | undefined): Category | undefined {
 }
 
 /**
- * Fragile scrape of the result table. The list has no magnet: each row carries a `detailUrl` and an
+ * Read the selected results table. The list has no magnet: each row carries a `detailUrl` and an
  * empty `magnet`; `resolveMagnet` fetches it when the user adds the result. `infoHash` is a stand-in key
  * (`ext:<torrent id>`) until then, so rows never merge with other sources.
  */
@@ -35,32 +37,33 @@ export function parse(body: string, ctx: ParseContext): SearchResult[] {
   if (!/<html|<body|<div|<table/i.test(body)) throw new ProviderError('parse', 'Unexpected response');
   const out: SearchResult[] = [];
   const base = ctx.baseUrl.replace(/\/+$/, '');
-  const at = body.search(/<table[^>]*search-table/i);
-  if (at < 0) return out;
-  for (const row of body.slice(at).split(/<tr[\s>]/i).slice(1)) {
-    const link = /<a\s+href="([^"]+)"\s+class="torrent-title-link"[^>]*>([\s\S]*?)<\/a>/i.exec(row);
-    const id = /search-magnet-btn[^>]*data-id="(\d+)"/i.exec(row)?.[1];
-    if (!link || !id) continue; // header row or a stray row
-    const name = stripTags(link[2]);
-    if (!name) continue;
-    const cell = (label: string) => new RegExp(`add-block">${label}</span>\\s*<span([^>]*)>([\\s\\S]*?)</span>`, 'i').exec(row);
-    const age = cell('Age');
-    const category = categoryFromPath(/\bin\s*<a[^>]*href="\/([a-z-]+)\/"/i.exec(row)?.[1]) ?? (ctx.category !== 'all' ? ctx.category : undefined);
+  if (ctx.limit <= 0) return out;
+  let sawMetrics = false;
+  let sawResult = false;
+  for (const row of extRows(body, extRecipe())) {
+    const { id, title: name, href } = row;
+    if (row.size && (row.seeds || row.leechs)) sawMetrics = true;
+    // The site supplies paths. A layout update can never point the detail request at a different host.
+    if (!id || !name || !href || !/^\/[^/\\]/.test(href) || /[\u0000-\u001f]/.test(href)) continue;
+    sawResult = true;
+    const category = categoryFromPath(row.category) ?? (ctx.category !== 'all' ? ctx.category : undefined);
     if (ctx.hideAdult && category === 'adult') continue;
     out.push({
       providerId: ID,
       name,
       infoHash: `${ID}:${id}`,
       magnet: '',
-      sizeBytes: parseSize(stripTags(cell('Size')?.[2] ?? '')),
-      seeders: toInt(stripTags(cell('Seeds')?.[2] ?? '').replace(/,/g, '')),
-      leechers: toInt(stripTags(cell('Leechs')?.[2] ?? '').replace(/,/g, '')),
-      publishedAt: parseDayMonthYear(/title="([^"]*)"/i.exec(age?.[1] ?? '')?.[1]),
+      sizeBytes: parseSize(row.size),
+      seeders: toInt(row.seeds?.replace(/,/g, '')),
+      leechers: toInt(row.leechs?.replace(/,/g, '')),
+      publishedAt: parseDayMonthYear(row.age),
       category,
-      detailUrl: base + decodeEntities(link[1]),
+      detailUrl: base + href,
     });
     if (out.length >= ctx.limit) break;
   }
+  // A table with size and peer counts had results, even if the site's link classes changed.
+  if (sawMetrics && !sawResult) throw new ProviderError('parse', "Couldn't read the results from Ext");
   return out;
 }
 

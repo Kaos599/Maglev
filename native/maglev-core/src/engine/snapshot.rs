@@ -628,22 +628,18 @@ impl MaglevEngine {
             let mut cache = self.peer_cache.lock();
             let prefix = format!("{id}|");
             let previous: HashMap<String, (u64, u64, Instant)> = cache
-                .iter()
-                .filter(|(k, _)| k.starts_with(&prefix))
-                .map(|(k, v)| (k.clone(), *v))
+                .extract_if(|k, _| k.starts_with(&prefix))
                 .collect();
-            cache.retain(|k, _| !k.starts_with(&prefix));
-            for (addr, p) in ps.peers.iter() {
+            for (addr, p) in ps.peers {
                 let key = format!("{prefix}{addr}");
                 let fetched = p.counters.fetched_bytes;
                 let uploaded = p.counters.uploaded_bytes;
                 let (down_bps, up_bps) = rates_since(previous.get(&key), now, fetched, uploaded);
                 cache.insert(key, (fetched, uploaded, now));
                 peers.push(PeerDetail {
-                    addr: addr.to_string(),
+                    addr,
                     client: p
                         .client_name
-                        .clone()
                         .unwrap_or_else(|| "Unknown".to_string()),
                     down_bps,
                     up_bps,
@@ -665,6 +661,7 @@ impl MaglevEngine {
                     progress: 0.0,
                 });
             }
+            drop(cache);
             peers.sort_by(|a, b| b.down_bps.cmp(&a.down_bps).then_with(|| a.addr.cmp(&b.addr)));
             peers.truncate(100);
         }

@@ -285,12 +285,12 @@ object PhotoReader {
 
     /**
      * [url] when it is https and its host is neither on the local network nor this phone, by its written form or by what
-     * its name answers; else null. The connection looks the name up again, but Android keeps a lookup's answer for two
-     * seconds, so it nearly always meets the addresses judged here.
+     * its name answers; else null. Skip this fallback behind SOCKS because its local DNS check would disclose the host.
      */
     private fun publicHttps(url: String): URL? = try {
         val u = URL(url)
-        if (u.protocol.equals("https", ignoreCase = true) && !OwnNetwork.isOwn(OwnNetwork.hostOf(u), resolve = true)) u else null
+        if (com.maglev.engine.EngineHost.pageProxy() != null) null
+        else if (u.protocol.equals("https", ignoreCase = true) && !OwnNetwork.isOwn(OwnNetwork.hostOf(u), resolve = true)) u else null
     } catch (_: Exception) {
         null
     }
@@ -571,6 +571,7 @@ object PhotoReader {
 
     /** The author's server (`AtprotoPersonalDataServer` in the DID document), https only, or null. */
     private fun pdsOf(did: String): String? {
+        if (com.maglev.engine.EngineHost.pageProxy() != null) return null
         if (!did.startsWith("did:plc:")) return null
         val doc = JSONObject(get("https://plc.directory/${enc(did)}") ?: return null)
         val services = doc.optJSONArray("service") ?: return null

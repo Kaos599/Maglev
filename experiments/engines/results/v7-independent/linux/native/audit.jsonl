@@ -1,0 +1,7 @@
+{"duplicates": [], "expected": 300, "failures": [], "files": {"exact": 300}, "group": "native/suite/matrix-*.jsonl", "missing": [], "rows": 300, "unexpected": []}
+{"duplicates": [], "expected": 90, "failures": [], "files": {"exact": 90}, "group": "native/suite/field-*.jsonl", "missing": [], "rows": 90, "unexpected": []}
+{"duplicates": [], "expected": 208, "failures": [], "files": {"exact": 208}, "group": "native/unseen/speed-*.jsonl", "missing": [], "rows": 208, "unexpected": []}
+{"duplicates": [], "expected": 48, "failures": [], "files": {"exact": 192}, "group": "native/unseen/memory.jsonl", "missing": [], "rows": 48, "unexpected": []}
+{"duplicates": [], "expected": 192, "failures": [], "files": {"exact": 192}, "group": "native/regressions/speed-*.jsonl", "missing": [], "rows": 192, "unexpected": []}
+{"duplicates": [], "expected": 64, "failures": [], "files": {"exact": 256}, "group": "native/regressions/memory.jsonl", "missing": [], "rows": 64, "unexpected": []}
+{"duplicates": [], "expected": 128, "failures": [], "files": {"exact": 128}, "group": "native/turnover/speed-*.jsonl", "missing": [], "rows": 128, "unexpected": []}

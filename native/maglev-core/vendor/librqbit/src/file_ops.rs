@@ -19,6 +19,38 @@ use crate::{
     type_aliases::{BF, FileInfos, PeerHandle},
 };
 
+// Metadata lists contiguous files in torrent order, including padding. Keep the
+// original storage indices and skip empty entries and files ending at offset.
+fn files_from(files: &[FileInfo], offset: u64) -> impl Iterator<Item = (usize, &FileInfo, u64)> {
+    let first = files.partition_point(|f| f.offset_in_torrent + f.len <= offset);
+    files.iter().enumerate().skip(first).filter(|(_, f)| f.len != 0)
+        .map(move |(i, f)| (i, f, offset.saturating_sub(f.offset_in_torrent)))
+}
+
+#[test]
+fn file_spans_keep_storage_indices() {
+    let mut start = 0;
+    let files: Vec<_> = [0, 5, 0, 3, 4, 0].into_iter().map(|len| {
+        let file = FileInfo {
+            relative_filename: Default::default(),
+            offset_in_torrent: start,
+            piece_range: 0..1,
+            attrs: Default::default(),
+            len,
+        };
+        start += len;
+        file
+    }).collect();
+    for offset in 0..=13 {
+        let actual: Vec<_> = files_from(&files, offset)
+            .flat_map(|(i, f, pos)| (pos..f.len).map(move |j| (i, j))).collect();
+        let expected: Vec<_> = files.iter().enumerate()
+            .flat_map(|(i, f)| (0..f.len).map(move |j| (i, j))).skip(offset as usize).collect();
+        assert_eq!(actual, expected);
+    }
+    assert!(files_from(&[], 0).next().is_none());
+}
+
 pub fn update_hash_from_file<Sha1: ISha1>(
     file_id: usize,
     file_info: &FileInfo,
@@ -190,17 +222,13 @@ impl<'a> FileOps<'a> {
 
         let mut h = Sha1::new();
         let piece_length = self.torrent.lengths().piece_length(piece_index);
-        let mut absolute_offset = self.torrent.lengths().piece_offset(piece_index);
+        let absolute_offset = self.torrent.lengths().piece_offset(piece_index);
         let mut buf = vec![0u8; std::cmp::min(65536, piece_length as usize)];
 
         let mut piece_remaining_bytes = piece_length as usize;
 
-        for (file_idx, fi) in self.file_infos.iter().enumerate() {
+        for (file_idx, fi, absolute_offset) in files_from(self.file_infos, absolute_offset) {
             let file_len = fi.len;
-            if absolute_offset > file_len {
-                absolute_offset -= file_len;
-                continue;
-            }
             let file_remaining_len = file_len - absolute_offset;
 
             let to_read_in_file: usize =
@@ -231,7 +259,6 @@ impl<'a> FileOps<'a> {
                 break;
             }
 
-            absolute_offset = 0;
         }
 
         match self
@@ -269,15 +296,11 @@ impl<'a> FileOps<'a> {
         if result_buf.len() < chunk_info.size as usize {
             anyhow::bail!("read_chunk(): not enough capacity in the provided buffer")
         }
-        let mut absolute_offset = self.torrent.lengths().chunk_absolute_offset(chunk_info);
+        let absolute_offset = self.torrent.lengths().chunk_absolute_offset(chunk_info);
         let mut buf = result_buf;
 
-        for (file_idx, file_info) in self.file_infos.iter().enumerate() {
+        for (file_idx, file_info, absolute_offset) in files_from(self.file_infos, absolute_offset) {
             let file_len = file_info.len;
-            if absolute_offset > file_len {
-                absolute_offset -= file_len;
-                continue;
-            }
             let file_remaining_len = file_len - absolute_offset;
             let to_read_in_file = std::cmp::min(file_remaining_len, buf.len() as u64).try_into()?;
 
@@ -301,7 +324,6 @@ impl<'a> FileOps<'a> {
                 break;
             }
 
-            absolute_offset = 0;
         }
 
         Ok(())
@@ -313,15 +335,11 @@ impl<'a> FileOps<'a> {
         data: &Piece<ByteBuf<'a>>,
         chunk_info: &ChunkInfo,
     ) -> anyhow::Result<()> {
-        let mut absolute_offset = self.torrent.lengths().chunk_absolute_offset(chunk_info);
+        let absolute_offset = self.torrent.lengths().chunk_absolute_offset(chunk_info);
         let mut data = DoubleBufHelper::new(data.data().0, data.data().1);
 
-        for (file_idx, file_info) in self.file_infos.iter().enumerate() {
+        for (file_idx, file_info, absolute_offset) in files_from(self.file_infos, absolute_offset) {
             let file_len = file_info.len;
-            if absolute_offset > file_len {
-                absolute_offset -= file_len;
-                continue;
-            }
 
             let remaining_len = file_len - absolute_offset;
             let to_write = std::cmp::min(data.len() as u64, remaining_len).try_into()?;
@@ -355,7 +373,6 @@ impl<'a> FileOps<'a> {
                 break;
             }
 
-            absolute_offset = 0;
         }
 
         Ok(())

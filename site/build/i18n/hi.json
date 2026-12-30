@@ -72,7 +72,7 @@
     "home.how.title": "Maglev कैसे काम करता है",
     "home.how.lede": "देखें कि फ़ाइलें सेव करने के लिए Maglev किन टूल का इस्तेमाल करता है।",
     "home.compare.title": "Maglev की तुलना",
-    "home.compare.lede": "हर ऐप की वेबसाइट पर {{DATE}} को दी गई जानकारी के आधार पर। “नहीं” में वे सुविधाएँ भी शामिल हैं जिनका वेबसाइट पर ज़िक्र नहीं है।",
+    "home.compare.lede": "हर ऐप की वेबसाइट पर {{DATE}} को दी गई जानकारी के आधार पर।",
     "home.compare.full": "पूरी तुलना देखें",
     "home.compare.switching": "किसी और ऐप से आ रहे हैं?",
     "home.compare.caption": "Maglev की तुलना {{APPS}} से",

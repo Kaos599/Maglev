@@ -2,31 +2,44 @@
 
 _Search torrent sources you enable in Maglev, sort and filter results by size or seeders, and optionally connect your own Jackett or Prowlarr server._
 
-**Quick answer:** Type a title in the **Search** tab. Maglev asks every source you turned on and merges the results.
-
-  ![The Search tab: the name field, All, Movies, TV, Anime and Music chips, and Search 6 sources at once with Add sources.](/maglev/docs/screens/search-01-empty.webp)
+**Quick answer:** Type a title in the **Search** tab. Maglev searches the enabled sources that match your filters.
 
 The **Search** tab searches the torrent sources you enabled in **Settings → Search sources**.
 
 ## Search and filter
 
-Type a title and search. Above the results you see how many were found and a line about the sources.
+Tap the filter icon at the top of **Search** to open **Sort and filter**. Choose a category or source list, then tap **Apply**. You can do this before typing a title. Above the results you can see how many sources answered.
+
+To make a list, go to **Settings → Search sources → Source lists → New list**. Give it a name, choose sources and tap **Save**. Go back to **Sort and filter** to pick it. Only sources in the list that are on and cover your category can answer. If none match, try a different category or turn on a source in that list.
+
+Once you have results, tap the current sort above the list to change the order. The **Source** filter shows matches from a single source.
+
+- **Files** and **Torrents** separate direct downloads from torrents. Only torrents show peer counts.
+- **Videos** includes both files and torrents. Maglev uses the file extension when available for direct files, and the category or title for torrents.
+- **With page** shows results that have a source page. Tap a result, then **Open page** to view it in the browser.
+- **Watch** is available when the background search can use the same sources and the result type is **All**.
 
 - **Best match** (the default) puts results that contain every word you typed first, then the most shared.
 - **Most shared** sorts by seeders.
 - The size slider hides results that are too small or too big, and **Custom size** takes an exact range such as 1.5 GB to 4 GB.
 - **Hide torrents no one is sharing** removes results with zero seeders.
-- **Reset** restores the default sort.
+- **Reset** selects all enabled sources, all categories and the default result filters. Tap **Apply** to use these choices or **Cancel** to keep your current search.
 
-Tap a result to open **Add torrent** with its file list, or use its menu to copy or share the magnet without adding it.
+Open a torrent to choose its files in **Add torrent**. A direct file opens the download screen.
 
 ## Sources
+
+Use **Find a source** to search the full group by name. Tap **On**, **Off** or **Risky** to switch groups. Long lists show eight entries at a time. The arrows switch pages.
 
 - **Show adult sources** keeps 18+ sources hidden until you turn it on. Their results then appear under the **Adult** chip; **Include adult results in All** mixes them into normal results.
 - **Warn about risky sources** marks results from sources known for bad uploads.
 - A source that fails repeatedly rests for a few minutes and stops slowing the search.
 - **Clear robot-check passes** forgets the "I'm not a robot" checks a site remembered.
 - Free books from Project Gutenberg and audiobooks from LibriVox are sources too. They open as normal file downloads, not torrents.
+
+## Public file directories and site search
+
+In **Settings → Search sources → Web sources**, add a public directory to match filenames on your phone. Maglev requests the page and keeps your search words on your phone. A site search URL with `{query}` sends your search words to the site. New web sources start off. Use **Test** to check a page before turning it on.
 
 ## Jackett and Prowlarr
 

@@ -249,9 +249,9 @@ check('request interception fails blocked loads as a network error and counts pe
   // A player's playlist, segments and byte-range reads are tried as media and XHR, and blocked when one blocks and none has an
   // exception over it, so a list's typed player exception wins over an untyped domain rule while a typed block still holds.
   assert(/in media, in streams -> return PLAYER/.test(rtype) && /header\(headers, "Range"\) != null\) return PLAYER/.test(rtype), 'player requests are media or XHR');
-  assert(/val types = RequestType\.candidates\(false, headers, url\)/.test(view) && /1 -> blocked = true\s*2 -> return false/.test(view) && /return blocked/.test(view), 'blocked when a candidate blocks and none is excepted');
+  assert(/val types = RequestType\.candidates\(false, headers, url\)/.test(view) && /FilterVerdict\.candidates\(types\) \{ FilterStore\.verdict\(url, from, it, method\) \}/.test(view) && /if \(!verdict\.blocked\)/.test(view), 'blocked when a candidate blocks and none is excepted');
   assert(/val frame = frameSource\(request\.requestHeaders, page\)/.test(view) && /val from = if \(frame != null && type !in LOADED_BY_STYLESHEETS\) frame else source/.test(view), 'a cross-site frame\'s requests are judged against that frame');
-  assert(/"media" !in types && CnameUncloak\.eligible\(host, page\)/.test(view), 'a first-party video is not uncloaked into a third party');
+  assert(/"media" !in types\) \{\s+for \(target in CnameUncloak\.targetsForRequest\(host, page\)/.test(view), 'a first-party video is not uncloaked into a third party');
   assert(/EMPTY_FRAME =[\s\S]*?background:transparent/.test(view), 'the frame page is transparent');
   const scripts = read(`${ENGINE}/android/src/main/java/com/maglev/engine/browser/filters/CosmeticScripts.kt`);
   const bridge = read(`${ENGINE}/android/src/main/java/com/maglev/engine/browser/filters/CosmeticBridge.kt`);
@@ -259,11 +259,11 @@ check('request interception fails blocked loads as a network error and counts pe
   assert(scripts.includes('b.blockBeacon') && bridge.includes('fun blockBeacon'), 'beacons are checked through a yes/no bridge call');
   // A $redirect stub is still served as a 200 the page can load, including redirect-only `script` lookup after blocking.
   // Which requests may be a script is RequestType.mayBeScript (RequestTypeTest): a player or an XHR gets the failure it handles.
-  assert(/val stub = types\.firstNotNullOfOrNull \{ RedirectResponse\.responseFor\(url, from, it, method\) \}\s*\?: if \(RequestType\.mayBeScript\(types, headers, method\)\) RedirectResponse\.responseFor\(url, from, "script", method\) else null\s*if \(!privateTab\) logBlocked\([^\n]*\)\s*return stub \?: failedLoad\(headers\)/.test(view), 'redirects first, then a script\'s stand-in for what may be a script, then failure');
+  assert(/val stub = verdict\.replacement \{ RedirectResponse\.responseFor\(url, from, it, method\) \}\s*\?: if \(RequestType\.mayBeScript\(types, headers, method\)\) RedirectResponse\.responseFor\(url, from, "script", method\) else null\s*if \(!privateTab\) logBlocked\([^\n]*\)\s*return stub \?: failedLoad\(headers\)/.test(view), 'redirects first, then a script\'s stand-in for what may be a script, then failure');
   // What counts as the site's own XHR is RequestType.isFetch (RequestTypeTest): never the fallback guess, which is also how
   // a hidden tracker's script looks and would switch every $third-party rule off for it.
   assert(/val cnameFrom = if \(RequestType\.isFetch\(types, headers\)\) "https:\/\/\$target\/" else from/.test(view), 'only a sure XHR is judged as first-party under its CNAME');
-  assert(/RedirectResponse\.responseFor\(swapped, cnameFrom, it, method\)/.test(view), 'CNAME block checks redirect stubs on swapped target and cnameFrom');
+  assert(/cnameVerdict\.replacement \{ RedirectResponse\.responseFor\(swapped, cnameFrom, it, method\)/.test(view), 'CNAME block checks redirect stubs on swapped target and cnameFrom');
   const redirect = stripKotlinComments(read(`${BROWSER}/filters/RedirectResponse.kt`));
   assert(/200,\s*"OK"/.test(redirect), 'redirect resources are a 200');
   // The page counter moves once per blocked sub-resource, in the view's own check only.
@@ -352,6 +352,9 @@ check('page scan bridge exposes exactly one method and validates input', () => {
   assert(jobs.includes('host.userAsked(true)'), 'the download hold rule decides before anything is copied');
   assert(jobs.includes('MAX_BYTES') && jobs.includes('MAX_CHUNK_CHARS'), 'size caps');
   assert(view.includes('fileJobs.abortAll()'), 'a copy in flight is dropped on navigation and on destroy');
+  assert(/if \(!take\(j\)\) return\s*finish\(part, j\.name, j\.mime, j\.size, j\.page\)/.test(jobs), 'only the job still owned by this page can complete');
+  assert(/page = Any\(\)\s*jobs\.values\.toList\(\)\.also \{ jobs\.clear\(\) \}/.test(jobs), 'navigation retires pending UI completions as well as copying jobs');
+  assert(/if \(host\.alive\(\) && page === opened\) host\.ready\(ReadyFile\([^\n]+\)\)\s*else HandOver\.discard\(url\)/.test(jobs), 'navigation after offer discards it without opening a sheet');
   // Blobs from script-made links: the hook is there before the page's scripts, keeps the blob (a revoked address cannot be
   // read), also sees synthetic click events, and only acts in the top frame.
   assert(/addDocumentStartJavaScript\(w, fileJobs\.script\(\)/.test(view), 'the file hook is a document-start script');
@@ -436,7 +439,7 @@ check('the APK carries the nine filter lists, eight fetched at build time, one c
   assert(/filterKeys \{ id -> FilterCatalog\.builtIn\(id\)\?\.fastRefresh != true \}/.test(store), 'deferredUpdate excludes fastRefresh lists');
   // A fallback copy, or an answer that changes nothing, leaves the lists' own times old: the last run has a time of its
   // own, or a 2 GB phone asks for every list again at each start.
-  assert(/if \(!outcome\.stale && outcome\.reached\)[^\n]*putLong\("checkedAt", System\.currentTimeMillis\(\)\)/.test(store) && /val f = FilterFetch\.fetch\([^\n]*\n\s+o\.reached = true/.test(store) && /listOfNotNull\(newest, checked\)\.any \{ it <= now && now - it < DAY_MS \}/.test(store), 'a run that got answers counts for a day');
+  assert(/if \(!outcome\.stale && outcome\.reached\)[^\n]*putLong\("checkedAt", System\.currentTimeMillis\(\)\)/.test(store) && /FilterFetch\.fetch\([^\n]*\n\s+\}\n\s+o\.reached = true/.test(store) && /listOfNotNull\(newest, checked\)\.any \{ it <= now && now - it < DAY_MS \}/.test(store), 'a run that got answers counts for a day');
   assert(/jobKind = "quickFix"/.test(store), 'the quick-fix check is a job of its own kind');
   // After the APK's texts took over at start, the other lists that are on are fetched right away, as after any start:
   // the wait after two unfinished tries is what ends a loop of compiles that kill Maglev. Left out, their rows would say on, with nothing under it.
@@ -479,7 +482,7 @@ check('the APK carries the nine filter lists, eight fetched at build time, one c
   assert(/if \(jobKind != "quickFix"\) failedUpdate = failedUpdate \+ \(jobStagedIds/.test(fn('compileFailed')), 'a quick fix that fails a canary marks no row');
   // The fallback's copy is one to two days old, so it must not put back a list that went live since, nor look new.
   assert(/fallback = kind != "quickFix"/.test(fetched) && /if \(list\.pinnedFirst \|\| !fallback\) throw e/.test(read(`${ENGINE}/android/src/main/java/com/maglev/engine/browser/filters/FilterFetch.kt`)), 'the 8-hour check never asks for the fallback copy');
-  assert(/if \(fallback && !ListChange\.fallbackFits\(now, old\?\.updatedAt\)\) \{\s+o\.failed\.add\(id\)\s+FilterFetch\.hostOf\(list\.url\)\?\.let \{ o\.failedHosts\.add\(it\) \}\s+continue\s+\}/.test(fetched) && fetched.indexOf('fallbackFits(') < fetched.indexOf('writeText('), 'a fallback copy never replaces one that went live since it was made, and the update says the host didn\'t answer');
+  assert(/if \(fallback && !ListChange\.fallbackFits\(now, old\?\.updatedAt\)\) \{\s+o\.failed\.add\(id\)\s+FilterFetch\.hostOf\(list\.url\)\?\.let \{ o\.failedHosts\.add\(it\) \}\s+continue\s+\}/.test(fetched) && fetched.indexOf('fallbackFits(') < fetched.indexOf('FilterFetch.writeHashed(target)'), 'a fallback copy never replaces one that went live since it was made, and the update says the host didn\'t answer');
   assert(/if \(!fallback\) \{\s+noteAnswered\(c, list\)/.test(fetched) && /at = if \(fallback\) now - ListChange\.FALLBACK_AGE_MS else null/.test(fetched) && /m\.copy\(updatedAt = it\.at \?: now\)/.test(bare), 'a fallback copy is no answer of the host, and is not shown as just updated');
   // An app update with another engine format compiles the stored texts at start. When that takes over a page's wait, the
   // APK's texts take over; a list the APK doesn't carry must keep its text then and come back with no request. The
@@ -524,7 +527,7 @@ check('the APK carries the nine filter lists, eight fetched at build time, one c
   assert(/target\.delete\(\)\s+synchronized\(lock\) \{ if \(id in kept\) waiting = waiting \+ id \}/.test(fetched) && /synchronized\(lock\) \{ loseTextLocked\(id\) \}\s+if \(!mayDownloadAside\(byHand\)\)/.test(fetched) && /runFetch\(e, ids, kind, user, byHand = user \|\| again\)/.test(start), 'a full disk keeps the text, a damaged one is downloaded, by one tap of Update now');
   // What nothing uses any more goes: files the manifest doesn't name, a text whose list the loaded engine has, and the
   // generation before, which at start is not the one in use.
-  assert(/listFiles\(\)\?\.forEach \{ if \(it\.name !in named\) it\.delete\(\) \}/.test(fn('loadKeptLocked')) && /dropKeptLocked\(gen\.have\)\s+afterLiveLocked\(\)/.test(fn('startUp')) && /it\.name\.startsWith\("gen-"\) && it != promoted\.dir\) it\.deleteRecursively\(\)/.test(swapped), 'left-over texts are deleted');
+  assert(/listFiles\(\)\?\.forEach \{ if \(it\.name !in named\) it\.delete\(\) \}/.test(fn('loadKeptLocked')) && /dropKeptLocked\(gen\.have\)\s+afterLiveLocked\(\)/.test(fn('startUp')) && /obsolete = root\(c\)\.listFiles\(\).orEmpty\(\)\.filter \{ it\.name\.startsWith\("gen-"\) && it != promoted\.dir \}[\s\S]*obsolete\.forEach \{ it\.deleteRecursively\(\) \}/.test(swapped), 'left-over texts are deleted');
   // Staying on, it would fail the daily update every day if it were compiled together with it.
   assert(/epoch to \(enabled - kept\.keys\)/.test(bare) && /failedFirst = failedFirst - kept\.keys\s+if \(byHand\) asked = kept\.keys/.test(fn('retryAsideLocked')) && (fn('update').match(/retryAsideLocked\(byHand = !background\)/g) || []).length === 1 && /startAsideLocked\(\)/.test(fn('update')) && /val others = missing - kept\.keys/.test(live), 'an update leaves it out, and it is tried on its own afterwards');
   // An update waits for the job that runs, then goes before the lists set aside. On a 2 GB phone the daily one waits the
@@ -556,6 +559,15 @@ check('the APK carries the nine filter lists, eight fetched at build time, one c
   assert(/rules > old\.rules && wholeAgain\(c, list, file\)/.test(checks), 'a cut quick fixes list that is whole again is not held');
   assert(read('.gitignore').includes('modules/maglev-engine/android/src/main/assets/filters/'), 'the fetched lists are not committed');
   assert(read('.github/workflows/ci.yml').includes('node scripts/build-filter-lists.js'), 'CI fetches them');
+});
+
+check('filter prefetch is confined to adjacent installed direct updates', () => {
+  const store = read(`${ENGINE}/android/src/main/java/com/maglev/engine/browser/filters/FilterStore.kt`);
+  const run = (/private fun runFetch\([\s\S]*?\n    \}\n/.exec(store) || [''])[0];
+  assert(/response == null && kind == "update" && old != null && !list.pinnedFirst && next != null && allowed\(\)/.test(run), 'only a direct update with no prior response can start a fetch beside it');
+  assert(/nextOld != null && !nextList.pinnedFirst[\s\S]{0,200}!fromApk\(nextList, nextOld\)[\s\S]{0,100}FilterFetch.hostOf\(list.url\) != FilterFetch.hostOf\(nextList.url\)/.test(run), 'no request for local, pinned or same-host lists');
+  assert(/pending = nextList to FilterFetch.prefetch\(pool, staging, nextList, nextValidators, allowed\)/.test(run), 'the staged response uses the same network and epoch gate');
+  assert(/finally \{\s+pending\?\.second\?\.close\(\)/.test(run), 'early exits discard prefetched responses');
 });
 
 check('the APK carries pinned scriptlet and redirect resources, and only uBO\'s own lists are trusted', () => {
@@ -748,7 +760,7 @@ function fakePage({ blockSocket = () => false, blockBeacon = () => false, blockF
     };
   };
   const made = frames.map((f) => element(f.tag || 'iframe', { src: f.src }));
-  const root = { nodeType: 1, localName: 'html', querySelectorAll: () => made };
+  const root = { nodeType: 1, localName: 'html', firstElementChild: made[0] || null, querySelectorAll: () => made };
   const window = { WebSocket: FakeSocket, Navigator: FakeNavigator };
   const bridge = bridgeless ? {} : {
     blockSocket: (...a) => { log.asked.push(['socket', ...a]); return blockSocket(...a); },
@@ -834,6 +846,30 @@ check('injected frame script: blocked iframes are hidden, existing ones swept, b
   assert.strictEqual(moved.style.got.display, undefined);
 });
 
+check('frame discovery skips leaf queries but still checks an iframe itself', () => {
+  const p = fakePage();
+  p.run('FRAMES');
+  const frame = p.element('iframe', { src: 'https://page.test/frame' });
+  const leaf = p.element('span', {});
+  let queries = 0;
+  leaf.querySelectorAll = frame.querySelectorAll = () => { queries++; return []; };
+  p.log.observers[0].cb([{ type: 'childList', addedNodes: [leaf, frame] }]);
+  assert.strictEqual(queries, 0);
+  assert.deepStrictEqual(p.log.asked, [['frame', 'https://page.test/frame']]);
+});
+
+check('src mutations check only a frame whose own src changed', () => {
+  const p = fakePage();
+  p.run('FRAMES');
+  const changed = ['img', 'script', 'video', 'iframe'].map((tag) => {
+    const target = p.element(tag, { src: `https://page.test/${tag}` });
+    target.querySelectorAll = () => { throw new Error('src changes must not sweep descendants'); };
+    return { type: 'attributes', target };
+  });
+  p.log.observers[0].cb(changed);
+  assert.deepStrictEqual(p.log.asked, [['frame', 'https://page.test/iframe']]);
+});
+
 check('injected frame script: a frame it hid is shown again, with the page\'s own display, once its src is allowed', () => {
   const p = fakePage({ blockFrame: (u) => u === 'https://ads.test/frame' });
   p.run('FRAMES');
@@ -878,7 +914,7 @@ check('bridge methods are capped per host and ignore a caller-supplied page', ()
     const fn = new RegExp(`fun ${q}\\([\\s\\S]*?\\n    \\}\\n`).exec(bridge);
     assert(fn && (fn[0].match(/\bpage\(\)/g) || []).length === 1, `${q} reads the page once`);
   }
-  assert(/type == "subdocument" && FilterStore\.redirectFor\(url, source, type, method\) != null\) return false/.test(bridge), 'blockFrame leaves frames with a redirect stub alone');
+  assert(/FilterVerdict\.REDIRECT -> type != "subdocument"/.test(bridge) && !bridge.includes("FilterStore.redirectFor("), 'blockFrame leaves frames with a redirect stub alone');
   // Which cache answers a page is ReplyCaches, run by CosmeticBridgeTest. One cache for every tab would let a page time what
   // was opened in the others, private ones too.
   assert(!/(?:CosmeticCache|ReplyCaches)\(/.test(bridge.slice(bridge.indexOf('companion object'), bridge.indexOf('class BridgePage('))), 'no cache outlives its tab');
@@ -889,11 +925,22 @@ check('bridge methods are capped per host and ignore a caller-supplied page', ()
   const start = read(`${BROWSER}/filters/CosmeticScripts.kt`).split('fun start(')[1].split('fun isolated()')[0];
   const gate = start.indexOf("typeof r.generichide !== 'boolean') return");
   assert(gate > 0 && gate < start.indexOf('append(SOCKETS)') && gate < start.indexOf('append(FRAMES)'), 'an answer with generichide is what gets sockets and frames wrapped');
-  assert(/answerUrl\(m\.optString\("url"\), isMainFrame, LookupBucket\.WORLD\)\s*reply\.postMessage\(worldReply\(a, startScriptActive, m\.optBoolean\("borrowed"\)\)/.test(bridge), 'the isolated world has an allowance no page can spend');
+  assert(/answerUrl\(m\.optString\("url"\), isMainFrame, LookupBucket\.WORLD, question\.asker, question\.cache\)\s*val answer = worldInit\(a, startScriptActive, m\.optBoolean\("borrowed"\), question\.cache\)/.test(bridge), 'the isolated world has an allowance no page can spend');
+  const worldMessage = bridge.slice(bridge.indexOf('private fun onWorldMessage('), bridge.indexOf('private fun answerWorldMessage('));
+  const enqueue = worldMessage.indexOf('worker.execute');
+  assert(worldMessage.slice(0, enqueue).includes('val question = WorldQuestion(page(), caches)') &&
+    worldMessage.slice(enqueue).includes('answerWorldMessage(session, generation, m, isMainFrame, question)') &&
+    bridge.includes('LookupBucket.WORLD, question.asker, question.cache)') &&
+    bridge.includes('asker = question.asker, fromWorld = true'),
+    'private work must keep the page and cache chosen before queueing, even across a mode change');
+  assert(enqueue > 0 && worldMessage.indexOf('JSONObject(data)') > enqueue &&
+    worldMessage.indexOf('deliver(if (session.generation') > worldMessage.indexOf('mainHandler.post'),
+    'decode runs on the worker and a live document receives a retry if its generation changed');
+  assert(/if \(isMainFrame && !frame\) topWorldWorker else frameWorldWorker/.test(bridge) && /ArrayBlockingQueue<Runnable>\(32\)/.test(bridge), 'frame work cannot fill the page queue, and the queues are bounded');
   // A page that spent this could hold back the hiding for as long as it likes.
-  assert(/fun hiddenIds\([^)]*\): String = answerIds\(classes, ids, exceptions, fromWorld = false\)/.test(bridge) && /"ids" -> \{[\s\S]{0,300}?fromWorld = true/.test(bridge), 'the isolated world\'s class and id questions are not counted with the page\'s');
+  assert(/fun hiddenIds\([^)]*\): String = answerIds\(classes, ids, exceptions, fromWorld = false\)/.test(bridge) && /"ids" -> \{[\s\S]{0,650}?fromWorld = true/.test(bridge), 'the isolated world\'s class and id questions are not counted with the page\'s');
   // The page and its ad frames sharing one, a page full of ads could keep its own new ones on screen.
-  assert(/"ids" -> \{[\s\S]{0,300}?fromWorld = true, top = isMainFrame && !m\.optBoolean\("frame"\)\)/.test(bridge), 'WebView says which class and id questions come from the page, and its script which of those are for a blank frame');
+  assert(/"ids" -> \{[\s\S]{0,650}?fromWorld = true, top = isMainFrame && !m\.optBoolean\("frame"\)\)/.test(bridge), 'WebView says which class and id questions come from the page, and its script which of those are for a blank frame');
   // Any frame can say it is the top one and name any site: believed, the answer would tell whether that site is in Allowed sites.
   // Whom to believe is BridgePage.topHost, run by CosmeticBridgeTest.
   assert(/val own = if \(bucket == LookupBucket\.WORLD\) uri\.host else asker\.topHost\(uri\.host\)\s*val on = isOn\(asker, top, own\)/.test(bridge), 'only the isolated world, where WebView names the top frame, is taken at its word');
@@ -1018,7 +1065,7 @@ function hidden(r, elements, turns = 6) {
   const body = /private const val HIDER_BODY = """([\s\S]*?)"""/.exec(read(`${BROWSER}/filters/CosmeticScripts.kt`));
   assert(body, 'HIDER_BODY missing');
   vm.runInContext(`(function () { ${body[1]}\nHider(host, r); })()`, vm.createContext({
-    r, host: { ask: (kind, payload) => log.asked.push(JSON.parse(JSON.stringify(payload))), sheet: () => {} },
+    r, host: { ask: (kind, payload) => log.asked.push(JSON.parse(JSON.stringify(payload))), hide: () => {} },
     document: { documentElement: root, readyState: 'complete', querySelectorAll: () => elements },
     setTimeout: (f) => log.timers.push(f), clearTimeout: () => {},
     MutationObserver: class { constructor(cb) { log.observers.push(cb); } observe() {} disconnect() {} },
@@ -1026,6 +1073,23 @@ function hidden(r, elements, turns = 6) {
   for (let i = 0; i < turns && log.timers.length; i++) log.timers.shift()();
   return log;
 }
+
+check('repeated feed rows need no empty batch, and new leaf and nested names still reach the hider', () => {
+  let scans = 0;
+  const el = (name, children = []) => ({
+    nodeType: 1, classList: [name], childElementCount: children.length,
+    querySelectorAll() { scans++; return children; },
+  });
+  const log = hidden({ generichide: false }, [el('card'), el('image')]);
+  const add = (...addedNodes) => log.observers[0]([{ type: 'childList', addedNodes }]);
+  for (let i = 0; i < 20; i++) add(el('card', [el('image')]), el('image'));
+  assert.strictEqual(scans, 20, 'only the containers have descendants to search');
+  assert.strictEqual(log.timers.length, 0);
+  add(el('card', [el('sponsor')]), el('banner'));
+  assert.strictEqual(log.timers.length, 1);
+  log.timers.shift()();
+  assert.deepStrictEqual(log.asked.map(q => q.classes), [['card', 'image'], ['sponsor', 'banner']]);
+});
 
 check('the hider leaves out a name no list has, so that it cannot push a whole question over its cap', () => {
   const el = (id, ...names) => ({ nodeType: 1, id, classList: names });
@@ -1061,9 +1125,8 @@ function askingHider(names, { room, late = true }) {
     r: { generichide: false },
     host: {
       ask: (kind, payload, cb) => { p.asked.push({ at: p.now, classes: [...payload.classes] }); const yes = room(p.now); reply(() => cb(yes ? payload.classes.map((c) => '.' + c) : null)); },
-      sheet: (css) => p.sheets.push(...css),
+      hide: (selectors) => p.sheets.push(...selectors),
     },
-    rulesOf: (list) => list,
     document: { documentElement: root, readyState: 'complete', querySelectorAll: () => [] },
     setTimeout: p.setTimeout,
     clearTimeout: p.clearTimeout,
@@ -1107,6 +1170,23 @@ check('injected :remove-class() writes nothing once the class is gone', () => {
   assert.strictEqual(run.asked.length, 0);
 });
 
+check('procedural hiding writes display only when the inline value or priority differs', () => {
+  let value = 'none', priority = '', writes = 0;
+  const style = {
+    getPropertyValue: () => value,
+    getPropertyPriority: () => priority,
+    setProperty: (name, nextValue, nextPriority) => {
+      assert.strictEqual(name, 'display');
+      value = nextValue;
+      priority = nextPriority;
+      writes++;
+    },
+  };
+  const rule = JSON.stringify({ selector: [{ type: 'css-selector', arg: '.ad' }] });
+  hidden({ generichide: true, procedural: [rule, rule] }, [{ nodeType: 1, style }]);
+  assert.deepStrictEqual([value, priority, writes], ['none', 'important', 1]);
+});
+
 // The isolated world's script, put together from its strings and run against a Maglev that gives the answers in turn.
 function isolatedWorld(answers, { callsThrow = false, address = 'https://shop.test/a', href = address } = {}) {
   const src = read(`${BROWSER}/filters/CosmeticScripts.kt`);
@@ -1122,7 +1202,7 @@ function isolatedWorld(answers, { callsThrow = false, address = 'https://shop.te
   vm.runInContext(`(function () { ${body[1]} })()`, vm.createContext({
     h, JSON, frameAddress: () => address, location: { href },
     setTimeout: (f, ms) => { log.waits.push(ms); f(); },
-    addSheet: (css) => log.sheets.push(css), rulesOf: (list) => list.join(','), tendBlankFrames: () => {},
+    addSheet: (css) => log.sheets.push(css), rulesOf: (list) => list.join(','), tendBlankFrames: () => {}, genericSheet: () => {},
     Hider: (host, r) => { log.hiders.push(r); log.order.push('hider'); },
     runIsolatedCalls: (calls) => { log.order.push('calls'); if (callsThrow) throw new Error('storage'); log.calls.push(JSON.parse(JSON.stringify(calls))); },
   }));
@@ -1384,8 +1464,7 @@ check('both worlds send that address, and Maglev takes the rules from it alone',
   assert(/lookUp\(address, uri\.host\.orEmpty\(\)/.test(answer) && /FilterStore\.cosmetic\(url\)/.test(bridge), 'the rules are those of the address that was sent');
   assert(!/asker\.host/.test(answer), 'the page the view shows says nothing about whose rules a frame gets');
   assert(/CHECKS_ONLY = """\{"css":\[\],"procedural":\[\],"exceptions":\[\],"generichide":true\}"""/.test(bridge), 'the safety-only reply has generichide true and no css or script');
-  assert(/MAX_SCRIPT_CALLS/.test(bridge) && /out\.put\("script_calls", calls\)/.test(bridge), 'structured script_calls are forwarded within caps');
-  assert(/out\.toString\(\)\.length \+ encoded\.length \+ 20 < MAX_REPLY_CHARS/.test(bridge), 'script_calls never push reply past MAX_REPLY_CHARS');
+  // CosmeticBridgeTest exercises forwarding, escaping and the reply size limit on the actual bridge.
 });
 
 check('script_calls stays optional and lossless, and names only the scriptlets the isolated world has a copy of', () => {
@@ -1406,10 +1485,11 @@ check('script_calls stays optional and lossless, and names only the scriptlets t
 
 // The hider with procedural filters, in a page whose root, parsing and changes the test decides. `runs` counts how often
 // the first filter looked at the page; timers and idle callbacks wait until the test runs them.
-function hiderPage(filters, { state = 'loading', root = true, find = () => [] } = {}) {
+function hiderPage(filters, { state = 'loading', root = true, find = () => [], globals = {} } = {}) {
   const hider = /private const val HIDER_BODY = """([\s\S]*?)"""/.exec(read(`${BROWSER}/filters/CosmeticScripts.kt`))[1];
   const p = { runs: 0, timers: [], idle: [], observers: [], parsed: null };
-  const doc = { nodeType: 1, classList: [], querySelectorAll: () => [] };
+  p.scans = 0;
+  const doc = { nodeType: 1, classList: [], getAttribute: () => 'current', querySelectorAll: () => { p.scans++; return []; } };
   const document = {
     readyState: state,
     documentElement: root ? doc : null,
@@ -1418,10 +1498,10 @@ function hiderPage(filters, { state = 'loading', root = true, find = () => [] } 
     addEventListener: (t, f) => { assert.strictEqual(t, 'DOMContentLoaded'); p.parsed = f; },
   };
   p.rootAppears = () => { document.documentElement = doc; p.observers[0].cb([]); };
-  p.changes = () => p.observers[p.observers.length - 1].cb([{ type: 'attributes', target: doc }]);
+  p.changes = (oldValue = 'previous') => p.observers[p.observers.length - 1].cb([{ type: 'attributes', target: doc, attributeName: 'class', oldValue }]);
   p.settle = () => { for (const t of p.timers.splice(0)) t.f(); for (const i of p.idle.splice(0)) i.f(); };
-  vm.runInContext(`${hider}\nHider({ sheet: () => {}, ask: () => {} }, { generichide: true, procedural: ${JSON.stringify(filters.map((f) => JSON.stringify(f)))} });`, vm.createContext({
-    document, location: { pathname: '/', search: '' },
+  vm.runInContext(`${hider}\nHider({ hide: () => {}, ask: () => {} }, { generichide: true, procedural: ${JSON.stringify(filters.map((f) => JSON.stringify(f)))} });`, vm.createContext({
+    ...globals, document, location: { pathname: '/', search: '' },
     MutationObserver: class { constructor(cb) { this.cb = cb; p.observers.push(this); } observe() {} disconnect() {} },
     setTimeout: (f, ms) => p.timers.push({ f, ms }), clearTimeout: (id) => { p.timers.splice(id - 1, 1); },
     requestIdleCallback: (f, o) => p.idle.push({ f, ms: o.timeout }), cancelIdleCallback: (id) => { p.idle.splice(id - 1, 1); },
@@ -1447,6 +1527,41 @@ check('procedural filters run at once only when the page is parsed, and wait for
   p.settle();
   assert.strictEqual(p.runs, 2);
   assert.strictEqual(hiderPage([cssFilter('.ad')], { state: 'complete' }).runs, 1, 'a page that is parsed already');
+});
+
+check('a same-value attribute record does not schedule a procedural run', () => {
+  const p = hiderPage([cssFilter('.ad')], { state: 'complete' });
+  p.changes('current');
+  p.settle();
+  assert.strictEqual(p.runs, 1);
+  p.changes();
+  p.settle();
+  assert.strictEqual(p.runs, 2);
+});
+
+check('procedural filters reuse patterns across candidates and mutations without collecting generic names', () => {
+  let compiled = 0, removed = 0;
+  const filter = cssFilter('.item', { type: 'remove' });
+  filter.selector.push(
+    { type: 'has-text', arg: '/sponsored/i' },
+    { type: 'matches-attr', arg: 'data-*=promo*' },
+    { type: 'matches-css-before', arg: 'color: red' },
+    { type: 'matches-path', arg: '/^[/]/' },
+  );
+  const nodes = Array.from({ length: 100 }, (_, i) => ({
+    textContent: i % 2 ? 'Sponsored' : 'Story',
+    getAttributeNames: () => ['data-tag'], getAttribute: () => 'promotion',
+    remove: () => removed++,
+  }));
+  const p = hiderPage([filter], { state: 'complete', find: () => nodes, globals: {
+    RegExp: class extends RegExp { constructor(...args) { super(...args); compiled++; } },
+    getComputedStyle: (_, pseudo) => ({ getPropertyValue: prop => pseudo === '::before' && prop === 'color' ? 'red' : 'blue' }),
+  } });
+  assert.deepStrictEqual([removed, compiled, p.scans], [50, 5, 0]);
+  p.observers[0].cb([{ type: 'childList', addedNodes: [{ nodeType: 1, classList: [], querySelectorAll: () => { p.scans++; return []; } }] }]);
+  p.settle();
+  assert.deepStrictEqual([removed, compiled, p.scans], [100, 5, 0]);
+  assert.strictEqual(hiderPage([], { state: 'complete' }).observers.length, 0);
 });
 
 check('a procedural filter works however long its argument is', () => {
@@ -1483,7 +1598,7 @@ check('procedural :xpath starts at the document and keeps elements only, and an 
     getComputedStyle: () => ({ getPropertyValue: () => '' }),
     Date, RegExp, JSON, Array, Math,
   });
-  vm.runInContext(`${hider}\nHider({ sheet: () => {}, ask: () => {} }, { generichide: true, procedural: [JSON.stringify({ selector: [{ type: 'xpath', arg: '//div' }], action: { type: 'remove' } }), JSON.stringify({ selector: [{ type: 'css-selector', arg: 'div:has(.ad)' }], action: { type: 'remove' } })] });`, hCtx);
+  vm.runInContext(`${hider}\nHider({ hide: () => {}, ask: () => {} }, { generichide: true, procedural: [JSON.stringify({ selector: [{ type: 'xpath', arg: '//div' }], action: { type: 'remove' } }), JSON.stringify({ selector: [{ type: 'css-selector', arg: 'div:has(.ad)' }], action: { type: 'remove' } })] });`, hCtx);
   assert.deepStrictEqual(removed, ['el'], 'standalone :xpath removes element node and ignores non-element node; :has SyntaxError does not throw');
 });
 
@@ -1647,6 +1762,49 @@ function assembled(fn, ...on) {
     .map(([, raw, quoted, name]) => (raw !== undefined ? text(raw) : quoted !== undefined ? text(JSON.parse(`"${quoted}"`)) : part(name))).join('');
 }
 
+function sheetRecording(record) {
+  return class {
+    cssRules = [];
+    replaceSync(css) { record(css); }
+    insertRule(rule, at) {
+      if (rule.startsWith('.bad:unsupported')) throw new SyntaxError('unsupported selector');
+      assert.strictEqual(at, this.cssRules.length);
+      this.cssRules.push(rule);
+      record(rule);
+    }
+  };
+}
+
+check('generic hiding appends each valid selector once to a single stylesheet', () => {
+  for (const fallback of [false, true]) {
+    const styles = [];
+    const document = {
+      adoptedStyleSheets: ['page sheet'],
+      head: { appendChild: (style) => styles.push(style) },
+      createElement: () => ({ textContent: '', appendChild(text) { this.textContent += text; } }),
+      createTextNode: (text) => text,
+    };
+    vm.runInNewContext(`${injected('SHEET')}
+      var hide = genericSheet();
+      hide(['.ad', '.bad:unsupported', '.ad']);
+      hide(['#more', '.ad']);
+    `, {
+      document,
+      CSSStyleSheet: fallback ? undefined : sheetRecording(() => {}),
+    });
+    if (fallback) {
+      assert.strictEqual(document.adoptedStyleSheets.length, 1);
+      assert.strictEqual(styles.length, 1);
+      assert.strictEqual(styles[0].textContent.match(/\.ad\{/g).length, 1);
+      assert(styles[0].textContent.includes('#more{'));
+    } else {
+      assert.strictEqual(styles.length, 0);
+      assert.strictEqual(document.adoptedStyleSheets.length, 2);
+      assert.deepStrictEqual(document.adoptedStyleSheets[1].cssRules, ['.ad{display:none!important}', '#more{display:none!important}']);
+    }
+  }
+});
+
 // Runs a whole script in the frame `win` with one element in it, and gives back what it did there. `extra` adds the bridge.
 function runWhole(win, script, extra, options) {
   const got = { sheets: [], asked: [], locked: node(['data-lock']) };
@@ -1656,7 +1814,7 @@ function runWhole(win, script, extra, options) {
       readyState: 'complete', documentElement: root, adoptedStyleSheets: [], baseURI: 'about:srcdoc', addEventListener() {}, removeEventListener() {},
       querySelectorAll: (sel) => (sel === '[data-lock]' ? [got.locked] : []),
     },
-    CSSStyleSheet: class { replaceSync(css) { got.sheets.push(css); } },
+    CSSStyleSheet: sheetRecording((css) => got.sheets.push(css)),
     MutationObserver: class { observe() {} disconnect() {} },
     CSS: { escape: (x) => x }, setTimeout: (f) => f(), clearTimeout() {}, WeakMap, URL, Proxy, Reflect,
     WebSocket: class {}, Navigator: class { sendBeacon() {} },
@@ -1678,6 +1836,8 @@ check('both scripts, put together, work in a sandboxed frame that may not have s
     const h = { postMessage(text) {
       const m = JSON.parse(text);
       got.asked.push(m);
+      if (m.t === 'init') assert.match(text, /^\{"t":"init","borrowed":true,"url":/);
+      else assert.match(text, /^\{"t":"ids","n":\d+,"frame":false,"classes":/);
       const calls = [call('setLocalStorageItem', 'k', 'true'), call('removeAttr', 'data-lock')];
       h.onmessage({ data: JSON.stringify(m.t === 'init' ? { t: 'init', ...rules, script_calls: calls } : { t: 'ids', n: m.n, selectors: ['.ad'] }) });
     } };
@@ -1701,10 +1861,10 @@ check('both scripts, put together, work in a sandboxed frame that may not have s
 function pageWithFrames(frames, answer, ids, url = 'https://shop.test/a') {
   const p = { asked: [], sheets: [], observers: [], loads: [] };
   if (ids) onClock(p);
-  const root = (inner = [], names = []) => ({ nodeType: 1, localName: 'html', id: '', classList: names, querySelectorAll: (sel) => (sel === 'iframe' ? inner : []) });
+  const root = (inner = [], names = []) => ({ nodeType: 1, localName: 'html', id: '', classList: names, firstElementChild: inner[0] || null, querySelectorAll: (sel) => (sel === 'iframe' ? inner : []) });
   p.docOf = (name, address, inner, names) => ({
     URL: address, readyState: 'complete', documentElement: root(inner, names), adoptedStyleSheets: [], addEventListener() {}, removeEventListener() {}, querySelectorAll: () => [], root,
-    defaultView: { CSSStyleSheet: class { replaceSync(css) { p.sheets.push([name, css]); } } },
+    defaultView: { CSSStyleSheet: sheetRecording((css) => p.sheets.push([name, css])) },
   });
   p.frame = ({ doc = null, sandbox = null, ...attrs }) => ({
     nodeType: 1, localName: 'iframe', id: '', classList: [], querySelectorAll: () => [], contentDocument: doc, sandbox: { contains: (t) => sandbox.split(' ').includes(t) },
@@ -1804,7 +1964,7 @@ check('hundreds of blank frames share the allowance of the frames, and the page 
   const bridge = read(`${BROWSER}/filters/CosmeticBridge.kt`);
   const max = Number(/MAX_ID_CALLS = (\d+)/.exec(bridge)[1]);
   // The bridge's own words for whose question it is. The script is the top frame's, so WebView says that of all it sends.
-  const ofPage = /"ids" -> \{[\s\S]{0,400}?fromWorld = true, top = (.+)\),\n/.exec(bridge)[1];
+  const ofPage = /"ids" -> \{[\s\S]{0,650}?fromWorld = true, top = (.+)\)\n/.exec(bridge)[1];
   const used = {}, asked = [];
   const p = pageWithFrames(
     (q) => Array.from({ length: 300 }, (_, i) => q.frame({ doc: q.docOf(`frame${i}`, 'about:blank', [], [`ad${i}`]) })),
@@ -1829,6 +1989,26 @@ check('hundreds of blank frames share the allowance of the frames, and the page 
     const times = asked.filter((q) => q.classes.includes(`ad${i}`)).map((q) => q.at);
     assert(times.every((at, k) => !k || at - times[k - 1] > WINDOW), 'and is refused at most once in a window');
   }
+});
+
+check('isolated hiders resend the exact exceptions only when their cache entry is missing', () => {
+  const messages = [];
+  const exceptions = ['.allowed', '#banner > .ad'];
+  const p = pageWithFrames(() => [], () => ({ generichide: false, exceptions, exceptionKey: 1 }), (m) => {
+    messages.push(m);
+    if (messages.length === 1) return { missingExceptions: true };
+    return { selectors: ['.ad'] };
+  });
+  p.shows('ad');
+  p.runTo(1000);
+  p.shows('more');
+  p.runTo(2000);
+  assert.strictEqual(messages.length, 3);
+  assert.strictEqual(messages[0].exceptionKey, 1);
+  assert.strictEqual(messages[0].exceptions, undefined);
+  assert.strictEqual(messages[0].n, messages[1].n);
+  assert.deepStrictEqual(messages[1].exceptions, exceptions);
+  assert.strictEqual(messages[2].exceptions, undefined);
 });
 
 check('both worlds tell the hider when Maglev had no room for its question', () => {
@@ -1877,7 +2057,7 @@ check('the start script says when the page\'s policy let no scriptlet run, and o
 check('the storage copies go only to a document whose own scriptlets did not run', () => {
   // Which answer holds them is worldReply, and what is noted of a page is GivenStyles, both run by CosmeticBridgeTest.
   const bridge = stripKotlinComments(read(`${BROWSER}/filters/CosmeticBridge.kt`));
-  assert(/@JavascriptInterface\s+fun scriptsRefused\(url: String\?\) \{/.test(bridge) && /caches\.of\(page\(\)\.privatePage\)\.given\.refused\(FilterStore\.engineSerial, keyOf\(uri\)\)/.test(bridge), 'noted in the tab\'s own cache, and for a private page in its private one');
+  assert(/@JavascriptInterface\s+fun scriptsRefused\(url: String\?\) \{/.test(bridge) && /caches\.of\(page\(\)\.privatePage\)\.given\.refused\(FilterStore\.engineSerial, keyOf\(uri\.scheme, uri\.encodedAuthority, uri\.encodedPath\)\)/.test(bridge), 'noted in the tab\'s own cache, and for a private page in its private one');
   assert.strictEqual((bridge.match(/keyOf\(/g) || []).length, 3, 'under the key the answers have');
   assert(/scriptsRefused = cache\.given\.wasRefused\(serial, key\)/.test(bridge));
   const storage = /STORAGE_CALLS = setOf\(([^)]*)\)/.exec(bridge)[1].match(/\w+/g);

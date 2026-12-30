@@ -68,6 +68,8 @@ export function AssistantChatView({ chat, onOpenSettings, onChooseFiles, onOpenT
   // Newest first, because the list is inverted: it stays pinned to the latest message while text streams in.
   const data = useMemo(() => [...items].reverse(), [items]);
 
+  const latestItemId = items.at(-1)?.id;
+
   const chooseFiles = useCallback(
     (handle: string) => {
       const src = sourceFor(handle);
@@ -128,10 +130,10 @@ export function AssistantChatView({ chat, onOpenSettings, onChooseFiles, onOpenT
             </View>
           );
         default:
-          return <Message item={item} onTerm={setTerm} onOpenSettings={onOpenSettings} onRetry={retry} />;
+          return <Message item={item} onTerm={setTerm} onOpenSettings={onOpenSettings} onRetry={item.id === latestItemId ? retry : undefined} />;
       }
     },
-    [answer, askAbout, chooseFiles, confirm, dismiss, onOpenSettings, onOpenTarget, retry, router, sourceFor, styles.stack, styles.link],
+    [answer, askAbout, chooseFiles, confirm, dismiss, latestItemId, onOpenSettings, onOpenTarget, retry, router, sourceFor, styles.stack, styles.link],
   );
 
   const clearAction = (
@@ -223,11 +225,11 @@ export function AssistantChatView({ chat, onOpenSettings, onChooseFiles, onOpenT
           </View>
         ) : null}
       </View>
-      <Sheet visible={confirmClear} onClose={() => setConfirmClear(false)} title="Clear this chat?" subtitle="Messages and cards go. Downloads stay.">
+      <Sheet visible={confirmClear} onClose={() => setConfirmClear(false)} title="Clear this chat?" subtitle="Messages and cards will be deleted. Downloads stay.">
         <View style={styles.sheetActions}>
           <ButtonPair>
             <Button
-              label="Clear"
+              label="Clear chat"
               variant="dangerFilled"
               fullWidth
               onPress={() => {

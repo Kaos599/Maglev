@@ -71,6 +71,7 @@ export interface StreamFailure {
 
 export type StreamEvent =
   | { type: 'text'; delta: string }
+  | { type: 'reasoning' }
   | {
       type: 'tool';
       index: number;
@@ -114,10 +115,13 @@ export type FinishOutcome =
 
 export interface StreamParser {
   readonly state: StreamState;
+  /** No more input can change the result. A finish_reason alone may still be followed by usage. */
+  readonly terminal: boolean;
+  readonly hasFinishReason: boolean;
   /** Index of the tool call being streamed while `state === 'toolCall'`, else null. */
   readonly toolIndex: number | null;
   push(chunk: string): StreamEvent[];
-  finish(): FinishOutcome;
+  finish(onEvent?: (event: StreamEvent) => void): FinishOutcome;
 }
 
 interface CallAccumulator {
@@ -275,14 +279,14 @@ export function createStreamParser(): StreamParser {
     try {
       obj = JSON.parse(payload);
     } catch {
-      fail(BAD_RESPONSE, out);
+      if (finishReason === null) fail(BAD_RESPONSE, out);
       return;
     }
     if (!isRecord(obj)) {
-      fail(BAD_RESPONSE, out);
+      if (finishReason === null) fail(BAD_RESPONSE, out);
       return;
     }
-    if (obj.error !== undefined) {
+    if (finishReason === null && obj.error !== undefined) {
       const err = isRecord(obj.error) ? obj.error : {};
       fail(providerFailure(asStatus(err.code), err), out);
       return;
@@ -293,11 +297,15 @@ export function createStreamParser(): StreamParser {
       usage = u;
       out.push({ type: 'usage', input: u.input, output: u.output });
     }
+    if (finishReason !== null) return;
     const choices = Array.isArray(obj.choices) ? obj.choices : [];
     for (const choice of choices) {
       if (!isRecord(choice)) continue;
       const delta = isRecord(choice.delta) ? choice.delta : {};
 
+      if ([delta.reasoning, delta.reasoning_content].some((value) => typeof value === 'string' && value.trim() !== '')) {
+        out.push({ type: 'reasoning' });
+      }
       // Fragments before finish_reason: a finish_reason in the same chunk must not drop them.
       if (typeof delta.content === 'string' && delta.content.length > 0) {
         if (text.length + delta.content.length > MAX_TEXT_CHARS) {
@@ -315,6 +323,10 @@ export function createStreamParser(): StreamParser {
           const fn = isRecord(frag.function) ? frag.function : {};
           const fragId = typeof frag.id === 'string' && frag.id.length > 0 ? frag.id : undefined;
           const fragName = typeof fn.name === 'string' && fn.name.length > 0 ? fn.name : undefined;
+          const hasArguments = typeof fn.arguments === 'string' && fn.arguments.trim() !== '';
+          const own: Record<string, unknown> = {};
+          for (const [k, v] of Object.entries(frag)) if (!OWN_CALL_KEYS.has(k)) own[k] = v;
+          if (!fragId && !fragName && !hasArguments && Object.keys(own).length === 0) continue;
           const index = fragmentIndex(frag.index, fragId, fragName);
           let acc = calls.get(index);
           if (!acc) {
@@ -327,11 +339,11 @@ export function createStreamParser(): StreamParser {
             calls.set(index, acc);
           }
           lastIndex = index;
-          if (acc.id === undefined && fragId !== undefined) acc.id = fragId;
-          if (acc.name === undefined && fragName !== undefined) acc.name = fragName;
+          const newId = acc.id === undefined && fragId !== undefined;
+          const newName = acc.name === undefined && fragName !== undefined;
+          if (newId) acc.id = fragId;
+          if (newName) acc.name = fragName;
           if (!acc.extraDropped) {
-            const own: Record<string, unknown> = {};
-            for (const [k, v] of Object.entries(frag)) if (!OWN_CALL_KEYS.has(k)) own[k] = v;
             if (Object.keys(own).length > 0) {
               const merged = acc.extra ?? {};
               mergeExtra(merged, own);
@@ -356,6 +368,7 @@ export function createStreamParser(): StreamParser {
           }
           state = 'toolCall';
           toolIndex = index;
+          if (!newId && !newName && !hasArguments) continue;
           out.push({
             type: 'tool',
             index,
@@ -420,7 +433,7 @@ export function createStreamParser(): StreamParser {
       buffer = '';
       dataLines = [];
       dataChars = 0;
-      fail(TOO_LONG, out);
+      if (finishReason === null) fail(TOO_LONG, out);
     }
     return out;
   }
@@ -469,7 +482,7 @@ export function createStreamParser(): StreamParser {
     return { ok: true, text, toolCalls, finishReason, truncated: lengthStop, usage };
   }
 
-  function finish(): FinishOutcome {
+  function finish(onEvent?: (event: StreamEvent) => void): FinishOutcome {
     if (finished) return finished;
     const out: StreamEvent[] = [];
     if (!failure && !sawDone) {
@@ -480,6 +493,7 @@ export function createStreamParser(): StreamParser {
       }
       dispatchEvent(out);
     }
+    if (onEvent) out.forEach(onEvent);
     finished = resolve();
     if (!finished.ok) state = 'error';
     return finished;
@@ -488,6 +502,12 @@ export function createStreamParser(): StreamParser {
   return {
     get state() {
       return state;
+    },
+    get terminal() {
+      return sawDone || failure !== null || finished !== null;
+    },
+    get hasFinishReason() {
+      return finishReason !== null;
     },
     get toolIndex() {
       return toolIndex;

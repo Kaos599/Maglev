@@ -2,6 +2,7 @@
  * The Files list's rules: types, order, filters, search, Select all, late sizes and which sizes to look up.
  * Pure: no React, no native modules.
  */
+import { SUBTITLE_EXT, ARCHIVE_EXT } from '../../constants/fileRegistry.ts';
 import type { FoundItem } from '../../modules/maglev-engine/src/MaglevBrowser';
 import { foundTray } from '../../constants/copy.ts';
 import { hasSizeFilter, sizeLabel, type SizeFilter } from '../search/sizeRange.ts';
@@ -13,9 +14,7 @@ import { foundFormat, isInstaller, MAX_FOUND } from './foundFilter.ts';
 export type FileType = 'video' | 'audio' | 'image' | 'subtitle' | 'document' | 'archive' | 'app' | 'other';
 export const TYPE_ORDER: readonly FileType[] = ['video', 'audio', 'image', 'subtitle', 'document', 'archive', 'app', 'other'];
 
-const SUBTITLE_EXT = new Set(['srt', 'vtt', 'ass', 'sub']);
-const SUBTITLE_MIME = new Set(['text/vtt', 'application/x-subrip', 'text/srt', 'text/x-ssa', 'text/x-ass']);
-const ARCHIVE_EXT = new Set(['zip', 'rar', '7z', 'tar', 'gz', 'tgz', 'bz2', 'tbz2', 'xz', 'txz', 'zst', 'lz', 'lz4', 'cab']);
+const SUBTITLE_MIME = new Set(['text/vtt', 'application/ttml+xml', 'application/dfxp+xml', 'application/x-subrip', 'text/srt', 'text/x-ssa', 'text/x-ass']);
 const ARCHIVE_MIME = new Set([
   'application/zip', 'application/x-zip-compressed', 'application/x-rar-compressed', 'application/vnd.rar', 'application/x-7z-compressed',
   'application/x-tar', 'application/gzip', 'application/x-gzip', 'application/x-bzip2', 'application/x-xz', 'application/zstd',

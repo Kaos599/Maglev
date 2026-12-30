@@ -111,6 +111,9 @@ async function main() {
 
   // close all
   const all = T.closeAll(s, env(8));
+  const firstPage = T.openTab(all.state, { url: 'https://first.test/', background: true }, env(9));
+  check('first page has no phantom tab behind it', T.switcherEntries(all.state).length === 0 &&
+    firstPage.state.tabs.length === 1 && firstPage.state.activeId === firstPage.id && firstPage.state.tabs[0].state === 'live');
   check('close all leaves one blank tab', all.state.tabs.length === 1 && all.state.tabs[0].url === '');
   check('close all undo payload holds every tab', all.undo.closed.length === 3);
   u = T.undoClose(all.state, all.undo, env(9));
@@ -329,22 +332,25 @@ async function main() {
     await m.store.ensureRestored();
     await m.store.ensureRestored();
     check('restores once per process', m.log.loads === 1 && m.store.getState().tabs.length === 1);
+    check('the start page is not an open tab after an empty restore', T.startPageOnly(m.store.getState()) && T.toRows(m.store.getState()).rows.length === 0);
     let seenA = 0; let seenB = 0;
     const offA = m.store.subscribe(() => seenA++);
     m.store.subscribe(() => seenB++);
     const opened = m.store.open({ url: 'https://shared.test/' });
-    check('two subscribers both see a change and read the same state', seenA === 1 && seenB === 1 && m.store.getState().activeId === opened.id && m.store.getState().tabs.length === 2);
+    check('two subscribers both see a change and read the same state', seenA === 1 && seenB === 1 && m.store.getState().activeId === opened.id && m.store.getState().tabs.length === 1);
     offA();
     m.store.select(m.store.getState().tabs[0].id);
     check('an unsubscribed listener stops hearing', seenA === 1 && seenB === 2);
-    check('every change is scheduled for saving', m.log.saved.length === 2 && m.log.saved[0].rows.length === 2);
+    check('every change is scheduled for saving', m.log.saved.length === 2 && m.log.saved[0].rows.length === 1);
     const u = m.store.closeAll();
+    check('the placeholder is not persisted', !m.log.saved.at(-1).rows.length && m.log.saved.at(-1).activeId === null);
     m.store.undo(u);
-    check('close all and undo go through the store', m.store.getState().tabs.length === 2);
+    check('close all and undo restore exactly the opened page', m.store.getState().tabs.length === 1 && m.store.getState().activeId === opened.id);
 
     const bulk = mk().store;
     await bulk.ensureRestored();
     const loose = bulk.getState().activeId;
+    bulk.select(loose); // Claim a real loose tab alongside the groups.
     check('Close all groups is a no-op without groups', bulk.closeAllGroups() === null && bulk.getState().activeId === loose);
     bulk.createGroup({ name: 'Japan', color: 'cyan' });
     bulk.createGroup({ name: 'Reading', color: 'purple' });
@@ -377,9 +383,9 @@ async function main() {
     on.setSave(false);
     check('turning Save history off deletes the saved rows', on.log.deleted === 1);
     on.store.open({ url: 'https://y.test/' });
-    check('and later changes are not written', on.log.saved.length === before && on.store.getState().tabs.length === 3);
+    check('and later changes are not written', on.log.saved.length === before && on.store.getState().tabs.length === 2);
     on.setSave(true);
-    check('turning it on again saves the current tabs', on.log.saved.length === before + 1 && on.log.saved[before].rows.length === 3);
+    check('turning it on again saves the current tabs', on.log.saved.length === before + 1 && on.log.saved[before].rows.length === 2);
     on.setSave(true);
     check('a pref change that leaves it unchanged does nothing', on.log.deleted === 1 && on.log.saved.length === before + 1);
 
@@ -389,13 +395,13 @@ async function main() {
     await w.store.checkWipe();
     w.store.open({ url: 'https://keep.test/' });
     await w.store.checkWipe();
-    check('same wipe count keeps the tabs', w.store.getState().tabs.length === 2);
+    check('same wipe count keeps the tabs', w.store.getState().tabs.length === 1);
     w.setWipe(1);
     await w.store.checkWipe();
     check('a new wipe count drops the in-memory tabs to one blank tab', w.store.getState().tabs.length === 1 && w.store.getState().tabs[0].url === '');
     w.store.open({ url: 'https://again.test/' });
     await w.store.checkWipe();
-    check('and the count is remembered', w.store.getState().tabs.length === 2);
+    check('and the count is remembered', w.store.getState().tabs.length === 1);
   }
 
 
@@ -447,6 +453,13 @@ async function main() {
     const oid = o.activeId;
     const oin = T.openInGroup(o, oid, 'https://o2.test/', { private: false }, env(3));
     check('Open in new tab in group: a new group of the opener and the new tab', oin.groupId && T.getTab(oin.state, oid).group === oin.groupId && T.getTab(oin.state, oin.id).group === oin.groupId && oin.state.activeId === oid);
+    const automatic = T.getGroup(oin.state, oin.groupId);
+    check('a link gets an unnamed group and automatic colour', automatic.name === '' && automatic.color === T.nextGroupColor(o));
+    const edited = T.updateGroup(oin.state, oin.groupId, { name: 'Later', color: 'red' });
+    const again = T.openInGroup(edited, oid, 'https://o3.test/', { private: false }, env(4));
+    check('another link uses the same group and keeps later edits', again.groupId === oin.groupId &&
+      T.groupTabs(again.state, again.groupId).length === 3 && T.getGroup(again.state, again.groupId).name === 'Later' &&
+      T.getGroup(again.state, again.groupId).color === 'red' && again.state.activeId === oid);
     check('a normal opener while private browsing is on gets nothing', T.openInGroup(o, oid, 'https://x.test/', { private: true }, env(3)).id === null);
   }
 
@@ -559,6 +572,10 @@ async function main() {
   check('the former strip preference migrates without overriding a new choice',
     !normalizeBrowserPrefs({ groupTabIcons: false }).showSiteIcons &&
     normalizeBrowserPrefs({ showSiteIcons: true, groupTabIcons: false }).showSiteIcons);
+  check('hiding tab previews defaults off and survives a settings reload',
+    dp.hideTabPreviews === false && normalizeBrowserPrefs({}).hideTabPreviews === false &&
+    normalizeBrowserPrefs({ hideTabPreviews: true }).hideTabPreviews === true &&
+    normalizeBrowserPrefs({ hideTabPreviews: false }).hideTabPreviews === false);
   for (const showSiteIcons of [true, false]) {
     const saved = normalizeBrowserPrefs(JSON.parse(JSON.stringify({ ...dp, showSiteIcons })));
     check('site icons keep ' + showSiteIcons + ' without changing how links open',

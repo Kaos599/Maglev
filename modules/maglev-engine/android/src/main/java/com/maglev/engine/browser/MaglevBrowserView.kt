@@ -5,6 +5,7 @@ import com.maglev.engine.browser.filters.BridgePage
 import com.maglev.engine.browser.filters.CosmeticBridge
 import com.maglev.engine.browser.filters.CosmeticScripts
 import com.maglev.engine.browser.filters.FilterStore
+import com.maglev.engine.browser.filters.FilterVerdict
 import com.maglev.engine.browser.filters.ListNames
 import com.maglev.engine.browser.filters.RedirectResponse
 import com.maglev.engine.browser.filters.RequestType
@@ -566,14 +567,20 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
 
     internal var previewDocument = ""
     private val thumbnail = PageThumbnail(::previewable, { document, address, picture ->
-        TabPictures.put(context, tabId, document, address, picture)
+        TabPictures.put(context, tabId, document, address, picture, documentSession)
     }, { TabPictures.drop(tabId) })
 
-    /** Any page of a normal tab. Private tabs and Maglev's sign-in tabs never have a picture. */
+    /** Private pages need their own still-open session. Sign-in pages have neither permission. */
     private fun previewable(view: WebView, document: String): Boolean =
         !destroyed && view === webView && tabId.isNotEmpty() && document.isNotEmpty() &&
-            document == previewDocument && document == documentId && mediaInspection && !fromPrivate() &&
-            privateSession == null && documentSession == null && !privateRefused && !pageForgotten &&
+            document == previewDocument && document == documentId &&
+            (if (privateMode) {
+                val session = documentSession
+                privateDocument && !mediaInspection && session != null && session == privateSession &&
+                    DownloadCookies.sessionOpen(session)
+            } else {
+                mediaInspection && !fromPrivate() && privateSession == null && documentSession == null
+            }) && !privateRefused && !pageForgotten &&
             pageCommitted && !loadFailed && sslRefusedUrl == null && sameDocument(view.url, docUrl)
 
     /** The tab in front is drawn for an open tab list. The others keep the picture from when they were. */
@@ -582,7 +589,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         if (active && TabThumbnailView.wanted(previewDocument)) return thumbnail.request(webView, previewDocument)
         thumbnail.cancel()
         // A page that came after its tab was hidden, such as a link opened in the background, has none yet.
-        if (!active && TabPictures.find(tabId, previewDocument, "") == null) thumbnail.leave(webView, previewDocument)
+        if (!active && TabPictures.find(tabId, previewDocument, "", privateMode) == null) thumbnail.leave(webView, previewDocument)
     }
 
     /** The screen calls this just before something covers the page, or another tab takes its place. */
@@ -952,6 +959,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
                 Log.w(PRIVACY_TAG, "setProfile failed again: ${t.javaClass.simpleName}")
                 // The name goes along so the last view out empties the profile the failed call may have used.
                 PrivateProfiles.viewClosed(kept)
+                if (!DownloadCookies.sessionOpen(kept)) TabPictures.endSession(kept)
                 profileName = null
                 privateSession = null
             }
@@ -1015,7 +1023,10 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
                 Log.w(PRIVACY_TAG, "private cleanup not started: ${t.javaClass.simpleName}")
             }
         }
-        if (session != null && !DownloadCookies.sessionOpen(session)) MediaHosts.forget(session)
+        if (session != null && !DownloadCookies.sessionOpen(session)) {
+            TabPictures.endSession(session)
+            MediaHosts.forget(session)
+        }
     }
 
     /** Builds a new WebView in the profile [privateMode] now calls for and loads the current address in it. */
@@ -1993,6 +2004,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
 
     private fun tearDown(w: WebView) {
         cancelHttpAuth()
+        cosmetic.stopWorld()
         thumbnail.cancel()
         passwordPage.gone()
         archiveHandoff.clear()
@@ -2500,6 +2512,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         if (data == """{"gone":true}""") {
             withdrawDeclarations(reply)
             sniffers.remove(reply)
+            inspections.remove(reply)
             playing.gone(reply)
             schedulePlaying()
             return
@@ -2699,8 +2712,8 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
                 if (report.locked) {
                     lockedSeen = true
                     takeBack(scripted.keys.toSet())
+                    onPageNote(mapOf("note" to "drm"))
                 }
-                onPageNote(mapOf("note" to "drm"))
             }
         }
         if (report.blob) oweBlobNote(page)
@@ -4277,8 +4290,8 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             if (document.isNotEmpty()) liveViews.firstOrNull { it.documentId == document }?.requestThumbnail()
         }
 
-        internal fun thumbnailFor(tab: String, document: String, address: String): Bitmap? =
-            if (tab.isEmpty()) null else TabPictures.find(tab, document, address)
+        internal fun thumbnailFor(tab: String, document: String, address: String, privateMode: Boolean): Bitmap? =
+            if (tab.isEmpty()) null else TabPictures.find(tab, document, address, privateMode)
 
         /** Drops every kept picture and stops the ones being drawn. Any thread. */
         internal fun hideThumbnails() {
@@ -4410,26 +4423,27 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             if (!host.equals(page, ignoreCase = true) && MinerList.matcher().matches(host)) return failedLoad(headers)
             // Every subresource, the site's own included: first-party rules are part of the lists.
             if (!filtersOn) return null
-            // When the type is a guess between two, it is blocked only if both are: a player's typed exception wins.
+            // A player’s typed exception wins over a block for another candidate.
             val types = RequestType.candidates(false, headers, url)
             val type = types.first()
             val from = if (frame != null && type !in LOADED_BY_STYLESHEETS) frame else source
-            if (!blocksAll(url, from, types, method)) {
+            val verdict = FilterVerdict.candidates(types) { FilterStore.verdict(url, from, it, method) }
+            if (!verdict.blocked) {
                 // The lists let the name through, but it may be a site's own subdomain that is a CNAME for a tracker.
                 // A video or a player's playlist on the site's own subdomain is not checked this way: it is first-party
                 // to the page, and its CDN's name (a third party) is on lists for other reasons. Whatever goes wrong in
                 // the uncloak step, the request loads as it would have.
                 try {
-                    if ("media" !in types && CnameUncloak.eligible(host, page)) {
-                        CnameUncloak.noteHost(host, page)
-                        for (target in CnameUncloak.targetsFor(host)) {
+                    if ("media" !in types) {
+                        for (target in CnameUncloak.targetsForRequest(host, page)) {
                             val swapped = CnameUncloak.swapHost(url, target) ?: continue
                             // A site's own XHR stays first-party under its CDN's name, so only rules for that name whatever
                             // the party block it. A request that may be a script is judged from the page: that is how a
                             // tracker hidden behind the site's name looks, and most rules for one are `$third-party`.
                             val cnameFrom = if (RequestType.isFetch(types, headers)) "https://$target/" else from
-                            if (blocksAll(swapped, cnameFrom, types, method)) {
-                                val stub = types.firstNotNullOfOrNull { RedirectResponse.responseFor(swapped, cnameFrom, it, method) }
+                            val cnameVerdict = FilterVerdict.candidates(types) { FilterStore.verdict(swapped, cnameFrom, it, method) }
+                            if (cnameVerdict.blocked) {
+                                val stub = cnameVerdict.replacement { RedirectResponse.responseFor(swapped, cnameFrom, it, method) }
                                 if (!privateTab) logBlocked(if (stub != null) "cname-redirect" else "cname", types, url, cnameFrom, target)
                                 return stub ?: failedLoad(headers)
                             }
@@ -4441,29 +4455,13 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             }
             // A `$redirect` rule answers with its resource (a stub the page waits for, served as a 200); any other block fails.
             // The block may come from any candidate type (an XHR-only redirect rule on a request guessed as other or XHR),
-            // so the replacement is looked up for each; a type that doesn't block has none. A script with no ending in its
+            // so keep the matching types in order. A script with no ending in its
             // address isn't guessed as one, so for a request that may be a script its stand-in is looked up too. Only the
             // replacement: whether to block was decided above, by the types themselves.
-            val stub = types.firstNotNullOfOrNull { RedirectResponse.responseFor(url, from, it, method) }
+            val stub = verdict.replacement { RedirectResponse.responseFor(url, from, it, method) }
                 ?: if (RequestType.mayBeScript(types, headers, method)) RedirectResponse.responseFor(url, from, "script", method) else null
             if (!privateTab) logBlocked(if (stub != null) "redirect" else "list", types, url, from, host)
             return stub ?: failedLoad(headers)
-        }
-
-        /**
-         * True when the lists block [url] as at least one of [types] and no type has an exception that overrides a block.
-         * A type no rule matches says nothing (a `$media` rule still blocks a video guessed as media or XHR), while a
-         * typed exception, which a player's fixes use, wins over a block for the other type.
-         */
-        private fun blocksAll(url: String, source: String, types: List<String>, method: String): Boolean {
-            var blocked = false
-            for (t in types) {
-                when (FilterStore.check(url, source, t, method)) {
-                    1 -> blocked = true
-                    2 -> return false
-                }
-            }
-            return blocked
         }
 
         /**

@@ -94,8 +94,10 @@ class VideoEmbedTest {
             val files = File(folder, "files").apply { mkdirs() }
             File(files, "sub.en.vtt").writeText("WEBVTT")
             File(files, "sub.en-orig.srt").writeText("1")
+            File(files, "sub.fr.ttml").writeText("<tt/>")
+            File(files, "sub.it.dfxp").writeText("<tt/>")
             File(files, "notes.txt").writeText("x")
-            assertEquals(listOf("en-orig", "en"), SubtitleStaging.embeddable(folder).map { it.second })
+            assertEquals(listOf("en-orig", "en", "fr", "it"), SubtitleStaging.embeddable(folder).map { it.second })
             for (marker in listOf(".fetching", ".partial", ".failed")) {
                 val m = File(folder, marker).apply { writeText("") }
                 assertEquals(marker, emptyList<String>(), SubtitleStaging.embeddable(folder).map { it.second })

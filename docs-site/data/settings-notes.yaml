@@ -279,6 +279,9 @@ browser-keep-private-site-choices:
 browser-group-tab-icons:
   summary: Shows site icons in tabs, groups, bookmarks, history and on the start page. In the bottom bar, tap another icon to switch tabs or the current icon to close it. Turning this off shows site names in the bar and hides site icons throughout the browser.
   default: On
+browser-hide-tab-previews:
+  summary: Hides screenshots in regular and private tabs. Titles and site names stay visible. Private screenshots stay in memory and disappear when private browsing ends.
+  default: Off
 browser-links-in-group:
   summary: Puts a link that a tab opens into that tab's group.
   default: Off
@@ -441,15 +444,16 @@ downloads-keep-trying:
     after three tries.
   default: Off
   when: Only shown when Retry failed downloads is not Off.
+downloads-default-trackers:
+  summary: Choose the trackers Maglev adds to new public torrents. Private, duplicate and restored torrents keep their own trackers.
 downloads-offer-links:
   summary: Asks whether to download a link on your clipboard when you open Maglev.
   default: On
   when: Android shows a notice when Maglev reads the clipboard.
 downloads-parts:
-  summary: Sets how many connections a link download uses.
+  summary: Sets how many parts to split a link download into.
   default: "8"
-  when: More parts can be faster; some servers refuse many at once and Maglev then
-    uses one.
+  when: Choose up to 256 parts. Maglev requests up to 32 at once, plus up to four with Boost. Auto (experimental) adjusts up to 16 connections, or eight with Boost. Servers without range support use one.
 downloads-resume-restart:
   summary: Continues downloads after the phone restarts or Maglev updates.
   default: On
@@ -494,8 +498,8 @@ licenses-read:
   summary: Opens the full GNU General Public License v3.0 text, the license Maglev
     uses, on GitHub.
 network-advanced:
-  summary: Opens the advanced network settings for port, peer finding, proxy,
-    encryption and the IP blocklist.
+  summary: Opens settings for the SOCKS5 proxy, port, encryption, peer discovery
+    and blocked addresses.
 network-dht:
   summary: Finds peers without a tracker through the distributed hash table.
   default: On
@@ -513,7 +517,8 @@ network-port:
   summary: The port Maglev listens on for incoming peer connections, from 1024 to 65535.
   default: "6881"
 network-proxy-enable:
-  summary: Sends peer and web traffic through a SOCKS5 proxy.
+  summary: Sets the SOCKS5 proxy for downloads and browsing. Maglev's browser
+    needs a proxy without a login.
   default: Off
 network-proxy-host:
   summary: The address of the SOCKS5 proxy.
@@ -610,6 +615,12 @@ search-hide-dead:
 search-jackett:
   summary: Adds a Jackett or Prowlarr server you already run as a Torznab source,
     so you can search the trackers it supports, private ones included.
+search-lists:
+  summary: Group sources for a search. Choose a list in Sort and filter. Only sources that are on can answer.
+search-options:
+  summary: Show or hide settings for adult sources, warnings, search and result names.
+search-web:
+  summary: Add a public file directory or a site search URL. Test the page and turn it on when you want to use it.
 search-name-lines:
   summary: How many lines a long result name can use in Search; Full name shows
     all of it.
@@ -763,6 +774,19 @@ subtitles-sources:
 tips-open:
   summary: "Opens the Tips deck: short how-to cards by topic, one at a time, and
     it remembers where you stopped."
+trackers-built-in:
+  summary: Include Maglev's built-in trackers on new public torrents.
+  default: On
+trackers-custom:
+  summary: Paste tracker addresses separated by spaces. Clear the field to remove them.
+trackers-daily:
+  summary: Check the imported list once a day. Android may delay background checks.
+  default: On
+  when: Requires a list imported from a URL.
+trackers-import:
+  summary: Enter an HTTPS address for a list with one tracker per line. Clear the address to forget the imported list.
+trackers-refresh:
+  summary: Fetch the list again now. If the update fails, Maglev keeps the previous list.
 updates-ad-list:
   summary: Shows when the ad and tracker filter list last updated, with a Check
     now button.

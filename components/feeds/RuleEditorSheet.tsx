@@ -67,9 +67,9 @@ export function RuleEditorSheet({ visible, rule, isNew, feeds, itemsByFeed, onCl
 
         <Text style={styles.label}>Feeds to watch</Text>
         <View style={styles.wrap}>
-          <Chip label="All feeds" selected={allFeeds} onPress={() => set({ feedIds: [] })} />
+          <Chip label="All feeds" role="checkbox" selected={allFeeds} onPress={() => set({ feedIds: [] })} />
           {feeds.map((f) => (
-            <Chip key={f.id} label={f.name} selected={draft.feedIds.includes(f.id)} onPress={() => toggleFeed(f.id)} />
+            <Chip key={f.id} label={f.name} role="checkbox" selected={draft.feedIds.includes(f.id)} onPress={() => toggleFeed(f.id)} />
           ))}
         </View>
 

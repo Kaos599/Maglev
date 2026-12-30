@@ -154,16 +154,23 @@ export function restoreIn(list: readonly Bookmark[], b: Bookmark, index: number)
   return next;
 }
 
+/** The most recent complete search in each immutable list, for the next character typed. */
+export type BookmarkSearch = { list?: readonly Bookmark[]; query?: string; matches?: readonly Bookmark[] };
+
 /** Bookmarks whose title, host or address contains the query (case-insensitive, trimmed), in stored order. `limit` caps how many are returned. */
-export function filterBookmarks(list: readonly Bookmark[], query: string, limit: number = Infinity): Bookmark[] {
+export function filterBookmarks(list: readonly Bookmark[], query: string, limit: number = Infinity, search?: BookmarkSearch): Bookmark[] {
   const q = (query ?? '').trim().toLowerCase();
   if (!q) return limit < list.length ? list.slice(0, Math.max(0, limit)) : [...list];
-  // Stops at `limit` matches: the suggestions surface shows a handful, so a 5,000-row list isn't scanned on every keystroke.
+
+  // A longer query can only match bookmarks that matched its prefix. A capped
+  // search cannot narrow a later query because it might have stopped early.
+  const candidates = search?.list === list && search.query && q.startsWith(search.query) && search.matches ? search.matches : list;
   const out: Bookmark[] = [];
-  for (const b of list) {
+  for (const b of candidates) {
     if (out.length >= limit) break;
     if (b.title.toLowerCase().includes(q) || b.host.includes(q) || b.url.toLowerCase().includes(q)) out.push(b);
   }
+  if (search && out.length < limit) Object.assign(search, { list, query: q, matches: out.slice() });
   return out;
 }
 
@@ -235,13 +242,24 @@ export function findFolder(folders: readonly string[], name: string | null | und
   return (key && folders.find((f) => folderKey(f) === key)) || '';
 }
 
+/** Resolve many names against the same set of folders, retaining their listed spelling. */
+export function folderLookup(folders: readonly string[]): (name: string | null | undefined) => string {
+  const byKey = new Map<string, string>();
+  for (const folder of folders) {
+    const key = folderKey(folder);
+    if (!byKey.has(key)) byKey.set(key, folder);
+  }
+  return (name) => byKey.get(folderKey(cleanFolderName(name))) ?? '';
+}
+
 /** The folder a bookmark shows in; '' is the top level. */
 export const folderOf = (b: Bookmark, folders: readonly string[]): string => findFolder(folders, b.folder);
 
 /** The bookmarks of one folder ('' for the top level), in stored order. */
 export const bookmarksIn = (list: readonly Bookmark[], folders: readonly string[], folder: string): Bookmark[] => {
-  const want = findFolder(folders, folder);
-  return list.filter((b) => folderOf(b, folders) === want);
+  const lookup = folderLookup(folders);
+  const want = lookup(folder);
+  return list.filter((b) => lookup(b.folder) === want);
 };
 
 /** How many bookmarks each listed folder holds. */
@@ -327,7 +345,8 @@ export function restoreFolderIn(state: FolderState, removed: RemovedFolder): Fol
     folders.splice(Math.max(0, Math.min(folders.length, removed.index)), 0, name);
   }
   const ids = new Set(removed.ids);
-  const list = state.list.map((b) => (ids.has(b.id) && !folderOf(b, state.folders) ? withFolder(b, name) : b));
+  const lookup = folderLookup(state.folders);
+  const list = state.list.map((b) => (ids.has(b.id) && !lookup(b.folder) ? withFolder(b, name) : b));
   return { folders, list };
 }
 

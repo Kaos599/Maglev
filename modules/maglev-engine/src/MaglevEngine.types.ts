@@ -393,6 +393,8 @@ export interface ResolveActivity {
 
 /** Additional engine error facts. Never holds a cookie name or value. */
 export interface ErrorDetails {
+  /** The failed playlist read used private browsing rules. */
+  private_read?: boolean;
   /** The transfer was retired but file cleanup could not be confirmed. */
   rowRemoved?: boolean;
   /** The site that asked for an account (`youtube.com`), after the alias table. */
@@ -474,6 +476,9 @@ export type EngineResult<T = object> =
       mergedTrackers?: number;
       /** Set with `HTTP_STATUS` (and `AUTH_REQUIRED`, `LINK_REFUSED`): the status the server answered. */
       httpStatus?: number;
+      /** Optional stream probe context. No request data or server text. */
+      mediaStage?: 'root' | 'quality';
+      mediaReason?: 'empty' | 'nested' | 'changed_init' | 'page' | 'live' | 'protected' | 'unsupported' | 'http' | 'network' | 'too_large';
       /** Set by a failed update check or install: epoch ms when GitHub's wait ends, when known. */
       retryAt?: number;
       /** Set by a refused update download or install: the check that turned the file away, in the engine's own words. */
@@ -912,7 +917,7 @@ export interface GovernanceConfig {
    * it when a download with `videoTags` is added and when its video is joined.
    */
   embedInVideo?: boolean;
-  /** Parts setting (1 to 32): the connection count for a download added with no `segments`. Saved for Kotlin. */
+  /** Parts setting (1 to 256): the range count for a download added with no `segments`. Saved for Kotlin. */
   downloadParts?: number;
   /** Video stream chunks setting (1 to 12): chunks fetched at once for a stream added with no `streamChunks`. Saved for Kotlin. */
   streamChunks?: number;
@@ -1307,6 +1312,7 @@ export interface StreamProbe {
   durationSec: number;
   variants: StreamVariant[];
   audioTracks: StreamAudioTrack[];
+  subtitleTracks?: { id: string; name: string; lang: string | null; format: 'vtt' | 'ttml' }[];
 }
 
 /**
@@ -1352,7 +1358,7 @@ export interface DownloadOptions {
   paused?: boolean;
   /** Add to queue: adds it paused and marks it `notStarted` until it is started. Kotlin reads it, Rust never sees it. */
   queued?: boolean;
-  /** 1 to 32 connections. Left out, the engine uses the Parts setting Kotlin was last given (8 before the first push). */
+  /** 0 for Auto or 1 to 256 ranges, with up to 32 primary requests and 4 Boost requests at once. Left out, the engine uses the Parts setting Kotlin was last given (8 before the first push). */
   segments?: number;
   headers?: {
     Cookie?: string;
@@ -1454,6 +1460,8 @@ export interface DownloadOptions {
   mp3Bitrate?: number;
   /** Written into the MP3, Opus or M4A file as its title and artist (the song's artists, else the uploader), when not empty. */
   audioTitle?: string;
+  /** Language of the selected site audio, used when writing MP4 or M4A. */
+  audioLanguage?: string;
   audioArtist?: string;
   /** Written into the MP3, Opus or M4A file as its album and track number (1 to 65535), when given. */
   audioAlbum?: string;

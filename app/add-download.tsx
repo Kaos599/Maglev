@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ChipGroup } from '../components/settings/SettingsParts';
 import { PartsRow } from '../components/add/PartsRow';
-import { DownloadParts, partsDecidedByFile, useLinkDownloadPrefs } from '../utils/prefs/linkDownloads';
+import { DownloadParts, partsDecidedByFile, segmentCount, useLinkDownloadPrefs } from '../utils/prefs/linkDownloads';
 import { Image, StyleSheet, Text, useWindowDimensions, View, type ScrollViewInstance } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useLinkParams } from '../utils/useLinkParams';
@@ -32,7 +32,7 @@ import { useSaveTo } from '../components/add/useSaveTo';
 import { saveOptions } from '../utils/saveChoice';
 import { NoSpaceBanner } from '../components/add/NoSpaceBanner';
 import { CARD_TOO_BIG_TITLE, probeErrorView } from '../utils/downloadCopy';
-import { banners, empty, mobileDataLine, notices, queueCopy, recognisedCopy, sessionCopy, signInCopy, videoReadErrorTitle } from '../constants/copy';
+import { addFlowCopy, banners, empty, mobileDataLine, notices, queueCopy, recognisedCopy, sessionCopy, signInCopy, videoReadErrorTitle } from '../constants/copy';
 import { isCloudShareLink, recognisedLink } from '../utils/linkRecognised';
 import { useSettings } from '../context/SettingsContext';
 import { START_ENGINE_LABEL, engineStoppedBody, isEngineStopped } from '../utils/addErrorNotice';
@@ -52,7 +52,7 @@ import { afterCheck, mayBeReaderPage } from '../utils/readerSites';
 import { readerStartHelp, videoSitesCopy } from '../constants/selfUpdateCopy';
 import {
   applySoundQuality, baseNameProblem, buildVideoSiteInfo, defaultSoundQuality, defaultVideoOption, engineHeaders, errorEndsHere, errorOffersBrowser, offersOtherApps,
-  isMusicLink, isNoVideoError, videoSiteErrorAction, isPostLink, isVideoLink, offersReaderUpdate, linkKind, partsOption, readingLine, suggestedBaseName, videoSiteErrorMessage,
+  isMusicLink, isNoVideoError, videoSiteErrorAction, isPostLink, isVideoLink, offersReaderUpdate, linkKind, audioLanguageOption, partsOption, readingLine, suggestedBaseName, videoSiteErrorMessage,
   type SoundQuality, type VideoSiteErrorDetails, type VideoSiteInfo,
 } from '../utils/videoSites';
 import { startVideoSiteStream } from '../utils/videoSiteStream';
@@ -206,7 +206,7 @@ export default function AddDownloadScreen() {
   // Parts default to the Settings > Downloads pref; the chips below override it for this download only.
   const [linkPrefs] = useLinkDownloadPrefs();
   const [partsOverride, setPartsOverride] = useState<DownloadParts | null>(null);
-  const parts: DownloadParts = partsOverride ?? linkPrefs.downloadParts;
+  const parts = segmentCount(partsOverride ?? linkPrefs.downloadParts);
   const token = useRef(0);
   const urlRef = useRef('');
   // A video link gets the Subtitles row.
@@ -815,7 +815,7 @@ export default function AddDownloadScreen() {
       if (res.code === 'DUPLICATE') {
         duplicate.recheck();
         setPhase(fromError ? 'error' : 'ready');
-        setAddError('Transfers changed. Check the file again.');
+        setAddError(addFlowCopy.transfersChanged);
         return;
       }
       haptic('fail');
@@ -866,6 +866,7 @@ export default function AddDownloadScreen() {
           }
         : {};
       const base = {
+        ...audioLanguageOption(picked),
         headers: engineHeaders(picked.video),
         pageUrl: spotlight ?? urlRef.current,
         ...(spotlight && picked.audioOnly ? { sound: true } : {}),
@@ -1127,7 +1128,7 @@ export default function AddDownloadScreen() {
                 // Only you can do the site's check, on its page; the file is then tapped there.
                 : errorView?.primary === 'openPage' && opensPage
                   ? { label: sessionCopy.openPage, onPress: () => openBrowser(router, { url: urlRef.current }, 'replace') }
-                : { label: 'Try again', onPress: () => void submit(urlRef.current, false, true) }
+                : { label: 'Try again', onPress: () => void submit(urlRef.current, allowLanRef.current, true) }
           }
           secondary={
             notAFile
@@ -1236,7 +1237,7 @@ export default function AddDownloadScreen() {
           </PressableScale>
         </View>
         <SaveToCard save={save} disabled={adding} />
-        {mobileNote ? <Banner tone="info" title={mobileNote} /> : null}
+        {mobileNote ? <Banner tone="info" title={addFlowCopy.mobileData} body={mobileNote} /> : null}
         <NoSpaceBanner admission={space} />
         {addError ? (
           addStopped ? (
@@ -1249,7 +1250,7 @@ export default function AddDownloadScreen() {
               actionBeside
             />
           ) : (
-            <Banner tone="danger" title={addError} />
+            <Banner tone="danger" title={addFlowCopy.downloadFailed} body={addError} />
           )
         ) : null}
       </Screen>
@@ -1302,9 +1303,9 @@ export default function AddDownloadScreen() {
         {subs.show ? <SubtitlesAutoRow on={subs.on} onChange={subs.setOn} disabled={adding} /> : null}
         {subs.node}
         <PartsRow defaultParts={linkPrefs.downloadParts} picked={partsOverride} onPick={setPartsOverride} decided={partsDecidedByFile(probe)} disabled={adding} />
-        {mobileNote ?<Banner tone="info" title={mobileNote} /> : null}
+        {mobileNote ?<Banner tone="info" title={addFlowCopy.mobileData} body={mobileNote} /> : null}
         <NoSpaceBanner admission={space} />
-        {addError && !addStopped ? <Banner tone="danger" title={addError} /> : null}
+        {addError && !addStopped ? <Banner tone="danger" title={addFlowCopy.downloadFailed} body={addError} /> : null}
         {addStopped ? (
           <StoppedProbe error={{ engineStopped: true }} reason={addError ?? undefined} retry={() => {
             // Transfers may have changed while the downloader was off, so the file is checked again and Start is the user's.
