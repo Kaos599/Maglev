@@ -143,6 +143,70 @@ async function main() {
   assert.deepEqual(prefs.enabledWebIds(store().getWebSources()), []);
   prefs.removeWebSource(added.id);
   assert.deepEqual(store().getWebSources(), []);
+  const source = ({ kind, name, url }) => ({ kind, name, url });
+  const pack = sources => JSON.stringify({ version: 1, sources });
+  const definitions = [source(site), { ...source(shortcut), name: 'Library' }];
+  let closed = 0;
+  let bytes = new TextEncoder().encode(pack(definitions));
+  const reader = load('utils/search/webFile.ts', {
+    'expo-file-system': {
+      FileMode: { ReadOnly: 'r' },
+      File: class {
+        open(mode) {
+          assert.equal(mode, 'r');
+          return { readBytes: async n => bytes.slice(0, n), size: bytes.length, close: () => { closed++; } };
+        }
+      },
+    },
+  });
+  const uri = 'content://documents/web.json';
+  assert.equal(await reader.readWebFile(uri), pack(definitions));
+  await assert.rejects(reader.readWebFile('https://files.example/origin.json'));
+  bytes = new Uint8Array(32769);
+  await assert.rejects(reader.readWebFile(uri));
+  assert.equal(closed, 2);
+  const original = saved;
+  const prior = calls.length;
+  for (const host of ['.', 'a..example', '-a.example', 'a-.example', '.example.org', 'test.example.',
+    'x'.repeat(64) + '.example', Array(4).fill('x'.repeat(63)).join('.')]) {
+    assert.throws(() => prefs.previewWebSources(pack([{ ...source(site), url: 'https://' + host + '/docs/' }])), /source 1/, host);
+  }
+  const maximumLabel = { ...source(site), url: 'https://' + 'a'.repeat(63) + '.example/' };
+  assert.deepEqual(prefs.previewWebSources(pack([maximumLabel])), [maximumLabel]);
+  const preview = prefs.previewWebSources(pack(definitions));
+  assert.deepEqual(preview, definitions);
+  assert.equal(saved, original);
+  for (const rejected of [
+    '', '{', pack([]), pack([null]), pack([site]), pack([...definitions, source(site)]),
+    pack(Array(13).fill(source(site))), JSON.stringify({ version: 2, sources: definitions }),
+    JSON.stringify({ version: 1, sources: definitions, script: 'no' }),
+    ...[{ enabled: true }, { id: 'forged' }, { cookie: 'no' }, { script: 'no' }, { kind: 'x' },
+      { url: 'https://127.1/a' }, { url: 'https://user@site.example' }, { url: 'https://a.example/?key=x' },
+      { name: 'a\u202eb' }, { name: '' }, { name: 123 }].map(fields => pack([source(shortcut), { ...source(site), ...fields }])),
+  ]) assert.throws(() => prefs.previewWebSources(rejected));
+  assert.equal(saved, original);
+  const writeFails = load('utils/prefs/webSources.ts', {
+    react: require('react'), '../search/web.ts': web,
+    './kv.ts': { kvGetDurable: () => saved, kvSetDurable: () => { throw Error(); } },
+  });
+  assert.throws(() => writeFails.importWebSources(preview));
+  assert.deepEqual(writeFails.getWebSources(), []);
+  prefs.importWebSources(preview);
+  const imported = store().getWebSources();
+  assert.deepEqual(imported.map(source), definitions);
+  assert(imported.every(row => row.enabled === false));
+  assert.equal(new Set(imported.map(row => row.id)).size, definitions.length);
+  assert.equal(calls.length, prior);
+  assert.throws(() => prefs.importWebSources(preview), /already/);
+  assert.deepEqual(store().getWebSources(), imported);
+  const twelve = Array.from({ length: 12 }, (_, i) => ({ ...source(site), url: site.url + i + '/' }));
+  assert.throws(() => prefs.previewWebSources(pack(twelve)), /12/);
+  saved = '[]';
+  const changed = store();
+  const pending = changed.previewWebSources(pack(twelve));
+  changed.addWebSource(site);
+  assert.throws(() => changed.importWebSources(pending), /12/);
+  assert.deepEqual(store().getWebSources().map(source), [source(site)]);
   saved = JSON.stringify([{ ...site, url: 'https://localhost/' }, { ...search, enabled: 'yes' }, null]);
   assert.deepEqual(store().getWebSources(), []);
   saved = JSON.stringify([shortcut]);
@@ -160,6 +224,6 @@ async function main() {
   recovery.retryWebSources();
   assert.equal(recovery.webSourcesUnavailable(), false);
   assert.deepEqual(recovery.getWebSources(), [site]);
-  console.log('Web sources passed address, privacy, directory, Add, probe, redirect, size and storage checks.');
+  console.log('Web sources passed address, privacy, directory, Add, probe, redirect, size, import and storage checks.');
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });

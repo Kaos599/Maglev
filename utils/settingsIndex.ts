@@ -2196,7 +2196,7 @@ const ALL_SETTINGS: SettingEntry[] = [
     "Web sources",
     "search-providers",
     "Search sources",
-    ["file directory", "direct downloads", "ddl", "search url", "website"],
+    ["file directory", "direct downloads", "ddl", "search url", "website", "import json", "import sources"],
   ),
   e(
     "search-options",
