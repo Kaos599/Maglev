@@ -64,6 +64,11 @@ check('shared desktop preference reconciles current and stale documents without 
   assert(view.includes('if (desktopMode) BrowserDesktop.VIEWPORT else BrowserDesktop.RESTORE'));
 });
 
+check('theme rebuild restores desktop history only after WebView history succeeds', () => {
+  const rebuild = view.split('private fun rebuildKeepingHistory()')[1].split('fun setDarkPages')[0];
+  assert.match(rebuild, /val modes = historyMode.snapshot\(\)[\s\S]*swapWebView\(webView\)[\s\S]*restoreState\(bundle\)[\s\S]*if \(restored == null \|\| restored.size == 0\)[\s\S]*return[\s\S]*historyMode.restore\(modes\)/);
+});
+
 check('Back and Forward settle on matching history commits without a page finish', () => {
   for (const method of ['goBack', 'goForward']) {
     const body = view.split('fun ' + method + '() {')[1].split('\n    }')[0];

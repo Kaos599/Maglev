@@ -111,9 +111,9 @@ stateDiagram-v2
 | `RemuxRunsOutOfMemory` | `StreamMuxer.NoMemory` in `MuxRunner.run` for a rewrap, also when something else failed after memory ran out (`ReadWatch.reasonFor`): the first time (`JoinTries.firstWithoutMemory`, kept in memory) it goes to `nativeStopMux` → `stop_mux`, as `MaglevGivesUp`. After that it is `JoinFails`. |
 | `NoSoundTrack` | For an audio copy, `writeExtractAudio` finding no sound. For a stream rewrap, `canRewrap` refusing the picture or sound in `writeJoin` before anything is written. |
 | `PartMissing` | `MuxRunner.run`: "A downloaded part is missing", reported without starting the muxer. |
-| `EngineSavesTsName` | `keep_as_ts` in `native/maglev-core/src/http_dl/driver/stream_run.rs`: picks a free `.ts` name into `ts_fallback` while the download still waits, then `save()`. A name saved by an earlier try is reused. |
-| `EngineRenamesToTs`, `EngineSavesKeptTs` | `keep_as_ts`: `dispatch_if` clears the wait and steps `HashOk`; `finish_files` renames `<name>.part` to the saved `.ts` name, all under one lock. The list is saved after the lock. |
-| `EngineFindsTs` | `finish_files`: no part, but the file under the saved `.ts` name is there, so the download finishes from it. |
+| `EngineSavesTsName` | `keep_as_ts` in `native/maglev-core/src/http_dl/driver/stream_run.rs`: reserves a free `.ts` name in `ts_fallback` and records the part identity while the download still waits, then saves the list. |
+| `EngineRenamesToTs`, `EngineSavesKeptTs` | `keep_as_ts`: `dispatch_if` clears the wait and steps `HashOk`; `finish_files_reserved` renames `<name>.part` to a free `.ts` name under the same lock, checking reservations again. The list is saved after the lock. |
+| `EngineFindsTs` | `recover_ts_name`: the part is gone and its identity matches the published file, which can have a numbered name after a late collision. |
 | `EngineHasNothingToKeep` | `keep_as_ts` returns false (no part, no `.ts`) and `finish_mux` steps `MuxFailed`. |
 | `YouRetry` | Retry on the card: `retryDownload`, which puts the download back into `verifying`; `JoinTries.end` clears its count. |
 | `AndroidKillsMaglev`, `MaglevStarts` | Android does these. No Maglev code runs; they are what the code has to survive. |

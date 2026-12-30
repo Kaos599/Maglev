@@ -5,6 +5,7 @@ import android.util.Log
 import com.maglev.engine.CodecProbe
 import com.maglev.engine.EngineHost
 import com.maglev.engine.NativeCore
+import com.maglev.engine.browser.WebViewSupport
 import com.maglev.engine.service.BackgroundStart
 import com.maglev.engine.service.MaglevTorrentService
 import com.maglev.engine.share.ShareClassify
@@ -1730,7 +1731,12 @@ object PlaylistQueue {
         val eid = e.getString("id")
         if (e.optString("result") == "adding" && adoptByMark(c, qid, eid, iterSnap)) return
         if (!isRunning(c, qid)) return
-        val probe = EngineHost.probeStream(url, emptyMap(), PROBE_MS)
+        // Pasted links have no player frame. A regular HTTPS batch can use the WebView's
+        // default User-Agent to match playback without borrowing the browser's session.
+        val playback = if (q.optBoolean("batch") && !q.optBoolean("noSession") && !q.optBoolean("noSite") && LinkSignIn.isHttps(url)) {
+            mapOf("headers" to mapOf("User-Agent" to WebViewSupport.userAgent(c)))
+        } else emptyMap()
+        val probe = EngineHost.probeStream(url, playback, PROBE_MS)
         if (probe["ok"] != true) {
             val code = when (val raw = probe["code"] as? String) {
                 "STREAM_PROTECTED" -> VideoSites.PROTECTED
@@ -1749,7 +1755,10 @@ object PlaylistQueue {
         }
         if (!claimLink(c, qid, eid)) return
         val opts = LinkedHashMap<String, Any?>(batchExtra(q, qid, eid))
+        opts.putAll(playback)
+        if (q.optBoolean("noSite")) opts["stats"] = mapOf("noSite" to true)
         folderOf(q)?.let { opts["folder"] = it }
+        opts.putAll(playlistExtra(q, e))
         // A sound row is saved as an `.m4a`: the engine copies the sound out of the saved stream.
         if (sound) {
             opts["extractAudio"] = true

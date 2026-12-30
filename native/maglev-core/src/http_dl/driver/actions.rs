@@ -549,6 +549,8 @@ impl Downloads {
         rec.part_identity = None;
         rec.part_created = false;
         rec.part_migrated = false;
+        rec.ts_fallback = None;
+        rec.ts_fallback_identity = None;
         publication::forget_older(rec);
         rec.tail = None;
         Self::retire_checkpoint(rec);

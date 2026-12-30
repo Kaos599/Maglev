@@ -9,7 +9,6 @@ import android.util.Log
 import android.util.LruCache
 import com.maglev.engine.CodecProbe
 import com.maglev.engine.EngineHost
-import com.maglev.engine.storage.Admission
 import com.maglev.engine.browser.LocalHost
 import com.maglev.engine.news.News
 import com.maglev.engine.util.readAtMost
@@ -80,7 +79,7 @@ class QuickVideoFlow(
         class Video(
             val json: String, val info: VideoSiteInfo.Info, val trimmed: JSONObject,
             /** The space check for the video row and for the audio row: the card's switch picks which one counts. */
-            val lowVideo: QuickShareAdd.LowSpace?, val lowAudio: QuickShareAdd.LowSpace?, val askFat: Boolean,
+            val lowVideo: QuickShareAdd.LowSpace?, val lowAudio: QuickShareAdd.LowSpace?, val askSpace: List<QuickShareAdd.LowSpace?>,
             /** The Audio the settings ask for, when the read has sound-only files to choose from; null saves the Audio only row. */
             val plan: AudioLadder.Plan?,
             /** The site to ask "Use your account automatically next time?" about, when a read with your account just worked. */
@@ -391,8 +390,7 @@ class QuickVideoFlow(
         val v = video ?: return null
         if (!asks) return if (audio) v.lowAudio else v.lowVideo
         if (picked == null) return null
-        val row = VideoSiteInfo.pick(v.info, jobQuality()) ?: return null
-        return if (Admission.tooBigForCard(row.outputBytes, v.askFat)) QuickShareAdd.LowSpace(0L, false, tooBigForCard = true) else null
+        return v.askSpace.getOrNull(picked ?: return null)
     }
 
     private fun downloadEnabled(): Boolean {
@@ -667,17 +665,26 @@ class QuickVideoFlow(
         // A page no site-specific reader knows: no formats at all is just a page, not a video Maglev can't save.
         if (via == "page" && (trimmed.optJSONArray("formats")?.length() ?: 0) == 0 && info.photos.isEmpty()) return Result.Failed(VideoSites.NOT_SUPPORTED)
         if (info.options.isEmpty() && info.photos.isEmpty()) return Result.Failed("SITE_NO_FORMAT")
+        val space = try { EngineHost.admissionSnapshot() } catch (t: Throwable) { null }
         fun low(bytes: Long?, output: Long?): QuickShareAdd.LowSpace? =
-            bytes?.let { try { QuickShareAdd.lowSpace(it, output) } catch (t: Throwable) { null } }
-        // Read the destination once on the worker. Chip changes must not query storage on the UI thread.
-        val askFat = q == "ask" && runCatching { EngineHost.freeSpace()["fatCard"] == true }.getOrDefault(false)
+            bytes?.let { QuickShareAdd.lowSpace(space, it, output) }
+        // Check each chip on the worker, using the same quality selection the job will use.
+        val askSpace = if (q == "ask") info.options.map { option ->
+            val quality = when {
+                option.audioOnly -> "audio"
+                option.height != null -> "${option.height}p"
+                else -> "best"
+            }
+            val choice = VideoSiteInfo.pick(info, quality)
+            low(choice?.estBytes, choice?.outputBytes)
+        } else emptyList()
         val row = if (q == "ask") null else VideoSiteInfo.pick(info, q)
         // A read with your account worked: ask about the site once, unless it is listed or you already said No.
         val askSite = if (answer.signIn.used) answer.signIn.site.takeIf { it.isNotEmpty() && !SignInStore.isListed(app, it) && !SignInStore.isDeclined(app, it) } else null
         // The Audio the settings ask for, chosen once here so the card's line and its space check agree.
         val audioChoice = AudioAdd.choose(info, audioPrefs)
         return Result.Video(
-            json, info, trimmed, low(row?.estBytes, row?.outputBytes), low(audioChoice?.needBytes, audioChoice?.outputBytes), askFat,
+            json, info, trimmed, low(row?.estBytes, row?.outputBytes), low(audioChoice?.needBytes, audioChoice?.outputBytes), askSpace,
             audioChoice?.plan, askSite, accountSite = if (asked && answer.signIn.used) answer.signIn.site else null,
             privateRead = held, answerRoute = answer.routeId,
         )

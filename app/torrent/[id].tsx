@@ -899,6 +899,15 @@ export default function TorrentDetailScreen() {
     [deleteTarget, goBack, removeTransfer, removeTransfers, showEngineNotice],
   );
 
+  const askDelete = useCallback(() => {
+    if (!snap) return;
+    setDeleteError(null);
+    haptic('warn');
+    setDeleteTarget({ row: removalTarget('torrent', snap), bytes: snap.progressBytes,
+      storageGone: snap.health === 'storage_unavailable' || snap.pausedBy === 'storage_unavailable',
+      keepOnly: snap.error?.code === 'MEMBER_ACCESS_DENIED' });
+  }, [snap]);
+
   const handlePlayPause = useCallback(async () => {
     if (!id || !btn) return;
     haptic('tap');
@@ -982,7 +991,7 @@ export default function TorrentDetailScreen() {
           void handleKeepTrying();
           return;
         case 'remove':
-          void handleDelete(false);
+          askDelete();
           return;
         case 'openPage': {
           const url = addedFrom(id ?? '').pageUrl;
@@ -994,7 +1003,7 @@ export default function TorrentDetailScreen() {
           return;
       }
     },
-    [fh.stopTarget, handleDelete, handleFreeSpace, handleKeepTrying, handleTryTorrent, sendFh, id, showNotice],
+    [fh.stopTarget, askDelete, handleFreeSpace, handleKeepTrying, handleTryTorrent, sendFh, id, showNotice],
   );
 
   const handleErrorAction = useCallback(
@@ -1803,10 +1812,7 @@ export default function TorrentDetailScreen() {
         }}
         onDelete={() => {
           setMoreOpen(false);
-          setDeleteError(null);
-          haptic('warn');
-          const target = { row: removalTarget('torrent', snap), bytes: snap.progressBytes, storageGone, keepOnly: snap.error?.code === 'MEMBER_ACCESS_DENIED' };
-          openAfterSheet(() => setDeleteTarget(target));
+          openAfterSheet(() => askDelete());
         }}
       />
       <FixProblemsSheet

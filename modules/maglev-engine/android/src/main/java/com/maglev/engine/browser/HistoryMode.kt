@@ -40,6 +40,26 @@ internal class HistoryMode {
         finished = null
     }
 
+    /** Keep settled entry metadata when the WebView restores its back/forward list. */
+    @Synchronized
+    fun snapshot(): HistoryMode = HistoryMode().also {
+        if (observed == null) {
+            it.entries.putAll(entries)
+            it.current = current
+            it.finished = finished
+        }
+    }
+
+    /** Restore entries without reviving callbacks, queued reloads, or pending requests. */
+    @Synchronized
+    fun restore(saved: HistoryMode) {
+        begin()
+        entries.clear()
+        entries.putAll(saved.entries)
+        current = saved.current
+        finished = saved.finished
+    }
+
     fun clear() {
         begin()
         entries.clear()

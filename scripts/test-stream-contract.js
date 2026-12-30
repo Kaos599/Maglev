@@ -31,6 +31,17 @@ const jni = read('native/maglev-core/src/jni.rs');
 const errorRs = read('native/maglev-core/src/error.rs');
 const machine = read('native/maglev-core/src/http_dl/machine.rs');
 const nativeCore = stripKotlinComments(read(`${KT}/NativeCore.kt`));
+const queue = stripKotlinComments(read(`${KT}/videosites/PlaylistQueue.kt`));
+check('batch stream probe and add preserve eligible playback context and private options', () => {
+  const stream = queue.match(/private fun runStream\([\s\S]*?(?=\n    private fun )/)[0];
+  assert.match(stream, /q\.optBoolean\("batch"\) && !q\.optBoolean\("noSession"\) && !q\.optBoolean\("noSite"\) && LinkSignIn\.isHttps\(url\)/);
+  assert.match(stream, /"User-Agent" to WebViewSupport\.userAgent\(c\)/);
+  assert.match(stream, /EngineHost.probeStream\(url, playback, PROBE_MS\)/);
+  assert.match(stream, /opts.putAll\(playback\)/);
+  assert.match(stream, /if \(q.optBoolean\("noSite"\)\) opts\["stats"\] = mapOf\("noSite" to true\)/);
+  assert.match(stream, /opts.putAll\(playlistExtra\(q, e\)\)/);
+  assert.doesNotMatch(stream, /LinkSignIn.headersFor|Cookie|Authorization/);
+});
 const mod = stripKotlinComments(read(`${KT}/MaglevEngineModule.kt`));
 const host = stripKotlinComments(read(`${KT}/EngineHost.kt`));
 const muxJobs = stripKotlinComments(read(`${KT}/MuxJobs.kt`));
@@ -250,7 +261,7 @@ check('a single MPEG-TS stream is rewrapped into MP4 and kept as .ts when that f
   assert(/fn keep_as_ts/.test(run) && /if self\.keep_as_ts\(id, message\)/.test(run), 'finish_mux keeps the .ts on a failed rewrap');
   assert(/rec\.ts_fallback\.clone\(\)\.unwrap_or_else\(\|\| ts_name\(&old\)\)/.test(driver), 'the kept stream is renamed to .ts');
   // The .ts name is saved before the rename, so a restart between the two finds the renamed file.
-  assert(/pub ts_fallback: Option<String>/.test(driver) && /self\.save\(\);\s*self\.dispatch_if/.test(run), 'the .ts name is saved before the rename');
+  assert(/pub ts_fallback: Option<String>/.test(driver) && /r\.ts_fallback = Some\(name\);[\s\S]*?if !self\.save\(\) \{\s*return false;\s*\}\s*self\.dispatch_if/.test(run), 'the .ts name is saved before the rename');
   // Kotlin rewraps through the existing join with the one file as both inputs; no platform muxer, no ADTS unpacker.
   assert(/writeJoin\(source, source, dest, durable, rewrap = true, audioLanguage = audioLanguage\)/.test(muxer), 'StreamMuxer.remux reuses writeJoin');
   assert(/fun canRewrap\(/.test(muxer) && /timeJumps\(/.test(muxer), 'codec and timestamp checks before and during the rewrap');

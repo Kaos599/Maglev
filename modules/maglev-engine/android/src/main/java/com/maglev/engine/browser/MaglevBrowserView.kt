@@ -1090,6 +1090,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         }
         val address = webView.url ?: curUrl
         val flags = history.snapshot()
+        val modes = historyMode.snapshot()
         if (!swapWebView(webView)) return
         val restored = try {
             webView.restoreState(bundle)
@@ -1103,6 +1104,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         }
         expectMain(restored.currentItem?.url)
         history.restore(flags)
+        historyMode.restore(modes)
         emitPage()
     }
 

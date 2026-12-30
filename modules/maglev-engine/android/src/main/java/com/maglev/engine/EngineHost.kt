@@ -4935,14 +4935,21 @@ object EngineHost {
      * null when free space can't be read.
      */
     fun admitNew(selection: Long, largestFile: Long? = selection, folder: String? = null): NewAdmission? {
+        return admissionSnapshot(folder)?.check(selection, largestFile)
+    }
+
+    data class AdmissionSnapshot(val free: Long, val pending: Long, val factor: Int, val fatCard: Boolean) {
+        fun check(selection: Long, largestFile: Long?): NewAdmission {
+            if (Admission.tooBigForCard(largestFile, fatCard)) return NewAdmission(Admission.Outcome(Admission.Result.DoesntFit, selection, 0L, 0L), 0L, true)
+            return NewAdmission(Admission.admit(free, pending, factor, selection), pending)
+        }
+    }
+
+    fun admissionSnapshot(folder: String? = null): AdmissionSnapshot? {
         // Only credit progress already observed when the free-space measurement starts.
         val list = listTorrents()
         val space = freeSpace(folder)
         if (!isOk(space)) return null
-        // A FAT32 card can never hold a file over 4 GB: refused here, not after 4 GB were written or copied.
-        if (Admission.tooBigForCard(largestFile, space["fatCard"] == true)) {
-            return NewAdmission(Admission.Outcome(Admission.Result.DoesntFit, selection, 0L, 0L), 0L, tooBigForCard = true)
-        }
         val total = Json.long(space["totalBytes"])
         val phone = com.maglev.engine.service.StorageGuard.shareCardFree(Json.long(space["freeBytes"]), total)
         val card = if (space["mode"] == "staging") (space["targetFreeBytes"] as? Number)?.toLong()?.let {
@@ -4952,7 +4959,7 @@ object EngineHost {
         val pending = if (isOk(list)) Admission.pendingNeedFromList(list, space["path"] as? String) else 0L
         val owed = if (isOk(list)) Admission.cardOwedFromList(list, space["stagingRoot"] as? String, space["targetPath"] as? String) else 0L
         val sp = Admission.spaceFor(Admission.stagingFactorOf(space), phone, card, pending, owed)
-        return NewAdmission(Admission.admit(sp.free, sp.pending, sp.factor, selection), sp.pending)
+        return AdmissionSnapshot(sp.free, sp.pending, sp.factor, space["fatCard"] == true)
     }
 
     /** [admitNew]'s answer: the outcome, the pending need it used, and whether a file is too big for a FAT32 card. */

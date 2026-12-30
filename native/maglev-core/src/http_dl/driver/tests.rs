@@ -1114,6 +1114,51 @@ fn resolving_existing_file_respects_storage_admission() {
 }
 
 #[test]
+fn resolving_existing_skips_sidecars_stream_parts_and_active_names() {
+    let (rt, dir) = (rt(), tmp("existing-companions"));
+    let d = manager(&rt, &dir, &["wifi_only"]);
+    put(&d, "dl_a", State::Paused(PauseReason::User), |r| {
+        r.name = "a.bin".into();
+        r.existing = Some(crate::http_dl::existing::Existing {
+            kind: crate::http_dl::existing::Kind::Finished, own: false, checked: false,
+            size: Some(10), height: None, duration_secs: None, tracks: vec![],
+        });
+    });
+    put(&d, "dl_b", State::Queued, |r| r.name = "a (1).bin".into());
+    std::fs::write(dir.join("a.bin"), b"old").unwrap();
+    std::fs::write(sidecar_path(&dir, "a (2).bin"), b"checkpoint").unwrap();
+    std::fs::write(dir.join("a (3).bin.audio.part"), b"audio").unwrap();
+
+    d.resolve_existing("dl_a", "again").unwrap();
+
+    assert_eq!(d.update("dl_a", |r, _| r.name.clone()).as_deref(), Some("a (4).bin"));
+    assert_eq!(std::fs::read(sidecar_path(&dir, "a (2).bin")).unwrap(), b"checkpoint");
+    assert_eq!(std::fs::read(dir.join("a (3).bin.audio.part")).unwrap(), b"audio");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn finishing_under_a_new_extension_skips_active_names_and_sidecars() {
+    let (rt, dir) = (rt(), tmp("final-companions"));
+    let d = manager(&rt, &dir, &[]);
+    let bytes = b"%PDF-1.5\n";
+    put(&d, "dl_a", State::Verifying, |r| {
+        r.name = "report".into();
+        r.size = Some(bytes.len() as u64);
+    });
+    put(&d, "dl_b", State::Queued, |r| r.name = "report.pdf".into());
+    std::fs::write(part_path(&dir, "report"), bytes).unwrap();
+    std::fs::write(sidecar_path(&dir, "report (1).pdf"), b"checkpoint").unwrap();
+
+    d.dispatch("dl_a", Event::HashOk);
+
+    assert_eq!(d.state_of("dl_a"), Some(State::Finished));
+    assert_eq!(std::fs::read(dir.join("report (2).pdf")).unwrap(), bytes);
+    assert_eq!(std::fs::read(sidecar_path(&dir, "report (1).pdf")).unwrap(), b"checkpoint");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
 fn a_resume_in_the_band_under_the_reserve_stays_paused_as_storage_full_and_writes_nothing() {
     let (rt, dir) = (rt(), tmp("resume_band"));
     let d = manager(&rt, &dir, &[]);
@@ -2607,9 +2652,10 @@ fn a_probe_reserves_only_names_in_the_chosen_folder() {
         r.folder = dir.join("elsewhere").to_string_lossy().into_owned();
         r.name = "available.bin".into();
     });
-    let names = transfer::reserved_names(&d.inner.lock().records, dir.to_str().unwrap());
-    assert_eq!(names.len(), 1);
-    assert!(names.contains("taken.bin"));
+    let names = d.reserved_names(&d.inner.lock(), &dir, Some("dl_a"));
+    assert!(duplicates::reserved_name(&names, "taken.bin"));
+    assert!(duplicates::reserved_name(&names, "TAKEN.BIN"));
+    assert!(!duplicates::reserved_name(&names, "available.bin"));
     let _ = std::fs::remove_dir_all(dir);
 }
 

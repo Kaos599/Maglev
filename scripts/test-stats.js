@@ -772,7 +772,7 @@ async function main() {
       (await retentionStore.listRecords()).length === 0 && (await retentionStore.listMonthly())[0].finished === 1);
     local.raw.close();
   }
-  for (const mode of ['incoming month', 'two details', 'local detail', 'local month plus late detail']) {
+  for (const mode of ['two details', 'local detail', 'local month plus late detail']) {
     const local = fakeDb();
     await Schema.migrate(local);
     const restoreStore = Store.createStatsStore(local, () => ({ keepStats: true, mobileLimitMb: null }));
@@ -792,7 +792,7 @@ async function main() {
       mode === 'two details' ? [detail('incoming', Number.MAX_SAFE_INTEGER), detail('another', 1)] : [detail('incoming', 1)];
     let rejected = false;
     try {
-      await restoreStore.importSection(section(incoming, mode === 'incoming month' ? [monthly] : []), { now: T0, tz: 0 });
+      await restoreStore.importSection(section(incoming), { now: T0, tz: 0 });
     } catch { rejected = true; }
     check('unsafe Stats monthly sum rolls back before commit: ' + mode,
       rejected && eq(await restoreStore.exportSection(), before));
@@ -1039,6 +1039,23 @@ async function main() {
     check('restored old rows fold at once', (await B.s.listRecords()).every((r) => r.id !== 'late') && (await B.s.listMonthly()).some((m) => m.month === '2025-05'));
     await B.s.importSection(old, { now: NOW, tz: 0 });
     check('a folded month is closed to rows', (await B.s.listRecords()).every((r) => r.id !== 'late') && (await B.s.listMonthly()).find((m) => m.month === '2025-05').finished === 1);
+    const shifted = await mkS();
+    const boundary = Bk.parseStatsSection({
+      v: 2,
+      records: [row('boundary', at(2025, 10, 1, 0), { sessionBytes: 8 })],
+      daily: [{ day: '2025-09-08', downloaded: 30, finished: 2 }],
+      monthly: [{ month: '2025-09', downloaded: 30, finished: 2 }, { month: '2025-08', downloaded: 2, finished: 1 }],
+      parts: [{ month: '2025-09', dim: 'via', key: 'video', count: 2 }],
+    });
+    const shiftedResult = await shifted.s.importSection(boundary, { now: NOW, tz: -120 });
+    const shiftedStats = await shifted.s.exportSection();
+    check('restore uses detail from the same import to arbitrate a folded month across timezones',
+      shiftedResult.records === 1 && shiftedResult.monthly === 1 && shiftedResult.parts === 0 &&
+      shiftedStats.monthly.find(m => m.month === '2025-09')?.downloaded === 8 &&
+      shiftedStats.monthly.find(m => m.month === '2025-08')?.downloaded === 2 &&
+      shiftedStats.daily.find(d => d.day === '2025-09-08')?.downloaded === 30);
+    await shifted.s.importSection(boundary, { now: NOW, tz: -120 });
+    check('repeating a timezone-shifted restore keeps the same totals', eq(await shifted.s.exportSection(), shiftedStats));
     // days: larger value per column; milestones: earlier date; blocked_since: earlier
     const C = await mkS();
     await C.s.addDaily('2026-11-09', { downloaded: 9999, blocked: 3, finished: 1 });
@@ -1112,6 +1129,29 @@ async function main() {
     const rc = Sl.recordsOf(all, T);
     check('records: tickets in order, locked ones have progress', rc.tickets.map((t) => t.key).join() === Ms.MILESTONE_KEYS.join() && rc.tickets.find((t) => t.key === 'tb1').progress.target === 1024 ** 4);
     check('all buckets: one per month', Sl.allBuckets(all, T).length >= 1);
+    const foldedOnly = await mkS();
+    await foldedOnly.s.importSection(Bk.parseStatsSection({ v: 2, monthly: [
+      { month: '2025-06', downloaded: 50, finished: 2 },
+    ] }), { now: NOW, tz: 0 });
+    const foldedSlice = await foldedOnly.s.slice(Sl.allRange(T), 0);
+    const foldedBucket = Sl.allBuckets(foldedSlice, T)[0];
+    check('All chart starts at folded-only history', foldedSlice.firstDay === DN(2025, 6, 1) &&
+      foldedBucket?.downloaded === 50 && foldedBucket?.finished === 2);
+    await foldedOnly.s.addDaily('2025-06-11', { downloaded: 60, finished: 1, failed: 1 });
+    const overlapSlice = await foldedOnly.s.slice(Sl.allRange(T), 0);
+    const overlapBucket = Sl.allBuckets(overlapSlice, T)[0];
+    check('All chart merges overlapping daily and monthly totals without adding them',
+      overlapBucket?.downloaded === 60 && overlapBucket?.finished === 2 && overlapBucket?.failed === 1);
+    const live = { days: { '2026-11-28': { downloaded: 12, finished: 1 } } };
+    const liveOnly = await (await mkS()).s.slice(Sl.allRange(T), 0);
+    const foldedWithLive = Sl.cardsOf(foldedSlice, { today: T, live, tz: 0 });
+    const overlappingCards = Sl.cardsOf(overlapSlice, { today: T, live, tz: 0 });
+    check('All download and finish totals include folded history and live counts',
+      foldedWithLive.downloaded === 62 && foldedWithLive.finished === 3 &&
+      overlappingCards.downloaded === 72 && overlappingCards.finished === 3);
+    const liveBucket = Sl.allBuckets(liveOnly, T, live)[0];
+    check('All chart shows live-only activity on the first day',
+      liveBucket?.downloaded === 12 && liveBucket?.finished === 1);
     const Dl = await import('../utils/stats/delight.ts');
     const dmonth = Dl.vsPrevious(all.dailyAll, { kind: 'month', start: DN(2026, 11, 1), end: DN(2026, 11, 30) }, T);
     check('vs month: open range says so far', dmonth === null || /so far/.test(dmonth.text));

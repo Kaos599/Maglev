@@ -47,6 +47,30 @@ class PeriodicBackupTest {
         assertEquals(3L, state.getLong("revision"))
     }
 
+    @Test fun editingOrDisablingInvalidatesOnlyTheActiveAttempt() {
+        for (enabled in listOf(false, true)) {
+            for (priorFailure in listOf(false, true)) {
+                val state = JSONObject().put("revision", 1L).put("enabled", true).put("failed", priorFailure)
+                    .put("attempt", true)
+                PeriodicBackup.configure(state, JSONObject().put("enabled", enabled))
+                assertFalse(state.has("attempt"))
+                assertEquals(priorFailure, state.optBoolean("failed"))
+                assertFalse(PeriodicBackup.finishAttempt(state, false, 1L))
+                assertEquals(priorFailure, state.optBoolean("failed"))
+            }
+        }
+    }
+
+    @Test fun failedOrInterruptedAttemptStillWarnsUntilASuccessfulRetry() {
+        val state = JSONObject().put("revision", 1L).put("enabled", true).put("attempt", true)
+        assertTrue(PeriodicBackup.finishAttempt(state, false, 1L))
+        assertTrue(state.getBoolean("failed"))
+        assertFalse(state.has("attempt"))
+        state.put("attempt", true)
+        assertTrue(PeriodicBackup.finishAttempt(state, true, 1L))
+        assertFalse(state.getBoolean("failed"))
+    }
+
     private fun copy(id: String) = JSONObject().put("id", id).put("fingerprint", "digest-$id").put("verifiedAt", 1L)
 
     private fun publish(state: JSONObject, id: String, seed: Boolean = false) {

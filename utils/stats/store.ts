@@ -709,7 +709,7 @@ export function createStatsStore(db: StatsDb, _prefs: () => StatsPrefs) {
   /**
    * Merges a backup into this phone, in one transaction on the queue.
    * Rows: skipped when the id is here, or the row's month is already folded here. Months (with parts and best): added only when this
-   * phone has neither a total nor rows for that month. Days: each column keeps the larger value. Milestones: the earlier date wins,
+   * phone has neither a total nor existing or newly restored rows for that month. Days: each column keeps the larger value. Milestones: the earlier date wins,
    * seen stays on. Meta: the earlier blocked_since. Then the milestone check and the rollup run once.
    */
   const importSection = (s: StatsSection, opts: { now?: number; tz?: number } = {}): Promise<ImportResult> =>
@@ -720,7 +720,13 @@ export function createStatsStore(db: StatsDb, _prefs: () => StatsPrefs) {
         const o: ImportResult = { records: 0, daily: 0, monthly: 0, parts: 0, best: 0, milestones: 0 };
         const phoneMonths = new Set((await t.all<{ month: string }>('SELECT month FROM stats_monthly')).map((r) => String(r.month)));
         const rowMonths = new Set((await t.all<{ finished_at: number }>('SELECT finished_at FROM stats')).map((r) => dayKey(Number(r.finished_at) * 1000, tz).slice(0, 7)));
-        const records = s.records.filter((r) => !phoneMonths.has(dayKey(r.finishedAt * 1000, tz).slice(0, 7)));
+        const records = s.records.filter((r) => {
+          const month = dayKey(r.finishedAt * 1000, tz).slice(0, 7);
+          if (phoneMonths.has(month)) return false;
+          // Folded backups have no per-download identities. Keep detail when the local month overlaps.
+          rowMonths.add(month);
+          return true;
+        });
         for (const batch of restoreBatches(records, ROW_WIDTH, (r) => r.id)) {
           const write = await t.run(`${ROW_INSERT} ${valueRows(batch.length, ROW_WIDTH)}`, batch.flatMap(rowParams));
           if (write.changes !== batch.length) {

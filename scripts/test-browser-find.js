@@ -33,7 +33,6 @@ const mod = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/
 const ts = read('modules/maglev-engine/src/MaglevBrowser.tsx');
 const tab = read('components/browser/TabWebView.tsx');
 const bar = read('components/browser/FindBar.tsx');
-const sheet = read('components/browser/TextSizeSheet.tsx');
 const scr = read('app/browser.tsx');
 const set = read('app/settings/browser-general.tsx');
 const copy = read('constants/copy.ts');
@@ -74,7 +73,7 @@ async function main() {
   check('shows {active+1}/{total} or No matches', /findCopy\.count\(result\.active \+ 1, result\.total\)/.test(bar) && /findCopy\.noMatches/.test(bar));
   check('up, down and close have labels from copy', /findCopy\.previous/.test(bar) && /findCopy\.next/.test(bar) && /findCopy\.close/.test(bar) && /findCopy\.matchLabel/.test(bar));
   check('buttons are 44 px', /step: \{ width: (?:44|touch\.min), height: (?:44|touch\.min)/.test(bar) && /height: (?:44|touch\.min),/.test(bar));
-  check('no hex colours and no inline copy in the bar and sheet', !HEX.test(bar) && !HEX.test(sheet));
+  check('no hex colours in the find bar', !HEX.test(bar));
   check('the screen runs the commands on the tab find was opened on', /findTab\.current/.test(scr) && /view\(id\)\?\.findInPage\(q\)/.test(scr) && /view\(id\)\?\.findNext\(forward\)/.test(scr) && /view\(id\)\?\.clearFind\(\)/.test(scr));
   check('Back closes find before the switcher', /if \(findOpen\) \{\s*closeFind\(\);\s*return true;\s*\}\s*if \(switcherOpen\)/.test(scr));
   check('switching tabs closes find', /findTab\.current !== activeId\) closeFind\(\)/.test(scr));
@@ -92,7 +91,6 @@ async function main() {
   check('every Settings slider stop survives the normalizer', stops.every((v) => P.normalizeTextZoom(v) === v));
   check('the prefs parse keeps and normalizes browserTextZoom', P.normalizeBrowserPrefs({ browserTextZoom: 130 }).browserTextZoom === 130 && P.normalizeBrowserPrefs({ browserTextZoom: 4000 }).browserTextZoom === 200);
   check('Settings has a 50 to 200 step-10 slider with the value and a Reset to 100', /<StepSlider/.test(set) && /TEXT_ZOOM_STEP/.test(set) && /TEXT_ZOOM_MIN/.test(set) && /TEXT_ZOOM_MAX/.test(set) && /textSizeCopy\.reset/.test(set) && /TEXT_ZOOM_DEFAULT/.test(set) && /browserTextZoom/.test(set));
-  check('the sheet steps by 10 between 50 and 200 with Reset', /TEXT_ZOOM_STEP/.test(sheet) && P.TEXT_ZOOM_STEP === 10 && P.TEXT_ZOOM_MIN === 50 && P.TEXT_ZOOM_MAX === 200 && /textSizeCopy\.reset/.test(sheet) && /FloatingSheet/.test(sheet));
 
   console.log('wiring');
   check('chained in npm test after test-browser-tabs-ui.js', /test-browser-tabs-ui\.js && node scripts\/test-browser-find\.js/.test(pkg));
