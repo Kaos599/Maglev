@@ -102,6 +102,8 @@ async function main() {
     ['premiumize paste api key', 'debrid-premiumize', 'debrid', 'Premiumize'],
     ['check debrid copies', 'debrid-services', 'debrid', 'Debrid services'],
     ['found button corner', 'browser-files-button-place', 'browser-more', 'Found button place'],
+    ['file directory', 'search-web', 'search-providers', 'Web sources'],
+    ['search options', 'search-options', 'search-providers', 'Search options'],
     ['clear robot check passes', 'search-clear-checks', 'search-providers', 'Clear robot-check passes'],
     ['site cookies exception', 'browser-site-cookies', 'browser-site-list', 'Allow cookies from other sites'],
     ['restore backup downloads', 'backup-restore', 'backup', 'Restore from backup'],

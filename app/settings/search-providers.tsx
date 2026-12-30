@@ -1,9 +1,9 @@
 import React, { useCallback, useMemo, useRef, useState } from 'react';
 import { AccessibilityInfo, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { Stack, useRouter } from 'expo-router';
+import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, spacing, type } from '../../constants/theme';
-import { Chip, EmptyBlock, ListRow, SectionHeader, Toggle } from '../../components/ui';
+import { Chip, EmptyBlock, ListRow, SectionHeader, TextField, Toggle } from '../../components/ui';
 import { Caption, Card, ChipGroup, SettingsPage } from '../../components/settings/SettingsParts';
 import { ProviderRow } from '../../components/search-providers/ProviderRow';
 import { ProviderSheet, TestOutcome } from '../../components/search-providers/ProviderSheet';
@@ -22,6 +22,7 @@ import { openBrowser } from '../../utils/browser/openBrowser';
 import { returnFocusTo } from '../../utils/lastPressed';
 import { CATEGORY_ORDER, type Category } from '../../utils/search/types';
 import { providerCovers } from '../../utils/search/providerFilter';
+import { WebSources } from '../../components/search/WebSources';
 
 const WAITS = [
   { value: 5, label: '5 s' },
@@ -62,6 +63,10 @@ export default function SearchProvidersSettings() {
   const [prefs, update] = useSearchPrefs();
   const [openId, setOpenId] = useState<string | null>(null);
   const [category, setCategory] = useState<Category>('all');
+  const [group, setGroup] = useState<'on' | 'off' | 'risky'>('on');
+  const [query, setQuery] = useState('');
+  const { focus } = useLocalSearchParams<{ focus?: string }>();
+  const [showOptions, setShowOptions] = useState(!!focus);
   const [torznabOpen, setTorznabOpen] = useState(false);
   const [tests, setTests] = useState<Record<string, TestOutcome>>({});
   const [testing, setTesting] = useState<string | null>(null);
@@ -104,8 +109,12 @@ export default function SearchProvidersSettings() {
     [all, prefs.enabled, prefs.adult],
   );
   // The category filter narrows On and Off; sources needing a check always show.
-  const shownOn = useMemo(() => onList.filter((p) => providerCovers(p, category)), [onList, category]);
-  const shownOff = useMemo(() => offList.filter((p) => providerCovers(p, category)), [offList, category]);
+  const matches = (p: ProviderInfo) => providerCovers(p, category) && p.name.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase());
+  const shownOn = onList.filter(matches);
+  const shownOff = offList.filter(matches);
+  const riskyList = all.filter((p) => !!p.unsafeReason && (prefs.adult || !p.nsfw));
+  const shownRisky = riskyList.filter(matches);
+  const shownChecks = checkList.filter((p) => p.name.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()));
 
   const setEnabled = useCallback(
     (id: string, on: boolean) =>
@@ -251,11 +260,25 @@ export default function SearchProvidersSettings() {
       <Stack.Screen options={{ headerShown: false }} />
       <Caption>Maglev asks every source you turn on at the same time. Open a source to set which one wins when two return the same torrent.</Caption>
 
-      {checkList.length > 0 ? (
+      <View style={styles.section}>
+        <SectionHeader title="Your own indexer" />
+        <Card>
+          <ListRow icon="plus" title="Connect Jackett or Prowlarr" subtitle="Search any tracker your server supports, including private ones" onPress={() => setTorznabOpen(true)} />
+        </Card>
+        <WebSources title="Web sources" />
+        <TextField leadingIcon="search" clearable clearLabel="Clear source search" value={query} onChangeText={setQuery} placeholder="Find a source" accessibilityLabel="Find a source" autoCapitalize="none" autoCorrect={false} />
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filterRow} accessibilityRole="radiogroup" accessibilityLabel="Source groups">
+          <Chip label="On" count={onList.length + checkList.length} role="radio" selected={group === 'on'} onPress={() => setGroup('on')} />
+          <Chip label="Off" count={offList.length} role="radio" selected={group === 'off'} onPress={() => setGroup('off')} />
+          <Chip label="Risky" count={riskyList.length} role="radio" selected={group === 'risky'} onPress={() => setGroup('risky')} />
+        </ScrollView>
+      </View>
+
+      {group === 'on' && shownChecks.length > 0 ? (
         <View style={styles.section}>
           <SectionHeader title="Needs a quick check" />
           <Card>
-            {checkList.map((p, i) => (
+            {shownChecks.map((p, i) => (
               <ProviderRow
                 key={p.id}
                 provider={p}
@@ -275,6 +298,8 @@ export default function SearchProvidersSettings() {
         </View>
       ) : null}
 
+      <Card><ListRow title="Search options" subtitle={showOptions ? "Hide options" : "Adult sources, warnings and search behaviour"} onPress={() => setShowOptions((v) => !v)} /></Card>
+      {showOptions ? <>
       <View style={styles.section}>
         <SectionHeader title="What sources to show" />
         <Card>
@@ -346,6 +371,8 @@ export default function SearchProvidersSettings() {
         <Caption>How many lines a long result name can use in Search.</Caption>
       </View>
 
+      </> : null}
+
       <View style={styles.section}>
         <SectionHeader title="Show sources for" />
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filterRow} accessibilityRole="radiogroup" accessibilityLabel="Show sources for">
@@ -355,13 +382,13 @@ export default function SearchProvidersSettings() {
         </ScrollView>
       </View>
 
-      <View style={styles.section}>
+      {group === 'on' ? <View style={styles.section}>
         <SectionHeader title={`On · ${onList.length + checkList.length}`} />
         <Card>
-          {onList.length === 0 ? (
-            <EmptyBlock icon="search" title={empty.settingsSourcesNoneOn.title} body={empty.settingsSourcesNoneOn.body} />
-          ) : shownOn.length === 0 ? (
-            <EmptyBlock icon="search" title={empty.settingsSourcesNoneCover(CATEGORY_LABEL[category]).title} body={empty.settingsSourcesNoneCover(CATEGORY_LABEL[category]).body} />
+          {shownOn.length === 0 && shownChecks.length === 0 ? (
+            query.trim() ? <EmptyBlock icon="search" title={empty.settingsSourcesMissing.title} body={empty.settingsSourcesMissing.body} /> : onList.length === 0 && checkList.length === 0 ? (
+              <EmptyBlock icon="search" title={empty.settingsSourcesNoneOn.title} body={empty.settingsSourcesNoneOn.body} />
+            ) : <EmptyBlock icon="search" title={empty.settingsSourcesNoneCover(CATEGORY_LABEL[category]).title} body={empty.settingsSourcesNoneCover(CATEGORY_LABEL[category]).body} />
           ) : null}
           {shownOn.map((p, i) => {
             const n = note(p);
@@ -381,12 +408,13 @@ export default function SearchProvidersSettings() {
             );
           })}
         </Card>
-      </View>
+      </View> : null}
 
-      {shownOff.length > 0 ? (
+      {group === 'off' ? (
         <View style={styles.section}>
           <SectionHeader title="Off" />
           <Card>
+            {shownOff.length === 0 ? <EmptyBlock icon="search" title={empty.settingsSourcesMissing.title} body={empty.settingsSourcesMissing.body} /> : null}
             {shownOff.map((p, i) => {
               const n = note(p);
               return (
@@ -407,17 +435,18 @@ export default function SearchProvidersSettings() {
         </View>
       ) : null}
 
-      <View style={styles.section}>
-        <SectionHeader title="Your own indexer" />
-        <Card>
-          <ListRow
-            icon="plus"
-            title="Connect Jackett or Prowlarr"
-            subtitle="Search any tracker your server supports, including private ones"
-            onPress={() => setTorznabOpen(true)}
-          />
-        </Card>
-      </View>
+      {group === 'risky' ? (
+        <View style={styles.section}>
+          <SectionHeader title="Risky" />
+          <Card>
+            {shownRisky.length === 0 ? <EmptyBlock icon="search" title={empty.settingsRiskyMissing.title} body={empty.settingsRiskyMissing.body} /> : null}
+            {shownRisky.map((p, i) => {
+              const n = note(p);
+              return <ProviderRow key={p.id} provider={p} enabled={prefs.enabled.includes(p.id) && !p.turnedOff} note={n.text} noteTone={n.tone} first={i === 0} locked={!!p.turnedOff} onOpen={() => setOpenId(p.id)} onToggle={(on) => setEnabled(p.id, on)} />;
+            })}
+          </Card>
+        </View>
+      ) : null}
 
       <Caption>Maglev doesn't host or index anything. Sources are third-party websites; you're responsible for what you download.</Caption>
 

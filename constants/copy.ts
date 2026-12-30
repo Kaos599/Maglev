@@ -340,7 +340,9 @@ export const empty = {
   settingsFeedRules: { title: 'No rules yet', body: 'A rule picks which new items to download.' },
   settingsFeedRulesNoFeeds: { title: 'No feeds followed', body: 'Follow a feed to create a rule.' },
   settingsScheduleRules: { title: 'No rules yet', body: 'Add one to pause or limit speed at certain times.' },
-  settingsSourcesNoneOn: { title: 'No sources on', body: 'Turn on a source below.' },
+  settingsSourcesMissing: { title: 'No sources found', body: 'Try another name or category.' },
+  settingsRiskyMissing: { title: 'No risky sources found', body: 'Try another name or category.' },
+  settingsSourcesNoneOn: { title: 'No sources on', body: 'Choose a source from the ones that are off.' },
   settingsSourcesNoneCover: (category: string) => ({ title: 'Nothing covers this', body: `No source that's on covers ${category}.` }),
   statsCargo: { title: 'No downloads finished this period', body: 'Finished downloads in this range show up here, by where they came from.' },
   statsSites: { title: 'No sites yet', body: 'Downloads from video sites, links and the browser show their site here. Torrents have none.' },
@@ -361,6 +363,8 @@ export const empty = {
   },
   search: {
     unavailable: { title: 'Search unavailable', body: 'Check your connection and try again.' },
+    listEmpty: { title: 'No sources for this search', body: 'Choose another list or category, or turn on sources in this list.' },
+    sourcesChanged: { title: 'Search sources changed', body: 'Search again to use the current sources.' },
     noSource: { title: 'No source covers this category', body: 'Turn on a source that searches it.' },
     /** Every source is off, so no category (including All) can be searched. */
     noneOn: { title: 'No sources are on', body: 'Turn on a source in Settings → Search sources.' },

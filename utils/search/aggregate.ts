@@ -351,7 +351,8 @@ export function mergeResults(rows: SearchResult[], priority: string[]): MergedRe
   const groups = new Map<string, SearchResult[]>();
   for (const raw of rows) {
     // JSON providers (e.g. Internet Archive) return HTML-escaped titles too.
-    const r = raw.name.includes('&') ? { ...raw, name: decodeEntities(raw.name) } : raw;
+    // Web filenames already came from the decoded URL path and may contain literal entities.
+    const r = !raw.providerId.startsWith('web:') && raw.name.includes('&') ? { ...raw, name: decodeEntities(raw.name) } : raw;
     const g = groups.get(r.infoHash);
     if (g) g.push(r);
     else groups.set(r.infoHash, [r]);
@@ -750,6 +751,13 @@ export async function testProvider(
     cancel: opts.signal,
   });
   const { state, count, ms, message } = out.status;
+  if (id.startsWith('web:') && (state === 'done' || state === 'empty')) {
+    const matches = out.results.filter(row => row.name.toLowerCase().includes('ubuntu')).length;
+    return {
+      ok: true, state: matches ? 'done' : 'empty', ms, count: matches,
+      message: matches ? `Found ${matches} filename${matches === 1 ? '' : 's'} containing “ubuntu”.` : 'Page reached. No filenames contained “ubuntu”.',
+    };
+  }
   if (state === 'done') return { ok: true, state, ms, count, message: `Working. ${count} result${count === 1 ? '' : 's'}.` };
   if (state === 'empty') return { ok: true, state, ms, count: 0, message: 'Reachable. No results for the test search.' };
   return { ok: false, state, ms, count: 0, message: message ?? 'Failed' };

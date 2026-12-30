@@ -84,6 +84,9 @@ async function jobAtStart() {
   check('and removes a job that has nothing left to watch', job.registered.size === 0);
   check('the app syncs the job when it starts', /void syncWatchTask\(\);/.test(require('fs').readFileSync(require('path').join(__dirname, '../app/_layout.tsx'), 'utf8')));
   check('task registration does not evaluate the search catalog', !job.loaded && typeof job.run === 'function');
+  store.addWatchToStore({ query: 'Old watch', category: 'adult', intervalHours: 1 });
+  await job.run();
+  check('legacy Adult watches never broaden to All', job.keyReads === 0 && job.keys.length === 0, job.keys);
   const fill = () => {
     job.saved.clear();
     store.addWatchToStore({ query: 'First title', category: 'movies', intervalHours: 1 });

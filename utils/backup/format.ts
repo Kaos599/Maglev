@@ -634,6 +634,8 @@ export const NEVER_BACK_UP: Readonly<Record<string, string>> = {
   'maglev.feeds.seen.v1': 'feed check state',
   'maglev.filters.ubo.v1': 'downloaded list catalog cache',
   'maglev.search.recents.v1': 'past searches',
+  'maglev.search.sourceLists.v1': 'personal lists refer to sources on this device',
+  'maglev.search.web.v1': 'user-supplied addresses and permission to receive searches',
   'maglev.settings.moreHintSeen.v2': 'one-time hint flag',
   'maglev.star.prefs.v1': 'prompt state',
   'maglev.stats.baseline.v1': 'counter baseline for this phone',

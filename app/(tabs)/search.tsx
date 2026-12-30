@@ -8,6 +8,11 @@ import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, radius, spacing, touch, type } from '../../constants/theme';
 import { PixelIcon } from '../../components/PixelIcon';
 import { Button, ButtonPair, Chip, EmptyBlock, IconButton, PressableScale, Screen, EDGES_NO_BOTTOM, Sheet, TextField, type TextFieldRef } from '../../components/ui';
+import { useListsVersion } from '../../utils/lists/hooks';
+import { getListsVersion } from '../../utils/lists/store';
+import { SourceLists } from '../../components/search/SourceLists';
+import { canWatchSources, listSources, searchCategories, sourceKey, type SourceList } from '../../utils/search/sourceLists';
+import { enabledWebIds, getWebSources, useWebSources } from '../../utils/prefs/webSources';
 import { ResultRow } from '../../components/search/ResultRow';
 import { SKELETON_FIRST_COUNT, SKELETON_MORE_COUNT, SkeletonRows } from '../../components/search/SkeletonRows';
 import { seenRowCount, stableOrder } from '../../components/search/stableOrder';
@@ -82,6 +87,11 @@ export default function SearchTab() {
   );
 }
 
+// Settings and signed lists can change before React runs the previous effect's cleanup.
+function sourcesChanged(key: string): boolean {
+  return sourceKey(getSearchPrefs(), getWebSources(), getListsVersion()) !== key;
+}
+
 function SearchScreen() {
   const { colors } = useTheme();
   const { fontScale } = useWindowDimensions();
@@ -90,15 +100,32 @@ function SearchScreen() {
   const { settings } = useSettings();
   const [prefs, updatePrefs] = useSearchPrefs();
 
-  const [query, setQuery] = useState('');
+  const [activeList, setActiveList] = useState<SourceList | null>(null);
+  const savedWeb = useWebSources();
+  const listsVersion = useListsVersion();
+  const providerKey = sourceKey(prefs, savedWeb, listsVersion);
+  const [input, setInput] = useState({ text: '', authorized: providerKey, fromWatch: false });
+  const query = input.text;
+  const setQuery = (text: string) => setInput({ text, authorized: providerKey, fromWatch: false });
+  const needsSubmit = query.trim().length >= MIN_QUERY && input.authorized !== providerKey;
+  const webSources = useMemo(() => input.fromWatch ? [] : savedWeb, [input.fromWatch, savedWeb]);
   // An optional `q` route param (from assistant links) prefills the query once, then is cleared.
   // The search effect below runs on the trimmed query, so setting it starts the search.
   // `c` (a category) comes with it from a Watch notification.
   const { q: qParam, c: cParam } = useLocalSearchParams<{ q?: string; c?: string }>();
   useEffect(() => {
     if (typeof qParam !== 'string' || !qParam.trim()) return;
-    setQuery(qParam);
-    if (typeof cParam === 'string' && (CATEGORY_ORDER as string[]).includes(cParam)) updatePrefs({ lastCategory: cParam as Category });
+    if (cParam === 'adult' && !prefs.adult) {
+      setQuery('');
+      router.setParams({ q: undefined, c: undefined });
+      return;
+    }
+    const fromWatch = typeof cParam === 'string' && (CATEGORY_ORDER as string[]).includes(cParam);
+    setInput({ text: qParam, authorized: providerKey, fromWatch });
+    if (fromWatch) {
+      setActiveList(null);
+      updatePrefs({ lastCategory: cParam as Category });
+    }
     router.setParams({ q: undefined, c: undefined });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [qParam, router]);
@@ -193,22 +220,25 @@ function SearchScreen() {
   const [rankTick, setRankTick] = useState(0);
 
   const trimmed = query.trim();
-  const providers = useMemo(() => providerMap(prefs), [prefs]);
+  const providers = useMemo(() => providerMap(prefs, savedWeb), [prefs, savedWeb, listsVersion]);
 
-  const extra = useMemo(() => buildExtraProviders(prefs.torznab), [prefs.torznab]);
-  const engPrefs = useMemo(() => ({ ...prefs, extraProviders: extra }), [prefs, extra]);
+  const extra = useMemo(() => buildExtraProviders(prefs.torznab, webSources), [prefs.torznab, webSources]);
+  const enabled = useMemo(() => [...prefs.enabled, ...enabledWebIds(webSources)], [prefs.enabled, webSources]);
+  const editorEnabled = useMemo(() => [...prefs.enabled, ...enabledWebIds(savedWeb)], [prefs.enabled, savedWeb]);
+  const engPrefs = useMemo(() => ({ ...prefs, enabled, extraProviders: extra }), [prefs, enabled, extra]);
 
-  const categories = useMemo<Category[]>(() => {
-    const list = availableCategories(engPrefs);
-    return ['all', ...list.filter((c) => c !== 'all')];
-  }, [engPrefs]);
-  const category: Category = categories.includes(prefs.lastCategory) ? prefs.lastCategory : 'all';
+  const category = prefs.lastCategory === 'adult' && !prefs.adult ? 'all' : prefs.lastCategory;
+  const categories = useMemo(() => searchCategories(availableCategories(engPrefs), category), [engPrefs, category, listsVersion]);
 
-  const eligible = useMemo(() => eligibleProviders(category, engPrefs), [category, engPrefs]);
-  const onProviders = useMemo(
-    () => prefs.enabled.map((id) => providers.get(id)).filter((p): p is NonNullable<typeof p> => !!p),
-    [prefs.enabled, providers],
-  );
+  // Keep the category when switching lists. A disjoint choice must not silently search All.
+  const eligible = useMemo(() => eligibleProviders(category, {
+    ...engPrefs, enabled: listSources(enabled, activeList),
+  }), [category, engPrefs, enabled, activeList, listsVersion]);
+  const scopeKey = JSON.stringify([activeList, providerKey, input.fromWatch]);
+  const background = useMemo(() => eligibleProviders(category, {
+    ...prefs, adult: false, extraProviders: buildExtraProviders(prefs.torznab),
+  }), [prefs, category, listsVersion]);
+  const watchable = !needsSubmit && canWatchSources(activeList, eligible, category, background);
 
   // Anything that changes what a search asks for restarts it. Sort and recents do not.
   const searchKey = JSON.stringify([prefs.enabled, prefs.useFor, prefs.mirrorOverride, prefs.adult, prefs.adultInAll, prefs.waitSeconds, prefs.limit, prefs.hideDead, prefs.trustedUploadersOnly, prefs.torznab]);
@@ -224,7 +254,9 @@ function SearchScreen() {
     setFailed(false);
     setStopped(false);
     setSourceFilter(null);
-    if (trimmed.length < MIN_QUERY) {
+    if (needsSubmit || trimmed.length < MIN_QUERY) {
+      // Reverting settings must not reactivate a query the user has not resubmitted.
+      if (needsSubmit) setInput(prev => prev.authorized ? { ...prev, authorized: '' } : prev);
       setSearching(false);
       return;
     }
@@ -232,20 +264,22 @@ function SearchScreen() {
     const ctl = new AbortController();
     controller.current = ctl;
     const debounce = setTimeout(() => {
+      if (ctl.signal.aborted || sourcesChanged(providerKey)) return;
       if (spoken.current.start !== mine) {
         spoken.current.start = mine;
         announce(`Searching ${plural(eligible.length, 'source', 'sources')}`);
       }
-      const current = getSearchPrefs();
-      loadExtraProviders(current.torznab).then((extraProviders) =>
-        searchAll(trimmed, category, {
+      const current = prefs;
+      loadExtraProviders(current.torznab, undefined, webSources).then((extraProviders) =>
+        ctl.signal.aborted || sourcesChanged(providerKey) ? undefined : searchAll(trimmed, category, {
           ...current,
+          enabled: listSources([...current.enabled, ...enabledWebIds(webSources)], activeList),
           extraProviders,
           signal: ctl.signal,
           onUpdate: (u: SearchUpdate) => {
-            if (reqId.current !== mine) return;
+            if (reqId.current !== mine || sourcesChanged(providerKey)) return;
             originalUpdate.current = u;
-            publishUpdate(applySearchRetries(u, retryOutcomes.current, current.enabled, current.hideDead));
+            publishUpdate(applySearchRetries(u, retryOutcomes.current, enabled, current.hideDead));
             if (u.done) setSearching(false);
           },
         }),
@@ -266,7 +300,7 @@ function SearchScreen() {
     };
     // searchKey stands in for the prefs fields a search depends on.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [trimmed, category, retryTick, searchKey, publishUpdate]);
+  }, [trimmed, category, retryTick, searchKey, scopeKey, needsSubmit, publishUpdate]);
 
   // Remember which sources sat behind a check, so Settings and the header dot can say so after the search is gone.
   useEffect(() => {
@@ -588,20 +622,26 @@ function SearchScreen() {
         publicSource: false,
       });
       const current = getSearchPrefs();
-      publishUpdate(applySearchRetries(original, retryOutcomes.current, current.enabled, current.hideDead));
+      publishUpdate(applySearchRetries(original, retryOutcomes.current, enabled, current.hideDead));
     }
-    loadExtraProviders(getSearchPrefs().torznab)
-      .then((extraProviders) => rerunProvider(id, trimmed, category, { ...getSearchPrefs(), extraProviders }))
+    loadExtraProviders(prefs.torznab, undefined, webSources)
+      .then((extraProviders) => {
+        if (reqId.current !== mine || !status || needsSubmit || sourcesChanged(providerKey)) return null;
+        const current = getSearchPrefs();
+        const opts = { ...current, enabled: listSources([...current.enabled, ...enabledWebIds(webSources)], activeList), extraProviders };
+        if (!eligibleProviders(category, opts).some(p => p.id === id)) return null;
+        return rerunProvider(id, trimmed, category, opts);
+      })
       .then((out) => {
-        if (!out || reqId.current !== mine) return;
+        if (!out || reqId.current !== mine || sourcesChanged(providerKey)) return;
         const original = originalUpdate.current;
         if (!original) return;
         retryOutcomes.current.set(id, out);
         const current = getSearchPrefs();
-        publishUpdate(applySearchRetries(original, retryOutcomes.current, current.enabled, current.hideDead));
+        publishUpdate(applySearchRetries(original, retryOutcomes.current, enabled, current.hideDead));
       })
       .catch(() => {});
-  }, [solving, trimmed, category, providers, openNextCheck, publishUpdate]);
+  }, [solving, trimmed, category, providers, openNextCheck, publishUpdate, enabled, activeList, webSources, needsSubmit, providerKey, prefs.torznab]);
 
   const fixLine = `${plural(challenged.length, 'source needs', 'sources need')} a quick check. They'll add more results.`;
   const fixTitleText = challenged.length === 1 ? '1 source needs a quick check' : `${challenged.length} sources need a quick check`;
@@ -719,10 +759,11 @@ function SearchScreen() {
   );
 
   const watchThisSearch = useCallback(() => {
+    if (!watchable) return;
     const r = addWatchToStore({ query: trimmed, category });
     if (r.ok) showNotice({ message: noticeLine(watchCopy.watching(r.watch.query), watchCopy.watchingBody) });
     else showNotice({ message: noticeLine(r.error) });
-  }, [trimmed, category, showNotice]);
+  }, [trimmed, category, showNotice, watchable]);
 
   const openProviders = useCallback(() => router.push('/settings/search-providers' as never), [router]);
 
@@ -758,10 +799,28 @@ function SearchScreen() {
   }, []);
   const hasResults = (update?.results.length ?? 0) > 0;
 
-  const enabledCount = prefs.enabled.length;
-  const offCount = useMemo(() => countOffSources([...providers.values()], prefs.enabled, prefs.adult), [providers, prefs.enabled, prefs.adult]);
+  const enabledCount = activeList ? eligible.length : enabled.length;
+  const offCount = useMemo(() => activeList ? 0 : countOffSources([...providers.values()], enabled, prefs.adult), [activeList, providers, enabled, prefs.adult]);
   let body: React.ReactNode;
-  if (idle) {
+  if (activeList && eligible.length === 0) {
+    body = (
+      <EmptyBlock
+        icon="search"
+        title={empty.search.listEmpty.title}
+        body={empty.search.listEmpty.body}
+        primary={{ label: 'Change sources', onPress: openProviders }}
+      />
+    );
+  } else if (needsSubmit && eligible.length > 0) {
+    body = (
+      <EmptyBlock
+        icon="search"
+        title={empty.search.sourcesChanged.title}
+        body={empty.search.sourcesChanged.body}
+        primary={{ label: 'Search again', onPress: () => setQuery(query) }}
+      />
+    );
+  } else if (idle) {
     const prompt = empty.search.idle(enabledCount, recents.length > 0);
     body =
       enabledCount === 0 ? (
@@ -815,7 +874,6 @@ function SearchScreen() {
           primary={{ label: 'Retry', icon: 'retry', onPress: () => setRetryTick((n) => n + 1) }}
         />
       ) : (
-        // Sources that are off could have answered. Changing them restarts the search through `searchKey`.
         <EmptyBlock
           icon="search"
           title={empty.search.noResults(trimmed, offCount).title}
@@ -889,13 +947,15 @@ function SearchScreen() {
                 ) : null}
               </View>
               <View style={styles.resultTools}>
-                <Button
-                  label={watchCopy.watchButton}
-                  icon="alarm"
-                  variant="ghost"
-                  onPress={watchThisSearch}
-                  accessibilityLabel={watchCopy.watchHint}
-                />
+                {watchable ? (
+                  <Button
+                    label={watchCopy.watchButton}
+                    icon="alarm"
+                    variant="ghost"
+                    onPress={watchThisSearch}
+                    accessibilityLabel={watchCopy.watchHint}
+                  />
+                ) : null}
                 {hasResults ? (
                   <Button
                     label={SORT_LABEL[prefs.sort]}
@@ -942,7 +1002,7 @@ function SearchScreen() {
             icon="filter"
             dot={needsCheckOn}
             onPress={openProviders}
-            accessibilityLabel={`Sources, ${prefs.enabled.length} on${needsCheckOn ? ', some need a quick check' : ''}`}
+            accessibilityLabel={`Sources, ${enabled.length} on${needsCheckOn ? ', some need a quick check' : ''}`}
           />
         </>
       }
@@ -956,6 +1016,7 @@ function SearchScreen() {
           value={query}
           onChangeText={setQuery}
           onSubmitEditing={() => {
+            setQuery(query);
             remember(query);
             setRetryTick((n) => n + 1);
           }}
@@ -1007,12 +1068,26 @@ function SearchScreen() {
           </ScrollView>
         </Reveal>
       </View>
-      <View accessibilityRole="radiogroup" accessibilityLabel="Category">
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.catScroll} contentContainerStyle={styles.chips}>
-        {categories.map((c) => (
-          <Chip key={c} role="radio" label={CATEGORY_LABEL[c]} selected={c === category} onPress={() => updatePrefs({ lastCategory: c })} />
-        ))}
-      </ScrollView>
+      <View style={styles.catRow}>
+        <SourceLists
+          active={activeList}
+          onPick={setActiveList}
+          onDeleteActive={() => {
+            // Deleting a list must not send its query to additional sources.
+            setQuery('');
+            setActiveList(null);
+          }}
+          providers={providers}
+          enabled={editorEnabled}
+          adult={prefs.adult}
+        />
+        <View style={styles.catScroll} accessibilityRole="radiogroup" accessibilityLabel="Category">
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chips}>
+            {categories.map((c) => (
+              <Chip key={c} role="radio" label={CATEGORY_LABEL[c]} selected={c === category} onPress={() => updatePrefs({ lastCategory: c })} />
+            ))}
+          </ScrollView>
+        </View>
       </View>
       <View style={styles.body}>{body}</View>
       {solving && solvingProvider?.cloudflare ? (
@@ -1112,8 +1187,9 @@ const makeStyles = (c: ThemeColors) =>
     pad: { paddingHorizontal: spacing.lg },
     confirmActions: { gap: spacing.sm },
     filterRow: { marginTop: spacing.md },
-    catScroll: { flexGrow: 0, marginTop: spacing.md, marginBottom: spacing.sm },
-    chips: { paddingHorizontal: spacing.lg, gap: spacing.sm },
+    catRow: { flexDirection: 'row', alignItems: 'center', marginTop: spacing.md, marginBottom: spacing.sm, paddingLeft: spacing.lg, gap: spacing.sm },
+    catScroll: { flex: 1 },
+    chips: { paddingRight: spacing.lg, gap: spacing.sm },
     idle: { paddingHorizontal: spacing.lg, paddingTop: spacing.md, paddingBottom: spacing.xxxl, gap: spacing.xxl },
     recentsWrap: { flexGrow: 0, marginTop: spacing.sm },
     recentsCard: { borderRadius: radius.lg, borderWidth: 1, borderColor: c.border, backgroundColor: c.surface, paddingBottom: spacing.xs },

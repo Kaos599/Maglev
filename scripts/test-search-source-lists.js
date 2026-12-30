@@ -1,0 +1,95 @@
+const assert = require('node:assert/strict');
+const { readFileSync } = require('node:fs');
+
+(async () => {
+  const { normalizeLists, saveList, deleteList, listSources, sourceKey, canWatchSources, searchCategories } = await import('../utils/search/sourceLists.ts');
+  globalThis.listStorage = { value: null, full: false };
+  require('node:module').registerHooks({
+    load(url, ctx, next) {
+      if (!url.endsWith('/utils/prefs/kv.ts')) return next(url, ctx);
+      return { format: 'module', shortCircuit: true, source: `
+        export const kvGetDurable = () => globalThis.listStorage.value;
+        export const kvSetDurable = (_, value) => {
+          if (globalThis.listStorage.full) throw Error('full');
+          globalThis.listStorage.value = value;
+        };
+      ` };
+    },
+  });
+  const { readLists, writeLists } = await import('../utils/prefs/sourceLists.ts');
+  const { eligibleProviders, searchAll } = await import('../utils/search/aggregate.ts');
+  assert.deepEqual(normalizeLists(null), []);
+  const one = { name: 'Books', ids: ['local', 'missing', 'off'] };
+  const two = { name: 'Movies', ids: ['movies'] };
+  assert.deepEqual(normalizeLists([null, {}, { name: ' ', ids: ['a'] }, { name: ' Books ', ids: [...one.ids, 'local', 2] }, { name: 'books', ids: ['other'] }]), [one]);
+  const lists = saveList(saveList([], null, one), null, two);
+  assert.deepEqual(lists, [one, two]);
+  assert.equal(saveList(lists, null, { ...two, name: 'BOOKS' }), null);
+  assert.equal(saveList(lists, one.name, { ...one, ids: [] }), null);
+  assert.equal(saveList(lists, one.name, { ...one, name: ' ' }), null);
+  assert.deepEqual(saveList(lists, one.name, { ...one, name: 'New' }), [{ ...one, name: 'New' }, two]);
+  assert.deepEqual(deleteList(lists, one.name), [two]);
+  writeLists(lists);
+  assert.deepEqual(readLists(), [one, two]);
+  globalThis.listStorage.full = true;
+  assert.throws(() => writeLists([]));
+  assert.deepEqual(readLists(), lists);
+  globalThis.listStorage.value = 'corrupt';
+  assert.equal(readLists(), null);
+  const enabled = Object.freeze(['movies', 'local', 'missing', 'adultOnly']);
+  assert.deepEqual(listSources(enabled, null), enabled);
+  assert.deepEqual(listSources(enabled, one), ['local', 'missing']);
+  assert.deepEqual(listSources(enabled, { ...one, ids: ['off'] }), []);
+  const calls = [];
+  const extraProviders = ['movies', 'local', 'off', 'adultOnly'].map(id => ({
+    id, name: id, categories: [id === 'movies' ? 'movies' : 'books'], nsfw: id === 'adultOnly',
+    mirrors: ['https://example.invalid'], search: async () => { calls.push(id); return []; },
+  }));
+  const opts = { enabled: listSources(enabled, { ...one, ids: [...one.ids, 'adultOnly'] }), extraProviders, adult: false };
+  assert.deepEqual(eligibleProviders('movies', opts), []);
+  assert.deepEqual(eligibleProviders('books', opts).map(p => p.id), ['local']);
+  await searchAll('reading', 'books', opts);
+  assert.deepEqual(calls, ['local']);
+  assert.deepEqual(eligibleProviders('movies', { ...opts, enabled }).map(p => p.id), ['movies']);
+  const prefs = { enabled: ['movies', 'books'], torznab: [], useFor: {}, mirrorOverride: {} };
+  const site = { enabled: false, id: 'web:1', url: 'https://files.example' };
+  const { setAppliedFile, getListsVersion } = await import('../utils/lists/store.ts');
+  const initial = sourceKey(prefs, [], getListsVersion());
+  setAppliedFile({ sources: { movies: { mirrors: ['https://new.example'] } } });
+  assert.notEqual(sourceKey(prefs, [], getListsVersion()), initial);
+  setAppliedFile(null);
+  assert.equal(sourceKey(prefs, [site], 0), initial);
+  assert.notEqual(sourceKey(prefs, [{ ...site, enabled: true }], 0), initial);
+  assert.notEqual(sourceKey({ ...prefs, enabled: ['books'] }, [], 0), initial);
+  assert.notEqual(sourceKey({ ...prefs, mirrorOverride: { movies: 'https://new.example' } }, [], 0), initial);
+  assert.deepEqual(searchCategories(['all', 'books'], 'movies'), ['all', 'books', 'movies']);
+  const books = [{ id: 'books' }];
+  assert.equal(canWatchSources(one, books, 'books', books), false);
+  assert.equal(canWatchSources(null, books, 'books', [{ id: 'other' }]), false);
+  assert.equal(canWatchSources(null, [...books, site], 'all', books), false);
+  assert.equal(canWatchSources(null, books, 'books', books), true);
+  const mixed = { enabled: ['sukebei', 'torrentscsv'], adult: true, adultInAll: true };
+  const adult = eligibleProviders('adult', mixed);
+  const background = eligibleProviders('all', { ...mixed, adult: false });
+  assert.ok(adult.length && background.length);
+  assert.equal(canWatchSources(null, adult, 'adult', background), false);
+  assert.equal(canWatchSources(null, eligibleProviders('all', mixed), 'all', background), false);
+  assert.equal(canWatchSources(null, books, 'adult', books), false);
+  const screen = readFileSync(require.resolve('../app/(tabs)/search.tsx'), 'utf8');
+  const editor = readFileSync(require.resolve('../components/search/SourceLists.tsx'), 'utf8');
+  assert.match(editor, /footer=\{[\s\S]*Save and use/);
+  assert.match(editor, /Filter sources/);
+  assert.match(screen, /if \(needsSubmit \|\| trimmed.length < MIN_QUERY\)/);
+  assert.match(screen, /if \(!watchable\) return/);
+  assert.match(screen, /sourceKey\(prefs, savedWeb, listsVersion\)/);
+  assert.match(screen, /sourceKey\(getSearchPrefs\(\), getWebSources\(\), getListsVersion\(\)\)/);
+  assert.match(screen, /setTimeout\(\(\) => \{\s+if \(.*sourcesChanged\(providerKey\)/);
+  assert.match(screen, /sourcesChanged\(providerKey\) \? undefined : searchAll/);
+  assert.match(screen, /providerMap\(prefs, savedWeb\)/);
+  assert.match(screen, /cParam === 'adult' && !prefs.adult/);
+  assert.doesNotMatch(screen, /categories.includes\(prefs.lastCategory\) \?/);
+  assert.match(screen, /<SourceLists\b/);
+  assert.match(screen, /searchAll\(trimmed, category, \{\s*\.\.\.current,\s*enabled: listSources\(/);
+  assert.doesNotMatch(screen, /updatePrefs\(\{\s*enabled/);
+  console.log('PASS search source lists, persistence, source eligibility and dispatch');
+})().catch(error => { console.error(error); process.exitCode = 1; });
