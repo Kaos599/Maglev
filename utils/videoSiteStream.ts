@@ -54,14 +54,21 @@ export function chooseStreamSelection(probe: StreamProbe, option: Pick<VideoSite
   if ((option.stream && option.stream !== probe.kind) || probe.variants.length === 0) return null;
   let variant: StreamVariant | null;
   if (option.audioOnly) {
-    const sounds = probe.variants.filter(isAudioOnly);
-    const pool = sounds.length > 0 ? sounds : probe.variants;
+    const eligible = probe.variants.filter(v => v.audio !== 'none' && selectionWithSound(probe, v, option.video) !== null);
+    if (!eligible.length) return null;
+    const sounds = eligible.filter(isAudioOnly);
+    const pool = sounds.length > 0 ? sounds : eligible;
     variant = pool.reduce((a, b) => (b.bandwidth > a.bandwidth ? b : a));
   } else if (option.video?.streamPicture) {
     const eligible = probe.variants.filter(v => selectionWithSound(probe, v, option.video) !== null);
     variant = matchedPicture(eligible, option.video.streamPicture, probe.kind);
   } else {
-    variant = pictureVariant(probe.variants, option.height);
+    // A sound-only rendition cannot replace a picture whose sound group is unavailable.
+    const pictures = probe.variants.filter(v => !isAudioOnly(v));
+    const eligible = (pictures.length ? pictures : probe.variants).filter(v => selectionWithSound(probe, v, option.video) !== null);
+    const preferred = pictureVariant(eligible, option.height);
+    const audible = eligible.filter(v => v.height === preferred?.height && v.audio !== 'none');
+    variant = preferred?.audio === 'none' ? defaultVariant(audible) ?? preferred : preferred;
   }
   if (!variant?.id?.trim() || probe.variants.filter(v => v.id === variant.id).length !== 1) return null;
   return selectionWithSound(probe, variant, option.video);
@@ -71,7 +78,9 @@ export function chooseStreamSelection(probe: StreamProbe, option: Pick<VideoSite
 function selectionWithSound(probe: StreamProbe, variant: StreamVariant, video?: VideoSiteOption['video']): StreamSelection | null {
   const language = video?.soundIdentity?.language;
   if (!video?.sharedStreamSoundConflict && !(language && variant.audio === 'separate')) {
-    return buildSelection(probe.kind, probe, variant);
+    const selected = buildSelection(probe.kind, probe, variant);
+    if (variant.audio === 'separate' && !variant.mixedAudio && !selected?.audioId?.trim()) return null;
+    return selected;
   }
 
   // Only this variant's separate tracks can prove which language the engine will download.

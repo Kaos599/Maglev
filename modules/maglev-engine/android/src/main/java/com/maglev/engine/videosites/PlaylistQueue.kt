@@ -1743,7 +1743,9 @@ object PlaylistQueue {
                 "STREAM_UNSUPPORTED" -> "SITE_NO_FORMAT"
                 else -> raw
             }
-            update(c, qid, eid, settled = true) { _, y -> y.put("result", BatchRules.resultFor(code)).put("code", BatchRules.failureCode(code)) }
+            update(c, qid, eid, settled = true) { _, y ->
+                y.put("result", BatchRules.resultFor(code)).put("code", BatchRules.probeFailureCode(code, (probe["http_status"] as? Number)?.toInt()))
+            }
             return
         }
         val quality = q.optString("quality", "720p")
@@ -2573,9 +2575,8 @@ internal object BatchRules {
     fun failureCode(code: String?): String = code ?: VideoSites.FAILED
 
     /**
-     * The code a file or link entry failed with when its probe (`runFile`) fails, so the list can say what went wrong
-     * ("Can't reach this site", "This page doesn't exist"). A 404 or 410 becomes `HTTP_404`. Only that path uses it: a
-     * failed video read keeps `failureCode`.
+     * The file and stream probes keep the reason a link failed, so the list can say what went wrong
+     * ("Can't reach this site", "This page doesn't exist"). A 404 or 410 becomes `HTTP_404`. A failed video read keeps `failureCode`.
      */
     fun probeFailureCode(code: String?, httpStatus: Int?): String =
         if (code == "HTTP_STATUS" && (httpStatus == 404 || httpStatus == 410)) "HTTP_404" else failureCode(code)

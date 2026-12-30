@@ -141,6 +141,36 @@ class VideoStreamsTest {
         }
     }
 
+    @Test fun implicitVideoPrefersPlayableSoundWithoutReplacingPicturesWithAudioOnly() {
+        val audible = variant(720) + ("audio" to "muxed")
+        val silent = variant(720) + mapOf("id" to "silent", "audio" to "none", "bandwidth" to 4000000)
+        val broken = silent + mapOf("id" to "broken", "audio" to "separate", "audio_track_ids" to listOf("missing"))
+        val sound = mapOf("id" to "sound", "codecs" to "mp4a.40.2", "audio" to "muxed")
+        fun choose(vararg variants: Map<String, Any?>) = VideoStreams.selection(
+            mapOf("kind" to "hls", "variants" to variants.toList(), "audio_tracks" to listOf(track("other"))), 720, false,
+        )
+        for (v in listOf(silent, broken)) {
+            assertEquals("picture-720", choose(v, audible)?.get("variantId"))
+            assertEquals("picture-720", choose(audible, v)?.get("variantId"))
+        }
+        assertEquals("silent", choose(silent, sound)?.get("variantId"))
+        assertNull(choose(broken, sound))
+        assertEquals("silent", choose(silent, variant(1080) + ("audio" to "muxed"))?.get("variantId"))
+    }
+
+    @Test fun audioExtractionSkipsSilentPicturesAndMissingAudioGroups() {
+        val low = variant(360) + ("audio" to "muxed")
+        val silent = variant(1080) + ("audio" to "none")
+        val absent = variant(1080) + ("audio_track_ids" to listOf("missing"))
+        fun choose(vararg variants: Map<String, Any?>) = VideoStreams.selection(
+            mapOf("kind" to "hls", "variants" to variants.toList(), "audio_tracks" to listOf(track("other"))), null, true,
+        )
+        for (v in listOf(silent, absent)) {
+            assertNull(choose(v))
+            assertEquals("picture-360", choose(v, low)?.get("variantId"))
+        }
+    }
+
     @Test fun audioExtractionUsesFirstEligibleTrackInProbeOrder() {
         val high = variant(1080) + ("audioTrackIds" to listOf("second", "first"))
         val probe = mapOf(
@@ -159,6 +189,11 @@ class VideoStreamsTest {
             val probe = mapOf("kind" to "hls", "variants" to listOf(high), "audio_tracks" to listOf(track("foreign")))
             assertNull(VideoStreams.selection(probe, null, false))
         }
+    }
+
+    @Test fun dashAudioExtractionNeedsAnIdentifiableTrack() {
+        val probe = mapOf("kind" to "dash", "variants" to listOf(variant(720)), "audio_tracks" to emptyList<Any>())
+        assertNull(VideoStreams.selection(probe, null, true))
     }
 
     @Test fun dashAndOlderHlsWithoutGroupsKeepTheFirstSharedTrack() {
