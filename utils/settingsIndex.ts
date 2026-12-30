@@ -2628,7 +2628,7 @@ const ALL_SETTINGS: SettingEntry[] = [
     "downloads",
     "Adding and finishing",
     ["torrent", "public torrents", "announce", "add trackers"],
-    "Adding downloads",
+    "Torrents",
     { lead: ["trackers", "torrent trackers"] },
   ),
   e("trackers-built-in", "Use built-in trackers", "default-trackers", "Default trackers", ["torrent", "built in", "announce"]),
