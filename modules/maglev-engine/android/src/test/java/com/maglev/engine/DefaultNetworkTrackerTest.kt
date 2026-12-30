@@ -61,18 +61,20 @@ class DefaultNetworkTrackerTest {
             "mobile_connected" to 1L, "mobile_bytes" to 5_000_000_000L, "mobile_received_bytes" to 0L,
             "message" to "private", "handle" to 1234, "mobile_bps" to "private",
         )
-        val result = BoostPolicy.diagnostics("boosting", stats)
+        val result = BoostPolicy.diagnostics("boosting", BoostPolicy.nativeDiagnostics(stats))
         assertEquals("boosting", result["state"])
         assertEquals("none", result["blocker"])
-        for (key in listOf("handle_set", "mobile_attempts", "mobile_failures", "mobile_connected", "mobile_bytes", "mobile_received_bytes")) {
+        for (key in listOf("handle_set", "mobile_attempts", "mobile_failures", "mobile_connected", "mobile_received_bytes")) {
             assertEquals(stats[key], result[key])
         }
+        assertEquals(5_000_000_000L, result["relay_read_bytes"])
+        assertFalse(result.containsKey("mobile_bytes"))
         assertFalse(result.containsKey("handle"))
         assertFalse(result.toString().contains("private"))
-        val missing = BoostPolicy.diagnostics("vpn", stats + ("ok" to false))
+        val missing = BoostPolicy.diagnostics("vpn", BoostPolicy.nativeDiagnostics(stats + ("ok" to false)))
         assertEquals("vpn", missing["blocker"])
         assertEquals(false, missing["nativeAvailable"])
-        assertFalse(missing.containsKey("mobile_bytes"))
+        assertFalse(missing.containsKey("relay_read_bytes"))
     }
 
     @Test fun boostRunsWhenNothingBlocksIt() {
